@@ -40,12 +40,17 @@ const SCANS = new Map<object | string, SharedScan>();
 /**
  * The scan answer of `client`'s machine (the raw answer: the caller parses it), quiet. Cards that open together get one read.
  * `fresh` asks the machine again (a press, or an install that ended) and is the new shared read for whoever asks next.
+ * `'confirm'` is fresh too, and the one read here that may show the passkey prompt: the person pressed "Confirm it’s you" for it.
  */
-export function readScanShared(client: RuntimesClient, fresh = false, now: number = Date.now()): Promise<unknown> {
+export function readScanShared(
+  client: RuntimesClient,
+  fresh: boolean | 'confirm' = false,
+  now: number = Date.now(),
+): Promise<unknown> {
   const machine = machineOf(client);
   const held = SCANS.get(machine);
-  if (held !== undefined && !fresh && (!held.settled || now - held.at < SCAN_SHARED_MS)) return held.read;
-  const read = client.call(SCAN_ROUTE, { quiet: true });
+  if (held !== undefined && fresh === false && (!held.settled || now - held.at < SCAN_SHARED_MS)) return held.read;
+  const read = client.call(SCAN_ROUTE, { quiet: fresh !== 'confirm' });
   const made: SharedScan = { at: now, read, settled: false };
   SCANS.set(machine, made);
   read.then(

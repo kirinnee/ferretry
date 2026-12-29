@@ -12,7 +12,10 @@ import type { AgendaAction, AgendaRound, AnswerInput, ItemPage } from '../../../
 import type { AskDb } from '../store/rows.ts';
 import type { Plan } from '../store/queries.ts';
 
-/** Whether the round asks something: a choice, a form or a later always; a to-do while a step is open; a Got it never. */
+/**
+ * Whether the round asks something: a choice, a form or a later always; a to-do while a step is open; a Got it never.
+ * Its SQL twin is `TOLD_SQL` (`daemon/find/plans.ts`, told = not asking); change the one and the table row in open-task-links.test.ts says so.
+ */
 export const asksTheOwner = (
   action: Pick<AgendaAction, 'type'>,
   page?: Pick<ItemPage, 'type' | 'steps' | 'ticks'>,
@@ -46,7 +49,7 @@ export const lastAnswered = (rounds: readonly AgendaRound[]): number =>
 /**
  * What a round asks, in words, for "is this the question they already answered?". A choice is its title and its need ("Paint the door?", then
  * "Paint the window?", with the same Yes / No: two questions). A form is its fields alone, so it has none; but one answered in the owner's own
- * words left every field empty, and may be put again once its ferret says something new in `where` or `need` (their words may have asked back).
+ * words left every field empty, and may be put again once its ferret says something new in `now` (their words may have asked back).
  */
 export const questionOf = (
   type: AgendaAction['type'],

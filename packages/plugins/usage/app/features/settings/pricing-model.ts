@@ -10,6 +10,8 @@ import {
   type AnalyticsPricingRateUnit,
   type AnalyticsPricingView,
   ManualAnalyticsPricingRateSchema,
+  normalizeAnalyticsModelIdentity,
+  PRICE_FROM_ALWAYS,
 } from '../../../contract/index.ts';
 import { viewerTime } from '@ferretry/app';
 import { DaemonCallError } from '../../shell.ts';
@@ -24,6 +26,8 @@ export interface PricingDraft {
   readonly modelId: string;
   readonly aliases: string;
   readonly provider: AnalyticsPricingProvider;
+  /** Whether the price has always applied, or from a chosen day on (`validFrom`, empty until one is chosen). */
+  readonly from: 'always' | 'day';
   readonly validFrom: string;
   readonly validThrough: string;
   readonly verifiedAt: string;
@@ -41,6 +45,9 @@ export const PROVIDER_LABELS = {
   zai: 'Z.ai (GLM)',
   minimax: 'MiniMax',
   alibaba: 'Alibaba (Qwen)',
+  google: 'Google (Gemini)',
+  mistral: 'Mistral',
+  xai: 'xAI (Grok)',
 } as const satisfies Readonly<Record<AnalyticsPricingProvider, string>>;
 
 export const RATE_LABELS = {
@@ -109,6 +116,7 @@ export const blankDraft = (): PricingDraft => ({
   modelId: '',
   aliases: '',
   provider: 'openai',
+  from: 'always',
   validFrom: '',
   validThrough: '',
   verifiedAt: '',
@@ -120,13 +128,50 @@ export const rateDraft = (rate: AnalyticsPricingRate): PricingDraft => ({
   modelId: rate.modelId,
   aliases: rate.aliases.join(', '),
   provider: rate.provider,
-  validFrom: rate.validFrom,
+  from: rate.validFrom === PRICE_FROM_ALWAYS ? 'always' : 'day',
+  validFrom: rate.validFrom === PRICE_FROM_ALWAYS ? '' : rate.validFrom,
   validThrough: rate.validThrough ?? '',
   verifiedAt: rate.verifiedAt,
   rates: Object.fromEntries(
     ANALYTICS_PRICING_RATE_SLOTS.map(slot => [slot, draftAmount(rate.rates[slot])]),
   ) as Readonly<Record<AnalyticsPricingRateSlot, string>>,
 });
+
+const identityOf = (spelling: string): string => normalizeAnalyticsModelIdentity(spelling)?.modelId ?? spelling;
+
+/**
+ * What a price from a chosen day on means for the ferrets that began before it; `undefined` while no day is chosen. Another price of the
+ * owner that began earlier still prices them. A list price does not: an owner who states a price of a model states the whole of it.
+ */
+export const beforeTheDay = (
+  draft: PricingDraft,
+  view: Pick<AnalyticsPricingView, 'catalog' | 'modelCatalogRates'>,
+): string | undefined => {
+  const from = Date.parse(draft.validFrom);
+  if (draft.from === 'always' || Number.isNaN(from)) return undefined;
+  const model = identityOf(draft.modelId.trim());
+  const ofModel = (rate: AnalyticsPricingRate): boolean =>
+    rate.pricingKey !== draft.pricingKey && [rate.modelId, ...rate.aliases].some(name => identityOf(name) === model);
+  if (view.catalog.some(rate => ofModel(rate) && Date.parse(rate.validFrom) < from))
+    return 'Ferrets that began earlier keep the old price.';
+  return view.modelCatalogRates.some(ofModel)
+    ? 'Ferrets that began earlier get no price: your price takes the place of the list price for all days.'
+    : 'Ferrets that began earlier get no price.';
+};
+
+/** The day of an instant on the viewer's own clock, as a date field holds it; empty for none. */
+export const dayOf = (instant: string): string => {
+  const at = new Date(instant);
+  if (Number.isNaN(at.getTime())) return '';
+  const two = (value: number): string => String(value).padStart(2, '0');
+  return `${String(at.getFullYear()).padStart(4, '0')}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
+};
+
+/** The first instant of a day on the viewer's own clock; empty for none. */
+export const startOfDay = (day: string): string => {
+  const at = new Date(`${day}T00:00:00`);
+  return Number.isNaN(at.getTime()) ? '' : at.toISOString();
+};
 
 const parseUsdMicros = (value: string): number | null | undefined => {
   const normalized = value.trim();
@@ -145,10 +190,13 @@ const fieldForIssue = (path: readonly PropertyKey[]): string => {
   return typeof path[0] === 'string' ? path[0] : 'form';
 };
 
+/** The rate a draft stands for. `now` is when the amounts were checked, where the draft does not say. */
 export const draftRate = (
   draft: PricingDraft,
+  now: string,
 ): { readonly rate?: AnalyticsPricingRate; readonly errors: PricingFieldErrors } => {
   const errors: Record<string, string> = {};
+  if (draft.from === 'day' && draft.validFrom === '') errors.validFrom = 'Choose a day.';
   const rates = Object.fromEntries(
     ANALYTICS_PRICING_RATE_SLOTS.map(slot => {
       const parsed = parseUsdMicros(draft.rates[slot]);
@@ -170,9 +218,9 @@ export const draftRate = (
     currency: 'USD',
     rates,
     source: { kind: 'manual' },
-    validFrom: draft.validFrom,
+    validFrom: draft.from === 'always' ? PRICE_FROM_ALWAYS : draft.validFrom,
     validThrough: draft.validThrough.trim() === '' ? null : draft.validThrough,
-    verifiedAt: draft.verifiedAt,
+    verifiedAt: draft.verifiedAt.trim() === '' ? now : draft.verifiedAt,
     lastSyncedAt: null,
   });
   if (!parsed.success) {

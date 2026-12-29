@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { type AcpRecord, MAX_RECORD_TEXT, RESTART_CUT_OFF, type SessionUpdate } from '../../contract/index.ts';
+import { PAYLOAD_BUDGET } from '../../daemon/lib/payload.ts';
 import { holdRequest } from '../../daemon/lib/permission.ts';
 import {
   FRESH_VIEW,
   interruptedIn,
   lookOf,
   observationOf,
-  payload,
   reduce,
   type SessionEvent,
   type SessionView,
@@ -141,9 +141,9 @@ describe('the session fold', () => {
     ]);
     const [call, update] = records;
     expect(call).toMatchObject({ kind: 'tool', id: 't', title: 'Run', tool: 'execute' });
-    expect((call as { input: string }).input.endsWith('…[truncated]')).toBe(true);
-    expect((update as { output: string }).output.length).toBeLessThan(16 * 1024 + 20);
-    expect(payload(undefined)).toBeUndefined();
+    // What the fold keeps is bounded; the text a file holds is made by its writer (payload.test.ts).
+    expect((call as { input: string }).input.length).toBeLessThan(PAYLOAD_BUDGET + 20);
+    expect((update as { output: string }).output).toHaveLength(PAYLOAD_BUDGET);
   });
 });
 
@@ -159,6 +159,7 @@ describe('what a look and an observation say', () => {
     },
     'fake-acp',
     mask,
+    'tool-key',
   );
 
   test('a busy session works, an idle one is at its prompt, and the frame moves with every change', () => {
@@ -229,7 +230,8 @@ describe('every other event the fold records', () => {
       tool({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed', rawOutput: 'done' }),
       tool({ sessionUpdate: 'usage_update', used: 10, size: 100 }),
     ]);
-    expect(records).toEqual([
+    // As a file would hold them: a tool's record carries its value beside the text until it is written.
+    expect(JSON.parse(JSON.stringify(records))).toEqual([
       { v: 1, at: AT, kind: 'tool', id: 't1', title: 'Run ls', tool: 'execute', status: 'pending', input: '{"a":1}' },
       { v: 1, at: AT, kind: 'tool-update', id: 't1', status: 'completed', output: 'done' },
       { v: 1, at: AT, kind: 'usage', used: 10, size: 100 },
@@ -290,8 +292,13 @@ describe('every other event the fold records', () => {
     expect(view.phase).toBe('exited');
   });
 
-  test('a payload over the cap is cut and says so', () => {
-    expect(payload('x'.repeat(20_000))?.endsWith('…[truncated]')).toBe(true);
+  test('a line that closes the message still merging writes its words and nothing else', () => {
+    const { view, records } = fold([chunk('half a '), chunk('sentence'), { t: 'closed', at: AT }]);
+    expect(records.map(record => record.kind)).toEqual(['assistant']);
+    expect(records.map(record => ('text' in record ? record.text : ''))).toEqual(['half a sentence']);
+    // Nothing is merging any more: the next words are a message of their own.
+    const next = reduce(view, chunk('and more'));
+    expect(next.records).toEqual([]);
   });
 });
 

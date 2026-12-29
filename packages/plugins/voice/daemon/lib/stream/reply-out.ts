@@ -20,6 +20,7 @@ import {
   decodeLineFrame,
 } from '../../../contract/index.ts';
 import { splitForSpeech } from '../reply/chunks.ts';
+import { CallTally, type CallCounts } from './call-counts.ts';
 import { EchoMemory, type OverReplyDrop, overReplyDrop } from './echo-memory.ts';
 import { createSaid, type Said } from './said.ts';
 import { SECOND } from './samples.ts';
@@ -120,6 +121,15 @@ const PLAY_START_MARGIN_MS = 500;
 const PLAY_END_MARGIN_MS = 300;
 /** A turn that began this close (either side) to a stop the keyword spotter heard is that same spoken stop, not a second one. */
 const SPOTTED_SLACK_MS = 600;
+/**
+ * SENDING AHEAD: finished sound goes down as soon as it is made, until the phone holds this much that it has not played (playing
+ * time). A connection that stops for less than that is then not heard. The phone plays it in order, silences it by itself the moment
+ * the person stops the reply, and ignores what still arrives of it.
+ */
+export const SEND_AHEAD_MS = 2_000;
+/** The slow link class goes ahead by one unit a tick: its line is for the words and the microphone too. */
+const SLOW_CLASS_AHEAD_UNITS = 1;
+
 /** How many runs of sound are remembered: speech onset is looked up a second or two late, never further back. */
 const RUNS_KEPT = 4;
 
@@ -138,6 +148,8 @@ export interface ReplyOutHost {
   readonly streamId: string;
   readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };
   readonly ended: () => boolean;
+  /** The link class is the slow one ({@link SLOW_CLASS_AHEAD_UNITS}). */
+  readonly slowClass: () => boolean;
   /** The person cut the reply off (`voiced`: by the words of that spoken turn): tell the ferret what was heard once nobody is speaking, `ms` from now. */
   readonly noteSoon: (ms: number, voiced?: number) => void;
   /** The pause that ends a turn, in milliseconds (the cut-off note waits for it). */
@@ -150,7 +162,7 @@ export interface ReplyOutHost {
   /** The audio area of this stream's downlink unit, in bytes: the packets of one unit never exceed it. */
   readonly areaBytes: () => number;
   /**
-   * The FIRST sound of a reply is ready and nothing is playing: send a unit now instead of at the next 200 ms tick (the tick that
+   * Sound is ready and the phone is silent or about to run dry: send a unit now instead of at the next 200 ms tick (the tick that
    * follows goes on as ever, so the unit's shape and the downlink's cadence do not change; only the wait of up to 200 ms does).
    */
   readonly soundReady?: () => void;
@@ -202,11 +214,17 @@ export class ReplyOut {
    */
   private readonly runs: PlayRun[] = [];
   /** The words of the sound that went down, kept past a hush for the echo check. */
-  private readonly echo = new EchoMemory();
+  private readonly echo: EchoMemory;
+  /** Sound that went down and may not have played yet: whose it is, and when it plays (stream clock). */
+  private sent: { readonly id: number; readonly from: number; readonly to: number }[] = [];
   /** How many lines were made whole and queued: the stream's end log says it. */
   private made = 0;
+  /** What the reply sounded like, in numbers: the line of counts at the end of the call. */
+  private readonly tally = new CallTally();
 
-  constructor(private readonly host: ReplyOutHost) {}
+  constructor(private readonly host: ReplyOutHost) {
+    this.echo = new EchoMemory(() => host.clock.nowMs());
+  }
 
   /** Hears the person cutting the reply off (a hush with a cut). Returns how to stop. */
   onCut(listener: () => void): () => void {
@@ -230,22 +248,66 @@ export class ReplyOut {
     return this.runs.some(run => atMs >= run.start + PLAY_START_MARGIN_MS && atMs <= run.end - PLAY_END_MARGIN_MS);
   }
 
-  /** Whether sound that went down is still playing on the phone now (a hush ends it where it is). */
-  private playingNow(): boolean {
+  /** How much of the sound that went down the phone has not played yet, in milliseconds of playing. */
+  private aheadMs(): number {
     const run = this.runs.at(-1);
-    return run !== undefined && !run.hushed && this.host.clock.nowMs() < run.end;
+    return run === undefined || run.hushed ? 0 : Math.max(0, run.end - this.host.clock.nowMs());
   }
 
-  /** A unit of `samples` of sound went down now, carrying `room`: the run is extended and what the unit says is remembered as heard. */
-  private played(samples: number, room: Room): void {
+  /**
+   * How many more units with sound may go down now, ahead of their time ({@link SEND_AHEAD_MS}). None while the socket still holds
+   * more than one unit: a line that does not carry what it has is given nothing more.
+   */
+  aheadUnits(): number {
+    if (this.outgoing.length === 0 || this.host.backlogBytes() > this.host.backlogLimitBytes() / 10) return 0;
+    const room = Math.ceil((SEND_AHEAD_MS - this.aheadMs()) / TICK_MS);
+    return Math.max(0, this.host.slowClass() ? Math.min(SLOW_CLASS_AHEAD_UNITS, room) : room);
+  }
+
+  /** The phone holds enough, or the next thing to say is that a line FAILED: that never overtakes the sound before it. */
+  private waits(): boolean {
+    const ahead = this.aheadMs();
+    return ahead >= SEND_AHEAD_MS || (ahead > TICK_MS && this.outgoing[0]?.failed !== undefined);
+  }
+
+  /** A unit with these parts went down now, carrying `room`: the run is extended and what the unit says is remembered from when it plays. */
+  private played(parts: readonly ReplyAudioPart[], room: Room): void {
+    const now = this.host.clock.nowMs();
+    const ran = this.runs.at(-1);
+    const samples = parts.reduce((sum, part) => sum + part.samples, 0);
+    const ends = parts.at(-1);
+    if (ends !== undefined && ends.id < OWN_LINE_ID_BASE) this.tally.sound(now, samples);
     this.extendRun(samples);
-    const end = this.runs.at(-1)?.end;
-    if (end === undefined) return;
+    const run = this.runs.at(-1);
+    if (run === undefined) return;
+    const { end } = run;
+    let from = ran === run ? end - (samples / SECOND) * 1_000 : run.start;
+    const starts = from;
+    this.sent = this.sent.filter(each => each.to > now);
+    for (const part of parts) {
+      const to = from + (part.samples / SECOND) * 1_000;
+      if (part.samples > 0) this.sent.push({ id: part.id, from, to });
+      from = to;
+    }
     // A unit that opens no piece carries on the one before it, whose sound now runs as far as the run does. Every hush starts a
     // new reply: its replacement never inherits the cut one's words.
     if (room.said.length === 0) this.echo.extend(end);
+    for (const text of room.said) this.echo.line(text, this.hushes, starts, end);
+  }
+
+  /** The phone throws the sound of this line away: what comes after it plays that much sooner. */
+  private unsend(id: number): void {
     const now = this.host.clock.nowMs();
-    for (const text of room.said) this.echo.line(text, this.hushes, now, end);
+    const run = this.runs.at(-1);
+    let back = 0;
+    this.sent = this.sent.flatMap(each => {
+      if (each.id === id && each.to > now) {
+        back += each.to - Math.max(now, each.from);
+        return [];
+      }
+      return [{ id: each.id, from: each.from - back, to: each.to - back }];
+    });
+    if (run !== undefined) run.end = Math.max(Math.min(run.end, now), run.end - back);
   }
 
   /**
@@ -346,6 +408,11 @@ export class ReplyOut {
     }
     this.runs.push({ start: now, end: now + ms, hushed: false });
     if (this.runs.length > RUNS_KEPT) this.runs.shift();
+  }
+
+  /** The numbers of the reply so far (`call-counts.ts`), for the end of the call. */
+  counts(): CallCounts {
+    return this.tally.counts();
   }
 
   /** Lines the machine finished making, for the stream's end log. */
@@ -499,6 +566,11 @@ export class ReplyOut {
       this.drop(frame.id);
       return;
     }
+    if (frame.t === 'played') {
+      // What the person heard of the holes, in numbers: it only goes into the line of counts at the end of the call.
+      this.tally.played(frame);
+      return;
+    }
     this.wake();
     const refusal = this.refusalFor();
     if (refusal !== undefined) {
@@ -517,7 +589,10 @@ export class ReplyOut {
   }
 
   private enqueue(id: number, text: string, counted: boolean): void {
-    if (counted) this.said.line(id, text);
+    if (counted) {
+      this.said.line(id, text);
+      this.tally.asked(this.host.clock.nowMs());
+    }
     const line = { id, text };
     this.spokenQueue.push(line);
     if (this.replyState === 'loading')
@@ -594,6 +669,8 @@ export class ReplyOut {
       run.end = Math.min(run.end, now);
       run.hushed = true;
     }
+    this.sent = [];
+    this.echo.cut(now);
     this.dropped.clear();
     this.began.clear();
     this.spokenQueue.length = 0;
@@ -610,6 +687,7 @@ export class ReplyOut {
     this.said.skip(id);
     this.began.delete(id);
     this.dropped.add(id);
+    this.unsend(id);
     const waiting = this.spokenQueue.findIndex(line => line.id === id);
     if (waiting !== -1) this.spokenQueue.splice(waiting, 1);
     for (let at = this.outgoing.length - 1; at >= 0; at -= 1) {
@@ -725,6 +803,7 @@ export class ReplyOut {
       if (this.host.ended() || hushes !== this.hushes) return;
       if (this.dropped.has(id)) return;
       const samples = toInt16(made.samples);
+      this.tally.piece(made.speakMs, (samples.length / SECOND) * 1000, made.engine, made.pace);
       // Milliseconds and counts only: what was said never reaches a log.
       this.host.log.info('voice.stream.spoke', {
         stream: this.host.streamId,
@@ -769,8 +848,8 @@ export class ReplyOut {
       heldText = heldText === '' ? piece : `${heldText} ${piece}`;
       if (whole > 0 || last) {
         const said = heldText;
-        // Nothing queued and nothing playing: this is the first sound after a silence, so it does not wait for the tick.
-        const early = index === 0 && this.outgoing.length === 0 && !this.playingNow();
+        // Nothing queued and the phone about to run dry (or silent already): this sound does not wait for the tick.
+        const early = this.outgoing.length === 0 && this.aheadMs() < TICK_MS;
         this.queueSound({
           id,
           packets,
@@ -796,7 +875,10 @@ export class ReplyOut {
         if (this.host.ended() || hushes !== this.hushes || this.dropped.has(id)) return;
         this.queueSound({ id, packets: rest, samples: whole - head, at: 0, last });
       }
-      if (last) this.made += 1;
+      if (last) {
+        this.made += 1;
+        this.tally.lineMade();
+      }
     }
   }
 
@@ -816,12 +898,15 @@ export class ReplyOut {
     if (oldest.done !== true) this.began.delete(oldest.value);
   }
 
-  /** The next 200 ms of sound for the downlink: one line's, up to five 40 ms packets from as many of its pieces as fill the unit. */
+  /**
+   * The next 200 ms of sound for the downlink: one line's, up to five 40 ms packets from as many of its pieces as fill the unit.
+   * Nothing while the phone still holds {@link SEND_AHEAD_MS} of it.
+   */
   nextSound():
     | { readonly audio: ReplyAudio; readonly packets: readonly Uint8Array[]; readonly line?: LineCaption }
     | undefined {
     const head = this.outgoing[0];
-    if (head === undefined) return undefined;
+    if (head === undefined || this.waits()) return undefined;
     const packets: Uint8Array[] = [];
     const room: Room = { bytes: 0, area: this.host.areaBytes(), said: [] };
     const audio = this.takePart(head.id, packets, room);
@@ -837,11 +922,11 @@ export class ReplyOut {
       follow.packets.length > follow.at
     ) {
       const next = this.takePart(follow.id, packets, room);
-      this.played(audio.samples + next.samples, room);
+      this.played([audio, next], room);
       const line = room.line === undefined ? {} : { line: room.line };
       return next.samples > 0 ? { audio: { ...audio, next }, packets, ...line } : { audio, packets, ...line };
     }
-    this.played(audio.samples, room);
+    this.played([audio], room);
     return { audio, packets, ...(room.line === undefined ? {} : { line: room.line }) };
   }
 

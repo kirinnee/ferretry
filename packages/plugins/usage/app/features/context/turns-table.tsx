@@ -159,7 +159,7 @@ export function TurnsTable({ analysis }: { readonly analysis: ContextAnalysis })
                   {turn.hitPercent === null ? '—' : percentText(turn.hitPercent)}
                 </td>
                 <td className="r" title={turn.costWhy}>
-                  {turn.costUsdMicros === null ? 'unpriced' : usdText(turn.costUsdMicros)}
+                  {turn.costUsdMicros === null ? 'no list price' : usdText(turn.costUsdMicros)}
                 </td>
                 <td className="r ctx-wide">{turn.durationMs === null ? '—' : durationText(turn.durationMs)}</td>
                 <td className="ctx-ctx">

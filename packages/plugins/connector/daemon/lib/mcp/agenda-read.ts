@@ -54,7 +54,7 @@ const filled = (text: string | null | undefined): text is string =>
   text !== undefined && text !== null && text.trim() !== '';
 
 /** "Label: text" on one line when the text is one line, else the label alone and the text under it. */
-function field(label: string, text: string | null | undefined): string[] {
+export function field(label: string, text: string | null | undefined): string[] {
   if (!filled(text)) return [];
   const body = text.trim();
   return body.includes('\n') ? [`${label}:`, body] : [`${label}: ${body}`];
@@ -80,7 +80,7 @@ function responseWords(response: AgendaResponse): string {
   }
 }
 
-function stateWords(item: AgendaItem): string {
+export function stateWords(item: AgendaItem): string {
   const state = agendaState(item);
   switch (state.state) {
     case 'needs-you':
@@ -214,6 +214,23 @@ function repliesOf(item: AgendaItem, now: number): string {
 }
 
 /**
+ * Names a section so that a name never means two things: `taken` holds the names and ids in use. An item's own tab may be called "Context"; the
+ * item's field then says "(item)", and if "Context (item)" is taken too, the next is "Context (item 2)". A section with no words is left out.
+ */
+export const namer =
+  (taken: Set<string>) =>
+  (id: string, name: string, text: string): AttentionSection[] => {
+    if (text.trim() === '') return [];
+    for (let k = 0; ; k += 1) {
+      const label = k === 0 ? name : k === 1 ? `${name} (item)` : `${name} (item ${k})`;
+      const key = k === 0 ? id : k === 1 ? `${id}-item` : `${id}-item-${k}`;
+      if (taken.has(key) || taken.has(label.toLowerCase())) continue;
+      taken.add(key).add(label.toLowerCase());
+      return [{ id: key, name: label, text }];
+    }
+  };
+
+/**
  * The item as named sections, in the order a reader wants them: overview, replies, context, then the tabs as the
  * app draws them, then the from-zero detail. An empty section is left out. A tab's text is its Markdown exactly
  * as written, so a table stays a table.
@@ -229,19 +246,7 @@ export function attentionSections(item: AgendaItem, who: AttentionContext): read
     ];
     return { id: tab.id, name: tab.name, text: parts.join('\n\n') };
   });
-  const taken = new Set(tabs.flatMap(tab => [tab.id, tab.name.toLowerCase()]));
-  // An item's own tab may be called "Context"; the item's field then says "(item)", so a name never means two things.
-  // Every selector stays unique: if "Context (item)" is taken too, the next is "Context (item 2)".
-  const fixed = (id: string, name: string, text: string): AttentionSection[] => {
-    if (text.trim() === '') return [];
-    for (let k = 0; ; k += 1) {
-      const label = k === 0 ? name : k === 1 ? `${name} (item)` : `${name} (item ${k})`;
-      const key = k === 0 ? id : k === 1 ? `${id}-item` : `${id}-item-${k}`;
-      if (taken.has(key) || taken.has(label.toLowerCase())) continue;
-      taken.add(key).add(label.toLowerCase());
-      return [{ id: key, name: label, text }];
-    }
-  };
+  const fixed = namer(new Set(tabs.flatMap(tab => [tab.id, tab.name.toLowerCase()])));
   return [
     ...fixed('overview', 'Overview', overviewOf(item, who)),
     ...fixed('replies', 'Replies', repliesOf(item, who.now)),

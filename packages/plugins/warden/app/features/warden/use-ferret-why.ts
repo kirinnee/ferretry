@@ -36,6 +36,8 @@ export async function readFerretWhy(client: PluginClient, ferret: string): Promi
   const row = FerretsSchema.parse(await client.call<unknown>(FERRETS_ROUTE)).find(candidate => candidate.id === ferret);
   if (row === undefined) return null;
   if (row.state === 'stopped') {
+    // It never got going, and the chat under this header says so with the reason: a sentence that long is not said twice.
+    if (row.cause?.kind === 'start_failed') return null;
     const answer = CausesAnswerSchema.parse(await client.call<unknown>(CAUSES_ROUTE, { params: { ferretId: ferret } }));
     // A stop that is the NEWEST line still holds (it can follow a clean exit, or a stop that threw): it is the answer. Otherwise an
     // end nobody chose (a crash, a signal) is the ferret's latest end and outranks an older stop from before a revive.

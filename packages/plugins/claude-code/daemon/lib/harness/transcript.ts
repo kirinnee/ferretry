@@ -197,7 +197,14 @@ export function parseEntries(bytes: Uint8Array, startByte = 0): readonly Transcr
   return entries;
 }
 
-/** What each assistant turn spent, from the usage record Claude writes on it. */
+/** The model Claude Code writes on a record of its own (an API error, a limit notice): no model spoke it. */
+const NO_MODEL = '<synthetic>';
+
+/**
+ * What each assistant turn spent, from the usage record Claude writes on it. A record Claude Code wrote itself with 0 tokens
+ * names no model: read as a second model, it would leave the whole ferret without a price. One that states tokens keeps
+ * the name as written, so those tokens are never charged at another model's rate.
+ */
 export function parseUsage(text: string): readonly TurnUsage[] {
   const turns: TurnUsage[] = [];
   for (const line of text.split('\n')) {
@@ -219,10 +226,12 @@ export function parseUsage(text: string): readonly TurnUsage[] {
     if (input === undefined || output === undefined) continue;
     const cacheRead = num(usage.cache_read_input_tokens);
     const cacheWrite = num(usage.cache_creation_input_tokens);
+    const spent = input + output + (cacheRead ?? 0) + (cacheWrite ?? 0) > 0;
+    const model = message?.model === NO_MODEL && !spent ? undefined : message?.model;
     turns.push({
       turn: turns.length + 1,
       at,
-      ...(typeof message?.model === 'string' ? { model: message.model } : {}),
+      ...(typeof model === 'string' ? { model } : {}),
       inputTokens: input,
       outputTokens: output,
       ...(cacheRead === undefined ? {} : { cacheReadTokens: cacheRead }),
@@ -248,6 +257,19 @@ function writtenByHarness(record: Json): boolean {
       record.isVisibleInTranscriptOnly === true ||
       (typeof origin === 'string' && origin !== '' && origin !== 'human'))
   );
+}
+
+/** What Claude Code answers a command that set a level, in its own words; a wrong word, a mode and a skill are answered in others. */
+const EFFORT_SET = /^<local-command-stdout>(?:Set effort level to|Effort level set to) ([a-z]+)\b/u;
+
+/**
+ * The level `/effort` set in this pane, typed or taken from its list, or nothing. Only from the line Claude Code writes itself for a
+ * command it ran (`rowSource: "local"`): a message with the same words carries another mark. An answer's own `effort` proves nothing:
+ * a skill or a command that names a level writes it there for its one turn (measured on 2.1.353).
+ */
+function effortSet(record: Json, content: unknown): string | undefined {
+  if (record.rowSource !== 'local' || record.isSidechain === true || typeof content !== 'string') return undefined;
+  return EFFORT_SET.exec(content)?.[1];
 }
 
 /**
@@ -316,7 +338,7 @@ function loginLimitOf(
   record: Json,
   message: Json | undefined,
 ): { readonly code: string; readonly notice: string } | undefined {
-  if (message?.model !== '<synthetic>' || record.apiError !== 'usage_limit_reached') return undefined;
+  if (message?.model !== NO_MODEL || record.apiError !== 'usage_limit_reached') return undefined;
   const params = asObject(record.apiErrorParams);
   const info = asObject(params?.rate_limit_info);
   const window = typeof info?.rateLimitType === 'string' ? info.rateLimitType : '';
@@ -411,6 +433,8 @@ export function parseTail(text: string, partial: boolean): readonly HarnessTailR
     const hasText = typeof content === 'string' || blocks.some(block => block?.type === 'text');
     const harnessWrote = writtenByHarness(record);
     if (record.type === 'user') {
+      const setEffort = effortSet(record, content);
+      if (setEffort !== undefined) records.push({ kind: 'settings', ...when, setEffort });
       if (hasText && !working)
         records.push({
           kind: 'message',
@@ -426,7 +450,7 @@ export function parseTail(text: string, partial: boolean): readonly HarnessTailR
         kind: 'message',
         role: 'assistant',
         ...when,
-        ...(message?.model === '<synthetic>' ? { inputSource: 'harness' as const } : {}),
+        ...(message?.model === NO_MODEL ? { inputSource: 'harness' as const } : {}),
       });
     else records.push({ kind: 'work', ...when });
     const usage = asObject(message?.usage);

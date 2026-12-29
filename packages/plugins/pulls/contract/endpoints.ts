@@ -3,8 +3,10 @@ import { z } from 'zod';
 import { BranchPullsAnswerSchema } from './branches.ts';
 import { PullContentAnswerSchema } from './content.ts';
 import { PullFilesAnswerSchema } from './files.ts';
+import { FERRET_PROJECT_ROUTE, FerretProjectSchema } from './ferret-project.ts';
 import { FERRET_PULL_ROUTE, FerretPullSchema } from './ferret-pull.ts';
 import { CiJobLogSchema } from './job-log.ts';
+import { LINK_NAMES_ROUTE, LinkNamesSchema } from './link-names.ts';
 import { IssuePageAnswerSchema, IssuesAnswerSchema, MadeCardAnswerSchema, MakeCardRequestSchema } from './issues.ts';
 import {
   EnqueueAnswerSchema,
@@ -13,6 +15,7 @@ import {
   MergeRequestSchema,
   MergeStateSchema,
 } from './merge.ts';
+import { MergeCardSchema } from './merge-card.ts';
 import { PullPageAnswerSchema } from './page.ts';
 import {
   PostAnswerSchema,
@@ -49,6 +52,8 @@ export const WatchPatchAnswerSchema = z.looseObject({ held: z.array(z.string().m
 export const WatchEndpoints = endpoints({
   /** Every project's watch. `?passive=1` reads without counting as an open screen. */
   overview: endpoint('GET /v1/pulls/watch', { response: WatchOverviewSchema }),
+  /** What one project's open pull requests and newest CI runs are called, for the words of a link to one. GitHub is not asked. */
+  names: endpoint(LINK_NAMES_ROUTE, { response: LinkNamesSchema, names }),
   /** Turns a project's watch on or off, or chooses which events notify. `202` with `held` when the owner must confirm. */
   patch: endpoint('PATCH /v1/pulls/watch/:project', {
     request: WatchPatchSchema,
@@ -97,7 +102,7 @@ export const PullEndpoints = endpoints({
   page: endpoint('GET /v1/pulls/:project/:repo/:number', { response: PullPageAnswerSchema, names }),
   threads: endpoint('GET /v1/pulls/:project/:repo/:number/threads', { response: ReviewThreadsAnswerSchema, names }),
   files: endpoint('GET /v1/pulls/:project/:repo/:number/files', { response: PullFilesAnswerSchema, names }),
-  /** `?side=base|head&path=<file>`: one Markdown file of the PR at its base or head commit. */
+  /** `?side=base|head&path=<file>`: one Markdown file or picture of the PR at its base or head commit. */
   content: endpoint('GET /v1/pulls/:project/:repo/:number/content', { response: PullContentAnswerSchema, names }),
   /** `?branch=<name>` (repeat it): the latest PR of each branch, any state. */
   branches: endpoint('GET /v1/pulls/:project/:repo/branches', { response: BranchPullsAnswerSchema, names }),
@@ -117,6 +122,8 @@ export const PullEndpoints = endpoints({
 /** The ferret's own branch PR and CI. A ferret may ask only about itself. */
 export const FerretPullEndpoints = endpoints({
   forFerret: endpoint(FERRET_PULL_ROUTE, { response: FerretPullSchema, names: { ferret: 'ferret id' } }),
+  /** Its project: every repository, the default branch's CI and the open PRs, out of what the watch holds. */
+  projectForFerret: endpoint(FERRET_PROJECT_ROUTE, { response: FerretProjectSchema, names: { ferret: 'ferret id' } }),
 });
 
 // ─── acting on GitHub as the person ──────────────────────────────────────────────────────────────────────────────
@@ -128,6 +135,14 @@ export const PostEndpoints = endpoints({
   poster: endpoint('GET /v1/pulls/:project/:repo/:number/poster', { response: PosterAnswerSchema, names }),
   ferrets: endpoint('GET /v1/pulls/:project/:repo/:number/ferrets', { response: FerretChoicesAnswerSchema, names }),
   comment: endpoint('POST /v1/pulls/:project/:repo/:number/comment', {
+    request: PostCommentRequestSchema,
+    ...POST,
+    response: PostAnswerSchema,
+    status: 201,
+    names,
+  }),
+  /** A comment on an issue: the same words, account and answer as one on a pull request. */
+  issueComment: endpoint('POST /v1/pulls/:project/:repo/issues/:number/comment', {
     request: PostCommentRequestSchema,
     ...POST,
     response: PostAnswerSchema,
@@ -166,6 +181,8 @@ export const PostEndpoints = endpoints({
 
 export const MergeEndpoints = endpoints({
   state: endpoint('GET /v1/pulls/:project/:repo/:number/merge-state', { response: MergeStateSchema, names }),
+  /** What a merge card draws, read from GitHub anew at each asking; the daemon alone says whether it can merge. */
+  card: endpoint('GET /v1/pulls/:project/:repo/:number/merge-box', { response: MergeCardSchema, names }),
   /** Merges as the person's account, pinned to the head they saw. `202 unknown` when the call may have reached GitHub. */
   merge: endpoint('POST /v1/pulls/:project/:repo/:number/merge', {
     request: MergeRequestSchema,

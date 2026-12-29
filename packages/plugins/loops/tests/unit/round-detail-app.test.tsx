@@ -2,8 +2,8 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { ensureDom, interact, mount, type Mounted, RouterProvider } from '@ferretry/app/testing';
 import { instantFromEpochMs } from '@ferretry/std';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { createRoundsPanel, RoundDetailSections } from '../../app/views/round-detail.tsx';
-import { ageLabel, runText, watchFacts } from '../../app/lib/detail-view.ts';
+import { createRoundsPanel, RoundDetailSections } from '../../../rounds/app/views/round-detail.tsx';
+import { ageLabel, runText, watchFacts } from '../../../rounds/app/lib/detail-view.ts';
 import { projectRoundDetail } from '../../daemon/lib/rounds/detail.ts';
 import { ROUND, RUN, WATCH, detailFacts, finding, STALLED_TRIP, TRIP, ledger } from '../support/detail-facts.ts';
 import type { RoundDetail } from '../../contract/index.ts';
@@ -285,7 +285,16 @@ describe('the loops-owned rounds panel', () => {
     expect(reads).toBe(0);
     await mounted.render(<Panel subject="F12" />);
     await interact(flush);
-    expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain('offline');
+    expect(mounted.container.querySelector('[role="alert"]')?.textContent).toBe('The review rounds could not be read.');
+    // The error's own words stand behind a press, and "Try again" reads once more.
+    expect(mounted.container.querySelector('details:not([open])')?.textContent).toContain('offline');
+    const before = reads;
+    const again = [...mounted.container.querySelectorAll('button')].find(each => each.textContent === 'Try again');
+    answer = () => empty();
+    await interact(() => again?.click());
+    await interact(flush);
+    expect(reads).toBe(before + 1);
+    expect(mounted.container.querySelector('[role="alert"]')).toBeNull();
     answer = () => ({ wrong: true });
     await mounted.render(<Panel subject="F14" />);
     await interact(flush);

@@ -28,9 +28,14 @@ export const showsInFirstRun = (view: ToolsView): boolean =>
 export const defaultWay = (view: ToolsView): ToolWay | undefined =>
   view.nix === undefined ? undefined : !view.nix.fits ? 'system' : (view.nix.chosen ?? view.nix.way);
 
-/** A missing tool Ferretry can get in this way (a tool with only a line for a terminal is not tickable). */
+/**
+ * A tool Ferretry can get in this way (a tool with only a line for a terminal is not tickable). What Ferretry loads itself (`load`: the
+ * tunnel's program) goes by no way, and it is the one that can be ticked while it is here: a newer release of Ferretry's own copy.
+ */
 export const isTickable = (row: ToolRow, way: ToolWay | undefined): boolean =>
-  row.state === 'missing' && (way === 'nix' ? row.nixGet !== undefined : row.get !== undefined && 'command' in row.get);
+  row.load !== undefined ||
+  (row.state === 'missing' &&
+    (way === 'nix' ? row.nixGet !== undefined : row.get !== undefined && 'command' in row.get));
 
 /** What is ticked when the page opens: every required and recommended tool Ferretry can get, never an extra. */
 export const initialTicks = (view: ToolsView): readonly ToolId[] =>
@@ -95,11 +100,13 @@ export function lineOf(view: ToolsView, phase: Phase = 'idle', machine?: string)
   if (phase === 'failed') return undefined;
   const way = defaultWay(view);
   const tickable = view.tools.some(row => isTickable(row, way) && row.need !== 'extra');
-  const byHand = view.tools.some(row => row.state === 'missing' && !isTickable(row, way));
+  // A tool with neither a press nor a line (no release of the tunnel's program for this computer) says so itself, in its note.
+  const byHand = view.tools.some(row => row.state === 'missing' && row.get !== undefined && !isTickable(row, way));
   if (tickable && byHand)
     return 'Ferretry can get some of them for you. For the rest it shows one line to run in your own terminal.';
   // Nothing is said under the heading while Ferretry can get them: the list says it all.
-  if (tickable) return undefined;
+  // Only extras are left and Ferretry can get them (most computers have no tunnel program): there is no line to paste.
+  if (tickable || !byHand) return undefined;
   if (view.manager === 'none')
     return 'Ferretry does not know which package manager this computer uses. Install these yourself, then press Check again.';
   return `Open a terminal on ${machine ?? 'this computer'} and paste this line, then press Check again.`;
@@ -112,7 +119,7 @@ export const FAILED_WITH_LINE_WORDS = 'It did not install. Its line under Do it 
 /** Tool names in running text: the first letter small, except a brand ("Google Chrome"); joined with commas. */
 export function sentenceNames(names: readonly string[]): string {
   return names
-    .map(name => (name.startsWith('Google ') ? name : `${name.charAt(0).toLowerCase()}${name.slice(1)}`))
+    .map(name => (/^(?:Google|Cloudflare) /u.test(name) ? name : `${name.charAt(0).toLowerCase()}${name.slice(1)}`))
     .join(', ');
 }
 
@@ -125,7 +132,7 @@ export const JOB_WORDS: Readonly<Record<JobTool['state'], string>> = {
 
 /**
  * The rows of the ONE list, in the page's order: every tool that is here (it says "Installed", no tick) and every missing one Ferretry can
- * get (a tick). `extras` picks the extras (gh, jq), which stand in one closed line apart; a missing tool only a terminal line can get is
+ * get (a tick). `extras` picks the extras (jq), which stand in one closed line apart; a missing tool only a terminal line can get is
  * not in it (it has its own line below).
  */
 export const listedRows = (
@@ -134,6 +141,10 @@ export const listedRows = (
   way: ToolWay | undefined = defaultWay(view),
 ): readonly ToolRow[] =>
   view.tools.filter(row => (row.need === 'extra') === extras && (row.state === 'present' || isTickable(row, way)));
+
+/** What a row says of a newer release of Ferretry's own copy. */
+export const updateWords = (load: { readonly version: string; readonly sizeMb: number }): string =>
+  `Update to ${load.version} · from Cloudflare · ${load.sizeMb} MB · used at the tunnel’s next start`;
 
 /** Where a tool comes from, in a word or two, said on its row: Chrome from Google's own source, the rest from the way chosen. */
 export function sourceOf(view: ToolsView, row: ToolRow, viaNix: boolean): string {
@@ -182,17 +193,28 @@ export function whatRuns(
   const rows = view.tools.filter(row => isTickable(row, way) && ticked.includes(row.id));
   if (rows.length === 0) return undefined;
   // The way `nix` runs the daemon's Nix text (fixed lines before and after, empty where Nix is there already) and each row's own Nix line.
+  // What Ferretry loads itself runs no line at all: its address stands with the sources, and the fixed lines are only shown around others.
+  const loaded = rows.flatMap(row =>
+    row.load === undefined
+      ? []
+      : [
+          `${row.id} ${row.load.version} from ${row.load.url} (${row.load.sizeMb} MB; size and SHA-256 are checked), into Ferretry’s own folder`,
+        ],
+  );
   if (way === 'nix' && view.nix !== undefined) {
     const nix = view.nix;
     const own = rows.flatMap(row => (row.nixGet === undefined ? [] : [row.nixGet]));
     return {
-      from: own.flatMap(get => get.from),
-      lines: [...nix.prelude, ...own.map(get => get.command), ...nix.end].join('\n'),
+      from: [...own.flatMap(get => get.from), ...loaded],
+      lines: own.length === 0 ? '' : [...nix.prelude, ...own.map(get => get.command), ...nix.end].join('\n'),
     };
   }
   const commands = rows.flatMap(row => (row.get !== undefined && 'command' in row.get ? [row.get.command] : []));
   const from = rows.flatMap(row => (row.get !== undefined && 'command' in row.get ? row.get.from : []));
-  return { from, lines: [...view.prelude, ...commands, ...view.end].join('\n') };
+  return {
+    from: [...from, ...loaded],
+    lines: commands.length === 0 ? '' : [...view.prelude, ...commands, ...view.end].join('\n'),
+  };
 }
 
 /**
@@ -201,6 +223,8 @@ export function whatRuns(
  */
 export function needsPassword(view: ToolsView, ids: readonly ToolId[], way: ToolWay | undefined): boolean {
   if (view.password === undefined) return false;
+  // What Ferretry loads itself is the person's own: it never asks for a password.
+  if (view.tools.every(row => !ids.includes(row.id) || row.load !== undefined)) return false;
   if (way !== 'nix' || view.nix === undefined) return true;
   return view.nix.prelude.length > 0 || view.tools.some(row => ids.includes(row.id) && row.nixGet?.root === true);
 }

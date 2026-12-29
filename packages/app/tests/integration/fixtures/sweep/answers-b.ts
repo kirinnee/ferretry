@@ -56,7 +56,7 @@ const limits = {
 
 // ─── updates ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
-// The model feed (Settings › This machine › Updates & models): fresh, last read 25 minutes ago, nothing refused.
+// The model feed (Settings › This machine › Model list): fresh, last read 25 minutes ago, nothing refused.
 // Times are relative to the page's clock, because the panel says how long ago the last read was.
 const ago = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
 const feed = {
@@ -427,6 +427,25 @@ const layouts = {
   current: { layout: 'default', theme: 'default' },
 };
 
+// The archived ferrets (Settings › This machine › Old ferrets): one kept, one that only its id is left of, and no yes yet.
+const oldFerrets = {
+  ferrets: [
+    {
+      id: 'mxko2u9z-10000000',
+      name: 'zelda',
+      title: 'Mend the garden gate and paint it green',
+      folder: 'work/garden',
+      endedAt: '2026-10-03T18:00:00.000Z',
+      kept: true,
+    },
+    { id: 'mxko2u9z-10000001', endedAt: '2026-10-05T18:00:00.000Z', kept: false },
+  ],
+  total: 2,
+  kept: 1,
+  deleteAfterMs: 30 * 86_400_000,
+  begins: 'asks',
+};
+
 // ─── the routes ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const READS: Readonly<Record<string, unknown>> = {
@@ -434,6 +453,7 @@ const READS: Readonly<Record<string, unknown>> = {
   '/v1/cgroups/config': limits,
   '/v1/daemon/update': update,
   '/v1/feed': feed,
+  '/v1/archived-ferrets': oldFerrets,
   '/v1/browser/state': browserState,
   '/v1/pack': pack,
   '/v1/gc': tidy,

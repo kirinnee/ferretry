@@ -11,7 +11,7 @@
 export const PLANNING_SKILL_NAME = 'ferretry-planning';
 
 /** The one line a launch's instructions carry: it points at the skill and does not repeat it. */
-export const PLANNING_SKILL_INSTRUCTION = 'Before you plan, split or start work, read the ferretry-planning skill.';
+export const PLANNING_SKILL_INSTRUCTION = 'Before you split work or start helpers, read the ferretry-planning skill.';
 
 /** The section headers, in order: a test pins that each is in the text. */
 export const PLANNING_SKILL_SECTIONS = [
@@ -32,14 +32,14 @@ export const PLANNING_SKILL_TEXT = `---
 name: ${PLANNING_SKILL_NAME}
 description: >-
   How to plan, split and schedule work for speed.
-  Use it before you plan work, split a task, start helpers,
-  take a new intent or ask, choose how much to run in parallel,
+  Use it before you split a task, start helpers,
+  choose how much to run in parallel,
   build a merge train or pick a test strategy.
 ---
 
 # Plan work for speed
 
-A tiny job needs none of this.
+A plain question and a tiny job need none of this.
 
 **The answer:** split the work into one-agent units, start every unit whose waits are done at once, and keep each proof cheap.
 
@@ -50,7 +50,8 @@ One agent owns one unit. Units that share no file run side by side. Finished uni
 Nothing joins the work path unshaped. Triage it before you split it.
 
 - Say what is asked, in one line.
-- Say what is unknown. Unknowns become a discovery step, not a guess.
+- Say what is unknown. Something unknown that changes the work is a Discovery task first, never a guess.
+- A Discovery changes nothing. It ends with an answer and the next tasks, and each of them is triaged too.
 - Name the smallest proof that shows the ask is met.
 - Ask the owner only what a person must decide. Pick the recommended answer for the rest and say which one you picked.
 
@@ -139,6 +140,7 @@ Example: a new ask edits the parser that unit B is changing. The list says B mus
 Board keeps your task, its stage and its notes.
 
 - \`fy task show <task id>\` reads a task. \`fy board status\` says whether the board is on.
+- \`fy task triage <task id>\` comes first. \`fy task answer <task id>\` ends a Discovery and makes the next tasks.
 - \`fy task note\` records a unit, its waits and its files on the task, where the next reader finds them.
 - Board's own unit, train and join commands are still to come.
 - Until they ship, do sections 2, 6 and 7 by hand. Write the result in the task's notes.

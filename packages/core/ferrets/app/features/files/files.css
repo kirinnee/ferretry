@@ -781,96 +781,23 @@ button.kt-fs-row:active {
   pointer-events: none;
 }
 
+/* The diff itself is the app's (`styles/diff.css`); here only what stands over it. */
 .kt-fs-diff {
-  min-width: max-content;
-  padding-block: var(--kt-code-pad-y);
+  min-width: 0;
+}
+
+.kt-fs-diff-bar {
+  display: flex;
+  padding: var(--gap-sm) var(--gap-md);
+  border-bottom: var(--stroke) solid var(--border-soft);
+}
+
+.kt-fs-diff-note {
+  padding: 2px 8px;
+  color: var(--muted);
   font-family: var(--font-mono);
   font-size: var(--code-font-size);
-  line-height: var(--kt-code-leading);
-}
-
-.kt-fs-diff-line {
-  display: flex;
-  min-width: 100%;
-  align-items: baseline;
-  background: var(--code-bg);
-  color: var(--code-fg);
-  white-space: pre;
-}
-
-/* `--muted`, NOT `--faint`: the gutter is text, so it owes 4.5:1 against every
-   background it lands on — and a line number lands on the ADD/DEL tint, not on
-   the plain code surface. Measured (contrast-audit resolution, all 14 themes):
-   `faint` on `--ok-bg`/`--err-bg` bottoms out at 4.26:1 in the Studio family,
-   `muted` at 4.93:1. */
-.kt-fs-gutter {
-  box-sizing: content-box;
-  flex: 0 0 auto;
-  min-width: calc(var(--kt-fs-digits, 4) * 1ch);
-  padding-inline: 2px;
-  color: var(--diff-num);
-  text-align: end;
-  user-select: none;
-}
-
-.kt-fs-gutter:first-child {
-  padding-inline-start: var(--kt-code-pad-start);
-}
-
-/* Unchanged rows sit on the code ground: their numbers use the comment colour, which holds 4.5:1 there in every palette. */
-.kt-fs-diff-line[data-kind='ctx'] .kt-fs-gutter {
-  color: var(--syn-comment);
-}
-
-.kt-fs-sign {
-  flex: 0 0 auto;
-  width: 2ch;
-  padding-inline-start: var(--gap-sm);
-  text-align: center;
-  user-select: none;
-}
-
-.kt-fs-diff-text {
-  flex: 1 1 auto;
-  padding-inline: var(--gap-xs) var(--kt-code-pad-end);
-  tab-size: 2;
-}
-
-/* A hunk header or a note has no gutters: its text starts where the numbers would. */
-.kt-fs-diff-text:first-child {
-  padding-inline-start: var(--kt-code-pad-start);
-}
-
-.kt-fs-diff-line[data-kind='add'] {
-  background: var(--diff-add-bg);
-  color: var(--diff-fg);
-}
-
-.kt-fs-diff-line[data-kind='add'] .kt-fs-sign {
-  color: var(--diff-add-sign);
-  font-weight: var(--weight-strong);
-}
-
-.kt-fs-diff-line[data-kind='del'] {
-  background: var(--diff-del-bg);
-  color: var(--diff-fg);
-}
-
-.kt-fs-diff-line[data-kind='del'] .kt-fs-sign {
-  color: var(--diff-del-sign);
-  font-weight: var(--weight-strong);
-}
-
-.kt-fs-diff-line[data-kind='hunk'] {
-  border-block: var(--stroke) solid var(--border-soft);
-  background: var(--surface-2);
-  color: var(--muted);
-}
-
-.kt-fs-diff-line[data-kind='meta'],
-.kt-fs-diff-line[data-kind='nonl'] {
-  background: var(--surface);
-  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 /* ---- rendered markdown ---------------------------------------------------

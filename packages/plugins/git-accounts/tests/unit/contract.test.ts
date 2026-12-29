@@ -5,6 +5,7 @@ import {
   GitAccountIdSchema,
   gitAccountIdOf,
   GitHostUserIdSchema,
+  GitPlacementSchema,
   GitProviderSchema,
   GitAccountListSchema,
   GitAccountRemovedSchema,
@@ -143,7 +144,10 @@ describe('git-accounts contract', () => {
   });
 
   test('the config default names the GitHub app under providers.github; a changed client id is held for the owner', () => {
-    expect(GitAccountsConfigSchema.parse({})).toEqual({ providers: { github: { clientId: GITHUB_DEVICE_CLIENT_ID } } });
+    expect(GitAccountsConfigSchema.parse({})).toEqual({
+      providers: { github: { clientId: GITHUB_DEVICE_CLIENT_ID } },
+      acts: {},
+    });
     const changed = GitAccountsConfigSchema.parse({ providers: { github: { clientId: 'Ov23other' } } });
     expect(gitAccountsLoosens(undefined, changed)).toHaveLength(1);
     expect(gitAccountsLoosens(undefined, GitAccountsConfigSchema.parse({}))).toEqual([]);
@@ -210,22 +214,35 @@ describe('git-accounts manifest', () => {
   const byKey = new Map<string, (typeof manifest.actions.routes)[number]>(
     manifest.actions.routes.map(route => [route.key, route]),
   );
-  test('declares the twenty routes, each governed by an existing capability (no new one)', () => {
+  test('declares its routes, each governed by an existing capability (no new one)', () => {
     expect([...byKey.keys()].sort()).toEqual([
       'DELETE /v1/git-accounts/:id',
       'DELETE /v1/git-accounts/:id/keys/:purpose',
+      'DELETE /v1/git-accounts/:id/repositories/copy/:job',
+      'DELETE /v1/git-accounts/gh-leaves/:ask',
       'DELETE /v1/git-accounts/merge-grants/:ferret',
       'GET /v1/git-accounts',
       'GET /v1/git-accounts/:id/backup',
       'GET /v1/git-accounts/:id/backup/restore',
+      'GET /v1/git-accounts/:id/repositories',
+      'GET /v1/git-accounts/:id/repositories/copy-state/:project',
       'GET /v1/git-accounts/:provider/device/:flowId',
+      'GET /v1/git-accounts/gh-acts',
+      'GET /v1/git-accounts/gh-leaves',
+      'GET /v1/git-accounts/gh-program',
       'GET /v1/git-accounts/merge-consent/:project',
       'GET /v1/git-accounts/merge-grants',
       'GET /v1/git-accounts/project-keys',
+      'PATCH /v1/git-accounts/gh-acts',
       'POST /v1/git-accounts/:id/backup/restore',
       'POST /v1/git-accounts/:id/keys',
+      'POST /v1/git-accounts/:id/repositories/copy',
+      'POST /v1/git-accounts/:id/repositories/placement',
+      'POST /v1/git-accounts/:id/repositories/refresh',
+      'POST /v1/git-accounts/:id/repositories/search',
       'POST /v1/git-accounts/:provider/device',
       'POST /v1/git-accounts/:provider/token',
+      'POST /v1/git-accounts/gh-program',
       'POST /v1/git-accounts/gh/run',
       'POST /v1/git-accounts/ssh/ask',
       'POST /v1/git-accounts/ssh/check',
@@ -240,6 +257,18 @@ describe('git-accounts manifest', () => {
       byKey.get('POST /v1/git-accounts/gh/run')?.caller,
     ]).toEqual(['use', 'any']);
     expect(byKey.get('GET /v1/git-accounts')?.capability?.axis).toBe('use');
+    // What stands allowed for a while: a person's to read and to take back.
+    for (const key of ['GET /v1/git-accounts/gh-leaves', 'DELETE /v1/git-accounts/gh-leaves/:ask'])
+      expect([byKey.get(key)?.capability?.axis, byKey.get(key)?.caller]).toEqual(['use', 'person']);
+    // The page "GitHub": both are a person's; the press is configure (a ferret and a warden are refused before the body is read).
+    expect([
+      byKey.get('GET /v1/git-accounts/gh-acts')?.capability?.axis,
+      byKey.get('GET /v1/git-accounts/gh-acts')?.caller,
+    ]).toEqual(['use', 'person']);
+    expect([
+      byKey.get('PATCH /v1/git-accounts/gh-acts')?.capability?.axis,
+      byKey.get('PATCH /v1/git-accounts/gh-acts')?.caller,
+    ]).toEqual(['configure', 'person']);
     for (const key of [
       'DELETE /v1/git-accounts/:id',
       'DELETE /v1/git-accounts/:id/keys/:purpose',
@@ -299,6 +328,9 @@ describe('git-accounts manifest', () => {
       'api.github.com',
       '*.actions.githubusercontent.com',
       '*.blob.core.windows.net',
+      // Ferretry's own gh: the two file hosts of GitHub's release page.
+      'release-assets.githubusercontent.com',
+      'objects.githubusercontent.com',
     ]);
     expect(manifest.privacy?.private).toEqual([
       'tokens.json',
@@ -306,6 +338,7 @@ describe('git-accounts manifest', () => {
       'merge-claims',
       'merge-requests',
       'merge-grants',
+      'gh-asks',
     ]);
     expect(Object.keys(manifest.permissions ?? {}).sort()).toEqual([
       'checkDirectory',
@@ -316,14 +349,32 @@ describe('git-accounts manifest', () => {
       'setMode',
       'spawn',
       'which',
+      'writePins',
     ]);
     // `fy gh-doctor` reads these NAMES from a pane to warn about them; no value is ever printed, and no `FY_*` is among them.
+    // The first two say where the home and the temp folder are, for a `--body-file` (cli/own-file.ts).
     expect(manifest.permissions?.cliEnvReads).toEqual([
+      'HOME',
+      'TMPDIR',
       'PATH',
       'GH_CONFIG_DIR',
       'GH_TOKEN',
       'GITHUB_TOKEN',
       'GH_ENTERPRISE_TOKEN',
     ]);
+  });
+});
+
+describe('the placement answer', () => {
+  const answer = (taken: string[]) => ({
+    base: '/home/anna/work',
+    mode: 'own-folder',
+    facts: { taken, inProject: [], onComputer: [] },
+    rows: [],
+    key: { present: false, linked: false },
+  });
+  test('a folder name of the longest length a disk allows (255) is a name, one more is not', () => {
+    expect(GitPlacementSchema.safeParse(answer(['a'.repeat(255)])).success).toBe(true);
+    expect(GitPlacementSchema.safeParse(answer(['a'.repeat(256)])).success).toBe(false);
   });
 });

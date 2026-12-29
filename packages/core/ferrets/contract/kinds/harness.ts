@@ -18,6 +18,7 @@ import type {
 } from './runner.ts';
 import type { HarnessRuntimeDescriptor } from './runtime-descriptor.ts';
 import type { ChannelKind } from '../tail/send.ts';
+import type { HarnessBackground } from './harness-background.ts';
 
 // ─── harness (§4.3) ───────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -250,6 +251,11 @@ export type HarnessTailRecord =
       readonly at?: Instant;
       readonly model?: string;
       readonly reasoningEffort?: string;
+      /**
+       * A level SET in the pane by the harness's own command, as the harness confirmed it: never the level of a turn, which a skill, a
+       * mode or a word in a message can name too. `auto`: back to the model's own.
+       */
+      readonly setEffort?: string;
       readonly serviceTier?: string;
     }
   | {
@@ -347,12 +353,9 @@ export interface HarnessFacts {
   readonly transcriptFormat: TranscriptFormatId;
   /** The key of this harness's half in a model catalog file (`claude`, `codex`): the catalog side's name for it. */
   readonly catalogHalf: string;
-  /**
-   * The conversation-history pool the harness writes its conversations to, as the conversation lease names it (`claude`,
-   * `codex`). Absent: the harness has no pool the daemon can name, so a ferret on it launches nothing that can be leased.
-   */
+  /** The history pool the harness writes to, as the conversation lease names it (`claude`, `codex`). Absent: none the daemon can name, so nothing is leased. */
   readonly historyPool?: string;
-  /** Whether the harness's pane footer reports background terminals (only Codex's does). Absent: it does not, and none is counted. */
+  /** Whether the pane footer reports background terminals (only Codex's does). Absent: none is counted. */
   readonly paneReportsBackgroundTerminals?: boolean;
   /**
    * The protocol this harness can be talked to over, and what was MEASURED of it. Absent: the harness offers none (Claude
@@ -451,7 +454,7 @@ export type HarnessLaunchSettings =
   | { readonly kind: 'unknown' };
 
 /** The value of `harnesses:<key>` (§4.3). */
-export interface Harness {
+export interface Harness extends HarnessBackground {
   /** Registered native reader, also used when adopting a persisted pane after a restart. */
   readonly screenReader?: HarnessScreenReader;
   readonly key: HarnessKey;
@@ -544,6 +547,13 @@ export interface Harness {
    * id, a file too large to copy, or a harness whose pool is off. Absent: the harness cannot hold a copy.
    */
   importConversation?(input: ConversationImport): Promise<Result<void, { readonly reason: string }>>;
+  /**
+   * Additive (a start that continues a past conversation was refused before anything was written): takes back the pool copy
+   * {@link importConversation} made of this conversation, so the next try copies the owner's file as it is then. Only a copy THIS
+   * daemon made since its boot, that no launch has resumed and nobody has written since; any other name in the pool stays, and
+   * the owner's original is never touched. Absent: the copy stays.
+   */
+  takeBackImport?(harnessConversation: string): Promise<void>;
   /**
    * Additive (codex-resume-id): the conversation this ferret's LAST launch is PROVED to have written, for a harness that
    * names its own conversation after launch (Codex), so Ferrets can record it and a later resume names it. Proved means

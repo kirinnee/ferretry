@@ -28,6 +28,8 @@ import {
   type CarrierDialer,
   CONTROL_UNREACHABLE,
   DaemonIdSchema,
+  HEARTBEAT_REQUEST,
+  HEARTBEAT_RESPONSE,
   isCarrierDrop,
   PAIRING_CLEARED_REASON,
   PREFERENCE_CHANGED_REASON,
@@ -45,6 +47,9 @@ import {
   WEBRTC_GATHER_CAP_MS,
 } from '../../contract/index.ts';
 import { type BrowserSocket, createBrowserRelayDial, type RelayCarrierSocket } from '../adapters/browser-relay-dial.ts';
+import { DIRECT_BLOCKED, opensFromHere } from '../lib/direct-address.ts';
+import { rendezvousRefusal } from '../lib/rendezvous-refusal.ts';
+import { Ascent, type LookOutcome } from './ascent.ts';
 import {
   type IntroducerLock,
   type IntroducerRequest,
@@ -165,6 +170,28 @@ const TUNNEL_LOOKUP_TIMEOUT_MS = 10_000;
  * leg is abandoned (and the walk moves on to the relay) at the latest then; ICE's own 8 s sentence usually comes first.
  */
 const WEBRTC_LEG_DEADLINE_MS = WEBRTC_GATHER_CAP_MS + WEBRTC_CONNECT_DEADLINE_MS + DIRECT_SESSION_DEADLINE_MS;
+/** How long a better way may take to say `ready` and answer one ping before it counts as none. */
+export const BETTER_WAY_ANSWERS_MS = 5_000;
+/** A way whose own answer takes longer than this is never moved to: a line that slow ends WebRTC, and a session opened anew on it takes minutes. */
+const TOO_SLOW_TO_MOVE_MS = 1_000;
+/**
+ * Whether a way that answered one ping in `ms` is worth the move from a relay whose last round trip was `relayMs`: not when it takes
+ * seconds, whatever the relay needs, and not when it is clearly slower than the relay. Nothing known about the relay speaks for the move.
+ */
+const worthMoving = (ms: number, relayMs: number | undefined): boolean =>
+  ms <= TOO_SLOW_TO_MOVE_MS && (relayMs === undefined || ms <= 1.5 * relayMs + 100);
+/** Sessions still on the relay this long after the page moved are asked once more to follow. */
+export const STRAGGLERS_MS = 30_000;
+/** Said when WebRTC opened a channel and the machine said nothing on it. */
+const WEBRTC_SILENT = 'the peer-to-peer connection opened and the machine did not answer on it';
+/** Said when WebRTC answered, and not soon enough to be worth the move. */
+const WEBRTC_SLOWER = 'the peer-to-peer connection answered, and too slowly to move to';
+/** What the panel says after a page moved from a relay to the machine's tunnel. */
+const MOVED_TO_TUNNEL =
+  'Connected over Cloudflare tunnel — it answered while a relay carried this page, so the page moved.';
+/** What a socket that was only asked whether it answers is closed with. */
+const ONLY_ASKED = 'this was only a question whether it answers';
+
 /** Said when WebRTC has no introducer to signal through. */
 const NO_WEBRTC_INTRODUCER = 'no carrier can introduce WebRTC to this machine';
 
@@ -237,7 +264,9 @@ export interface CarrierRouterDependencies extends CarrierSocketDependencies {
    * This browser's WebRTC dialer (R677). Absent where the browser has no `RTCPeerConnection`: WebRTC is then passed
    * over untried, and the choice says so.
    */
-  readonly webrtc?: Pick<WebRtcDialer, 'dial' | 'release'>;
+  readonly webrtc?: Pick<WebRtcDialer, 'busy' | 'dial' | 'release' | 'standing'>;
+  /** Whether somebody looks at the page; absent: always. A page in the background looks for no better way. */
+  readonly seen?: () => boolean;
   /**
    * One request about how this device reaches a machine, over the introducers (the control lane): the tunnel lookup
    * and WebRTC's signalling. `undefined` while no half of Connections holds a client for that machine; the same function
@@ -311,6 +340,15 @@ function pairedDirect(daemon: PairedDaemon): ConnectionMethod | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
+/**
+ * Every address of the machine itself, for "Direct only": the ones it published, or else the one in this device's pairing. That
+ * last one is tried although nothing proves that this device ever reached it, because the person asked for exactly that.
+ */
+export function directAddresses(daemon: PairedDaemon): readonly string[] {
+  const published = daemonCarriers(daemon).flatMap(method => (method.kind === 'direct' ? [method.daemonUrl] : []));
+  return published.length > 0 ? published : [daemon.address];
+}
+
 /** A winner the daemon's republished set can never name, and so is not withdrawn by omitting it. */
 const outlivesRepublish = (method: ConnectionMethod): boolean => method.kind === 'direct' || method.kind === 'webrtc';
 
@@ -351,12 +389,6 @@ const untriedProbe = (method: ConnectionMethod, detail: string): ConnectionProbe
   untried: true,
 });
 
-/** How long an unanswered offer is not repeated while other sessions to the machine are alive. */
-const OFFER_AGAIN_MS = 30_000;
-
-/** Said when WebRTC is passed over because its last offer got no answer. */
-const WEBRTC_UNINTRODUCED = 'the machine did not answer the last WebRTC offer';
-
 /** One walk's preference, and — when the preference leaves nothing to try — why. */
 interface WalkPlan {
   readonly preference: CarrierPreference;
@@ -367,10 +399,6 @@ interface WalkPlan {
   relayUndetermined?: boolean;
   /** This walk's tunnel is followed by a relay, so the page's race decides what carries it (§15). */
   raceable?: boolean;
-  /** WebRTC was passed over untried on this walk, because the machine did not answer the last offer. */
-  passedOver?: boolean;
-  /** {@link CarrierRouter.#offersLost} when this walk began. */
-  offersLost?: number;
   /** The race this walk is running for its machine, until it commits or gives up. */
   leads?: RaceFlight;
   /** When it was let through to dial. */
@@ -410,9 +438,12 @@ interface RaceFlight {
  */
 const withWebRtcFallbackReason = (chosen: ConnectionChoice & { readonly ok: true }): ConnectionChoice => {
   const missed = chosen.passedOver.find(skip => skip.method.kind === 'webrtc' && skip.untried !== true);
-  if (missed === undefined || chosen.method.kind === 'direct' || chosen.method.kind === 'webrtc') return chosen;
-  return { ...chosen, fallbackReason: missed.detail };
+  return missed === undefined ? chosen : notFaster(chosen, missed.detail);
 };
+
+/** The carrier in use, with why WebRTC is not: said only of one that WebRTC would be better than. */
+const notFaster = (chosen: CarriedChoice, why: string): CarriedChoice =>
+  chosen.method.kind === 'direct' || chosen.method.kind === 'webrtc' ? chosen : { ...chosen, fallbackReason: why };
 
 const choiceFor = (probes: readonly ConnectionProbe[], plan: WalkPlan): ConnectionChoice => {
   const chosen = chooseConnection(probes);
@@ -422,7 +453,7 @@ const choiceFor = (probes: readonly ConnectionProbe[], plan: WalkPlan): Connecti
   const passedOver: readonly ConnectionSkip[] = chosen.passedOver;
   // Nobody chose Relay here, so it is not called "Relay only": the sentence must not claim a choice that was not made.
   const label = plan.fallsBackToPairedDirect ? 'Relay' : CARRIER_PREFERENCE_LABEL[plan.preference];
-  return { ok: false, reason: `${label} — ${plan.why}.`, passedOver };
+  return { ok: false, reason: `${label} — ${plan.why.replace(/\.$/u, '')}.`, passedOver };
 };
 
 const HOSTED_ONLY_CODES: ReadonlySet<number> = new Set([
@@ -544,6 +575,9 @@ interface LiveSession {
   readonly choice: ConnectionChoice;
   /** Its place among the page's accepted sessions. */
   readonly order: number;
+  readonly method: ConnectionMethod;
+  /** Tells whoever holds it that the page has moved: it opens its next one there and ends this one when it is done. */
+  readonly move: () => void;
 }
 
 /** One tunnel lookup: when it was asked, and what it found — a tunnel, or nothing. */
@@ -558,12 +592,8 @@ interface CarrierEntry {
   choice: ConnectionChoice | undefined;
   /** The choice is the paired direct address standing in for an unreachable relay (never a remembered winner). */
   fellBack: boolean;
-  /**
-   * The choice is a relay taken only because no offer reached the machine, so WebRTC was never really tried: it carries
-   * this moment, and is not what the page chose. The next walk begins at WebRTC again. Kept as a winner it would hold
-   * every session of every open page on the relay, whose places for one machine are fewer than two pages need.
-   */
-  passedOver: boolean;
+  /** The relay Auto moved off: dialled first, and at once, when WebRTC falls. */
+  ground?: ConnectionMethod | undefined;
   /** Which line the fallback is told with while {@link fellBack}. */
   fellBackLine: string;
   /**
@@ -605,21 +635,10 @@ export class CarrierRouter {
   #accepted = 0;
   /** Per machine: the newest one's count. */
   readonly #newest = new Map<string, number>();
-  /**
-   * Machines whose last WebRTC offer got no answer. Under Auto the walk passes WebRTC over until a session to the machine
-   * is accepted again: the offer rides the carriers the walk dials anyway, and each one costs a second relay arrival,
-   * refused ones included, so a page that keeps asking an absent machine would spend the relay's window by itself.
-   * Holds when the offer failed: while other sessions are alive it was not the machine that was away (a relay with no
-   * place left, say), so it is asked again after {@link OFFER_AGAIN_MS}.
-   */
-  readonly #unintroduced = new Map<string, number>();
-  /** How many offers to each machine got no answer: a walk whose count moved has not really tried WebRTC. */
-  readonly #offersLost = new Map<string, number>();
-  /**
-   * Machines whose last offer had nobody to ask through ({@link NobodyToAskError}), and who that was. The machine was not
-   * asked, so this is no lost offer: what carries instead is the page's choice, until there is somebody else to ask through.
-   */
-  readonly #unasked = new Map<string, { readonly through: IntroducerRequest | undefined }>();
+  /** When Auto looks for a better way than the relay a page opened on, and that it moves there once. */
+  readonly #ascent: Ascent;
+  /** The machines a page is on a relay to under Auto, as the walk that carried it held them. */
+  readonly #climbing = new Map<string, PairedDaemon>();
   /** Machines whose tunnel was looked at beside a silent relay: when, and whether one look opened (then it was the last). */
   readonly #looks = new Map<string, { at: number; opened: boolean }>();
   readonly #listeners = new Set<() => void>();
@@ -650,6 +669,16 @@ export class CarrierRouter {
     this.#dial = createBrowserRelayDial({ openSocket: deps.openSocket, after: deps.after });
     this.#gate = deps.outages === undefined ? undefined : new OutageGate(deps.outages, deps.after, deps.now);
     this.#places = new ProvingPlaces(deps);
+    this.#ascent = new Ascent({
+      now: deps.now,
+      after: deps.after,
+      seen: () => deps.seen?.() !== false,
+      wanted: daemonId => this.#wantsBetter(daemonId),
+      look: (daemonId, signal) => this.#lookForBetter(daemonId, signal),
+      move: (daemonId, to) => this.#moveUp(daemonId, to),
+      homeAnswers: (daemonId, ms, signal) => this.#homeAnswers(daemonId, ms, signal),
+      leave: daemonId => this.#moveBack(daemonId),
+    });
     this.#labelled = deps.hostedRelay().then(
       url => {
         this.#hostedLabel = url;
@@ -688,7 +717,9 @@ export class CarrierRouter {
       },
       // Confirmed: the chosen carrier can be introduced again, so the very next request is its own.
       answered: (method, path, status) => {
-        if (method === 'POST' && path === '/v1/unlock' && status >= 200 && status < 300) lock?.confirmed();
+        if (method !== 'POST' || path !== '/v1/unlock' || status < 200 || status >= 300) return;
+        lock?.confirmed();
+        this.#ascent.again(daemonId);
       },
     };
   }
@@ -709,6 +740,21 @@ export class CarrierRouter {
    */
   checkLiveness(): void {
     for (const entry of this.#entries.values()) entry.generation.checkLiveness();
+  }
+
+  /** Somebody looks at the page again: a better way than the relay is looked for by a page that is seen, and by no other. */
+  shown(): void {
+    this.#ascent.shown();
+  }
+
+  /** The device is on another network: every WebRTC path of the one before is gone, and a better way is looked for anew. */
+  networkChanged(): void {
+    for (const daemonId of this.#entries.keys()) this.#ascent.anew(daemonId);
+  }
+
+  /** A ping on every held session, with the time its own link always has: a new guess about the line's speed is no new line. */
+  askForLife(): void {
+    for (const entry of this.#entries.values()) entry.generation.askForLife();
   }
 
   /**
@@ -767,7 +813,6 @@ export class CarrierRouter {
       published: entry.published,
       choice: undefined,
       fellBack: false,
-      passedOver: false,
       fellBackLine: RELAY_FALLBACK_LINE,
       live: new Set(),
       generation: new Generation(),
@@ -798,28 +843,184 @@ export class CarrierRouter {
     this.#announce();
   }
 
-  #lostOffers(daemonId: string): number {
-    return this.#offersLost.get(daemonId) ?? 0;
+  /** Whether Auto's page for this machine is on a relay, and there is something better to look for. */
+  #wantsBetter(daemonId: string): boolean {
+    const daemon = this.#climbing.get(daemonId);
+    const entry = this.#entries.get(daemonId);
+    if (daemon === undefined || entry === undefined || this.#preference(daemonId) !== 'auto') return false;
+    if (entry.live.size === 0 || entry.choice?.ok !== true || entry.choice.method.kind !== 'relay') return false;
+    // It has just been told to go to the tunnel, and its first session there is on its way.
+    if (this.#sticky.get(daemonId)?.method.kind === 'tunnel') return false;
+    return this.deps.webrtc !== undefined || this.#tunnelOf(daemon) !== undefined;
   }
 
-  /** Whether WebRTC is still passed over for this machine: its last offer got no answer, and nothing since says it would. */
-  #offerUnanswered(daemonId: string, entry: CarrierEntry): boolean {
-    const failedAt = this.#unintroduced.get(daemonId);
-    if (failedAt === undefined) return false;
-    return entry.live.size === 0 || this.deps.now() - failedAt < OFFER_AGAIN_MS;
+  #tunnelOf(daemon: PairedDaemon): ConnectionMethod | undefined {
+    return daemonCarriers(this.#stored(daemon)).find(method => method.kind === 'tunnel');
   }
 
-  /** Whether the last offer had nobody to ask through and there is somebody new since: WebRTC was never really tried. */
-  #askable(daemonId: string): boolean {
-    const unasked = this.#unasked.get(daemonId);
-    return unasked !== undefined && this.deps.introduce?.(daemonId) !== unasked.through;
+  /**
+   * ONE LOOK FOR A BETTER WAY, beside the relay that carries: the machine's tunnel, and where it has none (or that one says
+   * nothing) WebRTC. A way counts only once the machine itself said `ready` on it and answered a ping, soon enough to be worth it ({@link worthMoving}). Nothing of any
+   * session crosses it yet, and why WebRTC did not come is told beside the relay's name.
+   */
+  async #lookForBetter(daemonId: string, signal: AbortSignal): Promise<LookOutcome> {
+    const daemon = this.#climbing.get(daemonId);
+    if (daemon === undefined) return 'nothing';
+    const tunnel = this.#tunnelOf(daemon);
+    const url = tunnel === undefined ? null : carrierSocketUrl(tunnel, daemonId);
+    const worth = (ms: number): boolean => worthMoving(ms, this.deps.machineRtt?.last(daemonId));
+    const overTunnel = url === null ? undefined : await this.#answers(this.#dial(url), signal);
+    if (overTunnel !== undefined && worth(overTunnel)) return 'tunnel';
+    const dialer = this.deps.webrtc;
+    if (dialer === undefined || signal.aborted) return 'nothing';
+    // Asked before the browser gathers anything: a page may have no client of Connections yet.
+    if (this.deps.introduce?.(daemonId) === undefined) return 'nobody';
+    try {
+      const socket = await dialer.dial({ daemon: { daemonId }, request: this.#offer(daemonId), signal });
+      const overWebRtc = await this.#answers(socket, signal);
+      if (overWebRtc !== undefined && worth(overWebRtc)) return 'webrtc';
+      throw new Error(overWebRtc === undefined ? WEBRTC_SILENT : WEBRTC_SLOWER);
+    } catch (error) {
+      if (signal.aborted) return 'nothing';
+      // A terminal or a call may still be on the connection this page left for being slow: it ends with the last of them.
+      if (!this.#carriedByWebRtc(daemonId)) dialer.release(daemonId);
+      this.#sayWhyNot(daemonId, error instanceof Error ? error.message : String(error));
+      return 'nothing';
+    }
+  }
+
+  /**
+   * Whether the machine speaks on this socket: its `ready` and its answer to one ping, within `withinMs`. How
+   * long that answer took, or `undefined` when it does not.
+   */
+  #answers(
+    socket: RelayCarrierSocket,
+    signal: AbortSignal,
+    withinMs = BETTER_WAY_ANSWERS_MS,
+  ): Promise<number | undefined> {
+    return new Promise<number | undefined>(resolve => {
+      let over = false;
+      let ready = false;
+      let askedAt = 0;
+      let took: number | undefined;
+      const settle = (answers: number | undefined): void => {
+        if (over) return;
+        over = true;
+        signal.removeEventListener('abort', abandoned);
+        socket.close(1000, ONLY_ASKED);
+        resolve(answers);
+      };
+      const abandoned = (): void => settle(undefined);
+      signal.addEventListener('abort', abandoned);
+      this.deps.after(withinMs, () => settle(undefined));
+      socket.onOpen = () => {
+        askedAt = this.deps.now();
+        socket.sendText(HEARTBEAT_REQUEST);
+      };
+      socket.onText = text => {
+        if (text === HEARTBEAT_RESPONSE) took ??= this.deps.now() - askedAt;
+        if (ready && took !== undefined) settle(took);
+      };
+      socket.onBinary = bytes => {
+        if (rendezvousRefusal(bytes) !== undefined) settle(undefined);
+        ready = true;
+        if (took !== undefined) settle(took);
+      };
+      socket.onClose = () => settle(undefined);
+    });
+  }
+
+  /** The relay goes on carrying, and its line says why nothing faster does. */
+  #sayWhyNot(daemonId: string, why: string): void {
+    const entry = this.#entries.get(daemonId);
+    const choice = entry?.choice;
+    if (entry === undefined || choice?.ok !== true || choice.method.kind !== 'relay') return;
+    if (choice.fallbackReason === why) return;
+    entry.choice = notFaster(choice, why);
+    const sticky = this.#sticky.get(daemonId);
+    if (sticky !== undefined && sameCarrier(sticky.method, choice.method))
+      this.#sticky.set(daemonId, { ...sticky, choice: notFaster(sticky.choice, why) });
+    this.#announce();
+  }
+
+  /**
+   * THE MOVE. Every new session is dialled over the better way from here on. The ones on the relay are told: whoever holds
+   * one opens its next one first and ends the old one when nothing is under way on it. A session nobody can move without a
+   * cut (a terminal, a call) stays where it is until it ends.
+   */
+  #moveUp(daemonId: string, to: 'webrtc' | 'tunnel'): void {
+    const daemon = this.#climbing.get(daemonId);
+    const entry = this.#entries.get(daemonId);
+    if (daemon === undefined || entry?.choice?.ok !== true) return;
+    entry.ground = entry.choice.method;
+    if (to === 'tunnel') {
+      const method = this.#tunnelOf(daemon);
+      if (method === undefined) return;
+      this.#sticky.set(daemonId, {
+        method,
+        choice: { ok: true, method, reason: MOVED_TO_TUNNEL, passedOver: [] },
+      });
+    }
+    this.#tellRelayed(daemonId, entry);
+    this.deps.after(STRAGGLERS_MS, () => this.#tellRelayed(daemonId, entry));
+  }
+
+  /** Whether the relay this page moved off speaks now, and no later than WebRTC does. It gets the time every relay session has. */
+  async #homeAnswers(daemonId: string, webRtcMs: number, signal: AbortSignal): Promise<boolean> {
+    const home = this.#entries.get(daemonId)?.ground;
+    const url = home === undefined ? null : carrierSocketUrl(home, daemonId);
+    if (url === null) return false;
+    const took = await this.#answers(this.#dial(url), signal, RELAY_SESSION_DEADLINE_MS);
+    return took !== undefined && took <= 1.5 * webRtcMs + 100;
+  }
+
+  /**
+   * THE WAY BACK, while WebRTC still carries: new sessions are dialled over the relay again, and the ones on WebRTC are told, so
+   * each opens its next one there before it ends. Waiting for WebRTC to die would leave the page with nothing while a slow line
+   * opens a new connection.
+   */
+  #moveBack(daemonId: string): void {
+    const entry = this.#entries.get(daemonId);
+    if (entry === undefined || this.#preference(daemonId) !== 'auto') return;
+    const tell = (): void => {
+      if (this.#holding(daemonId, entry.generation) === undefined || this.#ascent.onWebRtc(daemonId)) return;
+      for (const session of [...entry.live]) if (session.method.kind === 'webrtc') session.move();
+    };
+    tell();
+    this.deps.after(STRAGGLERS_MS, tell);
+  }
+
+  #carriedByWebRtc(daemonId: string): boolean {
+    return [...(this.#entries.get(daemonId)?.live ?? [])].some(session => session.method.kind === 'webrtc');
+  }
+
+  /** The last session on a connection this page has left is over: so is the connection. A look that found it uses it, and ends it itself. */
+  #letGo(daemonId: string): void {
+    if (this.#preference(daemonId) !== 'auto' || this.#ascent.onWebRtc(daemonId) || this.#ascent.looking(daemonId))
+      return;
+    if (!this.#carriedByWebRtc(daemonId)) this.deps.webrtc?.release(daemonId);
+  }
+
+  #tellRelayed(daemonId: string, entry: CarrierEntry): void {
+    if (this.#holding(daemonId, entry.generation) === undefined) return;
+    const better = this.#webRtcStands(daemonId) || this.#sticky.get(daemonId)?.method.kind === 'tunnel';
+    if (!better || this.#preference(daemonId) !== 'auto') return;
+    for (const session of [...entry.live]) if (session.method.kind === 'relay') session.move();
+  }
+
+  /** Whether this page is on WebRTC under Auto and the connection is up; one that is not has fallen, and that is counted. */
+  #webRtcStands(daemonId: string): boolean {
+    if (!this.#ascent.onWebRtc(daemonId)) return false;
+    if (this.deps.webrtc?.standing(daemonId) === true) return true;
+    this.#ascent.fell(daemonId);
+    return false;
   }
 
   /** Nothing the page learned about which carrier won is kept: the next walk races again. */
   #forgetWinner(daemonId: string): void {
     this.#absent.delete(daemonId);
-    this.#unintroduced.delete(daemonId);
-    this.#unasked.delete(daemonId);
+    this.#ascent.forget(daemonId);
+    this.#climbing.delete(daemonId);
     this.#looks.delete(daemonId);
     this.#sticky.delete(daemonId);
     this.#stopped.delete(daemonId);
@@ -979,15 +1180,11 @@ export class CarrierRouter {
     return this.deps.outages?.state(daemonId).kind === 'reconnecting';
   }
 
-  /**
-   * The first session after an absence is in, over `winner`: {@link #era}, rule 2. `passedOver`: it is a relay that only
-   * stands in for WebRTC, and it is no more than that for the walks that follow.
-   */
-  #newEra(daemon: PairedDaemon, winner: ConnectionMethod, passedOver: boolean): void {
+  /** The first session after an absence is in, over `winner`: {@link #era}, rule 2. */
+  #newEra(daemon: PairedDaemon, winner: ConnectionMethod): void {
     for (const plan of [...(this.#searching.get(daemon.daemon) ?? [])]) {
       if (plan.entered !== true) continue;
       plan.leads?.settle();
-      if (passedOver) plan.passedOver = true;
       const step = this.#leg(daemon, winner, plan);
       if (step.kind === 'leg') plan.socket?.follow(step.leg);
     }
@@ -1052,7 +1249,6 @@ export class CarrierRouter {
         published,
         choice: undefined,
         fellBack: false,
-        passedOver: false,
         fellBackLine: RELAY_FALLBACK_LINE,
         live: new Set(),
         generation: new Generation(),
@@ -1084,7 +1280,7 @@ export class CarrierRouter {
       published,
       choice: kept ? chosen : standingIn.at(-1)?.choice,
       fellBack: (current.fellBack && kept) || standingIn.length > 0,
-      passedOver: current.passedOver && kept,
+      ground: current.ground,
       fellBackLine: standingIn.at(-1)?.line ?? current.fellBackLine,
       live: current.live,
       generation: current.generation,
@@ -1107,34 +1303,23 @@ export class CarrierRouter {
       deadlineMs: WEBRTC_LEG_DEADLINE_MS,
       open: () => {
         const abort = new AbortController();
-        const request: IntroducerRequest = async (path, init) => {
-          const era = this.#eraOf(daemon.daemon);
-          // Looked up per offer: the dialer keeps the request of its first attempt for later ones, and a page's first
-          // walk may run before Connections has a client.
-          const through = this.deps.introduce?.(daemon.daemon);
-          try {
-            if (through === undefined) throw new NobodyToAskError(NO_WEBRTC_INTRODUCER);
-            const answer = await through(path, init);
-            this.#unasked.delete(daemon.daemon);
-            return answer;
-          } catch (error) {
-            if (error instanceof NobodyToAskError) {
-              this.#unasked.set(daemon.daemon, { through });
-              throw error;
-            }
-            this.#unasked.delete(daemon.daemon);
-            // The offer's OWN signal, for the same reason.
-            if (init?.signal?.aborted !== true) {
-              if (era === this.#eraOf(daemon.daemon)) this.#unintroduced.set(daemon.daemon, this.deps.now());
-              this.#offersLost.set(daemon.daemon, this.#lostOffers(daemon.daemon) + 1);
-            }
-            throw error;
-          }
-        };
+        const request = this.#offer(daemon.daemon);
         return deferredSocket(dialer.dial({ daemon: { daemonId: daemon.daemon }, request, signal: abort.signal }), () =>
           abort.abort(),
         );
       },
+    };
+  }
+
+  /**
+   * How an offer to this machine is sent. Who to ask through is looked up per offer: the dialer keeps the request of its first
+   * attempt for later ones, and a page's first walk may run before Connections has a client.
+   */
+  #offer(daemonId: string): IntroducerRequest {
+    return async (path, init) => {
+      const through = this.deps.introduce?.(daemonId);
+      if (through === undefined) throw new NobodyToAskError(NO_WEBRTC_INTRODUCER);
+      return await through(path, init);
     };
   }
 
@@ -1253,7 +1438,11 @@ export class CarrierRouter {
     // A direct address standing in for an unreachable relay is never the remembered winner: the relay is tried first
     // again, so the walk flips back the moment it answers. In a raced walk the tunnel and the relay are the page's
     // sticky winner's to decide, not the last choice's.
-    const remembered = entry.choice?.ok === true && !entry.fellBack ? entry.choice.method : undefined;
+    const said = entry.choice?.ok === true && !entry.fellBack ? entry.choice.method : undefined;
+    // Auto never waits for WebRTC: it is dialled only while it stands. Once it fell, the relay it moved off is dialled at once.
+    const auto = plan.preference === 'auto';
+    const stands = auto && this.#webRtcStands(daemon.daemon);
+    const remembered = auto && (said === undefined || said.kind === 'webrtc') ? (entry.ground ?? undefined) : said;
     const winner = raceable && remembered !== undefined && racesAgainstTheRelay(remembered) ? undefined : remembered;
     // The relays the walk would dial, resolved once: the published ones (labelled from the directory's answer, so awaited
     // here and only here — see #hostedLabel) or else the hosted fallback; `plan.why` says when there are none.
@@ -1275,29 +1464,14 @@ export class CarrierRouter {
         plan.relayUndetermined = (await this.deps.relayUndetermined?.()) === true;
         return [];
       })());
-    // A relay that carried because nobody could ask for WebRTC only stood in, now that somebody can.
-    if (plan.preference === 'auto' && this.#askable(daemon.daemon)) {
-      if (this.#sticky.get(daemon.daemon)?.method.kind === 'relay') this.#sticky.delete(daemon.daemon);
-      if (remembered?.kind === 'relay') entry.passedOver = true;
-    }
     // The page's winner of the race, tried first and alone: the race is not run again while it stands.
     const sticky = raceable ? await this.#stickyWinner(daemon, authored, relayMethods) : undefined;
-    // Under Auto something follows WebRTC; under "WebRTC only" the offer is the only way back, so it is always sent.
-    const unintroduced = plan.preference === 'auto' && this.#offerUnanswered(daemon.daemon, entry);
-    plan.passedOver = unintroduced;
-    plan.offersLost = this.#lostOffers(daemon.daemon);
-    // The relay that stood in for an untried WebRTC is not the winner: WebRTC is, and is tried before anything else.
-    const standsInForWebRtc = entry.passedOver && remembered !== undefined && !unintroduced;
-    const chosen = sticky?.method ?? (standsInForWebRtc ? WEBRTC : winner);
-    const first = unintroduced && chosen?.kind === 'webrtc' ? undefined : chosen;
+    if (stands) yield this.#leg(daemon, WEBRTC, plan);
+    const first = sticky?.method ?? winner;
     if (first !== undefined) yield this.#leg(daemon, first, plan);
     for (const kind of order) {
       if (kind === 'webrtc') {
         if (this.deps.webrtc === undefined) plan.why = WEBRTC_UNAVAILABLE;
-        if (unintroduced) {
-          yield { kind: 'untried', method: WEBRTC, detail: WEBRTC_UNINTRODUCED };
-          continue;
-        }
         if (first === undefined || !sameCarrier(WEBRTC, first)) yield this.#leg(daemon, WEBRTC, plan);
         continue;
       }
@@ -1309,6 +1483,15 @@ export class CarrierRouter {
       if (kind === 'relay') {
         for (const method of await relayMethods())
           if (first === undefined || !sameCarrier(method, first)) yield this.#leg(daemon, method, plan);
+        continue;
+      }
+      if (plan.preference === 'direct') {
+        const open = directAddresses(daemon).filter(address => opensFromHere(address));
+        if (open.length === 0) plan.why = DIRECT_BLOCKED;
+        for (const daemonUrl of open) {
+          const method: ConnectionMethod = { kind: 'direct', daemonUrl };
+          if (first === undefined || !sameCarrier(method, first)) yield this.#leg(daemon, method, plan);
+        }
         continue;
       }
       const ofKind = authored.filter(method => method.kind === kind);
@@ -1548,7 +1731,10 @@ export class CarrierRouter {
     /** The stopped carrier was the remembered winner: forget it, so this walk and the next start from the top. */
     const forget = (entry: CarrierEntry | undefined, method: ConnectionMethod): void => {
       if (!decides) return;
+      if (entry?.ground !== undefined && sameCarrier(entry.ground, method)) entry.ground = undefined;
       if (entry?.choice?.ok !== true || !sameCarrier(entry.choice.method, method)) return;
+      // One channel that would not open is not the end of a connection that carries the page's other sessions.
+      if (method.kind === 'webrtc' && this.#webRtcStands(daemonId)) return;
       entry.choice = undefined;
       // A direct session that ended does not make the relay answer: the line stays until the relay carries a session or
       // a walk finds nothing at all to carry (`exhausted`), so it does not flicker with every session that closes.
@@ -1610,20 +1796,10 @@ export class CarrierRouter {
           return undefined;
         }
         const speaking = speaks(plan.era);
+        const socket = plan.socket;
         // Before a new era begins: what failed in the absence that ends now is why this session is on its carrier.
         const passed = told(failure => speaks(failure.era));
         const wasAway = this.#isAway(daemonId);
-        // Reached, so the next offer may be answered — unless it was lost on this very walk: the machine was there for it.
-        const offerLost = plan.offersLost !== undefined && plan.offersLost !== this.#lostOffers(daemonId);
-        const lostAt = this.#unintroduced.get(daemonId);
-        // Lost while the machine was there: it waits out its half minute, whoever else gets in on another carrier.
-        const waits =
-          !wasAway &&
-          entry.live.size > 0 &&
-          method.kind !== 'webrtc' &&
-          lostAt !== undefined &&
-          this.deps.now() - lostAt < OFFER_AGAIN_MS;
-        if (!offerLost && !waits) this.#unintroduced.delete(daemonId);
         this.deps.health?.answered(daemonId);
         this.deps.drops?.reconnected(daemonId);
         if (!decides) return undefined;
@@ -1662,13 +1838,9 @@ export class CarrierRouter {
         const standsIn = plan.fallsBackToPairedDirect && method.kind === 'direct' && !noRelayOffered;
         const line = plan.relayUndetermined === true ? RELAY_UNDETERMINED_LINE : RELAY_FALLBACK_LINE;
         const answered = choiceFor([...passed, carrierProbe(method, { kind: 'answered', status: 101 })], plan);
-        // A tunnel is worth keeping whatever was passed over; a relay's few places for one machine are not.
-        const passedOver =
-          (plan.passedOver === true || offerLost || (plan.preference === 'auto' && this.#askable(daemonId))) &&
-          method.kind === 'relay';
         // The first race on the page decides, and every later walk shows what it decided (the walks waiting on it go on).
         const chosen =
-          plan.raceable === true && answered.ok && racesAgainstTheRelay(method) && !passedOver
+          plan.raceable === true && answered.ok && racesAgainstTheRelay(method)
             ? this.#won(daemonId, method, answered, speaking || endsAbsence || giveWay)
             : answered;
         plan.leads?.settle();
@@ -1681,9 +1853,18 @@ export class CarrierRouter {
           line,
           choice: standsIn && chosen.ok ? { ...chosen, reason: line } : chosen,
           order: this.#accepted,
+          method,
+          move: () => socket?.move(),
         };
         accepted = session;
         entry.live.add(session);
+        // Auto's page left the relay, or WebRTC fell: this session is the first on what the connection is from now on.
+        const was = plan.preference === 'auto' && entry.choice?.ok === true ? entry.choice.method.kind : undefined;
+        const moved =
+          was === 'relay'
+            ? method.kind === 'webrtc' ||
+              (method.kind === 'tunnel' && this.#sticky.get(daemonId)?.method.kind === 'tunnel')
+            : was === 'webrtc' && method.kind !== 'webrtc' && !this.#webRtcStands(daemonId);
         if (session.standsIn) {
           // A session on the paired direct address is live: the connection says so, whatever else carries.
           entry.choice = session.choice;
@@ -1693,21 +1874,20 @@ export class CarrierRouter {
         } else if (![...entry.live].some(live => live.standsIn)) {
           // Initial sessions may walk concurrently; once one has a winner, that is the connection's fact — except that
           // a relay answering again takes the place of a direct address that stood in for it and has since ended.
-          if (!(entry.choice?.ok === true && !entry.fellBack) || (entry.passedOver && !passedOver)) {
+          if (!(entry.choice?.ok === true && !entry.fellBack) || moved) {
             entry.choice = session.choice;
             entry.fellBack = false;
-            entry.passedOver = passedOver;
             this.#announce();
           }
         }
         if (endsAbsence) {
           const won = this.#sticky.get(daemonId)?.method;
           const kept = entry.choice?.ok === true ? entry.choice.method : undefined;
-          this.#newEra(
-            daemon,
-            won ?? kept ?? method,
-            won === undefined && (kept === undefined ? passedOver : entry.passedOver),
-          );
+          this.#newEra(daemon, won ?? kept ?? method);
+        }
+        if (plan.preference === 'auto' && method.kind === 'relay') {
+          this.#climbing.set(daemonId, daemon);
+          this.#ascent.consider(daemonId);
         }
         // Otherwise a relay session came up while another lane still sends direct: the disclosure stays until that
         // lane (or stream) ends, because the connection is not fully back on the relay.
@@ -1783,12 +1963,16 @@ export class CarrierRouter {
       dropped: (
         method: ConnectionMethod,
         end: Parameters<NonNullable<CarrierRouterDependencies['drops']>['dropped']>[3],
-      ) => this.deps.drops?.dropped(daemonId, method.kind, 'requests', end),
+      ) => {
+        this.deps.drops?.dropped(daemonId, method.kind, 'requests', end);
+      },
       rtt: (method: ConnectionMethod, ms: number) => {
         this.deps.rtt?.(ms);
         if (decides)
           this.deps.stats?.ponged(daemonId, method.kind, ms, method.kind === 'relay' ? method.relayUrl : undefined);
         this.deps.machineRtt?.record(daemonId, ms);
+        if (method.kind === 'webrtc')
+          this.#ascent.answered(daemonId, ms, this.deps.webrtc?.busy(daemonId, ms) === true);
       },
       pinged: (method: ConnectionMethod) => {
         if (decides)
@@ -1841,6 +2025,7 @@ export class CarrierRouter {
    */
   #sessionEnded(daemonId: string, generation: Generation, live: Set<LiveSession>, session: LiveSession): void {
     live.delete(session);
+    if (session.method.kind === 'webrtc') this.#letGo(daemonId);
     if (!session.standsIn) return;
     const entry = this.#holding(daemonId, generation);
     if (entry === undefined || [...live].some(other => other.standsIn)) return;

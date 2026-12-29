@@ -7,7 +7,8 @@ import { type ReferenceSurface, ReferenceSurfaceProvider } from '@ferretry/app';
 import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import { resolve } from 'node:path';
 import type { ReactNode } from 'react';
-import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
+import { HypermediaProse, ProvidedProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
+import { FEW } from '../../../../app/render/diagram-door.tsx';
 import { fixture, inShell } from './surface-fixture.tsx';
 
 const FENCE = '`'.repeat(3);
@@ -153,12 +154,21 @@ describe('a mermaid part is drawn by our renderer', () => {
 
 describe('only the strict entry of Durian reaches the app', () => {
   /**
-   * `durian-hypermedia/react` (the full entry) draws mermaid in the page with DOMPurify and an HTML-string sink, which the
-   * page's Trusted Types policy refuses. The app imports the core, the strict entry and the stylesheet, and nothing else:
+   * `durian-markdown/react` (the full entry) brings every part Durian has, with the libraries each loads. The app imports the core, the
+   * strict entry, the stylesheet and the one list of parts the builds cut down to ours (`partList` in `vite-durian.ts`), and nothing else:
    * a new import of any other entry is this test failing, and a review.
    */
-  const ALLOWED = new Set(['durian-hypermedia', 'durian-hypermedia/react/strict', 'durian-hypermedia/styles.css']);
-  const SPECIFIER = /(?:from|import\()\s*['"](durian-hypermedia[^'"]*)['"]/gu;
+  const ALLOWED = new Set([
+    'durian-markdown',
+    'durian-markdown/react/parts',
+    'durian-markdown/react/strict',
+    'durian-markdown/styles.css',
+    // The diff viewer's lazy chunk (`app/hypermedia/md-diff.tsx`): the model, the view, and its own sheet.
+    'durian-markdown/diff',
+    'durian-markdown/diff/view',
+    'durian-markdown/diff-styles.css',
+  ]);
+  const SPECIFIER = /(?:from|import\()\s*['"](durian-markdown[^'"]*)['"]/gu;
   const roots = ['app', 'tests'].map(folder => resolve(import.meta.dir, '../../../..', folder));
   const sourcesOf = (folder: string): string[] =>
     [...new Bun.Glob('**/*.{ts,tsx}').scanSync({ cwd: folder, absolute: true })].filter(
@@ -174,5 +184,169 @@ describe('only the strict entry of Durian reaches the app', () => {
           if (!ALLOWED.has(match[1] ?? '')) bad.push(`${path.split('/plugins/conversation/')[1]}: ${match[1]}`);
       }
     expect(bad).toEqual([]);
+  });
+});
+
+// A page that does NOT ask for illustrations is drawn with no door (`WorkProse` removes `fences`): this is the surface it has, and
+// what `fy agenda guide` says such text shows as plain text stands on these rows. A page that asks is the describe at the end.
+describe('a surface with no door draws no diagram, chart, picture or HTML', () => {
+  const noDoor = (): ReferenceSurface => {
+    const { fences: _door, ...rest } = surfaceWith([]);
+    return rest;
+  };
+
+  it('shows a mermaid fence as its source, never as a diagram', async () => {
+    const { container, unmount } = await draw(fence('mermaid', 'flowchart LR', '  A --> B'), noDoor());
+    expect(container.querySelector('[data-fy-render-type]')).toBeNull();
+    expect(must(container.querySelector('.fy-hm-mermaid-source code'), 'the source').textContent).toContain('A --> B');
+    await unmount();
+  });
+
+  it('shows an fy-render chart, a chart fence and an animation fence as code', async () => {
+    const text = [
+      fence('fy-render', 'type: chart', 'alt: costs', '---', '{kind: bar}'),
+      fence('chart', 'kind: bar'),
+      fence('animation', 'box a "a"', '@step One', '@step Two'),
+    ].join('\n\n');
+    const { container, unmount } = await draw(text, noDoor());
+    expect(container.querySelector('[data-fy-render-type]')).toBeNull();
+    expect(container.querySelector('canvas, svg[data-chart]')).toBeNull();
+    expect(container.textContent).toContain('type: chart');
+    expect(container.textContent).toContain('kind: bar');
+    await unmount();
+  });
+
+  it('shows a Markdown image as its words and raw HTML as text', async () => {
+    const { container, unmount } = await draw(
+      '![a pie](https://example.com/p.png)\n\n<b>bold</b> <script>1</script>',
+      noDoor(),
+    );
+    expect(container.querySelector('img, b, script')).toBeNull();
+    expect(container.textContent).toContain('a pie');
+    expect(container.textContent).toContain('<b>');
+    await unmount();
+  });
+});
+
+// A page that asks (`illustrations`) is lent the narrower door by Conversation's view: a diagram draws there, and every other
+// kind of page keeps it as code (the rows above).
+describe('a page that asks to draw illustrations', () => {
+  const noDoor = (): ReferenceSurface => {
+    const { fences: _door, ...rest } = surfaceWith([]);
+    return rest;
+  };
+  const page = async (text: string, illustrations: boolean) => {
+    const tree = inShell(
+      <ReferenceSurfaceProvider surface={noDoor()}>
+        <ProvidedProse text={text} {...(illustrations ? { illustrations } : {})} />
+      </ReferenceSurfaceProvider>,
+    ) as ReactNode;
+    const mounted = await mount(tree as never);
+    await interact(() => Promise.resolve());
+    return mounted;
+  };
+  const diagram = fence('mermaid', 'flowchart LR', '  A --> B');
+  const picture = fence('fy-render', 'type: image', 'alt: tracker', 'src: https://example.com/p.png', '---');
+
+  it('draws a mermaid fence through the page door', async () => {
+    const { container, unmount } = await page(diagram, true);
+    expect(container.querySelector('.fy-hm-mermaid-source')).toBeNull();
+    expect(container.querySelector('[data-fy-render-type="mermaid"]')).not.toBeNull();
+    await unmount();
+  });
+
+  const strange = async (text: string, illustrations: true | 'diagrams', strangers = true) => {
+    const tree = inShell(
+      <ReferenceSurfaceProvider surface={noDoor()}>
+        <ProvidedProse
+          illustrations={illustrations}
+          {...(strangers ? { strangers: { standIn: <em>by itself</em> } } : {})}
+          text={text}
+        />
+      </ReferenceSurfaceProvider>,
+    ) as ReactNode;
+    const mounted = await mount(tree as never);
+    await interact(() => Promise.resolve());
+    return mounted;
+  };
+
+  it('keeps it as source in a text of strangers, also when the page asks', async () => {
+    const { container, unmount } = await strange(diagram, true);
+    expect(container.querySelector('.fy-hm-mermaid-source code')).not.toBeNull();
+    expect(container.querySelector('[data-fy-render-type]')).toBeNull();
+    await unmount();
+  });
+
+  it('draws a few of the diagrams of such texts by itself, over all of them, and each one more when it is asked for', async () => {
+    const many = Array.from({ length: FEW }, (_, at) => fence('mermaid', 'flowchart LR', `  A${at} --> B`)).join(
+      '\n\n',
+    );
+    const drawn = (root: Element) => root.querySelectorAll('[data-fy-render-type="mermaid"]').length;
+    const first = await strange(many, 'diagrams');
+    expect([drawn(first.container), first.container.querySelector('[data-diagram-waits]')]).toEqual([FEW, null]);
+    const second = await strange(`${diagram}\n\n${diagram}`, 'diagrams', false);
+    expect(drawn(second.container)).toBe(0);
+    expect(second.container.querySelector('[data-diagram-waits="diagram"] code')?.textContent).toContain('A --> B');
+    // The picture comes where it was pressed.
+    expect(second.container.querySelector('[data-diagram-waits]')?.firstElementChild?.tagName).toBe('BUTTON');
+    await interact(() => (second.container.querySelector('[data-diagram-waits] button') as HTMLButtonElement).click());
+    expect([drawn(second.container), second.container.querySelectorAll('[data-diagram-waits]').length]).toEqual([1, 1]);
+    await second.unmount();
+    await first.unmount();
+    // The places are free again.
+    const third = await strange(diagram, 'diagrams');
+    expect(drawn(third.container)).toBe(1);
+    await third.unmount();
+  });
+
+  it('draws a diagram and a chart, and nothing else, in a text that anybody may have written', async () => {
+    const chart = fence(
+      'fy-render',
+      'type: chart',
+      'alt: a bar',
+      '---',
+      '{kind: bar, x: [a], series: [{name: s, data: [1]}]}',
+    );
+    const others = [
+      fence('fy-render', 'type: svg', 'alt: a box', '---', '<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>'),
+      fence('fy-render', 'type: html', 'alt: a button', '---', '<b>Approve</b>'),
+      fence(
+        'fy-render',
+        'type: lottie',
+        'alt: moves',
+        '---',
+        '{"v":"5.7.0","fr":30,"ip":0,"op":30,"w":10,"h":10,"layers":[]}',
+      ),
+      picture,
+    ];
+    for (const strangers of [true, false]) {
+      for (const [text, type] of [
+        [diagram, 'mermaid'],
+        [chart, 'chart'],
+      ] as const) {
+        const { container, unmount } = await strange(text, 'diagrams', strangers);
+        expect(container.querySelector('[data-fy-render-type]')?.getAttribute('data-fy-render-type')).toBe(type);
+        await unmount();
+      }
+      for (const text of others) {
+        const { container, unmount } = await strange(text, 'diagrams', strangers);
+        expect(container.querySelector('[data-fy-render-type], img')).toBeNull();
+        expect(container.textContent).toContain('type: ');
+        await unmount();
+      }
+    }
+  });
+
+  it('keeps a mermaid fence as source on a page that did not ask', async () => {
+    const { container, unmount } = await page(diagram, false);
+    expect(container.querySelector('.fy-hm-mermaid-source code')).not.toBeNull();
+    await unmount();
+  });
+
+  it('keeps a picture named by an https address as code even when it asks', async () => {
+    const { container, unmount } = await page(picture, true);
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.textContent).toContain('src: https://example.com/p.png');
+    await unmount();
   });
 });

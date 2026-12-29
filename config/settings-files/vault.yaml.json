@@ -1,0 +1,22 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "secretEnvironment": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "default": {},
+        "propertyNames": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "type": "string"
+        },
+        "type": "object"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "vault.yaml",
+  "x-kind": "file"
+}

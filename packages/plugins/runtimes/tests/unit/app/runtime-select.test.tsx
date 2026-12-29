@@ -322,4 +322,47 @@ describe('RuntimeSelect words (O12 S2)', () => {
     window.history.pushState({}, '', '/');
     await view.unmount();
   });
+
+  it('when no runtime is ready at all (the first day) says what to do and offers ONE button to the sign-in', async () => {
+    window.history.pushState({}, '', '/d/box/new');
+    const state: Harness = { value: '', chosen: null };
+    const store = new AccountPickerStore({
+      catalog: async () => ({
+        accounts: [pickerAccount({ wrapper: 'claude-a', available: false, unavailableReason: 'Needs sign-in' })],
+      }),
+      health: async () => ({ health: new Map(), error: null }),
+      checkHealth: async () => ({ health: new Map(), error: null }),
+    });
+    const element = (
+      <RuntimeSelect
+        store={store}
+        client={client}
+        now={NOW}
+        usage={[]}
+        usageError={null}
+        value={state.value}
+        onValueChange={next => {
+          state.value = next;
+        }}
+        onChosen={() => undefined}
+        noAccounts={<p data-none="">No runtimes</p>}
+        fallbackId="fb"
+        fallbackPlaceholder="runtime"
+        tiles
+      />
+    );
+    const view = await mount(element);
+    await settle();
+    await view.render(element);
+    await settle();
+    const line = must(view.container.querySelector('[data-runtime-none-can-start]'), 'the line');
+    expect(line.textContent).toContain('No runtime is ready yet. Sign in to one to start a ferret.');
+    const buttons = line.querySelectorAll('button[data-runtime-set-up]');
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]?.textContent).toBe('Sign in');
+    await interact(async () => (buttons[0] as HTMLElement).click());
+    expect(window.location.pathname).toBe('/d/box/settings/runtimes/runtimes');
+    window.history.pushState({}, '', '/');
+    await view.unmount();
+  });
 });

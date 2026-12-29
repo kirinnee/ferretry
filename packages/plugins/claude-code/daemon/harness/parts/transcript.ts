@@ -311,7 +311,10 @@ export async function replyTurn(core: ClaudeCore, ferret: FerretId): Promise<Rep
       ? read
       : await core.deps.redaction.read(async scope => {
           const fronts: string[] = [];
-          for (const reply of recent) fronts.push(await scope.text(reply.slice(0, REPLY_FRONT_CHARS)));
+          for (const reply of recent) {
+            const masked = scope.textAsync === undefined ? scope.text(reply) : await scope.textAsync(reply);
+            fronts.push(masked.slice(0, REPLY_FRONT_CHARS));
+          }
           return { ...read, recent: fronts, newest: read.newest === undefined ? undefined : fronts.at(-1) };
         });
   held.delete(ferret);

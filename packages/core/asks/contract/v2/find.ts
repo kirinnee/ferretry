@@ -78,6 +78,8 @@ export const AskRowSchema = z.strictObject({
   snoozedUntil: z.string().optional(),
   about: AskAboutSchema,
   from: z.string().max(128).optional(),
+  /** The ferret in whose chat an ask of the program ABOUT A TASK stands. It gives no right: who may answer goes by `from`. */
+  chat: z.string().min(1).max(128).optional(),
   raisedBy: RaisedBySchema,
   /**
    * The caller that raised it: a plugin id, or a ferret id (what the store's raiser column holds; the actor a transport
@@ -103,6 +105,8 @@ export const AskRowSchema = z.strictObject({
     .optional(),
   /** Present only on an agenda item whose round is a Got it: `first` on one never answered, `again` on one that came back after an answer. */
   gotIt: z.enum(['first', 'again']).optional(),
+  /** Present only on an item a yes waits on (a spec to approve): how many. They are read and pressed on the item (`hung.ts`), and are no rows of their own. */
+  acts: z.number().int().positive().optional(),
   /** Present (`true`) only on a notice that only tells: nothing to do and nothing to press (`toldFlag`). Absent: an open one waits for a Got it. */
   told: z.literal(true).optional(),
   /** Present only on an open notice: the version of its words, which a look or a press names, so new words are never taken for the old ones. */
@@ -157,6 +161,8 @@ export const AskFullSchema = AskRowSchema.extend({
   closedAt: z.string().optional(),
   /** Why a closed ask closed without an answer: the raiser's reason, or `dismissed` for the owner's own clear. */
   closeReason: CloseReasonSchema.optional(),
+  /** The words its closer wrote with the reason (a closed ask only; what a page says beside "Closed"): one sentence. Absent when it wrote none. */
+  closeNote: z.string().min(1).max(2_048).optional(),
   answer: z.unknown().optional(),
   /**
    * Who answered it (an answered ask): `host`, `device:<holder>`, or the lead's ferret id. A reader that acts only on the
@@ -164,7 +170,7 @@ export const AskFullSchema = AskRowSchema.extend({
    */
   answeredBy: z.string().min(1).max(256).optional(),
   /**
-   * What the item says about its answer's delivery (an answered ask only): its OWN newest line after the latest answer ("<name> is stopped, so your
+   * What the item says about its answer's delivery (an ask that was answered, also once it is archived): its OWN newest line after the latest answer ("<name> is stopped, so your
    * answer waits ...", "... has your answer now.", the gone line, the not-confirmed line). Derived from the item's messages when it is read, never
    * stored; absent for an ordinary answer, so a page draws nothing more than "Answered".
    */

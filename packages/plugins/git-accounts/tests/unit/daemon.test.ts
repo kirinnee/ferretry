@@ -449,7 +449,12 @@ describe('listing, removing and the port', () => {
       'jobLog',
       'knownHostsFile',
       'list',
+      'lookSetting',
       'mergePull',
+      'mergeReviewed',
+      'mergedAtGithub',
+      'mergedByPerson',
+      'picture',
       'recordKeys',
       'run',
     ]);
@@ -580,7 +585,12 @@ describe('listing, removing and the port', () => {
       return { exitCode: 0, signal: null, stdout: `as ${FAKE_TOKEN}`, stderr: `bad ${FAKE_TOKEN} and ${FAKE_TOKEN}` };
     });
     const port = host.provided(GitAccountsPort);
-    const result = await port.run('github-4242' as never, { program: 'gh', args: ['pr', 'list'], timeoutMs: 5_000 });
+    const result = await port.run('github-4242' as never, {
+      program: 'gh',
+      forFerret: false,
+      args: ['pr', 'list'],
+      timeoutMs: 5_000,
+    });
     expect(result).toEqual({ exitCode: 0, stdout: 'as [redacted]', stderr: 'bad [redacted] and [redacted]' });
     expect(JSON.stringify(result)).not.toContain(FAKE_TOKEN);
     expect(calls).toHaveLength(1);
@@ -591,11 +601,13 @@ describe('listing, removing and the port', () => {
     expect(calls[0]?.options?.sealed).toBe(true);
     // Only gh, only a connected account.
     await expect(
-      port.run('github-4242' as never, { program: 'sh' as never, args: ['-c', 'env'] }),
+      port.run('github-4242' as never, { program: 'sh' as never, forFerret: false, args: ['-c', 'env'] }),
     ).rejects.toMatchObject({
       status: 403,
     });
-    await expect(port.run('github-9' as never, { program: 'gh', args: ['pr', 'list'] })).rejects.toMatchObject({
+    await expect(
+      port.run('github-9' as never, { program: 'gh', forFerret: false, args: ['pr', 'list'] }),
+    ).rejects.toMatchObject({
       status: 404,
     });
     expect(calls).toHaveLength(1);
@@ -642,7 +654,7 @@ describe('gh runs as an account, narrowed (review HIGH 1)', () => {
     return { ...world, calls, port: world.host.provided(GitAccountsPort) };
   }
   const run = (port: Pick<GitAccountsApi, 'run'>, args: string[]) =>
-    port.run('github-4242' as never, { program: 'gh', args });
+    port.run('github-4242' as never, { program: 'gh', forFerret: false, args });
 
   const REFUSED: readonly (readonly string[])[] = [
     ['auth', 'token'],
@@ -774,9 +786,6 @@ describe('gh runs as an account, narrowed (review HIGH 1)', () => {
     ['pr', 'view', '~/x'],
     ['pr', 'view', '--json=/etc/passwd'],
     ['pr', 'develop'],
-    ['pr', 'status'],
-    ['pr', 'ready'],
-    ['pr', 'lock'],
     ['issue', 'develop', '1'],
     ['issue', 'transfer', '1', 'o/r'],
     ['issue', 'comment', '1', '-F', 'x'],
@@ -800,8 +809,6 @@ describe('gh runs as an account, narrowed (review HIGH 1)', () => {
     ['gist', 'create'],
     ['ssh-key', 'add'],
     ['gpg-key', 'add'],
-    ['secret', 'list'],
-    ['variable', 'list'],
     [],
   ];
   for (const args of REFUSED)
@@ -880,6 +887,7 @@ describe('gh runs as an account, narrowed (review HIGH 1)', () => {
     expect(env.GH_PROMPT_DISABLED).toBe('1');
     expect([env.GH_PAGER, env.PAGER]).toEqual(['cat', 'cat']);
     expect(env.GH_NO_UPDATE_NOTIFIER).toBe('1');
+    expect(env.GH_TELEMETRY).toBe('false');
     expect(env.GH_HOST).toBe('github.com');
     const refuser = env.EDITOR as string;
     for (const name of ['GH_EDITOR', 'GIT_EDITOR', 'EDITOR', 'VISUAL', 'BROWSER', 'GH_BROWSER'])
@@ -953,7 +961,11 @@ describe('gh runs as an account, narrowed (review HIGH 1)', () => {
       stdout: `${FAKE_TOKEN} ${other} ok`,
       stderr: `${pat} gho_0123456789abcdefghij ghs_0123456789abcdefghij ghu_0123456789abcdefghij`,
     }));
-    const result = (await port.run('github-4242' as never, { program: 'gh', args: ['pr', 'list'] })) as {
+    const result = (await port.run('github-4242' as never, {
+      program: 'gh',
+      forFerret: false,
+      args: ['pr', 'list'],
+    })) as {
       stdout: string;
       stderr: string;
     };
@@ -1002,6 +1014,9 @@ describe('device codes are dropped as soon as a flow ends (review MED 3)', () =>
   class ScriptedHttp implements GithubHttp {
     answers: Array<Record<string, unknown>> = [{ error: 'authorization_pending' }];
     async logText(): Promise<never> {
+      throw new Error('not used');
+    }
+    async fileBytes(): Promise<never> {
       throw new Error('not used');
     }
     async request(request: GithubRequest): Promise<GithubResponse> {
@@ -1093,6 +1108,30 @@ describe('device codes are dropped as soon as a flow ends (review MED 3)', () =>
     advance(5_000);
     expect((await flows.poll(second.flowId)).status).toBe('done');
     expect(flows.liveDeviceCodes()).toBe(0);
+  });
+  test('a sign-in whose answer carries the renewal key and both ends keeps all of them, counted from the moment it was given', async () => {
+    const { flows, http, advance, book } = world();
+    http.answers = [
+      {
+        access_token: FAKE_TOKEN,
+        scope: 'read:user',
+        refresh_token: 'ghr_for_renewal',
+        expires_in: 28_800,
+        refresh_token_expires_in: 15_897_600,
+      },
+    ];
+    const started = await flows.start('github');
+    advance(5_000);
+    const done = await flows.poll(started.flowId);
+    expect(done.status).toBe('done');
+    const id = (done as { accountId: GitAccountId }).accountId;
+    expect(await book.credential(id)).toEqual({
+      access: FAKE_TOKEN,
+      refresh: 'ghr_for_renewal',
+      accessEndsAt: 1_005_000 + 28_800_000,
+      lifeMs: 28_800_000,
+      refreshEndsAt: 1_005_000 + 15_897_600_000,
+    });
   });
 });
 
@@ -1253,7 +1292,9 @@ describe('the failure branches of the flow and the service', () => {
     await expect(port.api('github-4242' as never, { method: 'GET', path: '/user' })).rejects.toMatchObject({
       status: 409,
     });
-    await expect(port.run('github-4242' as never, { program: 'gh', args: ['pr', 'list'] })).rejects.toMatchObject({
+    await expect(
+      port.run('github-4242' as never, { program: 'gh', forFerret: false, args: ['pr', 'list'] }),
+    ).rejects.toMatchObject({
       status: 409,
     });
     const removed = (await request('DELETE', '/v1/git-accounts/github-4242')).json<{ keysLeftOnProvider: string[] }>();

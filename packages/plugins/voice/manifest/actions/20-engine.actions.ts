@@ -35,6 +35,17 @@ export default fragment({
       guard: { none: 'a state, byte counts and one fixed sentence; no audio and no transcript' },
       naturallyIdempotent: 'a repeat finds no install running and changes nothing',
     }),
+    route('POST /v1/voice/engine/stop-words', {
+      minimum: 'operator',
+      caller: 'person',
+      capability: cap('voice', 'configure'),
+      noStore: true,
+      audit: {
+        skip: 'downloads one small pinned, hash-checked public model onto this machine; carries no secret and no audio',
+      },
+      guard: { none: 'a state, byte counts and one fixed sentence; no audio and no transcript' },
+      naturallyIdempotent: 'a repeat joins the download already running and does nothing once the files are whole',
+    }),
     route('DELETE /v1/voice/engine', {
       minimum: 'operator',
       caller: 'person',

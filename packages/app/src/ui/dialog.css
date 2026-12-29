@@ -3,10 +3,12 @@
    own surface, edge and shadow; this file owns only the geometry:
 
      - centred on both axes inside the visible box (`kt-overlay` follows the keyboard), never wider
-       than 92 vw or taller than 70 dvh;
+       than 92 vw or taller than 70 dvh (88 where something is typed);
      - height by content: a short body makes a short dialog;
      - ONE scroll container, the body, and a scroll bar only when its content overflows
        (`overflow-y: auto`, never `scroll`); never a sideways one (`overflow-x: hidden`).
+   The `left` form is a list that comes from the left edge of the view it belongs to: the screen on a phone, the column itself
+   (`data-area`, its place in `--area-*`) where that view is a column. A press anywhere beside it closes it.
    A body that holds its own scroller (a search box above a long list) takes `data-scroller="content"`:
    the body then clips and the child scrolls, so there is still exactly one. */
 
@@ -18,6 +20,28 @@
   justify-content: center;
   /* The scrim is a sibling button that fills this box; the panel sits above it. */
   isolation: isolate;
+}
+/* A window that comes by itself (`modal={false}`): the page behind stays in use, so the box lets every press through
+   and only its panel catches them; it stands low, where a thumb is, and never covers the line being typed on a phone. */
+.fy-dialog[data-modal='false'] {
+  pointer-events: none;
+  align-items: flex-end;
+  padding-bottom: calc(var(--safe-bottom, 0px) + 12px);
+}
+.fy-dialog[data-modal='false'] .fy-dialog__panel {
+  pointer-events: auto;
+}
+/* While it stands there, a page that scrolls as a whole is as much longer as the window reaches up (`use-foot-room.ts`), so a button under it
+   can be scrolled free. A page that fills the frame and scrolls inside (a chat, a list, an item) keeps its height. */
+[data-window-at-foot] .fy-frame:not([data-chat-chrome]) .fy-main:not(:has(.fy-page-fill)),
+[data-window-at-foot] .fy-overlay__body:not(:has(.fy-page-fill)) {
+  scroll-padding-block-end: calc(var(--window-foot, 0px) + 8px);
+}
+[data-window-at-foot] .fy-frame:not([data-chat-chrome]) .fy-main:not(:has(.fy-page-fill))::after,
+[data-window-at-foot] .fy-overlay__body:not(:has(.fy-page-fill))::after {
+  content: '';
+  display: block;
+  height: var(--window-foot, 0px);
 }
 .fy-dialog__scrim {
   position: absolute;
@@ -41,6 +65,10 @@
   /* A body that is a scroller must not chain to the page behind. */
   overscroll-behavior: contain;
 }
+/* A window with a box to type into is higher: what is asked, the box and the button that sends it are in sight together, also over a phone's keyboard. */
+.fy-dialog__panel:has([data-takes-value]) {
+  max-height: min(88dvh, calc(var(--app-h, 100dvh) - 16px));
+}
 /* A Request is the only surface on screen. Keep safe areas INSIDE the painted panel, with the
    header/footer outside the one scrolling body. The overlay already follows the visual keyboard box. */
 .fy-dialog[data-variant='fullscreen'] {
@@ -56,6 +84,34 @@
   border: 0;
   border-radius: 0;
   padding: var(--inset-top) var(--inset-right) var(--safe-bottom) var(--inset-left);
+}
+.fy-dialog[data-variant='left'] {
+  display: block;
+  padding: 0;
+}
+.fy-dialog[data-variant='left'] .fy-dialog__scrim {
+  background: transparent;
+}
+.fy-dialog[data-variant='left'] .fy-dialog__scrim::before,
+.fy-dialog[data-variant='left'] .fy-dialog__panel {
+  position: absolute;
+  top: var(--area-top, 0);
+  left: var(--area-left, 0);
+  height: var(--area-height, 100%);
+}
+.fy-dialog[data-variant='left'] .fy-dialog__scrim::before {
+  width: var(--area-width, 100%);
+  background: var(--scrim, rgb(0 0 0 / 0.4));
+  content: '';
+}
+.fy-dialog[data-variant='left'] .fy-dialog__panel {
+  width: min(calc(var(--area-width, 100vw) - 56px), 22rem);
+  max-height: none;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.fy-dialog[data-variant='left']:not([data-area]) .fy-dialog__panel {
+  padding: var(--inset-top) 0 var(--safe-bottom) var(--inset-left);
 }
 /* DARK: a dark panel on a near-black scrim has only its 1px edge to say where it ends, and the shared panel's decorative
    hairline (`--border`) read 1.1-2.1:1 against the scrim in six of the twelve dark palettes. The control edge
@@ -133,6 +189,14 @@
     from {
       opacity: 0;
       transform: translateY(6px);
+    }
+  }
+  .fy-dialog[data-variant='left'] .fy-dialog__panel {
+    animation-name: fy-dialog-from-left;
+  }
+  @keyframes fy-dialog-from-left {
+    from {
+      transform: translateX(-100%);
     }
   }
 }

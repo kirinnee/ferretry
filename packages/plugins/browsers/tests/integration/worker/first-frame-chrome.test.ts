@@ -284,10 +284,16 @@ describe('the live view’s first frame', () => {
     if (root) await rm(root, { recursive: true, force: true });
   });
 
-  it('shows a still page at once, again after the screen is resized, and again after it navigates; and a script’s new title reaches the daemon', async () => {
+  it('shows a still page at once, again after the screen is resized, and again after it navigates, when it takes the input that names it; and a script’s new title reaches the daemon', async () => {
     await open('/plain');
     const seen = viewer();
-    await client.startScreencast(pageId, { width: 800, height: 600 }, seen.listener);
+    const documents: number[] = [];
+    await client.startScreencast(
+      pageId,
+      { width: 800, height: 600 },
+      seen.listener,
+      document => document !== undefined && documents.push(document),
+    );
     try {
       await seen.frame(1, 'first frame');
       const before = seen.count();
@@ -296,6 +302,29 @@ describe('the live view’s first frame', () => {
       const resized = seen.count();
       await client.navigate(pageId, `http://127.0.0.1:${String(site.port)}/plain-two`);
       await seen.frame(resized + 1, 'frame after the navigation');
+      // Told of the page it joined and of the new one; a resize is no new document.
+      expect(documents).toHaveLength(2);
+      const field = context
+        .pages()
+        .find(each => each.url().endsWith('/plain-two'))
+        ?.locator('#plain');
+      await field?.focus();
+      const type = async (text: string, document?: number) =>
+        await client.dispatchInput(pageId, { kind: 'insertText', text }, document);
+      await type('old', documents[0]);
+      await type('new', documents[1]);
+      expect(await field?.inputValue()).toBe('new');
+      // A step inside the page is no new document either.
+      await field?.evaluate(() => void history.pushState({}, '', '/plain-three'));
+      await type('er', documents[1]);
+      expect(await field?.count()).toBe(1);
+      expect(
+        await context
+          .pages()
+          .find(each => each.url().endsWith('/plain-three'))
+          ?.locator('#plain')
+          .inputValue(),
+      ).toBe('newer');
     } finally {
       await client.stopScreencast(pageId, seen.listener);
       await client.closePage(pageId);

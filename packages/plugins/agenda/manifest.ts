@@ -19,9 +19,8 @@ import actions, { data, hooks, ui } from './manifest/generated/actions.ts';
  *
  * Ownership calls (skeletons-work):
  *  - The per-ferret item routes (`/v1/ferrets/:ferretId/agenda…`: raise, patch, reply, versions, conversation, seen) are
- *    ASKS', not declared here: answering is a security act (§2.2). The `fy agenda add|edit|answer|…` item verbs are v4's,
- *    word for word, and Agenda's: each speaks those Asks routes (it consumes them through `needs`) as the ferret it runs
- *    inside, and `fy ask` is the shell's own list-and-answer for the owner when Agenda is off. Agenda also keeps
+ *    ASKS', not declared here: answering is a security act (§2.2). The item verbs (`fy agenda add|put|done|…`) are
+ *    Asks' too, and `fy ask` is the shell's own list-and-answer for the owner when Agenda is off. Agenda also keeps
  *    `fy notify` (it raises a notice through the Asks port) and the owner-only views.
  *  - The push SUBSCRIPTION routes (`/v1/push/subscriptions`, `/vapid`) are ACCESS': `push.json` and `push-keys.json` are
  *    Access state (§9.2). `POST /v1/push/seen` is Agenda's (DECISIONS-1 #4: it is about an ask the owner opened). Agenda

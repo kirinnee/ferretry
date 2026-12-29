@@ -1,11 +1,12 @@
 import { afterEach, expect, test } from 'bun:test';
-import { rm } from 'node:fs/promises';
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { HeldPipe } from '../../../../contract/held-pipes.ts';
-import { HeldPipes } from '../../../../daemon/adapters/held-pipes/service.ts';
+
 import type { TmuxCommandPort } from '../../../../daemon/lib/tmux/contracts.ts';
-import { heldWorld, hostProof, realClock, Lines, type Held } from '../support/held-fixture.ts';
-import { hostSpawn, BunTmuxProcess } from '../support/host-spawn.ts';
+import { HeldFiles } from '../../../../daemon/adapters/held-pipes/files.ts';
+import { heldWorld, hostProof, Lines, type Held } from '../support/held-fixture.ts';
+import { BunTmuxProcess } from '../support/host-spawn.ts';
 import { waitFor } from '../support/wait-for.ts';
 const worlds: Held[] = [];
 const handles: HeldPipe[] = [];
@@ -19,7 +20,7 @@ async function world(...args: Parameters<typeof heldWorld>) {
   return w;
 }
 async function launched(w: Held) {
-  const r = await w.pipes.launch({ ferret: w.ferret, cwd: w.root, command: w.command() });
+  const r = await w.pipes.launch(w.spec());
   if (!r.ok) throw new Error(r.error);
   handles.push(r.value);
   return r.value;
@@ -27,21 +28,13 @@ async function launched(w: Held) {
 test('a failed lookup cannot poison the next operation on the ferret lifecycle queue', async () => {
   const w = await world();
   let lookups = 0;
-  const service = new HeldPipes(
-    hostSpawn,
-    realClock,
-    new BunTmuxProcess('tmux', w.socket),
-    w.files,
-    hostProof,
-    true,
-    undefined,
-    process.execPath,
-    async () => {
+  const service = w.service({
+    which: async () => {
       if (lookups++ === 0) throw new Error('invented lookup failure');
       return process.execPath;
     },
-  );
-  const launch = { ferret: w.ferret, cwd: w.root, command: ['lookup', w.command()[1] as string] as const };
+  });
+  const launch = w.spec(['lookup', w.command()[1] as string]);
   const first = service.launch(launch).then(
     () => '',
     error => (error as Error).message,
@@ -65,7 +58,7 @@ test('unavailable pane proof during an interrupted start refuses a replacement',
     },
   );
   await w.files.create(w.ferret, '0'.repeat(24));
-  expect(await w.pipes.launch({ ferret: w.ferret, cwd: w.root, command: w.command() })).toEqual({
+  expect(await w.pipes.launch(w.spec())).toEqual({
     ok: false,
     error: 'already-running',
   });
@@ -99,14 +92,10 @@ for (const failedCommand of ['if-shell', 'display-message'])
 test('unreadable output never yields a writable reattachment', async () => {
   const w = await world();
   const pipe = await launched(w);
-  pipe.detach();
+  await pipe.detach();
   await rm(join(w.folder(pipe.generation), 'out.jsonl'));
-  await waitFor(
-    () => Bun.spawnSync(['flock', '-n', join(w.folder(pipe.generation), 'lock'), 'true']).exitCode === 0,
-    'old writer released',
-  );
   const result = await w.pipes.reattach(w.ferret, { generation: pipe.generation, offset: 0 });
-  expect(result).toEqual({ ok: false, error: 'writer-busy' });
+  expect(result).toEqual({ ok: false, error: 'unreadable' });
   expect(() => w.pipes.reattach(w.ferret, { generation: pipe.generation, offset: -1 })).toThrow('offset');
   expect(await w.pipes.alive(w.ferret)).toBe(true);
 });
@@ -120,4 +109,47 @@ test('kill requests terminate the owned agent without fabricating an exit', asyn
   await pipe.exited;
   expect(await hostProof.startOf(pipe.pid)).toBeUndefined();
   pipe.kill();
+});
+test('the closed lines of a deleted ferret go whole, and nothing goes while its agent runs', async () => {
+  const w = await world();
+  const pipe = await launched(w);
+  const other = 'held-other' as typeof w.ferret;
+  await w.files.create(other, '1'.repeat(24));
+  expect(await w.pipes.forget(w.ferret)).toBe(false);
+  expect(await w.pipes.alive(w.ferret)).toBe(true);
+
+  await pipe.stop();
+  expect(await w.pipes.forget(w.ferret)).toBe(true);
+  expect(await w.files.ferrets()).toEqual([other]);
+  expect(await w.files.current(other)).toBe('1'.repeat(24));
+});
+test('a folder that holds anything Ferretry did not put there is left as it is', async () => {
+  const w = await world();
+  await w.files.create(w.ferret, '2'.repeat(24));
+  const folder = join(w.folder('2'.repeat(24)), '..');
+  const strange = join(folder, 'notes.txt');
+  await writeFile(strange, 'somebody else');
+  expect(await w.files.removeFerret(w.ferret)).toBe(false);
+  expect(await w.files.current(w.ferret)).toBe('2'.repeat(24));
+  await rm(strange);
+
+  // A link is never followed and never removed, and a strange file inside a generation keeps its folder.
+  const away = join(w.root, 'away');
+  await mkdir(away);
+  await writeFile(join(away, 'out.jsonl'), 'not ours');
+  await symlink(away, join(folder, '3'.repeat(24)));
+  expect(await w.files.removeFerret(w.ferret)).toBe(false);
+  expect(await readFile(join(away, 'out.jsonl'), 'utf8')).toBe('not ours');
+  await rm(join(folder, '3'.repeat(24)));
+  await writeFile(join(w.folder('2'.repeat(24)), 'notes.txt'), 'somebody else');
+  expect(await w.files.removeFerret(w.ferret)).toBe(false);
+  expect(await readFile(join(w.folder('2'.repeat(24)), 'notes.txt'), 'utf8')).toBe('somebody else');
+});
+test('a folder that cannot be read is told as not removed, and the next pass tries again', async () => {
+  const unreadable = {
+    entries: async () => {
+      throw new Error('made-up fault');
+    },
+  };
+  expect(await new HeldFiles(unreadable as never, {} as never, {} as never).removeFerret('held-gone')).toBe(false);
 });

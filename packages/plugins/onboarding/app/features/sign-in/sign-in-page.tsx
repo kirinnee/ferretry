@@ -31,6 +31,9 @@ import {
   BUILTIN_ROW,
 } from './sign-in-model.ts';
 
+/** How long the page waits for the command a machine tool answered before it shows the plain steps. */
+const COMMAND_WAIT_MS = 4000;
+
 type Read =
   | { readonly kind: 'reading' }
   | { readonly kind: 'failed'; readonly words: string }
@@ -44,6 +47,8 @@ export type FlowOf = (
   refresh: () => void,
   /** One more quiet button for the row under the field of an open sign-in ("Use a key instead"). */
   extra?: ReactNode,
+  /** Opens the row's keys: for a tool whose own panel draws "Use a key instead" itself, for it has a setting to put back first. */
+  useKey?: () => void,
 ) => ReactNode;
 
 const STATUS = {
@@ -75,6 +80,7 @@ export function SignInPage({
   flowOf,
   commandOf,
   makeRuntimes,
+  makeOwnRuntime,
 }: {
   readonly step: StepHost | undefined;
   /** The registry's tools with their labels and install facts (`GET /v1/onboarding` `harnesses`). */
@@ -94,25 +100,48 @@ export function SignInPage({
    * passkey step-up can be asked; an answer that refuses stops Next and says why. Absent: nothing is made.
    */
   readonly makeRuntimes?: (loginId: string) => Promise<BuiltinRuntimesAnswer>;
+  /**
+   * Makes the runtime of a tool that was signed in through its own plugin's card (Kiro), if it has none. That card does it too, but a phone
+   * may have thrown it away while its owner was on the tool's page. Rejects with the machine's own sentence. Absent: nothing is made.
+   */
+  readonly makeOwnRuntime?: (tool: { readonly key: string; readonly label: string }) => Promise<unknown>;
 }): ReactNode {
   const [read, setRead] = useState<Read>({ kind: 'reading' });
   const [chosen, setChosen] = useState<string | undefined>(undefined);
-  /** The way the person opened, and for WHICH row: it never follows the selection on to the next row (Claude done must not start Codex). */
-  const [opened, setOpened] = useState<{ readonly key: string; readonly way: Way } | undefined>(undefined);
+  /**
+   * THE ONE TRUTH FOR THE WAY: for each row, the way that was opened (by the page as the row came to need a login, or by the person). It never
+   * follows the selection on to the next row (Claude done must not start Codex), it is kept for each tool (a key chosen for Claude is still
+   * there after a look at Codex) and it stays while a login is "checking", so a flow under way is never unmounted.
+   */
+  const [opened, setOpened] = useState<Readonly<Record<string, Way>>>({});
+  const openWay = (key: string, way: Way): void => setOpened(previous => ({ ...previous, [key]: way }));
   const host = useRef(step);
   host.current = step;
   const decided = useRef(false);
   /** Said `notNeeded` on mount: the run passes over the page, so it draws nothing for the moment it is still mounted. */
   const [passed, setPassed] = useState(false);
+  /** Said `ready`: the page is one a person sees, so its Next may be asked to do something. */
+  const [shown, setShown] = useState(false);
   const memory = step?.segment ?? {};
   /** The command each machine sign-in tool answered when its Sign in was pressed; `null` means it could not say. */
   const [commands, setCommands] = useState<Readonly<Record<string, string | null>>>({});
   const press = (row: SignInRow): void => {
-    setOpened({ key: row.key, way: 'sign-in' });
+    openWay(row.key, 'sign-in');
     if (row.state.kind !== 'machine') return;
+    // A command answer that never comes ends the wait: after a few seconds the box shows the plain steps (short name, Check again).
+    const giveUp = setTimeout(
+      () => setCommands(previous => (previous[row.key] === undefined ? { ...previous, [row.key]: null } : previous)),
+      COMMAND_WAIT_MS,
+    );
     (commandOf?.(row.key) ?? Promise.resolve(undefined)).then(
-      command => setCommands(previous => ({ ...previous, [row.key]: command ?? null })),
-      () => setCommands(previous => ({ ...previous, [row.key]: null })),
+      command => {
+        clearTimeout(giveUp);
+        setCommands(previous => ({ ...previous, [row.key]: command ?? null }));
+      },
+      () => {
+        clearTimeout(giveUp);
+        setCommands(previous => ({ ...previous, [row.key]: null }));
+      },
     );
   };
 
@@ -173,15 +202,35 @@ export function SignInPage({
     [subscribe, readLogins],
   );
 
+  /** The ticked tools their own plugin signed in: Next makes the runtime of each that has none. */
+  const own = rows.filter(row => row.ownSignIn === true && row.state.kind === 'ready' && row.loginId === undefined);
+  const ownReady = own.map(row => row.key).join();
+  const makeOwn = useRef<(() => Promise<void>) | undefined>(undefined);
+  makeOwn.current =
+    makeOwnRuntime === undefined
+      ? undefined
+      : async () => {
+          for (const { key, label } of own) await makeOwnRuntime({ key, label });
+        };
+
   // Decided once, on mount, before anything is drawn: nothing to ask passes the page over; anything else shows it.
   useEffect(() => {
     if (decided.current || read.kind === 'reading') return;
     decided.current = true;
+    const show = (): void => {
+      setShown(true);
+      host.current?.ready();
+    };
     if (read.kind === 'ready' && nothingToAsk(rows)) {
-      setPassed(true);
-      host.current?.notNeeded();
-    } else host.current?.ready();
-  }, [read, rows]);
+      const pass = (): void => {
+        setPassed(true);
+        host.current?.notNeeded();
+      };
+      if (ownReady === '' || makeOwn.current === undefined) return pass();
+      // Refused: the page is shown after all, and its Next asks again and says why.
+      makeOwn.current().then(pass, show);
+    } else show();
+  }, [read, rows, ownReady]);
 
   // Next is the answer: refused only while NO ticked tool has a login that works; one ready tool is enough (Later never asks).
   const blocked = read.kind === 'ready' && nextIsDark(rows);
@@ -190,7 +239,8 @@ export function SignInPage({
   const builtinLogin = rows.find(row => row.key === BUILTIN_ROW && row.state.kind === 'ready')?.loginId;
   const holding = useRef(false);
   useEffect(() => {
-    const making = !blocked && !passed && builtinLogin !== undefined && makeRuntimes !== undefined;
+    const makesBuiltin = builtinLogin !== undefined && makeRuntimes !== undefined;
+    const making = !blocked && !passed && (makesBuiltin || (shown && ownReady !== '' && makeOwnRuntime !== undefined));
     if (!blocked && !making && !holding.current) return;
     holding.current = blocked || making;
     host.current?.commit(
@@ -200,12 +250,13 @@ export function SignInPage({
           }
         : making
           ? async () => {
-              const answer = await makeRuntimes(builtinLogin);
-              if (answer.kind === 'refused') throw new Error(answer.sentence);
+              await makeOwn.current?.();
+              const answer = makesBuiltin ? await makeRuntimes(builtinLogin) : undefined;
+              if (answer?.kind === 'refused') throw new Error(answer.sentence);
             }
           : null,
     );
-  }, [blocked, passed, words, builtinLogin, makeRuntimes]);
+  }, [blocked, passed, shown, words, builtinLogin, makeRuntimes, ownReady, makeOwnRuntime]);
 
   // The footer is only Next, and it is DARK until one ticked tool has a login that works; the line near it says what is missing, or what can wait.
   // A sign-in below draws its own buttons in its own lines; none of them is handed to the footer.
@@ -218,15 +269,16 @@ export function SignInPage({
   const currentRow = rows.find(row => row.key === current);
   // THE OPEN ROW IS PREPARED: the sign-in of the row that is open starts as it opens (the daemon's own flow, inside Logins' panel), once
   // for each tool in a visit; a person never presses "Sign in" in the setup. A row that takes keys only shows its keys.
-  const prepared = useRef<Set<string>>(new Set());
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `press` only reads what this effect already holds; the set makes it once per tool.
+  // A row counts as prepared only when something was really started: its way is opened (and a machine tool's command asked) the moment it has one
+  // (as it opens, or when it goes from "missing" to a tool with a way), and never again while that way stands.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `press` only reads what this effect already holds; `opened` makes it once per tool.
   useEffect(() => {
-    if (currentRow === undefined || !needsLogin(currentRow) || currentRow.state.kind === 'checking') return;
-    if (prepared.current.has(currentRow.key)) return;
-    prepared.current.add(currentRow.key);
+    if (currentRow === undefined || !needsLogin(currentRow)) return;
+    if (currentRow.state.kind === 'checking' || currentRow.state.kind === 'missing') return;
+    if (opened[currentRow.key] !== undefined) return;
     if (offersSignIn(currentRow)) press(currentRow);
-    else if (offersKey(currentRow)) setOpened({ key: currentRow.key, way: 'key' });
-  }, [currentRow]);
+    else if (offersKey(currentRow)) openWay(currentRow.key, 'key');
+  }, [currentRow, opened]);
   if (read.kind === 'reading' || passed) return null;
   if (read.kind === 'failed')
     return (
@@ -238,7 +290,7 @@ export function SignInPage({
       </p>
     );
 
-  const way = opened?.key === current ? opened?.way : undefined;
+  const way: Way | undefined = current === null ? undefined : opened[current];
   const optionOf = (row: SignInRow): ChoiceListOption => {
     const { state } = row;
     // The detail stays while the row needs a login, so a flow that is under way (its login "checking" for a moment) is never unmounted.
@@ -271,7 +323,11 @@ export function SignInPage({
                 {state.kind === 'missing' ? (
                   flowOf(row, 'sign-in', checkUntilKnown)
                 ) : way === undefined ? null : state.kind === 'machine' ? (
-                  commands[row.key] === undefined ? null : (
+                  commands[row.key] === undefined ? (
+                    <p className="m-0 text-cell text-muted" data-sign-in-reading="">
+                      Looking up how to sign in to {row.label}…
+                    </p>
+                  ) : (
                     <MachineSignIn
                       label={row.label}
                       program={programOf(row.key)}
@@ -290,12 +346,13 @@ export function SignInPage({
                       <Button
                         type="button"
                         variant="quiet"
-                        onClick={() => setOpened({ key: row.key, way: 'key' })}
+                        onClick={() => openWay(row.key, 'key')}
                         data-sign-in-way="key"
                       >
                         Use a key instead
                       </Button>
                     ) : undefined,
+                    () => openWay(row.key, 'key'),
                   )
                 )}
                 {/* A tool that takes keys only (or the person chose a key) has no sign-in lines: the way to one is a quiet button. */}
@@ -307,11 +364,7 @@ export function SignInPage({
                       </Button>
                     ) : null}
                     {!offersSignIn(row) && way !== 'key' ? (
-                      <Button
-                        variant="quiet"
-                        onClick={() => setOpened({ key: row.key, way: 'key' })}
-                        data-sign-in-way="key"
-                      >
+                      <Button variant="quiet" onClick={() => openWay(row.key, 'key')} data-sign-in-way="key">
                         {LOGIN_ACTION_LABEL['add-key']}
                       </Button>
                     ) : null}

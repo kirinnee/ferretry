@@ -12,7 +12,9 @@ import {
   AgendaCreateSchema,
   type RequestMeta,
   AgendaReplaceSchema,
-  AgendaReplyInputSchema,
+  AgendaAnswerBodySchema,
+  ANSWER_IN_APP,
+  AskForbiddenError,
   type ItemCreate,
   ItemCreateSchema,
   ItemReplaceSchema,
@@ -22,6 +24,7 @@ import {
   ClosedCursorSchema,
   TopicCreateSchema,
   TopicReplaceSchema,
+  TopicCloseSchema,
   TOPIC_OWNER_WRITE_HEADER,
   TOPIC_ROUTE_KEYS,
   type TopicRouteKey,
@@ -33,6 +36,9 @@ import { type AgendaOn, refuseWhileOff } from '../agenda-off.ts';
 import { refuseTopicWhileOff, type TopicsOn } from '../topics-off.ts';
 import { type RefuseRaise, raiseRefusal, wordsOfAgenda, wordsOfItem } from '../background-raise.ts';
 import { NO_SUB_FERRETS, type SubFerretDirectory } from '../sub-ferret/index.ts';
+import { contextTooPoor, SentBack } from '../topics/context-cold.ts';
+import { firstTabProblem } from '../topics/first-tab-words.ts';
+import { APPEND_HINT, onlyAppended } from '../topics/append-only.ts';
 import { headerProblem } from '../topics/header-limit.ts';
 import type { TopicsService } from '../topics/service.ts';
 import { parseBody } from './body.ts';
@@ -86,6 +92,8 @@ export function topicRoutes(
       }
     };
   const existing = (call: Call): boolean => isOwner(actorId(call));
+  /** Whether the call comes from an app over the MCP server: by what it IS (its credential), never by its name. */
+  const inChat = (call: Call): boolean => call.credential?.tokenClass === 'connector';
 
   /**
    * The limit of a header, held for a FERRET's own write only (`checks` on, never the owner; a daemon part raising through the service never
@@ -95,6 +103,18 @@ export function topicRoutes(
     if (!checks || isOwner(by)) return;
     const problem = headerProblem(headers);
     if (problem !== undefined) throw new NoEffectError(400, problem, 'invalid');
+  };
+
+  const sentBack = new SentBack();
+  const hinted = new SentBack();
+  /** The first tab of every item is short, and one that asks can be read by somebody with no clue: held for a FERRET's own write as the headers are. */
+  const contextHeld = (by: string, item: ItemCreate['item']): void => {
+    if (!checks || isOwner(by)) return;
+    const long = firstTabProblem(item);
+    if (long !== undefined) throw new NoEffectError(400, long, 'invalid');
+    // A poor one goes back ONCE, with the sentence of what is missing; the same item again goes through (never held: urgent, a sign-in, a password).
+    const poor = contextTooPoor(item);
+    if (poor !== undefined && sentBack.first(`${by}|${item.title}`)) throw new NoEffectError(400, poor, 'invalid');
   };
 
   /**
@@ -107,7 +127,7 @@ export function topicRoutes(
       await refuseRaise(by, () => wordsOfItem(body.item));
       await refuseWhileOff(agendaOn, by);
     }
-    headersHeld(by, { about: body.item.about });
+    contextHeld(by, body.item);
     // Topics off for this ferret: no topic is made, `newTopic` is left out and the item stands on none, as when the whole plugin is off.
     const topicsOff = !isOwner(by) && topicsOn !== undefined && !(await topicsOn(by).catch(() => true));
     return await service.createItem(
@@ -141,6 +161,10 @@ export function topicRoutes(
         }),
       );
     }),
+    'GET /v1/topic-overview': guarded(async call => {
+      const ferret = queryValue(call.request, 'ferret');
+      return jsonResponse(await service.topicCards('asks', ferret === undefined ? {} : { ferret }));
+    }),
     'GET /v1/topics/:id': guarded(async call => {
       const read = await service.readTopic(pathId(call) as never, { existing: existing(call) });
       return read === undefined ? notThere() : jsonResponse(read);
@@ -149,20 +173,38 @@ export function topicRoutes(
       const read = await service.previousTopic(pathId(call) as never);
       return read === undefined ? notThere() : jsonResponse(read);
     }),
+    // The owner closes a topic (it is archived, a ferret's new work on it is refused) and opens it again; nobody else may.
+    'POST /v1/topics/:id/close': guarded(async call => {
+      const body = await parseBody(call.request, TopicCloseSchema);
+      return jsonResponse(await service.closeTopic(actorId(call), pathId(call) as never, body.why));
+    }),
+    'POST /v1/topics/:id/open': guarded(async call =>
+      jsonResponse(await service.openTopic(actorId(call), pathId(call) as never)),
+    ),
     'PUT /v1/topics/:id': guarded(async call => {
       const body = await parseBody(call.request, TopicReplaceSchema);
       headersHeld(actorId(call), { premise: body.topic.premise, context: body.topic.context });
       if (call.request.headers.get(TOPIC_OWNER_WRITE_HEADER) === '1')
         requireOwner(actorId(call), 'Topic autonomy and pinned suggestions');
-      return jsonResponse(
-        await service.replaceTopic(
-          'asks',
-          pathId(call) as never,
-          body,
-          { requestId: requestIdOf(call), by: actorId(call) },
-          { ferret: checks && !isOwner(actorId(call)) },
-        ),
+      const by = actorId(call);
+      const ferret = checks && !isOwner(by);
+      // What stood before, read only for a ferret's write: an append-only write earns one hint per ferret and topic (never a refusal).
+      const before = ferret
+        ? await service.readTopic(pathId(call) as never, { existing: false }).catch(() => undefined)
+        : undefined;
+      const written = await service.replaceTopic(
+        'asks',
+        pathId(call) as never,
+        body,
+        { requestId: requestIdOf(call), by },
+        { ferret },
       );
+      const appended =
+        written.changed &&
+        before !== undefined &&
+        onlyAppended(before.topic.tabs, body.topic.tabs) &&
+        hinted.first(`${by}|${pathId(call)}`);
+      return jsonResponse(appended ? { ...written, hint: APPEND_HINT } : written);
     }),
     'POST /v1/agendas': guarded(async call => {
       const either = await parseBody(call.request, eitherBody(AgendaCreateSchema, ItemCreateSchema));
@@ -228,18 +270,25 @@ export function topicRoutes(
       );
     }),
     'GET /v1/agendas/:id': guarded(async call => {
-      const read = await service.readAgenda(pathId(call) as never, { existing: existing(call) });
+      const chat = inChat(call);
+      // An old ask has no whole read over the MCP server: it is read there from its ferret's list, which leaves out what it must not say.
+      const read = await service.readAgenda(pathId(call) as never, { existing: existing(call) && !chat, inChat: chat });
       return read === undefined ? notThere() : jsonResponse(read);
     }),
     'GET /v1/agendas/:id/previous': guarded(async call => {
       const read = await service.previousAgenda(pathId(call) as never);
       return read === undefined ? notThere() : jsonResponse(read);
     }),
+    'GET /v1/agendas/:id/talk': guarded(async call => {
+      // An app over the MCP server reads the item as it stands now, and not what was said before.
+      const read = inChat(call) ? undefined : await service.talk(pathId(call) as never);
+      return read === undefined ? notThere() : jsonResponse(read);
+    }),
     'PUT /v1/agendas/:id': guarded(async call => {
       const either = await parseBody(call.request, eitherBody(AgendaReplaceSchema, ItemReplaceSchema));
       const meta = { requestId: requestIdOf(call), by: actorId(call) };
       if (either.door === 'item') {
-        headersHeld(meta.by, { about: either.body.item.about });
+        contextHeld(meta.by, either.body.item);
         return jsonResponse(
           await service.replaceItem('asks', pathId(call) as never, either.body, meta, {
             ferret: checks && !isOwner(meta.by),
@@ -268,11 +317,23 @@ export function topicRoutes(
       );
     }),
     'POST /v1/agendas/:id/answer': guarded(async call => {
-      const body = await parseBody(call.request, AgendaReplyInputSchema);
-      const { until } = await service.answerAgenda('asks', pathId(call) as never, body, {
-        requestId: requestIdOf(call),
-        by: actorId(call),
-      });
+      const body = await parseBody(call.request, AgendaAnswerBodySchema);
+      if ('more' in body) {
+        // A line, not an answer. A chat outside the app sends its own messages, so it has no use for this door.
+        if (inChat(call)) throw new AskForbiddenError(ANSWER_IN_APP);
+        await service.addWords('asks', pathId(call) as never, body.more, {
+          requestId: requestIdOf(call),
+          by: actorId(call),
+        });
+        return jsonResponse({ added: true });
+      }
+      const { until } = await service.answerAgenda(
+        'asks',
+        pathId(call) as never,
+        body,
+        { requestId: requestIdOf(call), by: actorId(call) },
+        { inChat: inChat(call) },
+      );
       return jsonResponse({ answered: true, ...(until === undefined ? {} : { until }) });
     }),
   } as const;

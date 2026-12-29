@@ -12,9 +12,10 @@ import {
   type TaskView,
   isInBoardState,
   type LaneCategory,
-  waitsOnWorld,
+  waitsOnWorldNotOwner,
 } from '../../../contract/index.ts';
 import { BoardError } from './errors.ts';
+import { isHeldReady } from './held-ready.ts';
 import { taskVisibility } from './visibility.ts';
 import { livePrs, matchesPrState } from '../../../contract/pr-selection.ts';
 
@@ -31,7 +32,8 @@ const inState = (query: Pick<BoardQuery, 'state'>, scoped: ScopedView): boolean 
 const matchesActivity = (filter: NonNullable<BoardQuery['activity']>, scoped: ScopedView): boolean => {
   switch (filter) {
     case 'blocked':
-      return waitsOnWorld(scoped.view) || scoped.view.blockedBy.length > 0;
+      // The same word as the row: a task that only waits for the owner is not blocked.
+      return waitsOnWorldNotOwner(scoped.view) || scoped.view.blockedBy.length > 0;
     default:
       return scoped.view.activity === filter;
   }
@@ -40,6 +42,7 @@ const matchesActivity = (filter: NonNullable<BoardQuery['activity']>, scoped: Sc
 /** Whether a task is on the board the query scopes. */
 export const inScope = (query: BoardQuery, scoped: ScopedView): boolean => {
   const { view } = scoped;
+  if (isHeldReady(view)) return false;
   if (query.project !== undefined && view.projectId !== query.project) return false;
   if (query.ferret !== undefined && view.owner !== query.ferret && view.assignee !== query.ferret) return false;
   if (query.kind !== undefined && view.kind !== query.kind) return false;

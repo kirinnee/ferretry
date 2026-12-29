@@ -33,7 +33,11 @@ import { workModeRoutes, workModeService, workOnFor } from './work-mode.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS, cardWaits } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
 import { topicRoutes } from './routes/topics.ts';
+import { triageNewRoutes } from './routes/triage-new.ts';
 import { workRoutes, workSubsystem } from './routes/work.ts';
+import { designCommentRoutes } from './routes/design-comments.ts';
+import { designRoutes } from './routes/designs.ts';
+import { DESIGNS_DB_WORKER_URL } from './design-wiring.ts';
 import { findRoutes } from './routes/find.ts';
 import { workPlanRoutes } from './routes/work-plan.ts';
 import { workUnitsRoutes } from './routes/work-units.ts';
@@ -86,11 +90,12 @@ const progressParts = ({ now, doneSoFar, next }: { now?: string; doneSoFar?: str
  */
 export default implementDaemon(manifest, {
   // The cards' database thread: `fyd --check` starts and stops it, so a binary that did not carry it is seen at once.
-  workers: { 'board-db': BOARD_DB_WORKER_URL },
+  workers: { 'board-db': BOARD_DB_WORKER_URL, 'designs-db': DESIGNS_DB_WORKER_URL },
   build: ctx => {
     const { kernel } = ctx;
     const defs: BoardDefs = {
       boards: stateOf('boards') as BoardDefs['boards'],
+      defaultOn: stateOf('default-on') as BoardDefs['defaultOn'],
       sweep: stateOf('sweep') as BoardDefs['sweep'],
       answers: stateOf('answers') as BoardDefs['answers'],
       heldLines: stateOf('held-lines') as BoardDefs['heldLines'],
@@ -103,11 +108,14 @@ export default implementDaemon(manifest, {
     const workOn = workOnFor(workModes, ctx.needs.ferrets);
     // The planner is built after the world (it reads its store); a write before then has nothing to wake.
     let kickPlanner = (): void => undefined;
+    /** The zone the owner's day is read in: what was spent today, and what the owner said for today. */
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const world = assemble({
       kernel,
       asks: ctx.needs.asks,
       ferrets: ctx.needs.ferrets,
       projects: () => ctx.uses.projects.current(),
+      runtimes: () => ctx.uses.runtimes.current(),
       conversation: () => ctx.uses.conversation.current(),
       // `card.moving`: takers say yes or no to a task changing lanes, asked by the service at its one write, whatever
       // moved the task; the first no wins, with its reason.
@@ -120,16 +128,18 @@ export default implementDaemon(manifest, {
       workOn,
       // Any board write wakes the planner: a freed block or a new task may let something start.
       onChanged: () => kickPlanner(),
-      // Rounds are in use while Loops contributes its live round ferrets through `board.round-roles` (the same question as the gate of a skipped review asks): only then is a make spec refused for what the rounds cannot read.
+      zone,
+      // A plan is written for its task, not for a loop, and is never refused for one. While Loops is on it is put in order, so a loop started later reads the plan the owner said yes to.
       rounds: {
-        inUse: () => ctx.hooks.contributions(RoundRoles).length > 0,
+        inUse: () => false,
+        readable: () => ctx.hooks.contributions(RoundRoles).length > 0,
         repositoryOf: projectRepository(() => ctx.uses.projects.current(), kernel),
       },
     });
     const { service } = world;
     // An owner's answer to an ask the board raised (a spec's yes, a topic's word) reaches the board BEFORE Asks marks it answered;
     // a refusal leaves the ask open.
-    ctx.needs.asks.registerSource({ apply: world.applyAnswer });
+    ctx.needs.asks.registerSource({ apply: world.applyAnswer, wordsWith: world.wordsWith });
 
     // Retention (CORE-20) takes the task kind from here; the host withdraws it on stop, and the cancel does the same.
     kernel.lifecycle.onStop(kernel.retention.offer(world.archivable));
@@ -145,6 +155,7 @@ export default implementDaemon(manifest, {
         await service.act(id, request, caller, requestId),
       skip: (request: Parameters<typeof service.skip>[0], caller: BoardCaller) => service.skip(request, caller),
       start: world.start,
+      startState: world.startState,
     };
 
     const api: BoardApi = {
@@ -187,7 +198,8 @@ export default implementDaemon(manifest, {
         usage: () => ctx.uses.usage.current(),
         projects: () => ctx.uses.projects.current(),
         course: () => ctx.hooks.contributions(Course).map(contribution => contribution.item),
-        zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        zone,
+        dayLimit: world.dayLimit,
       },
       {
         ferrets: ctx.needs.ferrets,
@@ -283,9 +295,24 @@ export default implementDaemon(manifest, {
       },
     });
     kernel.jobs.add({
+      id: 'board-dropped-asks',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        await world.droppedAsks();
+      },
+    });
+    kernel.jobs.add({
+      id: 'board-missed-done',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        await world.missed.look();
+      },
+    });
+    kernel.jobs.add({
       id: 'board-sweep',
       schedule: { every: milliseconds(BOARD_SWEEP_INTERVAL_MS) },
       run: async signal => {
+        await world.missed.through();
         await world.sweepTick(signal);
       },
     });
@@ -302,6 +329,8 @@ export default implementDaemon(manifest, {
       id: WORK_PLAN_JOB,
       schedule: { every: milliseconds(WORK_PLAN_INTERVAL_MS) },
       run: async () => {
+        // A task whose done was missed is not given to another ferret.
+        await world.missed.through();
         // A ferret that runs again gets what the owner decided meanwhile.
         await world.leadLines.look();
         const line = dispatchLine((await planner.tick()).dispatch);
@@ -340,6 +369,9 @@ export default implementDaemon(manifest, {
       message => kernel.log.warn(message),
     );
 
+    const works = workSubsystem(world.work, world.spec, world.answers);
+    const newTask = world.askFirst.newTask(works.triage);
+
     const writeProgress: ToolHandler = async (call, input) => {
       const asked = TaskProgressToolInputSchema.safeParse(input);
       if (!asked.success) return { text: 'task_progress takes a task and any of now, doneSoFar, next', isError: true };
@@ -355,7 +387,10 @@ export default implementDaemon(manifest, {
       routes: {
         ...boardRoutes(acting),
         ...workModeRoutes(workMode, ctx.needs.ferrets, () => undefined),
-        ...workRoutes(workSubsystem(world.work, world.spec)),
+        ...workRoutes(works),
+        ...triageNewRoutes(newTask),
+        ...designRoutes(world.designs),
+        ...designCommentRoutes(world.designComments),
         ...findRoutes({
           page: query => world.find.page(query),
           delta: query => world.find.delta(query),
@@ -392,6 +427,8 @@ export default implementDaemon(manifest, {
         // The session archive (Ferrets): every task's owner, assignee, drop and lane category, read afresh each pass.
         // Off until the owner names an age; a read that fails keeps every ferret live.
         'session.archive-keeps': () => [{ id: 'board', item: boardArchiveKeeps(service) }],
+        // Beside a message that goes in, and before a commit, a push or a pull request: the wish gets its task first.
+        'ferret.work-rule': () => [{ id: 'board', item: world.askFirst.rule }],
         // What a launch's compaction texts say of the ferret's task (core's frame, Board's words), only while Board is on.
         'launch.parts': () => boardLaunchParts(kernel, stateOf('planning-skill')),
         // A turn ended (Conversation): the turn-end check.
@@ -406,6 +443,7 @@ export default implementDaemon(manifest, {
             await workModes
               .forget(ferret)
               .catch(error => kernel.log.warn(`board could not forget the work switch of ${ferret}: ${String(error)}`));
+          if (change === 'stopped') await world.ferretStopped(ferret);
           await world.ferretArchived(payload);
           kickPlanner();
         },

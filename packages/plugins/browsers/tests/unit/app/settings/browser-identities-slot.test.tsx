@@ -24,6 +24,8 @@ const Section = ({ client: bound }: { readonly client: CallClient }) => (
     authority={null}
     client={bound}
     document={DOCUMENT}
+    onConfirm={() => undefined}
+    presses={0}
     save={async () => ({ kind: 'applied' }) as never}
   />
 );

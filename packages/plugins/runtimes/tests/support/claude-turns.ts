@@ -1,0 +1,154 @@
+/**
+ * TEST-ONLY stand-in for the `claude` TUI that lives through whole TURNS, as far as the daemon can see one. Never a real account.
+ *
+ * `fake-claude-tui.sh` (Logins) types an answer and runs none of its hooks, so a turn never ends for the daemon. This one does
+ * what Claude Code 2.1.353 does around a turn, and nothing more:
+ *   - it runs the command hooks of the settings file its launch names (`--settings`), each through `/bin/sh` with Claude's JSON on
+ *     stdin: `SessionStart` once, `UserPromptSubmit` when a message arrives, `Stop` when a turn ends, with the two lists
+ *     (`background_tasks`, `session_crons`) the daemon reads there;
+ *   - it shows a working line while a turn runs and a ready prompt (`> `) when it is over;
+ *   - it writes both sides into the transcript at the path of this launch;
+ *   - work it left in the background starts a turn of its own when it ends. No `UserPromptSubmit` is run for that turn: nobody
+ *     submitted anything (what the real one does there is not measured).
+ *
+ * A test may also ask for a RESTLESS start (`GET http://127.0.0.1:<port>/restless`): from the first letter typed on, its prompt moves up and down
+ * for a second and a half or until its first turn is drawn, as a program does that is still drawing its first screen (Codex 0.170 draws its prompt again a row lower).
+ *
+ * What it says and runs is decided by the test: `POST http://127.0.0.1:<port>/` with the messages so far. Arguments: the port, then
+ * Claude's own.
+ */
+import { appendFile, mkdir, readFile } from 'node:fs/promises';
+import path from 'node:path';
+
+/** What the test's model answers: words that end the turn, or a command to run first. */
+export type Reply = { readonly say: string } | { readonly run: string; readonly background?: boolean };
+interface Hook {
+  readonly matcher?: string;
+  readonly hooks: readonly { readonly command: string }[];
+}
+
+const [port = '0', ...args] = process.argv.slice(2);
+const after = (flag: string): string | undefined => {
+  const at = args.lastIndexOf(flag);
+  return at === -1 ? undefined : args[at + 1];
+};
+const session = after('--session-id') ?? after('--resume') ?? '';
+const settingsFile = after('--settings');
+const settings = (settingsFile === undefined ? {} : JSON.parse(await readFile(settingsFile, 'utf8'))) as {
+  hooks?: Record<string, readonly Hook[]>;
+};
+const config = process.env.CLAUDE_CONFIG_DIR ?? path.join(process.env.HOME ?? '', '.claude');
+const folder = path.join(config, 'projects', process.cwd().replaceAll(/[^A-Za-z0-9]/gu, '-'));
+const transcript = path.join(folder, `${session}.jsonl`);
+await mkdir(folder, { recursive: true });
+
+const messages: string[] = [];
+const background = new Set<string>();
+let last: string | null = null;
+
+async function record(role: 'user' | 'assistant', content: readonly unknown[]): Promise<void> {
+  // New at every start too, as Claude's are: a record whose uuid came before proves nothing about a later message.
+  const uuid = crypto.randomUUID();
+  const message = { role, content, ...(role === 'assistant' ? { stop_reason: 'end_turn' } : {}) };
+  const row = { type: role, uuid, parentUuid: last, sessionId: session, timestamp: new Date().toISOString(), message };
+  last = uuid;
+  await appendFile(transcript, `${JSON.stringify(row)}\n`);
+}
+
+/** Runs the command hooks of one event as Claude does: the JSON on stdin, and the turn waits for each to exit. */
+async function runHooks(event: string, about: Record<string, unknown>, source?: string): Promise<void> {
+  const input = JSON.stringify({ hook_event_name: event, session_id: session, transcript_path: transcript, ...about });
+  for (const group of settings.hooks?.[event] ?? []) {
+    if (group.matcher !== undefined && group.matcher !== source) continue;
+    for (const hook of group.hooks)
+      await Bun.spawn(['/bin/sh', '-c', hook.command], {
+        stdin: new Blob([input]),
+        stdout: 'ignore',
+        stderr: 'ignore',
+      }).exited;
+  }
+}
+
+/** Whether the first screen still moves ({@link moves}). The next whole draw ends it: moving on would push that draw off the screen. */
+let moving = false;
+const draw = (text: string): void => {
+  moving = false;
+  process.stdout.write(`\u001B[2J\u001B[H${text}`);
+};
+
+async function turn(message: string, submitted: boolean): Promise<void> {
+  messages.push(message);
+  await record('user', [{ type: 'text', text: message }]);
+  if (submitted) await runHooks('UserPromptSubmit', { prompt: message });
+  draw('✻ Working… (1s · esc to interrupt)\n');
+  let said = '';
+  for (let called = false; said === ''; called = true) {
+    const answer = await fetch(`http://127.0.0.1:${port}/`, {
+      method: 'POST',
+      body: JSON.stringify({ messages, called }),
+      timeout: false,
+    } as RequestInit);
+    const reply = (await answer.json()) as Reply;
+    if ('say' in reply) said = reply.say;
+    else if (reply.background === true) leave(reply.run);
+    else await Bun.spawn(['/bin/sh', '-c', reply.run], { stdout: 'ignore', stderr: 'ignore' }).exited;
+  }
+  await record('assistant', [{ type: 'text', text: said }]);
+  await runHooks('Stop', {
+    stop_hook_active: false,
+    last_assistant_message: said,
+    background_tasks: [...background].map(command => ({ type: 'shell', status: 'running', command })),
+    session_crons: [],
+  });
+  draw(`● ${said}\n\n> `);
+}
+
+/** One turn at a time: a message typed meanwhile waits for the end of the turn before it. */
+let queue: Promise<void> = Promise.resolve();
+const next = (message: string, submitted: boolean): void => {
+  queue = queue.then(async () => await turn(message, submitted));
+};
+
+function leave(command: string): void {
+  background.add(command);
+  void Bun.spawn(['/bin/sh', '-c', command], { stdout: 'ignore', stderr: 'ignore' }).exited.then(() => {
+    background.delete(command);
+    next('<task-notification>the background command ended</task-notification>', false);
+  });
+}
+
+// The terminal shows what is typed, as Claude's own input box does: the daemon looks for its words there before it presses Enter. It sends to
+// a busy pane with Ctrl+X Ctrl+S; on a plain terminal Ctrl+S stops all output, so here it ends the line, as Enter does.
+await Bun.spawn(['stty', '-ixon', 'eol', '^S'], { stdin: 'inherit' }).exited;
+const asksRestless = await fetch(`http://127.0.0.1:${port}/restless`).catch(() => undefined);
+let restless = asksRestless?.ok === true && (await asksRestless.text()) === 'yes';
+// So the first letter is heard at once; the terminal still shows it.
+if (restless) await Bun.spawn(['stty', '-icanon'], { stdin: 'inherit' }).exited;
+
+/** Rows come in at the top and go again, one at a time: what is typed stays where it is on its own row, and that row moves. */
+async function moves(): Promise<void> {
+  const until = Date.now() + 1_500;
+  moving = true;
+  for (let step = 0; moving && (Date.now() < until || step % 20 !== 0); step += 1) {
+    const down = step % 20 < 10;
+    process.stdout.write(`\u001B7\u001B[H\u001B[${down ? 'L' : 'M'}\u001B8\u001B[${down ? 'B' : 'A'}`);
+    // As fast as a timer goes: two looks a few milliseconds apart must not find the prompt on the same row.
+    await Bun.sleep(1);
+  }
+}
+
+await runHooks('SessionStart', { source: 'startup' }, 'startup');
+draw('Fake Claude ready\n> ');
+let begun = '';
+for await (const typed of process.stdin) {
+  if (restless) {
+    restless = false;
+    void moves();
+  }
+  const lines = `${begun}${String(typed)}`.replaceAll('\u0013', '\n').split('\n');
+  begun = lines.pop() ?? '';
+  for (const line of lines) {
+    const message = line.replaceAll('\u0018', '').trim();
+    if (message !== '') next(message, true);
+  }
+}

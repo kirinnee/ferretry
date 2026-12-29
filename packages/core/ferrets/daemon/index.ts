@@ -28,6 +28,7 @@ import { forkPortFor } from './features/forks.feature.ts';
 import { scratchPortFor } from './features/scratch.feature.ts';
 import { worktreePortFor } from './features/worktrees.feature.ts';
 import { harnessVersionReader } from './lib/ferrets/harness-version.ts';
+import { overPortFor } from './features/over-without-done.feature.ts';
 import { RelocationFence, relocationPortFor } from './features/relocation-source.feature.ts';
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
@@ -116,6 +117,7 @@ import { KernelGitRunner } from './adapters/git/runner.ts';
 import {
   KernelDiffScratch,
   KernelSessionRootPinner,
+  projectFileMember,
   RunnerSessionGit,
   realHomeOf,
 } from './adapters/session/filesystem/index.ts';
@@ -414,7 +416,11 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   sessionStore.onRetained(async ids => {
     for (const id of ids) await revive(id as unknown as FerretId);
   });
-  const { resolve: addressOf, reviveForWrite } = archivedAccess({
+  const {
+    resolve: addressOf,
+    refuseUnknown,
+    reviveForWrite,
+  } = archivedAccess({
     registry,
     archive: { addressed: reference => sessionStore.archivedAddressed(reference) },
     retain: async ferret => await sessionStore.retainSession(ferret as unknown as SessionId),
@@ -530,6 +536,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     storage: sessionStore,
     clock: { now: () => kernel.clock.now() },
     sleep: async delay => await kernel.clock.sleep(delay),
+    modelPickedAt: ferret => late.modelPickedAt?.(ferret),
     // The requested label and parent: lineage uses them only for a ferret with no session document yet.
     fleet: () =>
       registry.list().map(ferret => {
@@ -844,7 +851,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     },
     // A harness's `login-ended` dialog, passed to the kind that holds the login (`LoginKind.hintEnded`): Logins reads its file
     // soon and only that read decides. Nothing awaited, nothing quoted; a kind with no entry ignores it.
-    untyped: fields => log.warn('a first turn did not get into its pane', fields),
+    untyped: fields => log.warn('a turn did not get into the pane opened for it', fields),
     owedFirst: (ferret, outcome) => logOwedFirstTask(log, ferret, outcome),
     loginHint: login => {
       const kind = loginKindOf(login);
@@ -1118,7 +1125,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     }
     if (resolution.kind === 'ambiguous')
       throw new ApiError(409, ambiguousAgentAddressMessage(resolution.name, resolution.candidates), 'ambiguous_name');
-    throw new ApiError(404, `no ferret ${raw}`, 'not-found');
+    return refuseUnknown(raw);
   };
 
   /**
@@ -1360,7 +1367,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         // What the features add to the port (a read each owns, `lastAutoResume` among them).
         ...forkPortFor(
           needer.id,
-          scratchPortFor(needer.id, worktreePortFor(needer.id, relocationPortFor(needer.id, served.port))),
+          scratchPortFor(
+            needer.id,
+            worktreePortFor(needer.id, relocationPortFor(needer.id, overPortFor(needer.id, served.port))),
+          ),
         ),
         displayModel: displayModelOf,
         launchRecord: async ferret => {
@@ -1374,6 +1384,14 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
           mayTouch: (caller, target) => registry.mayTouch(caller, target),
         }),
         ingestEvidence: ingestEvidenceOf,
+        // Projects' file reader ALONE gets the person's masked read below a registered folder (the same service, pinner and answer as fs/file).
+        ...projectFileMember(needer.id, {
+          roots: kernel.roots,
+          git: sessionGit,
+          redaction: kernel.redaction,
+          nowMs: () => kernel.clock.nowMs(),
+          home: () => home.current(),
+        }),
         // The archive as the lineage index holds it, in memory; unknown (not empty) until the index was read.
         archivedFerrets: sinceMs =>
           hydrated && lineageRead ? registry.lineage.archivedIdsNewestFirst(sinceMs) : undefined,

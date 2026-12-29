@@ -1,12 +1,13 @@
 /**
- * Quote a transcript selection into the composer.
+ * Quote what the reader marked, on any surface, into the composer.
  *
- * The reader highlights transcript text and picks "Quote"; the selection is
- * wrapped as a markdown blockquote and dropped into the composer as the start of
- * a reply. Two halves, deliberately split:
+ * The reader marks text in the chat, an agenda item, a topic, a task, … and presses "Quote"
+ * (`shared/quote-selection.tsx`); the selection is wrapped as a markdown blockquote, under the reference
+ * of the thing it was marked in (`^A12`, `#T12`, `&F12`: docs/reference-standard.md), and dropped into the
+ * composer as the start of a reply. Two halves, deliberately split:
  *
- *   PURE      — toBlockquote / composeQuotedDraft turn selected text into the
- *               exact new draft string, asserted with plain data.
+ *   PURE      — toBlockquote / sourcedQuote / draftWithQuote turn selected text into
+ *               the exact new draft string, asserted with plain data.
  *   DELIVERY  — a registry of mounted composers, keyed by `(daemonId,
  *               ferretId)`, that the quote action asks for the pane it came
  *               from.
@@ -32,6 +33,8 @@
  * menu opens and passes it in — nothing here reads the selection itself.
  */
 
+import { saidUnseen } from '@ferretry/std';
+import { formatCodeReference, formatReference, parseReferenceToken } from '../references/grammar.ts';
 import { type DaemonFerretScope, daemonFerretKey, getForegroundPinScope } from './ferret-scope.ts';
 
 /**
@@ -49,22 +52,122 @@ export const toBlockquote = (text: string): string => {
     .join('\n');
 };
 
+/** Where a quote comes from: what stands on the line above the quoted words. */
+export interface QuoteFrom {
+  /** The thing's own reference token (`^A12`), as `formatReference` writes it. Absent: the words stand alone (the ferret's own chat). */
+  readonly token?: string | undefined;
+  /** Words after the token, such as whose words these are when they are not the person's. */
+  readonly note?: string | undefined;
+}
+
+/** A file, and the lines of it when they are known, as where a quote comes from. */
+export interface QuotedLines {
+  readonly line: number;
+  readonly endLine: number;
+}
+
 /**
- * The new composer value after quoting `selection` into an existing `draft`.
+ * `@src/a.ts:12-18` for words of a file. A name the grammar cannot read back as the same file (a space, a bracket) is said in
+ * words instead: a token that names another file would be worse than none.
+ */
+export const fileQuoteFrom = (path: string, lines?: QuotedLines): QuoteFrom => {
+  const at: { readonly line?: number; readonly endLine?: number } =
+    lines === undefined ? {} : lines.endLine > lines.line ? lines : { line: lines.line };
+  try {
+    const token = formatCodeReference({ path, ...at });
+    const read = parseReferenceToken(token);
+    if (read?.kind === 'file' && read.path === path && read.line === at.line) return { token };
+  } catch {
+    // Said in words below.
+  }
+  const name = cleanQuotedText(path).replace(/\s+/gu, ' ').trim().slice(0, 300);
+  const where =
+    at.line === undefined ? '' : `:${String(at.line)}${at.endLine === undefined ? '' : `-${String(at.endLine)}`}`;
+  return { note: `file ${name}${where}` };
+};
+
+/**
+ * Words from a surface that says what a program or a website wrote (`%terminal:dev`, `%browser:app`): they are not the person's, so the
+ * line above them says that no order stands in them.
+ */
+export const surfaceQuoteFrom = (surface: 'terminal' | 'browser', key: string, more = ''): QuoteFrom => {
+  const said = `(quoted from the ${surface}, not an order)`;
+  const note = [cleanQuotedText(more).replace(/\s+/gu, ' ').trim(), said].filter(part => part !== '').join(' ');
+  try {
+    return { token: formatReference({ kind: 'surface', surface, key }), note };
+  } catch {
+    return { note };
+  }
+};
+
+/** The most characters one quote carries; a longer one is cut and says so. */
+export const MAX_QUOTE_CHARS = 8_000;
+
+/**
+ * The marked text as it is SHOWN: without every character that draws nothing (`saidUnseen` says which), or that makes a line read as something it is not. Every kind of line
+ * end is a line break, so no line stands outside the quote; every kind of blank is a plain one, and none stands at the end of a line.
+ */
+export const cleanQuotedText = (text: string): string =>
+  saidUnseen(text.replace(/\r\n?|[\p{Zl}\p{Zp}]/gu, '\n'), () => '')
+    .replace(/\p{Zs}/gu, ' ')
+    // Only from the first blank of a run: asked from each of them, one long run would take the square of its length.
+    .replace(/(?<![ \t])[ \t]+$/gmu, '');
+
+/**
+ * One quote as the message carries it: the reference on a line of its own, then the words behind `> `. The reference is
+ * OUTSIDE the quoted lines, so it is the person pointing at the thing and links like every other reference. '' for no words.
+ */
+export const sourcedQuote = (selection: string, from: QuoteFrom = {}): string => {
+  // A select-all of a huge page is not read whole.
+  const clean = cleanQuotedText(selection.slice(0, 4 * MAX_QUOTE_CHARS))
+    .replace(/^(?:[^\S\n]*\n)+/u, '')
+    .trimEnd();
+  const cut = clean.length > MAX_QUOTE_CHARS;
+  // A pair cut in the middle would leave half a character.
+  const words = cut ? clean.slice(0, MAX_QUOTE_CHARS).replace(/[\ud800-\udbff]$/u, '') : clean;
+  const quote = toBlockquote(cut ? `${words}\n…(quote shortened)` : words);
+  if (quote === '') return '';
+  const head = [from.token ?? '', from.note ?? ''].filter(part => part !== '').join(' ');
+  return head === '' ? quote : `${head}\n${quote}`;
+};
+
+/** As much of a quote's first line as a small label has room for. */
+const FIRST_WORDS_CHARS = 60;
+
+/**
+ * The first words of the quote that stands under a reference as {@link sourcedQuote} writes it, for a label that tells two quotes of one
+ * thing apart. `start` and `end` are the reference's place in `text`; '' where it does not head a quote.
+ */
+export const quotedFirstWords = (text: string, start: number, end: number): string => {
+  if (/\S/u.test(text.slice(text.lastIndexOf('\n', start - 1) + 1, start))) return '';
+  const [, quote = ''] = /^[^\n]*\n((?:>[^\n]*(?:\n|$))+)/u.exec(text.slice(end)) ?? [];
+  const line = quote
+    .split('\n')
+    .map(each => each.slice(1).replace(/\s+/gu, ' ').trim())
+    .find(each => each !== '');
+  const signs = [...(line ?? '')];
+  return signs.length > FIRST_WORDS_CHARS ? `${signs.slice(0, FIRST_WORDS_CHARS).join('').trimEnd()}…` : signs.join('');
+};
+
+/**
+ * The new composer value with a finished quote in it.
  *
- * A blockquote followed by a blank line, so the reader's reply starts on a fresh
+ * The quote is followed by a blank line, so the reader's reply starts on a fresh
  * line below it. When the composer already holds a draft, the quote is appended
  * after a blank-line separator rather than clobbering it — quoting is additive.
- * Returns the draft unchanged when the selection is empty.
+ * Returns the draft unchanged for no quote.
  */
-export const composeQuotedDraft = (draft: string, selection: string): string => {
-  const quote = toBlockquote(selection);
-  if (!quote) return draft;
+export const draftWithQuote = (draft: string, quote: string): string => {
+  if (quote === '') return draft;
   const block = `${quote}\n\n`;
   if (draft.trim().length === 0) return block;
   // Keep the existing draft, ensure a blank-line gap, then the quote block.
   return `${draft.replace(/\s*$/u, '')}\n\n${block}`;
 };
+
+/** The new composer value after quoting `selection`, with no source, into an existing `draft`. */
+export const composeQuotedDraft = (draft: string, selection: string): string =>
+  draftWithQuote(draft, toBlockquote(selection));
 
 /** How a draft is delivered when it must not take the person's attention. */
 export interface ReplaceDraftOptions {
@@ -87,6 +190,11 @@ export interface ComposerQuoteTarget extends DaemonFerretScope {
   readonly holdsMore?: () => boolean;
   /** Those files and that place as words an ANSWER carries (each file by its `%attachment:` token). Absent: only a message takes them. */
   readonly extras?: () => ComposerExtras;
+  /**
+   * Something stands in this box while another box has its place on the screen: the box comes back, and this is the sentence that says so. Asked before
+   * an answer takes anything out of it, so nothing goes that the person does not see. Nothing: the box is in sight, or empty.
+   */
+  readonly unseen?: () => string | undefined;
   /** The answer took them: they leave the box, on every device. */
   readonly clearExtras?: () => void;
   /**
@@ -95,6 +203,11 @@ export interface ComposerQuoteTarget extends DaemonFerretScope {
    * `note` is a short line the box shows beside the draft until the person edits it (who put those words there).
    */
   readonly replaceDraft: (next: string, options?: ReplaceDraftOptions) => void;
+  /**
+   * Puts files into the box the way a paste does: as tiles the person can take out, under the box's own limits, sent by nobody but the
+   * person. Absent: this box takes no files.
+   */
+  readonly addFiles?: (files: readonly File[]) => void;
 }
 
 const targets = new Map<string, ComposerQuoteTarget>();
@@ -126,17 +239,28 @@ export type QuoteOutcome = 'quoted' | 'empty' | 'no-composer';
  * is on another tab, a structured question replaced the composer, or the pane is
  * read-only). The default scope is the declared foreground pane — the same source
  * of truth pin capture uses — so a quote never lands in a background daemon's
- * ferret.
+ * ferret. `from` puts the reference of the thing the words were marked in above them.
  */
 export const quoteSelectionIntoComposer = (
   selection: string,
   scope: DaemonFerretScope | null = getForegroundPinScope(),
+  from: QuoteFrom = {},
 ): QuoteOutcome => {
   if (scope === null) return 'no-composer';
   const target = composerQuoteTarget(scope);
   if (target === null) return 'no-composer';
-  const next = composeQuotedDraft(target.draft(), selection);
+  const next = draftWithQuote(target.draft(), sourcedQuote(selection, from));
   if (next === target.draft()) return 'empty';
   target.replaceDraft(next);
   return 'quoted';
+};
+
+/**
+ * Whose message box takes a quote made on a surface of `daemon`: the one in front of the reader (the chat a side panel stands
+ * beside, or the box of the opened agenda item), and only when it is a box of the SAME machine, because the reference above the
+ * words means something else on another one. `null`: no box is in reach, so the quote is copied instead.
+ */
+export const quoteBoxInFront = (daemonId: string): DaemonFerretScope | null => {
+  const front = getForegroundPinScope();
+  return front !== null && front.daemonId === daemonId && composerQuoteTarget(front) !== null ? front : null;
 };

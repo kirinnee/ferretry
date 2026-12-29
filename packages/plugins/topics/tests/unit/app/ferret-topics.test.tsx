@@ -19,6 +19,8 @@ let mounted: Mounted | null = null;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  // The next test is a new visit of the page, not Back to this one.
+  window.history.replaceState(null, '');
 });
 
 const NOW = Date.parse('2026-01-02T12:00:00.000Z');
@@ -33,12 +35,29 @@ const row = (n: number, over: Record<string, unknown> = {}) => ({
 /** A machine with these topics; every other read is the scripted topic world's. */
 const machine = (open: readonly unknown[], archived: readonly unknown[] = []) => {
   const topics = topicWorld();
-  const world = { open, archived, asked: [] as string[], refuse: false, refuseEarlier: false, pages: 1 };
+  const world = {
+    open,
+    archived,
+    asked: [] as string[],
+    refuse: false,
+    refuseEarlier: false,
+    pages: 1,
+    cards: undefined as unknown,
+  };
   const client = {
     call: async (route: string, init?: { query?: Record<string, string>; params?: Record<string, string> }) => {
       const earlier = init?.query?.state === 'archived';
       world.asked.push(earlier ? `${route} archived` : route);
       if (route === 'GET /v1/topics/:id') return topicRead({ id: init?.params?.id as never });
+      if (route === 'POST /v1/topics/:id/close') {
+        world.asked.push(`${route} ${init?.params?.id}`);
+        return { closed: true };
+      }
+      if (route === 'GET /v1/topic-overview') {
+        if (world.refuse) throw Object.assign(new Error('busy'), { status: 503 });
+        if (world.cards !== undefined) return world.cards;
+        throw Object.assign(new Error('no such address'), { status: 404 });
+      }
       if (route !== 'GET /v1/topics') return topics.client.call(route as never, init as never);
       if (earlier ? world.refuseEarlier : world.refuse) throw Object.assign(new Error('busy'), { status: 503 });
       const at = Number(init?.query?.cursor ?? 0);
@@ -106,6 +125,21 @@ describe('the tab', () => {
     expect(rowsOf(root)).toEqual(['A2', 'A1']);
   });
 
+  it('stands on the page the reader left when Back draws it anew, and on Now on a new visit', async () => {
+    const { client } = machine([row(1), row(2)]);
+    const root = await draw(client);
+    await click(root, '[data-topic-row="A2"]');
+    await click(root, '[data-tab="page:status"]');
+    await mounted?.unmount();
+    const back = await draw(client);
+    expect(back.querySelector('[data-topic="A2"] [data-tab="page:status"]')?.getAttribute('aria-selected')).toBe(
+      'true',
+    );
+    await mounted?.unmount();
+    window.history.pushState(null, '', window.location.href);
+    expect(rowsOf(await draw(client))).toEqual(['A1', 'A2']);
+  });
+
   it('lists more than one first, opens the one pressed, and goes back to the list', async () => {
     const { client } = machine([row(1), row(2)]);
     const root = await draw(client);
@@ -122,7 +156,7 @@ describe('the tab', () => {
     expect(root.querySelector('[data-topic="A1"]')).not.toBeNull();
     await click(root, '[data-ferret-topics-list]');
     const line = must(root.querySelector('[data-topic-row="A1"]'));
-    expect(line.textContent).toBe('Topic 1#T1 · started 3 h ago');
+    expect(line.textContent).toBe('Topic 1#T1A topic. Where it stands: Open.started 3 h ago');
     expect(line.querySelector('[data-topic-mark]')?.getAttribute('width')).toBe('16');
     // The tab says Topics already: nothing says it a second time.
     expect(root.querySelector('h1, h2')).toBeNull();
@@ -324,5 +358,79 @@ describe('while another tab is on show', () => {
     (off as () => void)();
     expect([events.size, heard.size]).toEqual([0, 0]);
     expect(quietClient({ call: async () => ({}) }, shown).subscribe).toBeUndefined();
+  });
+});
+
+describe('the cards of one ferret', () => {
+  it('asks for its own cards and draws them without a ferret name', async () => {
+    const { client, world } = machine([]);
+    world.cards = {
+      cards: [
+        {
+          id: 'A5',
+          title: 'Topic 5',
+          line: null,
+          waiting: 2,
+          decisions: 0,
+          changedAt: '2026-01-02T11:48:00.000Z',
+          lead: { id: 'zoe' },
+        },
+        {
+          id: 'A6',
+          title: 'Topic 6',
+          line: null,
+          waiting: 0,
+          decisions: 1,
+          changedAt: '2026-01-02T11:48:00.000Z',
+          lead: null,
+        },
+      ],
+      more: false,
+      total: 2,
+      asOf: '2026-01-02T12:00:00.000Z',
+    };
+    const root = await draw(client);
+    const cards = [...root.querySelectorAll('[data-topic-card]')];
+    expect(cards.map(each => each.getAttribute('data-topic-card'))).toEqual(['A5', 'A6']);
+    expect(root.querySelector('[data-topic-row]')).toBeNull();
+    expect(cards[0]?.textContent).toContain('2 wait for you');
+    expect(cards[0]?.textContent).not.toContain('zoe');
+  });
+
+  it('closes a topic from the "..." of its card and says what was done', async () => {
+    const { client, world } = machine([]);
+    world.cards = {
+      cards: [
+        {
+          id: 'A5',
+          title: 'Topic 5',
+          line: null,
+          waiting: 1,
+          decisions: 0,
+          changedAt: '2026-01-02T11:48:00.000Z',
+          lead: null,
+        },
+        {
+          id: 'A6',
+          title: 'Topic 6',
+          line: null,
+          waiting: 0,
+          decisions: 0,
+          changedAt: '2026-01-02T11:48:00.000Z',
+          lead: null,
+        },
+      ],
+      more: false,
+      total: 2,
+      asOf: '2026-01-02T12:00:00.000Z',
+    };
+    const root = await draw(client);
+    await click(root, '[data-topic-more="A5"]');
+    await click(root, '[data-topic-close="A5"]');
+    await spin();
+    expect(world.asked).toContain('POST /v1/topics/:id/close A5');
+    expect(root.querySelector('[data-topic-closing]')?.textContent).toContain(
+      '#T5 is closed. 1 question stays open in the Inbox.',
+    );
   });
 });

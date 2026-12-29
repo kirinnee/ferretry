@@ -1,5 +1,5 @@
 /**
- * THE CONNECTION PREFERENCE FOR ONE MACHINE — Auto, WebRTC only, Tunnel only or Relay only
+ * THE CONNECTION PREFERENCE FOR ONE MACHINE — Auto, Direct only, WebRTC only, Tunnel only or Relay only
  * (`docs/relay-protocol.md` §15 "The choice").
  *
  * One labelled radio group, used in two places so the two cannot drift: Settings › This device lists
@@ -19,7 +19,7 @@
 
 import { Check } from 'lucide-react';
 import './carrier-preference.css';
-import { ActionButton } from '@ferretry/app/ui';
+import { ActionButton, WaitsForYourOk } from '@ferretry/app/ui';
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   CARRIER_PREFERENCE_LABEL,
@@ -27,28 +27,41 @@ import {
   type CarrierSetting,
   DEFAULT_SETTING_LABEL,
 } from '../../lib/carrier-preference.ts';
+import type { DirectNote } from '../../lib/direct-address.ts';
 import { cn } from '../../lib/class-names.ts';
 import {
   TUNNEL_APPROVE_AT_MACHINE,
   TUNNEL_APPROVE_COMMAND,
-  TUNNEL_APPROVE_IN_APP,
+  TUNNEL_CONFIG_FILE,
   TUNNEL_HELD_DETAIL,
-  TUNNEL_HELD_TITLE,
+  TUNNEL_PROGRAM_CHANGED,
   TUNNEL_PROGRAM_MISSING,
   type TunnelStatusView,
 } from '../../../contract/index.ts';
 type TunnelSwitchState = { readonly kind: 'unknown' } | { readonly kind: 'known'; readonly view: TunnelStatusView };
 import { Button } from '../../shell/primitives.tsx';
+import { TunnelProgram } from './tunnel-program.tsx';
 
-/** What each preference does, in one line. WebRTC's says the relay only introduces — §15's own words. */
+/** What each preference does, in plain words and as few as will do. */
 const CARRIER_PREFERENCE_DESCRIPTION: Readonly<Record<CarrierSetting, string>> = {
   default:
-    'Through the Cloudflare tunnel when this machine has one; if the tunnel is slow to answer, a relay is tried alongside it and the first to answer carries. If neither can be reached, this device uses the direct connection it was paired over, and says so.',
-  auto: 'Direct first, then WebRTC, then a Cloudflare tunnel raced against a relay — whichever answers.',
-  webrtc: 'Peer to peer. The relay is used only to introduce the two ends.',
-  tunnel: 'Through this machine’s Cloudflare tunnel, and nothing else.',
-  relay:
-    'Through a relay — the machine’s own, or Ferretry’s hosted one — and nothing else, even when it can’t be reached.',
+    'This machine’s Cloudflare tunnel if it has one, else a relay: the first to answer. If neither answers, the address this device paired over.',
+  auto: 'Opens on what answers first. From a relay it moves once, to the tunnel or to WebRTC, as soon as that works.',
+  direct: 'Straight to this machine’s own address. Works on the same network or over a VPN.',
+  webrtc:
+    'Straight from this device to the machine, also from elsewhere. A relay only introduces the two. It waits until that works.',
+  tunnel: 'Through this machine’s Cloudflare tunnel.',
+  relay: 'Through a relay server, which cannot read what passes. Nothing else, even when it can’t be reached.',
+};
+
+/** The same, in one line each: what a card says until "More" is pressed. The words Relay, WebRTC and tunnel stay; the reasons go behind "More". */
+const CARRIER_PREFERENCE_SHORT: Readonly<Record<CarrierSetting, string>> = {
+  default: 'Its tunnel if it has one, else a relay.',
+  auto: 'Whichever answers first.',
+  direct: 'This machine’s own address.',
+  webrtc: 'Straight to the machine, also from elsewhere.',
+  tunnel: 'Through its Cloudflare tunnel.',
+  relay: 'Through a relay server.',
 };
 
 /** What a selector needs to know about one machine to say what each option would do. */
@@ -66,6 +79,8 @@ export interface CarrierPreferenceAvailability {
    * "not known", which refuses nothing. A device already on "Tunnel only" keeps it ticked (and can change it).
    */
   readonly tunnelPublished?: boolean | undefined;
+  /** What is said under "Direct only" for this machine, and whether this page can choose it at all. */
+  readonly directNote?: DirectNote | undefined;
   /** What the machine says about its own tunnel switch, once it has said anything. */
   readonly tunnel?: TunnelSwitchOffer | undefined;
 }
@@ -74,6 +89,8 @@ export interface CarrierPreferenceAvailability {
 interface TunnelSwitchOffer {
   /** The daemon's one line about its tunnel — "Tunnel: off (opt-in) — turn on with …" when it is off. */
   readonly sentence: string;
+  /** The machine, for the press that installs a missing program there; absent where the page cannot say. */
+  readonly daemon?: string | undefined;
   /** Whether the tunnel is switched off for this machine, which is the opt-in default. */
   readonly off: boolean;
   /** Where the machine says its tunnel is. */
@@ -96,7 +113,7 @@ export const tunnelSwitchOffer = (
   state: TunnelSwitchState | undefined,
   turnOn: () => Promise<{ readonly kind: 'applied' | 'held' }>,
   recheck: () => Promise<TunnelSwitchState | undefined>,
-  page: Pick<TunnelSwitchOffer, 'useNow' | 'arrived'> = {},
+  page: Pick<TunnelSwitchOffer, 'useNow' | 'arrived' | 'daemon'> = {},
 ): TunnelSwitchOffer | undefined =>
   state?.kind === 'known'
     ? {
@@ -131,13 +148,9 @@ const TUNNEL_COMING_DETAIL = 'This page changes over to it by itself.';
 /** How often a switch that waits for the owner is asked about: they may approve it on another device. */
 const HELD_ASK_MS = 5_000;
 const TUNNEL_CANNOT_RUN_TITLE = 'The tunnel cannot start on this machine';
-const TUNNEL_PROGRAM_TITLE = 'cloudflared was not found on this machine';
-const TUNNEL_PROGRAM_DETAIL =
-  'The tunnel needs Cloudflare’s program cloudflared, and Ferretry never installs it for you. Install it at the machine, then press Try again.';
-const TUNNEL_PROGRAM_ELSEWHERE =
-  'Installed already? Then the daemon does not see it: set FY_CLOUDFLARED to its full path and restart the daemon.';
-const CLOUDFLARED_DOWNLOADS =
-  'https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/';
+const TUNNEL_PROGRAM_TITLE = 'The tunnel needs a program: cloudflared';
+const TUNNEL_PROGRAM_CHANGED_TITLE = 'Ferretry’s cloudflared was changed on this machine';
+const TUNNEL_PROGRAM_CHANGED_DETAIL = 'It is not the file Ferretry put there, so it was not started. Install it again.';
 const TUNNEL_ARRIVED_TITLE = {
   'in-use': 'The tunnel is on, and this page uses it now',
   on: 'The tunnel is on',
@@ -169,9 +182,12 @@ export interface CarrierPreferenceSelectorProps {
 
 /**
  * Why this preference cannot be SAVED right now, or `undefined` when it can: "Tunnel only" while the machine publishes
- * no tunnel carries nothing, and a device that saved it could not even reach the machine to change it back.
+ * no tunnel carries nothing, and a device that saved it could not even reach the machine to change it back. "Direct only" the
+ * same, where the browser blocks the machine's address.
  */
 const refusalFor = (preference: CarrierSetting, availability: CarrierPreferenceAvailability): string | undefined => {
+  if (preference === 'direct')
+    return availability.directNote?.blocked === true ? availability.directNote.note : undefined;
   if (preference !== 'tunnel' || availability.tunnelPublished !== false) return undefined;
   return availability.tunnel?.off === true
     ? TUNNEL_ONLY_OFF_REFUSAL
@@ -186,6 +202,7 @@ const TUNNEL_ONLY_NONE_REFUSAL = 'This machine has no tunnel yet.';
 
 const noteFor = (preference: CarrierSetting, availability: CarrierPreferenceAvailability): string | undefined => {
   if (preference === 'webrtc' && !availability.webrtc) return WEBRTC_UNAVAILABLE_NOTE;
+  if (preference === 'direct') return availability.directNote?.note;
   if (preference === 'tunnel') return availability.tunnel?.off === true ? TUNNEL_OFF_NOTE : availability.tunnelNote;
   return undefined;
 };
@@ -194,25 +211,10 @@ const CARD = 'flex min-w-0 flex-col gap-1 rounded-panel border border-border bg-
 /** The same card after "Turn on": as high as it on a phone, so nothing moves under the finger. */
 const FOLLOWS = `${CARD} fy-cp__follows`;
 
-/**
- * "Turn on a Cloudflare tunnel for this machine?" — asked under the group, never as a modal: the choice
- * is already made and kept, and this is only whether to give it a tunnel to walk.
- */
-function TunnelOffer({ offer, unused }: { readonly offer: TunnelSwitchOffer; readonly unused: string | undefined }) {
+/** The switch waits for the owner's OK: how to give it, asked about again by itself, and never drawn as a failure. */
+function TunnelHeld({ offer, onBack }: { readonly offer: TunnelSwitchOffer; readonly onBack: () => void }) {
   const id = useId();
-  const [phase, setPhase] = useState<'asking' | 'held'>('asking');
   const [stillWaiting, setStillWaiting] = useState(false);
-  const [error, setError] = useState<string | undefined>(undefined);
-  const turnOn = async (): Promise<void> => {
-    setError(undefined);
-    try {
-      // A held switch is not a failure: the owner has to approve it, and the card says how.
-      setPhase((await offer.turnOn()) === 'held' ? 'held' : 'asking');
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-      setPhase('asking');
-    }
-  };
   const check = async (): Promise<void> => {
     setStillWaiting(false);
     try {
@@ -226,7 +228,6 @@ function TunnelOffer({ offer, unused }: { readonly offer: TunnelSwitchOffer; rea
   const recheck = useRef(offer.recheck);
   recheck.current = offer.recheck;
   useEffect(() => {
-    if (phase !== 'held') return;
     // One at a time: on a slow link the last answer may still be on its way.
     let asking = false;
     const timer = setInterval(() => {
@@ -240,45 +241,63 @@ function TunnelOffer({ offer, unused }: { readonly offer: TunnelSwitchOffer; rea
         });
     }, HELD_ASK_MS);
     return () => clearInterval(timer);
-  }, [phase]);
-  if (phase === 'held')
-    return (
-      <section aria-labelledby={`${id}-question`} data-tunnel-offer="held" className={CARD}>
-        <p id={`${id}-question`} role="status" className="m-0 text-ui font-semibold text-fg" data-tunnel-held="">
-          {TUNNEL_HELD_TITLE}
+  }, []);
+  return (
+    <section aria-labelledby={`${id}-question`} data-tunnel-offer="held" className={CARD}>
+      <p id={`${id}-question`} role="status" className="m-0 text-ui font-semibold text-fg" data-tunnel-held="">
+        The tunnel is not on yet
+      </p>
+      <p className="m-0 text-meta leading-tight text-muted" data-tunnel-held-detail="">
+        {TUNNEL_HELD_DETAIL}
+      </p>
+      <WaitsForYourOk daemon={offer.daemon} file={TUNNEL_CONFIG_FILE} onAnswered={() => void check()} />
+      <p className="m-0 text-meta leading-tight text-fg" data-tunnel-approve-machine="">
+        {TUNNEL_APPROVE_AT_MACHINE}
+        <code className="mt-1 block overflow-x-auto whitespace-nowrap font-mono">{TUNNEL_APPROVE_COMMAND}</code>
+      </p>
+      {stillWaiting ? (
+        <p className="m-0 text-meta leading-tight text-warn" data-tunnel-still-waiting="">
+          Still waiting: it has not been approved yet.
         </p>
-        <p className="m-0 text-meta leading-tight text-muted" data-tunnel-held-detail="">
-          {TUNNEL_HELD_DETAIL}
-        </p>
-        <p className="m-0 text-meta leading-tight text-fg" data-tunnel-approve-app="">
-          {TUNNEL_APPROVE_IN_APP}
-        </p>
-        <p className="m-0 text-meta leading-tight text-fg" data-tunnel-approve-machine="">
-          {TUNNEL_APPROVE_AT_MACHINE}
-          <code className="mt-1 block overflow-x-auto whitespace-nowrap font-mono">{TUNNEL_APPROVE_COMMAND}</code>
-        </p>
-        {stillWaiting ? (
-          <p className="m-0 text-meta leading-tight text-warn" data-tunnel-still-waiting="">
-            Still waiting: it has not been approved yet.
-          </p>
-        ) : null}
-        <div className="mt-1 flex flex-wrap gap-2">
-          <ActionButton
-            type="button"
-            variant="primary"
-            size="sm"
-            className="min-h-[44px]"
-            busyLabel="Checking…"
-            onAction={check}
-          >
-            Check again
-          </ActionButton>
-          <Button type="button" variant="ghost" size="sm" className="min-h-[44px]" onClick={() => setPhase('asking')}>
-            Back
-          </Button>
-        </div>
-      </section>
-    );
+      ) : null}
+      <div className="mt-1 flex flex-wrap gap-2">
+        <ActionButton
+          type="button"
+          variant="primary"
+          size="sm"
+          className="min-h-[44px]"
+          busyLabel="Checking…"
+          onAction={check}
+        >
+          Check again
+        </ActionButton>
+        <Button type="button" variant="ghost" size="sm" className="min-h-[44px]" onClick={onBack}>
+          Back
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * "Turn on a Cloudflare tunnel for this machine?" — asked under the group, never as a modal: the choice
+ * is already made and kept, and this is only whether to give it a tunnel to walk.
+ */
+function TunnelOffer({ offer, unused }: { readonly offer: TunnelSwitchOffer; readonly unused: string | undefined }) {
+  const id = useId();
+  const [phase, setPhase] = useState<'asking' | 'held'>('asking');
+  const [error, setError] = useState<string | undefined>(undefined);
+  const turnOn = async (): Promise<void> => {
+    setError(undefined);
+    try {
+      // A held switch is not a failure: the owner has to approve it, and the card says how.
+      setPhase((await offer.turnOn()) === 'held' ? 'held' : 'asking');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+      setPhase('asking');
+    }
+  };
+  if (phase === 'held') return <TunnelHeld offer={offer} onBack={() => setPhase('asking')} />;
   return (
     <section aria-labelledby={`${id}-question`} data-tunnel-offer="" className={CARD}>
       <p id={`${id}-question`} className="m-0 text-ui font-semibold text-fg">
@@ -314,55 +333,59 @@ function TunnelOffer({ offer, unused }: { readonly offer: TunnelSwitchOffer; rea
 /** What became of a tunnel that is switched on, for as long as there is something to say or do about it. */
 function TunnelProgress({ offer, unused }: { readonly offer: TunnelSwitchOffer; readonly unused: string | undefined }) {
   const [error, setError] = useState<string | undefined>(undefined);
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    if (offer.state !== 'unavailable') setHeld(false);
+  }, [offer.state]);
+  if (offer.state === 'unavailable' && held) return <TunnelHeld offer={offer} onBack={() => setHeld(false)} />;
   if (offer.state === 'unavailable') {
-    const missing = offer.sentence.includes(TUNNEL_PROGRAM_MISSING);
+    const changed = offer.sentence.includes(TUNNEL_PROGRAM_CHANGED);
+    const missing = changed || offer.sentence.includes(TUNNEL_PROGRAM_MISSING);
     const again = async (): Promise<void> => {
       setError(undefined);
       try {
-        await offer.turnOn();
+        setHeld((await offer.turnOn()) === 'held');
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : String(reason));
       }
     };
     return (
       <section className={FOLLOWS} data-tunnel-state="unavailable">
-        <p role="alert" className="m-0 text-ui font-semibold text-err">
-          {missing ? TUNNEL_PROGRAM_TITLE : TUNNEL_CANNOT_RUN_TITLE}
-        </p>
-        <p className="m-0 text-meta leading-tight text-fg [overflow-wrap:anywhere]" data-tunnel-remedy="">
-          {missing ? TUNNEL_PROGRAM_DETAIL : cannotRunReason(offer.sentence)}
-        </p>
-        {missing ? (
-          <p className="m-0 text-meta leading-tight text-fg">
-            With Homebrew: <code className="font-mono">brew install cloudflared</code>.{' '}
-            <a
-              className="inline-flex min-h-[44px] items-center text-accent underline sm:min-h-0"
-              href={CLOUDFLARED_DOWNLOADS}
-              target="_blank"
-              rel="noreferrer noopener"
-            >
-              Other ways to install it
-            </a>
+        {missing && !changed ? (
+          // Nothing is broken: a program is still to come, so this is said in ordinary ink.
+          <p role="status" className="m-0 text-ui font-semibold text-fg">
+            {TUNNEL_PROGRAM_TITLE}
           </p>
-        ) : null}
-        {missing ? <p className="m-0 text-meta leading-tight text-muted">{TUNNEL_PROGRAM_ELSEWHERE}</p> : null}
+        ) : (
+          <p role="alert" className="m-0 text-ui font-semibold text-err">
+            {changed ? TUNNEL_PROGRAM_CHANGED_TITLE : TUNNEL_CANNOT_RUN_TITLE}
+          </p>
+        )}
+        {missing && !changed ? null : (
+          <p className="m-0 text-meta leading-tight text-fg [overflow-wrap:anywhere]" data-tunnel-remedy="">
+            {changed ? TUNNEL_PROGRAM_CHANGED_DETAIL : cannotRunReason(offer.sentence)}
+          </p>
+        )}
+        {missing ? <TunnelProgram daemon={offer.daemon} onInstalled={again} onAgain={again} /> : null}
         {error === undefined ? null : (
           <p role="alert" className="m-0 text-meta leading-tight text-err">
             {error}
           </p>
         )}
-        <div className="mt-1">
-          <ActionButton
-            type="button"
-            variant="primary"
-            size="sm"
-            className="min-h-[44px]"
-            busyLabel="Trying…"
-            onAction={again}
-          >
-            Try again
-          </ActionButton>
-        </div>
+        {missing ? null : (
+          <div className="mt-1">
+            <ActionButton
+              type="button"
+              variant="primary"
+              size="sm"
+              className="min-h-[44px]"
+              busyLabel="Trying…"
+              onAction={again}
+            >
+              Try again
+            </ActionButton>
+          </div>
+        )}
       </section>
     );
   }
@@ -411,11 +434,23 @@ export function CarrierPreferenceSelector({
 }: CarrierPreferenceSelectorProps) {
   // One name per group: two machines' groups on one page must not share a radio set.
   const name = useId();
+  const [more, setMore] = useState(false);
+  const moreId = `${name}-more`;
   return (
     <fieldset className="m-0 min-w-0 border-0 p-0" data-carrier-preference={value}>
       <legend className={legendHidden ? 'sr-only' : 'mb-1 text-ui font-semibold text-fg'}>{legend}</legend>
       <div className="fy-cp">
-        <div className="fy-cp__grid">
+        <button
+          type="button"
+          className="mb-1 flex min-h-[44px] items-center border-0 bg-transparent p-0 text-ui font-semibold text-accent underline"
+          aria-expanded={more}
+          aria-controls={moreId}
+          data-carrier-preference-more=""
+          onClick={() => setMore(open => !open)}
+        >
+          {more ? 'Less' : 'More'}
+        </button>
+        <div className="fy-cp__grid" id={moreId}>
           {CARRIER_SETTINGS.map(preference => {
             const checked = preference === value;
             // Refused (greyed) only while it is not the ticked one: a device already on it can still see it and leave it.
@@ -455,7 +490,7 @@ export function CarrierPreferenceSelector({
                   {checked ? <Check size={14} className="ml-auto shrink-0" aria-hidden="true" /> : null}
                 </span>
                 <span className={cn('text-meta leading-tight text-muted', refused !== undefined && 'opacity-60')}>
-                  {CARRIER_PREFERENCE_DESCRIPTION[preference]}
+                  {more ? CARRIER_PREFERENCE_DESCRIPTION[preference] : CARRIER_PREFERENCE_SHORT[preference]}
                 </span>
                 {note === undefined ? null : (
                   <span id={noteId} className="text-meta leading-tight text-warn" data-carrier-preference-note="">

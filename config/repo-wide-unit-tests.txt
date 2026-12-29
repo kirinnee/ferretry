@@ -4,7 +4,10 @@
 packages/app/tests/unit/css/no-has-any-but.test.ts
 packages/app/tests/unit/layout/required-parts.test.ts
 packages/app/tests/unit/shell/nix-update-lines.test.ts
+packages/app/tests/unit/shell/request-kinds-everywhere.test.ts
 packages/app/tests/unit/theme-axes.test.ts
+packages/cli/tests/unit/taught-commands.test.ts
+packages/cli/tests/unit/taught-flags.test.ts
 packages/cli/tests/unit/update/composition.test.ts
 packages/core/asks/tests/unit/ask-reference-sigil.test.ts
 packages/core/ferrets/tests/unit/daemon/ferrets/deliver-turns.test.ts
@@ -93,6 +96,7 @@ packages/plugins/conversation/tests/unit/app/hypermedia/dh-theme.test.ts
 packages/plugins/conversation/tests/unit/app/hypermedia/durian-asks.test.ts
 packages/plugins/conversation/tests/unit/app/hypermedia/durian-main-thread.test.ts
 packages/plugins/conversation/tests/unit/app/hypermedia/message-class.test.ts
+packages/plugins/conversation/tests/unit/app/hypermedia/old-messages.test.ts
 packages/plugins/conversation/tests/unit/app/hypermedia/parts.test.tsx
 packages/plugins/conversation/tests/unit/app/render/fy-render-opt-in.test.ts
 packages/plugins/git-accounts/tests/unit/gh-shim-security.test.ts
@@ -104,6 +108,7 @@ packages/plugins/runtimes/tests/unit/contract/no-composed-names.test.ts
 packages/plugins/runtimes/tests/unit/daemon/composed-daemon.test.ts
 packages/plugins/runtimes/tests/unit/daemon/masking-walk.test.ts
 packages/plugins/runtimes/tests/unit/daemon/setup-service.test.ts
+packages/plugins/runtimes/tests/unit/lib/fable-slot.test.ts
 packages/plugins/terminals/tests/unit/daemon/tmux/harness-dialog.test.ts
 packages/plugins/terminals/tests/unit/daemon/tmux/pane.test.ts
 packages/plugins/terminals/tests/unit/daemon/tmux/permission-prompt.test.ts

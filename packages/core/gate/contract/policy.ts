@@ -145,6 +145,7 @@ export const AUDIT_KIND_NAMES = [
   'session.opened',
   'step-up.succeeded',
   'step-up.failed',
+  'step-up.minute', // a yes WITHOUT a passkey, inside the minute of one (point 170)
   'step-up.skipped', // a TEST build asked no passkey for this act (docs/grants.md, "Test builds")
   'passkey.registered',
   'terminal.opened',
@@ -292,6 +293,7 @@ export const STEP_UP_ACT_NAMES = [
   'export-accounts',
   'import-accounts',
   'copy-accounts',
+  'delete-older-copies',
 ] as const;
 export type StepUpActName = (typeof STEP_UP_ACT_NAMES)[number];
 
@@ -335,6 +337,7 @@ export const STEP_UP_ACTS = {
   exportAccounts: act('export-accounts'),
   importAccounts: act('import-accounts'),
   copyAccounts: act('copy-accounts'),
+  deleteOlderCopies: act('delete-older-copies'),
 } as const;
 export type StepUpAct = (typeof STEP_UP_ACTS)[keyof typeof STEP_UP_ACTS];
 
@@ -375,6 +378,28 @@ export const STEP_UP_ACTS_RETURN_VALUE = [
 ] as const;
 export const stepUpReturnsValue = (a: StepUpAct): boolean =>
   (STEP_UP_ACTS_RETURN_VALUE as readonly StepUpAct[]).includes(a);
+
+/**
+ * THE ACTS THAT ASK A PASSKEY WHATEVER THE MINUTE SAYS (owner order 2026-12-28, point 170; Kirin's rule of 2026-12-17 stands for the ones
+ * that return a value): a new device or more for a device (and a new worker machine), the loosening of the security settings (a
+ * longer minute, the unlock off), a plaintext value shown, exported or copied, secrets cloned to another machine, and a standing
+ * sign-in rule (it keeps the assertion itself as evidence, which a minute cannot make). Every other act rides on the minute.
+ * Adding or removing a passkey is not a step-up act: its own routes ask their own proof and never read the minute.
+ */
+export const STEP_UP_ACTS_ALWAYS_ASK = [
+  STEP_UP_ACTS.addDevice,
+  STEP_UP_ACTS.registerWorker,
+  STEP_UP_ACTS.widenDevice,
+  STEP_UP_ACTS.loosenSecurity,
+  STEP_UP_ACTS.revealValue,
+  STEP_UP_ACTS.exportAccounts,
+  STEP_UP_ACTS.copyAccounts,
+  STEP_UP_ACTS.cloneSecrets,
+  STEP_UP_ACTS.approveSignInRule,
+] as const;
+/** Whether the passkey of the last minute may stand in for the proof of this act. */
+export const stepUpRidesMinute = (a: StepUpAct): boolean =>
+  !(STEP_UP_ACTS_ALWAYS_ASK as readonly StepUpAct[]).includes(a);
 
 /** THE ACTS WHOSE PROOF IS KEPT (today's `STEP_UP_ACTS_STORED_PROOF`): only a standing sign-in rule. */
 export const STEP_UP_ACTS_STORED_PROOF = [STEP_UP_ACTS.approveSignInRule] as const;
@@ -490,6 +515,7 @@ export const STEP_UP_REFUSALS = [
   'rotation-required',
   'not-at-machine',
   'unknown-device',
+  'no-minute', // the minute's yes was asked and no passkey of this device stood within it: an ordinary state, the passkey is asked next
 ] as const;
 export type StepUpRefusal = (typeof STEP_UP_REFUSALS)[number];
 export const stepUpRefusalCode = (refusal: StepUpRefusal): string => `step_up_${refusal.replaceAll('-', '_')}`;

@@ -1,5 +1,6 @@
 import { type FaviconWhy, faviconUrlOf, faviconWhyOf } from './favicon.ts';
 import { BROWSER_MAX_PAGE_ID_LENGTH, BrowserScaleSchema } from '../../contract/index.ts';
+import { WORKER_REFUSALS, type WorkerRefusal, workerRefusalOf } from './refusals.ts';
 import {
   type BrowserChallenge,
   BrowserChallengeProviderSchema,
@@ -48,6 +49,8 @@ export class BrowserTransportError extends Error {
     readonly code: BrowserErrorCode,
     message: string,
     readonly status: number,
+    /** The worker's own reason: `message` is then Ferretry's sentence for it, with no word of the page. */
+    readonly refusal?: WorkerRefusal,
   ) {
     super(message);
     this.name = 'BrowserTransportError';
@@ -285,8 +288,10 @@ export type WorkerEvent =
   | { readonly kind: 'page-closed'; readonly pageId: string }
   /** The page's title, address or icon may have moved: a wake-up that carries none of them (the daemon reads). */
   | { readonly kind: 'page-changed'; readonly pageId: string }
-  /** The page's picture could not be started again and is not asked for any more by itself. */
+  /** The page's picture could not be started again. It is asked for seldom from here on, and may still come by itself. */
   | { readonly kind: 'picture-stopped'; readonly pageId: string }
+  /** The number of the document the page shows: every picture after this record is of it, until the next one. */
+  | { readonly kind: 'document'; readonly pageId: string; readonly document: number }
   | {
       readonly kind: 'frame';
       readonly frame: BrowserScreencastFrame;
@@ -297,7 +302,7 @@ export type WorkerEvent =
       readonly ackId?: number;
     }
   | { readonly kind: 'result'; readonly id: number; readonly result: unknown }
-  | { readonly kind: 'failure'; readonly id: number; readonly message: string }
+  | { readonly kind: 'failure'; readonly id: number; readonly message: string; readonly refusal?: WorkerRefusal }
   | { readonly kind: 'ignored' };
 
 const IGNORED: WorkerEvent = { kind: 'ignored' };
@@ -371,14 +376,23 @@ export function parseWorkerLine(line: string): WorkerEvent {
       const pageId = pageIdentity(message['pageId']);
       return pageId === undefined ? IGNORED : { kind: 'picture-stopped', pageId };
     }
+    case 'screencast-document': {
+      const pageId = pageIdentity(message['pageId']);
+      const document = message['document'];
+      return pageId === undefined || typeof document !== 'number' || !Number.isSafeInteger(document) || document < 1
+        ? IGNORED
+        : { kind: 'document', pageId, document };
+    }
     default:
       break;
   }
   const id = message['id'];
   if (typeof id !== 'number' || !Number.isSafeInteger(id)) return IGNORED;
-  return message['ok'] === true
-    ? { kind: 'result', id, result: message['result'] }
-    : { kind: 'failure', id, message: workerErrorMessage(message['error']) };
+  if (message['ok'] === true) return { kind: 'result', id, result: message['result'] };
+  const refusal = workerRefusalOf(message['refusal']);
+  return refusal === undefined
+    ? { kind: 'failure', id, message: workerErrorMessage(message['error']) }
+    : { kind: 'failure', id, message: WORKER_REFUSALS[refusal], refusal };
 }
 
 /** One request per line, so the worker can read it without a length prefix. */

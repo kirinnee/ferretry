@@ -2,6 +2,7 @@
 import { type ApplyingAnswer, type AsksApiV2, ASK_STATES, isOwner } from '@ferretry/core-asks/contract/v2';
 import { type FerretsApi, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import type { Task, TaskId } from '../contract/index.ts';
+import { AsksTaskAskReader } from './adapters/asks.ts';
 import type { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
 import { type AlertAbout, effectiveAssignee, type TranscriptEvent } from './lib/board/index.ts';
 import { type OwnItem, parseResultEntry, resultWords } from './lib/work/job-result.ts';
@@ -55,6 +56,7 @@ export interface ResultNeeds {
   readonly tinyDone?: {
     readonly heldBy: (ferret: string) => Promise<readonly Pick<Task, 'id' | 'owner' | 'assignee'>[]>;
     readonly finish: (id: TaskId) => Promise<void>;
+    readonly outgrown: (id: TaskId, atDone: boolean) => Promise<boolean>;
     /** The tasks a watch runs on; `undefined`: nobody can say. */
     readonly watched: () => Promise<readonly string[]>;
   };
@@ -65,24 +67,32 @@ export interface ResultNeeds {
   readonly warn: (message: string) => void;
 }
 
-export function resultWiring(needs: ResultNeeds) {
-  const holderOf = (task: Task): string => task.assignee ?? task.owner;
-  const own = async (ferret: string, task: TaskId): Promise<readonly OwnItem[]> => {
+/** The newest items a ferret raised itself, open or not. */
+export const ownItems =
+  (find: Pick<AsksApiV2, 'find' | 'readAgenda'>) =>
+  async (ferret: string, task: TaskId): Promise<readonly OwnItem[]> => {
     const pages = await Promise.all(
       ([`ferret:${ferret}`, `task:${task}`] as const).map(
-        async scope => await needs.find.find({ in: scope, state: [...ASK_STATES], sort: '-at', limit: MAX_ITEMS }),
+        async scope => await find.find({ in: scope, state: [...ASK_STATES], sort: '-at', limit: MAX_ITEMS }),
       ),
     );
     const rows = new Map(pages.flatMap(page => page.rows).map(row => [row.id, row]));
     const items: OwnItem[] = [];
     for (const row of rows.values()) {
       if (row.raiser !== ferret) continue;
-      const read = await needs.find.readAgenda?.(row.id);
+      const read = await find.readAgenda?.(row.id);
       if (read === undefined) continue;
       const { title, premise, whereWeAre, context } = read.agenda;
       items.push({
         id: row.id,
-        words: [title, premise, whereWeAre, read.page === undefined ? context : (read.page.need ?? '')].join('\n'),
+        words: [
+          title,
+          premise,
+          whereWeAre,
+          ...(read.page === undefined ? [context] : [read.page.need ?? '']),
+          // What stands over the tabs is said to the owner too; the premise and where it stands are often two of these cards.
+          ...(read.page?.overview ?? []).flatMap(({ text }) => (text === premise || text === whereWeAre ? [] : [text])),
+        ].join('\n'),
         ...answeredCommit(read.agenda.rounds.at(-1)),
         offersCommit: offersCommit(
           read.agenda.rounds.flatMap(({ action }) =>
@@ -97,6 +107,18 @@ export function resultWiring(needs: ResultNeeds) {
     }
     return items;
   };
+
+/**
+ * The tasks an open question names: by an item's links or its tabs, or by a request about it, as the Board's own "Needs you" reads them. EVERY
+ * question counts, also one he put on Later or wrote back on; a plain Got it is none. A read that fails throws: the tasks then stay where they are.
+ */
+export const askedAbout =
+  (asks: ConstructorParameters<typeof AsksTaskAskReader>[0]) => async (): Promise<ReadonlySet<TaskId>> =>
+    new Set((await new AsksTaskAskReader(asks).mentioned()).map(question => question.cardId));
+
+export function resultWiring(needs: ResultNeeds) {
+  const holderOf = (task: Task): string => task.assignee ?? task.owner;
+  const own = ownItems(needs.find);
 
   const known = async (ferret: string) => {
     const id = FerretIdSchema.safeParse(ferret);
@@ -164,11 +186,14 @@ export function resultWiring(needs: ResultNeeds) {
       known: async entry => (await needs.asks.state(entry)) !== 'none',
       raise: async (entry, record, task) =>
         await needs.asks.raise(entry, {
-          task: record.task,
+          task,
           topic: await needs.topicOf(task),
-          about: 'Done',
+          about: record.answer === undefined ? 'Done' : 'Answer',
           ...resultWords(record),
-          whereWeAre: `${inWords(record.task)} is finished.`,
+          whereWeAre:
+            record.answer === undefined || record.answer.next.length === 0
+              ? `${inWords(record.task)} is finished.`
+              : `${inWords(record.task)} is answered, and the work goes on.`,
           ...(record.notCommitted === true
             ? { ...COMMIT_QUESTION, recommended: COMMIT_IT }
             : {
@@ -213,8 +238,9 @@ export function resultWiring(needs: ResultNeeds) {
       ? undefined
       : new TinyDoneService({
           ...{ now: needs.now, own, change, warn: needs.warn, finish: tinyDone.finish, watched: tinyDone.watched },
+          outgrown: tinyDone.outgrown,
           get: async id => await needs.store.get(id, { tail: HISTORY }),
-          atWork: async () => await needs.store.workAt(['work']),
+          atWork: async () => await needs.store.workAt(['work', 'stalled']),
           heldBy,
           working,
           sayNotCommitted: async (item, ferret, key) => await service.askCommit(item, ferret, key),

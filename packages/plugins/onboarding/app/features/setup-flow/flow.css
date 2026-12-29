@@ -16,6 +16,11 @@
 .fy-sf-root > .fy-sf-cover {
   flex: 1 1 auto;
 }
+/* THE NIX PAGE draws no line under its skip, so the room the frame keeps for that line would be 25 to 100 empty pixels under the buttons (and
+   would hide the last row of the page behind a stuck footer on a phone): the footer ends 16px (and the phone's own edge) under its last button. */
+.fy-spf:has([data-express-nix-facts], [data-tools-nix-facts]) .fy-spf__footer {
+  min-height: 0;
+}
 /* Next keeps its width while it works (the busy mark would otherwise move Back). */
 .fy-sf-root .fy-spf__button {
   min-width: 6.5rem;

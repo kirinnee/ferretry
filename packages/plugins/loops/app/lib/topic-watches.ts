@@ -6,7 +6,7 @@
 
 import { type EndpointsClient, endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { TopicTreeResponseSchema } from '@ferretry/plugin-board/contract';
-import { LoopsEndpoints, type WatchCheckRow, type WatchRow } from '../../contract/index.ts';
+import { type WatchCheckRow, WatchEndpoints, type WatchRow } from '../../contract/index.ts';
 
 const TOPIC_TREE = 'GET /v1/board/topics/:ask';
 
@@ -24,7 +24,7 @@ const statusOf = (failure: unknown): number | undefined =>
     ? (failure as { status: number }).status
     : undefined;
 
-const watchOf = async (api: EndpointsClient<typeof LoopsEndpoints>, task: TaskFace): Promise<TopicWatch> => {
+const watchOf = async (api: EndpointsClient<typeof WatchEndpoints>, task: TaskFace): Promise<TopicWatch> => {
   try {
     return { kind: 'running', task, watch: await api.watch({ params: { task: task.id } }) };
   } catch (failure) {
@@ -38,19 +38,19 @@ export const readTopicWatches = async (client: Client, ask: string): Promise<rea
   const watches = read.tasks
     .filter(task => task.kind === 'watch')
     .sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }));
-  const api = endpointsClient(LoopsEndpoints, client);
+  const api = endpointsClient(WatchEndpoints, client);
   return await Promise.all(watches.map(task => watchOf(api, { id: task.id, title: task.title })));
 };
 
 const SINCE_LABEL = 'since';
 
 /** "checked 120 times, all quiet since 9:02 AM": the quiet summary a watch gives, from its counters alone. */
-export const quietLine = (watch: WatchRow, pacific: (instant: string) => string): string => {
+export const quietLine = (watch: WatchRow, moment: (instant: string) => string): string => {
   const { checks, wakes, quietRun, quietSince } = watch.stats;
   if (checks === 0) return 'Not checked yet.';
   const base = `Checked ${checks} ${checks === 1 ? 'time' : 'times'}, ${wakes} ${wakes === 1 ? 'wake' : 'wakes'}.`;
   if (quietRun === 0 || quietSince === undefined) return base;
-  return `${base} ${quietRun} quiet in a row ${SINCE_LABEL} ${pacific(quietSince)}.`;
+  return `${base} ${quietRun} quiet in a row ${SINCE_LABEL} ${moment(quietSince)}.`;
 };
 
 /** One check of one watch, with the task it runs on. */

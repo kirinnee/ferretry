@@ -38,6 +38,15 @@ const ROWS: Readonly<
   copied: ['board', 'accounts.phone-approval:pa_2', 'task', undefined],
   keyless: ['board', undefined, 'task', undefined],
   approval: ['tools', undefined, 'permission', 'own'],
+  // Every yes is a Request: a merge, a push, a GitHub command and a tool a ferret asks for are rows of the Requests, by raiser AND key,
+  // and one raised before this rule (the same key) is one too, still open and still answerable.
+  mergeAsk: ['git-accounts', 'merge-press:ab12:1', 'task', 'own'],
+  ghAsk: ['git-accounts', 'gh-ask:final:ab12:1', 'task', 'own'],
+  toolAsk: ['tools', 'tool-ask:ab12', 'task', 'own'],
+  toolNeed: ['tools', 'tools.need:p:jq:1', 'task', 'own'],
+  toolUpdate: ['tools', 'tools.update:p:jq:abc:1', 'task', 'own'],
+  // Another plugin's copy of such a key, and a ferret's, is none.
+  mergeCopied: ['board', 'merge-press:ab12:2', 'task', undefined],
 };
 
 async function raiseAll(view: (caller: string) => Pick<AsksApiV2, 'raise'>): Promise<void> {

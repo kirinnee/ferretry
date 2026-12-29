@@ -40,6 +40,7 @@ import {
   type ContractHashes,
   canonicalJson,
   consumedBy,
+  contractsReadBy,
   effectiveHashes,
   loadToJsonSchema,
   memberSurfaceOf,
@@ -145,7 +146,7 @@ export async function buildModel(root: string, precise = true): Promise<Model> {
     graph,
     edges: precise ? edges : scanned,
     consumed,
-    hashes: effectiveHashes(canonical, consumed, member),
+    hashes: effectiveHashes(canonical, consumed, contractsReadBy(scanned), member),
     harnessCommands: await harnessCommandWords(ws),
   };
 }

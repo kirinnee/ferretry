@@ -8,30 +8,35 @@
  * new set. It is never silent: restarting, applied, refused and waiting for a yes are each said in words.
  * A passkey, when the machine asks for one, is raised by the shell around the call: the press is then in effect at once.
  *
- * Only a press made while something ELSE already waits in `plugins.yaml` is held. The page then shows ALL that waits, who made
- * it, and a Confirm. It also FOLLOWS THE FILE (`./lib/file.ts`): what is allowed or refused elsewhere, and what waits for a
+ * Only a press made while something ELSE already waits in `plugins.yaml` is held. The page then draws the one line
+ * "Waiting for your OK" with Decide, which opens the Requests window (the window's Allow is the only yes, and it shows ALL
+ * that waits and who made it). It also FOLLOWS THE FILE (`./lib/file.ts`): what is allowed or refused elsewhere, and what waits for a
  * restart after a reload, is read from the machine, not remembered.
  */
 import {
   Button,
   isCarrierOutage,
+  PanelSlot,
+  PluginSign,
+  type PluginFacts,
   SettingGroup,
   SettingRow,
   SettingSwitch,
   useCompiledPlugins,
+  usePluginFacts,
   useViewPlace,
 } from '@ferretry/app';
-import { ActionRow, Loading } from '@ferretry/app/ui';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { terminalLine } from '../../contract/terminal-line.ts';
-import { confirmHeld } from '../config-files/api.ts';
-import { ConfirmButton, type ConfirmState, IDLE } from '../config-files/confirm-button.tsx';
+import { ActionRow, Loading, WaitsForYourOk } from '@ferretry/app/ui';
+import { RESTART_AND_FERRETS } from '@ferretry/std';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useConfigChanges } from '../config-files/use-config-changes.ts';
 import type { KernelClient } from '../lib/client.ts';
 import { reasonOf } from '../lib/client.ts';
 import { PLUGINS_FILE, readPluginsFile } from './lib/file.ts';
 import { type CompiledPlugin, neededByWords, type PluginRow, buildRows, runningOf } from './lib/rows.ts';
 import { sessionFor } from './lib/session.ts';
+import { iconOf, PLUGIN_INITIALS } from './lib/signs.ts';
+import { stateWord } from './lib/state-words.ts';
 import {
   bannerOf,
   confirmAnswer,
@@ -39,8 +44,6 @@ import {
   confirmedBody,
   confirmQuestion,
   type Direction,
-  HELD_HEAD,
-  HELD_REST,
   needsConfirmOf,
   type NeedsConfirm,
   restartRefusal,
@@ -70,15 +73,19 @@ export interface PluginsViewProps {
   readonly restartProblem?: string;
   /** The restart has taken a long time. */
   readonly slow?: boolean;
-  /** Where the Confirm of what waits stands. */
-  readonly confirming?: ConfirmState;
-  /** The person says yes to all that waits in the file. */
-  readonly onConfirmHeld: () => void;
+  /** The line for what waits in the file (`WaitsForYourOk`): it stands only while the machine holds `plugins.yaml`. */
+  readonly waits?: ReactNode;
   readonly onSwitch: (id: string, to: Direction) => void;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
   readonly onRestart: () => void;
   readonly onDismiss: () => void;
+  /** What the app's loader knows of each plugin the machine lists (its reason when stopped, a screen that cannot show), by id. */
+  readonly facts?: ReadonlyMap<string, PluginFacts>;
+  /** What must be said first about the machine's list (Plugin Host's `plugins.notice`); nothing when the slot is empty. */
+  readonly notice?: ReactNode;
+  /** Plugins added by the person (Plugin Host's `plugins.more`): drawn between the switches and the always-on group. */
+  readonly more?: ReactNode;
 }
 
 export function PluginsSettingsView({
@@ -89,13 +96,15 @@ export function PluginsSettingsView({
   problem,
   restartProblem,
   slow = false,
-  confirming = IDLE,
-  onConfirmHeld,
+  waits,
   onSwitch,
   onConfirm,
   onCancel,
   onRestart,
   onDismiss,
+  facts,
+  notice,
+  more,
 }: PluginsViewProps) {
   const titleOf = (id: string): string => rows.find(row => row.id === id)?.title ?? id;
   const banner = bannerOf(state);
@@ -114,7 +123,7 @@ export function PluginsSettingsView({
         >
           <p className="m-0 text-ui font-semibold text-fg">Restart to apply</p>
           <p className="m-0 text-cell leading-base text-fg">{restartWords(banner, titleOf)}</p>
-          <p className="m-0 text-meta leading-base text-muted">Running ferrets keep running through the restart.</p>
+          <p className="m-0 text-meta leading-base text-muted">{RESTART_AND_FERRETS}</p>
           {restartProblem === undefined ? null : (
             <p role="alert" className="m-0 text-meta font-semibold text-err">
               {restartProblem}
@@ -176,29 +185,8 @@ export function PluginsSettingsView({
           />
         </div>
       )}
-      {state.held === undefined ? null : (
-        <div role="status" data-plugins-held="" className="flex min-w-0 flex-col gap-2 kt-panel p-panel">
-          <p className="m-0 text-ui font-semibold text-fg">{HELD_HEAD}</p>
-          <p className="m-0 text-cell leading-base text-fg">{HELD_REST}</p>
-          <ul className="m-0 flex list-disc flex-col gap-0.5 pl-5">
-            {state.held.changes.map(change => (
-              <li key={change} className="break-words text-cell leading-base text-fg">
-                {terminalLine(change)}
-              </li>
-            ))}
-          </ul>
-          {state.held.madeBy === undefined ? null : (
-            <p className="m-0 break-words text-meta leading-base text-muted" data-plugins-held-author="">
-              {state.held.madeBy}
-            </p>
-          )}
-          {state.held.etag === undefined ? null : (
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <ConfirmButton state={confirming} name={PLUGINS_FILE} onConfirm={onConfirmHeld} />
-            </div>
-          )}
-        </div>
-      )}
+      {notice}
+      {waits}
       {problem === undefined ? null : (
         <p role="alert" className="m-0 px-1 text-cell font-semibold text-err">
           {problem}
@@ -211,16 +199,31 @@ export function PluginsSettingsView({
             row={row}
             state={state}
             busy={busy === row.id || state.phase === 'restarting'}
+            facts={facts?.get(row.id)}
             onSwitch={onSwitch}
           />
         ))}
       </SettingGroup>
+      {more}
       {core.length === 0 ? null : (
-        <SettingGroup label="Built in">
-          {core.map(row => (
-            <PluginRowView key={row.id} row={row} state={state} busy={false} onSwitch={onSwitch} />
-          ))}
-        </SettingGroup>
+        // The parts that cannot be turned off have no switch to draw, not a dead one: a group of their own, folded.
+        <details className="min-w-0" data-plugins-always-on="">
+          <summary className="flex min-h-[44px] cursor-pointer items-center px-1 text-ui font-semibold text-fg">
+            Show the parts that are always on
+          </summary>
+          <SettingGroup label="Always on">
+            {core.map(row => (
+              <PluginRowView
+                key={row.id}
+                row={row}
+                state={state}
+                busy={false}
+                facts={facts?.get(row.id)}
+                onSwitch={onSwitch}
+              />
+            ))}
+          </SettingGroup>
+        </details>
       )}
     </section>
   );
@@ -230,31 +233,36 @@ function PluginRowView({
   row,
   state,
   busy,
+  facts,
   onSwitch,
 }: {
   readonly row: PluginRow;
   readonly state: SwitchState;
   readonly busy: boolean;
+  readonly facts: PluginFacts | undefined;
   readonly onSwitch: (id: string, to: Direction) => void;
 }) {
   const needed = neededByWords(row);
   const way = row.on === undefined ? undefined : wayWords(state, row.id, row.on);
-  const note = [needed, way, row.on === undefined && !row.core ? 'This machine does not report it.' : undefined].filter(
-    (line): line is string => line !== undefined,
-  );
+  const word = stateWord({
+    on: row.on,
+    target: row.on === undefined ? undefined : targetOf(state, row.id, row.on),
+    way,
+    facts,
+  });
+  const note = [
+    word,
+    needed,
+    row.on === undefined && !row.core ? 'This machine does not report it.' : undefined,
+  ].filter((line): line is string => line !== undefined);
   return (
     <SettingRow
       name={row.title}
+      leading={<PluginSign name={PLUGIN_INITIALS[row.id] ?? row.title} icon={iconOf(row.id)} />}
       {...(row.purpose === undefined ? {} : { hint: row.purpose })}
       dataAttributes={{ 'data-plugin': row.id }}
       control={labelId =>
-        row.core ? (
-          <span className="flex flex-1 justify-end" data-plugin-control="">
-            <span className="text-cell font-semibold text-muted" data-plugin-always-on="">
-              Required
-            </span>
-          </span>
-        ) : row.on === undefined ? null : (
+        row.core || row.on === undefined ? null : (
           <span className="flex flex-1 justify-end" data-plugin-control="">
             <SettingSwitch
               checked={targetOf(state, row.id, row.on)}
@@ -267,7 +275,11 @@ function PluginRowView({
       }
     >
       {note.length === 0 ? null : (
-        <p className="m-0 pb-3 pl-panel pr-1 text-meta leading-base text-muted" data-plugin-note="">
+        <p
+          // A row with no line of its own under the name draws its state words close under it, not a row's height away.
+          className={`m-0 pb-3 pl-[calc(var(--pad-panel)+2.5rem)] pr-1 text-meta leading-base text-muted${row.purpose === undefined ? ' -mt-3' : ''}`}
+          data-plugin-note=""
+        >
           {note.join(' ')}
         </p>
       )}
@@ -300,7 +312,6 @@ export function PluginsSettings({
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const [restartProblem, setRestartProblem] = useState<string | undefined>(undefined);
   const [slow, setSlow] = useState(false);
-  const [confirming, setConfirming] = useState<ConfirmState>(IDLE);
 
   const read = useCallback(async (): Promise<ReadonlyMap<string, boolean> | undefined> => {
     const next = runningOf(await client.call('GET /v1/plugins'));
@@ -359,7 +370,6 @@ export function PluginsSettings({
       setBusy(id);
       setProblem(undefined);
       setConfirm(undefined);
-      setConfirming(IDLE);
       newest.current += 1;
       try {
         const answer: PluginSwitchAnswer = PluginSwitchAnswerSchema.parse(
@@ -380,16 +390,6 @@ export function PluginsSettings({
     [client, compiled, followQuietly, session],
   );
 
-  /** A yes to exactly what the panel shows (its etag). What then differs from what runs is read from the file. */
-  const confirmWaiting = useCallback(async (): Promise<void> => {
-    const etag = session.get().held?.etag;
-    if (etag === undefined) return;
-    setConfirming({ status: 'busy' });
-    const sentence = await confirmHeld(client, { path: PLUGINS_FILE, etag });
-    setConfirming(sentence === null ? IDLE : { status: 'failed', sentence });
-    followQuietly();
-  }, [client, followQuietly, session]);
-
   const restart = useCallback(async (): Promise<void> => {
     setRestartProblem(undefined);
     setSlow(false);
@@ -407,7 +407,17 @@ export function PluginsSettings({
     }
   }, [client, session]);
 
-  const rows = useMemo(() => buildRows(compiledOf(compiled), running), [compiled, running]);
+  // What the app's loader knows of each plugin, and which ones were ADDED (they are Plugin Host's group, not a row with a switch).
+  const loaded = usePluginFacts(place?.daemon ?? '');
+  const facts = useMemo(() => new Map(loaded.plugins.map(entry => [entry.id, entry])), [loaded.plugins]);
+  const rows = useMemo(
+    () => buildRows(compiledOf(compiled), running).filter(row => facts.get(row.id)?.added !== true),
+    [compiled, running, facts],
+  );
+  const daemon = place?.daemon;
+  // Plugin Host fills these two (its `ui.panels`); with it off nothing stands there and the switches work as they did.
+  const notice = daemon === undefined ? undefined : <PanelSlot daemon={daemon} slot="plugins.notice" quietWhenOff />;
+  const more = daemon === undefined ? undefined : <PanelSlot daemon={daemon} slot="plugins.more" quietWhenOff />;
   if (running === undefined)
     return readProblem === undefined ? (
       <Loading kind="page" label="Reading the plugins…" />
@@ -419,10 +429,12 @@ export function PluginsSettings({
   return (
     <PluginsSettingsView
       rows={rows}
+      facts={facts}
+      notice={notice}
+      more={more}
       state={state}
       slow={slow}
-      confirming={confirming}
-      onConfirmHeld={() => void confirmWaiting()}
+      waits={<WaitsForYourOk daemon={daemon} file={PLUGINS_FILE} onAnswered={followQuietly} />}
       {...(busy === undefined ? {} : { busy })}
       {...(confirm === undefined ? {} : { confirm })}
       {...(problem === undefined ? {} : { problem })}

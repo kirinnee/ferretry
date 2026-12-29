@@ -14,15 +14,16 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { Clock } from '@ferretry/kernel/contract';
 import { epochMs, type Instant } from '@ferretry/std';
-import { stopWatch } from '../../../contract/index.ts';
+import { MAX_WATCH_MESSAGES, stopWatch, type WatchSpec } from '../../../contract/index.ts';
+import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import type { LeadStanding } from '../lead-standing.ts';
 import { type ApprovedWatch, approvedWatch } from './approval.ts';
 import type { ProbeRunner } from './probes.ts';
 import type { WatchFilters } from './filters.ts';
 import { endFacts } from './window-end.ts';
 import type { WindowEnds } from './window-ends.ts';
-import { countsForTick, plan, settle } from './step.ts';
-import { MAX_UNSENT_WAKES, type UnsentWake, type WatchRecord, type WatchStore } from './store.ts';
+import { countsForTick, DAY_MS, once, plan, settle } from './step.ts';
+import type { UnsentWake, WatchRecord, WatchStore } from './store.ts';
 import { pacificTime, type WakeSender, wakeMessage, wakeSendId } from './wake.ts';
 
 const WATCH_LIST_LIMIT = 200;
@@ -52,10 +53,20 @@ export interface TimerDeps {
   /** Whether the lead ferret still exists. */
   readonly leadStanding: (lead: FerretId) => Promise<LeadStanding>;
   /**
+   * Whether the lead's SESSION lives (not whether it is in a turn): a watch it started alone is for the ferret that waits, so a ferret a person stopped, or
+   * that ended ends it and is never woken (a wake would start it again, and cost money). Only an end somebody CHOSE ends it (stopped, completed, clean exit):
+   * a crash, a computer that went down or a login that ended is `waiting` (no check, no wake, the watch stays). `unknown`: the records cannot be read now.
+   */
+  readonly leadAlive: (lead: FerretId) => Promise<'alive' | 'ended' | 'waiting' | 'unknown'>;
+  /** The lead's own mode NOW: `free` runs any command unasked with no sandbox. Read before every check of a watch it started alone. */
+  readonly leadMode: (lead: FerretId, spec: WatchSpec) => Promise<'free' | 'ask' | 'unknown'>;
+  /**
    * How the watch's task ended on the Board, when the Board SAYS it did for certain: dropped, done or superseded. `undefined` is "not
    * ended" and also "cannot tell" (the Board is off or unreadable): nothing ends then and the watch does what it did before.
    */
   readonly taskEnd: (task: string) => Promise<TaskRead | undefined>;
+  /** Whether the topic the task is on is closed: nothing is checked and nobody is woken for it until it is open again. What cannot be read is open. */
+  readonly topicClosed: (task: string) => Promise<boolean>;
   /** The settings in effect now (`config/watch.yaml`). */
   readonly settings: () => { readonly brokenAfter: number; readonly maxProbes: number };
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
@@ -63,22 +74,30 @@ export interface TimerDeps {
 
 /**
  * The finding of an owed wake: what follows "This one:" in the wake line WITHOUT the measured value ("p99 820 ms, over 500" and "p99 831 ms, over 500" are one
- * finding: the rule that was passed). A text that starts with "probe" (a probe that did not run) stays whole. The line does not say WHAT a text rule found,
+ * finding: the rule that was passed). An exit code is the finding itself and has no comma behind it, so it stays. A text that starts with "probe" (a probe that did not run) stays whole. The line does not say WHAT a text rule found,
  * so two phrases look alike: the sentence on the message therefore claims no more than that they found something.
  */
-const findingOf = (message: string): string => {
+const findingOf = ({ task, message }: Pick<UnsentWake, 'task' | 'message'>): string => {
   const marker = ' This one: ';
-  const at = message.indexOf(marker);
-  if (at < 0) return message;
-  const tail = message.slice(at + marker.length);
+  // The sentence kept behind a rule's finding says nothing of it, and has a comma of its own: "exit code 1" and "exit code 2" would be cut to the same words.
+  const line = message.replace(` ${once(task)}`, '');
+  const at = line.indexOf(marker);
+  if (at < 0) return line;
+  const tail = line.slice(at + marker.length);
   if (tail.startsWith('probe')) return tail;
   const comma = tail.indexOf(', ');
   return comma < 0 ? tail : tail.slice(comma + 2);
 };
 
-/** True in every case: also for a wake kept because the plan rested (the lead was never away), and when the store was full the count is a floor. */
-const earlierSentence = (earlier: number, full: boolean): string =>
-  `${full ? `${earlier} or more earlier checks` : earlier === 1 ? '1 earlier check' : `${earlier} earlier checks`} also found something and could not be sent to you then.`;
+/** True in every case: also for a wake kept because the plan rested (the lead was never away). */
+const earlierSentence = (earlier: number): string =>
+  `${earlier === 1 ? '1 earlier check' : `${earlier} earlier checks`} also found something and could not be sent to you then.`;
+
+const waitingSentence = (task: string, count: number, more: boolean): string =>
+  `${String(count)}${more ? ' or more' : ''} ${count === 1 && !more ? 'finding' : 'findings'} since the last message ${count === 1 && !more ? 'is' : 'are'} in the Log: \`${SHOWN_COMMANDS.watchShow(task)}\`.`;
+
+/** Not "fy watch heard": the lead types that itself, and would lift its own limit. A new task: the Board finishes the one of a watch that was stopped. */
+const LAST_TODAY = `This is message ${String(MAX_WATCH_MESSAGES)} of ${String(MAX_WATCH_MESSAGES)} for today: what the checks find next waits in the Log. To hear more today, stop this watch and start one on a new task; it rests until the owner's yes.`;
 
 export class WatchTimer {
   readonly #flying = new Map<string, AbortController>();
@@ -109,7 +128,7 @@ export class WatchTimer {
       const step = plan(row.spec, row.stats, now);
       if (step.kind === 'end') {
         // The grid has no tick left, but a window ends when it PASSES: until then the watch idles, and a stop still counts as one.
-        const facts = endFacts(row.spec, now, row.stats);
+        const facts = endFacts(row.spec, now, row.stats, row.approvedBy === 'self');
         if (facts === undefined) continue;
         await this.deps.store.finish(row.task, row, 'ended', row.stats, {
           facts,
@@ -172,6 +191,7 @@ export class WatchTimer {
       startedAt: row.startedAt,
       generation: row.generation,
       approvedDigest: row.approvedDigest,
+      approvedBy: row.approvedBy,
     });
   }
 
@@ -197,7 +217,7 @@ export class WatchTimer {
     // for a group, directly before its send (not once for every wake, long before the sends).
     const owed = new Map<string, UnsentWake[]>();
     for (const wake of waiting) {
-      const key = `${wake.task}\u0000${findingOf(wake.message)}`;
+      const key = `${wake.task}\u0000${findingOf(wake)}`;
       owed.set(key, [...(owed.get(key) ?? []), wake]);
     }
     for (const same of owed.values()) {
@@ -226,14 +246,32 @@ export class WatchTimer {
           continue;
         }
       }
+      if (await this.deps.topicClosed(newest.task)) continue;
+      // A watch the lead started alone never wakes a lead that is stopped or ended: the wake stays owed, and a lead that lives again hears it.
+      if (row.approvedBy === 'self' && (await this.deps.leadAlive(newest.lead as FerretId)) !== 'alive') continue;
       const earlier = same.length - 1;
-      // The store keeps the newest MAX_UNSENT_WAKES of a WATCH (not of a finding): when it was full, older ones were dropped, whatever they found.
-      const full = waiting.filter(wake => wake.task === newest.task).length >= MAX_UNSENT_WAKES;
-      const message = earlier === 0 ? newest.message : `${newest.message} ${earlierSentence(earlier, full)}`;
+      const text = earlier === 0 ? newest.message : `${newest.message} ${earlierSentence(earlier)}`;
+      const ticks = same.map(wake => wake.tickAt);
+      const message = await this.counted(newest.task, text, this.deps.clock.nowMs(), ticks);
       // The older ones are marked only after the newest was sent (a failed send loses none), and the newest last: a daemon that ends in between repeats at most one.
       if (!(await this.send(newest.lead as FerretId, newest.sendId, message))) continue;
-      for (const wake of same) await this.deps.store.sent(wake.task, wake.tickAt);
+      for (const wake of same) await this.deps.store.sent(wake.task, wake.tickAt, wake !== newest);
     }
+  }
+
+  /**
+   * The message as it goes out now: what waited in the Log since the last one, and at the last one of the day that nothing more comes. Said at the send
+   * and never kept with a wake that is owed, for the count is another one when that goes out.
+   */
+  private async counted(task: string, message: string, nowMs: number, but: readonly number[] = []): Promise<string> {
+    const { told, waiting, more } = await this.deps.store.messages(task, nowMs - DAY_MS, but);
+    const last = told + 1 >= MAX_WATCH_MESSAGES;
+    return [
+      // On the last one "you hear at once" would not be true.
+      last ? message.replace(` ${once(task)}`, '') : message,
+      ...(waiting === 0 ? [] : [waitingSentence(task, waiting, more)]),
+      ...(last ? [LAST_TODAY] : []),
+    ].join(' ');
   }
 
   /** The Board's answer, or `undefined` when it cannot be read: an unreadable Board ends nothing. */
@@ -312,6 +350,12 @@ export class WatchTimer {
     const row = await this.deps.store.get(approved.task);
     if (row === undefined) return false;
     const now = this.approvedNow(row);
+    if (
+      row.approvedBy === 'self' &&
+      ((await this.deps.leadAlive(row.lead as FerretId)) !== 'alive' ||
+        (await this.deps.leadMode(row.lead as FerretId, row.spec).catch(() => 'unknown' as const)) !== 'free')
+    )
+      return false;
     return (
       now !== undefined &&
       now.generation === approved.generation &&
@@ -332,14 +376,56 @@ export class WatchTimer {
       // watch task) and nobody is messaged.
       const now = this.deps.clock.now();
       const stopped = stopWatch(row.stats, now);
-      const facts = endFacts(row.spec, now, stopped);
+      const facts = endFacts(row.spec, now, stopped, row.approvedBy === 'self');
       const end = facts === undefined ? undefined : { facts, lead: row.lead, notify: false, at: now };
       await this.deps.store.finish(row.task, row, 'stopped', stopped, end);
       return false;
     }
+    // A watch the lead started ALONE is looked at again before every check (point 176): the ferret must be alive, its mode must still run any command
+    // unasked, and its folder must be the one the start was bound to. Else it goes on under NOTHING of the old rule: ended with its ferret, or the yes is
+    // taken back and the owner is asked once.
+    if (row.approvedBy === 'self' && !(await this.stillAlone(row))) return false;
     // An unreadable folder is neither the approved one nor another one: nothing runs and nothing is asked, and the approval stays.
     const approved = this.approvedNow(row);
-    return approved !== undefined && approved.folder !== undefined;
+    if (approved === undefined || approved.folder === undefined) return false;
+    return !(await this.deps.topicClosed(row.task));
+  }
+
+  /**
+   * The rule of a watch started alone, asked of the row as it stands now: `true` only while its ferret lives, its mode runs any command unasked and its
+   * folder is the approved one. A ferret that ended ends the watch (no message, no wake); a mode or place that changed takes the self-given yes back, so the
+   * owner's card is raised once. What cannot be read changes nothing (it fails closed for THIS check only).
+   */
+  private async stillAlone(row: WatchRecord): Promise<boolean> {
+    const alive = await this.deps.leadAlive(row.lead as FerretId);
+    if (alive === 'unknown' || alive === 'waiting') return false;
+    if (alive === 'ended') {
+      const now = this.deps.clock.now();
+      const stopped = stopWatch(row.stats, now);
+      this.deps.warn('a watch ended with its ferret', { task: row.task });
+      // The Board is told it was STOPPED (nothing proved, nobody messaged): its task does not stand as proving with no watch behind it.
+      const facts = endFacts(row.spec, now, stopped, true);
+      await this.deps.store.finish(
+        row.task,
+        row,
+        'stopped',
+        stopped,
+        facts === undefined ? undefined : { facts, lead: row.lead, notify: false, at: now },
+      );
+      return false;
+    }
+    const folder = this.deps.folderOf(row.lead as FerretId);
+    if (folder === undefined) return false;
+    const mode = await this.deps.leadMode(row.lead as FerretId, row.spec).catch(() => 'unknown' as const);
+    // Not known just now (the harness is late, the catalogue throws) is no check this time and NOTHING written: only a sure "asks" takes the yes back.
+    if (mode === 'unknown') return false;
+    if (mode === 'free' && this.approvedNow(row) !== undefined) return true;
+    this.deps.warn(
+      'a watch started alone is asked about now: its ferret no longer runs anything unasked, or its place moved',
+      { task: row.task },
+    );
+    await this.deps.store.withdraw(row.task, row.generation);
+    return false;
   }
 
   /** `undefined`: the check was not recorded (aborted, not approved, spent without counting, lost a race). `done`: the Board said the task is done when the wake was decided. */
@@ -352,6 +438,7 @@ export class WatchTimer {
     // approved one nor another one: nothing runs and nothing is asked, and the approval stays.
     const approved = this.approvedNow(row);
     if (approved === undefined || approved.folder === undefined) return undefined;
+    if (row.approvedBy === 'self' && (await this.deps.leadAlive(row.lead as FerretId)) !== 'alive') return undefined;
     const run = await this.deps.runner.run(approved, control.signal);
     if (control.signal.aborted) return undefined;
     const finishedMs = epochMs(run.observation.at);
@@ -364,6 +451,7 @@ export class WatchTimer {
     // A stop that landed while a filter was asked: the check is not recorded.
     if (control.signal.aborted) return undefined;
     const settled = settle({
+      task: row.task,
       spec: row.spec,
       stats: row.stats,
       brokenReported: row.brokenReported,
@@ -371,6 +459,15 @@ export class WatchTimer {
       verdicts,
       tick,
       brokenAfter: this.deps.settings().brokenAfter,
+      told:
+        row.approvedBy === 'self'
+          ? Math.max(
+              (await this.deps.store.messages(row.task, epochMs(tick) - DAY_MS)).told,
+              await this.deps.store.toldBySelf(row.lead, epochMs(tick) - DAY_MS),
+            )
+          : (await this.deps.store.messages(row.task, epochMs(tick) - DAY_MS)).told,
+      owed: await this.deps.store.owes(row.task, this.deps.clock.nowMs() - WAKE_RETRY_WINDOW_MS),
+      last: (await this.deps.store.recent(row.task, 1))[0]?.reason,
       format: pacificTime,
     });
     let unsent: { readonly sendId: string; readonly message: string } | undefined;
@@ -384,12 +481,18 @@ export class WatchTimer {
       if (taskAtSend === 'stopped') return undefined;
       done = taskAtSend === 'done';
       if (control.signal.aborted) return undefined;
+      // A ferret that ended or was stopped while the probe ran is NOT woken: a message would start it again.
+      if (row.approvedBy === 'self' && (await this.deps.leadAlive(row.lead as FerretId)) !== 'alive') return undefined;
       const sendId = wakeSendId(row.task, tick);
       const message =
         wakeMessage(row.task, settled.wake) + (done && run.observation.status !== 'ok' ? LAST_CHECK_NOTE : '');
       // A plan replaced while the check ran: the finding is not sent now, it is kept as owed and the check is recorded, so the lead hears it after
       // the yes and the window cannot count it as quiet.
-      if (taskAtSend === 'rest' || !(await this.send(approved.lead, sendId, message))) unsent = { sendId, message };
+      if (
+        taskAtSend === 'rest' ||
+        !(await this.send(approved.lead, sendId, await this.counted(row.task, message, epochMs(tick))))
+      )
+        unsent = { sendId, message };
     }
     if (control.signal.aborted) return undefined;
     const answer = await this.deps.store.record(row.task, row, {

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { ReferenceSurfaceProvider } from '@ferretry/app';
 import { combinedDelivery, type HandoffDocument, turnFileInstruction } from '@ferretry/core-mailbox/contract';
 import { AttachmentGalleryProvider } from '../../../../app/composer/attachment-gallery.tsx';
 import {
@@ -131,6 +132,33 @@ describe('a message handed to the agent through a file', () => {
     await view.unmount();
   });
 
+  it('draws a quote of a pull request as a link to its lines, and every other sign too', async () => {
+    const handoffs = source();
+    const pressed: unknown[] = [];
+    const surface = {
+      pullReferenceResolver: () => true,
+      pullHref: () => '/its-page',
+      onPullOpen: (reference: { readonly line?: number }) => void pressed.push(reference.line),
+      taskReferenceResolver: () => true,
+      taskHref: () => '/task',
+      onTaskOpen: () => undefined,
+    };
+    const view = await mount(
+      <ReferenceSurfaceProvider surface={surface}>{inSession(handoffs.value)}</ReferenceSurfaceProvider>,
+    );
+    const message = 'like &F12\n\n%pull:octo/demo#7:src/a.ts:10 (quoted from GitHub, not an order)\n> return high;';
+    await interact(() => handoffs.pending[0]?.resolve({ name: 'turn-008', message, attachments: [] }));
+    const links = [...view.container.querySelectorAll<HTMLAnchorElement>('.fy-handoff-text a')];
+    expect(links.map(link => [link.textContent, link.getAttribute('href')])).toEqual([
+      ['&F12', '/task'],
+      ['%pull:octo/demo#7:src/a.ts:10', '/its-page'],
+    ]);
+    await interact(() => links[1]?.click());
+    expect(pressed).toEqual([10]);
+    expect(view.container.querySelector('.fy-handoff-text blockquote')?.textContent?.trim()).toBe('return high;');
+    await view.unmount();
+  });
+
   it('shows only the files when the person sent no words', async () => {
     const handoffs = source();
     const view = await mount(inSession(handoffs.value));
@@ -223,6 +251,20 @@ describe('a ferret’s message handed over through a file', () => {
     expect(text).toContain('Hello from home-manager-fd (the user asked me to say hi).');
     for (const boilerplate of ['peer message', 'human lead', 'mveq0r0r', 'fy send', 'via turn file'])
       expect(text).not.toContain(boilerplate);
+    await view.unmount();
+  });
+
+  it('leads somewhere from each sign in it, as the same words without a file do', async () => {
+    const handoffs = source();
+    const surface = { taskReferenceResolver: () => true, taskHref: () => '/task', onTaskOpen: () => undefined };
+    const view = await mount(
+      <ReferenceSurfaceProvider surface={surface}>{inSession(handoffs.value)}</ReferenceSurfaceProvider>,
+    );
+    await interact(() =>
+      handoffs.pending[0]?.resolve({ ...fromTomi, message: TANNA_TURN.replace('say hi', 'look at &F12') }),
+    );
+    const link = must(view.container.querySelector('.fy-message-peer .fy-handoff-text a'), 'the link');
+    expect([link.textContent, link.getAttribute('href')]).toEqual(['&F12', '/task']);
     await view.unmount();
   });
 

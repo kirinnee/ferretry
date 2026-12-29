@@ -19,7 +19,8 @@ import {
 import { deriveTaskTitle, NEW_WORK_TITLE } from '../lib/board/task-title.ts';
 import { DONE_BY_MERGE, MERGED_GREEN } from '../lib/work/loop-decisions.ts';
 import { planItemWords } from '../lib/work/plan-item.ts';
-import { boardKeyOf } from './asks.ts';
+import { wholeName } from '../lib/work/whole-words.ts';
+import { boardKeyOf, leadOf } from './asks.ts';
 
 /** The options of the owner's yes to a spec. A reply names an option by its id, and these ids are the one spelling. */
 export { SPEC_APPROVE };
@@ -45,8 +46,10 @@ const AFTER = ':after-';
 const requestIdOf = (verb: string, ...parts: readonly string[]): string =>
   `board.${verb}.${createHash('sha256').update(parts.join('\u0000')).digest('hex').slice(0, 40)}`;
 
-/** What the title takes of the task's own: "Approve the plan: " is 18 of the 50. */
+/** What the title takes of the task's own: "Approve the spec: " is 18 of the 50. */
 const APPROVAL_TITLE_TASK = 32;
+/** What the topic's question takes of the topic's name. */
+const AUTONOMY_TOPIC = 80;
 
 /**
  * The asks a spec raises, as AGENDAS on the task's topic (E7a's objects, written by Asks' `TopicsService`): the owner's yes to one
@@ -68,7 +71,7 @@ export class AsksSpecAsks implements SpecAsks {
       ? draft.byMerge === true
         ? `Work starts. ${MERGED_GREEN}`
         : 'Work starts.'
-      : `Work starts. ${draft.noLoop === true ? 'No other ferret checks it: the plan says no loop.' : DONE_BY_MERGE}`;
+      : `Work starts. ${draft.noLoop === true ? 'No other ferret checks it: the spec says no loop.' : DONE_BY_MERGE}`;
     const name = planName(draft);
     const { premise, whereWeAre, context, tabs } = planItemWords({
       name,
@@ -78,11 +81,13 @@ export class AsksSpecAsks implements SpecAsks {
       reasons: draft.reasons,
       fits: draft.fits,
       loop: draft.loop,
+      design: draft.design,
+      pulls: draft.pulls,
     });
     const entry = specEntry(draft.task.id, draft.version);
-    await this.raise(draft.after === undefined ? entry : `${entry}${AFTER}${draft.after}`, {
+    await this.raise(draft.after === undefined ? entry : `${entry}${AFTER}${draft.after}`, leadOf(draft.task), {
       agenda: {
-        title: `Approve the plan: ${clipAtWord(name, APPROVAL_TITLE_TASK)}`,
+        title: `Approve the spec: ${clipAtWord(name, APPROVAL_TITLE_TASK)}`,
         ...(draft.topic === undefined ? {} : { topic: AskIdSchema.parse(draft.topic.id) }),
         premise,
         context,
@@ -101,14 +106,14 @@ export class AsksSpecAsks implements SpecAsks {
                       ? alone
                       : 'Work starts.',
                 },
-                { id: SPEC_CHANGE, label: 'Change', detail: 'Say what should be different.' },
+                { id: SPEC_CHANGE, label: 'Change it', detail: 'Say what should be different.' },
                 { id: SPEC_NOT_NOW, label: 'Not now', detail: 'Nothing happens until you ask for it again.' },
               ],
               recommended: SPEC_APPROVE,
               why: 'Approve only if what will be done is what you want.',
             },
             after: [
-              'If you press Change, its ferret writes a new plan and asks you again. If its ferret does not go on by itself, write it a line.',
+              'To change it, say what: its ferret writes a new spec and asks you again. If its ferret does not go on by itself, write it a line.',
               ...(rounds ? [ROUNDS_STOPS] : []),
             ].join(' '),
           },
@@ -121,12 +126,15 @@ export class AsksSpecAsks implements SpecAsks {
   }
 
   async autonomy(draft: AutonomyDraft): Promise<void> {
-    await this.raise(autonomyEntry(draft.topic), {
+    const topic = draft.title === undefined ? undefined : wholeName(draft.title, AUTONOMY_TOPIC);
+    await this.raise(autonomyEntry(draft.topic), undefined, {
       agenda: {
         title: 'How should this topic run?',
         topic: AskIdSchema.parse(draft.topic.id),
-        premise:
-          'Work on this topic needs one answer, once: should its ferrets keep experimenting, running specs and merging on their own, or ask you every time?',
+        premise: [
+          `Work on ${topic === undefined ? 'this topic' : `the topic ${topic}`} needs one answer, once.`,
+          'Should its ferrets keep experimenting, running specs and merging on their own, or ask you every time?',
+        ].join('\n'),
         context:
           'It holds for the whole topic until you change it. Until you answer, every spec a ferret writes to build something on the topic comes to you.',
         whereWeAre: 'No answer yet: a ferret’s spec to build something on this topic waits for your yes.',
@@ -211,10 +219,11 @@ export class AsksSpecAsks implements SpecAsks {
     return [...own.rows, ...later.rows];
   }
 
-  private async raise(entry: string, input: AgendaRaise): Promise<void> {
+  /** `ferret`: whose chat has the question, and whose item it stands on when one shows the spec; the key alone says what the yes is for. */
+  private async raise(entry: string, ferret: string | undefined, input: AgendaRaise): Promise<void> {
     const key = boardKeyOf(entry);
     // Never dropped without a word: the spec still stands, a note on its task says this, and `fy task approve` says the yes.
     if (this.asks.raiseAgenda === undefined) throw new Error('this build has no agenda to raise it on');
-    await this.asks.raiseAgenda(input, { requestId: requestIdOf('spec', key), raiseKey: key });
+    await this.asks.raiseAgenda(input, { requestId: requestIdOf('spec', key), raiseKey: key }, ferret);
   }
 }

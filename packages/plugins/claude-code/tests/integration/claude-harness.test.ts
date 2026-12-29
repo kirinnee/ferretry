@@ -2910,6 +2910,22 @@ describe('ClaudeHarness replyDraft (reply streaming)', () => {
     expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
   });
 
+  test('a long reply that landed is not drafted again, and each reply is asked of the mask once and whole', async () => {
+    const long = `The first words of a long answer. ${'and more of it '.repeat(6_000)}SECRET`;
+    const gauge = { big: 0, sliced: 0 };
+    const { harness, writeHome } = build({
+      redaction: standIn(gauge, true),
+      replyPane: async () => pane(screen('● The first words of a long answer. and more of it')),
+    });
+    await harness.start(spec(), runner({}), { names: [] } as never);
+    await writeHome(
+      TRANSCRIPT,
+      `${user('2026-12-17T10:00:00.000Z')}\n${assistant('2026-12-17T10:00:03.000Z', long)}\n`,
+    );
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+    expect(gauge).toEqual({ big: 0, sliced: 1 });
+  });
+
   test('reads the transcript again only when its stamp moved, and a transcript it cannot read is no proof', async () => {
     const { harness, writeHome } = build({ replyPane: async () => pane(screen('● fresh words')) });
     await harness.start(spec(), runner({}), { names: [] } as never);

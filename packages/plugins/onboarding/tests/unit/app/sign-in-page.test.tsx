@@ -82,14 +82,18 @@ interface Options {
   readonly memory?: Record<string, unknown>;
   readonly logins?: () => ReturnType<typeof loginList>;
   readonly makeRuntimes?: (loginId: string) => Promise<BuiltinRuntimesAnswer>;
+  readonly makeOwnRuntime?: (tool: { readonly key: string; readonly label: string }) => Promise<unknown>;
 }
 
 const opened: { row: string; way: string }[] = [];
 /** Whether the daemon drives Antigravity's sign-in (its plugin fills a panel): off, the page falls back to the terminal steps alone. */
 let drivenAgy = false;
-const flowOf: FlowOf = (row, way, _refresh, extra): ReactNode => {
+let lastRefresh: (() => void) | undefined;
+const flowOf: FlowOf = (row, way, refresh, extra): ReactNode => {
+  lastRefresh = refresh;
   if (row.key === 'antigravity') return drivenAgy ? <div data-fake-driven="antigravity" /> : null;
-  opened.push({ row: row.key, way });
+  // One entry per change of (row, way): the page draws a flow every render, the count is of the flows that were OPENED.
+  if (opened.at(-1)?.row !== row.key || opened.at(-1)?.way !== way) opened.push({ row: row.key, way });
   return <div data-fake-flow={`${row.key}:${way}`}>{extra}</div>;
 };
 
@@ -116,6 +120,7 @@ const mountPage = async (options: Options = {}) => {
       flowOf={flowOf}
       {...(options.commandOf === undefined ? {} : { commandOf: options.commandOf })}
       {...(options.makeRuntimes === undefined ? {} : { makeRuntimes: options.makeRuntimes })}
+      {...(options.makeOwnRuntime === undefined ? {} : { makeOwnRuntime: options.makeOwnRuntime })}
     />,
   );
   await settle();
@@ -226,16 +231,13 @@ describe('the open row is prepared (the button rule: nothing to press before the
     expect(opened.at(-1)).toEqual({ row: 'codex', way: 'sign-in' });
   });
 
-  it('a row seen again in the same visit is not prepared a second time', async () => {
+  it('a row seen again in the same visit shows its sign-in again (it was once "prepared once" and drew nothing: RED 1)', async () => {
     await mountPage();
     const click = (key: string) =>
       interact(() => must(view?.container.querySelector<HTMLElement>(`[data-choice="${key}"] input`), key).click());
     await click('codex');
-    const count = opened.filter(call => call.row === 'claude-code').length;
     await click('claude-code');
-    await click('codex');
-    await click('claude-code');
-    expect(opened.filter(call => call.row === 'claude-code').length).toBe(count);
+    expect(view?.container.querySelector('[data-fake-flow="claude-code:sign-in"]')).not.toBeNull();
   });
 
   it('more than three other tools stand behind one closed line, "N more"', async () => {
@@ -555,6 +557,47 @@ describe('the built-in Ferretry row', () => {
   });
 });
 
+describe('a tool its own plugin signed in (Kiro) gets its runtime here too: a phone may have thrown its card away', () => {
+  const KIRO: HarnessView = {
+    key: 'kiro',
+    label: 'Kiro',
+    install: { found: true, version: '3.11.1' },
+    accepts: [],
+    ownSignIn: true,
+    signIn: 'machine',
+    signedIn: 'yes',
+  };
+  it('signed in when the page opens: the runtime is made, then the page is passed over', async () => {
+    const made: unknown[] = [];
+    const { calls } = await mountPage({
+      tools: [KIRO],
+      memory: { agentsOn: 'kiro' },
+      makeOwnRuntime: async tool => void made.push(tool),
+    });
+    expect(made).toEqual([{ key: 'kiro', label: 'Kiro' }]);
+    expect(calls).toEqual(['notNeeded']);
+  });
+  it('refused: the page is shown, and Next asks again and says why', async () => {
+    const { calls, held } = await mountPage({
+      tools: [KIRO],
+      memory: { agentsOn: 'kiro' },
+      makeOwnRuntime: async () => await Promise.reject(new Error('This device may not change setup.')),
+    });
+    expect(calls).toContain('ready');
+    expect(calls).not.toContain('notNeeded');
+    await expect(held.save?.()).rejects.toThrow('This device may not change setup.');
+  });
+  it('signed out: nothing is made', async () => {
+    const made: unknown[] = [];
+    await mountPage({
+      tools: [{ ...KIRO, signedIn: 'no' }],
+      memory: { agentsOn: 'kiro' },
+      makeOwnRuntime: async tool => void made.push(tool),
+    });
+    expect(made).toEqual([]);
+  });
+});
+
 describe('a missing tool whose card says it is here', () => {
   const OPENCODE: HarnessView = { key: 'opencode', label: 'OpenCode', install: { found: false, reason: 'not here' } };
   const tick = (clock: ManualClock, ms: number): Promise<void> =>
@@ -606,5 +649,170 @@ describe('a missing tool whose card says it is here', () => {
     } finally {
       clock.restore();
     }
+  });
+});
+
+describe('no open row is ever empty (sign-in page true, way 1: leave a row and come back)', () => {
+  const click = (key: string) =>
+    interact(() => must(view?.container.querySelector<HTMLElement>(`[data-choice="${key}"] input`), key).click());
+
+  it('RED 1: open another row and come back: the first row draws its sign-in again, not nothing', async () => {
+    await mountPage();
+    expect(view?.container.querySelector('[data-fake-flow="claude-code:sign-in"]')).not.toBeNull();
+    await click('codex');
+    expect(view?.container.querySelector('[data-fake-flow="codex:sign-in"]')).not.toBeNull();
+    await click('claude-code');
+    expect(view?.container.querySelector('[data-fake-flow="claude-code:sign-in"]')).not.toBeNull();
+    await click('codex');
+    expect(view?.container.querySelector('[data-fake-flow="codex:sign-in"]')).not.toBeNull();
+  });
+});
+
+describe('no open row is ever empty (way 2: the command answer has not come)', () => {
+  it('RED 2: a machine tool whose command answer never comes still says something in its open box', async () => {
+    await mountPage({
+      tools: [AGY],
+      memory: { agentsOn: 'antigravity' },
+      commandOf: () => new Promise<string | undefined>(() => undefined),
+    });
+    await settle();
+    const detail = view?.container.querySelector('[data-sign-in-detail="antigravity"]');
+    expect(detail?.textContent ?? '').not.toBe('');
+  });
+});
+
+describe('a tool whose sign-in the daemon can look at (Antigravity)', () => {
+  it('seen signed in ALONE: the row says so, but the page is still shown once and Next is not lit by it', async () => {
+    const { calls, acts } = await mountPage({
+      tools: [{ ...AGY, signedIn: 'yes' }],
+      memory: { agentsOn: 'antigravity' },
+      commandOf: async () => PINNED,
+    });
+    expect(calls).not.toContain('notNeeded');
+    expect(calls).toContain('ready');
+    expect(row('antigravity')).toContain('Signed in on this computer');
+    expect(acts.some(act => act?.disabled === true)).toBe(false);
+  });
+
+  it('seen signed in beside a tool that needs a login: it does NOT light Next by itself (the file is only seen)', async () => {
+    const { acts } = await mountPage({
+      tools: [CODEX, { ...AGY, signedIn: 'yes' }],
+      memory: { agentsOn: 'codex,antigravity' },
+    });
+    expect(row('antigravity')).toContain('Signed in');
+    expect(acts.at(-1)?.disabled).toBe(true);
+  });
+
+  it('cannot say: never held on Next, and says so instead of "can wait"', async () => {
+    await mountPage({
+      tools: [CODEX, { ...AGY, signedIn: 'unknown' }],
+      memory: { agentsOn: 'codex,antigravity' },
+      logins: () => loginList(ready('codex')),
+      commandOf: async () => PINNED,
+    });
+    const text = view?.container.textContent ?? '';
+    expect(text).toContain('Ferretry cannot see whether Antigravity is signed in.');
+    expect(text).not.toContain('Antigravity can wait');
+    // The reason is not a Mac's or a keyring's: the same words are true on Linux, where Ferretry also cannot look.
+    expect(text).not.toMatch(/\bMac\b|macOS|keyring|keychain|Linux/i);
+  });
+});
+
+describe('a command answer that never comes ends the wait', () => {
+  it('after a few seconds the open box shows the plain steps with the short name (agy) and Check again, never a line that waits for ever', async () => {
+    const clock = installManualClock();
+    try {
+      await mountPage({
+        tools: [AGY],
+        memory: { agentsOn: 'antigravity' },
+        commandOf: () => new Promise<string | undefined>(() => undefined),
+      });
+      expect(view?.container.querySelector('[data-sign-in-reading]')).not.toBeNull();
+      await interact(async () => {
+        for (let left = 4100; left > 0; left -= 100) {
+          clock.advance(100);
+          for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+        }
+      });
+      expect(view?.container.querySelector('[data-sign-in-reading]')).toBeNull();
+      expect(view?.container.querySelector('[data-sign-in-command]')?.textContent).toBe('agy');
+      expect(view?.container.textContent).toContain('Check again');
+    } finally {
+      clock.restore();
+    }
+  });
+});
+
+describe('one truth for the way (opened), sha 1b', () => {
+  const click = (key: string) =>
+    interact(() => must(view?.container.querySelector<HTMLElement>(`[data-choice="${key}"] input`), key).click());
+
+  it('a tool installed on this very page: its command stands there (it was "Looking up…" for ever)', async () => {
+    const options: Options = {
+      tools: [{ ...AGY, install: { found: false, reason: 'not here' } }],
+      memory: { agentsOn: 'antigravity' },
+      commandOf: async () => PINNED,
+    };
+    await mountPage(options);
+    expect(view?.container.querySelector('[data-sign-in-command]')).toBeNull();
+    (options as { tools: readonly HarnessView[] }).tools = [AGY];
+    await interact(async () => lastRefresh?.());
+    await settle();
+    expect(view?.container.querySelector('[data-sign-in-command]')?.textContent).toBe('agy');
+  });
+
+  it('a tool installed on this page whose command answer never comes ends in the plain steps, not "Looking up…"', async () => {
+    const clock = installManualClock();
+    try {
+      const options: Options = {
+        tools: [{ ...AGY, install: { found: false, reason: 'not here' } }],
+        memory: { agentsOn: 'antigravity' },
+        commandOf: () => new Promise<string | undefined>(() => undefined),
+      };
+      await mountPage(options);
+      (options as { tools: readonly HarnessView[] }).tools = [AGY];
+      await interact(async () => lastRefresh?.());
+      await settle();
+      expect(view?.container.querySelector('[data-sign-in-reading]')).not.toBeNull();
+      await interact(async () => {
+        for (let left = 4100; left > 0; left -= 100) {
+          clock.advance(100);
+          for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+        }
+      });
+      expect(view?.container.querySelector('[data-sign-in-command]')?.textContent).toBe('agy');
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it('leave a row, come back, its login goes "checking": the SAME panel node stays (a flow under way is never taken off)', async () => {
+    const { current } = await mountPage();
+    await click('codex');
+    await click('claude-code');
+    const before = view?.container.querySelector('[data-fake-flow="claude-code:sign-in"]');
+    expect(before).not.toBeNull();
+    current.read = () =>
+      loginList(
+        sampleLogin('claude-code-main', {
+          harness: 'claude-code',
+          harnesses: ['claude-code'],
+          status: status('checking'),
+        }),
+      );
+    await interact(() => {
+      for (const notify of subscribers) notify();
+    });
+    await settle();
+    expect(view?.container.querySelector('[data-fake-flow="claude-code:sign-in"]')).toBe(before ?? null);
+  });
+
+  it('the way the person chose is kept for each tool: a key for Claude is still a key after a look at Codex', async () => {
+    await mountPage();
+    await press('key');
+    expect(view?.container.querySelector('[data-fake-flow="claude-code:key"]')).not.toBeNull();
+    await click('codex');
+    await click('claude-code');
+    expect(view?.container.querySelector('[data-fake-flow="claude-code:key"]')).not.toBeNull();
   });
 });

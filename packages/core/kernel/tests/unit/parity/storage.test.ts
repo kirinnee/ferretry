@@ -59,7 +59,7 @@ describe('the home tree (§9.2): one home, FY_HOME, with the folders today keeps
   async function firstStartMakes(folder: string) {
     const home = await freshHome();
     const outcome = await openHome(fs, home, 'fyd 5.0.0', instantFromEpochMs(Date.UTC(2026, 10, 8)));
-    expect(outcome).toEqual({ kind: 'ready', created: true });
+    expect(outcome).toEqual({ kind: 'ready', created: true, pluginsFileWritten: true });
     expect(await kindOf(join(home, folder))).toBe('directory');
     expect(await modeOf(join(home, folder))).toBe(0o700);
   }

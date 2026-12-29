@@ -43,8 +43,12 @@ export const FOLLOW_POLL_MS = 10_000;
  * Ferrets' own answer for a ferret it does not have (`GET /v1/ferrets/:ferretId`). Any other 404 (a route this machine
  * does not serve yet, `unknown_route`) and any lost connection say nothing about the ferret.
  */
-const isNoSuchFerret = (error: unknown): boolean =>
+export const isNoSuchFerret = (error: unknown): boolean =>
   error instanceof DaemonCallError && error.status === 404 && error.code === 'not-found';
+
+/** Ferrets' own answer for a ferret that was deleted, by age or by hand: final, it never comes back under that id. */
+export const isDeletedFerret = (error: unknown): boolean =>
+  error instanceof DaemonCallError && error.status === 410 && error.code === 'ferret_purged';
 
 export function followFerret(
   client: PluginClient,
@@ -74,7 +78,7 @@ export function followFerret(
       },
       (error: unknown) => {
         confirming = false;
-        if (stopped || !isNoSuchFerret(error)) return;
+        if (stopped || !(isNoSuchFerret(error) || isDeletedFerret(error))) return;
         left = true;
         gone();
       },
@@ -135,7 +139,7 @@ export function followFerret(
     }
     pending = Promise.allSettled([
       api.get(ferretId).catch((error: unknown) => {
-        if (isNoSuchFerret(error)) confirmGone();
+        if (isNoSuchFerret(error) || isDeletedFerret(error)) confirmGone();
         throw error;
       }),
       live === undefined ? readConversationPage(client, ferretId, {}) : Promise.resolve(undefined),

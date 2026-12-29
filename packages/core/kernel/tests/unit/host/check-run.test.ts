@@ -2,8 +2,9 @@ import { afterEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkChildEnvironment, runCheck } from '../../../host/check-run.ts';
+import { checkChildEnvironment } from '../../../host/check-run.ts';
 import { definePlugin, type DaemonImplementation } from '../../../manifest/index.ts';
+import { heldCheck } from '../../support/held-check.ts';
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -40,30 +41,21 @@ test('R689 a temp dir a selftest recreated is gone after a NORMAL check (removeA
       second: { label: 'second', run: () => new Promise<string>(resolve => setTimeout(() => resolve('ok'), 45)) },
     },
   } as unknown as DaemonImplementation;
-  const written: string[] = [];
-  const write = process.stdout.write.bind(process.stdout);
-  // runCheck copies process.exit when it starts and calls it from its linger timer: keep that from ending the test run.
   const realExit = process.exit;
-  process.exit = (() => undefined) as unknown as typeof process.exit;
-  process.stdout.write = ((chunk: string | Uint8Array) => {
-    written.push(String(chunk));
-    return true;
-  }) as typeof process.stdout.write;
-  try {
-    await runCheck({
-      home: join(root, 'home'),
-      host: '127.0.0.1',
-      port: 1,
-      daemonName: 'fyd',
-      version: '5.0.0',
-      loadImplementations: async () => [implementation],
-    });
-  } finally {
-    process.stdout.write = write;
-    process.exit = realExit;
-  }
+  const { armed, exits } = await heldCheck({
+    home: join(root, 'home'),
+    host: '127.0.0.1',
+    port: 1,
+    daemonName: 'fyd',
+    version: '5.0.0',
+    loadImplementations: async () => [implementation],
+  });
   expect(dir).not.toBe('');
   expect(existsSync(dir)).toBe(false);
+  // It armed the exit that ends a check which lingers (3 s). Taken away with the answer, it neither fired nor can end this process.
+  expect(armed).toContain(3000);
+  expect(exits).toEqual([]);
+  expect(process.exit).toBe(realExit);
 });
 
 // Fake values only: the test proves the NAMES never reach a check's child, so no real credential is involved.

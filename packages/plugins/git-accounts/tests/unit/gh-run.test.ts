@@ -20,10 +20,14 @@ import {
 } from '@ferretry/core-gate/contract/testing';
 import type { CallStanding, PathsPort, SpawnOptions, SpawnResult } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { testHost } from '@ferretry/kernel/testing';
 import { FakeSealedDocuments } from '@ferretry/core-vault/contract/testing';
-import { GhRunAnswerSchema, GhRunRequestSchema, NO_SECRET_FIELDS } from '../../contract/index.ts';
+import { GhRunAnswerSchema, GhRunRequestSchema, NO_SECRET_FIELDS, START_RULES } from '../../contract/index.ts';
+import { ProjectAccountsChanged } from '@ferretry/plugin-projects/contract';
 import { gitAccountsDaemon } from '../../daemon/index.ts';
+import { unusedAsking } from '../support/unused-asking.ts';
 import { fakeCheckouts } from './fake-checkouts.ts';
 import { GhRunner } from '../../daemon/features/gh-run/gh-runner.ts';
 import { GitAccountsService } from '../../daemon/lib/service.ts';
@@ -64,7 +68,12 @@ async function boot(
   options: {
     projects?: readonly object[];
     ferretFolders?: Record<string, string>;
+    /** Checkouts no project names, by folder. */
+    trees?: Record<string, string>;
     standing?: () => CallStanding;
+    secrets?: readonly string[];
+    /** The agenda, for a command that asks. */
+    asks?: AsksApiV2;
     spawn?: (call: Call) => SpawnResult | Promise<SpawnResult>;
     bindProgram?: PathsPort['bindProgram'];
     /** The daemon's PATH, the executables the kernel finds, and what it says is in the state home (default: a plain /usr/bin/gh). */
@@ -77,19 +86,38 @@ async function boot(
   const sealed = new FakeSealedDocuments();
   const gate = new FakeGate();
   const calls: Call[] = [];
+  const plugin = gitAccountsDaemon({
+    commonDirectory: fakeCheckouts((options.projects ?? []) as never, options.trees),
+  });
+  /** What the daemon does when Ferrets says a ferret changed. */
+  let changed: ((payload: object) => void) | undefined;
   const host = await testHost({
-    plugins: [gitAccountsDaemon({ commonDirectory: fakeCheckouts((options.projects ?? []) as never) })],
+    plugins: [
+      {
+        ...plugin,
+        build: ((context: never) => {
+          const half = plugin.build?.(context) as { hooks?: Record<string, unknown> };
+          changed = half.hooks?.['ferret.changed'] as typeof changed;
+          return half;
+        }) as never,
+      },
+    ],
     ...ghHost(
       options.where?.path,
       options.where?.executables === undefined ? undefined : [...options.where.executables, '/usr/bin/git'],
     ),
     ...(options.bindProgram === undefined ? {} : { bindProgram: options.bindProgram }),
+    ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
     ...(options.where?.held === undefined ? {} : { stateHomeHolding: options.where.held }),
     gate: new StandInAdmission(() => (connecting ? ownerStanding() : (options.standing ?? (() => ownerStanding()))())),
     fakes: { sealed, gate },
     uses: {
       projects: { list: async () => options.projects ?? [] },
-      ferrets: { workFolder: async (ferret: string) => ({ folder: options.ferretFolders?.[ferret] as string }) },
+      ferrets: {
+        workFolder: async (ferret: string) => ({ folder: options.ferretFolders?.[ferret] as string }),
+        get: async (ferret: string) => ({ name: ferret }),
+      },
+      ...(options.asks === undefined ? {} : { asks: options.asks }),
     },
     fetch: github.fetch,
     spawn: (program: string, args: readonly string[], opts?: SpawnOptions) => {
@@ -114,7 +142,7 @@ async function boot(
   gate.audits.length = 0;
   const gh = async (argv: string[], cwd: string, extra: Record<string, unknown> = {}) =>
     await request('POST', '/v1/git-accounts/gh/run', { argv, cwd, ...extra });
-  return { host, gate, calls, responses, request, gh };
+  return { host, github, gate, calls, responses, request, gh, changed: (payload: object) => changed?.(payload) };
 }
 
 const linked = (path: string, extra: object = {}) => ({
@@ -152,7 +180,7 @@ describe('project write checks on the mounted routes', () => {
       ])
         expect((await world.gh(argv, '/w')).json()).toEqual({
           refused:
-            'Refused: acme/other is not a repo of project app. Add it to the project, or push from its own project.',
+            'Refused: acme/other is not a repo of project app. The person can add it: Projects, app, Settings, Repos, Scan again. Every ferret of the project may then push to it.',
         });
       expect(world.calls).toHaveLength(0);
       expect((await world.gh(['pr', 'comment', '1', '--body', 'hello'], '/w')).json()).toMatchObject({ exitCode: 0 });
@@ -200,7 +228,7 @@ describe('project write checks on the mounted routes', () => {
     try {
       expect((await ssh({ argv: ['git@github.com', "git-receive-pack 'acme/other'"] })).json()).toEqual({
         refused:
-          'Refused: acme/other is not a repo of project app. Add it to the project, or push from its own project.',
+          'Refused: acme/other is not a repo of project app. The person can add it: Projects, app, Settings, Repos, Scan again. Every ferret of the project may then push to it.',
       });
       expect((await ssh({ argv: ['git@github.com', 'sh'] })).json()).toHaveProperty('refused');
       expect((await ssh({ argv: ['git@github.com', "git-upload-pack 'acme/other'"] })).json()).toEqual({
@@ -219,10 +247,87 @@ describe('project write checks on the mounted routes', () => {
   });
 });
 
+describe('a row at Ask me on the mounted route', () => {
+  const COMMIT = 'a'.repeat(40);
+  const RELEASE = ['release', 'create', 'v2', '--notes', 'New things'];
+
+  test('the ferret’s command becomes a question, a yes in the app sends it once with the token, and its end closes what is open', async () => {
+    const store = new StubAsksV2Store();
+    const world = await boot({
+      projects: [linked('/w')],
+      ferretFolders: { mine: '/w' },
+      standing: () => ferretStanding('mine' as never),
+      asks: store.view('git-accounts'),
+    });
+    world.github.things.set('/repos/acme/app', { default_branch: 'main', private: false });
+    world.github.things.set('/repos/acme/app/commits/heads/main', { sha: COMMIT });
+    world.github.things.set('/repos/acme/app/commits/tags/v2', null);
+    world.github.things.set('/repos/acme/app/commits/tags/main', null);
+    world.github.things.set('/repos/acme/app/labels/bug', { id: 5, name: 'bug' });
+    // The agenda and the machine tell the same time.
+    store.clock = Math.floor((world.host.clock.nowMs() - Date.parse('2026-12-08T12:00:00.000Z')) / 1_000);
+    /** The answer, letting the time pass that the command waits. */
+    const run = async (argv: string[]) => {
+      let answer: Awaited<ReturnType<typeof world.gh>> | undefined;
+      void world.gh(argv, '/w').then(done => {
+        answer = done;
+      });
+      while (answer === undefined) {
+        for (let turn = 0; turn < 50 && answer === undefined; turn += 1) await new Promise(next => setImmediate(next));
+        if (answer === undefined) await world.host.clock.advance(1_000);
+      }
+      return answer.json();
+    };
+    try {
+      expect(await run(RELEASE)).toEqual({ refused: expect.stringContaining('Still waiting') });
+      expect(world.calls).toEqual([]);
+      const [ask] = [...store.asks.keys()];
+      await store.view('agenda').answer(
+        ask as never,
+        { effect: 'choose', choice: 'Allow once', version: 1 },
+        {
+          requestId: 'y1',
+          by: 'device:phone',
+        },
+      );
+      expect(await run(RELEASE)).toMatchObject({ exitCode: 0 });
+      expect(world.calls.map(call => call.args)).toEqual([
+        ['release', 'create', '-R', 'acme/app', 'v2', '--notes', 'New things', '--target', COMMIT],
+      ]);
+      expect(world.calls[0]?.options?.env).toMatchObject({ GH_TOKEN: FAKE_TOKEN });
+      expect(everything(world)).not.toContain(FAKE_TOKEN);
+      expect(ghAudits(world.gate.audits).at(-1)).toMatchObject({
+        outcome: 'succeeded',
+        detail: { command: 'release create', consent: 'owner-yes', consentRef: ask },
+      });
+      // A pass in the request is not a field of it.
+      expect((await world.gh(['label', 'delete', 'bug'], '/w', { pass: {} })).status).toBe(400);
+      expect(await run(['label', 'delete', 'bug'])).toHaveProperty('refused');
+      const open = () => [...store.asks.values()].filter(each => each.full.state === 'open').length;
+      expect(open()).toBe(1);
+      for (const [change, left] of [
+        [{ change: 'state' }, 1],
+        [{ change: 'stopped', replacing: true }, 1],
+        [{ change: 'stopped' }, 0],
+      ] as const) {
+        world.changed({ ferret: 'mine', state: 'stopped', ...change });
+        for (let turn = 0; turn < 50; turn += 1) await new Promise(next => setImmediate(next));
+        expect(open(), JSON.stringify(change)).toBe(left);
+      }
+      expect(world.calls).toHaveLength(1);
+    } finally {
+      await world.host.stop();
+    }
+  });
+});
+
 describe('the gh that gets a token is the real one, never a file in the state home', () => {
   const HOME = '/home/o/.ferretry';
   const SHIMS = `${HOME}/state/git-accounts/downloads/shims`;
   const held = async (path: string) => (path === HOME || path.startsWith(`${HOME}/`) ? HOME : undefined);
+
+  /** What was started, without the question which computer this is (asked before Ferretry fetches its own gh). */
+  const started = (world: Awaited<ReturnType<typeof boot>>) => world.calls.filter(call => call.program !== 'uname');
 
   test('R2: a planted gh earlier on PATH is refused before any credential-bearing child starts', async () => {
     const { root } = projectFolder();
@@ -313,9 +418,9 @@ describe('the gh that gets a token is the real one, never a file in the state ho
       where: { path: SHIMS, executables: [`${SHIMS}/gh`], held },
     });
     const answer = await world.gh(['pr', 'list'], root);
-    // The kernel falls back to the whole PATH when the safe folders hold no gh: what it finds there is the shim, and is refused.
-    expect(answer.json()).toEqual({ refused: expect.stringContaining("inside Ferretry's own folders") });
-    expect(world.calls).toEqual([]);
+    // The kernel falls back to the whole PATH when the safe folders hold no gh: what it finds there is the shim, and is not taken.
+    expect(answer.json()).toEqual({ refused: expect.stringContaining('Do not install gh yourself') });
+    expect(started(world)).toEqual([]);
     expect(everything(world)).not.toContain(FAKE_TOKEN);
   });
 
@@ -323,8 +428,8 @@ describe('the gh that gets a token is the real one, never a file in the state ho
     const { root } = projectFolder();
     const world = await boot({ projects: [linked(root)], where: { executables: [], held } });
     const answer = await world.gh(['pr', 'list'], root);
-    expect(answer.json()).toEqual({ refused: expect.stringContaining('no gh program was found outside') });
-    expect(world.calls).toEqual([]);
+    expect(answer.json()).toEqual({ refused: expect.stringContaining('there is no gh release for this computer') });
+    expect(started(world)).toEqual([]);
   });
 
   test('a gh found in an ordinary folder that is itself inside the state home (a link) is refused too', async () => {
@@ -334,8 +439,8 @@ describe('the gh that gets a token is the real one, never a file in the state ho
       where: { executables: ['/usr/bin/gh'], held: async path => (path === '/usr/bin/gh' ? HOME : undefined) },
     });
     const answer = await world.gh(['pr', 'list'], root);
-    expect(answer.json()).toEqual({ refused: expect.stringContaining("inside Ferretry's own folders") });
-    expect(world.calls).toEqual([]);
+    expect(answer.json()).toEqual({ refused: expect.stringContaining('Do not install gh yourself') });
+    expect(started(world)).toEqual([]);
   });
 
   test('a fence that cannot be built refuses (it never guesses), and nothing runs', async () => {
@@ -355,6 +460,36 @@ describe('the gh that gets a token is the real one, never a file in the state ho
 });
 
 describe("Ferretry's gh runs as the account the folder is linked to", () => {
+  test('a gh that met a refused sign-in says the sentence of Ferretry, never "gh auth login", and keeps its exit code', async () => {
+    const { root } = projectFolder();
+    const world = await boot({
+      projects: [linked(root)],
+      spawn: () => ({
+        exitCode: 1,
+        signal: null,
+        stdout: '',
+        stderr: 'HTTP 401: Bad credentials (https://api.github.com/graphql)\nTry authenticating with:  gh auth login\n',
+      }),
+    });
+    const answer = await world.gh(['pr', 'list'], root);
+    expect(answer.status).toBe(200);
+    const said = answer.json<{ exitCode: number; stderr: string }>();
+    expect(said.exitCode).toBe(1);
+    expect(said.stderr).toContain('GitHub no longer accepts the sign-in of @');
+    expect(said.stderr).toContain('Sign it in again in Settings');
+    expect(said.stderr).not.toContain('gh auth login');
+  });
+
+  test('a gh that failed for another reason keeps its own words', async () => {
+    const { root } = projectFolder();
+    const world = await boot({
+      projects: [linked(root)],
+      spawn: () => ({ exitCode: 1, signal: null, stdout: '', stderr: 'no pull requests match your search' }),
+    });
+    const answer = await world.gh(['pr', 'list'], root);
+    expect(answer.json<{ stderr: string }>().stderr).toBe('no pull requests match your search');
+  });
+
   test('a person in a linked folder: the repository comes from the project record, the token is only in the child', async () => {
     const { root, recorder } = projectFolder();
     const world = await boot({
@@ -467,11 +602,27 @@ describe("Ferretry's gh runs as the account the folder is linked to", () => {
       }
     });
 
-    test('a list cut short: said from above, and inside a listed repository it goes', async () => {
+    test('a repository with more clones than its row names is one repository', async () => {
       const { world, ran } = await above([row('app', { checkouts: 3, checkoutPaths: ['app', 'app-2'] })]);
       try {
-        expect(await ran(['pr', 'list'], '/w')).toContain('cut short. Listed are: acme/app as @octo-fake');
-        expect(await ran(['pr', 'list'], '/w/app')).toBe('pr list -R acme/app');
+        for (const cwd of ['/w', '/w/app-2']) expect(await ran(['pr', 'list'], cwd)).toBe('pr list -R acme/app');
+      } finally {
+        await world.host.stop();
+      }
+    });
+
+    test('a ferret in a clone past the cut is in no listed repository, and goes into none', async () => {
+      const world = await boot({
+        projects: [
+          linked('/w', { repos: [row('app', { checkouts: 3, checkoutPaths: ['app', 'app-2'] }), row('app-3/lib')] }),
+        ],
+        ferretFolders: { mine: '/w/app-3' },
+        trees: { '/w/app-3': '/w/app-3' },
+        standing: () => ferretStanding('mine' as never),
+      });
+      try {
+        const { refused } = (await world.gh(['pr', 'list'], '/w/app-3/lib')).json<{ refused?: string }>();
+        expect(refused).toContain('only for the folder this ferret works in');
       } finally {
         await world.host.stop();
       }
@@ -579,18 +730,21 @@ describe('what is refused is answered with a sentence, audited as refused, and n
     expect(everything(world)).not.toContain(FAKE_TOKEN);
   });
 
-  test('GAP made visible: what the plan wanted but the B1 seam still refuses is passed on as its sentence, nothing is run', async () => {
+  test('a closed row, a Vault value and a branch nobody could read are refused as sentences; an open row runs', async () => {
     const { root } = projectFolder();
-    const world = await boot({ projects: [linked(root)] });
-    for (const argv of [
-      ['repo', 'create', 'new-thing'],
-      ['secret', 'list'],
-      ['pr', 'ready', '3'],
-    ]) {
-      const refused = (await world.gh(argv, root)).json<{ refused: string }>();
-      expect(refused.refused).toContain('gh is not run that way');
-    }
+    const world = await boot({
+      projects: [linked(root)],
+      ferretFolders: { mine: root },
+      standing: () => ferretStanding('mine' as never),
+      secrets: ['kept-in-the-vault'],
+    });
+    const said = async (...argv: string[]) => (await world.gh(argv, root)).json<{ refused?: string }>();
+    expect((await said('pr', 'comment', '3', '--body', 'x kept-in-the-vault')).refused).toContain('keeps secret');
+    expect((await said('repo', 'create', 'new-thing')).refused).toContain('"Make a repository" is not open');
+    expect((await said('pr', 'update-branch', '3')).refused).toContain('was not updated');
     expect(world.calls).toHaveLength(0);
+    expect((await said('pr', 'ready', '3')).refused).toBeUndefined();
+    expect(world.calls.at(-1)?.args).toEqual(['pr', 'ready', '-R', 'acme/app', '3']);
   });
 });
 
@@ -817,7 +971,17 @@ describe('G21b tokenless formatting and help', () => {
       throw new Error('tokenless help consulted an account dependency');
     };
     const unused = new Proxy(unexpected, { get: unexpected }) as never;
-    const service = new GitAccountsService(unused, unused, unused, unused, unused, unused, unused, unused);
+    const service = new GitAccountsService(
+      unused,
+      unused,
+      unused,
+      unused,
+      unused,
+      unused,
+      unused,
+      unused,
+      () => START_RULES,
+    );
     await expect(service.help(['api', 'user'])).rejects.toThrow('Only gh help or --version');
   });
 
@@ -888,7 +1052,7 @@ describe('G21b tokenless formatting and help', () => {
   test('missing formatter names what to install before gh receives a token', async () => {
     const world = await boot({ projects: [linked('/w')] });
     expect((await world.gh(['api', 'user', '--jq', '.'], '/w')).json()).toEqual({
-      refused: expect.stringContaining('Install jq or gojq'),
+      refused: expect.stringContaining('Settings, Computer tools installs jq.'),
     });
     expect(world.calls).toHaveLength(0);
   });
@@ -960,6 +1124,53 @@ describe('G21b tokenless formatting and help', () => {
   }
 });
 
+describe('a computer without a gh of its own', () => {
+  const without = { where: { path: '/usr/bin', executables: [] } };
+  const linux = (call: Call): SpawnResult => (call.program === 'uname' ? { ...OK, stdout: 'Linux x86_64\n' } : OK);
+  const releases = (world: Awaited<ReturnType<typeof boot>>) =>
+    world.github.seen.filter(each => String(each.url).includes('/cli/cli/releases/download/'));
+
+  test('a linked project sets the download of gh going at the start; the ferret reads why it did not work, and that it must not install it', async () => {
+    const world = await boot({ ...without, spawn: linux, projects: [linked('/w')] });
+    const refused = (await world.gh(['pr', 'list'], '/w')).json<{ refused: string }>().refused;
+    expect(refused).toStartWith('Ferretry gets gh by itself, and that has not worked yet: gh could not be downloaded');
+    expect(refused).toEndWith('It tries again by itself. Do not install gh yourself; use git meanwhile.');
+    // The start asked once; the ferret's gh came in the pause and asked nobody again.
+    expect(releases(world)).toHaveLength(1);
+    expect(everything(world)).not.toContain(FAKE_TOKEN);
+    expect((await world.request('GET', '/v1/git-accounts/gh-program')).json()).toEqual({
+      state: 'failed',
+      reason: expect.stringContaining('gh could not be downloaded'),
+    });
+    // The person's press does not wait for the pause.
+    await world.request('POST', '/v1/git-accounts/gh-program');
+    await world.gh(['pr', 'list'], '/w');
+    expect(releases(world)).toHaveLength(2);
+  });
+
+  test('with no linked project nothing is fetched; linking one starts it', async () => {
+    const projects = [linked('/w', { accounts: [] })];
+    const world = await boot({ ...without, spawn: linux, projects });
+    expect(releases(world)).toEqual([]);
+    expect((await world.request('GET', '/v1/git-accounts/gh-program')).json()).toEqual({ state: 'none' });
+    expect((await world.gh(['--version'], '/w')).json()).toEqual({
+      refused: expect.stringContaining('once a project is linked to a GitHub account'),
+    });
+    expect(releases(world)).toEqual([]);
+    projects[0] = linked('/w');
+    world.host.emit(ProjectAccountsChanged, { id: linked('/w').id as never });
+    for (let turn = 0; turn < 50 && releases(world).length === 0; turn += 1)
+      await new Promise(resolve => setImmediate(resolve));
+    expect(releases(world)).toHaveLength(1);
+  });
+
+  test('a gh of the computer’s own: nothing is fetched, also by the press', async () => {
+    const world = await boot({ projects: [linked('/w')] });
+    expect((await world.request('POST', '/v1/git-accounts/gh-program')).json()).toEqual({ state: 'here' });
+    expect(releases(world)).toEqual([]);
+  });
+});
+
 describe('bounds', () => {
   for (const scenario of ['unlinked help', 'unlinked version', 'help then API', 'API then help']) {
     test(`G21b review: four-run budget includes ${scenario}`, async () => {
@@ -989,6 +1200,8 @@ describe('bounds', () => {
   test('at most 4 runs at once for one caller; the 5th is refused until one finishes', async () => {
     const release: (() => void)[] = [];
     const runner = new GhRunner({
+      asking: unusedAsking,
+      rules: () => START_RULES,
       commonDirectory: fakeCheckouts([{ path: '/w' }]),
       help: async () => OK,
       accounts: {

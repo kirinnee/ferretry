@@ -103,6 +103,10 @@ import { PageChangeAnnouncer } from './page-change.ts';
 import { TARGET_POLL_MS, TargetWatch } from './target-watch.ts';
 import { inspectedAround } from './capture/around.ts';
 import { BrowserCapture, withheldPageStatus } from './capture/index.ts';
+import { castMsParam } from './ack-pacer.ts';
+import { PassingRuns, passesOver } from './passing-input.ts';
+import { PageDocuments } from './page-documents.ts';
+import { workerFailure } from './refusals.ts';
 import { Screencasts } from './screencasts.ts';
 import { browserPageId } from '../pages/page-id.ts';
 
@@ -179,6 +183,7 @@ const queues = new Map<string, Promise<unknown>>();
 const viewports = new Map<string, Viewport>();
 /** Where the person's pointer last was on each page, so a bare press can be preceded by its arrival. */
 const pointers = new Map<string, PointerPosition>();
+const passing = new PassingRuns();
 let global: Promise<unknown> = Promise.resolve();
 /** What each page is holding, logging and emulating — all of it forgotten with the page. */
 const dialogs = new PageDialogs();
@@ -220,7 +225,9 @@ const capture = new BrowserCapture(
   page => viewports.get(pageId(page))?.scale ?? 1,
 );
 
+const documents = new PageDocuments(Date.now);
 const casts = new Screencasts({
+  documents,
   now: Date.now,
   timers: { set: setTimeout, clear: clearTimeout },
   capture,
@@ -504,6 +511,15 @@ function registerPage(page: Page): void {
       if (id !== '') pagesByTarget.set(id, page);
     })
     .catch(() => undefined);
+  // Chrome says this for a new document alone, never for a step inside the same one.
+  void pageSession(page)
+    .then(async session => {
+      session.on('Page.frameNavigated', ({ frame }) => {
+        if (frame.parentId === undefined) casts.documentReplaced(page);
+      });
+      await session.send('Page.enable');
+    })
+    .catch(() => undefined);
   // The WebSockets the page holds open: the dummy probe will not type where a socket may carry each keystroke.
   const sockets = new Set<WebSocket>();
   openSockets.set(page, sockets);
@@ -591,7 +607,9 @@ function registerPage(page: Page): void {
     for (const [target, known] of pagesByTarget) if (known === page) pagesByTarget.delete(target);
     viewports.delete(id);
     void casts.stop(id);
+    documents.forget(id);
     pointers.delete(id);
+    passing.forget(id);
     dialogs.drop(id);
     consoles.delete(id);
     networks.delete(id);
@@ -777,6 +795,7 @@ function inputSubject(page: Page): InputSubject {
       title: async () => await safeTitle(page),
       mainFrame: () => page.mainFrame(),
       frames: () => page.frames(),
+      isFrameListWhole: async () => await capture.of(page).isFrameListWhole(),
       on: (event: 'request', listener: () => void) => page.on(event, listener),
       off: (event: 'request', listener: () => void) => page.off(event, listener),
       openSockets: () => openSockets.get(page)?.size ?? 0,
@@ -1041,21 +1060,36 @@ async function applyViewport(page: Page, viewport: Viewport): Promise<void> {
 
 /** One input event, to exactly the page it names — never to "whatever is active". A bare press first moves
  * the pointer to where it presses (`pointerSequence`), as a real pointer would have. */
-async function input(page: Page, value: unknown): Promise<void> {
+async function input(page: Page, value: unknown, named: number | undefined): Promise<void> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('browser input is required');
   const session = await pageSession(page);
   const id = pageId(page);
-  casts.touched(id);
-  const received = value as BrowserInputEvent;
+  let received = value as BrowserInputEvent;
+  const isWatched = casts.watched(id);
+  const verdict = documents.verdict(id, received, isWatched, named);
+  if (verdict === 'drop') return;
+  const at = pointers.get(id);
+  if (verdict === 'release' && received.kind === 'mouse' && at !== undefined) received = { ...received, ...at };
+  // This may wait for a picture to be taken, so it is asked again right before it goes.
+  const meant = documents.number(id);
+  const passes = passesOver(received) && casts.watched(id) && (await capture.passable(page));
+  // A run of these is one input to the cast; everything else is one each.
+  const told = !passes || passing.begins(id, Date.now());
+  if (told) casts.touched(id);
   const last = pointers.get(id);
   const next = pointerAfter(last, received);
   if (next !== undefined) pointers.set(id, next);
   // Every event is SENT before any reply is awaited: input is never queued, so awaiting the arrival first
   // would let the next event — this press's own release — reach Chrome ahead of the press.
-  await capture.write(page, async () => {
+  const send = async () => {
+    if (documents.number(id) !== meant && documents.verdict(id, received, isWatched, meant) === 'drop') return;
+    documents.sent(id, received);
+    // Here and not before: a picture may be taken until the input has its turn, and its look would be the one from before it.
+    capture.personTypes(page, received);
     await Promise.all(pointerSequence(last, received).map(event => dispatch(session, event)));
-  });
-  casts.changed(id);
+  };
+  await (passes ? capture.pass(page, send) : capture.write(page, send));
+  if (told) casts.changed(id);
 }
 
 async function dispatch(session: CDPSession, event: BrowserInputEvent): Promise<void> {
@@ -1090,15 +1124,18 @@ async function dispatch(session: CDPSession, event: BrowserInputEvent): Promise<
   else throw new Error('unsupported browser input');
 }
 
+/** Requests that never wait in a queue: an input, a frame's acknowledgement, and the pace of a cast (a number that must not wait behind the page's own work). */
+const UNQUEUED_METHODS: ReadonlySet<string> = new Set(['dispatchInput', 'ackFrame', 'screencastPace']);
+
 /** Requests that touch one page run in that page's own queue; the rest in the global one. */
 function keyOf(request: Request): string {
   const id = request.params.pageId;
-  return typeof id === 'string' && request.method !== 'dispatchInput' && request.method !== 'ackFrame' ? id : '';
+  return typeof id === 'string' && !UNQUEUED_METHODS.has(request.method) ? id : '';
 }
 
 /** Requests that must not wait behind the page's other work, because that work may be what they unstick. */
 function unqueued(request: Request): boolean {
-  if (request.method === 'dispatchInput' || request.method === 'ackFrame') return true;
+  if (UNQUEUED_METHODS.has(request.method)) return true;
   if (request.method !== 'lifecycle') return false;
   const op = (request.params.request as { op?: unknown } | undefined)?.op;
   return op === 'dialog' || op === 'console' || op === 'network';
@@ -1401,13 +1438,21 @@ async function act(request: Request): Promise<Record<string, unknown>> {
     case 'stopScreencast':
       await casts.stop(text(params.pageId, 'pageId'));
       return {};
+    case 'screencastPace':
+      // The time between pictures the page's cast wants, from the daemon: Chrome is held to it. Bounded; anything else is refused.
+      casts.setPace(text(params.pageId, 'pageId'), castMsParam(params.castMs), params.crisp === true);
+      return {};
     case 'ackFrame': {
       if (typeof params.ackId !== 'number') throw new Error('ackId is required');
       // Cast events are acknowledged exactly once on receipt, including a held event.
       return {};
     }
     case 'dispatchInput':
-      await input(targetPage(params.pageId), params.input);
+      await input(
+        targetPage(params.pageId),
+        params.input,
+        typeof params.document === 'number' ? params.document : undefined,
+      );
       return {};
     case 'close':
       await casts.close();
@@ -1465,13 +1510,7 @@ async function answer(request: Request): Promise<void> {
     if (request.method === 'close') process.exit(0);
   } catch (error) {
     const inspected = page !== undefined && (await capture.inspectSafely(page));
-    send({
-      id: request.id,
-      ok: false,
-      error: inspected
-        ? safeError(error, page)
-        : 'browser capture withheld: sensitive fields could not be inspected safely',
-    });
+    send({ id: request.id, ok: false, ...workerFailure(error, inspected, each => safeError(each, page)) });
   }
 }
 

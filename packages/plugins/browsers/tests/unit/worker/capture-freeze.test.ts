@@ -1,6 +1,10 @@
 import { expect, it } from 'bun:test';
 import type { BrowserContext, CDPSession, Page } from 'playwright-core';
 import { BrowserCapture } from '../../../daemon/worker/capture/index.ts';
+import { LONE_TARGET, loneBrowser } from '../../support/lone-page.ts';
+import { scanOf } from '../../support/capture-scan.ts';
+
+const alone = loneBrowser();
 
 type Tab = 'first' | 'survivor';
 type State = 'active' | 'frozen';
@@ -17,6 +21,7 @@ function twoTabs(
     pages: () => [...sessions.keys()],
     on: () => undefined,
     newCDPSession: async (page: Page) => sessions.get(page),
+    browser: () => alone,
   } as unknown as BrowserContext;
 
   const addTab = (name: Tab) => {
@@ -28,7 +33,9 @@ function twoTabs(
     } as unknown as Page;
     lifecycle.set(name, 'active');
     const session = {
+      on: () => undefined,
       async send(method: string, { state }: { state: State } = { state: 'active' }) {
+        if (method === 'Target.getTargetInfo') return LONE_TARGET;
         if (method === 'Animation.enable') throw new Error(INSPECTION_FAILURE);
         expect(method).toBe('Page.setWebLifecycleState');
         commands.push([name, state]);
@@ -58,6 +65,8 @@ function twoTabs(
   return {
     commands,
     lifecycle,
+    /** A scroll of the tab that is on its way until `work` ends. */
+    scroll: (work: () => Promise<void>) => capture.pass(survivor, work),
     capture: () =>
       capture.fieldShot(survivor, async () => {
         throw new Error('the fixture should prevent taking pixels');
@@ -157,13 +166,13 @@ for (const failure of ['timeout', 'crash', 'navigation'] as const) {
     const visited: Page[] = [];
     capture.of(target).scan = async () => {
       visited.push(target);
-      return { rects: [], filled: false, hides: [] };
+      return scanOf();
     };
     capture.of(related).scan = async () => {
       visited.push(related);
       if (failure === 'navigation') {
         handlers.get(related)?.get('framenavigated')?.();
-        return { rects: [], filled: false, hides: [] };
+        return scanOf();
       }
       throw new Error(`synthetic related ${failure}`);
     };
@@ -192,6 +201,7 @@ it('a frozen live frame is withheld when a password field appears between the fi
     pages: () => [page],
     on: () => undefined,
     newCDPSession: async () => session,
+    browser: () => alone,
   } as unknown as BrowserContext;
   const page = { context: () => context, isClosed: () => false, on: () => undefined } as unknown as Page;
   let flipped = false;
@@ -222,9 +232,29 @@ it('a frozen live frame is withheld when a password field appears between the fi
   const fields = capture.of(page);
   fields.captureSessions = async () => [];
   fields.hasKnownNodes = () => true;
-  fields.scan = async () => ({ rects: flipped ? [{ x: 30, y: 40, w: 240, h: 40 }] : [], filled: flipped, hides: [] });
+  fields.scan = async () => scanOf(flipped ? [{ x: 30, y: 40, w: 240, h: 40 }] : []);
   await capture.inspect([page]);
 
   await expect(capture.frame(page, 'native-frame')).rejects.toThrow(/changed during capture/u);
   expect(sent).toContain('Page.captureScreenshot');
+});
+
+it('a picture taken of a frozen page is refused while a scroll is on its way, and freezes nothing', async () => {
+  const tabs = twoTabs(() => undefined);
+  const arrived = Promise.withResolvers<void>();
+  const scroll = tabs.scroll(() => arrived.promise);
+  await expect(tabs.capture()).rejects.toThrow('a renderer write is in flight');
+  expect(tabs.commands).toEqual([]);
+  arrived.resolve();
+  await scroll;
+  await expect(tabs.capture()).rejects.toThrow(INSPECTION_FAILURE);
+});
+
+it('a scroll waits until the picture of a frozen page is taken and the page runs again', async () => {
+  const order: string[] = [];
+  const tabs = twoTabs((tab, state) => void order.push(`${tab} ${state}`));
+  const picture = tabs.capture().catch(() => undefined);
+  const scroll = tabs.scroll(async () => void order.push('scroll'));
+  await Promise.all([picture, scroll]);
+  expect(order).toEqual(['first frozen', 'survivor frozen', 'first active', 'survivor active', 'scroll']);
 });

@@ -117,15 +117,35 @@ export const WatchRowSchema = z.strictObject({
     state: z.enum(['running', 'passed-quiet', 'passed-with-wakes', 'stopped']),
     canProve: z.boolean(),
   }),
+  /** One plain sentence for the lead on how to get what it wanted at once (a command that names `gh` asks the owner; a github probe does not). Absent when there is none. */
+  note: z.string().max(400).optional(),
+  /** True when the lead started this watch itself and nobody said yes (`approvedBy` is `self`): the item for the owner is one quiet line, not a question. */
+  startedAlone: z.boolean().optional(),
+  /** The messages it sent its lead in the last 24 hours; at {@link MAX_WATCH_MESSAGES} it is silent until the oldest is a day old. Absent: a daemon without that limit. */
+  messagesToday: z.number().int().min(0).optional(),
   /** The newest checks first: the Log, bounded. */
   recent: z.array(WatchCheckRowSchema).max(20),
 });
 export type WatchRow = z.infer<typeof WatchRowSchema>;
 
-/** The most checks a watch's Log keeps; older ones are dropped in the write of a newer one. */
+/**
+ * The most messages one watch sends its lead in 24 hours, so that a yes on the agenda opens no cost without an end (owner decision, 23 Dec 2026). What the
+ * checks find beyond them is kept in the Log. Only a new start, which needs the owner's yes, begins at none again.
+ */
+export const MAX_WATCH_MESSAGES = 10;
+/** The most checks a watch's Log keeps; older ones are dropped in the write of a newer one, but never one that sent a message in the last 24 hours. */
 export const MAX_WATCH_LOG = 500;
 /** Watches (active or waiting for approval) one machine holds. */
 export const MAX_WATCHES = 200;
+/**
+ * A WATCH A FERRET STARTS FOR ITSELF BEGINS AT ONCE (owner, 28 Dec 2026, point 176), and only under these rules: the starter is the ferret it wakes,
+ * its own mode runs any command unasked, the watch ends within {@link SELF_START_DAYS} days, and the ferret holds fewer than
+ * {@link SELF_START_LIMIT} such watches. Anything else asks the owner once, as before.
+ */
+export const SELF_START_DAYS = 30;
+export const SELF_START_LIMIT = 5;
+/** The mark a watch row carries when a start without a yes is closed to it: its self-given yes was taken back, or a person stopped it or turned its question away. Only a person's yes lifts it. */
+export const BARRED = 'barred';
 
 /**
  * `config/watch.yaml`: the two numbers of the probe runner. Both are tightened by going DOWN (more wakes about a broken

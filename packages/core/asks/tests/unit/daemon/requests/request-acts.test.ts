@@ -36,6 +36,7 @@ function rig() {
     row: async ref => STORED[ref],
     snooze: async (ref, input, meta) => void done.push({ act: 'snooze', ref, input, meta }),
     close: async (ref, input, meta) => void done.push({ act: 'close', ref, input, meta }),
+    showButton: async (ref, meta) => void done.push({ act: 'show-button', ref, input: undefined, meta }),
   };
   const call = routeDispatcher({ ...requestRoutes({} as never, reads) });
   const post = (path: string, who: object, body: unknown) =>
@@ -101,6 +102,20 @@ describe('put away', () => {
   });
 });
 
+describe('the button of a yes that rests', () => {
+  it('is asked for by the owner alone: a ferret, and a daemon that gave the routes no reads, get a 404', async () => {
+    const r = rig();
+    expect((await r.post('/v1/agendas/A1/show-button', agentIn('ferret-1'), {})).status).toBe(404);
+    expect(r.done).toEqual([]);
+    expect(jsonBody(await r.post('/v1/agendas/A1/show-button', human, {}))).toEqual({ shown: true });
+    expect(r.done).toMatchObject([{ act: 'show-button', ref: 'A1' }]);
+    const bare = routeDispatcher({ ...requestRoutes({} as never) });
+    expect(
+      (await bare({ method: 'POST', path: '/v1/agendas/A1/show-button', headers: human as never, body: '{}' })).status,
+    ).toBe(404);
+  });
+});
+
 describe('the Requests page list', () => {
   it('is the owner’s alone, and asks for Requests only: the open ones waiting on him, and the ended ones newest first', async () => {
     const r = rig();
@@ -135,6 +150,7 @@ describe('the Requests page list', () => {
       row: async () => undefined,
       snooze: async () => undefined,
       close: async () => undefined,
+      showButton: async () => undefined,
     };
     const call = routeDispatcher({ ...requestRoutes({} as never, reads) });
     const body = jsonBody(await call({ method: 'GET', path: '/v1/requests/rows', headers: human as never })) as {
@@ -151,6 +167,7 @@ describe('the Requests page list', () => {
       row: async () => undefined,
       snooze: async () => undefined,
       close: async () => undefined,
+      showButton: async () => undefined,
     };
     const call = routeDispatcher({ ...requestRoutes({} as never, reads) });
     const response = await call({ method: 'GET', path: '/v1/requests/rows', headers: human as never });

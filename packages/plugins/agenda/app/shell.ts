@@ -19,6 +19,13 @@ export {
   ContextMenu,
   type ContextMenuItem,
   CopyButton,
+  type PageLineAbout,
+  pageLines,
+  GroupArrow,
+  ItemNumber,
+  type ItemNumberFacts,
+  type ItemNumberKind,
+  PageGroupList,
   PageTabs,
   pagePanelId,
   pageTabId,
@@ -32,6 +39,7 @@ export {
   useDialogFocus,
   useEnterPause,
   useInputModality,
+  scrollerOf,
 } from '@ferretry/app/ui';
 export {
   browserListRefreshEnvironment,
@@ -51,12 +59,16 @@ export {
   type ListRefreshEnvironment,
   openRequest,
   PageStripPlace,
+  AddressesStay,
   PanelSlot,
+  ShownWhole,
   WorkProse,
   type ReferenceSurface,
+  LinkPlaceProvider,
   ReferenceSurfaceProvider,
   RECORD_FORMAT,
   RendererView,
+  useRendererDraws,
   type TabMenuGesture,
   useAppHook,
   useLiveRead,
@@ -76,19 +88,30 @@ export {
   useAttachmentReferences,
   composeAttachmentReferences,
   useHarnessPromptCards,
+  showTaskHere,
+  taskBesideAddress,
+  taskPageAddress,
   topicAddress,
   TopicMark,
   useCloseOverlay,
+  usePageCovered,
   useOverlayOwnChat,
   useOwnOverlayHead,
   useOptionalRouter,
   usePluginOff,
   useNeedsAnswers,
+  RequestHere,
+  STOOD_STILL,
+  useStoodStill,
+  useLiveAfter,
+  RequestLine,
   useRequestCardAsks,
+  useRequestFeed,
   useRouter,
   useScreenHref,
   useSwallowLiftClick,
   useTabMenuGesture,
+  QuoteSource,
 } from '@ferretry/app';
 
 export {
@@ -180,7 +203,9 @@ export const displayCallsign = (raw: string | null | undefined): string => {
 };
 
 /** A machine's own pages (`/d/<id>`): the notification paths' root. */
-export { daemonHomeHref, daemonSettingsHref } from '@ferretry/app';
+export { daemonHomeHref } from '@ferretry/app';
+export { dismissNotCounted, type NotCounted, type NotCountedBy, tellNotCounted } from '@ferretry/app';
 
 /** The one way a browser-storage key is named. */
 export { localKey } from '@ferretry/app';
+export { useDeviceBusy } from '@ferretry/app';

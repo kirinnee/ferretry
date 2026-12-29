@@ -594,3 +594,103 @@ describe('the agent browser’s clipboard, by where its window is drawn', () => 
     await browser.close();
   });
 });
+
+describe('the document its pictures are of, through the launched browser', () => {
+  test('tells each screen once, before the first picture of it, and hands on the one an input names', async () => {
+    // Arrange: a worker that answers every request
+    const w = world();
+    const browser = await w.launcher.launch(VIEWPORT);
+    const worker = w.workers[0];
+    const requests = () =>
+      (worker?.written.join('') ?? '')
+        .split('\n')
+        .filter(line => line !== '')
+        .map(line => JSON.parse(line) as { id: number; method: string; params: Record<string, unknown> });
+    const answered = new Set<number>();
+    const settle = async () => {
+      for (let n = 0; n < 50; n += 1) {
+        for (const { id } of requests().filter(each => !answered.has(each.id))) {
+          answered.add(id);
+          worker?.say(JSON.stringify({ id, ok: true, result: {} }));
+        }
+        await Promise.resolve();
+      }
+    };
+    const say = async (record: object) => {
+      worker?.say(JSON.stringify({ pageId: 'pg-1', ...record }));
+      await settle();
+    };
+    const picture = { type: 'screencast-frame', dataBase64: 'AAAA', width: 9, height: 9 };
+    const screen = (heard: unknown[]) =>
+      browser.startScreencast(
+        'pg-1',
+        VIEWPORT,
+        () => void heard.push('picture'),
+        document => void heard.push(document),
+      );
+    const one: unknown[] = [];
+    const two: unknown[] = [];
+
+    // Act: a screen joins, the start of its cast names the document, and a restart names the same one again
+    const first = screen(one);
+    await settle();
+    await first;
+    await say({ type: 'screencast-document', document: 41 });
+    await say(picture);
+    await say({ type: 'screencast-document', document: 41 });
+    // a second screen joins the running cast, and then the page goes to another document while a picture waits for its turn
+    const second = screen(two);
+    await settle();
+    await second;
+    await say(picture);
+    await say({ type: 'screencast-document', document: 42 });
+    await say({ type: 'screencast-stopped' });
+    const input = { kind: 'insertText', text: 'x' } as const;
+    const inputs = [browser.dispatchInput('pg-1', input), browser.dispatchInput('pg-1', input, 42)];
+    await settle();
+    await Promise.all(inputs);
+
+    // Assert
+    expect(one).toEqual([41, 'picture', 42, undefined]);
+    expect(two).toEqual([41, 42, undefined]);
+    expect(
+      requests()
+        .filter(each => each.method === 'dispatchInput')
+        .map(each => each.params),
+    ).toEqual([
+      { pageId: 'pg-1', input },
+      { pageId: 'pg-1', input, document: 42 },
+    ]);
+    await browser.close();
+  });
+});
+
+describe('the picture that stopped, through the launched browser', () => {
+  test('hands the word that the picture stopped on to the one who asked for the picture', async () => {
+    // Arrange: a launched browser, and a worker that answers the start of a cast
+    const w = world();
+    const browser = await w.launcher.launch(VIEWPORT);
+    const worker = w.workers[0];
+    const stopped: string[] = [];
+
+    // Act: the cast is asked for with the fourth argument, as the page service does
+    const started = browser.startScreencast(
+      'pg-1',
+      VIEWPORT,
+      () => undefined,
+      () => void stopped.push('pg-1'),
+    );
+    for (let n = 0; n < 50 && !(worker?.written.join('') ?? '').includes('startScreencast'); n += 1)
+      await Promise.resolve();
+    for (const line of (worker?.written.join('') ?? '').split('\n').filter(each => each.includes('startScreencast')))
+      worker?.say(JSON.stringify({ id: (JSON.parse(line) as { id: number }).id, ok: true, result: {} }));
+    await started;
+    // The worker gives up on the page's picture
+    worker?.say(JSON.stringify({ type: 'screencast-stopped', pageId: 'pg-1' }));
+    for (let n = 0; n < 50 && stopped.length === 0; n += 1) await Promise.resolve();
+
+    // Assert
+    expect(stopped).toEqual(['pg-1']);
+    await browser.close();
+  });
+});

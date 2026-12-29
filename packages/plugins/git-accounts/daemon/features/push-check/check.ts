@@ -47,10 +47,13 @@ const isPush = (invocation: GitSshInvocation): boolean =>
   invocation.argv.at(-1)?.startsWith('git-receive-pack ') === true;
 
 /** What the helper says when a push would change an existing branch while the default branch is unknown. */
-const unreadDefaultSentence = (repository: string, forGood: boolean): string =>
-  forGood
-    ? `Refused: GitHub would not tell Ferretry which branch is ${repository}’s default (this account’s token has expired or cannot see the repository), so a push may only create new branches. Reconnect the Git account, or check that its token can see the repository.`
-    : `Refused: Ferretry could not read which branch is ${repository}’s default, so a push may only create new branches, not change one. Try again in a moment.`;
+const unreadDefaultSentence = (repository: string, why: 'later' | 'signed-out' | 'not-shown'): string => {
+  if (why === 'signed-out')
+    return `Refused: GitHub would not tell Ferretry which branch is ${repository}’s default (this account’s sign-in is no longer accepted), so a push may only create new branches. Sign the Git account in again.`;
+  if (why === 'not-shown')
+    return `Refused: GitHub does not show ${repository} to this account, so Ferretry cannot tell which branch is its default and a push may only create new branches. Check that the account can see the repository (another owner’s private repository, or an organization that has not allowed Ferretry, is not shown). Signing in again does not change that.`;
+  return `Refused: Ferretry could not read which branch is ${repository}’s default, so a push may only create new branches, not change one. Try again in a moment.`;
+};
 
 /** The daemon chooses the project from the caller's credential, never a path/account claimed by the client. */
 export class GitSshCheck {
@@ -69,10 +72,10 @@ export class GitSshCheck {
       this.deps.commonDirectory,
       await this.deps.home?.(),
     );
-    // The project's repositories changed since this ferret started: its folder is now above two accounts, and nobody guesses.
+    // The project's repositories changed since this ferret started: they now have two accounts, and nobody guesses.
     if (decided !== undefined && 'several' in decided)
       return {
-        refused: `Refused: this ferret stands above repositories that do not all use the same GitHub account (${repositoriesBelow(decided.below, accounts)}). Start the ferret in the repository's own folder.`,
+        refused: `Refused: this ferret works in no repository, and its project's do not all use the same GitHub account (${repositoriesBelow(decided.below, accounts)}). Start the ferret in the repository's own folder.`,
       };
     const found = decided !== undefined && 'account' in decided ? decided : undefined;
     const account = accounts.find(each => each.id === found?.account);
@@ -111,7 +114,7 @@ export class GitSshCheck {
       ...(isPush(invocation) ? { pushed: true as const } : {}),
       ...(guarded?.kind === 'protect' ? { protect: [...guarded.refs] } : {}),
       ...(guarded?.kind === 'unknown'
-        ? { createOnly: unreadDefaultSentence(invocation.command.repository, guarded.forGood) }
+        ? { createOnly: unreadDefaultSentence(invocation.command.repository, guarded.why) }
         : {}),
       program: await this.deps.ssh(),
       argv: [

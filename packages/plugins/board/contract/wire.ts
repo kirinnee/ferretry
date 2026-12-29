@@ -202,83 +202,92 @@ export const prUrlParts = (url: string): { readonly repo: string; readonly numbe
   return match?.[1] === undefined ? null : { repo: match[1], number: Number(match[2]) };
 };
 
+/** What the watcher keeps of a pull request, without its rules. */
+const cachedPull = z.object({
+  url: z.string().max(MAX_BOARD_LINK_LENGTH).regex(PR_URL, 'a GitHub pull request URL'),
+  number: PositiveIntegerSchema,
+  repo: z.string().min(1).max(MAX_BOARD_LINK_LENGTH),
+  state: PrStateSchema,
+  draft: z.boolean(),
+  checks: PrChecksSchema,
+  mergedAt: InstantSchema.nullable(),
+  mergeSha: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/u)
+    .nullable(),
+  releasedIn: ReleasedInSchema.nullable(),
+  polledAt: InstantSchema.nullable(),
+  /** When the PR was opened on GitHub; absent on a link cached before the watcher read it. */
+  createdAt: InstantSchema.nullable().optional(),
+  /** What the PR changed (docs and tests only, or code); absent when its files were not read: an older link. */
+  changes: PrChangeKindSchema.optional(),
+  /** The branch the PR was opened from (the watcher reads it): how a task whose own branch nobody linked is found as the base of a stack. Absent on a link cached before it was kept. */
+  headRefName: z.string().min(1).max(MAX_BOARD_LINK_LENGTH).optional(),
+  /** The branch the PR merges into, as GitHub last said (a retarget moves it): where a stacked PR goes once the one below merged. Absent on a link cached before it was kept. */
+  baseRefName: z.string().min(1).max(MAX_BOARD_LINK_LENGTH).optional(),
+  /**
+   * The commit `changes` was read at: the head while the PR is open, the merge commit once merged. A kind is kept
+   * across polls only for that SAME commit; absent on a link cached before it was kept, whose kind then goes unless a
+   * poll reads the files again.
+   */
+  changesRevision: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/u)
+    .optional(),
+  /**
+   * The commit `checks` was read for: set only when GitHub's rollup was of the PR's HEAD commit. A green that cannot name
+   * the head it belongs to (an older link, a rollup of another commit) is not evidence the head passed.
+   */
+  checksRevision: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/u)
+    .optional(),
+  /**
+   * The version of the task's spec this PR was linked under: the build and the checks it holds cover THAT version only, so a
+   * superseding spec is never built by an older version's PR. Absent on a link made before it was kept (read as version 1) or on
+   * a task with no spec.
+   */
+  specVersion: PositiveIntegerSchema.optional(),
+  /**
+   * When this row was linked AGAIN for the spec version that stands (a retained branch's open PR carried over a revised spec). The
+   * boundary of its evidence: a merge timestamped at or before it, and any check read before it, is the older version's and never
+   * builds, checks or proves this one. Absent on a PR linked fresh under its version.
+   */
+  reassociatedAt: InstantSchema.optional(),
+});
+const cachedPullRules = (value: z.infer<typeof cachedPull>, context: z.RefinementCtx): void => {
+  const parts = prUrlParts(value.url);
+  if (parts !== null && (parts.repo !== value.repo || parts.number !== value.number)) {
+    context.addIssue({ code: 'custom', message: 'repo and number must be the ones the URL names', path: ['url'] });
+  }
+  if (value.polledAt === null && value.state !== 'unknown') {
+    context.addIssue({ code: 'custom', message: 'a PR never polled has an unknown state', path: ['state'] });
+  }
+  const merged = value.state === 'merged';
+  if (merged !== (value.mergedAt !== null) || merged !== (value.mergeSha !== null)) {
+    context.addIssue({
+      code: 'custom',
+      message: 'mergedAt and mergeSha are set exactly when merged',
+      path: ['state'],
+    });
+  }
+  if (value.releasedIn !== null && !merged) {
+    context.addIssue({ code: 'custom', message: 'only a merged PR is in a release', path: ['releasedIn'] });
+  }
+};
+/** As `github.json` holds it: its form does not move with the link a task keeps. */
+const FiledPullSchema = cachedPull.superRefine(cachedPullRules);
+
 /**
  * A linked pull request: the URL somebody linked, plus the watcher's cache of what GitHub says about it.
  * The cache is a labelled projection (`polledAt`), never edited by hand; GitHub owns the facts.
  */
-export const PrLinkSchema = z
-  .object({
-    url: z.string().max(MAX_BOARD_LINK_LENGTH).regex(PR_URL, 'a GitHub pull request URL'),
-    number: PositiveIntegerSchema,
-    repo: z.string().min(1).max(MAX_BOARD_LINK_LENGTH),
-    state: PrStateSchema,
-    draft: z.boolean(),
-    checks: PrChecksSchema,
-    mergedAt: InstantSchema.nullable(),
-    mergeSha: z
-      .string()
-      .regex(/^[0-9a-f]{40}$/u)
-      .nullable(),
-    releasedIn: ReleasedInSchema.nullable(),
-    polledAt: InstantSchema.nullable(),
-    /** When the PR was opened on GitHub; absent on a link cached before the watcher read it. */
-    createdAt: InstantSchema.nullable().optional(),
-    /** What the PR changed (docs and tests only, or code); absent when its files were not read: an older link. */
-    changes: PrChangeKindSchema.optional(),
-    /** The branch the PR was opened from (the watcher reads it): how a task whose own branch nobody linked is found as the base of a stack. Absent on a link cached before it was kept. */
-    headRefName: z.string().min(1).max(MAX_BOARD_LINK_LENGTH).optional(),
-    /** The branch the PR merges into, as GitHub last said (a retarget moves it): where a stacked PR goes once the one below merged. Absent on a link cached before it was kept. */
-    baseRefName: z.string().min(1).max(MAX_BOARD_LINK_LENGTH).optional(),
-    /**
-     * The commit `changes` was read at: the head while the PR is open, the merge commit once merged. A kind is kept
-     * across polls only for that SAME commit; absent on a link cached before it was kept, whose kind then goes unless a
-     * poll reads the files again.
-     */
-    changesRevision: z
-      .string()
-      .regex(/^[0-9a-f]{40}$/u)
-      .optional(),
-    /**
-     * The commit `checks` was read for: set only when GitHub's rollup was of the PR's HEAD commit. A green that cannot name
-     * the head it belongs to (an older link, a rollup of another commit) is not evidence the head passed.
-     */
-    checksRevision: z
-      .string()
-      .regex(/^[0-9a-f]{40}$/u)
-      .optional(),
-    /**
-     * The version of the task's spec this PR was linked under: the build and the checks it holds cover THAT version only, so a
-     * superseding spec is never built by an older version's PR. Absent on a link made before it was kept (read as version 1) or on
-     * a task with no spec.
-     */
-    specVersion: PositiveIntegerSchema.optional(),
-    /**
-     * When this row was linked AGAIN for the spec version that stands (a retained branch's open PR carried over a revised spec). The
-     * boundary of its evidence: a merge timestamped at or before it, and any check read before it, is the older version's and never
-     * builds, checks or proves this one. Absent on a PR linked fresh under its version.
-     */
-    reassociatedAt: InstantSchema.optional(),
+export const PrLinkSchema = cachedPull
+  .extend({
+    /** Whether `baseRefName` is the repository's default branch, as GitHub said in the same answer. Absent on a link cached before it was kept. */
+    intoDefault: z.boolean().optional(),
   })
-  .superRefine((value, context) => {
-    const parts = prUrlParts(value.url);
-    if (parts !== null && (parts.repo !== value.repo || parts.number !== value.number)) {
-      context.addIssue({ code: 'custom', message: 'repo and number must be the ones the URL names', path: ['url'] });
-    }
-    if (value.polledAt === null && value.state !== 'unknown') {
-      context.addIssue({ code: 'custom', message: 'a PR never polled has an unknown state', path: ['state'] });
-    }
-    const merged = value.state === 'merged';
-    if (merged !== (value.mergedAt !== null) || merged !== (value.mergeSha !== null)) {
-      context.addIssue({
-        code: 'custom',
-        message: 'mergedAt and mergeSha are set exactly when merged',
-        path: ['state'],
-      });
-    }
-    if (value.releasedIn !== null && !merged) {
-      context.addIssue({ code: 'custom', message: 'only a merged PR is in a release', path: ['releasedIn'] });
-    }
-  });
+  .superRefine(cachedPullRules);
 export type PrLink = z.infer<typeof PrLinkSchema>;
 
 const linkValue = z.string().trim().min(1).max(MAX_BOARD_LINK_LENGTH);
@@ -532,7 +541,7 @@ const TaskShape = {
    */
   visibilitySource: CardVisibilitySourceSchema.optional(),
   /**
-   * The owner's Yes this task was made on where its board is off (docs/board.md § The board is opt-in): an item on
+   * The owner's Yes this task was made on where its board is off (docs/board.md § A project's board is on unless you turn it off): an item on
    * the creating ferret's agenda. One Yes makes one task. Absent on every other task.
    */
   approval: AskRefSchema.optional(),
@@ -684,6 +693,8 @@ const TaskViewShape = {
   lane: WorkLaneIdSchema,
   /** What a task wears beside its lane: blocked, stalled, needs-you, deadline, failed, superseded, dropped. */
   badges: z.array(WorkBadgeSchema),
+  /** On a Discovery with next tasks (`work.next`): how many of them are still open. While one is, a list never says plain "Done" of it. */
+  goesOn: z.object({ open: NonNegativeIntegerSchema, total: NonNegativeIntegerSchema }).optional(),
   /** The agenda item the task belongs to: its top task's `work.topic`; `null` when it has none. */
   effectiveTopic: AskRefSchema.nullable().optional(),
 };
@@ -803,6 +814,26 @@ export const CardStartResponseSchema = z.strictObject({
 export type TaskStartResponse = z.infer<typeof CardStartResponseSchema>;
 
 /**
+ * `GET /v1/board/tasks/:taskId/start`: what the owner's start would meet NOW, by the very rule the start itself decides with, so a page never
+ * guesses who has a task. `held`: a live ferret has it. `yes`: its spec or design waits for the owner's yes, which comes first; with `starts` nobody leads the task, and
+ * that yes itself starts a ferret on this runtime; with `wakes` its lead, by this name, does not run, and that yes starts it again.
+ * `waits`: the start would be refused, and why. `free`: a start starts one, in `folder`, on the machine's default `runtime` (by the name every screen
+ * gives it; absent when the machine has none, and a start could only fail). `over`: the task is finished or dropped.
+ */
+export const TaskStartStateSchema = z.discriminatedUnion('state', [
+  z.strictObject({ state: z.literal('held'), ferret: FerretRefSchema, name: z.string().min(1) }),
+  z.strictObject({
+    state: z.literal('yes'),
+    starts: z.string().min(1).optional(),
+    wakes: z.string().min(1).optional(),
+  }),
+  z.strictObject({ state: z.literal('waits'), why: z.string().min(1) }),
+  z.strictObject({ state: z.literal('free'), folder: z.string().min(1), runtime: z.string().min(1).optional() }),
+  z.strictObject({ state: z.literal('over') }),
+]);
+export type TaskStartState = z.infer<typeof TaskStartStateSchema>;
+
+/**
  * Every task id this machine holds, whatever its project, lane, state or assignee, and nothing else about
  * it: what `&F12` is proved against, so a reference to a task on another project still opens its task.
  */
@@ -878,7 +909,7 @@ export const CardCreateRequestSchema = z.strictObject({
   docs: z.array(linkValue).max(MAX_BOARD_LINKS_PER_FIELD).default([]),
   /**
    * Where the board is off, a ferret's task needs the owner's Yes: the id of the answered "Track this on the
-   * board?" item on the ferret's own agenda (docs/board.md § The board is opt-in). Ignored for the owner.
+   * board?" item on the ferret's own agenda (docs/board.md § A project's board is on unless you turn it off). Ignored for the owner.
    */
   approval: AskIdTextSchema.optional(),
   /** The caller's own open agenda thread this task carries out: only linked to it (the thread's `task`), nothing else. */
@@ -960,6 +991,8 @@ export const CardActionRequestSchema = z.discriminatedUnion('action', [
   }),
   z.strictObject({ action: z.literal('undepend'), task: CardRefSchema, reason }),
   z.strictObject({ action: z.literal('drop'), reason }),
+  /** A dropped task stands again where it was. A person's alone: no ferret takes a drop back this way. */
+  z.strictObject({ action: z.literal('bring-back'), reason: reason.optional() }),
   z.strictObject({
     action: z.literal('clarify'),
     text: z.string().min(1).max(MAX_TASK_BRIEF_LENGTH),
@@ -1077,9 +1110,9 @@ export const BoardProjectsResponseSchema = z.strictObject({
 export type BoardProjectsResponse = z.infer<typeof BoardProjectsResponseSchema>;
 
 /**
- * WHETHER A PROJECT USES THE BOARD (docs/board.md § The board is opt-in). Off, a ferret makes no task unless the owner
- * asked for one or its lead handed it one. `setBy`: `default` is a board nobody decided (off), `owner` a switch the
- * owner threw. A ferret never throws it: it asks the owner first.
+ * WHETHER A PROJECT USES THE BOARD (docs/board.md § A project's board is on unless you turn it off). Off, a ferret makes no task unless the owner
+ * asked for one or its lead handed it one. `setBy`: `default` is a board nobody decided (on for a project, off for Unfiled),
+ * `owner` a switch the owner threw. A ferret never throws it: it asks the owner first.
  */
 export const BoardSwitchSchema = z.strictObject({
   projectId: BoardProjectIdSchema,
@@ -1149,7 +1182,7 @@ export type SweepFile = z.infer<typeof SweepFileSchema>;
 
 export const GithubFileSchema = z.strictObject({
   format: z.literal(1),
-  prs: z.record(z.string(), PrLinkSchema),
+  prs: z.record(z.string(), FiledPullSchema),
 });
 
 /** `config/board.yaml`: the GitHub watch, and the Work limits (`work-config.ts`: raising one is held for the owner). */

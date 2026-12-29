@@ -105,8 +105,8 @@ change, like every other. There are three ways to choose, and they ask the same 
   there, and returns to the step; the import then reuses that login. Skipping both ends on "Nothing
   is set up on _machine_ yet", with the way back.
 - **`fy daemon setup`** asks the same questions in a terminal, one at a time. With no terminal it
-  refuses and names `fy daemon import`.
-- **`fy daemon import claude|codex`** imports one tool with no questions, for scripts, under
+  refuses and names `fy runtime link`.
+- **`fy runtime link claude|codex`** imports one tool with no questions, for scripts, under
   `--name <runtime>` or the suggested name (`claude-default`).
 
 A `setup.import` may carry `skip`: item ids (`claude-code:mcp:notes`, `codex:skill:review`,
@@ -133,15 +133,15 @@ Machine. The link is `#machines/<name>/<tab>`.
 
 | Verb                                                                                                                                                                       | Does                                                                                                    |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `fy daemon setup` / `fy daemon import claude\|codex [--name <runtime>]`                                                                                                    | the first run and "import again", asked; or one tool, unasked                                           |
+| `fy daemon setup` / `fy runtime link claude\|codex [--name <runtime>]`                                                                                                     | the first run and "import again", asked; or one tool, unasked                                           |
 | `fy machine` / `fy machine set default-runtime\|agent-control\|auto-resume\|agenda-mode …` / `fy machine install <tool…>\|all`                                             | facts, installing any tool the machine lists (`all` skips opt-in ones such as dsh, which must be named) |
 | `fy machine export` / `fy machine clone <file> [--dry-run] [--replace\|--alongside] [--theirs\|--mine\|--remove\|--skip <item...>]` / `fy machine clone --forget <source>` | copy a setup to another machine (a sign-in is never copied: an empty slot)                              |
 | `fy runtimes` / `fy runtime add\|show\|set\|rename\|disable\|enable\|rm`                                                                                                   | runtimes                                                                                                |
-| `fy credentials` / `fy credential add\|check\|signin\|signout\|label\|disable\|enable\|rm`                                                                                 | logins, their status and usage (`fy logins` / `fy login …` too)                                         |
+| `fy login ls` / `fy login add\|check\|signin\|signout\|label\|disable\|enable\|rm`                                                                                         | logins, their status and usage                                                                          |
 | `fy profiles` / `fy profile ls\|show\|build\|edit\|rm`                                                                                                                     | profiles, each with its scope                                                                           |
 | `fy components [kind]` / `fy component show\|add\|edit\|rm <kind>/<name>`                                                                                                  | components                                                                                              |
 | `fy start --agent <runtime>`                                                                                                                                               | launch an agent runtime                                                                                 |
-| `fy fleet recommend <task…>`                                                                                                                                               | which agent suits a piece of work (the only `fleet` verb)                                               |
+| `fy recommend <task…>`                                                                                                                                                     | which agent suits a piece of work                                                                       |
 
 ## Renaming and removing a runtime
 

@@ -1,7 +1,10 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
 import {
   ItemCreateSchema,
+  ITEM_WORK_SHOWN,
   ItemDocumentSchema,
+  ItemPageBodySchema,
   ItemReplaceSchema,
   NOT_NEEDED,
   eitherBody,
@@ -59,13 +62,15 @@ const words = (g: ReturnType<typeof generator>, count: number): string =>
 function itemFor(seed: number): Record<string, unknown> {
   const g = generator(seed);
   const type = g.pick(['todo', 'choice', 'form', 'long-form', 'got-it'] as const);
-  const part = (): string => (g.next() < 0.3 ? NOT_NEEDED : words(g, g.int(1, 20)));
-  let about = part();
-  let where = part();
-  let need = part();
-  if (about === NOT_NEEDED && where === NOT_NEEDED && need === NOT_NEEDED) need = words(g, 3);
-  if (g.next() < 0.1) about = words(g, 60).slice(0, 320).trim() || 'x';
-  if (g.next() < 0.1) where = 'x'.repeat(320);
+  // An item that asks says what it is about first; its last paragraph is a plain sentence. A Got it may be one paragraph.
+  const told = Array.from({ length: type === 'got-it' ? g.int(0, 2) : g.int(1, 3) }, () => words(g, g.int(1, 20)));
+  const now =
+    g.next() < 0.1 ? `${'x'.repeat(2_390)}\n\nPick` : [...told, `Pick ${words(g, g.int(1, 20))}`].join('\n\n');
+  const overview = ['You wanted', 'Now', 'What it is'].slice(0, g.int(1, 3)).map(label => ({
+    label,
+    text: g.next() < 0.1 ? 'x'.repeat(240) : words(g, g.int(1, 6)).slice(0, 240).trim() || 'x',
+    ...(g.next() < 0.2 ? { more: words(g, g.int(1, 30)) } : {}),
+  }));
   const tabs =
     g.next() < 0.3
       ? NOT_NEEDED
@@ -76,18 +81,14 @@ function itemFor(seed: number): Record<string, unknown> {
             ? { id, title: words(g, 2).slice(0, 70), body: words(g, g.int(1, 200)) }
             : kind === 1
               ? { id, 'from-topic': 'plan' }
-              : { id, 'from-work': g.pick(['spec', 'cards'] as const), task: `F${g.int(1, 999)}` };
+              : { id, 'from-work': g.pick(ITEM_WORK_SHOWN), task: `F${g.int(1, 999)}` };
         });
   const base: Record<string, unknown> = {
     topic: 'A1',
     title: words(g, g.int(1, 8)).slice(0, 200) || 'a title',
     type,
-    about,
-    ...(g.next() < 0.5 ? {} : { basis: words(g, g.int(1, 20)) }),
-    ...(g.next() < 0.5 ? {} : { around: words(g, g.int(1, 20)) }),
-    ...(g.next() < 0.7 ? {} : { idea: true }),
-    where,
-    need,
+    overview,
+    now,
     tabs,
     after: words(g, g.int(1, 30)),
     links: { tasks: g.next() < 0.5 ? [] : [`F${g.int(1, 99)}`], artifacts: [] },
@@ -194,56 +195,69 @@ describe('an item projects to the plain version of the build before it', () => {
     expect([...types].sort()).toEqual(['choice', 'form', 'got-it', 'long-form', 'todo']);
   });
 
-  test('a part left out is never stored empty: the stand-in is the words of need, else the title, and the page names it', () => {
-    const base = { topic: 'A1', title: 'The title', type: 'got-it', tabs: NOT_NEEDED, after: 'Then done.' };
-    const left = projectItem(
-      ItemDocumentSchema.parse({ ...base, about: NOT_NEEDED, where: NOT_NEEDED, need: 'Open the shed.' }),
+  test('its first line is the premise a list shows and `now` stands whole where it stood; an older build needs no more', () => {
+    const base = { topic: 'A1', title: 'The gate', type: 'got-it', tabs: NOT_NEEDED, after: 'Nothing more.' };
+    const overview = [
+      { label: 'You wanted', text: 'A gate that shuts' },
+      { label: 'Now', text: 'It shuts' },
+    ];
+    const { premise, whereWeAre, context, page } = projectItem(
+      ItemDocumentSchema.parse({ ...base, overview, now: 'The fence is new.\n\nThe gate shuts.' }),
       CONTEXT,
     );
-    expect(left.premise).toBe('Open the shed.');
-    expect(left.whereWeAre).toBe('Open the shed.');
-    expect(left.page.leftOut).toEqual(['about', 'where', 'tabs']);
-    const titled = projectItem(
-      ItemDocumentSchema.parse({ ...base, about: 'Said.', where: NOT_NEEDED, need: NOT_NEEDED }),
-      CONTEXT,
-    );
-    expect(titled.whereWeAre).toBe('The title');
-    expect(titled.page.leftOut).toEqual(['where', 'need', 'tabs']);
-    expect(titled.page.need).toBeUndefined();
+    expect(premise).toBe('A gate that shuts');
+    expect(whereWeAre).toBe('The fence is new.\n\nThe gate shuts.');
+    expect(context).toBe('');
+    expect(page).toEqual({ v: 1, type: 'got-it', overview, leftOut: ['tabs'], tabs: [] });
+    expect(ItemPageBodySchema.parse(page)).toEqual(page);
   });
 
-  test('what it is based on and what is around it are written when they say something, and no older item has to say them', () => {
+  test('an item with no lines, and one whose line holds the words of a person, are stored and read back; so is one of before', () => {
     const base = {
-      ...{ topic: 'A1', title: 'The gate', type: 'got-it', about: 'A gate that shuts.', where: 'It shuts.' },
-      ...{ need: 'Press Got it.', tabs: NOT_NEEDED, after: 'Nothing more.' },
+      topic: 'A1',
+      title: 'The gate',
+      type: 'got-it',
+      tabs: NOT_NEEDED,
+      after: 'Nothing more.',
+      now: 'It shuts.',
     };
-    const full = projectItem(
-      ItemDocumentSchema.parse({
-        ...base,
-        basis: 'The old gate was measured.',
-        around: 'The fence is new.',
-        idea: true,
-      }),
-      CONTEXT,
-    );
-    expect(full.page).toMatchObject({ basis: 'The old gate was measured.', around: 'The fence is new.', idea: true });
-    // an older build reads both in the plain version, with their headings
-    expect(full.context).toContain('**Based on:** The old gate was measured.');
-    expect(full.context).toContain('**Context:** The fence is new.');
-    // not written, or the word for "of no use now": no key in the store, and nothing new for an older build to trip over
-    for (const item of [base, { ...base, basis: NOT_NEEDED, around: NOT_NEEDED }]) {
-      const { page, context } = projectItem(ItemDocumentSchema.parse(item), CONTEXT);
-      expect(Object.keys(page).filter(key => ['basis', 'around', 'idea'].includes(key))).toEqual([]);
-      expect(page.leftOut).toEqual(['tabs']);
-      expect(context).toBe('**What I need from you:** Press Got it.');
-    }
-    const long = ItemDocumentSchema.safeParse({ ...base, basis: 'x'.repeat(321) });
-    expect(long.error?.issues[0]?.message).toBe('basis is over 320 characters: put it in a tab');
-    expect(ItemDocumentSchema.safeParse({ ...base, idea: false }).error?.issues[0]?.message).toContain('left out');
+    const bare = projectItem(ItemDocumentSchema.parse(base), CONTEXT);
+    expect({ premise: bare.premise, overview: bare.page.overview }).toEqual({ premise: 'The gate', overview: [] });
+    const before = { label: 'Where we are', text: 'The fence is new.' };
+    const line = {
+      label: 'What I need from you',
+      text: `${'The gate shuts. '.repeat(14)}Look.`,
+      more: 'shut the gate\nplease',
+    };
+    const page = projectItem(ItemDocumentSchema.parse({ ...base, overview: [before, line] }), CONTEXT).page;
+    expect(page.overview).toEqual([before, line]);
+    for (const each of [bare.page, page]) expect(ItemPageBodySchema.parse(each)).toEqual(each);
+  });
+
+  test('an item stored before is printed in the two parts of today, whole and ready to be written back', () => {
+    const agenda = {
+      title: 'The gate',
+      premise: 'A gate that shuts.',
+      whereWeAre: 'It shuts.',
+      rounds: [{ action: { type: 'got-it' }, after: 'Nothing more.' }],
+      links: { tasks: [], artifacts: [] },
+    };
+    const page = {
+      ...{ v: 1, type: 'got-it', need: 'Press Got it.', leftOut: ['tabs'], tabs: [] },
+      ...{ basis: 'The old gate was measured.', around: 'The fence is new.', idea: true },
+    };
+    expect(ItemPageBodySchema.parse(page)).toEqual(page as never);
+    const item = itemOfRead({ topic: 'A1', agenda, page } as never);
+    expect(item.overview).toEqual([
+      { label: 'My idea', text: 'A gate that shuts.' },
+      { label: 'Where we are', text: 'It shuts.' },
+    ]);
+    expect(item.now).toBe('The fence is new.\n\nBased on: The old gate was measured.\n\nPress Got it.');
+    expect(ItemDocumentSchema.parse(item)).toMatchObject({ overview: item.overview, now: item.now });
   });
 
   test('one step is a Got it; two or more are one pick-many field', () => {
-    const base = {
+    const base = itemFile({
       topic: 'A1',
       title: 'Jobs',
       type: 'todo',
@@ -252,7 +266,7 @@ describe('an item projects to the plain version of the build before it', () => {
       need: 'c',
       tabs: NOT_NEEDED,
       after: 'd',
-    };
+    });
     const one = projectItem(
       ItemDocumentSchema.parse({ ...base, steps: [{ id: 'restart', text: 'Restart the laptop' }] }),
       CONTEXT,
@@ -279,20 +293,38 @@ describe('an item projects to the plain version of the build before it', () => {
     expect(two.context).toContain('more');
   });
 
-  test('a page of the topic and the spec of a task are one line each in the plain version, never a copy', () => {
-    const item = ItemDocumentSchema.parse({
+  test.each(ITEM_WORK_SHOWN)('the %s of a task is named, never copied, and is read back as it was written', shown => {
+    const tabs = [{ id: 'one', 'from-work': shown, task: 'F12' }];
+    const words = itemFile({
       topic: 'A1',
       title: 'T',
       type: 'got-it',
       about: 'a',
       where: 'b',
-      need: NOT_NEEDED,
-      tabs: [
-        { id: 'one', 'from-topic': 'plan' },
-        { id: 'two', 'from-work': 'spec', task: 'F12' },
-      ],
       after: 'd',
     });
+    const { page, ...plain } = projectItem(ItemDocumentSchema.parse({ ...words, tabs }), CONTEXT);
+    expect(plain.context).toBe(`See the ${shown} of &F12`);
+    expect(page.tabs).toEqual([{ id: 'one', fromWork: shown, task: 'F12' }]);
+    const refused = ItemDocumentSchema.safeParse({ ...words, tabs: [{ ...tabs[0], 'from-work': 'notes' }] });
+    expect(refused.success).toBe(false);
+  });
+
+  test('a page of the topic and the spec of a task are one line each in the plain version, never a copy', () => {
+    const item = ItemDocumentSchema.parse(
+      itemFile({
+        topic: 'A1',
+        title: 'T',
+        type: 'got-it',
+        about: 'a',
+        where: 'b',
+        tabs: [
+          { id: 'one', 'from-topic': 'plan' },
+          { id: 'two', 'from-work': 'spec', task: 'F12' },
+        ],
+        after: 'd',
+      }),
+    );
     const projection = projectItem(item, CONTEXT);
     expect(projection.context).toBe('See the topic #T1, page Plan\n\nSee the spec of &F12');
     expect(projection.page.tabs).toEqual([
@@ -303,7 +335,7 @@ describe('an item projects to the plain version of the build before it', () => {
 });
 
 describe('what a ferret is refused for, in a sentence that names the field and the word', () => {
-  const whole = {
+  const whole = itemFile({
     topic: 'A1',
     title: 'T',
     type: 'got-it',
@@ -312,16 +344,43 @@ describe('what a ferret is refused for, in a sentence that names the field and t
     need: 'c',
     tabs: NOT_NEEDED,
     after: 'd',
-  };
+  });
   const problem = (over: Record<string, unknown>): string => {
     const parsed = ItemDocumentSchema.safeParse({ ...whole, ...over });
     return parsed.success ? 'ACCEPTED' : parsed.error.issues.map(issue => issue.message).join(' | ');
   };
-  test('a missing, empty or over-long part, and all three left out', () => {
-    expect(problem({ about: undefined })).toContain('about is missing: write 1 to 3 sentences, or the word not-needed');
-    expect(problem({ where: '' })).toContain('where is empty: write 1 to 3 sentences, or the word not-needed');
-    expect(problem({ need: 'x'.repeat(321) })).toContain('need is over 320 characters: put it in a tab');
-    expect(problem({ about: NOT_NEEDED, where: NOT_NEEDED, need: NOT_NEEDED })).toContain('all not-needed');
+  test('a missing, empty or over-long part', () => {
+    expect(problem({ overview: undefined })).toBe('ACCEPTED');
+    expect(problem({ overview: 'a gate' })).toContain('overview is 1 to 3 boxes of {label, text}');
+    expect(problem({ overview: [] })).toContain('overview is empty: write 1 to 3 boxes');
+    const line = (label: string, text = 'x') => ({ label, text });
+    expect(problem({ overview: [line('A'), line('B'), line('C'), line('D')] })).toContain('at most 3 boxes');
+    expect(problem({ overview: [line('Now'), line('now')] })).toContain('its own label');
+    expect(problem({ overview: ['You wanted: a gate'] })).toContain('a box of overview is {label, text}');
+    expect(problem({ overview: [line('Context', '> make it nice')] })).toContain('stand in its `more`');
+    expect(problem({ overview: [{ ...line('Context'), more: 'make it nice' }] })).toBe('ACCEPTED');
+    expect(problem({ overview: [line('A'.repeat(24), 'x'.repeat(240))] })).toBe('ACCEPTED');
+    expect(problem({ overview: [line('A'.repeat(25))] })).not.toBe('ACCEPTED');
+    expect(problem({ overview: [line('A', 'x'.repeat(241))] })).not.toBe('ACCEPTED');
+    expect(problem({ overview: [{ ...line('A'), more: 'x'.repeat(1_001) }] })).not.toBe('ACCEPTED');
+    expect(problem({ now: undefined })).toContain('now is missing: write what it is');
+    expect(problem({ now: ' ' })).toContain('now is empty: write what it is');
+    expect(problem({ now: 'x'.repeat(2_401) })).toContain('now is over 2400 characters: put the rest in a tab');
+  });
+  test('the parts of before are named with the place their words go to, each file once', () => {
+    for (const [name, word] of Object.entries({
+      about: 'a',
+      where: 'b',
+      need: 'c',
+      context: 'd',
+      basis: 'e',
+      idea: true,
+    })) {
+      expect(problem({ [name]: word })).toContain(`${name} is gone: an item has \`overview\` and \`now\` instead`);
+    }
+    expect(problem({ about: 'a', need: 'c' })).toContain('about, need are gone');
+  });
+  test('tabs are said or left out in a word', () => {
     expect(problem({ tabs: undefined })).toContain('tabs is missing');
     expect(problem({ tabs: [] })).toContain('tabs is empty');
   });
@@ -366,7 +425,6 @@ describe('what a ferret is refused for, in a sentence that names the field and t
   test('a plain version too long for the build before this one', () => {
     expect(
       problem({
-        need: 'x',
         type: 'long-form',
         sections: [
           { id: 'a', title: 'A', body: 'y'.repeat(8_000), field: { type: 'text' } },
@@ -384,7 +442,7 @@ describe('what a ferret is refused for, in a sentence that names the field and t
 });
 
 describe('the two bodies of one route', () => {
-  const item = {
+  const item = itemFile({
     topic: 'A1',
     title: 'T',
     type: 'got-it',
@@ -393,7 +451,7 @@ describe('the two bodies of one route', () => {
     need: 'c',
     tabs: NOT_NEEDED,
     after: 'd',
-  };
+  });
   const old = {
     agenda: {
       title: 'T',
@@ -503,20 +561,22 @@ describe('the first line of a step detail is cut on whole characters (read 3)', 
   };
   test('an emoji at the cut never leaves half of one, for every length around the limit', () => {
     for (let letters = 225; letters <= 245; letters += 1) {
-      const item = ItemDocumentSchema.parse({
-        type: 'todo',
-        topic: 'A1',
-        title: 'Three jobs',
-        about: 'The frame needs jobs.',
-        where: 'Nothing is done.',
-        need: 'Tick them.',
-        tabs: 'not-needed',
-        steps: [
-          { id: 'one', text: 'First job', detail: 'a'.repeat(letters) + '😀'.repeat(30) },
-          { id: 'two', text: 'Second job' },
-        ],
-        after: 'Then the roof.',
-      });
+      const item = ItemDocumentSchema.parse(
+        itemFile({
+          type: 'todo',
+          topic: 'A1',
+          title: 'Three jobs',
+          about: 'The frame needs jobs.',
+          where: 'Nothing is done.',
+          need: 'Tick them.',
+          tabs: 'not-needed',
+          steps: [
+            { id: 'one', text: 'First job', detail: 'a'.repeat(letters) + '😀'.repeat(30) },
+            { id: 'two', text: 'Second job' },
+          ],
+          after: 'Then the roof.',
+        }),
+      );
       const projection = projectItem(item, CONTEXT);
       for (const text of strings(projection.rounds)) expect(text.toWellFormed()).toBe(text);
       expect(

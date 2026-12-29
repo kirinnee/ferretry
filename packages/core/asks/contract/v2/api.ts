@@ -17,6 +17,7 @@ import type { AskId, AskRef, RaiseMeta, RequestMeta } from './ids.ts';
 import type { RulesRead } from '../rules.ts';
 import type { AgendaRaise } from './item-page.ts';
 import type { OwnerDecision } from './questions.ts';
+import type { OpenTaskLinks } from './task-link.ts';
 import type { AskSourceV2 } from './sources.ts';
 import type { AnswerInput, CloseInput, OwnerAction, RaiseInput, SnoozeInput } from './input.ts';
 import type { EndReason, RequestEnded } from './requests.ts';
@@ -31,15 +32,18 @@ import type {
 } from './topics.ts';
 
 /**
- * The five routes of the topic object (`/v1/topics…`). The Topics plugin declares and mounts them; the handlers are Asks' own
+ * The six routes of the topic object (`/v1/topics…`). The Topics plugin declares and mounts them; the handlers are Asks' own
  * (they act through the one service that holds the stored rows), so they reach the plugin through the view {@link AsksApiV2.topicRoutes}.
  */
 export const TOPIC_ROUTE_KEYS = [
   'POST /v1/topics',
   'GET /v1/topics',
+  'GET /v1/topic-overview',
   'GET /v1/topics/:id',
   'GET /v1/topics/:id/previous',
   'PUT /v1/topics/:id',
+  'POST /v1/topics/:id/close',
+  'POST /v1/topics/:id/open',
 ] as const;
 export type TopicRouteKey = (typeof TOPIC_ROUTE_KEYS)[number];
 
@@ -136,7 +140,7 @@ export interface AsksApiV2 {
   finishedAmong?(refs: readonly AskRef[]): Promise<readonly AskRef[]>;
   /**
    * Tells a ferret something in its own terminal, once per `sendId` (`'known'`: already queued, sent or delivered). ONLY the
-   * Vault's, Accounts' and Board's views have this (Board tells a task's lead what the owner decided about its plan); every
+   * Vault's, Accounts', Git accounts' and Board's views have this (Board tells a task's lead what the owner decided about its plan); every
    * other caller's view has no `tell`. The text is the caller's and never a secret.
    */
   tell?(ferret: string, text: string, sendId: string, options?: { readonly hold?: true }): Promise<'queued' | 'known'>;
@@ -183,7 +187,15 @@ export interface AsksApiV2 {
    * `context` is then what the item needs from the owner. An agenda that names no topic has none, whether topics are on or off: a plugin's
    * question is never refused for it.
    */
-  raiseAgenda?(agenda: AgendaRaise, meta: RaiseMeta): Promise<AskId>;
+  raiseAgenda?(
+    agenda: AgendaRaise,
+    meta: RaiseMeta,
+    /**
+     * The ferret whose work it is about: the question is in that ferret's list and chat, and stays the owner's alone to answer. It is asked ON that
+     * ferret's open item, when one shows the thing (`hung.ts`: the raise key says which), now or later, and is a row of its own whenever none does.
+     */
+    ferret?: string,
+  ): Promise<AskId>;
   /**
    * A task, a watch or an agenda has been put on this topic: a topic that was archived is open again (nothing was deleted), and any
    * other topic, or an id that is no topic, is left as it is. Owners of work call it AFTER the thing is stored. Absent on a build with no topics.
@@ -196,6 +208,15 @@ export interface AsksApiV2 {
   readTopic?(topic: AskRef): Promise<TopicRead | undefined>;
   /** An agenda as Asks reads it (its tasks, thread and replies), or `undefined` when the id is no agenda. Read-only. Absent on a build with no topics. */
   readAgenda?(agenda: AskRef): Promise<AgendaRead | undefined>;
+  /**
+   * ONE read of every open agenda an agent raised, as (question, task) pairs with their mark (`markOf`), `limit` at a time after the
+   * pair last read (`undefined` starts; `next` says where to go on). Read-only; no document or word is handed out. Absent on an older Asks:
+   * the caller then reads only the asks ABOUT a task, as before.
+   */
+  openTaskLinks?(
+    after: { readonly id: number; readonly task: string } | undefined,
+    limit: number,
+  ): Promise<OpenTaskLinks>;
   /** Whether work waits on this ask: an open item of a plugin's in which the owner decides about a task. `undefined` for every other ask. */
   decisionOf?(ref: AskRef): Promise<OwnerDecision | undefined>;
   /**

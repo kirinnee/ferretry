@@ -30,6 +30,10 @@ export const PHRASE_EXCEPTIONS: ReadonlyMap<string, string> = new Map([
     'its own credential',
     "the ferret's own session credential that `fy session revoke-credential` (V-0434, R-0364) cuts off, today's verb name kept by parity; not a Vault secret (use, never read)",
   ],
+  [
+    'type: status',
+    "the kind of a topic's first page as its file writes it, a fixed value that is stored (core/asks contract/v2/topics.ts); not a ferret's sitrep",
+  ],
   ['payment card', 'a real payment instrument, not a piece of work (O18 rename, owner !A539)'],
   ['credit card', 'a real payment instrument, not a piece of work (O18 rename, owner !A539)'],
   ['card number', 'the digits of a real payment instrument, not a piece of work (O18 rename, owner !A539)'],

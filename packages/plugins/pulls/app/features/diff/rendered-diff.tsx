@@ -1,24 +1,50 @@
-import { ProseView } from '@ferretry/app';
+import { MarkdownDiffView } from '@ferretry/app';
+import { SPLIT_FROM } from '@ferretry/app/ui';
+import { PullFileText } from './pull-file-text.tsx';
 
-/** Below this width the two sides stack (new first); from it they sit side by side. The same line Jaeda's `renderDiff` splits at. */
-const SPLIT_FROM_PX = 768;
-
-/** One side drawn as Markdown by the one Durian view the shell provides (`ProseView`); it sanitises and links as every other prose does. */
+/** One side, drawn like a comment of the pull request. */
 function Side({ label, text, name }: { readonly label: string; readonly text: string; readonly name: 'old' | 'new' }) {
   return (
     <section aria-label={label} className="min-w-0 overflow-x-auto px-3 py-2" data-rendered-side={name}>
       <h4 className="m-0 pb-1 text-meta font-normal text-faint">{label}</h4>
-      <ProseView className="min-w-0 break-words" text={text} />
+      <PullFileText text={text} />
     </section>
+  );
+}
+
+/**
+ * Before beside After, each drawn like a comment of the pull request, marking nothing. It is what stands while Durian's diff viewer loads,
+ * where this machine may not draw it, and for a file over its limit.
+ */
+function BeforeAfter({
+  oldText,
+  newText,
+  split,
+}: {
+  readonly oldText: string | undefined;
+  readonly newText: string | undefined;
+  readonly split: boolean;
+}) {
+  const before = oldText === undefined ? null : <Side label="Before" name="old" text={oldText} />;
+  const after = newText === undefined ? null : <Side label="After" name="new" text={newText} />;
+  const beside = split && before !== null && after !== null;
+  return (
+    <div
+      className={beside ? 'grid grid-cols-2 divide-x divide-border-soft' : 'grid divide-y divide-border-soft'}
+      data-rendered-diff={beside ? 'split' : 'stacked'}
+    >
+      {before}
+      {after}
+    </div>
   );
 }
 
 /**
  * THE SEAM FOR A RENDERED DIFF. Its whole input is the old text, the new text and the width it has to draw in; its whole
  * output is the picture. `undefined` is a side that does not exist (an added file has no old text, a deleted one no new).
- * Today each side is rendered on its own, old beside new. When the diff engine ships (`durian-markdown/diff`:
- * `diffDocuments(old, new)` then `renderDiff(model, { mode })`, with `blockForLine` / `linesForBlock` for comments),
- * replacing the body of this ONE function is the whole change: nothing that calls it knows how it draws.
+ * It is Durian's own diff viewer (`MarkdownDiffView`, provided by Conversation and loaded at the press of Rendered), drawn for a
+ * STRANGER's text: no part is drawn but as its words, no address is fetched, a link says where it goes. Until it is there, and
+ * where it may not draw, each side is drawn on its own as before. Nothing that calls this knows how it draws.
  */
 export function RenderedDiff({
   oldText,
@@ -29,17 +55,15 @@ export function RenderedDiff({
   readonly newText: string | undefined;
   readonly width: number;
 }) {
-  const before = oldText === undefined ? null : <Side label="Before" name="old" text={oldText} />;
-  const after = newText === undefined ? null : <Side label="After" name="new" text={newText} />;
-  const split = width >= SPLIT_FROM_PX && before !== null && after !== null;
-  // Stacked, the new text comes first: it is what the reader came to see.
+  // The same width as every other diff: below it the two sides stack.
+  const split = width >= SPLIT_FROM;
   return (
-    <div
-      className={split ? 'grid grid-cols-2 divide-x divide-border-soft' : 'grid divide-y divide-border-soft'}
-      data-rendered-diff={split ? 'split' : 'stacked'}
-    >
-      {split ? before : after}
-      {split ? after : before}
-    </div>
+    <MarkdownDiffView
+      fallback={<BeforeAfter newText={newText} oldText={oldText} split={split} />}
+      mode={split ? 'split' : 'unified'}
+      newText={newText}
+      oldText={oldText}
+      trust="stranger"
+    />
   );
 }

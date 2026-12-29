@@ -3,3 +3,4 @@ export const TOPICS = 'topics' as const;
 export * from './slots.ts';
 export * from './topic-read.ts';
 export * from './policy.ts';
+export * from './topic-close.ts';

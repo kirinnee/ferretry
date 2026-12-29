@@ -87,11 +87,11 @@ const NEEDS_INFO_NO_NOTE = 'The owner needs more information.';
 
 /**
  * Where a ferret writes its answer to the owner on an item it rewrites. Every hint that teaches the rewrite says it with this one sentence, so
- * the three kinds of item are never taught as one: the new kind has `where`, a `-k info` item has `why`, and only an item without `type:` takes
+ * the three kinds of item are never taught as one: the new kind has `now`, a `-k info` item has `why`, and only an item without `type:` takes
  * an `answer:` line (the new kind refuses that key).
  */
 export const ANSWER_ON_ITEM =
-  'with your answer in `where` (a `-k info` item: in `why`; an item without `type:`: in `context`, plus an `answer:` line)';
+  'with your answer in `now` (a `-k info` item: in `why`; an item without `type:`: in `context`, plus an `answer:` line)';
 
 /** What a discussion says before the owner's note, and what it says after it. */
 const DISCUSS_LEAD = 'The owner wants to talk this through before answering: ';

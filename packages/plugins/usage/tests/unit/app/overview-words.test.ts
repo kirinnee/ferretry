@@ -24,8 +24,32 @@ const overview = analyticsOverview(['2026-12-21', '2026-12-22'], rows, []);
 
 describe('the closed line of an Insights section', () => {
   it('says the period figure of the chosen measure and what is unknown in it', () => {
-    expect(overTimeSummary(overview.totals, 'cost', 2)).toBe('Equivalent API cost $10.00 in 2 days, 1 unpriced');
+    expect(overTimeSummary(overview.totals, 'cost', 2)).toBe(
+      'Equivalent API cost $10.00 in 2 days, 1 without a list price',
+    );
     expect(overTimeSummary(overview.totals, 'turns', 14)).toContain('Turns');
+  });
+
+  it('says "at least" for a cost that is only a floor, whichever mark says so, and "~" while an older count is in the sum', () => {
+    const words = (over: Partial<Parameters<typeof rawRow>[0]>): string =>
+      overTimeSummary(
+        analyticsOverview(
+          ['2026-12-21'],
+          [
+            overviewRow(
+              rawRow({ id: 'f', equivalentApiCostUsdMicros: 5_200_000, day: '2026-12-21', ...over }),
+              MACHINE,
+            ),
+          ],
+          [],
+        ).totals,
+        'cost',
+        14,
+      );
+    expect(words({ costFloor: 'long_prompt' })).toBe('Equivalent API cost ≥ $5.20 in 14 days');
+    expect(words({ atLeast: true })).toBe('Equivalent API cost ≥ $5.20 in 14 days');
+    expect(words({ countedOldWay: true })).toBe('Equivalent API cost ~$5.20 in 14 days');
+    expect(words({})).toBe('Equivalent API cost $5.20 in 14 days');
   });
 
   it('never tells a figure no session carried as $0.00, or the period as empty when it has sessions', () => {
@@ -38,16 +62,18 @@ describe('the closed line of an Insights section', () => {
       [],
     );
     expect(overTimeSummary(unpriced.totals, 'cost', 14)).toBe(
-      'Equivalent API cost not known: all 2 sessions are unpriced',
+      'Equivalent API cost not known: all 2 sessions are without a list price',
     );
-    expect(splitSummary(unpriced.rows, 'model', 'cost')).toBe('2 sessions, all unpriced');
+    expect(splitSummary(unpriced.rows, 'model', 'cost')).toBe('2 sessions, all without a list price');
     expect(splitSummary([], 'model', 'cost')).toBe('Nothing in this period.');
     const one = analyticsOverview(
       ['2026-12-21'],
       [overviewRow(rawRow({ id: 'z', equivalentApiCostUsdMicros: null, day: '2026-12-21' }), MACHINE)],
       [],
     );
-    expect(overTimeSummary(one.totals, 'cost', 14)).toBe('Equivalent API cost not known: all 1 session is unpriced');
+    expect(overTimeSummary(one.totals, 'cost', 14)).toBe(
+      'Equivalent API cost not known: all 1 session is without a list price',
+    );
   });
 
   it('says the largest part of a split, its share of the measure and how many parts there are', () => {

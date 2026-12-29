@@ -3,6 +3,8 @@ import type { Area, ImportEdge } from '../gen/lib/imports.ts';
 import { acpSeamExemption } from './acp-seam-exemption.ts';
 import { boardPerfExemption } from './board-perf-exemption.ts';
 import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
+import { daemonOptionsExemption } from './daemon-options-exemption.ts';
+import { durianSceneExemption } from './durian-scene-exemption.ts';
 import { heldWholeSaveExemption } from './held-whole-save-exemption.ts';
 import { identityJourneyExemption } from './identity-journey-exemption.ts';
 import { importPasskeyProofExemption } from './import-passkey-proof-exemption.ts';
@@ -25,6 +27,7 @@ import { wardenMoveApprovalExemption } from './warden-move-approval-exemption.ts
 import { packStartPrinterExemption } from './pack-start-printer-exemption.ts';
 import { queuedLaunchExemption } from './queued-launch-exemption.ts';
 import { usageArchivedExemption } from './usage-archived-exemption.ts';
+import { valueWindowExemption } from './value-window-exemption.ts';
 
 /**
  * THE NARROW TEST-IMPORT EXEMPTIONS of `context-imports`, as a table. Each row is one named, reasoned exception: a test (or one
@@ -74,6 +77,15 @@ const ROWS: readonly Row[] = [
     inside(edge) === 'tests/unit/daemon/tail-channel-link-key.test.ts' &&
     toPkg.name === '@ferretry/plugin-claude-code' &&
     resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tail/index.ts'),
+  // What is approved is shown whole: random texts are drawn by BOTH readers a page may have, and a stand-in for Conversation's reader would
+  // prove nothing about what it hides. Only this one test may, and only through Conversation's own drawing helper.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-board' &&
+    inside(edge) === 'tests/unit/app/approved-random.test.tsx' &&
+    toPkg.name === '@ferretry/plugin-conversation' &&
+    to === 'tests' &&
+    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tests/unit/app/hypermedia/fy-render-draw.tsx'),
   // One launch test asks the real rules source, so the pane and the rules a ferret is told cannot read different switches.
   ({ edge, from, to, toPkg }) =>
     from === 'tests' &&
@@ -446,6 +458,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => acpSeamExemption(edge), // the fy acp slim root's seam
   ({ edge }) => mcpCodexRealExemption(edge), // MCP's real-Codex proof
   ({ edge }) => tailBrokenIdExemption(edge), // A broken transcript id through the real Claude translator, runtime and log writer
+  ({ edge }) => durianSceneExemption(edge), // The shell's Durian build proofs read the one pin and the one Bun seam of Conversation
   ({ edge }) => tailFenceExemption(edge), // The Tail host fences its own harness homes with the kernel's pinner
   ({ edge }) => tailHostExemption(edge), // The Tail link's daemon end and the Tail host's own database, named in its own file
   ({ edge }) => boardPerfExemption(edge), // Board's perf tests boot Asks' real daemon half
@@ -455,10 +468,12 @@ const ROWS: readonly Row[] = [
   ({ edge }) => mergeGrantStoresExemption(edge), // The merge grant over the real Board, Asks and Loops stores (D18)
   ({ edge }) => secureCopyOriginExemption(edge), // Secure copy's page-host proof over the Vault's real input service (W2-4a2)
   ({ edge }) => modelSwitchOwnerPathExemption(edge), // The owner's model-switch path: control, Claude's switch and the tmux runner together
+  ({ edge }) => valueWindowExemption(edge), // The scene that asks Chrome whether a box and its Send are in sight draws the real Requests window
   ({ edge }) => usageArchivedExemption(edge), // Insights keep an archived ferret: the real Ferrets archive beside the real Usage half
   ({ edge }) => packStartPrinterExemption(edge), // the Pack card reads what the real `fy new` printed
   ({ edge }) => queuedLaunchExemption(edge), // A restored queued start over the real required LaunchGate and Packs admission
   ({ edge }) => heldWholeSaveExemption(edge), // A waiting config change is not released by a whole-text save: real route, admission, step-up and savers
+  ({ edge }) => daemonOptionsExemption(edge), // The walks' compiled daemon has the engine options of a real one, from their one place
   ({ edge }) => wardenWorktreeTrashExemption(edge), // The hourly worktree cleanup's data-safety proof: Warden's feature over Tidy's verdict and Core's trash
 ];
 

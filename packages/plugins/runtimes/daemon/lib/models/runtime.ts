@@ -34,8 +34,12 @@ import {
   catalogModelFor,
   catalogModelValue,
   catalogTierEnvironment,
+  CLAUDE_OWN_CATALOGS,
+  CLAUDE_TIER_VARIABLES,
+  FABLE_VARIABLE,
   type ModelCatalog,
   type ModelTier,
+  ownFableOf,
 } from './schema.ts';
 
 /** A `[1m]`-style selector at the end of a model name. */
@@ -319,7 +323,7 @@ export function runtimeModels(input: RuntimeModelsInput): RuntimeModels {
         ? { models: listed, value: undefined }
         : withAsked(half, listed, asked);
   const isAvailable = (id: string) => models.some(model => model.id === id && model.available);
-  const declared = set === undefined ? undefined : catalogModelFor(half, set.declaredDefault);
+  const declared = set === undefined ? undefined : catalogModelFor(half, set.declaredDefault, input.catalog.id);
   const preferred = [
     ...(value === undefined ? [] : [value]),
     ...[declared, catalogDefault(half)].flatMap(model => (model === undefined ? [] : [catalogModelValue(model)])),
@@ -339,7 +343,17 @@ export function runtimeModels(input: RuntimeModelsInput): RuntimeModels {
     models,
     default: chosen,
     env: Object.fromEntries(
-      Object.entries(catalogTierEnvironment(half)).filter(([variable]) => !personOwned.has(variable)),
+      Object.entries(catalogTierEnvironment(half)).filter(
+        ([variable]) =>
+          !personOwned.has(variable) &&
+          // `fable` follows `opus`: a person's own deployments there (a cloud) are theirs, so the slot stays as it is today.
+          // A list's own Fable is no copy of `opus`: it stays whoever owns `opus`.
+          !(
+            variable === FABLE_VARIABLE &&
+            ((personOwned.has(CLAUDE_TIER_VARIABLES.opus) && ownFableOf(half) === undefined) ||
+              CLAUDE_OWN_CATALOGS.has(catalog.id))
+          ),
+      ),
     ),
     ...(input.local === undefined ? {} : { local: input.local }),
   };

@@ -98,6 +98,8 @@
   --term-line: var(--code-border);
   --term-ink: var(--code-fg);
   --term-faint: color-mix(in srgb, var(--syn-comment) 70%, var(--code-fg));
+  --term-good: var(--syn-addition);
+  --term-hot: var(--syn-deletion);
   --ch-1: var(--syn-comment);
   --ch-2: var(--syn-number);
   --ch-3: var(--syn-type);
@@ -194,6 +196,17 @@
   --fs-3xl: var(--md-h1-size);
   --lh-body: var(--md-leading);
   --ls-head: var(--tracking-display);
+  /* Durian sets tables and cards in a face and a scale of their own ("data"): here they are the message's, so a table reads as it always has. */
+  --font-data: var(--font-prose);
+  --fs-d1: calc(var(--md-font-size) * 0.76);
+  --fs-d2: calc(var(--md-font-size) * 0.82);
+  --fs-d3: calc(var(--md-font-size) * 0.92);
+  --fs-d4: var(--md-font-size);
+  --ls-data: normal;
+  --ls-data-xl: normal;
+
+  /* A wide table scrolls in the message's own column; Durian would let it stand out of the text on both sides. */
+  --dh-table-max: 100%;
 
   /* ---- shape: the style's corners, strokes and shadows ---- */
   --r-s: calc(var(--hm-radius, 9px) * 0.6);
@@ -204,6 +217,11 @@
   --shadow-md: var(--fyhm-shadow-md);
   --shadow-lg: var(--fyhm-shadow-lg);
   --ring: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent);
+  /* the card of a word or a citation */
+  --tip-bg: var(--fyhm-surface);
+  --tip-border: var(--border-strong, var(--border));
+  --tip-radius: var(--hm-radius, 9px);
+  --tip-shadow: var(--fyhm-shadow-lg);
   --ring-hot: 0 0 0 4px color-mix(in srgb, var(--err) 18%, transparent);
   --dur-fast: var(--motion-fast);
   --dur: var(--motion-base);
@@ -272,8 +290,24 @@
   }
 }
 
+/* A merge card stands in the text like a paragraph, not as far apart as a chart. Its "Open the changes" is a button, so the link rules below leave it. */
+.fy-hm .dh-doc .part-fy-merge-card {
+  margin-block: var(--flow-paragraph);
+}
+
+.fy-hm .dh-doc a.kt-btn {
+  color: var(--fg);
+}
+
+/* The "#" that links to a heading shows while a mouse is over it. A finger has no "over": a tap on the heading would leave it standing there. */
+@media (hover: none) {
+  .fy-hm .dh-doc .h-anchor {
+    display: none;
+  }
+}
+
 /* ---- links, inline code, quotes, tables: the app's markdown slots, so a style shapes them ---- */
-.fy-hm .dh-doc a:not(.h-anchor) {
+.fy-hm .dh-doc a:not(.h-anchor, .kt-btn, .dh-pop-act) {
   background: var(--md-link-bg);
   border-radius: var(--md-link-radius);
   color: var(--accent-strong, var(--accent));
@@ -283,7 +317,7 @@
   text-decoration-color: color-mix(in srgb, var(--accent) 42%, transparent);
 }
 
-.fy-hm .dh-doc a:not(.h-anchor):hover {
+.fy-hm .dh-doc a:not(.h-anchor, .kt-btn, .dh-pop-act):hover {
   color: var(--accent-strong, var(--accent));
   text-decoration-color: var(--accent);
 }
@@ -333,6 +367,20 @@
 
 .fy-hm .dh-doc :is(th, td) {
   border-bottom: var(--md-cell-border-y);
+}
+
+/* A TABLE THAT MUST SCROLL KEEPS THE WIDTH OF ITS WORDS. A table wider than the column is squeezed by the browser to the narrowest each
+   column can be (its longest word), so a sentence in a cell broke into four or five lines and the row stood as high as the tallest of them,
+   though the table scrolls anyway. Now a table is as wide as its words want (never narrower than the column), and a cell stops at 36
+   characters, so a sentence is about three lines and the longest word is always whole. A table whose words fit the column looks as it did;
+   one with long sentences in several columns now scrolls instead of being squeezed. */
+.fy-hm .dh-doc table {
+  min-width: 100%;
+  width: max-content;
+}
+
+.fy-hm .dh-doc :is(th, td) {
+  max-width: 36ch;
 }
 
 .fy-hm .dh-doc li::marker {
@@ -416,6 +464,22 @@
 
 .fy-hm .dh-doc :is(.btn, .seg button, .tab-bar [role='tab'], .part-name) {
   font-family: var(--hm-font, var(--font-prose));
+}
+
+/* THE STAGE'S BUTTONS (Back, Play, Next, the speed) AND THE TWO-WAY SWITCH (Before / After): 40 high with a mouse, 44 for a finger (a coarse
+   pointer, or a phone-wide column), the letters as they were before 0.13. Durian 0.13 sets the footer's buttons 32 high, with its own rule
+   five classes deep (`.dh-selector-line > .ctl[data-dh-selector] > .btn`), so this one is one class deeper. */
+.fy-hm .dh-doc .dh-selector-line > .ctl[data-dh-selector] > .btn,
+.fy-hm .dh-doc .dh-pill > button[type][aria-pressed] {
+  font-size: var(--fs-xs);
+  min-height: 40px;
+}
+
+@media (pointer: coarse), (max-width: 560px) {
+  .fy-hm .dh-doc .dh-selector-line > .ctl[data-dh-selector] > .btn,
+  .fy-hm .dh-doc .dh-pill > button[type][aria-pressed] {
+    min-height: 44px;
+  }
 }
 
 /* ---- the terminal and the code: no colour of the package's own ---- */

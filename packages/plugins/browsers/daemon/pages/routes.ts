@@ -33,6 +33,8 @@ import {
 } from '../sealed/gate.ts';
 import { BrowserControlError, type BrowserLoginLifecycle, type BrowserLoginStatus } from '../worker/control/index.ts';
 import { BrowserTransportError } from '../worker/protocol.ts';
+import { WORKER_REFUSALS } from '../worker/refusals.ts';
+import { lookingActOf } from '../tools/counted-act.ts';
 import { acted, maskedSnapshot, maskedStatus, opOfAction, targetOfAction, writeAct } from './acts.ts';
 import { ferretAnswer, ferretStatus, withoutFavicon } from './agent-view.ts';
 import { DOCUMENT_REPLACED_REFUSAL, type ProtectionWindows, pairingScreenGuard } from './pairing-screen-guard.ts';
@@ -286,7 +288,7 @@ export async function maskedRefusal(redaction: Redaction, error: unknown): Promi
   }
 }
 
-/** What a caller is told when the browser worker refused. Never the worker's own words: they can quote the page. */
+/** What a caller is told when the browser worker refused for no reason of its own. Never the browser's words: they can quote the page. */
 const WORKER_REFUSAL = 'The browser could not do that.';
 /** And when it did not answer in time (504): a click or a text may have landed, so nobody is told that it did not. */
 const WORKER_SILENCE =
@@ -299,7 +301,15 @@ const remoteLaunchRefusals = new WeakSet<object>();
 export function refusalOf(error: unknown): unknown {
   if (error instanceof BrowserControlError) return refusal(error);
   if (error instanceof BrowserTransportError)
-    return new ApiError(error.status, error.status === 504 ? WORKER_SILENCE : WORKER_REFUSAL, error.code);
+    return new ApiError(
+      error.status,
+      error.refusal !== undefined
+        ? WORKER_REFUSALS[error.refusal]
+        : error.status === 504
+          ? WORKER_SILENCE
+          : WORKER_REFUSAL,
+      error.code,
+    );
   if (!(error instanceof BrowserSessionError)) return error;
   const status = (
     {
@@ -598,7 +608,10 @@ async function browserAction(
     );
     return leaves(answerBody as BrowserActionResult);
   }
-  await writeAct(kernel.act, target, op, async () => await act());
+  // A PERSON's resize and page switch are a look at the tab, not an act on it: a sign-in run watching the tab must not be ended by them.
+  // A ferret's own resize stays a write like any other.
+  const looks = caller === undefined && (action.action === 'resize' || action.action === 'activate-page');
+  await writeAct(looks ? lookingActOf(kernel.act) : kernel.act, target, op, async () => await act());
   const afterAll = await browser.status(sessionId, viewer).catch(browserFailure);
   const after =
     caller === undefined ? afterAll : ferretStatus(afterAll, await guard.owned(caller, sessionId, afterAll.pages));

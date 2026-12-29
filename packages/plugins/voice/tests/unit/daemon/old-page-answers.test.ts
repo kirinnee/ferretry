@@ -4,6 +4,7 @@ import {
   type ReplyVoiceView,
   ReplyVoiceViewSchema,
   VOICE_DETAIL_QUERY,
+  VOICE_STOP_WORDS_QUERY,
   type VoiceEngineView,
   VoiceEngineViewSchema,
 } from '../../../contract/index.ts';
@@ -20,7 +21,20 @@ import { BaseReplyVoiceViewSchema, BaseVoiceEngineViewSchema } from '../../suppo
  */
 
 const call = (asked: boolean): CallContext =>
-  ({ request: { query: new Map(asked ? [[VOICE_DETAIL_QUERY, ['1']]] : []) } }) as unknown as CallContext;
+  ({
+    request: {
+      query: new Map(
+        asked
+          ? [
+              [VOICE_DETAIL_QUERY, ['1']],
+              [VOICE_STOP_WORDS_QUERY, ['1']],
+            ]
+          : [],
+      ),
+    },
+  }) as unknown as CallContext;
+/** A page from between the two: it knows `detail` and refuses an answer with `stopWords`. */
+const between = { request: { query: new Map([[VOICE_DETAIL_QUERY, ['1']]]) } } as unknown as CallContext;
 
 const RAW = 'libEGL.so.1: cannot open shared object file';
 const OPTION = {
@@ -41,6 +55,7 @@ const base = { machine: 'Studio Mac', label: 'Parakeet', sizeBytes: 100, doneByt
 
 /** Every state a view can be in that carries a newer field. */
 const ENGINE_VIEWS: readonly [string, unknown][] = [
+  ['ready, without its stop words', { ...base, state: 'ready', stopWords: { state: 'failed', sizeBytes: 6_000_000 } }],
   ['not installed, with the choice', { ...base, state: 'not_installed', doneBytes: 0, choice: CHOICE }],
   ['installing, with the choice', { ...base, state: 'installing', doneBytes: 40, choice: CHOICE }],
   [
@@ -67,6 +82,7 @@ const ENGINE_VIEWS: readonly [string, unknown][] = [
   ],
 ];
 const REPLY_VIEWS: readonly [string, unknown][] = [
+  ['ready, and held to the speed it keeps up with', { ...base, state: 'ready', keepsUpTo: 2.1 }],
   [
     'ready on a fallback, with its reason',
     {
@@ -97,12 +113,14 @@ describe('an engine answer for a page that did not ask for the newer fields', ()
       view: async () => view,
       install: async () => view,
       cancelInstall: async () => view,
+      fetchStopWords: async () => view,
       remove: async () => view,
     });
     const requests = [
       ['GET /v1/voice/engine', routes['GET /v1/voice/engine']],
       ['POST /v1/voice/engine/install', routes['POST /v1/voice/engine/install']],
       ['POST /v1/voice/engine/cancel', routes['POST /v1/voice/engine/cancel']],
+      ['POST /v1/voice/engine/stop-words', routes['POST /v1/voice/engine/stop-words']],
       ['DELETE /v1/voice/engine', routes['DELETE /v1/voice/engine']],
     ] as const;
     for (const [route, handler] of requests) {
@@ -113,6 +131,8 @@ describe('an engine answer for a page that did not ask for the newer fields', ()
         expect(JSON.stringify(old)).not.toContain('measured');
         const asked = JSON.parse((await handler(call(true))).body);
         expect(VoiceEngineViewSchema.parse(asked)).toEqual(view);
+        const { stopWords: _stopWords, ...known } = view;
+        expect(JSON.parse((await handler(between)).body)).toEqual(known);
       });
     }
   }

@@ -245,8 +245,8 @@ app sends the edited text with the digest it read, so a file changed meanwhile i
 profile folders: the daemon creates an identity's folder on its first launch, and a name is checked against the key grammar
 (lowercase letters, digits and dashes, starting with a letter, up to 32) and against the names already taken before anything is
 sent. An identity with a proxy of its own is a loosening — it sees every site that identity visits — so the daemon **holds it for
-the owner**: the row shows "Waits for you" (read back from the file, so it outlasts a reload) and the identity is not in effect, and
-not listed as running or openable, until it is confirmed. An identity with no proxy applies at once. The form takes a proxy
+the owner**: the tab says "Waiting for your OK" once, with **Decide**, which opens the Request; the row reads "Not in use yet" (from the
+file, so it outlasts a reload), and the identity is not listed as running or openable until it is allowed. An identity with no proxy applies at once. The form takes a proxy
 **address** only; a credential is a `${secret:NAME}` reference added to the file, and a credentialed proxy still refuses to launch
 (see [browser-proxy.md](browser-proxy.md)). No identity's profile folder is ever deleted by this view: a name that leaves the
 file stops being openable, and its folder stays on disk.
@@ -451,6 +451,17 @@ context, the same decision that withholds PDFs and downloads withholds every tab
 attacker-chosen bytes that no text mask can judge, so the status carries neither an icon nor a reason and the memory neither
 keeps nor shows one for those pages, until that identity's browser is restarted.
 
+## The last picture of a page that stands still
+
+A page that stops moving sends Chrome's screencast nothing more, so the picture a viewer is left with is the last one that reached it, and it must be the page as it ends. Two things used to throw that last picture away, and neither does now:
+
+- **The daemon's frame governor never refuses a picture for a full window.** When as many pictures wait for their acknowledgement as the window holds, the oldest acknowledgement is released and the newest picture is kept (it replaces the one waiting for its turn). Pictures that arrive in a bunch inside one interval therefore end on the last of them.
+- **A picture Chrome made earlier never replaces one it made later.** Chrome turns several pictures into JPEGs at once and hands each over when its own is done, so a small plain picture can arrive before a big one taken just before it. The worker reads the stamp Chrome puts on every picture, acknowledges and drops one that is older than the newest by less than two seconds, and takes a picture with no stamp, or a stamp that steps far back (the computer's clock was set back), as it always did. The stamp starts anew with every cast.
+
+Neither touches the guard: every picture that is sent still passes the capture's own check, and nothing skips it. They were measured with a real Chrome on a test server (a page that scrolls and then turns plain, 20 runs: the plain picture was the last one in every run, where it was lost in roughly a third of the runs before); not measured on a small ARM computer.
+
+**Declared gap:** when the computer's clock is set back by less than two seconds and the page then stands still, its last picture can still be missing until the next change, because a stamp that little older is taken for one that was overtaken.
+
 ## Honest limits
 
 - **Some sites challenge anyway.** Plenty of sites score the network, not the browser: a datacenter IP —
@@ -533,3 +544,36 @@ sentence and **never falls back to this one** (that would make a second copy of 
   and the sign-in window does not open for a remote identity.
 - **Offline mid-session:** the page's browser ends, what was waiting is told "The machine "…" went offline, so its browser ended.", and the
   next launch refuses naming the machine.
+
+## Picture in Browser: how often a page is drawn
+
+Settings › This device › **Picture in Browser** is one choice per device: **Automatic**, **Sharp**, **Smooth** or **Save data**. The
+screen, not the daemon, knows the live way (direct, WebRTC, tunnel or relay) of the machine the tab belongs to, so it decides the
+number and sends it as one small message on its own display stream (`{"picture":"smooth","fps":30}`), again whenever the choice or the
+way changes. The daemon says it understands the message (`{"pictureWish":1}`, right behind its hello) and only then is it sent: an older
+daemon is never sent it, an older screen ignores the frame.
+
+| Choice    | While the page moves                                                |
+| --------- | ------------------------------------------------------------------- |
+| Automatic | 15 a second, fewer while the way cannot take them                   |
+| Sharp     | 15 a second; at home every one of them crisp, then 8 to 11 a second |
+| Smooth    | up to 30 a second at home (a direct or WebRTC way), 15 on the way   |
+| Save data | 5 a second                                                          |
+
+- **The daemon bounds the number** from 5 to 30 and keeps its own measure: a way that cannot take a picture for 200 ms (or drops one)
+  slows **that viewer** to 5 a second for two quiet seconds. Frames are replaced, never queued, and nobody else is held.
+- **A page's cast follows its quickest viewer** (`stream/cast-pace.ts`): the time between pictures is the smallest of what its viewers
+  wish (a viewer that asked for nothing counts at the ordinary 15 a second and is held to it), changed at most once a second. A
+  viewer that leaves, or moves to another page, takes its wish along.
+- **Sharp at home is crisp in motion too.** The screen adds `"crisp":true` to its message on a direct or WebRTC way. The page is then drawn
+  at the full pixels of the screen for every change, not only when it stands still: up to five times the data, 8 to 11 pictures a second.
+  It is so only while **every** viewer of the page wishes it, on a screen with more than one pixel per point. A way that falls behind gets
+  the ordinary pictures until it was quiet for ten seconds; a shot that is refused (a key is being typed, a secret field came) is replaced
+  by the ordinary picture.
+- **A page that is scrolled keeps moving on the screen.** A wheel, and a move with no button down, hold back no picture
+  (`worker/passing-input.ts`). A press, a drag and every key do, until the page was looked at again, and on a page with a secret field, or one
+  that could not be looked at first, a scroll does too. A scroll that waits takes in what follows it (`stream/joined-input.ts`), so a slow
+  page does not go on scrolling after the finger stopped.
+- **Every choice ends with one crisp picture** (JPEG quality 80, against 50 while the page moves) after the page stood still for
+  150 ms. A page with a masked secret field is drawn as before.
+- Not measured on a small computer.

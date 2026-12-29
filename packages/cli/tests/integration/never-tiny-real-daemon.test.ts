@@ -15,7 +15,7 @@ setDefaultTimeout(120_000);
 let daemon: RealDaemon;
 beforeAll(async () => {
   // The words read here are those of a machine with Loops on, which its owner turned on.
-  daemon = await bootRealDaemon([{ id: 'f1', mode: 'auto' }], {}, { workOn: 'work: on\nplugins:\n  loops: on\n' });
+  daemon = await bootRealDaemon([{ id: 'f1', mode: 'auto' }], {}, { workOn: 'work: on\nplugins:\n  rounds: on\n' });
 });
 afterAll(async () => await daemon?.dispose());
 
@@ -40,7 +40,7 @@ const wish = async (title: string, ask: string): Promise<string> => {
   return ((await ran('owner', 'task', 'new', title, ...flags)).json as Shown).task.id;
 };
 
-const TINY = ['--kind', 'make', '--size', 'tiny', '--risk', 'low', '--loop', 'no', '--loop-why', 'one line'];
+const TINY = ['--kind', 'make', '--size', 'tiny', '--risk', 'low'];
 const SAID: Readonly<Record<string, string>> = {
   '## Done when': '- G1: a guest stays signed in for a month',
   '## Built check': '- run: bun test (proves G1)',
@@ -62,8 +62,8 @@ describe('what is never tiny', () => {
     should(await stageOf(id)).equal('triage');
 
     // The command as it is printed, with its one line filled in.
-    const command = /run `fy ([^`]+) --loop-why "<one line>"`/u.exec(refused.err)?.[1] ?? '';
-    await ran('f1', ...command.split(' '), '--loop-why', 'it lets people in');
+    const command = /run `fy ([^`]+)`/u.exec(refused.err)?.[1] ?? '';
+    await ran('f1', ...command.split(' '));
     await ran('f1', 'task', 'stage', id, 'spec', '--reason', 'triaged');
     const template = await ran('f1', 'task', 'spec', '--template', 'make');
     const file = join(mkdtempSync(join(tmpdir(), 'fy-plan-')), 'plan.md');
@@ -78,11 +78,10 @@ describe('what is never tiny', () => {
     // The item lies on the topic the Board gave the task.
     const topic = ((await workOf(id))?.topic?.id ?? '').replace(/^A/u, 'T');
     const list = await ran('owner', 'topic', 'items', topic);
-    const ours = list.out.split('\n').filter(line => line.includes('Approve the plan'));
+    const ours = list.out.split('\n').filter(line => line.includes('Approve the spec'));
     expect(ours, list.out).toHaveLength(1);
     const item = await ran('owner', 'topic', 'agenda', 'show', /A\d+/u.exec(ours[0] ?? '')?.[0] ?? '');
-    should(item.out).containEql(
-      'This is about the sign-in, so I show you the plan first, and another ferret checks it.',
-    );
+    should(item.out).containEql('This is about the sign-in, so I show you the plan first.');
+    should(item.out).not.containEql('another ferret');
   });
 });

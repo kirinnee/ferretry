@@ -50,7 +50,7 @@ export const JobAttachments = defineState({
 });
 
 /**
- * Held pipes (docs/security/held-pipes-same-user.md): `<ferret>/{in,out.jsonl,err.log,pid,start,exit,lock}`. The pipe and the
+ * Held pipes (docs/security/held-pipes-same-user.md): `<ferret>/<generation>/{in,out.jsonl,pid,start,exit,format,seen,ended,erased}`. The pipe and the
  * folder are made by the daemon; the shell in the pane writes the rest.
  */
 export const HeldPipeFolders = defineState({
@@ -619,6 +619,8 @@ export default definePlugin({
       panel('ferret.side', { id: 'terminals', order: 20 }),
       panel('ferret.side', { id: 'console', order: 21 }),
       panel('ferret.side', { id: 'processes', order: 22 }),
+      // A computer's first page, only while ferret limits are on and cannot be kept: why, and the way to what to do.
+      panel('home.foot', { id: 'limits-foot', order: 25 }),
     ],
     settings: [
       settingsTab('terminals', { icon: 'terminal', group: 'advanced', label: 'Terminals', order: 50 }),
@@ -703,7 +705,7 @@ export default definePlugin({
 
   permissions: {
     /**
-     * tmux (the server and its control client); systemd-run, systemctl, busctl, ionice, taskpolicy, nice (ferret limits; busctl moves the
+     * tmux (the server and its control client); systemd-run, systemctl, busctl, ionice, choom, taskpolicy, nice (ferret limits and the end order; busctl moves the
      * terminal server into its own scope so a daemon stop stops no pane); ps (process trees and
      * incarnations on macOS); stty (a terminal's echo and line mode, for an input card); getent (the login shell).
      */
@@ -713,14 +715,14 @@ export default definePlugin({
       'systemctl',
       'busctl',
       'ionice',
+      'choom',
       'taskpolicy',
       'nice',
       'ps',
       'stty',
       'getent',
-      /** Held pipes: `mkfifo` makes the pipe, `flock` execs the one cancellable writer (docs/security/held-pipes-same-user.md). */
+      /** Held pipes: `mkfifo` makes the pipe (docs/security/held-pipes-same-user.md); the writer lives in the daemon, so no `flock`. */
       'mkfifo',
-      'flock',
       'lsof',
       '/usr/bin/dscl',
     ],

@@ -136,6 +136,10 @@ describe('a computer with no room: a wait named by its cause, never a failed lau
 
   test('the four real sentences of the machine are told apart; anything else is not busy', () => {
     for (const [cause, sentence] of Object.entries(real)) expect(String(busyCauseOf(sentence))).toBe(cause);
+    // With the numbers of the disk in it, as a real one has them.
+    expect(
+      busyCauseOf('The disk is nearly full: 19 GB free, new ferrets wait for 24 GB; try again in a few minutes.'),
+    ).toBe('disk');
     expect(busyCauseOf('no such runtime: claude-x')).toBeUndefined();
     expect(busyCauseOf('The provider is overloaded; try again later.')).toBeUndefined();
   });

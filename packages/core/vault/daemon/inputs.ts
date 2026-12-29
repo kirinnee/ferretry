@@ -6,11 +6,10 @@ import { milliseconds } from '@ferretry/std';
 import {
   InputAnswersCursorFile,
   InputPhoneApprovals,
+  InputsChanged,
   InputSavedLogins,
   InputSecureCopies,
   type InputTargetAdapter,
-  InputRequestFiles,
-  InputSetFiles,
   InputTargets,
   PHONE_APPROVAL_KEY,
   type PhoneApprovalProvider,
@@ -125,7 +124,7 @@ const INPUT_SOURCE: AskSourceV2 = { apply: refuseAnswer };
 
 /** The part of `build(ctx)` the input bridge reads. */
 export interface InputsContext {
-  readonly kernel: Pick<KernelPorts, 'clock' | 'state' | 'jobs' | 'identity' | 'log'>;
+  readonly kernel: Pick<KernelPorts, 'clock' | 'state' | 'jobs' | 'identity' | 'log' | 'events'>;
   readonly needs: { readonly asks: AsksApiV2; readonly gate: Pick<GateApi, 'audit'> };
   readonly hooks: Pick<HookInvoker, 'provider'>;
 }
@@ -149,6 +148,7 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     () => clock.now(),
     async request => await agenda.reconcile(request),
     async request => void (await agenda.reconcile(request)),
+    line => log.warn(line),
   );
   // Who a page is signing in, as the ferret typed it: plain text it held already, for the owner's card only.
   const identities = new TypedIdentities(() => clock.nowMs());
@@ -197,6 +197,7 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
   const agenda = new InputAsksAdapter(ctx.needs.asks, journal);
   const acts = new HeardActs(observer, () => service.openSessions());
   const service: InputRequestService = new InputRequestService({
+    changed: () => ctx.kernel.events.publish(InputsChanged, {}),
     observer: acts.view(observer),
     scripts,
     identities,
@@ -216,7 +217,7 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     timers: { after: async ms => await clock.sleep(milliseconds(ms)) },
     sessions: {
       ended: async ferret => (await deps.ferretEnded?.(ferret as FerretId)) ?? false,
-      all: async () => [...new Set(await ferretsWithRequests(state))],
+      all: async () => [...new Set(await journal.ferrets())],
     },
     values: deps.values,
     redact: deps.redact,
@@ -300,18 +301,4 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     holds: new InputHoldsOverService(service, acts),
     drainAnswers,
   };
-}
-
-async function ferretsWithRequests(state: InputsContext['kernel']['state']): Promise<readonly string[]> {
-  const ferrets: string[] = [];
-  // The ordinary records and the records of requests of many secrets (kept apart): one walk over both folders. Both records
-  // carry the same `ferret`, which is all this reads; each def parses its own folder's files.
-  for (const files of [InputRequestFiles, InputSetFiles] as const) {
-    for (const name of await state.list(files)) {
-      const read = await state.read(files as typeof InputSetFiles, name);
-      if (!read.ok || read.value === undefined) throw new Error('input request record cannot be read');
-      ferrets.push(read.value.ferret);
-    }
-  }
-  return ferrets;
 }

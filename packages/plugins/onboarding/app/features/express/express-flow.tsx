@@ -65,6 +65,7 @@ import {
   footNote,
   installRows,
   installLine,
+  nixStepNeeded,
   planOf,
   stillInstalling,
   tmuxOf,
@@ -230,7 +231,8 @@ function Pages({
       go({ at: 'have' });
       return;
     }
-    if (plan.asks) {
+    // Where Nix has to be installed the press is its own page (never in silence), with a field only where sudo asks.
+    if (plan.asks || nixStepNeeded(plan, tools.view)) {
       go({ at: 'ask' });
       return;
     }
@@ -378,7 +380,10 @@ function Ask({
       ? 'nothing'
       : mine.state === 'finished' && mine.refused !== undefined
         ? 'no'
-        : mine.tools.some(tool => tool.state === 'installing' || tool.state === 'here') || mine.state === 'finished'
+        : mine.tools.some(tool => tool.state === 'installing' || tool.state === 'here') ||
+            mine.state === 'finished' ||
+            mine.nix?.state === 'installing' ||
+            mine.nix?.state === 'ready'
           ? 'yes'
           : 'nothing';
   useEffect(() => {
@@ -953,6 +958,13 @@ function Ready({
         `${toolName(place.tool)}. Give it your own name.`,
         daemonSettingsHref(daemon, 'runtimes'),
       ),
+      // Second, so it is on screen with the first two at a phone's width (it was last, half behind Start).
+      {
+        id: 'github',
+        title: 'Connect GitHub',
+        line: 'So your ferrets can push their work.',
+        onPress: () => setConnectingGithub(true),
+      },
       ...at(
         'permissions',
         'How much may ferrets do alone?',
@@ -965,12 +977,6 @@ function Ready({
         'Instructions, skills and settings you already use',
         daemonSettingsHref(daemon, 'runtimes', 'import'),
       ),
-      {
-        id: 'github',
-        title: 'Connect GitHub',
-        line: 'So your ferrets can push and open pull requests',
-        onPress: () => setConnectingGithub(true),
-      },
     ];
   }, [daemon, ferret, place.tool, runtime, standing.words]);
   if (have === undefined) return null;

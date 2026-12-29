@@ -17,11 +17,11 @@ Two shapes are deliberately absent from this section. An example fence of the \`
 
 ### overview
 
-A message is Markdown (GitHub flavour: headings, lists, tables, task lists, code, links) with rich parts. A part is a fence named for it: \`terminal\`, \`filetree\`, \`editor\`, \`tierlist\`, \`alignment\`, \`mermaid\`, \`animation\`. Prose parts are containers, a line \`:::tabs\` or \`:::accordion\` closed by a line \`:::\`. A line \`:::human\` closed by a line \`:::\` is text for people, and \`:::llm\` after a part is the text another agent reads. Any other fence (\`ts\`, \`diff\`, \`sh\`) is plain code — and so is a \`chart\` or \`codewalk\` fence, which the app does not draw: a chart is an \`fy-render\` block (below). For now an \`animation\` fence and a \`:::tabs\` or \`:::accordion\` container are shown as code too, their source as written: use them only where the source is the point. A message over the pre-parse limits is shown as plain text. A part with a mistake in it is shown as its source with the problem named, so check that it drew.
+A message is Durian Markdown (\`dh.md\` and \`dmd\` mean the same): Markdown (GitHub flavour: headings, lists, tables, task lists, code, links) with rich parts. A part is a fence named for it: \`terminal\`, \`filetree\`, \`editor\`, \`tierlist\`, \`alignment\`, \`mermaid\`, \`animation\`. Prose parts are containers, a line \`:::tabs\` or \`:::accordion\` closed by a line \`:::\`. A line \`:::human\` closed by a line \`:::\` is text for people, and \`:::llm\` after a part is the text another agent reads. Any other fence (\`ts\`, \`diff\`, \`sh\`) is plain code — and so is a \`chart\` or \`codewalk\` fence, which the app does not draw: a chart is an \`fy-render\` block (below). For now an \`animation\` fence and a \`:::tabs\` or \`:::accordion\` container are shown as code too, their source as written: use them only where the source is the point. A message over the pre-parse limits is shown as plain text. A part with a mistake in it is shown as its source with the problem named, so check that it drew.
 
 Charts, pictures, media, maps, live tasks and static or interactive pages are a different fence: its info string is exactly \`fy-render\`, line 1 \`type: <type>\`, line 2 \`alt: <one-line description>\`, then a line \`---\`, then the payload. Types: \`chart\`, \`svg\`, \`html\`, \`map\`, \`image\`, \`video\`, \`audio\`, \`pdf\`, \`lottie\`, \`task\`, \`board\`. A broken block renders as an ordinary code fence with no warning, so run \`fy render check\` on the message first.
 
-Raw HTML in Markdown is shown as text. A Markdown image is not drawn (use an \`image\` block); a link may go to \`https://\`, \`mailto:\` or a heading of the same message, and nothing else. A message has no front matter: a first line \`---\` is just a line. A message over 300,000 bytes is shown as text. Never write any of this into files, docs, commits or PRs: it is for chat messages and agenda items only.
+Raw HTML in Markdown is shown as text. A Markdown image is not drawn (use an \`image\` block); a link may go to \`https://\`, \`mailto:\` or a heading of the same message, and nothing else. A message has no front matter: a first line \`---\` is just a line. A message over 300,000 bytes is shown as text. The fenced parts also work in a file: see \`### files\`. An \`fy-render\` block never goes into files, docs, commits or PRs: it is for chat messages and for the tabs of a topic or an agenda item, where a page draws only \`mermaid\`, a \`chart\`, an \`svg\`, \`lottie\`, an inline \`image\` and a static \`html\` fragment (no \`src:\` picture, map, script or task pointer: those stay code).
 
 Reference things as plain text, never as links: see \`### references\`. For an explainer, show the idea: a \`mermaid\` flow, an \`animation\`, a \`chart\`, a \`tierlist\` or \`alignment\` grid, an interactive \`html\` page, a \`terminal\` session, a \`filetree\` — and keep the words short.
 
@@ -86,7 +86,7 @@ flowchart TB
 
 ### animation
 
-For now the app shows an \`animation\` fence as code (its source, as written), not as the animation. One engine: a stage of entities, connectors and steps. The lines before the first \`@step\` set the stage; each \`@step <caption>\` is a sentence the reader sees, followed by the changes that happen in it, one per line; step k shows the setup plus steps 1 to k. At least two steps. Add \`3d\` after the fence name to open the scene in 3D; the reader can switch either way, and a browser with no 3D (or that loses it) shows the flat view.
+For now the app shows an \`animation\` fence as code (its source, as written), not as the animation. One engine: a stage of entities, connectors and steps. The lines before the first \`@step\` set the stage, and a line \`@start <what the reader sees before anything moves>\` just before it gives the starting frame its words; each \`@step <caption>\` is a sentence the reader sees, followed by the changes that happen in it, one per line; step k shows the setup plus steps 1 to k. At least two steps. Add \`3d\` after the fence name to open the scene in 3D; the reader can switch either way, and a browser with no 3D (or that loses it) shows the flat view.
 
 Things: \`box\`, \`circle\`, \`pill\`, \`cylinder\`, \`cloud\`, \`person\`, \`diamond\`, \`text\`, \`dot\`; frames \`group "label" layout=row|column|grid|tree|graph\`; data \`array a: 5 2 8\`, \`list\`, \`stack\`, \`queue\`; \`token t "req" at api\`. Write \`<kind> <id> "label" [in <container>]\`; ids are letters, digits, \`-\` \`_\` \`.\`, labels are in double quotes. Connectors: \`a -> b\`, \`a --> b\` (dashed), \`a -- b\`, \`a <-> b\`, with a label last: \`app -> db "writes"\`.
 
@@ -99,6 +99,7 @@ group s2 "shard 2" layout=column
 pill k3 "users 201-300" in s2
 router -> s1
 router -> s2
+@start Two shards, and a router in front of them.
 @step The router sends each request to the shard that holds the key.
 send "user 250" router -> s2
 @step A third shard joins and takes a range.
@@ -111,6 +112,7 @@ move k3 to s3
 box web "web"
 cylinder db "database"
 web -> db
+@start A web tier and a database.
 @step The web tier writes to the database.
 send "INSERT" web -> db
 @step The database answers.
@@ -175,6 +177,44 @@ The reader sees it under the part.
 ### references
 
 A reference is a plain token in your text: \`:agent\` a fleet agent's session, \`@path\` a file (\`@src/api.ts\`, \`@src/api.ts:120\`, \`@src/api.ts:120-140\`), \`&F12\` a task, \`^A3\` an agenda item, \`#T12\` a topic, \`+ferretry\` a project (its handle: the one-line way to point at a project; read it with \`project show +ferretry\`), \`/skill\` or \`$skill\` a skill, \`%terminal:dev\` and \`%browser:app\` a live terminal or page by its name. Write them as bare words in prose; the reader's app proves each one and turns it into a link, and one that does not exist stays plain text. A Markdown link that imitates a reference is plain text. Inside a code span a reference is shown as written.
+
+### files
+
+A file may hold the same fenced parts: \`terminal\`, \`filetree\`, \`editor\`, \`tierlist\`, \`alignment\`, \`mermaid\`. The app's Files view draws them.
+
+- Name a new file that has a part \`<name>.dh.md\`. A file with no part is plain Markdown: \`<name>.md\`.
+- Keep a name that something else reads: \`README.md\`, \`AGENTS.md\`, \`CLAUDE.md\`, \`SKILL.md\`. Never rename a file that exists only to change its ending.
+- Other places, GitHub among them, show a part as a code block (GitHub draws \`mermaid\`), so say in words what the part shows.
+- Never an \`fy-render\` block in a file: the Files view shows it as code. Numbers go in a table.
+- \`fy render check <name>.dh.md\` checks it as a file: an \`fy-render\` block is a problem there, and so is a \`.dh.md\` with no part.
+
+A whole file, \`run-the-tests.dh.md\`:
+
+\`\`\`\`md
+# Run the tests
+
+One command runs them all. It ends with the number that passed.
+
+\`\`\`terminal title="run the tests"
+$ bun test
+12 pass
+\`\`\`
+\`\`\`\`
+
+**Sources.** To cite what you read, write \`[@id]\` in the sentence and list the sources once in a \`references\` fence of the same message: the mark becomes a number the reader taps for the source. The fence is a list of \`key: value\` lines: \`id\`, \`author\` as \`Family, Given; Family, Given\`, \`title\`, \`in\`, \`year\`, \`publisher\`, \`pages\`, \`doi\`, \`url\`, \`accessed\`. \`id\`, \`title\` and \`author\` are needed (\`type: web\` may give a \`publisher\` instead of an author), and \`year\` is four digits. A list nothing in the text cites is shown as code.
+
+\`\`\`\`md
+Marks make a study easier to read [@smith2020].
+
+\`\`\`references title="Sources"
+- id: smith2020
+  author: Smith, Jane; Lee, Kim
+  title: A study of marks
+  in: Journal of Studies
+  year: 2020
+  url: https://example.com/marks
+\`\`\`
+\`\`\`\`
 
 ### svg
 

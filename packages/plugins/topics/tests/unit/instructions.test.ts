@@ -22,13 +22,19 @@ describe('the Topics instructions', () => {
     ]);
   });
 
-  test('a topic keeps what stays true, its headers are one short line, and it is split only on a yes', () => {
+  test('a topic keeps what stays true, its premise is one short line and its context tells somebody new, and it is split only on a yes', () => {
     for (const word of [
       'facts, decisions, open questions',
-      '`premise` and `context` are headers: one short line each, never the news.',
-      '`fy topic new --file t.yaml`',
+      '`premise`: one short line. `context`: 2 to 3 short sentences for somebody who knows NOTHING of it. Never the news.',
+      '`fy topic new --file t.yaml` with `title, goal, premise, context,',
+      '`goal`: what it is for, one sentence, or none.',
       '`fy topic put T12 --file t.yaml`',
-      'In a text `#T12`, in a command `T12`: a shell, and YAML without quotes, drops `#T12`',
+      // The owner, 26 Dec 2026: "topics should be read in full and re-written, like a contiunously updated report".
+      'a report that is true today, never a list of additions',
+      'read it WHOLE, every page, and write it anew',
+      '`type: status`; its first sentence (at most 90 characters) says where it stands',
+      'What the owner decided, and their own words, may move but never go.',
+      'In a text `#T12`, in a command `T12`: a shell, and unquoted YAML, drops all from `#`',
       "only on the owner's yes",
     ])
       expect(TOPICS).toContain(word);
@@ -47,6 +53,11 @@ describe('the Topics instructions', () => {
   test('the text for both says that an item names its topic', () => {
     for (const word of ['`topic: T12`', '`newTopic: "<title>"`', '`newTopic: "Small questions"`'])
       expect(TOGETHER).toContain(word);
+  });
+
+  test('a lead is told where the guide to writing a topic page is, once, where the agenda runs', () => {
+    expect(TOGETHER).toContain('Before you write a topic page: `fy agenda guide`');
+    expect(TOPICS).not.toContain('fy agenda guide');
   });
 
   test('every command the texts name is a verb of Asks or of Topics', () => {

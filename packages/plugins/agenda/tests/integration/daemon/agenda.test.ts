@@ -61,10 +61,11 @@ async function world(
   const store = new StubAsksV2Store();
   // Agenda's own view of the machine, whose reads a case may swap (a board that cannot be read).
   const agendaView = store.view('agenda');
-  const overrides: { find?: AsksApiV2['find'] } = {};
+  const overrides: { find?: AsksApiV2['find']; show?: AsksApiV2['show'] } = {};
   const asks: AsksApiV2 = new Proxy(agendaView, {
     get: (target, property) => {
       if (property === 'find' && overrides.find !== undefined) return overrides.find;
+      if (property === 'show' && overrides.show !== undefined) return overrides.show;
       const value = Reflect.get(target, property, target) as unknown;
       return typeof value === 'function' ? value.bind(target) : value;
     },
@@ -143,6 +144,32 @@ describe('POST /v1/push/seen', () => {
     const response = await host.request('POST', '/v1/push/seen', { body: SEEN_BODY, ...as(fleetUse) });
     expect(response.status).toBe(404);
     expect(response.json<{ code: string }>().code).toBe('push_not_found');
+  });
+
+  test('an item the program raised about a ferret is seen on that ferret’s board and on no other', async () => {
+    const { host, store, acc, overrides } = await world();
+    const board = store.view('board');
+    await board.raise(sampleRaise(1, { about: { kind: 'ferret', ref: 'f1' } }), { requestId: 'raise:plan' as never });
+    // The stub raises the short kinds alone; the yes to a plan is an item.
+    overrides.show = async id => {
+      const ask = await board.show(id);
+      return ask && { ...ask, type: 'agenda' };
+    };
+    const seen = async (sessionId: string) =>
+      await host.request('POST', '/v1/push/seen', { body: { ...SEEN_BODY, sessionId }, ...as(fleetUse) });
+    expect((await seen('f2')).status).toBe(404);
+    const response = await seen('f1');
+    expect(response.status).toBe(200);
+    // Its line names no ferret: it is the same one from before it had its ferret.
+    expect(response.json<{ tags: string[] }>().tags).toEqual(['agenda-:A1']);
+    expect(acc?.cleared).toHaveLength(1);
+    // One that only wants a Got it made no buzz, so there is no line to take down.
+    overrides.show = async id => {
+      const ask = await board.show(id);
+      return ask && { ...ask, type: 'agenda', gotIt: 'first' };
+    };
+    expect((await seen('f1')).json<{ tags: string[] }>().tags).toEqual([]);
+    expect(acc?.cleared).toHaveLength(1);
   });
 
   test('G167 refuses a body that names more than the ask, before anything is cleared', async () => {
@@ -297,6 +324,22 @@ describe('the roll-up and clearing', () => {
     expect(
       (await host.request('POST', '/v1/agenda/clear-agents', { body: {}, ...as({ kind: 'ferret', id: 'f1' }) })).status,
     ).toBe(403);
+  });
+
+  test('clear-agents for one ferret closes that ferret’s items whatever its mode, and only for the owner', async () => {
+    const { host, store, asks } = await world();
+    await raiseAsk(store, 'f1', 'e1');
+    await raiseAsk(store, 'f1', 'e2');
+    await raiseCard(store, 'f1', 'e3', 'A card’s ask');
+    await raiseAsk(store, 'h1', 'e4');
+    const send = async (body: unknown, by: ReturnType<typeof as>) =>
+      await host.request('POST', '/v1/agenda/clear-agents', { body, ...by });
+    expect((await send({ ferret: 'f1', dryRun: true }, as(owner()))).json()).toEqual({ cleared: 2, ferrets: 1 });
+    expect((await send({ ferret: 'f1' }, as({ kind: 'ferret', id: 'f1' }))).status).toBe(403);
+    expect((await send({ ferret: 'f1' }, as(owner()))).json()).toEqual({ cleared: 2, ferrets: 1 });
+    const open = async (ferret: string) => (await asks.find({ in: `ferret:${ferret}`, state: ['open'] })).rows;
+    expect((await open('f1')).map(row => row.about.kind)).toEqual(['task']);
+    expect(await open('h1')).toHaveLength(1);
   });
 });
 

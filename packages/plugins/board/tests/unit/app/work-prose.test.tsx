@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { provideToShell, type ReferenceProof } from '@ferretry/app';
+import { provideToShell, type ReferenceProof, type ReferenceSurface, ReferenceSurfaceProvider } from '@ferretry/app';
 import { interact, type Mounted, mount, settleUntil, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { createElement, type FunctionComponent, Suspense } from 'react';
@@ -122,9 +122,9 @@ describe('TaskReferences', () => {
     const links = [...root.querySelectorAll('a[data-fy-reference]')];
     expect(links.map(link => link.textContent)).toEqual(['&F12']);
     // A real address on the machine this is drawn for, so a new tab or a middle click opens the task itself.
-    expect(links[0]?.getAttribute('href')).toBe('/d/d1/board/F12');
+    expect(links[0]?.getAttribute('href')).toBe('/d/d1/task/F12');
     await interact(() => (links[0] as HTMLElement).click());
-    expect(opened).toEqual(['/d/d1/board/F12']);
+    expect(opened).toEqual(['/d/d1/task/F12']);
   });
 
   it('gives a proved task link the address of the machine it is drawn for, whatever the address bar says', async () => {
@@ -137,7 +137,62 @@ describe('TaskReferences', () => {
         'other machine',
       ),
     );
-    expect(root.querySelector('a[data-fy-reference]')?.getAttribute('href')).toBe('/d/other%20machine/board/F4');
+    expect(root.querySelector('a[data-fy-reference]')?.getAttribute('href')).toBe('/d/other%20machine/task/F4');
+  });
+});
+
+/** The chat of xena, as it stands around a task opened beside it: every file and every terminal is hers. */
+const XENAS = {
+  resolveFilePaths: async (paths: readonly string[]) => new Map(paths.map(path => [path, path])),
+  onCodeReferenceOpen: () => undefined,
+  surfaceReferenceResolver: ({ key }: { readonly key: string }) => ({
+    state: 'open',
+    daemonId: 'd1',
+    sessionId: 'f-xena',
+    surface: 'terminal',
+    key,
+  }),
+  onSurfaceOpen: () => undefined,
+} as unknown as ReferenceSurface;
+
+/** The terminals as their owner proves them: `dev` is yara's. */
+const terminalsOf = (opened: unknown[]): ReferenceProof => ({
+  scope: 'ferret',
+  subscribe: () => () => undefined,
+  watch: () => () => undefined,
+  prove: (key, { ferret }) => (key === 'dev' && ferret === 'f-yara' ? { key, state: 'open' } : undefined),
+  open: (key, { ferret }) => void opened.push([ferret, key]),
+});
+
+describe('TaskReferences beside the chat of another ferret', () => {
+  const linksOf = async (ferret: string | undefined, opened: unknown[] = []) => {
+    const terminals = terminalsOf(opened);
+    const root = await show(
+      shell(
+        <ReferenceSurfaceProvider surface={XENAS}>
+          <TaskReferences connection={DAEMON} ferret={ferret} onNavigate={() => undefined} store={storeKnowing([])}>
+            {taskProse('see @src/boats.ts in %terminal:dev and %terminal:shop')}
+          </TaskReferences>
+        </ReferenceSurfaceProvider>,
+        false,
+        'd1',
+        name => (name === 'conversation.reference-proof.terminal' ? terminals : undefined),
+      ),
+    );
+    await flush();
+    return [...root.querySelectorAll<HTMLElement>('a[data-fy-reference]')];
+  };
+
+  it('proves a terminal at the ferret of the task, and none of the chat around it', async () => {
+    const opened: unknown[] = [];
+    const links = await linksOf('f-yara', opened);
+    expect(links.map(link => link.textContent)).toEqual(['%terminal:dev']);
+    await interact(() => links[0]?.click());
+    expect(opened).toEqual([['f-yara', 'dev']]);
+  });
+
+  it('of a task that no ferret works on, proves neither a file nor a terminal', async () => {
+    expect(await linksOf(undefined)).toEqual([]);
   });
 });
 
@@ -193,9 +248,7 @@ describe('the task detail and the progress panel', () => {
           now={0}
           onClose={() => undefined}
           onNavigate={() => undefined}
-          phone
           projectName={id => id}
-          siblings={[]}
           store={store}
           taskId="F1"
         />,
@@ -226,5 +279,40 @@ describe('the task detail and the progress panel', () => {
         item => item.textContent,
       ),
     ).toEqual(['Doing it', 'See &F1']);
+  });
+
+  it('prove a terminal in the progress at the ferret that works on the task, else at its owner', async () => {
+    const terminals = terminalsOf([]);
+    const linksFor = async (who: { readonly assignee: string | null; readonly owner: string }) => {
+      const task = boardTask('F1', {
+        ...who,
+        progress: { now: 'Watching %terminal:dev', doneSoFar: '', next: '' },
+      } as Parameters<typeof boardTask>[1]);
+      const client = {
+        call: async () => ({ task }),
+        subscribe: () => () => undefined,
+      } as unknown as PluginClient;
+      const panel = createSurfaces(client).panels['card-progress'] as FunctionComponent<PanelProps>;
+      await view?.unmount();
+      view = await mount(
+        shell(
+          createElement(Suspense, { fallback: null }, createElement(panel, { subject: 'f1' } as PanelProps)),
+          false,
+          'd1',
+          name => (name === 'conversation.reference-proof.terminal' ? terminals : undefined),
+        ),
+      );
+      const root = view.container;
+      await settleUntil(
+        () => root.querySelector('[data-card-progress]') !== null,
+        () => `drew: ${root.textContent ?? ''}`,
+        interact,
+      );
+      await flush();
+      return [...root.querySelectorAll('a[data-fy-reference]')].map(link => link.textContent);
+    };
+    expect(await linksFor({ assignee: 'f-yara', owner: 'f-xena' })).toEqual(['%terminal:dev']);
+    expect(await linksFor({ assignee: null, owner: 'f-yara' })).toEqual(['%terminal:dev']);
+    expect(await linksFor({ assignee: 'f-xena', owner: 'f-yara' })).toEqual([]);
   });
 });

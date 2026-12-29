@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -95,6 +95,15 @@ test('the workflow runs each leg with its own letter and uploads each under its 
   expect(job('static').name).toBe('Static Checks (${{ matrix.part }})');
 });
 
+test('the static parts run under a soft memory limit for tsc, at least 5 GB below the 16 GB of leg a: typecheck and guards each hold a whole program', () => {
+  const run = (job('static').steps ?? []).find(step => step.name === 'Run the static parts');
+  const limit = /^(\d+)GiB$/u.exec(run?.env?.GOMEMLIMIT ?? '');
+  expect(limit, 'GOMEMLIMIT on the step, in whole GiB').not.toBeNull();
+  expect(Number(limit?.[1])).toBeLessThanOrEqual(11);
+  // Below what the checked program itself needs, the collector runs without end.
+  expect(Number(limit?.[1])).toBeGreaterThanOrEqual(8);
+});
+
 test('only the leg that runs tsc mounts the tsc cache', () => {
   const cache = (job('static').steps ?? []).find(step => step.name === 'Mount the tsc cache');
   expect(cache?.if).toContain("matrix.part == 'a'");
@@ -135,6 +144,7 @@ test('static-report.sh lists every part with its exit code and seconds, and neve
       'part\texit\tseconds\nformat\t0\t16\ngates\t1\t139\n',
     );
     writeFileSync(join(dir, 'coverage/ci/quick/static/guards/results.tsv'), 'part\texit\tseconds\nguards\t0\t37\n');
+    writeFileSync(join(dir, 'coverage/ci/quick/own-memory.tsv'), '12590\t143\n');
     const run = spawnSync('bash', [join(ROOT, 'scripts/ci/static-report.sh')], {
       cwd: dir,
       encoding: 'utf8',
@@ -146,6 +156,7 @@ test('static-report.sh lists every part with its exit code and seconds, and neve
     expect(run.stdout).toMatch(/gates\s+exit 1\s+139 s/u);
     expect(run.stdout).toMatch(/guards\s+exit 0\s+37 s/u);
     expect(run.stdout).toContain('peak memory of the job:');
+    expect(run.stdout).toContain("the programs' own memory, at most: 12590 MB, 143 s after the start");
     expect(readFileSync(join(dir, 'summary.md'), 'utf8')).toBe(run.stdout);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -162,7 +173,56 @@ test('with no results at all the report still ends 0 and says so (a leg that die
     });
     expect(run.status).toBe(0);
     expect(run.stdout).toContain('Static Checks (a): seconds of each part');
+    expect(run.stdout).toContain("the programs' own memory, at most: unknown MB\n");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('own-memory.sh keeps the largest anonymous memory it saw, not the last and not the cache, and ends with the leg', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'own-memory-'));
+  const leg = spawn('sleep', ['60']);
+  try {
+    const stat = (anon: number) =>
+      writeFileSync(join(dir, 'memory.stat'), `anon ${anon * 1_048_576}\nfile ${9_000 * 1_048_576}\n`);
+    writeFileSync(join(dir, 'memory.peak'), '1\n');
+    stat(300);
+    const out = join(dir, 'deep/own-memory.tsv');
+    const seen = () => (existsSync(out) ? readFileSync(out, 'utf8').split('\t')[0] : '');
+    const until = async (mb: string) => {
+      for (let look = 0; look < 200 && seen() !== mb; look += 1) await Bun.sleep(20);
+      expect(seen()).toBe(mb);
+    };
+    // Started as quick.sh starts it, by its name: a file without its run bit is red here.
+    const watch = spawn(join(ROOT, 'scripts/ci/own-memory.sh'), [out, String(leg.pid)], {
+      env: { ...process.env, FY_CGROUP_ROOT: dir, FY_OWN_MEMORY_EVERY: '0.02' },
+    });
+    const ended = new Promise<number | null>(done => watch.on('exit', done));
+    await until('300');
+    stat(700);
+    await until('700');
+    stat(200);
+    await Bun.sleep(200);
+    leg.kill();
+    expect(await ended).toBe(0);
+    expect(seen()).toBe('700');
+  } finally {
+    leg.kill();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('own-memory.sh writes nothing and ends 0 where there is no cgroup to read; quick.sh starts it for a static leg', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'own-memory-'));
+  try {
+    const out = join(dir, 'own-memory.tsv');
+    const run = spawnSync(join(ROOT, 'scripts/ci/own-memory.sh'), [out, String(process.pid)], {
+      env: { ...process.env, FY_CGROUP_ROOT: join(dir, 'none') },
+    });
+    expect(run.status).toBe(0);
+    expect(existsSync(out)).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  expect(readFileSync(QUICK, 'utf8')).toContain('own-memory.sh coverage/ci/quick/own-memory.tsv "$$"');
 });

@@ -5,7 +5,13 @@
  * (`repeats`, the ONE rule for it: the page's parts, an answer's small print and a row of a list all ask it).
  */
 
-import { DEFAULT_HOW_TO_RESOLVE, LINKS_TAB_NAME } from '@ferretry/core-asks/contract/v2';
+import {
+  DEFAULT_HOW_TO_RESOLVE,
+  LINKS_TAB_NAME,
+  NOTICE_OLD_OPEN_CLEARS,
+  NOTICE_ONLY_TO_READ,
+  NOTICE_READ_THEN_GOT_IT,
+} from '@ferretry/core-asks/contract/v2';
 import type { AskFull, AskTabsPage } from '../../contract/index.ts';
 
 /** One of the ferret's own tabs, whole (a long body comes in several rows). */
@@ -59,14 +65,11 @@ export const repeats = (words: string, said: readonly (string | undefined)[]): b
 
 export interface PageWords {
   readonly about?: string | undefined;
-  /** What this is based on and what lies around it: only an item with a page may say them. */
-  readonly basis?: string | undefined;
-  readonly around?: string | undefined;
-  /** The ferret's own idea: the owner did not ask for it. */
-  readonly idea?: true | undefined;
   readonly need?: string | undefined;
   readonly where?: string | undefined;
   readonly background?: string | undefined;
+  /** Whether the item still asks something of him (default: it does). A closed item has no "What I need from you" card: its answer stands first. */
+  readonly asks?: boolean | undefined;
 }
 
 export interface DrawnWords extends PageWords {
@@ -79,26 +82,34 @@ export interface DrawnWords extends PageWords {
   readonly needStands: boolean;
 }
 
-/** The parts of an open ask that are DRAWN, each only when its words are not said above it, in the page's order; what it is about also gives way to an ask that opens with it. */
+/**
+ * The parts of an item that are DRAWN, each only when its words are not said above it, in the page's order.
+ *
+ * WHAT I NEED FROM YOU IS NEVER LEFT OUT while the item is open: where its words say what the title says, the card is there and says them; where they
+ * say what the about part says, the ABOUT part goes (the need is the strongest, so it stays and the other line gives way); and an item with no need of its
+ * own (the question stands in the about words) takes its title for the need. An item that asks nothing (`asks: false`: a notice, a topic) has none; a CLOSED item keeps its question until "Your answer" says it (a later piece).
+ */
 export const saidOnce = (title: string, words: PageWords): DrawnWords => {
   const once = (text: string | undefined, said: readonly (string | undefined)[]): string | undefined =>
     text === undefined || repeats(text, said) ? undefined : text;
-  // The ferret's own idea keeps its part even when the words repeat the title: it is the only place that says nobody asked for it.
-  const about = words.idea === true && words.about !== undefined ? words.about : once(words.about, [title, words.need]);
-  const need = once(words.need, [title, about]);
-  const basis = once(words.basis, [title, about, need]);
-  const around = once(words.around, [title, about, basis, need]);
-  const where = once(words.where, [title, about, basis, need]);
+  // What is asked of him: the ferret's own words, and only when they say more than the title does. NEVER filled from the title: no ask, no card.
+  const ownNeed =
+    words.need !== undefined && bare(words.need) !== '' && !repeats(words.need, [title]) ? words.need : undefined;
+  const need = words.asks === false ? undefined : ownNeed;
+  const about = once(words.about, [title, need]);
+  // Whether the need stands in words of its own that are not the about words (the old rule: a long about part may then be folded to its first lines).
+  const needOwn = once(words.need, [title, about]);
+  const where = once(words.where, [title, about, need]);
   const background = once(words.background, [title, about, need, where]);
   const inTitle = [words.about, words.need].some(
     each => each !== undefined && bare(each) !== '' && repeats(each, [title]),
   );
   const needStands =
-    need !== undefined || (words.need !== undefined && bare(words.need) !== '' && repeats(words.need, [title]));
-  return { about, basis, around, idea: words.idea, need, where, background, inTitle, needStands };
+    needOwn !== undefined || (words.need !== undefined && bare(words.need) !== '' && repeats(words.need, [title]));
+  return { about, need, where, background, inTitle, needStands };
 };
 
-/** What it is about, or `undefined` when the words only repeat the title above them or open the ask below them (`fy agenda add`'s default). */
+/** What it is about, or `undefined` when the words only repeat the title above them or open the ask below them. */
 export const aboutOf = (ask: Pick<AskFull, 'title' | 'why' | 'howToResolve'>): string | undefined =>
   repeats(ask.why, [ask.title, ask.howToResolve]) ? undefined : ask.why;
 
@@ -123,11 +134,16 @@ export const backgroundOf = (context: string | undefined): string | undefined =>
   return text;
 };
 
-/** What the owner is asked to do, in the raiser's words; the stock sentence says nothing about THIS ask, so it is not drawn, and a
- * notice asks nothing. */
+/** What the owner is asked to do, in the raiser's words; the stock sentences (an ask's, a notice's) say nothing about THIS ask, so they are not drawn.
+ * A notice that carries words of its own ("Sign in again on Settings, then press Got it.") says what the person has to do, and those are drawn. */
 export const needOf = (ask: Pick<AskFull, 'type' | 'howToResolve'>): string | undefined => {
   const text = ask.howToResolve?.trim() ?? '';
-  return ask.type === 'notice' || text === '' || text === DEFAULT_HOW_TO_RESOLVE ? undefined : text;
+  const stock =
+    text === DEFAULT_HOW_TO_RESOLVE ||
+    text === NOTICE_READ_THEN_GOT_IT ||
+    text === NOTICE_ONLY_TO_READ ||
+    text === NOTICE_OLD_OPEN_CLEARS;
+  return text === '' || stock ? undefined : text;
 };
 
 export interface Recommended {
@@ -148,16 +164,19 @@ export const recommendedOf = (recommendation: string | undefined, labels: readon
   return why === '' ? { label } : { label, why };
 };
 
-/** Longer than this, the background starts closed: the question and its options stay near. */
-const LONG_TEXT = 240;
-const LONG_LINES = 5;
+/** Words that FOLD behind "More": only what is longer than 16 lines (about 640 characters on a phone); a permission, a merge, a push and a sign-in never fold (`allows`, the page decides). */
+const LONG_TEXT = 640;
+const LONG_LINES = 16;
 export const isLong = (text: string): boolean => text.length > LONG_TEXT || text.split('\n').length > LONG_LINES;
 
 /** How much of a part is quoted into the composer: one line, enough to know which part is meant, and room left to write. */
 const QUOTE_AT = 90;
 
-/** Whether the words quote a part ("> Background: …", as Ask writes it): then they are a question to the ferret, never the answer. */
-export const quotesPart = (words: string): boolean => /^> \S/mu.test(words);
+/**
+ * Whether the words quote a part ("> Background: …", as Ask writes it) or marked words, which keep the spaces a line of code starts with:
+ * then they are a question to the ferret, never the answer.
+ */
+export const quotesPart = (words: string): boolean => /^>[ \t]+\S/mu.test(words);
 
 /** A part as the quote a question about it starts with: its label, then its first words without their Markdown marks, cut at a word. */
 export const sectionQuote = (label: string, text: string): string => {

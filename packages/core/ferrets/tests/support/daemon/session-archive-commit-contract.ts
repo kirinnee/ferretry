@@ -47,6 +47,12 @@ function documentsPort(docs: Map<string, Doc>): StatePort {
     append: async () => {
       throw new Error('the fixture holds no journal');
     },
+    appendAll: async () => {
+      throw new Error('the fixture holds no journal');
+    },
+    encodedBytes: () => {
+      throw new Error('the fixture holds no journal');
+    },
     makeDurable: async () => {
       throw new Error('the fixture performs no filesystem durability calls');
     },
@@ -463,7 +469,10 @@ export function sessionArchiveCommitContract(): void {
         const internal = world.storage as unknown as {
           index: {
             listSessions(): readonly unknown[];
-            refreshSession(session: Parameters<typeof world.rows.set>[1]): void;
+            storedSessions(): readonly unknown[];
+            refreshChanged(
+              rows: readonly { readonly session: Parameters<typeof world.rows.set>[1] }[],
+            ): readonly string[];
             countEvents(): number;
             replaceAll(plan: { sessions: readonly Parameters<typeof world.rows.set>[1][] }): void;
           };
@@ -471,8 +480,10 @@ export function sessionArchiveCommitContract(): void {
         };
         // Use the actual index semantics: restored rows are visible immediately, even while archive membership remains.
         internal.index.listSessions = () => [...world.rows.values()];
-        internal.index.refreshSession = session => {
-          world.rows.set(session.id, session);
+        internal.index.storedSessions = () => [...world.rows.values()];
+        internal.index.refreshChanged = rows => {
+          for (const { session } of rows) world.rows.set(session.id, session);
+          return rows.map(({ session }) => session.id);
         };
         internal.index.countEvents = () => 0;
         internal.index.replaceAll = plan => {

@@ -6,16 +6,22 @@
 import { z } from 'zod';
 import { CI_STATUSES } from './wire.ts';
 
+/** The most text one step carries. */
+export const JOB_LOG_STEP_MAX = 4 * 1024 * 1024;
+export const JOB_LOG_NAME_MAX = 500;
+
 /** One step of the log: its name, whether it is where the job failed, and its lines. */
 export const CiLogStepSchema = z.strictObject({
   /** GitHub's step number; absent for a section found only by the log's own `##[group]` markers. */
   number: z.number().int().nonnegative().optional(),
-  name: z.string().max(500),
+  /** Every step this part belongs to, in the order they ran, when it is more than one: they started in the same instant. */
+  numbers: z.array(z.number().int().nonnegative()).optional(),
+  name: z.string().max(JOB_LOG_NAME_MAX),
   status: z.enum(CI_STATUSES).optional(),
   /** The step the job failed in (its own conclusion, else it holds an `##[error]` line when no step says so). */
   failed: z.boolean(),
   /** The step's lines joined with a newline; the first line is line 1. */
-  text: z.string().max(4 * 1024 * 1024),
+  text: z.string().max(JOB_LOG_STEP_MAX),
 });
 export type CiLogStep = z.infer<typeof CiLogStepSchema>;
 

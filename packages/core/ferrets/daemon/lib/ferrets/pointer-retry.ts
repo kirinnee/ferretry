@@ -1,5 +1,10 @@
 import type { FerretId } from '../../../contract/ids.ts';
-import { type Runner, type RunnerHandle, runnerDeliveryFailure } from '../../../contract/kinds/runner.ts';
+import {
+  type Runner,
+  type RunnerDelivery,
+  type RunnerHandle,
+  runnerDeliveryFailure,
+} from '../../../contract/kinds/runner.ts';
 
 /** How many times a relaunch's pointer is typed before the ferret is left for an owner to stop and resume. */
 export const POINTER_ATTEMPTS = 3;
@@ -20,21 +25,21 @@ function mayTypeAgain(error: unknown): boolean {
 }
 
 /**
- * Types `text` into the pane behind `handle`, at most {@link POINTER_ATTEMPTS} times. Before each further attempt the
+ * Types the pointer into the pane behind `handle`, at most {@link POINTER_ATTEMPTS} times. Before each further attempt the
  * pane is probed again: a pane that is gone ends the loop, as does a handle that is no longer this ferret's. Rejects
  * with the LAST rejection (never a made-up one), so the caller says what it said before.
  */
 export async function typePointer(
-  runner: Runner,
+  runner: Pick<Runner, 'deliver' | 'alive'>,
   handle: RunnerHandle,
-  text: string,
+  pointer: Pick<RunnerDelivery, 'text' | 'starting'>,
   still: () => boolean,
   pause: (ms: number) => Promise<void>,
   ferret?: FerretId,
 ): Promise<void> {
   for (let attempt = 1; ; attempt += 1) {
     try {
-      await runner.deliver(handle, { text }, ferret);
+      await runner.deliver(handle, pointer, ferret);
       return;
     } catch (error) {
       if (attempt >= POINTER_ATTEMPTS || !mayTypeAgain(error)) throw error;

@@ -30,7 +30,12 @@ describe('the host’s own gh, run as a child', () => {
     }).run(['api', 'graphql']);
 
     expect(outcome).toEqual({ kind: 'ok', stdout: '{"data":1}' });
-    expect(options?.env).toEqual({ GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' });
+    expect(options?.env).toEqual({
+      GH_PROMPT_DISABLED: '1',
+      GH_NO_UPDATE_NOTIFIER: '1',
+      GH_TELEMETRY: 'false',
+      NO_COLOR: '1',
+    });
   });
 
   test('a gh that cannot start is missing, and the sign-in exit or words are unauthenticated with only the first line', async () => {
@@ -384,7 +389,7 @@ describe('the & menu of one ferret’s composer', () => {
     ]).entries(asking());
 
     expect(entries.map(entry => entry.token)).toEqual(['F2', 'F1', 'F3', 'F5']);
-    expect(entries[1]).toMatchObject({ detail: 'helper', aliases: ['New', 'green badge'] });
+    expect(entries[1]).toMatchObject({ detail: 'helper', aliases: ['Triage', 'green badge'] });
     expect(entries.filter(entry => entry.closed === true).map(entry => entry.token)).toEqual(['F3', 'F5']);
   });
 

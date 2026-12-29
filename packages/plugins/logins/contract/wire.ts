@@ -18,13 +18,20 @@ import {
   NonEmptyStringSchema,
   NonNegativeIntegerSchema,
 } from '@ferretry/std';
+import { HalfChoiceSchema, RestingHalfSchema } from './half-setup.ts';
+import { AddressedHalfSchema } from './resting-halves.ts';
 import { z } from 'zod';
 import { ModelDiscoverySchema } from './model-discovery.ts';
 import { copilotEnvIssues } from './copilot-provider.ts';
 import { opencodeEnvIssues } from './opencode-provider.ts';
 import { LoginRenewalSchema } from './renewal-wire.ts';
 import { AllowAutoMoveFileSchema, AllowAutoMoveViewSchema, AutoMoveChangeSchema } from './auto-move.ts';
-import { malformedSecretReference, secretReference, secretReferencesIn } from '@ferretry/core-vault/contract';
+import {
+  malformedSecretReference,
+  secretReference,
+  secretReferencesIn,
+  SecretValueSchema,
+} from '@ferretry/core-vault/contract';
 import { HarnessKeySchema } from '@ferretry/core-ferrets/contract';
 import { HarnessKeyOnWireSchema } from './harness-words.ts';
 import { RegisteredToolSchema } from './registered-tool.ts';
@@ -125,7 +132,7 @@ export const LoginStatusSchema = z.strictObject({
   lastCheckedAt: InstantSchema.optional(),
   /** The newest check could not conclude, so the word rests on older evidence (or none). */
   lastCheckInconclusive: z.boolean(),
-  /** Codex: the plan the login is on. Display only. */
+  /** The plan the login is on, in our word: Codex's as it says it, Claude's pro, max or ultra. Display, and the weight of the Status number. */
   planType: NonEmptyStringSchema.optional(),
 });
 export type LoginStatus = z.infer<typeof LoginStatusSchema>;
@@ -157,6 +164,21 @@ export const ProviderQuotaSourceSchema = z.enum([
   'none',
 ]);
 export type ProviderQuotaSource = z.infer<typeof ProviderQuotaSourceSchema>;
+
+/** The quota sources that are a PLAN the person pays for by the month, not a key paid by use: the one list "plan or key" is decided from. */
+export const PLAN_QUOTA_SOURCES: readonly ProviderQuotaSource[] = ['zai-coding-plan', 'minimax-token-plan'];
+
+/**
+ * What a login IS to the money: a `plan` (a sign-in, or a key whose quota source is a plan) or a `key` (every other key, paid by
+ * use). Decided from what the login is, never from whether a quota window happens to be read. Pure.
+ */
+export const loginBilling = (login: {
+  readonly store: 'host' | 'ferretry' | 'environment';
+  readonly environment?: { readonly quotaSource: ProviderQuotaSource } | undefined;
+}): 'plan' | 'key' =>
+  login.store !== 'environment' || PLAN_QUOTA_SOURCES.includes(login.environment?.quotaSource ?? 'none')
+    ? 'plan'
+    : 'key';
 
 /**
  * One window of a provider's quota, in the common shape every adapter maps to. Each field is present
@@ -335,6 +357,10 @@ export const LoginEnvironmentSchema = z.strictObject({
     .strictObject({ id: NonEmptyStringSchema, name: NonEmptyStringSchema, baseUrl: NonEmptyStringSchema.optional() })
     .optional(),
   quotaSource: ProviderQuotaSourceSchema,
+  /** One sentence for each tool that gets no key from it (`resting-halves.ts`). Absent when every tool does. */
+  resting: z.array(NonEmptyStringSchema).min(1).readonly().optional(),
+  /** The same tools, in the same order, with what a press can set up. A computer that cannot do it says none, and the sentences stand alone. */
+  restingParts: z.array(RestingHalfSchema).min(1).readonly().optional(),
   /** Every secret it names that the store does not hold: "needs: GLM_API_KEY". */
   missingSecrets: z.array(NonEmptyStringSchema).readonly(),
   test: LoginTestActSchema,
@@ -344,9 +370,12 @@ export type LoginEnvironment = z.infer<typeof LoginEnvironmentSchema>;
 /**
  * `POST /v1/logins/:loginId/test`. `allowInference` is the person's consent to a one-token
  * inference, for a provider with no free authenticated read; without it such a Test is refused with
- * `consent_required` and nothing is sent.
+ * `consent_required` and nothing is sent. `half` asks for ONE tool's part alone: its key, at its address, and no other.
  */
-export const LoginTestRequestSchema = z.strictObject({ allowInference: z.boolean().optional() });
+export const LoginTestRequestSchema = z.strictObject({
+  allowInference: z.boolean().optional(),
+  half: AddressedHalfSchema.optional(),
+});
 export type LoginTestRequest = z.infer<typeof LoginTestRequestSchema>;
 
 /** What one Test proved, as a closed set a screen can branch on. */
@@ -765,6 +794,13 @@ export const LoginChangeSchema = z.discriminatedUnion('kind', [
       .optional(),
     cloudCredential: NonEmptyStringSchema.max(512).nullable().optional(),
   }),
+  /** Set up one tool that rests (`half-setup.ts`): the same key at an address of its own, or a key of its own at the maker. */
+  z.strictObject({
+    kind: z.literal('login.half'),
+    id: NonEmptyStringSchema,
+    half: AddressedHalfSchema,
+    choice: HalfChoiceSchema,
+  }),
   z.strictObject({ kind: z.literal('login.label'), id: NonEmptyStringSchema, label: ChangeLabelSchema.nullable() }),
   z.strictObject({ kind: z.literal('login.remove'), id: NonEmptyStringSchema }),
   z.strictObject({ kind: z.literal('login.signout'), id: NonEmptyStringSchema }),
@@ -778,6 +814,12 @@ export const LoginChangeSchema = z.discriminatedUnion('kind', [
   AutoMoveChangeSchema,
 ]);
 export type LoginChange = z.infer<typeof LoginChangeSchema>;
+
+/**
+ * `POST /v1/logins/changes/:changeId/apply` for a change that brings a new key (`login.half` with `fresh`): the key itself, on its way into
+ * the secret store. It is in no staged change, no answer and no record. Every other apply sends an empty body, which is not read.
+ */
+export const LoginChangeKeySchema = z.strictObject({ key: SecretValueSchema });
 
 /**
  * One runtime on a login as it would be once a change landed: whether it can launch and, when it cannot, the sentence
@@ -1520,6 +1562,11 @@ const EffortSchema = z.string().regex(/^[a-z]{2,12}$/u);
  */
 export const ModelPriceHalfSchema = z.strictObject({
   models: z.array(z.strictObject({ id: ModelIdSchema, price: CatalogPriceSchema })).readonly(),
+  /** The models that state NO list price, each with the maker's own reason in one sentence (the catalog's `noPrice`). */
+  unpriced: z
+    .array(z.strictObject({ id: ModelIdSchema, why: z.string().min(1).max(300) }))
+    .readonly()
+    .optional(),
   tiers: z
     .strictObject({
       opus: ModelIdSchema.optional(),
@@ -1532,6 +1579,11 @@ export const ModelPriceCatalogSchema = z.strictObject({
   id: z.string().min(1),
   claude: ModelPriceHalfSchema.optional(),
   codex: ModelPriceHalfSchema.optional(),
+  // The later harness halves. Their models were priced nowhere before: only claude and codex were read.
+  gemini: ModelPriceHalfSchema.optional(),
+  copilot: ModelPriceHalfSchema.optional(),
+  kiro: ModelPriceHalfSchema.optional(),
+  opencode: ModelPriceHalfSchema.optional(),
 });
 export type ModelPriceCatalog = z.infer<typeof ModelPriceCatalogSchema>;
 
@@ -1552,6 +1604,8 @@ export const CatalogModelSchema = z.strictObject({
   default: z.boolean().default(false),
   note: Text.optional(),
   price: CatalogPriceSchema.optional(),
+  /** Why it has no list price, in one sentence (never with a price). */
+  noPrice: Text.optional(),
   retires: z.string().regex(YYYY_MM_DD).optional(),
 });
 
@@ -1647,3 +1701,56 @@ export const PassiveAssignmentsStateSchema = z.strictObject({
   ferrets: z.record(NonEmpty, z.strictObject({ login: NonEmpty, since: z.number().int().nonnegative() })),
 });
 export type PassiveAssignmentsState = z.infer<typeof PassiveAssignmentsStateSchema>;
+
+// ── State (state/logins/quota-history.json) and the answer of GET /v1/logins/burn ───────────────────────────────────
+
+/**
+ * What the daemon keeps of each login's WEEK so the Status page can say how fast it is spent: one row per change,
+ * `[when it was read, percent of the week used, when the week renews (0 = not said)]`, newest last. Login ids, instants and
+ * percentages only; bounded per login in time, in count and in spacing (`quota-history.ts`).
+ */
+export const QuotaHistoryStateSchema = z.strictObject({
+  format: z.literal(1),
+  logins: z.record(
+    NonEmpty,
+    z
+      .array(z.tuple([z.number().int().nonnegative(), z.number().min(0).max(100), z.number().int().nonnegative()]))
+      .max(2000),
+  ),
+});
+export type QuotaHistoryState = z.infer<typeof QuotaHistoryStateSchema>;
+
+/**
+ * `GET /v1/logins/burn`: per maker, the climbs of its logins' weeks of the last 15 days weighed to ONE Ultra week (points x the
+ * login's size in credits / 10; a credit is a week of Pro, for Codex a week of Plus), and, in a unit of their own, the climbs of the logins
+ * whose size is not known (named, never guessed: percent of each one's own week). The viewer's quarter hours, hours and days are drawn from these by the viewer, in the viewer's own zone.
+ */
+export const LoginBurnSchema = z.strictObject({
+  format: z.literal(1),
+  makers: z
+    .array(
+      z.strictObject({
+        /** The page's own kind of block (claude, chatgpt), from the same rule the page counts by. */
+        kind: NonEmpty,
+        rises: z
+          .array(z.strictObject({ at: z.number().int().nonnegative(), points: z.number().positive() }))
+          .max(20_000)
+          .readonly(),
+        /** The logins counted in `rises` (their size is known), named: the page draws credits only where there is one. */
+        sized: z.array(NonEmpty).readonly(),
+        /** The logins whose size is not known, named; their climbs are in `apart`, never in `rises`. */
+        unknownSize: z.array(NonEmpty).readonly(),
+        /** The climbs of the logins whose size is not known, in percent of EACH login's own week ("of one week"): never weighed, never guessed. */
+        apart: z
+          .array(z.strictObject({ at: z.number().int().nonnegative(), points: z.number().positive() }))
+          .max(20_000)
+          .readonly(),
+        /** When this computer first read any of this maker's logins (the earliest kept reading). Before it, nothing was read. */
+        since: z.number().int().nonnegative().optional(),
+        /** The weeks this maker's counted logins hold, in Ultra weeks (ten credits each): Claude by plan size, Codex by Plus (a tenth each). */
+        held: z.number().nonnegative(),
+      }),
+    )
+    .readonly(),
+});
+export type LoginBurn = z.infer<typeof LoginBurnSchema>;

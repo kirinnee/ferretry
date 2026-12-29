@@ -30,7 +30,7 @@ interface PendingFrame<TFrame> {
  * belongs to the process, so a rebind must not lose the pending drain that is the only wakeup left.
  */
 export class BrowserFrameGovernor<TFrame> {
-  private readonly minIntervalMs: number;
+  private minIntervalMs: number;
   private readonly acknowledgementLimit: number;
   private activeSession?: string;
   private pending?: PendingFrame<TFrame>;
@@ -55,6 +55,17 @@ export class BrowserFrameGovernor<TFrame> {
   }
 
   /**
+   * The least time between two frames, from now on: a viewer that wants more pictures a second (or fewer) moves it. A frame waiting for its turn
+   * is looked at again under the new interval, so a shorter one does not wait out the old.
+   */
+  setMinInterval(milliseconds: number): void {
+    this.minIntervalMs = Math.max(0, milliseconds);
+    if (this.timer === undefined) return;
+    this.clearTimer();
+    this.schedule();
+  }
+
+  /**
    * Starts governing a new capture session, discarding everything the previous one retained.
    *
    * Refused after `dispose()`: the drain subscription that would clear a blocked sink is gone by then,
@@ -69,15 +80,17 @@ export class BrowserFrameGovernor<TFrame> {
 
   /**
    * Offers the newest frame. It replaces any frame still waiting: frames are disposable state, and a
-   * viewer that fell behind wants the current pixels, not a replay of the ones it missed.
+   * viewer that fell behind wants the current pixels, not a replay of the ones it missed. A frame is never refused for the window being
+   * full: the oldest acknowledgement goes instead.
    */
   capture(session: string, frame: TFrame, acknowledge: FrameAcknowledgement): void {
     if (session !== this.activeSession) return;
     if (this.heldAcknowledgements.length >= this.acknowledgementLimit) {
-      // kteam retained the frame here and then dropped its acknowledgement, so those bytes stayed in
-      // memory unreferenced by any ack. Refuse the frame and let the adapter rebind the session.
-      this.reportAcknowledgementFailure(session);
-      return;
+      // The window is full, so the OLDEST acknowledgement is released: the frame it belonged to was replaced by a newer one long ago, and the
+      // newest frame is the page as it is now. Refusing the new frame and starting over (as this once did) threw away the very picture a page
+      // that then stood still would never send again. The window stays at its ceiling and nothing is retained without an acknowledgement.
+      const oldest = this.heldAcknowledgements.shift();
+      if (oldest !== undefined && oldest.session === session) this.acknowledge(oldest);
     }
     this.pending = { session, frame };
     this.heldAcknowledgements.push({ session, acknowledge });
@@ -191,6 +204,8 @@ export class BrowserFrameGovernor<TFrame> {
     if (!this.sinkWritable) return;
 
     const now = this.clock.now();
+    // A clock set back leaves the last output ahead of now: it counts from now, so a waiting frame goes after one interval, not after the whole step.
+    if (this.lastOutputAt !== undefined && now < this.lastOutputAt) this.lastOutputAt = now;
     if (this.lastOutputAt !== undefined && now - this.lastOutputAt < this.minIntervalMs) {
       this.schedule();
       return;
@@ -217,6 +232,7 @@ export class BrowserFrameGovernor<TFrame> {
     if (this.activeSession === undefined || this.pending === undefined) return;
     if (this.timer !== undefined || !this.sinkWritable) return;
     const now = this.clock.now();
+    if (this.lastOutputAt !== undefined && now < this.lastOutputAt) this.lastOutputAt = now;
     const dueAt = this.lastOutputAt === undefined ? now : this.lastOutputAt + this.minIntervalMs;
     if (dueAt <= now) {
       this.flush();

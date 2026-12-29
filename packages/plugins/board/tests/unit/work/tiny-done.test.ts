@@ -46,6 +46,8 @@ const UNCOMMITTED = read({ commits: [], uncommitted: ['src/ago.js'] });
 describe('which task ends by itself', () => {
   it('should be his own tiny ask at work, and no other', () => {
     should(endsByItself(task())).be.true();
+    should(endsByItself(task({ stage: 'stalled', resumeTo: 'work' }))).be.true();
+    should(endsByItself(task({ stage: 'stalled', resumeTo: 'spec' }))).be.false();
     should(endsByItself(task({ triage: triage({ size: 'small' }) }))).be.false();
     should(endsByItself(task({ triage: triage({ size: 'tiny' }) }))).be.false();
     should(endsByItself(task({ stage: 'built' }))).be.false();
@@ -109,6 +111,8 @@ const rig = () => {
     asked: [] as string[],
     takes: true,
     finished: [] as TaskId[],
+    /** When its ferret is asked whether it is still tiny: after a turn, or only right before the end. */
+    outgrown: undefined as 'after-turn' | 'at-done' | undefined,
     atWork: [] as Task[],
     fails: false,
     warned: [] as string[],
@@ -131,6 +135,7 @@ const rig = () => {
       return world.watched;
     },
     change: async () => world.change,
+    outgrown: async (_id, atDone) => world.outgrown === (atDone ? 'at-done' : 'after-turn'),
     sayNotCommitted: async each => {
       world.asked.push(each.id);
       return world.takes;
@@ -204,6 +209,17 @@ describe('a tiny task that ends by itself', () => {
     await turn();
     should(world.asked).have.length(1);
     should(world.finished).eql([ID]);
+  });
+  it('should not end in the turn its ferret was asked whether it is still tiny, and end after the next one', async () => {
+    for (const when of ['after-turn', 'at-done'] as const) {
+      const { world, turn } = rig();
+      world.outgrown = when;
+      await turn();
+      should(world.finished).eql([]);
+      world.outgrown = undefined;
+      await turn();
+      should(world.finished).eql([ID]);
+    }
   });
   it('should end when the item takes no question any more', async () => {
     const { world, turn } = rig();

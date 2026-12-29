@@ -60,7 +60,7 @@ const productionBuild = async (options: object): Promise<readonly Output[]> => {
 export const buildWorkerChunk = async (entry: string): Promise<string> => {
   const output = await productionBuild({
     root: conversation,
-    plugins: [durianBuild.plugin, durianBuild.workerPlugin],
+    plugins: [diffPackageLeftOut, durianBuild.plugin, durianBuild.workerPlugin],
     build: {
       write: false,
       minify: true,
@@ -112,6 +112,7 @@ export const buildViteScene = async (
   const output = await productionBuild({
     root: conversation,
     plugins: [
+      diffPackageLeftOut,
       durianBuild.plugin,
       noVoiceEngine,
       {
@@ -155,4 +156,16 @@ export const buildViteScene = async (
     styles: output.filter(file => file.type === 'asset' && file.fileName.endsWith('.css')).map(file => file.fileName),
     scripts: ['first.js', 'scene.js'],
   };
+};
+
+/**
+ * The diff viewer's package (`durian-markdown/diff`, `/diff/view`, `/diff-styles.css`) is a lazy chunk the SHELL's own build makes (`packages/app/scripts/vite-durian-diff.ts`); a
+ * plugin-only build that reaches the viewer leaves it out as an external module, so what it measures is the rest of the page. It is listed BEFORE the
+ * chat's plugin, which would resolve these imports to the package's source.
+ */
+const DIFF_IMPORT = /^durian-markdown\/diff(?:$|\/|-)/u;
+export const diffPackageLeftOut = {
+  name: 'diff-package-left-out',
+  enforce: 'pre' as const,
+  resolveId: (source: string) => (DIFF_IMPORT.test(source) ? { id: source, external: true } : null),
 };

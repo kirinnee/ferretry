@@ -3,7 +3,7 @@
 import { type ComposerExtras, registerComposerQuoteTarget, type ReplaceDraftOptions } from '@ferretry/app';
 import { interact, mount, ShellContext } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
-import { useEffect } from 'react';
+import { type ReactNode, useEffect } from 'react';
 import { AskPage } from '../../../app/features/agenda/ask-page.tsx';
 import { AGENDA_CONVERSATION_SLOT } from '../../../contract/index.ts';
 import { spin, type tableOf } from './agenda-mount.tsx';
@@ -20,7 +20,12 @@ interface ItemBox {
   props: Record<string, unknown>;
 }
 
-export const openWithBox = async (table: ReturnType<typeof tableOf>, usable = true) => {
+export const openWithBox = async (
+  table: ReturnType<typeof tableOf>,
+  usable = true,
+  /** What is drawn in place of the item's plain page: the page with a way on, or the deck. */
+  view: ReactNode = <AskPage ask="A1" onBack={() => undefined} runtime={table.runtime} />,
+) => {
   const box: ItemBox = { draft: '', more: false, extras: { words: '' }, options: undefined, props: {} };
   const say = (words: string): void => (box.props.onDraft as ((said: string) => void) | undefined)?.(words);
   const release = registerComposerQuoteTarget({
@@ -67,9 +72,7 @@ export const openWithBox = async (table: ReturnType<typeof tableOf>, usable = tr
   } as never;
   const mounted = await mount(
     <ShellContext.Provider value={shell}>
-      <RouterProvider>
-        <AskPage ask="A1" onBack={() => undefined} runtime={table.runtime} />
-      </RouterProvider>
+      <RouterProvider>{view}</RouterProvider>
     </ShellContext.Provider>,
   );
   await spin();

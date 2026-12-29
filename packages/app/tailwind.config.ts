@@ -191,6 +191,10 @@ const config: Config = {
         'control-sm': 'var(--control-h-sm)',
         row: 'var(--row-min-h)',
       },
+      /* A square button of one icon (`size-control`): as high as every other control, and as wide. */
+      size: {
+        control: 'var(--control-h)',
+      },
       minHeight: {
         control: 'var(--control-h)',
         row: 'var(--row-min-h)',

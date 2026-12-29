@@ -10,10 +10,25 @@
   margin: 0 auto;
   min-width: 0;
 }
+/* "Back" stands on the same left edge as the title under it: the quiet button's own padding and edge are drawn outside it. */
+.fy-topic__back {
+  align-self: flex-start;
+  margin-inline-start: calc(-1 * (var(--pad-control-x) + var(--stroke-control)));
+}
 .fy-topic__head {
   display: flex;
   flex-direction: column;
   gap: var(--gap-xs);
+}
+/* The title and its small number side by side: the number keeps its place, the title gives way. */
+.fy-topic__headline {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: var(--gap-sm);
+}
+.fy-topic__headline > .fy-topic__title {
+  min-width: 0;
 }
 .fy-topic__title {
   font-size: calc(var(--text-lg) * 1.15);
@@ -21,6 +36,15 @@
   font-weight: var(--weight-strong);
   margin: 0;
   overflow-wrap: anywhere;
+}
+/* What the topic is for, right under its title: read before anything else, quieter than the title. */
+.fy-topic__goal {
+  margin: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.fy-topic__goalWord {
+  color: var(--muted);
 }
 .fy-topic__meta {
   display: flex;
@@ -134,28 +158,32 @@
     padding: 14px 14px 24px;
   }
 }
-/* THE SEGMENTS: the same four as an item has, each with its colour edge, faint ground, sign and name. */
+/* THE CARDS: the same as an item has (ask-page.css): its own ground in the role, a border all round, corner 14 px, no stripe at the left, the name over the words. */
 .fy-topic__section[data-seg] {
   gap: 2px;
-  padding: 8px 14px 10px 13px;
-  border-inline-start: 3px solid var(--seg);
-  border-radius: 6px 10px 10px 6px;
-  background: color-mix(in srgb, var(--seg) 11%, var(--surface));
+  padding: 8px 12px 9px;
+  border: 1px solid color-mix(in srgb, var(--seg) 38%, var(--surface));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--seg) 14%, var(--surface));
+}
+:root[data-mode='light'] .fy-topic__section[data-seg] {
+  background: color-mix(in srgb, var(--seg) 9%, var(--surface));
 }
 .fy-topic__section[data-seg] .fy-topic__label {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: color-mix(in srgb, var(--seg) 62%, var(--fg));
-  font-size: 13px;
-  line-height: 18px;
+  color: color-mix(in srgb, var(--seg) 70%, var(--fg));
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
   text-transform: none;
   letter-spacing: 0;
 }
 .fy-topic__label svg {
   flex: none;
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
 }
 /* The page's own width is what the air follows: the wrapper is the container, the page is what it measures. */
 .fy-topic-box {

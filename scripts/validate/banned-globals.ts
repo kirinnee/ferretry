@@ -290,6 +290,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
         'fy at the person terminal looks into the folder the person named for a made site and makes the one folder level it needs: it lists without following a link, reads only plain files, deletes nothing, and writes no file (the files go through export-file.ts, which refuses a link); a path outside every declared root',
     },
     {
+      pkg: 'board',
+      folder: 'cli/adapters/design-disk.ts',
+      reason:
+        "fy at a terminal reads the design's folder that was named (its pages and pictures, a path outside every declared root) to send it to the daemon, and writes a design into a new or empty folder: a link is never followed, a folder too deep or with too many files is refused, each file is made new and nothing that exists is written over or deleted (same owner-ruled gap as the Registry export: the CLI half has no folder port)",
+    },
+    {
       pkg: 'tools',
       folder: 'cli/adapters/disk-package-folder.ts',
       reason:
@@ -299,7 +305,7 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
       pkg: 'git-accounts',
       folder: 'cli/adapters/regular-file.ts',
       reason:
-        "fy at the ferret's terminal asks `lstat`/`stat` (never an open) whether a `.git` file or `HEAD` in the folder it runs in is a regular file before `fy gh` reads it, because opening a FIFO there blocks for good; it reads no content, and the CliContext has no stat or non-blocking read (E6 L52, end-list plan)",
+        "fy at the ferret's terminal asks `lstat`/`stat` (never an open) whether a `.git` file or `HEAD` in the folder it runs in is a regular file (and, for the file a ferret names for a text, whether it is one or a link, and whether the home folder lies in the checkout under another name) before `fy gh` reads it, because opening a FIFO there blocks for good; it reads no content, and the CliContext has no stat or non-blocking read (E6 L52, end-list plan)",
     },
     {
       pkg: 'git-accounts',
@@ -423,6 +429,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
       folder: 'daemon/worker/reply-lexicon.ts',
       reason:
         'the reply voice worker (a thread of the voice host child) reads the pinned lexicon and the model sounds file it was told the paths of (refused above 16 MiB and 1 MiB) and writes the small second lexicon beside it, whole and in place, at every load: sherpa-onnx reads lexicons by path only, and the daemon never holds either',
+    },
+    {
+      pkg: 'voice',
+      folder: 'daemon/worker/resting-threads.ts',
+      reason:
+        "an engine worker (a thread of the voice host child) writes two fixed lines of settings beside the native library it was told the path of, whole and in place, at every load: sherpa-onnx takes a session's settings only from a file it is named, and the daemon loads no engine",
     },
     {
       pkg: 'voice',

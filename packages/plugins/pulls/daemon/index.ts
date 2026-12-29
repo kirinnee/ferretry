@@ -108,6 +108,8 @@ export default implementDaemon(manifest, {
       run: async () => await webhooks.drain(),
     });
 
+    const checks = checksPort({ github, projects: needs.projects });
+
     return {
       // G3 U5: Tidy asks which PR each worktree branch had. P10: the push helper, the `gh` shim and the in-app actions
       // call `poke` the moment they act, so a look at that repository is brought forward.
@@ -115,10 +117,11 @@ export default implementDaemon(manifest, {
         pulls: {
           ...branchPullsPort({ github, projects: needs.projects, nowMs: () => kernel.clock.nowMs() }),
           // E8: the round judge's required checks and per-check results, read by commit.
-          ...checksPort({ github, projects: needs.projects }),
+          ...checks,
           // PJ-7: the timing of every check on a head, for Warden's CI-wait watch.
           ...ciRunsPort({ github, projects: needs.projects, nowMs: () => kernel.clock.nowMs() }),
           poke: async request => await watch.service.poke(request),
+          lookSetting: async () => (await needs.gitAccounts.lookSetting?.().catch(() => undefined)) ?? 'unknown',
           // What the board's merge gate holds a PR for (task waits and the repo order): a ferret's `gh pr merge` asks it before any
           // merge goes out and again right before it runs (rejects when Board cannot be read).
           mergeOrder: async (repo, number) => await readMergeHold(uses.board.current(), repo, number),
@@ -131,9 +134,15 @@ export default implementDaemon(manifest, {
             github,
             cache,
             logs: jobLogs,
+            redaction: kernel.redaction,
             projects: needs.projects,
             accounts: needs.gitAccounts,
-            ferret: { ferrets: () => uses.ferrets.current(), projects: needs.projects },
+            checksOn: checks.checksOn,
+            ferret: {
+              ferrets: () => uses.ferrets.current(),
+              projects: needs.projects,
+              watched: async () => await watch.service.overview({ passive: true }),
+            },
             nowMs: () => kernel.clock.nowMs(),
             ferrets: () => uses.ferrets.current(),
             board: () => uses.board.current(),

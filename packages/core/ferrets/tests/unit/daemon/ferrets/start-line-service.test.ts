@@ -351,6 +351,10 @@ describe('its turn comes', () => {
     );
     expect(await f.service.start(ASK, AGENT_ORIGIN)).toMatchObject({ ok: false, error: { code: 'failed' } });
     expect(f.registry.get(ferretId('kid1'))?.state).toBe('stopped');
+    expect(f.registry.get(ferretId('kid1'))?.cause).toEqual({
+      kind: 'start_failed',
+      explained: 'the machine is full and this start could not be put in line, so it did not start',
+    });
     expect(f.runner.starts).toBe(0);
     expect(line.size()).toBe(0);
   });

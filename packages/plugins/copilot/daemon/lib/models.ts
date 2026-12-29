@@ -34,5 +34,9 @@ export async function copilotModels(
     own !== undefined && choices.some(choice => choice.id === own)
       ? own
       : half.models.find(model => model.default === true)?.id;
-  return { choices, ...(preferred === undefined ? {} : { default: preferred }) };
+  // A list that marks no default (GitHub's docs name none): nothing is pinned, and a start with no model starts on the tool's own.
+  return {
+    choices,
+    ...(preferred === undefined ? (choices.length > 0 ? { ownDefault: true as const } : {}) : { default: preferred }),
+  };
 }

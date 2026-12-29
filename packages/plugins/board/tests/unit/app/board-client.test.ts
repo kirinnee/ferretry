@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { memoryHeldStore } from '@ferretry/kernel/manifest';
 import {
   approveSpec,
@@ -6,8 +6,10 @@ import {
   clientBoardPort,
   REQUEST_ID_HEADER,
   specApprovalRefusal,
+  UNANSWERED_MS,
 } from '../../../app/lib/board-client.ts';
 import { DESKTOP_PAGE, NO_BOARD_FILTERS, PHONE_PAGE, toServerQuery } from '../../../app/lib/board-model.ts';
+import { BOARD_UNSURE_MESSAGE } from '../../../contract/unsure.ts';
 import { boardTask, COUNTS, laptop, PROJECT } from './board-support.ts';
 
 type Call = {
@@ -46,6 +48,37 @@ const page = (ids: string[], extra: Record<string, unknown> = {}) => ({
   version: 4,
   category: 'active',
   ...extra,
+});
+
+describe('an answer this app cannot read', () => {
+  const odd = { card: { laneId: 'a-lane-of-tomorrow' }, tasks: 7, projects: 7, ids: 7, events: 7 };
+  const port = clientBoardPort(
+    clientOf({
+      'GET /v1/board/find': odd,
+      'GET /v1/board/counts': odd,
+      'GET /v1/board/ids': odd,
+      'GET /v1/board/projects': odd,
+      'GET /v1/board/tasks/:taskId': odd,
+      'GET /v1/board/tasks/:taskId/history': odd,
+    }),
+  );
+  const reads: readonly (readonly [string, () => Promise<unknown>])[] = [
+    ['a page of tasks', () => port.find(laptop, query, lane)],
+    ['changed tasks', () => port.changes(laptop, query, 1)],
+    ['counts', () => port.counts(laptop, query)],
+    ['a history', () => port.history(laptop, 'F1' as never)],
+    ['a task', () => port.card(laptop, 'F1' as never)],
+    ['a list of tasks', () => port.ids(laptop)],
+    ['projects', () => port.projects(laptop)],
+  ];
+  it.each(reads)('is one sentence that names %s, not the raw list of what did not fit', async (what, ask) => {
+    const failure = await ask().then(
+      () => null,
+      (reason: unknown) => reason,
+    );
+    expect(failure).toBeInstanceOf(BoardReadError);
+    expect((failure as Error).message).toBe(`the daemon answered with ${what} this app cannot read`);
+  });
 });
 
 describe('the board read', () => {
@@ -402,4 +435,205 @@ describe('the Work detail reads and the yes, through the port', () => {
     expect(said.ok).toBe(true);
     expect(client.calls[0]?.init.body).toEqual({ version: 3 });
   });
+});
+
+describe('a task’s design', () => {
+  const SHA = 'a'.repeat(64);
+  const VIEW = {
+    task: 'F1',
+    version: 3,
+    state: 'waits',
+    at: '2026-08-01T09:00:00.000Z',
+    pages: [{ id: 'rain', title: 'Rain', sha: SHA, bytes: 4 }],
+    pictures: [],
+    newest: 3,
+    inForce: null,
+    approver: 'owner',
+    canApprove: true,
+    reasons: [],
+    reads: [],
+  };
+  const READ = 'GET /v1/board/tasks/:taskId/design';
+
+  it('reads the version that counts, or the one asked for, and none where the task or the daemon has none', async () => {
+    const client = clientOf({ [READ]: { design: VIEW } });
+    expect((await clientBoardPort(client).designOf(laptop, 'F1' as never))?.version).toBe(3);
+    expect(client.calls[0]?.init).toEqual({ params: { taskId: 'F1' } });
+    await clientBoardPort(client).designOf(laptop, 'F1' as never, 2);
+    expect(client.calls[1]?.init.query).toEqual({ version: '2' });
+    expect(await clientBoardPort(clientOf({ [READ]: { design: null } })).designOf(laptop, 'F1' as never)).toBeNull();
+    expect(await clientBoardPort(clientOf({})).designOf(laptop, 'F1' as never)).toBeNull();
+  });
+
+  it('throws the daemon’s sentence when the design cannot be read, and its own for an answer it cannot read', async () => {
+    const damaged = clientOf({
+      [READ]: () => {
+        throw refusal(503, 'the designs of this machine are damaged', 'unavailable');
+      },
+    });
+    const why = async (client: ReturnType<typeof clientOf>) =>
+      await clientBoardPort(client)
+        .designOf(laptop, 'F1' as never)
+        .catch(reason => (reason instanceof BoardReadError ? reason.message : 'another error'));
+    expect(await why(damaged)).toBe('the designs of this machine are damaged');
+    expect(await why(clientOf({ [READ]: { design: { version: 'x' } } }))).toBe(
+      'the daemon answered with a design this app cannot read',
+    );
+  });
+
+  it('reads one part by its checksum', async () => {
+    const PART = 'GET /v1/board/tasks/:taskId/design/parts/:sha';
+    const client = clientOf({ [PART]: { kind: 'page', text: 'rain' } });
+    expect(await clientBoardPort(client).designPart(laptop, 'F1' as never, SHA)).toEqual({
+      kind: 'page',
+      text: 'rain',
+    });
+    expect(client.calls[0]?.init).toEqual({ params: { taskId: 'F1', sha: SHA } });
+    const odd = clientBoardPort(clientOf({ [PART]: { kind: 'film' } })).designPart(laptop, 'F1' as never, SHA);
+    expect(await odd.catch(reason => (reason as Error).message)).toBe(
+      'the daemon answered with a page this app cannot read',
+    );
+  });
+
+  it('says which text of a page was read', async () => {
+    const DONE = 'POST /v1/board/tasks/:taskId/design/read';
+    const client = clientOf({ [DONE]: { ok: true } });
+    await clientBoardPort(client).readDesignPage(laptop, 'F1' as never, 'rain', SHA);
+    expect(client.calls).toEqual([
+      { route: DONE, init: { params: { taskId: 'F1' }, body: { page: 'rain', sha: SHA } } },
+    ]);
+  });
+
+  it('reads the comments, and none where the daemon keeps none', async () => {
+    const LIST = 'GET /v1/board/tasks/:taskId/design/comments';
+    const ONE = {
+      number: 1,
+      page: 'rain',
+      sha: SHA,
+      version: 3,
+      says: [{ by: 'owner', words: 'Twice.', at: VIEW.at, sent: false }],
+      state: 'draft',
+    };
+    const listed = await clientBoardPort(clientOf({ [LIST]: { comments: [ONE] } })).designComments(
+      laptop,
+      'F1' as never,
+    );
+    expect(listed).toEqual([ONE] as never);
+    expect(await clientBoardPort(clientOf({})).designComments(laptop, 'F1' as never)).toBeNull();
+  });
+
+  const COMMENTS = 'POST /v1/board/tasks/:taskId/design/comments';
+  const SAW = { words: 'earlier', at: '2026-08-01T09:00:00.000Z' };
+  it.each([
+    [{ kind: 'say', comment: { page: 'rain', sha: SHA, words: 'x' } }, '', { page: 'rain', sha: SHA, words: 'x' }],
+    [{ kind: 'write', number: 4, words: 'x', unsent: null }, '/:number/write', { words: 'x', unsent: null }],
+    [{ kind: 'write', number: 4, words: 'x', unsent: SAW }, '/:number/write', { words: 'x', unsent: SAW }],
+    [{ kind: 'drop', number: 4, unsent: SAW }, '/:number/drop', { unsent: SAW }],
+    [{ kind: 'settle', number: 4 }, '/:number/settle', {}],
+    [{ kind: 'send' }, '/send', {}],
+  ])('sends %j to its own route', async (act, end, body) => {
+    const answer = end === '/send' ? { sent: 2, next: 'It waits.' } : { comment: null };
+    const client = clientOf({ [`${COMMENTS}${end}`]: answer });
+    const done = await clientBoardPort(client).commentDesign(laptop, 'F1' as never, act as never);
+    expect(done).toEqual({ ok: true, value: { kind: end === '/send' ? 'sent' : 'comment', ...answer } } as never);
+    expect(client.calls[0]?.init.body).toEqual(body as never);
+    expect(client.calls[0]?.init.params).toEqual({
+      taskId: 'F1',
+      ...((end as string).includes(':number') ? { number: '4' } : {}),
+    });
+    const odd = await clientBoardPort(clientOf({ [`${COMMENTS}${end}`]: { odd: 1 } })).commentDesign(
+      laptop,
+      'F1' as never,
+      act as never,
+    );
+    expect(odd.ok).toBe(false);
+  });
+
+  it('sends the same words again as the same request until the machine has said what became of them', async () => {
+    let status: number | undefined = 503;
+    const client = clientOf({
+      [COMMENTS]: () => {
+        if (status !== undefined) throw refusal(status, 'no');
+        return { comment: null };
+      },
+    });
+    const say = async (words: string, last?: number): Promise<string | undefined> => {
+      status = last;
+      const act = { kind: 'say', comment: { page: 'rain', sha: SHA, words } } as const;
+      await clientBoardPort(client).commentDesign(laptop, 'F1' as never, act as never);
+      return client.calls.at(-1)?.init.headers?.[REQUEST_ID_HEADER];
+    };
+    const first = await say('water it', 503);
+    expect(first).toBeTruthy();
+    // No answer at all leaves it as open as a failure of the machine does; other words are another request.
+    expect(await say('water it', 0)).toBe(first);
+    expect(await say('water it twice', 503)).not.toBe(first);
+    expect(await say('water it', 503)).toBe(first);
+    expect(await say('water it')).toBe(first);
+    // Done: the same words once more are meant once more. Refused: nothing was made, so the next is a new request too.
+    const second = await say('water it', 409);
+    expect(second).not.toBe(first);
+    expect(await say('water it', 503)).not.toBe(second);
+  });
+
+  it('takes the same words for a new request once the task moved on, or after two minutes', async () => {
+    const ACT = 'POST /v1/board/tasks/:taskId';
+    let status: number | undefined;
+    const client = clientOf({
+      [ACT]: () => {
+        if (status !== undefined) throw refusal(status, 'no');
+        return { odd: 1 };
+      },
+    });
+    const rename = async (title: string, gone: boolean | number, task = 'F1'): Promise<string | undefined> => {
+      status = gone === true ? 503 : gone === false ? undefined : gone;
+      await clientBoardPort(client).act(laptop, task as never, { action: 'edit', title } as never);
+      return client.calls.at(-1)?.init.headers?.[REQUEST_ID_HEADER];
+    };
+    // Renamed to B, and the answer was lost; back to A; to B once more is a third change, not the first one again.
+    const first = await rename('B', true);
+    expect(first).toBeTruthy();
+    // Neither a write on another task nor one that was refused moved it on.
+    await rename('A', false, 'F2');
+    await rename('A', 409);
+    expect(await rename('B', true)).toBe(first);
+    await rename('A', false);
+    const third = await rename('B', true);
+    expect(third).not.toBe(first);
+    const now = Date.now();
+    const clock = spyOn(Date, 'now');
+    try {
+      clock.mockReturnValue(now + UNANSWERED_MS - 1_000);
+      expect(await rename('B', true)).toBe(third);
+      clock.mockReturnValue(now + UNANSWERED_MS + 1_000);
+      expect(await rename('B', true)).not.toBe(third);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('posts the yes with the version that was read, and gives a refusal back as a value', async () => {
+    const YES = 'POST /v1/board/tasks/:taskId/design/approve';
+    const client = clientOf({ [YES]: { design: { ...VIEW, state: 'approved', canApprove: false } } });
+    expect((await clientBoardPort(client).approveDesign(laptop, 'F1' as never, 3)).ok).toBe(true);
+    expect(client.calls[0]?.init.body).toEqual({ version: 3 });
+    expect(client.calls[0]?.init.headers?.[REQUEST_ID_HEADER]).toBeDefined();
+    const refused = clientOf({
+      [YES]: () => {
+        throw refusal(409, 'F1 holds version 4, not 3: read it again', 'version-conflict');
+      },
+    });
+    const no = await clientBoardPort(refused).approveDesign(laptop, 'F1' as never, 3);
+    expect(no.ok ? '' : no.error.message).toBe('F1 holds version 4, not 3: read it again');
+    const odd = await clientBoardPort(clientOf({ [YES]: { nonsense: true } })).approveDesign(laptop, 'F1' as never, 3);
+    expect(odd.ok).toBe(false);
+  });
+});
+
+it('a yes that may be saved is never called not saved', () => {
+  const said = (message: string) => specApprovalRefusal({ status: 503, message, boardCode: null });
+  expect(said(BOARD_UNSURE_MESSAGE)).toBe(BOARD_UNSURE_MESSAGE);
+  expect(said('the board cannot be reached right now')).toBe(
+    'The yes was not saved: the board cannot be reached right now',
+  );
 });

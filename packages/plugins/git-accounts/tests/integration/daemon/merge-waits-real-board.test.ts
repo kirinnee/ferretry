@@ -4,7 +4,7 @@
  * The same wait, made after consent was given but before the merge was dispatched, refuses at dispatch.
  */
 import { describe, expect, test } from 'bun:test';
-import { GhRunAnswerSchema } from '../../../contract/index.ts';
+import { GhRunAnswerSchema, START_RULES } from '../../../contract/index.ts';
 import { type PrLink, PrLinkSchema } from '../../../../board/contract/index.ts';
 import { BoardService } from '../../../../board/daemon/lib/board/service.ts';
 import { boardTask, MemoryBoardStore, NOW, world } from '../../../../board/tests/support/board.ts';
@@ -12,6 +12,7 @@ import { readMergeHold } from '../../../../pulls/daemon/features/merge/order.ts'
 import { GhRunner } from '../../../daemon/features/gh-run/gh-runner.ts';
 import type { MergeConsentSource } from '../../../contract/index.ts';
 import type { MergeRefusal } from '../../../daemon/features/merge-consent/resolver.ts';
+import { unusedAsking } from '../../support/unused-asking.ts';
 import { fakeCheckouts } from '../../unit/fake-checkouts.ts';
 
 const ACCOUNT = 'github-4242';
@@ -67,6 +68,8 @@ function rig(
   const audits: { outcome: string; detail: Record<string, unknown> }[] = [];
   const free = { allowed: true as const, source: SOURCE };
   const runner = new GhRunner({
+    asking: unusedAsking,
+    rules: () => START_RULES,
     commonDirectory: fakeCheckouts([{ path: '/w', repos: [{ path: '.' }] }] as never),
     help: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
     accounts: {

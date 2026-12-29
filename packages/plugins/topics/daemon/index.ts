@@ -55,9 +55,12 @@ export default implementDaemon(manifest, {
         ...modeSwitchRoutes('topics', modes, needs.ferrets, undefined, TOPICS_ON_IS_THE_OWNERS),
         'POST /v1/topics': handlers?.['POST /v1/topics'] ?? unavailable,
         'GET /v1/topics': handlers?.['GET /v1/topics'] ?? unavailable,
+        'GET /v1/topic-overview': handlers?.['GET /v1/topic-overview'] ?? unavailable,
         'GET /v1/topics/:id': handlers?.['GET /v1/topics/:id'] ?? unavailable,
         'GET /v1/topics/:id/previous': handlers?.['GET /v1/topics/:id/previous'] ?? unavailable,
         'PUT /v1/topics/:id': handlers?.['PUT /v1/topics/:id'] ?? unavailable,
+        'POST /v1/topics/:id/close': handlers?.['POST /v1/topics/:id/close'] ?? unavailable,
+        'POST /v1/topics/:id/open': handlers?.['POST /v1/topics/:id/open'] ?? unavailable,
       },
     };
   },

@@ -25,6 +25,8 @@ machine's switch and its depth) rather than nothing; a stored value still wins.
   sub-ferret of its own. A ferret at the deepest level is never told about a door it cannot open. A
   learning miner or a warden is never told; an adopted conversation (`fy new --continue`, Import) is a
   top-level ferret and is.
+- `GET /v1/ferrets/:ferretId/pack/switch` (`operator`) says how one ferret's own switch stands: `{enabled}`, on where nobody
+  switched it.
 - `PATCH /v1/ferrets/:ferretId/pack {enabled}` (`operator`) switches one ferret. Like Hypermedia, a running
   ferret is not re-instructed — the change is in its system prompt from its next launch, and the answer's
   `note` says so — but switching it **off** makes `fy new` refuse it `pack_off` at once.
@@ -128,12 +130,12 @@ far above a server's text. The runtime wrapper composes it per ferret at exec ti
 called `fy`:
 
 ```text
-Pack mode: hand self-contained parts of your task to sub-ferrets. Use no built-in helpers, use sub-ferrets; do small things alone. No page tool? Use browser_open, browser_read. Pick models by the Routing line.
+Pack mode: hand self-contained parts to sub-ferrets, never to built-in helpers; do small things alone. No page tool? Use browser_open, browser_read. Pick models by the Routing line.
 1. `fy recommend` lists usable models, most quota first, with start commands.
-2. `fy new --runtime <runtime> --model <model> [--effort <level>] --name "<short task title>" "<complete brief>"` starts one (`fy new --auto "<brief>"`: Ferretry chooses). Always pass `--name` (2–5 Title Case words). The brief is all it knows: what to do, where, what to report.
+2. `fy new --runtime <runtime> --model <model> [--effort <level>] --name "<short task title>" "<complete brief>"` starts one (`fy new --auto "<brief>"`: Ferretry chooses). `--name`: 2–5 Title Case words. The brief is all it knows: what to do, where, what to report, and to ask you when a fact is missing.
 3. If refused (out_of_quota, not_logged_in, cli_missing, probe_failed, …), read why, try the next. limit_reached/depth_exceeded: do it yourself. Queued: carry on.
 4. `fy wait <id>` prints its result; check it, then combine. Done ends a helper; to go on: `fy resume <id> "<message>"`. Label sends: `--kind blocker|action|fyi` (fyi rarely).
-Check your children with `fy status --subtree` instead of asking them. Delegate screenshot review to a sub-ferret and keep only its verdict.
+Check children with `fy status --subtree` instead of asking them. Delegate screenshot review to a sub-ferret and keep only its verdict.
 Stop unneeded sub-ferrets: `fy stop children <your id> --yes`.
 ```
 
@@ -148,7 +150,7 @@ double quote becomes a single one, and a backslash or control character is delet
 only when `FY_PACK=1`, and deletes any quote, backslash or control character again first, so a value nobody
 checked cannot break either harness's quoting.
 
-Built-in helpers are **off while Pack mode is on** (owner, 2026-12-26: "just disable sub-agents all together when pack mode is enabled"): `FY_PACK=1`, set at every launch, is the one switch, and each harness's launch reads it. **Claude Code**: its `--disallowed-tools` flag is ONE list, `AskUserQuestion` always plus `Task`, `Agent` and `Workflow` (the helper tools: `Task` is the name in 2.1.353, `Agent` the newer one) — measured on 2.1.353, the tool list then has no helper tool and keeps `WebFetch` and `WebSearch`; a person's own `--disallowed-tools` adds to it, never replaced. **Codex**: `-c agents.enabled=false -c features.multi_agent_v2=false`, both (the `agents` table's `enabled` key, read in the source of tag rust-v0.174.0; a person's own `features.multi_agent_v2 = true` makes Codex skip `agents.enabled`, so the second one closes that). MEASURED with `codex debug prompt-input` on codex-cli 0.174.0, the release Ferretry installs on a new computer (`CODEX_VERSION`), and on 0.170.0, the tests' pin: `spawn_agent`, `wait_agent`, `followup_task`, `interrupt_agent`, `list_agents`, `send_message` and `collaboration` are gone and `exec` stays. With a `config.toml` that switches `multi_agent_v2` on (plain key or as a table) `agents.enabled=false` alone leaves the tools and the pair removes them. The features `multi_agent` and `multi_agent_v2` alone do NOT remove them, so they are never used alone. **Oldest Codex that takes it: 0.145.0** (also 0.156.1 and 0.166.0 tried: they start and lose the tools). **0.140.0 and older refuse to read their settings with it** (`invalid type: boolean false, expected struct AgentRoleToml in agents`) while they start without it, so a Pack ferret on such a Codex does not start. **A Codex older than 0.145.0 does not start in Pack mode: update it** (`fy harness update codex`, or the update dot on Settings › Machines). No version gate: a Codex that old is updated. **Other agents**: see the table below. A running ferret hears it at its next launch, never by force. Pack off = exactly as before. **Page reading:** a chat that has no `WebFetch` of its own (Claude Code can hand it to a built-in `web-fetch` helper, which refusing helpers removes) uses Ferretry's browser pages, `browser_open` then `browser_read`; shown working on example.com in such a chat. What the program does with `WebFetch` when the helper tool is refused in such a chat is **not known** (not tried: it needs a paid run). A skill with `context: fork` under the refusal: **not known**. Some chats of Claude Code read pages through a helper (seen in the chats of three ferrets on Opus 5.6: no `WebFetch`, and a built-in helper named `web-fetch` stands in for it; the cause is not known); with the helpers off they use Ferretry's browser pages. A ferret that is already running keeps its helpers until its next restart; Ferretry does not mark it. A ferret that may not start sub-ferrets any more (the limit is reached) does the work itself then.
+Built-in helpers are **off while Pack mode is on** (owner, 2026-12-26: "just disable sub-agents all together when pack mode is enabled"): `FY_PACK=1`, set at every launch, is the one switch, and each harness's launch reads it. **Claude Code**: its `--disallowed-tools` flag is ONE list, `AskUserQuestion` always plus `Task`, `Agent` and `Workflow` (the helper tools: `Task` is the name in 2.1.353, `Agent` the newer one) — measured on 2.1.353, the tool list then has no helper tool and keeps `WebFetch` and `WebSearch`; a person's own `--disallowed-tools` adds to it, never replaced. **Codex**: `-c agents.enabled=false -c features.multi_agent_v2=false`, both (the `agents` table's `enabled` key, read in the source of tag rust-v0.174.0; a person's own `features.multi_agent_v2 = true` makes Codex skip `agents.enabled`, so the second one closes that). MEASURED with `codex debug prompt-input` on codex-cli 0.174.0, the release Ferretry installs on a new computer (`CODEX_VERSION`), and on 0.170.0, the tests' pin: `spawn_agent`, `wait_agent`, `followup_task`, `interrupt_agent`, `list_agents`, `send_message` and `collaboration` are gone and `exec` stays. With a `config.toml` that switches `multi_agent_v2` on (plain key or as a table) `agents.enabled=false` alone leaves the tools and the pair removes them. The features `multi_agent` and `multi_agent_v2` alone do NOT remove them, so they are never used alone. **Oldest Codex that takes it: 0.145.0** (also 0.156.1 and 0.166.0 tried: they start and lose the tools). **0.140.0 and older refuse to read their settings with it** (`invalid type: boolean false, expected struct AgentRoleToml in agents`) while they start without it, so a Pack ferret on such a Codex does not start. **A Codex older than 0.145.0 does not start in Pack mode: update it** (`fy harness <claude-code|codex> update codex`, or the update dot on Settings › Machines). No version gate: a Codex that old is updated. **Other agents**: see the table below. A running ferret hears it at its next launch, never by force. Pack off = exactly as before. **Page reading:** a chat that has no `WebFetch` of its own (Claude Code can hand it to a built-in `web-fetch` helper, which refusing helpers removes) uses Ferretry's browser pages, `browser_open` then `browser_read`; shown working on example.com in such a chat. What the program does with `WebFetch` when the helper tool is refused in such a chat is **not known** (not tried: it needs a paid run). A skill with `context: fork` under the refusal: **not known**. Some chats of Claude Code read pages through a helper (seen in the chats of three ferrets on Opus 5.6: no `WebFetch`, and a built-in helper named `web-fetch` stands in for it; the cause is not known); with the helpers off they use Ferretry's browser pages. A ferret that is already running keeps its helpers until its next restart; Ferretry does not mark it. A ferret that may not start sub-ferrets any more (the limit is reached) does the work itself then.
 
 **Size.** Every Ferretry instruction together is at most about 8 KB (≈ 2,000 tokens) with every section on
 and the longest routing prompt:
@@ -176,7 +178,7 @@ summary to the whole prompt when the use-case guide became one routing prompt, s
 exactly what Jev is told. The agenda-first model (2026-11-03) rewrote the Agenda section to teach what an agenda
 is — one channel of the owner's attention, the three-part test, search-check-open, the states, the type stages,
 splitting and chat discussion — and the Board section to say a task shows progress only, its asks ride its agenda,
-and there are no umbrella tasks. It was paid for by the Board section's gate words and its full `fy task create`
+and there are no umbrella tasks. It was paid for by the Board section's gate words and its full `fy task new`
 example, and by tightening the Agenda section's own wording: agenda 1,237 → 1,285, board 802 → 638, the measured total
 7,841 → 7,725. That leaves 125 characters under the cap for the agenda verbs that ship next (`answer`, `rest`, `log`,
 `split`, `merge`), which join the section when they exist. Review round 1 restored the owner's two standing rules —
@@ -326,7 +328,7 @@ call and no extra request:
   the prompt's order, then the tier, then the label break a tie.
 - Of the runtimes that could serve one model, the one with the most headroom is chosen.
 - A window whose **reset time has passed** since it was measured counts as fresh, so a login that ran out is
-  offered again once its window resets, without anybody reading its usage again. (The older `fy fleet recommend` — a team recommender over a routing
+  offered again once its window resets, without anybody reading its usage again. (Version 4's `fy fleet recommend` — a team recommender over a routing
   catalog an operator writes — is unchanged and separate.)
 
 ## `fy new`
@@ -372,7 +374,7 @@ fy new --auto --name "Fix Login Redirect" "<complete brief>"   # the decision mo
    sub-ferret gets a **board task** with the session when the lead's board is on, or when the lead holds a task
    to put it under (the brief names it, or the lead's focus) or hands one over (`--task`): owned by the lead,
    assigned to the child, and the footer names it (`Your task is &F413 on the Ferretry board`). On a board that
-   is off ([board.md](board.md#the-board-is-opt-in)) and with no task in hand, the child starts with none and
+   is off ([board.md](board.md#a-projects-board-is-on-unless-you-turn-it-off)) and with no task in hand, the child starts with none and
    `fy new` says so. The start no longer forces board access
    `none`: authority on the board is ownership and lineage. A board failure never fails the start; `fy new`
    prints what it could not do. A
@@ -456,10 +458,90 @@ failed, stalled or stopped. A plain `fy start` refused here answers `409 limit_r
   is cut (a masking that fails is a 503 and no text), cut to **65,536 characters** with a last line that says how many more there were and to ask the ferret,
   never cached, and a read changes nothing: it brings no archived ferret back. A ferret revived after it said done, or
   stopped by its owner, has no result, whatever `summary.md` still holds. Pack mode's own `PacksApi.result` stays for Clean up.
-- A wait keeps going through a ferret that is merely idle between turns. It ends early, **exit 3**, when the ferret
-  asks for a person (`fy signal help`: the question is printed on stderr and journaled as `interaction.help`);
+- A wait keeps going through a ferret that is merely idle between turns. It ends early, **exit 3**, when an
+  interactive ferret asks for a person (`fy signal help`: the question is printed on stderr and journaled as `interaction.help`;
+  an autonomous ferret, and so every helper, is STOPPED by `signal help`, and the wait ends with 1);
   a question journaled before the wait began is not re-raised. The other exits: 0 finished, 1 ended without done,
-  69 daemon lost, 124 `--timeout`.
+  **4 its turn is over and it never said done**, 69 daemon lost, 124 `--timeout`.
+- **A helper whose turn ended without done.** An idle helper is between turns, not finished, so a wait goes on. But a helper
+  that forgot `fy signal done` would hold its lead until the deadline, so the wait itself tells the daemon that somebody
+  waits (`POST /v1/ferrets/:ferretId/waited` with `{"forSeconds": 20}` on every poll: a lease that lives in memory and just
+  runs out when the terminal is gone). The route answers chat text, so it carries the `secrets` guard like the message reads; a
+  ferret may call it for itself or for a helper of its own, and a ferret that waits for one that is not its helper is refused on
+  each poll and waits as it always did. Only while that lease holds, and only for a helper (it has a parent, mode `auto`, on this
+  machine), does the daemon ask ONE question for each piece of new work, through `ferrets.wake` (Mailbox delivers it): "Your turn
+  is over and nothing of yours is running. Finished: `fy signal done "<result>"`. Need an answer or a decision from your lead: write it
+  here as your last words and end your turn without a signal, your lead gets them. Waiting for something that comes by itself:
+  `fy signal waiting --on "<what>" --until <how long, like 45m>`. Otherwise go on." So a helper that needs its lead ends the lead's wait with **exit 4** and its question, stays
+  alive, and goes on at the lead's `fy send`.
+  **A wait that names nothing ends it too.** A helper that said `fy signal waiting` with no `--until`, no `--on` and no `--peer` (or
+  with its own lead as the peer) waits for nothing that could come, while its lead waits for it. With every fact below as for a
+  question, the lead's wait ends at once with **exit 4** and the helper's last words, and the helper is asked nothing. A job of its
+  own, or one nobody can rule out, is what it waits for: then the wait goes on. `fy resume` of a living ferret with words refuses
+  and names `fy send`: the words were lost before. It asks only when every fact reads, fresh and positively, as "nothing of its own goes on": its registry
+  state has been `idle` for 5 s without a break, no declared wait or long work, no question, permission, dialog, usage limit or
+  unsent draft on its screen, no message queued or being typed (Mailbox's answer), no live helper of its own at any depth (one
+  that cannot be read counts as live), and nothing running in the background. **A fact that cannot be read means no question
+  and the wait goes on as before.** The expensive reads (the pane, the helpers, the harness) are made last, and only when the
+  cheap ones already allow a question or a word; "something runs" and "cannot tell" are kept for 30 s unless a turn ended or
+  began meanwhile.
+  **Is the present turn over?** Only when a turn end was REPORTED (`turn-done` of this launch) and it is later than the newest
+  message typed into the ferret (the judge's own question aside; Mailbox says when it was TYPED, never when it was later
+  proved), than the newest sign that a turn began (a begin the harness reported itself, exact; or the registry's `working`
+  stamp, which lags the real begin by up to 2 s and counts as a later turn only when it is stamped more than 3 s after the end),
+  and the registry says idle. A turn a person interrupted sends no report and is not over by itself, and neither is a helper
+  after a daemon restart or in a launch without hooks.
+  **One question for each piece of new work.** The stored record (`over-asked.json`) has two parts, one for each asker, and each
+  writes only its own, so the Warden's claim never wipes the judge's question and the same work is never asked twice. The
+  judge's own part is spent when a message that is work (not the Warden's question; a monitor's wake IS work, it comes after
+  a `fy signal waiting`, which is a right answer, and the turn that follows is asked once more if it ends without done; a
+  passive notice was never typed and counts for nothing) was typed after it; when Mailbox refused it and the
+  ferret's present idle began after the refusal (one try for each idle, never a storm); or when the answer's end said
+  something ran in the background and a later end came. Nothing else spends it: no count of turn ends, so a Stop hook that
+  blocks once changes nothing, and the answer to a question never leads to a second one. A stopped ferret is never asked and
+  never started by it. The Warden's claim and this one are never both for the same idle: each claims first
+  (`FerretsApi.claimTurnQuestion`, written down before it is answered), the one that comes second stays quiet (the Warden's own earlier
+  claim is always its to take again, so a question that did not go out is tried at the next tick, and a done check told "not
+  yours this idle" writes nothing and looks again). The Warden may claim as soon as the ferret's present idle BEGAN (the registry's
+  `stateAt`, which survives a restart) after the judge's question was delivered, else refused, else claimed (a question whose
+  delivery nobody saw never blocks it for the whole launch); its part holds a new judge question back until an idle began after it.
+  What is kept in memory of a ferret (its turn ends, its background word) is dropped at the next turn end once it is stopped or gone.
+  **The stored record can fail.** One that cannot be READ asks nothing and says nothing is over (the Warden's claim answers
+  `unknown`), with one log line for each ferret, not for each poll. One that is read and is no JSON or not the schema (damaged)
+  is written anew as if the judge's question had just been refused: nothing is asked in this idle, one question may be in the
+  next (the Warden too), so it gets well by itself and never storms; a write that fails is unreadable. **A question typed and
+  not proved yet** (`unconfirmed`) is not a refusal: while it sits in the box the wake is `queued`, otherwise it is `delivered`
+  at the instant it was typed, and a send that timed out in the queue was never typed and counts for nothing. Mailbox is read
+  only when an end was reported and no later turn began since. The Warden may claim again once an idle began after the judge's
+  question was handed over, or a turn end was reported after it (a very short answer turn moves no registry time).
+  **A Claude helper started before this change** still has the old `Stop` command in its launch settings: it sends no background
+  word, so nothing is ever asked of it (an unknown is never asked) until it is started again (Restart CLI). Every running Claude
+  ferret then differs from a new launch in the `fixed-layer` digest of its record, and the app shows **nothing** for that:
+  the fixed layer is Ferretry's own and never marks a ferret (`outdatedReasons` in `launch-basis.ts`), so there is
+  no "Restart needed" mark for it.
+  **Over.** The turn that answers it ending without `signal done` is **over**: the LAST turn end after the question began to
+  be typed (Mailbox's receipt names that instant, not the later one at which its queue called it delivered: a quick answer can end
+  between the two; an end before it is the old turn's late report and counts for nothing), with every fact above true again. The wait then ends with **exit 4**: `<name>’s turn ended without done. Its last words: …` and the two
+  commands to go on (`fy send`, `fy stop`). The helper is **not stopped**. The last words are the newest text the AGENT said,
+  read from its transcript through its harness (never from the screen, whose last lines are an input box and a grey
+  suggestion), masked like every other read and cut to 2,000 UTF-16 units **from the start**, saying so, never inside a
+  character; words that cannot be read, masked or fitted are left out and the wait names `fy transcript <id> --tail`. `fy signal
+waiting` makes the wait go on; a message typed after that end takes the word away at once, and its turn's end allows one new
+  question. A question Mailbox **refuses** was never put: it is not "over". If the wait's route is refused ten times in a row
+  (a 4xx or 5xx) `fy wait` says so once on stderr and goes on without it.
+  **Who can cause it.** Anyone who may read that ferret can, by polling `waited`, make this one question happen (the poll renews
+  the lease): a person with `fleet.use`, the ferret itself and its lead. The question is the same fixed words every time, once
+  for each piece of new work, only when every fact above reads clean, and nothing in the poll body but the seconds is used. The
+  judge is `daemon/lib/over/judge.ts`; the rounds read the same word through `FerretsApi.waited`.
+  **What it cannot see (declared limits).** No `turn-done` report means no "over": a launch without the hooks (a Codex launch in
+  the daemon's first seconds, a person's own hook settings) and a daemon that restarted after the turn ended wait as before
+  until the next end of a turn; if the answer's end falls into a restart, the wait goes on as it did. A turn that began by itself
+  within 3 s of an end and was interrupted by a person can be asked once. What Claude reports about work inside itself
+  (`background_tasks`, `session_crons`) belongs to ONE end of a turn and is kept in memory only: a report without the two lists,
+  or an older one than the last sign of a new turn, is unknown and nobody is asked. What runs in the background is a fact of the
+  harness (`Harness.backgroundWork`, one optional method; absent = unknown): a harness that cannot say is unknown, and for such
+  a helper **the wait goes on until it is done**. Somebody merely watching the screen is no reason not to ask (Mailbox has its
+  own gates before it types).
 - A **daemon restart** does not end a wait that has already read its ferret: it keeps looking for up to 3 minutes from the
   first failed look (never past `--timeout`) and goes on, with its journal cursor kept, so a `fy signal help` raised around
   the restart still ends it with exit 3. Away longer than that, or back on another build, it exits **69**: the last state
@@ -560,7 +642,7 @@ to report back. Enforced by the daemon from the caller's session identity, not b
   on the sub-ferret.
 - **Prompt:** a sub-ferret's fixed layer is the tools and settings rules plus one line (`SUB_FERRET_INSTRUCTION`):
   never raise agenda items or notify the owner, report to your lead with `fy send` and label every send (`--kind blocker|action|fyi`, [message-delivery.md](message-delivery.md#labels-and-combined-delivery)); and, while Board is on, Board's own helper line (`plugins/board/instructions/board-helper.md`): at each step it reads its task and rewrites the stale parts of its status and How to test (`fy task edit`), routine progress goes on its task (`fy task note`), and its lead is messaged only for a result, a blocker or a decision; if it has a task, link its PR to it, and the task moves itself (the daemon enters its working lane when the session starts); with none, make none. The Notify, Board and Agenda mode paragraphs are left
-  out. Sizes with the default binary name: **lead 2910 characters** (4292 with Agenda mode on), **sub-ferret 2744** (it now also says a sub-ferret may `fy send <name>` a sibling, never stop or read one).
+  out. Sizes with the default binary name: **lead 2910 characters** (4300 with Agenda mode on), **sub-ferret 2744** (it now also says a sub-ferret may `fy send <name>` a sibling, never stop or read one).
   `FY_SUB_FERRET=1` is derived from the record's `role` (a helper) at each launch; a running ferret is told the changed always-on section on the
   owner's next message like any other ([launch-settings.md](launch-settings.md#instructions-that-changed-since-the-launch)).
 - **Nudges** about a sub-ferret's task (the turn-check, a reopen, a go-ahead) go to its lead. The board's alerts (a stale

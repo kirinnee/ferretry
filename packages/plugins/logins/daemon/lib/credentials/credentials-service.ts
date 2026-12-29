@@ -37,6 +37,7 @@ import { refreshStep } from './refresh-step.ts';
 
 import { dirname, join } from 'node:path';
 import { activeDisable, type Disabled } from '../shared/disabled.ts';
+import type { ClaudeAccountIds } from './claude-account.ts';
 import {
   CLAUDE_SECURE_STORAGE_VARIABLE,
   type ClaudeStoreResolution,
@@ -96,6 +97,8 @@ import type { CallerGovernance } from '@ferretry/core-gate/contract';
 import { opencodeKeyAnswer } from '../../../contract/opencode-provider.ts';
 import { credentialEnvironmentView } from '../provider-probe/environment-view.ts';
 import type { ProviderProbeSubject } from '../provider-probe/service.ts';
+import { halfAlone } from '../provider-probe/half-alone.ts';
+import type { AddressedHalf } from '../../../contract/resting-halves.ts';
 import { disabledUntilMs } from '../shared/disabled.ts';
 import { credentialOf } from '../shared/credential.ts';
 
@@ -546,9 +549,9 @@ export interface FleetCredentialsServiceDeps {
   /** The display email of one login, when the harness recorded one. */
   email(source: CredentialEmailSource): Promise<string | undefined>;
   /** The two ids a Claude login's account file records for its account (non-secret), when it records both. Absent where nothing reads them. */
-  accountIds?(
-    source: CredentialEmailSource,
-  ): Promise<{ readonly accountUuid: string; readonly organizationUuid: string } | undefined>;
+  accountIds?(source: CredentialEmailSource): Promise<ClaudeAccountIds | undefined>;
+  /** The same two ids of the person's OWN Claude sign-in (`store: host`), which no owned store holds. Absent where nothing reads them. */
+  hostAccountIds?(): Promise<ClaudeAccountIds | undefined>;
   /** The organisation type a Claude login's account file records (non-secret), when it does. Absent where nothing reads it. */
   organizationType?(source: CredentialEmailSource): Promise<string | undefined>;
   /** This machine's name, as the sign-out sentence says it. */
@@ -814,13 +817,14 @@ export class FleetCredentialsService {
   }
 
   /**
-   * The two account ids this login signs a Claude ferret in as, from the login's own account file (`LoginKind.account`):
-   * `undefined` for a login with no such file (a key, a token, a proxy, Codex) or one that cannot be read.
+   * The two account ids this login signs a Claude ferret in as, from the login's own account file (`LoginKind.account`), for a
+   * login shared with the person's terminal from the terminal's own: `undefined` for a login with no such file (a key, a token, a proxy, Codex) or one that cannot be read.
    */
-  async accountIds(
-    id: string,
-  ): Promise<{ readonly accountUuid: string; readonly organizationUuid: string } | undefined> {
-    const source = this.deps.catalog.emailSource(await this.deps.catalog.entry(id));
+  async accountIds(id: string): Promise<ClaudeAccountIds | undefined> {
+    const entry = await this.deps.catalog.entry(id);
+    if (entry.resolution.store === 'host' && isKind(entry.resolution.harness, 'claude'))
+      return await this.deps.hostAccountIds?.().catch(() => undefined);
+    const source = this.deps.catalog.emailSource(entry);
     return source === undefined || this.deps.accountIds === undefined
       ? undefined
       : await this.deps.accountIds(source).catch(() => undefined);
@@ -986,7 +990,7 @@ export class FleetCredentialsService {
    */
   async test(
     id: string,
-    consent: { readonly allowInference: boolean },
+    consent: { readonly allowInference: boolean; readonly half?: AddressedHalf | undefined },
     governance: CallerGovernance | undefined,
   ): Promise<LoginTestResult> {
     if (governance === undefined) {
@@ -1006,7 +1010,14 @@ export class FleetCredentialsService {
     const presets = await environment.presets();
     const preset =
       entry.credential.preset === undefined ? undefined : presets.find(p => p.id === entry.credential.preset);
-    return await environment.test({ id, credential: entry.credential, preset }, consent);
+    if (consent.half === undefined)
+      return await environment.test({ id, credential: entry.credential, preset }, consent);
+    const alone = halfAlone(entry.credential, consent.half, preset);
+    if (alone === undefined)
+      throw new FleetCredentialRefusal('fleet_credential_unavailable', 'This login has no part for that tool.');
+    if (typeof alone === 'string')
+      return await environment.test({ id, credential: entry.credential, preset, part: true, noKey: alone }, consent);
+    return await environment.test({ id, credential: alone, preset, part: true }, consent);
   }
 
   /** The provider presets this machine offers (docs/provider-presets.md); none on a daemon without them. */

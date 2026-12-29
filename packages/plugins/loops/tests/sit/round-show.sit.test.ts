@@ -47,8 +47,8 @@ beforeAll(async () => {
     NO_COLOR: '1',
   };
   await boot(home);
-  // Loops starts off and needs the Board. A line written by hand waits for the owner's yes, so the owner's own command turns both on.
-  const turned = await fy(['plugin', 'on', 'loops', '--with-needs', '--no-restart']);
+  // Loops starts off and needs the Board. A line written by hand waits for the owner's yes, so the owner's own command turns it on.
+  const turned = await fy(['plugin', 'on', 'rounds', '--with-needs', '--no-restart']);
   if (turned.code !== 0)
     throw new Error(`turning loops on answered ${String(turned.code)}: ${turned.err}${turned.out}`);
   await stop();
@@ -152,22 +152,10 @@ describe('fy round over the real daemon', () => {
     expect(verdict.err).not.toBe('');
   }, 60_000);
 
-  test('the design verb is on the real manifest: a bad answer is a usage sentence, and the owner is not the design reviewer', async () => {
-    const bare = await fy(['round', 'design', 'F12', '--decision', 'patch']);
-    expect(bare.code).not.toBe(0);
-    expect(bare.err).toContain('--invariant');
-    const answer = await fy([
-      'round',
-      'design',
-      'F12',
-      '--decision',
-      'redesign',
-      '--invariant',
-      'one owner per row',
-      '--why',
-      'three doors',
-    ]);
-    expect(answer.code).toBe(1);
-    expect(answer.err).not.toBe('');
+  test('the design verb is gone: the refusal names the note that takes the opinion', async () => {
+    const answer = await fy(['round', 'design', 'F12', '--decision', 'redesign', '--invariant', 'one owner per row']);
+    expect(answer.code).toBe(2);
+    expect(answer.err).toContain('is gone');
+    expect(answer.err).toContain('fy task note F12 ');
   }, 60_000);
 });

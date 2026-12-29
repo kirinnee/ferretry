@@ -2,7 +2,7 @@
  * The core asks view, over the REAL Asks daemon half: what a ferret raised is what the owner sees, an answer typed or
  * tapped lands on the core route, and the ferret reads it back. With Agenda on, neither view draws a second copy.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import {
   WithAppHooks,
   RouterProvider,
@@ -14,14 +14,21 @@ import {
   ShellContext,
 } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
-import { daemonHomeHref } from '@ferretry/app';
+import { daemonHomeHref, forgetStoodPress, STOOD_STILL } from '@ferretry/app';
 import { FerretAsksPanel } from '../../../app/features/asks/ferret-asks-panel.tsx';
 import { WaitingScreen } from '../../../app/features/asks/waiting-screen.tsx';
 import { KINDS, rowsWorld } from './request-fixtures.ts';
 import { CHOICE, PERMISSION, REPLY, world } from './support.ts';
 
 let mounted: Mounted | undefined;
+const stoodStill = STOOD_STILL.ms;
+// A card takes a press at once here: `sure-presses.test.tsx` has the rows about a press by chance.
+beforeEach(() => {
+  STOOD_STILL.ms = 0;
+  forgetStoodPress();
+});
 afterEach(async () => {
+  STOOD_STILL.ms = stoodStill;
   await mounted?.unmount();
   mounted = undefined;
 });
@@ -133,6 +140,7 @@ describe("a ferret's own asks, above its composer", () => {
     expect(posted?.body).toEqual({
       action: 'resolve',
       id: 'A1',
+      askVersion: 1,
       response: { kind: 'multiple-choice', choice: 'main' },
     });
     expect(await w.answers('f1')).toEqual([{ kind: 'multiple-choice', choice: 'main' }]);

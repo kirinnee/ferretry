@@ -447,7 +447,10 @@ test('fy start --detach: a late failure whose first stopped-record write throws 
   expect(answer).toEqual(ok(child));
   await eventually(() => said.some(entry => entry.type === 'start.failed'));
   expect(f.registry.get(child)?.state).toBe('stopped');
-  expect(f.registry.get(child)?.cause).toEqual({ kind: 'start_failed' });
+  expect(f.registry.get(child)?.cause).toEqual({
+    kind: 'start_failed',
+    explained: 'the launch failed after the start was answered',
+  });
   expect(f.tokens.holds(child)).toBe(false);
   const failed = said.find(entry => entry.type === 'start.failed');
   expect(failed?.data).toEqual({
@@ -622,6 +625,20 @@ test('U0c a revive asks for the fast mode the session is ON now (the chip’s an
   live = undefined; // nothing newer was reported: the start's own answer stands
   await f.service.resume(id, undefined, { origin: PERSON_ORIGIN });
   expect(f.harness.launched.at(-1)?.options?.fast).toBe(true);
+});
+
+test('a revive asks for the effort that was picked, and for none where nobody picked one', async () => {
+  const efforts = async (options: { readonly effort?: string }) => {
+    const f = fixture();
+    const started = await f.service.start({ folder: '/work', by: 'owner', options }, PERSON_ORIGIN);
+    expect(started.ok).toBe(true);
+    const id = started.ok ? started.value : f.id;
+    await f.service.stop(id, 'now');
+    await f.service.resume(id, undefined, { origin: PERSON_ORIGIN });
+    return f.harness.launched.map(spec => spec.effort);
+  };
+  expect(await efforts({ effort: 'high' })).toEqual(['high', 'high']);
+  expect(await efforts({})).toEqual([undefined, undefined]);
 });
 
 /** What each `start.decide` was asked, and a decision that refuses fast mode the way Codex's does for an unverified model. */

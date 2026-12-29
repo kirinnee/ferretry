@@ -98,7 +98,7 @@ const FIXTURE_LANES: Readonly<
 /** An ask a ferret wrote on its own (no owner named, no owner words): the task is the agent's, so a ferret's start takes the quick path. */
 export const AGENT_ASK = { text: 'build the board', source: 'session:lead' } as const;
 
-/** A stored task: `F1` by ferret `lead`, in New (stage triage), unless told otherwise (`laneId` names the lane it should read as). */
+/** A stored task: `F1` by ferret `lead`, in Triage (stage triage), unless told otherwise (`laneId` names the lane it should read as). */
 export const boardTask = (given: Omit<Partial<Task>, 'laneId'> & { readonly laneId?: string } = {}): Task => {
   const { laneId: named, ...rest } = given;
   const overrides: Partial<Task> = rest;
@@ -153,17 +153,74 @@ export const withHistory = (task: Task, history: Task['history']): Task => ({
   facts: factsFromHistory(history),
 });
 
+/** A triaged task at work that untriaged fixtures are PARTS of ({@link asParts}). {@link MemoryBoardStore.ofParts} finds it, and lists it nowhere. */
+export const LEAD_TASK = 'F9001' as TaskId;
+
+const leadTask = (): Task =>
+  boardTask({
+    id: LEAD_TASK,
+    ask: AGENT_ASK,
+    work: {
+      kind: 'make',
+      stage: 'work',
+      triage: {
+        kind: 'make',
+        size: 'medium',
+        clarity: {
+          answers: {
+            doneCheckable: true,
+            placeKnown: true,
+            approachKnown: true,
+            inputsReachable: true,
+            noBlockingUnknowns: true,
+            easyToUndo: true,
+          },
+          goalUnclear: false,
+        },
+        assumptions: [],
+        discovery: null,
+        risk: { level: 'low', tags: [] },
+        emergency: false,
+      },
+    },
+  });
+
+/** The tasks as a lead hands them to its helpers: those a ferret made and nobody triaged stand under {@link LEAD_TASK}, so they may begin. */
+const asParts = (tasks: readonly Task[]): Task[] =>
+  tasks.map(task =>
+    task.parent === null &&
+    task.ask.source !== 'owner' &&
+    task.work.triage === undefined &&
+    task.work.stage === 'triage'
+      ? { ...task, parent: { id: LEAD_TASK } }
+      : task,
+  );
+
 /** A store in memory with the port's contract: per-id writes, quarantine refusals, a counter. */
 export class MemoryBoardStore implements BoardStore {
   readonly cards = new Map<TaskId, Task>();
   readonly writes: Task[] = [];
   private readonly counters = new Map<string, number>();
 
+  /** Tasks it finds by id, and lists nowhere. */
+  private readonly beyond = new Map<TaskId, Task>();
+
   constructor(
     tasks: readonly Task[] = [],
     readonly quarantined: readonly BoardQuarantinedTask[] = [],
   ) {
     for (const entry of tasks) this.cards.set(entry.id, entry);
+  }
+
+  /** The store of {@link asParts}, with the triaged task they are parts of. */
+  static ofParts(tasks: readonly Task[]): MemoryBoardStore {
+    const store = new MemoryBoardStore(asParts(tasks));
+    store.beyond.set(LEAD_TASK, leadTask());
+    return store;
+  }
+
+  private find(id: TaskId): Task | undefined {
+    return this.cards.get(id) ?? this.beyond.get(id);
   }
 
   async read(scope: BoardScope = 'all'): Promise<BoardSnapshot> {
@@ -177,11 +234,11 @@ export class MemoryBoardStore implements BoardStore {
   }
 
   async get(id: TaskId): Promise<Task | undefined> {
-    return this.cards.get(id);
+    return this.find(id);
   }
 
   async many(ids: readonly TaskId[]): Promise<readonly Task[]> {
-    return ids.flatMap(id => this.cards.get(id) ?? []);
+    return ids.flatMap(id => this.find(id) ?? []);
   }
 
   /** The card, its ancestors, its live descendants, and what it depends on and what depends on it. */
@@ -192,11 +249,11 @@ export class MemoryBoardStore implements BoardStore {
     if (card === undefined) return [];
     const seen = new Map<TaskId, Task>([[id, card]]);
     for (
-      let parent = card.parent === null ? undefined : this.cards.get(card.parent.id);
+      let parent = card.parent === null ? undefined : this.find(card.parent.id);
       parent !== undefined && !seen.has(parent.id);
     ) {
       seen.set(parent.id, parent);
-      parent = parent.parent === null ? undefined : this.cards.get(parent.parent.id);
+      parent = parent.parent === null ? undefined : this.find(parent.parent.id);
     }
     for (let queue = [card]; queue.length > 0; ) {
       const next: Task[] = [];
@@ -217,6 +274,10 @@ export class MemoryBoardStore implements BoardStore {
       if (found !== undefined) seen.set(found.id, found);
     }
     for (const each of this.cards.values()) if (each.dependsOn.some(d => d.task.id === id)) seen.set(each.id, each);
+    for (const next of card.work.next ?? []) {
+      const found = this.cards.get(next as TaskId);
+      if (found !== undefined) seen.set(found.id, found);
+    }
     return [...seen.values()];
   }
 

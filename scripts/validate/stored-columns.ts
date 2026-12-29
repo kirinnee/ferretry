@@ -149,7 +149,10 @@ const objectDocument = async (load: Load): Promise<z.ZodType> =>
 const raised = async (load: Load, key: string): Promise<z.ZodType> =>
   unwrap(shapeOf(await pick<z.ZodType>(load, ASKS_INPUT, 'RaiseInputSchema'))[key] as z.ZodType);
 
-/** One version row: a plain ask's words (as raised), or an object's (title, why, context, document); the fact `finished` rides on either. */
+/**
+ * One version row: a plain ask's words (as raised), or an object's (title, why, context, document, and of an agenda who wrote it); the fact `finished`
+ * rides on either. An agenda's older version is cut down to its words (`keep-words.ts`): no rounds, and `said` keeps which round it stood in.
+ */
 async function versionContent(load: Load): Promise<z.ZodType> {
   const raise = shapeOf(await pick<z.ZodType>(load, ASKS_INPUT, 'RaiseInputSchema'));
   const finished = z.strictObject({ answered: z.boolean() }).optional();
@@ -171,9 +174,23 @@ async function versionContent(load: Load): Promise<z.ZodType> {
     why: raise.why as z.ZodType,
     context: raise.context as z.ZodType,
     document: await objectDocument(load),
+    by: z.string().optional(),
     finished,
   });
-  return z.union([plain, object]);
+  const body = shapeOf(await pick<z.ZodType>(load, ASKS_TOPICS, 'AgendaBodySchema'));
+  const words = z.strictObject({
+    title: raise.title as z.ZodType,
+    why: raise.why as z.ZodType,
+    context: z.literal(''),
+    by: z.string().nullable(),
+    document: z.strictObject({
+      whereWeAre: body.whereWeAre as z.ZodType,
+      rounds: z.array(z.never()).max(0),
+      links: body.links as z.ZodType,
+    }),
+    said: z.strictObject({ round: z.number().int(), need: z.string().nullable() }),
+  });
+  return z.union([plain, object, words]);
 }
 
 /** A task's `body`: the card as the reader parses it, less the history (its own table) and plus the lane the body keeps. */
@@ -250,6 +267,27 @@ export const COLUMNS: readonly ColumnSpec[] = [
     column: 'data',
     read: 'parse',
     build: async load => await pick<z.ZodType>(load, 'packages/plugins/board/contract/wire.ts', 'CardEventSchema'),
+  },
+  // designs.sqlite
+  {
+    store: 'board:designs.sqlite',
+    table: 'designs',
+    column: 'body',
+    read: 'parse',
+    build: async load =>
+      await pick<z.ZodType>(load, 'packages/plugins/board/contract/designs-db.ts', 'StoredDesignSchema'),
+  },
+  {
+    store: 'board:designs.sqlite',
+    table: 'design_comments',
+    column: 'body',
+    read: 'parse',
+    build: async load =>
+      await pick<z.ZodType>(
+        load,
+        'packages/plugins/board/contract/work/design-comments.ts',
+        'StoredDesignCommentSchema',
+      ),
   },
   // loops.sqlite
   {

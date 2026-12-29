@@ -22,6 +22,8 @@ import { createHash } from 'node:crypto';
 import type { LeadStanding } from '../lead-standing.ts';
 import type { MovedBy } from './texts.ts';
 import {
+  aloneAskKey,
+  ALONE_ASK_PREFIX,
   heldAskKey,
   HELD_ASK_PREFIX,
   loopsAskCardOf,
@@ -30,12 +32,17 @@ import {
   watchAskKey,
 } from '../../../contract/index.ts';
 import {
+  aloneOverWords,
+  aloneItemContext,
+  aloneItemTitle,
+  aloneItemWhy,
   heldClosedMessages,
   heldItemContext,
   heldItemTitle,
   heldItemWhy,
   refusedAnswerWords,
   watchClosedWords,
+  watchChangedWords,
   watchEndedWithTaskWords,
   watchItemContext,
   watchItemTitle,
@@ -55,6 +62,14 @@ export interface WatchFacts {
   readonly folder: string | undefined;
   readonly lead: string;
   readonly creator: string;
+  /** The lead started it for itself and nobody said yes (point 176). */
+  readonly alone: boolean;
+  readonly generation: number;
+  readonly command: string;
+  /** The check reads a pull request on GitHub through Ferretry's account, not a command on this machine. */
+  readonly github: boolean;
+  readonly everySec: number;
+  readonly until: string | undefined;
 }
 
 export interface TrippedRun {
@@ -72,18 +87,24 @@ export interface HoldFacts {
   readonly owner?: string | undefined;
   /** The task's own title, for the words the owner reads. */
   readonly title?: string | undefined;
+  /** What the task's ferret wrote it is for. */
+  readonly purpose?: string | undefined;
   readonly hold: { readonly ask: string; readonly words: string } | undefined;
 }
 
 export interface ItemsDeps {
-  /** Whether a waiting watch is raised on the agenda at all (`WATCH_APPROVAL_ON_AGENDA`); off: no watch item, and an open one is closed silently. */
-  readonly watchApprovalOnAgenda?: boolean | undefined;
   readonly asks: () => ItemsAsks | undefined;
   readonly watches: {
     /** Every ACTIVE watch that is not approved now. */
     waiting(): Promise<readonly WatchFacts[]>;
     /** One watch, or `undefined` when the task has none. */
     read(task: string): Promise<WatchFacts | undefined>;
+    /** The active watches started alone that stand approved now. */
+    startedAlone(): Promise<readonly WatchFacts[]>;
+    /** A waiting watch starts by itself when the rules of a start without a yes hold: `true` when it did. */
+    startAlone(task: string): Promise<boolean>;
+    /** A person dismissed the question of this waiting watch: a start without a yes stays closed to it. */
+    turnedAway(task: string): Promise<void>;
   };
   readonly runs: {
     /** The tripped runs, newest first (bounded). */
@@ -94,6 +115,8 @@ export interface ItemsDeps {
   /** Tells a ferret once per `sendId`; `false` when it could not be delivered now. */
   readonly tell: (ferret: string, sendId: string, message: string) => Promise<boolean>;
   readonly leadStanding: (ferret: string) => Promise<LeadStanding>;
+  /** Whether loops are switched on: off, an item of a stopped loop is neither raised nor settled, and stands as it is until they are on again. */
+  readonly loopsOn?: () => boolean;
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
 }
 
@@ -145,6 +168,7 @@ export class OwnerItems {
     // Each part on its own: one that fails (a store that is down) never keeps the others from being looked at.
     await this.each('old items could not be closed', 'old', () => this.closeOld(asks));
     await this.each('the watch items could not be looked at', 'watches', () => this.watchItems(asks));
+    if (this.deps.loopsOn?.() === false) return;
     await this.each('the stopped-loop items could not be looked at', 'held', () => this.heldItems(asks));
   }
 
@@ -194,15 +218,6 @@ export class OwnerItems {
   // ── watches ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   private async watchItems(asks: ItemsAsks): Promise<void> {
-    // Approval from the agenda is switched off (`WATCH_APPROVAL_ON_AGENDA`): no watch item is raised, and one an earlier build raised is
-    // closed without a word to anyone (nothing was decided; the watch itself is untouched and is approved by its command).
-    if (this.deps.watchApprovalOnAgenda !== true) {
-      for (const row of await this.openRows(asks, WATCH_ASK_PREFIX))
-        await this.each('a watch item could not be closed', row.id, () =>
-          this.close(asks, row, { reason: 'withdrawn' }, 'closed-watch'),
-        );
-      return;
-    }
     // A watch whose lead is GONE has nobody to wake and is never asked about: its item closes. A lead not known yet (records loading)
     // changes nothing either way: no item is raised and an open one is left exactly as it is.
     const standing = new Map<string, LeadStanding>();
@@ -216,6 +231,12 @@ export class OwnerItems {
     );
     for (const watch of waiting) {
       await this.each('a watch item could not be raised', watch.task, async () => {
+        // An older watch that waits starts by itself when the rules of a start without a yes hold (and its question was never refused): the open
+        // question then closes in the pass that follows, so no late press meets a watch that runs.
+        if (!(await this.refused(asks, watch)) && (await this.deps.watches.startAlone(watch.task))) {
+          this.#again = true;
+          return;
+        }
         // A digest that comes BACK (the folder went elsewhere and returned) is asked again under a new key: an item Loops itself closed is
         // never reopened. One the owner dismissed is never asked again.
         for (let time = 1; time <= MAX_ASKED; time += 1) {
@@ -223,13 +244,13 @@ export class OwnerItems {
           const known = await this.known(asks, key);
           if (known === 'open' || known === 'dismissed') return;
           if (known === 'none') {
-            const taskTitle = (await this.deps.board.hold(watch.task))?.title;
+            const task = await this.deps.board.hold(watch.task);
             await asks.raise(
               {
                 kind: 'reply',
-                title: watchItemTitle(taskTitle),
-                why: watchItemWhy(),
-                context: watchItemContext({ lead: watch.lead, taskTitle }),
+                title: watchItemTitle(task?.title),
+                why: watchItemWhy(watch.github),
+                context: watchItemContext({ taskTitle: task?.title, purpose: task?.purpose }),
                 urgency: 2,
                 about: { kind: 'task', ref: watch.task },
                 raisedBy: 'daemon',
@@ -241,6 +262,7 @@ export class OwnerItems {
         }
       });
     }
+    await this.aloneItems(asks);
     for (const row of await this.openRows(asks, WATCH_ASK_PREFIX)) {
       await this.each('a watch item could not be settled', row.id, async () => {
         const full = await asks.show(row.id);
@@ -282,11 +304,70 @@ export class OwnerItems {
           const told = await this.tellAll(
             how === 'withdrawn' ? [creator] : [now.lead, creator],
             `loops.watch-closed:${card.task}:${card.digest}:${String(card.time)}`,
-            watchClosedWords(card.task, how),
+            watchClosedWords(card.task, how, now.alone),
           );
           if (!told) return;
         }
-        await this.close(asks, row, { reason: how }, 'closed-watch');
+        await this.close(
+          asks,
+          row,
+          how === 'superseded' ? { reason: how, note: watchChangedWords() } : { reason: how },
+          'closed-watch',
+        );
+      });
+    }
+  }
+
+  /** Whether the owner refused this watch's question ("Not needed" or a dismissed item): a watch he turned away never starts by itself. */
+  private async refused(asks: ItemsAsks, watch: WatchFacts): Promise<boolean> {
+    for (let time = 1; ; time += 1) {
+      const known = await this.known(asks, watchAskKey(watch.task, watch.digest, time));
+      if (known === 'dismissed') {
+        await this.deps.watches.turnedAway(watch.task);
+        return true;
+      }
+      if (known === 'none' || time >= MAX_ASKED) return false;
+    }
+  }
+
+  /**
+   * THE QUIET LINE (point 176): one notice per start of a watch its ferret started for itself, with Stop on its card. It asks nothing. It closes when that
+   * start is over (stopped, ended, or the yes was taken back and the owner is asked instead).
+   */
+  private async aloneItems(asks: ItemsAsks): Promise<void> {
+    const alone = await this.deps.watches.startedAlone();
+    for (const watch of alone) {
+      await this.each('a watch notice could not be raised', watch.task, async () => {
+        const key = aloneAskKey(watch.task, watch.generation);
+        if ((await this.known(asks, key)) !== 'none') return;
+        const task = await this.deps.board.hold(watch.task);
+        await asks.raise(
+          {
+            kind: 'notice',
+            title: aloneItemTitle(task?.title),
+            why: aloneItemWhy(),
+            context: aloneItemContext({ everySec: watch.everySec, until: watch.until, github: watch.github }),
+            urgency: 0,
+            about: { kind: 'task', ref: watch.task },
+            raisedBy: 'daemon',
+          } satisfies RaiseInput,
+          { requestId: requestIdOf('raise', key), raiseKey: key },
+        );
+      });
+    }
+    const still = new Set(alone.map(watch => aloneAskKey(watch.task, watch.generation)));
+    for (const row of await this.openRows(asks, ALONE_ASK_PREFIX)) {
+      await this.each('a watch notice could not be settled', row.id, async () => {
+        const full = await asks.show(row.id);
+        if (full?.raiseKey === undefined || still.has(full.raiseKey)) return;
+        const card = loopsAskCardOf(full.raiseKey);
+        const now = card?.kind === 'alone' ? await this.deps.watches.read(card.task) : undefined;
+        await this.close(
+          asks,
+          row,
+          { reason: 'withdrawn', note: now?.state === 'stopped' ? aloneOverWords() : undefined },
+          'closed-watch',
+        );
       });
     }
   }

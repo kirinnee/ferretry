@@ -7,34 +7,44 @@
  * claim discovery ended, only record how it ended.
  */
 import { z } from 'zod';
-import { LoopAnswerSchema } from './loops-file.ts';
-import { CardResponseSchema } from './wire.ts';
+import { CardResponseSchema, MAX_TASK_BRIEF_LENGTH } from './wire.ts';
 import { CardTitleSchema } from './card-vocabulary.ts';
 import { AskIdTextSchema as AskIdSchema, CardRefSchema } from './refs.ts';
-import { MAX_WORK_SPEC_BYTES, specBytes } from './work-wire.ts';
+import { MAX_ANSWER_LENGTH, MAX_NEXT_CHANGE, MAX_NEXT_TASKS, MAX_WORK_SPEC_BYTES, specBytes } from './work-wire.ts';
 import { APPROVERS } from './work/approval.ts';
 import { WORK_REASON_MAX, WorkReasonSchema } from './work-events.ts';
 import { AssumptionSchema, DiscoveryOutcomeSchema, MAX_ASSUMPTIONS } from './work/discovery.ts';
 import { CardStageSchema } from './work/phases.ts';
-import { TRIAGE_ROUTES, TriageRecordSchema } from './work/triage.ts';
+import { GivenTriageSchema, TRIAGE_ROUTES } from './work/triage.ts';
+import { TypedKindSchema, WorkSizeSchema } from './work/kinds.ts';
+
+/** What a triage with a loop answer is refused with. */
+const LOOP_GONE =
+  'a task knows no loop any more, so nothing was triaged: send the triage again without "loop". For a loop, start one: fy round start';
 
 /** `fy task triage`: the record, whole. The six clarity answers are fixed questions, so a record is never half-given. */
-export const WorkTriageRequestSchema = z
-  .strictObject({
-    triage: TriageRecordSchema.optional(),
-    /** Loop or no loop (`loops-file.ts`): a make task is triaged with it while Loops is live; the daemon says what is missing. Alone (no record) it is `fy task loop`: the answer of a make task that is past triage. */
-    loop: LoopAnswerSchema.optional(),
-    /** A name for the task, with its record. The daemon takes it only while the title is still the one it cut from the wish itself. */
-    title: CardTitleSchema.optional(),
-  })
-  .refine(request => request.triage !== undefined || request.loop !== undefined, {
-    message: 'a triage request carries the triage record, the loop answer, or both',
-  })
-  .refine(request => request.title === undefined || request.triage !== undefined, {
-    message: 'a title goes with the triage record',
-  });
+export const WorkTriageRequestSchema = z.strictObject({
+  /** The answers as they were typed: what they mean together is judged by the daemon, on the task (`daemon/lib/work/triage-given.ts`), never by the schema that reads every stored task. */
+  triage: GivenTriageSchema,
+  /** Why the risk is less than the triage of the wish said, for a task that came out of a Discovery. */
+  lessRisk: WorkReasonSchema.optional(),
+  /** The open topic of the ferret's own that the task is put on; only while it stands on none. */
+  topic: AskIdSchema.optional(),
+  /** A name for the task, with its record. The daemon takes it only while the title is still the one it cut from the wish itself. */
+  title: CardTitleSchema.optional(),
+  /** The old loop answer: whoever still sends it (a tool, an app page from before an update) is told, and nothing of the triage is taken. */
+  loop: z.never({ error: LOOP_GONE }).optional(),
+});
 export type WorkTriageRequest = z.infer<typeof WorkTriageRequestSchema>;
 export type WorkTriageRequestInput = z.input<typeof WorkTriageRequestSchema>;
+
+/** `fy task triage --new` (`POST /v1/board/triage`): the task is made from the owner's own words and triaged in one step. */
+export const WorkTriageNewRequestSchema = WorkTriageRequestSchema.omit({ lessRisk: true, loop: true }).extend({
+  /** The words of the wish, as they stand in a message of the owner's; absent: the newest message that asks for something. */
+  ask: z.string().trim().min(1).max(MAX_TASK_BRIEF_LENGTH).optional(),
+});
+export type WorkTriageNewRequest = z.infer<typeof WorkTriageNewRequestSchema>;
+export type WorkTriageNewRequestInput = z.input<typeof WorkTriageNewRequestSchema>;
 
 /**
  * What discovery found, recorded on the task while it stands in `discovery`: assumptions it settled (by their text) and
@@ -62,6 +72,34 @@ export const WorkStageRequestSchema = z.strictObject({
 });
 export type WorkStageRequest = z.infer<typeof WorkStageRequestSchema>;
 export type WorkStageRequestInput = z.input<typeof WorkStageRequestSchema>;
+
+/** One next task of a Discovery, as it is asked for: what it is, its name, and the one line that says what it changes. */
+export const NextTaskSchema = z.strictObject({
+  kind: TypedKindSchema,
+  title: CardTitleSchema,
+  change: z.string().trim().min(1).max(MAX_NEXT_CHANGE),
+});
+export type NextTask = z.infer<typeof NextTaskSchema>;
+
+/** `POST /v1/board/tasks/:taskId/answer` (`fy task answer`): what the Discovery found and the tasks that come out of it, in one write. */
+export const WorkAnswerRequestSchema = z
+  .strictObject({
+    answer: z.string().trim().min(1).max(MAX_ANSWER_LENGTH).optional(),
+    next: z.array(NextTaskSchema).max(MAX_NEXT_TASKS).default([]),
+  })
+  .refine(request => request.answer !== undefined || request.next.length > 0, {
+    message: 'say what was found (answer), name a next task (next), or both',
+  });
+export type WorkAnswerRequest = z.infer<typeof WorkAnswerRequestSchema>;
+export type WorkAnswerRequestInput = z.input<typeof WorkAnswerRequestSchema>;
+
+/** `POST /v1/board/tasks/:taskId/unknown` (`fy task unknown`): something unknown came up on the way: a Discovery under the task, and the task waits for it. */
+export const WorkUnknownRequestSchema = z.strictObject({
+  question: z.string().trim().min(1).max(1_000),
+  size: WorkSizeSchema.default('small'),
+});
+export type WorkUnknownRequest = z.infer<typeof WorkUnknownRequestSchema>;
+export type WorkUnknownRequestInput = z.input<typeof WorkUnknownRequestSchema>;
 
 /** What the owner can choose on a stop the rounds made (the Loops item's three buttons). Split is not offered. */
 export const WORK_HOLD_CHOICES = ['more-rounds', 'new-spec', 'drop'] as const;
@@ -96,15 +134,12 @@ export type OpenWorkWire = z.infer<typeof OpenWorkWireSchema>;
 export const WorkMoveResponseSchema = CardResponseSchema.extend({
   route: z.enum(TRIAGE_ROUTES).optional(),
   made: z.array(CardRefSchema).default([]),
-  /**
-   * Only beside a "no loop": rounds of the task still run, or (just after a start) the Board does not know yet. The Board ends none itself, so
-   * whoever gave the answer is told how.
-   */
-  rounds: z.enum(['running', 'not-known']).optional(),
   /** A make task's open-work list, asked for by its triage: the tasks its plan must say how it fits (`## Fits with the open work`). */
   openWork: OpenWorkWireSchema.optional(),
   /** What the ferret that wrote does now, as one sentence with its command: said only when the answer alone would leave it to guess. */
   next: z.string().min(1).optional(),
+  /** It was at work as a tiny task and this triage says more: it stands at triage again, and what was changed stays. */
+  grew: z.literal(true).optional(),
 });
 export type WorkMoveResponse = z.infer<typeof WorkMoveResponseSchema>;
 

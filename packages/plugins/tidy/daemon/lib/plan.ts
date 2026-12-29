@@ -5,7 +5,7 @@
  * Pure. The service gathers the facts; this decides, so a dry run, the real run and the tests share one rule and
  * nothing here can write.
  *
- * A task is dropped only when it is the ferret's own errand on a board nobody switched on: the task is the ferret's
+ * A task is dropped only when it is the ferret's own errand on a board that is off: the task is the ferret's
  * (owner or assignee), still open, asked by an agent, on a board that is off, assigned to no other live ferret and not
  * waiting at a gate on the owner. An ask is closed only when it is the ferret's own, raised by it, and only tracks
  * work; anything that asks the owner something is listed and left.

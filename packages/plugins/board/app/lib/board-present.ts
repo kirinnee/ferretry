@@ -12,9 +12,17 @@
  */
 
 import { livePrs } from '../../contract/pr-selection.ts';
-import { type TaskView, formatTaskRef, type LaneCategory, type PrLink, type WorkBadge } from '../../contract/index.ts';
+import {
+  type TaskView,
+  formatTaskRef,
+  kindWord,
+  type LaneCategory,
+  type PrLink,
+  type WorkBadge,
+} from '../../contract/index.ts';
 import { displayCallsign } from './callsign.ts';
-import { BADGE_TEXT, STAGE_LABEL, WORK_KIND_HINT, WORK_KIND_LABEL } from './board-work-lanes.ts';
+import { BADGE_TEXT, STAGE_LABEL, WORK_KIND_HINT } from './board-work-lanes.ts';
+import { goesOnWords } from './discovery-links.ts';
 
 /** How a segment is coloured; `quiet` is the plain meta text. */
 type BoardTone = 'quiet' | 'ok' | 'warn' | 'err' | 'pend' | 'accent';
@@ -39,7 +47,6 @@ export type BoardIconName =
 export interface BoardSegment {
   /** Stable per kind, so a test and a style can name one. */
   readonly key:
-    | 'ref'
     | 'kind'
     | 'stage'
     | `badge-${Exclude<WorkBadge, 'blocked'>}`
@@ -219,40 +226,38 @@ export interface SegmentContext {
   readonly machine: string | null;
 }
 
-/** The meta line of a task, in priority order: when the row is too narrow the task drops whole items from the right. */
+/** The meta line of a task, in priority order: when the row is too narrow the task drops whole items from the right. Its number is not one of them: every face draws that beside the title. */
 export const taskSegments = (task: TaskView, context: SegmentContext): readonly BoardSegment[] => {
-  const segments: BoardSegment[] = [
-    {
-      key: 'ref',
-      text: formatTaskRef({ id: task.id }),
-      icon: null,
-      tone: 'quiet',
-      title: `${task.kind} ${formatTaskRef({ id: task.id })}`,
-      optional: false,
-    },
-    activitySegment(task, context.category, context.now),
-  ];
+  const segments: BoardSegment[] = [activitySegment(task, context.category, context.now)];
   // A Work task says what it IS and where it stands; then the badges it wears, so a narrow row drops the rest first.
   const work = task.work;
   const worn: BoardSegment[] = [];
   if (work !== undefined) {
+    const kind = kindWord(work.kind);
+    const goesOn = goesOnWords(task);
+    const stage = goesOn ?? STAGE_LABEL[work.stage];
     worn.push(
       {
         key: 'kind',
-        text: WORK_KIND_LABEL[work.kind],
+        text: kind,
         icon: null,
         tone: 'accent',
         title: WORK_KIND_HINT[work.kind],
         optional: false,
       },
-      {
-        key: 'stage',
-        text: STAGE_LABEL[work.stage],
-        icon: null,
-        tone: 'quiet',
-        title: `Stage: ${STAGE_LABEL[work.stage]}`,
-        optional: false,
-      },
+      // A Discovery at the stage of that name says the word once.
+      ...(stage === kind.toLowerCase()
+        ? []
+        : [
+            {
+              key: 'stage',
+              text: stage,
+              icon: null,
+              tone: 'quiet',
+              title: goesOn ?? `Stage: ${stage}`,
+              optional: false,
+            } as const,
+          ]),
     );
   }
   for (const badge of task.badges ?? []) {
@@ -263,8 +268,8 @@ export const taskSegments = (task: TaskView, context: SegmentContext): readonly 
   // In a lane waiting to be tested the activity only repeats the lane, so whether there are test steps comes first
   // there: a narrow column drops items from the right, and this is the one the lead needs to see.
   const test = testSegment(task, context.category);
-  if (test !== null) segments.splice(context.category === 'verify' ? 1 : 2, 0, test);
-  segments.splice(1, 0, ...worn);
+  if (test !== null) segments.splice(context.category === 'verify' ? 0 : 1, 0, test);
+  segments.unshift(...worn);
   const pr = prSegment(livePrs(task));
   if (pr !== null) segments.push(pr);
   if (task.blockedBy.length > 0) {

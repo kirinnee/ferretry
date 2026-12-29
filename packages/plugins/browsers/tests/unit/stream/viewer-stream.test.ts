@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { ORDINARY_PICTURE_MS } from '../../../daemon/stream/picture-pace.ts';
 import { assembleBrowserStream, EMPTY_BROWSER_STREAM_ASSEMBLY } from '../../../contract/wire/stream.ts';
 import { readPictureLayout } from '../../../contract/wire/picture-layout.ts';
 import type { BrowserInputEvent, BrowserScreencastFrame } from '../../../contract/wire/browser.ts';
@@ -73,7 +74,7 @@ class FakeDownstream implements ViewerDownstream {
   buffered = 0;
   throwOnSend = false;
 
-  send(envelope: string | Uint8Array): number | void {
+  send(envelope: string | Uint8Array, _permit?: () => boolean): number | void {
     if (this.throwOnSend) throw new Error('socket is gone');
     if (typeof envelope === 'string') this.texts.push({ text: envelope, after: this.sent.length });
     else this.sent.push(envelope);
@@ -98,12 +99,15 @@ class FakeHost implements BrowserViewerHost {
   failNextDispatch = false;
   onFrame?: (frame: BrowserScreencastFrame) => void;
   onTerminal?: (signal: ViewerTerminalSignal) => void;
-  onPictureStopped?: (pageId: string) => void;
+  onPictureStopped?: (pageId: string, document?: number) => void;
+  /** Set by a row that wants to hear the pace the cast should keep. */
+  pictureMode?: (sessionId: string, viewerId: string, castMs: number, crisp: boolean) => void;
   /** Emitted during the attach round trip, before the stream object exists. */
   early?: {
     readonly frame?: BrowserScreencastFrame;
     readonly terminal?: ViewerTerminalSignal;
     readonly stopped?: string;
+    readonly document?: number;
   };
   /** The viewer id this host minted on attach, and the one each input was dispatched for. */
   readonly minted = 'minted-viewer-1';
@@ -112,16 +116,19 @@ class FakeHost implements BrowserViewerHost {
   readonly dispatchedFor: (string | undefined)[] = [];
   /** The size of the picture each input said it was made over (`undefined` when it named none). */
   readonly dispatchedLayout: ({ readonly width: number; readonly height: number } | undefined)[] = [];
+  /** The number of the document that picture showed (`undefined` when it named none). */
+  readonly dispatchedDocument: (number | undefined)[] = [];
 
   attachViewer(
     _sessionId: string,
     onFrame: (frame: BrowserScreencastFrame) => void,
     onTerminal: (signal: ViewerTerminalSignal) => void,
-    onPictureStopped?: (pageId: string) => void,
+    onPictureStopped?: (pageId: string, document?: number) => void,
   ): Promise<ViewerAttachment> {
     this.onPictureStopped = onPictureStopped;
     this.onFrame = onFrame;
     this.onTerminal = onTerminal;
+    if (this.early?.document !== undefined) onPictureStopped?.('page-1', this.early.document);
     if (this.early?.frame) onFrame(this.early.frame);
     if (this.early?.stopped !== undefined) onPictureStopped?.(this.early.stopped);
     if (this.early?.terminal) onTerminal(this.early.terminal);
@@ -139,10 +146,12 @@ class FakeHost implements BrowserViewerHost {
     viewerId: string,
     page?: string,
     layout?: { readonly width: number; readonly height: number },
+    document?: number,
   ): Promise<void> {
     this.dispatchedAs.push(viewerId);
     this.dispatchedFor.push(page);
     this.dispatchedLayout.push(layout);
+    this.dispatchedDocument.push(document);
     if (this.failNextDispatch) {
       this.failNextDispatch = false;
       return Promise.reject(new Error('page detached'));
@@ -173,6 +182,226 @@ async function connect(overrides: { readonly host?: FakeHost; readonly options?:
   const stream = await BrowserViewerStream.connect(host, 'session-1', downstream, clock, overrides.options);
   return { host, downstream, clock, stream };
 }
+
+describe('browser viewer stream — the picture a device asks for', () => {
+  it('should take the message as a choice, never as input, and tell the host the pace the cast should keep', async () => {
+    // Arrange
+    const host = new FakeHost();
+    const asked: number[] = [];
+    host.pictureMode = (_session, viewerId, castMs) => {
+      should(viewerId).equal(host.minted);
+      asked.push(castMs);
+    };
+    const { stream } = await connect({ host });
+
+    // Act
+    stream.fromClient('{"picture":"smooth","fps":30}');
+    await stream.settled;
+
+    // Assert
+    should(host.dispatched).have.length(0);
+    should(asked).deepEqual([34]);
+  });
+
+  it('should hold a second picture of a Save data viewer for 200 ms and send only the newest then; nobody else is held', async () => {
+    // Arrange
+    const { host, downstream, clock, stream } = await connect();
+    stream.fromClient('{"picture":"save","fps":5}');
+    host.onFrame?.(frame({ dataBase64: btoa('first') }));
+    should(downstream.sent).have.length(1);
+
+    // Act
+    clock.advance(10);
+    host.onFrame?.(frame({ dataBase64: btoa('second') }));
+    host.onFrame?.(frame({ dataBase64: btoa('third') }));
+    should(downstream.sent).have.length(1);
+    clock.advance(200);
+
+    // Assert
+    should(downstream.sent).have.length(2);
+    should(jpegTextOf(envelopesIn(downstream.sent)[1])).equal('third');
+  });
+
+  it('should slow a viewer whose transport dropped a picture to 5 a second, then go back after two quiet seconds', async () => {
+    // Arrange
+    const { host, downstream, clock, stream } = await connect();
+    stream.fromClient('{"picture":"smooth","fps":30}');
+    downstream.result = 0;
+    host.onFrame?.(frame({ dataBase64: btoa('lost') }));
+    downstream.result = undefined;
+
+    // Act: the dropped picture is retried at the slow pace, not at 34 ms
+    clock.advance(20);
+    const before = downstream.sent.length;
+    clock.advance(200);
+
+    // Assert
+    should(downstream.sent.length).be.aboveOrEqual(before);
+    clock.advance(2_000);
+    host.onFrame?.(frame({ dataBase64: btoa('fast-again-1') }));
+    const count = downstream.sent.length;
+    clock.advance(40);
+    host.onFrame?.(frame({ dataBase64: btoa('fast-again-2') }));
+    should(downstream.sent.length).be.above(count);
+  });
+
+  it('should tell the host again when the way falls behind and when it comes back, and say nothing twice', async () => {
+    // Arrange
+    const { host, downstream, clock, stream } = await connect();
+    const asked: number[] = [];
+    host.pictureMode = (_session, _viewer, castMs) => {
+      asked.push(castMs);
+    };
+    stream.fromClient('{"picture":"smooth","fps":30}');
+    stream.fromClient('{"picture":"smooth","fps":30}');
+    should(asked).deepEqual([34]);
+
+    // Act — the transport drops a picture: this viewer is behind
+    downstream.result = 0;
+    host.onFrame?.(frame({ dataBase64: btoa('lost') }));
+    downstream.result = undefined;
+
+    // Assert — the cast is asked to slow down once
+    should(asked).deepEqual([34, 200]);
+
+    // Act — two quiet seconds, then the next picture
+    clock.advance(2_500);
+    host.onFrame?.(frame({ dataBase64: btoa('again') }));
+
+    // Assert — and told that it may go quick again, once
+    should(asked).deepEqual([34, 200, 34]);
+    host.onFrame?.(frame({ dataBase64: btoa('and-again') }));
+    should(asked).deepEqual([34, 200, 34]);
+  });
+
+  it('should tell the host that a viewer wishes crisp pictures in motion, take it back when the way falls behind, and ask again only after ten quiet seconds', async () => {
+    // Arrange
+    const { host, downstream, clock, stream } = await connect();
+    const asked: unknown[] = [];
+    host.pictureMode = (_session, _viewer, castMs, crisp) => {
+      asked.push([castMs, crisp]);
+    };
+    stream.fromClient('{"picture":"sharp","fps":15,"crisp":true}');
+    should(asked).deepEqual([[67, true]]);
+
+    // Act — the transport drops a picture; then two quiet seconds; then ten
+    downstream.result = 0;
+    host.onFrame?.(frame({ dataBase64: btoa('lost') }));
+    downstream.result = undefined;
+    clock.advance(2_500);
+    host.onFrame?.(frame({ dataBase64: btoa('again') }));
+    clock.advance(8_000);
+    host.onFrame?.(frame({ dataBase64: btoa('and-again') }));
+
+    // Assert
+    should(asked).deepEqual([
+      [67, true],
+      [200, false],
+      [67, false],
+      [67, true],
+    ]);
+  });
+
+  it('should tell the host a viewer is behind when bytes held a picture for 200 ms, never for a shorter hold', async () => {
+    // Arrange
+    const { host, downstream, clock, stream } = await connect();
+    const asked: number[] = [];
+    host.pictureMode = (_session, _viewer, castMs) => {
+      asked.push(castMs);
+    };
+    stream.fromClient('{"picture":"smooth","fps":30}');
+    downstream.buffered = 1_000;
+
+    // Act — held for less than 200 ms, then for 200 ms
+    host.onFrame?.(frame({ dataBase64: btoa('held') }));
+    clock.advance(100);
+    should(asked).deepEqual([34]);
+    clock.advance(150);
+
+    // Assert
+    should(asked).deepEqual([34, 200]);
+  });
+
+  it('should drop a choice with an unknown mode: no input, and the stream stays open', async () => {
+    // Arrange
+    const { host, stream } = await connect();
+
+    // Act
+    stream.fromClient('{"picture":"turbo"}');
+    await stream.settled;
+
+    // Assert
+    should(host.dispatched).have.length(0);
+    should(stream.finished).equal(false);
+  });
+
+  it('should NOT call a viewer behind for bytes held 80 ms after each picture: more than 10 a second still go', async () => {
+    // Arrange
+    const { host, downstream, clock, stream } = await connect();
+    stream.fromClient('{"picture":"smooth","fps":30}');
+    let lastSend = -1_000;
+    const send = downstream.send.bind(downstream);
+    downstream.send = (chunk, permit) => {
+      lastSend = clock.now();
+      return send(chunk, permit);
+    };
+
+    // Act: a new picture every 16 ms for a second, the transport holding bytes for 80 ms after each one
+    for (let step = 0; step < 63; step += 1) {
+      downstream.buffered = clock.now() - lastSend < 80 ? 1_000 : 0;
+      host.onFrame?.(frame({ dataBase64: btoa(`picture-${step}`) }));
+      clock.advance(16);
+    }
+
+    // Assert
+    should(downstream.sent.length).be.aboveOrEqual(10);
+  });
+
+  it('should forget how long a picture waited for the way when that picture goes away unsent: the next one starts afresh', async () => {
+    // Arrange
+    const { host, downstream, clock, stream } = await connect();
+    stream.fromClient('{"picture":"smooth","fps":30}');
+    host.onFrame?.(frame({ dataBase64: btoa('a') }));
+    downstream.buffered = 1_000;
+    host.onFrame?.(frame({ dataBase64: btoa('b') }));
+    clock.advance(150);
+
+    // Act: the waiting picture goes (the page stopped), then a short hold of the next page
+    host.onPictureStopped?.('page-1');
+    clock.advance(100);
+    host.onFrame?.(frame({ dataBase64: btoa('c') }));
+    downstream.buffered = 0;
+    clock.advance(20);
+    host.onFrame?.(frame({ dataBase64: btoa('d') }));
+    clock.advance(40);
+
+    // Assert: a, c and d went; d was not slowed to 5 a second by the old wait
+    should(downstream.sent).have.length(3);
+  });
+
+  it('should call a viewer behind when a picture waited 200 ms or more for the way: then 5 a second at most', async () => {
+    // Arrange
+    const { host, downstream, clock, stream } = await connect();
+    stream.fromClient('{"picture":"smooth","fps":30}');
+    let lastSend = -1_000;
+    const send = downstream.send.bind(downstream);
+    downstream.send = (chunk, permit) => {
+      lastSend = clock.now();
+      return send(chunk, permit);
+    };
+
+    // Act: the transport holds bytes for 500 ms after each picture
+    for (let step = 0; step < 125; step += 1) {
+      downstream.buffered = clock.now() - lastSend < 500 ? 1_000 : 0;
+      host.onFrame?.(frame({ dataBase64: btoa(`picture-${step}`) }));
+      clock.advance(16);
+    }
+
+    // Assert: about two seconds went by; the way, not the pace, is what limits it
+    should(downstream.sent.length).be.belowOrEqual(5);
+    should(downstream.sent.length).be.aboveOrEqual(2);
+  });
+});
 
 describe('browser viewer stream — downstream frames', () => {
   it('should send a small frame as one chunk carrying one page-id envelope', async () => {
@@ -215,8 +444,10 @@ describe('browser viewer stream — downstream frames', () => {
   });
 
   it('should say that the picture stopped, and send the picture that ends it although it is the one shown before', async () => {
-    const { host, downstream } = await connect();
+    const { host, downstream, clock } = await connect();
     host.onFrame?.(frame());
+    // The viewer asked for nothing: it is held to the ordinary 15 a second, so the next picture comes a whole interval later.
+    clock.advance(ORDINARY_PICTURE_MS);
 
     // Act
     host.onPictureStopped?.('page-1');
@@ -258,6 +489,37 @@ describe('browser viewer stream — downstream frames', () => {
     // Assert: the one dropped try and no other, or the message would cover a live picture.
     should(downstream.texts).have.length(1);
     should(downstream.sent).have.length(1);
+    should(clock.armed).be.false();
+  });
+
+  it('should say the number of a new document before any picture of it, also over a transport that dropped the word at first', async () => {
+    const { host, downstream, clock } = await connect();
+    host.onFrame?.(frame());
+    clock.advance(ORDINARY_PICTURE_MS);
+    downstream.result = 0;
+
+    // Act: the word is dropped once, and its picture is there before the retry.
+    host.onPictureStopped?.('page-1', 7);
+    host.onFrame?.(frame());
+    downstream.result = undefined;
+    clock.advance(16);
+
+    // Assert
+    const said = '{"pictureStopped":"page-1","document":7}';
+    should(downstream.texts.map(each => each.text).at(-1)).equal(said);
+    should(downstream.texts.at(-1)?.after).equal(1);
+    should(downstream.sent).have.length(2);
+    host.onPictureStopped?.('page-1');
+    should(downstream.texts.map(each => each.text).at(-1)).equal('{"pictureStopped":"page-1"}');
+  });
+
+  it('should say the number again when the transport dropped it and nothing else is waiting', async () => {
+    const { host, downstream, clock } = await connect();
+    downstream.result = 0;
+    host.onPictureStopped?.('page-1', 7);
+    downstream.result = undefined;
+    clock.advance(16);
+    should(downstream.texts).have.length(2);
     should(clock.armed).be.false();
   });
 
@@ -331,11 +593,12 @@ describe('browser viewer stream — downstream frames', () => {
 
   it('R553 should not send a frame identical to the last one the transport accepted', async () => {
     // Arrange
-    const { host, downstream } = await connect();
+    const { host, downstream, clock } = await connect();
     host.onFrame?.(frame());
 
-    // Act: the same pixels for the same page, then a change.
+    // Act: the same pixels for the same page, then a change (a whole ordinary interval after the first).
     host.onFrame?.(frame());
+    clock.advance(ORDINARY_PICTURE_MS);
     host.onFrame?.(frame({ dataBase64: btoa('changed') }));
 
     // Assert
@@ -377,7 +640,7 @@ describe('browser viewer stream — downstream frames', () => {
     should(envelopesIn(downstream.sent)).have.length(0);
 
     // Act
-    clock.advance(16);
+    clock.advance(ORDINARY_PICTURE_MS);
 
     // Assert
     should(envelopesIn(downstream.sent).map(jpegTextOf)).eql([pixels]);
@@ -412,7 +675,7 @@ describe('browser viewer stream — downstream frames', () => {
 
     // Act
     downstream.result = undefined;
-    clock.advance(16);
+    clock.advance(ORDINARY_PICTURE_MS);
 
     // Assert
     should(downstream.sent).have.length(2);
@@ -520,21 +783,87 @@ describe('browser viewer stream — upstream input', () => {
     should(downstream.closes).deepEqual([]);
   });
 
+  it('should send a scroll that waits as one with all that came meanwhile, and let nothing pass a press', async () => {
+    // Arrange — the page takes its time over the first
+    const { host, stream } = await connect();
+    const wheel = (deltaY: number) => message({ kind: 'mouse', type: 'mouseWheel', x: 5, y: 6, deltaX: 0, deltaY });
+    const press = message({
+      kind: 'mouse',
+      type: 'mousePressed',
+      x: 5,
+      y: 6,
+      button: 'left',
+      buttons: 1,
+      clickCount: 1,
+    });
+    stream.fromClient(wheel(1));
+    const first = Promise.withResolvers<void>();
+    const send = host.dispatchHumanInput.bind(host);
+    let held = true;
+    host.dispatchHumanInput = async (...args) => {
+      await send(...args);
+      if (held) await first.promise;
+    };
+    await Promise.resolve();
+    await Promise.resolve();
+    should(host.dispatched).have.length(1);
+
+    // Act
+    for (const deltaY of [2, 4, 8]) stream.fromClient(wheel(deltaY));
+    stream.fromClient(press);
+    for (const deltaY of [16, 32]) stream.fromClient(wheel(deltaY));
+    held = false;
+    first.resolve();
+    await stream.settled;
+
+    // Assert
+    const sent = host.dispatched.map(input => (input.kind === 'mouse' ? [input.type, input.deltaY] : input));
+    should(sent).deepEqual([
+      ['mouseWheel', 1],
+      ['mouseWheel', 14],
+      ['mousePressed', 0],
+      ['mouseWheel', 48],
+    ]);
+  });
+
   it('should hand the host the size of the picture a pointer input was made over, and nothing when it names none or nonsense', async () => {
     // Arrange
     const { host, stream } = await connect();
     const over = (layout: unknown) => message({ ...mouseMove, layout });
 
     // Act
-    stream.fromClient(over({ width: 390, height: 844 }));
-    stream.fromClient(message(mouseMove));
-    stream.fromClient(over({ width: '390', height: 844 }));
-    stream.fromClient(over({ width: 0, height: 844 }));
-    await stream.settled;
+    const all = [{ width: 390, height: 844 }, undefined, { width: '390', height: 844 }, { width: 0, height: 844 }];
+    for (const layout of all) {
+      stream.fromClient(over(layout));
+      await stream.settled;
+    }
 
     // Assert
     should(host.dispatchedLayout).deepEqual([{ width: 390, height: 844 }, undefined, undefined, undefined]);
     should(host.dispatched).have.length(4);
+  });
+
+  it('should hand the host the number of the document an input was made over, and nothing when it names none or nonsense', async () => {
+    const { host, stream } = await connect();
+    for (const document of [7, undefined, '7', 7.5]) {
+      stream.fromClient(message({ kind: 'insertText', text: 'a', document }));
+      await stream.settled;
+    }
+    should(host.dispatchedDocument).deepEqual([7, undefined, undefined, undefined]);
+    should(host.dispatched).have.length(4);
+  });
+
+  it('should tell a viewer who joins which document the page holds, and only then show it', async () => {
+    for (const early of [
+      { document: 7, frame: frame() },
+      { document: 7, stopped: 'page-1' },
+    ]) {
+      const host = new FakeHost();
+      host.early = early;
+      const { downstream } = await connect({ host });
+      should(downstream.texts[0]).deepEqual({ text: '{"pictureStopped":"page-1","document":7}', after: 0 });
+      should([downstream.texts.length, downstream.sent.length]).deepEqual('frame' in early ? [1, 1] : [2, 0]);
+    }
   });
 
   it('B1 should be the viewer the host minted on attach, and type as that viewer alone', async () => {

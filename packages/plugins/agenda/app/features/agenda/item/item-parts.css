@@ -21,6 +21,28 @@
   gap: var(--gap-md);
   min-width: 0;
 }
+/* Overview, To do and More: kept behind another tab, with what is half filled in them. */
+.fy-item__part {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.fy-item__part[hidden] {
+  display: none;
+}
+/* The answers under an item's own copy of a spec: in sight while it is read. */
+.fy-item__foot {
+  position: sticky;
+  z-index: 1;
+  bottom: calc(var(--fy-doc-under, 0px) * -1);
+  padding-block: var(--gap-sm);
+  border-top: var(--divider-width) solid var(--divider-color);
+  background: var(--surface);
+}
+.fy-item__foot:empty {
+  display: none;
+}
 /* A page of a topic (Topics' panel) stands in the item's own column: the slot's two boxes are no boxes. */
 .fy-item__panel > .fy-slot[data-slot='agenda.item-topic-page'],
 .fy-item__panel > .fy-slot[data-slot='agenda.item-topic-page'] > .fy-panel {
@@ -133,13 +155,12 @@
   font-size: var(--text-sm);
   min-width: 0;
 }
-/* A long form. */
+/* A long form. Its sections part by air: a line of their own would run up to the foot's line while the page scrolls, two lines one under the other. */
 .fy-item__section {
   display: flex;
   flex-direction: column;
   gap: var(--gap-sm);
-  padding-top: var(--gap-md);
-  border-top: var(--stroke) solid var(--border-soft);
+  padding-top: var(--gap-lg);
   min-width: 0;
 }
 .fy-item__sectionTitle {
@@ -148,12 +169,10 @@
   font-weight: var(--weight-strong);
   overflow-wrap: anywhere;
 }
+/* No box of its own: the list of choices and the field in it have theirs. */
 .fy-item__answer {
   display: flex;
   flex-direction: column;
-  padding: var(--gap-sm);
-  background: var(--surface-2);
-  border-radius: var(--radius-panel);
 }
 /* Count and the one main button. */
 .fy-item__foot {

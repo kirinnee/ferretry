@@ -5,8 +5,7 @@
  * judges nothing and warns of nothing. Pure and total; the service is `job-result-service.ts`.
  */
 import { clipAtWord } from '@ferretry/core-asks/contract/v2';
-import type { Task, TaskId } from '../../../contract/index.ts';
-import { DONE_PREFIX } from '../board/signal-done.ts';
+import { DONE_PREFIX, formatTaskRef, type Task, type TaskId } from '../../../contract/index.ts';
 import { NOT_COMMITTED } from './not-committed.ts';
 import type { NoRoundsWhy } from './review-gate.ts';
 import { isHisAsk } from './triage-first.ts';
@@ -19,6 +18,8 @@ export interface ResultRecord {
   readonly words: string;
   /** Whether a round passed it: the Board's own mark, never the ferret's word. */
   readonly reviewed: boolean;
+  /** A Discovery: its answer is the result, and the tasks that came out of it are named. No word of a loop or a review: it changed nothing. */
+  readonly answer?: { readonly next: readonly TaskId[] };
   /** Loops is off: the item says no word of a loop or a review. */
   readonly loopsOff?: true;
   /** Set when the OWNER said loop and none could run here: why (the reason the gate gives); the item then says so instead of only "Finished without a loop.". */
@@ -150,13 +151,17 @@ export const plainWords = (words: string, max: number = MAX_WORDS): string => {
 export const resultWords = (record: ResultRecord): { readonly premise: string; readonly context: string } => ({
   premise: [
     ...(record.notCommitted === true ? [NOT_COMMITTED] : []),
-    record.loopsOff === true
-      ? 'It is finished.'
-      : record.reviewed
-        ? 'One other ferret reviewed it.'
-        : record.askedLoopNone === undefined
-          ? 'Finished without a loop.'
-          : `You asked for a loop. None could run: ${NO_LOOP_WHY[record.askedLoopNone]}.`,
+    record.answer !== undefined
+      ? record.answer.next.length === 0
+        ? 'This is what was found.'
+        : `This is what was found. Goes on in ${record.answer.next.map(id => formatTaskRef({ id })).join(', ')}.`
+      : record.loopsOff === true
+        ? 'It is finished.'
+        : record.reviewed
+          ? 'One other ferret reviewed it.'
+          : record.askedLoopNone === undefined
+            ? 'Finished without a loop.'
+            : `You asked for a loop. None could run: ${NO_LOOP_WHY[record.askedLoopNone]}.`,
   ].join(' '),
   // A text with lines goes after an empty line, or its first mark (a heading, a list) would not be one.
   context:

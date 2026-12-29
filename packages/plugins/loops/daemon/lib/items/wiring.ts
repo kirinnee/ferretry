@@ -9,7 +9,6 @@ import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { RoundBoard, RoundFerrets } from '../rounds/ports.ts';
 import type { RunStore } from '../rounds/run-store.ts';
 import type { WatchService } from '../watch/service.ts';
-import { WATCH_APPROVAL_ON_AGENDA } from '../../../contract/watch-approval.ts';
 import { OwnerItems } from './owner-items.ts';
 import { wakeAdapter } from '../rounds/adapters.ts';
 
@@ -24,10 +23,12 @@ export interface OwnerItemsWiring {
 
 export function buildOwnerItems(input: {
   readonly kernel: KernelPorts;
-  readonly watches: Pick<WatchService, 'waiting' | 'facts'>;
+  readonly watches: Pick<WatchService, 'waiting' | 'facts' | 'startedAlone' | 'startAlone' | 'turnedAway'>;
   readonly runs: Pick<RunStore, 'tripped' | 'get'>;
   readonly board: Pick<RoundBoard, 'hold'>;
   readonly ferrets: Pick<RoundFerrets, 'leadStanding'>;
+  /** Whether loops are switched on; off, no item speaks of a stopped loop. Absent: on. */
+  readonly loopsOn?: () => boolean;
   readonly asks: () => AsksApiV2 | undefined;
   readonly conversation: () => ConversationApi | undefined;
 }): OwnerItemsWiring {
@@ -42,6 +43,9 @@ export function buildOwnerItems(input: {
     watches: {
       waiting: async () => await input.watches.waiting(),
       read: async task => await input.watches.facts(task),
+      startedAlone: async () => await input.watches.startedAlone(),
+      startAlone: async task => await input.watches.startAlone(task),
+      turnedAway: async task => await input.watches.turnedAway(task),
     },
     runs: {
       tripped: async () =>
@@ -51,7 +55,7 @@ export function buildOwnerItems(input: {
     board: input.board,
     tell: (ferret, sendId, message) => wake.send(ferret, sendId, message),
     leadStanding: ferret => input.ferrets.leadStanding(ferret),
-    watchApprovalOnAgenda: WATCH_APPROVAL_ON_AGENDA,
+    ...(input.loopsOn === undefined ? {} : { loopsOn: input.loopsOn }),
     warn,
   });
   kernel.jobs.add({

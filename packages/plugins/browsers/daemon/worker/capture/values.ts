@@ -1,13 +1,22 @@
 /** Worker-private masks. No getter: a value can only be remembered or scrubbed out of an answer. */
 export class CaptureValues {
+  private others: CaptureValues | undefined;
   private readonly values = new Set<string>();
   private readonly observed = new Set<string>();
   private readonly native = new Map<string, string>();
+  /** The last values of fields whose document went, each once. */
+  private readonly outlived = new Set<string>();
   private readonly durable = new Set<string>();
   private bytes = 0;
   private failed = false;
   private matcher: RegExp | undefined;
   private marker = '[redacted]';
+
+  /** The same without what stands in card fields: what is hidden from a person too. */
+  get secrets(): CaptureValues {
+    this.others ??= new CaptureValues();
+    return this.others;
+  }
 
   remember(value: string): void {
     if (!value || this.observed.has(value)) return;
@@ -19,7 +28,7 @@ export class CaptureValues {
   /** One last nonempty value per native field, never a history of typing prefixes. */
   observe(key: string, value: string): void {
     if (!value || this.native.get(key) === value) return;
-    if (!this.native.has(key) && this.native.size >= 4096) {
+    if (!this.native.has(key) && this.native.size + this.outlived.size >= 4096) {
       this.failed = true;
       throw new Error('browser native capture masks are full; restart this browser');
     }
@@ -27,8 +36,23 @@ export class CaptureValues {
     this.refresh();
   }
 
+  /** The document of this field went: its place is free, its last value stays masked. */
+  outlive(key: string): void {
+    const value = this.native.get(key);
+    if (value === undefined) return;
+    this.outlived.add(value);
+    this.native.delete(key);
+  }
+
+  /** This field was not what it was taken for: nothing of it stays masked. */
+  forget(key: string): void {
+    if (this.native.delete(key)) this.refresh();
+  }
+
   private variants(value: string): Set<string> {
     const bases = [value, value.replace(/\r\n?/gu, '\n'), value.replace(/[\r\n]/gu, '')];
+    // A card number is typed in groups and sent without them.
+    if (/^\d[\d -]{11,22}$/u.test(value)) bases.push(value.replace(/\D/gu, ''));
     const variants = new Set(
       bases.flatMap(text => [
         text,
@@ -51,7 +75,7 @@ export class CaptureValues {
     this.values.clear();
     this.bytes = 0;
     const variants = new Set(this.durable);
-    for (const value of this.native.values())
+    for (const value of [...this.native.values(), ...this.outlived])
       if (value.length >= 6) for (const variant of this.variants(value)) variants.add(variant);
     for (const variant of variants) {
       if (!variant || this.values.has(variant)) continue;

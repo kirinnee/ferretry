@@ -1,7 +1,7 @@
 /** The watches (E12): their routes, the `fy watch` verbs, the hook Asks reads before it archives a topic, and the event a started watch publishes. */
 import { TopicActivity } from '@ferretry/core-asks/contract/v2';
 import { manifestFragment, route, verb } from '@ferretry/kernel/manifest';
-import { TaskWorkStarted } from '@ferretry/plugin-board/contract';
+import { Course, TaskWorkStarted } from '@ferretry/plugin-board/contract';
 import { configure, configured, READ, STORED, TEXT, use, watched } from '../shared.ts';
 
 export default manifestFragment({
@@ -36,6 +36,16 @@ export default manifestFragment({
       guard: TEXT,
       naturallyIdempotent: 'a stopped watch stays stopped',
     }),
+    // The lead it wakes, or the owner: it only forgets what was told, so the next check that finds something is heard at once.
+    route('POST /v1/watches/:task/heard', {
+      minimum: 'operator',
+      caller: 'any',
+      capability: use,
+      noStore: true,
+      audit: watched,
+      guard: TEXT,
+      naturallyIdempotent: 'what is forgotten stays forgotten',
+    }),
     route('POST /v1/watches/:task/approve', {
       minimum: 'operator',
       caller: 'person',
@@ -65,7 +75,10 @@ export default manifestFragment({
           flag: '--until <instant>',
           help: 'stop after this time (an ISO instant); without it the watch runs until stopped',
         },
-        { flag: '--wake <ferret>', help: 'the ferret that hears it: a name or an id', required: true },
+        {
+          flag: '--wake <ferret>',
+          help: 'the ferret that hears it: a name or an id; without it the lead of the topic the task is on',
+        },
         {
           flag: '--rule <rule>',
           help: 'exit-nonzero | above:N | below:N | contains:TEXT | icontains:TEXT | not-contains:TEXT | inot-contains:TEXT | changed (repeatable)',
@@ -85,6 +98,11 @@ export default manifestFragment({
       args: [{ name: 'task', help: 'the task, for example F12' }],
       options: [{ flag: '--json', help: 'print the protocol payload' }],
     }),
+    verb('watch heard', {
+      summary: 'you cured what a watch told you: hear at once if it comes back (the lead it wakes, or the owner)',
+      args: [{ name: 'task', help: 'the task, for example F12' }],
+      options: [{ flag: '--json', help: 'print the protocol payload' }],
+    }),
     verb('watch approve', {
       summary: "approve exactly the spec you read (the owner's): until then a ferret's watch never runs",
       args: [{ name: 'task', help: 'the task, for example F12' }],
@@ -95,8 +113,9 @@ export default manifestFragment({
     }),
   ],
   hooks: {
-    // The watches that still run are asked of Loops when Asks decides whether to archive a topic (`topic.activity`, key `loops`).
-    takes: [{ hook: TopicActivity, key: 'loops' }],
+    // The watches that still run are asked of Loops when Asks decides whether to archive a topic (`topic.activity`, key `loops`), and by the
+    // Board: a task something is watched for is not over (`board.course`).
+    takes: [{ hook: TopicActivity, key: 'loops' }, { hook: Course }],
   },
   // A watch that starts wakes the topic its task hangs on (the event is Board's own, and Board takes it).
   data: { publishes: [TaskWorkStarted] },

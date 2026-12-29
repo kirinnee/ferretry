@@ -84,9 +84,12 @@ describe('which cards are code cards', () => {
     expect(codeLineParts(matched, 'deploy')).toEqual(['example.test', 'GitHub work', 'deploy']);
   });
 
-  it('falls back to the origin as written when it is not a URL', () => {
-    const odd = codePage({ observed: { ...codePage().observed, origin: 'not a url' } });
-    expect(codeLineParts(odd, 'deploy')).toEqual(['not a url', 'deploy']);
+  it('says that a page without an address does not say its site, never the empty address itself', () => {
+    const seen = codePage().observed;
+    if (seen?.kind !== 'page') throw new Error('a page');
+    const fields = seen.fields.map(field => ({ ...field, frameOrigin: 'null' }));
+    const odd = codePage({ observed: { ...seen, origin: 'null', fields } });
+    expect(codeLineParts(odd, 'deploy')).toEqual(['a page that does not say its site', 'deploy']);
   });
 });
 
@@ -131,10 +134,10 @@ describe('the code card', () => {
     const { mounted, calls } = await card(codePage({ pictured: true }));
     expect(mounted.container.querySelector('[data-input-shot]')).toBeNull();
     expect(calls.filter(call => call.route === SHOT_ROUTE)).toHaveLength(0);
-    await click(q(mounted.container, '[data-input-show-page] button'));
+    await click(q(mounted.container, '[data-input-show-page]'));
     await settle();
     expect(q(mounted.container, '[data-input-shot] img').getAttribute('src')).toContain(PNG);
-    await click(q(mounted.container, '[data-input-show-page] button'));
+    await click(q(mounted.container, '[data-input-show-page]'));
     expect(mounted.container.querySelector('[data-input-shot]')).toBeNull();
   });
 

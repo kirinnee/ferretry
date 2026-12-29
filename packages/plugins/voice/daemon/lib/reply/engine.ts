@@ -1,5 +1,5 @@
 import type { Clock } from '@ferretry/kernel/contract';
-import { minutes, seconds } from '@ferretry/std';
+import { type Duration, seconds } from '@ferretry/std';
 import {
   REPLY_SPEAKER_ID,
   type ReplySpeech,
@@ -22,15 +22,14 @@ import {
   wholeRoles,
 } from '../engine/installer.ts';
 import { detailOf } from '../engine/detail.ts';
+import { IDLE_UNLOAD } from '../engine/stay.ts';
 import { FAST_VOICE, slowVoice } from '../engine/voice-words.ts';
 import type { EnginePathsPort, HttpPort, LetGo, ReplyThread } from '../engine/ports.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { asUnavailable, installNativeFirst, NativeUnavailable, reasonOf, type RuntimeKind } from '../native/install.ts';
 import { MAX_CONSECUTIVE_STOPS, StopLedger, wasStopped } from '../native/stopped.ts';
+import { KeepUp } from './keep-up.ts';
 import { REPLY_FILES, REPLY_LABEL, REPLY_NATIVE_MODEL, REPLY_SHARED_ROLES, type ReplyFile } from './catalog.ts';
-
-/** The voice leaves memory this long after the last use. */
-export const REPLY_IDLE_UNLOAD = minutes(10);
 
 /** How long the native engine is given to let go of its models before its thread is ended regardless. */
 const RELEASE_WAIT = seconds(8);
@@ -42,8 +41,12 @@ export interface ReplyEngineParts {
   readonly http: HttpPort;
   readonly files: EnginePathsPort;
   readonly clock: Pick<Clock, 'after'>;
+  /** How long it stays in memory after a use, asked at each one (`stay.ts`). Absent: {@link IDLE_UNLOAD}. */
+  readonly idle?: () => Duration;
   /** What this machine is called, read at each use (the owner can rename it while the daemon runs). */
   readonly machine: () => string;
+  /** How fast the voice speaks (`replyVoice.speed` of `voice.yaml`), read at each line so a change is heard from the next sentence. Absent: 1.0. */
+  readonly speed?: () => number;
   /** Starts one reply thread. */
   readonly start: (kind: RuntimeKind) => ReplyThread;
   readonly log: {
@@ -91,7 +94,7 @@ interface Loaded {
  * The reply voice (owner decision O2, and what it was measured to need): Kokoro through sherpa-onnx in a worker thread of
  * its own, NATIVE where the machine can run sherpa-onnx's compiled library and WebAssembly where it cannot. It owns what is
  * installed (read from disk, so a restart forgets nothing), the background install, and the thread, started on first use
- * and ended after {@link REPLY_IDLE_UNLOAD} without a call so its memory is freed.
+ * and ended after {@link IDLE_UNLOAD} without a call so its memory is freed.
  *
  * WHICH ENGINE is decided by the files on disk and one thing it learned this run: the native files are complete and have
  * not failed here (native), else the WebAssembly files are complete (WebAssembly). Install tries native first and falls
@@ -141,6 +144,9 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   private readonly stops = new StopLedger();
   /** What an install in flight is fetching, so the progress bar's total follows a fall to WebAssembly. */
   private installKind: RuntimeKind | undefined;
+
+  /** The highest speed this computer makes speech at without holes, measured over the latest lines. */
+  private readonly keepUp = new KeepUp();
 
   constructor(private readonly parts: ReplyEngineParts) {}
 
@@ -270,6 +276,8 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       kind === 'wasm' && this.parts.native?.target !== undefined && this.nativeFailure === undefined
         ? (await missingOf(this.parts.files, this.nativeSet)).reduce((sum, file) => sum + file.bytes, 0) || undefined
         : undefined;
+    const asked = this.parts.speed?.() ?? 1;
+    const keeps = this.keepUp.speedFor(asked);
     return {
       state,
       machine: this.parts.machine(),
@@ -282,6 +290,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         ? { selfTest: this.selfTest }
         : {}),
       ...(kind !== undefined && state === 'ready' ? { runtime: this.noted(this.runtimeOf(kind, upgradable)) } : {}),
+      ...(state === 'ready' && keeps < asked ? { keepsUpTo: keeps } : {}),
     };
   }
 
@@ -513,7 +522,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       if (kind === 'native') asUnavailable(error);
       throw error;
     } finally {
-      await this.unload();
+      await this.unload('tested');
     }
   }
 
@@ -548,21 +557,33 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   async speak(text: string): Promise<ReplySpeech> {
     const loaded = await this.ensureLoaded();
     try {
-      const spoken = await this.speakOn(loaded, text);
+      const speed = this.keepUp.speedFor(this.parts.speed?.() ?? 1);
+      const spoken = await this.speakOn(loaded, text, speed);
+      this.keepUp.note(spoken.speakMs, (spoken.samples.length / 16) * speed);
       // Which voice spoke and for how many seconds, numbers only: what was said never reaches a log.
       this.parts.log.info('voice.reply.spoke', {
         engine: loaded.kind,
         seconds: Math.round(spoken.speakMs / 10) / 100,
         audioSeconds: Math.round((spoken.samples.length / 16_000) * 100) / 100,
+        speed,
       });
-      return spoken;
+      return { ...spoken, engine: loaded.kind, pace: speed };
     } finally {
       this.touch();
     }
   }
 
-  private async speakOn(loaded: Loaded, text: string): Promise<ReplySpeech> {
-    const reply = await loaded.thread.call({ kind: 'speak', text, speaker: REPLY_SPEAKER_ID });
+  /**
+   * `speed` is 1.0 for the install's own proof: its measured "× the time it lasts" is the voice's, whatever the setting. Slower than normal is
+   * the model's own speed; faster is the finished sound made shorter, because the model leaves words out (`stretch.ts`).
+   */
+  private async speakOn(loaded: Loaded, text: string, speed = 1): Promise<ReplySpeech> {
+    const reply = await loaded.thread.call({
+      kind: 'speak',
+      text,
+      speaker: REPLY_SPEAKER_ID,
+      ...(speed < 1 ? { speed } : speed > 1 ? { stretch: speed } : {}),
+    });
     if (reply.kind !== 'speak') throw new VoiceEngineError('load_failed', SENTENCES.load_failed);
     this.stops.clear();
     // A count and a reason only: what was said never reaches a log.
@@ -642,7 +663,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
 
   /**
    * Keeps the voice loaded while a voice stream is open, so the first line after a quiet spell does not pay the 1.4–2.8 s load.
-   * The returned function lets go (once); the 10 minutes of idle start from then.
+   * The returned function lets go (once); its idle time (`stay.ts`) starts from then.
    */
   hold(): () => void {
     this.holds += 1;
@@ -657,11 +678,16 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     };
   }
 
-  private touch(): void {
+  /** Nothing used it just now: it leaves after `after` from here (`stay.ts`). */
+  rest(after: Duration): void {
+    if (this.loaded !== undefined) this.touch(after);
+  }
+
+  private touch(after: Duration = this.parts.idle?.() ?? IDLE_UNLOAD): void {
     this.cancelIdle?.();
     this.cancelIdle = undefined;
     if (this.holds > 0) return;
-    this.cancelIdle = this.parts.clock.after(REPLY_IDLE_UNLOAD, () => {
+    this.cancelIdle = this.parts.clock.after(after, () => {
       this.cancelIdle = undefined;
       this.parts.log.info('voice.reply.idle_unload');
       void this.unload('idle');

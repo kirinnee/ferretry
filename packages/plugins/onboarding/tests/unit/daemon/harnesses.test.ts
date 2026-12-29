@@ -150,3 +150,15 @@ describe('the built-in agent on the harness list', () => {
       expect([model, strong(model), isStrongModel(model)]).toEqual([model, false, false]);
   });
 });
+
+describe('a tool whose own plugin signs in from the app', () => {
+  test('carries `ownSignIn` from its runtime descriptor, beside the machine sign-in it may spend now', () => {
+    const ferrets = {
+      ...registry({ kiro: 'Kiro' }),
+      harnessRuntime: () => ({ ownSignIn: true, signIn: 'machine' }),
+    } as unknown as Pick<FerretsApi, 'harnesses' | 'harnessFacts' | 'harnessInstall' | 'harnessRuntime'>;
+    const [view] = installedHarnesses(ferrets);
+    expect(view).toEqual({ key: 'kiro', label: 'Kiro', signIn: 'machine', ownSignIn: true });
+    expect(HarnessViewSchema.safeParse(view).success).toBe(true);
+  });
+});

@@ -1,0 +1,32 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "advertise": {
+        "maxLength": 253,
+        "minLength": 1,
+        "type": "string"
+      },
+      "enabled": {
+        "default": true,
+        "type": "boolean"
+      },
+      "host": {
+        "default": "127.0.0.1",
+        "maxLength": 253,
+        "minLength": 1,
+        "type": "string"
+      },
+      "port": {
+        "default": 0,
+        "maximum": 65535,
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "mcp-wrappers.yaml",
+  "x-kind": "file"
+}

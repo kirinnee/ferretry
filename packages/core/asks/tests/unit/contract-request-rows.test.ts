@@ -32,6 +32,13 @@ describe('requestMark', () => {
       ['conversation', 'conversation.prompt:g:f1'],
       ['warden', 'f.mx-1.warden-dialog:abc'],
       ['create', 'create-spend:e1'],
+      // Every yes is a Request: a merge, a push, a GitHub command at Ask me and a tool a ferret asks for.
+      ['git-accounts', 'merge-press:ab12:1'],
+      ['git-accounts', 'gh-ask:ab12:1'],
+      ['git-accounts', 'gh-ask:final:ab12:1'],
+      ['git-accounts', 'gh-ask:leave:ab12:d1020:cd34:1'],
+      ['tools', 'tool-ask:ab12'],
+      ['tools', 'tools.update:p:jq:abc:1'],
     ] as const)
       expect([raiser, key, requestMark(facts(raiser, key, { type: 'notice' }))]).toEqual([raiser, key, 'own']);
   });
@@ -51,6 +58,11 @@ describe('requestMark', () => {
     expect(requestMark(facts('conversation', 'conversation.prompt:p:prompt:aa:bb'))).toBeUndefined();
     expect(requestMark(facts('board', 'accounts.phone-approval:x', { type: 'agenda' }))).toBeUndefined();
     expect(requestMark(facts('accounts', 'accountsX', { type: 'notice' }))).toBeUndefined();
+    // Named by plugin AND key: a look-alike key of another plugin, or a ferret's copy of one, is none.
+    expect(requestMark(facts('board', 'merge-press:ab12:1', { type: 'agenda' }))).toBeUndefined();
+    expect(requestMark(facts('git-accounts', 'gh-askX:ab12', { type: 'agenda' }))).toBeUndefined();
+    expect(requestMark(facts('git-accounts', 'merge-press:ab12:1', { raisedBy: 'agent' }))).toBeUndefined();
+    expect(requestMark(facts('stranger', 'tool-ask:ab12', { type: 'agenda' }))).toBeUndefined();
   });
 
   test('what an older build made beside a Request is no Request any more: an ordinary item the owner closes', () => {

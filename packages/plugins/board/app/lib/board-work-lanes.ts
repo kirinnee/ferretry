@@ -29,6 +29,8 @@ export interface WorkColumn<T> {
   readonly total: number;
   /** The lane has a page that has not been read. */
   readonly more: boolean;
+  /** The lane has a page unread and the daemon's count of it is not known (the counts failed or were not kept): `total` is only what was read, never a true number. */
+  readonly countUnknown?: boolean;
 }
 
 /** What a read of the board knows about the lanes it was paged by: the daemon's counts and which lane has another page. */
@@ -66,8 +68,8 @@ export const workColumns = <T extends { readonly task: Pick<TaskView, 'lane'> }>
   const unreadMore = new Set<string>();
   for (const [lane, count] of sources.counts ?? []) {
     if (sources.read !== undefined && !sources.read(lane)) {
-      // Never read: nothing of it is among the cards, so all of it is still to come.
-      unread.set(lane, count);
+      // Never read: what the daemon holds is still to come, less the tasks that arrived live into it (those are among the cards already).
+      unread.set(lane, Math.max(0, count - (readIn.get(lane) ?? 0)));
       continue;
     }
     // Read: only a lane with another page has tasks unseen (a lane read in full and then filtered is not counted above what it shows).
@@ -85,6 +87,7 @@ export const workColumns = <T extends { readonly task: Pick<TaskView, 'lane'> }>
       cards,
       total: cards.length + (unread.get(lane.id) ?? 0),
       more: unreadMore.has(lane.id),
+      ...(unreadMore.has(lane.id) && sources.counts?.has(lane.id) !== true ? { countUnknown: true } : {}),
     };
   });
 };
@@ -93,20 +96,12 @@ export const workColumns = <T extends { readonly task: Pick<TaskView, 'lane'> }>
 export const categoryOfWorkLane = (lane: WorkLaneId | undefined): LaneCategory | null =>
   lane === undefined ? null : workLaneCategory(lane);
 
-/** The words for a Work kind: what the task IS. */
-export const WORK_KIND_LABEL: Readonly<Record<WorkKind, string>> = {
-  'find-out': 'find out',
-  make: 'make',
-  act: 'act',
-  watch: 'watch',
-};
-
-/** One plain sentence per kind, for the tooltip. */
+/** One plain sentence per kind of work (`kindWord` is its name), for the tooltip. */
 export const WORK_KIND_HINT: Readonly<Record<WorkKind, string>> = {
-  'find-out': 'Find out an answer',
-  make: 'Make something that is kept',
-  act: 'Do something in the world',
-  watch: 'Watch a probe over a window',
+  'find-out': 'Answers a question',
+  make: 'Changes something that stays',
+  act: 'Does something once',
+  watch: 'Looks again and again',
 };
 
 /** The words for a stage, as the task face shows them next to its lane. */

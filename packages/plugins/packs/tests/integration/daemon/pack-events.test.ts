@@ -130,6 +130,20 @@ describe('the Pack view reads', () => {
     }
   });
 
+  test('one ferret’s own switch is read as it stands: on until somebody switches it, then what they chose', async () => {
+    const h = await testHost({ plugins: [daemon], fakes: { ferrets: pack() }, uses: { usage: usage() } });
+    try {
+      const stands = async (ferret: string) => await h.request('GET', `/v1/ferrets/${ferret}/pack/switch`);
+      expect((await stands('tobi')).json()).toEqual({ enabled: true });
+      expect((await h.request('PATCH', '/v1/ferrets/tobi/pack', { body: { enabled: false } })).status).toBe(200);
+      expect((await stands('tobi')).json()).toEqual({ enabled: false });
+      expect((await stands('odo')).json()).toEqual({ enabled: true });
+      expect((await stands('nobody')).status).toBe(404);
+    } finally {
+      await h.stop();
+    }
+  });
+
   test('the events route lists state changes newest first, counts the whole, and honours limit', async () => {
     const h = await testHost({ plugins: [daemon], fakes: { ferrets: pack() }, uses: { usage: usage() } });
     try {

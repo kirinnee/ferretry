@@ -9,6 +9,7 @@ import {
   OnboardingPort,
 } from './contract/index.ts';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
+import { TUNNEL_PROGRAM_SLOT, TunnelProgramPort } from '@ferretry/plugin-connections/contract';
 import { LoginsPort } from '@ferretry/plugin-logins/contract';
 import { McpPort } from '@ferretry/plugin-mcp/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
@@ -34,9 +35,18 @@ export default definePlugin({
   // Logins offers the provider catalog the "Which AI do you want to use?" page lists under Others; Ferrets says which harnesses are
   // installed (the page lists those, never a list of its own).
   // MCP is optional: it lists the servers the first run's MCP steps offer. Off, that list says MCP is off.
+  // Connections owns the tunnel's program (this plugin is that port's one taker): it finds and loads it, the press and its job are here.
+  // Off, "Cloudflare tunnel" is no row (a Mac keeps Homebrew's).
   // Gate records who pressed an install (tool names only): the install job writes its own rows. Gate is always on in a real
   // daemon; `uses` (not `needs`) keeps every host that boots Onboarding alone from having to fake it.
-  uses: { gate: GatePort, runtimes: RuntimesPort, logins: LoginsPort, ferrets: FerretsPort, mcp: McpPort },
+  uses: {
+    gate: GatePort,
+    runtimes: RuntimesPort,
+    logins: LoginsPort,
+    ferrets: FerretsPort,
+    mcp: McpPort,
+    tunnelProgram: TunnelProgramPort,
+  },
   provides: { onboarding: OnboardingPort },
 
   actions: {
@@ -167,6 +177,12 @@ export default definePlugin({
     app: [
       appAction('first-run.passkey', { on: 'daemon', label: 'Add a passkey', calls: 'POST /v1/passkeys' }),
       appAction('first-run.ferret', { on: 'daemon', label: 'New ferret', calls: 'POST /v1/ferrets' }),
+      // The closing page's small "Connect GitHub" card asks, quietly, whether a GitHub account is connected (Git accounts' route, read loosely: a refusal means unknown).
+      appAction('setup.github-accounts', {
+        on: 'daemon',
+        label: 'See whether a GitHub account is connected',
+        calls: 'GET /v1/git-accounts',
+      }),
       appAction('first-run.project', { on: 'daemon', label: 'Create a project', calls: 'POST /v1/projects' }),
       // Express files the one key it is given, by NAME (no route returns a value), and takes it away again when the person goes back.
       appAction('express.key-names', { on: 'daemon', label: 'Find a free name for the key', calls: 'GET /v1/secrets' }),
@@ -219,6 +235,8 @@ export default definePlugin({
       panel('onboarding.step', { id: 'mcp-step', order: 55 }),
       // A computer's first page ("Needs you"): one line while tmux is missing, because no ferret can start without it.
       panel('home.needs', { id: 'tools-line', order: 24 }),
+      // On the Connection card (Connections offers the slot): the tunnel is on and its program is missing, so one press gets it there.
+      panel(TUNNEL_PROGRAM_SLOT, { id: 'tunnel-program', order: 10 }),
     ],
   },
 

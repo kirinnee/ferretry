@@ -29,6 +29,7 @@ import {
   isImageMime,
   textExtractionFailureCopy,
 } from './attachments.ts';
+import { labelOf, numberOfName, plainName } from './picture-numbers.ts';
 
 /**
  * `deferred`: the connection is gone, so the file is not uploaded now — it goes to this device's outbox with the
@@ -60,6 +61,8 @@ export interface PendingAttachmentStripProps {
   /** Open the chip's file: a picture full screen, a document in its own tab. Not given, a chip is static. */
   readonly onOpen?: (entry: PendingAttachment) => void;
   readonly onRemove: (entry: PendingAttachment) => void;
+  /** The number on a chip's picture was pressed: its mark goes into the words. Not given, the number is only shown. */
+  readonly onMark?: (entry: PendingAttachment) => void;
   /** Optional so the strip still renders where no unlock flow is wired. */
   readonly onUnlock?: (entry: PendingAttachment) => void;
   readonly onForget?: (entry: PendingAttachment) => void;
@@ -68,6 +71,7 @@ export interface PendingAttachmentStripProps {
 export function PendingAttachmentStrip({
   entries,
   onForget,
+  onMark,
   onOpen,
   onRemove,
   onRetry,
@@ -83,7 +87,7 @@ export function PendingAttachmentStrip({
   return (
     <ul
       aria-label="Attached files"
-      className="flex min-w-0 list-none gap-1.5 scroll-thin overflow-x-auto border-border-soft border-b p-0 pb-1"
+      className="flex w-0 min-w-full list-none gap-1.5 scroll-thin overflow-x-auto border-border-soft border-b p-0 pb-1"
     >
       {entries.map(entry => {
         const encryption = isAttachmentEncryption(entry.view?.encrypted) ? entry.view.encrypted : undefined;
@@ -107,8 +111,8 @@ export function PendingAttachmentStrip({
               </span>
             )}
             <span className="min-w-0 flex-1 text-meta leading-tight">
-              <span className="block truncate text-fg" title={entry.file.name}>
-                {entry.file.name}
+              <span className="block truncate text-fg" title={plainName(entry.file.name)}>
+                {plainName(entry.file.name)}
               </span>
               {entry.status === 'failed' ? (
                 <span className="block text-err">{entry.error}</span>
@@ -156,10 +160,11 @@ export function PendingAttachmentStrip({
             </span>
           </>
         );
+        const held = numberOfName(entry.file.name);
         return (
           <li
             className={cn(
-              'flex items-center gap-1.5 rounded-control border bg-surface-2 p-1',
+              'relative flex items-center gap-1.5 rounded-control border bg-surface-2 p-1',
               entry.status === 'failed'
                 ? 'min-w-[252px] max-w-[320px] border-err-border'
                 : 'min-w-[230px] max-w-[320px] border-border-soft',
@@ -167,9 +172,24 @@ export function PendingAttachmentStrip({
             key={entry.localId}
             role={entry.status === 'failed' ? 'alert' : 'status'}
           >
+            {held === undefined ? null : (
+              <button
+                aria-label={`${labelOf(held.kind, held.number)}: put its mark in the message`}
+                // A 44 px place to touch (the touch floor makes every button at least that), the number drawn small inside it: 20 px.
+                className="group inline-flex h-11 w-11 shrink-0 items-center justify-center focus-visible:outline-none"
+                data-attachment-number={held.number}
+                onClick={() => onMark?.(entry)}
+                title={`Put [${labelOf(held.kind, held.number)}] in your words`}
+                type="button"
+              >
+                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-accent px-1 text-meta font-semibold leading-none text-accent-fg group-focus-visible:ring-2 group-focus-visible:ring-accent">
+                  {held.number}
+                </span>
+              </button>
+            )}
             {openable ? (
               <button
-                aria-label={`Open ${entry.file.name}`}
+                aria-label={`Open ${plainName(entry.file.name)}`}
                 className="flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 rounded-control text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 onClick={() => onOpen?.(entry)}
                 title={entry.objectUrl ? 'View full screen' : 'Open in a new tab'}
@@ -182,7 +202,7 @@ export function PendingAttachmentStrip({
             )}
             {entry.status === 'ready' && encryption?.locked && onUnlock ? (
               <button
-                aria-label={`Unlock ${entry.file.name}`}
+                aria-label={`Unlock ${plainName(entry.file.name)}`}
                 className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control text-warn hover:bg-surface hover:text-fg"
                 onClick={() => onUnlock(entry)}
                 title="Enter the PDF password"
@@ -193,7 +213,7 @@ export function PendingAttachmentStrip({
             ) : null}
             {entry.status === 'ready' && encryption && !encryption.locked && onForget ? (
               <button
-                aria-label={`Forget the decrypted copy of ${entry.file.name}`}
+                aria-label={`Forget the decrypted copy of ${plainName(entry.file.name)}`}
                 className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control text-ok hover:bg-surface hover:text-fg"
                 onClick={() => onForget(entry)}
                 title="Forget the decrypted copy"
@@ -204,7 +224,7 @@ export function PendingAttachmentStrip({
             ) : null}
             {entry.status === 'failed' || entry.status === 'deferred' ? (
               <button
-                aria-label={`Retry ${entry.file.name}`}
+                aria-label={`Retry ${plainName(entry.file.name)}`}
                 className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface hover:text-fg"
                 onClick={() => onRetry(entry)}
                 title="Retry upload"
@@ -215,7 +235,7 @@ export function PendingAttachmentStrip({
             ) : null}
             {entry.removable === false ? null : (
               <button
-                aria-label={`${entry.status === 'uploading' ? 'Cancel upload of' : 'Remove'} ${entry.file.name}`}
+                aria-label={`${entry.status === 'uploading' ? 'Cancel upload of' : 'Remove'} ${plainName(entry.file.name)}`}
                 className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface hover:text-fg"
                 onClick={() => onRemove(entry)}
                 title={entry.status === 'uploading' ? 'Cancel the upload' : 'Remove file'}

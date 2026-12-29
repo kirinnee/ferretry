@@ -13,6 +13,8 @@
  * - `SessionStart` (every source) and `UserPromptSubmit` -> `conversation-seen` with the conversation id Claude hands every
  *   hook (`session_id`), so Ferretry can read the conversation the ferret is REALLY in when Claude goes on in another one by
  *   itself (its "Copy and continue" screen, `/clear`). See `claudeConversationCommand`.
+ * - `UserPromptSubmit` also asks for task context; `PreToolUse` on `Bash` asks before a recognised hand-over. Their
+ *   shared command lives in the Ferrets contract (`taskAskCommand`); only an event word leaves the hook.
  *
  * The hooks live in the same per-launch `--settings` overlay as the compaction ones (`./fixed-layer.ts`), so they exist
  * only in a ferret's own launch and never in the owner's `~/.claude` or in a repo's settings.
@@ -31,7 +33,14 @@
  * from the credential and WHEN from its own clock, and refuses a body that says anything more.
  */
 
-import { OWN_KILL_ENV, OWN_KILL_LOOK_ENV, type FerretSignalKind } from '@ferretry/core-ferrets/contract';
+import {
+  OWN_KILL_ENV,
+  OWN_KILL_LOOK_ENV,
+  taskAskCommand,
+  type FerretSignalKind,
+} from '@ferretry/core-ferrets/contract';
+import { CLAUDE_PROJECT_TOOLS_HOOKS } from './project-tools-hook.ts';
+import { turnDoneCommand } from './turn-done-hook.ts';
 
 /** The route the report goes to: a ferret's own, whatever its id (`POST /v1/ferrets/hook-event`). */
 const REPORT_URL = 'http://localhost/v1/ferrets/hook-event';
@@ -56,6 +65,8 @@ const configOf = (body: string): string =>
 
 /** A state report's config: the `%s` of its body is the kind word. */
 const CONFIG = configOf('{\\\\"kind\\\\":\\\\"%s\\\\"}');
+/** The `Stop` report's config when it also carries the background word (`turn-done-hook.ts`). */
+const TURN_DONE_CONFIG = configOf('{\\\\"kind\\\\":\\\\"turn-done\\\\",\\\\"background\\\\":\\\\"%s\\\\"}');
 /** A conversation report's config: the kind word it always has, and the `%s` of its body is the conversation id. */
 const CONVERSATION_CONFIG = configOf(
   '{\\\\"kind\\\\":\\\\"conversation-seen\\\\",\\\\"conversation\\\\":\\\\"%s\\\\"}',
@@ -139,6 +150,9 @@ export const claudeConversationCommand = (): string =>
 export const CLAUDE_CALL_RECORD_EVENT = 'PreToolUse';
 export const CLAUDE_CALL_RECORD_TIMEOUT_SECONDS = 2;
 export const claudeCallRecordCommand = (): string => 'exit 0';
+
+/** The `Stop` hook's command: `turn-done`, plus what Claude's own lists say about work in the background. */
+export const claudeTurnDoneCommand = (): string => turnDoneCommand({ plain: CONFIG, withBackground: TURN_DONE_CONFIG });
 
 const hook = (kind: FerretSignalKind) => ({ type: 'command', command: claudeSignalCommand(kind) }) as const;
 const conversationHook = () => ({ type: 'command', command: claudeConversationCommand() }) as const;
@@ -315,7 +329,7 @@ export const CLAUDE_IDLE_MATCHER = 'idle_prompt';
 
 /** The report hooks of one launch, by Claude event. `PreCompact` and `SessionStart` are merged with the print hooks by the fixed layer. */
 export const CLAUDE_SIGNAL_HOOKS = {
-  Stop: [{ hooks: [hook('turn-done')] }],
+  Stop: [{ hooks: [{ type: 'command', command: claudeTurnDoneCommand() }] }],
   Notification: [
     { matcher: CLAUDE_PERMISSION_MATCHER, hooks: [hook('waiting-permission')] },
     { matcher: CLAUDE_IDLE_MATCHER, hooks: [hook('waiting-idle')] },
@@ -328,12 +342,13 @@ export const CLAUDE_SIGNAL_HOOKS = {
     { hooks: [conversationHook()] },
     { hooks: [{ type: 'command', command: claudeOwnKillCommand() }] },
   ],
-  UserPromptSubmit: [{ hooks: [conversationHook()] }],
+  UserPromptSubmit: [{ hooks: [conversationHook(), { type: 'command', command: taskAskCommand('prompt') }] }],
+  PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: taskAskCommand('hand-over') }] }],
 } as const;
 
 /**
  * The one hook that does nothing (see {@link claudeCallRecordCommand}), on the Bash tool only. Only in a launch that can be asked at all
- * (not bypass mode): a bypass ferret is never asked, so it gets no process spawned for every call.
+ * (not bypass mode). The independent task look remains in every launch.
  */
 const CLAUDE_CALL_RECORD_HOOKS = {
   [CLAUDE_CALL_RECORD_EVENT]: [
@@ -352,7 +367,14 @@ type Hooks = Readonly<Record<string, readonly unknown[]>>;
  * `SessionStart`) keeps the print group first and adds the report group after it, so the order of the text a ferret reads is unchanged.
  */
 export function withSignalHooks<Printed extends Hooks>(printed: Printed, askable = false): Hooks {
-  const added: Hooks = askable ? { ...CLAUDE_SIGNAL_HOOKS, ...CLAUDE_CALL_RECORD_HOOKS } : CLAUDE_SIGNAL_HOOKS;
+  const recorded = askable ? CLAUDE_CALL_RECORD_HOOKS.PreToolUse : [];
+  // A project's own tools: only in a launch where nothing asks (`project-tools-hook.ts`), after our own `pkill` part.
+  const tools: Hooks = askable ? {} : CLAUDE_PROJECT_TOOLS_HOOKS;
+  const added: Hooks = {
+    ...CLAUDE_SIGNAL_HOOKS,
+    SessionStart: [...CLAUDE_SIGNAL_HOOKS.SessionStart, ...(tools.SessionStart ?? [])],
+    PreToolUse: [...recorded, ...CLAUDE_SIGNAL_HOOKS.PreToolUse, ...(tools.PreToolUse ?? [])],
+  };
   const events = new Set([...Object.keys(printed), ...Object.keys(added)]);
   return Object.fromEntries([...events].map(event => [event, [...(printed[event] ?? []), ...(added[event] ?? [])]]));
 }

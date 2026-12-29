@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
+import { TunnelProgramPort, type TunnelProgramView } from '@ferretry/plugin-connections/contract';
 import {
   ONBOARDING_CODES,
   ONBOARDING_PROGRESS,
@@ -283,13 +284,76 @@ describe('onboarding daemon half', () => {
       expect(response.status).toBe(200);
       const view = ToolsViewSchema.parse(response.json());
       expect(view.manager).toBe('apt');
-      expect(view.tools.map(row => row.id)).toEqual(['tmux', 'git', 'chrome', 'x11', 'fonts', 'gh', 'jq']);
+      expect(view.tools.map(row => row.id)).toEqual(['tmux', 'git', 'chrome', 'x11', 'fonts', 'jq']);
       const tmuxGet = view.tools.find(row => row.id === 'tmux')?.get;
       expect(tmuxGet !== undefined && 'command' in tmuxGet ? tmuxGet.command : '').toContain('tmux');
       expect(view.password?.computer).toBeTruthy();
       expect(view.job).toBeUndefined();
       // nothing was installed and sudo was only asked, never given a password or a command
       expect(ran.filter(line => line.includes('sudo'))).toEqual(['/usr/bin/sudo -n -k true']);
+    });
+
+    test('with Connections on, "Cloudflare tunnel" is a row it answers for, and a press asks it alone: no child, no sudo', async () => {
+      let asked = 0;
+      let here = false;
+      const connections = implementDaemon(
+        definePlugin({
+          id: 'connections',
+          title: 'connections',
+          version: '5.0.0',
+          api: 5,
+          core: false,
+          kinds: ['command'],
+          provides: { tunnelProgram: TunnelProgramPort },
+        }),
+        {
+          build: () => ({
+            provides: {
+              tunnelProgram: {
+                read: async (): Promise<TunnelProgramView> =>
+                  here
+                    ? { state: 'here', waiting: false, path: '/own/cloudflared', source: 'ferretry', version: '9.9.9' }
+                    : {
+                        state: 'missing',
+                        waiting: false,
+                        release: { version: '9.9.9', url: 'https://github.com/x', sizeMb: 40 },
+                      },
+                install: async () => {
+                  asked += 1;
+                  here = true;
+                  return { installed: true as const };
+                },
+              },
+            },
+          }),
+        },
+      );
+      const ran: string[] = [];
+      const host = await testHost({
+        plugins: [shells, logins, harnesses, connections, onboarding],
+        clock: fixedClock('2026-11-06T09:00:00.000Z'),
+        selfCounters: { platform: 'linux', io: async () => '', stat: async () => '' },
+        executables: ['/usr/bin/apt-get'],
+        searchPath: '/usr/bin',
+        spawn: async (program: string) => {
+          ran.push(program);
+          return { exitCode: 1, signal: null, stdout: '', stderr: '' };
+        },
+      });
+      const row = async () =>
+        ToolsViewSchema.parse((await host.request('GET', '/v1/onboarding/tools')).json()).tools.find(
+          tool => tool.id === 'cloudflared',
+        );
+      expect(await row()).toMatchObject({ state: 'missing', need: 'extra', load: { version: '9.9.9' } });
+      ran.length = 0;
+      const pressed = await host.request('POST', '/v1/onboarding/tools/install', { body: { tools: ['cloudflared'] } });
+      expect(pressed.status).toBeLessThan(300);
+      for (let i = 0; i < 100 && (await row())?.state !== 'present'; i += 1) await Bun.sleep(5);
+      expect(await row()).toMatchObject({ state: 'present' });
+      expect(asked).toBe(1);
+      expect(ran.filter(program => /sudo|\/sh$/u.test(program))).toEqual([]);
+      const hostTools = HostToolsViewSchema.parse((await host.request('GET', '/v1/onboarding/host-tools')).json());
+      expect(hostTools.tools.find(tool => tool.id === 'cloudflared')?.found).toBe('/own/cloudflared');
     });
 
     test('where sudo needs no password the rows carry the command that runs and where it comes from, and there is no field', async () => {

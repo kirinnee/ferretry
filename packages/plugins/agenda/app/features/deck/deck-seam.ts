@@ -5,6 +5,7 @@
  */
 
 import type { PostedAnswer } from '../../lib/ask-answers.ts';
+import type { Onward } from '../../hooks/use-next-item.ts';
 
 /** Puts the item off until `until` (an instant), or brings it back (`null`). */
 export type LaterAct = (until: string | null) => Promise<PostedAnswer>;
@@ -34,8 +35,14 @@ export interface AskDeckSeam {
   readonly onSending: (id: string) => boolean;
   /** The answer is on this device (or the machine has it, where nothing is kept here): the card leaves and the bar says what was pressed. */
   readonly onSent: (id: string, sent?: Sent) => void;
+  /** Typed words went and the card STAYS, for the next line is about it too: the lock opens, and the owner goes on when he wants. */
+  readonly onStays?: ((id: string) => void) | undefined;
+  /** The way on from a card that stays: the next card, by its title. */
+  readonly onward?: (() => Onward) | undefined;
   /** The machine refused it: the card stays, with the page's own words, and the lock opens. */
   readonly onRefused: (id: string) => void;
+  /** The owner took the answer back before it was sent (Not needed, Undo): the card comes again. */
+  readonly onUndone?: ((id: string) => void) | undefined;
   /** Nobody knows whether it arrived: the card stays and says so, and the lock opens. */
   readonly onUnknown: (id: string) => void;
 }

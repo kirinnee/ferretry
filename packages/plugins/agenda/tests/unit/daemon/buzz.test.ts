@@ -153,6 +153,9 @@ describe('buzz policy', () => {
       raisedBy: 'daemon',
     } as AskRow;
     expect(waitingOnOwner([...items, cardAsk]).map(ask => ask.title)).toEqual(['older']);
+    // The yes to a ferret's plan, which the program raised about that ferret: it had its buzz when it was raised.
+    const plan = { ...cardAsk, id: 'A11', type: 'agenda', about: { kind: 'ferret', ref: 'f1' } } as AskRow;
+    expect(worthABuzz([...items, plan]).map(ask => ask.title)).toEqual(['older']);
     // M2: a ferret's OWN ask that names a task is the ferret's, so it still waits for the stop.
     const agentOnTask = { ...cardAsk, id: 'A10', raisedBy: 'agent' } as AskRow;
     expect(waitingOnOwner([...items, agentOnTask]).map(ask => ask.title)).toEqual(['older', 'older']);
@@ -202,6 +205,42 @@ describe('buzz policy', () => {
       expect(words.tag).toBe('agenda-f1');
       expect(words.eventKey).toBe('stop:f1:1700000000000');
     }
+  });
+
+  test('179 a stop whose first ask is a merge, a push, a GitHub command or a tool says only the plain Request words and opens the Requests', () => {
+    const asks = [
+      row('A6', {
+        title: 'build-bot wants to merge acme/web#12',
+        type: 'yesno',
+        raiser: 'git-accounts',
+        request: 'own',
+      }),
+      row('A7', {
+        title: 'build-bot wants to run gh pr close',
+        type: 'choice',
+        raiser: 'git-accounts',
+        request: 'own',
+      }),
+      row('A8', { title: 'build-bot wants kubectl', type: 'permission', raiser: 'tools', request: 'own' }),
+    ];
+    for (const ask of asks) {
+      const words = stopBuzzWords('f1', 'build-bot', [ask], '1700000000000');
+      expect(words.title).toBe('A ferret needs your approval');
+      expect(words.kind).toBe('request');
+      expect(`${words.title} ${words.body}`).not.toMatch(/build-bot|merge|acme|gh pr|kubectl/u);
+      expect(words.url).toBe(`/?ask=${ask.id}`);
+    }
+    // A signed-out account is a notice of the same raiser: it keeps its own words and its own place.
+    const notice = row('A9', {
+      title: 'GitHub @made-up needs signing in',
+      type: 'notice',
+      raiser: 'git-accounts',
+      request: 'own',
+    });
+    expect(stopBuzzWords('f1', 'build-bot', [notice], '1').kind).toBe('agenda');
+    // The same words from another raiser are none.
+    const copied = row('A10', { title: 'build-bot wants to merge', type: 'yesno', raiser: 'board', request: 'own' });
+    expect(stopBuzzWords('f1', 'build-bot', [copied], '1').kind).toBe('agenda');
   });
 
   test('the buzz of a stop fits a phone with the worst input: the longest name and a count of many', () => {

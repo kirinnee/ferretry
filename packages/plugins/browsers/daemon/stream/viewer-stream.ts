@@ -9,6 +9,8 @@ import type { FrameClock, FrameTimer } from './contracts.ts';
 import { type PictureLayout, pictureLayoutOf } from '../../contract/wire/picture-layout.ts';
 import { MAX_FRAME_BYTES, encodeFrameEnvelope } from './envelope.ts';
 import { type BrowserKeyInput, keyIdentity, keyReleaseSequence, normalizeBrowserInput } from './input.ts';
+import { joinedInput } from './joined-input.ts';
+import { HELD_BEHIND_MS, ORDINARY_PICTURE_MS, PicturePace, pictureWishOfMessage } from './picture-pace.ts';
 import {
   type BrowserViewerHost,
   VIEWER_CLOSE_INTERNAL,
@@ -81,10 +83,19 @@ export class BrowserViewerStream {
   private closed = false;
   private queuedInputBytes = 0;
   private serial: Promise<void> = Promise.resolve();
+  /** The last input admitted, while it waits for the one in hand: what follows it may be joined to it. */
+  private waiting?: {
+    input: BrowserInputEvent;
+    readonly page: string;
+    readonly layout: PictureLayout | undefined;
+    readonly document: number | undefined;
+  };
   private readonly pressedKeys = new Map<string, BrowserKeyInput>();
   private pendingFrame?: Uint8Array;
   /** What the delivery guard stamped when the pending frame arrived. */
   private pendingStamp?: unknown;
+  /** The number of the document the page holds now, until the transport takes it: it goes before any picture of that document, never after. */
+  private pendingDocument?: string | undefined;
   /** The word that the picture stopped, until the transport takes it or a newer frame makes it untrue. */
   private pendingNotice?: string;
   private readonly delivery: ViewerDeliveryGuard | undefined;
@@ -92,6 +103,14 @@ export class BrowserViewerStream {
   private deliveredFrame?: Uint8Array;
   private serialNumber = 0;
   private recoveryTimer?: FrameTimer;
+  /** This viewer's own pace (the person's choice of picture for this device): never another viewer's. */
+  private readonly pace = new PicturePace();
+  private lastSentAt?: number;
+  /** When the picture now waiting first found the transport still holding bytes. */
+  private heldSince?: number;
+  /** The pace the host was last told (the ordinary one before any wish: the page's cast starts there). */
+  private toldCastMs = ORDINARY_PICTURE_MS;
+  private toldCrisp = false;
   private readonly maxInputMessageBytes: number;
   private readonly maxQueuedInputBytes: number;
   private readonly maxBufferedBytes: number;
@@ -129,6 +148,7 @@ export class BrowserViewerStream {
     let earlyFrame: BrowserScreencastFrame | undefined;
     let earlyTerminal: ViewerTerminalSignal | undefined;
     let earlyStopped: string | undefined;
+    let earlyDocument: { readonly pageId: string; readonly document: number } | undefined;
     const attachment = await host.attachViewer(
       sessionId,
       frame => {
@@ -139,13 +159,16 @@ export class BrowserViewerStream {
         if (stream) stream.acceptTerminal(terminal);
         else earlyTerminal = terminal;
       },
-      pageId => {
-        if (stream) stream.acceptPictureStopped(pageId);
-        else [earlyFrame, earlyStopped] = [undefined, pageId];
+      (pageId, document) => {
+        if (stream) stream.acceptPictureStopped(pageId, document);
+        else if (document === undefined) [earlyFrame, earlyStopped] = [undefined, pageId];
+        else [earlyFrame, earlyStopped, earlyDocument] = [undefined, undefined, { pageId, document }];
       },
     );
     stream = new BrowserViewerStream(host, sessionId, downstream, clock, attachment, options);
     // A session that already ended supersedes any frame it produced on the way out.
+    if (earlyTerminal === undefined && earlyDocument !== undefined)
+      stream.acceptPictureStopped(earlyDocument.pageId, earlyDocument.document);
     if (earlyTerminal) stream.acceptTerminal(earlyTerminal);
     else if (earlyFrame) stream.acceptFrame(earlyFrame);
     else if (earlyStopped !== undefined) stream.acceptPictureStopped(earlyStopped);
@@ -178,6 +201,15 @@ export class BrowserViewerStream {
       this.finish(VIEWER_CLOSE_TOO_LARGE, 'browser input queue exceeded');
       return;
     }
+    // The one message that is not input: this device's choice of picture (`{"picture":"smooth"}`), taken at once.
+    const wish = pictureWishOfMessage(bytes);
+    if (wish === 'dropped') return;
+    if (wish !== undefined) {
+      this.pace.set(wish);
+      this.tellPace();
+      this.flushPending();
+      return;
+    }
     const parsed = this.parseInput(bytes);
     if (parsed === undefined) {
       this.finish(VIEWER_CLOSE_POLICY, 'invalid browser input');
@@ -186,7 +218,7 @@ export class BrowserViewerStream {
     // Input that does not say which page it was painted over cannot be told apart from input for the page the screen has
     // just been moved to, so it goes nowhere (a screen that is switching is normal, so the stream stays open).
     if (parsed.page === undefined) return;
-    const { input: decoded, page, layout } = parsed;
+    const { input: decoded, page, layout, document } = parsed;
     // Held keys are recorded on admission, not on dispatch. kteam recorded them inside the serial
     // task, so a viewer that vanished before its keyDown ran left the page with the key stuck down.
     if (decoded.kind === 'key') {
@@ -194,11 +226,26 @@ export class BrowserViewerStream {
       if (decoded.type === 'keyDown') this.pressedKeys.set(identity, decoded);
       else this.pressedKeys.delete(identity);
     }
+    const entry = { input: decoded, page, layout, document };
+    const joined = this.waiting === undefined ? undefined : joinedInput(this.waiting, entry);
+    if (this.waiting !== undefined && joined !== undefined) {
+      this.waiting.input = joined;
+      return;
+    }
+    this.waiting = entry;
     this.queuedInputBytes += bytes.byteLength;
     this.serial = this.serial
       .then(async () => {
+        if (this.waiting === entry) this.waiting = undefined;
         if (this.closed) return;
-        await this.host.dispatchHumanInput(this.sessionId, decoded, this.attachment.viewerId, page, layout);
+        await this.host.dispatchHumanInput(
+          this.sessionId,
+          entry.input,
+          this.attachment.viewerId,
+          page,
+          layout,
+          document,
+        );
       })
       .catch((error: unknown) => {
         if (error instanceof ViewerInputRefused) this.finish(VIEWER_CLOSE_POLICY, 'browser input not permitted');
@@ -220,6 +267,7 @@ export class BrowserViewerStream {
         readonly input: BrowserInputEvent;
         readonly page: string | undefined;
         readonly layout: PictureLayout | undefined;
+        readonly document: number | undefined;
       }
     | undefined {
     let payload: unknown;
@@ -238,7 +286,10 @@ export class BrowserViewerStream {
     // The size of the picture a pointer input was made over (an older app names none, and is counted as before).
     const claimedLayout = (payload as { readonly layout?: unknown }).layout;
     const layout = pictureLayoutOf(claimedLayout);
-    return { input: result.value, page, layout };
+    // The document that picture showed: an app names it once it was told one, so one that is no number says none.
+    const claimedDocument = (payload as { readonly document?: unknown }).document;
+    const document = Number.isSafeInteger(claimedDocument) ? (claimedDocument as number) : undefined;
+    return { input: result.value, page, layout, document };
   }
 
   private acceptFrame(frame: BrowserScreencastFrame): void {
@@ -262,6 +313,7 @@ export class BrowserViewerStream {
     // holds are not sent again — and supersede a different frame still waiting, which is now stale.
     if (this.deliveredFrame !== undefined && sameBytes(this.deliveredFrame, envelope.value)) {
       this.pendingFrame = undefined;
+      this.heldSince = undefined;
       return;
     }
     this.pendingFrame = envelope.value;
@@ -272,13 +324,20 @@ export class BrowserViewerStream {
   /**
    * The page's picture stopped. A frame still held back is older than that and would look like a new one, so it goes; and what the viewer
    * holds is forgotten, because the picture that ends this may be the very same one (a page that did not change) and must be sent.
+   * With a number the page holds another document: that is said before anything of it, also when its picture comes at once.
    */
-  private acceptPictureStopped(pageId: string): void {
+  private acceptPictureStopped(pageId: string, document?: number): void {
     if (this.closed) return;
     this.pendingFrame = undefined;
     this.pendingStamp = undefined;
+    this.heldSince = undefined;
     this.deliveredFrame = undefined;
-    this.pendingNotice = JSON.stringify({ pictureStopped: pageId } satisfies BrowserStreamPictureStopped);
+    const said: BrowserStreamPictureStopped = {
+      pictureStopped: pageId,
+      ...(document === undefined ? {} : { document }),
+    };
+    this.pendingNotice = document === undefined ? JSON.stringify(said) : undefined;
+    if (document !== undefined) this.pendingDocument = JSON.stringify(said);
     this.flushPending();
   }
 
@@ -291,34 +350,58 @@ export class BrowserViewerStream {
   }
 
   private flushPending(): void {
-    if (this.pendingNotice !== undefined) this.flushNotice(this.pendingNotice);
-    else this.flushPendingFrame();
+    if (this.pendingDocument !== undefined) {
+      if (!this.flushNotice(this.pendingDocument)) return;
+      this.pendingDocument = undefined;
+    }
+    if (this.pendingNotice === undefined) this.flushPendingFrame();
+    else if (this.flushNotice(this.pendingNotice)) this.pendingNotice = undefined;
   }
 
-  private flushNotice(notice: string): void {
-    if (this.closed) return;
+  /** Whether the transport took it; one it dropped is tried again with the rest. */
+  private flushNotice(notice: string): boolean {
+    if (this.closed) return false;
     let sent: number | void;
     try {
       sent = this.downstream.send(notice);
     } catch {
       this.finish(VIEWER_CLOSE_INTERNAL, 'browser display send failed');
-      return;
+      return false;
     }
     if (sent === 0) this.scheduleRecovery();
-    else this.pendingNotice = undefined;
+    return sent !== 0;
   }
 
   private flushPendingFrame(): void {
     if (this.closed || this.pendingFrame === undefined) return;
     // A frame held back for a congested socket is checked again on every retry, not only when it arrived.
     if (!this.mayLeave()) return;
+    // This viewer's own pace: a picture that comes too soon waits (the newest replaces it, as ever) and nobody else is held.
+    const now = this.clock.now();
+    // A viewer whose way came back after being behind says so with the next picture it is sent: the page's cast may go quicker again.
+    this.tellPace();
+    const interval = this.pace.intervalMs(now);
+    const wait = this.lastSentAt === undefined ? 0 : this.lastSentAt + interval - now;
+    // One that is less than a quarter of the interval early goes at once: the cast's own tick is a millisecond short of a whole interval.
+    if (wait > interval / 4) {
+      this.scheduleRecovery(wait);
+      return;
+    }
     if ((this.downstream.bufferedBytes?.() ?? 0) > this.maxBufferedBytes) {
+      // Held bytes only WAIT, as ever. A way that cannot take the picture for HELD_BEHIND_MS is the one that is behind: a short hold is the ordinary way.
+      this.heldSince ??= now;
+      if (now - this.heldSince >= HELD_BEHIND_MS) {
+        this.pace.behind(now);
+        this.tellPace();
+      }
       this.scheduleRecovery();
       return;
     }
+    this.heldSince = undefined;
     const envelope = this.pendingFrame;
     const stamp = this.pendingStamp;
     this.pendingFrame = undefined;
+    this.lastSentAt = now;
     const chunks = encodeBrowserStreamChunks(this.serialNumber, envelope, this.chunkBytes);
     this.serialNumber = nextBrowserStreamSerial(this.serialNumber);
     for (const chunk of chunks) {
@@ -351,6 +434,8 @@ export class BrowserViewerStream {
         // partial frame. Retain exactly this latest envelope and resend it whole; a negative result is
         // accepted-but-backpressured and must never be resent.
         this.pendingFrame = envelope;
+        this.pace.behind(this.clock.now());
+        this.tellPace();
         this.scheduleRecovery();
         return;
       }
@@ -360,13 +445,24 @@ export class BrowserViewerStream {
     if (chunks.length > 0) this.deliveredFrame = envelope;
   }
 
-  private scheduleRecovery(): void {
+  /** Tells the host the time between pictures this viewer wishes the page's cast to keep, and whether crisp in motion, only when either is another than the last told. */
+  private tellPace(): void {
+    const castMs = this.pace.castMs(this.clock.now());
+    const crisp = this.pace.crisp(this.clock.now());
+    if (castMs === this.toldCastMs && crisp === this.toldCrisp) return;
+    this.toldCastMs = castMs;
+    this.toldCrisp = crisp;
+    this.host.pictureMode?.(this.sessionId, this.attachment.viewerId, castMs, crisp);
+  }
+
+  private scheduleRecovery(delayMs = this.recoveryPollMs): void {
     if (this.closed || this.recoveryTimer !== undefined) return;
-    if (this.pendingFrame === undefined && this.pendingNotice === undefined) return;
+    if (this.pendingFrame === undefined && this.pendingNotice === undefined && this.pendingDocument === undefined)
+      return;
     this.recoveryTimer = this.clock.schedule(() => {
       this.recoveryTimer = undefined;
       this.flushPending();
-    }, this.recoveryPollMs);
+    }, delayMs);
   }
 
   private acceptTerminal(terminal: ViewerTerminalSignal): void {

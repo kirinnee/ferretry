@@ -4,6 +4,7 @@
  * read, which variable carries the key and what the preset suggests that secret be called.
  */
 import type { ProviderQuotaSource } from '../../../../contract/index.ts';
+import { type LoginEnvironmentVariable, loginAddressHosts } from '@ferretry/plugin-logins/contract';
 import type { ProviderQuotaLogin } from '../../../../daemon/lib/usage/provider-quota/plan.ts';
 
 export interface TestPreset {
@@ -13,6 +14,8 @@ export interface TestPreset {
   /** The variable the preset's Test sends the key from; absent: the preset names none. */
   readonly keyVariable?: string;
   readonly secretName?: string;
+  /** The hosts the maker is at, as the preset's own words give them. */
+  readonly makerHosts?: readonly string[];
   readonly unverified: boolean;
   /** Set to `{ kind: 'none' }` to make the preset name no key variable. */
   readonly test?: { readonly kind: string; readonly reason?: string };
@@ -22,6 +25,7 @@ const PRESETS: readonly TestPreset[] = [
   {
     id: 'zai-glm',
     origin: 'built-in',
+    makerHosts: ['api.z.ai', 'open.bigmodel.cn'],
     quotaSource: 'zai-coding-plan',
     keyVariable: 'ANTHROPIC_AUTH_TOKEN',
     secretName: 'ZAI_API_KEY',
@@ -30,6 +34,7 @@ const PRESETS: readonly TestPreset[] = [
   {
     id: 'deepseek',
     origin: 'built-in',
+    makerHosts: ['api.deepseek.com'],
     quotaSource: 'deepseek-balance',
     keyVariable: 'ANTHROPIC_AUTH_TOKEN',
     secretName: 'DEEPSEEK_API_KEY',
@@ -38,6 +43,7 @@ const PRESETS: readonly TestPreset[] = [
   {
     id: 'kimi',
     origin: 'built-in',
+    makerHosts: ['api.moonshot.ai', 'api.moonshot.cn'],
     quotaSource: 'moonshot-balance',
     keyVariable: 'ANTHROPIC_AUTH_TOKEN',
     secretName: 'MOONSHOT_API_KEY',
@@ -46,6 +52,7 @@ const PRESETS: readonly TestPreset[] = [
   {
     id: 'vercel-ai-gateway',
     origin: 'built-in',
+    makerHosts: ['ai-gateway.vercel.sh'],
     quotaSource: 'vercel-credits',
     keyVariable: 'ANTHROPIC_AUTH_TOKEN',
     secretName: 'AI_GATEWAY_API_KEY',
@@ -62,6 +69,7 @@ const PRESETS: readonly TestPreset[] = [
   {
     id: 'minimax',
     origin: 'built-in',
+    makerHosts: ['api.minimax.io', 'api.minimaxi.com'],
     quotaSource: 'minimax-token-plan',
     keyVariable: 'ANTHROPIC_API_KEY',
     secretName: 'MINIMAX_API_KEY',
@@ -70,6 +78,7 @@ const PRESETS: readonly TestPreset[] = [
   {
     id: 'openrouter',
     origin: 'built-in',
+    makerHosts: ['openrouter.ai'],
     quotaSource: 'openrouter-key',
     keyVariable: 'ANTHROPIC_AUTH_TOKEN',
     secretName: 'OPENROUTER_API_KEY',
@@ -78,6 +87,7 @@ const PRESETS: readonly TestPreset[] = [
   {
     id: 'anthropic-api-key',
     origin: 'built-in',
+    makerHosts: ['api.anthropic.com'],
     quotaSource: 'transcript-pricing',
     keyVariable: 'ANTHROPIC_API_KEY',
     secretName: 'ANTHROPIC_API_KEY',
@@ -103,6 +113,12 @@ export interface LoginInput extends HalfInput {
   readonly codex?: HalfInput;
 }
 
+/** The rows Logins publishes for one half: a value with a secret in it is never shown. */
+const rowsOf = (env: Readonly<Record<string, string>> | undefined): readonly LoginEnvironmentVariable[] =>
+  Object.entries(env ?? {}).map(([name, value]) =>
+    value.includes('${') ? { name, kind: 'secret', secrets: ['A'], set: true } : { name, kind: 'plain', value },
+  );
+
 /** A login as the reader gets it: its variables merged across halves, its Codex provider's address, and its preset's facts. */
 export function login(id: string, input: LoginInput, from: TestPreset | undefined): ProviderQuotaLogin {
   const variables = { ...input.env, ...input.claude?.env, ...input.codex?.env };
@@ -116,6 +132,12 @@ export function login(id: string, input: LoginInput, from: TestPreset | undefine
     ...(from?.secretName === undefined ? {} : { presetSecretName: from.secretName }),
     ...(codexBaseUrl === undefined ? {} : { codexBaseUrl }),
     builtIn: from?.origin === 'built-in',
+    makerHosts: from?.makerHosts ?? [],
+    addresses: loginAddressHosts(
+      [input.env, input.claude?.env, input.codex?.env].flatMap(rowsOf),
+      codexBaseUrl,
+      from?.origin === 'built-in' ? from.id : undefined,
+    ),
     unverified: from?.unverified ?? false,
     agent: `${id}-agent`,
   };

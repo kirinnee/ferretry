@@ -84,6 +84,8 @@ export type AppStore = VoiceStore;
 export interface VoiceStoreOptions {
   /** The page's one store of this device's voice settings, shared by every machine's surfaces; absent, one of its own. */
   readonly liveVoice?: LiveVoiceSettingsStore;
+  /** The page's one store of this device's dictation settings, for the same reason. */
+  readonly stt?: SttSettingsStore;
   readonly voices?: OnDeviceVoices;
   readonly speechAssets?: SpeechAssets | null;
   readonly speedupKeys?: DeviceSpeedupKeys;
@@ -95,7 +97,7 @@ export interface VoiceStoreOptions {
 /** Builds this device's voice stores (the body of today's `createAppStore`, voice parts only). */
 export function createVoiceStore(options: VoiceStoreOptions = {}): VoiceStore {
   const storage = browserStorage();
-  const stt = new SttSettingsStore(storage);
+  const stt = options.stt ?? new SttSettingsStore(storage);
   const liveVoice = options.liveVoice ?? new LiveVoiceSettingsStore(storage);
   const speedupKeys =
     options.speedupKeys ??

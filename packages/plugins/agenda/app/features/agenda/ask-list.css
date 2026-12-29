@@ -91,6 +91,12 @@
   /* A held finger opens the row's menu, so it never starts a selection or the phone's own menu. */
   -webkit-touch-callout: none;
 }
+/* The number of an item sits above the row's own press layer so the pointer reaches it (its small card opens on a rest); a press on it
+   still opens the item, because it is inside the button. */
+.fy-ask-row__open [data-number-card-within] {
+  position: relative;
+  z-index: 1;
+}
 @media (pointer: coarse) {
   .fy-ask-row__open {
     user-select: none;
@@ -112,19 +118,20 @@
   gap: var(--gap-xs);
   padding: 0 var(--gap-md) var(--gap-sm);
 }
-.fy-ask-row__sure {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--gap-sm);
-}
-.fy-ask-row__sure > .fy-asks__status {
-  flex: 1 1 100%;
-  overflow-wrap: anywhere;
-}
 .fy-ask-row__title {
   font-weight: var(--weight-medium);
   overflow-wrap: anywhere;
+}
+/* The title and its small number side by side: the number keeps its place, the title gives way. */
+.fy-ask-row__head {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: var(--gap-sm);
+}
+.fy-ask-row__head > .fy-ask-row__title {
+  min-width: 0;
+  flex: 0 1 auto;
 }
 .fy-ask-row__summary {
   color: var(--muted);

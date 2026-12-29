@@ -15,7 +15,7 @@ import { FerretFolderGuard } from '../worktrees/ferret-folders.ts';
 import { ASK_KINDS, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { secretReferencesIn, type ChildEnvironment, type VaultApi } from '@ferretry/core-vault/contract';
 import type { FencedPath, HookDecision, InstructionEntry } from '@ferretry/kernel/contract';
-import { ApiError } from '@ferretry/kernel/contract';
+import { ApiError, isFerretCredentialName } from '@ferretry/kernel/contract';
 import { applicableInstructions } from './launch-sections.ts';
 import type { LaunchBasis } from './launch-basis.ts';
 import { err, type Instant, ok, type Result } from '@ferretry/std';
@@ -135,6 +135,7 @@ import type { CompactAt } from '../../../contract/view/compact-at.ts';
 import { claimStartName, displayAgentName, type SessionNameClaims } from '../names/session-names.ts';
 import { formatSessionTitle, normalizeCallsign } from '../names/policy.ts';
 import { type RenameRefusal, RENAME_HTTP, RENAME_REFUSALS } from './rename-refusals.ts';
+import { CalledOffByStop, StopFirst } from './stop-first.ts';
 import { StopListeners } from './stop-listeners.ts';
 
 export { RENAME_HTTP, type RenameRefusal };
@@ -153,6 +154,7 @@ import { launchMode } from '../session/peers/fleet.ts';
 import { STOP_UNCONFIRMED, withStampedLabel } from './restart-guards.ts';
 import { defaultHarnessKey } from './default-harness.ts';
 import { stageConversation } from './stage-conversation.ts';
+import { FILES_NOT_KEPT, type FirstMessageKept, firstMessageKept, startExplanation } from './start-explanation.ts';
 import { untypedStart, type UntypedStart } from './untyped-start.ts';
 import { chooseRunner, noteRunnerFallback } from './runner-choice.ts';
 import { runnerRefusal } from './runner-refusal.ts';
@@ -461,7 +463,7 @@ export interface FerretsPorts {
   machineCredential?(harness: HarnessKey): Promise<MachineCredentialAnswer>;
   /** Passes a harness's `login-ended` hint to the kind that holds the login (`LoginKind.hintEnded`). Never throws, never awaited. */
   loginHint?(login: string): void;
-  /** Keeps why a start's first turn did not get into its pane, in closed words (`untyped-start.ts`): never a pane's or an error's text. */
+  /** Keeps why a turn did not get into the pane opened for it (a start or a relaunch), in closed words (`untyped-start.ts`): never a pane's or an error's text. */
   untyped?(fields: UntypedStart['fields']): void;
   /** Says, in a closed word and the ferret's id only, what a resume did about a first task a refused start left owed. */
   owedFirst?(ferret: FerretId, outcome: OwedFirstTask): void;
@@ -474,7 +476,8 @@ export interface FerretsPorts {
  * A login defines a provider (a base URL, a token); it never moves the ferret's home or forges its identity.
  */
 const LOGIN_ENV_RESERVED: ReadonlySet<string> = new Set(['HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME']);
-const loginEnvAllowed = (name: string): boolean => !LOGIN_ENV_RESERVED.has(name) && !name.startsWith('FY_');
+const loginEnvAllowed = (name: string): boolean =>
+  !LOGIN_ENV_RESERVED.has(name) && !name.startsWith('FY_') && !isFerretCredentialName(name);
 
 /**
  * What a launch asks of the ferret's private session files, before the harness is asked for anything.
@@ -697,8 +700,15 @@ export type FirstTaskRecovery =
 /** What a resume did about the first task a refused start left owed (closed words: never the task, never a path). */
 export type OwedFirstTask = 'typed' | 'failed' | 'begun' | 'doubt' | 'stopped-by-hand' | 'ran-before';
 
+/** Whether a delivery that failed may have typed its line: it was not confirmed, or failed in no known way (a terminal that broke after the first key). Every other kind proves that nothing was typed. */
+const mayHaveTyped = (error: unknown): boolean => {
+  const kind = runnerDeliveryFailure(error)?.kind;
+  return kind === undefined || kind === 'unconfirmed';
+};
+
 const AFTER_FIRST_NOT_HANDED =
   'the ferret started and has its first task, but this message was not handed to it; send it again';
+const STOPPED_BEFORE_TYPED = 'it was stopped before this message was typed, so nothing was typed; send it again';
 const AFTER_FIRST_TYPED =
   'the ferret started and has its first task, but this message may be waiting in its input box; look at its input box';
 
@@ -822,6 +832,7 @@ export class FerretsService
   private readonly launchEpoch = new Map<FerretId, number>();
   /** Who hears a pane being let go, and why (a feature subscribes; see `stop-listeners.ts`). */
   readonly stopListeners = new StopListeners();
+  private readonly stopFirst = new StopFirst();
   async withWorktreeMove<T>(folder: string, move: () => Promise<T>): Promise<T> {
     return await this.worktreeFolders.move(folder, move);
   }
@@ -909,6 +920,22 @@ export class FerretsService
     return this.ports.wholeRoster?.() ?? true;
   }
 
+  /** See `FerretsApi.launchDrift`: the harness's own comparison, bounded by the same deadline as the other harness reads. */
+  async launchDrift(ferret: FerretId): Promise<'current' | 'mode' | 'other' | 'unknown'> {
+    const record = await this.get(ferret);
+    const ask = record === undefined ? undefined : this.ports.harness(record.harness)?.launchSettings;
+    const harness = record === undefined ? undefined : this.ports.harness(record.harness);
+    if (ask === undefined || harness === undefined) return 'unknown';
+    const said = await this.withinDeadline(
+      (async () => await ask.call(harness, ferret))().catch(() => undefined),
+      undefined,
+      RUNNER_UNAVAILABLE_DEADLINE_MS,
+    );
+    if (said?.kind === 'current') return 'current';
+    if (said?.kind !== 'drifted') return 'unknown';
+    return said.sections.includes('permission-mode') ? 'mode' : 'other';
+  }
+
   /** The start line this service waits starts in (`StartLine`); bound once at registration. */
   bindStartLine(line: StartLine): void {
     this.line = line;
@@ -954,12 +981,38 @@ export class FerretsService
         result = failed('failed', DETACHED_LAUNCH_FAILED);
       }
       // A start that did not go on leaves a `starting` record with no pane: settle it as a detached start's failure is.
-      if (!result.ok) await this.finishDetached(id, Promise.resolve(result));
+      if (!result.ok) {
+        // Its words stand only in the waiting request, which goes below: a start refused before its own first write keeps them here.
+        if (queued !== undefined)
+          await this.serial.run(
+            id,
+            async () => await this.keepWaitingWords(id, requestOf(queued), queued.notInWardenTree),
+          );
+        await this.finishDetached(id, Promise.resolve(result));
+      }
       return { left, result };
     } finally {
       this.queuedDecisions.delete(id);
       await line.finish(id);
     }
+  }
+
+  /**
+   * The words of a start that waited and will not run now: written where a start writes them (the assigned task, its files, the stamp), so
+   * a Resume still sends them, once. Only for a ferret that is still waiting to begin: one its launch reached has them there already, and
+   * one somebody stopped was given up. Files that cannot be taken any more leave the words, which then say so. It never changes how the start ends.
+   */
+  private async keepWaitingWords(id: FerretId, request: StartRequest, notInWardenTree?: true): Promise<void> {
+    const record = this.registry.get(id);
+    if (record?.state !== 'starting' || record.handle !== undefined) return;
+    // Only a request with files can be refused here.
+    const alone = { prompt: `${request.prompt ?? ''}\n\n${FILES_NOT_KEPT}`, files: [] };
+    const { prompt, files } = await this.openingFor(id, request.prompt, request.options?.initialAttachments).then(
+      opening => (opening.ok ? opening.value : alone),
+      () => alone,
+    );
+    // The start has failed already: words that cannot be written change nothing about that, and its page then promises nothing.
+    await this.sessionStep(record, 'start', prompt, undefined, files, notInWardenTree).catch(() => undefined);
   }
 
   bindRemote(bind: (seat: MachineSeat) => BoundRemote): void {
@@ -1453,6 +1506,34 @@ export class FerretsService
         );
         if (!staged.ok) return staged;
         try {
+          // The harness's own refusal of that conversation on this login, asked BEFORE the first write: nothing is recorded, and
+          // the copy just staged goes away again, so the next try looks at the owner's file anew.
+          if (named !== undefined && staged.value !== undefined) {
+            const asked = this.ports.now();
+            const unresumable = await this.resumeRefusalOn({
+              format: 1,
+              id,
+              name,
+              role,
+              harness: harnessKey,
+              runner: chosenRunner.runner,
+              ...(runtimeName === undefined ? {} : { runtime: runtimeName }),
+              ...(login === undefined ? {} : { login }),
+              folder: folder.value,
+              state: 'starting',
+              harnessConversation: named,
+              createdAt: asked,
+              stateAt: asked,
+            });
+            // A question that could not be answered decides nothing here: the launch makes the same judgment again and refuses itself.
+            if (unresumable !== undefined && unresumable !== RESUME_UNJUDGED) {
+              await this.ports
+                .harness(harnessKey)
+                ?.takeBackImport?.(named)
+                .catch(() => undefined);
+              return failed('refused', `${unresumable}. The ferret was not started, so nothing was resumed.`);
+            }
+          }
           // The opening message with its attachments planned, still before the first write: a refusal leaves nothing behind.
           const opening = await this.openingFor(id, request.prompt, request.options?.initialAttachments);
           if (!opening.ok) return opening;
@@ -1587,7 +1668,10 @@ export class FerretsService
     } catch {
       this.queuedDecisions.delete(record.id);
       await line.finish(record.id);
-      await this.settle(record, 'stopped', 'stopped', { kind: 'start_failed' }).catch(() => undefined);
+      await this.keepWaitingWords(record.id, request, admission.notInWardenTree);
+      await this.settle(record, 'stopped', 'stopped', { kind: 'start_failed', explained: QUEUE_UNAVAILABLE }).catch(
+        () => undefined,
+      );
       return failed('failed', QUEUE_UNAVAILABLE);
     }
   }
@@ -1612,11 +1696,8 @@ export class FerretsService
       failure = { code: 'failed', reason: DETACHED_LAUNCH_FAILED };
     }
     if (failure === undefined) return;
-    // A runner that said it cannot run now gave a fixed sentence of its own: it is the explanation, so the person reads it.
-    const said =
-      failure.code === 'runner_unavailable' && failure.reason.length <= START_EXPLAINED_MAX
-        ? failure.reason
-        : undefined;
+    // Nobody was waiting for the answer, so the record is the one place where the reason can still be read.
+    const refused = failure;
     let settled: boolean;
     try {
       settled = await this.serial.run(id, async () => {
@@ -1625,7 +1706,7 @@ export class FerretsService
         if (current.handle !== undefined) return false;
         await this.settle(current, 'stopped', 'stopped', {
           kind: 'start_failed',
-          ...(said === undefined ? {} : { explained: said }),
+          ...startExplanation(refused, current.folder),
         });
         return true;
       });
@@ -1651,7 +1732,9 @@ export class FerretsService
     cause: FerretEndCause = { kind: 'stopped' },
     by: CauseActor = DAEMON_ACTOR,
   ): Promise<void> {
-    return await this.serial.run(ferret, () => this.stopHeld(ferret, how, reason, cause, by));
+    return await this.stopFirst.stop(ferret, () =>
+      this.serial.run(ferret, () => this.stopHeld(ferret, how, reason, cause, by)),
+    );
   }
 
   /**
@@ -2470,6 +2553,7 @@ export class FerretsService
     return await openHarness(
       {
         ...this.core,
+        stopFirst: this.stopFirst,
         keyGuard: {
           exclusive: (id, work) => this.exclusive(id, work),
           withinDeadline: (answer, late) => this.withinDeadline(answer, late, 2_000),
@@ -3124,6 +3208,16 @@ export class FerretsService
   }
 
   /**
+   * Whether a ferret whose start failed still holds the message it was started with, never typed: a Resume sends it, once. The same proof
+   * the resume makes, asked without doing anything; a doubt is a no. It says so too when the files of that message are gone.
+   */
+  async firstMessageKept(ferret: FerretId): Promise<FirstMessageKept> {
+    const record = this.registry.get(ferret);
+    if (record?.state !== 'stopped' || record.handle !== undefined || record.cause?.kind !== 'start_failed') return {};
+    return firstMessageKept((await this.firstTaskOwed(record, 'refused', () => undefined))?.prompt);
+  }
+
+  /**
    * The assigned task a refused start never typed, or `undefined` (a doubt types nothing). POSITIVE proof only: no launch
    * ever opened a pane for this record (`launchCount` none, no launch kept, no conversation), and the effect ledger says the
    * task is `unclaimed` with turn 1 — written by no author — the only turn there is. A task that BEGAN is never typed again.
@@ -3131,10 +3225,10 @@ export class FerretsService
   private async firstTaskOwed(
     record: FerretRecord,
     left: 'refused' | 'stopped',
+    say: (outcome: OwedFirstTask) => void = outcome => this.ports.owedFirst?.(record.id, outcome),
   ): Promise<{ readonly prompt: string; readonly instruction: string } | undefined> {
     const recovery = this.ports.session?.firstTurnRecovery;
     if (recovery === undefined) return undefined;
-    const say = (outcome: OwedFirstTask) => this.ports.owedFirst?.(record.id, outcome);
     // A record with no launch evidence is not yet one that never ran (a build before the evidence has none either): the ledger
     // must ALSO say the task was never begun, and a record that names a conversation is one that ran.
     if (
@@ -3180,20 +3274,19 @@ export class FerretsService
     carried: ResumeOptions['onCarried'],
   ): Promise<Result<FerretId, StartFailure>> {
     const handle = this.registry.get(ferret)?.handle as RunnerHandle | undefined;
-    if (handle === undefined) return failed('failed', AFTER_FIRST_NOT_HANDED);
-    // Only a `not_ready` refusal proves that nothing was typed; `unconfirmed`, or a failure of no known kind, may have typed it.
-    const said = (error: unknown) => {
-      const kind = runnerDeliveryFailure(error)?.kind;
-      return failed(
-        'failed',
-        kind === undefined || kind === 'unconfirmed' ? AFTER_FIRST_TYPED : AFTER_FIRST_NOT_HANDED,
-      );
+    if (handle === undefined || this.stopFirst.stopping(ferret)) return failed('failed', AFTER_FIRST_NOT_HANDED);
+    const told = () => tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
+    // The line may lie in the box: whoever carries the message watches for exactly it, and nobody is to send it again blindly.
+    const left = () => {
+      told();
+      return failed('failed', AFTER_FIRST_TYPED);
     };
+    const said = (error: unknown) => (mayHaveTyped(error) ? left() : failed('failed', AFTER_FIRST_NOT_HANDED));
     if (runner.queue !== undefined) {
       try {
         const outcome = await runner.queue(handle, turn.instruction, ferret);
-        if (outcome === 'typed') return failed('failed', AFTER_FIRST_TYPED);
-        tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
+        if (outcome === 'typed') return left();
+        told();
         return ok(ferret);
       } catch (error) {
         if (runnerDeliveryFailure(error)?.kind !== 'not_ready') return said(error);
@@ -3201,9 +3294,9 @@ export class FerretsService
     }
     try {
       await typePointer(
-        runner,
+        this.stopFirst.over(runner, ferret),
         handle,
-        turn.instruction,
+        { text: turn.instruction },
         () => this.registry.get(ferret)?.handle === handle,
         ms => this.pause(ms),
         ferret,
@@ -3211,7 +3304,7 @@ export class FerretsService
     } catch (error) {
       return said(error);
     }
-    tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
+    told();
     return ok(ferret);
   }
 
@@ -3232,15 +3325,21 @@ export class FerretsService
     try {
       if (handle === undefined) throw new Error('no pane');
       await typePointer(
-        runner,
+        this.stopFirst.over(runner, ferret),
         handle,
-        turn.instruction,
+        // The pane was opened for this very turn and may still be drawing its first screen, as at a first start.
+        { text: turn.instruction, starting: true },
         () => this.registry.get(ferret)?.handle === handle,
         ms => this.pause(ms),
         ferret,
       );
       tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
-    } catch {
+    } catch (error) {
+      this.ports.untyped?.(untypedStart(ferret, error).fields);
+      // Perhaps typed, and still in the box with no Enter: whoever carries the message watches for exactly this line.
+      if (handle !== undefined && mayHaveTyped(error))
+        tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
+      if (error instanceof CalledOffByStop) return failed('failed', STOPPED_BEFORE_TYPED);
       return failed(
         'failed',
         'the ferret was relaunched, but its new turn could not be typed into its pane; stop and resume it to hand it a turn again',
@@ -3345,6 +3444,7 @@ export class FerretsService
     if (handle === undefined) return notTyped;
     let admission: SessionEffectAdmission | undefined;
     try {
+      // Not through `stopFirst`: a stop still waits for the first task. Called off, its words would stand nowhere on the page.
       await runner.deliver(
         handle,
         {
@@ -3803,7 +3903,8 @@ export class FerretsService
   ): Promise<Result<FerretId, StartFailure>> {
     await this.settle(record, 'stopped', 'stopped', {
       kind: 'start_failed',
-      ...(explained === undefined ? {} : { explained }),
+      // The harness's own fixed sentence, when it knew the screen, is the better one.
+      ...(explained === undefined ? startExplanation({ reason }, record.folder) : { explained }),
     });
     return failed(code, reason);
   }

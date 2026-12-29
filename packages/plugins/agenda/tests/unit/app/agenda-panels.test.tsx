@@ -4,6 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { reportHarnessPromptCard } from '@ferretry/app';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
@@ -49,7 +50,9 @@ const AGE = 'an age';
 const quietRow = (root: ParentNode, id: string) => {
   const li = root.querySelector(`.fy-inbox-row[data-ask="${id}"]`);
   return {
-    title: li?.querySelector('.fy-ask-row__open')?.textContent,
+    title: li?.querySelector('.fy-ask-row__title')?.textContent,
+    // The small pale number beside the title: the item's own, never a part of its words.
+    number: li?.querySelector('[data-item-number]')?.textContent,
     line: [...(li?.querySelector('.fy-inbox-row__meta')?.children ?? [])].map(each =>
       each.classList.contains('fy-ask-row__age') ? AGE : each.textContent,
     ),
@@ -125,9 +128,21 @@ describe('a ferret’s agenda panel', () => {
     ];
     const Panel = createAgendaPanel(table.runtime);
     const root = await draw(<Panel {...props('ferret-1')} />);
-    expect(quietRow(root, 'A1')).toEqual({ title: 'Pick a colour', line: [AGE], badges: 0, dots: true });
+    expect(quietRow(root, 'A1')).toEqual({
+      title: 'Pick a colour',
+      number: '^A1',
+      line: [AGE],
+      badges: 0,
+      dots: true,
+    });
     // Only an item ANOTHER ferret raised about this one says whose it is.
-    expect(quietRow(root, 'A2')).toEqual({ title: 'The lead asks', line: ['Nova', AGE], badges: 0, dots: true });
+    expect(quietRow(root, 'A2')).toEqual({
+      title: 'The lead asks',
+      number: '^A2',
+      line: ['Nova', AGE],
+      badges: 0,
+      dots: true,
+    });
   });
 
   it('answers a Got it on its row', async () => {
@@ -251,7 +266,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
     await mounted?.unmount();
     const one = await chipOf([topic, row(1, { title: 'Pick a colour', from: 'ferret-1' })]);
     // The topic does not count: ONE item needs the owner, so a press opens that item at once (no list).
-    expect(line(one.root)?.getAttribute('aria-label')).toBe('Agenda, 1 needs you, open it');
+    expect(line(one.root)?.getAttribute('aria-label')).toBe('Agenda, 1 waits for you, open it');
     await click(one.root, '[data-agenda-line]');
     expect(sheet(one.root), 'one item: no list').toBeNull();
     expect(window.location.pathname).toMatch(/\/agenda\/ferret-1\/A1$/u);
@@ -262,7 +277,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
       row(1, { title: 'Pick a colour', from: 'ferret-1' }),
       row(2, { title: 'Pick a size', from: 'ferret-1' }),
     ]);
-    expect(line(root)?.getAttribute('aria-label')).toBe('Agenda, 2 need you');
+    expect(line(root)?.getAttribute('aria-label')).toBe('Agenda, 2 wait for you');
     await click(root, '[data-agenda-line]');
     expect(sheet(root)?.textContent).toContain('Pick a colour');
     expect(sheet(root)?.textContent).not.toContain('The garden');
@@ -273,7 +288,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
       row(1, { title: 'The bus goes', from: 'ferret-1', gotIt: 'again', urgency: 3 }),
       row(2, { title: 'Pick a colour', from: 'ferret-1' }),
     ]);
-    expect(line(root)?.getAttribute('aria-label')).toContain('2 need you');
+    expect(line(root)?.getAttribute('aria-label')).toContain('2 wait for you');
     await click(root, '[data-agenda-line]');
     expect([...(sheet(root)?.querySelectorAll('[data-ask]') ?? [])].map(each => each.getAttribute('data-ask'))).toEqual(
       ['A2', 'A1'],
@@ -292,7 +307,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
     const chip = line(root) as HTMLButtonElement;
     expect(chip.tagName).toBe('BUTTON');
     expect(chip.textContent).toBe('2');
-    expect(chip.getAttribute('aria-label')).toBe('Agenda, 2 need you, 1 with the ferret');
+    expect(chip.getAttribute('aria-label')).toBe('Agenda, 2 wait for you, 1 with the ferret');
     // The number stands in the composer's own place, not in a row of its own above the box.
     expect(chip.closest('[data-dock-place="agenda"]')).not.toBeNull();
     expect(root.querySelector('.fy-agenda-chip-row')).toBeNull();
@@ -327,7 +342,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
     expect(line(root)?.textContent).toBe('3');
     expect(line(root)?.querySelector('[data-new-answer]')).not.toBeNull();
     expect(line(root)?.getAttribute('aria-label')).toBe(
-      'Agenda, 3 need you, 1 urgent, 1 new answer, 2 with the ferret, 1 later, 1 to read',
+      'Agenda, 3 wait for you, 1 urgent, 1 new answer, 2 with the ferret, 1 later, 1 to read',
     );
     await click(root, '[data-agenda-line]');
     const drawn = [...(sheet(root)?.querySelectorAll('[data-asks-group]') ?? [])].map(group => [
@@ -354,6 +369,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
     await click(root, '[data-agenda-line]');
     expect(quietRow(sheet(root) as HTMLElement, 'A1')).toEqual({
       title: 'Pick a colour',
+      number: '^A1',
       line: [AGE],
       badges: 0,
       dots: true,
@@ -399,6 +415,51 @@ describe('the agenda number in the row under the message box (T3)', () => {
     expect(sheet(root)).not.toBeNull();
     await press(-1);
     expect(sheet(root)).toBeNull();
+  });
+
+  it('dims the messages by a layer of its own: no selector reaches from the chat into the list, and the dim stands only while the list does', async () => {
+    const table = tableOf(askWorld({ '': page([MIXED[0] as never, MIXED[1] as never]) }), DAEMON);
+    table.modes['ferret-1'] = true;
+    const Panel = createAgendaLinePanel(table.runtime);
+    const root = await draw(
+      <div className="kt-chat-surface">
+        <div className="fy-chat-log" />
+        <Foot>
+          <Panel {...props('ferret-1')} />
+        </Foot>
+      </div>,
+    );
+    const dim = () => root.querySelector('.fy-agenda-layer > [data-agenda-dim]');
+    expect(dim()).toBeNull();
+    await click(root, '[data-agenda-line]');
+    expect(dim(), 'drawn by the layer, under the sheet').not.toBeNull();
+    expect(dim()?.nextElementSibling?.hasAttribute('data-agenda-drawer')).toBe(true);
+    expect(dim()?.getAttribute('aria-hidden')).toBe('true');
+    // Not a rule that restyles the chat while a list is open: the stylesheet names no :has() at all.
+    const sheetText = readFileSync(new URL('../../../app/features/agenda/agenda-chip.css', import.meta.url), 'utf8');
+    expect(sheetText).not.toContain(':has(');
+    await interact(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(dim()).toBeNull();
+    await click(root, '[data-agenda-line]');
+    expect(dim()).not.toBeNull();
+    // A press ON the dim closes the list (it lies in the layer, but it is the messages' place, not the sheet's).
+    await interact(() => {
+      const event = new Event('pointerdown', { bubbles: true });
+      Object.assign(event, { clientY: -1 });
+      dim()?.dispatchEvent(event);
+    });
+    expect(dim()).toBeNull();
+    await click(root, '[data-agenda-line]');
+    expect(dim()).not.toBeNull();
+    // A press inside the sheet leaves it open.
+    await interact(() => {
+      const event = new Event('pointerdown', { bubbles: true });
+      Object.assign(event, { clientY: -1 });
+      root.querySelector('[data-agenda-drawer] h2')?.dispatchEvent(event);
+    });
+    expect(dim()).not.toBeNull();
+    await click(root, '[data-agenda-line]');
+    expect(dim()).toBeNull();
   });
 
   it('leads to the whole Agenda when more items wait than it lists, and says nothing of it otherwise', async () => {
@@ -571,11 +632,11 @@ describe('the agenda number in the row under the message box (T3)', () => {
       </Foot>,
     );
     expect(line(root)?.textContent).toBe('2');
-    expect(line(root)?.getAttribute('aria-label')).toBe('Agenda, 2 need you, 1 urgent');
+    expect(line(root)?.getAttribute('aria-label')).toBe('Agenda, 2 wait for you, 1 urgent');
     expect(line(root)?.getAttribute('data-tone')).toBe('urgent');
   });
 
-  it('says “1 needs you” for one', async () => {
+  it('says “1 waits for you” for one', async () => {
     const table = tableOf(askWorld({ '': page([MIXED[0] as never, MIXED[2] as never]) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
@@ -585,7 +646,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
       </Foot>,
     );
     expect(line(root)?.textContent).toBe('1');
-    expect(line(root)?.getAttribute('aria-label')).toMatch(/^Agenda, 1 needs you/);
+    expect(line(root)?.getAttribute('aria-label')).toMatch(/^Agenda, 1 waits for you/);
   });
 
   it('counts the ITEMS, and stays quiet, when only the ferret has a turn', async () => {

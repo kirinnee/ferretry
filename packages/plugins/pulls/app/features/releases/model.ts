@@ -2,7 +2,11 @@
  * The Releases section, the pure half: how a check's age reads, when it turns grey, and what each reason says. No React
  * and no clock of its own: the caller hands in `now` (the app's one clock).
  */
-import { PULLS_CODES, type PullsCode, type ReleaseEntry } from '../../../contract/index.ts';
+import { PULLS_CODES, refusedWords, type PullsCode, type ReleaseEntry } from '../../../contract/index.ts';
+
+/** What the section says when the project holds more repositories than one answer lists. */
+export const notListedWords = (count: number): string =>
+  `${String(count)} more ${count === 1 ? 'repository is' : 'repositories are'} not listed here.`;
 
 /** A check older than this reads grey: the watcher's slowest pace (5 minutes), so grey means "it missed a beat". */
 export const OLD_AFTER_MS = 5 * 60_000;
@@ -40,8 +44,11 @@ export function publishedLabel(now: number, instant: string): string {
 export const CODE_WORDS: Readonly<Record<PullsCode, string>> = {
   [PULLS_CODES.noAccount]: 'No GitHub account is linked to this repository.',
   [PULLS_CODES.paused]: 'Paused to stay inside GitHub’s limit. It will read again soon.',
-  [PULLS_CODES.notFound]: 'GitHub does not show this repository to the linked account.',
-  [PULLS_CODES.denied]: 'GitHub refused the linked account.',
+  [PULLS_CODES.notFound]: refusedWords(PULLS_CODES.notFound)?.text ?? '',
+  [PULLS_CODES.denied]: refusedWords(PULLS_CODES.denied)?.text ?? '',
+  [PULLS_CODES.signedOut]: refusedWords(PULLS_CODES.signedOut)?.text ?? '',
+  [PULLS_CODES.orgBlocked]: refusedWords(PULLS_CODES.orgBlocked)?.text ?? '',
+  [PULLS_CODES.ssoNeeded]: refusedWords(PULLS_CODES.ssoNeeded)?.text ?? '',
   [PULLS_CODES.github]: 'GitHub could not answer.',
   [PULLS_CODES.refused]: 'That GitHub read could not be made.',
 };

@@ -1,12 +1,12 @@
 /**
- * THE BOARD IS OPT-IN, ENFORCED (docs/board.md § The board is opt-in): whether a FERRET may make a task. The owner
+ * NO TASK WITHOUT A YES WHERE THE BOARD IS OFF, ENFORCED (docs/board.md § A project's board is on unless you turn it off): whether a FERRET may make a task. The owner
  * decided (2026-11-01) that most work needs no task, and the Board rule said so in words alone — a ferret whose
  * other instructions told it to record every task made one anyway. So the daemon decides, on `fy task new` and on a
  * `fy task refile` onto another board (a task made where the board is on must not be moved onto one that is off).
  *
  * A ferret's task lands on a board that is off only when ONE of these holds, and is refused otherwise:
  *
- * 1. **The board is on**: the owner switched the project's board on (`fy board on`).
+ * 1. **The board is on**: a project's is, unless the owner turned it off (`fy board off`).
  * 2. **A live parent it holds**: the task goes under a task on that same board, neither dropped nor closed, that the
  *    ferret may adopt under (its own, or one its lead handed it) — it is splitting work already on the board.
  * 3. **The owner's Yes**: `--approval !A<n>` names an ask the ferret raised on its OWN ledger, the yes/no question
@@ -95,9 +95,9 @@ const withoutAgendaRefusal = (board: string): string =>
 
 const withAgendaRefusal = (board: string, problem?: string): string =>
   [
-    `The ${board} board is off, so this work needs no task: put only what the owner must decide or do on your agenda (fy agenda add …).`,
+    `The ${board} board is off, so this work needs no task: put only what the owner must decide or do on your agenda (fy agenda add --file f).`,
     problem === undefined ? undefined : `The approval does not count: ${problem}.`,
-    `To track it anyway, ask first: ${TRACK_ASK_COMMAND} — then, once the owner says Yes, fy task new … --approval <ask>.`,
+    `To track it anyway, ask first; once the owner says Yes: fy task new … --approval <item>. The question, as one command:\n${TRACK_ASK_COMMAND}`,
   ]
     .filter((line): line is string => line !== undefined)
     .join(' ');

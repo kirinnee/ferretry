@@ -10,7 +10,8 @@ import {
   ACP_TRANSCRIPTS,
   MAX_RECORD_TEXT,
 } from '../../contract/index.ts';
-import { maskDeepAsync, scopeText } from '../lib/scrub.ts';
+import { finishedRecord, goesOn, shownRecord } from '../lib/payload.ts';
+import { maskDeepAsync, payloadMask, scopeText } from '../lib/scrub.ts';
 
 /** How much of the end of a transcript one read takes: a turn's records are near the end. */
 const TAIL_BYTES = 1024 * 1024;
@@ -94,6 +95,8 @@ export class TranscriptFiles {
   /** Writer-created loss gaps share the accumulating counters; producer gaps keep their own reason and counts. */
   readonly #lossGaps = new WeakSet<AcpRecord>();
   readonly #held = new Map<string, Held>();
+  /** Names whose records a run journal commits: every append for such a name goes through it, so the file's length is only ever moved by a step. */
+  readonly #routes = new Map<string, (records: readonly AcpRecord[]) => Promise<void>>();
   #stopped = false;
   /** Retain the whole masked message behind each piece, so later masks are checked with their complete context too. */
   readonly #prepared = new WeakMap<AcpRecord, { whole: Said; index: number }>();
@@ -108,6 +111,52 @@ export class TranscriptFiles {
   /** Why this file is not being written ("conversation log not written: <reason>" is what the ferret says), or `undefined` while it is. */
   failing(name: string): string | undefined {
     return this.#held.get(name)?.reason;
+  }
+
+  /** Whether no more tries are made: the daemon is stopping. */
+  get stopped(): boolean {
+    return this.#stopped;
+  }
+
+  /**
+   * From now on every `append` for `name` goes to `commit` (a run journal's step with no change of the run); `undefined` ends it.
+   * Without it a record written beside the journal would move the file's length and read as a torn step after a restart.
+   */
+  route(name: string, commit: ((records: readonly AcpRecord[]) => Promise<void>) | undefined): void {
+    if (commit === undefined) this.#routes.delete(name);
+    else this.#routes.set(name, commit);
+  }
+
+  /** What `failing` says for a name a journal writes: its own reason, `undefined` once a step is in. */
+  setFailure(name: string, reason: string | undefined): void {
+    this.#holdOf(name).reason = reason;
+  }
+
+  /**
+   * The records as the file holds them: each masked whole by the kernel's Vault masker and a long message cut into records, BEFORE
+   * a byte is counted or written. `undefined` when the masker cannot be used (nothing is then written: fail closed).
+   */
+  async prepare(records: readonly AcpRecord[]): Promise<readonly AcpRecord[] | undefined> {
+    const out: AcpRecord[] = [];
+    for (const record of records) {
+      if (isSaid(record)) {
+        const parts = await this.#prepare(record);
+        if (parts === undefined) return undefined;
+        out.push(...parts);
+      } else {
+        const masked = await this.#mask(record);
+        if (masked === undefined) return undefined;
+        out.push(masked);
+      }
+    }
+    return out;
+  }
+
+  /** After a step is in the file: the highest `seq` of a whole message is kept beside it (a hint: a join reads the chat file itself). */
+  async keepSeqOf(name: string, records: readonly AcpRecord[]): Promise<void> {
+    let high = 0;
+    for (const record of records) if ((record.seq ?? 0) > high && endsMessage(record)) high = record.seq ?? 0;
+    if (high > 0) await this.keepHighSeq(name, high);
   }
 
   /** No more tries: what is held is let go (the daemon is stopping). */
@@ -155,6 +204,8 @@ export class TranscriptFiles {
    */
   append(name: string, records: readonly AcpRecord[]): Promise<void> {
     if (records.length === 0) return this.#chains.get(name) ?? Promise.resolve();
+    const routed = this.#routes.get(name);
+    if (routed !== undefined) return routed(records).catch(() => undefined);
     const held = this.#holdOf(name);
     const added = records.reduce((sum, record) => sum + sizeOf(record), 0);
     if (held.reason !== undefined && held.bytes + added > (this.retry.maxHeldBytes ?? MAX_HELD_BYTES)) {
@@ -298,11 +349,12 @@ export class TranscriptFiles {
     held.drained = undefined;
   }
 
-  /** The record masked whole; `undefined` when the masker cannot be used (nothing is then written: fail closed). */
+  /** The record masked whole, a tool's text finished; `undefined` when the masker cannot be used (nothing is then written: fail closed). */
   async #mask(record: AcpRecord): Promise<AcpRecord | undefined> {
     try {
       return await this.redaction.read(async scope => {
-        const masked = (await maskDeepAsync(record, scopeText(scope))) as AcpRecord;
+        const whole = await finishedRecord(record, payloadMask(scope));
+        const masked = (await maskDeepAsync(whole, scopeText(scope))) as AcpRecord;
         // These ids were derived from the original in the runner, before either scrubber: never redact the opaque key again.
         return 'id' in record ? ({ ...masked, id: record.id } as AcpRecord) : masked;
       });
@@ -378,6 +430,18 @@ export class TranscriptFiles {
     await (this.#chains.get(name) ?? Promise.resolve());
     const read = await this.state.tail(ACP_TRANSCRIPTS, { maxBytes: TAIL_BYTES, name }).catch(() => undefined);
     return read === undefined ? [] : read.records.slice(-limit);
+  }
+
+  /** {@link records} for whoever shows them. The file is not touched. */
+  async shown(name: string, limit: number): Promise<readonly AcpRecord[]> {
+    const records = await this.records(name, limit);
+    if (!records.some(goesOn)) return records;
+    return await this.redaction.read(async scope => {
+      const mask = payloadMask(scope);
+      const shown: AcpRecord[] = [];
+      for (const record of records) shown.push(await shownRecord(record, mask));
+      return shown;
+    });
   }
 
   /**

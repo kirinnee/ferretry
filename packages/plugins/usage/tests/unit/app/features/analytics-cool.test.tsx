@@ -71,6 +71,20 @@ describe('usage#0 Insights splits, Cool', () => {
     }
   });
 
+  it('says "at least" in the middle too when a part is only a floor, with nothing left out', async () => {
+    const floor = [
+      { key: 'opus', value: 5.2, unknown: 0, sessions: 1, sign: '≥ ' as const },
+      { key: 'sonnet', value: 1, unknown: 0, sessions: 1 },
+    ];
+    const view = await mount(<SplitDonut {...props} rows={floor} total="t" />);
+    try {
+      expect(view.container.querySelector('[data-donut-centre]')?.textContent).toContain('≥ $6.20');
+      expect(texts(view.container, '[data-donut-row] > span:nth-child(3)')).toEqual(['≥ $5.20', '$1.00']);
+    } finally {
+      await view.unmount();
+    }
+  });
+
   it('keeps the bars for a result that is all unknown, and says nothing for no groups', async () => {
     const none = [{ key: 'x', value: 0, unknown: 2, sessions: 2 }];
     const view = await mount(<SplitDonut {...props} rows={none} total="t" />);
@@ -98,7 +112,7 @@ describe('usage#0 the ferret panel, Cool', () => {
     );
     try {
       const rows = texts(view.container, '[data-donut-row]');
-      expect(rows.join('|')).toContain('unpriced2 sess.—');
+      expect(rows.join('|')).toContain('no list price2 sess.—');
       expect(rows.join('|')).toContain('Cache writenot recorded—');
       expect(view.container.textContent).not.toMatch(/(^|\D)0%/);
     } finally {
@@ -110,7 +124,7 @@ describe('usage#0 the ferret panel, Cool', () => {
 describe('usage#0 the ferret panel with an unsure total', () => {
   it('keeps the unpriced count when nothing is priced, and says "at least" when some children were not listed', async () => {
     const none = await mount(<CostDonut label="cost" shares={[]} unpriced={2} />);
-    expect(none.container.textContent).toContain('unpriced2 sess.');
+    expect(none.container.textContent).toContain('no list price2 sess.');
     await none.unmount();
     const some = await mount(
       <CostDonut childrenPartial label="cost" shares={[{ model: 'opus', costMicros: 2_000_000, sessions: 1 }]} />,
@@ -219,12 +233,21 @@ describe('usage#0 Side by side', () => {
       const table = view.container.querySelector('table')?.textContent ?? '';
       // Opus: one of two sessions priced, so its cost is that one session's, said with the count; haiku has none.
       expect(table).toContain('$4.00 · 1 of 2');
-      expect(table).toContain('unpriced');
+      expect(table).toContain('no list price');
       expect(table).toContain('not timed');
       expect(view.container.textContent).toContain('opus 2, sonnet 1, haiku 1');
     } finally {
       await view.unmount();
     }
+    // A cost that is only a floor says so here too; its turns are exact.
+    const floor = overviewRow(
+      rawRow({ id: 'f', model: 'fable', equivalentApiCostUsdMicros: 5_200_000, turns: 7, costFloor: 'long_prompt' }),
+      { daemonId: 'd', name: 'box' },
+    );
+    const signed = await mount(<SideBySide rows={[floor, session('c', 'sonnet', 1_000_000, 5)]} />);
+    expect(signed.container.querySelector('table')?.textContent).toContain('≥ $5.20');
+    expect(signed.container.querySelector('table')?.textContent).not.toContain('≥ 7');
+    await signed.unmount();
     const few = await mount(
       <SideBySide rows={[session('a', 'x', 1, 1), session('b', 'x', 1, 0), session('c', 'y', 1, 2)]} />,
     );

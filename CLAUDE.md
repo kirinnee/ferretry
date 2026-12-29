@@ -86,8 +86,9 @@ Cloudflare rendezvous that can carry it. The wire contract is
 [docs/relay-protocol.md](docs/relay-protocol.md) — implement against that document, not the code.
 Carriers are a per-device, per-machine **choice** (owner decision 2026-10-21, protocol §15): **the default is
 Relay, and where the machine published a tunnel it is the tunnel raced against Relay** (a later same-day decision: no Auto unless chosen, so Auto stays a value a person picks; the owner's 2026-12-10 words "also we should always go tunnel first -- can that work?" made the default tunnel first, raced since 2026-12-11 — the relay is dialled after a head start of 4 round trips, 0.25–2 s, and the first socket to deliver a frame wins — once per machine per page: that winner then carries every later walk alone, and only a failure, a changed preference or a cleared pairing races again; the tunnel itself stays an owner opt-in per machine, and a machine with none keeps plain Relay) and asks nothing — and an UNCHOSEN default that can reach neither
-uses the direct address the device paired over (only a record carrying the positive `pairedOver: 'direct'` mark has one; older records behave as Relay only did) and says so for as long as any live lane or stream is on it, while a chosen "Relay only" never does; Auto walks direct → WebRTC →
-the hosted Cloudflare tunnel when the daemon published one, raced against the relay, and "WebRTC / tunnel / relay only"
+uses the direct address the device paired over (only a record carrying the positive `pairedOver: 'direct'` mark has one; older records behave as Relay only did) and says so for as long as any live lane or stream is on it, while a chosen "Relay only" never does; Auto walks direct →
+the hosted Cloudflare tunnel when the daemon published one, raced against the relay, never waits for WebRTC, and moves off a relay
+**once**, to the tunnel or WebRTC, when that way has answered (§15, "Auto moves once"); "Direct / WebRTC / tunnel / relay only"
 narrow that walk; every surface still names
 the live carrier and why the others were passed over. Pairing ignores the choice (direct, then the
 hosted relay). A tunnel arrival reaches the daemon through `cloudflared` on loopback, so it lands on a
@@ -143,13 +144,13 @@ contract is [docs/account-model.md](docs/account-model.md); the why is
 copied**. **Starting a daemon imports nothing**: a machine is "not set up" until somebody chooses.
 The PWA opens New machine setup by itself (after pairing, and on Settings › Machines) — one rail whose
 Claude Code and Codex steps import, sign in and name each runtime on one screen —
-`fy daemon setup` asks the same questions at a terminal, and `fy daemon import claude|codex` is the
+`fy daemon setup` asks the same questions at a terminal, and `fy runtime link claude|codex` is the
 no-questions verb for scripts. Each import is of the host's own setup with `store: host`, so the
 login is shared in place and never seeded. A stray `fleet/config.yaml` is **ignored**:
 never read, converted or refused, so a machine that still has one boots as if it were not there.
 There is no switch, no old reader and no migration: the old account system is deleted.
 
-`packages/app` and Conversation's hypermedia reader read every reference — `:agent`, `@file`, `&task`, `^attention` (the old `!A3` is still read, never written: `!` is shell mode in agent composers), `/skill` or
+`packages/app` and Conversation's hypermedia reader read every reference — `:agent`, `@file`, `&task`, `^attention`, `#topic` (`#T12`), `/skill` or
 `$skill`, `%terminal:<key>`, `%browser:<key>` — through one grammar, one proof-before-link gate and
 one click behaviour. The authoring and implementation contract is
 [docs/reference-standard.md](docs/reference-standard.md) — implement against that document, and
@@ -305,6 +306,8 @@ summarises the contracts above and owns none of them: when one of them moves, co
 When a setting reaches a running ferret — live, on restart, or only for new ferrets — and how every launch
 argv is built (one builder for start, Restart CLI, migrate and revive; a revive never replays):
 [docs/launch-settings.md](docs/launch-settings.md).
+How a ferret's commands find a project's own tools (its `.envrc`, only with the person's yes, only where nothing asks):
+[docs/project-tools.md](docs/project-tools.md).
 
 Ferrets are **limited by default** so the daemon stays reachable: each launches in its own memory-capped
 slice sized from what the USER may really spend (not the RAM), with a fixed 4 GiB kept for the daemon, lowest
@@ -330,8 +333,8 @@ Board and Agenda both say what keeps a ferret live; a write or a pin brings one 
 archived.
 The rule, what keeps a session live, the timer and the declared gaps are [docs/session-archive.md](docs/session-archive.md).
 
-The **Claude connector** (`packages/plugins/connector`) lets the Claude app reach a machine's ferrets as a remote MCP
-server, behind an OAuth server the daemon runs and a per-sign-in passkey approval. Its OAuth and `/mcp` routes are
+The **MCP server** (`packages/plugins/connector`, `fy mcp-server`) lets an app like Claude reach a machine's ferrets over
+MCP, behind an OAuth server the daemon runs and a per-sign-in passkey approval. Its OAuth and `/mcp` routes are
 **public-door routes** — served only to a door arrival (its own `127.0.0.1` listener, or the built-in tunnel while no
 `publicUrl` is set), never on the API listener, with Gate reading no credential there — and its `/v1/connector` routes
 are a person's. The contract, the pages a person sees and what is built so far are

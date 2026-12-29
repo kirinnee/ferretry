@@ -6,6 +6,8 @@
  * A word too many costs the owner one more yes; a word too few skips a yes about the sign-in, so the list errs on the side of asking.
  */
 interface NeverSmall {
+  /** What a file of it touches, as a question to its ferret names it; absent: it is asked about by its size alone. */
+  readonly what?: Touched;
   /** Whole words of a path (`src/auth/login-form.ts` has src, auth, login, form, ts), or two neighbours joined (`sign-in`). */
   readonly words: readonly string[];
   readonly paths: readonly RegExp[];
@@ -16,9 +18,13 @@ interface NeverSmall {
   readonly everyFile?: true;
 }
 
+/** What a changed file belongs to, by its name: three of the owner's four (a name never says that something is deleted), and how data is stored. */
+export type Touched = 'the sign-in' | 'money' | 'going live' | 'how data is stored';
+
 const NEVER_SMALL: readonly NeverSmall[] = [
   {
     // Sign-in or access.
+    what: 'the sign-in',
     words: [
       ...['auth', 'authn', 'authz', 'oauth', 'oidc', 'saml', 'sso', 'jwt', 'mfa', '2fa', 'otp', 'totp', 'csrf', 'cors'],
       ...[
@@ -70,6 +76,7 @@ const NEVER_SMALL: readonly NeverSmall[] = [
   },
   {
     // Money.
+    what: 'money',
     words: [
       ...[
         'payment',
@@ -93,6 +100,7 @@ const NEVER_SMALL: readonly NeverSmall[] = [
   },
   {
     // Stored data.
+    what: 'how data is stored',
     words: [
       ...[
         'migration',
@@ -126,6 +134,7 @@ const NEVER_SMALL: readonly NeverSmall[] = [
   },
   {
     // The deploy.
+    what: 'going live',
     words: [
       ...[
         'deploy',
@@ -197,19 +206,25 @@ const wordsOf = (text: string): ReadonlySet<string> => {
 const LOOKS = /\.(?:css|scss|less|svg|png|jpe?g|gif|webp|ico|md|mdx|txt|rst)$/iu;
 
 /** Whether a path is a test: it changes nothing a person uses. */
-const isTestPath = (path: string): boolean =>
+export const isTestPath = (path: string): boolean =>
   /(?:^|\/)(?:tests?|__tests__|spec|specs)\//iu.test(path) || /[._-](?:test|spec)\.[^/]+$/iu.test(path);
 
-/** Whether a file of this name is one of them. */
-export const pathNeverSmall = (path: string): boolean => {
+const kindsOfPath = (path: string): readonly NeverSmall[] => {
   const words = wordsOf(path);
   const harmless = LOOKS.test(path) || isTestPath(path);
-  return NEVER_SMALL.some(
+  return NEVER_SMALL.filter(
     kind =>
       (kind.everyFile === true || !harmless) &&
       (kind.words.some(word => words.has(word)) || kind.paths.some(pattern => pattern.test(path))),
   );
 };
+
+/** Whether a file of this name is one of them. */
+export const pathNeverSmall = (path: string): boolean => kindsOfPath(path).length > 0;
+
+/** What a file of this name touches. A NET WITH HOLES: a name need not say it, and a file that says it may hold a title alone. So it is a reason to ask, never to refuse. */
+export const pathTouches = (path: string): Touched | undefined =>
+  kindsOfPath(path).find(kind => kind.what !== undefined)?.what;
 
 /** Whether a line speaks of one of them. */
 export const lineNeverSmall = (line: string): boolean => {
@@ -239,6 +254,11 @@ const PAID =
 /** What is kept, as the end of "delete …": "delete the button" takes nothing away that is kept. */
 const KEPT =
   '\\b(?: [\\w-]+){0,3} (?:entries|rows|records|data|databases?|backups?|users|accounts?|projects|orders|notes|messages|photos|history|everything|files)\\b';
+/** A key somebody gets in with, and none of a keyboard or a list. */
+const KEY = '\\b(?: [\\w-]+){0,3} keys?\\b(?! ?(?:prop|binding|press|name|word|cap|board|frame|down|up)s?\\b)';
+/** "The old key must be deleted": the same deed, said from the other side. */
+const MUST_GO =
+  '\\b(?:entries|rows|records|data|databases?|backups?|users|accounts?|projects|orders|notes|messages|photos|history|everything|files|keys?)(?: [\\w-]+){0,2} (?:must|should|shall|ha(?:s|ve) to|needs? to|will|can) (?:[\\w-]+ )?be (?:deleted|erased|wiped|purged|removed|thrown away|destroyed)\\b';
 /** Only from what is shown: "remove the notes column", "remove the history from the menu". */
 const ONLY_SHOWN = `(?! ${PART}| from (?:the|this|my) (?:[\\w-]+ )?${PART})`;
 /** "When I delete notes, the list jumps" tells what happens; it asks for no deleting. */
@@ -289,6 +309,8 @@ const NEVER_TINY: readonly { readonly what: NeverTiny; readonly deeds: readonly 
     deeds: [
       new RegExp(`${TOLD}\\b(?:delet|eras|wip|purg|remov)(?:e|es|ed|ing)${KEPT}${ONLY_SHOWN}`, 'iu'),
       new RegExp(`${TOLD}\\bthrow(?:s|ing)? away${KEPT}${ONLY_SHOWN}`, 'iu'),
+      new RegExp(`${TOLD}\\b(?:delet|eras|wip|purg|revok)(?:e|es|ed|ing)${KEY}${ONLY_SHOWN}`, 'iu'),
+      new RegExp(MUST_GO, 'iu'),
     ],
   },
   {

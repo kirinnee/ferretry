@@ -1,45 +1,22 @@
-/* THE CARD DETAIL: one flowing page, a drawer beside the Board on a wide screen and a page of its own on a
-   phone. Plain sections under small muted headings: no boxes, no chevrons, no rails. Colours, sizes and radii
-   are tokens only; status is an icon and words. */
+/* THE TASK PAGE: one flowing page, a tab beside a chat or a page of its own. Plain sections under small muted
+   headings: no boxes, no chevrons, no rails. Colours, sizes and radii are tokens only; status is an icon and words. */
 
-.fy-board-detail__scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 30;
-  display: flex;
-  justify-content: flex-end;
-}
-/* A task opened by its link is a page in the shell's main column: no overlay, so the navigation and the machine picker stay. */
-.fy-board-detail__scrim[data-mode='inline'] {
-  position: static;
-  display: block;
-}
-.fy-board-detail__scrim[data-mode='inline'] .fy-board-detail {
-  height: auto;
-}
-.fy-board-detail__backdrop {
-  position: absolute;
-  inset: 0;
-  background: var(--scrim);
-}
 .fy-board-detail {
   position: relative;
   display: flex;
-  width: min(36rem, 100%);
+  width: 100%;
   min-width: 0;
-  height: 100%;
   flex-direction: column;
-  border-inline-start: var(--stroke) solid var(--border-soft);
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-body);
   font-size: var(--text-md);
-  box-shadow: var(--shadow-popover);
 }
-.fy-board-detail[data-mode='page'] {
-  width: 100%;
-  border-inline-start: 0;
-  box-shadow: none;
+/* Beside the chat the task fills its tab and scrolls inside it, on the column's own ground. */
+.fy-board-detail[data-mode='tab'] {
+  height: 100%;
+  min-height: 0;
+  background: transparent;
 }
 .fy-board-detail__bar {
   display: flex;
@@ -74,9 +51,18 @@
   min-width: 0;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: calc(var(--space-unit) * 4);
+  gap: calc(var(--space-unit) * 3);
   padding: var(--gap-md) var(--gap-md) var(--gap-md);
   overflow-y: auto;
+  container: task-page / inline-size;
+}
+/* A page of its own is as wide as a text is read well, with room for the list of a document's pages beside it. */
+.fy-board-detail[data-mode='page'] .fy-board-detail__content {
+  /* The page itself scrolls: a box that could scroll here would hold on to the row that stays in sight and never move. */
+  overflow-y: visible;
+  width: 100%;
+  max-width: 64rem;
+  margin-inline: auto;
 }
 .fy-board-detail__empty {
   margin: 0;
@@ -107,12 +93,17 @@
   line-height: var(--leading-tight);
   overflow-wrap: anywhere;
 }
+/* The small pale number after the title (the shared ItemNumber): a gap before it, and it rides the title's baseline. */
 .fy-board-detail__id {
-  margin-inline-end: var(--gap-xs);
+  margin-inline-start: var(--gap-xs);
+  vertical-align: baseline;
+}
+/* What the task is (Discovery, Make, Act, Watch), as quiet as the number it stands beside. */
+.fy-board-detail__kind {
   color: var(--muted);
-  font-family: var(--font-mono);
   font-size: var(--text-sm);
-  font-weight: var(--weight-normal);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
 }
 /* The summary: the one line under the title, in the page's ink, a step larger than the sections. */
 .fy-board-detail__summary {
@@ -132,6 +123,21 @@
   align-items: center;
   gap: var(--gap-xs);
 }
+/* Beside a chat and on a phone the two are their signs, on the title's own line: the tabs then stand on the first screen. */
+@container task-page (max-width: 639.98px) {
+  .fy-board-detail__headline {
+    flex-wrap: nowrap;
+  }
+  .fy-board-detail__title {
+    flex: 1 1 0;
+  }
+  .fy-board-detail__tools {
+    gap: 0;
+  }
+  .fy-board-detail__tool-word {
+    display: none;
+  }
+}
 .fy-board-detail__meta {
   display: flex;
   flex-wrap: wrap;
@@ -145,6 +151,52 @@
   display: inline-flex;
   align-items: center;
   gap: var(--gap-xs);
+}
+/* Who has the task, pressed: its chat. The press is a finger wide and the line stays as high as its words. */
+.fy-board-detail__has {
+  min-height: var(--target-floor);
+  margin-block: min(0px, calc((1.5em - var(--target-floor)) / 2));
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+.fy-board-detail__has:hover span:last-of-type {
+  text-decoration: underline;
+}
+/* Nobody is on it: the one press that changes that, what it takes, and what the machine said when it could not. */
+.fy-board-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-xs) var(--gap-md);
+}
+.fy-board-start__press {
+  min-height: var(--target-floor);
+}
+.fy-board-start__with,
+.fy-board-start__why {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.fy-board-start__refused {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-xs) var(--gap-md);
+  color: var(--err);
+  font-size: var(--text-sm);
+}
+.fy-board-start__refused p {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .fy-board-detail__pill {
   display: inline-flex;
@@ -365,7 +417,7 @@ fieldset.fy-board-detail__chiprow {
   gap: calc(var(--space-unit) * 4);
 }
 
-/* A picture is drawn at its natural size, as on an agenda card, never stretched across a wide drawer; a chart fills the column. */
+/* A picture is drawn at its natural size, as on an agenda card, never stretched across a wide page; a chart fills the column. */
 .fy-board-detail .fy-render .fy-render-image:not([data-fy-render-sized='true']) {
   max-width: min(100%, 480px);
 }
@@ -544,4 +596,10 @@ fieldset.fy-board-detail__chiprow {
     min-width: 44px;
     overflow-wrap: anywhere;
   }
+}
+
+/* The Discovery a task came from: its name and where it stands, then its answer, with air between the two. */
+.fy-from-discovery {
+  display: grid;
+  gap: 1rem;
 }

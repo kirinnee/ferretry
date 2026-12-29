@@ -75,6 +75,13 @@ export interface ToolsInstallDeps {
     /** Ferretry's own home folder (the profile lives under it): the daemon's real one. */
     dataHome(): Promise<string | undefined>;
   };
+  /**
+   * Loads one program Ferretry gets itself (a row with `load`), asked by its id and nothing else; its owner checks and places it.
+   * `undefined`: that owner is off now.
+   */
+  readonly load?: (
+    id: ToolId,
+  ) => Promise<{ readonly installed: true } | { readonly installed: false; readonly sentence: string } | undefined>;
   /** Reads the machine again (the same reading `GET /v1/onboarding/tools` makes). */
   read(): Promise<ToolsView>;
   privilege(): Promise<Privilege>;
@@ -237,7 +244,13 @@ export class ToolsInstaller {
     const wanted = TOOL_IDS.filter(id => ids.includes(id));
     const offered = wanted.filter(id => view.tools.some(row => row.id === id));
     if (offered.length === 0) throw new ToolsRefused('None of those tools is offered on this computer.');
-    const missing = offered.filter(id => view.tools.find(row => row.id === id)?.state === 'missing');
+    // What Ferretry loads itself (the tunnel's program): as the person, no way, no root, no password. A newer release of it counts too.
+    const loads = offered.filter(
+      id => this.deps.load !== undefined && view.tools.find(row => row.id === id)?.load !== undefined,
+    );
+    const missing = offered.filter(
+      id => !loads.includes(id) && view.tools.find(row => row.id === id)?.state === 'missing',
+    );
     // THE WAY THE PAGE SHOWED. Absent, or Nix does not fit any more: the system's own way, and the job SAYS so. Never a change to root
     // work the page did not name.
     const look = view.nix;
@@ -298,6 +311,7 @@ export class ToolsInstaller {
       ...(nixState === undefined ? {} : { nix: nixState }),
       tools: offered.map((id): Mutable => {
         const row = view.tools.find(entry => entry.id === id);
+        if (loads.includes(id)) return { id, state: 'waiting' };
         if (row?.state === 'present') return { id, state: 'here' };
         if (row?.state !== 'missing') return { id, state: 'failed', why: COULD_NOT_TELL };
         if (halfByHand) return { id, state: 'failed', why: HALF_BY_HAND, byHand: byHandOf(view.manager, id) };
@@ -334,10 +348,20 @@ export class ToolsInstaller {
       });
       return this.snapshot(job);
     }
-    const rootRun = runnable.filter(id => !carried.includes(id));
+    const rootRun = runnable.filter(id => !carried.includes(id) && !loads.includes(id));
     const runNix = runnable.filter(id => carried.includes(id));
     const manager = view.manager;
-    const plan = { manager, rootRun, runNix, needsInstall: needsInstall && canRoot, privilege, usePassword };
+    // ONE press does it all, in the daemon, page open or closed: the root run (Nix and the system's programs) with the one password, then
+    // the programs as the person (no root, no second question), then what Ferretry loads itself.
+    const plan = {
+      manager,
+      rootRun,
+      runNix,
+      loads,
+      needsInstall: needsInstall && canRoot,
+      privilege,
+      usePassword,
+    };
     void this.go(job, plan, by, password).catch(() => {
       // Whatever the press could not finish is said, never left "waiting" or "installing" behind a finished job.
       if (job.nix?.state === 'installing' || job.nix?.state === 'waiting')
@@ -361,6 +385,8 @@ export class ToolsInstaller {
       readonly manager: ToolsView['manager'];
       readonly rootRun: readonly ToolId[];
       readonly runNix: readonly ToolId[];
+      /** What Ferretry loads itself, after the rest: another install on this computer does not hold it back. */
+      readonly loads: readonly ToolId[];
       readonly needsInstall: boolean;
       readonly privilege: Privilege;
       readonly usePassword: boolean;
@@ -432,7 +458,7 @@ export class ToolsInstaller {
     }
     if (busy) {
       for (const tool of job.tools) {
-        if (tool.state === 'waiting' || tool.state === 'installing') {
+        if (!plan.loads.includes(tool.id) && (tool.state === 'waiting' || tool.state === 'installing')) {
           tool.state = 'failed';
           tool.why = BUSY;
           tool.byHand = byHandOf(manager, tool.id);
@@ -441,6 +467,18 @@ export class ToolsInstaller {
       delete job.nix;
     } else if (nixReady && gear !== undefined && plan.runNix.length > 0) {
       await this.personStep(job, gear, plan.runNix, manager);
+    }
+    for (const tool of job.tools.filter(entry => plan.loads.includes(entry.id))) {
+      // "Nothing was changed" is said of a refused password, so nothing else of that press goes on either; "Try again" sends it all.
+      if (job.refused !== undefined) {
+        tool.state = 'failed';
+        tool.why = WRONG_PASSWORD;
+        continue;
+      }
+      tool.state = 'installing';
+      const done = await this.deps.load?.(tool.id).catch(() => undefined);
+      tool.state = done?.installed === true ? 'here' : 'failed';
+      if (done?.installed !== true) tool.why = done?.sentence ?? COULD_NOT_TELL;
     }
     // Whatever is still unsettled is read once more, at the end.
     await this.settleAll(job, manager, began);

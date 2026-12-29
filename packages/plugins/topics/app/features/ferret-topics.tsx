@@ -5,11 +5,14 @@
  * nothing here counts or calls: a topic is read.
  */
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { pageAddress } from '../lib/topic-pages.ts';
-import { readEarlierTopicsOf, readTopicsOf, type TopicRow } from '../lib/topic-list.ts';
+import { readOverview } from '../lib/topic-cards.ts';
+import { readEarlierTopicsOf, type TopicRow } from '../lib/topic-list.ts';
 import type { TopicRuntime } from '../lib/topic-runtime.ts';
-import { Button, useLiveRead } from '../shell.ts';
+import { Button, useLiveRead, useVisitState } from '../shell.ts';
+import { ClosingStatus, useTopicClosing } from './topic-closing.tsx';
+import { TopicCardList } from './topic-cards.tsx';
 import { TopicPage } from './topic-page.tsx';
 import { TopicRows } from './topic-rows.tsx';
 
@@ -34,18 +37,23 @@ const pickedOf = (asked: FerretTopicsProps['asked']): Picked | undefined =>
 const CUT = 'This machine has more topics than were looked through, so one may be missing here.';
 
 export function FerretTopics({ runtime, ferret, asked, now }: FerretTopicsProps) {
-  const { state, reload } = useLiveRead(runtime.client, ferret, readTopicsOf, AsksChangedV2);
+  const { state, reload } = useLiveRead(runtime.client, ferret, readOverview, AsksChangedV2);
+  const closing = useTopicClosing(runtime, reload);
   const earlier = useLiveRead(runtime.client, ferret, readEarlierTopicsOf, AsksChangedV2).state;
-  // What the reader picked: a topic (and its tab, as `?tab=` writes it), or the list. Nothing yet: the one open topic, or the list.
-  const [picked, setPicked] = useState<Picked | undefined>(() => pickedOf(asked));
+  // What the reader picked: a topic (and its tab, as `?tab=` writes it), or the list. Nothing yet: the one open topic, or the list. Back brings it again.
+  const [picked, setPicked] = useVisitState<Picked | undefined>(`topics:${ferret}`, () => pickedOf(asked));
   useEffect(() => {
     if (asked !== undefined) setPicked(pickedOf(asked));
-  }, [asked]);
+  }, [asked, setPicked]);
   // The one topic drawn by itself is what the reader has open from then on: a second one the ferret starts does not put the list in its place.
-  const only = state.kind === 'ready' && state.value.rows.length === 1 ? state.value.rows[0]?.id : undefined;
+  const ids =
+    state.kind === 'ready'
+      ? (state.value.kind === 'cards' ? state.value.cards.cards : state.value.list.rows).map(each => each.id)
+      : [];
+  const only = ids.length === 1 ? ids[0] : undefined;
   useEffect(() => {
     if (only !== undefined) setPicked(held => held ?? { topic: only });
-  }, [only]);
+  }, [only, setPicked]);
   if (state.kind === 'reading')
     return (
       <p className="fy-ferret-topics__line" role="status">
@@ -61,7 +69,8 @@ export function FerretTopics({ runtime, ferret, asked, now }: FerretTopicsProps)
         </Button>
       </p>
     );
-  const { rows, cut } = state.value;
+  const shown = state.value;
+  const cut = shown.kind === 'cards' ? shown.cards.more : shown.list.cut;
   const topic = picked === undefined ? only : picked.topic;
   const past = earlier.kind === 'ready' ? earlier.value.rows : [];
   if (topic !== undefined)
@@ -81,13 +90,22 @@ export function FerretTopics({ runtime, ferret, asked, now }: FerretTopicsProps)
   const open = (id: string): void => setPicked({ topic: id });
   return (
     <div className="fy-ferret-topics fy-ferret-topics__list" data-ferret-topics={ferret}>
-      {rows.length === 0 ? (
+      {ids.length === 0 ? (
         <p className="fy-topic__muted" data-ferret-topics-none="" role="status">
           No topic is open. A topic holds what is wanted and what is known of work that goes on for days.
         </p>
+      ) : shown.kind === 'cards' ? (
+        <TopicCardList
+          cards={shown.cards.cards}
+          closing={closing.line}
+          now={now}
+          onClose={closing.close}
+          onOpen={open}
+        />
       ) : (
-        <TopicRows now={now} onOpen={open} rows={rows} />
+        <TopicRows now={now} onOpen={open} rows={shown.list.rows} />
       )}
+      <ClosingStatus line={closing.line} placed={ids.length > 0 && shown.kind === 'cards'} />
       {earlier.kind === 'failed' ? <p className="fy-topic__muted">The earlier topics could not be read.</p> : null}
       <EarlierTopics now={now} onOpen={open} rows={past} />
       {cut ? <p className="fy-topic__muted">{CUT}</p> : null}

@@ -17,6 +17,9 @@ import { ProjectController } from './lib/project-board.ts';
 import { ClientProjectHistoryGateway, ProjectHistoryCommand } from './lib/project-history.ts';
 import type { BoardOutput } from './lib/ports.ts';
 import { RelatedCheck } from './lib/related.ts';
+import { NodeDesignDisk } from './adapters/design-disk.ts';
+import { ClientDesignCommentGateway, DesignCommentController } from './lib/design-comment-commands.ts';
+import { ClientDesignGateway, DesignController } from './lib/design-commands.ts';
 import { ClientSpecGateway, SpecController } from './lib/spec-commands.ts';
 import { ClientWorkGateway, WorkController } from './lib/work-commands.ts';
 
@@ -50,8 +53,7 @@ const first = (invocation: VerbInvocation): string => invocation.args[0] ?? '';
 
 /**
  * Board's CLI half: `fy board …` and `fy task …`. A task never asks (#1552), so there is no answer verb; `task
- * progress` writes the progress, and the agenda is where the owner is asked. (`fy card …` is the shell's hidden old
- * spelling: it runs these.)
+ * progress` writes the progress, and the agenda is where the owner is asked.
  */
 export default implementCli(manifest, {
   build: context => {
@@ -62,6 +64,17 @@ export default implementCli(manifest, {
     const projects = new ProjectController(new ClientProjectGateway(client), output);
     const history = new ProjectHistoryCommand(new ClientProjectHistoryGateway(client), output, BINARY);
     const own = ownFerretOf(extras);
+    const design = new DesignController({
+      gateway: new ClientDesignGateway(client),
+      output,
+      disk: new NodeDesignDisk(),
+      binary: BINARY,
+    });
+    const comments = new DesignCommentController({
+      gateway: new ClientDesignCommentGateway(client),
+      output,
+      binary: BINARY,
+    });
     const board = new BoardController({
       gateway,
       output,
@@ -70,6 +83,7 @@ export default implementCli(manifest, {
       ownFerret: own,
       environment: extras.env !== undefined,
       related: new RelatedCheck(gateway, output, own),
+      designLine: async id => await design.line(id),
     });
     const topics = new TopicsController(new ClientTopicsGateway(client), output, BINARY);
     const { pluginOff } = extras;
@@ -80,7 +94,10 @@ export default implementCli(manifest, {
       binary: BINARY,
       ...(pluginOff === undefined
         ? {}
-        : { loopsOff: async () => await pluginOff('loops'), agendaOff: async () => await pluginOff('agenda') }),
+        : {
+            watchesOff: async () => await pluginOff('loops'),
+            agendaOff: async () => await pluginOff('agenda'),
+          }),
     });
     const spec = new SpecController({
       gateway: new ClientSpecGateway(client),
@@ -199,7 +216,8 @@ export default implementCli(manifest, {
           await board.show(first(invocation), { json: json(invocation), yaml: on(invocation, 'yaml') });
         }),
         'task triage': verb(async invocation => {
-          await work.triage(first(invocation), {
+          await work.triage(on(invocation, 'new') === true ? undefined : first(invocation), {
+            ask: text(invocation, 'ask'),
             json: json(invocation),
             file: text(invocation, 'file') ?? text(invocation, 'f'),
             kind: text(invocation, 'kind'),
@@ -214,17 +232,23 @@ export default implementCli(manifest, {
             emergency: on(invocation, 'emergency'),
             perf: list(invocation, 'perf'),
             perfMode: text(invocation, 'perfMode'),
-            loop: text(invocation, 'loop'),
-            loopWhy: text(invocation, 'loopWhy'),
-            loopSaid: text(invocation, 'loopSaid'),
             title: text(invocation, 'title'),
+            lessRisk: text(invocation, 'lessRisk'),
+            topic: text(invocation, 'topic'),
           });
         }),
-        'task loop': verb(async invocation => {
-          await work.loop(first(invocation), invocation.args[1] ?? '', {
+        'task answer': verb(async invocation => {
+          await work.answer(first(invocation), {
+            text: text(invocation, 'text'),
+            next: list(invocation, 'next'),
+            file: text(invocation, 'file') ?? text(invocation, 'f'),
             json: json(invocation),
-            why: text(invocation, 'why'),
-            said: text(invocation, 'said'),
+          });
+        }),
+        'task unknown': verb(async invocation => {
+          await work.unknown(first(invocation), rest(invocation).join(' '), {
+            size: text(invocation, 'size'),
+            json: json(invocation),
           });
         }),
         'task stage': verb(async invocation => {
@@ -244,6 +268,24 @@ export default implementCli(manifest, {
             // `--open-work all`: the shell cannot know the flag takes a value, so `all` may arrive as its value or as a second word.
             openWork: on(invocation, 'openWork') || text(invocation, 'openWork') !== undefined,
             all: text(invocation, 'openWork') === 'all' || rest(invocation).includes('all'),
+          });
+        }),
+        'task design': verb(async invocation => {
+          await design.design(first(invocation), {
+            from: text(invocation, 'from'),
+            draft: on(invocation, 'draft'),
+            check: text(invocation, 'check'),
+            get: text(invocation, 'get'),
+            version: text(invocation, 'version'),
+            withdraw: text(invocation, 'withdraw'),
+            json: json(invocation),
+          });
+        }),
+        'task comments': verb(async invocation => {
+          await comments.comments(first(invocation), invocation.args[1], {
+            answer: text(invocation, 'answer'),
+            all: on(invocation, 'all'),
+            json: json(invocation),
           });
         }),
         'task approve': verb(async invocation => {
@@ -300,6 +342,9 @@ export default implementCli(manifest, {
         }),
         'task drop': verb(async invocation => {
           await board.drop(first(invocation), withReason(invocation));
+        }),
+        'task bring-back': verb(async invocation => {
+          await board.bringBack(first(invocation), withReason(invocation));
         }),
         'task clarify': verb(async invocation => {
           await board.clarify(first(invocation), rest(invocation), {

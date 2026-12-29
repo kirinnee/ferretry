@@ -26,6 +26,9 @@ export const COVERED: Readonly<Record<string, Covered>> = {
     tests: [`${P}core/asks/tests/integration/daemon/held-config-requests.test.ts`],
     via: 'heldRequestOf',
   },
+  [`${P}core/ferrets/daemon/lib/registry/delete-warning.ts`]: {
+    tests: [`${P}core/ferrets/tests/unit/daemon/registry/delete-warning.test.ts`],
+  },
   [`${P}plugins/agenda/daemon/index.ts`]: {
     tests: [`${P}plugins/agenda/tests/unit/daemon/buzz.test.ts`],
     via: 'stopBuzzWords',
@@ -33,6 +36,12 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   [`${P}plugins/agenda/daemon/lib/buzz-service.ts`]: { tests: [`${P}plugins/agenda/tests/unit/daemon/buzz.test.ts`] },
   [`${P}plugins/browsers/daemon/chrome-question/service.ts`]: {
     tests: [`${P}plugins/browsers/tests/unit/chrome-question/service.test.ts`],
+  },
+  [`${P}plugins/board/daemon/adapters/day-limit-asks.ts`]: {
+    tests: [`${P}plugins/board/tests/integration/board/day-limit-asks.test.ts`],
+  },
+  [`${P}plugins/board/daemon/adapters/design-asks.ts`]: {
+    tests: [`${P}plugins/board/tests/integration/board/design-asks.test.ts`],
   },
   [`${P}plugins/board/daemon/adapters/line-asks.ts`]: {
     tests: [`${P}plugins/board/tests/unit/work/line-asks.test.ts`],
@@ -62,6 +71,10 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   [`${P}plugins/create/daemon/lib/spend.ts`]: { tests: [`${P}plugins/create/tests/unit/spend.test.ts`] },
   [`${P}plugins/create/daemon/lib/spend-recovery.ts`]: {
     tests: [`${P}plugins/create/tests/unit/spend-recovery-archived.test.ts`],
+  },
+  [`${P}plugins/git-accounts/daemon/features/gh-ask/ask.ts`]: {
+    tests: [`${P}plugins/git-accounts/tests/unit/gh-ask.test.ts`],
+    via: 'gh-ask-world',
   },
   [`${P}plugins/git-accounts/daemon/features/merge-consent/resolver.ts`]: {
     tests: [`${P}plugins/git-accounts/tests/unit/merge-consent.test.ts`],
@@ -108,6 +121,9 @@ export const COVERED: Readonly<Record<string, Covered>> = {
     tests: ['packages/core/vault/tests/integration/daemon/inputs/asks-sweep-race.test.ts'],
   },
   'packages/core/vault/daemon/lib/inputs/secret-set.ts': {
+    tests: ['packages/core/vault/tests/unit/daemon/inputs/notice-words.test.ts'],
+  },
+  'packages/core/vault/daemon/lib/sign-in-run/runs.ts': {
     tests: ['packages/core/vault/tests/unit/daemon/inputs/notice-words.test.ts'],
   },
   'packages/core/vault/daemon/lib/inputs/service.ts': {
@@ -190,6 +206,11 @@ export const COVERED: Readonly<Record<string, Covered>> = {
 };
 
 export const DELEGATES: Readonly<Record<string, Delegates>> = {
+  [`${P}plugins/git-accounts/daemon/features/owner-question/owner-question.ts`]: {
+    to: `${P}plugins/git-accounts/daemon/features/merge-consent/resolver.ts`,
+    reason:
+      'puts on the agenda the words its callers make: merge-consent/resolver.ts for a merge, gh-ask/ask.ts for a gh command at Ask me',
+  },
   [`${P}plugins/board/daemon/adapters/unreviewed-asks.ts`]: {
     to: `${P}plugins/board/daemon/unreviewed-wiring.ts`,
     reason: 'puts on the agenda the words unreviewed-wiring.ts makes',
@@ -197,6 +218,14 @@ export const DELEGATES: Readonly<Record<string, Delegates>> = {
   [`${P}plugins/board/daemon/lib/work/built-first-service.ts`]: {
     to: `${P}plugins/board/daemon/built-first-wiring.ts`,
     reason: 'hands the case to its items port; the words are made in built-first-wiring.ts',
+  },
+  [`${P}plugins/board/daemon/lib/work/day-limit.ts`]: {
+    to: `${P}plugins/board/daemon/adapters/day-limit-asks.ts`,
+    reason: 'hands the day and what was found to its items port; the item is worded in day-limit-asks.ts',
+  },
+  [`${P}plugins/board/daemon/lib/work/design-service.ts`]: {
+    to: `${P}plugins/board/daemon/adapters/design-asks.ts`,
+    reason: 'hands the version to its items port; the words are made for design-asks.ts by design-item.ts',
   },
   [`${P}plugins/board/daemon/lib/work/job-result-service.ts`]: {
     to: `${P}plugins/board/daemon/job-result-wiring.ts`,
@@ -270,6 +299,8 @@ export const NOT_RAISERS: Readonly<Record<string, string>> = {
   [`${P}core/asks/daemon/lib/topics/service-parts.ts`]:
     'Asks itself: a part of the topics service (the writer’s kind); it takes a raise, the raising part’s tests check the words',
   [`${P}plugins/agenda/daemon/lib/board-wire.ts`]: 'reads `raisedBy` of a row to draw it; raises nothing',
+  [`${P}plugins/terminals/daemon/lib/cgroups/end-first.ts`]:
+    'raises a process’s number in the kernel’s end order (/proc/<pid>/oom_score_adj); the owner is told nothing',
 };
 
 /** Raisers with no test of their words. EMPTY, and it stays so: a new raiser gets a row of {@link COVERED} with its test instead. */

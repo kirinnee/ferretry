@@ -140,6 +140,14 @@ describe('D7 references at 390', () => {
         expect(at, `a ${kind} link is on the topic's first tab`).not.toBeNull();
         await page.mouse.click(at?.x ?? 0, at?.y ?? 0);
         await page.waitForTimeout(2500);
+        // A bare chat of a ferret with questions opens its first item by itself (173b): the press lands on the chat, the item stands over it.
+        // X shows the chat, and the chat stays the chat; the rows below then read the chat as before.
+        if (new URL(page.url()).pathname.includes('/agenda/')) {
+          await page.keyboard.press('Escape');
+          await page.waitForURL(/\/ferrets\/[^/]+\/chat$/u, { timeout: 15_000 });
+          await page.waitForTimeout(3500);
+          expect(new URL(page.url()).pathname, 'it does not open again').toMatch(/\/ferrets\/[^/]+\/chat$/u);
+        }
         return page.evaluate(() => ({
           path: location.pathname,
           tabs: [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].map(tab =>

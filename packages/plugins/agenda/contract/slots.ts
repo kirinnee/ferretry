@@ -51,7 +51,7 @@ export interface AgendaConversationSlotProps {
    */
   readonly fields?: 'empty' | 'before' | 'filled';
   /**
-   * Told whether the message box can take words now (a stopped, unread or moved ferret takes none), at first and on every change: the page
+   * Told whether the message box can take words now (an unread or moved ferret takes none; a stopped one is started by them), at first and on every change: the page
    * draws a box of its own for an answer in words only while it cannot.
    */
   readonly onUsable?: (usable: boolean) => void;
@@ -61,9 +61,15 @@ export interface AgendaConversationSlotProps {
   readonly asked?: number;
   /**
    * Who gets an answer pressed on the ask: this ferret (that starts it again when it has ended) or the plugin that raised it (what it does then is
-   * the plugin's). Absent: the ask has no button to press. The panel says no more than this of a ferret that has ended.
+   * the plugin's). Absent: the ask has no button to press. The line over the box of a ferret that has ended promises a start by it.
    */
   readonly answersGoTo?: 'ferret' | 'plugin';
+  /** The ask is closed: nothing is answered any more, so the box says "Reply to <ferret>" and not "Answer this item". Absent: the ask is open. */
+  readonly closed?: true;
+  /** The tasks the ask is about (`F12`), for what is said over the box of a ferret that does not run. Absent or empty: it is about none. */
+  readonly tasks?: readonly string[] | undefined;
+  /** The ask is the owner's yes to a plan of its one task: what the yes does to a ferret that does not run is the Board's to say, beside the box. */
+  readonly yes?: true;
 }
 
 /** A narrowing for a contributing panel: the props are untyped at the shell, so the panel checks what it reads. */
@@ -83,8 +89,7 @@ export function isAgendaConversationSlotProps(props: unknown): props is AgendaCo
 export const AGENDA_DECISION_ACTION_SLOT = 'agenda.decision-action' as const;
 
 /**
- * The spec or the cards of a task an item shows by reference (a `from-work` tab of an item). Reserved here in the contract round of the item page;
- * nobody fills it yet, Board does later. The `subject` is the item's ask id; the props are {@link AgendaItemWorkSlotProps}. A machine with no
+ * A document (design, spec, plans, discovery, result) or the cards of a task an item shows by reference (a `from-work` tab of an item). Board fills it. The `subject` is the item's ask id; the props are {@link AgendaItemWorkSlotProps}. A machine with no
  * panel here shows the one line the plain version carries ("See the spec of &F12").
  */
 export const AGENDA_ITEM_WORK_SLOT = 'agenda.item-work' as const;
@@ -123,17 +128,66 @@ export interface AgendaDecisionSlotProps {
   readonly outcome: (task: string, sentence: string | null) => void;
 }
 
+/**
+ * What a task may have to read, in the order it is written: an item about the task shows each that is there. `from-discovery` is the answer of the
+ * Discovery the task came from, with what the task changes.
+ */
+export const TASK_DOCUMENTS = ['from-discovery', 'discovery', 'design', 'spec', 'plans'] as const;
+export type TaskDocument = (typeof TASK_DOCUMENTS)[number];
+/** One the task has, by the name its tab gets. */
+export interface TaskDocumentNamed {
+  readonly kind: TaskDocument;
+  readonly name: string;
+  /** The task it is read from, where that is another one: a task that came from a Discovery shows what was designed there. */
+  readonly task?: string;
+}
+
 /** What an item's `from-work` tab hands the panels in {@link AGENDA_ITEM_WORK_SLOT}, besides the shell's `subject` (the item's ask id). */
 export interface AgendaItemWorkSlotProps {
   /** The item's ask id (`A12`): the same text as the slot's `subject`. */
   readonly item: string;
   /** The task whose spec or cards are shown, such as `F12`. */
   readonly task: string;
-  /** What of the task is shown. */
-  readonly kind: 'spec' | 'cards';
+  /** What of the task is shown. `documents` shows nothing: the panel only tells which documents the task has (`onDocuments`). */
+  readonly kind: TaskDocument | 'result' | 'cards' | 'documents';
+  /**
+   * Told which documents the task has, in the order they are read, whenever that moves: each stands as a tab of the item, by itself. `null`: the
+   * task cannot be read here, so the item names none.
+   */
+  readonly onDocuments?: (documents: readonly TaskDocumentNamed[] | null) => void;
   /** Changes whenever the item did: what a panel read is read again on it. */
   readonly stamp: string;
+  /**
+   * Who says the yes to a spec that waits for one: the panel's own Approve (`here`, and when left out), or the item (`host`): its buttons ARE the
+   * approval, so the panel draws no button and no word about it.
+   */
+  readonly approve?: 'here' | 'host';
+  /**
+   * Told what the panel shows of a spec whenever that moves: `version` is the text ON SCREEN, `newest` the one the board holds (higher while the
+   * reader has not opened it) and `canApprove` whether this caller's yes to the version on screen would be taken. `null`: there is no spec to show.
+   */
+  readonly onSpec?: (seen: SpecSeen | null) => void;
+  /** The item's own buttons, which stand under the panel, are the yes to THIS document: the panel says what that yes starts. */
+  readonly answers?: boolean;
 }
+
+/** The spec a panel in {@link AGENDA_ITEM_WORK_SLOT} has on screen. */
+export interface SpecSeen {
+  readonly task: string;
+  readonly version: number;
+  readonly newest: number;
+  readonly canApprove: boolean;
+  /** Whether every sign of the version on screen stands there: the item's Approve waits for it. */
+  readonly whole: boolean;
+  /** This device had the end of that very text in sight before, on its task's page or here: then nobody is asked to read it again. */
+  readonly read?: boolean | undefined;
+  /** The item says that the end came into sight. */
+  readonly onEnd?: (() => void) | undefined;
+  /** The open item on the owner's agenda that asks for this yes (`A12`), as the board has it; absent when none does. */
+  readonly asks?: string | undefined;
+}
+
+const ITEM_WORK_KINDS: readonly unknown[] = [...TASK_DOCUMENTS, 'result', 'cards', 'documents'];
 
 /** A narrowing for a panel in {@link AGENDA_ITEM_WORK_SLOT}: the props are untyped at the shell, so the panel checks what it reads. */
 export function isAgendaItemWorkSlotProps(props: unknown): props is AgendaItemWorkSlotProps {
@@ -142,8 +196,12 @@ export function isAgendaItemWorkSlotProps(props: unknown): props is AgendaItemWo
   return (
     typeof candidate.item === 'string' &&
     typeof candidate.task === 'string' &&
-    (candidate.kind === 'spec' || candidate.kind === 'cards') &&
-    typeof candidate.stamp === 'string'
+    ITEM_WORK_KINDS.includes(candidate.kind) &&
+    typeof candidate.stamp === 'string' &&
+    (candidate.approve === undefined || candidate.approve === 'here' || candidate.approve === 'host') &&
+    (candidate.onSpec === undefined || typeof candidate.onSpec === 'function') &&
+    (candidate.answers === undefined || typeof candidate.answers === 'boolean') &&
+    (candidate.onDocuments === undefined || typeof candidate.onDocuments === 'function')
   );
 }
 

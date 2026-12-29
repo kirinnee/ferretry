@@ -67,7 +67,7 @@ const setup = async (
       stopRun: async (run, reason) => await loops.runner.stopRun(run, reason),
     }),
   );
-  const source = courseSource(loops.rounds, async () => [], { get: async () => await loops.run() });
+  const source = courseSource(loops.rounds, { get: async () => await loops.run() });
   // Loops files its runs under the board's `unfiled`; the rig's roles are the project's own here
   made.sources.push({
     workers: async roster => ((await source.workers?.(roster)) ?? []).map(row => ({ ...row, project: PROJECT })),

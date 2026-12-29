@@ -13,12 +13,13 @@ import { CLAUDE_PARTS } from '../../../daemon/harness/parts/list.ts';
  * through the real `git` is the integration file of this name (a unit test starts no program).
  */
 const SERVED = {
+  backgroundPart: ['backgroundWork'],
   deliverPart: ['deliver'],
   dialogsPart: ['dialogs'],
   draftPart: ['replyDraft'],
   followedPart: ['followConversation', 'followedConversation'],
   forkPart: ['fork'],
-  historyPart: ['conversations', 'hasConversation', 'historySources', 'importConversation'],
+  historyPart: ['conversations', 'hasConversation', 'historySources', 'importConversation', 'takeBackImport'],
   homePart: ['homeFor', 'prepareHome'],
   identityPart: ['accepts', 'facts', 'key', 'sendNow', 'turnStop'],
   launchSettingsPart: ['launchSettings'],
@@ -50,7 +51,7 @@ const NOT_SERVED = [
   'directSwitch',
 ] as const satisfies readonly (keyof Harness)[];
 
-const core = { deps: {} as never, delivered: new Set<string>() } satisfies ClaudeCore;
+const core = { deps: {} as never, delivered: new Set<string>(), imported: new Map() } satisfies ClaudeCore;
 
 describe('the Claude harness parts', () => {
   it('serves each member from exactly one part', () => {
@@ -76,6 +77,7 @@ describe('the Claude harness parts', () => {
   it('keeps every member of Harness either served or deliberately left out', () => {
     const served = new Set<string>(Object.values(SERVED).flat());
     const ABSENT: Record<keyof Harness, true> = {
+      backgroundWork: true,
       scratchFolder: true,
       screenReader: true,
       accepts: true,
@@ -115,6 +117,7 @@ describe('the Claude harness parts', () => {
       stagesRelaunch: true,
       stop: true,
       subscriptionRefusal: true,
+      takeBackImport: true,
       loginOwnedEnv: true,
       transcript: true,
       transcriptBytes: true,

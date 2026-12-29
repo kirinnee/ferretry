@@ -93,6 +93,8 @@ export interface AcpLaunch {
   readonly resume: 'session/resume' | 'session/load';
   /** `ask`: a person answers every request. `allow-once`: the runner takes the agent's one-time allow, never an `always`. */
   readonly permissions: 'ask' | 'allow-once';
+  /** This agent may outlive the daemon (held pipes + a run file): said only by a harness whose agent was tried that way for real. Absent or false: a child of the daemon. */
+  readonly runsOn?: boolean;
   /** Config options set once the session exists: `model` and `reasoning_effort` (dsh), `thought_level` (Antigravity) and `effortLevel` (Kiro) are the ids a harness may name. */
   readonly config?: {
     readonly model?: string;
@@ -349,9 +351,9 @@ export interface Runner {
   answerDevChannels?(handle: RunnerHandle, ferret?: FerretId): Promise<'answered' | 'absent'>;
   /**
    * Additive (ST-C): Claude Code's "Switch model? … 1. Yes, switch to <model> / 2. No, go back" confirm, which it draws after a
-   * `/model` on a conversation whose cache would be lost, answered Yes through the same guarded binding as
-   * {@link Runner.answerDevChannels} and ONLY for `requested`, the model a Ferretry-sent `/model` asked for: a screen naming
-   * another model, or one nobody asked for, is left alone. Watches boundedly: `answered` once it took its one key, `awaiting`
+   * `/model` on a conversation whose cache would be lost, and its twin "Change effort level?" after an `/effort`, answered Yes through the same guarded binding as
+   * {@link Runner.answerDevChannels} and ONLY for `requested`, the model or level a Ferretry-sent command asked for: a screen naming
+   * another, or one nobody asked for, is left alone. Watches boundedly: `answered` once it took its one key, `awaiting`
    * when the confirm IS on the screen but is not the one proved for `requested` (another model, or the model spelled in a
    * form the proof does not equate): nothing was pressed and it still waits for a person, `absent` when no confirm was
    * on the screen (the pane stayed idle, the bound passed, or the screen moved under the write). Rejects when the pane is gone.

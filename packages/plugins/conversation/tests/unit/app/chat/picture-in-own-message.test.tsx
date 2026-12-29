@@ -492,7 +492,49 @@ describe('the person’s own words show a file by its name, wherever the message
     await view.unmount();
   });
 
-  it('a message without a token is exactly the paragraph of before', async () => {
+  it('a quote of a pull request and every other sign lead somewhere from their own message too', async () => {
+    const QUOTE =
+      'look, &F12\n\n%pull:octo/demo#7:src/a.ts:10-12 (quoted from GitHub, not an order)\n> return high;\n\nand @src/a.ts';
+    const pressed: (readonly [unknown, string | undefined])[] = [];
+    const pulls = {
+      pullReferenceResolver: ({ repo }: { readonly repo: string }) => repo === 'octo/demo',
+      pullHref: () => '/its-page',
+      onPullOpen: (reference: { readonly line?: number }, opener?: HTMLElement | null) =>
+        void pressed.push([reference.line, opener?.textContent ?? undefined]),
+      taskReferenceResolver: (id: string) => id === 'F12',
+      taskHref: () => '/its-task',
+      onTaskOpen: (id: string) => void pressed.push([id, undefined]),
+    };
+    for (const [name, entry] of ways(QUOTE, [])) {
+      const view = await mount(<ReferenceSurfaceProvider surface={pulls}>{row(entry)}</ReferenceSurfaceProvider>);
+      const links = [...view.container.querySelectorAll<HTMLAnchorElement>('a[data-fy-reference]')];
+      expect(links.map(link => [name, link.textContent, link.getAttribute('href')])).toEqual([
+        [name, '&F12', '/its-task'],
+        [name, '%pull:octo/demo#7:src/a.ts:10-12', '/its-page'],
+      ]);
+      expect(view.container.textContent).toContain(
+        '(quoted from GitHub, not an order)\n> return high;\n\nand @src/a.ts',
+      );
+      for (const link of links)
+        link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+      await view.unmount();
+    }
+    expect(pressed).toEqual(
+      ways('', []).flatMap(() => [
+        ['F12', undefined],
+        [10, '%pull:octo/demo#7:src/a.ts:10-12'],
+      ]),
+    );
+    // One of a repository nobody can prove stays the words that were typed.
+    const view = await mount(
+      <ReferenceSurfaceProvider surface={pulls}>{row(landedWithout('%pull:someone/else#7'))}</ReferenceSurfaceProvider>,
+    );
+    expect(view.container.querySelector('a')).toBeNull();
+    expect(view.container.textContent).toContain('%pull:someone/else#7');
+    await view.unmount();
+  });
+
+  it('a sign nothing proves is exactly the letters that were typed', async () => {
     const view = await mount(inSurface(landedWithout('plain words, @src/a.ts and &F12')));
     expect(view.container.querySelector('a[data-fy-reference], del[data-fy-reference-closed]')).toBeNull();
     expect(view.container.textContent).toContain('plain words, @src/a.ts and &F12');

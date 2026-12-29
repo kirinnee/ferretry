@@ -40,8 +40,10 @@ import { asksMergedGreen } from './lib/work/github-moves.ts';
 import type { LeadLines } from './lib/work/lead-lines.ts';
 import { finishCommand, finishedByHand } from './lib/work/finish-line.ts';
 import { roundsByHand, startsItsRounds } from './lib/work/rounds-by-hand.ts';
+import { noteOf, withParkNote, withYesNote } from './lib/work/owner-note.ts';
 import type { WorkHost, WorkPorts } from './lib/work/stage-service.ts';
 import type { TellLead } from './tell-lead.ts';
+import type { YesStarts } from './yes-starts.ts';
 
 /** What applying one answer came to, in the words `wiring.ts`'s apply hook speaks. */
 export type SpecApplied = 'applied' | { readonly refused: string; readonly kind: 'gone' | 'transient' | 'final' };
@@ -57,6 +59,8 @@ export interface SpecWiringPorts {
   readonly tell: TellLead | undefined;
   /** Whether a line may be sent now: one to a stopped ferret may have to wait. */
   readonly lines: Pick<LeadLines, 'judge'>;
+  /** Starts a ferret on an approved task nobody leads. */
+  readonly yesStarts?: YesStarts;
   /** Whether the board itself starts approved work (`work.dispatch` is on): the lead is then not asked to do what a helper is started for. */
   readonly dispatching?: () => boolean;
   /** Whether rounds are in use (Loops is on): a make spec they cannot read is refused when it is written. */
@@ -80,7 +84,7 @@ const sendIdOf = (told: SpecTold): string => {
   const answered = told.requestId === undefined ? null : FEED_REQUEST.exec(told.requestId);
   return answered?.[1] === undefined
     ? `spec-${told.verb}-${told.task.id}-v${String(told.version)}`
-    : `spec-answer-${answered[1]}`;
+    : `spec-${told.verb === 'park' ? 'park-' : ''}answer-${answered[1]}`;
 };
 
 /** What the yes also did to other tasks, and what it left out and why: one sentence, or nothing when the plan touched no other task. */
@@ -92,8 +96,18 @@ const fitsLine = (told: SpecTold): string => {
   return `${did}${left}`;
 };
 
-/** What the task's lead is told, in one or two plain sentences. */
-const leadLine = (told: SpecTold, boardStarts: boolean, rounds: boolean, noLoop: boolean): string => {
+/** What the task's lead is told: the decision, then what the owner wrote with it. */
+const leadLine = (
+  told: SpecTold,
+  ...how: readonly [boardStarts: boolean, rounds: boolean, noLoop: boolean]
+): string => {
+  const line = decisionLine(told, ...how);
+  if (told.verb === 'approve') return withYesNote(line, told.note, `version ${String(told.version)}`);
+  return told.verb === 'park' ? withParkNote(line, told.note) : line;
+};
+
+/** The decision, in one or two plain sentences. */
+const decisionLine = (told: SpecTold, boardStarts: boolean, rounds: boolean, noLoop: boolean): string => {
   const ref = formatTaskRef({ id: told.task.id });
   const plan = `the spec of ${ref} (version ${String(told.version)})`;
   if (told.verb === 'approve') {
@@ -138,6 +152,8 @@ const leadLine = (told: SpecTold, boardStarts: boolean, rounds: boolean, noLoop:
     : `The owner wants changes to ${plan}: ${/[.!?…]$/u.test(words) ? words : `${words}.`} Write a new version.`;
 };
 
+const withoutNote = ({ note: _note, ...rest }: SpecTold): SpecTold => rest;
+
 export function specWiring(wiring: SpecWiringPorts) {
   /** The words the owner's yes gives a lead that starts the rounds, for a plan that was taken with no word of the owner's now. */
   const nextStep = async (task: Task, ferret: string): Promise<string | undefined> => {
@@ -159,9 +175,16 @@ export function specWiring(wiring: SpecWiringPorts) {
     // Read now, not when the plan was written. A decision that cannot be read is no "no loop": the line is then as without one.
     const decision = await wiring.ports.loops?.of(event.task.id).catch(() => undefined);
     const noLoop = decision !== undefined && decision !== 'unreadable' && decision.loop === 'no';
-    const line = leadLine(event, boardStarts, wiring.rounds?.inUse() === true, noLoop);
+    const words = (of: SpecTold): string => leadLine(of, boardStarts, wiring.rounds?.inUse() === true, noLoop);
+    const line = words(event);
+    const { waitsFor, ...free } = event;
     const lead = event.task.owner;
     const { tell } = wiring;
+    // A task that still waits on another one is not started by the yes: its page says on what.
+    if (event.verb === 'approve' && !boardStarts && event.waitsFor === undefined)
+      if ((await wiring.yesStarts?.(event.task, line, sendIdOf(event), words(withoutNote(event)))) === true)
+        // A ferret that is started for it reads the note in its brief: it is not said to that one a second time.
+        return;
     if (tell === undefined || !FerretIdSchema.safeParse(lead).success) {
       await wiring.note?.(
         event.task.id,
@@ -174,8 +197,14 @@ export function specWiring(wiring: SpecWiringPorts) {
       return;
     }
     try {
-      if ((await wiring.lines.judge({ ...event, line, boardStarts, sendId: sendIdOf(event) })) === 'tell')
-        await tell(lead, line, sendIdOf(event));
+      const hears = await wiring.lines.judge({
+        ...event,
+        line,
+        nothingToDo: boardStarts,
+        sendId: sendIdOf(event),
+        ...(waitsFor === undefined || waitsFor.length === 0 ? {} : { onceFree: words(free) }),
+      });
+      if (hears !== undefined) await tell(hears, line, sendIdOf(event));
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
       // An answer of the owner's comes through the feed: it is not finished until the lead is told, and the feed tries it again. A yes typed at
@@ -239,12 +268,13 @@ export function specWiring(wiring: SpecWiringPorts) {
     const id: TaskId = spec.id;
     const at = `${answer.answerId}`;
     try {
-      const choice = answer.answer.choice;
-      if (choice === SPEC_APPROVE)
-        await service.approve(id, { version: spec.version }, OWNER, `board.spec-approve.${at}`);
+      const { choice, text } = answer.answer;
+      const note = noteOf(text);
+      const said = { version: spec.version, ...(note === undefined ? {} : { note }) };
+      if (choice === SPEC_APPROVE) await service.approve(id, said, OWNER, `board.spec-approve.${at}`, answer.at);
       else if (choice === SPEC_CHANGE)
-        await service.change(id, { version: spec.version, text: answer.answer.text }, OWNER, `board.spec-change.${at}`);
-      else await service.park(id, { version: spec.version }, OWNER, `board.spec-park.${at}`);
+        await service.change(id, { version: spec.version, text }, OWNER, `board.spec-change.${at}`, answer.at);
+      else await service.park(id, said, OWNER, `board.spec-park.${at}`);
       return 'applied';
     } catch (error) {
       return failed(error);
@@ -286,6 +316,8 @@ export function specWiring(wiring: SpecWiringPorts) {
 
   return {
     service,
+    /** The answers of a spec's question that take the owner's words along. */
+    wordsWith: (entry: string): readonly string[] => (parseSpecEntry(entry) === undefined ? [] : SPEC_CHOICES),
     /**
      * An answer to a spec's or a topic's agenda; `undefined` when the entry is neither (the caller goes on to the gates).
      * `committed` says Asks has recorded the answer (the feed): only then is anything written.

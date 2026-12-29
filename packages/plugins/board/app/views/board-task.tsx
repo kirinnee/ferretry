@@ -1,6 +1,6 @@
 /**
- * ONE BOARD TASK: the title (truncated), its one-line summary (truncated, when it has one), and a meta line of
- * short segments (`&F412 · ● 4m · How to test · PR ✓ · ⛓ 1 · subs 2/3 · owner→assignee`; on a task to test, How to
+ * ONE BOARD TASK: the title (truncated) with its number `&F412`, its one-line summary (truncated, when it has one), and a
+ * meta line of short segments (`● 4m · How to test · PR ✓ · ⛓ 1 · subs 2/3 · owner→assignee`; on a task to test, How to
  * test comes before the activity). A task waiting to be tested that says nothing about how wears a quiet "no test
  * steps" instead.
  *
@@ -18,12 +18,13 @@
 
 import { taskFerretNamer } from '../lib/board-present.ts';
 import { formatTaskRef, type LaneCategory } from '../../contract/index.ts';
+import { taskNumberFacts } from '../lib/number-facts.ts';
 import { MessageSquarePlus } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import { type BoardSegment, taskSegments, type FerretNames } from '../lib/board-present.ts';
 import type { BoardTaskOf } from '../lib/board-view.ts';
 import { plainPreview } from '../lib/plain-label.ts';
-import { RouteLink } from '@ferretry/app/ui';
+import { ItemNumber, RouteLink } from '@ferretry/app/ui';
 import { BoardIcon } from './board-icons.tsx';
 
 export type BoardDensity = 'page' | 'side';
@@ -105,7 +106,10 @@ export function BoardTask({
         title={preview === '' ? task.title : `${task.title} — ${preview}`}
         to={href}
       >
-        <span className="fy-board-card__title">{task.title}</span>
+        <span className="fy-board-card__head">
+          <span className="fy-board-card__title">{task.title}</span>
+          <ItemNumber facts={taskNumberFacts(task, lane)} kind="task" text={formatTaskRef({ id: task.id })} within />
+        </span>
         {task.loopNow === undefined ? null : (
           <span className="fy-board-card__now" data-now="">
             {task.loopNow}

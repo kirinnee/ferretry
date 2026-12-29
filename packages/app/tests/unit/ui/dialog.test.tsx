@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
-import { StrictMode } from 'react';
+import { createRef, StrictMode } from 'react';
 import { Dialog, type DialogProps } from '../../../src/ui/dialog.tsx';
+import { standsOnBackEntry } from '../../../src/ui/hooks/use-back-dismiss.ts';
 import { interact, mount, must, pressKey } from '../../support/dom.ts';
 
 const dialog = ({
@@ -45,6 +46,51 @@ describe('Dialog', () => {
     expect(document.getElementById(panel().getAttribute('aria-labelledby') ?? '')?.textContent).toBe('Request');
     expect(document.activeElement).toBe(panel());
     await mounted.unmount();
+  });
+
+  it('says how far up a window over a page in use reaches, and nothing once it is closed or for a modal', async () => {
+    const root = document.documentElement;
+    const reach = () => [root.hasAttribute('data-window-at-foot'), root.style.getPropertyValue('--window-foot')];
+    let top = window.innerHeight - 301;
+    // The panel stands in its overlay, and the overlay 10 points under the top of the screen.
+    const names = ['offsetTop', 'offsetParent'] as const;
+    const before = names.map(name => Object.getOwnPropertyDescriptor(HTMLElement.prototype, name));
+    const isPanel = (each: HTMLElement) => each.getAttribute('role') === 'dialog';
+    Object.defineProperties(HTMLElement.prototype, {
+      offsetTop: {
+        configurable: true,
+        get(this: HTMLElement) {
+          return isPanel(this) ? top - 10 : 10;
+        },
+      },
+      offsetParent: {
+        configurable: true,
+        get(this: HTMLElement) {
+          return isPanel(this) ? this.parentElement : null;
+        },
+      },
+    });
+    try {
+      const mounted = await mount(dialog());
+      expect(reach()).toEqual([false, '']);
+      await mounted.render(dialog({ modal: false }));
+      expect(reach()).toEqual([true, '301px']);
+      top = window.innerHeight - 120;
+      await interact(() => window.dispatchEvent(new Event('resize')));
+      expect(reach()).toEqual([true, '120px']);
+      await mounted.render(dialog({ modal: false, open: false }));
+      expect(reach()).toEqual([false, '']);
+      await mounted.render(dialog({ modal: false }));
+      expect(reach()).toEqual([true, '120px']);
+      await mounted.unmount();
+      expect(reach()).toEqual([false, '']);
+    } finally {
+      for (const [at, name] of names.entries()) {
+        Reflect.deleteProperty(HTMLElement.prototype, name);
+        const own = before[at];
+        if (own !== undefined) Object.defineProperty(HTMLElement.prototype, name, own);
+      }
+    }
   });
 
   it('renders nothing while closed', async () => {
@@ -256,5 +302,54 @@ describe('Dialog', () => {
       expect(document.activeElement).toBe(panel());
     }
     await mounted.unmount();
+  });
+
+  it('comes from the left edge of the view it belongs to, and of the screen where that view fills it', async () => {
+    const { innerWidth } = window;
+    const box = spyOn(Element.prototype, 'getBoundingClientRect');
+    const at = (width: number) =>
+      box.mockImplementation(() => ({ left: innerWidth - width, top: 60, width, height: 500 }) as DOMRect);
+    const within = createRef<HTMLSpanElement>();
+    const scene = (scrolls: boolean) => (
+      <div style={scrolls ? { overflowY: 'auto' } : {}}>
+        <span ref={within} />
+        <Dialog closeLabel="Close" onClose={() => {}} open title="Pages" variant="left" within={within}>
+          <button type="button">Rain</button>
+        </Dialog>
+      </div>
+    );
+    const host = () => must(panel().closest<HTMLElement>('.fy-dialog'), 'host');
+    try {
+      at(400);
+      const mounted = await mount(scene(true));
+      expect(host().dataset.variant).toBe('left');
+      expect(host().hasAttribute('data-area')).toBe(true);
+      expect(host().style.getPropertyValue('--area-left')).toBe(`${innerWidth - 400}px`);
+      expect(host().style.getPropertyValue('--area-width')).toBe('400px');
+      expect(host().style.getPropertyValue('--area-height')).toBe('500px');
+      // The window changed and the view fills it now: the panel takes the whole height of the screen.
+      at(innerWidth);
+      await interact(() => window.dispatchEvent(new Event('resize')));
+      expect(host().hasAttribute('data-area')).toBe(false);
+      await mounted.unmount();
+      at(400);
+      const plain = await mount(scene(false));
+      expect(host().hasAttribute('data-area')).toBe(false);
+      await plain.unmount();
+    } finally {
+      box.mockRestore();
+    }
+  });
+
+  it('knows while a layer’s own step of the history is on top', async () => {
+    expect(standsOnBackEntry()).toBe(false);
+    const mounted = await mount(dialog({ variant: 'left' }));
+    expect(standsOnBackEntry()).toBe(true);
+    const left: unknown = window.history.state;
+    await mounted.unmount();
+    // A reload keeps the entry's state, and the layer that would take the entry back is gone.
+    window.history.replaceState(left, '');
+    expect(standsOnBackEntry()).toBe(false);
+    window.history.replaceState({}, '');
   });
 });

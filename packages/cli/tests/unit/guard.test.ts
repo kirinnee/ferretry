@@ -58,6 +58,13 @@ describe('judgePlugin (the client guard, §9.6)', () => {
     // An off plugin says so and names the verb that turns it on; what else comes on with it is said by `plugin on` itself.
     const work = pausedSentence({ ok: false, reason: 'off' }, 'Board', 'board', 'fy');
     should(work).equal('Board is turned off: turn it on with `fy plugin on board`.');
+    // Watches and Loops are said as many, by the ids of their two switches.
+    const off = (title: string, id: string, inPane: boolean) =>
+      pausedSentence({ ok: false, reason: 'off' }, title, id, 'fy', inPane);
+    should(off('Loops', 'rounds', false)).equal('Loops are turned off: turn them on with `fy plugin on rounds`.');
+    // `loops` is what the screens call the other one, so the command says the word that means this one alone.
+    should(off('Watches', 'loops', false)).equal('Watches are turned off: turn them on with `fy plugin on watches`.');
+    should(off('Watches', 'loops', true)).startWith('Watches are turned off. ');
     should(pausedSentence({ ok: false, reason: 'off' }, 'Mail', 'mail', 'fy')).not.containEql('Work');
     should(pausedSentence({ ok: false, reason: 'different' }, 'Board', 'board', 'fy')).containEql(
       '`fy daemon restart`',

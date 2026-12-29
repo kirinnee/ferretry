@@ -6,7 +6,7 @@ import { type FreshDaemon, startFreshDaemon } from '../../../runtimes/tests/supp
 setDefaultTimeout(240_000);
 
 /**
- * THE FIRST TASK REACHES THE MODEL (SIT). A real `fyd` on an empty home starts a real Ferretry-harness ferret with a real task, and the
+ * THE FIRST TASK REACHES THE MODEL (SIT). A real `fyd` on an otherwise empty home starts a real Ferretry-harness ferret with a real task, and the
  * fake provider records what the MODEL was sent. Before this, every other test either prompted the agent directly or used a provider
  * that says "Hello" whatever it is sent, so a ferret that could not read its own task still went green.
  *
@@ -196,7 +196,17 @@ beforeAll(async () => {
       return new Response('{}', { status: 404 });
     },
   });
-  daemon = await startFreshDaemon({ withoutClaude: true, clientBesideDaemon: FY });
+  // A home that is there already, with nothing in it but its own mark, so Agenda is off (a NEW home has it on). With Agenda on, an
+  // answer that stands only in the chat gets one more message from Agenda, and the rows here count the model calls of ONE message.
+  daemon = await startFreshDaemon({
+    withoutClaude: true,
+    clientBesideDaemon: FY,
+    seed: async ({ home }) =>
+      await writeFile(
+        path.join(home, 'home.json'),
+        JSON.stringify({ format: 1, createdBy: 'first-task-sit', createdAt: '2026-01-01T00:00:00.000Z' }),
+      ),
+  });
   // This person's login profile puts ANOTHER client first and names another home, as an older install beside this one does.
   const other = path.join(daemon.root, 'other-install');
   await mkdir(other);
@@ -310,6 +320,51 @@ describe.each(['strict', 'free'] as const)('a %s ferret on a fresh machine (SIT)
     expect(ended?.finishedAt, `${JSON.stringify(ended)}\n${said}`).toBeDefined();
     expect((await daemon.call('GET', `${at}/result`)).text).toContain('CHECK OK');
   });
+});
+
+describe('a stop of a ferret that has no window (SIT)', () => {
+  const alive = async (pid: number): Promise<boolean> => {
+    const stat = await readFile(`/proc/${pid}/stat`, 'utf8').catch(() => '');
+    return stat !== '' && !/\) [ZX] /u.test(stat);
+  };
+  /** One plain program, one with nohup and two with setsid, from the ferret's own shell, which then runs `last`. */
+  async function busy(name: string, last: string) {
+    const marks = path.join(daemon.project, `${name}.pids`);
+    const quiet = '>/dev/null 2>&1 & echo $!';
+    shell = `{ sleep 961 ${quiet}; nohup sleep 962 ${quiet}; setsid sleep 963 ${quiet}; setsid sleep 964 ${quiet}; } > '${marks}'; ${last}`;
+    const body = { folder: daemon.project, mode: 'auto', prompt: 'Work.', runtime: await runtimeOf('free') };
+    const id = (await post('/v1/ferrets', body, 201)).id as string;
+    let pids: number[] = [];
+    for (const until = Date.now() + 45_000; pids.length < 4 && Date.now() < until; await Bun.sleep(100))
+      pids = (await readFile(marks, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(Number);
+    expect(pids.length, daemon.logs().slice(-2000)).toBe(4);
+    return { id, pids, run: async () => await Promise.all(pids.map(alive)) };
+  }
+
+  it.skipIf(process.platform !== 'linux')(
+    'ends all it started, by a Stop and by its own done, and nothing of its neighbour',
+    async () => {
+      const outside = Bun.spawn(['sleep', '969']);
+      const stopped = await busy('stopped', 'sleep 965');
+      const neighbour = await busy('neighbour', 'sleep 965');
+      try {
+        await post(`/v1/ferrets/${stopped.id}/stop`, {});
+        expect(await stopped.run()).toEqual([false, false, false, false]);
+        const done = await busy('done', 'fy signal done "ALL ENDED"');
+        for (const until = Date.now() + 45_000; Date.now() < until; await Bun.sleep(200))
+          if ((await daemon.call('GET', `/v1/ferrets/${done.id}/result`)).text.includes('ALL ENDED')) break;
+        for (const until = Date.now() + 15_000; (await done.run()).includes(true) && Date.now() < until; )
+          await Bun.sleep(200);
+        expect(await done.run()).toEqual([false, false, false, false]);
+        expect(await neighbour.run()).toEqual([true, true, true, true]);
+        expect(await alive(outside.pid)).toBe(true);
+      } finally {
+        await post(`/v1/ferrets/${neighbour.id}/stop`, {});
+        outside.kill();
+      }
+      expect(await neighbour.run()).toEqual([false, false, false, false]);
+    },
+  );
 });
 
 describe('what a strict ferret may read with its tools (SIT)', () => {

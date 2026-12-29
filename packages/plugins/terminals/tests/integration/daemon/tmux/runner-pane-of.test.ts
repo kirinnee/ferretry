@@ -57,6 +57,7 @@ describe('TmuxRunner.paneOf', () => {
 
   test.each([
     ["can't find session: fy-ferret-one"],
+    ["can't find window: fy-ferret-one"],
     ['no current target'],
     ['no server running on /fixture/tmux.sock'],
     ['error connecting to /fixture/tmux.sock (No such file or directory)'],

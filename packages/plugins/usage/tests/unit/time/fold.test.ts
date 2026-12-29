@@ -40,6 +40,20 @@ describe('where one ferret’s time goes, each millisecond once', () => {
     expect(wallOf(state)).toBe(100_000);
   });
 
+  test('thinking and a try that failed say nothing about time: the same spans, whenever they stand', () => {
+    const { events } = new Scenario().person(0).reply(2).person(50, 'ferret');
+    const other = (seconds: number): ContextEvent => ({
+      kind: 'other',
+      at: new Date(T0 + seconds * 1_000).toISOString(),
+      offset: 1,
+      length: 1,
+    });
+    const between = events.flatMap((event, index) => [event, other(index * 10 + 20)]);
+    const plain = finish(fold(events));
+    const mixed = finish(fold([other(-5), ...between, other(400)]));
+    expect([shape(mixed), mixed.clock, mixed.totals]).toEqual([shape(plain), plain.clock, plain.totals]);
+  });
+
   test('of several calls at once the first one started is the one, until it ends, then the next still running', () => {
     const state = finish(
       fold(

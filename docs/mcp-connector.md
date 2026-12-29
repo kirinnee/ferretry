@@ -1,12 +1,17 @@
-# Remote MCP connector — Ferretry as a Claude connector
+# Ferretry as an MCP server
 
 Read this before changing anything under `packages/plugins/connector/`, the connector's door, the
-`/v1/connector/*` routes, `fy connector` or the app's Claude connector panel. It is the contract; implement against it,
+`/v1/connector/*` routes, `fy mcp-server` or the app's MCP server tab. It is the contract; implement against it,
 not against the code.
 
+**The name.** For a person it is the **MCP server**: the tab, the switch "Let AI apps connect" and `fy mcp-server`. The plugin's id, its file
+(`config/connector.yaml`), its routes (`/v1/connector`), its address in the app (`/settings/connector`) and the MCP address and port keep
+the word connector, so that no connected app has to sign in again. Only Claude's return address is allowed by itself; another app needs
+its own in `extraRedirectUris`. The MCP servers that give a ferret more tools are another thing ([mcp-oauth.md](mcp-oauth.md)).
+
 **What 5.0 has built.** The OAuth authorization server, the waiting and "sign in again" pages, the owner routes, the
-own-address listener, the built-in tunnel's door, `fy connector`, the approval with its own passkey act, and **`POST /mcp`
-with the eleven tools**, which act through `kernel.delegate` (see "How the tools are built"). The settings tab in the app (Settings › Claude connector) is built: see "Settings › Claude connector (the app)" below.
+own-address listener, the built-in tunnel's door, `fy mcp-server`, the approval with its own passkey act, and **`POST /mcp`
+with the eleven tools**, which act through `kernel.delegate` (see "How the tools are built"). The settings tab in the app (Settings › MCP server) is built: see "Settings › MCP server (the app)" below.
 
 ## What changed from v4 (the deliberate differences)
 
@@ -39,7 +44,7 @@ listener, behind a public HTTPS tunnel the owner runs, or the machine's built-in
 authorization server the daemon itself runs; a sign-in is approved by the owner inside the paired Ferretry app with a
 passkey, and every tool acts through the daemon's own API with exactly the eleven tools below.**
 
-It is **off by default**. Turn it on from the app (Settings › Claude connector — a passkey step-up, see "Over the
+It is **off by default**. Turn it on from the app (Settings › MCP server — a passkey step-up, see "Over the
 built-in tunnel") or with `fy config` / by editing `<FY_HOME>/config/connector.yaml` on the host (a file edit that turns
 it on is held for the owner — see "What changed from v4"); both write the same `enabled`. With no address of your own,
 it is served by the machine's built-in tunnel and nothing else needs setting up.
@@ -54,7 +59,7 @@ passkeys on the tunnel hostname would be a second, weaker login nobody asked for
 2. The daemon validates the request and shows a **waiting page**: the client's name, the scopes, a short
    **match code** (`K7Q-2MF`) and an **Open Ferretry** link. The page refreshes itself every 2 s (`<meta
 http-equiv="refresh">`, no script).
-3. The owner opens Ferretry on any paired device (the link deep-links to the Connectors panel), sees the same
+3. The owner opens Ferretry on any paired device (the link deep-links to the MCP server tab), sees the same
    client, scopes and match code, and taps **Approve** — a passkey step-up for the `approve-connector` act.
 4. The waiting page's next refresh redirects to Claude's callback with a one-time code.
 
@@ -67,7 +72,7 @@ The waiting page holds a **handle** (256 random bits) the approval side never se
 by a separate public id. The authorization code is only ever handed to the holder of the handle, and only by
 redirect to the request's registered, allow-listed `redirect_uri`.
 
-At the machine, `fy connector approve <id|match code>` approves without a passkey (the host's admin token is
+At the machine, `fy mcp-server approve <id|match code>` approves without a passkey (the host's admin token is
 ungoverned — docs/grants.md). That is also how the automated end-to-end test approves.
 
 ## Where it listens
@@ -79,7 +84,7 @@ capability. The kernel serves a door route ONLY to a door arrival, and a door ar
 - **The own-address listener**: `kernel.publicDoor.open({ port })` binds `127.0.0.1:<port>` (default `7461`) — never the
   API listener and never the tunnel listener — whenever the connector is on AND `publicUrl` is set. `cloudflared` (or any
   reverse proxy) forwards the public hostname to it. It is opened and closed live as the config changes; with the
-  connector off no port is bound. If the port is taken, nothing falls back: `fy connector` and the app say so, and the
+  connector off no port is bound. If the port is taken, nothing falls back: `fy mcp-server` and the app say so, and the
   switch refuses with that sentence.
 - **The built-in tunnel's listener** serves the same routes while the connector is on, has no `publicUrl`, and the tunnel
   has a hostname (see "Over the built-in tunnel").
@@ -120,7 +125,7 @@ All five are a **person's** (`caller: 'person'`: a ferret, the warden and the co
 
 - **Approving** adds access, so a governed caller (a phone, a browser — even one on the host) must prove a fresh passkey
   FOR THIS ACT, claimed atomically so one confirmation approves one sign-in; a `registry-install` or `add-device` proof, or
-  the unlock, never buys a connector. The host's own admin token over loopback (`fy connector approve`) is ungoverned and
+  the unlock, never buys a connector. The host's own admin token over loopback (`fy mcp-server approve`) is ungoverned and
   needs no passkey. The first refusal names the act to confirm (`403 grant_step_up_required`).
 - **Denying and revoking** only take access away, so they ask no proof of their own, as a device revocation does.
 - The answers are the strict wire schemas in `contract/wire.ts`: there is no field for a token, a code, a client secret or a
@@ -128,13 +133,13 @@ All five are a **person's** (`caller: 'person'`: a ferret, the warden and the co
 - Refusals carry a code a client can branch on: `connector_disabled` (409, approve/deny while it is off),
   `connector_not_found` (404), `connector_expired` (410), `connector_already_decided` (409), `connector_cannot_switch` (409).
 
-## Settings › Claude connector (the app)
+## Settings › MCP server (the app)
 
 The tab lives in the connector plugin's own app half (`app/`), in the **Devices & access** group beside Connection. It
 reads and acts only through the owner's routes above, by route key, through the one client the shell gives it; it holds
 no token and the strict wire schemas leave no field for one.
 
-- **Let Claude connect** — the switch (`PUT /v1/connector`, only `enabled`). There is no optimistic state: it is pending
+- **Let AI apps connect** — the switch (`PUT /v1/connector`, only `enabled`). There is no optimistic state: it is pending
   while the call runs, then shows exactly the status the daemon answered. While on and reachable the **address** Claude is
   given shows with a copy button, and where it comes from (`config/connector.yaml`, or the built-in tunnel — "waiting for
   the tunnel" is the daemon's own `disabledReason` until a hostname exists).
@@ -146,7 +151,7 @@ no token and the strict wire schemas leave no field for one.
   stops on its very next call. Live apps are listed before revoked ones.
 - It reads again every 2 s while open and visible, and keeps what it shows through a failed read.
 - **Version skew.** A daemon built before the connector does not list it, so the shell's inventory gate stops the tab
-  before it can ask anything, and the shell's own line says "Connector is not on this daemon, which is older than this
+  before it can ask anything, and the shell's own line says "MCP server is not on this daemon, which is older than this
   app: run `fy update` on that machine." (any plugin a daemon older than the app does not list reads so). A machine that
   lists the connector but answers `404 unknown_route` for `GET /v1/connector` gets the tab's own "needs an update" note
   with the same command. The visual test draws the shell over a pre-connector inventory.
@@ -175,7 +180,7 @@ extraRedirectUris: []
 - `publicUrl` may be left out: the issuer is then the built-in tunnel's hostname (see "Over the built-in tunnel") and no
   listener is bound.
 - Absent, or `enabled: false` → off. A file that does not check keeps its **last good version** in effect (and a file
-  that never checked reads as off), and `fy connector` and the app say why. The app's switch edits only `enabled`.
+  that never checked reads as off), and `fy mcp-server` and the app say why. The app's switch edits only `enabled`.
 - Turning it on, a new redirect URI and a new `publicUrl` are loosenings: held for the owner when a file edit makes
   them (docs/config-files.md).
 
@@ -185,7 +190,7 @@ Every daemon that has switched on Ferretry's built-in tunnel (docs/relay-protoco
 has a public hostname, `https://<id>.ferretry.stream`. The connector reuses it, so a machine needs **no terminal, no
 `cloudflared` of its own, no launch agent and no hand-edited file** — only two switches in the app.
 
-**What the owner does:** turn the tunnel on (Settings › Connection), turn the connector on (Settings › Claude connector,
+**What the owner does:** turn the tunnel on (Settings › Connection), turn the connector on (Settings › MCP server,
 confirmed with a passkey), copy the MCP URL the panel shows into Claude (Settings › Connectors › Add custom connector),
 and approve the sign-in in the app as usual.
 
@@ -310,7 +315,7 @@ unknown client or a redirect URI problem is shown as an error page (see "Pages a
   that has passed its own 30-day expiry is simply `invalid_grant`. The token response is `Cache-Control: no-store`.
 - **Resource / audience**: every token is bound to the one resource URI; a token request naming another
   `resource` is `invalid_target`.
-- **Revocation**: `POST /oauth/revoke` (RFC 7009, always `200`), `fy connector revoke <grant>`, and the app's
+- **Revocation**: `POST /oauth/revoke` (RFC 7009, always `200`), `fy mcp-server revoke <grant>`, and the app's
   Connectors panel. A revoked grant's access token is refused on the very next call.
 - **Rate limits** (per listener, in memory; "source" is the request's `clientAddress`, which the listener sets from
   CF-Connecting-IP — absent shares one `unknown` bucket): register 10/h per source, 200/h overall; authorize 20/min
@@ -351,8 +356,8 @@ authorization server metadata names the endpoints above, `code_challenge_methods
 ## Pages a person sees, and what Claude is told
 
 Whenever a sign-in cannot continue, the person lands on a plain page that says what happened in one sentence, gives
-one obvious button ("Open Claude connector settings"), lists the steps to connect again, and links Ferretry's Claude
-connector panel. The OAuth error code sits in small print as `Reference: …` for support, never in the headline. All
+one obvious button ("Open Claude's connector settings"), lists the steps to connect again, and links the MCP server
+tab of Ferretry. The OAuth error code sits in small print as `Reference: …` for support, never in the headline. All
 of them are built by one template (`packages/plugins/connector/daemon/lib/http/pages.ts`): no script, no external asset,
 no token, secret or handle in the page or in any URL it links, dark mode by `prefers-color-scheme`, readable at phone
 width. The steps always read **Settings > Connectors > Ferretry > Connect**, plus "open Ferretry and approve the new
@@ -370,7 +375,7 @@ code" where an approval is involved.
 
 A switched-off connector (or one that failed to start) serves nothing: every path is the same bare 404, so a prober learns nothing. A person opening an old sign-in link then sees that 404; a page for this case is a declared gap (as in v4), because with the connector off a door route answers as an unrouted path does.
 
-The "Open Ferretry" link (and the "Open Ferretry's Claude connector panel" link) points at `<app>/d/<daemon id>/settings/connector` (the 5.0 settings route; the waiting page adds `?request=<cr_ id>`, a public id), which opens Settings › Claude connector with that sign-in first.
+The "Open Ferretry" link (and the "Open MCP server in Ferretry's settings" link) points at `<app>/d/<daemon id>/settings/connector` (the 5.0 settings route; the waiting page adds `?request=<cr_ id>`, a public id), which opens Settings › MCP server with that sign-in first.
 
 **What Claude is told.** A denied sign-in still redirects to Claude with `error=access_denied`, and now an
 `error_description`. Every JSON error Claude may show carries an `error_description` ending in "Reconnect in Claude:
@@ -413,19 +418,19 @@ mean lizzette (Build MCP Connector)?` More than one match lists them and asks wh
 - Results are SHORT PLAIN TEXT, because they are often read aloud. No JSON blobs. The one exception is
   `get_attention`, which exists to hand Claude a whole agenda item to work from: see below.
 
-| tool                | scope | annotations  | does                                                                                          |
-| ------------------- | ----- | ------------ | --------------------------------------------------------------------------------------------- |
-| `list_ferrets`      | read  | readOnly     | live ferrets: call sign, task name, state, last activity                                      |
-| `get_ferret`        | read  | readOnly     | one ferret: state, current task, recent-activity summary, last error                          |
-| `get_ferret_output` | read  | readOnly     | tail of recent output; `lines` default 40, hard cap 200 lines / 8 000 chars                   |
-| `list_attention`    | read  | readOnly     | open agenda items (`^A12`): who asks, title, question; `snoozed: true` adds the sleeping ones |
-| `get_attention`     | read  | readOnly     | ONE agenda item in full: options, context, every tab; 24 000 chars, see below                 |
-| `send_to_ferret`    | write | not readOnly | send a message to a ferret, exactly as the app's composer does                                |
-| `answer_attention`  | write | not readOnly | answer one open agenda item                                                                   |
-| `snooze_attention`  | write | not readOnly | hide one open agenda item until a time (Pacific by default), as Snooze does                   |
-| `restart_ferret`    | write | destructive  | restart a ferret, as the app's Restart does                                                   |
-| `stop_ferret`       | write | destructive  | stop a ferret, as `fy stop` does                                                              |
-| `spawn_ferret`      | write | not readOnly | start a new ferret with a task description, as `fy new` does                                  |
+| tool                | scope | annotations  | does                                                                                               |
+| ------------------- | ----- | ------------ | -------------------------------------------------------------------------------------------------- |
+| `list_ferrets`      | read  | readOnly     | live ferrets: call sign, task name, state, last activity                                           |
+| `get_ferret`        | read  | readOnly     | one ferret: state, current task, recent-activity summary, last error                               |
+| `get_ferret_output` | read  | readOnly     | tail of recent output; `lines` default 40, hard cap 200 lines / 8 000 chars                        |
+| `list_attention`    | read  | readOnly     | open agenda items (`^A12`): who asks, title, question, options; `snoozed: true` adds sleeping ones |
+| `get_attention`     | read  | readOnly     | ONE agenda item in full: options, context, every tab; 24 000 chars, see below                      |
+| `send_to_ferret`    | write | not readOnly | send a message to a ferret, exactly as the app's composer does                                     |
+| `answer_attention`  | write | not readOnly | answer one open agenda item                                                                        |
+| `snooze_attention`  | write | not readOnly | hide one open agenda item until a time (Pacific by default), as Snooze does                        |
+| `restart_ferret`    | write | destructive  | restart a ferret, as the app's Restart does                                                        |
+| `stop_ferret`       | write | destructive  | stop a ferret, as `fy stop` does                                                                   |
+| `spawn_ferret`      | write | not readOnly | start a new ferret with a task description, as `fy new` does                                       |
 
 ### `get_attention` — one agenda item, in full
 
@@ -436,8 +441,18 @@ reads ONE item completely, so Claude can work from what the ferret wrote.
   item has it (a part of a title is enough for READING; `snooze_attention` wants the whole title). `ferret` — when two
   ferrets have an item with the same id (the same rule, and the same sentence, as `answer_attention`); a `ferret` that
   is named narrows a title match FIRST too, so the title is looked for among that ferret's items only. `tab` — one section by name in any case or by id. `from` — with `tab`, the character to start at.
+- **An item of the new form is read whole**, by `GET /v1/agendas/:id`: **Overview** (title, who raised it, state, kind, its version when it was
+  revised, whether only the app can answer it, the question — which is the item's `need` —, what it is about, what it rests on, the options
+  with what each means and the recommended one with its reason, form fields, steps with their ticks, what happens after the answer, the tasks
+  and links), **Replies** (what the owner said in the rounds before), **Context**, **Where we are now**, then each section of a long form and
+  **every tab**. A tab that shows a page of the topic or of a task says where that page stands. The `need` is the question in `list_attention`
+  too, which reads each item it lists the same way, a few at a time; one that cannot be read keeps its line and says so. A line gives the
+  options' labels alone, so where what it does not say (an option's detail, what happens after the answer, a question that is cut there) says
+  money, something deleted or public (`saysHeavy` in Asks, the rule the app's chat goes by) it ends with "Read it whole first: an answer has a consequence." and names no version. The
+  whole read gives a **mark** behind all of that (made of the version and of those words as they were read out, never kept);
+  `answer_attention` refuses such an item without the mark of the item as it is now, names neither, and sends nothing. A snooze needs none.
 - **Output** (Markdown-ish text, an item's own Markdown kept exactly as written, so a table stays a table): a heading
-  `^A12 — Title — from Lizzette`, the list of sections, then each section under `## Name`:
+  `^A12 — Title — from Lizzette`, the list of sections, then each section under `## Name`. For an item from before:
   **Overview** (title, summary, who raised it and on whose agenda, state, kind, waiting since, whether only the app can
   answer it, the question, the options with their one-line description and longer explanation, the recommendation,
   numbered questions, form fields, premise, impact, urgency, steps with their ticks, links with their meaning, terms,
@@ -449,7 +464,9 @@ reads ONE item completely, so Claude can work from what the ferret wrote.
   taken too), so a name and an id never mean two sections.
 - **Read, not answer.** Parked (snoozed or resting) items can be read though `list_attention` hides them; an
   `input` item (a value only the owner types) is never shown, as it is never listed. Scope `fleet:read`; it makes
-  only the two reads `list_attention` makes (`GET /v1/agenda/open`, `GET /v1/sessions`), through the same gateway.
+  only the reads `list_attention` makes (`GET /v1/agenda/open`, `GET /v1/ferrets` and the item itself), through the same gateway. Of
+  a Request nothing is read here: one a ferret made is listed by its title with "Answer this one in the Ferretry app.", and that is all
+  this tool says of it too; the program's own are not listed, and read as an id that is not there.
 - **The cap**: the whole answer is at most **24 000 characters**. That is room for a typical item whole (a few
   thousand characters of overview, a few tabs) while staying well inside what a model can take in one tool result
   next to the conversation; items run to 560 000, so it is a cap, not a promise. The room is shared by
@@ -461,6 +478,8 @@ reads ONE item completely, so Claude can work from what the ferret wrote.
   names alone do not fit, is a hard cut at the cap.
 - **Nothing is out of reach**: `tab` returns that one section, capped the same way; when it is longer than the cap the
   answer ends with the `from` offset that continues it, so a 200 000-character tab is read in a few calls.
+- **Secrets, in an item of the new form**: every text of it (each option, step, tab, field, reply) is masked by itself and in full
+  (`agenda-whole.ts`) before it is put into a section or a line, and only then is anything cut; the sections take no other text.
 - **Secrets**: every section — and each section's NAME and the heading — goes through the connector's one redaction
   door BEFORE it is cut (the same holds for every short line a tool makes of an item's title, summary or question: the
   whole text is cleaned, then cut) (stored-secret values, live host tokens, credential shapes), so a credential is never cut in
@@ -474,7 +493,9 @@ reads ONE item completely, so Claude can work from what the ferret wrote.
 
 Hides one open agenda item until a time and lists it again afterwards — the daemon's OWN snooze, not a second one.
 
-- **Mechanism**: `POST /v1/sessions/:id/agenda` (or `/v1/machine/agenda` for a machine notice) with `{ action: 'snooze', id, until }`,
+- **An item of the new form** is put off by its own reply: `POST /v1/agendas/:id/answer` with `{ type: 'later', until }` and the etag of what was
+  just read. What only the app answers is not put off here either.
+- **Mechanism, for an item from before**: `POST /v1/ferrets/:id/agenda` (or `/v1/machine/agenda` for a machine notice) with `{ action: 'snooze', id, until }`,
   exactly what the app's Snooze sends. The item gets `parked: { reason: 'snoozed', until }`; `list_attention` stops listing
   it, and the daemon's minute timer (`agenda/waker.ts`) wakes it at `until`, fresh (`waitingSince` = then), so it reads as new.
   `list_attention` also lists a snoozed item whose time has come before the timer has run, so it is never late by the
@@ -533,6 +554,12 @@ Hides one open agenda item until a time and lists it again afterwards — the da
 - **A voice never says a yes that gives a right.** May this ferret merge, may it push to the default branch: `answer_attention` takes a no
   and refuses a yes with "Answer this one in the Ferretry app.", and `list_attention` says so before. The daemon refuses it first: such a yes
   is a paired device's alone ([agenda.md](agenda.md#topic-autonomy-and-pinned-suggestions)).
+- **An item of the new form is answered by its own reply** (`POST /v1/agendas/:id/answer`), with the etag of the version that was read out: a
+  choice by its option (words that name none of them are asked again, never sent as a note), a note by "got it", a to-do by "done" (every
+  step), anything else in the owner's words. A form is filled in in the app. **What is answered only in the app stays so**: over the MCP
+  server an item takes a reply, a snooze included, only where a ferret asks for itself. A Request, a question whose yes gives a right, a held
+  setting and whatever a part of the program asks are refused with "Answer this one in the Ferretry app.", by the daemon, and by the tool
+  before it sends anything (one rule, `answeredInChat` in Asks' `right-questions.ts`). A typed confirmation is never sent. The answer to a choice says back what was picked and what it means, or what happens now.
 - **An answer is for the question that was read out.** `list_attention` and `get_attention` mark a question a ferret has
   revised ("revised: say version N"), and `answer_attention` takes that `version`: an answer that names none, or an older one,
   for a revised question is refused with the question as it is now, and nothing is sent. A spoken choice never matches a
@@ -575,7 +602,7 @@ Hides one open agenda item until a time and lists it again afterwards — the da
   are registered only for a token with `fleet:write`; calling one without it is a tool error saying the
   connection is read-only.
 - **The operator's daemon-wide grants are read before EVERY tool call** (`demands.ts`, one table). Undetermined
-  grants refuse with "This machine cannot say what remote callers may do right now, so the connector is
+  grants refuse with "This machine cannot say what remote callers may do right now, so the MCP server is
   refusing."; `fleet.use` off refuses with "The machine owner has turned off remote fleet access (fleet.use)."
   `tools/list` still lists the tools — the refusal is per call. Every tool demands `fleet.use`; the table also
   demands whatever the routes it calls declare, and today none declares one (the output tool reads the scrubbed
@@ -673,15 +700,15 @@ connector listener. `fy.example.com` below stands for the hostname you choose.
    publicUrl: https://fy.example.com
    ```
 
-   Check it: `fy connector` prints the MCP URL, and
+   Check it: `fy mcp-server` prints the MCP URL, and
    `curl -si https://fy.example.com/mcp -X POST` answers `401` with a `WWW-Authenticate` header.
 
 4. In Claude: Settings › Connectors › Add custom connector, URL `https://fy.example.com/mcp`, then Connect. A
    Ferretry page opens with a match code. Open Ferretry on any paired device (the page links to it), check the code
-   matches, and tap Approve (passkey). The Claude page continues by itself. At the machine, `fy connector approve
+   matches, and tap Approve (passkey). The Claude page continues by itself. At the machine, `fy mcp-server approve
 <code>` does the same.
 
-5. Revoke any time: the app's Connectors panel, or `fy connector revoke <grant>`. To turn it off, set `enabled` to
+5. Revoke any time: the app's MCP server tab, or `fy mcp-server revoke <grant>`. To turn it off, set `enabled` to
    `false` (or stop the tunnel); the listener closes at once.
 
 A quick tunnel (`cloudflared tunnel --url http://127.0.0.1:7461`) works for a trial, but its `trycloudflare.com`

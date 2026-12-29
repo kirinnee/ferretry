@@ -37,7 +37,7 @@ const eventTarget = () => {
 const fakeBrowser = (visibilityState: 'visible' | 'hidden' = 'visible') => {
   const window = eventTarget();
   const document = Object.assign(eventTarget(), { visibilityState });
-  const connection = eventTarget();
+  const connection: ReturnType<typeof eventTarget> & { type?: string } = eventTarget();
   const globals = {
     window,
     document,
@@ -64,6 +64,8 @@ describe('watchConnectionSignals', () => {
       retryNow: daemonId => events.push(`retry ${daemonId}`),
       networkChanged: () => undefined,
       checkLiveness: () => events.push('liveness'),
+      askForLife: () => events.push('ask'),
+      shown: () => events.push('shown'),
     };
     return {
       environment,
@@ -83,6 +85,7 @@ describe('watchConnectionSignals', () => {
     h.emit('visible');
     h.emit('network-change');
     expect(h.events).toEqual([
+      'shown',
       'liveness',
       `retry ${laptop}`,
       `retry ${workstation}`,
@@ -92,11 +95,20 @@ describe('watchConnectionSignals', () => {
     ]);
   });
 
+  it('asks the held sessions for a sign of life, and no more, when only the browser’s guess about the line moved', () => {
+    const h = harness([laptop]);
+    let changed = 0;
+    watchConnectionSignals(h.environment, { ...h.targets, networkChanged: () => (changed += 1) });
+    h.emit('line-estimate');
+    expect(h.events).toEqual(['ask', `retry ${laptop}`]);
+    expect(changed).toBe(0);
+  });
+
   it('still checks liveness when nothing is reconnecting, and retries nothing', () => {
     const h = harness([]);
     watchConnectionSignals(h.environment, h.targets);
     h.emit('visible');
-    expect(h.events).toEqual(['liveness']);
+    expect(h.events).toEqual(['shown', 'liveness']);
   });
 
   it('R88 retries a reconnecting machine of the real health model at once, on online and on visible', () => {
@@ -156,12 +168,35 @@ describe('browserConnectionSignals', () => {
     expect(heard).toEqual(['visible']);
   });
 
-  it('reports network-change when navigator.connection changes', () => {
+  it('reports a new estimate as an estimate where the browser names no type of network (most desktops)', () => {
     const browser = fakeBrowser();
     const heard: ConnectionSignal[] = [];
     browserConnectionSignals(browser.globals).listen(signal => heard.push(signal));
     browser.connection.emit('change');
-    expect(heard).toEqual(['network-change']);
+    expect(heard).toEqual(['line-estimate']);
+  });
+
+  it('reports network-change only when the type of network is another one, also across a moment with none', () => {
+    const browser = fakeBrowser();
+    const heard: ConnectionSignal[] = [];
+    const type = (next: string) => {
+      browser.connection.type = next;
+    };
+    type('wifi');
+    browserConnectionSignals(browser.globals).listen(signal => heard.push(signal));
+    for (const next of ['wifi', 'none', 'wifi', 'none', 'cellular', 'unknown', 'cellular']) {
+      type(next);
+      browser.connection.emit('change');
+    }
+    expect(heard).toEqual([
+      'line-estimate',
+      'line-estimate',
+      'line-estimate',
+      'line-estimate',
+      'network-change',
+      'line-estimate',
+      'line-estimate',
+    ]);
   });
 
   it('removes all three listeners when stopped', () => {
@@ -217,6 +252,7 @@ describe('watchConnectionSignals, when the device changes networks', () => {
     ['online', true],
     ['network-change', true],
     ['visible', false],
+    ['line-estimate', false],
   ])('should tell the peer-to-peer carrier about %s: %s', (signal, expected) => {
     // Arrange
     let emit: ((fired: ConnectionSignal) => void) | undefined;
@@ -232,6 +268,8 @@ describe('watchConnectionSignals, when the device changes networks', () => {
         reconnecting: () => [],
         retryNow: () => undefined,
         checkLiveness: () => undefined,
+        askForLife: () => undefined,
+        shown: () => undefined,
         networkChanged: () => {
           changed += 1;
         },
@@ -261,6 +299,8 @@ describe('watchConnectionSignals, when the device changes networks', () => {
         retryNow: () => undefined,
         networkChanged: () => undefined,
         checkLiveness: () => (checked += 1),
+        askForLife: () => undefined,
+        shown: () => undefined,
       },
     );
 

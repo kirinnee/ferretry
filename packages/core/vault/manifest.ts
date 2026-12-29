@@ -15,6 +15,7 @@ import {
   InputSecureCopies,
   InputRequestFiles,
   InputSetFiles,
+  InputSignInFiles,
   ScriptRecordFile,
   InputTargets,
   OutputGuardPort,
@@ -26,6 +27,7 @@ import {
   SecretCloneParts,
   SecretScopes,
   SecretsChanged,
+  InputsChanged,
   VaultConfigFile,
   MintsFile,
   VaultFile,
@@ -109,6 +111,13 @@ export default definePlugin({
       route('POST /v1/ferrets/:ferretId/input-requests/:requestId/deliver', {
         naturallyIdempotent:
           "deliveries are keyed on the body's deliveryId: a repeat returns the first delivery and types nothing again",
+        ...INPUT_PERSON,
+        capability: INPUT_USE_TERMINAL,
+        audit: INPUT_BY_SERVICE,
+      }),
+      route('POST /v1/ferrets/:ferretId/input-requests/:requestId/save', {
+        naturallyIdempotent:
+          'a second answer finds no question open and is refused; the typed values are kept at most once and are gone after the first',
         ...INPUT_PERSON,
         capability: INPUT_USE_TERMINAL,
         audit: INPUT_BY_SERVICE,
@@ -354,10 +363,11 @@ export default definePlugin({
       EveryTerminalFile,
       InputRequestFiles,
       InputSetFiles,
+      InputSignInFiles,
       InputAnswersCursorFile,
       ScriptRecordFile,
     ],
-    publishes: [SecretsChanged, HoldsChanged],
+    publishes: [SecretsChanged, HoldsChanged, InputsChanged],
     subscribes: [AsksChangedV2, AskAnsweredV2, FerretsChanged],
   },
   hooks: {

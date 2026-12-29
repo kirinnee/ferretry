@@ -1,10 +1,10 @@
 /**
- * SETTINGS › CLAUDE CONNECTOR (docs/mcp-connector.md, "Why the approval happens in the app").
+ * SETTINGS › MCP SERVER (docs/mcp-connector.md, "Why the approval happens in the app").
  *
  * Four things, top to bottom, each in the settings kit's own group so the tab looks like its neighbours at every
  * rounding and every width:
  *
- * - THE SWITCH ("Let Claude connect") and, while it is reachable, the ADDRESS Claude is given with a copy button. The
+ * - THE SWITCH ("Let AI apps connect") and, while it is reachable, the ADDRESS Claude is given with a copy button. The
  *   switch only turns the connector on or off; the address, port and redirects stay the operator's (or the built-in
  *   tunnel's).
  * - WAITING FOR YOU: each Claude sign-in with its match code, Approve (a passkey proved fresh for `approve-connector`;
@@ -22,7 +22,7 @@ import {
   UPDATE_DAEMON_COMMAND,
   useViewPlace,
 } from '@ferretry/app';
-import { Loading, SetupNote, useNow } from '@ferretry/app/ui';
+import { ConfirmToLookAgain, ConfirmToSee, Loading, SetupNote, useNow } from '@ferretry/app/ui';
 import { useEffect, useState } from 'react';
 import type { ConnectorGrantView, ConnectorStatus } from '../../contract/index.ts';
 import type { ConnectorClient } from '../lib/client.ts';
@@ -33,6 +33,7 @@ import {
   NEEDS_UPDATE,
   NO_GRANTS,
   NO_PENDING,
+  NOT_THE_SERVERS_FERRETS_USE,
   orderedGrants,
   requestFromSearch,
   SWITCH_HINT_OFF,
@@ -86,7 +87,7 @@ function Body({
   const source = addressSourceWords(status.publicUrlSource);
   return (
     <>
-      <SettingGroup label="Claude connector" settingId="connector" saves="now">
+      <SettingGroup label="Use this computer as an MCP server" settingId="connector" saves="now">
         <SettingRow
           name={SWITCH_NAME}
           hint={hintOf(status)}
@@ -113,6 +114,9 @@ function Body({
             {source}
           </li>
         ) : null}
+        <li className="px-panel py-2 text-meta leading-base text-faint" data-connector-other="">
+          {NOT_THE_SERVERS_FERRETS_USE}
+        </li>
       </SettingGroup>
       {connector.failure === null ? null : (
         <SetupNote live tone="err" name="connector-failure">
@@ -180,16 +184,25 @@ export function ConnectorSettings({
   }, [ready, focus]);
   return (
     <div className="flex min-w-0 flex-col" data-settings="connector">
-      {connector.read.kind === 'loading' ? <Loading kind="page" label="Reading the connector…" /> : null}
+      {connector.read.kind === 'loading' ? <Loading kind="page" label="Reading the MCP server…" /> : null}
       {connector.read.kind === 'outdated' ? (
         <SetupNote tone="warn" name="connector-outdated" title={NEEDS_UPDATE}>
           Update it with `{UPDATE_DAEMON_COMMAND}`, then reload this page.
         </SetupNote>
       ) : null}
+      {connector.read.kind === 'confirm' ? (
+        <ConfirmToSee
+          line="This machine wants your passkey before it shows which apps are connected."
+          onConfirm={() => void connector.confirm()}
+        />
+      ) : null}
       {connector.read.kind === 'failed' ? (
         <SetupNote tone="warn" name="connector-failed">
           {LOAD_FAILURE}
         </SetupNote>
+      ) : null}
+      {connector.read.kind === 'ready' && connector.read.old === true ? (
+        <ConfirmToLookAgain onConfirm={() => void connector.confirm()} />
       ) : null}
       {connector.read.kind === 'ready' ? (
         <Body status={connector.read.status} connector={connector} now={clock} focus={focus} />

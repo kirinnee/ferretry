@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { nixFolders, withNixFolders } from '../../../host/nix-path.ts';
+import { nixFolders } from '../../../contract/program-folders.ts';
+import { withNixFolders } from '../../../host/nix-path.ts';
 
 describe('the search path with Nix at the end', () => {
-  test('the kernel names exactly these folders (same literal as packages/plugins/onboarding/tests/unit/daemon/nix-path.test.ts: each package keeps its own copy)', () => {
+  test('the kernel names exactly these folders', () => {
     expect([...nixFolders('/h')]).toEqual([
       '/h/.local/share/ferretry/nix/now/bin',
       '/h/.nix-profile/bin',

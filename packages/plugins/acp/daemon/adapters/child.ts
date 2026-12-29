@@ -22,12 +22,12 @@ export type RpcFailure =
 /** What the child's lines turn into for the session that owns it. */
 export interface ChildEvents {
   /** The agent asks us something (a permission, or a method we do not offer: answered `-32601` by the child itself). */
-  request(id: string | number, method: string, params: unknown): void;
+  request(id: string | number, method: string, params: unknown): void | Promise<void>;
   notification(method: string, params: unknown): void;
   /** The child wrote something that is not a frame, or too much: it is ended and this says why, in fixed words. */
   fault(fault: FrameFault | 'unknown_response'): void;
-  /** The child ended. `status` is its exit code, absent when a signal ended it. */
-  exit(status: number | undefined): void;
+  /** The child ended. `status` is its exit code, absent when a signal ended it; `reason` is a held agent's holder, when it ended it. */
+  exit(status: number | undefined, reason?: 'too-much-unread' | 'nobody-came'): void;
 }
 
 export interface Deadlines {
@@ -37,6 +37,28 @@ export interface Deadlines {
 interface Pending {
   readonly resolve: (result: Result<unknown, RpcFailure>) => void;
   readonly cancel: () => void;
+  /** Called at the very instant the result is known, inside the step that read it. */
+  readonly settled?: (result: Result<unknown, RpcFailure>) => void;
+}
+
+/** What the runner needs of an agent child, whether it is the daemon's own (this file) or one a holder keeps (held-agent.ts). */
+export interface AgentPeer {
+  readonly pid: number;
+  stderrBytes: number;
+  call(
+    method: string,
+    params: unknown,
+    deadline?: Duration,
+    written?: () => void,
+    id?: number,
+    settled?: (result: Result<unknown, RpcFailure>) => void,
+  ): Promise<Result<unknown, RpcFailure>>;
+  notify(method: string, params: unknown): void;
+  /** Whether the line was WRITTEN: an answer that was not written is not given. */
+  respond(id: string | number, result: unknown): boolean;
+  respondError(id: string | number, code: number, message: string): boolean;
+  kill(signal: 'SIGTERM' | 'SIGKILL'): void;
+  sweepGroup(): void;
 }
 
 /**
@@ -44,7 +66,7 @@ interface Pending {
  * requests and their deadlines, and nothing about what the methods mean. Stderr is drained and only COUNTED: its bytes
  * can carry a token, so none is ever kept as text.
  */
-export class AgentChild {
+export class AgentChild implements AgentPeer {
   readonly #pending = new Map<number, Pending>();
   #next = 1;
   #ended = false;
@@ -79,16 +101,26 @@ export class AgentChild {
     params: unknown,
     deadline?: Duration,
     written?: () => void,
+    given?: number,
+    settled?: (result: Result<unknown, RpcFailure>) => void,
   ): Promise<Result<unknown, RpcFailure>> {
-    if (this.#ended) return Promise.resolve(err({ kind: 'exited' }));
-    if (this.#pending.size >= MAX_PENDING_REQUESTS) return Promise.resolve(err({ kind: 'busy' }));
-    const id = this.#next++;
+    // A call that cannot even be made is settled the same way as one that fails later: the caller's `settled` hears of it.
+    const refused = this.#ended
+      ? err({ kind: 'exited' as const })
+      : this.#pending.size >= MAX_PENDING_REQUESTS
+        ? err({ kind: 'busy' as const })
+        : undefined;
+    if (refused !== undefined) {
+      settled?.(refused);
+      return Promise.resolve(refused);
+    }
+    const id = given ?? this.#next++;
     return new Promise(resolve => {
       const cancel =
         deadline === undefined
           ? () => undefined
           : this.clock.after(deadline, () => this.#settle(id, err({ kind: 'timeout' })));
-      this.#pending.set(id, { resolve, cancel });
+      this.#pending.set(id, { resolve, cancel, ...(settled === undefined ? {} : { settled }) });
       if (this.#write(encodeRequest(id, method, params))) written?.();
       else this.#settle(id, err({ kind: 'exited' }));
     });
@@ -98,12 +130,12 @@ export class AgentChild {
     this.#write(encodeNotification(method, params));
   }
 
-  respond(id: string | number, result: unknown): void {
-    this.#write(encodeResult(id, result));
+  respond(id: string | number, result: unknown): boolean {
+    return this.#write(encodeResult(id, result));
   }
 
-  respondError(id: string | number, code: number, message: string): void {
-    this.#write(encodeError(id, code, message));
+  respondError(id: string | number, code: number, message: string): boolean {
+    return this.#write(encodeError(id, code, message));
   }
 
   /**
@@ -148,6 +180,7 @@ export class AgentChild {
     if (pending === undefined) return;
     this.#pending.delete(id);
     pending.cancel();
+    pending.settled?.(result);
     pending.resolve(result);
   }
 
@@ -199,11 +232,14 @@ export class AgentChild {
                 : err({ kind: 'error', code: failed.code }),
             );
           } else if (kind === 'request') {
-            this.events.request(
-              (value as { id: string | number }).id,
-              (value as { method: string }).method,
-              (value as { params?: unknown }).params,
-            );
+            // An answer that was not written (the agent has just ended) rejects here: the agent is gone, there is nothing to read again.
+            void Promise.resolve(
+              this.events.request(
+                (value as { id: string | number }).id,
+                (value as { method: string }).method,
+                (value as { params?: unknown }).params,
+              ),
+            ).catch(() => undefined);
           } else {
             this.events.notification((value as { method: string }).method, (value as { params?: unknown }).params);
           }

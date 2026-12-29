@@ -5,6 +5,8 @@ import { insertRequest } from '../requests/statements.ts';
 import type { Plan } from '../store/queries.ts';
 import { MAX_VERSIONS, insertAsk, insertKey, pruneVersions } from '../store/statements.ts';
 import { summaryOf } from '../store/rows.ts';
+import { onItemSql, wakeHung } from '../hung/statements.ts';
+import { keepWords } from './keep-words.ts';
 
 /** What the two objects write: the ask row's own columns, and the document the row has no column for. */
 export interface ObjectWrite {
@@ -86,14 +88,14 @@ export const wordingOfObject = (write: ObjectWrite): string =>
 
 const asRaise = (
   write: ObjectWrite,
-  who: { readonly from?: string; readonly raisedBy: 'human' | 'agent' | 'daemon' },
+  who: { readonly from?: string; readonly about?: string; readonly raisedBy: 'human' | 'agent' | 'daemon' },
 ): RaiseParsed => ({
   kind: write.kind,
   title: write.title,
   why: write.premise,
   ...(write.context === '' ? {} : { context: write.context }),
   urgency: write.urgency,
-  about: { kind: 'machine' },
+  about: who.about === undefined ? { kind: 'machine' } : { kind: 'ferret', ref: who.about },
   ...(who.from === undefined ? {} : { from: who.from }),
   raisedBy: who.raisedBy,
 });
@@ -107,6 +109,8 @@ export function insertObject(input: {
   readonly write: ObjectWrite;
   readonly raiser: string;
   readonly from?: string;
+  /** The ferret whose work it is about, where a part of the program raises it: its chat has it. NEVER `from`: that would let its lead answer it. */
+  readonly about?: string;
   readonly raisedBy: 'human' | 'agent' | 'daemon';
   readonly at: string;
   /** The raise key this object is found by (a one-off request's), unique per raiser. */
@@ -126,13 +130,13 @@ export function insertObject(input: {
       expectChanges: 1,
     },
     ...(write.request === undefined ? [] : [insertRequest(id, write.request)]),
-    ...versionOf(id, 1, at, write),
+    ...versionOf(id, 1, at, write, input.from ?? input.raiser),
     ...(input.raiseKey === undefined ? [] : [insertKey(input.raiser, input.raiseKey, id)]),
   ];
 }
 
 /** The words of one version (what the Log reads: an old premise moves there when the topic is rewritten). */
-function versionOf(id: number, version: number, at: string, write: ObjectWrite): Statement[] {
+function versionOf(id: number, version: number, at: string, write: ObjectWrite, by: string): Statement[] {
   return [
     {
       sql: 'INSERT INTO ask_versions (ask_id, v, at, summary, content_json) VALUES (?, ?, ?, ?, ?)',
@@ -141,10 +145,17 @@ function versionOf(id: number, version: number, at: string, write: ObjectWrite):
         version,
         at,
         summaryOf(write.premise),
-        JSON.stringify({ title: write.title, why: write.premise, context: write.context, document: write.document }),
+        JSON.stringify({
+          title: write.title,
+          why: write.premise,
+          context: write.context,
+          document: write.document,
+          ...(write.kind === 'agenda' ? { by } : {}),
+        }),
       ],
     },
-    pruneVersions(id),
+    // An agenda keeps what was said on it (History); a topic's old pages are only good for "What changed".
+    ...(write.kind === 'agenda' ? keepWords(id) : [pruneVersions(id)]),
   ];
 }
 
@@ -161,6 +172,8 @@ export function rewriteObject(input: {
   /** Whose turn an agenda is from now on; absent: a reopened one is its owner's, any other keeps its turn. */
   readonly turn?: 'owner' | 'ferret' | undefined;
   readonly at: string;
+  /** Who writes it. */
+  readonly by: string;
 }): Statement[] {
   const { id, version, write, at } = input;
   // A topic written again after it was archived is back as of now (`closed_at` then says when, so the pruning's clock restarts); an
@@ -197,7 +210,9 @@ export function rewriteObject(input: {
       params: [JSON.stringify(write.document), at, actionOf(write), id],
       expectChanges: 1,
     },
-    ...versionOf(id, version + 1, at, write),
+    ...versionOf(id, version + 1, at, write, input.by),
+    // Its ferret has read what the person wrote: the buttons of what it still shows are back.
+    ...(write.kind === 'agenda' ? [wakeHung(id)] : []),
   ];
 }
 
@@ -260,13 +275,21 @@ export const archiveTopic = (id: number, at: string, cutoff: string, version: nu
 });
 
 /**
+ * The SQL of the one guard: true when the asks row is NOT a topic the owner closed. `table` is the alias of the asks row in the statement.
+ * It reads the newest version row twice by its key (`ask_versions` is keyed by ask and version).
+ */
+const notClosedByOwnerSql = (table: string): string => `NOT (${table}.state = 'archived'
+    AND (SELECT CASE WHEN json_valid(v.content_json) THEN json_extract(v.content_json, '$.closed.by') END FROM ask_versions v WHERE v.ask_id = ${table}.id ORDER BY v.v DESC LIMIT 1) IS 'owner'
+    AND (SELECT CASE WHEN json_valid(v.content_json) THEN json_extract(v.content_json, '$.closed.v') END FROM ask_versions v WHERE v.ask_id = ${table}.id ORDER BY v.v DESC LIMIT 1) IS ${table}.version)`;
+
+/**
  * An agenda written on a topic brings the topic back in the same transaction: an archived topic is open again (its version moves, so
  * a reader's etag is refused), an open one is left as it is. Changes no row when the topic is gone or is no topic, which refuses the write.
  */
 export const wakeTopic = (id: number, at: string): Statement => ({
   sql: `UPDATE asks SET closed_at = CASE WHEN state = 'archived' THEN ? ELSE closed_at END,
           version = version + CASE WHEN state = 'archived' THEN 1 ELSE 0 END, state = 'open'
-        WHERE id = ? AND kind = 'topic' AND state IN ('open', 'archived')`,
+        WHERE id = ? AND kind = 'topic' AND state IN ('open', 'archived') AND ${notClosedByOwnerSql('asks')}`,
   params: [at, id],
   expectChanges: 1,
 });
@@ -301,7 +324,15 @@ export interface TopicProjection {
   readonly tabs: readonly ProjectedTab[];
   readonly autonomy?: TopicBody['autonomy'];
   readonly pinned: TopicBody['pinned'];
+  /**
+   * Where the GOAL of a topic is kept. A build of before the goal reads a topic strictly and refuses a key it does not know, but it writes the
+   * row's own premise over this one, so a topic with a goal still opens there after a step back.
+   */
+  readonly premise?: { readonly goal: string };
 }
+
+/** The goal a stored document holds. */
+export const storedGoal = (document: Pick<TopicProjection, 'premise'>): string | undefined => document.premise?.goal;
 
 /** The projection an object row holds (none when the item was never written whole as a topic). */
 export const projectionOf = (object: Pick<ObjectDb, 'body_json'> | undefined): TopicProjection => {
@@ -353,7 +384,7 @@ export const planAgendasOf = (
   return {
     sql: `SELECT a.id, a.title, a.state, a.waiting, a.urgency, a.raised_at, a.snoozed_until, a.closed_at, a.close_reason, o.updated_at AS changed_at, o.action
         FROM ask_objects o INDEXED BY ask_objects_topic JOIN asks a ON a.id = o.ask_id
-        WHERE o.topic_id = ?${state === undefined ? '' : closed ? " AND a.state <> 'open'" : ' AND a.state = ?'}${
+        WHERE o.topic_id = ?${state === undefined ? '' : closed ? " AND a.state <> 'open'" : ` AND a.state = ?${state === 'open' ? ` AND NOT ${onItemSql('a.id')}` : ''}`}${
           before === undefined
             ? ''
             : place === undefined

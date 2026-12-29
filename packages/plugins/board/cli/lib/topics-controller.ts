@@ -1,10 +1,4 @@
-import {
-  AgendaCreateSchema,
-  type AgendaCreate,
-  askReference,
-  requireTopicId,
-  topicReference,
-} from '@ferretry/core-asks/contract/v2';
+import { AgendaCreateSchema, type AgendaCreate, askReference, topicReference } from '@ferretry/core-asks/contract/v2';
 import {
   type DecisionsResponse,
   SPLIT_NOT_NOW,
@@ -19,7 +13,7 @@ import {
 import { refuse } from './errors.ts';
 import type { BoardOutput } from './ports.ts';
 import { renderDecisions, renderMove, renderTopicTasks } from './topics-render.ts';
-import { requireTaskRef } from './board-request.ts';
+import { requireTaskRef, requireTopicFlag } from './board-request.ts';
 
 /** What the topic verbs need from the daemon: the board's three topic routes, and Asks' own to raise the suggestion. */
 export interface TopicsGateway {
@@ -39,14 +33,6 @@ const asJson = (value: unknown): string => JSON.stringify(value, null, 2);
 const requireAsk = (value: string, label: string): string => {
   const parsed = AskIdTextSchema.safeParse(value.trim().replace(/^\^/u, '').toUpperCase());
   return parsed.success ? parsed.data : refuse(`${label} must be an ask id like A12, got "${value}"`);
-};
-
-const requireTopic = (value: string, label: string): string => {
-  try {
-    return requireTopicId(value);
-  } catch (error) {
-    return refuse(`${label}: ${error instanceof Error ? error.message : String(error)}`);
-  }
 };
 
 /** The tasks a split names: `&F1 F2`, each once. */
@@ -80,18 +66,18 @@ export class TopicsController {
   ) {}
 
   async tasks(topic: string, json: boolean): Promise<void> {
-    const tree = await this.gateway.tree(requireTopic(topic, 'the topic'));
+    const tree = await this.gateway.tree(requireTopicFlag(topic, 'the topic'));
     this.output.success(json ? asJson(tree) : renderTopicTasks(tree));
   }
 
   async decisions(topic: string | undefined, json: boolean): Promise<void> {
-    const answer = await this.gateway.decisions(topic === undefined ? undefined : requireTopic(topic, '--topic'));
+    const answer = await this.gateway.decisions(topic === undefined ? undefined : requireTopicFlag(topic, '--topic'));
     this.output.success(json ? asJson(answer) : renderDecisions(answer));
   }
 
   /** Raises ONE agenda on the topic: "Split <x> into <new title>?" with the tasks that would move, Split / Not now and a recommendation. */
   async split(topic: string, named: readonly string[], options: SplitOptions): Promise<void> {
-    const id = requireTopic(topic, 'the topic');
+    const id = requireTopicFlag(topic, 'the topic');
     const tasks = requireTasks(named);
     const title = options.title?.trim();
     if (title === undefined || title === '') refuse('say what the new topic is called: --title "<new topic>"');
@@ -150,11 +136,11 @@ export class TopicsController {
 
   /** Moves the named top tasks onto `--to`. A ferret names the agenda the owner said Split to; the owner needs none. */
   async move(topic: string, named: readonly string[], options: MoveOptions): Promise<void> {
-    const id = requireTopic(topic, 'the topic');
+    const id = requireTopicFlag(topic, 'the topic');
     const tasks = requireTasks(named);
     if (options.to === undefined) refuse('name the topic they go to: --to T13 (make it first: fy topic new)');
     const request: TopicMoveRequest = {
-      to: requireTopic(options.to, '--to'),
+      to: requireTopicFlag(options.to, '--to'),
       tasks: [...tasks],
       ...(options.agenda === undefined ? {} : { agenda: requireAsk(options.agenda, '--agenda') }),
     };

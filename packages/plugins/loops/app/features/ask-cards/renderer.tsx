@@ -6,25 +6,38 @@
 import type { PluginClient, RendererProps } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import { loopsAskCardOf } from '../../../contract/ask-keys.ts';
+import { watchNameOf } from '../../lib/ask-words.ts';
+import { AloneCard } from './alone-card.tsx';
 import { HeldCard } from './held-card.tsx';
 import { WatchCard } from './watch-card.tsx';
 
-/** The raise key out of what the Agenda handed over (`RendererValue.raiseKey`), or `undefined` for anything else. */
-const raiseKeyOf = (value: unknown): string | undefined => {
-  const key = (value as { readonly raiseKey?: unknown } | null)?.raiseKey;
-  return typeof key === 'string' ? key : undefined;
+/** One text out of what the Agenda handed over (`RendererValue`), or `undefined` for anything else. */
+const textOf = (value: unknown, name: 'raiseKey' | 'subject'): string | undefined => {
+  const text = (value as Readonly<Record<string, unknown>> | null)?.[name];
+  return typeof text === 'string' ? text : undefined;
 };
 
-export function loopsAskRenderer(
-  client: Pick<PluginClient, 'call'>,
-  options: { readonly watchApprovalOn?: boolean } = {},
-) {
+export function loopsAskRenderer(client: Pick<PluginClient, 'call'>) {
   return function LoopsAsk({ value }: RendererProps): ReactNode {
-    const card = loopsAskCardOf(raiseKeyOf(value));
+    const card = loopsAskCardOf(textOf(value, 'raiseKey'));
     if (card === undefined) return null;
     // Keyed by the whole card so a different watch or hold is a fresh card with fresh typed words.
+    if (card.kind === 'alone')
+      return (
+        <AloneCard
+          card={card}
+          client={client}
+          key={`${card.task}:g${String(card.generation)}`}
+          name={watchNameOf(textOf(value, 'subject'))}
+        />
+      );
     return card.kind === 'watch' ? (
-      <WatchCard approvalOn={options.watchApprovalOn} card={card} client={client} key={`${card.task}:${card.digest}`} />
+      <WatchCard
+        card={card}
+        client={client}
+        key={`${card.task}:${card.digest}`}
+        name={watchNameOf(textOf(value, 'subject'))}
+      />
     ) : (
       <HeldCard card={card} client={client} key={card.hold} />
     );

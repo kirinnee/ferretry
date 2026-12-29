@@ -1,6 +1,9 @@
 import { type AgendaId, AGENDA_PUSH_TITLE_LENGTH, isMachineAgendaId } from '../snapshot/agenda.ts';
 import { clipAtWord } from '../snapshot/agenda-task.ts';
 import { agendaNotificationPath, ASK_LINK_PARAMETER, requestNotificationPath } from '../snapshot/notification-paths.ts';
+import type { AskRow } from './find.ts';
+import { isProgramsItem } from './page.ts';
+import { isRightQuestionRow } from './request-rows.ts';
 /** The most a buzz's body says: a lock screen shows a line, not a paragraph. */
 export const AGENDA_PUSH_BODY_LENGTH = 120;
 
@@ -32,8 +35,16 @@ const REQUEST_KEY_PREFIXES = ['vault.input:', 'accounts.'] as const;
  * Whether an ask is a Request, the card the owner answers in the Requests modal: an `input` ask, or one raised under the
  * Vault's or Accounts' key (an approve-on-phone card is a notice, so its key is what says it is one).
  */
-export const isRequestAsk = (ask: { readonly type?: string; readonly raiseKey?: string | undefined }): boolean =>
-  ask.type === 'input' || (ask.raiseKey !== undefined && REQUEST_KEY_PREFIXES.some(p => ask.raiseKey?.startsWith(p)));
+export const isRequestAsk = (ask: {
+  readonly type?: string;
+  readonly raiseKey?: string | undefined;
+  readonly raiser?: string | undefined;
+  readonly request?: 'own' | undefined;
+}): boolean =>
+  ask.type === 'input' ||
+  (ask.raiseKey !== undefined && REQUEST_KEY_PREFIXES.some(p => ask.raiseKey?.startsWith(p))) ||
+  // Every yes is a Request (28 Dec 2026): a merge, a push, a GitHub command and a tool a ferret asks for say what every Request says.
+  isRightQuestionRow(ask);
 
 /** Latin look-alikes an agent could spell the reserved alert title with, folded to the letter they mimic. */
 const CONFUSABLE_LETTERS: Readonly<Record<string, string>> = {
@@ -118,8 +129,13 @@ export interface BuzzWords {
 /** The urgency from which a notice asks for the phone (`fy notify --buzz` raises it at this line): 2 is "soon", 3 "now". Asks raises it, Access reads it. */
 export const NOTICE_BUZZ_URGENCY = 2;
 
-/** The tag an ask's buzz goes out under: its own, so opening the ask can take down exactly that line on every device. */
-export const agendaAskBuzzTag = (ferret: string, ask: string): string => `agenda-${ferret}:${ask}`;
+/**
+ * The tag an ask's buzz goes out under: its own, so opening the ask can take down exactly that line on every device. What the program asks (an item, or
+ * a question about a task) names NO ferret in it: it may get its ferret, or another one, after it has buzzed, and its line must still be found when it is
+ * read or answered.
+ */
+export const askLineTag = (ask: Pick<AskRow, 'id' | 'raisedBy' | 'type' | 'about' | 'from'>, ferret: string): string =>
+  `agenda-${isProgramsItem(ask) || (ask.from === undefined && ask.about.kind === 'task') ? '' : ferret}:${ask.id}`;
 
 /**
  * Where a buzz about an ask opens, RELATIVE TO THE MACHINE'S OWN PAGES. A ferret's ask opens that ferret's chat AT the ask

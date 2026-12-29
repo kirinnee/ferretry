@@ -3,11 +3,11 @@
  * panel reads what the ferret is stopped on through the prompt route, draws its card for a recorded request, answers
  * through the existing POST, and draws nothing for a ferret that is stopped on nothing. Fixed fake data only.
  */
-import { harnessPromptCardsOf, reportHarnessPromptCard } from '@ferretry/app';
-import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { forgetStoodPress, harnessPromptCardsOf, reportHarnessPromptCard, STOOD_STILL } from '@ferretry/app';
+import { ARRIVING, arrived, interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { createElement, Suspense } from 'react';
 import app from '../../../app/index.ts';
 import { ferretSummary } from '@ferretry/core-ferrets/contract/testing';
@@ -86,7 +86,14 @@ const daemon = (prompts: readonly unknown[], answers: Readonly<Record<string, un
 };
 
 let view: Mounted | null = null;
+const stoodStill = STOOD_STILL.ms;
+// A card takes a press at once here; the row about a press by chance gives it its time back.
+beforeEach(() => {
+  STOOD_STILL.ms = 0;
+  forgetStoodPress();
+});
 afterEach(async () => {
+  STOOD_STILL.ms = stoodStill;
   await view?.unmount();
   view = null;
 });
@@ -104,10 +111,11 @@ const draw = async (client: PluginClient, id: 'permission-request' | 'harness-di
   view = await mount(
     createElement(
       Suspense,
-      { fallback: null },
+      { fallback: ARRIVING },
       createElement(panel(client, id) as never, { subject: FERRET } satisfies PanelProps),
     ),
   );
+  await arrived(view, `the ${id} panel`);
   await settle();
   return view.container;
 };
@@ -154,6 +162,35 @@ describe('the permission-request panel', () => {
       },
     ]);
     expect(root.textContent).toContain('Answered, waiting for denisha to continue.');
+  });
+
+  const ANSWER = 'POST /v1/ferrets/:ferretId/permission';
+  it('takes no yes for the request that came into the place of another, says so, and then counts; a No goes at once', async () => {
+    const next = { ...PERMISSION, id: 'aaaaaaaaaaaaaaaa', what: '/work/example/other.txt' };
+    const client = daemon(
+      [
+        { turnState: 'needs-input', permissionRequest: PERMISSION },
+        { turnState: 'needs-input', permissionRequest: next },
+      ],
+      { [ANSWER]: { requestId: 'aaaaaaaaaaaaaaaa', cleared: false } },
+    );
+    const root = await draw(client, 'permission-request');
+    STOOD_STILL.ms = 60_000;
+    await interact(() => client.wake());
+    await settle();
+    const answers = () => client.calls.filter(call => call.route === ANSWER).map(call => call.body);
+    const option = (number: number) => must(root.querySelector(`[data-permission-option="${number}"]`), 'a button');
+
+    await click(option(1));
+    expect([answers(), root.querySelector('[data-press-said]')?.textContent]).toEqual([
+      [],
+      'Too soon, not sent. Press again.',
+    ]);
+    await click(option(3));
+    expect(answers()).toEqual([{ kind: 'choice', requestId: next.id, number: 3 }]);
+    STOOD_STILL.ms = 0;
+    await click(option(1));
+    expect(answers()).toHaveLength(2);
   });
 
   it('is gone once the ferret has moved on: a later read of the same ferret says nothing is asked', async () => {
@@ -333,8 +370,9 @@ describe('both panels', () => {
   it('draw nothing without a ferret to read, and read nothing', async () => {
     const client = daemon([{ turnState: 'needs-input', permissionRequest: PERMISSION }]);
     view = await mount(
-      createElement(Suspense, { fallback: null }, createElement(panel(client, 'permission-request') as never, {})),
+      createElement(Suspense, { fallback: ARRIVING }, createElement(panel(client, 'permission-request') as never, {})),
     );
+    await arrived(view, 'the permission-request panel');
     await settle();
 
     expect(view.container.textContent).toBe('');

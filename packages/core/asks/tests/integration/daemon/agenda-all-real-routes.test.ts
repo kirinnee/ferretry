@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
@@ -270,11 +271,13 @@ describe('fy agenda all over the real routes', () => {
     ) as { id: string };
     const item = json(
       await call('POST', '/v1/agendas', lead, {
-        item: {
+        item: itemFile({
           topic: made.id,
           title: 'Three jobs on the frame',
           type: 'todo',
           about: 'The frame needs three jobs.',
+          context:
+            'The shed in the garden is being built, one part after the other. Its base stands and the frame comes next. It comes up now because the dry weather ends soon.',
           where: 'The base is level.',
           need: 'Tick them as you finish.',
           tabs: 'not-needed',
@@ -283,7 +286,7 @@ describe('fy agenda all over the real routes', () => {
             { id: 'brace', text: 'Fit the braces' },
           ],
           after: 'Then the roof is ordered.',
-        },
+        }),
       }),
     ) as { id: string };
     const page = await agendaAll(clientFor(lead), {
@@ -307,11 +310,12 @@ describe('fy agenda all over the real routes', () => {
         id: string;
       }
     ).id;
-    const choice = {
+    const choice = itemFile({
       type: 'choice',
       topic,
       title: 'Pick the post wood',
       about: 'The posts decide how long the fence lasts.',
+      context: 'The old fence fell in the storm. A new one is being built, and the posts come first.',
       where: 'Two woods are in the shop.',
       need: 'Pick one wood.',
       tabs: 'not-needed',
@@ -322,12 +326,13 @@ describe('fy agenda all over the real routes', () => {
       recommended: 'Cedar',
       why: 'It outlasts pine.',
       after: 'I order the posts.',
-    };
-    const todo = {
+    });
+    const todo = itemFile({
       type: 'todo',
       topic,
       title: 'Three jobs on the fence',
       about: 'The fence needs three jobs.',
+      context: 'The old fence fell in the storm. The new one is ready to be put up.',
       where: 'The ground is dug.',
       need: 'Tick them as you finish.',
       tabs: 'not-needed',
@@ -337,7 +342,7 @@ describe('fy agenda all over the real routes', () => {
         { id: 'boards', text: 'Nail the boards' },
       ],
       after: 'Then I paint it.',
-    };
+    });
     const ids: string[] = [];
     for (const body of [choice, todo]) {
       const made = await call('POST', '/v1/agendas', lead, { item: body });
@@ -376,7 +381,7 @@ describe('fy agenda all over the real routes', () => {
     const answered = json(await call('GET', `/v1/agendas/${ids[0]}`, lead)) as { etag: string };
     const next = await call('PUT', `/v1/agendas/${ids[0]}`, lead, {
       etag: answered.etag,
-      item: {
+      item: itemFile({
         type: 'got-it',
         topic,
         title: 'Posts are cedar',
@@ -385,7 +390,7 @@ describe('fy agenda all over the real routes', () => {
         need: 'Press Got it.',
         tabs: 'not-needed',
         after: 'Nothing is asked of you.',
-      },
+      }),
     });
     expect([next.status, next.status === 200 ? '' : next.body]).toEqual([200, '']);
     // The list keeps his ticks through a whole rewrite.
@@ -395,8 +400,8 @@ describe('fy agenda all over the real routes', () => {
     };
     const rewrite = await call('PUT', `/v1/agendas/${ids[1]}`, lead, {
       etag: list.etag,
-      stillTrue: ['about', 'need', 'steps'],
-      item: { ...todo, where: 'The posts and rails are in.' },
+      stillTrue: ['overview', 'steps'],
+      item: { ...todo, now: todo.now.replace('The ground is dug.', 'The posts and rails are in.') },
     });
     expect([rewrite.status, rewrite.status === 200 ? '' : rewrite.body]).toEqual([200, '']);
     const after = json(await call('GET', `/v1/agendas/${ids[1]}`, lead)) as {

@@ -39,10 +39,14 @@ describe('the Terminals host-fs seam', () => {
         'daemon/adapters/cgroups/proc-placements.ts',
         'daemon/adapters/cgroups/service-weights.ts',
         // Reads current/generations/identity/pid/start/exit metadata (at most 256 bytes) and pinned out.jsonl windows
-        // (64 KiB) after StatePort checks its generation folder; never opens err.log.
+        // (64 KiB) after StatePort checks its generation folder, and opens out.jsonl for writing only to punch a hole.
         'daemon/adapters/held-pipes/files.ts',
         // Reads only numeric `/proc/<pid>/stat`: missing means gone; unreadable or malformed means unknown.
         'daemon/adapters/held-pipes/process-proof.ts',
+        // Sends the one signal to the group of a leader it has just proved by pid, start mark and group (the holder is gone).
+        'daemon/adapters/held-pipes/service.ts',
+        // Opens the agent's input pipe non-blocking (O_NOFOLLOW, a real FIFO only) and writes to it; one writer per daemon.
+        'daemon/adapters/held-pipes/writer.ts',
         'daemon/adapters/jobs/executable-identity.ts',
         'daemon/adapters/jobs/harness-ancestry.ts',
         'daemon/adapters/jobs/job-files.ts',
@@ -55,6 +59,8 @@ describe('the Terminals host-fs seam', () => {
         'daemon/adapters/system/profile-program.ts',
         'daemon/adapters/system/replaceable-file.ts',
         'daemon/adapters/terminal/system-login-shell.ts',
+        // Lists the login's runtime folder and empties the one folder a stopped ferret's kept project tools stand in.
+        'daemon/adapters/terminal/kept-tools.ts',
         // Canonicalizes current pane cwds and proves remembered pane processes exited before trusting an absent socket.
         'daemon/adapters/terminal/tmux-terminal-runtime.ts',
         'daemon/adapters/tmux/harness-launch-guard.ts',

@@ -3,29 +3,59 @@
  * then only says what each answer means; the buttons stand at one place, whatever the item's length, so nobody scrolls to answer.
  *
  * ONE ROW exactly as wide as the box, equal parts, every answer filled alike (the badge alone says which one is recommended), 44 px high,
- * a label up to two lines, else all stand under each other.
+ * a label up to two lines, else all stand under each other. One exception: a yes that cannot be taken back is drawn as a danger, its no calm.
  *
- * Never here: what ALLOWS something (a permission, a Request's yes, a yes with a word to type), more than three, and anything that needs
- * more than one press. Those stay in the item, beside the words they are about.
+ * {@link DockAct} is the one exception to the next line: a spec or a design on the item, whose button waits until it was read here.
+ * What ALLOWS something stands here only where the page holds it until its whole text was read to the end; its yes that can last has four answers, which stand two
+ * and two. Never here: a yes with a word to type and anything that needs more than one press. Those stay in the item, beside the words they are about.
  */
-import { useLayoutEffect, useRef } from 'react';
-import { Button } from '../../shell.ts';
+import { type ReactNode, useLayoutEffect, useRef } from 'react';
+import { Button, useStoodStill } from '../../shell.ts';
 import type { AskChoice } from './ask-need.tsx';
-
-/** How many answers still stand side by side over the box. */
-export const MOST_IN_DOCK = 3;
 
 export interface DockAnswersProps {
   readonly choices: readonly AskChoice[];
   readonly pressed: string | null;
   readonly disabled: boolean;
+  /** The question and its version, where an answer ALLOWS something: other words, or a row that moved, and its half second begins anew. */
+  readonly still?: string | undefined;
+  /** Such a press came too soon: nothing was sent, and the page says so. */
+  readonly onSoon?: (() => void) | undefined;
 }
 
 /** A label may take this many lines in its button before ALL the answers stand under each other, each the whole width. */
 const MOST_LINES = 2;
 
-export function DockAnswers({ choices, pressed, disabled }: DockAnswersProps) {
+/** THE ACT OF THE ITEM IS ITS BOTTOM BUTTON (owner, 28 Dec 2026), with the line that says why it is off or what came of it. */
+export function DockAct({
+  act,
+  busy,
+}: {
+  readonly act: { readonly choices: readonly AskChoice[]; readonly pressed: string | null; readonly line: ReactNode };
+  readonly busy: boolean;
+}) {
+  return (
+    <div data-dock-act="">
+      {act.line}
+      {act.choices.length === 0 ? null : <DockAnswers choices={act.choices} disabled={busy} pressed={act.pressed} />}
+    </div>
+  );
+}
+
+export function DockAnswers({ choices, pressed, disabled, still, onSoon }: DockAnswersProps) {
   const row = useRef<HTMLFieldSetElement | null>(null);
+  const allowing = useRef((): Iterable<Element> => row.current?.querySelectorAll('[data-allows]') ?? []);
+  const stood = useStoodStill(allowing, still);
+  const press = (choice: AskChoice, button: Element): void => {
+    if (choice.allows === true) {
+      if (!stood.may(button)) {
+        onSoon?.();
+        return;
+      }
+      stood.pressed();
+    }
+    choice.onPress();
+  };
   const labels = choices.map(choice => choice.label).join('\n');
   // Measured before the first paint, and again when the page changes its width or the letters arrive: side by side first; if any label needs
   // more than two lines (or one word is wider than its button), every answer takes the whole width, one under the other.
@@ -53,18 +83,26 @@ export function DockAnswers({ choices, pressed, disabled }: DockAnswersProps) {
     };
   }, [labels]);
   return (
-    <fieldset aria-label="Answers" className="fy-dock-answers" data-dock-place="answers" ref={row}>
+    <fieldset
+      aria-label="Answers"
+      className="fy-dock-answers"
+      data-dock-place="answers"
+      data-pairs={choices.length > 3 ? '' : undefined}
+      ref={row}
+    >
       {choices.map(choice => (
         <Button
           busy={pressed === choice.key}
           className="fy-dock-answer"
+          data-allows={choice.allows === true ? '' : undefined}
           data-answer={choice.key}
           data-recommended={choice.recommended === true ? '' : undefined}
-          disabled={disabled}
+          data-tone={choice.tone}
+          disabled={disabled || choice.held === true}
           key={choice.key}
-          onClick={choice.onPress}
+          onClick={event => press(choice, event.currentTarget)}
           type="button"
-          variant="primary"
+          variant={choice.tone === 'danger' ? 'destructive' : choice.tone === 'calm' ? 'secondary' : 'primary'}
         >
           <span className="fy-dock-answer__label">{choice.label}</span>
           {/* Every answer is filled alike; the recommended one carries "My pick" on its upper edge (never when it is the only answer). */}

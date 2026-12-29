@@ -15,6 +15,7 @@ import {
   SecretRowResultSchema,
 } from './inputs.ts';
 import { SecretScopeSchema } from './secret-scopes.ts';
+import { SignInCardSchema } from './sign-in-run.ts';
 import { MIN_SECRET_VALUE_LENGTH, SecretNameSchema } from './secrets.ts';
 import {
   INPUT_MAX_SECRET_ROWS,
@@ -496,7 +497,7 @@ export const ReadInputSensitivitySchema = z.preprocess(
 );
 
 /** The kinds of place a value can go: a terminal, a page, or the secret store. */
-export const InputTargetKindSchema = z.enum(['terminal', 'page', 'secret', 'secrets']);
+export const InputTargetKindSchema = z.enum(['terminal', 'page', 'secret', 'secrets', 'sign-in']);
 
 /** The longest label an agent may give a field ("Email", "Password"). */
 export const INPUT_FIELD_LABEL_MAX_LENGTH = 60;
@@ -645,6 +646,8 @@ export const InputRequestSchema = z.strictObject({
   fields: z.array(InputRequestFieldSchema).min(1).max(INPUT_MAX_SECRET_ROWS),
   /** A many-secrets card: what each secret row came to so far. Statuses only; the owner's card and the ferret read the same. */
   results: z.array(SecretRowResultSchema).max(INPUT_MAX_SECRET_ROWS).optional(),
+  /** One sign-in as one request: what the card says now (`sign-in-run.ts`). The owner's view only; the ferret reads state and a fixed sentence. */
+  signIn: SignInCardSchema.optional(),
   submit: InputSubmitModeSchema,
   raisedAt: InstantSchema,
   expiresAt: InstantSchema,

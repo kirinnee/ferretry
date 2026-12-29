@@ -21,6 +21,8 @@ export interface ApprovedWatch {
   readonly folder: string | undefined;
   /** The start of the watch the approval is for (its stored generation, which no other start of the task ever has). */
   readonly generation: number;
+  /** The lead started it for itself, nobody said yes: its check runs without a credential, whatever `fy` would otherwise take itself for. */
+  readonly alone: boolean;
 }
 
 /** The sha-256 of a spec alone: how an approval stored BEFORE the binding digest was written (it stays valid until its watch stops). */
@@ -58,6 +60,7 @@ export interface ApprovalFacts extends ApprovalBinding {
   readonly task: string;
   readonly state: string;
   readonly approvedDigest: string | null;
+  readonly approvedBy?: string | null;
 }
 
 /** Whether a stored approval stands for this watch now: the binding digest, or (stored before it existed) the spec alone. */
@@ -79,8 +82,33 @@ export const approvedWatch = (row: ApprovalFacts): ApprovedWatch | undefined =>
         lead: row.lead as FerretId,
         folder: row.folder,
         generation: row.generation,
+        alone: row.approvedBy === 'self',
       } as ApprovedWatch)
     : undefined;
+
+/**
+ * Whether a watch may START ALONE as far as its window goes: it has an end, and the end is ahead and within `days` days. A watch that runs for ever,
+ * or longer, asks the owner once; one whose end has passed is over. Pure.
+ */
+export const endsWithin = (spec: WatchSpec, nowMs: number, days: number): boolean => {
+  if (spec.window === 'forever') return false;
+  const until = Date.parse(spec.window.until);
+  return Number.isFinite(until) && until > nowMs && until <= nowMs + days * 24 * 60 * 60 * 1000;
+};
+
+/**
+ * Whether the KIND of check may start without a yes at all. A command that names `gh` would meet the person's own GitHub client (a ferret's `gh` is Ferretry's,
+ * with its own question), so it asks the owner once. Lexical on purpose and only a first line: the check also runs with a closed GitHub configuration, so a `gh` hidden
+ * from this test finds no login. A `github` probe is a read through Ferretry's linked account: see `githubReader`.
+ */
+export const mayStartAlone = (spec: WatchSpec): boolean =>
+  !(spec.probe.kind === 'command' && /(^|[^\w.-])gh(?![\w-])/u.test(spec.probe.target));
+
+/** The one sentence a lead is given when its command names `gh` and so waits for the owner. */
+export const GH_HINT =
+  'This command asks the owner once. To start at once with no question, watch the checks of a pull request of this project with --probe github --target owner/repo#12.';
+
+export const namesGh = (spec: WatchSpec): boolean => spec.probe.kind === 'command' && !mayStartAlone(spec);
 
 /** Who is asking, as the route knows it: the server-derived caller and what the owner's grants say about them. */
 export interface Asker {

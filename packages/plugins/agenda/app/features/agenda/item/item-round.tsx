@@ -7,15 +7,22 @@
  */
 
 import { AsksChangedV2, type TopicReadView } from '@ferretry/core-asks/contract/v2';
-import { ITEM_TOPIC_PAGE_SLOT, type ItemTopicPageSlotProps } from '../../../../contract/index.ts';
+import { type AskRow, ITEM_TOPIC_PAGE_SLOT, type ItemTopicPageSlotProps } from '../../../../contract/index.ts';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { TOPICS_OFF_PAGE_LINE, useTopicsOff } from '../../../hooks/use-topics-off.ts';
+import type { PlanOnPage } from '../../../hooks/use-plan-ask.ts';
 import type { AgendaRound } from '../../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../../lib/agenda-runtime.ts';
-import { itemPageOf, partShown, tickItem, topicOf } from '../../../lib/item-page.ts';
+import { itemPageOf, partShown, taskOfItem, tickItem, topicOf } from '../../../lib/item-page.ts';
 import { readTopic } from '../../../lib/topic-read.ts';
 import { Button, PanelSlot, useLiveRead } from '../../../shell.ts';
-import { ItemAsk, type ItemAskProps, ItemParts } from './item-parts.tsx';
+import type { ActsOnPage } from '../../../hooks/use-item-acts.ts';
+import { actTabName, itemActTab, type ItemAct, tabName } from '../../../lib/item-acts.ts';
+import { AskedElsewhere } from './asked-elsewhere.tsx';
+import { type ItemRequests, requestTabName } from '../../../lib/item-requests.ts';
+import { RequestOnItem, RequestsTodo, useRequestNames } from './item-requests.tsx';
+import { ActFoot, ActNote, ActSeen, ActTextEnd, ActsTodo, actsLeft } from './item-acts.tsx';
+import { ItemAsk, type ItemAskProps, ItemParts, type ItemPartsProps, TODO_TAB } from './item-parts.tsx';
 
 /** How often the round is read again when the client has no event stream to say something moved. */
 const REFRESH_MS = 20_000;
@@ -25,10 +32,28 @@ export interface ItemRoundProps {
   readonly read: AgendaRound;
   /** Reads the round again. */
   readonly onRefresh: () => void;
-  /** What stands under "Now". */
+  /** The first tab, "Now"; `todo`, `ferret`, `overPlan`, `go` and `onOpen` as `ItemPartsProps` says. */
   readonly children?: ReactNode;
-  /** See `ItemParts`. */
-  readonly onlyTabs?: boolean | undefined;
+  readonly todo?: ItemPartsProps['todo'];
+  readonly ferret?: ItemPartsProps['ferret'];
+  readonly overPlan?: ItemPartsProps['overPlan'];
+  readonly go?: ItemPartsProps['go'];
+  readonly onOpen?: ItemPartsProps['onOpen'];
+  /** What is approved on this item (`use-item-acts.ts`), and the way to one of its tabs. */
+  readonly acts?: ActsOnPage | undefined;
+  readonly onGo?: ((tab: string) => void) | undefined;
+  /** The Requests it shows (`lib/item-requests.ts`). */
+  readonly requests?: ItemRequests | undefined;
+  readonly onRequestPressed?: ((request: string) => void) | undefined;
+  readonly onRequestAnswered?: ((request: string, only?: 'yes') => void) | undefined;
+  /** The item is the yes to a plan (`use-plan-ask.ts`). */
+  readonly plan?: PlanOnPage | undefined;
+  /** Told where the document a yes is for stands (`ItemPartsProps.onPlanTab`). */
+  readonly onPlanTab?: ItemPartsProps['onPlanTab'];
+  /** Goes to another item; absent where the page belongs to a frame that goes on by itself. */
+  readonly onItem?: ((row: AskRow) => void) | undefined;
+  /** The item is a ferret's own (no Request, not a right the program asks): its own tabs may draw illustrations (`ItemPartsProps.illustrations`). */
+  readonly illustrations?: boolean | undefined;
 }
 
 /** What he acts in, wired to the machine: his ticks go to the ticks route. */
@@ -139,11 +164,24 @@ function Parts({
   read,
   onRefresh,
   children,
-  onlyTabs,
+  todo,
+  ferret,
+  overPlan,
+  go,
+  onOpen,
+  plan,
+  onPlanTab,
+  onItem,
+  acts,
+  requests,
+  onRequestPressed,
+  onRequestAnswered,
+  onGo,
   renderTopicTab,
   topicPages,
   topicComing,
   topicTabTitle,
+  illustrations,
 }: ItemRoundProps & {
   readonly renderTopicTab: (tab: string) => ReactNode;
   readonly topicTabTitle?: ((tab: string) => string | undefined) | undefined;
@@ -151,10 +189,93 @@ function Parts({
   readonly topicComing?: boolean | undefined;
 }) {
   useRoundRefresh(runtime, onRefresh);
+  const several = acts?.several === true ? acts : undefined;
+  // One Request alone stands under "Now" (the page draws it there); every other stands in its own tab and in the list.
+  const inTabs = requests === undefined || requests.bottom !== undefined ? [] : requests.each;
+  const daemon = runtime.connection.daemonId;
+  const nameOf = useRequestNames(daemon);
+  const left = (several === undefined ? 0 : actsLeft(several)) + inTabs.filter(each => each.state === 'open').length;
+  const openRequestTab = (request: string): void => {
+    const tab = itemPageOf(read)?.tabs.find(each => each.kind === 'request' && each.request === request);
+    if (tab !== undefined) onGo?.(tab.id);
+  };
+  const openAct = (act: ItemAct): void => {
+    const tab = itemActTab(read, act);
+    if (tab !== undefined) onGo?.(tab);
+  };
   return (
     <ItemParts
       daemon={runtime.connection.daemonId}
-      onlyTabs={onlyTabs}
+      go={go}
+      ferret={ferret}
+      onPlanTab={onPlanTab}
+      onOpen={onOpen}
+      overPlan={overPlan}
+      plan={plan}
+      renderRequest={
+        inTabs.length === 0
+          ? undefined
+          : request => {
+              const one = inTabs.find(each => each.id === request);
+              return one === undefined ? null : (
+                <RequestOnItem
+                  daemon={daemon}
+                  onAnswered={onRequestAnswered}
+                  onPressed={onRequestPressed}
+                  onOpen={onItem === undefined ? undefined : id => onItem({ id } as AskRow)}
+                  request={one}
+                />
+              );
+            }
+      }
+      requestName={request =>
+        tabName(requestTabName(nameOf(request, inTabs.findIndex(each => each.id === request) + 1)))
+      }
+      renderAct={(tab, seen) => {
+        const act = acts?.each.find(each => each.kind === tab.work && each.thing === tab.task);
+        if (act === undefined || acts === undefined) return null;
+        return (
+          <>
+            <ActSeen act={act} acts={acts} seen={seen} />
+            <ActTextEnd act={act} acts={acts} />
+            {acts.several ? <ActFoot act={act} acts={acts} /> : null}
+          </>
+        );
+      }}
+      workName={tab => {
+        const act = acts?.each.find(each => each.kind === tab.work && each.thing === tab.task);
+        return act === undefined ? undefined : actTabName(act);
+      }}
+      renderAsked={(asked, asks) => {
+        // By the thing and the version on the screen: the Board may hear a moment later which question asks for it (`asks`).
+        const act = acts?.each.find(
+          each => each.kind === asked.kind && each.thing === asked.task && each.version === asked.version,
+        );
+        // The yes is pressed on this very item: nothing leads elsewhere, and what to look at before it stands here.
+        if (act !== undefined && acts !== undefined) return <ActNote act={act} acts={acts} runtime={runtime} />;
+        return <AskedElsewhere asks={asks} onOpen={onItem} plan={asked} runtime={runtime} />;
+      }}
+      task={taskOfItem(read, plan?.plan.task)}
+      todo={
+        several === undefined && inTabs.length === 0 ? (
+          todo
+        ) : (
+          <>
+            {several === undefined ? null : <ActsTodo acts={several} onOpen={openAct} />}
+            {inTabs.length === 0 ? null : <RequestsTodo daemon={daemon} onOpen={openRequestTab} requests={inTabs} />}
+            {todo}
+          </>
+        )
+      }
+      todoLeft={left}
+      underNow={
+        left === 0 ? null : (
+          <button className="fy-ask-need__below" data-acts-to-list="" onClick={() => onGo?.(TODO_TAB)} type="button">
+            {`To do: ${left} to read and ${inTabs.length === 0 ? 'approve' : 'answer'}`} →
+          </button>
+        )
+      }
+      illustrations={illustrations}
       read={read}
       renderTopicTab={renderTopicTab}
       topicComing={topicComing}
@@ -179,8 +300,9 @@ export function ItemRound(props: ItemRoundProps) {
   const topicsOff = useTopicsOff(props.runtime.connection.daemonId);
   const page = itemPageOf(props.read);
   const topic = topicOf(props.read);
-  // An old item with no page of its own has only its topic's pages to show here.
-  if (page === undefined && (topicsOff || topic === undefined)) return props.children;
+  // An old item with no page of its own has only the pages of its topic and the documents of its task to show here.
+  if (page === undefined && (topicsOff || topic === undefined) && taskOfItem(props.read, undefined) === undefined)
+    return <Parts {...props} renderTopicTab={() => null} />;
   // Off is said, not read: the machine would answer "no such topic", and that is not true.
   if (topicsOff) return <Parts {...props} renderTopicTab={() => <p className="fy-item__line">Topics are off.</p>} />;
   if (topic !== undefined && topic !== props.read.id) return <WithTopic {...props} topic={topic} />;

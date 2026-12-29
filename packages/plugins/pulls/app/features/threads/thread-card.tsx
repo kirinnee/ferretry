@@ -1,6 +1,6 @@
-import { ExternalLink } from '@ferretry/app/ui';
+import { ExternalLink, VisibleRuns } from '@ferretry/app/ui';
 import type { PullComment, ReviewThread } from '../../../contract/index.ts';
-import { VisibleRuns } from '../diff/visible-text.tsx';
+import { COMMENT_AT, commentName } from '../pr-page/place.ts';
 import { safeGithubUrl } from './place.ts';
 
 /** The device's local time (the owner reads local time everywhere on these screens). */
@@ -12,6 +12,7 @@ function Comment({ comment }: { readonly comment: PullComment }) {
     <li
       className="m-0 grid gap-1 border-t border-border-strong py-sm first:border-t-0"
       data-thread-comment={comment.id}
+      {...{ [COMMENT_AT]: commentName(comment.url) }}
     >
       <div className="flex flex-wrap items-baseline gap-x-sm text-meta text-fg-soft">
         {/* A login is text, not a link: nothing a stranger wrote becomes navigation. */}

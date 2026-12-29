@@ -334,6 +334,11 @@ export interface PluginSocketListeners {
    * it. Until its turn `wait` stays closed; `ask`, for a stream that is written to, ends at once.
    */
   readonly extra?: 'wait' | 'ask';
+  /**
+   * The stream can be taken up again on another session: when the page moves to a better way, `onOpen` is called AGAIN and
+   * every frame from there is the new session's. Without it the stream stays on the way it was opened on until it ends.
+   */
+  readonly moves?: true;
   /** The daemon accepted the stream: from here a frame sent reaches it (a frame sent before is dropped). */
   readonly onOpen?: () => void;
   readonly onFrame: (frame: string | Uint8Array) => void;
@@ -503,7 +508,7 @@ export interface ScreenProps {
 export interface PanelIntent {
   readonly id: number;
   readonly action: string;
-  /** What the act is about, when it is about one thing (`show-page`: the page id; `show-topic`: the topic's). */
+  /** What the act is about, when it is about one thing (`show-page`: the page id; `show-topic`: the topic's; `show-task`: the task's). */
   readonly target?: string;
 }
 /** Whether a thing a panel opened is still going (`running`) or has finished and only waits to be cleared (`ended`). */

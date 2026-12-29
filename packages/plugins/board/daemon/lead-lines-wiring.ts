@@ -5,7 +5,7 @@
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts, StateFileDef } from '@ferretry/kernel/contract';
-import type { HeldLinesFile, TaskId } from '../contract/index.ts';
+import type { HeldLinesFile, Task, TaskId } from '../contract/index.ts';
 import { LineAsks } from './adapters/line-asks.ts';
 import { stoppedLead } from './adapters/stopped-lead.ts';
 import { HeldLines } from './adapters/store/held-lines.ts';
@@ -27,6 +27,10 @@ export interface LeadLinesNeeds {
   readonly serial: SerialRun;
   readonly diagnostics: BoardDiagnostics;
   readonly note: (task: TaskId, text: string, requestId: string) => Promise<void>;
+  /** Whether the task still waits on another one. */
+  readonly waits: (task: Task) => Promise<boolean>;
+  /** The live ferret that has the task, as its page says it. */
+  readonly holder: (task: TaskId) => Promise<string | undefined>;
 }
 
 export interface LeadLinesWiring {
@@ -43,6 +47,8 @@ export const leadLinesWiring = (needs: LeadLinesNeeds): LeadLinesWiring => {
     serial: needs.serial,
     task: async id => await needs.store.get(id),
     lead: async ferret => await stoppedLead(needs.ferrets, ferret),
+    waits: needs.waits,
+    holder: needs.holder,
     held: new HeldLines(needs.kernel.state, needs.file, needs.diagnostics),
     tell: async (lead, line, sendId) => {
       if (tell === undefined) throw new Error('Asks cannot tell a ferret anything');

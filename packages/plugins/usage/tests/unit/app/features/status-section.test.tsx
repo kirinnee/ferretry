@@ -76,6 +76,27 @@ describe('Status: what is left, over all logins', () => {
     expect(failed).toContain('Could not read your logins just now.');
   });
 
+  it('with no login at all, says so and offers the way to add one: a link to Logins, not a sentence to obey', async () => {
+    const renderer = render(
+      <StatusSection
+        checkLogin={async () => Promise.reject(new Error('no check here'))}
+        connection={connection}
+        now={() => new Date(NOW)}
+        request={async () => list()}
+        timeZone="UTC"
+      />,
+    );
+    renderers.push(renderer);
+    for (let i = 0; i < 4; i += 1) await runAsync(async () => await Promise.resolve());
+    const text = textOf(renderer.toJSON());
+    expect(text).toContain('No logins yet.');
+    expect(text).toContain('Add a login');
+    expect(text).not.toContain('Add one in Logins');
+    const link = renderer.root.findAll(node => node.type === 'a');
+    expect(link).toHaveLength(1);
+    expect(String(link[0]?.props.href)).toContain('/settings/logins/logins');
+  });
+
   it('draws the one total, a bar for each plan and a row for each login, named by its email', async () => {
     const text = await mount(async () =>
       list(
@@ -85,11 +106,28 @@ describe('Status: what is left, over all logins', () => {
       ),
     );
     expect(text).toContain('40%');
-    expect(text).toContain('By plan');
+    expect(text).toContain('left this week');
     expect(text).toContain('ada@studio.example');
     expect(text).toContain('Antigravity');
-    expect(text).toContain('does not tell us');
-    expect(text).toContain('Not counted: 1 do not tell us');
+    // No total over makers, and the one that cannot tell is a quiet block of its own.
+    expect(text).not.toContain('over all logins');
+    expect(text).toContain('No numbers from these');
+  });
+
+  it('says how a Claude number is made: weighed by plan size behind a (i), or counted as equal naming the login whose plan is not known', async () => {
+    const planned = (id: string, used: number, planType: string | undefined): LoginView => {
+      const base = claude(id, used);
+      return { ...base, status: { ...base.status, ...(planType === undefined ? {} : { planType }) } };
+    };
+    const weighed = await mount(async () => list(planned('big', 80, 'ultra'), planned('small', 20, 'pro')));
+    // The credits are the one number: weighed by plan (Ultra 10, Pro 1) with the unit said, and no second percent beside it.
+    expect(weighed).toContain('2.8 of 11 credits left');
+    expect(weighed).toContain('1 credit = a week of Pro');
+    expect(weighed).not.toContain('Counted as equal');
+    const equal = await mount(async () => list(planned('big', 80, 'ultra'), planned('small', 20, undefined)));
+    // A login whose plan is not known stands apart, named, in no total.
+    expect(equal).toContain('Size not known for Claude · small: counted apart');
+    expect(equal).not.toContain('Weighed by plan size');
   });
 
   it('names a login by its short name where the daemon sent no email', async () => {
@@ -100,9 +138,7 @@ describe('Status: what is left, over all logins', () => {
 
   it('says what refills next over every login, and the number after it', async () => {
     const text = await mount(async () => list(claude('ada', 60)));
-    expect(text).toContain('Next refresh:');
-    expect(text).toContain('then 40% becomes 100%');
-    expect(text).toContain('Average of 1 login. Plans differ in size, so it is a guide.');
+    expect(text).toContain('40% becomes 100%');
   });
 
   it('says "not known yet" when no login has a refresh time, never nothing', async () => {
@@ -136,16 +172,15 @@ describe('Status: what is left, over all logins', () => {
 });
 
 describe('the card keeps its order', () => {
-  it('number, bar, next refresh, average, then the read time and "Check now" in the last row', async () => {
+  it('the read time and "Check now" on top, then the week, then what the next refresh gives', async () => {
     const text = await mount(async () =>
       list(claude('ada', 60, {}, NOW - 2 * 60_000), sampleLogin('main', { store: 'ferretry', label: 'main' })),
     );
     const at = (word: string) => text.indexOf(word);
-    expect(at('40%')).toBeGreaterThan(-1);
-    expect(at('40%')).toBeLessThan(at('Next refresh'));
-    expect(at('Next refresh')).toBeLessThan(at('Average of'));
-    expect(at('Average of')).toBeLessThan(at('Read 2 min ago'));
+    expect(at('Read 2 min ago')).toBeGreaterThan(-1);
     expect(at('Read 2 min ago')).toBeLessThan(at('Check now'));
+    expect(at('Check now')).toBeLessThan(at('40%'));
+    expect(at('40%')).toBeLessThan(at('40% becomes'));
   });
 });
 

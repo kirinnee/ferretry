@@ -37,6 +37,7 @@ describe("a daemon's tmux server's global environment", () => {
     should(tmux.commands).deepEqual([
       ['set-environment', '-g', '-u', 'FY_SESSION_TOKEN'],
       ['set-environment', '-g', '-u', 'FY_SESSION_BOARD_CAPABILITY'],
+      ['set-environment', '-g', '-u', 'DSH_FERRETRY_SESSION'],
       ['set-environment', '-g', '-u', 'FY_SESSION_ID'],
       ['set-environment', '-g', '-u', 'FY_SESSION_MODE'],
       ['set-environment', '-g', '-u', 'FY_SUB_FERRET'],

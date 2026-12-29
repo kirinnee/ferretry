@@ -1,6 +1,7 @@
 import {
   type CodeReference,
   findReferences,
+  type PageLink,
   type ReferenceResolvers,
   type ReferenceSurface,
   type ResolvedReference,
@@ -35,6 +36,8 @@ export type FileLinkState =
 export interface ReferenceProof {
   /** Only in a FILE's text: what a relative link written in that file points at, once proved (`fileBase`). */
   readonly fileLink?: (href: string) => FileLinkState;
+  /** Only in a page of a document with several: the page a relative link names (`ReferenceSurface.pageLink`). */
+  readonly pageLink?: (href: string) => PageLink | null;
   /** Proves a token at paint. */
   readonly resolvers: ReferenceResolvers;
   /** Re-proves a painted link (at paint and again at click). */
@@ -91,7 +94,10 @@ function openReference(
       surface.onTopicOpen?.(target.id, opener);
       return;
     case 'loop':
-      // No opener until the Loops screens (L4) lend one.
+      surface.onLoopOpen?.(target.id, opener);
+      return;
+    case 'pull':
+      surface.onPullOpen?.(target, opener);
       return;
     case 'project':
       surface.onProjectOpen?.(target.handle, opener);
@@ -120,7 +126,9 @@ function openerOf(surface: ReferenceSurface, agentPath: (t: never) => string | u
       case 'topic':
         return surface.onTopicOpen !== undefined;
       case 'loop':
-        return false;
+        return surface.onLoopOpen !== undefined;
+      case 'pull':
+        return surface.onPullOpen !== undefined;
       case 'project':
         return surface.onProjectOpen !== undefined;
       case 'surface':
@@ -193,9 +201,11 @@ export function ReferenceProofProvider({
       task: surface.taskReferenceResolver,
       attention: surface.agendaReferenceResolver,
       topic: surface.topicReferenceResolver,
+      loop: surface.loopReferenceResolver,
       surface: surface.surfaceReferenceResolver,
       skill: surface.skillReferenceResolver,
       project: surface.projectReferenceResolver,
+      pull: surface.pullReferenceResolver,
     };
     const agentPath = (target: { readonly daemonId: string; readonly sessionId: string }): string | undefined =>
       screenHref(target.daemonId, 'conversation', 'chat', { ferret: target.sessionId });
@@ -224,6 +234,7 @@ export function ReferenceProofProvider({
           };
     return {
       ...(fileLink === undefined ? {} : { fileLink }),
+      ...(surface.pageLink === undefined ? {} : { pageLink: surface.pageLink }),
       resolvers,
       trusted: { ...resolvers, file: path => (canonical.has(path) ? path : null) },
       hasOpener: openerOf(surface, agentPath as never),
@@ -236,9 +247,13 @@ export function ReferenceProofProvider({
               ? (surface.agendaHref?.(target.id) ?? referenceHref(target))
               : target.kind === 'topic'
                 ? (surface.topicHref?.(target.id) ?? referenceHref(target))
-                : target.kind === 'project'
-                  ? (surface.projectHref?.(target.handle) ?? referenceHref(target))
-                  : referenceHref(target),
+                : target.kind === 'loop'
+                  ? (surface.loopHref?.(target.id) ?? referenceHref(target))
+                  : target.kind === 'project'
+                    ? (surface.projectHref?.(target.handle) ?? referenceHref(target))
+                    : target.kind === 'pull'
+                      ? (surface.pullHref?.(target) ?? referenceHref(target))
+                      : referenceHref(target),
       open: (target, opener) => openReference(surface, agentPath, target, opener),
     };
   }, [answersKey, fileBase, fileLinks, key, linkCandidates, paths, resolved?.key, screenHref, surface]);

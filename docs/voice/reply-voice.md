@@ -6,7 +6,7 @@
 
 Voice mode's default reply voice is **Kokoro-82M (fp32, Apache 2.0)** on **native sherpa-onnx 2.0.3**, in its own
 own worker thread of **the voice host** (`daemon/worker/voice-host.ts`, [host.md](host.md)). The speech engine keeps listening while
-a reply is being made. The reply takes **three threads from 4 processors and four from 8**, a quarter of the machine from 16
+a reply is being made. The reply takes **three threads from 4 processors (two on Intel and AMD) and four from 8**, a quarter of the machine from 16
 (so eight on this 32-core Xeon), never the last processor; 2 and 3 processors keep two threads, one processor one
 (`replyNativeThreads`; 2026-12-25, measured in "First sound" below: on a 4-processor ARM computer two threads made speech only
 just as fast as it is spoken). Speech recognition keeps its separate four-thread cap. A reply is made while nobody is usually
@@ -36,27 +36,43 @@ Without it voice mode still listens, and the device's own voice reads the reply,
 - **Down: the stream's own constant unit every 200 ms** (V-2: one size per link class, [stream.md](stream.md)): the snapshot slot (now also `reply`:
   `loading` / `ready` / `absent`, and `audio`: which line this slot belongs to, how many of its samples are sound, `last`,
   and `failed` with a fixed code, and the packets' count and lengths), then the audio area: **up to five 40 ms Opus packets** of the 200 ms,
-  the machine's voice encoded in the Voice host and decoded on the phone, an empty area when nothing is being said. Audio
-  arrives at exactly the speed it plays, in the same unit size whether a reply is spoken or not, so a relay sees
-  nothing of when a reply is spoken beyond what the event stream already shows (design §3.4). The reply costs no extra bytes:
+  the machine's voice encoded in the Voice host and decoded on the phone, an empty area when nothing is being said. Every
+  unit has the same size whether a reply is spoken or not, so a relay never sees how much of it is speech. It does see that a reply BEGINS:
+  its first two seconds go down in one burst of at most eleven units (below; one unit out of turn before 2026-12-27). After that it is one unit a tick again. The reply costs no extra bytes:
   the audio area is part of the class's unit (the 115 MB an hour the PCM unit added is gone). Back-pressure: at most 2 s of a
   reply is queued on the socket; synthesis waits beyond it, and a line that has started is never dropped.
+- **Finished sound goes ahead of its time** (2026-12-27). The machine makes speech several times faster than it plays, and used to
+  hold it back: a connection that stopped for one second made a hole of one second. Now sound goes down as soon as it is made, until
+  the phone holds **2 s it has not played** (`SEND_AHEAD_MS`; playing time, whatever the speed of the voice). The first sound comes no later. While the socket still
+  holds more than a unit nothing goes ahead, and link class `a` goes ahead by one unit a tick. **What was heard is counted by playing, not
+  by arriving:** the machine reckons when each unit plays (the echo check, "said over the reply"), and the page reads its own player (the
+  caption shown, the word marked, the cut). **A stop needs no answer from the machine:** the page silences its player in that call, a
+  connection that is silent just then included, and never plays what still arrives. **When the stream drops,** what lay ready and was not heard is asked for again from
+  the word after the last one heard: nothing twice, nothing left out. A line that failed never overtakes the sound before it.
+- **One line of counts at the end of a call** (`voice.stream.counts` in the daemon's log): how many holes inside a line and pauses between
+  lines, the longest hole, the first sound, the engine, seconds of work for a second of speech, the fastest pace asked (1 is normal), the way the call arrived (direct,
+  WebRTC, tunnel, relay) and the processors. Numbers and fixed words only: no word of the talk, no name, no id of a person or a chat (a row speaks a known sentence and
+  looks for any of it in the line). **A hole is what the person HEARS, so the page counts it** (`play-counts.ts`), by the time of playing on its own audio clock, as it
+  schedules each piece: the machine sends sound up to two seconds ahead and so cannot see a hole. The page sends its totals in a fixed-size `played` text frame (numbers
+  only, `contract/stream-lines.ts`) when a reply is cut, when the stream is closed on purpose and when it is switched to another link; a later frame replaces an earlier one.
+  **What it cannot see it says: `not known`, never 0.** That is a call the page never reported on (an older page, a phone that slept or lost the link before it could say, a
+  page closed in the call, a connection that broke for good) and a call in which the page's output was not running when some sound was scheduled (a sleeping phone). Sound that goes down after the last report makes the holes not known again until a later report fills them, so an old report never passes as the end. A pause between two lines begins at the later of the last sound's end and the moment the page sent the next line, so the person's own talk and the wait for text not yet written are no pause (and a line heard only after the voice's own making time IS a pause: it is a wait the person hears, also counted in the first sound). Never tried with a real phone and a real relay.
 - **How a line is made.** `splitForSpeech` cuts it into sentences, and a sentence of more than 12 words into clauses at its
   commas. **The first piece of a line is cut short** (2026-12-25, owner: "the voice is VERY laggy"): a first piece of more than
   7 words ends at a comma, or just before a conjunction or a phrase ("in", "with", "and", "because"…), between 4 and 7 words and
   nearest to five; with no such place it is cut at 7, never after "the", "a", "to", "of" and the like, and never leaving fewer
   than 3 words behind. The pieces after it are cut as described next. **The first unit with sound goes down at once** when
-  nothing is queued and nothing is playing (`soundReady`, not at the next 200 ms tick), and the first second of the first piece
+  nothing is queued and the phone is silent or has less than one tick left (`soundReady`, not at the next 200 ms tick), and the first second of the first piece
   is encoded alone, the rest while it plays. A clause longer than 12 words is bounded at a space, preferring a conjunction such as "because" or "while" and
   keeping at least three words in its tail. A first sentence without commas therefore cannot hold up every word behind it.
   The first finished piece reaches the downlink while the next
   piece is still synthesizing; a slow later sentence never holds the first one back. Each piece is turned into sound (24 kHz, resampled to 16 kHz by
   a windowed-sinc filter, `resample.ts`) and queued; the pieces of one line are packed into consecutive slots so no slot but
   the line's last is part empty. A unit carries one line's sound, **except** that a line's last unit, when it ends part way through, carries the START of the
-  next line in the rest of its 200 ms (`audio.next`: its own `{id, samples, last}`, packets after the first part's), because the downlink sends one unit per tick and
+  next line in the rest of its 200 ms (`audio.next`: its own `{id, samples, last}`, packets after the first part's), because, with nothing sent ahead, the downlink sends one unit per tick and
   a unit left part empty put up to 160 ms of silence between two lines of one reply (measured with the real player: under 150 ms now). A failure rides alone. At most 64 lines wait (`SPEAK_QUEUE_MAX`; one 60 s reading is 24 lines,
   and live lines can wait beside it); a 65th is refused for that line (`queue_full`), and no more than 30 s of sound waits to be sent before the next line is made.
-  Sound goes down at 1x, so a line queued behind N seconds of speech has its first sound about N seconds later; that is the wait, not the synthesis (native Kokoro makes
+  A line queued behind N seconds of speech is heard about N seconds later; that is the wait, not the synthesis (native Kokoro makes
   speech at a real-time factor of 0.19 to 0.27, first piece about 0.4 s).
 - **A voice that loads too slowly is not lost for the call** (2026-12-25). The stream gives the lines waiting back as failed (their words stay in the chat)
   after 20 s (`reply_voice_slow`) but does not abandon the load: if it ends well after that the stream is ready after all (`voice.reply.warm`
@@ -162,7 +178,7 @@ By part (Intel 4 CPU, 12-word first sentence, before → after): the call to the
 
 **What the first piece costs** (host call for ONE piece, median ms, two threads, before): Intel 4 CPU 542, 664, 1021, 1222 ms for 4, 6, 9 and 12 words (about 0.1 s a word), ARM 1143, 1459, 2264, 2740 ms (about 0.2 s a word).
 
-**Threads of the reply voice** (host call for a 6-word first piece, median ms, the voice made as fast as it is spoken at 1.0): Intel 4 CPU 1 / 2 / 3 / 4 threads 1174 / 664 / 508 / 452; Intel 8 CPU 1177 / 701 / 522 / 423; **ARM 4 vCPU 2819 / 1459 / 1024 / 889**, so on ARM with two threads a sentence takes 0.91 of its own length to make (a real-time factor of 0.91; 1.76 with one thread, 0.64 with three, 0.56 with four). Hence `replyNativeThreads`: 3 threads from 4 processors, 4 from 8.
+**Threads of the reply voice** (host call for a 6-word first piece, median ms, the voice made as fast as it is spoken at 1.0): Intel 4 CPU 1 / 2 / 3 / 4 threads 1174 / 664 / 508 / 452; Intel 8 CPU 1177 / 701 / 522 / 423; **ARM 4 vCPU 2819 / 1459 / 1024 / 889**, so on ARM with two threads a sentence takes 0.91 of its own length to make (a real-time factor of 0.91; 1.76 with one thread, 0.64 with three, 0.56 with four). Hence `replyNativeThreads`: 3 threads from 4 processors, 4 from 8. **Since 2026-12-28 two on Intel and AMD from 4 to 7 processors**: on GitHub's 4-processor computers, where two processors are one core, two threads made six words in 0.39 to 0.77 s on three chips and three in 0.45 to 0.90. The Intel numbers above are from a server whose four processors were four cores: there the third thread was worth 0.15 s, and the daemon cannot tell the two apart (hearing goes by the same rule). What it buys everywhere is a processor left free.
 
 **What hearing loses while both run** (a 5 s sentence heard while a long reply is being made, last word to message): Intel 8 CPU 1481 alone, 1480 with 4 reply threads (nothing); Intel 4 CPU 1959 alone, 1802 with 3 threads, 2040 with 4 (inside the noise, n = 8). **ARM 4 vCPU 1161 alone, 1400 over the old two threads (+21 %), 1559 over three (+34 %; +11 % against today)**: the words are ready as soon as before (289 against 276 ms), the end of speech is noticed 0.4 s later because hearing's three threads and the reply's three share four cores. It happens only while somebody talks over a reply. Owner decision for lori: three threads from 4 cores.
 
@@ -194,7 +210,7 @@ model, dailyChars }`). It is read **at each line**, so a change is heard from th
   put in a URL path.
 - **What loosens is held for the owner** (docs/config-files.md rule 2): moving the lines to ElevenLabs (they leave this machine
   and are billed per character), a different model, and a higher `dailyChars`. The page says what waits (the kernel's `waitingChangeWords`, the
-  same words every form says) and keeps speaking in Kokoro (and keeps Kokoro's Hear it) until then. A form reads the file's `pending` state when it opens (so it says so after a reload, with the generic held words, because the file read carries no sentence), on a `kernel.config-changed` frame, and after a save; it judges the save by the PUT alone (a failing read afterwards says so on its own line), says "Your change waits with it" when something else already waited, and leaves the phone's own voice in ONE place, and only on an answer made fresh for THAT press: the save the press made came back `applied`, or a read of voice.yaml made after the press worked, is in effect (not waiting, not invalid) and already says the voice pressed. What the page believes may be out of date (a frame lost, a read that failed) and is never the ground; anything else stays on the phone voice. **The last press wins:** every press of the row (a choice, "Not now", the question opening again, "Use ElevenLabs", also a press on the choice that is already selected) takes a new number, and a press that reads slowly stops at its next turn once a newer one exists (or the row is left): it saves nothing, leaves nothing and says nothing. There is no lock: "Phone's own voice" works at once, and "Checking…" shows while a press reads. **Second rule: the only way to a write that names ElevenLabs is the yes button of the cost question** (the code reaches a save of ElevenLabs only from that button, whatever the page believed): picking the ElevenLabs choice never saves, it opens the question whenever the file is not known or says anything but ElevenLabs in effect. A press is a press on a choice, not a click on the empty edge of the group. A file that is invalid or does not parse, or a first read that failed, is not known: no machine source is shown chosen and the form says so (with "Try again"). Under the free voice, going back to the shipped default limit or model is a stop and is never held. A waiting Voice change can be confirmed only in Settings › Files or with `fy config confirm`. The held sentence of the ElevenLabs move (286 characters) arrives whole in the Files panel and `fy config status` (the kernel's line cap is 320).
+  same words every form says) and keeps speaking in Kokoro (and keeps Kokoro's Hear it) until then. A form reads the file's `pending` state when it opens (so it says so after a reload, with the generic held words, because the file read carries no sentence), on a `kernel.config-changed` frame, and after a save; it judges the save by the PUT alone (a failing read afterwards says so on its own line), says "Your change waits with it" when something else already waited, and leaves the phone's own voice in ONE place, and only on an answer made fresh for THAT press: the save the press made came back `applied`, or a read of voice.yaml made after the press worked, is in effect (not waiting, not invalid) and already says the voice pressed. What the page believes may be out of date (a frame lost, a read that failed) and is never the ground; anything else stays on the phone voice. **The last press wins:** every press of the row (a choice, "Not now", the question opening again, "Use ElevenLabs", also a press on the choice that is already selected) takes a new number, and a press that reads slowly stops at its next turn once a newer one exists (or the row is left): it saves nothing, leaves nothing and says nothing. There is no lock: "Phone's own voice" works at once, and "Checking…" shows while a press reads. **Second rule: the only way to a write that names ElevenLabs is the yes button of the cost question** (the code reaches a save of ElevenLabs only from that button, whatever the page believed): picking the ElevenLabs choice never saves, it opens the question whenever the file is not known or says anything but ElevenLabs in effect. A press is a press on a choice, not a click on the empty edge of the group. A file that is invalid or does not parse, or a first read that failed, is not known: no machine source is shown chosen and the form says so (with "Try again"). Under the free voice, going back to the shipped default limit or model is a stop and is never held. A waiting Voice change is decided in its Request (the page's one line, **Decide**, opens it), in Settings › Files or with `fy config confirm`. The held sentence of the ElevenLabs move (286 characters) arrives whole in the Files panel and `fy config status` (the kernel's line cap is 320).
 - **The cost is said before the first paid use, in one sentence with one owner.** `ELEVENLABS_COST_SENTENCE` (voice contract,
   `reply-elevenlabs.ts`) is the held change `voiceLoosens` names for a move to ElevenLabs (what changes, then the cost), so the
   Settings confirmation, the Files panel, `fy config confirm` and a ferret's `config.write` answer show the same words. Settings asks
@@ -326,7 +342,9 @@ Free voices **built into the device** (`speechSynthesis`): no paid or cloud voic
 - **Chrome stops long speech** after about fifteen seconds, so each sentence is spoken as short pieces, one at a time
   (`speech-chunks.ts`); the captions still move one sentence at a time.
 - **iOS** only lets speech start from a tap. Read aloud starts inside the tap itself, and `SpeakerPort.unlock()` (a silent, zero-volume
-  space, once) is there for the later slices that speak without a fresh tap.
+  space, once) lets it begin later without a fresh tap: the Talk button (and its Retry and Resume) calls it inside the tap
+  (`unlockDeviceVoice`) when this device was chosen to read the replies, so they are heard. Everybody else's tap says nothing: Safari may
+  cut the page's other sound off when speech begins, and the computer's voice is such a sound. Not tried on a real iPhone.
 
 ### Privacy
 
@@ -475,13 +493,27 @@ Kept in this browser under its own key, `fy-live-voice-v1` (`lib/voice-chat/live
 capped (a voice id is at most 200 characters), a bad field falls back by itself, a payload from another version is discarded, and
 refused storage keeps the choice in memory and says so. Nothing in it is a secret and no reply text is stored.
 
-| Setting           | Choices                                              | Default                  |
-| ----------------- | ---------------------------------------------------- | ------------------------ |
-| Auto-read replies | On / Off                                             | **Off**                  |
-| Voice             | the device's voices, or "Best voice for this device" | Best voice               |
-| Speed             | 0.8× – 2.0×                                          | 1.1×                     |
-| Longest reading   | 30 seconds · 1 · 2 · 5 minutes · No limit            | 1 minute                 |
-| What to read      | Last message of the turn · Every message             | Last message of the turn |
+| Setting                           | Choices                                              | Default                  |
+| --------------------------------- | ---------------------------------------------------- | ------------------------ |
+| Auto-read replies                 | On / Off                                             | **Off**                  |
+| Voice                             | the device's voices, or "Best voice for this device" | Best voice               |
+| This device's voice (was "Speed") | 0.8× – 4.0×; above 2.0× it says not every voice can  | 1.1×                     |
+| Longest reading                   | 30 seconds · 1 · 2 · 5 minutes · No limit            | 1 minute                 |
+| What to read                      | Last message of the turn · Every message             | Last message of the turn |
+
+**The computer's voice has its own speed** (Settings › Voice › Voice mode › "Computer's voice", `replyVoice.speed` in `voice.yaml`: 0.8 to 4.0 in steps of 0.1, absent = 1.0 =
+the voice exactly as before). The two lines never share a value: "This device's voice" (the table above, kept in this browser, its saved value unchanged by the rename) is the
+device's own voice; "Computer's voice" is Kokoro on the machine. The daemon reads it at each line (`ReplyEngineParts.speed`), so a change is heard from the next sentence in a
+call that is open, a sentence already made finishes at its old speed, and nothing is cut. **Slower** than normal is Kokoro's own `speed` input (sherpa-onnx `generate({ speed })`: the
+predicted sound lengths are divided by it, so the pitch stays). **Faster** is the finished sound made shorter at the same pitch (`reply/stretch.ts`), because the model asked to
+hurry leaves words out: measured with the real recogniser on 20 lines, slowed back down before it is read, the model lost 22.6 % of the words at 2× and 80.5 % at 4×, the shortened
+sound 2.4 % and 7.4 % (1.3 % at normal speed). **A computer never speaks faster than it keeps up with** (`reply/keep-up.ts`): the work is the same at every speed and the time to do
+it is not, so the highest speed without holes is measured over the latest four pieces. One that needs 0.34 s of work for a second of speech holds about 2.5×. When that is less than
+what was asked for, the voice speaks at it and the row says so ("This computer keeps up to 2.1× without holes, so it speaks at that", `keepsUpTo` of the reply voice view, only
+with `?detail=1`). The first line after a start is spoken as asked: nothing is measured yet. The install's own proof line is always spoken at 1.0 (its "× the time it lasts" is the voice's, not
+the setting's). **ElevenLabs is not covered** (its voice is spoken at its own pace; the row says so while it is the voice in use). **Downgrade**: a `voice.yaml` that carries
+`replyVoice.speed` is refused by a daemon from before this key (the file is strict), which then keeps its last good version; set the speed back to Normal (the key is deleted) before
+going back to an older build.
 
 The voice is chosen from a **picker** (`features/settings/voice-picker.tsx`), not a native `<select>`: a closed select shows one line and cuts what
 does not fit, and the words that matter most are the voice's name and who gets the text. The button shows the voice in use — its name, then a

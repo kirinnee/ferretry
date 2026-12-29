@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
@@ -58,17 +59,18 @@ function safe(text: string): unknown {
 const topicOf = async (who: object, title: string, tabs: unknown[] = []) =>
   (jsonBody(await send('POST', '/v1/topics', who, { topic: { title, premise: 'P', tabs } })) as { id: string }).id;
 
-const item = (topic: string, title: string, over: Record<string, unknown> = {}) => ({
-  topic,
-  title,
-  type: 'got-it',
-  about: 'Why it matters.',
-  where: 'Where it stands.',
-  need: 'Press Got it.',
-  tabs: 'not-needed',
-  after: 'It will be done.',
-  ...over,
-});
+const item = (topic: string, title: string, over: Record<string, unknown> = {}) =>
+  itemFile({
+    topic,
+    title,
+    type: 'got-it',
+    about: 'Why it matters.',
+    where: 'Where it stands.',
+    need: 'Press Got it.',
+    tabs: 'not-needed',
+    after: 'It will be done.',
+    ...over,
+  });
 const raise = async (who: object, body: Record<string, unknown>) => {
   const made = await send('POST', '/v1/agendas', who, { item: body });
   expect([made.status, made.status === 200 ? '' : textOf(made)]).toEqual([200, '']);
@@ -82,13 +84,13 @@ describe('raising an item', () => {
     const topic = await topicOf(lead, 'Orchard notes');
     const before = (await rig.service().find('owner', { in: 'ferret:f-ref-20' })).rows.length;
     for (const body of [
-      item(topic, 'The orchard has plums', { need: 'not-needed' }),
-      { ...item(topic, 'The meadow has bees', { need: 'not-needed' }), topic: undefined, newTopic: 'Meadow notes' },
+      item(topic, 'The orchard has plums', { ack: false }),
+      { ...item(topic, 'The meadow has bees', { ack: false }), topic: undefined, newTopic: 'Meadow notes' },
     ]) {
       const made = await send('POST', '/v1/agendas', lead, { item: body });
       expect(made.status).toBe(400);
       expect(textOf(made)).toBe(
-        'This got-it asks nothing of the owner (need: not-needed), so it is not an item: what only stays true is a topic (`fy topic new --file f`, or `fy topic put <id> --file f`); if there is an answer or a result to read, say it in need ("Press Got it.").',
+        'This got-it asks nothing of the owner (ack: false), so it is not an item: what only stays true is a topic (`fy topic new --file f`, or `fy topic put <id> --file f`); if there is an answer or a result to read, leave `ack` out.',
       );
     }
     expect((await rig.service().find('owner', { in: 'ferret:f-ref-20' })).rows).toHaveLength(before);
@@ -98,8 +100,31 @@ describe('raising an item', () => {
       statements: [{ sql: "UPDATE asks SET waiting = 'owner' WHERE id = ?", params: [Number(topic.slice(1))] }],
     });
     expect((await rig.service().find('owner', { in: 'me' })).rows.map(row => String(row.id))).not.toContain(topic);
-    // The same words with something to press are an item, and the owner may leave the need out.
+    // The same words with something to press are an item.
     expect((await send('POST', '/v1/agendas', lead, { item: item(topic, 'The orchard has plums') })).status).toBe(200);
+  });
+
+  test('that only sends the owner to another approval is given back, when it is made and when it is rewritten', async () => {
+    const lead = agentIn('f-ref-21');
+    const topic = await topicOf(lead, 'Shed approvals');
+    const todo = (steps: string[]) =>
+      item(topic, 'The shed', {
+        type: 'todo',
+        need: 'Do these two.',
+        steps: steps.map((text, at) => ({ id: `s${at}`, text })),
+      });
+    const pointer = 'Approve the plan of the shed on your agenda, then tick this';
+    const refused = await send('POST', '/v1/agendas', lead, { item: todo(['Buy green paint', pointer]) });
+    expect(refused.status).toBe(400);
+    expect(textOf(refused)).toBe(
+      `"${pointer}" only sends the owner to another item, and the Approve on that item is the approval: leave it out and wait for the answer there.`,
+    );
+    const id = await raise(lead, todo(['Buy green paint', 'Clear the shelf']));
+    const rewritten = await send('PUT', `/v1/agendas/${id}`, lead, {
+      item: todo(['Buy green paint', 'Go and approve ^A3']),
+      etag: await etagOf(id),
+    });
+    expect([rewritten.status, textOf(rewritten)]).toEqual([400, expect.stringContaining('leave it out')]);
   });
 
   test('on a topic that is neither yours nor your lead’s is forbidden', async () => {

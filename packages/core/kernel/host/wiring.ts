@@ -13,7 +13,7 @@ import { nodeSelfCounters } from './adapters/self-counters.ts';
 import { hostProcessFacts } from './adapters/process-facts.ts';
 import { helperChannelPort } from './helper-channel.ts';
 import { machinePressure } from './adapters/machine-pressure.ts';
-import { diskFreeFraction } from './disk-pressure.ts';
+import { readDiskSpace } from './disk-pressure.ts';
 import { configTreeEvents, type FileEvents, nodeFileEvents } from './adapters/file-events.ts';
 import { workerLoopWatchdog } from './adapters/loop-watchdog.ts';
 import { PROC_CPU_PRESSURE_PATH, PROC_MEMORY_PRESSURE_PATH, procIoPressure } from './adapters/proc-io-pressure.ts';
@@ -34,7 +34,9 @@ import {
   acquireHomeLock,
   type HostFs as StateFs,
   openPluginState,
+  pluginStateRoot,
 } from './state/index.ts';
+import { removeLeftoverScratch } from './state/leftover-scratch.ts';
 import { UpgradeTracker } from './state/upgrade.ts';
 import type { SlowJsonRead } from './state/readers.ts';
 import type { PrivatePin } from './state/state-port.ts';
@@ -57,6 +59,8 @@ export function stateOpener(
   clock: Clock,
   log: Log,
 ): (manifest: Manifest, pin?: PrivatePin, upgrade?: StateUpgradeRuntime) => PluginStateHandle {
+  // This start: what is older was written by a daemon that is gone (the home's lock is held by this one).
+  const startedAtMs = clock.nowMs();
   return (manifest, pin, runtime) => {
     const files = manifest.data?.state ?? [];
     // One tracker for both ports this handle holds: an upgrade the first one starts is the second one's too.
@@ -99,6 +103,15 @@ export function stateOpener(
         return port;
       },
       open: async () => {
+        // A leftover that cannot be looked at or removed is no reason not to start.
+        const leftovers = await removeLeftoverScratch({
+          root: pluginStateRoot(home, manifest.id),
+          files,
+          fs,
+          startedAtMs,
+        }).catch(() => []);
+        if (leftovers.length > 0)
+          log.info('removed what a hard stop left of a write', { plugin: manifest.id, files: leftovers.join(', ') });
         // A core piece does not serve until its saved data is at this release's format (Gate and Vault fail closed
         // meanwhile); a plugin answers from the first second, and only the journal being upgraded answers `upgrading`.
         const failed = await port.upgradeAtOpen({ wait: manifest.core === true });
@@ -173,6 +186,7 @@ export function configService(
     judge?: ConfigJudge,
     etagKey?: Uint8Array,
     startsOff?: ReadonlySet<string>,
+    titles?: ReadonlyMap<string, string>,
   ): HostConfig => {
     const service = createConfigFiles({
       home,
@@ -184,6 +198,7 @@ export function configService(
       ...(judge === undefined ? {} : { judge }),
       ...(etagKey === undefined ? {} : { etagKey }),
       ...(startsOff === undefined ? {} : { startsOff }),
+      ...(titles === undefined ? {} : { titles }),
     });
     return {
       port: plugin => service.port(plugin),
@@ -192,6 +207,7 @@ export function configService(
       heldMakers: () => heldMakersStore(createStatePort({ home, pluginId: 'kernel', files: [heldMakersFile], fs })),
       writer: () => service.writer(),
       status: () => service.status(),
+      acknowledge: (path, text) => service.acknowledge(path, text),
       reload: () => service.reload(),
       publishSchemas: () => service.publishSchemas(),
       startWatching: () =>
@@ -212,7 +228,7 @@ function loopHealthFor(
 ): NonNullable<HostAdapters['loopHealth']> {
   return {
     pressure: machinePressure,
-    disk: () => diskFreeFraction(facts, home),
+    disk: () => readDiskSpace(facts, home),
     diskSpace: () => facts.diskSpace(home),
     machine: { cpus: facts.cpus, totalMemoryBytes: facts.totalMemoryBytes },
     ioPressure: procIoPressure(clock),
@@ -275,6 +291,7 @@ export function realAdapters(
       release: options.release,
       environment: { ...options.childEnv, ...options.managerEnv },
       transcriptRoots: ownTranscriptRoots(homedir(), home),
+      tools: options.toolEnv ?? {},
     }),
     fetch: globalFetch(),
     publicWeb: publicWeb(httpsWebIO(clock)),

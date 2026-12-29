@@ -292,6 +292,12 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   The `typecheck` hook is now its own static part (`scripts/ci/gate-hooks.ts alone`, `pre-commit.sh typecheck`), run after the pool has finished and before
   `guards`, by itself; the pool's hook list (`gate-hooks.ts quick`) no longer holds it, and `scripts/test/ci-sets.ts` pins that quick, alone and full
   together are every pre-commit hook exactly once. Its peak on a server run is recorded below.
+- **`tsc` has a soft memory limit in Static (2026-12-28).** Leg a was OOM-killed twice in one evening, once in `typecheck` and once in `guards`. Each part alone,
+  cold, on 8 cores under a hard cap of 16,000 MB, without a limit: `typecheck` 13.6 to 14.4 GB, `build` 2.7 GB, `guards` 15.2 GB (`fleet-link-callers` opens the whole
+  TypeScript program beside `bun`). TypeScript 7 is a Go program and obeys `GOMEMLIMIT`, set on the step in `ci.yaml`: at 8GiB `guards` held 10.9 GB, at 11GiB
+  `typecheck` held 12.8 GB. One checker instead of two saved 2 GB in `typecheck`, cost over a minute and did nothing for `guards`.
+  The job prints two numbers: **the peak of the job** counts the cache of files, so it stood at 15.2 GB of 16 with the limit and at 15.4 without; **the programs' own
+  memory** (`scripts/ci/own-memory.sh`, a look every 2 s) is the one that says how near a kill is.
 - **The nightly (`int-after.yaml`).** Pull requests run the cheap set; the night runs the whole integration set (there is no full visual grid: owner order 2026-12-22, "remove 99% of the browser tests"; the ~90 that remain have one part of their own and a count that only goes up with a written reason, `scripts/ci/browser-tests.ts`), the speed checks are NOT here (they run once a day in `perf-daily.yaml`, [The daily speed check](#the-daily-speed-check)), and a red night opens or comments on ONE issue assigned to the named owner (`FY_NIGHTLY_OWNER` at the top of the
   workflow: change the name there and nowhere else), listing the failing shards and files. `schedule` cannot fire from a non-default
   branch, so the lane lead dispatches one run a day; the push trigger still runs it at most once per 2 h window.
@@ -888,6 +894,14 @@ Notable details:
   `scripts/ci/pin-codex.ts` downloads it once into `~/.cache/ferretry/codex`, checks the hash BEFORE it unpacks a byte, and prints the binary. `test.sh sit`
   installs it when `CI=true` or `CODEX_SIT_REQUIRED=1` and exits 1 when it cannot; the test files skip only when nothing requires the binary
   (`packages/plugins/codex/tests/support/sit-binary.ts`). The test servers' `fy-run` installs and exports it for every run.
+- **The preview's publish download is cut at 2 minutes, tried once more, and never believed on its word.** In `pwa-pages-v5.yaml`,
+  `publish-build`'s `actions/download-artifact` hung for 6 minutes (run 52211173162) and 80 s (52215608095) where 7 s is normal, and a
+  second try took seconds. The same action can also stop part-way and exit 0 (see below), and `preview.sh publish` would then delete the
+  public file the half build lacks. So each try has `timeout-minutes: 2` and `continue-on-error: true`, and `preview.sh check` (every file,
+  every checksum, against the build's sha and run) judges what came: a step `whole` after the first try; when it is not green the folder is
+  emptied and the download is made once more; a last step runs the check again WITHOUT `continue-on-error` and says one sentence when it
+  fails. Nothing is changed before "Replace the release's files", so a repeat is safe. `token-jobs.json` holds the new pin of the job and
+  `release-guards.sh` expects the two downloads.
 - **A download is held to a manifest.** `actions/download-artifact` can stop part-way and still exit
   0 (actions/download-artifact#454): its log ends at `Starting download of artifact` with no digest
   line. That left `Smoke linux-x64-baseline` on `main` with no daemon in `dist/bin` while the other

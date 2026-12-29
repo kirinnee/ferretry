@@ -5,6 +5,7 @@ export * from './folders.ts';
 export * from './handle.ts';
 export * from './jobs.ts';
 export * from './membership.ts';
+export * from './outside-gate.ts';
 export * from './policy.ts';
 export * from './port.ts';
 export * from './repos.ts';

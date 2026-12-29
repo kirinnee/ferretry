@@ -1,0 +1,381 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "accounts": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "agent": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            }
+          },
+          "required": ["agent"],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "assignedCooldownMinutes": {
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "autoMove": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "forceStopBackground": {
+            "type": "boolean"
+          },
+          "maxMovesPerHour": {
+            "maximum": 6,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "minHeadroomPercent": {
+            "maximum": 90,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "nearLimitPercent": {
+            "maximum": 100,
+            "minimum": 50,
+            "type": "integer"
+          },
+          "targets": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "waitMinutes": {
+            "maximum": 60,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "when": {
+            "items": {
+              "enum": ["rate_limited", "budget_exceeded", "login_ended"],
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "blessMinutes": {
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "caps": {
+        "additionalProperties": false,
+        "properties": {
+          "investigationUsdPerDay": {
+            "exclusiveMinimum": 0,
+            "maximum": 100,
+            "type": "number"
+          },
+          "jevUsdPerDay": {
+            "exclusiveMinimum": 0,
+            "maximum": 100,
+            "type": "number"
+          },
+          "maxInvestigationsPerHour": {
+            "maximum": 60,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "decisionApi": {
+        "additionalProperties": false,
+        "properties": {
+          "callsPerHour": {
+            "maximum": 600,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "cheapModel": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "endpoint": {
+            "format": "uri",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "handoffConfidence": {
+            "maximum": 1,
+            "minimum": 0.8,
+            "type": "number"
+          },
+          "model": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "provider": {
+            "enum": ["jev"],
+            "type": "string"
+          },
+          "timeoutMs": {
+            "maximum": 10000,
+            "minimum": 500,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "enabled": {
+        "type": "boolean"
+      },
+      "events": {
+        "additionalProperties": false,
+        "properties": {
+          "paneDied": {
+            "type": "boolean"
+          },
+          "question": {
+            "type": "boolean"
+          },
+          "turnEnd": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "failover": {
+        "additionalProperties": false,
+        "properties": {
+          "cooldownMinutes": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "failureThreshold": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "policy": {
+            "enum": ["fallback", "round_robin"],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "guard": {
+        "additionalProperties": false,
+        "properties": {
+          "endpoint": {
+            "format": "uri",
+            "type": "string"
+          },
+          "model": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "threshold": {
+            "maximum": 0.95,
+            "minimum": 0.3,
+            "type": "number"
+          },
+          "usdPerMillionInputTokens": {
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "intervalMinutes": {
+        "enum": [1, 2, 5, 10, 15],
+        "type": "number"
+      },
+      "investigation": {
+        "additionalProperties": false,
+        "properties": {
+          "effort": {
+            "enum": ["low", "medium", "high"],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "jev": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "const": "${secret:JEV_API_KEY}",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "jevActs": {
+        "additionalProperties": false,
+        "properties": {
+          "nudge": {
+            "maximum": 1,
+            "minimum": 0.3,
+            "type": "number"
+          },
+          "restart": {
+            "maximum": 1,
+            "minimum": 0.3,
+            "type": "number"
+          },
+          "resume": {
+            "maximum": 1,
+            "minimum": 0.3,
+            "type": "number"
+          },
+          "stop": {
+            "maximum": 1,
+            "minimum": 0.3,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "layers": {
+        "additionalProperties": false,
+        "properties": {
+          "jev": {
+            "type": "boolean"
+          },
+          "llm": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "maxAssignedWardens": {
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991,
+        "type": "integer"
+      },
+      "mayActAlone": {
+        "additionalProperties": false,
+        "properties": {
+          "cleanUpWorktrees": {
+            "type": "boolean"
+          },
+          "closeLeftovers": {
+            "type": "boolean"
+          },
+          "failover": {
+            "type": "boolean"
+          },
+          "kill": {
+            "type": "boolean"
+          },
+          "nudge": {
+            "type": "boolean"
+          },
+          "restart": {
+            "type": "boolean"
+          },
+          "resume": {
+            "type": "boolean"
+          },
+          "stop": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "minSpawnGapMinutes": {
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "providerOutage": {
+        "additionalProperties": false,
+        "properties": {
+          "minDistinctFerrets": {
+            "maximum": 9007199254740991,
+            "minimum": 2,
+            "type": "integer"
+          },
+          "persistenceSweeps": {
+            "maximum": 9007199254740991,
+            "minimum": 2,
+            "type": "integer"
+          },
+          "tailLines": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "revive": {
+        "additionalProperties": false,
+        "properties": {
+          "breakerMinutes": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "waveGapSeconds": {
+            "maximum": 9007199254740991,
+            "minimum": 10,
+            "type": "integer"
+          },
+          "waveSize": {
+            "maximum": 3,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "windowMinutes": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "staleAfterMs": {
+        "maximum": 9007199254740991,
+        "minimum": 10000,
+        "type": "integer"
+      },
+      "susSubprocessSeconds": {
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991,
+        "type": "integer"
+      },
+      "susThinkingSeconds": {
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991,
+        "type": "integer"
+      },
+      "unattendedMinutes": {
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991,
+        "type": "integer"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "warden.yaml",
+  "x-kind": "file"
+}

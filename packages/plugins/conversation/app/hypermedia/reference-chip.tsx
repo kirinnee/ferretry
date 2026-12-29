@@ -3,14 +3,15 @@ import {
   REFERENCE_CLOSED_ATTRIBUTE,
   type ReferenceResolvers,
   type ResolvedReference,
-  referenceIdentity,
   referenceTitle,
-  TopicMark,
+  ReferenceLink,
   remarkReferences,
   resolveReference,
   revalidateReference,
   surfaceReferenceClosed,
   closedSurfaceText,
+  useAddressesStay,
+  withoutName,
 } from '@ferretry/app';
 import type { ReferenceData } from './with-references.ts';
 import { referenceClick, useReferenceProof } from './reference-proof.tsx';
@@ -27,10 +28,12 @@ import { referenceClick, useReferenceProof } from './reference-proof.tsx';
  *    folder listing returned), and a click whose proof has gone does nothing.
  *  - A CLOSED SURFACE is an inert `<del>` with its own sentence, never a link and never plain prose.
  *  - A FILE SAYS ITS NAME, not its token: a proved attachment shows the label the proof gave (the file's own name), a struck-through
- *    one shows the name part of the token, with the sentence as its title. The long id never reaches the chat.
+ *    one shows the name part of the token, with the sentence as its title. The long id never reaches the chat. In a text that is approved
+ *    (`AddressesStay`) the token stays as it was written.
  */
 export function ReferenceChip({ text, data }: { readonly text: string; readonly data: unknown }) {
   const proof = useReferenceProof();
+  const asWritten = useAddressesStay();
   const reference = (data as ReferenceData | undefined)?.reference;
   if (proof === null || reference === undefined) return <>{text}</>;
   const resolved = resolveReference(reference, proof.resolvers);
@@ -41,24 +44,23 @@ export function ReferenceChip({ text, data }: { readonly text: string; readonly 
         {...{ [REFERENCE_CLOSED_ATTRIBUTE]: `${reference.surface}:${reference.key}` }}
         title={tombstoneTitle(text, proof.resolvers)}
       >
-        {closedSurfaceText(reference, text)}
+        {asWritten ? text : closedSurfaceText(reference, text)}
       </del>
     );
   }
   const target = revalidateReference(resolved, proof.trusted);
   if (target === null || !proof.hasOpener(target)) return <>{text}</>;
+  const said = asWritten ? withoutName(target) : target;
   const stillProved = (t: ResolvedReference): boolean => revalidateReference(t, proof.trusted) !== null;
   return (
-    <a
-      data-fy-reference={referenceIdentity(target)}
+    <ReferenceLink
       {...(target.kind === 'project' && target.archived ? { [REFERENCE_ARCHIVED_ATTRIBUTE]: '' } : {})}
       href={proof.destination(target)}
       onClick={referenceClick(proof, target, stillProved)}
-      title={referenceTitle(target)}
-    >
-      {target.kind === 'topic' ? <TopicMark inText /> : null}
-      {target.kind === 'surface' && target.label !== undefined ? target.label : text}
-    </a>
+      proved={target}
+      text={said.kind === 'surface' && said.label !== undefined ? said.label : text}
+      title={referenceTitle(said)}
+    />
   );
 }
 

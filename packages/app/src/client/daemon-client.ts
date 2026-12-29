@@ -1,5 +1,6 @@
 import { KERNEL_REFUSALS, PluginsChanged, parseRouteKey } from '@ferretry/kernel/contract';
 import { saysPlacesTaken } from '../session/session-error.ts';
+import { RoutePlaces } from './route-places.ts';
 import { RELAY_CLOSE_CODES } from '../session/wire/index.ts';
 import type { EventDef, TestInstanceKind } from '@ferretry/kernel/contract';
 import {
@@ -324,6 +325,7 @@ export class DaemonClient {
   readonly #learnName: DaemonClientOptions['learnName'];
   /** Which package declares each route and socket key, across every compiled manifest. */
   readonly #routeOwner = new Map<string, string>();
+  readonly #places = new RoutePlaces();
   readonly #socketOwner = new Map<string, string>();
   readonly #subscriptions = new Map<string, Subscription>();
   readonly #sockets = new Set<OpenSocket>();
@@ -1264,15 +1266,17 @@ export class DaemonClient {
     const key = unasked ? backoffKey(request) : undefined;
     const held = key === undefined ? undefined : this.#backoff.held(key);
     if (held !== undefined) return held;
+    const send = (): Promise<TransportAnswer> =>
+      read && !pressed ? this.#places.run(route, () => this.#sent(request), init.signal) : this.#sent(request);
     const exempt = this.#surfaces.some(surface =>
       surface.manifest.actions?.routes?.some(def => def.key === route && def.unlockExempt === true),
     );
     const answer = await this.#confirmed(
       origin,
-      unasked && read && !exempt && this.#lockedAnswer !== undefined ? this.#lockedAnswer : await this.#sent(request),
+      unasked && read && !exempt && this.#lockedAnswer !== undefined ? this.#lockedAnswer : await send(),
       async () => {
         await this.#admit(caller, owner, route, init.introduces, atOnce);
-        return await this.#sent(request);
+        return await send();
       },
       init.signal,
       // Only a read can be quiet: a press asks for its step-up at once, whatever the caller said.
@@ -1694,6 +1698,7 @@ export class DaemonClient {
     const opened = fillPath(path, params);
     const socket = this.#transport.socket(queryString === '' ? opened : `${opened}?${queryString}`, {
       ...(listeners.extra === undefined ? {} : { extra: listeners.extra }),
+      ...(listeners.moves === undefined ? {} : { moves: listeners.moves }),
       ...(listeners.onOpen === undefined ? {} : { onOpen: listeners.onOpen }),
       onFrame: listeners.onFrame,
       onClose: (reason, code, refusal) => {

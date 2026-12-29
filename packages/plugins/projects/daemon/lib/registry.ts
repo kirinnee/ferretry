@@ -677,6 +677,14 @@ export class ProjectRegistry {
     });
   }
 
+  /** Pins one account on the repository row at `path` (the row a copy just made); nothing else of the record moves. */
+  async pinRepoAccount(id: ProjectId, path: string, account: string): Promise<Result<ProjectInfo, ProjectRefusal>> {
+    return await this.change(id, project => ({
+      ...project,
+      repos: (project.repos ?? []).map(repo => (repo.path === path ? { ...repo, account } : repo)),
+    }));
+  }
+
   /** One project record rewritten in the one serial store step; the write is skipped when the record is unchanged. */
   private async change(
     id: ProjectId,

@@ -4,6 +4,7 @@ import { FileProofs, identityOfEtag } from '../adapters/file-proofs.ts';
 import { StateVerifiedMemo } from '../adapters/state-verified-memo.ts';
 import { VoiceHost, voiceHostCommand } from '../adapters/voice-host-client.ts';
 import { nativeTargetFor, nativeThreads, type NativeParts } from '../lib/native/catalog.ts';
+import { Stay } from '../lib/engine/stay.ts';
 import type { VoiceFeature } from './types.ts';
 
 /**
@@ -18,7 +19,7 @@ export default {
     // The speech engine's native budget: four threads at most. Replies use their own measured CPU budget.
     const native: NativeParts = {
       target: nativeTargetFor(kernel.hostFacts.platform, process.arch),
-      threads: () => nativeThreads(kernel.hostFacts.cpus),
+      threads: () => nativeThreads(kernel.hostFacts.cpus, process.arch),
       platform: `${kernel.hostFacts.platform}-${process.arch}`,
     };
     const hostLog = kernel.log.child('host');
@@ -39,6 +40,7 @@ export default {
     f.late.native = native;
     f.late.host = host;
     f.late.proofs = proofs;
+    f.late.stay = new Stay();
     return undefined;
   },
 } satisfies VoiceFeature;

@@ -1,4 +1,4 @@
-import { PERSON_ORIGIN, START_EXPLAINED_MAX } from '../../../../contract/index.ts';
+import { FerretEndCauseSchema, PERSON_ORIGIN, START_EXPLAINED_MAX } from '../../../../contract/index.ts';
 import { describe, expect, test } from 'bun:test';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -550,7 +550,7 @@ describe('GAP(deliver) settleStartup: a pane that dies while its harness is stil
     expect(w.registry.get(IDS[0] as never)?.cause).toEqual({ kind: 'start_failed', explained: SENTENCE });
   });
 
-  test('GAP(deliver) settleStartup no sentence, an unreadable screen or a sentence longer than the cause allows leaves a plain start_failed', async () => {
+  test('GAP(deliver) settleStartup no sentence, an unreadable screen or a sentence longer than the cause allows: the record keeps what the start was answered, cut to fit', async () => {
     const exited = "the ferret's pane exited while its harness was still starting";
     const tooLong = 'x'.repeat(START_EXPLAINED_MAX + 1);
     for (const [prepare, why] of [
@@ -574,7 +574,14 @@ describe('GAP(deliver) settleStartup: a pane that dies while its harness is stil
 
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.error.reason).toBe(`${why}${NEVER_RAN}`);
-      expect(w.registry.get(IDS[0] as never)?.cause).toEqual({ kind: 'start_failed' });
+      const answered = `${why}${NEVER_RAN}`;
+      const cause = w.registry.get(IDS[0] as never)?.cause;
+      expect(cause).toEqual({
+        kind: 'start_failed',
+        explained: answered.length <= START_EXPLAINED_MAX ? answered : `${answered.slice(0, START_EXPLAINED_MAX - 1)}…`,
+      });
+      expect(FerretEndCauseSchema.safeParse(cause).success).toBe(true);
+      expect(JSON.stringify(cause)).not.toContain('FIXTURE_SECRET');
     }
   });
 
@@ -704,6 +711,34 @@ describe('M3 a resume tells its caller what it typed for the message (ResumeOpti
 
     expect(resumed.ok).toBe(false);
     expect(told).toEqual([]);
+  });
+
+  test('M3 a line that was typed and whose Enter nothing confirms, or that may have been typed, is told too; one that was never typed is not', async () => {
+    for (const [failure, tells] of [
+      [{ kind: 'unconfirmed', stranded: true }, true],
+      [{ kind: 'unconfirmed', stranded: false }, true],
+      [undefined, true],
+      [{ kind: 'composer_occupied', draft: '' }, false],
+      [{ kind: 'not_ready', why: 'exited' }, false],
+    ] as const) {
+      const w = await world();
+      const id = await started(w, 'Build the thing.');
+      await w.service.stop(id as never, 'now');
+      w.runner.deliver = async () => {
+        throw Object.assign(new Error('fixture'), { deliveryFailure: failure });
+      };
+      const told: unknown[] = [];
+
+      const resumed = await w.service.resume(id as never, 'Again.', {
+        origin: PERSON_ORIGIN,
+        onCarried: typed => void told.push(typed),
+      });
+
+      // The resume says what it always said; who carries the message knows what lies in the box.
+      expect(resumed.ok).toBe(false);
+      const file = turnFile(w, id, 2);
+      expect(told).toEqual(tells ? [{ text: turnFileInstruction(file), turn: 2, file }] : []);
+    }
   });
 
   test('M3 a caller whose answer throws never changes the resume', async () => {

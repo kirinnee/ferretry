@@ -8,10 +8,11 @@
  */
 import { ApiError, type Log, type StatePort } from '@ferretry/kernel/contract';
 import type { ProjectsApi, ProjectInfo, ProjectSettings } from '@ferretry/plugin-projects/contract';
-import { type ProjectId } from '@ferretry/plugin-projects/contract';
+import type { ProjectId } from '@ferretry/plugin-projects/contract';
 import {
   BACKUP_DEBOUNCE_MS,
   BACKUP_MAX_PROJECTS,
+  BACKUP_MAX_REMOTES,
   BACKUP_PROJECTS_FOLDER,
   BACKUP_RETRY_MS,
   BACKUP_REPO_NAME,
@@ -279,10 +280,11 @@ export class BackupService {
         ),
         home,
       );
-      if (!built.ok) {
-        await note({ problem: BACKUP_WORDS.secretShaped });
-        return 'done';
-      }
+      // A project that cannot be written stops only itself: the others go, and the problem line says how many were left out.
+      const leftOut =
+        built.left.large.length + built.left.secret.length === 0
+          ? undefined
+          : BACKUP_WORDS.leftOut(built.left.large.length, built.left.secret.length, built.files.size - 2);
       const { head, files } = await github.files(owner, repo.branch);
       const here = new Map(files.map(file => [file.path, file.sha]));
       const write = new Map([...built.files].filter(([path, text]) => here.get(path) !== blobSha(text)));
@@ -294,7 +296,7 @@ export class BackupService {
             path.startsWith(`${BACKUP_PROJECTS_FOLDER}/`) && gone.has(fileId(path) ?? '') && !built.files.has(path),
         );
       if (write.size === 0 && remove.length === 0) {
-        await note({ removals: [] }, ['problem']);
+        await (leftOut === undefined ? note({ removals: [] }, ['problem']) : note({ removals: [], problem: leftOut }));
         return 'done';
       }
       const message = write.size + remove.length === 1 ? 'Back up one project’s settings' : 'Back up project settings';
@@ -302,7 +304,9 @@ export class BackupService {
         const again = await github.repo(owner);
         return again?.private === true;
       });
-      await note({ lastBackupAt: this.deps.now(), removals: [] }, ['problem']);
+      await (leftOut === undefined
+        ? note({ lastBackupAt: this.deps.now(), removals: [] }, ['problem'])
+        : note({ lastBackupAt: this.deps.now(), removals: [], problem: leftOut }));
       return 'done';
     } catch (error) {
       if (error instanceof BackupWait) {
@@ -392,7 +396,7 @@ export class BackupService {
         state,
         remotes: [
           ...new Set((project.repos ?? []).flatMap(repo => (repo.remote === undefined ? [] : [repo.remote]))),
-        ].slice(0, 50),
+        ].slice(0, BACKUP_MAX_REMOTES),
       });
     }
     return out;
@@ -427,7 +431,7 @@ export class BackupService {
     for (const { project } of found.documents.filter(each => wanted.has(each.project.id))) {
       const remotes = [
         ...new Set((project.repos ?? []).flatMap(repo => (repo.remote === undefined ? [] : [repo.remote]))),
-      ].slice(0, 50);
+      ].slice(0, BACKUP_MAX_REMOTES);
       const skip = (reason: string) => skipped.push({ id: project.id, name: project.name, reason, remotes });
       const folder = expandPath(project.folder, home);
       if (folder === undefined || !(await this.deps.folderExists(folder))) {

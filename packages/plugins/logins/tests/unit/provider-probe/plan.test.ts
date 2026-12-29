@@ -289,6 +289,7 @@ describe('loginHosts', () => {
         C: 'http://far.example',
         D: '${secret:X}',
         E: 'plain',
+        F: 'https://api.example.com./v1',
       }),
     ]).deepEqual(['api.example.com', 'localhost:4000']);
   });

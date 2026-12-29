@@ -1,6 +1,6 @@
 import { ownCgroupPath } from './ceiling.ts';
 import type { CgroupCommandPort, CgroupPlacementPort } from './ports.ts';
-import { adoptIntoScopeCommand, attachToScopeCommand } from './tmux-server.ts';
+import { adoptIntoScope, attachToScopeCommand } from './tmux-server.ts';
 
 /**
  * A PANE THAT TMUX TOOK OUT OF ITS FERRET'S GROUP IS PUT BACK, OR SAID.
@@ -81,11 +81,23 @@ export interface PaneStart {
   readonly scopeFor: (nonce: string) => string;
 }
 
+/** One process, named exactly: its number and its start. */
+export interface NamedProcess {
+  readonly pid: number;
+  readonly start: string;
+}
+
+/** What a pane that was put back could not take along: the line for the log, and which processes. */
+export interface LeftOutside {
+  readonly line: string;
+  readonly programs: readonly NamedProcess[];
+}
+
 export type PaneOutcome =
   /** In its own scope at both looks. */
   | { readonly kind: 'ours' }
   /** Put back: the scope the pane now runs in, which is the one a stop must read. From here on the answer is ALWAYS this one; `left` is one line about a child that stayed behind. */
-  | { readonly kind: 'moved'; readonly scope: string; readonly left?: string }
+  | { readonly kind: 'moved'; readonly scope: string; readonly left?: LeftOutside }
   /** The pane ended meanwhile: nothing to say. */
   | { readonly kind: 'ended' }
   /** The place could not be read: not known, never ok. */
@@ -173,9 +185,13 @@ export class PanePlacementGuard {
     if (pane === undefined || pane.start !== bound.start) return { kind: 'ended' };
     const scope = look.scopeFor(this.ports.nonce());
     // The pane ALONE first: one child that ended meanwhile would make the manager refuse the whole call, and the pane must not wait on it.
-    const result = await this.#call(
-      adoptIntoScopeCommand({ scope, slice: look.slice, pid: look.pid, busAddress: bus }),
-    );
+    const result = await adoptIntoScope(argv => this.#call(argv), {
+      scope,
+      slice: look.slice,
+      pid: look.pid,
+      busAddress: bus,
+      childrenFollow: true,
+    });
     if (result.code !== 0) {
       const now = await processes.identity(look.pid);
       if (now === undefined || now.start !== bound.start) return { kind: 'ended' };
@@ -209,7 +225,7 @@ export class PanePlacementGuard {
     from: string,
     scope: string,
     bus: string,
-  ): Promise<string | undefined> {
+  ): Promise<LeftOutside | undefined> {
     const under = await this.#stillSame(await this.#descendants(look.pid, pane, from));
     if (under.length === 0) return undefined;
     const together = await this.#call(
@@ -229,7 +245,10 @@ export class PanePlacementGuard {
     for (const pid of await this.#settleAll(accepted, scope)) refused.set(pid, 'still outside after the move');
     return refused.size === 0
       ? undefined
-      : `${String(refused.size)} process(es) under the pane stayed in the old group (${[...refused].map(([pid, words]) => `${String(pid)}: ${words}`).join('; ')})`;
+      : {
+          line: `${String(refused.size)} process(es) under the pane stayed in the old group (${[...refused].map(([pid, words]) => `${String(pid)}: ${words}`).join('; ')})`,
+          programs: under.filter(each => refused.has(each.pid)),
+        };
   }
 
   /** The processes of the old group that stand under the pane (its children, theirs...), each with its start. */
@@ -318,6 +337,7 @@ export interface StrayPane {
  */
 export class StrayPanes {
   readonly #by = new Map<string, string>();
+  readonly #outside = new Map<string, readonly NamedProcess[]>();
 
   note(ferret: string, reason: string): void {
     this.#by.set(ferret, reason);
@@ -329,6 +349,32 @@ export class StrayPanes {
 
   list(): readonly StrayPane[] {
     return [...this.#by.entries()].map(([ferret, reason]) => ({ ferret, reason }));
+  }
+
+  /** Programs that stayed outside although their pane went back. A restart ends those that hang on the pane, not one that detached itself (`setsid`): only their own end clears them. */
+  noteOutside(ferret: string, programs: readonly NamedProcess[]): void {
+    this.#outside.set(ferret, [...(this.#outside.get(ferret) ?? []), ...programs]);
+  }
+
+  /** How many of them still run, per ferret `mayRead` allows; the ended ones are forgotten. */
+  async outside(
+    startOf: (pid: number) => Promise<string | undefined>,
+    mayRead: (ferret: string) => boolean = () => true,
+  ): Promise<readonly { readonly ferret: string; readonly programs: number }[]> {
+    const said: { ferret: string; programs: number }[] = [];
+    for (const [ferret, programs] of [...this.#outside.entries()]) {
+      if (!mayRead(ferret)) continue;
+      const ended = new Set<NamedProcess>();
+      for (const each of programs) if ((await startOf(each.pid)) !== each.start) ended.add(each);
+      // Read again: a look that ended meanwhile may have added some.
+      const live = (this.#outside.get(ferret) ?? []).filter(each => !ended.has(each));
+      if (live.length === 0) this.#outside.delete(ferret);
+      else {
+        this.#outside.set(ferret, live);
+        said.push({ ferret, programs: live.length });
+      }
+    }
+    return said;
   }
 }
 
@@ -359,10 +405,14 @@ export function strayPaneFinding(
   };
 }
 
-/**
- * The words that go with a stray pane (the page line is NOT built: it would be a contract change, and it is on the after-list).
- * The daemon log carries them once; the doctor names the ferret.
- */
+/** What Ferret limits and `fy daemon status` say of programs that run outside their ferret's limit. */
+export function outsideSentence(name: string, programs: number): string {
+  return programs === 1
+    ? `1 program of ${name} runs outside its memory limit. Restart that ferret; if it runs on by itself, it stays named here.`
+    : `${String(programs)} programs of ${name} run outside their memory limit. Restart that ferret; those that run on by themselves stay named here.`;
+}
+
+/** The words that go with a stray pane: the daemon log carries them once; the doctor names the ferret. */
 export function strayPaneSentence(name: string, reason: string): string {
   return `ferret ${name} runs without its memory limit (tmux moved its pane out of its group and it could not be put back: ${reason}); restart it`;
 }

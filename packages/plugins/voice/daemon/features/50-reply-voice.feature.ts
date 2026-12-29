@@ -17,6 +17,7 @@ export default {
     const host = built(f.late.host, 'voice host');
     const native = built(f.late.native, 'native parts');
     // The reply voice (Kokoro): installed apart from speech, with its own native child so listening never waits.
+    const stay = built(f.late.stay, 'stay rule');
     const replyLog = kernel.log.child('reply');
     const reply = new ReplyVoiceEngine({
       http: { request: async (url, init) => await kernel.fetch.request(url, init) },
@@ -28,8 +29,11 @@ export default {
         REPLY_DIR,
       ),
       clock: kernel.clock,
+      idle: () => stay.idle(),
       machine: () => kernel.identity.daemonName,
-      native: { ...native, threads: () => replyNativeThreads(kernel.hostFacts.cpus) },
+      // Read at each line: a change in Settings is heard from the next sentence, and the file's absence or the key's is 1.0.
+      speed: () => (kernel.config.file(VOICE_CONFIG) ?? DEFAULT_VOICE_CONFIG).replyVoice.speed ?? 1,
+      native: { ...native, threads: () => replyNativeThreads(kernel.hostFacts.cpus, process.arch) },
       start: () => host.channel('reply', 'reply voice') as ReplyThread,
       log: {
         info: (message, fields) => replyLog.info(message, fields),
@@ -37,6 +41,7 @@ export default {
       },
     });
     kernel.lifecycle.onStop(() => void reply.unload('stopping'));
+    stay.add(reply);
 
     // ElevenLabs, the optional reply voice: spent through the same outbound holder as the other keys, counted per character.
     const elevenlabsLog = kernel.log.child('elevenlabs');

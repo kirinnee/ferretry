@@ -48,6 +48,14 @@ codex: # what Codex is given, the same shape without tiers
   only for now: no preset or picker reads them until the harness plugins land. Registry that only have a newer
   half: `google-gemini` (`gemini:`, `opencode:`), `github-copilot` (`copilot:`), `kiro` (`kiro:`, only `auto`: Kiro's own list needs a sign-in), `xai` and
   `mistral` (`opencode:`).
+- **The `fable` slot is read, not written.** Claude Code asks for `fable` under Claude's own name unless
+  `ANTHROPIC_DEFAULT_FABLE_MODEL` says otherwise, so a login on a list that is not Claude's pins it: to the list's own
+  Fable when it holds one (the first model that is a Claude Fable by its name, as OpenRouter and Vercel list one), else to the
+  model of its `opus` tier, else its `sonnet` one, unless that is itself a Claude name: then no line is written, as before,
+  because Opus is never given in silence. The catalog file names no `fable` tier, so an older version reads the same
+  file. Claude's own key and the three clouds that serve it get no line. A person's own `fable` always wins; their own `opus`
+  moves `fable` only where `fable` is the opus model. A list from the net (or a person's own file) that is older than the
+  program names no Fable, so there no line is written, as before, until a list with it is read.
 - Every id in a catalog was read on the provider's own documentation or on models.dev **the day `verified:`
   says**; an id nobody could confirm is left out, never guessed. Each catalog's `docs:` is its source.
 - **Context windows.** `context:` is the model's FULL window in tokens and the one place a listed number is written. Every
@@ -249,12 +257,11 @@ tier pins move with it.
 from the built-in catalogs until it has read the published one again; with no network it stays on them.
 
 **When it checks.** At boot, and then every hour (Logins' `logins.catalog-check` job, which replaced the lazy six-hour
-check a read of the catalogs used to start). `fy models refresh` checks now. A check is plain GETs with no credential and
+check a read of the catalogs used to start). `fy login models refresh` checks now. A check is plain GETs with no credential and
 no inference.
 
 **Precedence.** `config/models/<id>.yaml` > the published catalog > the built-in one, per id.
-`fy models list` shows which is in effect for each, and `fy models list --login <id>` the one a login
-reads.
+`fy login models list` shows which is in effect for each model, and the one a login reads is the one it shows.
 
 **Switches.** `FY_MODEL_CATALOG=off` follows no published catalog; `FY_MODEL_CATALOG_ORIGIN=<origin>`
 reads it from another origin (a self-hosted app built from this repository). Every test tier runs with
@@ -270,7 +277,7 @@ daemon and makes it exit once the test process is gone, even if that process was
 2. `bun test packages/fleet/tests/unit/models.test.ts` — every preset must still have a catalog with
    models, exactly one default per CLI, and tier pins that name its models.
 3. Merge to `main`. The Pages deploy publishes the new version within minutes; each daemon takes it at
-   its next check (at most an hour, or now with `fy models refresh`). The next release also builds it
+   its next check (at most an hour, or now with `fy login models refresh`). The next release also builds it
    in.
 
 ## The signed model feed
@@ -313,7 +320,7 @@ The three environments (`model-feed`, `model-feed-clock`, `pwa-deploy-try`) admi
 **Following.** The Feed plugin's kernel job reads `feed.json` at boot and every hour; Refresh joins the same read.
 A feed is taken only when a compiled public key signed exactly that document, its sequence is not lower than the one held, and
 it has not expired. Anything else keeps the feed already held and says why in one sentence ("model feed unverified: …; kept
-the list from 3 h ago"). `fy feed status` and `fy feed refresh` say the same, and **Settings › This machine › Updates & models**
+the list from 3 h ago"). `fy feed status` and `fy feed refresh` say the same, and **Settings › This machine › Model list**
 shows the last read, its age and that sentence beside a **Refresh** button. Refresh also checks the published catalog, and
 where the caller may configure the machine it reads each login's own keyed list again (the existing forced read).
 
@@ -432,7 +439,7 @@ exactly that, and a negotiated discount, a batch discount or a free tier is not 
 - id: claude-opus-5-6
   label: Opus 5.6
   price:
-    provider: anthropic # whose billing rules apply: anthropic | openai | deepseek | moonshot | zai | minimax | alibaba
+    provider: anthropic # whose billing rules apply: anthropic | openai | deepseek | moonshot | zai | minimax | alibaba | google | mistral | xai
     input: 4 # USD per million tokens, to six decimals
     output: 20
     cacheRead: 0.2
@@ -457,13 +464,18 @@ price:
 ```
 
 The live session cost (Usage, `GET /v1/usage/cost`) prices each call at its own tier. Insights prices a whole session, so it still uses the short
-rates and a long-context session is under-counted THERE (the catalog's `unverified:` says so). Not for Anthropic, whose cache writes are priced by lifetime.
+rates, so a finished session whose prompts could hold a long request is under-counted THERE (the catalog's `unverified:` says so) and
+says "at least": the row carries `costFloor: long_prompt` and a total that holds one is shown with `≥`. A price that changed while a
+session ran is the same: the lower price stands and the row says `price_changed`. Not for Anthropic, whose cache writes are priced by lifetime.
 
-**Every shipped model is priced**, or its catalog's `unverified:` says why not (`gpt-oss` on Ollama runs
-locally and has no per-token price; MiniMax-M2.7 is not on MiniMax's pricing page) —
-`packages/fleet/tests/unit/models-prices.test.ts` refuses a model that is neither. Every assumption a
-price makes is in `unverified:` too: a long-prompt tier priced at its lower rate, a cache write charged as
-input where a provider lists no cache-write price, a regional premium.
+**Every shipped model is priced, or says why not in one sentence.** A model with no list price carries `noPrice:` (a person reads it:
+`gpt-oss` on Ollama "runs on your own computer"; Kiro Auto "bills credits"; a Mistral `-latest` alias "moves to the newest model"),
+never both. Prices are read for ALL harness halves (`claude`, `codex`, `gemini`, `copilot`, `kiro`, `opencode`) and merged by model
+identity, the maker's catalog first, so the same model in a gateway's or Copilot's list is not priced twice. Claude ids spelled with a
+dot (`claude-opus-5.5`, GitHub Copilot's spelling) are aliases of the dashed id. `usage/tests/unit/analytics/default-models-priced-or-reasoned.test.ts`
+refuses a model that is neither. Every assumption a price makes is in `unverified:` too: a long-prompt tier priced at its lower rate,
+a cache write charged as input where a provider lists no cache-write price, an introductory price with an end date, a regional premium.
+Copilot bills premium requests, not tokens: its models show the maker's list price as a value ("worth $4.10 at list price").
 
 ### Why every session read "Unpriced" before this
 

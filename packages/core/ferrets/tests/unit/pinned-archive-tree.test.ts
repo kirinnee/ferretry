@@ -151,7 +151,7 @@ describe('the pinned-archive tree unpack any plugin can use', () => {
     });
     expect(await unpackPinnedArchive(w.kernel, options(w))).toEqual({
       installed: false,
-      sentence: 'Tool could not be installed.',
+      sentence: 'Tool could not be downloaded: its server was not reached. Check the connection and try again.',
     });
   });
 });

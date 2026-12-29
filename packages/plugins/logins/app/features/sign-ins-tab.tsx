@@ -8,11 +8,18 @@
  * changes the machine ends in a `ChangeApplyPanel`, so a caller that may not change it is told why before it clicks.
  */
 
-import { Loading } from '@ferretry/app/ui';
+import { Loading, WaitsForYourOk } from '@ferretry/app/ui';
 import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { keyRefused, LOGIN_METER_SLOT, type LoginView, planWarnings, WORKS_WITH_SLOT } from '../../contract/index.ts';
+import { useCallback, useEffect, useRef, useState, useContext } from 'react';
+import {
+  keyRefused,
+  LOGIN_METER_SLOT,
+  type LoginView,
+  MACHINE_LEFT_SLOT,
+  planWarnings,
+  WORKS_WITH_SLOT,
+} from '../../contract/index.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
 import { AccountStatus, ProviderQuota } from '../components/account-status.tsx';
 import { harnessName } from '../../contract/harness-words.ts';
@@ -49,7 +56,7 @@ import {
   RemoveZone,
   SignOutZone,
 } from './login-changes-panels.tsx';
-import { type LoginChanges, useLoginChanges } from '../lib/login-changes.ts';
+import { LoginAnswers, type LoginChanges, useLoginChanges } from '../lib/login-changes.ts';
 import { LocalModelsPanel } from './local-models-panel.tsx';
 import { environmentChip, LoginEnvironmentSection } from './login-environment.tsx';
 import { MissingKeyForms } from './missing-key-form.tsx';
@@ -639,6 +646,45 @@ function LoginRow({
   );
 }
 
+/** The tools whose own plugin says it draws something in Logins' machine-left slot, by key. */
+function useShownTools(): readonly [ReadonlySet<string>, (tool: string, shown: boolean) => void] {
+  const [tools, setTools] = useState<ReadonlySet<string>>(new Set());
+  const tell = useCallback((tool: string, shown: boolean): void => {
+    setTools(held => {
+      if (held.has(tool) === shown) return held;
+      const next = new Set(held);
+      if (shown) next.add(tool);
+      else next.delete(tool);
+      return next;
+    });
+  }, []);
+  return [tools, tell];
+}
+
+/** The group of the sign-ins the machine itself holds: drawn by their own plugins, and not there at all until one has something to say. */
+function MachineLeft({
+  daemon,
+  shown,
+  onShown,
+}: {
+  readonly daemon: string | undefined;
+  readonly shown: boolean;
+  readonly onShown: (tool: string, shown: boolean) => void;
+}) {
+  const usable = useSlotHasUsablePanels(daemon ?? '', MACHINE_LEFT_SLOT);
+  if (daemon === undefined || !usable) return null;
+  return (
+    <div className={shown ? 'fy-lg-group' : 'hidden'} data-logins-group="machine">
+      <h4 className="m-0 text-meta font-semibold uppercase tracking-wide text-muted">Whole machine</h4>
+      <ul className="fy-lg-cards">
+        <li className="min-w-0">
+          <PanelSlot daemon={daemon} slot={MACHINE_LEFT_SLOT} props={{ look: 'list', onShown }} />
+        </li>
+      </ul>
+    </div>
+  );
+}
+
 export interface SignInsTabProps {
   readonly client: LoginsClient;
   /** Supplied in tests. */
@@ -650,9 +696,17 @@ export interface SignInsTabProps {
 
 /** The tab, in the container its columns are measured against (the Settings panel's width, never the window's). */
 export function SignInsTab(props: SignInsTabProps) {
+  const [answers, setAnswers] = useState(0);
   return (
     <div className="fy-lg">
-      <SignInsBody {...props} />
+      <WaitsForYourOk
+        daemon={daemonOfClient(props.client)}
+        file="logins/"
+        onAnswered={() => setAnswers(count => count + 1)}
+      />
+      <LoginAnswers.Provider value={answers}>
+        <SignInsBody {...props} />
+      </LoginAnswers.Provider>
     </div>
   );
 }
@@ -661,6 +715,11 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
   // The logins whose page, or a box of whose card, is open now: a background read never takes one of them away.
   const holding = useRef<ReadonlySet<string>>(new Set());
   const [state, reload, settle] = useLoginReads(client, holding);
+  // What waited was answered in the Requests window: the logins are read again.
+  const answers = useContext(LoginAnswers);
+  useEffect(() => {
+    if (answers > 0) void reload();
+  }, [answers, reload]);
   const [adding, setAdding] = useState(false);
   // The page the address names, and the way the tab opens one: a link from another tab (Runtimes'
   // "Add a new login in Sign-ins", a runtime's login that needs sign-in) lands on the login's page.
@@ -676,6 +735,8 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
 
   /** The login last signed in from its card, said above the groups until another card's act starts. */
   const [signedIn, setSignedIn] = useState<string | null>(null);
+  // The sign-ins the machine itself holds whose own plugin draws a card here (Google Antigravity): counted like any other.
+  const [ofMachine, tellShown] = useShownTools();
 
   if (state.kind === 'loading') return <Loading kind="page" label="Reading the logins on this machine…" />;
   if (state.kind === 'failed')
@@ -735,7 +796,7 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
           That login is not on {list.machine} any more.
         </p>
       )}
-      {list.logins.length === 0 ? (
+      {list.logins.length === 0 && ofMachine.size === 0 ? (
         <div className="flex max-w-xl flex-col items-start gap-2 py-4" data-logins-empty="">
           <h3 className="m-0 text-row font-semibold text-fg">No logins on {list.machine}</h3>
           <p className="m-0 text-cell leading-base text-muted">
@@ -755,7 +816,7 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
             </div>
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
               <p className="m-0 text-cell text-muted">
-                {plural(list.logins.length, 'login')} on {list.machine}
+                {plural(list.logins.length + ofMachine.size, 'login')} on {list.machine}
               </p>
               <Button type="button" variant="primary" data-add-login="" onClick={() => setAdding(true)}>
                 Add a login
@@ -812,6 +873,7 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
           ) : null}
         </>
       )}
+      <MachineLeft daemon={daemonOfClient(client)} shown={ofMachine.size > 0} onShown={tellShown} />
     </section>
   );
 }

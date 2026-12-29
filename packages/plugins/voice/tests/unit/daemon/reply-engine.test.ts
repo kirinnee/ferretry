@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { REPLY_SPEAKER_ID, ReplyVoiceViewSchema, VoiceEngineError } from '../../../contract/index.ts';
 import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 import { REPLY_FILES, REPLY_ROLES, type ReplyFile } from '../../../daemon/lib/reply/catalog.ts';
-import { REPLY_IDLE_UNLOAD, ReplyVoiceEngine } from '../../../daemon/lib/reply/engine.ts';
+import { AFTER_CALL_UNLOAD, IDLE_UNLOAD } from '../../../daemon/lib/engine/stay.ts';
+import { ReplyVoiceEngine } from '../../../daemon/lib/reply/engine.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import type { EnginePathsPort, ReplyThread } from '../../../daemon/lib/engine/ports.ts';
 import type { ReplyCall } from '../../../daemon/lib/reply/protocol.ts';
@@ -110,7 +111,14 @@ class FakeThread implements ReplyThread {
 }
 
 function build(
-  options: { fetchStatus?: number; tamper?: boolean; freeDisk?: number; failSpeak?: boolean; failLoad?: boolean } = {},
+  options: {
+    fetchStatus?: number;
+    tamper?: boolean;
+    freeDisk?: number;
+    failSpeak?: boolean;
+    failLoad?: boolean;
+    speed?: () => number;
+  } = {},
 ) {
   const files = new Files();
   files.free = options.freeDisk;
@@ -128,6 +136,7 @@ function build(
     },
     files,
     machine: () => 'Studio Mac',
+    ...(options.speed === undefined ? {} : { speed: options.speed }),
     clock: {
       after: (delay, fn) => {
         const timer = { delay, fn, cancelled: false };
@@ -271,6 +280,46 @@ describe('the reply voice: use', () => {
     ]);
   });
 
+  test("the computer's voice speed rides each line, read at that line, and the install's own proof stays at 1.0", async () => {
+    let speed = 1.5;
+    const built = build({ speed: () => speed });
+    await built.engine.install();
+    await built.engine.settled();
+    // The install's proof line is spoken at 1.0 whatever the setting: its "× the time it lasts" is the voice's.
+    const proof = built.threads[0]?.requests.filter(request => request.kind === 'speak') ?? [];
+    expect(proof).toEqual([expect.objectContaining({ kind: 'speak' })]);
+    expect(proof[0]).not.toHaveProperty('speed');
+    await built.engine.speak('First.');
+    speed = 0.8; // changed in Settings: the next sentence, no restart
+    await built.engine.speak('Second.');
+    const speaks = built.threads.flatMap(thread => thread.requests).filter(request => request.kind === 'speak');
+    expect(speaks.slice(-2)).toEqual([
+      { kind: 'speak', text: 'First.', speaker: REPLY_SPEAKER_ID, stretch: 1.5 },
+      { kind: 'speak', text: 'Second.', speaker: REPLY_SPEAKER_ID, speed: 0.8 },
+    ]);
+    expect(built.threads.flatMap(thread => thread.requests).filter(request => request.kind === 'load')).toHaveLength(
+      built.threads.length,
+    ); // one load per thread: the speed never reloads the voice
+  });
+
+  test('a computer that cannot keep up speaks at the speed it can hold, and the view says which', async () => {
+    let speed = 4;
+    const built = build({ speed: () => speed });
+    await built.engine.install();
+    await built.engine.settled();
+    expect(await built.engine.view()).not.toHaveProperty('keepsUpTo'); // nothing measured yet
+    await built.engine.speak('First.'); // one second heard, 3 s of work: the fake is far too slow for four times
+    await built.engine.speak('Second.');
+    const speaks = built.threads.flatMap(thread => thread.requests).filter(request => request.kind === 'speak');
+    expect(speaks.slice(-2)).toEqual([
+      { kind: 'speak', text: 'First.', speaker: REPLY_SPEAKER_ID, stretch: 4 },
+      { kind: 'speak', text: 'Second.', speaker: REPLY_SPEAKER_ID, stretch: 1.1 },
+    ]);
+    expect((await built.engine.view()).keepsUpTo).toBe(1);
+    speed = 1;
+    expect(await built.engine.view()).not.toHaveProperty('keepsUpTo');
+  });
+
   test('a line the voice can say nothing of is no sound and one log line with a count and a reason, never the words', async () => {
     const { engine, logged, fields } = await ready();
     const made = await engine.speak('日本。');
@@ -303,11 +352,11 @@ describe('the reply voice: use', () => {
     const { engine, timers, threads } = await ready();
     await engine.speak('One.');
     const last = timers.filter(timer => !timer.cancelled).at(-1);
-    expect(last?.delay).toBe(REPLY_IDLE_UNLOAD);
+    expect(last?.delay).toBe(IDLE_UNLOAD);
     last?.fn();
     await Promise.resolve();
     expect(threads[1]?.terminated).toBe(true);
-    expect([threads[0]?.why, threads[1]?.why]).toEqual(['install', 'idle']);
+    expect([threads[0]?.why, threads[1]?.why]).toEqual(['tested', 'idle']);
     expect((await engine.view()).loaded).toBe(false);
     await engine.speak('Two.');
     expect(threads).toHaveLength(3);
@@ -328,7 +377,7 @@ describe('the reply voice: use', () => {
     expect(threads).toHaveLength(loadsBefore + 1);
     expect((await engine.view()).loaded).toBe(true);
     const armed = timers.filter(timer => !timer.cancelled);
-    expect(armed.map(timer => timer.delay)).toEqual([REPLY_IDLE_UNLOAD]);
+    expect(armed.map(timer => timer.delay)).toEqual([IDLE_UNLOAD]);
     armed[0]?.fn();
     await Promise.resolve();
     expect(threads.at(-1)?.terminated).toBe(true);
@@ -394,6 +443,23 @@ describe('the reply voice: use', () => {
     expect((await engine.view()).loaded).toBe(true);
   });
 
+  test('told that the last call has ended, it leaves in one minute; one that is held, or not loaded, starts no timer', async () => {
+    const { engine, timers, threads } = await ready();
+    const armed = () => timers.filter(timer => !timer.cancelled).map(timer => timer.delay);
+    engine.rest(AFTER_CALL_UNLOAD);
+    const release = engine.hold();
+    await engine.warm();
+    engine.rest(AFTER_CALL_UNLOAD);
+    expect(armed()).toEqual([]);
+    release();
+    engine.rest(AFTER_CALL_UNLOAD);
+    expect(armed()).toEqual([AFTER_CALL_UNLOAD]);
+    timers.at(-1)?.fn();
+    await Promise.resolve();
+    expect(threads.at(-1)).toMatchObject({ terminated: true, why: 'idle' });
+    expect((await engine.speak('Yes.')).samples.length).toBeGreaterThan(0);
+  });
+
   test('an open voice stream keeps the voice loaded: no idle timer runs while it holds, and the ten minutes start when it lets go', async () => {
     const { engine, timers, threads } = await ready();
     const release = engine.hold();
@@ -408,7 +474,7 @@ describe('the reply voice: use', () => {
     release();
     const armed = timers.filter(timer => !timer.cancelled);
     expect(armed).toHaveLength(1);
-    expect(armed[0]?.delay).toBe(REPLY_IDLE_UNLOAD);
+    expect(armed[0]?.delay).toBe(IDLE_UNLOAD);
     armed[0]?.fn();
     await Promise.resolve();
     expect(threads[1]?.terminated).toBe(true);
@@ -692,7 +758,7 @@ describe('the reply voice: a load that is overtaken', () => {
     await flush();
     await engine.unload();
     const limit = timers.filter(timer => !timer.cancelled).at(-1);
-    expect(limit?.delay).toBeLessThan(REPLY_IDLE_UNLOAD);
+    expect(limit?.delay).toBeLessThan(IDLE_UNLOAD);
     delete hold.gate;
     const second = engine.speak('Two.');
     await flush();

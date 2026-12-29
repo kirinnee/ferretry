@@ -1,6 +1,8 @@
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { route } from '@ferretry/kernel/manifest';
 import {
+  FERRET_PROJECT_ROUTE,
+  LINK_NAMES_ROUTE,
   FERRET_PULL_ROUTE,
   FERRET_PULL_ROUTE_OPTIONS,
   PULLS_AUDIT,
@@ -41,6 +43,15 @@ export const PULLS_ROUTES = [
     audit: PULLS_AUDIT_SKIP.read,
     guard: PULLS_GUARD,
   }),
+  // Titles strangers wrote, for the person's own screen: no ferret asks for them here.
+  route(LINK_NAMES_ROUTE, {
+    minimum: 'operator',
+    caller: 'person',
+    capability: PULLS_CAPS.read,
+    noStore: true,
+    audit: PULLS_AUDIT_SKIP.read,
+    guard: PULLS_GUARD,
+  }),
   route('PATCH /v1/pulls/watch/:project', {
     minimum: 'operator',
     caller: 'person',
@@ -56,7 +67,9 @@ export const PULLS_ROUTES = [
     capability: PULLS_CAPS.read,
     noStore: true,
     audit: { skip: 'a read of CI run names, statuses and times for a project repository' },
-    guard: { none: 'run, job and step names, statuses and times only; no pane, page or vault text' },
+    guard: {
+      none: 'run, job and step names, masked through kernel.redaction (a step without a name is called by its command), statuses and times; no pane or page text',
+    },
   }),
   route('GET /v1/pulls/:project/:repo/runs/:runId', {
     minimum: 'operator',
@@ -64,7 +77,9 @@ export const PULLS_ROUTES = [
     capability: PULLS_CAPS.read,
     noStore: true,
     audit: { skip: 'a read of one CI run’s job and step names, statuses and times' },
-    guard: { none: 'job and step names, statuses and times only; no pane, page or vault text' },
+    guard: {
+      none: 'job and step names, masked through kernel.redaction (a step without a name is called by its command), statuses and times; no pane or page text',
+    },
   }),
   // P4: one job's log. Build output is private (it can name anything), so: person only, read on demand, never stored on disk.
   route('GET /v1/pulls/:project/:repo/jobs/:jobId/log', {
@@ -74,7 +89,7 @@ export const PULLS_ROUTES = [
     noStore: true,
     audit: { skip: "a read of one job's log from a repository the project holds; nothing is changed" },
     guard: {
-      none: 'build output text of a repository the project holds, colours and timestamps removed; no pane, page or vault text, and no token',
+      none: 'build output of a repository the project holds, all of it and the step names masked through kernel.redaction before it is cut; a masker that fails refuses it; no pane or page text, and no token',
     },
   }),
   // G3 U5: the latest PR of each head branch, any state (ids, states, times, a commit id and a CI word; no text).
@@ -128,6 +143,11 @@ export const PULLS_ROUTES = [
     guard: { none: 'the id of a Board task and the callsign of the ferret holding it; no issue text and no token' },
     idempotent: { via: 'kernel', reconcile: 'GET /v1/pulls/:project/:repo/issues/:number' },
   }),
+  // A comment on an issue, AS THE PERSON: every rule of a comment on a pull request; an unsure one is looked up on the issue.
+  route('POST /v1/pulls/:project/:repo/issues/:number/comment', {
+    ...POST_ROUTE,
+    idempotent: { via: 'kernel', reconcile: 'GET /v1/pulls/:project/:repo/issues/:number' },
+  }),
   // E6 · review threads of one PR (GraphQL; read when a PR page opens). Private code and strangers' text: not stored.
   route('GET /v1/pulls/:project/:repo/:number/threads', {
     minimum: 'operator',
@@ -159,14 +179,16 @@ export const PULLS_ROUTES = [
       none: 'file paths, counts and diff text of a repository the project holds; no pane, page or vault text',
     },
   }),
-  // P13: one Markdown file of the PR at its base or head commit (private code, never cached by anything shared).
+  // P13: one Markdown file or picture of the PR at its base or head commit (private code, never cached by anything shared).
   route('GET /v1/pulls/:project/:repo/:number/content', {
     minimum: 'operator',
     caller: 'person',
     capability: PULLS_CAPS.read,
     noStore: true,
-    audit: { skip: "a read of one Markdown file of a pull request's repository; nothing is changed" },
-    guard: { none: 'the text of one Markdown file of a repository the project holds; no pane, page or vault text' },
+    audit: { skip: "a read of one Markdown file or picture of a pull request's repository; nothing is changed" },
+    guard: {
+      none: 'the text of one Markdown file, or one picture, of a repository the project holds; no pane, page or vault text',
+    },
   }),
   // E7: posts to GitHub AS THE PERSON (their connected account). Person only: a ferret is refused `owner_only`.
   // Each records its own audit line through Gate (ids only, never the body), so the declarative record is skipped.
@@ -203,6 +225,17 @@ export const PULLS_ROUTES = [
       none: 'whether a merge queue exists, a queue spot and a review decision of one pull request; never a token',
     },
   }),
+  // What a merge box in a chat or on the agenda draws. Every read of it asks GitHub anew.
+  route('GET /v1/pulls/:project/:repo/:number/merge-box', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: PULLS_CAPS.read,
+    noStore: true,
+    audit: PULLS_AUDIT_SKIP.read,
+    guard: {
+      none: 'a pull request’s title, branches, author, sizes and check counts, and the login a merge goes out as; never a token',
+    },
+  }),
   route('GET /v1/pulls/:project/:repo/:number/poster', {
     minimum: 'operator',
     caller: 'person',
@@ -223,6 +256,7 @@ export const PULLS_ROUTES = [
     guard: { none: 'ferret ids and callsigns of a project, and one branch name; no ferret text, no token' },
   }),
   route(FERRET_PULL_ROUTE, FERRET_PULL_ROUTE_OPTIONS), // P12: a ferret's own PR and CI
+  route(FERRET_PROJECT_ROUTE, FERRET_PULL_ROUTE_OPTIONS), // and its own project's repositories
   // P16: instant updates; the last is the one public-door route
   route('GET /v1/pulls/webhook', WEBHOOK_READ_OPTIONS),
   route('PUT /v1/pulls/webhook/:project/:repo', {

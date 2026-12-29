@@ -1,8 +1,9 @@
 import { type FerretId, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { type ConversationApi, parseHandoffPointer } from '@ferretry/plugin-conversation/contract';
-import type { Task } from '../../contract/index.ts';
+import { formatTaskRef, type Task } from '../../contract/index.ts';
 import { ownerWordsMatch } from '../lib/board/index.ts';
 import type { OwnerAnswers } from './owner-answers.ts';
+import type { LedgerSend } from './owner-sent.ts';
 
 type Ledger = Pick<ConversationApi, 'sends' | 'ownerWords'>;
 type Sent = Awaited<ReturnType<ConversationApi['sends']>>['sends'][number];
@@ -10,15 +11,18 @@ type Sent = Awaited<ReturnType<ConversationApi['sends']>>['sends'][number];
 /** The most pages of a ferret's send ledger that are read. */
 const MAX_PAGES = 50;
 
+/** Whether the LEDGER names a person as the sender: a send id is a name the sender chose, and says nothing of who that was. */
+const byPerson = (sent: Sent): boolean =>
+  (sent.senderKind ?? 'human') === 'human' &&
+  sent.from === undefined &&
+  (sent.by === undefined || sent.by.kind === 'owner');
+
 /**
  * A message the owner wrote himself. Not his: what the ledger says another sent, one of the Board's (their send ids start with
  * `board`, `work-next:` or `work-lead:`), and what Asks delivers in his name (`deliver:`, `tell:`): the title and the questions in those are the ferret's words.
  */
 const isHis = (sent: Sent): boolean =>
-  (sent.senderKind ?? 'human') === 'human' &&
-  sent.from === undefined &&
-  (sent.by === undefined || sent.by.kind === 'owner') &&
-  !/^(?:board|work-next:|work-lead:|deliver:|tell:)/u.test(sent.sendId);
+  byPerson(sent) && !/^(?:board|work-next:|work-lead:|deliver:|tell:)/u.test(sent.sendId);
 
 const folded = (text: string): string => text.replace(/\s+/gu, ' ').trim();
 /** A chat message about agenda items names them in front, by titles a ferret wrote: `[re ^A5 «title»] his words`. */
@@ -63,6 +67,39 @@ export class ConversationLedger {
     );
   }
 
+  /** Every message the ledger holds of this ferret, with who sent it. None while Conversation is off. */
+  async all(ferret: string): Promise<readonly LedgerSend[]> {
+    const conversation = this.conversation();
+    if (conversation === undefined) return [];
+    return (await this.sends(conversation, FerretIdSchema.parse(ferret))).map(sent => ({
+      sendId: sent.sendId,
+      message: withoutTitles(sent.message),
+      at: sent.acceptedAt,
+      byPerson: byPerson(sent),
+      byOwner: isHis(sent),
+    }));
+  }
+
+  /** Every text of the owner's the records name, the message the ferret was started with among them. None when they cannot be read. */
+  async written(ferret: string): Promise<readonly string[]> {
+    const said = await this.conversation()?.ownerWords(FerretIdSchema.parse(ferret));
+    return said?.ok === true ? said.value.words.map(withoutTitles) : [];
+  }
+
+  /** What he wrote to this ferret after a moment, oldest first, without the titles in front. Throws when it cannot be read. */
+  async writtenSince(
+    ferret: string,
+    since: string,
+  ): Promise<readonly { readonly text: string; readonly at: string }[]> {
+    const conversation = this.conversation();
+    if (conversation === undefined) return [];
+    const sends = await this.sends(conversation, FerretIdSchema.parse(ferret));
+    return sends
+      .filter(sent => isHis(sent) && Date.parse(sent.acceptedAt) > Date.parse(since))
+      .toSorted((one, other) => Date.parse(one.acceptedAt) - Date.parse(other.acceptedAt))
+      .map(sent => ({ text: withoutTitles(sent.message), at: sent.acceptedAt }));
+  }
+
   /** Whether he wrote to this ferret since a moment. Throws when it cannot be read. */
   async wroteSince(ferret: string, since: string): Promise<boolean> {
     const conversation = this.conversation();
@@ -78,6 +115,19 @@ export class ConversationLedger {
    * `from`: only what he wrote from then on. Throws when it cannot be read: that is no "he said nothing".
    */
   async ownerOn(ferret: string, task: Task, from?: string): Promise<readonly string[]> {
+    const { later, asked, answered } = await this.read(ferret, task, from);
+    return [...new Set([...[...later, ...asked].map(withoutTitles), ...answered])];
+  }
+
+  /** The same, without what he wrote later about something else: a later message counts when the task was made from it, or when it names the task. */
+  async ownerFor(ferret: string, task: Task): Promise<readonly string[]> {
+    const { later, asked, answered } = await this.read(ferret, task);
+    const names = new RegExp(`${formatTaskRef(task)}(?!\\d)`, 'iu');
+    const its = later.map(withoutTitles).filter(each => names.test(each) || ownerWordsMatch(task.ask.text, [each]));
+    return [...new Set([...its, ...asked.map(withoutTitles), ...answered])];
+  }
+
+  private async read(ferret: string, task: Task, from?: string) {
     const id = FerretIdSchema.parse(ferret);
     const conversation = this.conversation();
     if (conversation === undefined) throw new Error('Conversation is off, so what the owner said cannot be read');
@@ -104,6 +154,6 @@ export class ConversationLedger {
     const asked = (from === undefined ? words : []).filter(
       each => (standsIn(each, his) || !standsIn(each, others)) && ownerWordsMatch(task.ask.text, [each]),
     );
-    return [...new Set([...[...later, ...asked].map(withoutTitles), ...answered])];
+    return { later, asked, answered };
   }
 }

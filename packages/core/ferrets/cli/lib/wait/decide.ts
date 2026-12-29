@@ -1,4 +1,4 @@
-import type { FerretSummary, FyEvent } from '../../../contract/index.ts';
+import { type FerretSummary, type FyEvent, isOpenWait } from '../../../contract/index.ts';
 
 /**
  * What `fy wait` decides on every poll, as a pure function of the ferret's summary (today's `reads/wait.ts`, over
@@ -67,6 +67,8 @@ export type WaitOutcome =
   | { readonly kind: 'ended'; readonly state: string; readonly marker?: string }
   /** The ferret asked for a person and cannot go on without an answer. */
   | { readonly kind: 'needs-human'; readonly state: string; readonly request: string }
+  /** A helper's turn ended without `signal done` (the daemon's one judge, asked once and answered by a second end). Not stopped. */
+  | { readonly kind: 'over'; readonly name: string; readonly lastWords?: string }
   /** The caller's deadline passed while the ferret was still going. */
   | { readonly kind: 'timed-out'; readonly state?: string }
   /** The daemon connection failed, independently of what state the ferret may be in. */
@@ -95,6 +97,9 @@ export function waitExitCode(outcome: EndedWait): number {
     // v4's code for a ferret that needs a person: a script branches on it to answer, not to retry.
     case 'needs-human':
       return 3;
+    // The helper's turn is over and it never said done: a lead decides (`fy send`, `fy stop`), a script does not retry.
+    case 'over':
+      return 4;
     // What timeout(1) uses.
     case 'timed-out':
       return 124;
@@ -116,6 +121,9 @@ const declaredWaitNote = (ferret: FerretSummary): string => {
   // Still `starting` with a wait: it is in the machine's start line, not parked by anything it declared.
   if (ferret.state === 'starting' && wait?.condition !== undefined)
     return `the ferret is in line (${wait.condition}); this keeps waiting until it starts and finishes`;
+  // A helper's wait that names nothing ends this one: said beforehand, so the end does not come as a surprise.
+  if (wait !== undefined && ferret.parent !== undefined && ferret.mode === 'auto' && isOpenWait(wait, ferret.parent))
+    return 'the ferret waits and does not say for what; unless something of its own still runs, this ends in some seconds with its last words';
   const on = wait?.condition === undefined ? '' : ` on ${wait.condition}`;
   const until = wait?.until === undefined ? ' (open-ended)' : ` until ${wait.until}`;
   return `the ferret declared a wait${on}${until}; the daemon will wake it, so this keeps waiting`;
@@ -182,6 +190,8 @@ export function renderWaitOutcome(outcome: EndedWait): string | undefined {
         : `the ferret is ${outcome.state} and ${outcome.marker} never appeared`;
     case 'needs-human':
       return `the ferret is asking for a person: ${outcome.request}`;
+    case 'over':
+      return `${outcome.name}’s turn ended without done.${outcome.lastWords === undefined ? '' : ` Its last words: ${outcome.lastWords}`}`;
     case 'timed-out':
       return outcome.state === undefined
         ? 'timed out before the daemon returned a ferret'

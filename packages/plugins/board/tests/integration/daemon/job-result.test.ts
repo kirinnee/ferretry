@@ -20,6 +20,7 @@ const gitSaying =
     if (args.includes('--is-inside-work-tree')) return said('true\n');
     if (args.includes('--show-prefix')) return said('\n');
     if (args.includes('status')) return said(uncommitted.map(path => ` M ${path}\0`).join(''));
+    if (args.includes('--diff-filter=D')) return said('');
     if (args.includes('-g') && committed)
       return said(`${'c'.repeat(40)}\0HEAD@{4102444800}\0commit: the change\0${'4102444800'}\n`);
     if (args.includes('-g')) return said(`${'a'.repeat(40)}\0HEAD@{1000}\0commit: long ago\0${'1000'}\n`);
@@ -299,6 +300,24 @@ describe('a tiny job', () => {
     await w.sweep();
     expect(w.items()).toHaveLength(0);
     await w.host.stop();
+  });
+
+  test('it waits for a slot when the Board starts, and he has the result: it ends all the same, one on its way to a plan does not', async () => {
+    for (const [resumeTo, stands] of [
+      ['work', 'done'],
+      ['spec', 'stalled'],
+    ] as const) {
+      const w = await world('make', 'tiny', [], true);
+      await w.raisesItself();
+      await w.store.write(w.id as never, async current => {
+        const task = current as { readonly work: object };
+        return { task: { ...task, work: { ...task.work, stage: 'stalled', resumeTo } } as never, result: undefined };
+      });
+      // No turn of it ends any more: the look after the start finds it.
+      await w.quiet();
+      expect(await w.stageNow()).toBe(stands);
+      await w.host.stop();
+    }
   });
 
   test('with Loops switched off nothing can watch it: it ends by itself just the same', async () => {

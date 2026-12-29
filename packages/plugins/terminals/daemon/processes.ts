@@ -27,7 +27,14 @@ import {
   SysfsDiskScheduler,
   unmeasuredHostFacts,
 } from './adapters/cgroups/index.ts';
-import { hostNamedEnvironment, hostPid, hostPlatform, hostUid } from './adapters/host/fs.ts';
+import {
+  hostNamedEnvironment,
+  hostPid,
+  hostPlatform,
+  hostRuntimeDirectory,
+  hostUid,
+  raiseEndNumber,
+} from './adapters/host/fs.ts';
 import { TmuxPaneObserver } from './adapters/session/attach/index.ts';
 import {
   HarnessProcessProvenance,
@@ -40,6 +47,7 @@ import { processTreeFor } from './adapters/session/processes/process-tree.ts';
 import {
   type CgroupHostFacts,
   CgroupLaunchPlanner,
+  EndOrder,
   EnforcementRuntime,
   FerretLocks,
   FleetMemoryWatcher,
@@ -49,6 +57,7 @@ import {
   LIMITS_TICK_MS,
   PanePlacementGuard,
   sliceInCommand,
+  outsideSentence,
   runningStrays,
   StrayPanes,
   strayPaneFinding,
@@ -60,6 +69,8 @@ import {
   guardAwaiting,
   placementSentence,
   probeEnforcement,
+  raiseRunningFerrets,
+  resolveFleetExemption,
   type SessionSpawnFactsPort,
   TmuxServerPlacement,
   type TmuxServerPlacementOutcome,
@@ -152,6 +163,8 @@ interface LaunchLimits {
   command(ferret: string, command: readonly string[], kind?: LaunchKind): Promise<readonly string[]>;
   /** The shared agent browser's argv (Browsers): one bounded slice. */
   browserCommand(command: readonly string[]): Promise<readonly string[]>;
+  /** The shell of a terminal a person opened: as it is, after the ferrets in the end order. */
+  personCommand(command: readonly string[]): Promise<readonly string[]>;
 }
 
 export interface Processes {
@@ -263,25 +276,24 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       sessions: spawnFacts,
       enforcement,
       nonce,
+      endOrder: new EndOrder({ platform: host.platform, commands, now: nowMs }),
       managerEnvironment: () => hostNamedEnvironment(MANAGER_ENVIRONMENT_NAMES),
       // A ferret that had to start unconfined says so in the daemon log, not only in the status.
       warn: message => log.warn(message),
     });
+    const ledger = new RunnerCgroupPaneLedger(
+      {
+        live: async () =>
+          (await deps.ferrets.list()).filter(ferret => ferret.state !== 'stopped').map(ferret => ferret.id),
+        paneOf: deps.paneOf,
+      },
+      observer,
+    );
     const watcher = new FleetMemoryWatcher({
       fleet: new CgroupFleetMemory(host, undefined, undefined, undefined, async () =>
         (await deps.ferrets.list()).filter(ferret => ferret.state !== 'stopped').map(ferret => ferret.id),
       ),
-      memory: new PaneSessionMemory(
-        new RunnerCgroupPaneLedger(
-          {
-            live: async () =>
-              (await deps.ferrets.list()).filter(ferret => ferret.state !== 'stopped').map(ferret => ferret.id),
-            paneOf: deps.paneOf,
-          },
-          observer,
-        ),
-        tree,
-      ),
+      memory: new PaneSessionMemory(ledger, tree),
       notes: {
         // A ferret slowed or killed for memory is said in the daemon log (its journal is Ferrets').
         note: async (sessionId, kind) =>
@@ -312,10 +324,7 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       })
       .catch(() => undefined);
     const reaper = new SliceReaper({
-      slices: new HostLeftoverSlices(
-        host,
-        hostNamedEnvironment(['XDG_RUNTIME_DIR']).XDG_RUNTIME_DIR ?? `/run/user/${hostUid}`,
-      ),
+      slices: new HostLeftoverSlices(host, hostRuntimeDirectory()),
       commands,
       ended: async () =>
         new Set((await deps.ferrets.list()).filter(ferret => ferret.state === 'stopped').map(ferret => ferret.id)),
@@ -324,7 +333,7 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       now: nowMs,
       warn: message => log.warn(message),
     });
-    return { host, planner, watcher, service, reaper, enforcement };
+    return { host, planner, watcher, service, reaper, enforcement, ledger };
   });
   // The kernel's own counters are read on THIS timer only — never per request.
   kernel.jobs.add({
@@ -336,6 +345,28 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       if (!resolved.enabled) return;
       if (host.platform === 'darwin') await watcher.tickWatch(resolved);
       else if (host.platform === 'linux' && host.unifiedHierarchy) await watcher.tickLinux();
+    },
+  });
+
+  // Ferrets that ran before this daemon get their place in the end order once, with limits on or off (`end-first.ts`).
+  let raised = false;
+  kernel.jobs.add({
+    id: 'ferret-end-order',
+    schedule: { every: milliseconds(LIMITS_TICK_MS) },
+    run: async () => {
+      if (raised) return;
+      const { host, ledger } = await built;
+      raised =
+        host.platform !== 'linux' ||
+        (await raiseRunningFerrets({
+          panes: async () => await ledger.live(),
+          exempt: async ferret => (await resolveFleetExemption(ferret, spawnFacts)) === 'exempt',
+          under: async pid => {
+            const read = await tree.tree(pid);
+            return read.kind === 'read' ? read.rows.map(row => row.pid) : [];
+          },
+          raise: raiseEndNumber,
+        }));
     },
   });
 
@@ -395,11 +426,12 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
 
   // ─── a pane tmux took out of its ferret's group ───────────────────────────────────────────────────────────────────
   const strays = new StrayPanes();
+  const paneProcesses = new ProcPaneProcesses();
   const paneGuard = measured.then(host =>
     host.platform === 'linux' && host.unifiedHierarchy
       ? new PanePlacementGuard({
           placement: new ProcCgroupPlacements(),
-          processes: new ProcPaneProcesses(),
+          processes: paneProcesses,
           commands,
           busAddress: () => busAddressOf(hostNamedEnvironment(MANAGER_ENVIRONMENT_NAMES)),
           nonce,
@@ -431,7 +463,10 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
           `the pane of ferret ${await callsign(ferret)} was moved out of its group by tmux; put back in ${outcome.scope}`,
           { ferret },
         );
-        if (outcome.left !== undefined) log.warn(`ferret ${await callsign(ferret)}: ${outcome.left}`, { ferret });
+        if (outcome.left !== undefined) {
+          strays.noteOutside(ferret, outcome.left.programs);
+          log.warn(`ferret ${await callsign(ferret)}: ${outcome.left.line}`, { ferret });
+        }
         return outcome.scope;
       } else strays.clear(ferret);
     } catch {
@@ -478,12 +513,12 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
         {
           view: async mayRead => {
             const view = await (await built).service.view(mayRead);
-            return deps.limits === undefined
-              ? {
-                  ...view,
-                  warnings: [...view.warnings, 'Ferrets does not provide effective limits; using built-in defaults.'],
-                }
-              : view;
+            const outside = await strays.outside(async pid => (await paneProcesses.identity(pid))?.start, mayRead);
+            const warnings = [...view.warnings];
+            for (const each of outside) warnings.push(outsideSentence(await callsign(each.ferret), each.programs));
+            if (deps.limits === undefined)
+              warnings.push('Ferrets does not provide effective limits; using built-in defaults.');
+            return { ...view, warnings };
           },
         },
         deps.ferrets,
@@ -492,6 +527,7 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
     limits: {
       command: async (ferret, command, kind) => await (await built).planner.command(ferret, command, kind),
       browserCommand: async command => await (await built).planner.browserCommand(command),
+      personCommand: async command => await (await built).planner.personCommand(command),
     },
     look,
   };

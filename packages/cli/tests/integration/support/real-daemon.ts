@@ -1,10 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FerretRecordSchema } from '../../../../core/ferrets/contract/ids.ts';
 import { FerretTokensSchema } from '../../../../core/ferrets/contract/state.ts';
 import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
+import { DAEMON_RUNTIME_TUNING } from '../../../src/lib/daemon/runtime-tuning.ts';
 
 /**
  * A REAL 5.0 daemon for a CLI test: the production `fyd` (every real plugin, the real route spine, grants and Asks engine)
@@ -20,6 +21,8 @@ import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
 const ROOT = join(import.meta.dir, '../../../../..');
 const FYD = join(ROOT, 'packages/core/kernel/host/fyd.ts');
 const FY = join(ROOT, 'packages/cli/bin/fy.ts');
+/** The real `fy`, as a command. */
+export const FY_COMMAND: readonly string[] = [process.execPath, FY];
 const STAMP = '2026-11-13T00:00:00.000Z';
 const READY_MS = 90_000;
 
@@ -34,7 +37,7 @@ export interface SeededFerret {
   readonly folder?: string;
 }
 
-interface RanFy {
+export interface RanFy {
   readonly code: number;
   readonly out: string;
   readonly err: string;
@@ -44,6 +47,8 @@ interface RanFy {
 
 export interface RealDaemon {
   readonly home: string;
+  /** The last lines of the daemon's log that warn, for the message of a row that fails. */
+  warnings(): Promise<string>;
   /** Stops the daemon and removes its home. */
   dispose(): Promise<void>;
   /** One owner request to the daemon's HTTP API (the admin bearer from the home's own token file), for what the CLI does not say. */
@@ -56,36 +61,61 @@ export interface RealDaemon {
   /** The bearer a seeded ferret presents, for a raw request the CLI would refuse before sending (a fake value, this home only). */
   tokenOf(ferret: string): string;
   /** Runs `fy <args>` as a ferret (`actor` is its id) or as the owner (`'owner'`). */
-  fy(actor: string, args: readonly string[]): Promise<RanFy>;
+  fy(actor: string, args: readonly string[], folder?: string): Promise<RanFy>;
+  /** Runs any program as it runs in that ferret's terminal, with `env` beside what the ferret has. */
+  run(actor: string, cmd: readonly string[], folder: string, env?: Readonly<Record<string, string>>): Promise<RanFy>;
 }
 
 /**
  * @param seed files (path under FY_HOME → text) written before the first boot: the state a ferret with no live agent cannot
  *   be made to produce (a message the owner sent it, which a daemon without a pane refuses to take).
  * @param options.workOn start with Board and Agenda on (`config/plugins.yaml` `work: on`, which is off by default).
+ * @param options.newHome leave the home folder MISSING, so the daemon makes it NEW (a first boot, which writes
+ *   `config/plugins.yaml` with `work: on`); every other start here is a home that already exists. No ferrets, no seed.
  * @param options.restartable run the daemon as a detached process of its own (not a child of this test), the way a
  *   service manager runs it, and let `fy daemon restart` start it again from `FY_DAEMON_BIN`: what a verb that restarts
  *   the daemon needs. `fy` then finds the daemon by its run record, so a restart on another port is followed.
+ * @param options.programs programs of a test's own (name → script), first on the `PATH` of the daemon and of every `fy`.
+ * @param options.background the background jobs run from the start, not an hour later.
  * @param options.preload a module the daemon process loads first (`bun --preload`): a test's seam at the process boundary.
  */
 export async function bootRealDaemon(
   ferrets: readonly SeededFerret[],
   seed: Readonly<Record<string, string>> = {},
-  options: { readonly preload?: string; readonly workOn?: boolean | string; readonly restartable?: boolean } = {},
+  options: {
+    readonly preload?: string;
+    readonly workOn?: boolean | string;
+    readonly restartable?: boolean;
+    readonly programs?: Readonly<Record<string, string>>;
+    readonly background?: boolean;
+    readonly newHome?: boolean;
+  } = {},
 ): Promise<RealDaemon> {
-  const root = await mkdtemp(join(tmpdir(), 'fy-cli-real-'));
+  // Short: a Unix socket of the daemon (a project key's agent) lies below it, and its path holds 100 bytes.
+  const root = await mkdtemp(join(tmpdir(), 'fyr-'));
   const home = join(root, 'fy-home');
   const userHome = join(root, 'user-home');
   await mkdir(userHome, { recursive: true });
-  for (const path of ['config', 'state/ferrets']) await mkdir(join(home, path), { recursive: true });
-  await writeFile(
-    join(home, 'home.json'),
-    JSON.stringify({ format: 1, createdBy: 'cli-real-daemon', createdAt: STAMP }),
-  );
+  if (options.newHome === true && (ferrets.length > 0 || Object.keys(seed).length > 0))
+    throw new Error('a new home has no ferrets and no seed: they would be there before its first boot');
+  if (options.newHome !== true) {
+    for (const path of ['config', 'state/ferrets']) await mkdir(join(home, path), { recursive: true });
+    // As the kernel makes it: a folder others can change holds nothing for a ferret, and a test's umask makes one.
+    await chmod(join(home, 'state'), 0o700);
+    await writeFile(
+      join(home, 'home.json'),
+      JSON.stringify({ format: 1, createdBy: 'cli-real-daemon', createdAt: STAMP }),
+    );
+  }
   for (const [path, text] of Object.entries(seed)) {
     await mkdir(join(home, path, '..'), { recursive: true });
     await writeFile(join(home, path), text);
   }
+
+  const programs = Object.entries(options.programs ?? {});
+  const bin = join(root, 'programs');
+  if (programs.length > 0) await mkdir(bin);
+  for (const [name, script] of programs) await writeFile(join(bin, name), script, { mode: 0o755 });
 
   const tokens: Record<string, string> = {};
   for (const ferret of ferrets) {
@@ -112,22 +142,23 @@ export async function bootRealDaemon(
     await writeFile(join(home, 'state/ferrets', ferret.id, 'ferret.json'), JSON.stringify(record));
     tokens[ferret.id] = `fys_${randomBytes(32).toString('base64url')}`;
   }
-  await writeFile(
-    join(home, 'state/ferrets/tokens.json'),
-    JSON.stringify(
-      FerretTokensSchema.parse({
-        format: 1,
-        tokens: Object.entries(tokens).map(([ferret, token]) => ({
-          ferret,
-          digest: createHash('sha256').update(token).digest('hex'),
-          issuedAt: STAMP,
-        })),
-      }),
-    ),
-    { mode: 0o600 },
-  );
+  if (options.newHome !== true)
+    await writeFile(
+      join(home, 'state/ferrets/tokens.json'),
+      JSON.stringify(
+        FerretTokensSchema.parse({
+          format: 1,
+          tokens: Object.entries(tokens).map(([ferret, token]) => ({
+            ferret,
+            digest: createHash('sha256').update(token).digest('hex'),
+            issuedAt: STAMP,
+          })),
+        }),
+      ),
+      { mode: 0o600 },
+    );
   const base = {
-    PATH: process.env.PATH ?? '/usr/bin:/bin',
+    PATH: `${programs.length > 0 ? `${bin}:` : ''}${process.env.PATH ?? '/usr/bin:/bin'}`,
     HOME: userHome,
     TMPDIR: process.env.TMPDIR ?? '/tmp',
     LANG: 'C.UTF-8',
@@ -137,7 +168,7 @@ export async function bootRealDaemon(
     FY_LOCAL_MODELS: 'off',
     FY_RELAY_DIRECTORY_ORIGIN: 'off',
     FY_UPDATE_CHECK: 'off',
-    FYD_BACKGROUND_DELAY_SECONDS: '3600',
+    FYD_BACKGROUND_DELAY_SECONDS: options.background === true ? '0' : '3600',
   };
   // A restart is the CLI's, so the daemon it starts is its own process: one `fyd` wrapper it can launch by path.
   const wrapper = join(root, 'fyd-wrapper.sh');
@@ -153,7 +184,9 @@ export async function bootRealDaemon(
       // Restartable: a background job of a shell that exits, so the daemon is reparented and reaped by init, not by us.
       cmd: options.restartable === true ? ['sh', '-c', '"$0" &', wrapper] : fyd,
       cwd: ROOT,
-      env: { ...base, ...launch.env, FY_PORT: '0' },
+      // The engine options `fy` starts every real daemon with, from their one place: memory, pauses and times measured here
+      // are those of a real daemon. Only the daemon gets them, as in life: not `fy`, not what a ferret runs.
+      env: { ...base, ...DAEMON_RUNTIME_TUNING, ...launch.env, FY_PORT: '0' },
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',
@@ -249,9 +282,15 @@ export async function bootRealDaemon(
     await stop(child);
     ({ child, url, admin } = await start());
   }
-  return {
+  const daemon: RealDaemon = {
     home,
     dispose,
+    warnings: async () =>
+      (await readFile(join(home, 'logs/fyd.log'), 'utf8').catch(() => ''))
+        .split('\n')
+        .filter(line => /"(?:warn|error)"/u.test(line))
+        .slice(-20)
+        .join('\n'),
     async call(method, path, body, headers = {}) {
       if (options.restartable === true) url = (await runRecord()).url;
       const response = await fetch(`${url}${path}`, {
@@ -268,15 +307,20 @@ export async function bootRealDaemon(
       return { status: response.status, text: await response.text() };
     },
     tokenOf: ferret => tokens[ferret] ?? '',
-    async fy(actor, args) {
+    async fy(actor, args, folder = ROOT) {
+      return await daemon.run(actor, [...FY_COMMAND, ...args], folder);
+    },
+    async run(actor, cmd, folder, env = {}) {
       const proc = Bun.spawn({
-        cmd: [process.execPath, FY, ...args],
-        cwd: ROOT,
+        cmd: [...cmd],
+        cwd: folder,
         env: {
           ...base,
+          PWD: folder,
           // Restartable: no pinned address; `fy` follows the run record to wherever a restart put the daemon.
           ...(options.restartable === true ? { FY_DAEMON_BIN: wrapper, ...launch.env } : { FY_URL: url }),
           ...(actor === 'owner' ? {} : { FY_SESSION_ID: actor, FY_SESSION_TOKEN: tokens[actor] ?? '' }),
+          ...env,
         },
         stdin: 'ignore',
         stdout: 'pipe',
@@ -296,6 +340,7 @@ export async function bootRealDaemon(
       return { code, out, err, json };
     },
   };
+  return daemon;
 }
 
 /**

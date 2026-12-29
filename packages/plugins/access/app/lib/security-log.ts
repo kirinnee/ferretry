@@ -17,14 +17,14 @@ import type { AuditEvent } from '../shell-grants.ts';
 /** One record as `GET /v1/audit` answers it (Gate's view omits the stored `format`). */
 type AuditRecord = AuditView['records'][number];
 
-/** What a plugin's own kinds are called to a person (the Claude connector's: `packages/plugins/connector`; Updates': a started update). */
+/** What a plugin's own kinds are called to a person (the MCP server's: `packages/plugins/connector`; Updates': a started update). */
 const PLUGIN_AUDIT_EVENT_WORDS: Readonly<Record<string, string>> = {
-  'connector.client-registered': 'A Claude connector client registered',
-  'connector.grant-approved': 'A Claude connector sign-in was approved',
-  'connector.grant-denied': 'A Claude connector sign-in was turned down',
-  'connector.grant-revoked': 'A Claude connector grant was ended',
-  'connector.refresh-reused': 'A used Claude connector refresh token was presented again, so its grant was ended',
-  'connector.tool': 'A Claude connector tool was called',
+  'connector.client-registered': 'An app registered with the MCP server',
+  'connector.grant-approved': 'A sign-in to the MCP server was approved',
+  'connector.grant-denied': 'A sign-in to the MCP server was turned down',
+  'connector.grant-revoked': 'An app’s access to the MCP server was ended',
+  'connector.refresh-reused': 'A used refresh token of the MCP server was presented again, so its access was ended',
+  'connector.tool': 'A tool of the MCP server was called',
   'update.started': 'An update was started',
 };
 
@@ -47,6 +47,7 @@ export const AUDIT_EVENT_WORDS: Readonly<Record<AuditEvent, string>> = {
   // thing had been tried.
   'step-up.succeeded': 'Passkey confirmation passed',
   'step-up.failed': 'Passkey confirmation failed',
+  'step-up.minute': 'Confirmed within the minute of a passkey',
   'step-up.skipped': 'A test build skipped the passkey',
   'passkey.registered': 'A passkey was added',
   'terminal.opened': 'A terminal was opened',
@@ -138,7 +139,7 @@ export const SECURITY_LOG_EMPTY = 'Nothing has happened yet.';
  */
 export function auditActorWords(actor: AuditActor): string {
   if (actor.kind === 'host') return 'this computer';
-  if (actor.kind === 'connector') return 'a remote MCP connector';
+  if (actor.kind === 'connector') return 'an app over the MCP server';
   if (actor.kind === 'warden') return 'a supervising agent';
   // Somebody presenting a pairing code from a device that is not paired: only ever on a refusal.
   if (actor.kind === 'anonymous') return 'someone who is not paired';

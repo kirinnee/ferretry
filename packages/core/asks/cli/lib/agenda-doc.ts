@@ -6,6 +6,7 @@ import {
   AgendaReplyInputSchema,
   ItemCreateSchema,
   ItemReplaceSchema,
+  nullsAsWords,
   type ItemPage,
   NOT_NEEDED,
   itemOfRead,
@@ -17,6 +18,7 @@ import {
 } from '@ferretry/core-asks/contract/v2';
 import { documentYaml, lostWordsIn, readConfigText } from '@ferretry/std/yaml';
 import { z } from 'zod';
+import { FILL_IN } from './old-add.ts';
 
 const ChangeReadSchema = z.object({
   etag: z.string(),
@@ -118,7 +120,7 @@ export class AgendaDocController {
     this.#put(id, await this.#send('PUT /v1/agendas/:id', body, { id }));
   }
 
-  /** `fy topic agenda answer <id> --etag E --got-it | --choice <option> | --values <file> | --later <instant>`. */
+  /** `fy topic agenda answer <id> --etag E --reply got-it | --choice <option> | --values <file> | --later <instant>`. */
   async answerAgenda(
     id: string,
     flags: {
@@ -172,16 +174,21 @@ export class AgendaDocController {
   // ─── items (plan number 4): `fy agenda add --file`, `fy agenda put --file`, `fy agenda show --yaml` of an item ──────────────────────────────
 
   /** `fy agenda add --file f`: a ferret writes an item (a file with `type:` and `topic:` or `newTopic:`); the daemon projects it. */
-  async addItem(file: string | undefined, distinct = false, reason?: string): Promise<void> {
+  async addItem(file: string | undefined, distinct = false, reason?: string, json = false): Promise<void> {
     const document = withTopicId(await this.#document(file, 'agenda add --file <path | ->'));
     if (distinct && (reason === undefined || reason.trim() === ''))
       throw new Error('--new needs --reason "<why this is a different question>"');
     if (!distinct && reason !== undefined) throw new Error('--reason goes with --new');
     if (document === null || typeof document !== 'object' || !('type' in document))
       throw new Error(`${file ?? 'the file'} needs \`type:\` (todo, choice, form, long-form or got-it): ${ITEM_HELP}`);
+    // The command the old flags are answered with says so where nothing was typed: a gap never reaches the owner.
+    const gaps = Object.entries(document).filter(([, value]) => JSON.stringify(value)?.includes(FILL_IN) === true);
+    if (gaps.length > 0)
+      throw new Error(`write ${gaps.map(([key]) => key).join(', ')} first: "${FILL_IN.trim()}" still stands there`);
     const body = { item: document, ...(distinct ? { newItem: { reason: (reason as string).trim() } } : {}) };
-    const made = await this.#sendItem('POST /v1/agendas', this.#parse(ItemCreateSchema, body, file));
+    const made = await this.#sendItem('POST /v1/agendas', this.#parse(ItemCreateSchema, nullsAsWords(body), file));
     // An item that names no topic comes back with its own id, or none: then it stands on no topic and the line says so by saying nothing.
+    if (json) return this.io.success(JSON.stringify(made, null, 2));
     const onTopic = made.topic !== undefined && made.topic !== made.id ? ` on ${topicReference(made.topic)}` : '';
     this.io.success(`item ${made.id ?? ''} created${onTopic} (${made.etag ?? ''})`);
   }
@@ -193,7 +200,7 @@ export class AgendaDocController {
     const { etag, ...item } = (document ?? {}) as Record<string, unknown>;
     const written = this.#parse(
       ItemReplaceSchema,
-      { etag, item, ...(stillTrue.length === 0 ? {} : { stillTrue }) },
+      nullsAsWords({ etag, item, ...(stillTrue.length === 0 ? {} : { stillTrue }) }),
       file,
     );
     const result = await this.#sendItem('PUT /v1/agendas/:id', written, { id }).catch((error: unknown) => {
@@ -233,7 +240,7 @@ export class AgendaDocController {
     this.io.success(
       documentYaml({ etag: read.etag, ...withTopicWord(item) }, [
         `${id} as one file: edit it, then \`fy agenda put ${id} --file <this file>\`.`,
-        `Say every part every time. A part that is not useful this time: write ${NOT_NEEDED}. The first sentence of need is always in view: keep it under 45 characters.`,
+        `Say every part every time. overview: up to 3 boxes, or left out. now: about 80 words, and its last paragraph says what they do. No tabs this time: write ${NOT_NEEDED}.`,
         ...ticksComment(read.page),
         'Never write ticks: they are his.',
       ]),
@@ -354,7 +361,7 @@ function withoutReplies(document: unknown): unknown {
 
 /** What a ferret reads when its file has no `type`: the one sentence of how an item is written. */
 const ITEM_HELP =
-  'say every part every time (about, where, need, tabs: 1 to 3 sentences, or the word not-needed); the first sentence of need is always in view, keep it under 45 characters; a link goes into its sentence: [what it is](address).';
+  'overview is up to 3 boxes like {label: "Where we are", text: "It opens in three seconds, only the map is left."}, or is left out; now is about 80 words for somebody who knows nothing of it, and its last paragraph says what they do; tabs is a list, or the word not-needed; a link goes into its sentence: [what it is](address).';
 
 /** His ticks as comment lines: which steps are done and which are open, in the round they belong to. */
 export function ticksComment(page: ItemPage): readonly string[] {
@@ -375,9 +382,9 @@ function olderDaemon(error: unknown): unknown {
   const message = error instanceof Error ? error.message : String(error);
   if (/unrecognized key/iu.test(message) && /\bitem\b/u.test(message))
     return new Error(
-      'this daemon is older than this fy and does not take items yet: update the daemon (`fy daemon update`), then write the item again',
+      'this daemon is older than this fy and does not take items yet: update the daemon (`fy update`), then write the item again',
     );
   if (/not found|404/iu.test(message) && /ticks/u.test(message))
-    return new Error('this daemon is older than this fy and has no ticks yet: update the daemon (`fy daemon update`)');
+    return new Error('this daemon is older than this fy and has no ticks yet: update the daemon (`fy update`)');
   return error;
 }

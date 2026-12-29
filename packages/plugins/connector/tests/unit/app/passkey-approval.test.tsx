@@ -1,5 +1,5 @@
 /**
- * APPROVING WITH A PASSKEY, FROM THE REAL TAB: the real Settings › Claude connector view over the REAL owner routes
+ * APPROVING WITH A PASSKEY, FROM THE REAL TAB: the real Settings › MCP server view over the REAL owner routes
  * (`daemon/routes/owner.ts`) and the real authority, for a GOVERNED device (a phone: never the owner at the machine).
  *
  * The client here does what the shell's client does and nothing else: it sends the call, and when the daemon answers
@@ -66,7 +66,7 @@ function phone(w: ReturnType<typeof world>) {
   };
 }
 
-describe('Settings › Claude connector, approving from a phone', () => {
+describe('Settings › MCP server, approving from a phone', () => {
   test('Approve asks the passkey for `approve-connector` once, then the app is connected; Revoke ends it', async () => {
     const w = world(ON);
     await w.service.start();

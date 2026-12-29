@@ -92,7 +92,7 @@ export default definePlugin({
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/ferrets/:ferretId/agenda' },
       }),
       route('GET /v1/ferrets/:ferretId/agenda/:id/document', read),
-      // The raiser's or the owner's replace-the-item (`fy agenda patch`): applied once per request id; a stale etag is a 409 and nothing changes.
+      // The raiser's or the owner's replace-the-item (`fy agenda put`): applied once per request id; a stale etag is a 409 and nothing changes.
       route('PUT /v1/ferrets/:ferretId/agenda/:id', {
         ...read,
         capability: ANSWER_RIGHT,
@@ -111,6 +111,7 @@ export default definePlugin({
       route('GET /v1/agendas', read),
       route('GET /v1/agendas/:id', read),
       route('GET /v1/agendas/:id/previous', read),
+      route('GET /v1/agendas/:id/talk', read),
       route('PUT /v1/agendas/:id', {
         ...read,
         capability: ANSWER_RIGHT,
@@ -132,10 +133,18 @@ export default definePlugin({
       route('GET /v1/requests', read),
       // The Requests page's list: the owner's Requests, open and lately ended, each once (the core's own, so it works with the Agenda off).
       route('GET /v1/requests/rows', read),
+      route('GET /v1/ferrets/:ferretId/requests', read),
+      route('GET /v1/requests/ends', read),
       // What waits on the owner on an agenda object, whole: the core's own views draw it while Agenda is off (the owner's; a ferret reads only the title and the task of what was asked about its own tasks).
       route('GET /v1/questions', read),
       route('POST /v1/agendas/:id/promote', {
         ...read,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
+      }),
+      // The button of an act that rests while its ferret reads what the person wrote on the item (`contract/v2/hung.ts`).
+      route('POST /v1/agendas/:id/show-button', {
+        ...read,
+        capability: ANSWER_RIGHT,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
       }),
       route('POST /v1/requests/:id/end', {
@@ -159,7 +168,9 @@ export default definePlugin({
   },
   instructions: [
     // Each text speaks of its own thing only; a text about two is given only where both run (docs/launch-settings.md, "Texts stack").
-    { id: 'asks', text: 'instructions/chat.md', when: { role: 'lead', withoutPlugin: 'agenda' } },
+    { id: 'asks', text: 'instructions/chat.md', when: { role: 'lead', withoutPlugin: 'agenda' }, order: 0 },
+    // How work goes where nothing keeps tasks: the Board says it in its own words, with its commands.
+    { id: 'work', text: 'instructions/work.md', when: { withoutPlugin: 'board' }, order: 1 },
     { id: 'writing', text: 'instructions/writing.md', when: { role: 'lead' } },
     {
       id: 'notify',

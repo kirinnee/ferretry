@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
 import { buildWatchVerbs, parseRuleFlag, printable } from '../../cli/lib/watch-commands.ts';
+import { heldTask, watchRow } from './app/ask-cards-rig.ts';
 
 function rig(answer: unknown = {}) {
   const sent: {
@@ -94,6 +95,51 @@ describe('fy watch start: the flags become one spec', () => {
         modelFilter: true,
       },
     });
+  });
+
+  test('with no --wake it is the lead of the topic the task is on, and a sentence where there is none', async () => {
+    const flags = { probe: 'command', target: 'make chaos', every: '600', rule: 'exit-nonzero' };
+    const tree = {
+      topic: { id: 'A7', title: 'The bench', state: 'open' },
+      top: [],
+      tasks: [],
+      lanes: {},
+      counts: { total: 0, open: 0, closed: 0 },
+      todo: [],
+      truncated: false,
+    };
+    const start = async (task: object, topic: object = {}) => {
+      const sent: { route: string; body: unknown }[] = [];
+      const err: string[] = [];
+      const client = {
+        call: async (route: string, init: { params: Record<string, string>; body?: unknown }) => {
+          sent.push({ route: `${route} ${Object.values(init.params).join()}`, body: init.body });
+          if (route === 'GET /v1/board/tasks/:taskId') return { task };
+          return route === 'GET /v1/board/topics/:ask' ? { ...tree, topic: { ...tree.topic, ...topic } } : {};
+        },
+      } as unknown as PluginClient;
+      const io: TerminalIo = { out: () => undefined, err: text => err.push(text), isTty: false };
+      const code = await buildWatchVerbs(client, io)
+        ['watch start']({ args: ['F12'], options: flags } as VerbInvocation)
+        .catch(() => 0);
+      return { sent, err: err.join(''), code };
+    };
+    const task = (effectiveTopic: unknown) => ({ ...heldTask(), id: 'F12', effectiveTopic });
+    const on = await start(task({ ferret: 'fy-lead', id: 'A7' }), { lead: 'fy-lead' });
+    expect(on.sent.map(each => each.route)).toEqual([
+      'GET /v1/board/tasks/:taskId F12',
+      'GET /v1/board/topics/:ask A7',
+      'POST /v1/watches/:task F12',
+    ]);
+    expect(on.sent.at(-1)?.body).toMatchObject({ spec: { wake: 'fy-lead', window: 'forever' } });
+    expect(
+      (await start({ ...task(null), topic: { ferret: 'fy-lead', id: 'A7' } }, { lead: 'fy-lead' })).sent.at(-1)?.route,
+    ).toBe('POST /v1/watches/:task F12');
+    for (const none of [await start(task(null)), await start(task({ ferret: 'host', id: 'A7' }), {})]) {
+      expect(none.code).toBe(2);
+      expect(none.err).toContain('--wake <ferret>');
+      expect(none.sent.some(each => each.route.startsWith('POST'))).toBe(false);
+    }
   });
 
   test('the default timeout never exceeds the interval', async () => {
@@ -193,6 +239,27 @@ describe('fy watch show, stop: the rest of the verbs', () => {
     expect(r.out.join('')).toContain('F2  active  approved');
   });
 
+  test('heard sends the heard route for the task and says what it did, in one line; --json prints the row', async () => {
+    const row = watchRow();
+    const r = rig(row);
+    expect(await r.run('watch heard', ['&F1'])).toBe(0);
+    expect(r.sent[0]?.route).toBe('POST /v1/watches/:task/heard');
+    expect(r.sent[0]?.init.params).toEqual({ task: 'F1' });
+    expect(r.sent[0]?.init.headers?.['x-fy-request-id']).toBeDefined();
+    expect(r.out.join('')).toBe(
+      `${row.task}'s watch starts fresh: you hear at once if a check finds something again.\n`,
+    );
+    const full = rig({ ...row, messagesToday: 10 });
+    await full.run('watch heard', ['F1']);
+    expect(full.out.join('')).toBe(
+      `${row.task}'s watch starts fresh, but it sent 10 of 10 today: what the checks find next waits in the Log.\n`,
+    );
+    await r.run('watch heard', ['F1'], { json: true });
+    expect(JSON.parse(r.out.at(-1) ?? '')).toEqual(row);
+    expect(await r.run('watch heard', [])).toBe(2);
+    expect(r.sent).toHaveLength(2);
+  });
+
   test('stop and show without a task are usage errors and send nothing', async () => {
     const r = rig(row);
     expect(await r.run('watch stop', [])).toBe(2);
@@ -222,6 +289,7 @@ describe('fy watch show says only what is true for whoever reads it, a lead incl
     stats: { checks: 0, wakes: 0, quietRun: 0, failuresInARow: 0, startedAt: '2027-01-01T17:00:00.000Z' },
     brokenReported: false,
     window: { state: 'running', canProve: false },
+    messagesToday: 3,
     recent: [],
   };
   const show = async (extra: Record<string, unknown>) => {
@@ -230,12 +298,15 @@ describe('fy watch show says only what is true for whoever reads it, a lead incl
     return r.out.join('');
   };
 
-  test('waiting with a readable folder (the agenda approval is off): only the owner approves, by typing it himself; never "for him"', async () => {
+  test('waiting with a readable folder: only the owner approves, on its agenda item or by typing it', async () => {
     const text = await show({ approval: 'pending', folder: '/srv/example/pine' });
-    expect(text).toContain('only the owner approves this, by typing fy watch approve F1 --digest');
-    expect(text).not.toContain('agenda');
-    expect(text).toContain('themselves');
-    expect(text).not.toContain('for him');
+    expect(text).toContain(
+      'only the owner approves this, on its agenda item or by typing fy watch approve F1 --digest',
+    );
+    expect(text).toContain('messages: 3 of 10 today\n');
+    expect(await show({ approval: 'approved', messagesToday: 10 })).toContain(
+      'messages: 10 of 10 today: what the checks find next waits in the Log\n',
+    );
     expect(text).toContain('started: ');
     expect(text).toContain('Pacific');
     expect(text).toContain('runs as fy-lead in /srv/example/pine');

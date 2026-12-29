@@ -8,7 +8,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { nodeFs, rootsPortFor } from '@ferretry/kernel/host';
 import {
+  MAX_ACCOUNT_FILE_BYTES,
   MAX_SIGN_IN_FILE_BYTES,
+  readHostClaudeAccount,
   readHostClaudeCredential,
 } from '../../../daemon/adapters/credentials/host-claude-file.ts';
 
@@ -27,10 +29,10 @@ async function world(ownerHome?: (userHome: string) => string) {
   const roots = rootsPortFor(
     nodeFs(() => 'fixture'),
     { home: fyHome, plugin: 'logins', worktrees: `${fyHome}-worktrees` },
-    // Logins' real roots: `credentials` only. The one file comes from the kernel's pin, not a `harness-home` declaration.
+    // Logins' real roots: `credentials` only. The files come from the kernel's pin, not a `harness-home` declaration.
     ['credentials'],
     () => undefined,
-    { harnessFiles: ['.credentials.json'], ownerHome: () => ownerHome?.(userHome) ?? userHome },
+    { harnessFiles: ['.credentials.json', '.claude.json'], ownerHome: () => ownerHome?.(userHome) ?? userHome },
   );
   return { roots, userHome, file: join(userHome, '.claude', '.credentials.json') };
 }
@@ -145,4 +147,41 @@ test('a handle the kernel refuses (not declared) is unreadable, never thrown', a
     () => undefined,
   );
   expect(await readHostClaudeCredential(refused, userHome)).toMatchObject({ outcome: 'unreadable' });
+});
+
+const ACCOUNT = { accountUuid: 'acct-you', organizationUuid: 'org-you' };
+
+test("reads the two ids of the person's own account beside ~/.claude, and nothing else of that file leaves the adapter", async () => {
+  const { roots, userHome } = await world();
+  const beside = join(userHome, '.claude.json');
+  expect(await readHostClaudeAccount(roots, userHome)).toBeUndefined();
+  await writeFile(
+    beside,
+    JSON.stringify({ oauthAccount: { ...ACCOUNT, emailAddress: 'a@example.test' }, primaryApiKey: 'fake-secret' }),
+    { mode: 0o600 },
+  );
+  expect(await readHostClaudeAccount(roots, userHome)).toEqual(ACCOUNT);
+  await writeFile(beside, '{"oauthAccount":');
+  expect(await readHostClaudeAccount(roots, userHome)).toBeUndefined();
+  await writeFile(beside, `${JSON.stringify({ oauthAccount: ACCOUNT })}${' '.repeat(MAX_ACCOUNT_FILE_BYTES)}`);
+  expect(await readHostClaudeAccount(roots, userHome)).toBeUndefined();
+});
+
+test('the account file is found when the home itself is reached through a link, and a link AT the file is refused', async () => {
+  const linked = await world(home => `${home}-link`);
+  await symlink(linked.userHome, `${linked.userHome}-link`);
+  await writeFile(join(linked.userHome, '.claude.json'), JSON.stringify({ oauthAccount: ACCOUNT }), { mode: 0o600 });
+  expect(await readHostClaudeAccount(linked.roots, `${linked.userHome}-link`)).toEqual(ACCOUNT);
+
+  const { roots, userHome } = await world();
+  const elsewhere = join(userHome, 'elsewhere.json');
+  await writeFile(elsewhere, JSON.stringify({ oauthAccount: ACCOUNT }), { mode: 0o600 });
+  await symlink(elsewhere, join(userHome, '.claude.json'));
+  expect(await readHostClaudeAccount(roots, userHome)).toBeUndefined();
+});
+
+test('an account file the kernel refuses to open names no account, never thrown', async () => {
+  const { roots, userHome } = await world(() => '/');
+  await writeFile(join(userHome, '.claude.json'), JSON.stringify({ oauthAccount: ACCOUNT }), { mode: 0o600 });
+  expect(await readHostClaudeAccount(roots, userHome)).toBeUndefined();
 });

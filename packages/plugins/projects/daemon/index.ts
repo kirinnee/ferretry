@@ -20,6 +20,7 @@ import { absentWhileUnbound } from './features/files/unbound.ts';
 import { foldersRoutes } from './features/folders/index.ts';
 import { ProjectJobs } from './features/jobs/index.ts';
 import { jobRoute } from './features/jobs/routes.ts';
+import { copyPort } from './features/copy-port/index.ts';
 import { reposRoutes } from './features/repos/index.ts';
 import { sshHostOf } from './features/repos/ssh-alias.ts';
 import { repoOrderRoute } from './features/repos/order.ts';
@@ -30,6 +31,8 @@ import { noteStartedFolder } from './lib/discover.ts';
 import { ProjectRegistry } from './lib/registry.ts';
 import { startDecision } from './features/archive/start.ts';
 import { launchRoots } from './features/launch-roots.ts';
+import { folderToolsParts } from './features/folder-tools.ts';
+import { kernelDirenvPresent, kernelLinkedWorktree } from './adapters/folder-tools.ts';
 import { archiveRoute, folderRoute, goneRoutes, listRoute, registerRoute, renameRoute } from './lib/routes.ts';
 import { removalPreviewRoute, removeRoute } from './features/removal/routes.ts';
 import { ProjectRemoval } from './features/removal/service.ts';
@@ -96,12 +99,18 @@ export const implementProjects = (
       // Deleting a project takes its worktrees first and the record last, so the pair of routes share one service.
       const removal = new ProjectRemoval({ registry, ferrets: () => ferretsPort() });
       const jobs = new ProjectJobs({ clock: kernel.clock, newId: () => crypto.randomUUID() });
-      const files = filesRoutes(kernel, registry, fileIndex, async ferret => {
-        // Read through `absentWhileUnbound`: a `ferrets.changed` announced as the daemon comes up lands while the kernel
-        // is still building, when `current()` throws instead of answering `undefined` (see ./features/files/unbound.ts).
-        const summary = await ferretsPort()?.get(ferret as FerretId);
-        return summary?.folder;
-      });
+      const files = filesRoutes(
+        kernel,
+        registry,
+        fileIndex,
+        async ferret => {
+          // Read through `absentWhileUnbound`: a `ferrets.changed` announced as the daemon comes up lands while the kernel
+          // is still building, when `current()` throws instead of answering `undefined` (see ./features/files/unbound.ts).
+          const summary = await ferretsPort()?.get(ferret as FerretId);
+          return summary?.folder;
+        },
+        () => ferretsPort(),
+      );
       const audited = {
         record: () => {
           const gate = uses.gate.current();
@@ -161,6 +170,19 @@ export const implementProjects = (
             folder => machine.gitCommonDirectory(folder),
             () => machine.home(),
           ),
+          // ONE instruction for a ferret in a project folder with no repository of its own, or in a linked worktree (never required).
+          'launch.parts': () => [
+            {
+              id: 'projects-folder-tools',
+              item: folderToolsParts({
+                projects: () => registry.list(),
+                commonDirectoryOf: folder => machine.gitCommonDirectory(folder),
+                linkedWorktree: kernelLinkedWorktree(kernel),
+                home: () => machine.home(),
+                direnvPresent: kernelDirenvPresent(kernel),
+              }),
+            },
+          ],
           // The `+` menu of a ferret's composer (reference.catalog): the machine's projects, by handle.
           'reference.catalog:+': projectReferenceProvider(() => registry.list()),
           // A ferret started in a repository nobody registered: the folder is suggested, never registered.
@@ -172,6 +194,7 @@ export const implementProjects = (
             kernel.config,
             folder => machine.gitCommonDirectory(folder),
             () => machine.home(),
+            copyPort(kernel, registry, machine, repoScan, id => files.refresh.registered(id)),
           ),
         },
       };

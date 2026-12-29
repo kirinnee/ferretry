@@ -4,9 +4,13 @@ import { renderTable } from '../render.ts';
 import type { PluginInventory } from '../world.ts';
 import {
   planSwitch,
+  pluginWord,
   SIMPLE_MODE_ON_NOTE,
   simpleModeOf,
   skeletonSentence,
+  spokenAsMany,
+  spokenPlugin,
+  switchNote,
   switchedPluginsText,
   waitingInTerminal,
 } from '@ferretry/kernel/contract';
@@ -15,6 +19,7 @@ import { daemonUrlPinned } from '../address.ts';
 import { optionOn } from '../argv.ts';
 import { inPane, PERSON_ONLY_REFUSAL } from '../credential.ts';
 import type { Manifest } from '@ferretry/kernel/manifest';
+import { fitsSeveral, nameWithId, pluginsNamed } from '../plugin-names.ts';
 import { manifestsOf } from '../registry.ts';
 import type { ShellContext, ShellVerb } from '../shell-context.ts';
 
@@ -45,6 +50,35 @@ function contractState(
   return entry.contract === ours ? 'same' : 'differs';
 }
 
+const titleOf = (ctx: ShellContext, id: string): string =>
+  ctx.world.registry.plugins.find(entry => entry.id === id)?.facts.title ?? id;
+
+/**
+ * The id a typed word means: the name on the screens or the id. One that fits two plugins ("loops": the id of Watches, the name of
+ * the plugin `rounds`) is answered with both and never taken for one of them; one that fits none is handed back as typed.
+ */
+async function chosen(
+  ctx: ShellContext,
+  typed: string,
+  verb: 'show' | 'on' | 'off',
+  inventory: () => Promise<PluginInventory | undefined>,
+): Promise<string> {
+  const fits = pluginsNamed(
+    ctx.world.registry.plugins.map(entry => ({ id: entry.id, title: entry.facts.title })),
+    typed,
+  );
+  if (fits.length < 2) return fits[0]?.id ?? typed;
+  const held = await inventory();
+  throw new ShellError(
+    fitsSeveral(
+      typed,
+      fits,
+      `${ctx.world.identity.binary} plugin ${verb}`,
+      id => held?.plugins.find(candidate => candidate.id === id)?.on,
+    ),
+  );
+}
+
 export const pluginList: ShellVerb = async ctx => {
   const inventory = await (await ctx.deps()).inventory.current();
   const compiled = ctx.surfaces.compiled;
@@ -53,6 +87,7 @@ export const pluginList: ShellVerb = async ctx => {
   for (const entry of ctx.world.registry.plugins) {
     const held = inventory.plugins.find(candidate => candidate.id === entry.id);
     rows.push([
+      entry.facts.title,
       entry.id,
       entry.facts.core ? 'core' : 'code',
       held === undefined ? '-' : held.on ? 'on' : 'off',
@@ -64,8 +99,10 @@ export const pluginList: ShellVerb = async ctx => {
   }
   for (const held of inventory.plugins)
     if (compiled[held.id] === undefined)
-      rows.push([held.id, 'data', held.on ? 'on' : 'off', '-', 'daemon only', '-', '-']);
-  ctx.world.io.out(`${renderTable(['PLUGIN', 'KIND', 'STATE', 'VERSION', 'CONTRACT', 'ADDS', 'NEEDED BY'], rows)}\n`);
+      rows.push(['-', held.id, 'data', held.on ? 'on' : 'off', '-', 'daemon only', '-', '-']);
+  ctx.world.io.out(
+    `${renderTable(['NAME', 'ID', 'KIND', 'STATE', 'VERSION', 'CONTRACT', 'ADDS', 'NEEDED BY'], rows)}\n`,
+  );
   return EXIT.ok;
 };
 
@@ -85,10 +122,11 @@ function names(
 }
 
 export const pluginShow: ShellVerb = async ctx => {
-  const id = ctx.invocation.args[0];
-  if (id === undefined) throw new ShellError(`usage: ${ctx.world.identity.binary} plugin show <id>`, EXIT.usage);
-  const entry = ctx.world.registry.plugins.find(candidate => candidate.id === id);
+  const typed = ctx.invocation.args[0];
+  if (typed === undefined) throw new ShellError(`usage: ${ctx.world.identity.binary} plugin show <id>`, EXIT.usage);
   const inventory = await (await ctx.deps()).inventory.current();
+  const id = await chosen(ctx, typed, 'show', async () => inventory);
+  const entry = ctx.world.registry.plugins.find(candidate => candidate.id === id);
   const held = inventory.plugins.find(candidate => candidate.id === id);
   if (entry === undefined) {
     if (held === undefined)
@@ -143,16 +181,21 @@ function switchedText(
   return edit.kind === 'text' ? edit.text : undefined;
 }
 
-/** The plugins' titles as a sentence: "Board and Agenda". */
+/** The plugins' names as a sentence: "Board and Watches (loops)". */
 const titleList = (ctx: ShellContext, ids: readonly string[]): string => {
-  const titles = ids.map(id => ctx.world.registry.plugins.find(entry => entry.id === id)?.facts.title ?? id);
+  const titles = ids.map(id => nameWithId({ id, title: titleOf(ctx, id) }));
   return titles.length < 2
     ? (titles[0] ?? '')
     : `${titles.slice(0, -1).join(', ')} and ${titles[titles.length - 1] ?? ''}`;
 };
 
-/** "start" or "stop", in the form that agrees with how many plugins the sentence names. */
-const acts = (to: 'on' | 'off', count: number): string => `${to === 'on' ? 'start' : 'stop'}${count === 1 ? 's' : ''}`;
+/** Whether a sentence about these plugins is in the plural: more than one, or one whose name is (Watches, Loops). */
+const plural = (ids: readonly string[]): boolean => ids.length !== 1 || ids.some(spokenAsMany);
+const areOrIs = (ids: readonly string[]): string => (plural(ids) ? 'are' : 'is');
+
+/** "start" or "stop", in the form that agrees with the plugins the sentence names. */
+const acts = (to: 'on' | 'off', ids: readonly string[]): string =>
+  `${to === 'on' ? 'start' : 'stop'}${plural(ids) ? '' : 's'}`;
 
 /** A failure's own reason on one line, cut before any advice to run it under another home: that is for the person to judge, not this verb to repeat. */
 const oneLine = (message: string): string =>
@@ -203,27 +246,27 @@ async function restartOrSay(
   // `--no-restart` parses as `restart: false` (argv.ts).
   if (ctx.invocation.options.restart === false) {
     io.out(
-      `${lead}${titleList(ctx, shown)} ${acts(to, shown.length)} when the daemon restarts: \`${identity.binary} daemon restart\`\n`,
+      `${lead}${titleList(ctx, shown)} ${acts(to, shown)} when the daemon restarts: \`${identity.binary} daemon restart\`\n`,
     );
     return EXIT.ok;
   }
   // A pinned `FY_URL` names a daemon this `fy` does not control (it may be another home or machine): restarting the local one would restart the wrong daemon.
   if (daemonUrlPinned(ctx.world.environment)) {
     io.out(
-      `${lead}${titleList(ctx, shown)} ${acts(to, shown.length)} when that daemon restarts: FY_URL names it, so restart it on its own machine with \`${identity.binary} daemon restart\`\n`,
+      `${lead}${titleList(ctx, shown)} ${acts(to, shown)} when that daemon restarts: FY_URL names it, so restart it on its own machine with \`${identity.binary} daemon restart\`\n`,
     );
     return EXIT.ok;
   }
   io.out(
     already
       ? `${lead}restarting the daemon to ${to === 'on' ? 'start' : 'stop'} ${ids.length === 1 ? 'it' : 'them'}.\n`
-      : `Restarting the daemon so ${titleList(ctx, shown)} ${acts(to, shown.length)}.\n`,
+      : `Restarting the daemon so ${titleList(ctx, shown)} ${acts(to, shown)}.\n`,
   );
   const written = `config/${PLUGINS_FILE} is written (${titleList(ctx, shown)} ${to})`;
   const notRestarted = async (reason?: string): Promise<string> => {
     // A timeout comes AFTER the restart was issued, so "did not restart" would be untrue.
     const state = reason !== undefined && NOT_READY.test(reason) ? 'did not come back ready' : 'did not restart';
-    return `${written}; the daemon ${state}, so ${titleList(ctx, shown)} ${acts(to, shown.length)} on its next restart.\n${reason === undefined ? '' : `${reason}\n`}${await restartAdvice(ctx)}`;
+    return `${written}; the daemon ${state}, so ${titleList(ctx, shown)} ${acts(to, shown)} on its next restart.\n${reason === undefined ? '' : `${reason}\n`}${await restartAdvice(ctx)}`;
   };
   let code: number;
   try {
@@ -248,9 +291,9 @@ async function restartOrSay(
   const wrong = ids.filter(id => inventory.plugins.find(held => held.id === id)?.on !== (to === 'on'));
   if (wrong.length > 0)
     throw new ShellError(
-      `The daemon restarted, but ${titleList(ctx, wrong)} ${wrong.length === 1 ? 'is' : 'are'} still ${to === 'on' ? 'off' : 'on'} (see \`${identity.binary} plugin list\`)`,
+      `The daemon restarted, but ${titleList(ctx, wrong)} ${areOrIs(wrong)} still ${to === 'on' ? 'off' : 'on'} (see \`${identity.binary} plugin list\`)`,
     );
-  io.out(`${titleList(ctx, ids)} ${ids.length === 1 ? 'is' : 'are'} now ${to}.\n`);
+  io.out(`${titleList(ctx, ids)} ${areOrIs(ids)} now ${to}.\n`);
   return EXIT.ok;
 }
 
@@ -265,7 +308,7 @@ async function alreadyWritten(
   const { io, identity } = ctx.world;
   if (file.state === 'pending') {
     io.out(
-      `${titleList(ctx, shown)} ${acts(to, shown.length)} on the next daemon restart only once it is confirmed. ${waitingInTerminal({ file: PLUGINS_FILE, binary: identity.binary, sentences: await waitingSentences(ctx, PLUGINS_FILE) })}\n  After you confirm it: \`${identity.binary} daemon restart\`\n`,
+      `${titleList(ctx, shown)} ${acts(to, shown)} on the next daemon restart only once it is confirmed. ${waitingInTerminal({ file: PLUGINS_FILE, binary: identity.binary, sentences: await waitingSentences(ctx, PLUGINS_FILE) })}\n  After you confirm it: \`${identity.binary} daemon restart\`\n`,
     );
     // Not in effect: a script that turned a plugin on or off must not think it did.
     return EXIT.failure;
@@ -273,7 +316,7 @@ async function alreadyWritten(
   const inventory = await (await ctx.deps()).inventory.current();
   const behind = ids.filter(id => inventory.plugins.find(held => held.id === id)?.on !== (to === 'on'));
   if (behind.length === 0) {
-    ctx.world.io.out(`${titleList(ctx, ids)} ${ids.length === 1 ? 'is' : 'are'} already ${to}.\n`);
+    ctx.world.io.out(`${titleList(ctx, ids)} ${areOrIs(ids)} already ${to}.\n`);
     return EXIT.ok;
   }
   return restartOrSay(ctx, behind, to, behind, true);
@@ -299,7 +342,7 @@ async function writePlugins(
     const simple = simpleModeOf(file.text) === true;
     if (text === undefined && simple) {
       io.out(
-        `${titleList(ctx, ids)} ${ids.length === 1 ? 'is' : 'are'} already ${to} in config/${PLUGINS_FILE}, but ${SIMPLE_MODE_ON_NOTE}.\n`,
+        `${titleList(ctx, ids)} ${areOrIs(ids)} already ${to} in config/${PLUGINS_FILE}, but ${SIMPLE_MODE_ON_NOTE}.\n`,
       );
       return EXIT.ok;
     }
@@ -312,7 +355,7 @@ async function writePlugins(
       );
       if (written.outcome === 'pending') {
         io.out(
-          `${writtenSentence(written, PLUGINS_FILE, identity.binary, file.state === 'pending')}\n  ${simple ? `Once you confirm it, it is written, but ${SIMPLE_MODE_ON_NOTE}.` : `Once you confirm it, ${titleList(ctx, shown)} ${acts(to, shown.length)} on the next daemon restart: \`${identity.binary} daemon restart\``}\n`,
+          `${writtenSentence(written, PLUGINS_FILE, identity.binary, file.state === 'pending')}\n  ${simple ? `Once you confirm it, it is written, but ${SIMPLE_MODE_ON_NOTE}.` : `Once you confirm it, ${titleList(ctx, shown)} ${acts(to, shown)} on the next daemon restart: \`${identity.binary} daemon restart\``}\n`,
         );
         return EXIT.failure;
       }
@@ -335,9 +378,15 @@ async function writePlugins(
 /** `fy plugin off <id>` / `on <id>`: the checks a person needs said plainly, then the one write of `config/plugins.yaml`. */
 async function switchPlugin(ctx: ShellContext, to: 'on' | 'off'): Promise<number> {
   const binary = ctx.world.identity.binary;
-  // A ferret's pane may not turn plugins on or off, nor restart the daemon through this verb: refused before anything is read.
-  if (inPane(ctx.world.environment)) throw new ShellError(PERSON_ONLY_REFUSAL, EXIT.failure);
-  const id = ctx.invocation.args[0];
+  // A ferret's pane may not turn plugins on or off, nor restart the daemon through this verb: refused before anything is read. A word
+  // that fits two plugins is said there too (from what this program knows itself), so the ferret hands the owner the right command.
+  const pane = inPane(ctx.world.environment);
+  const typed = ctx.invocation.args[0];
+  const id =
+    typed === undefined
+      ? undefined
+      : await chosen(ctx, typed, to, async () => (pane ? undefined : await (await ctx.deps()).inventory.current()));
+  if (pane) throw new ShellError(PERSON_ONLY_REFUSAL, EXIT.failure);
   if (id === undefined) throw new ShellError(`usage: ${binary} plugin ${to} <id>`, EXIT.usage);
   const entry = ctx.world.registry.plugins.find(candidate => candidate.id === id);
   if (entry === undefined) throw new ShellError(`no plugin "${id}" in this ${binary} (see \`${binary} plugin list\`)`);
@@ -352,19 +401,26 @@ async function switchPlugin(ctx: ShellContext, to: 'on' | 'off'): Promise<number
   });
   if (plan.kind === 'refused') {
     const refusal = plan.refusal;
+    const named = (other: string): string =>
+      spokenPlugin(other) === other ? other : `${spokenPlugin(other)} (${other})`;
+    const own = nameWithId({ id, title: entry.facts.title });
     if (refusal.kind === 'core')
       throw new ShellError(
         `${entry.facts.title} is a core piece; core pieces cannot be turned ${to === 'off' ? 'off' : 'on or off'}`,
       );
     if (refusal.kind === 'needed-by')
       throw new ShellError(
-        `${entry.facts.title} is needed by ${refusal.ids.join(', ')}; turning it off stops them too. Run \`${binary} plugin off ${id} --with-dependents\` to confirm.`,
+        `${own} is needed by ${refusal.ids.map(named).join(', ')}; turning it off stops them too. Run \`${binary} plugin off ${pluginWord(id)} --with-dependents\` to confirm.`,
       );
     throw new ShellError(
-      `${entry.facts.title} needs ${refusal.ids.join(', ')}, which ${refusal.ids.length === 1 ? 'is' : 'are'} off. Run \`${binary} plugin on ${id} --with-needs\` to turn them on too.`,
+      `${own} needs ${refusal.ids.map(named).join(', ')}, which ${areOrIs(refusal.ids)} off. Run \`${binary} plugin on ${pluginWord(id)} --with-needs\` to turn them on too.`,
     );
   }
-  return writePlugins(ctx, plan, to);
+  const note = switchNote(id, to, binary, inventory.plugins.find(held => held.id === 'rounds')?.on === true);
+  if (note !== undefined && to === 'off') ctx.world.io.out(`${note}\n`);
+  const code = await writePlugins(ctx, plan, to);
+  if (note !== undefined && to === 'on') ctx.world.io.out(`${note}\n`);
+  return code;
 }
 
 /** Data plugins (add, install, check) are not built yet. */

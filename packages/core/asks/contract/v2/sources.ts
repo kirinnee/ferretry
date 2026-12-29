@@ -14,4 +14,9 @@ export interface AskSourceV2 {
    * `answers` and applies each once by `answerId`.
    */
   readonly apply?: (answer: ApplyingAnswer) => Promise<'applied' | { readonly refused: string }>;
+  /**
+   * The answers of the question under this raise key that take the owner's typed words along, by their ids. The item's page sends words only with these; with any
+   * other it says that they stay. Absent or empty: none (words sent with one would be lost, and nobody would say so).
+   */
+  readonly wordsWith?: (raiseKey: string) => readonly string[];
 }

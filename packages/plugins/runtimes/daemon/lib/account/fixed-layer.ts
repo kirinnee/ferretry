@@ -67,7 +67,7 @@
  * Pure and total: the machine setting, the launch folder and what the installed Claude accepts are
  * all parameters, read at launch by the caller, so a change applies to new sessions only (F5).
  */
-import { AGENDA_SHAPE_LINE, type LaunchInstructionSectionId, type SessionLaunchInstructions } from '../foreign.ts';
+import type { LaunchInstructionSectionId, SessionLaunchInstructions } from '../foreign.ts';
 import type { HarnessKind } from '../manifest.ts';
 import { deepMergeSettings, type SettingsObject } from '../settings.ts';
 import {
@@ -237,7 +237,7 @@ export { HYPERMEDIA_ENV };
  * the check an agent can run before sending is `render check`. It teaches ONLY what the app draws today: the Durian parts
  * H4 landed (terminal, filetree, editor, tierlist, alignment, mermaid, animation 2D and 3D, tabs, accordion) and the
  * fy-render types. Durian's `chart` fence and the `codewalk` are held as code, so they are NOT taught: a chart is the
- * fy-render chart (`tests/unit/app/hypermedia/teaching-examples.test.tsx` in the conversation plugin fails a teaching the
+ * fy-render chart, and a file that holds a part ends in `.dh.md`, Durian Markdown's own ending (`tests/unit/app/hypermedia/teaching-examples.test.tsx` in the conversation plugin fails a teaching the
  * app does not draw). Its second line is the owner's explainer rule (2026-11-04: "for explainers,
  * make sure its ADHD Firendly (make sure you say that) and user hypermeida to walk user through things", "give example
  * to illustrate your points etc"). docs/hypermedia.md quotes it, and its `## Guide for agents` section is what
@@ -247,13 +247,13 @@ export const HYPERMEDIA_INSTRUCTION = (fy: string): string =>
   [
     'Hypermedia: to teach, explain or compare anything not simple, show it instead. Inline: never publish a page or link unless asked.',
     'Explainers are ADHD-friendly: answer first, one idea per line, plain words, bold only the key point, an example per point. Make it interactive: a visual the reader changes (sliders, toggles) that redraws live, no steppers; gentle motion (prefers-reduced-motion).',
-    'Write Markdown. Parts are fences: ```terminal, ```filetree, ```editor, ```tierlist, ```alignment, ```mermaid; `@step <caption>` lines give a part steps (mermaid: `%% @step <caption>`); `:::human` is for people, `:::llm` after a part for another agent.',
-    '- mermaid: flowchart TB, sequenceDiagram, …: top-down, short labels; auto-themed: no %%{init}%% or colours.',
-    '- Charts, svg, interactive html, maps, media, live tasks: a fence whose info string is exactly fy-render: `type: chart|svg|html|map|image|video|audio|pdf|lottie|task|board`, `alt: <one line>`, `---`, then the payload.',
-    '- chart (fy-render only; a part named chart is shown as code): YAML {kind: bar|line|area|pie|…, x: […], series: [{name, data}]}; no colours.',
+    'Write Durian Markdown (= dh.md = dmd) everywhere: chat, agenda, topics, tasks, files. Parts are fences: ```terminal, ```filetree, ```editor, ```tierlist, ```alignment, ```mermaid; `@step <caption>` lines give a part steps (mermaid: `%% @step <caption>`); `:::human` is for people, `:::llm` after a part for an agent. A new file with a part is `<name>.dh.md`, else `.md`; README, AGENTS.md stay.',
+    '- mermaid: flowchart TB, sequenceDiagram: top-down, short labels; auto-themed: no %%{init}%% or colours.',
+    '- Charts, svg, interactive html, maps, media, live tasks: a fence named exactly fy-render: `type: chart|svg|html|map|image|video|audio|pdf|lottie|task|board`, `alt: <one line>`, `---`, then the payload.',
+    '- chart (fy-render only): YAML {kind: bar|line|area|pie|…, x: […], series: [{name, data}]}; no colours.',
     `References are plain text, never links: \`:agent @file &F12 ^A3 #T12 +project /skill $skill %terminal:dev %browser:app\`.`,
-    `Every spec: \`${fy} render guide <part>\`. Before sending, run \`${fy} render check <file|->\`: prints \`line N: …\` per problem; exit 1 on error.`,
-    "fy-render draws in chat and the ferret's Queue panel only; agenda and tasks draw the other parts and show fy-render as code; never in files, docs, commits.",
+    `Every spec: \`${fy} render guide <part>\`. Before sending: \`${fy} render check <file|->\`.`,
+    'fy-render draws in chat, Queue panel, item and topic tabs, tasks (chart, svg, lottie, still html, inline image); never in files, docs, commits.',
   ].join('\n');
 
 /**
@@ -267,12 +267,12 @@ export { PACK_ENV };
 /** The Pack mode teaching. Short on purpose — it is in every prompt. */
 export const PACK_INSTRUCTION = (fy: string): string =>
   [
-    `Pack mode: hand self-contained parts of your task to sub-ferrets. Use no built-in helpers, use sub-ferrets; do small things alone. No page tool? Use browser_open, browser_read. Pick models by the Routing line.`,
+    `Pack mode: hand self-contained parts to sub-ferrets, never to built-in helpers; do small things alone. No page tool? Use browser_open, browser_read. Pick models by the Routing line.`,
     `1. \`${fy} recommend\` lists usable models, most quota first, with start commands.`,
-    `2. \`${fy} new --runtime <runtime> --model <model> [--effort <level>] --name "<short task title>" "<complete brief>"\` starts one (\`${fy} new --auto "<brief>"\`: Ferretry chooses). Always pass \`--name\` (2–5 Title Case words). The brief is all it knows: what to do, where, what to report.`,
+    `2. \`${fy} new --runtime <runtime> --model <model> [--effort <level>] --name "<short task title>" "<complete brief>"\` starts one (\`${fy} new --auto "<brief>"\`: Ferretry chooses). \`--name\`: 2–5 Title Case words. The brief is all it knows: what to do, where, what to report, and to ask you when a fact is missing.`,
     `3. If refused (out_of_quota, not_logged_in, cli_missing, probe_failed, …), read why, try the next. limit_reached/depth_exceeded: do it yourself. Queued: carry on.`,
     `4. \`${fy} wait <id>\` prints its result; check it, then combine. Done ends a helper; to go on: \`${fy} resume <id> "<message>"\`. Label sends: \`--kind blocker|action|fyi\` (fyi rarely).`,
-    `Check your children with \`${fy} status --subtree\` instead of asking them. Delegate screenshot review to a sub-ferret and keep only its verdict.`,
+    `Check children with \`${fy} status --subtree\` instead of asking them. Delegate screenshot review to a sub-ferret and keep only its verdict.`,
     `Stop unneeded sub-ferrets: \`${fy} stop children <your id> --yes\`.`,
   ].join('\n');
 
@@ -303,7 +303,7 @@ export const FERRET_SECTIONS = (fy: string): readonly FerretSection[] => [
 
 /** The built-in instruction: the tools exist, and how names work. Short on purpose — it is in every prompt. */
 export const AGENT_TOOLS_INSTRUCTION =
-  "Ferretry tools: you drive terminals and browser pages the person watches (MCP terminal_*, browser_*). Name each lowercase (dev, app); write %terminal:dev or %browser:app. When a job needs a login, sudo or a website step, do it yourself first, filling every non-secret field. account_hint before sign-in. To sign in to a site, call sign_in; never type a password. At a password prompt, and ALWAYS for sudo, call terminal_request_input with sensitivity secret; for a web form, browser_request_input, one field per input. Then input_wait: the owner types each value in an input; you never receive it, type it or ask in chat; terminal_send is blocked until answered (not for a code). The input flags any risk; still ask. Use plain for a username, email, y/N (you see it); code for a 2FA/email code: typed for you, never shown to you. Or read it from an inbox you have; type it only on its sign-in page. Phone prompt (tap Yes, a number): request_input push: true. Call terminal_ask_owner or browser_ask_owner (or askOwner on open) only for a person's hands (captcha, passkey or hardware-key tap, consent, payment), saying exactly what to do; wait. Never create passkeys or spend money unattended. Never put a secret in chat or a tool call. If a person took a tab, wait or ask. Before every push, bring your branch up to the latest base: rebase if it was never pushed, otherwise merge the base in. Never force-push a branch somebody has read.";
+  "Ferretry tools: you drive terminals and browser pages the person watches (MCP terminal_*, browser_*). Name each lowercase (dev, app); write %terminal:dev or %browser:app. When a job needs a login, sudo or a website step, do it yourself first, filling every non-secret field. account_hint before sign-in. To sign in to a site, call sign_in first, also when no account is saved (give the address of its login page); never type a password. At a password prompt, and ALWAYS for sudo, call terminal_request_input with sensitivity secret; for a web form, browser_request_input, one field per input. Then input_wait: the owner types each value in an input; you never receive it, type it or ask in chat; terminal_send is blocked until answered (not for a code). The input flags any risk; still ask. Use plain for a username, email, y/N (you see it); code for a 2FA/email code: typed for you, never shown to you. Or read it from an inbox you have; type it only on its sign-in page. Phone prompt (tap Yes, a number): request_input push: true. Call terminal_ask_owner or browser_ask_owner (or askOwner on open) only for a person's hands (captcha, passkey or hardware-key tap, consent, payment), saying exactly what to do; wait. Never create passkeys or spend money unattended. Never put a secret in chat or a tool call. If a person took a tab, wait or ask. Before every push, bring your branch up to the latest base: rebase if it was never pushed, otherwise merge the base in. Never force-push a branch somebody has read.";
 
 /**
  * The launch variable the Browsers plugin writes from its ONE stealth switch (`1` stealth is on in effect, `0` it is not).
@@ -349,17 +349,17 @@ export { AGENDA_ENV };
  * The Agenda mode teaching. Short on purpose — it is in every prompt that turns it on. It teaches the model first
  * (what an agenda is, the three-part test, search-check-open, the states, the tabs as the live document rewritten
  * whole on every update with the chat as its log, tabs holding any kind of content, chat discussion),
- * then the commands that open, read, change, answer and close one (`add`, `show` and `show --yaml`, `patch`, `answer`, `ls`, `done`: the verbs 5.0 has;
+ * then the commands that open, read, change and close one (`add`, `show` and `show --yaml`, `put`, `ls`, `done`: the verbs 5.0 has;
  * docs/pack-mode.md records their budget). It
  * teaches no item type: the tabs hold any kind of content (the owner, 2026-11-04: "now agenda doesn't have a "main"
- * type any more"), so the stage chain is the daemon's and `--stage`'s help, not the prompt's.
+ * type any more").
  */
 export const AGENDA_INSTRUCTION = (fy: string): string =>
   [
     `Agenda mode: one channel of the owner's attention; only what they can give. Share if same place, same context, same pace; dependent things always share. Search, check, then open (\`${fy} search\`): none fits→open, else closest. \`ls\`, \`show <id>\` read them.`,
-    `Open: \`${fy} agenda add --title "<topic>" --premise "<now>" --context "<facts>" "<ask>"\`. Title ≤40, ask ≤80. Read cold: no ids/paths/jargon (\`--term X=meaning\`); short points, answer first, no headings. ${AGENDA_SHAPE_LINE} \`--blocking\`=stuck, \`--will-block\`=later, \`--by <time>\`.`,
-    `Needs you buzzes; Resting is quiet. Owner reply/answer rests it; \`answer <id> "…"\` returns it. Ask/answer stack on ONE item. Every update rewrites the WHOLE item: \`show <id> --yaml > f\`, edit, \`patch <id> --file f\` (stale→show). Merge: \`done <from> --reason "merged into ^A<to>"\`, \`patch <to> --file\`. Owner's words VERBATIM in tab \`Conversation\`; chat links it. Float EVERY open ask: where we are atop context + ask (what I need); Q&A→\`History\`, oldest first. Tabs by kind, serial stays one; steps/explainers stay. Only you mark \`done\` when nothing's left.`,
-    'Bug batch: ONE agenda, line each + where tracked. Owner Q: answer ON it, options stay; no item: ONE `-k info`.',
+    `Open: \`${fy} agenda add --file f\`, the whole item as one file (\`${fy} agenda guide\` shows one). Title ≤40; \`overview\` 1–3 lines; \`now\` ~80 words, its last paragraph the ask. Read cold: no ids/paths/jargon; short points, answer first, no headings.`,
+    `Needs you buzzes; Resting is quiet. Owner reply/answer rests it; \`put\` returns it. Ask/answer stack on ONE item. Every update rewrites the WHOLE item: \`show <id> --yaml > f\`, edit, \`put <id> --file f\` (stale→show). Merge: \`done <from> --reason "merged into ^A<to>"\`, \`put <to> --file f\`. The talk with the owner stands under the item by itself: write no tab for it. EVERY open ask stays in \`now\`. Tabs by kind, serial stays one; steps/explainers stay. Only you mark \`done\` when nothing's left.`,
+    'Bug batch: ONE agenda, line each + where tracked. Owner Q: answer ON it, options stay; no item: ONE `got-it`.',
   ].join('\n');
 
 /**

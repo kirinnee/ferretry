@@ -10,12 +10,12 @@ import {
 import { heldRead } from '@ferretry/kernel/manifest';
 import { type ReactNode, useMemo, useSyncExternalStore } from 'react';
 import {
+  LinkPlaceProvider,
   ReferenceSurfaceProvider,
   requestSidePanel,
   useAppHook,
   useOpenBeside,
   useReferenceProofs,
-  useReferenceSurface,
   useRouter,
 } from '../shell.ts';
 
@@ -33,7 +33,8 @@ const fleetPortsOf = (client: object): FleetPorts => ({
  * terminal, page), scoped to the topic's lead, so a name proves only where its owner says the thing is there, and a press shows it
  * beside the lead's chat (`useOpenBeside`); and Ferrets' one fleet reader for `:ferret` and `@file` (`fleetReferenceFields`): the ferrets' list
  * is read once, only when a text holds one of them, and an `@file` proves only in the lead's own folder, so a topic with no lead keeps both as
- * words. A surface the topic is drawn in that already proves a kind keeps its own.
+ * words. Nothing is taken from a surface around it: a topic may stand beside the chat of ANOTHER ferret, or in its item, and that ferret's files
+ * and terminals are not the ones these words name.
  */
 export function TopicReferences({
   daemon,
@@ -49,7 +50,6 @@ export function TopicReferences({
   readonly children: ReactNode;
 }) {
   const { navigate } = useRouter();
-  const outer = useReferenceSurface();
   const proofs = useReferenceProofs(daemon, lead, navigate);
   const fleetStore = useMemo(
     () => (client === undefined ? undefined : fleetOf(client as FleetClient, fleetPortsOf(client))),
@@ -84,8 +84,12 @@ export function TopicReferences({
   );
   const surface = useMemo(
     // `onNavigate` is how a proved `:ferret` opens its chat.
-    () => ({ onNavigate: navigate, ...fleetFields, ...proofs.props, referenceAnswers: proofs.answers, ...outer }),
-    [outer, proofs, fleetFields, navigate],
+    () => ({ onNavigate: navigate, ...fleetFields, ...proofs.props, referenceAnswers: proofs.answers }),
+    [proofs, fleetFields, navigate],
   );
-  return <ReferenceSurfaceProvider surface={surface}>{children}</ReferenceSurfaceProvider>;
+  return (
+    <ReferenceSurfaceProvider surface={surface}>
+      <LinkPlaceProvider ferret={lead}>{children}</LinkPlaceProvider>
+    </ReferenceSurfaceProvider>
+  );
 }

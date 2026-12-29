@@ -152,6 +152,18 @@ describe('the GitHub step body', () => {
     await mounted.unmount();
   });
 
+  it('says under a linked account what Git accounts knows of its gh, at the moment it is linked and not before', async () => {
+    const provided = { ...card([]), ghProgram: () => <p data-fake-gh="">Getting gh</p> };
+    const { mounted } = await open({ [SET_ACCOUNTS]: { ...ANSWERED, accounts: ['acc_2'] } }, { provided });
+    await listed(mounted);
+    await pick(mounted, 'acc_2');
+    expect(mounted.container.querySelector('[data-fake-gh]')).toBeNull();
+    await press(button(mounted, 'Use this account'));
+    await settled(mounted, c => c.querySelector('[data-github-linked]') !== null, 'the link');
+    expect(mounted.container.querySelector('[data-fake-gh]')).not.toBeNull();
+    await mounted.unmount();
+  });
+
   it('keeps a save in flight when a connection finishes meanwhile, and says the account the daemon saved', async () => {
     let connected = false;
     let release: (answer: unknown) => void = () => undefined;
@@ -344,7 +356,7 @@ describe('the GitHub step body', () => {
     const { mounted } = await open({});
     await listed(mounted);
     expect(must(mounted.container.querySelector('[data-github-skip-line]'), 'the line').textContent).toBe(
-      'Until you set this up, ferrets here push with your own SSH setup, unchecked.',
+      'Without one, ferrets use the Git access this computer already has.',
     );
     await mounted.unmount();
   });

@@ -154,26 +154,49 @@ export function deriveAnalyticsSessionRecord(
     session.selectedModel,
     analyticsCatalogAliasGroups(pricingCatalog),
   );
-  const pricing =
-    session.usage === null || session.usage === undefined
+  // A cost the fold already priced request by request stands as it is (its provenance is Context's pricing, so no second
+  // snapshot from the summed tokens is kept beside it); one it could not price stays unknown, with the token counts' own pricing
+  // reason kept beside it so the gap says why; with none stated, the token counts are priced here.
+  const folded = session.usage?.costUsdMicros;
+  // A model that has no price is kept beside the known part ("at least"), so a person can be told WHICH one is missing.
+  const missing = session.usage?.unpriced;
+  const counted =
+    session.usage === null || session.usage === undefined || (folded !== undefined && folded !== null)
       ? null
       : snapshotAnalyticsUsagePricing({ ...session.usage, createdAt: session.createdAt }, pricingCatalog);
+  // The token counts' own reason is the finer one, unless they could name no single model, or miss only the lifetimes of the cache
+  // writes: the fold read those request by request, and it says that a price is what is missing.
+  const pricing: AnalyticsUsagePricingSnapshot | null =
+    missing !== undefined &&
+    (counted?.kind !== 'unpriced' ||
+      counted.reason === 'missing_pricing_model' ||
+      counted.reason === 'missing_anthropic_cache_write_split')
+      ? { kind: 'unpriced', identity: normalizeAnalyticsModelIdentity(missing.model), reason: missing.reason }
+      : counted;
   const tokens = tokenFields(session.usage);
   const createdAt = canonicalInstant(session.createdAt);
   const finishedAt = canonicalInstant(session.finishedAt);
   const durationStart = canonicalInstant(session.startedAt) ?? createdAt;
-  const equivalentApiCostUsdMicros = pricing?.kind === 'priced' ? pricing.equivalentApiCostUsdMicros : null;
+  const equivalentApiCostUsdMicros =
+    folded !== undefined ? folded : pricing?.kind === 'priced' ? pricing.equivalentApiCostUsdMicros : null;
   const durationMs = elapsed(durationStart, finishedAt);
   const active = session.activity?.activeDurationMs ?? null;
   // Active time is a part of wall time, so it never exceeds it: a transcript that began before the
   // recorded start, or whose clock ran ahead, is bounded by the run it belongs to.
   const activeDurationMs = active === null || durationMs === null ? active : Math.min(active, durationMs);
+  const pricingModel =
+    counted?.identity?.modelId ??
+    (folded === undefined
+      ? null
+      : (normalizeAnalyticsModelIdentity(session.usage?.pricingModel, analyticsCatalogAliasGroups(pricingCatalog))
+          ?.modelId ?? null));
 
   return {
     raw: {
       id: session.id,
       agent: session.agent ?? null,
-      model: displayModelIdentity?.modelId ?? null,
+      // A ferret started without naming a model is listed under the one its conversation names, never as unknown.
+      model: displayModelIdentity?.modelId ?? pricingModel,
       contextWindow: nonNegativeInteger(session.contextWindow) ?? displayModelIdentity?.contextWindow ?? null,
       harness: session.harness ?? null,
       mode: session.mode ?? null,
@@ -185,7 +208,7 @@ export function deriveAnalyticsSessionRecord(
       day: utcDay(session.createdAt),
       week: utcWeek(session.createdAt),
       createdAt,
-      pricingModel: pricing?.identity?.modelId ?? null,
+      pricingModel,
       equivalentApiCostUsdMicros,
       ...tokens,
       turns: session.activity?.turns ?? nonNegativeInteger(session.turns),

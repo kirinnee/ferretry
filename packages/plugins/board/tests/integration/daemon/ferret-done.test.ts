@@ -14,69 +14,17 @@ import {
   FerretHistoryFiles,
   FerretFiles,
   type FerretRecord,
-  Harnesses,
-  Runners,
 } from '@ferretry/core-ferrets/contract';
-import { FakeHarness, FakeRunner, ferretId, T0 } from '@ferretry/core-ferrets/contract/testing';
+import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { FerretTasks } from '../../../daemon/lib/board/ferret-tasks.ts';
+import { harnessPlugin, record, runnerPlugin, TINY, unusedVault } from './ferret-done-world.ts';
 import { as, boot, makeTask, NEW_TASK } from './harness.ts';
 
 /**
  * `fy signal done` reaching the Board, over the REAL Ferrets signal route and the real Board half in one host (D1 of the
  * Work walk: Ferrets said nothing after a completion, so a quick task never reached Done by its helper's done).
  */
-const record = (id: string, parent?: string): FerretRecord => ({
-  format: 1,
-  id: ferretId(id),
-  name: id,
-  ...(parent === undefined ? {} : { parent: ferretId(parent) }),
-  role: parent === undefined ? 'lead' : 'helper',
-  harness: 'claude-code',
-  runner: 'tmux',
-  folder: `/work/${id}`,
-  state: 'working',
-  createdAt: T0,
-  stateAt: T0,
-});
-
-const harnessPlugin = implementDaemon(
-  definePlugin({
-    id: 'claude-code',
-    title: 'Claude Code (fake)',
-    version: '5.0.0',
-    api: 5,
-    core: false,
-    kinds: [],
-    hooks: { takes: [{ hook: Harnesses, key: 'claude-code' }] },
-  }),
-  { build: () => ({ hooks: { 'harnesses:claude-code': new FakeHarness() } }) },
-);
-const runnerPlugin = implementDaemon(
-  definePlugin({
-    id: 'terminals',
-    title: 'Terminals (fake)',
-    version: '5.0.0',
-    api: 5,
-    core: false,
-    kinds: [],
-    hooks: { takes: [{ hook: Runners, key: 'tmux' }] },
-  }),
-  { build: () => ({ hooks: { 'runners:tmux': new FakeRunner() } }) },
-);
-
-/**
- * Ferrets needs a Vault to boot, and a signal never touches one (Board has no dependency on the Vault's own fake): a vault that
- * fails the test loudly if anything ever does.
- */
-const unusedVault = new Proxy(
-  {},
-  {
-    get: (_target, name) => {
-      throw new Error(`the signal route must not use the vault (${String(name)})`);
-    },
-  },
-);
 
 /** A host with two real ferrets planted: `lead` and its helper `helper`. */
 async function twoFerrets(extra: unknown[] = []) {
@@ -92,7 +40,7 @@ async function twoFerrets(extra: unknown[] = []) {
 }
 
 /**
- * The owner's own ask, given to `lead`, that nobody triaged: its helper `helper` is refused its claim with the triage command
+ * The owner's own ask, given to `lead`, that nobody triaged: its helper `helper` is refused its claim and sent to its lead
  * (it would have been started on the quick path before), and nothing is written.
  */
 async function hisAskClaimed(extra: unknown[] = []) {
@@ -112,11 +60,38 @@ async function hisAskClaimed(extra: unknown[] = []) {
   return { host, id, claim, task };
 }
 
-/** A task nobody triaged whose ask is a ferret's own, not the owner's, given to `lead`; its helper `helper` claims it, which starts it on the quick path. */
+/**
+ * Until Board has written what a done moves. The hook is an observe: Board hears the done after the signal has answered, and on a busy
+ * computer it writes later than any fixed wait. It ends: what never comes fails, by its name.
+ */
+async function written(what: string, there: () => Promise<boolean>): Promise<void> {
+  const end = Date.now() + 10_000;
+  while (!(await there())) {
+    if (Date.now() > end) throw new Error(`Board never wrote ${what}`);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+}
+
+/** A part of a task of `lead` that is triaged and at work; its helper `helper` claims it, which starts it on the quick path. */
 async function claimed(extra: unknown[] = []) {
   const host = await twoFerrets(extra);
+  const above = await host.request('POST', '/v1/board/tasks', {
+    body: { ...NEW_TASK, title: 'All badges', assignee: 'lead' },
+    headers: as('owner'),
+  });
+  const over = above.json<{ task: { id: string } }>().task.id;
+  const begun = await host.request('POST', `/v1/board/tasks/${over}/triage`, {
+    body: { triage: TINY },
+    headers: as('owner'),
+  });
+  expect(begun.status === 200 ? 'ok' : begun.body).toBe('ok');
   const made = await host.request('POST', '/v1/board/tasks', {
-    body: { ...NEW_TASK, assignee: 'lead', ask: { text: 'Make the badge green.', source: 'session:lead' } },
+    body: {
+      ...NEW_TASK,
+      assignee: 'lead',
+      ask: { text: 'Make the badge green.', source: 'session:lead' },
+      parent: { id: over },
+    },
     headers: as('owner'),
   });
   expect(made.status === 200 ? 'ok' : made.body).toBe('ok');
@@ -136,8 +111,6 @@ async function claimed(extra: unknown[] = []) {
       headers: as('ferret:helper'),
     });
     expect(signalled.status === 200 ? 'ok' : signalled.body).toBe('ok');
-    // The hook is an observe: Board hears it a tick later, never inside the signal's own answer.
-    await new Promise(resolve => setTimeout(resolve, 50));
   };
   return { host, id, task, signalDone };
 }
@@ -225,7 +198,7 @@ describe('a helper’s `fy signal done` reaches the board over the real signal r
       expect((await task()).work.stage).toBe('work');
       expect((await say('built and tested')).status).toBe(200);
       expect((await say('duplicate')).status).toBe(200);
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await written('the task as done', async () => (await task()).work.stage === 'done');
       expect((await task()).work.stage).toBe('done');
       const history = (host.state('ferrets').raw(FerretHistoryFiles, 'helper') ?? '')
         .split('\n')
@@ -247,6 +220,7 @@ describe('a helper’s `fy signal done` reaches the board over the real signal r
     expect((await task()).work.stage).toBe('work');
 
     await signalDone('built and tested');
+    await written('the task as done', async () => (await task()).work.stage === 'done');
 
     const after = await task();
     expect(after.work.stage).toBe('done');
@@ -264,6 +238,7 @@ describe('a done while the task’s PR is still open', () => {
     expect(linked.status === 200 ? 'ok' : linked.body).toBe('ok');
 
     await signalDone('PR is up');
+    await written('the done on the task', async () => (await task()).work.doneSignalledAt !== undefined);
 
     const after = await task();
     expect(after.work.stage).toBe('work');
@@ -273,14 +248,11 @@ describe('a done while the task’s PR is still open', () => {
 });
 
 describe('the owner’s own ask is triaged before a helper claims it (real daemon)', () => {
-  test('a helper’s claim is refused with the one sentence that names the command, and the task is left as it was', async () => {
+  test('a helper’s claim is refused with the one sentence that sends it to its lead, and the task is left as it was', async () => {
     const { id, claim, task } = await hisAskClaimed();
 
     expect(claim.status).not.toBe(200);
-    expect(claim.body).toContain(
-      `fy task triage ${id} --kind <find-out|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high>`,
-    );
-    expect(claim.body).toContain('a `--no <question>` answer needs `--discovery <inquiry>`');
+    expect(claim.body).toContain(`&${id} is not triaged yet: ask your lead to triage it. Your own work goes on.`);
     expect(task.work.stage).toBe('triage');
     expect(task.work.triage).toBeUndefined();
     expect(task.assignee).toBe('lead');
@@ -289,27 +261,7 @@ describe('the owner’s own ask is triaged before a helper claims it (real daemo
   test('its triage as tiny, low risk and clear then puts it to work, marked quick', async () => {
     const { host, id } = await hisAskClaimed();
     const triaged = await host.request('POST', `/v1/board/tasks/${id}/triage`, {
-      body: {
-        triage: {
-          kind: 'make',
-          size: 'tiny',
-          clarity: {
-            answers: {
-              doneCheckable: true,
-              placeKnown: true,
-              approachKnown: true,
-              inputsReachable: true,
-              noBlockingUnknowns: true,
-              easyToUndo: true,
-            },
-            goalUnclear: false,
-          },
-          assumptions: [],
-          discovery: null,
-          risk: { level: 'low', tags: [] },
-          emergency: false,
-        },
-      },
+      body: { triage: TINY },
       headers: as('owner'),
     });
     expect(triaged.status === 200 ? 'ok' : triaged.body).toBe('ok');
@@ -323,7 +275,7 @@ describe('the owner’s own ask is triaged before a helper claims it (real daemo
 });
 
 /**
- * The notice for a task still in New, followed WORD BY WORD with the REAL `fy` (a separate process) against the real daemon halves in
+ * The notice for a task still in Triage, followed WORD BY WORD with the REAL `fy` (a separate process) against the real daemon halves in
  * this host: the ferret that said done itself, and its lead reading about its helper. (The owner's own Start is the route test in
  * `unit/parity/jobs.test.ts`: it needs a launch this host cannot make.) The process talks to a loopback forwarder that hands every
  * request to the host as the caller its token names.
@@ -452,7 +404,7 @@ const heardBy = async (ferret: string, about: string): Promise<string[]> => {
   return [];
 };
 
-describe('the notice for a task still in New, followed with the real fy', () => {
+describe('the notice for a task still in Triage, followed with the real fy', () => {
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), 'fy-real-notice-'));
     world = await setup();
@@ -486,7 +438,7 @@ describe('the notice for a task still in New, followed with the real fy', () => 
     await fy('lead', 'task', 'focus', `&${task.id}`);
 
     const first = await fy('lead', 'signal', 'done', 'shipped it');
-    const heard = (await heardBy('lead', `&${task.id} is still in New`)).join('\n');
+    const heard = (await heardBy('lead', `&${task.id} is still in Triage`)).join('\n');
     console.log(`lead heard:\n${heard}`);
     expect(first.code).toBe(0);
     expect(heard).toContain(`fy task triage ${task.id} --kind`);
@@ -517,7 +469,7 @@ describe('the notice for a task still in New, followed with the real fy', () => 
     const child = made.json<{ task: { id: string } }>().task;
     await fy('helper', 'task', 'focus', `&${child.id}`);
     await fy('helper', 'signal', 'done', 'shipped it');
-    const heard = (await heardBy('lead', `&${child.id} is still in New`)).join('\n');
+    const heard = (await heardBy('lead', `&${child.id} is still in Triage`)).join('\n');
     console.log(`lead heard about the helper:\n${heard}`);
     expect(heard).toContain(`fy task stage ${child.id} built`);
     expect(heard).toContain(`fy task stage ${child.id} done`);
@@ -537,7 +489,7 @@ describe('the notice for a task still in New, followed with the real fy', () => 
 /**
  * The Board's words to an ENDED lead, over the REAL Ferrets plugin and the real cause reader (the cause lines are planted in the
  * ferret's own `causes.jsonl`; nothing is faked between the Board and the record): a lead the owner or the Warden stopped, whose
- * record is damaged, or that a round or a money limit stopped, is never started by the Board's "still in New" words; they become
+ * record is damaged, or that a round or a money limit stopped, is never started by the Board's "still in Triage" words; they become
  * one note on the task. One that ended by itself is tried (this host has no launch, so the note then says the start failed).
  */
 describe('the Board’s words to an ended lead, through the real cause record', () => {
@@ -618,7 +570,9 @@ describe('the Board’s words to an ended lead, through the real cause record', 
           for (const each of Object.values(value)) walk(each);
         };
         walk(JSON.parse(listed.body as string));
-        note = found.find(text => text.startsWith('Not delivered:') && text.includes(`&${child.id} is still in New`));
+        note = found.find(
+          text => text.startsWith('Not delivered:') && text.includes(`&${child.id} is still in Triage`),
+        );
         if (note === undefined) await Bun.sleep(100);
       }
 

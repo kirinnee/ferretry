@@ -18,12 +18,14 @@ describe('the Agenda instructions', () => {
   test('the agenda text: split a message, look at everything open, place every wish, and the answer on an item', () => {
     for (const word of [
       '## The owner reads only the agenda',
-      'Only what stands on the agenda is guaranteed to reach the owner. What you write in this chat may never be read.',
+      'Only what stands on the agenda is guaranteed to reach the owner. What you write here may never be read.',
       'a blocker, a decision you made for them, and all they must do, is an agenda item',
       // Without the empty line Markdown draws the answer as part of the quote.
       '`> <question>`, an empty line, the answer. One quote per question',
       // The example is what a ferret copies: it answers the same way, and in quote marks (a bare `>` is something else in YAML).
-      String.raw`where: "> how does the bus go?\n\nBus 12, every 20 minutes."`,
+      String.raw`now: "> how does the bus go?\n\nBus 12, every 20 minutes."`,
+      // A real ferret put the answer to a plain question on an item alone, and the chat it was asked in stayed without one.
+      'and the answer too if they asked there.',
       'Split it into its wishes',
       '`fy agenda all`',
       'Place every wish',
@@ -31,13 +33,15 @@ describe('the Agenda instructions', () => {
       'is a rule: `fy agenda rule add "<their whole sentence>"`',
       'What you learn from a correction is a lesson.',
       'Only a sign-in or a setting they asked for is pressed in the chat.',
-      'What is still weak stands on it too.',
+      'Say on it what is still weak.',
       // An answered item wakes for a new question only, and that question is never a second item.
       // Two related questions: the test is whether they serve better in one look. Tried with a model: "and what about B?" as the example had it
       // join unrelated questions that begin the same way.
       '**Two answers that serve them better TOGETHER, in one look, are ONE item** ("How fast is A?", later "and B?")',
       'The same subject, or an "and", is no reason.',
       'An answered item sleeps.',
+      // The sign of an item, taught: a rules file of before says `!A3`, and a ferret that writes that writes dead text.
+      'in a text it is `^A3`, also where a rule says `!A3`.',
       // Whether a Got it on it waits for a press: they asked, or it could not be done; not what they decided, by button or in words.
       '`ack: true`, it comes back and counts: they asked ("why?", "tell me when it is live")',
       'or what they decided could NOT be done.',
@@ -47,17 +51,27 @@ describe('the Agenda instructions', () => {
       'Only "thanks" or "ok" gets none',
       'Before you end the turn',
       'Build nothing before.',
-      'about: "How the bus goes to the museum."',
-      'your own idea: also `idea: true`.',
-      '`basis` (what it rests on), `around` (beside it): when of use.',
+      'overview: [{label: "Context", text: "Your trip on Sunday."}]',
+      // The owner, 28 Dec 2026: cards on top with whole sentences; a raw quote of theirs had stood there, cut in the middle.
+      '"Context", "Where we are", "Decided before", "Still open", "Risk"',
+      "1-2 short sentences of YOURS, 240 characters; a person's own words only in its `more`. Left out, `now` makes them.",
+      'the LAST paragraph says what they do now, in one sentence (its own box).',
+      '`detail`: what it does',
+      // The owner, 26 Dec 2026: "context should really give the person with NO CLUE what's happening what's happening here".
+      'for somebody who knows NOTHING of it. What this is, what happened, the answer or the state, why it comes up now.',
+      // More than 90 is refused (`first-tab-words.ts` in Asks): said here, so the first try fits.
+      '`now`, what they read first, about 80 words, more in `tabs`',
+      'In an item that asks, the LAST paragraph says what they do',
+      '`fy agenda guide`',
       'a Got it they have not pressed is not',
-      'Only what THEY wrote counts, never a ferret, the Warden or a job.',
       '**Decide yourself what you can**',
       'never disturb them for it, nor with progress.',
       'Unclear, and the difference matters: an item that asks.',
       'it never asks ("shall I?")',
-      '`--still-true about,need`',
-      '`fy agenda add --file f`',
+      '`--still-true now`',
+      // One command with no temporary file: a ferret copies it as it stands, and nothing in the text is worked out by the shell.
+      "New, in one command:\n  ```text\n  fy agenda add --file - <<'E'\n  type: got-it\n",
+      'after: "Nothing more."\n  E\n  ```\n',
       '`fy agenda put <id> --file f`',
       '`fy agenda done <id> --result "<what came out>"`',
     ])

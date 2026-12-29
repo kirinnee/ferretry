@@ -57,7 +57,7 @@ export type ConnectorActResult<T> =
   | ({ readonly ok: false } & ConnectorActRefusal);
 
 /**
- * The owner's half of the authorization server — what the owner routes and `fy connector` call. Every caller of this
+ * The owner's half of the authorization server — what the owner routes and `fy mcp-server` call. Every caller of this
  * has ALREADY been authorized by the route boundary (a person, with the `approve-connector` step-up for `approve`);
  * this interface re-checks nothing about who is asking.
  */

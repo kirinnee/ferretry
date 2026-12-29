@@ -1,21 +1,100 @@
-import { ExternalLink } from '@ferretry/app/ui';
+import { langFromPath } from '@ferretry/app';
+import { isPicturePath } from '@ferretry/std';
+import {
+  Button,
+  type DiffHunk,
+  DiffLines,
+  type DiffSide,
+  diffView,
+  ExternalLink,
+  type LineExtras,
+  parsePatch,
+  useDiffView,
+  VisibleRuns,
+} from '@ferretry/app/ui';
 import { Fragment, useMemo, useState } from 'react';
 import { isMarkdownPath, type PullFile } from '../../../contract/index.ts';
-import { type DiffHunk, parsePatch, takeLines } from '../../../contract/diff-hunks.ts';
-import { type HunkColour, hunkColour } from './block-colour.ts';
+import { stillThere } from '../../lib/quoted-words.ts';
 import { safeGithubUrl } from '../threads/place.ts';
-import { type LineExtras, SplitHunk, UnifiedHunk } from './diff-rows.tsx';
-import { langFromPath, useHighlight } from '@ferretry/app';
-import { RenderedFile } from './rendered-file.tsx';
+import { RenderedFile, RenderedPicture } from './rendered-file.tsx';
 import type { ContentOf } from './use-pull-content.ts';
 import { useWide } from './use-wide.ts';
-import { VisibleRuns } from './visible-text.tsx';
 
 /** A diff longer than this many characters waits behind a button, so opening a PR never lays out a huge file by itself. */
 const LARGE_PATCH_CHARS = 120_000;
 
-/** How many diff lines a file draws at first, and (doubling) at each "Show more": a long diff costs what is on screen. */
-export const FIRST_LINES = 200;
+/** The lines of a file that somebody is on their way to: `from` to `line`, or `line` alone. */
+export interface Reach {
+  readonly path: string;
+  readonly side: DiffSide;
+  readonly from?: number | undefined;
+  readonly line: number | undefined;
+  /** What the quote that led here says stands on them. */
+  readonly words?: string | undefined;
+}
+
+/** So many lines down at most stands what is said of the asked lines: they are brought into the middle, and it must be in sight with them. */
+const SAID_AFTER = 8;
+
+/** What this change holds of the asked lines, in its order: nothing, when the change has moved on since. */
+const askedLines = (
+  hunks: readonly DiffHunk[],
+  { side, from, line }: Reach,
+): readonly { readonly number: number; readonly text: string }[] =>
+  line === undefined
+    ? []
+    : hunks.flatMap(hunk =>
+        hunk.lines.flatMap(each => {
+          const number = side === 'left' ? each.oldLine : each.newLine;
+          return number !== undefined && number >= (from ?? line) && number <= line
+            ? [{ number, text: each.text }]
+            : [];
+        }),
+      );
+
+/** Said where the asked lines would stand. A quote keeps its numbers, and a later push moves the lines. `hollow`: the file came without any. */
+function LinesGone({
+  reach,
+  url,
+  hollow = false,
+}: {
+  readonly reach: Reach;
+  readonly url: string | undefined;
+  readonly hollow?: boolean;
+}) {
+  const { from, line = 0, side } = reach;
+  const many = from !== undefined && from < line;
+  const [one, more] = side === 'left' ? ['Old line', 'Old lines'] : ['Line', 'Lines'];
+  const which = many ? `${more} ${String(from)}-${String(line)}` : `${one} ${String(line)}`;
+  return (
+    <p className="m-0 px-3 py-2 text-meta leading-base text-warn" data-diff-gone={reach.path} role="status">
+      {hollow ? (
+        // Why, and the way to GitHub, stand right under it.
+        `${which} cannot be shown here.`
+      ) : (
+        <>
+          {which} {many ? 'are' : 'is'} not in the changes shown here. A newer push may have moved{' '}
+          {many ? 'them' : 'it'}. <GithubLink label="Open the file on GitHub" url={url} />
+        </>
+      )}
+    </p>
+  );
+}
+
+/** Said under the asked lines when they stand in the change with other words than the quote that led here has. */
+function WordsMoved({ path }: { readonly path: string }) {
+  return (
+    // Not a line of the file: words marked over it quote the lines around it.
+    <p
+      className="m-0 px-3 py-2 font-ui text-meta leading-base text-warn"
+      data-compose-extras=""
+      data-diff-moved={path}
+      role="status"
+    >
+      The quoted words are not on these lines. A newer push may have changed or moved them.
+    </p>
+  );
+}
 
 const STATUS_WORD: Readonly<Record<PullFile['status'], string>> = {
   added: 'Added',
@@ -38,8 +117,18 @@ function GithubLink({ url, label }: { readonly url: string | undefined; readonly
 }
 
 /** What a file with no hunks to draw says, and why: GitHub sends no `patch` for a binary or a very large file. */
-function Hollow({ file }: { readonly file: PullFile }) {
+function Hollow({ file, onDrawn }: { readonly file: PullFile; readonly onDrawn: (() => void) | undefined }) {
   const renameOnly = file.status === 'renamed' && file.additions === 0 && file.deletions === 0;
+  if (onDrawn !== undefined && !renameOnly)
+    return (
+      <p className="m-0 flex flex-wrap items-center gap-sm px-3 py-2 text-meta text-muted" data-diff-hollow="picture">
+        A picture has no lines to show.
+        <Button onClick={onDrawn} size="sm">
+          Show Rendered
+        </Button>
+        <GithubLink label="Open on GitHub" url={file.url} />
+      </p>
+    );
   return (
     <p className="m-0 px-3 py-2 text-meta leading-base text-muted" data-diff-hollow={file.status}>
       {renameOnly
@@ -59,7 +148,9 @@ function DiffBody({
   patch,
   split,
   extras,
+  reach,
 }: {
+  readonly reach: Reach | undefined;
   readonly path: string;
   readonly url: string | undefined;
   readonly patch: string;
@@ -67,61 +158,52 @@ function DiffBody({
   readonly extras: LineExtras | undefined;
 }) {
   const parsed = useMemo(() => parsePatch(patch), [patch]);
-  const [budget, setBudget] = useState(FIRST_LINES);
-  const visible = useMemo(() => takeLines(parsed.hunks, budget), [parsed, budget]);
-  const lang = langFromPath(path);
-  const highlight = useHighlight(lang);
-  // Colour is worked out for a hunk WHOLE and kept while the window grows: "Show more" only draws more rows. Cutting the
-  // hunk at the window would recolour the lines already shown (and drop it all once the text passes the highlighter's limit).
-  const colourOfHunk = useMemo(() => {
-    const held = new Map<DiffHunk, HunkColour>();
-    return (index: number): HunkColour | undefined => {
-      const whole = parsed.hunks[index];
-      if (whole === undefined) return undefined;
-      const known = held.get(whole);
-      if (known !== undefined) return known;
-      const made = hunkColour(whole, lang, highlight);
-      held.set(whole, made);
-      return made;
-    };
-  }, [parsed, lang, highlight]);
+  const { wrap } = useDiffView();
+  const asked = useMemo(() => (reach === undefined ? [] : askedLines(parsed.hunks, reach)), [parsed, reach]);
+  // The window is drawn as far as the last of them.
+  const last = asked.at(-1)?.number;
+  const upTo = useMemo(
+    () => (reach === undefined || last === undefined ? undefined : { side: reach.side, line: last }),
+    [reach, last],
+  );
+  const words = reach?.words;
+  const saidAt = useMemo(
+    () =>
+      words === undefined ||
+      asked.length === 0 ||
+      stillThere(
+        asked.map(({ text }) => text),
+        words,
+      )
+        ? undefined
+        : asked[Math.min(asked.length, SAID_AFTER) - 1]?.number,
+    [asked, words],
+  );
+  const side = reach?.side;
+  const under = useMemo<LineExtras | undefined>(
+    () =>
+      saidAt === undefined
+        ? extras
+        : at => (
+            <>
+              {at.side === side && at.line === saidAt ? <WordsMoved path={path} /> : null}
+              {extras?.(at)}
+            </>
+          ),
+    [saidAt, side, extras, path],
+  );
   return (
     <>
-      <div className="overflow-x-auto" data-diff-body={split ? 'split' : 'unified'}>
-        {visible.hunks.map((hunk, index) =>
-          split ? (
-            <SplitHunk
-              colour={colourOfHunk(index)}
-              extras={extras}
-              hunk={hunk}
-              key={hunk.header + hunk.oldStart}
-              lang={lang}
-              path={path}
-            />
-          ) : (
-            <UnifiedHunk
-              colour={colourOfHunk(index)}
-              extras={extras}
-              hunk={hunk}
-              key={hunk.header + hunk.oldStart}
-              lang={lang}
-              path={path}
-            />
-          ),
-        )}
-      </div>
-      {visible.hidden === 0 ? null : (
-        <p className="m-0 px-3 py-2 text-meta text-muted" data-diff-more={visible.hidden}>
-          {visible.hidden.toLocaleString('en-US')} more lines in this file.{' '}
-          <button
-            className="bg-transparent p-0 text-accent hover:underline"
-            onClick={() => setBudget(value => value * 2)}
-            type="button"
-          >
-            Show more
-          </button>
-        </p>
-      )}
+      {reach?.line !== undefined && last === undefined ? <LinesGone reach={reach} url={url} /> : null}
+      <DiffLines
+        extras={under}
+        hunks={parsed.hunks}
+        lang={langFromPath(path)}
+        path={path}
+        reach={upTo}
+        split={split}
+        wrap={wrap}
+      />
       {parsed.omitted === 0 ? null : (
         <p className="m-0 px-3 py-2 text-meta text-warn" data-diff-omitted={parsed.omitted}>
           {parsed.omitted.toLocaleString('en-US')} more lines are too many to show here.{' '}
@@ -129,40 +211,6 @@ function DiffBody({
         </p>
       )}
     </>
-  );
-}
-
-/** The two ways to read a changed Markdown file: its raw diff (first, always) or both versions drawn as Markdown. */
-function ViewToggle({
-  view,
-  onView,
-}: {
-  readonly view: 'raw' | 'rendered';
-  readonly onView: (view: 'raw' | 'rendered') => void;
-}) {
-  return (
-    <fieldset
-      aria-label="How to show this file"
-      className="m-0 flex min-w-0 items-center gap-1 border-0 p-0 text-meta"
-      data-diff-view-toggle=""
-    >
-      {(['raw', 'rendered'] as const).map(choice => (
-        <button
-          aria-pressed={view === choice}
-          className={
-            view === choice
-              ? 'rounded-sm bg-surface px-1.5 text-fg underline'
-              : 'rounded-sm bg-transparent px-1.5 text-muted hover:underline'
-          }
-          data-diff-view={choice}
-          key={choice}
-          onClick={() => onView(choice)}
-          type="button"
-        >
-          {choice === 'raw' ? 'Raw diff' : 'Rendered'}
-        </button>
-      ))}
-    </fieldset>
   );
 }
 
@@ -174,7 +222,10 @@ export function DiffFile({
   onViewed,
   extras,
   contentOf,
+  reach,
 }: {
+  /** A line of THIS file to reach: the file is shown open and as a diff, whatever was folded. */
+  readonly reach?: Reach | undefined;
   readonly file: PullFile;
   /** The card's element id, so the tree can scroll to it: unique per file in the list, whatever the paths look like. */
   readonly anchor: string;
@@ -182,18 +233,44 @@ export function DiffFile({
   readonly viewed: boolean;
   readonly onViewed: (viewed: boolean) => void;
   readonly extras?: LineExtras | undefined;
-  /** Reads a Markdown file's old and new text (P13). Absent: no rendered view is offered. */
+  /** Reads a file's old and new version where it can be drawn (P13). Absent: nothing is. */
   readonly contentOf?: ContentOf | undefined;
 }) {
-  const markdown = contentOf !== undefined && isMarkdownPath(file.path);
-  // Raw first, and per file: the choice is not kept anywhere.
-  const [view, setView] = useState<'raw' | 'rendered'>('raw');
+  const { drawn } = useDiffView();
+  const picture = contentOf !== undefined && isPicturePath(file.path);
+  // A line somebody is on their way to is a line of the code: this file shows it until the reader chooses again.
+  const [asCode, setAsCode] = useState(false);
+  const [chosen, setChosen] = useState(drawn);
+  if (chosen !== drawn) {
+    setChosen(drawn);
+    setAsCode(false);
+  }
   const large = (file.patch?.length ?? 0) > LARGE_PATCH_CHARS;
   const [open, setOpen] = useState(!viewed);
   const [showLarge, setShowLarge] = useState(false);
-  // On a phone the path takes the header's first row and its numbers and tick the second, the same in every card.
+  const [reached, setReached] = useState<Reach | undefined>(undefined);
+  if (reach !== reached) {
+    setReached(reach);
+    if (reach !== undefined) {
+      setOpen(true);
+      setAsCode(true);
+      setShowLarge(true);
+    }
+  }
+  // On a phone the numbers stand right under the path, in the same button, so the two lines share one touch target's height.
   const wide = useWide();
   const title = file.previousPath === undefined ? file.path : `${file.previousPath} → ${file.path}`;
+  const numbers = (
+    <>
+      <span className="text-meta text-faint">{STATUS_WORD[file.status]}</span>
+      {file.additions === 0 && file.deletions === 0 ? null : (
+        <>
+          <span className="text-meta tabular-nums text-ok">+{file.additions}</span>
+          <span className="text-meta tabular-nums text-err">−{file.deletions}</span>
+        </>
+      )}
+    </>
+  );
   return (
     <section
       aria-label={file.path}
@@ -209,7 +286,7 @@ export function DiffFile({
           onClick={() => setOpen(value => !value)}
           // Inline: the shell gives every button a touch-target minimum width that a utility class does not beat. A path asks
           // for room to wrap after a slash before the file's numbers take the line, and breaks inside a name only as a last resort.
-          style={{ minWidth: '12rem', overflowWrap: 'anywhere', ...(wide ? {} : { flexBasis: '100%' }) }}
+          style={{ minWidth: '12rem', overflowWrap: 'anywhere' }}
           title={title}
           type="button"
         >
@@ -219,15 +296,13 @@ export function DiffFile({
           <bdi>
             <BreakablePath text={title} />
           </bdi>
+          {wide ? null : (
+            <span className="flex gap-sm font-ui" data-diff-numbers="">
+              {numbers}
+            </span>
+          )}
         </button>
-        <span className="text-meta text-faint">{STATUS_WORD[file.status]}</span>
-        {markdown ? <ViewToggle onView={setView} view={view} /> : null}
-        {file.additions === 0 && file.deletions === 0 ? null : (
-          <>
-            <span className="text-meta tabular-nums text-ok">+{file.additions}</span>
-            <span className="text-meta tabular-nums text-err">−{file.deletions}</span>
-          </>
-        )}
+        {wide ? numbers : null}
         <label className="flex cursor-pointer items-center gap-1 text-meta text-muted">
           <input
             checked={viewed}
@@ -240,10 +315,31 @@ export function DiffFile({
           Viewed
         </label>
       </header>
-      {!open ? null : markdown && view === 'rendered' ? (
-        <RenderedFile contentOf={contentOf} file={file} />
+      {!open ? null : drawn && !asCode && contentOf !== undefined && picture ? (
+        <RenderedPicture
+          contentOf={contentOf}
+          file={file}
+          foot={<GithubLink label="Open on GitHub" url={file.url} />}
+          split={split}
+        />
+      ) : drawn && !asCode && contentOf !== undefined && isMarkdownPath(file.path) ? (
+        <RenderedFile contentOf={contentOf} file={file} split={split} />
       ) : file.patch === undefined || file.patch === '' ? (
-        <Hollow file={file} />
+        <>
+          {reach?.line === undefined ? null : <LinesGone hollow reach={reach} url={file.url} />}
+          <Hollow
+            file={file}
+            onDrawn={
+              picture
+                ? () => {
+                    diffView.set({ drawn: true });
+                    // Also when Rendered was chosen all along, and only the way to a line had this file show its code.
+                    setAsCode(false);
+                  }
+                : undefined
+            }
+          />
+        </>
       ) : large && !showLarge ? (
         <p className="m-0 px-3 py-2 text-meta text-muted">
           This is a large diff.{' '}
@@ -256,7 +352,7 @@ export function DiffFile({
           </button>
         </p>
       ) : (
-        <DiffBody extras={extras} patch={file.patch} path={file.path} split={split} url={file.url} />
+        <DiffBody reach={reach} extras={extras} patch={file.patch} path={file.path} split={split} url={file.url} />
       )}
     </section>
   );

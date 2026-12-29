@@ -17,11 +17,11 @@ a file on the same disk, so a thrashing fleet saturated the disk too, and the da
 ## The budget
 
 The **memory budget** is `min(physical RAM, every finite memory.max and memory.high on the daemon's own
-ancestor cgroups)`, read once at boot from `/proc/self/cgroup` and `/sys/fs/cgroup`. It is _not_ the RAM: a
+ancestor cgroups, the root group of a container included)`, read once at boot from `/proc/self/cgroup` and `/sys/fs/cgroup`. It is _not_ the RAM: a
 fleet sized from 61 GiB would fill a 48 GiB cap and the daemon would stall again. The status says what set
 it. Nothing is hard-coded: if the owner raises the user slice's cap, the next daemon start sees it.
 
-The daemon keeps a **fixed 4 GiB reserve** (owner decision) for itself and the system; never more than half
+The daemon keeps a **fixed 4 GiB reserve** (owner decision) for itself, its helper processes (`fyd tails`, at most 2 GiB; `fyd work`, at most 1 GiB) and the system; never more than half
 of a small budget.
 
 ## What is enforced
@@ -59,7 +59,8 @@ before its harness ran, while the daemon's own scope probe passed.
 machine is busy, which is exactly when it should. An operator can still set one (`cpuPercent`).
 
 Swap is limited because swap thrash is what saturates the disk: past the swap limit the fleet is throttled
-and then the kernel stops a process _inside the fleet_, never the daemon.
+and then the kernel stops a process _inside the fleet_, never the daemon. One ferret has no swap limit of its own:
+its memory limit counts memory only, and what it has in swap comes on top.
 
 **Disk priority (`ionice`) only works if the disk's IO scheduler honours it.** BFQ honours it fully,
 mq-deadline by class only, and on `none` (most NVMe) or kyber it does **nothing**. The status reads
@@ -67,7 +68,8 @@ mq-deadline by class only, and on `none` (most NVMe) or kyber it does **nothing*
 best-effort class at the lowest level (`-c2 -n7`), not idle: idle can starve a ferret outright under BFQ.
 
 If the user's systemd manager does not answer (a system service, a container, a plain `su`) or the host is not
-cgroup v2, ferrets launch directly as before and the status says **`limits not enforced: <reason>`**. A launch
+cgroup v2, ferrets launch without a limit (their place in the end order stays, below) and the computer's first page, Settings › Ferret limits and
+`fy daemon status` say **`Ferrets have no memory limit on this computer`**, the last two with why and what to do. A launch
 that fails re-checks (at most every 30 s). If you wrote `enabled: true` yourself, a ferret that cannot be limited
 **fails to start** instead — you asked for a guarantee.
 
@@ -97,14 +99,10 @@ terminal creation is supported: a terminal in another session still uses its **o
 The Warden exemption follows the opener, never the target session. A terminal the owner opens from the app or
 on the host stays outside: it is the person's shell.
 
-**Shared agent Chrome and its worker share a separate allowance.** Both new children run in their own
-scopes below `<product>_fleet-browser.slice`, inside the fleet ceiling. Together they get one allowance
-from `perFerret`: by default 25% of the budget soft, 30% hard, 4096 processes, CPU weight 100, and any
-configured per-ferret CPU quota. This is a shared browser cap, not a cap per page or per caller. The scope
-wrapper execs in place: Chrome keeps its real PID on the profile lease, its DevTools pipe and its teardown
-semantics. The worker keeps its own stdio and PID too. A scope setup failure uses the same warning and
-unconfined fallback as a ferret (or refuses on Linux with explicit `enabled: true`). The owner's own browser
-is outside this allowance. Existing browser children join only when relaunched.
+**The agents' shared Chrome is NOT fenced yet (declared gap).** Its launch is written (`browserCommand`: one allowance from
+`perFerret` in `<product>_fleet-browser.slice`, below the fleet's ceiling), but nothing hands it to the browser plugin, so Chrome and its
+worker run in the daemon's own group without a cap. What does hold: when memory runs out they are ended before the daemon, and
+their end does not stop it (next section).
 
 **A daemon stop stops no pane.** tmux puts each pane it spawns in a `tmux-spawn-*.scope` that is
 `PartOf=` the unit the tmux server runs in, and the daemon's server is born inside the daemon's own unit. So
@@ -135,8 +133,9 @@ known" and one line goes to the daemon log); then it looks, and again 1.5 s late
 is ever moved; any other foreign group is left where it is. A pane in tmux's scope is moved with the user manager's own call (`StartTransientUnit` with `PIDs=`, into a NEW scope of the same slice, so the same limits hold), the pane
 ALONE, so a child that ended meanwhile cannot make the manager refuse it. The pane's start time is read at the first look and
 every later read must match, so a reused number is never moved. Once the pane stands in its new scope the answer is always
-"moved": the processes under it that are still in the old group are attached afterwards (`AttachProcessesToUnit`; a refused call
-is tried once per child) and what cannot follow is one line in the daemon log, never a stray. The pane is looked at again after the call, for up to 10 s because the manager does the move as a job: an accepted call proves
+"moved": the processes under it that are still in the old group are attached afterwards (`AttachProcessesToUnit`, which systemd
+grants only on a scope that says `Delegate=yes`, so the new one does; a refused call is tried once per child) and what cannot follow is
+one line in the daemon log and, for as long as it runs, a warning in Ferret limits and `fy daemon status`, never a stray. The pane is looked at again after the call, for up to 10 s because the manager does the move as a job: an accepted call proves
 nothing, only the cgroup file does. A stop then reads the
 NEW scope. A pane that is still not in its scope is said in the daemon log and as a warning on the `tmux-scope` doctor row, naming
 the ferret (a ferret that does not run any more is left out: only a later start clears it); a pane that ended meanwhile is not said; a place that cannot be read is "not known", never "ok". Nothing is killed
@@ -168,7 +167,7 @@ lines, and a ferret's Info › Overview says when _it_ was slowed or stopped. Fo
 ```text
 ferrets: memory 44 GiB soft / 46 GiB hard of a 48 GiB user budget · CPU weight 50 (daemon 100, voice 200) · disk priority: no effect on this disk (scheduler none)
 each ferret: memory 12 GiB soft / 14.4 GiB hard · up to 4096 processes
-swap: ferrets may use up to 4.8 GiB of swap
+swap: up to 4.8 GiB, shared by all ferrets; it comes on top of their memory limits
 3 ferrets slowed for memory now: gertrude, …
 killed for memory: gertrude 23:04 (bun test, 9.1 GiB)
 ```
@@ -217,6 +216,62 @@ by systemd when the ferret ends (an empty slice stays active). Two things keep t
   name maps to a ferret **this** daemon knows and knows to be ended — an older daemon's, or a stranger's, never — and never the
   fleet's or the browser's. The ferret's launch lock is shared with the launch planner, and a launch in the last ten minutes
   blocks removal (the real scope starts just after the plan). A refusal is retried after 5 minutes, doubling to an hour.
+
+## Who is ended first
+
+Limits keep ferrets below what you can spend. This is the second net, for when memory runs out all the same: something outside the
+limits grew, limits are off, or the computer cannot enforce them. Linux then ends one process, the one with the highest score: its
+share of the memory in thousandths, plus its number in `/proc/<pid>/oom_score_adj`. Under systemd's user manager everything begins
+at 200, the daemon and the ferrets alike, so the biggest was ended, and that is often the daemon. The numbers now (`END_ORDER` in
+`packages/std/src/end-order.ts`):
+
+| Who                                                        | Number      | Set by                                                                         |
+| ---------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------ |
+| speech (the voice host)                                    | 1000        | itself, at its start; the next use starts it again                             |
+| a ferret, its terminals and jobs, the daemon's children    | 800         | `choom -n 800` in front of the command; the daemon for a child it starts       |
+| a terminal or job a person opened                          | 500         | `choom -n 500` in front of the shell                                           |
+| the daemon's helpers (`fyd tails`, `fyd work`)             | 300         | the daemon, when it starts them                                                |
+| the daemon, and the terminal server that holds the ferrets | 100 or less | the daemon lowers itself at its start (never up: by hand from a shell it is 0) |
+
+- **It needs no sudo, no systemd and no cgroups**, so it also holds in a container, for `fyd` started by hand, and with
+  `enabled: false` (it is not a limit). A number that cannot be set changes nothing and fails nothing.
+- **Everything a process starts inherits its number.** The Warden keeps the daemon's.
+- **Ferrets that ran before an update** get it from the new daemon at its first look, half a minute after it starts, with everything
+  under their pane. Terminals, jobs, Chrome and ferrets without a pane (the ACP runner) that ran already get it at their next start.
+- **A container with a number of its own** (`--oom-score-adj`) allows nothing below it. Each number is proven before it is used, so a shell
+  that may not have 500 starts without one.
+- **A `fyd` that a ferret starts for a test** lowers itself too and then stands beside the real one. That is only for people who build Ferretry.
+- **It is an order, not a lock.** A program of the same user may lower its own number again (down to 100 under systemd). Chrome does it
+  for its page processes: they stand at 300, still before the daemon.
+- **One program's end no longer ends the ferret.** Its scope says `OOMPolicy=continue` too, so a test that runs out of memory ends with 137 and
+  the agent goes on and reads it. A scope takes that word from systemd 253 on; an older one refuses it, so it is proven first and left out.
+- **Nor does it end all ferrets.** The scope of the terminal server says the same: a program a ferret started in its first instant can stay
+  in that scope, and systemd stopped the server, and every ferret with it, when such a program was ended. A server that ran before an
+  update keeps its old scope until the computer is started again: it lives on without ferrets, so stopping them all does not help.
+- **With limits off, a ferret's pane has only tmux's own scope**, which keeps systemd's rule: a test that is ended there can end that one ferret.
+- **A helper's end no longer stops the daemon.** systemd's own rule for a unit is `OOMPolicy=stop`: when one process of it is ended for
+  lack of memory, the whole unit is stopped. Speech and Chrome are such processes, so the unit says `OOMPolicy=continue`. A daemon that is
+  itself ended is started again by `Restart=always`.
+- **Ubuntu's desktop also runs `systemd-oomd`**, which ends whole groups under memory pressure and does not look at these numbers. The unit
+  says `ManagedOOMPreference=avoid`, which it honours for memory pressure. For a full swap it honours that only from root's units: declared gap.
+- **`fyd.service` is written anew at every `fy daemon install`, start and update**, as before. Your own lines belong in a drop-in
+  (`systemctl --user edit fyd`): that is never touched, and it wins.
+- **Not there:** macOS has no such number; a Linux without `choom` (util-linux) starts ferrets as before.
+
+## When the disk is nearly full
+
+New ferrets that nobody pressed for (a helper, a loop, the board) wait while **both** are true of the disk Ferretry's state lives on: under
+**5 %** of it is free, and under **20 GB**. They go on when 6 % **or** 24 GB are free again. So a big disk is judged by the room it has (5 % of
+1.9 TB would be 95 GB), a small one by its share. A ferret you start yourself always starts, and one that runs is left alone.
+
+| disk   | they wait under | they go on at |
+| ------ | --------------- | ------------- |
+| 100 GB | 5 GB            | 6 GB          |
+| 400 GB | 20 GB           | 24 GB         |
+| 1.9 TB | 20 GB           | 24 GB         |
+
+The refusal, the notice and Usage's System page say what is free and what they wait for ("19 GB free, new ferrets wait for 24 GB"). A disk that
+cannot be read holds nothing. The rule is `packages/core/kernel/host/lib/disk-start-hold.ts`.
 
 ## Worked example
 
@@ -381,7 +436,7 @@ the script's own cgroup, never from an environment variable. What it leaves, it 
 went out, none failed and nothing was left; with no match it is silent and 1, like the real one (`killall` says
 `<name>: no process found`, silent with `-q`).
 
-**How they come first.** Three small `sh` files (`pkill`, `killall`, and `fy`: see below) in one folder inside the state home (`state/agent-homes/own-kill`, never on the daemon's
+**How they come first.** Three small `sh` files (`pkill`, `killall`, and `fy`: see below; and where a real direnv is installed a fourth, `direnv`: [project-tools.md](project-tools.md)) in one folder inside the state home (`state/agent-homes/own-kill`, never on the daemon's
 own `PATH`), written by Ferrets at boot (so a daemon restarted from inside a ferret has a fresh number in them) and at a launch when
 their text changed or a file is gone, and put first on every pane's `PATH` by a launch part. For
 Claude a `SessionStart` hook also appends two shell functions (`function pkill { …; }`, written that way because an alias of
@@ -532,6 +587,28 @@ nixpkgs-built Claude, `nix develop` shells, a subagent or ACP agent, the Codex T
 
 ## Declared gaps
 
+- **A Stop with limits off finds a program only below the ferret.** With limits on, everything a ferret started stands in its group and a Stop ends
+  it there. Without that group a Stop ends what stands below the ferret's agent, and what that starts while the Stop is on. A program that had
+  detached itself before (`setsid`, and its parent ended), or one started during the Stop whose parent ended at once, stands nowhere a Stop can look.
+  A ferret without a window meets this more often: the shell of each of its commands ends with the command.
+- **One Stop for every kind.** A ferret in a terminal window (Claude Code, Codex) and one whose agent speaks over a pipe (Antigravity, Copilot, Kiro,
+  OpenCode, dsh, the built-in agent and every other ACP agent) end by the same rule, the same guards and the same words when something still runs.
+- **A done is a Stop.** `fy signal done` is answered when the ferret has been stopped, and the program that asked is one of the ferret's: it
+  ends with it. A command that stands after it (`fy signal done && …`) does not run; whatever has to happen comes before the done.
+- **A Stop leaves the person's own browser running.** When a ferret opened a page and no browser ran, the browser stands below the ferret. A program
+  there that took a desktop's group (`app-….scope`, as Chrome does) is left with all it started, and the daemon's log names it. A browser that a
+  test or a tool drives (`--headless`, `--remote-debugging-…`, `--enable-automation`) and one that takes no such group are ended with the ferret.
+  Of a driven browser whose starter had ended before the Stop, only what still stands in the ferret's group is found.
+- **What a Stop could not end is remembered until the daemon restarts.** A Stop says which program still runs, and pressed again it begins
+  with that one. After a restart a program outside the ferret's group is no longer known to it.
+- **A guard against accidents, not a lock.** A ferret's programs run as the same user, and that user owns every group below their own manager: a
+  program may write its group's limit and the slice's above it (measured on systemd 255, with and without `Delegate=yes`). A lock would need another
+  user or root.
+- **The warning about programs outside a limit lives in the daemon's memory.** After a restart of the daemon it is gone, though such a program may still
+  run. A restart of the ferret ends those that hang on its pane; one that detached itself (`setsid`) goes on until it ends.
+- **With limits switched off, nothing keeps the daemon quick.** While the memory is full it may not answer until some is free: every program that
+  asks for memory, the daemon too, first searches the whole computer for a free page. Memory reserved for the daemon (`MemoryMin=`) did not shorten
+  that, not even set by root up to `user.slice` (one run each on Intel and ARM, 2026-12-28).
 - A kill is attributed to a ferret from the kernel's counters on the fleet slice and its scopes; when several
   ferrets' scopes vanish in the same 30 s the one with the most memory at the last look is named. What was
   using the memory is the biggest process at the last look near the limit, not at the instant of the kill.

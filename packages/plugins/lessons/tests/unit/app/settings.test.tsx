@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'bun:test';
+import { publishHeldFiles, requestOpens } from '@ferretry/app';
 import { LessonsSettingsSurface } from '../../../app/src/lessons-settings.tsx';
-import { byText, click, textOf, waitForText } from '../../support/app/dom-helpers.ts';
-import { mount, must } from '../../support/app/dom.ts';
+import { byText, click, textOf, waitFor, waitForText } from '../../support/app/dom-helpers.ts';
+import { interact, mount, must } from '../../support/app/dom.ts';
 import { AT, fakeLessonsDaemon } from '../../support/app/lessons.ts';
 
 const FERRETS = [{ ferretId: 'ferret-hadi', name: 'hadi', folder: '/work/ferretry' }];
@@ -156,6 +157,27 @@ describe('Settings › Lessons', () => {
     );
     expect(view.container.querySelector('[data-lessons-held]')).toBeNull();
     expect(toggle.getAttribute('aria-checked')).toBe('true');
+    await view.unmount();
+  });
+
+  it('draws one line and one Decide while the machine holds lessons.yaml, and reads the default again after the answer', async () => {
+    const daemon = fakeLessonsDaemon();
+    const view = await mount(<LessonsSettingsSurface connection={{ ...daemon.connection, daemon: 'm' }} />);
+    await waitForText(view.container, 'On');
+    const configReads = (): number => daemon.calls.filter(call => call.route === 'GET /v1/lessons/config').length;
+    const before = configReads();
+    expect(view.container.querySelector('[data-held-decide]')).toBeNull();
+    await interact(() => publishHeldFiles('m', new Map([['lessons.yaml', 'A3']])));
+    await waitForText(view.container, 'Waiting for your OK');
+    expect(textOf(view.container)).not.toContain('Settings ›');
+    await interact(() =>
+      must(view.container.querySelector<HTMLButtonElement>('[data-held-decide-button]'), 'Decide').click(),
+    );
+    expect(requestOpens.take('m')).toBe('A3');
+    await interact(() => publishHeldFiles('m', new Map()));
+    await waitFor(() => configReads() > before, 'the default read again');
+    expect(view.container.querySelector('[data-held-decide]')).toBeNull();
+    await interact(() => publishHeldFiles('m', undefined));
     await view.unmount();
   });
 

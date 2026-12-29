@@ -1,6 +1,7 @@
 import { PluginLayoutHost } from '../hooks/layout-host.tsx';
 import { OverlayLayer } from '../hooks/overlay-layer.tsx';
 import { BackgroundViews } from './background.tsx';
+import { NotCountedNotices } from '../notices/not-counted.tsx';
 import { DeviceViews } from './device-views.tsx';
 import { PhoneTitleBar } from './phone-title-bar.tsx';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -31,6 +32,7 @@ import { distinctDaemonName } from '../daemons/machine-names.ts';
 import { PageLines } from '../ui/page-lines.tsx';
 import { DeadComputerBar } from './dead-computer.tsx';
 import { PasskeyMount } from './passkey-mount.tsx';
+import { QuoteSelection } from '../shared/quote-selection.tsx';
 import { MachineStopPage } from './machine-stop-page.tsx';
 import { stopOf } from './machine-stop.ts';
 import { MachineOfflineLine, openedAwayWords } from './settings-offline-line.tsx';
@@ -144,7 +146,7 @@ export function Frame() {
   const { runtime, plan, scroll } = useShell();
   useRuntimeVersion(runtime);
   // With an overlay screen on the address, the page under it stays the frame's page (see overlay-layers.tsx).
-  const { under, over, overKey, ownChat, overChat } = useLayers();
+  const { under, over, overKey, ownChat, overChat, nothingUnder } = useLayers();
   const route = under.route;
   // An overlay over the page hides the phone's own bars, except over the chat of its own ferret: the sheet then covers the messages only.
   const coversPage = over !== undefined && ownChat === null;
@@ -184,7 +186,7 @@ export function Frame() {
   };
   return (
     <FrameRootContext.Provider value={frameRoot}>
-      <UnderPage over={over} overKey={overKey} under={under}>
+      <UnderPage nothing={nothingUnder} over={over} overKey={overKey} under={under}>
         <UnsavedChangesGuard overlayOpen={over !== undefined}>
           <div
             ref={setFrameRoot}
@@ -215,6 +217,8 @@ export function Frame() {
                 {daemon !== undefined && stop === undefined ? <DeadComputerBar daemon={daemon} /> : null}
                 {/* Every plugin's device views, once each (S3): the one taker of its keyed fragments, over every machine. */}
                 <DeviceViews />
+                {/* "Your answer did not count": said here, wherever the person is, until they close it (fixed, so nothing moves). */}
+                <NotCountedNotices />
                 {/* Every plugin's background views, once per paired daemon where it may run (S5): watchers and overlays. */}
                 <BackgroundViews />
                 {daemon === undefined ? null : (
@@ -234,14 +238,14 @@ export function Frame() {
               </div>
               <div className="fy-columns">
                 <main className="fy-main" data-machine-offline={away ? '' : undefined} data-slot="main" ref={setMainEl}>
-                  {chat ? <ChatMenu /> : null}
+                  {chat ? <ChatMenu covered={over !== undefined} /> : null}
                   <PageScrollRegion entryKey={entryKey} memory={scroll}>
                     {stop === undefined ? (
                       <PluginLayoutHost route={route} daemon={daemon}>
                         <Main route={route} navDaemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined} />
                       </PluginLayoutHost>
                     ) : (
-                      <MachineStopPage key={`${daemon ?? ''}:${stop.kind}`} daemon={daemon} facts={stop} />
+                      <MachineStopPage daemon={daemon} facts={stop} />
                     )}
                   </PageScrollRegion>
                 </main>
@@ -279,6 +283,8 @@ export function Frame() {
             <PageLines whereIs={whereIs} />
             {/* A plain click on a link of the app is a router step, never a reload: a call goes on across it. */}
             <InAppLinks />
+            {/* Words marked on any surface that says what it shows can be quoted into the message box in front. */}
+            <QuoteSelection />
             {/* A link tapped with the installed app open is opened here, inside the unsaved-changes guard (S3). */}
             {runtime.launchLinks === undefined ? null : <LaunchLinks inbox={runtime.launchLinks} />}
           </div>

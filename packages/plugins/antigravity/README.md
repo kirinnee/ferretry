@@ -33,6 +33,8 @@ in `resolveChannel` (the current daemon wiring assumes on; see the declared gap 
     the new-runtime form says "A and B will both use this account and share its limits"; limits and budgets count on the one login id);
     **Way back:** a build from before several runtimes were allowed (cfb055d8a6) refuses every runtime of this sign-in but the one whose NAME comes first in the alphabet, with its sentence ("use runtime X instead"), and loses or rewrites nothing (`antigravity-way-back.test.ts`). A hand-made second runtime named before the old one is therefore the one that goes on after a way back; `antigravity-2` sorts after `antigravity` and is safe;
   - the runtime row says "this computer's sign-in", status "checking" (Ferretry cannot read the keyring);
+  - the sign-in page says "Signed in" only after `agy usage --json` really answered with a limit (`GET /v1/antigravity/usage`, one run in the machine's own sign-in home, nothing stored, the answer kept in memory for a minute); a run that fails, hangs past 15 s (the kernel ends it with SIGKILL) or prints more than 256 KiB leaves it `unknown`. No file of the person's home is opened by this plugin, and the page waits at most 1.5 s for the look.
+  - what is left also stands on the Logins list and under Status (`?look=held` answers the last numbers at once and starts nothing, `?look=now` may run agy, at most once a minute for all lists together). They draw nothing until agy answered with numbers since the daemon started: what a signed-out agy prints was never measured, so nothing there says "not signed in"; after that, a failed look keeps the last numbers with their time and says why, and a window that refilled since is left out. A sign-in from the app that ended well forgets them all, because they may be another account's; one made at a terminal is not seen, and there the next answer replaces them;
   - a start that names a Ferretry login is refused. Logins mints opaque kernel capabilities for the host's sign-in files;
     the harness receives them only at launch, with no file contents or caller-selected host path.
 - Per-ferret **state** isolation uses a private `HOME` (`<agent-home>/home`) and `TMPDIR`. This keeps each ferret's
@@ -124,6 +126,9 @@ required` (`You are not logged into Antigravity`), even with the token linked. T
    and a copy would fork the login (a rotating refresh token then signs one of them out). So: one symlink per ferret to the host's token
    file, resolved at the host's real path. **Declared GAP:** two ferrets refreshing at once race on the rename (last writer wins; both
    write a valid token).
+   **Over the link as well (agy 1.5.32, seen on the day of the second try).** The same version also put a regular file of its OWN where the
+   link had been (a new inode at the name, mode 0600, the person's file untouched). Both ways happen; why it is the one or the other is
+   NOT KNOWN. Ferretry's answer to the second is below (Known gaps 1): it never writes, replaces or deletes the person's own file.
 4. **The pane route also needs `~/.gemini/antigravity-cli/cache/onboarding.json`** (three booleans: `consumerOnboardingComplete`,
    `enterpriseOnboardingComplete`, `onboardingComplete`). In a home without it the signed-in TUI first asks to choose a colour scheme and then
    to agree to Google's data-use terms, which a ferret must not click through for the owner; the ACP route does not read it. The
@@ -191,9 +196,23 @@ is returned through the API.
 
 0. **File sign-in only.** The host unified token must exist as a regular file with one name and no linked parent below
    the kernel's host root. Missing files refuse launch as not signed in; linked or second-named files refuse as unshareable.
-1. **Same-user sharing.** The agy child and its shell can read or rewrite the shared token and onboarding record. A
-   future agy refresh that replaces the private symlink with a regular file will make revive refuse that file; Ferretry
-   never copies it back or deletes it automatically. The owner must remove that private file to restore host sharing.
+1. **Same-user sharing, and a renewed sign-in.** The agy child and its shell can read or rewrite the shared token and onboarding record, and can
+   put another account's sign-in there (true through the link as well: no new door). When agy renews its sign-in it may leave a plain file
+   of its own where our link belongs. At the NEXT start of that ferret the kernel (`linkCredential`, this plugin only) MOVES that file aside,
+   inside the ferret's own home, to ONE fixed name beside the link (`.<token name>.set-aside`, 0600, never read, never logged; a newer one
+   replaces the older in the same rename) and makes the link again. It does so only when what stands there is a plain file of our user,
+   one name, small, mode 0600 (onboarding.json: nobody else may write it); only when the person's own sign-in file exists (the check runs
+   first); only when no program of this ferret's home runs (the kernel reads `/proc` for a process of our user that IS agy: one named `agy`, or one whose whole
+   path lies in Ferretry's own `downloads/agy/` folder in any version, also after its file was replaced, because the installed file is called
+   `antigravity`; with this ferret's HOME or with an environment it cannot read; an unreadable `systemd`, a left-over dev server and Google's
+   own editor, which has the same name and hides its environment, do not count; the environment is read only of such a process); and
+   all of it under one lock for that home. Anything else at the name is refused in words ("Start a new Antigravity ferret; this one's chat
+   stays."), and a running agy is named by program and number. The set-aside of the sign-in is KEPT until a real try has shown that the
+   person's own file still signs in after a ferret renewed (**NOT KNOWN:** Google's side may end the older sign-in when a renewal is made);
+   the set-aside of onboarding.json is removed at once. If the person's sign-in is dead, the pane says "Antigravity is signed out on this
+   computer. Sign in again." and the ordinary sign-in is the way back. Declared GAPS: one agy that starts between the proof and the link is
+   not covered (a start of one ferret is already one at a time); a configured agy of the person's own, under another name and outside the downloads folder, is not recognised as agy;
+   macOS has no file sign-in and is refused as before; the ACP route's dead-sign-in words are agy's own.
    **Messages and Stop, per route.** A message to a ferret is sent by Ferrets the way it always was for a pane ferret, and by the ACP runner's own `session/prompt` for an ACP ferret: this harness offers no `inject`, because Ferrets chooses how a message goes by whether the harness has one, and one would change every send to a default pane ferret (answered busy and queued, a Retry at an idle pane refused). **Stop is named for every ferret, not per route**: Ferrets reads `turnStop` as a property with no ferret to ask, so it cannot follow the ferret's own runner. An ACP ferret keeps Stop (`session/cancel`) whatever its runtime says; a **default pane ferret now also gets Stop** (Escape, pressed only while its pane shows work, never at an idle prompt), where on base Stop was refused. A per-ferret `turnStop` needs a Ferrets contract change and is not made here.
 
 **Both routes require the host token file.** A host whose agy sign-in exists only in the OS keyring (macOS) is refused

@@ -5,15 +5,17 @@ import { dirname, join } from 'node:path';
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
- * LOOPS STARTS OFF, AND A LOOP THAT WAS RUNNING LOSES NOTHING, on a real daemon with the real `fy`: a home that says no word of Loops (`work: on`
- * alone, as a home from before the switch does) has it off after a restart; every row Loops keeps stays as it is; and once the owner says
+ * LOOPS STARTS OFF, AND A LOOP THAT WAS RUNNING LOSES NOTHING, on a real daemon with the real `fy`: a home whose line is from before (`loops: on`,
+ * which speaks of the watches) has them off after a restart; every row Loops keeps stays as it is; and once the owner says
  * yes the loop is active again. A file of its own: it starts the daemon four times, and a test file may take 30 s.
  */
 
 setDefaultTimeout(180_000);
 
 const LEAD = 'fx-lead';
-const LOOPS_ON = 'work: on\nplugins:\n  loops: on\n';
+const LOOPS_ON = 'work: on\nplugins:\n  rounds: on\n';
+/** The home of a person who switched loops on before the update: its line says `loops: on`, and that line speaks of the watches alone. */
+const BEFORE = 'work: on\nplugins:\n  loops: on\n';
 /** Rounds need somebody else to review: two runtimes, none of them ever launched here. */
 const TWO_RUNTIMES = {
   'config/logins/test.yaml': 'harness: claude-code\nstore: ferretry\n',
@@ -45,9 +47,11 @@ beforeAll(async () => {
   folder = dirname(daemon.home);
   id = await onALoop();
   expect(await runState(id)).toBe('active');
+  // Loops tells the Board its running loops every some seconds; the task keeps that in its history.
+  await says(id, 'A loop works on this task now');
   running = rowsOf(loopRows(), id);
-  // The update: the same home, on a daemon that has Loops off where nobody said yes.
-  await restartWith('work: on\n');
+  // The update: the same home, on a daemon that has loops off where their own line does not say on.
+  await restartWith(BEFORE);
 });
 afterAll(async () => await daemon?.dispose());
 
@@ -92,8 +96,7 @@ const onALoop = async (): Promise<string> => {
   const flags = ['--kind', 'feature', '--ask', 'Please sort the ledger.', '--ask-source', 'https://example.test/pine'];
   const made = await ran('owner', 'task', 'new', 'Pine ledger', ...flags, '--assignee', LEAD, '--json');
   const task = (made.json as { task: { id: string } }).task.id;
-  const triage = ['--kind', 'make', '--size', 'small', '--risk', 'low', '--loop', 'yes'];
-  await ran(LEAD, 'task', 'triage', task, ...triage, '--loop-why', 'a wrong order is hard to see');
+  await ran(LEAD, 'task', 'triage', task, '--kind', 'make', '--size', 'small', '--risk', 'low');
   await ran('owner', 'task', 'stage', task, 'spec', '--reason', 'triaged');
   const spec = join(folder, 'spec.md');
   await writeFile(spec, SPEC);
@@ -104,8 +107,16 @@ const onALoop = async (): Promise<string> => {
   return task;
 };
 
+/** Waits until the task says `words`. */
+const says = async (id: string, words: string): Promise<void> => {
+  let task = '';
+  for (const until = Date.now() + 40_000; Date.now() < until && !task.includes(words); await Bun.sleep(500))
+    task = (await ran('owner', 'task', 'show', id, '--json')).out;
+  expect(task).toContain(words);
+};
+
 describe('Loops starts off', () => {
-  it('after an update a home that never said yes has it off, and a running loop is all there when it is switched on', async () => {
+  it('after an update a home whose line said "loops: on" has loops off, and a running loop is all there when it is switched on', async () => {
     const before = loopRows();
     // The switch-off itself loses none of them (the loop may have written one more until it stopped).
     expect(running.some(([, count]) => count > 0)).toBe(true);
@@ -113,12 +124,12 @@ describe('Loops starts off', () => {
     for (const [table, count] of running) expect(kept.get(table) ?? 0, table).toBeGreaterThanOrEqual(count);
     const off = await daemon.fy('owner', ['round', 'status', id]);
     expect(off.code).not.toBe(0);
-    expect(`${off.err}${off.out}`).toContain('Loops is turned off');
+    expect(`${off.err}${off.out}`).toContain('Loops are turned off');
+    expect(`${off.err}${off.out}`).toContain('plugin on rounds');
+    // The watches of the same home are on.
+    expect((await ran('owner', 'plugin', 'list')).out).toMatch(/^Watches +loops +\S+ +on /mu);
     // Nobody waits in silence for a loop that is off: the task says so.
-    let task = '';
-    for (const until = Date.now() + 30_000; Date.now() < until && !task.includes('stands still'); await Bun.sleep(500))
-      task = (await ran('owner', 'task', 'show', id, '--json')).out;
-    expect(task).toContain('Loops is off: the loop of this task stands still');
+    await says(id, 'Loops is off: the loop of this task stands still');
     expect(loopRows()).toEqual(before);
 
     await restartWith(LOOPS_ON);

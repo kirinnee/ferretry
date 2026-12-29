@@ -7,11 +7,18 @@ import {
   type ApiResponse,
   type CallContext,
   type Clock,
+  FERRET_CREDENTIAL_NAMES,
   type FerretId,
   type LocalArrival,
 } from '@ferretry/kernel/contract';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
-import { EVERY_TERMINAL_READER, type SecretName, SecretListSchema, VaultPort } from '../../../contract/index.ts';
+import {
+  EVERY_TERMINAL_READER,
+  everyTerminalNameProblem,
+  type SecretName,
+  SecretListSchema,
+  VaultPort,
+} from '../../../contract/index.ts';
 import { ConfigSecretLimits } from '../../../daemon/adapters/secrets/config-secret-limits.ts';
 import vault from '../../../daemon/index.ts';
 import manifest from '../../../manifest.ts';
@@ -115,6 +122,13 @@ async function refusal(work: Promise<ApiResponse>): Promise<ApiError> {
 }
 
 const descriptor = (key: string) => manifest.actions.routes.find(route => route.key === key);
+
+test.each([...FERRET_CREDENTIAL_NAMES])(
+  'a ferret’s credential never has a place in every terminal, whatever its name: %s',
+  name => {
+    expect(everyTerminalNameProblem(name)).toContain('cannot be put in every terminal');
+  },
+);
 
 describe('the marks: names in their own file', () => {
   it('turning it ON marks the secret, the listing says so, and the file holds the name and never the value', async () => {

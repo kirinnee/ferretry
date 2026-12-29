@@ -1,13 +1,15 @@
 /**
  * THE WATCHES TAB (Work E16, slot `agenda.topic-watches`): the watches running on the topic's tasks, each with its quiet count, its last
- * check and what the window says. Read-only: starting, approving and stopping a watch is the lead's, by `fy watch`.
+ * check and what the window says. Read-only: its yes is asked for on its agenda item.
  */
 
+import { viewerMoment } from '@ferretry/app';
 import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
+import { MAX_WATCH_MESSAGES } from '../../contract/watch-wire.ts';
 import { useTopicWatches } from '../hooks/use-topic-watches.ts';
+import { messageWords } from '../lib/ask-words.ts';
 import { quietLine, type TopicWatch } from '../lib/topic-watches.ts';
-import { pacific } from './pacific.ts';
 import { TaskLink } from './task-link.tsx';
 import './topic-watches.css';
 
@@ -43,13 +45,18 @@ function WatchRowView({ client, item }: { readonly client: Pick<PluginClient, 'c
         {watch.approval === 'pending' ? ', waiting for approval' : ''}. {WINDOW_WORDS[watch.window.state]}
       </p>
       <p className="fy-watch__line" data-quiet="">
-        {quietLine(watch, pacific)}
+        {quietLine(watch, viewerMoment)}
       </p>
       <p className="fy-watch__line" data-last="">
         {last === undefined
           ? 'No check on record.'
-          : `Last check ${pacific(last.at)}: ${last.outcome === 'wake' ? 'woke the lead' : 'quiet'}.`}
+          : `Last check ${viewerMoment(last.at)}: ${last.outcome === 'wake' ? 'found something' : 'quiet'}.`}
       </p>
+      {watch.state === 'active' && (watch.messagesToday ?? 0) >= MAX_WATCH_MESSAGES ? (
+        <p className="fy-watch__line" data-messages-full="">
+          {messageWords(watch)}
+        </p>
+      ) : null}
     </li>
   );
 }

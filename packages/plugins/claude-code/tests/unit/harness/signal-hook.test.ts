@@ -3,6 +3,7 @@ import { FERRET_SIGNAL_KINDS } from '@ferretry/core-ferrets/contract';
 import should from 'should';
 import { fixedLayer } from '../../../daemon/lib/harness/fixed-layer.ts';
 import { homeText } from '../../../daemon/lib/harness/launch.ts';
+import { taskAskCommand } from '@ferretry/core-ferrets/contract';
 import {
   CLAUDE_CALL_RECORD_EVENT,
   CLAUDE_CALL_RECORD_TIMEOUT_SECONDS,
@@ -13,8 +14,10 @@ import {
   claudeConversationCommand,
   claudeOwnKillCommand,
   claudeSignalCommand,
+  claudeTurnDoneCommand,
   withSignalHooks,
 } from '../../../daemon/lib/harness/signal-hook.ts';
+import { claudeProjectToolsCommand, claudeToolsModeCommand } from '../../../daemon/lib/harness/project-tools-hook.ts';
 
 /**
  * The report hooks Claude runs for its own ferret: what each event says, that the one command exits 0 at once on every
@@ -34,12 +37,12 @@ describe('the Claude report hooks in the fixed layer', () => {
       should(Object.keys(overlay.hooks).toSorted()).eql([
         'Notification',
         'PreCompact',
-        ...(mode === 'auto' ? ['PreToolUse'] : []),
+        'PreToolUse',
         'SessionStart',
         'Stop',
         'UserPromptSubmit',
       ]);
-      should(commands('Stop')).eql([claudeSignalCommand('turn-done')]);
+      should(commands('Stop')).eql([claudeTurnDoneCommand()]);
       should(overlay.hooks.Notification).eql([
         {
           matcher: CLAUDE_PERMISSION_MATCHER,
@@ -51,8 +54,9 @@ describe('the Claude report hooks in the fixed layer', () => {
       should(commands('PreCompact')).have.length(2);
       should(commands('PreCompact')[1]).equal(claudeSignalCommand('compaction-start'));
       // SessionStart: the compact print hook, the clear print hook, the compact report, the conversation report of EVERY source (no matcher), and last
-      // Ferretry's own pkill and killall.
-      should(commands('SessionStart')).have.length(5);
+      // Ferretry's own pkill and killall; after them, only where nothing asks, a project's own tools.
+      should(commands('SessionStart').slice(5)).eql(mode === 'skip' ? [claudeProjectToolsCommand()] : []);
+      should(commands('PreToolUse').includes(claudeToolsModeCommand())).equal(mode === 'skip');
       should(commands('SessionStart')[2]).equal(claudeSignalCommand('compaction-done'));
       should(commands('SessionStart')[3]).equal(claudeConversationCommand());
       should(commands('SessionStart')[4]).equal(claudeOwnKillCommand());
@@ -62,8 +66,9 @@ describe('the Claude report hooks in the fixed layer', () => {
         'compact',
         undefined,
         undefined,
+        ...(mode === 'skip' ? [undefined] : []),
       ]);
-      should(commands('UserPromptSubmit')).eql([claudeConversationCommand()]);
+      should(commands('UserPromptSubmit')).eql([claudeConversationCommand(), taskAskCommand('prompt')]);
       // The one hook that does nothing, on Bash only, with its own short limit: so a real Claude writes the call into its file. Never in bypass mode.
       should(overlay.hooks[CLAUDE_CALL_RECORD_EVENT]).eql(
         mode === 'auto'
@@ -78,8 +83,12 @@ describe('the Claude report hooks in the fixed layer', () => {
                   },
                 ],
               },
+              ...CLAUDE_SIGNAL_HOOKS.PreToolUse,
             ]
-          : undefined,
+          : [
+              ...CLAUDE_SIGNAL_HOOKS.PreToolUse,
+              { matcher: 'Bash', hooks: [{ type: 'command', command: claudeToolsModeCommand() }] },
+            ],
       );
       should(CLAUDE_CALL_RECORD_TIMEOUT_SECONDS).be.belowOrEqual(2);
       // Never in the fingerprinted settings entry, which is what a ferret's own folder reads.
@@ -121,6 +130,15 @@ describe('the Claude report hooks in the fixed layer', () => {
     should(merged.PreCompact).have.length(2);
     should(merged.Other).eql([{ other: true }]);
     should(merged.Stop).have.length(1);
+  });
+
+  it('keeps the person’s shell hook before the call record and task look in an askable launch', () => {
+    const own = { matcher: 'Bash', hooks: [{ type: 'command', command: 'printf person' }] };
+    should(withSignalHooks({ PreToolUse: [own] }, true).PreToolUse).eql([
+      own,
+      { matcher: 'Bash', hooks: [{ type: 'command', command: claudeCallRecordCommand(), timeout: 2 }] },
+      ...CLAUDE_SIGNAL_HOOKS.PreToolUse,
+    ]);
   });
 });
 

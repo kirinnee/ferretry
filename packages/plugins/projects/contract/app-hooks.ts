@@ -34,6 +34,8 @@ export interface ProjectsConnectAccount {
   readonly panel: (props: ProjectsConnectAccountProps) => unknown;
   /** The provider confirms its public key record through its own client; Projects has no reverse dependency. */
   readonly projectKeyStatus?: (project: string, accounts: readonly string[]) => Promise<ProjectKeyStatus>;
+  /** Drawn under a linked account while Ferretry fetches the `gh` its ferrets need, and when that did not work; nothing once it is here. */
+  readonly ghProgram?: () => unknown;
 }
 
 export type ProjectKeyStatus =
@@ -79,9 +81,60 @@ export const isProjectsInsights = (value: unknown): value is ProjectsInsights =>
 export const PROJECTS_BOARD_HOOK = 'projects.board' as const;
 export const PROJECTS_RUNS_HOOK = 'projects.runs' as const;
 
+/**
+ * `projects.issues`, `projects.releases` and `projects.phone-news`: the Issues and Releases tabs, and the body of Settings' "News on your
+ * phone" card (which events notify the phone, then the webhook). Each has the shape of the insights hook. With no provider the
+ * tab, or the card's body, is not drawn.
+ */
+export const PROJECTS_ISSUES_HOOK = 'projects.issues' as const;
+export const PROJECTS_RELEASES_HOOK = 'projects.releases' as const;
+export const PROJECTS_PHONE_NEWS_HOOK = 'projects.phone-news' as const;
+
+/** `projects.pr-count`: the number beside PRs in the tab row (open PRs of this project, from the watch; no new GitHub question). */
+export const PROJECTS_PR_COUNT_HOOK = 'projects.pr-count' as const;
+
+/**
+ * `projects.overview-parts`: the parts of the Overview that read GitHub facts from the watch, drawn by PRs & CI so the Overview and the
+ * panel beside a chat show the SAME parts, only narrower (no second look). Projects offers the hook and draws the rest (needs you,
+ * ferrets). Every part takes the same props; `layout` is `wide` (the Overview's cards) or `narrow` (rows: the phone and the side
+ * panel). No provider = the page has no such parts.
+ */
+export const PROJECTS_OVERVIEW_PARTS_HOOK = 'projects.overview-parts' as const;
+
+export interface ProjectsOverviewPartProps {
+  readonly project: string;
+  readonly daemon: string;
+  readonly layout: 'wide' | 'narrow';
+  readonly onNavigate: (to: string) => void;
+}
+
+export interface ProjectsOverviewParts {
+  readonly repositories: (props: ProjectsOverviewPartProps) => unknown;
+  readonly openPulls: (props: ProjectsOverviewPartProps) => unknown;
+  readonly latest: (props: ProjectsOverviewPartProps) => unknown;
+}
+
+export const isProjectsOverviewParts = (value: unknown): value is ProjectsOverviewParts =>
+  typeof value === 'object' &&
+  value !== null &&
+  (['repositories', 'openPulls', 'latest'] as const).every(
+    key => typeof (value as Record<string, unknown>)[key] === 'function',
+  );
+
 /** One kind of thing that needs the owner in a project, as its source counts it: how many, and where a tap goes. */
+/** One thing by its name, with where a press goes: "checkout: CI fails on main", "#118 needs your Yes to merge". */
+export interface ProjectNeedItem {
+  readonly id: string;
+  readonly words: string;
+  readonly to: string;
+}
+
 export interface ProjectNeed {
+  /** When the source can name each thing, it does: the strip draws one row for each and not a count. */
+  readonly items?: readonly ProjectNeedItem[];
   readonly count: number;
+  /** The count is a floor (the watch holds only the newest PRs of a repository): say "N+" and never an exact-looking sum. */
+  readonly more?: boolean;
   /** An address in the app (the item itself when there is one, else the list that holds them). */
   readonly to: string;
 }
@@ -122,12 +175,32 @@ export interface ProjectsNeedsSource {
 export const isProjectsNeedsSource = (value: unknown): value is ProjectsNeedsSource =>
   typeof value === 'object' && value !== null && typeof (value as { source?: unknown }).source === 'function';
 
+/**
+ * `projects.ferret-pr`: the line under a ferret on the Overview ("PR #9 · checks pass"), given by PRs & CI, which reads the ferret's own PR.
+ * `pr` answers `undefined` for a ferret whose branch has no PR or when it cannot be read: such a ferret has no line, nothing is guessed.
+ * No provider = no line.
+ */
+export const PROJECTS_FERRET_PR_HOOK = 'projects.ferret-pr' as const;
+export interface ProjectsFerretPr {
+  readonly pr: (ferret: string) => Promise<string | undefined>;
+  /** Calls `listener` when the daemon says PRs changed, so a line read earlier is read again ("checks running" does not stay for ever). Returns how to stop. */
+  readonly subscribe?: (listener: () => void) => () => void;
+}
+export const isProjectsFerretPr = (value: unknown): value is ProjectsFerretPr =>
+  typeof value === 'object' && value !== null && typeof (value as { pr?: unknown }).pr === 'function';
+
 /** THE DECLARATION: every app hook Projects offers, with the narrowing that says a provided value has its shape. */
 export const PROJECTS_APP_HOOKS = {
   [PROJECTS_CONNECT_ACCOUNT_HOOK]: isProjectsConnectAccount,
   [PROJECTS_INSIGHTS_HOOK]: isProjectsInsights,
   [PROJECTS_BOARD_HOOK]: isProjectsInsights,
   [PROJECTS_RUNS_HOOK]: isProjectsInsights,
+  [PROJECTS_ISSUES_HOOK]: isProjectsInsights,
+  [PROJECTS_RELEASES_HOOK]: isProjectsInsights,
+  [PROJECTS_PHONE_NEWS_HOOK]: isProjectsInsights,
+  [PROJECTS_PR_COUNT_HOOK]: isProjectsNeedsSource,
+  [PROJECTS_OVERVIEW_PARTS_HOOK]: isProjectsOverviewParts,
+  [PROJECTS_FERRET_PR_HOOK]: isProjectsFerretPr,
   [PROJECTS_NEEDS_ASKS_HOOK]: isProjectsNeedsSource,
   [PROJECTS_NEEDS_CHECKS_HOOK]: isProjectsNeedsSource,
 } as const;

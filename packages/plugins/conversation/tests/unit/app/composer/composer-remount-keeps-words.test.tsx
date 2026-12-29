@@ -12,9 +12,11 @@
  */
 import { nextTurn, pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { readLiveDocument, writeMdComposePref } from '@ferretry/app';
+import { DaemonCallError, readLiveDocument, writeMdComposePref } from '@ferretry/app';
 import { ensureDom, interact, mount, must, runAsync } from '@ferretry/app/testing';
+import { UnsentWords } from '../../../../app/chat/unsent-words.tsx';
 import { Composer } from '../../../../app/composer/composer.tsx';
+import { holdWords, tabClosed } from '../../../../app/composer/instant-send.ts';
 import { keepWords } from '../../../../app/composer/keep-words.ts';
 import { daemonConnection, daemonFerretScope } from '../../../../app/composer/seam.ts';
 import { DaemonDraftStore, type DraftStorage } from '../../../../app/composer/drafts.ts';
@@ -400,6 +402,25 @@ describe('words that arrive while no box is drawn (a dictation that outlived its
     outbox.stop();
   });
 
+  test('words kept apart (a file path and its quote) stand on their own lines behind an older draft, not after one space', async () => {
+    // Arrange — the person typed with the signal up, then the box went.
+    const machine = new Machine();
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    const first = await draw();
+    await first.type('why does this');
+    await first.unmount();
+
+    // Act — "Ask a ferret about this" keeps a path and a quote while NO box is there; the box is drawn and the machine greets it.
+    keepWords(drafts, scope, 'src/a.ts:2-3\n\n> one\n\n', true);
+    const second = await draw();
+    await settle();
+
+    // Assert — the older words, a blank line, then the path on a line of its own.
+    expect(second.shown()).toBe('why does this\n\nsrc/a.ts:2-3\n\n> one\n\n');
+    await second.unmount();
+    outbox.stop();
+  });
+
   test('without a signal too: the words stand behind the typed words', async () => {
     // Arrange
     const { drafts, scope, outbox, draw } = await setup();
@@ -660,5 +681,78 @@ describe('words that arrive while no box is drawn (a dictation that outlived its
     expect(outbox.outbox.shown().map(entry => entry.message)).toEqual(['Please add']);
     await box.unmount();
     outbox.stop();
+  });
+});
+
+describe('a ferret that is deleted while a message to it is on its way', () => {
+  /** The chat's page: its box, then (the ferret deleted) the words that were never sent. The machine answers when the test says so. */
+  const page = async () => {
+    machines += 1;
+    const daemon = daemonConnection(`deleted-${machines}`);
+    const scope = daemonFerretScope(daemon, 's1');
+    const drafts = new DaemonDraftStore(new MemoryStorage());
+    const box = createDaemonOutbox({
+      daemonId: daemon.daemonId,
+      backend: new MemoryOutboxBackend(),
+      environment: quiet,
+    });
+    await box.outbox.drainAll();
+    const answer = Promise.withResolvers<never>();
+    const send = async () => await answer.promise;
+    const draw = async (deleted: boolean) => {
+      const view = await mount(
+        withClient(
+          <SendOutboxProvider daemonId={daemon.daemonId} outbox={box} sender={{ send, upload: send }}>
+            {deleted ? (
+              <UnsentWords daemonId={daemon.daemonId} ferretId="s1" store={drafts} />
+            ) : (
+              <Composer api={{ send } as never} daemon={daemon} draftStore={drafts} ferretId="s1" />
+            )}
+          </SendOutboxProvider>,
+          fakeClient({}, { more: dark }),
+        ),
+      );
+      await settle();
+      return view;
+    };
+    const shown = (view: { readonly container: HTMLElement }): string =>
+      view.container.querySelector('[data-unsent-words]')?.textContent ?? '';
+    const refuse = async (): Promise<void> => {
+      answer.reject(new DaemonCallError(410, 'ferret_purged', 'ferret s1 was deleted by retention'));
+      await settle();
+    };
+    return { drafts, scope, draw, shown, refuse };
+  };
+
+  test('the machine refuses it after the box has gone: its words stand on the page, with nothing loaded again', async () => {
+    const { drafts, scope, draw, shown, refuse } = await page();
+    drafts.save(scope, 'was on its way');
+    const chat = await draw(false);
+    const form = must(chat.container.querySelector('form'), 'the composer form');
+    await interact(() => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    await settle();
+    await chat.unmount();
+    const gone = await draw(true);
+    await refuse();
+    expect(shown(gone)).toContain('You had started to write:was on its way');
+    await gone.unmount();
+    const again = await draw(true);
+    expect(shown(again)).toContain('was on its way');
+    await again.unmount();
+  });
+
+  test('a tab closed while it was on its way: the page opened later shows the words', async () => {
+    const { drafts, scope, draw, shown } = await page();
+    const never = new Promise<never>(() => undefined);
+    holdWords(drafts, scope, 'held by the closed tab', {
+      requestId: 'r1',
+      durable: never,
+      gone: never,
+      finished: never,
+    });
+    tabClosed();
+    const later = await draw(true);
+    expect(shown(later)).toContain('You had started to write:held by the closed tab');
+    await later.unmount();
   });
 });

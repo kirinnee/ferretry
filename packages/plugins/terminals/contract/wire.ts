@@ -3,6 +3,7 @@
  * surface-names}.ts` and the terminal calls of `agent-tools.ts`. A terminal's TEXT never appears in a view here:
  * it leaves only through `Redaction.read` and the final check (§7.3).
  */
+import { FERRET_CREDENTIAL_NAMES } from '@ferretry/kernel/contract';
 import { InstantSchema, NonNegativeIntegerSchema } from '@ferretry/std';
 import { z } from 'zod';
 
@@ -290,15 +291,14 @@ const TERMINAL_ENVIRONMENT_NAME = /^[A-Z_][A-Z0-9_]*$/u;
 
 /**
  * Names a terminal environment never sets: the kernel gives every child its own `PATH` and `HOME`, the login shell
- * picks `SHELL`, and the three below are the ferret identity names the daemon forgets (a terminal must never be handed
+ * picks `SHELL`, and the rest are the ferret identity names the daemon forgets (a terminal must never be handed
  * a ferret's credential). `LD_*` and `DYLD_*` (any program loaded afterwards) are refused by prefix.
  */
 const TERMINAL_ENVIRONMENT_REFUSED: ReadonlySet<string> = new Set([
   'PATH',
   'HOME',
   'SHELL',
-  'FY_SESSION_TOKEN',
-  'FY_SESSION_BOARD_CAPABILITY',
+  ...FERRET_CREDENTIAL_NAMES,
   'FY_SESSION_ID',
 ]);
 

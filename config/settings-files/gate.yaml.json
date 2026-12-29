@@ -1,0 +1,234 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "grants": {
+        "additionalProperties": false,
+        "default": {},
+        "properties": {
+          "browser": {
+            "additionalProperties": false,
+            "default": {},
+            "properties": {
+              "configure": {
+                "default": true,
+                "type": "boolean"
+              },
+              "use": {
+                "default": true,
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "device": {
+            "additionalProperties": false,
+            "default": {},
+            "properties": {
+              "configure": {
+                "default": true,
+                "type": "boolean"
+              },
+              "use": {
+                "default": true,
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "filesystem": {
+            "additionalProperties": false,
+            "default": {},
+            "properties": {
+              "configure": {
+                "default": true,
+                "type": "boolean"
+              },
+              "use": {
+                "default": true,
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "fleet": {
+            "additionalProperties": false,
+            "default": {},
+            "properties": {
+              "configure": {
+                "default": true,
+                "type": "boolean"
+              },
+              "use": {
+                "default": true,
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "pairing": {
+            "additionalProperties": false,
+            "default": {},
+            "properties": {
+              "configure": {
+                "default": true,
+                "type": "boolean"
+              },
+              "use": {
+                "default": true,
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "secrets": {
+            "additionalProperties": false,
+            "default": {},
+            "properties": {
+              "configure": {
+                "default": true,
+                "type": "boolean"
+              },
+              "use": {
+                "default": true,
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "sharing": {
+            "additionalProperties": false,
+            "default": {},
+            "properties": {
+              "configure": {
+                "default": true,
+                "type": "boolean"
+              },
+              "use": {
+                "default": true,
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "terminal": {
+            "additionalProperties": false,
+            "default": {},
+            "properties": {
+              "configure": {
+                "default": true,
+                "type": "boolean"
+              },
+              "use": {
+                "default": true,
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "voice": {
+            "additionalProperties": false,
+            "default": {},
+            "properties": {
+              "configure": {
+                "default": true,
+                "type": "boolean"
+              },
+              "use": {
+                "default": true,
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "warden": {
+            "additionalProperties": false,
+            "default": {},
+            "properties": {
+              "configure": {
+                "default": true,
+                "type": "boolean"
+              },
+              "use": {
+                "default": true,
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "security": {
+        "additionalProperties": false,
+        "default": {
+          "deviceKeyRotationDays": 30,
+          "idleExpiryDays": 30,
+          "memberUnlockDays": 30,
+          "stepUpOnActions": false,
+          "stepUpWindowMinutes": 1,
+          "unlockOnOpen": true,
+          "unlockValidityHours": 8
+        },
+        "properties": {
+          "deviceKeyRotationDays": {
+            "default": 30,
+            "maximum": 90,
+            "minimum": 7,
+            "type": "integer"
+          },
+          "idleExpiryDays": {
+            "default": 30,
+            "maximum": 90,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "memberUnlockDays": {
+            "default": 30,
+            "maximum": 90,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "stepUpOnActions": {
+            "default": false,
+            "type": "boolean"
+          },
+          "stepUpWindowMinutes": {
+            "default": 1,
+            "maximum": 60,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unlockOnOpen": {
+            "default": true,
+            "type": "boolean"
+          },
+          "unlockValidityHours": {
+            "default": 8,
+            "maximum": 168,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "warden": {
+        "additionalProperties": false,
+        "default": {
+          "remote": false
+        },
+        "properties": {
+          "remote": {
+            "type": "boolean"
+          }
+        },
+        "required": ["remote"],
+        "type": "object"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "gate.yaml",
+  "x-kind": "file"
+}

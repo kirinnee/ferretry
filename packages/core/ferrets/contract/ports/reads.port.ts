@@ -162,6 +162,13 @@ export interface ReadsApi {
    */
   rosterComplete?(): Promise<boolean>;
   /**
+   * Additive (Loops' watches that start without a yes): whether the settings the ferret's process was LAUNCHED under (its permission mode among them)
+   * are the ones its harness would launch it under now. `current`: they are; `mode`: the process still runs on another PERMISSION MODE; `other`: only another section (settings, hooks, the fixed layer) differs, the mode is the one it would get now; `unknown`: the
+   * harness cannot say, is late, is off or throws. Bounded and never throws; names no value. A reader that gives a ferret more than it may do on its
+   * own treats everything but `current` as "ask".
+   */
+  launchDrift?(ferret: FerretId): Promise<'current' | 'mode' | 'other' | 'unknown'>;
+  /**
    * The past conversations each provided harness holds, as read-only trees (additive, the conversation index): one entry per
    * harness that answered (its `sources` empty when it holds none now), in no particular order. A harness that fails is left
    * out. Reads nothing itself.
@@ -224,6 +231,20 @@ export interface ReadsApi {
    * a ferret this daemon does not know. A grant (`filesystem.use`) is the CALLER'S to ask: this member does not.
    */
   listFolder?(ferret: FerretId, path: string | undefined, caller?: FerretId): Promise<FerretFolderListing | undefined>;
+  /**
+   * A PERSON's masked read of one file below a registered project's folder, for Projects' file reader. HANDED TO THE
+   * NEEDER `projects` ALONE: any other plugin's port has no such member. `folder` is the registered folder AFTER
+   * Projects' own gate (Ferrets cannot tell a registered folder from any other string, so it pins what it is given the
+   * way it pins a ferret's folder: through the same pinner, fence and path policy as `fs/file`). It is a person's read
+   * only, so a call a ferret made (`byFerret`) is refused `403`, and the answer never offers an edit, a version or a write.
+   * The answer is the file view `GET /v1/ferrets/:ferretId/fs/file` serves: secret values masked, flag-only for a denied,
+   * ignored, too-large or binary file. Read only.
+   */
+  readProjectFileAsPerson?(
+    folder: string,
+    path: string,
+    byFerret?: boolean,
+  ): Promise<Readonly<Record<string, unknown>>>;
   sitrep(ferret: FerretId): Promise<Sitrep | undefined>;
   /**
    * What a finished ferret handed back with `signal done`: its `summary.md` as it wrote it (today's session
@@ -250,7 +271,7 @@ export interface ReadsApi {
    * Every worktree of one repository, as `git worktree list` names them (`GET /v1/worktrees/repo?commonDir=`): each with
    * its live state, whether Ferretry tracks it (`managed`, `adopted`, `none`) and the ferrets standing in it. At most 500
    * rows; a row Git could not be read for says so (`live.undetermined`), never a guess. `commonDir` must be an absolute
-   * path to an existing git common directory: anything else is refused `422 invalid_common_directory`. Read only. Optional,
+   * path to an existing git common directory: anything else is refused `422 invalid_common_directory` (`422 linked_checkout` for the `.git` file of a linked checkout). Read only. Optional,
    * so it is additive: absent on a host with no managed worktree root. `only` names one of its checkouts: Git's list is
    * read whole, but only that row's live state is inspected (so one big repository costs one row, not all of them).
    */

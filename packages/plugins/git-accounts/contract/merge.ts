@@ -125,6 +125,22 @@ export const MERGE_GRANTS_ENDED_WITHOUT_TOPICS = 'Per-session merge grants have 
 export const MergeGrantsAnswerSchema = z.strictObject({ grants: z.array(MergeGrantSchema).max(500) });
 export type MergeGrantsAnswer = z.infer<typeof MergeGrantsAnswerSchema>;
 
+/**
+ * The most repositories one answer lists. With the setting Ask me each listed repository costs 3 to 4 reads of GitHub's CLAUDE.md
+ * lookups, so the list is cut here and says how many were left out; it never reads a whole big project at once.
+ */
+export const MAX_MERGE_CONSENT_REPOS = 50;
+
+/** A merge the person made by their own press on a card, told to the ferrets it concerns. */
+export interface MergedByPerson {
+  /** `owner/name`. */
+  readonly repo: string;
+  readonly number: number;
+  readonly headSha: string;
+  /** The ferret whose words held the card. */
+  readonly ferret?: string;
+}
+
 /** What the project page shows for one repository: the standing consent in force (null: a ferret asks each time). */
 export const MergeConsentRepoSchema = z.strictObject({
   repo: z.string().min(3).max(200),
@@ -137,7 +153,9 @@ export type MergeConsentRepo = z.infer<typeof MergeConsentRepoSchema>;
 /** What the project page shows: the setting and, for each GitHub repository, the STANDING consent with its source. */
 export const MergeConsentStatusSchema = z.strictObject({
   setting: z.enum(['ask', 'always', 'never']),
-  repos: z.array(MergeConsentRepoSchema).max(50),
+  repos: z.array(MergeConsentRepoSchema).max(MAX_MERGE_CONSENT_REPOS),
+  /** How many of the project's GitHub repositories came after the {@link MAX_MERGE_CONSENT_REPOS}th and are not listed; absent when all are. */
+  notListed: z.number().int().positive().optional(),
 });
 export type MergeConsentStatus = z.infer<typeof MergeConsentStatusSchema>;
 

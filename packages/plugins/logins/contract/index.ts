@@ -50,6 +50,7 @@ import {
   type ModelPriceCatalog,
   ModelsStateSchema,
   PassiveAssignmentsStateSchema,
+  QuotaHistoryStateSchema,
   type ProviderPresetCatalog,
   LOGIN_NAME,
 } from './wire.ts';
@@ -59,6 +60,10 @@ export * from './login-names.ts';
 export * from './offered-for.ts';
 export * from './login-need.ts';
 export * from './quota-notes.ts';
+export * from './maker-address.ts';
+export * from './maker-hosts.ts';
+export * from './resting-halves.ts';
+export * from './half-setup.ts';
 export * from './read-ago.ts';
 export * from './sign-ins-address.ts';
 export * from './sign-in-asked.ts';
@@ -70,6 +75,8 @@ export * from './renewal-words.ts';
 export * from './budget-words.ts';
 export * from './budget-place.ts';
 export * from './wire.ts';
+export { barsOf, barStarts, firstRead, fullDaysUsed } from './quota-burn.ts';
+export * from './quota-credits.ts';
 export * from './copilot-provider.ts';
 export * from './opencode-provider.ts';
 export * from './plan-rules.ts';
@@ -380,6 +387,18 @@ export const LOGINS_PASSIVE_ASSIGNMENTS = defineState({
   schema: PassiveAssignmentsStateSchema,
 });
 
+/** What the daemon keeps of each login's week so the Status page can say how fast it is spent (ids, instants and percentages only). */
+export const LOGINS_QUOTA_HISTORY = defineState({
+  name: 'quota-history',
+  path: 'quota-history.json',
+  store: 'json',
+  format: 1,
+  onDamaged: {
+    narrower: 'a damaged history reads as none held, so the spending bars start again; the next write replaces it',
+  },
+  schema: QuotaHistoryStateSchema,
+});
+
 /**
  * What the login health job last found for each login (`state/logins/health.json`): its sign-in COUNTER, whether it was last
  * read alive, the ended level while it holds, and the last renew-now admission. Ids, counters, words and instants only —
@@ -506,9 +525,11 @@ export const LOGINS_AUDIT = {
   loginTest: 'secrets.used:login-test',
   changeStage: 'fleet.configured:propose',
   changeApply: 'fleet.configured:apply',
+  changeDiscard: 'fleet.configured:discard',
   tokenStart: 'fleet.configured:token-start',
   tokenCode: 'fleet.configured:token-code',
 } as const;
 
 export type { EndpointFile, LocalModels, ModelCatalogFile, ModelCatalogRefreshResult };
 export * from './login-way.ts';
+export { ENDED_BLOCKING_URGENCY, ENDED_QUIET_URGENCY } from './ended-urgency.ts';

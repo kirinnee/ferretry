@@ -9,12 +9,41 @@ import {
   pickedModelSource,
   plannedModelSource,
   relaunchModelSource,
+  withoutOlderModelReport,
 } from '../../../../../daemon/lib/session/launch/index.ts';
+import {
+  observedModelStatePatch,
+  projectObservedModel,
+} from '../../../../../daemon/lib/session/observer/observed-runtime.ts';
 import { launchConfig, launchState } from './support.ts';
 
 const LATER = '2027-01-15T09:00:00.000Z';
 const EARLIER = '2027-01-15T07:00:00.000Z';
 const servesAll = () => true;
+
+describe('withoutOlderModelReport', () => {
+  const PICKED = '2027-01-15T08:30:00.000Z';
+  const old = { observedModel: 'claude-opus-5', observedModelAt: LATER, observedModelEvidenceAt: EARLIER };
+
+  it('should let the model just picked stand until the harness answers once on it', () => {
+    const config = launchConfig({ model: 'claude-haiku-5' });
+
+    // Red without it: the last answer, still on the old model, is newer than the ferret's start.
+    should(currentLaunchModel(config, launchState(old), servesAll)).equal('claude-opus-5');
+    should(currentLaunchModel(config, withoutOlderModelReport(launchState(old), PICKED), servesAll)).equal(
+      'claude-haiku-5',
+    );
+    const unnamed = launchState({ observedModel: 'claude-opus-5', observedModelAt: LATER });
+    should(withoutOlderModelReport(unnamed, PICKED)).not.have.property('observedModel');
+  });
+
+  it('should keep a report from after the pick, and every report where nothing was picked', () => {
+    const newer = launchState({ ...old, observedModelEvidenceAt: LATER });
+    should(withoutOlderModelReport(newer, PICKED)).equal(newer);
+    const state = launchState(old);
+    should(withoutOlderModelReport(state, undefined)).equal(state);
+  });
+});
 
 describe('currentLaunchModel', () => {
   it('should keep a model the owner switched to with /model after the daemon last decided', () => {
@@ -71,17 +100,34 @@ describe('currentLaunchModel', () => {
 });
 
 describe('currentLaunchEffort', () => {
-  it('should prefer a reported effort newer than the decision, else the launch effort', () => {
-    // Arrange
-    const config = launchConfig({ launchReasoningEffort: 'medium' });
+  it('should keep the pick, whatever the harness reports: its own default, or the level of the login it was moved from', () => {
+    const config = launchConfig({ launchReasoningEffort: 'high' });
+    for (const observedModelAt of [EARLIER, LATER])
+      should(currentLaunchEffort(config, launchState({ observedReasoningEffort: 'medium', observedModelAt }))).equal(
+        'high',
+      );
+    should(currentLaunchEffort(config, launchState())).equal('high');
+  });
 
-    // Act / Assert
-    should(currentLaunchEffort(config, launchState({ observedReasoningEffort: 'max', observedModelAt: LATER }))).equal(
-      'max',
-    );
-    should(
-      currentLaunchEffort(config, launchState({ observedReasoningEffort: 'max', observedModelAt: EARLIER })),
-    ).equal('medium');
+  it('should keep the low picked for Claude on a ferret moved from Codex on ultra, also after Claude’s first answer', () => {
+    // Codex named its level before the move; Claude's answer names its model and no level, and moves the one moment they share.
+    const codex = projectObservedModel([
+      { kind: 'settings', timestamp: EARLIER, settings: { model: 'gpt-9', reasoningEffort: 'ultra' } } as never,
+    ]);
+    const before = launchState(observedModelStatePatch(launchState(), codex));
+    const answer = projectObservedModel([
+      { kind: 'usage', timestamp: LATER, usage: { model: 'claude-sonnet-5' } } as never,
+    ]);
+    const after = launchState({ ...before, ...observedModelStatePatch(before, answer) });
+    should(after).match({ observedReasoningEffort: 'ultra', observedModelAt: LATER });
+
+    should(currentLaunchEffort(launchConfig({ launchReasoningEffort: 'low' }), after)).equal('low');
+  });
+
+  it('should take the report since the last decision where nobody picked one, and nothing when neither says', () => {
+    const reported = (observedModelAt: string) => launchState({ observedReasoningEffort: 'max', observedModelAt });
+    should(currentLaunchEffort(launchConfig(), reported(LATER))).equal('max');
+    should(currentLaunchEffort(launchConfig(), reported(EARLIER))).be.undefined();
     should(currentLaunchEffort(launchConfig(), launchState())).be.undefined();
   });
 });

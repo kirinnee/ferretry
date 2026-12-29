@@ -17,6 +17,7 @@ import { type ApiRequest, headerValue, headersFrom, queryFrom } from '../../../c
 import { definePort } from '../../../contract/define.ts';
 import type { CallStanding } from '../../../contract/route.ts';
 import { type RunningHost, bootHost } from '../../../host/host.ts';
+import { existingHomeAt } from '../../unit/host/fixtures.ts';
 import { localArrival } from '../../../host/listener.ts';
 import { realAdapters } from '../../../host/wiring.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
@@ -176,6 +177,7 @@ async function boot(heldSets: 'off' | { readonly quietMs: number; readonly maxWa
   const parent = await mkdtemp(`${tmpdir()}/fy-held-authors-`);
   homes.push(parent);
   const home = `${parent}/home`;
+  await existingHomeAt(home);
   const asks = standInAsks();
   const outcome = await bootHost({
     home,

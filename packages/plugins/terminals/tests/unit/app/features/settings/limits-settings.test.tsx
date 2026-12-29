@@ -1,5 +1,6 @@
 import '@ferretry/app/testing';
 import { describe, expect, it } from 'bun:test';
+import { publishHeldFiles, requestOpens } from '@ferretry/app';
 import { ensureDom, interact, mount, must, runAsync, settleUntil } from '@ferretry/app/testing';
 import { LimitsSurface, limitsBadge } from '../../../../../app/features/settings/limits-settings.tsx';
 import { LIMITS_COMMAND, limitsCommands } from '../../../../../app/features/settings/limits-command.ts';
@@ -55,6 +56,74 @@ describe('S-0137 the badge', () => {
 });
 
 describe('S-0137 Settings › Ferret limits', () => {
+  it('S-0137 does not say ferrets are kept below a limit while the machine cannot keep one', async () => {
+    const noMemoryLimit = {
+      because: 'no user manager (Failed to connect to bus)',
+      say: 'Sign in as this user, then run:',
+      command: 'fy daemon install',
+      also: 'Not in a container.',
+      order: 'The system is asked.',
+    };
+    const lines = ['1', '2', '3', 'Not in a container.', 'The system is asked.', 'killed for memory: hadi'];
+    const shown = await mount(<LimitsSurface api={apiOf(view({ enforcement: 'none', noMemoryLimit, lines }))} />);
+    await settled(shown.container, '[data-testid="limits-card"]');
+    expect(shown.container.textContent).toContain('Limits are on, but this computer cannot keep them.');
+    expect(shown.container.textContent).not.toContain('Ferrets are kept below');
+    const block = shown.container.querySelector('[data-no-memory-limit]');
+    expect(block?.textContent).toContain('Ferrets have no memory limit on this computer.');
+    expect(block?.textContent).toContain('No user manager (Failed to connect to bus)');
+    // The command stands alone, to copy; what the block says is not said again in the list below it.
+    expect(block?.querySelector('code')?.textContent).toBe('fy daemon install');
+    expect(block?.querySelector('button')?.getAttribute('aria-label')).toBe('Copy the command');
+    expect([...shown.container.querySelectorAll('ul ul li')].map(li => li.textContent)).toEqual([
+      'killed for memory: hadi',
+    ]);
+    await shown.unmount();
+  });
+
+  it('S-0137 does not say ferrets are kept below a limit while a person has switched limits off', async () => {
+    const shown = await mount(<LimitsSurface api={apiOf(view({ switchedOn: false, enforcement: 'none' }))} />);
+    await settled(shown.container, '[data-testid="limits-card"]');
+    expect(shown.container.textContent).toContain('Limits are switched off: ferrets may take all of this computer.');
+    expect(shown.container.textContent).toContain('Ferretry may not answer until some is free again.');
+    expect(shown.container.textContent).not.toContain('Ferrets are kept below');
+    await shown.unmount();
+  });
+
+  it('S-0137 says the limit is a guard, not a lock, where it is in force', async () => {
+    const shown = await mount(<LimitsSurface api={apiOf(view({}))} />);
+    await settled(shown.container, '[data-testid="limits-card"]');
+    expect(shown.container.textContent).toContain('A guard against accidents, not a lock.');
+    await shown.unmount();
+  });
+
+  it('S-0137 says only what there is: no command, no list, when the machine has neither', async () => {
+    const noMemoryLimit = { because: 'this Mac has neither', say: 'Start fewer ferrets at once.' };
+    const shown = await mount(
+      <LimitsSurface api={apiOf(view({ enforcement: 'none', noMemoryLimit, lines: ['1', '2', '3'] }))} />,
+    );
+    await settled(shown.container, '[data-testid="limits-card"]');
+    expect(shown.container.querySelector('[data-no-memory-limit]')?.textContent).toContain('Start fewer ferrets');
+    expect(shown.container.querySelector('[data-no-memory-limit] code')).toBeNull();
+    expect(shown.container.textContent).not.toContain('What is in force');
+    await shown.unmount();
+  });
+
+  it('a raised limit that waits is one line with one Decide, and what is in force is read again after the answer', async () => {
+    const calls: string[] = [];
+    const shown = await mount(<LimitsSurface api={apiOf(view(), calls)} daemon="limits-machine" />);
+    await settled(shown.container, '[data-testid="limits-card"]');
+    await interact(() => publishHeldFiles('limits-machine', new Map([['limits.yaml', 'A3']])));
+    expect(shown.container.querySelectorAll('[data-held-decide]')).toHaveLength(1);
+    expect(shown.container.textContent).not.toMatch(/confirm/iu);
+    await interact(() => shown.container.querySelector<HTMLElement>('[data-held-decide-button]')?.click());
+    expect(requestOpens.take('limits-machine')).toBe('A3');
+    await interact(() => publishHeldFiles('limits-machine', new Map()));
+    expect(calls).toHaveLength(2);
+    await interact(() => publishHeldFiles('limits-machine', undefined));
+    await shown.unmount();
+  });
+
   it('S-0137 draws the daemon’s own lines, its warnings and where to change it, with no editor', async () => {
     const calls: string[] = [];
     const shown = await mount(<LimitsSurface api={apiOf(view(), calls)} />);

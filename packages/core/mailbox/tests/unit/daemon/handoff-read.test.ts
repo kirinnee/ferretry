@@ -64,6 +64,22 @@ describe('a hand-off read back by the Mailbox', () => {
     await handoffOf(ID, 'queued-send-2').should.be.rejectedWith(/not there/u);
   });
 
+  it('one picture sent under two numbers is two files of one id in the hand-off, and a listed path of a file the row does not name gets no id', async () => {
+    const text = `${messageWithAttachments('see [Picture 3] and [Picture 4]', [
+      { path: `${ROOT}/att_1/picture-3-lamp.jpg`, mime: 'image/jpeg' },
+      { path: `${ROOT}/att_1/picture-4-lamp.jpg`, mime: 'image/jpeg' },
+      { path: `${ROOT}/att_2/picture-5-other.jpg`, mime: 'image/jpeg' },
+    ])}\n`;
+    const handoffOf = world({ turns: [{ turn: 8, text }], root: ROOT, delivered: ['att_1'] });
+
+    should((await handoffOf(ID, 'turn-008')).attachments).deepEqual([
+      { attachmentId: 'att_1', filename: 'picture-3-lamp.jpg', mime: 'image/png' },
+      { attachmentId: 'att_1', filename: 'picture-4-lamp.jpg', mime: 'image/png' },
+      // The row names att_1 only: a path under att_2 is words, not a file.
+      { filename: 'picture-5-other.jpg', mime: 'image/jpeg' },
+    ]);
+  });
+
   it('D-30: should give an attachment id only to a file under the ferret’s own attachments folder', async () => {
     const text = `${messageWithAttachments('look', [
       { path: '/elsewhere/attachments/att_9/planted.png', mime: 'image/png' },

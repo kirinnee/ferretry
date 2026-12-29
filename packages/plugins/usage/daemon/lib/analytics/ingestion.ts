@@ -1,7 +1,8 @@
 import type { AnalyticsIndexStatus, AnalyticsModelAliasGroup, AnalyticsRawSession } from '../../../contract/index.ts';
 import { type AnalyticsIngestRefusal, gateAnalyticsIngest } from './ingest.ts';
 import { withCostEvidence } from './cost-evidence.ts';
-import { type AnalyticsPricingRate, analyticsCatalogAliasGroups } from './pricing.ts';
+import { highestCostOf } from './highest-cost.ts';
+import { type AnalyticsPricingRate, analyticsCatalogAliasGroups, listClosesGap } from './pricing.ts';
 import { deriveAnalyticsSessionRecord, type FinishedAnalyticsSession } from './session-record.ts';
 import {
   type AnalyticsIndexStore,
@@ -9,13 +10,32 @@ import {
   type AnalyticsStoredSession,
   analyticsIngestSignature,
   analyticsPricingCatalogFingerprint,
-  isCarriedSignature,
+  floorSignature,
+  isCurrentRulesSignature,
+  sameSignature,
 } from './store.ts';
 import { type AnalyticsTranscriptFold, foldAnalyticsTurns } from './turn-fold.ts';
+
+/** Whether a stored row holds figures counted by the OLD rules: a proven total whose signature is not of the current rules. */
+const countedTheOldWay = (marker: AnalyticsIngestedMarker | undefined): boolean =>
+  marker !== undefined && marker.hasUsage && !isCurrentRulesSignature(marker.signature);
+
+/** Whether an archived row owes nothing: a proven total of the current rules that no missing price keeps short. */
+const isSettled = (marker: AnalyticsIngestedMarker | undefined): boolean =>
+  marker?.hasUsage === true && !countedTheOldWay(marker) && marker.noPrice === undefined;
+
+/**
+ * Whether a stored row has figures that a refused read could take away. One of 0 tokens and no dollars has none: a session of error
+ * answers only (a login that failed), which the old rules stored as a count of 0 and the current ones store as "no usage".
+ */
+const holdsFigures = (marker: AnalyticsIngestedMarker | undefined): boolean =>
+  marker?.hasUsage === true && (marker.tokens !== 0 || (marker.dollars ?? 0) > 0);
 
 /** Wakes the ingestion loop: a pass follows in `delayMs`. The kernel's job runner is the only timer. */
 interface IngestTrigger {
   nudge(delayMs: number): void;
+  /** Runs `fire` once after `delayMs`: lets go of what was held for questions that come together. */
+  after?(delayMs: number, fire: () => void): void;
 }
 
 /**
@@ -36,7 +56,12 @@ export type AnalyticsIngestCandidate = Omit<
 /** Every session the daemon holds durable documents for, parsed but unjudged. */
 /** A session's transcript, read and folded off the event loop: the fold alone comes back. */
 interface AnalyticsTranscriptFoldSource {
-  foldFor(sessionId: string, aliasGroups: readonly AnalyticsModelAliasGroup[]): Promise<AnalyticsTranscriptFold>;
+  /** `catalog` is the price list the pass signs its rows with: dollars the fold states must be made with that very list. */
+  foldFor(
+    sessionId: string,
+    aliasGroups: readonly AnalyticsModelAliasGroup[],
+    catalog: readonly AnalyticsPricingRate[],
+  ): Promise<AnalyticsTranscriptFold>;
 }
 
 /** What a stopped session's own documents add to its summary: read for a session that is DUE, never for the whole fleet. */
@@ -99,6 +124,11 @@ export interface AnalyticsIngestionParts {
    * propagates out of the pass rather than being caught and counted the way a single transcript read is.
    */
   readonly pricing: () => Promise<readonly AnalyticsPricingRate[]>;
+  /**
+   * Why a model has no list price, by model identity (its maker's own sentence), read with the catalog. A read that fails is an
+   * empty answer: the gap then says only that no price is listed, as it did before. Absent: no reasons.
+   */
+  readonly noPriceReasons?: () => Promise<ReadonlyMap<string, string>>;
   readonly clock: AnalyticsIngestClock;
   /** How many transcripts may be folded at once. Each read is bounded on its own; this bounds how
    *  many of those bounds are resident at the same instant. */
@@ -212,6 +242,9 @@ export interface AnalyticsIndexRead {
   readonly now: string;
 }
 
+const countOld = (markers: ReadonlyMap<string, AnalyticsIngestedMarker>): number =>
+  [...markers.values()].filter(countedTheOldWay).length;
+
 interface AdmittedCandidate {
   readonly candidate: AnalyticsIngestCandidate;
   readonly session: Omit<FinishedAnalyticsSession, 'usage'>;
@@ -253,6 +286,9 @@ interface AdmittedCandidate {
  * is still re-read at once, because its signature moves; only an identical one waits.
  */
 export const REFUSAL_RETRY_MS = 15 * 60_000;
+/** A floor made at a last line that was not whole is read again after this long, this many times: the line may arrive a moment later. */
+const FLOOR_RETRY_MS = 15 * 60_000;
+const FLOOR_RETRIES = 3;
 
 /**
  * The refusals that waited on a read of the transcript itself — the expensive ones, and the ones a
@@ -267,13 +303,51 @@ const READ_REFUSALS: ReadonlySet<string> = new Set([
   'ambiguous_token_accounting',
 ]);
 
+/**
+ * How long the finished rows of one read are handed to the questions that follow it. An Insights page over a full month asks once per
+ * day, all together, and each question used to price every row anew: seconds of a daemon standing still. Short, because a row's cost
+ * at today's prices depends on the clock.
+ */
+export const SHARED_ROWS_MS = 5_000;
+
+/** Marks of kept rows, each with the model it says (or none). It says when it really changed: the marks are part of the finished rows. */
+class Marks extends Map<string, string | undefined> {
+  constructor(private readonly changed: () => void) {
+    super();
+  }
+  override set(id: string, model?: string): this {
+    if (!this.has(id) || this.get(id) !== model) this.changed();
+    return super.set(id, model);
+  }
+  override delete(id: string): boolean {
+    const held = super.delete(id);
+    if (held) this.changed();
+    return held;
+  }
+}
+
 export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
+  /** The finished rows of the last read, for the questions that come with it: see {@link SHARED_ROWS_MS}. Nobody may change them. */
+  private finished:
+    | { readonly rows: readonly AnalyticsRawSession[]; readonly atMs: number; readonly made: number }
+    | undefined;
+  /** How many times the finished rows were made: what a waiting timer remembers of them. */
+  private timesMade = 0;
+  /** Something the finished rows are made of moved (also in the middle of a pass): the next read makes them anew. */
+  private readonly outdated = (): void => {
+    this.finished = undefined;
+  };
   private pass: AnalyticsIngestSummary | undefined;
+  /** How many stored rows are counted the old way; `undefined` until the first pass or read counts them. */
+  private notCounted: number | undefined;
   /**
    * The sessions whose stored figures were kept the last time they were read again, because the read was refused (their conversation
-   * is gone or cannot be read now). Memory only: a daemon that restarts finds them again on its first pass, which is refused again.
+   * is gone or cannot be read now) or a price is missing. Where a missing price ALONE keeps them, the mark says the model.
+   * Memory only: a daemon that restarts finds them again on its first pass.
    */
-  private readonly keptOld = new Set<string>();
+  private readonly keptOld = new Marks(this.outdated);
+  /** Kept rows whose session ended LATER than the stored row says: what it spent after is not in it, so it says "at least". */
+  private readonly keptMoved = new Marks(this.outdated);
   /**
    * An ingest pass asked for and not yet started. A second ask while one is waiting joins it instead
    * of queueing another: the waiting pass will read everything the second would have, and a timer that
@@ -281,9 +355,24 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
    */
   private waiting: Promise<AnalyticsIngestSummary> | undefined;
   /** When each session's read was last refused, and under which signature. See {@link REFUSAL_RETRY_MS}. */
-  private readonly refusals = new Map<string, { readonly signature: string; readonly atMs: number }>();
-  /** When an archived session was last read without a proven row to show for it: see {@link archivedCandidates}. */
-  private readonly archivedMisses = new Map<string, { readonly atMs: number; readonly count: number }>();
+  private readonly refusals = new Map<
+    string,
+    { readonly signature: string; readonly atMs: number; readonly settled?: true }
+  >();
+  /** Floors made at a record that was not whole: how often each was read, and when last. */
+  private readonly pausedFloors = new Map<string, { readonly count: number; readonly atMs: number }>();
+  /**
+   * When an archived session was last read without a proven row to show for it: see {@link archivedCandidates}. `list`: only a price
+   * is missing, so it is no failure: the price list it was looked at with.
+   */
+  private readonly archivedMisses = new Map<
+    string,
+    { readonly atMs: number; readonly count: number; readonly list?: string }
+  >();
+  /** The price list the last pass read, by its fingerprint; `undefined` before a pass and while one is reading it. */
+  private pricedWith: string | undefined;
+  /** A pass is asked for because a price was written, and has not begun. */
+  private priceWait = false;
   /**
    * Passes asked for and not yet finished, including any still queued.
    *
@@ -298,6 +387,8 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   private admitted: ReadonlySet<string> = new Set();
   /** The catalog the last pass priced with: what "today's rates" means to a read between passes. */
   private catalog: readonly AnalyticsPricingRate[] | undefined;
+  /** The reasons models have no list price, read with that catalog. */
+  private noPrice: ReadonlyMap<string, string> | undefined;
 
   constructor(private readonly parts: AnalyticsIngestionParts) {}
 
@@ -307,10 +398,14 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   }
 
   /**
-   * The rates may have moved. Every row's signature carries the catalog's fingerprint, so a pass
-   * re-prices exactly the rows a real change touched, and costs nothing when none did.
+   * A price was written. Every row's signature carries the catalog's fingerprint, so a pass re-prices exactly the rows a real
+   * change touched. A list that says what the last pass priced with asks for nothing, and edits that come together share one pass.
    */
-  pricingChanged(): void {
+  async pricingChanged(): Promise<void> {
+    // Read after the write, by each edit for itself. A list that cannot be read now is the pass's to report: it is asked for all the same.
+    const list = await this.parts.pricing().then(analyticsPricingCatalogFingerprint, () => undefined);
+    if (this.priceWait || (list !== undefined && list === this.pricedWith)) return;
+    this.priceWait = true;
     this.parts.trigger?.nudge(ANALYTICS_PRICING_SETTLE_MS);
   }
 
@@ -344,6 +439,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   async rebuild(): Promise<AnalyticsIngestSummary> {
     return await this.enqueue(async () => {
       this.parts.store.drop();
+      this.outdated();
       return await this.sweep();
     });
   }
@@ -404,17 +500,47 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     return this.parts.store.rows().map(row => row.raw);
   }
 
+  /** The most a row can have cost at the prices of the last pass ({@link highestCostOf}); `null` when nobody can say, or before a pass. */
+  highestCostOf(row: AnalyticsRawSession): number | null {
+    return this.catalog === undefined ? null : highestCostOf(row, this.catalog, this.parts.clock.now());
+  }
+
+  /** Every stored row as an answer shows it, made once for the questions that come together. */
+  private finishedRows(now: string): readonly AnalyticsRawSession[] {
+    const atMs = Date.parse(now);
+    const held = this.finished;
+    if (held !== undefined && atMs >= held.atMs && atMs - held.atMs < SHARED_ROWS_MS) return held.rows;
+    const rows = this.parts.store
+      .rows()
+      .map(row => withCostEvidence(row, this.catalog, now, this.noPrice))
+      // A row that keeps its old figures because its conversation cannot be read now says so, never as a current figure.
+      .map(row => {
+        if (!this.keptOld.has(row.id)) return row;
+        const keptForPrice = this.keptOld.get(row.id);
+        return { ...row, keepsOldPrice: true, ...(keptForPrice === undefined ? {} : { keptForPrice }) };
+      })
+      .map(row => (this.keptMoved.has(row.id) ? { ...row, atLeast: true, lacksTokens: true } : row));
+    this.timesMade += 1;
+    this.finished = { rows, atMs, made: this.timesMade };
+    this.letGoLater(this.timesMade);
+    return rows;
+  }
+
+  /** Nothing is held for a page nobody looks at. The wait knows the rows by number only: rows thrown away before it ends are free at once. */
+  private letGoLater(made: number): void {
+    this.parts.trigger?.after?.(SHARED_ROWS_MS, () => {
+      if (this.finished?.made === made) this.finished = undefined;
+    });
+  }
+
   /** The stored rows and an honest account of what they are. */
   read(): AnalyticsIndexRead {
     const status = this.parts.store.status();
     const now = this.parts.clock.now();
+    this.notCounted ??= countOld(this.parts.store.ingested());
     return {
       now,
-      rows: this.parts.store
-        .rows()
-        .map(row => withCostEvidence(row, this.catalog, now))
-        // A row that keeps its old figures because its conversation cannot be read now says so, never as a current figure.
-        .map(row => (this.keptOld.has(row.id) ? { ...row, keepsOldPrice: true } : row)),
+      rows: this.finishedRows(now),
       status: {
         schemaVersion: status.schemaVersion,
         sessions: status.sessions,
@@ -424,6 +550,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         indexedTranscriptSources: status.tokenSessions,
         // A row whose fold was refused is PENDING, not indexed — the next pass re-attempts it.
         pendingTranscriptSources: status.refusedUsageSessions,
+        notCountedAgain: this.notCounted,
         sourceErrors: this.pass?.sourceErrors ?? 0,
         refreshing: this.pending > 0,
         ...(status.lastIngestedAt === null ? {} : { lastTokenRefreshAt: status.lastIngestedAt }),
@@ -438,47 +565,72 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
    * nothing to show never starves an older one of its first read. `left` counts the never-read still owed, and only those ask for
    * the next pass soon. A session read without a proven row to show for it (nothing came back, the gate refused it, or its
    * transcript was refused) waits {@link REFUSAL_RETRY_MS} before it is asked again, as a live one does, and a day after
-   * {@link ARCHIVED_MISSES_BEFORE_QUIET} such reads in a row. What the map holds is pruned to the sessions still archived.
+   * {@link ARCHIVED_MISSES_BEFORE_QUIET} such reads in a row. One whose older row stays only because a price is missing is not read
+   * again while the price list is the same, and is due at once when it changes. A row of the current rules with a model that had no price is due when the list has that price.
+   * What the map holds is pruned to the sessions still archived.
    */
   private async archivedCandidates(
     archived: readonly string[],
     stored: ReadonlyMap<string, AnalyticsIngestedMarker>,
     listed: ReadonlySet<string>,
     nowMs: number,
+    catalog: readonly AnalyticsPricingRate[],
+    list: string,
   ): Promise<{ readonly found: readonly AnalyticsIngestCandidate[]; readonly left: number }> {
     const read = this.parts.candidates.candidate;
     if (read === undefined) return { found: [], left: 0 };
     const still = new Set(archived);
     for (const id of this.archivedMisses.keys())
-      if (!still.has(id) || stored.get(id)?.hasUsage === true) this.archivedMisses.delete(id);
+      if (!still.has(id) || isSettled(stored.get(id))) this.archivedMisses.delete(id);
     const fresh: string[] = [];
+    const old: string[] = [];
     const retries: string[] = [];
     for (const id of archived) {
-      if (stored.get(id)?.hasUsage === true || listed.has(id)) continue;
+      const row = stored.get(id);
+      if (isSettled(row) || listed.has(id)) continue;
       const missed = this.archivedMisses.get(id);
-      if (missed === undefined) (stored.has(id) ? retries : fresh).push(id);
-      else if (
+      const gap = row?.hasUsage === true && !countedTheOldWay(row) ? row.noPrice : undefined;
+      // Only a price can change this row, so each list is asked once whether it has that price. One whose read was refused (no `list`)
+      // waits its time below.
+      if (gap !== undefined && (missed === undefined || missed.list !== undefined)) {
+        if (missed?.list === list) continue;
+        if (listClosesGap(gap, row?.finishedAt, catalog)) old.push(id);
+        else this.archivedMisses.set(id, { atMs: nowMs, count: 0, list });
+      } else if (missed === undefined) (countedTheOldWay(row) ? old : stored.has(id) ? retries : fresh).push(id);
+      else if (missed.list !== undefined) {
+        if (missed.list !== list) old.push(id);
+      } else if (
         nowMs - missed.atMs >=
         (missed.count >= ARCHIVED_MISSES_BEFORE_QUIET ? ARCHIVED_QUIET_MS : REFUSAL_RETRY_MS)
       )
         retries.push(id);
     }
-    // The never-read go first; the retries have only what is left of the pass's reads.
-    const take = [...fresh.slice(0, ARCHIVED_READS_PER_PASS), ...retries].slice(0, ARCHIVED_READS_PER_PASS);
+    // The never-read go first, then the rows counted the old way (newest first, as `archived` is), and the retries have only what is
+    // left of the pass's reads. An old row is read again through the read-only door, so its ferret stays archived.
+    const take = [...fresh, ...old, ...retries].slice(0, ARCHIVED_READS_PER_PASS);
     const found: AnalyticsIngestCandidate[] = [];
     for (const id of take) {
       // Every read is a miss until a pass stores a proven row for it (and the entry goes then).
       this.archivedMisses.set(id, { atMs: nowMs, count: (this.archivedMisses.get(id)?.count ?? 0) + 1 });
       const candidate = await read.call(this.parts.candidates, id);
       if (candidate !== undefined) found.push(candidate);
+      // Its record cannot be read: an old count cannot be made anew now, so it is kept, it does not wait.
+      else if (countedTheOldWay(stored.get(id))) this.keptOld.set(id);
     }
-    return { found, left: Math.max(0, fresh.length - ARCHIVED_READS_PER_PASS) };
+    return { found, left: Math.max(0, fresh.length + old.length - ARCHIVED_READS_PER_PASS) };
   }
 
   private async sweep(): Promise<AnalyticsIngestSummary> {
+    // Before the list is read: a price written from here on asks for a pass of its own.
+    this.priceWait = false;
+    this.pricedWith = undefined;
     const catalog = await this.parts.pricing();
     this.catalog = catalog;
+    this.outdated();
+    this.noPrice = await this.parts.noPriceReasons?.().catch(() => undefined);
+    this.outdated();
     const pricingFingerprint = analyticsPricingCatalogFingerprint(catalog);
+    this.pricedWith = pricingFingerprint;
     const stored = this.parts.store.ingested();
     // The live list FIRST and the archive after: a session archived between the two reads is in the second, and one archived
     // before the first is in the second too, so it can never be in neither (the reverse order drops its row).
@@ -491,7 +643,14 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     const brought =
       archived === undefined
         ? { found: [], left: 0 }
-        : await this.archivedCandidates(archived, stored, new Set(listed.map(each => each.id)), passNowMs());
+        : await this.archivedCandidates(
+            archived,
+            stored,
+            new Set(listed.map(each => each.id)),
+            passNowMs(),
+            catalog,
+            pricingFingerprint,
+          );
     const candidates = [...listed, ...brought.found];
     const gateRefusals: Partial<Record<AnalyticsIngestRefusal, number>> = {};
     const admitted: AdmittedCandidate[] = [];
@@ -500,6 +659,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       const gate = gateAnalyticsIngest(candidate);
       if (gate.kind === 'refused') {
         gateRefusals[gate.reason] = (gateRefusals[gate.reason] ?? 0) + 1;
+        if (countedTheOldWay(stored.get(candidate.id))) this.keptOld.set(candidate.id);
         continue;
       }
       const session = {
@@ -541,18 +701,42 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         ? new Set<string>()
         : new Set(unlisted.filter(id => !(answer ?? []).includes(id)));
     const forgotten = going.filter(id => !kept.has(id));
-    for (const id of kept) live.add(id);
+    for (const id of kept) {
+      live.add(id);
+      // Its record cannot be read now, so an old count cannot be made anew: it is kept, it does not wait.
+      if (countedTheOldWay(stored.get(id))) this.keptOld.set(id);
+    }
     this.admitted = live;
-    if (forgotten.length > 0) this.parts.store.forget(forgotten);
-    for (const id of forgotten) this.keptOld.delete(id);
+    if (forgotten.length > 0) {
+      this.parts.store.forget(forgotten);
+      this.outdated();
+    }
+    for (const id of forgotten) {
+      this.keptOld.delete(id);
+      this.keptMoved.delete(id);
+    }
 
+    // A floor made at a record that was not whole (a last line still being written) is read again, every FLOOR_RETRY_MS, a few times.
+    const retryAt = this.pausedFloors.size > 0 ? passNowMs() : 0;
     const stale = admitted.filter(entry => {
       const marker = stored.get(entry.session.id);
-      return !(marker?.signature === entry.signature && marker.hasUsage);
+      const paused = this.pausedFloors.get(entry.session.id);
+      if (paused !== undefined && paused.count < FLOOR_RETRIES && retryAt - paused.atMs >= FLOOR_RETRY_MS) return true;
+      return !(sameSignature(marker?.signature, entry.signature) && marker?.hasUsage === true);
     });
-    // A row that is no longer stale (its price went back, its session ran again) keeps nothing.
+    // A row that is no longer stale (its price went back, its session ran again) keeps nothing. A row the pass does not look at (an
+    // ARCHIVED ferret leaves the live list) keeps its mark: its number is still the old one.
     const staleIds = new Set(stale.map(entry => entry.session.id));
-    for (const id of this.keptOld) if (!staleIds.has(id)) this.keptOld.delete(id);
+    const lookedAt = new Set(admitted.map(entry => entry.session.id));
+    // Already counted with this very list (the daemon has restarted since): it waits for another one.
+    for (const [id, missed] of this.archivedMisses)
+      if (lookedAt.has(id) && !staleIds.has(id))
+        this.archivedMisses.set(id, { ...missed, count: 0, list: pricingFingerprint });
+    for (const id of this.keptOld.keys())
+      if (lookedAt.has(id) && !staleIds.has(id)) {
+        this.keptOld.delete(id);
+        this.keptMoved.delete(id);
+      }
     // Read only when something could be deferred, so a pass with nothing stale reads the clock once.
     const nowMs = stale.length === 0 ? 0 : passNowMs();
     const pending = stale.filter(entry => {
@@ -561,13 +745,23 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       // A row that holds figures never matches a NEW signature (a price edit moves them all), yet a refused re-read of it stands for
       // the same wait: it is not read on every pass.
       return !(
-        (marker?.signature === entry.signature || marker?.hasUsage === true) &&
+        (sameSignature(marker?.signature, entry.signature) || marker?.hasUsage === true) &&
         refused?.signature === entry.signature &&
-        nowMs - refused.atMs < REFUSAL_RETRY_MS
+        // A refused read waits; a SUCCESSFUL read that was kept (the price is off the list, the file is shorter) does not repeat at all
+        // while the signature stands: it moves with the price list and with the end time.
+        (refused.settled === true || nowMs - refused.atMs < REFUSAL_RETRY_MS)
       );
     });
 
-    const due = pending.slice(0, Math.max(1, this.parts.readsPerPass ?? pending.length));
+    // A ferret that ended during a long recount is counted BEFORE the old rows: the rows never stored come first, the newest ended
+    // first among them (the live list is oldest first). With 3,000 rows waiting it would otherwise show no figures for a quarter hour.
+    const endedAt = (entry: AdmittedCandidate): number =>
+      Date.parse(String(entry.session.finishedAt ?? entry.session.createdAt));
+    const never = (entry: AdmittedCandidate): number => (stored.has(entry.session.id) ? 1 : 0);
+    const ordered = [...pending].sort((a, b) => never(a) - never(b) || (endedAt(b) || 0) - (endedAt(a) || 0));
+    const due = ordered.slice(0, Math.max(1, this.parts.readsPerPass ?? ordered.length));
+    // One that fell behind this pass's cap was not tried: an archived one is due again at the next pass, not after a miss's wait.
+    for (const entry of ordered.slice(due.length)) this.archivedMisses.delete(entry.session.id);
     let sourceErrors = 0;
     let usageRefused = 0;
     let keptProven = 0;
@@ -584,42 +778,75 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         const entry = due[start + index];
         // A stored row WITH figures (a proven total, or one carried over from schema 4) is the only evidence left of what that session
         // spent: a read that is refused (a price edit sent it to be read again and Claude has cleaned its transcript up, a harness that
-        // is not loaded yet) leaves it exactly as it is, whatever its signature, and only a read that succeeds replaces it.
+        // is not loaded yet) leaves it exactly as it is, whatever its signature; and a read of the same session that finds FEWER tokens
+        // (whatever its end time) does not replace a proven row of the CURRENT rules either (the transcript was cut or replaced: what was
+        // counted stays whole, never silently shrunk; old-way rows may rightly shrink). Only a read that succeeds with at least as much
+        // replaces it. ONE rule: the row keeps its figures and its price, and says so (`keepsOldPrice`).
+        const marker = entry === undefined ? undefined : stored.get(entry.session.id);
+        const shrank =
+          marker !== undefined &&
+          marker.hasUsage &&
+          isCurrentRulesSignature(marker.signature) &&
+          result.row.usageRefusal === null &&
+          typeof marker.tokens === 'number' &&
+          (result.row.raw.tokens ?? 0) < marker.tokens;
+        // A STORED COST IS NEVER REPLACED BY LESS THAN IT SAYS BECAUSE A PRICE IS MISSING. A price list that LOSES a model (an edit)
+        // must not take away dollars a row already shows, whatever rules counted it: old ferrets are the ones whose models leave the
+        // list, and their amount stands nowhere else. An old-way row then stays whole, tokens and dollars together, and says that it
+        // keeps an older count (its tokens alone may rightly shrink, see `shrank`). The model is off the list
+        // NOW, but what was spent was priced when it was counted. The row keeps its figures and says so, and comes back to a read the
+        // day the price returns (the signature moves with the list).
+        // Also when only SOME models leave the list: the new reading then has calls with NO PRICE and its dollars are fewer than the
+        // stored ones. A price CUT with every call priced replaces the row, and so does a floor made for another reason (a cache write
+        // with no split by lifetime): only a call without a price says that the price is what is missing. (A row with an unpriced
+        // model that also gets a price cut keeps the old amount: declared.) A stored $0 (a free model) is no amount that could be lost.
+        const newDollars = result.row.raw.equivalentApiCostUsdMicros;
+        const priceLost =
+          marker !== undefined &&
+          marker.hasUsage &&
+          typeof marker.dollars === 'number' &&
+          marker.dollars > 0 &&
+          result.row.usageRefusal === null &&
+          (newDollars === null || (result.unpriced && newDollars < marker.dollars));
         const kept =
-          entry !== undefined && result.row.usageRefusal !== null && stored.get(entry.session.id)?.hasUsage === true;
+          entry !== undefined && (shrank || priceLost || (result.row.usageRefusal !== null && holdsFigures(marker)));
         if (kept) keptProven += 1;
         if (entry !== undefined) {
-          if (kept) this.keptOld.add(entry.session.id);
+          if (kept) this.keptOld.set(entry.session.id, shrank ? undefined : result.lacksPriceOf);
           else this.keptOld.delete(entry.session.id);
+          // A ferret's spend never falls, whatever its end time: the larger row stands. When the end time MOVED, the row cannot hold
+          // what was spent since, so it says "at least".
+          if (kept && marker?.finishedAt !== result.row.finishedAt) this.keptMoved.set(entry.session.id);
+          else this.keptMoved.delete(entry.session.id);
         }
+        // The read was whole, so only a price can be missing: an archived one waits for another price list, not for a time.
+        const missed = this.archivedMisses.get(entry?.session.id ?? '');
+        if (entry !== undefined && missed !== undefined && result.row.usageRefusal === null)
+          this.archivedMisses.set(entry.session.id, { ...missed, count: 0, list: pricingFingerprint });
         if (result.row.usageRefusal !== null && !kept) usageRefused += 1;
-        if (!kept) {
-          const historical =
-            entry !== undefined && isCarriedSignature(stored.get(entry.session.id)?.signature ?? '')
-              ? this.parts.store.row(entry.session.id)
-              : undefined;
-          // A successful re-fold refreshes evidence, never the carried receipt or the snapshot that explains it.
-          const row =
-            historical !== undefined && historical.raw.equivalentApiCostUsdMicros !== null
-              ? {
-                  ...result.row,
-                  raw: {
-                    ...result.row.raw,
-                    equivalentApiCostUsdMicros: historical.raw.equivalentApiCostUsdMicros,
-                    pricingModel: historical.raw.pricingModel,
-                  },
-                  pricing: historical.pricing,
-                }
-              : result.row;
-          rows.push(row);
-        }
+        // A read that succeeds replaces the row WHOLE: tokens and dollars are one reading (a carried row's old dollars beside
+        // freshly counted tokens was a mixed row, right tokens with the old price and the mark lost).
+        if (!kept) rows.push(result.row);
         if (entry === undefined) continue;
-        if (result.row.usageRefusal !== null && (kept || READ_REFUSALS.has(result.row.usageRefusal)))
-          this.refusals.set(entry.session.id, { signature: entry.signature, atMs: nowMs });
+        // The wait before such a floor is read again: it counts reads, and ends on a read that is not paused.
+        const earlier = entry === undefined ? undefined : this.pausedFloors.get(entry.session.id);
+        if (result.again && !kept)
+          this.pausedFloors.set(entry.session.id, { count: (earlier?.count ?? 0) + 1, atMs: nowMs });
+        else this.pausedFloors.delete(entry.session.id);
+        if (kept || (result.row.usageRefusal !== null && READ_REFUSALS.has(result.row.usageRefusal)))
+          this.refusals.set(entry.session.id, {
+            signature: entry.signature,
+            atMs: nowMs,
+            ...(kept && result.row.usageRefusal === null ? { settled: true as const } : {}),
+          });
         else this.refusals.delete(entry.session.id);
       }
     }
-    if (rows.length > 0) this.parts.store.upsert(rows);
+    if (rows.length > 0) {
+      this.parts.store.upsert(rows);
+      this.outdated();
+    }
+    this.notCounted = countOld(this.parts.store.ingested());
     // A pass that stopped at its read cap is followed soon by the next, until the backlog is read.
     if (pending.length > due.length || brought.left > 0) this.parts.trigger?.nudge(ANALYTICS_CATCH_UP_MS);
 
@@ -653,14 +880,21 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   private async materialize(
     entry: AdmittedCandidate,
     catalog: readonly AnalyticsPricingRate[],
-  ): Promise<{ readonly row: AnalyticsStoredSession; readonly sourceError: boolean }> {
+  ): Promise<{
+    readonly row: AnalyticsStoredSession;
+    readonly sourceError: boolean;
+    readonly again: boolean;
+    readonly unpriced: boolean;
+    /** The model without a price, when every token was read and a price is all that is missing. */
+    readonly lacksPriceOf: string | undefined;
+  }> {
     // The catalog's alias groups have to reach the FOLD, not just the pricing step after it: the fold
     // is where two spellings become one identity or a mixed-model refusal, and a refusal decided
     // without them is one nothing downstream can reverse.
     const aliasGroups = analyticsCatalogAliasGroups(catalog);
     const { id } = entry.session;
     const documents = await this.parts.candidates.evidence?.(id).catch(() => undefined);
-    const folded = await this.parts.folds.foldFor(id, aliasGroups).catch(() => undefined);
+    const folded = await this.parts.folds.foldFor(id, aliasGroups, catalog).catch(() => undefined);
     const { usage: fold, activity } = folded ?? foldAnalyticsTurns(undefined, aliasGroups);
     const derived = deriveAnalyticsSessionRecord(
       {
@@ -673,14 +907,23 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       },
       catalog,
     );
+    const unpriced = fold.kind === 'usage' && fold.unpriced === true;
+    const wholeTokens = fold.kind === 'usage' && (fold.floor !== true || fold.wholeTokens === true);
     return {
       sourceError: folded === undefined,
+      again: fold.kind === 'usage' && fold.again === true,
+      unpriced,
+      lacksPriceOf:
+        unpriced && wholeTokens && derived.pricing?.kind === 'unpriced' ? derived.pricing.identity?.modelId : undefined,
       row: {
         raw: derived.raw,
         finishedAt: entry.session.finishedAt,
         usageRefusal: fold.kind === 'refused' ? fold.reason : null,
         pricing: derived.pricing,
-        signature: entry.signature,
+        signature:
+          fold.kind === 'usage' && fold.floor === true
+            ? floorSignature(entry.signature, fold.wholeTokens === true)
+            : entry.signature,
         ingestedAt: this.parts.clock.now(),
       },
     };

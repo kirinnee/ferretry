@@ -44,6 +44,12 @@ const RUNNER_FOR_DEADLINE = milliseconds(1_500);
 export const ANTIGRAVITY_NOT_SIGNED_IN =
   'Antigravity is not signed in on this machine; press Sign in with Google in Settings › Logins, then start the ferret again.';
 
+/**
+ * What a ferret whose pane shows agy's own "not signed in" screen says: the person's sign-in on this computer is no longer good (a renewal
+ * by another ferret may, or may not, have ended it: that is NOT KNOWN, README), and the ordinary sign-in button is the way back.
+ */
+export const ANTIGRAVITY_SIGNED_OUT = 'Antigravity is signed out on this computer. Sign in again.';
+
 /** What agy answers to `--version` that this plugin can name: the first dotted number. */
 const VERSION = /(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)/u;
 
@@ -55,6 +61,11 @@ export function antigravityHarness(
   channel?: AntigravityChannelSource,
   /** Whether an ACP ferret can sign in through the host login link (`HOST_LOGIN_LINKED`); tests name it. */
   hostLoginLinked: boolean = HOST_LOGIN_LINKED,
+  /**
+   * The one true sign that this machine is signed in: agy's own `usage` command answered with a limit (it spends nothing and no file of
+   * the person's home is opened). `yes` only then; every other answer is `unknown`, never `no` and never a guess of `yes`.
+   */
+  signedLook?: () => Promise<'yes' | 'unknown'>,
 ): Harness & TailFileHarness {
   const protocol = antigravityProtocolFact(hostLoginLinked);
   const homes = antigravityHomes(kernel);
@@ -131,6 +142,8 @@ export function antigravityHarness(
       mcpServers: [],
       resume: 'session/resume',
       permissions: config().permissionMode === 'skip' ? 'allow-once' : 'ask',
+      // Said only after a try with the real agent (`agents-go-on.realworld.test.ts` holds the other makers' rows).
+      runsOn: true,
       ...(choice === undefined ? {} : { config: choice }),
     };
     const run: RunSpec = {
@@ -216,7 +229,7 @@ export function antigravityHarness(
     },
     screenReader: antigravityScreen,
     startFailure: screen =>
-      antigravityLoginEnded(stripVTControlCharacters(screen)) === undefined ? undefined : ANTIGRAVITY_NOT_SIGNED_IN,
+      antigravityLoginEnded(stripVTControlCharacters(screen)) === undefined ? undefined : ANTIGRAVITY_SIGNED_OUT,
     facts: { ...ANTIGRAVITY_FACTS, protocol },
     stagesRelaunch: true,
     // No login kind: the sign-in is the machine's own (`runtime.signIn`), so nothing is accepted from Logins.
@@ -226,6 +239,9 @@ export function antigravityHarness(
         return config().binary ?? 'agy';
       },
       signIn: 'machine',
+      // No file of the person's own home is opened here (only Runtimes and Logins may: harnessFileGrant). The sign is agy's own `usage` command:
+      // a limit it answers with means the machine is signed in. Without that answer the page cannot tell and says so.
+      signedIn: async () => (signedLook === undefined ? 'unknown' : await signedLook()),
       homeEnv: ANTIGRAVITY_HOME_ENV,
       detect: discover,
       // No package manager here, on purpose: setup downloads the pinned tarball and runs nothing from it. It never signs in:

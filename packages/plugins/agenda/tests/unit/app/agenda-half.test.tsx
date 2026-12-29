@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, RouterProvider, settleUntil } from '@ferretry/app/testing';
+import { isFerretsOpenItems } from '@ferretry/core-ferrets/contract';
 import type { AppComponent, PanelProps, ScreenProps } from '@ferretry/kernel/manifest';
 import { Component, createElement, type ReactNode, Suspense } from 'react';
 import { lazyComponent } from '../../../app/lazy.ts';
@@ -103,7 +104,11 @@ describe('what Agenda provides to the shell', () => {
 
   test('offers the deep-link and filter device views, the watch and outbox background views, the Needs you panel and the mute setting', () => {
     expect(Object.keys(provides.device ?? {}).sort()).toEqual(['deep-link', 'notification-filter']);
-    expect(Object.keys(provides.background ?? {}).sort()).toEqual(['notification-watch', 'outbox-host']);
+    expect(Object.keys(provides.background ?? {}).sort()).toEqual([
+      'notification-watch',
+      'outbox-host',
+      'right-questions',
+    ]);
     expect(Object.keys(provides.navPanels ?? {})).toEqual(['needs-you']);
     expect(Object.keys(provides.deviceSettings ?? {})).toEqual(['notification-mute']);
     expect(provides.fragments).toEqual([{ form: 'keyed', key: 'agenda' }]);
@@ -115,6 +120,11 @@ describe('what Agenda provides to the shell', () => {
     expect(typeof (hook as { needing?: unknown }).needing).toBe('function');
     const badge = provides.navBadges?.agenda?.({ client } as never);
     expect(badge?.count()).toBe(0);
+  });
+
+  test('provides ferrets.open-items over a machine’s client, for the window that stops a ferret', () => {
+    const { client } = clientOf();
+    expect(isFerretsOpenItems(provides.hooks?.['ferrets.open-items']?.({ client } as never))).toBe(true);
   });
 
   test('forgets a machine’s queued answers when the person unpairs it', async () => {

@@ -27,12 +27,6 @@ const page = (name: string): string =>
 
 let workDirectory = '';
 let browser: Browser;
-let server: ReturnType<typeof Bun.serve>;
-let site = new Map<string, Uint8Array>();
-/** What the site does right now: down (5xx), or slow to answer the signed list. */
-const knobs = { down: false, listDelayMs: 0 };
-const origin = (): string => `http://127.0.0.1:${server.port}`;
-
 let trusted: Awaited<ReturnType<typeof releaseKey>>;
 let stranger: Awaited<ReturnType<typeof releaseKey>>;
 let counter = 0;
@@ -41,27 +35,22 @@ const next = (): number => {
   return counter;
 };
 
-/** Publishes one release over the site: the page says which release it is. */
-const publish = async (
-  name: string,
-  sequence: number,
-  key: Awaited<ReturnType<typeof releaseKey>> = trusted,
-): Promise<void> => {
-  site = await signedRelease({
-    directory: workDirectory,
-    name: `${name}-${next()}`,
-    files: new Map<string, string | Uint8Array>([['index.html', page(name)]]),
-    identity: { commit: `a${String(sequence).padStart(6, '0')}`, sequence },
-    key,
-  });
-};
-
-beforeAll(async () => {
-  workDirectory = await mkdtemp(join(tmpdir(), 'ferretry-release-reload-'));
-  trusted = await releaseKey(workDirectory, 'trusted');
-  stranger = await releaseKey(workDirectory, 'stranger');
-  browser = await sharedChromium();
-  server = Bun.serve({
+/**
+ * ONE SITE PER ROW: its own server, its own published release and its own knobs (down, slow list). The rows share nothing but the browser, so
+ * they run side by side and the two that wait out a real deadline wait together, not one after the other.
+ */
+interface Site {
+  /** What the site does right now: down (5xx), or slow to answer the signed list. */
+  readonly knobs: { down: boolean; listDelayMs: number };
+  readonly origin: () => string;
+  /** Publishes one release over the site: the page says which release it is. */
+  readonly publish: (name: string, sequence: number, key?: Awaited<ReturnType<typeof releaseKey>>) => Promise<void>;
+  readonly stop: () => Promise<void>;
+}
+const openSite = (): Site => {
+  let files = new Map<string, Uint8Array>();
+  const knobs = { down: false, listDelayMs: 0 };
+  const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     fetch: async request => {
@@ -69,7 +58,7 @@ beforeAll(async () => {
       const { pathname } = new URL(request.url);
       const path = pathname === '/' ? 'index.html' : pathname.slice(1);
       if (path === 'release-manifest.json' && knobs.listDelayMs > 0) await Bun.sleep(knobs.listDelayMs);
-      const bytes = site.get(path);
+      const bytes = files.get(path);
       if (bytes === undefined) return new Response('not found', { status: 404 });
       const type = path.endsWith('.html') ? 'text/html' : path.endsWith('.js') ? 'text/javascript' : 'text/plain';
       return new Response(bytes as Uint8Array<ArrayBuffer>, {
@@ -77,20 +66,38 @@ beforeAll(async () => {
       });
     },
   });
+  return {
+    knobs,
+    origin: () => `http://127.0.0.1:${server.port}`,
+    publish: async (name, sequence, key = trusted) => {
+      files = await signedRelease({
+        directory: workDirectory,
+        name: `${name}-${next()}`,
+        files: new Map<string, string | Uint8Array>([['index.html', page(name)]]),
+        identity: { commit: `a${String(sequence).padStart(6, '0')}`, sequence },
+        key,
+      });
+    },
+    stop: async () => await server.stop(true),
+  };
+};
+
+beforeAll(async () => {
+  workDirectory = await mkdtemp(join(tmpdir(), 'ferretry-release-reload-'));
+  trusted = await releaseKey(workDirectory, 'trusted');
+  stranger = await releaseKey(workDirectory, 'stranger');
+  browser = await sharedChromium();
 }, 240_000);
 
 afterAll(async () => {
-  await server?.stop(true);
   if (workDirectory !== '') await rm(workDirectory, { recursive: true, force: true });
 });
 
 /** A fresh profile with the worker installed, controlling its page, and the site's release `name` on screen. */
-const install = async (): Promise<{ context: BrowserContext; tab: Page }> => {
-  knobs.down = false;
-  knobs.listDelayMs = 0;
+const install = async (site: Site): Promise<{ context: BrowserContext; tab: Page }> => {
   const context = await browser.newContext();
   const tab = await context.newPage();
-  await tab.goto(`${origin()}/`);
+  await tab.goto(`${site.origin()}/`);
   await tab.evaluate(async () => {
     await navigator.serviceWorker.register('/sw.verified.js', { scope: '/' });
     await navigator.serviceWorker.ready;
@@ -148,39 +155,44 @@ const outcome = async (tab: Page): Promise<unknown> =>
   );
 
 describe('a reload after a newer signed release was published', () => {
-  test('one reload shows the new release, not two', async () => {
-    await publish('release-1', 1);
-    const { context, tab } = await install();
+  test.concurrent('one reload shows the new release, not two', async () => {
+    const site = openSite();
+    await site.publish('release-1', 1);
+    const { context, tab } = await install(site);
     try {
       expect(await shown(tab)).toBe('release-1');
       await makeCheckDue(tab);
-      await publish('release-2', 2);
+      await site.publish('release-2', 2);
       await tab.reload();
       expect(await shown(tab)).toBe('release-2');
     } finally {
       await context.close();
+      await site.stop();
     }
   }, 60_000);
 
-  test('the site being down starts the installed release', async () => {
-    await publish('release-1', 1);
-    const { context, tab } = await install();
+  test.concurrent('the site being down starts the installed release', async () => {
+    const site = openSite();
+    await site.publish('release-1', 1);
+    const { context, tab } = await install(site);
     try {
-      knobs.down = true;
+      site.knobs.down = true;
       await tab.reload();
       expect(await shown(tab)).toBe('release-1');
     } finally {
       await context.close();
+      await site.stop();
     }
   }, 60_000);
 
-  test('a list slower than the deadline is waited for no longer than the deadline, and lands behind the reload', async () => {
-    await publish('release-1', 1);
-    const { context, tab } = await install();
+  test.concurrent('a list slower than the deadline is waited for no longer than the deadline, and lands behind the reload', async () => {
+    const site = openSite();
+    await site.publish('release-1', 1);
+    const { context, tab } = await install(site);
     try {
       await makeCheckDue(tab);
-      await publish('release-2', 2);
-      knobs.listDelayMs = RELEASE_CHECK_DEADLINE_MS + 2_000;
+      await site.publish('release-2', 2);
+      site.knobs.listDelayMs = RELEASE_CHECK_DEADLINE_MS + 2_000;
       await tab.reload();
       expect(await shown(tab)).toBe('release-1');
       // The check was not abandoned: it finishes behind the reload, and the next one is the new release.
@@ -191,21 +203,23 @@ describe('a reload after a newer signed release was published', () => {
           within: 30_000,
         },
       );
-      knobs.listDelayMs = 0;
+      site.knobs.listDelayMs = 0;
       await tab.reload();
       expect(await shown(tab)).toBe('release-2');
     } finally {
       await context.close();
+      await site.stop();
     }
   }, 90_000);
 
-  test('a slow site, with a check answered recently, still shows the installed release and lands behind the load', async () => {
-    await publish('release-1', 1);
-    const { context, tab } = await install();
+  test.concurrent('a slow site, with a check answered recently, still shows the installed release and lands behind the load', async () => {
+    const site = openSite();
+    await site.publish('release-1', 1);
+    const { context, tab } = await install(site);
     try {
       await outcomeOfCheck(tab);
-      await publish('release-2', 2);
-      knobs.listDelayMs = RELEASE_CHECK_DEADLINE_MS + 2_000;
+      await site.publish('release-2', 2);
+      site.knobs.listDelayMs = RELEASE_CHECK_DEADLINE_MS + 2_000;
       await tab.reload();
       expect(await shown(tab)).toBe('release-1');
       // How long it took is `tests/realworld/release-reload.test.ts`. The check still runs behind the load, so the reload after it is the new release.
@@ -214,25 +228,28 @@ describe('a reload after a newer signed release was published', () => {
         'the late check to land',
         { within: 30_000 },
       );
-      knobs.listDelayMs = 0;
+      site.knobs.listDelayMs = 0;
       await tab.reload();
       expect(await shown(tab)).toBe('release-2');
     } finally {
       await context.close();
+      await site.stop();
     }
   }, 90_000);
 
-  test('a release signed by a key the worker does not trust is never shown, and the refusal is said', async () => {
-    await publish('release-1', 1);
-    const { context, tab } = await install();
+  test.concurrent('a release signed by a key the worker does not trust is never shown, and the refusal is said', async () => {
+    const site = openSite();
+    await site.publish('release-1', 1);
+    const { context, tab } = await install(site);
     try {
       await makeCheckDue(tab);
-      await publish('release-evil', 2, stranger);
+      await site.publish('release-evil', 2, stranger);
       await tab.reload();
       expect(await shown(tab)).toBe('release-1');
       expect(await outcome(tab)).toEqual({ status: 'refused', refusal: 'unknown-key', hadRelease: true });
     } finally {
       await context.close();
+      await site.stop();
     }
   }, 60_000);
 });

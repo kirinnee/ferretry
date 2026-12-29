@@ -5,8 +5,10 @@ import {
   AnswerInputSchema,
   type AsksApiV2,
   isOwner,
+  isProgramsItem,
 } from '@ferretry/core-asks/contract/v2';
 import type { Task } from '../../contract/index.ts';
+import { isOnNamedTopic, putOnTopicAt } from '../lib/work/threads.ts';
 import { agreesToBuild, type HisPress, type SaidBeside, saysBuild } from '../lib/work/his-press.ts';
 
 type Asks = Pick<AsksApiV2, 'find' | 'show' | 'child' | 'readAgenda'>;
@@ -25,13 +27,13 @@ const AGAIN_MS = 250;
 /** The line of an item that says how to answer it ("What I need from you: Choose Build it or No."): it shows nothing of the work. */
 const NEED = /^\W*what i need from you\b.*$/gimu;
 
-/** What the item is about has to be this task: its links, else the task it stands on, else the topic it lies on. */
-const isAbout = (task: Task, about: AskFull['about'], agenda: AgendaRead | undefined): boolean => {
+/** How the item is about this task: it is NAMED (its links, else the task it stands on), else it lies on the task's topic. Nothing: it is not. */
+const aboutBy = (task: Task, about: AskFull['about'], agenda: AgendaRead | undefined): 'name' | 'topic' | undefined => {
   const named = [...(agenda?.agenda.links.tasks ?? []), ...(about.kind === 'task' ? [about.ref] : [])];
-  if (named.length > 0) return named.includes(task.id);
+  if (named.length > 0) return named.includes(task.id) ? 'name' : undefined;
   // One that names no task counts only on the task's own topic. A plain item lies on none, and one raised with no topic has its own id
   // there: his "just do it" on either opens no task it does not name.
-  return agenda !== undefined && agenda.topic === task.work.topic?.id;
+  return agenda !== undefined && agenda.topic === task.work.topic?.id ? 'topic' : undefined;
 };
 
 const valuesOf = (values: Readonly<Record<string, string | readonly string[]>> | undefined): readonly string[] =>
@@ -97,7 +99,8 @@ export class OwnerAnswers {
           }),
       ),
     );
-    const ids = new Set(pages.flatMap(page => page.rows.map(row => row.id)));
+    // A press on the program's own item (the yes to a plan) answers the Board: it is no word to this ferret.
+    const ids = new Set(pages.flatMap(page => page.rows.filter(row => !isProgramsItem(row)).map(row => row.id)));
     const found: string[] = [];
     for (const id of ids) found.push(...(await this.wordsOn(id, task, from)));
     return found;
@@ -178,8 +181,11 @@ export class OwnerAnswers {
 
   private async wordsOn(id: Item, task: Task, from?: string): Promise<readonly string[]> {
     const [ask, agenda] = await Promise.all([this.asks.show(id), this.asks.readAgenda?.(id)]);
-    if (ask === undefined || !isAbout(task, ask.about, agenda)) return [];
-    const since = Date.parse(from ?? task.createdAt);
+    const by = ask === undefined ? undefined : aboutBy(task, ask.about, agenda);
+    if (ask === undefined || by === undefined || (by === 'topic' && isOnNamedTopic(task))) return [];
+    // What he said on a topic the task was put on later is no word for it.
+    const putOn = by === 'topic' ? putOnTopicAt(task) : undefined;
+    const since = Math.max(Date.parse(from ?? task.createdAt), putOn === undefined ? 0 : Date.parse(putOn));
     const his = (by: string | undefined, at: string | undefined): boolean =>
       by !== undefined && isOwner(by) && Date.parse(at ?? '') >= since;
 

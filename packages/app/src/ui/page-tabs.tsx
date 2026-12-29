@@ -20,6 +20,8 @@ export interface PageTabSpec {
   readonly mark?: ReactNode;
   /** After the name: a count to see without opening the page. */
   readonly badge?: ReactNode;
+  /** What a screen reader says for the tab, where the name alone is not enough ('Plan, 3 pages, open: Costs'). Absent: the name. */
+  readonly spoken?: string;
 }
 
 export interface PageTabsProps {
@@ -29,9 +31,12 @@ export interface PageTabsProps {
   readonly label: string;
   readonly tabs: readonly PageTabSpec[];
   readonly current: string;
-  readonly onPick: (key: string) => void;
+  /** `how` is 'key' when an arrow key or Home/End moved along the tabs, 'press' for a press: a caller may open something only on a press. */
+  readonly onPick: (key: string, how?: 'press' | 'key') => void;
   /** The `data-*` attribute that names each tab, e.g. `data-item-tab`. */
   readonly marker: `data-${string}`;
+  /** Every tab stands in the row and the row scrolls sideways, the last one cut off when it does not fit: no "More" hides a page behind one press more. */
+  readonly sideways?: boolean;
 }
 
 export const pageTabId = (base: string, key: string): string => `${base}-tab-${key}`;
@@ -61,7 +66,7 @@ const MoreWords = () => (
   </>
 );
 
-export function PageTabs({ base, label, tabs, current, onPick, marker }: PageTabsProps) {
+export function PageTabs({ base, label, tabs, current, onPick, marker, sideways = false }: PageTabsProps) {
   const row = useRef<HTMLDivElement>(null);
   const ruler = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -87,16 +92,16 @@ export function PageTabs({ base, label, tabs, current, onPick, marker }: PageTab
     return () => observer.disconnect();
   }, [tabs]);
   if (tabs.length < 2) return null;
-  const fit = fitTabs(tabs, size.widths, current, size);
+  const fit = sideways ? { shown: tabs, hidden: [] } : fitTabs(tabs, size.widths, current, size);
   const names = [...size.widths.values()].reduce((sum, width) => sum + width, 0);
-  const close = fit.hidden.length > 0 && names <= size.room + size.gap + size.more;
+  const close = !sideways && fit.hidden.length > 0 && names <= size.room + size.gap + size.more;
   const { shown, hidden } = close ? { shown: tabs, hidden: [] } : fit;
   const move = (event: KeyboardEvent<HTMLButtonElement>, at: number): void => {
     const to = stepOf(event.key, at, shown.length);
     const next = to === undefined ? undefined : shown[to];
     if (next === undefined) return;
     event.preventDefault();
-    onPick(next.key);
+    onPick(next.key, 'key');
     document.getElementById(pageTabId(base, next.key))?.focus();
   };
   const openMenu = (): void => {
@@ -104,16 +109,22 @@ export function PageTabs({ base, label, tabs, current, onPick, marker }: PageTab
     setMenu({ x: at?.left ?? 0, y: (at?.bottom ?? 0) + 4, end: at?.right ?? 0 });
   };
   return (
-    <div className="kt-page-tabs" data-close={close ? '' : undefined} ref={row}>
+    <div
+      className="kt-page-tabs"
+      data-close={close ? '' : undefined}
+      data-sideways={sideways ? '' : undefined}
+      ref={row}
+    >
       <div aria-label={label} className="kt-page-tabs__list" role="tablist">
         {shown.map((tab, at) => (
           <button
             aria-controls={pagePanelId(base)}
+            aria-label={tab.spoken}
             aria-selected={tab.key === current}
             className="kt-page-tab"
             id={pageTabId(base, tab.key)}
             key={tab.key}
-            onClick={() => onPick(tab.key)}
+            onClick={() => onPick(tab.key, 'press')}
             onKeyDown={event => move(event, at)}
             role="tab"
             tabIndex={tab.key === current ? 0 : -1}

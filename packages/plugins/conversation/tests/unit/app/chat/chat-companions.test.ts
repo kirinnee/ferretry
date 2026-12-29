@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { DaemonCallError } from '@ferretry/app';
 import { startChatCompanions } from '../../../../app/chat/chat-companions.ts';
 
 test('companion refresh reads session, sends and queue independently and never a transcript', async () => {
@@ -66,6 +67,65 @@ test('one failed companion leaves the others readable, and teardown fences late 
   await control.initial;
   expect(sends).toBe(1);
   expect(errors).toEqual(['Session: invented refusal']);
+  control.stop();
+});
+
+test('only the machine’s own "no such ferret" says that there is none', async () => {
+  for (const [error, none] of [
+    [new DaemonCallError(404, 'not-found', 'no ferret machine-agenda'), 1],
+    [new DaemonCallError(404, 'unknown_route', 'no such route'), 0],
+    [new Error('the line went'), 0],
+  ] as const) {
+    let told = 0;
+    const control = startChatCompanions({
+      api: { get: async () => Promise.reject(error), sends: async () => [] },
+      ferretId: 'f',
+      environment: { visible: () => true, setInterval: () => 1, clearInterval: () => {}, onVisibility: () => () => {} },
+      onSession: () => {},
+      onNoSuchFerret: () => (told += 1),
+      onError: () => {},
+    });
+    await control.initial;
+    expect(told).toBe(none);
+    control.stop();
+  }
+});
+
+test('a ferret that was deleted is said so once, as no failure, and nothing is asked again', async () => {
+  const errors: (string | null)[] = [];
+  let told = 0;
+  let reads = 0;
+  let beat = () => {};
+  let cleared = 0;
+  const control = startChatCompanions({
+    api: {
+      get: async () => {
+        reads += 1;
+        throw new DaemonCallError(410, 'ferret_purged', 'ferret f was deleted by retention');
+      },
+      sends: async () => [],
+    },
+    ferretId: 'f',
+    environment: {
+      visible: () => true,
+      setInterval: fn => {
+        beat = fn;
+        return 1;
+      },
+      clearInterval: () => (cleared += 1),
+      onVisibility: () => () => {},
+    },
+    onSession: () => {},
+    onDeleted: () => (told += 1),
+    onNoSuchFerret: () => {
+      throw new Error('it had one');
+    },
+    onError: error => errors.push(error),
+  });
+  await control.initial;
+  beat();
+  await control.refresh(true);
+  expect({ told, reads, cleared, errors }).toEqual({ told: 1, reads: 1, cleared: 1, errors: [null] });
   control.stop();
 });
 

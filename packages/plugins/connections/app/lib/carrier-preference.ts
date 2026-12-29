@@ -10,7 +10,7 @@ type DaemonId = string;
 export const CARRIER_PREFERENCE_KEY = 'fy-carrier-preference-v1';
 
 /** What a person chose for one machine. */
-export type CarrierPreference = 'auto' | 'webrtc' | 'tunnel' | 'relay';
+export type CarrierPreference = 'auto' | 'direct' | 'webrtc' | 'tunnel' | 'relay';
 
 /** The four carriers a walk can try. */
 export type CarrierKind = 'direct' | 'webrtc' | 'tunnel' | 'relay';
@@ -18,18 +18,19 @@ export type CarrierKind = 'direct' | 'webrtc' | 'tunnel' | 'relay';
 export const DEFAULT_CARRIER_PREFERENCE: CarrierPreference = 'relay';
 
 /** Every preference, in the order a selector offers them. */
-export const CARRIER_PREFERENCES: readonly CarrierPreference[] = ['auto', 'webrtc', 'tunnel', 'relay'];
+export const CARRIER_PREFERENCES: readonly CarrierPreference[] = ['auto', 'direct', 'webrtc', 'tunnel', 'relay'];
 
 /** How each preference is named wherever a person reads it — the selector, and a failure that names it. */
 export const CARRIER_PREFERENCE_LABEL: Readonly<Record<CarrierPreference, string>> = {
   auto: 'Auto',
+  direct: 'Direct only',
   webrtc: 'WebRTC only',
   tunnel: 'Tunnel only',
   relay: 'Relay only',
 };
 
 /**
- * What a selector offers: the four preferences a person can choose, and the DEFAULT — nothing chosen. The default walks
+ * What a selector offers: the preferences a person can choose, and the DEFAULT — nothing chosen. The default walks
  * the tunnel (when the machine published one), then the relay, and last uses the direct address the device paired
  * over; "Relay only" is a choice and never tries the tunnel or the paired address.
  */
@@ -44,11 +45,14 @@ export const DEFAULT_SETTING_LABEL = 'Default (tunnel, then relay)';
 /** A machine's setting: what was chosen, or the default when nothing was. */
 export const settingOf = (chosen: CarrierPreference | undefined): CarrierSetting => chosen ?? 'default';
 
-/** Auto's walk (§15): direct has the fewest parties, WebRTC is the first remote carrier, the relay is last. */
-const AUTO_ORDER: readonly CarrierKind[] = ['direct', 'webrtc', 'tunnel', 'relay'];
+/**
+ * Auto's walk (§15): direct has the fewest parties, then the tunnel raced against the relay. WebRTC is no step of it, because
+ * nobody should wait for WebRTC: a page that opened on a relay moves to it once it stands (`carriers/ascent.ts`).
+ */
+const AUTO_ORDER: readonly CarrierKind[] = ['direct', 'tunnel', 'relay'];
 
 /**
- * The carrier kinds a preference walks, in order: Auto walks all four, and "X only" walks X.
+ * The carrier kinds a preference walks, in order: Auto walks {@link AUTO_ORDER}, and "X only" walks X.
  *
  * WebRTC only still USES another carrier to introduce the two ends — that is signalling, owned by the
  * WebRTC dialer, and never the session's bytes, so it is not a kind this walk tries.
@@ -62,7 +66,7 @@ export const carrierOrder = (preference: CarrierPreference): readonly CarrierKin
  */
 export const DEFAULT_ORDER: readonly CarrierKind[] = ['tunnel', 'relay'];
 
-/** One of the four known words, or nothing: anything else is no choice at all (so it reads as the unchosen default). */
+/** One of the known words, or nothing: anything else is no choice at all (so it reads as the unchosen default). */
 export const parseCarrierPreference = (raw: unknown): CarrierPreference | undefined =>
   typeof raw === 'string' && (CARRIER_PREFERENCES as readonly string[]).includes(raw)
     ? (raw as CarrierPreference)

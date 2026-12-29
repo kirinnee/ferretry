@@ -221,8 +221,20 @@ come back to the review box like any other engine's. It is the **last resort, ne
   no Cache Storage, no microphone capture, no secure page), or the browser reports less memory than twice the lightest engine's
   (~330 MB: a third of 0.6B's ~1 GB, D from the catalog; the 2× headroom is G). An engine that fits but is not installed yet is the
   person's to install; it is never a reason to leave the device. A device with an engine that fits never opens this stream.
-- **Says so.** The mic's title reads "Dictating on <machine>" (`dictatingOn` on the dictation handle); nothing about it is
-  silent. Audio is sealed end to end on every carrier, is never stored on either side, and a relay sees constant-size units only.
+- **Asks first, once for each computer.** The first press on such a device opens no microphone: the panel says "No speech engine fits this device.
+  Your voice goes to <computer> only, encrypted, and is never stored." with **Dictate on <computer>** and **Not now**. The yes is
+  for that ONE computer, kept on this device by its daemon id (`dictateOnComputers` in `fy:voice:stt-settings`): another computer asks
+  for itself, a page that does not know the id asks every time, and unpairing a computer takes its yes away (the app half's `forget`).
+  Choosing an engine empties the list, because the choice may have been made for the promise that nothing leaves the device. Push-to-talk takes the same road.
+- **Says so, everywhere, from one place.** The mic's tip, the panel (in sight from the moment the microphone opens and while words
+  arrive, and read aloud), "Transcribing on <computer>", and Settings › Voice under the chosen engine and in the help of Dictation all
+  take their sentences from `app/lib/stt/where-sound-goes.ts`, which is given WHO LISTENS and never the engine alone. Its test holds
+  every other file of the app to not saying that audio stays here.
+- **"Never stored", read to its end.** The sound is sealed end to end on every carrier, and a relay sees constant-size units only. On
+  the computer it is held in memory by the stream (`daemon/lib/stream/samples.ts`) and by the voice program, and let go when the take
+  ends, fails or is cancelled. The voice daemon writes model files and their proofs, spend and key tests, a word list and a fixed file
+  for quiet threads: never sound. The log has numbers only, a dictation makes no voiceprint, and core dumps are closed at the start
+  ([secrets.md](../secrets.md)). It is said of the SOUND: a person who turned on Groq or Cerebras clean-up sends the written words there.
 - **Needs `voice.use`** (the stream's own route capability) and speech installed on the machine (`409 voice_not_ready` otherwise, said
   in a sentence). It needs **no** fleet grant and never sends to a ferret.
 - **The take.** `{t:'start', v:1, purpose:'dictate'}` (nothing else is accepted on it). Live words come down as the person speaks

@@ -17,6 +17,7 @@ export * from './command-bar.tsx';
 export * from './confirm-to-see.tsx';
 export * from './command-bar-model.ts';
 export * from './context-menu.tsx';
+export * from './page-group-list.tsx';
 export * from './fast-switch.tsx';
 export * from './segmented-choice.tsx';
 export * from './form-parts.tsx';
@@ -39,6 +40,7 @@ export * from './underline-tabs.tsx';
 export { PageTabs, type PageTabSpec, pagePanelId, pageTabId } from './page-tabs.tsx';
 export * from './hooks/use-app-viewport.ts';
 export * from './hooks/use-back-dismiss.ts';
+export { scrollerOf } from './lib/scroller-of.ts';
 export * from './hooks/use-dialog-focus.ts';
 // Named, not `export *`: the lazy ferret shares these two hook files, and Bun (the visual scenes' builder, 1.4.4) then drops their set-up
 // behind a star export, so React is undefined in every page that uses them.
@@ -88,6 +90,8 @@ export { ImageViewer, type ImageViewerProps, type ViewerImage } from './image-vi
 export * from './lib/reveal-hidden.ts';
 export * from './jump-to-latest.tsx';
 export * from './floating.tsx';
+export { NUMBER_CARD_DELAY_MS, NumberCard } from './number-card.tsx';
+export { type NumberFacts, type NumberKind, numberCardRows } from './lib/number-card-model.ts';
 export { noteFerretName, type PageLineAbout, type PageLineWords, pageLines } from './page-line-store.ts';
 export * from './sortable-list.tsx';
 export { motionAllowed, useMotionAllowed } from './use-motion-allowed.ts'; // Named for the same reason as `use-document-visible`.
@@ -109,17 +113,24 @@ export * from './fold.tsx';
 export * from './fold-model.ts';
 export { forgetFoldStores } from './fold-store.ts';
 export { useButtonSettle } from '../compose/use-press-settle.ts';
+export { HELD_DECIDE_WORDS, HeldDecideLine } from './held-decide-line.tsx';
+export { WaitsForYourOk } from './waits-for-your-ok.tsx';
+export { ReadToEnd } from './read-to-end.tsx';
 export { type OpenedWindow, SignInLine, type SignInLineProps, type WindowOpener } from './sign-in-line.tsx';
 export { type OneCode, SignInCode, type SignInCodeProps, useOneCode } from './one-code.tsx';
 export type { PasteKind } from './paste-judge.ts';
 export * from './install-rows.tsx';
 export * from './install-rows-model.ts';
 export { InTitleBar } from './in-title-bar.tsx';
+export { ItemNumber, type ItemNumberFacts, type ItemNumberKind } from './item-number.tsx';
+export { SegmentCard, type SegmentCardProps } from './segment-card.tsx';
 export {
   SEGMENTS,
+  TOPIC_SEGMENTS,
   type SegmentId,
   type SegmentSpec,
   SegmentSign,
   segmentById,
   segmentOfPart,
 } from './segments.tsx';
+export * from '../diff/index.ts';

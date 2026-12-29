@@ -46,7 +46,7 @@
  * Two logins into one store race for it, so a credential has at most one running flow. A second start
  * for it does not launch another and does not refuse either: it answers with the flow already running,
  * marked `resumed`. A person whose page reloaded, whose phone slept or who opened the sign-in from a
- * different screen (setup, Credentials, `fy credential signin`) lands back on the link and code they
+ * different screen (setup, Credentials, `fy login signin`) lands back on the link and code they
  * already had, instead of on an error naming a flow they cannot reach. Every caller here holds the same
  * `fleet`/`configure` authority a status read needs, so picking a flow up shows nobody anything new.
  *

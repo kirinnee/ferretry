@@ -54,18 +54,7 @@ const newTask = async (title: string, ask: string, source = 'https://example.tes
   return (made.json as Shown).task.id;
 };
 
-const FLAGS = [
-  '--kind',
-  'make',
-  '--size',
-  'small',
-  '--risk',
-  'low',
-  '--loop',
-  'no',
-  '--loop-why',
-  'easy to see and to undo',
-];
+const FLAGS = ['--kind', 'make', '--size', 'small', '--risk', 'low'];
 
 /** The two sections the rounds read, in the form they read: a goal with its number, and a command that proves it. */
 const FORMED: Readonly<Record<string, string>> = {
@@ -102,10 +91,11 @@ describe('fy task triage and fy task stage', () => {
     const triaged = await daemon.fy('owner', ['task', 'triage', id, ...FLAGS]);
     expect(triaged.code, triaged.err).toBe(0);
     should(triaged.out).match(new RegExp(`&${id} triaged — next: spec`, 'u'));
-    should(await shown(id)).containEql({ lane: 'new' });
-    should((await shown(id)).work).containEql({ kind: 'make', stage: 'triage' });
+    // A triage puts the task at its plan by itself.
+    should(await shown(id)).containEql({ lane: 'spec' });
+    should((await shown(id)).work).containEql({ kind: 'make', stage: 'spec' });
 
-    for (const stage of ['spec', 'work', 'built']) {
+    for (const stage of ['work', 'built']) {
       if (stage === 'work') {
         await approved(id);
         continue;
@@ -128,7 +118,7 @@ describe('fy task triage and fy task stage', () => {
     const again = /triage it again as tiny and do it: `fy ([^`]+)`/u.exec(triaged.out)?.[1] ?? '';
     should(again).equal(`task triage ${id} --kind make --size tiny --risk low`);
 
-    // The command as it is printed: from small to tiny, still at triage, and it goes straight to work.
+    // The command as it is printed: from small to tiny, still at its plan, and it goes straight to work.
     const tiny = await daemon.fy('owner', again.split(' '));
     expect(tiny.code, tiny.err).toBe(0);
     should(tiny.out).containEql(`&${id} triaged — tiny, low risk and clear: it is at work`);
@@ -149,7 +139,7 @@ describe('fy task triage and fy task stage', () => {
     const jump = await daemon.fy('owner', ['task', 'stage', id, 'done']);
     should(jump.code).equal(1);
     should(jump.err).match(/no-such-move/u);
-    should((await shown(id)).work?.stage).equal('triage');
+    should((await shown(id)).work?.stage).equal('spec');
   });
 
   it('should make the mitigation of an emergency and hold the parent behind it', async () => {

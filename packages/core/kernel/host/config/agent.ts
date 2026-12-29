@@ -100,6 +100,21 @@ export interface AgentConfig {
   run(call: AgentConfigCall, standing: object | undefined): Promise<AgentConfigAnswer>;
 }
 
+/** The to-do that asks the owner to look at a held change, as the whole command: `fy agenda add` takes an item as one file and nothing else. */
+const lookAtHeld = (binary: string, path: string): string =>
+  [
+    `${binary} agenda add --file - <<'E'`,
+    'type: todo',
+    'newTopic: "Small questions"',
+    'title: "Held config change"',
+    'overview: [{label: "Now", text: "A change I made is held for you"}]',
+    `now: ${JSON.stringify(`FILL IN: what you changed, what it loosens and why you need it, in 2 or 3 short sentences\n\nLook at the held change to ${path}.`)}`,
+    `steps: [{id: look, text: ${JSON.stringify(`Confirm or discard ${path} in Settings › Files`)}}]`,
+    'tabs: not-needed',
+    'after: "I go on once you decided."',
+    'E',
+  ].join('\n');
+
 export function agentConfig(sources: AgentConfigSources): AgentConfig {
   const writerOrFail = (): ConfigFilesWriter => {
     const writer = sources.writer();
@@ -232,7 +247,7 @@ export function agentConfig(sources: AgentConfigSources): AgentConfig {
           summary:
             sources.held?.live() === true
               ? `Wrote ${path}, but it loosens what this machine allows (${outcome.sentences.join('; ')}), so it is held; the earlier version stays in effect until the owner decides. The owner has been asked to confirm it in Settings.`
-              : `Wrote ${path}, but it loosens what this machine allows (${outcome.sentences.join('; ')}), so it waits for the owner to confirm it; the earlier version stays in effect until then. Only the owner confirms it: in Settings › Files with a passkey, or with ${sources.binary} config confirm ${path} at the machine. Nothing you run confirms it, and the owner is not told by itself: ask them to look with a to-do, never an item whose answer reads as an approval: ${sources.binary} agenda add "Please review the held change to ${path}" --kind todo --title "Held config change" --premise "<what you changed, and that it is held>" --context "<what it loosens and why you need it>" (a sub-ferret tells its lead instead).`,
+              : `Wrote ${path}, but it loosens what this machine allows (${outcome.sentences.join('; ')}), so it waits for the owner to confirm it; the earlier version stays in effect until then. Only the owner confirms it: in Settings › Files with a passkey, or with ${sources.binary} config confirm ${path} at the machine. Nothing you run confirms it, and the owner is not told by itself: ask them to look with a to-do, never an item whose answer reads as an approval (a sub-ferret tells its lead instead):\n${lookAtHeld(sources.binary, path)}`,
           etag: outcome.etag,
         };
       case 'conflict':
@@ -290,6 +305,16 @@ export function configStatusView(sources: AgentConfigSources): {
     /** The Request the owner was asked in, and one sentence on who made the edit (a ferret by callsign), when the daemon knows them. */
     readonly ask?: string;
     readonly madeByLine?: string;
+    /** The edit is the person's own save and no ferret's (the Requests window opens at once where they pressed). */
+    readonly ownSave?: boolean;
+    /** The ferret that made it, by callsign (or short id). */
+    readonly ferretName?: string;
+    /** The session id of that ferret, so its chat can draw the card where it asked. */
+    readonly ferret?: string;
+    readonly alsoOwnSave?: boolean;
+    readonly alsoOutside?: boolean;
+    /** The daemon knows nothing else waited in the file when this edit was written (see held-requests.ts): only then is the line about No folded. */
+    readonly alone?: boolean;
     /** The maker whose held files are asked about together with this one: one item, one touch. */
     readonly set?: string;
   }[];

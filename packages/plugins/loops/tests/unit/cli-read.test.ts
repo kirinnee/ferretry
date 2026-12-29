@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
-import { buildLoopVerbs } from '../../cli/lib/commands.ts';
-import { renderHalt, renderList, renderSettings, renderShow, renderWrite } from '../../cli/lib/render.ts';
+import { buildLoopVerbs } from '../../../rounds/cli/lib/commands.ts';
+import { renderHalt, renderList, renderSettings, renderShow, renderWrite } from '../../../rounds/cli/lib/render.ts';
 import { LoopFileSchema, type LoopRow, type RunRow } from '../../contract/index.ts';
 
 /** `fy loop list`, `show` and the words they print: a read says the answer first, and the brake in a banner. */
@@ -146,10 +146,16 @@ describe('the words for a write, the settings and the brake', () => {
       'changed: ~L1 (rounds)\n',
     );
     expect(
-      renderWrite({ id: 'L1', slug: 'rounds', outcome: 'applied', sentences: ['brief changed'] }, 'changed'),
-    ).toContain('  - brief changed');
+      renderWrite(
+        { id: 'L1', slug: 'rounds', outcome: 'applied', sentences: ['what the ferret is told to do changes'] },
+        'changed',
+      ),
+    ).toContain('  - what the ferret is told to do changes');
     expect(
-      renderWrite({ id: 'L1', slug: 'rounds', outcome: 'held', sentences: ['brief changed'] }, 'changed'),
+      renderWrite(
+        { id: 'L1', slug: 'rounds', outcome: 'held', sentences: ['what the ferret is told to do changes'] },
+        'changed',
+      ),
     ).toContain('waiting for the owner');
   });
 
@@ -165,9 +171,13 @@ describe('the words for a write, the settings and the brake', () => {
     expect(renderSettings({ ...base, scope: 'unfiled', file: 'valid', outcome: 'applied' })).toBe(
       'project unfiled (file valid)\n  usdPerDay: 50\n  run.minutes: not set (a builder has 90 minutes, a reviewer 45, a repeating loop 30)\nsaved.\n',
     );
-    expect(renderSettings({ ...base, outcome: 'held', sentences: ['usdPerDay goes up from 50 to 80'] })).toContain(
-      '  - usdPerDay goes up from 50 to 80',
-    );
+    expect(
+      renderSettings({
+        ...base,
+        outcome: 'held',
+        sentences: ['the daily spending limit of all loops on this machine goes up from $50 to $80'],
+      }),
+    ).toContain('  - the daily spending limit of all loops on this machine goes up from $50 to $80');
   });
 
   test('the brake says when loops may start, and who pulled it', () => {

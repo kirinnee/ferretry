@@ -21,6 +21,15 @@ export const HOME_SCAFFOLDING_FOLDERS = ['config', 'state', 'state/kernel', 'run
 /** The one file inside that scaffolding: the home lock (`run/daemon.lock`, §9.2), taken before `openHome` and carrying no state. */
 export const HOME_SCAFFOLDING_FILES = ['run/daemon.lock'] as const;
 
+/**
+ * The one file a NEW home is given, and what it says: Board, Agenda and Topics on (the `work` switch, docs/board.md), Loops left
+ * off. Written by `openHome` as the very next write AFTER `home.json`, and only when no such file is there: a home that EXISTS is
+ * never given it (the default in the code stays "off"), and no reader of a half-made home has to know this file.
+ */
+export const HOME_PLUGINS_FILE = 'config/plugins.yaml';
+export const HOME_PLUGINS_TEXT =
+  '# work: on runs Agenda, Board and Topics; work: off turns all three off. Also in Settings, General, Plugins.\nwork: on\n';
+
 /** The largest the lock file may be and still be ours: it holds no state, so a bigger one is somebody's file. */
 export const HOME_LOCK_MAX_BYTES = 65_536;
 
@@ -197,11 +206,11 @@ export const BEFORE_SUFFIX = /-before-\d{4}-\d{2}-\d{2}-\d{4}$/;
 /**
  * What stands behind the home's name in the name of ANOTHER whole home beside it, each with the vault, its key and the logins:
  * the one moved aside by hand ({@link BEFORE_SUFFIX}), and what `scripts/release/update.sh` and `nix-update.sh` make: the copy an
- * update takes (`-before-<YYYYMMDD-HHMMSS>`, `.part` while it is written), and on the way back the newer data
+ * update takes (`-before-<YYYYMMDD-HHMMSS>`, `.part` while it is written, `.deleting` while the press in Settings deletes it), and on the way back the newer data
  * (`-newer-`) and the copy that is put in its place (`-back-`). A script cannot import this:
  * `scripts/release/tests/home-names.test.ts` turns red when one makes a name that is not fenced.
  */
-const OTHER_HOME = /^-(?:before-\d{4}-\d{2}-\d{2}-\d{4}|(?:before|newer|back)-\d{8}-\d{6}(?:\.part)?)$/;
+const OTHER_HOME = /^-(?:before-\d{4}-\d{2}-\d{2}-\d{4}|(?:before|newer|back)-\d{8}-\d{6}(?:\.part|\.deleting)?)$/;
 /** The same by the start of the name, for the fence: a name that is only half there, or has more behind it, is refused too. */
 const OTHER_HOME_START = /^-(?:before-|(?:newer|back)-\d)/;
 

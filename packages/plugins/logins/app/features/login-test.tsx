@@ -3,15 +3,17 @@
  * the daemon's one-sentence answer. A provider with no free check is tested with one token, so the button asks first —
  * inline, never a dialog — and only then sends `allowInference`.
  *
- * A Test is the owner's act: it never runs on load or on a timer.
+ * A Test is the owner's act: it never runs on load or on a timer. Only the save that sets up one tool runs it at once (`now`), for
+ * that tool's part alone, and even then a provider with no free check is asked about first: the daemon answers `consent_required` and
+ * nothing is sent.
  */
 
 import { FlaskConical } from 'lucide-react';
-import { useState } from 'react';
-import type { LoginTestAct, LoginTestResult } from '../../contract/index.ts';
+import { useEffect, useRef, useState } from 'react';
+import type { AddressedHalf, LoginTestAct, LoginTestResult } from '../../contract/index.ts';
 import { refusalSentence, type LoginsClient } from '../lib/client.ts';
 import { testLogin } from '../lib/logins-api.ts';
-import { TEST_CONSENT, testNote, testResultLine } from '../lib/logins-view.ts';
+import { TEST_CONSENT, testNote, testResultLine, testSpentLine } from '../lib/logins-view.ts';
 import { Badge, Button } from '../ui.ts';
 
 export interface LoginTestProps {
@@ -19,13 +21,24 @@ export interface LoginTestProps {
   readonly act: LoginTestAct;
   readonly client: LoginsClient;
   readonly disabled?: boolean;
+  /** One tool's part alone: its key, at its address. */
+  readonly half?: AddressedHalf;
+  /** Test once as soon as it is drawn. */
+  readonly now?: boolean;
 }
 
-export function LoginTest({ loginId, act, client, disabled = false }: LoginTestProps) {
+export function LoginTest({ loginId, act, client, disabled = false, half, now = false }: LoginTestProps) {
   const [asking, setAsking] = useState(false);
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<LoginTestResult | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const asked = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when it is drawn
+  useEffect(() => {
+    if (!now || asked.current) return;
+    asked.current = true;
+    void run(false);
+  }, []);
 
   if (!act.available)
     return (
@@ -34,19 +47,25 @@ export function LoginTest({ loginId, act, client, disabled = false }: LoginTestP
       </p>
     );
 
-  const run = async (allowInference: boolean): Promise<void> => {
+  async function run(allowInference: boolean): Promise<void> {
     setAsking(false);
     setTesting(true);
     setFailure(null);
     try {
-      setResult(await testLogin(client, loginId, allowInference ? { allowInference: true } : {}));
+      const answer = await testLogin(client, loginId, {
+        ...(allowInference ? { allowInference: true } : {}),
+        ...(half === undefined ? {} : { half }),
+      });
+      const consent = answer.code === 'consent_required' && !allowInference;
+      setAsking(consent);
+      setResult(consent ? null : answer);
     } catch (error) {
       setResult(null);
       setFailure(refusalSentence(error));
     } finally {
       setTesting(false);
     }
-  };
+  }
 
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-2" data-login-test="">
@@ -63,10 +82,21 @@ export function LoginTest({ loginId, act, client, disabled = false }: LoginTestP
         </Button>
         {result === null ? (
           <span className="min-w-0 text-meta leading-base text-muted">{testNote(act)}</span>
+        ) : result.code === 'not_testable' ? (
+          <span
+            role="status"
+            className="min-w-0 text-meta leading-base text-muted"
+            data-login-test-result={result.code}
+          >
+            {result.message}
+          </span>
         ) : result.ok ? (
-          <Badge tone="ok" role="status" data-login-test-result="ok">
-            {testResultLine(result)}
-          </Badge>
+          // A badge shortens its text with an ellipsis, and the whole answer ("Test passed — nothing spent.") is longer than a
+          // phone's line: the verdict is the badge, what it cost is a line that wraps beside it.
+          <span className="flex min-w-0 flex-wrap items-center gap-2" role="status" data-login-test-result="ok">
+            <Badge tone="ok">Test passed</Badge>{' '}
+            <span className="min-w-0 text-meta leading-base text-muted">{testSpentLine(result)}</span>
+          </span>
         ) : (
           <span role="alert" className="min-w-0 text-meta leading-base text-err" data-login-test-result={result.code}>
             {testResultLine(result)}

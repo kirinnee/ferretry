@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'bun:test';
+import { z } from 'zod';
 import type {
   Admission,
   ConfigAccessJudgement,
   ConfigAccessVerdict,
   ConfigSetActRequest,
 } from '../../../contract/bound.ts';
+import { defineConfig } from '../../../contract/index.ts';
 import { type ApiRequest, errorResponse, headersFrom, jsonResponse, queryFrom } from '../../../contract/http.ts';
 import { CONFIRM_SET_MAX, confirmSetSubject } from '../../../host/config/confirm-set.ts';
 import { configRoutes } from '../../../host/config/routes.ts';
@@ -14,6 +16,14 @@ import { createMemoryHostFs } from '../../../host/state/memory-fs.ts';
 import { captureLog, HOME, loginsDef, manualClock, TEST_ETAG_KEY, updatesDef } from './support.ts';
 
 const UPDATES = `${HOME}/config/updates.yaml`;
+const GATE = `${HOME}/config/gate.yaml`;
+/** A stand-in for the file that holds what always asks: the kernel only knows its NAME. */
+const gateDef = defineConfig({
+  file: 'gate.yaml',
+  schema: z.strictObject({ limit: z.number().int().default(10) }),
+  axis: 'configure',
+  loosens: (before, after) => (after.limit > (before?.limit ?? 10) ? ['raises the limit'] : []),
+});
 const LOGIN = `${HOME}/config/logins/a.yaml`;
 
 type SetAnswer = 'open' | 'demand' | 'absent' | 'throws';
@@ -31,6 +41,7 @@ function world(options: { readonly act?: SetAnswer; readonly refuse?: readonly s
     defs: [
       { plugin: 'updates', def: updatesDef },
       { plugin: 'logins', def: loginsDef },
+      { plugin: 'gate', def: gateDef },
     ],
   });
   const asked: ConfigAccessJudgement[] = [];
@@ -128,6 +139,33 @@ describe('POST /v1/config/confirm-set: one touch for the list the page drew', ()
     expect(w.files.held()).toHaveLength(0);
     const confirms = w.asked.filter(input => input.act === 'confirm').map(input => input.path);
     expect(confirms).toEqual(['logins/a.yaml', 'updates.yaml']);
+  });
+
+  test('gate.yaml is never confirmed by a list: alone it opens no act, and with another file it stays held while the other is confirmed (owner order, point 170)', async () => {
+    const w = world();
+    const etags = await twoHeld(w);
+    await w.files.write('gate', gateDef, undefined, 'limit: 5\n');
+    w.fs.seed(GATE, 'limit: 50\n');
+    await w.files.reload();
+    const gateEtag = w.files.held().find(item => item.path === 'gate.yaml')?.etag ?? '';
+    expect(gateEtag).not.toBe('');
+    // a list of ONE: nothing left, no act, no touch
+    const alone = await confirmSet(w, [{ path: 'gate.yaml', etag: gateEtag }]);
+    expect(json(alone).results).toEqual([{ path: 'gate.yaml', outcome: 'alone' }]);
+    expect(w.opened).toHaveLength(0);
+    // with a second file: the other is confirmed, gate.yaml stays held
+    const both = await confirmSet(w, [
+      { path: 'gate.yaml', etag: gateEtag },
+      { path: 'updates.yaml', etag: etags.updates },
+    ]);
+    expect(json(both).results).toEqual([
+      { path: 'gate.yaml', outcome: 'alone' },
+      { path: 'updates.yaml', outcome: 'confirmed' },
+    ]);
+    expect(w.files.held().map(item => item.path)).toContain('gate.yaml');
+    expect(w.files.held().map(item => item.path)).not.toContain('updates.yaml');
+    // and gate.yaml was never put to the judge as a confirm inside the act
+    expect(w.asked.filter(input => input.act === 'confirm' && input.path === 'gate.yaml')).toHaveLength(0);
   });
 
   test('one file that moved after the page was drawn is `changed` and stays held; the others are confirmed', async () => {

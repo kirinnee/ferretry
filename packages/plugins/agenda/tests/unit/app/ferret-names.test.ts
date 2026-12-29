@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { FerretNames, ferretLabel, parseNames } from '../../../app/lib/ferret-names.ts';
+import { FerretNames, calledBy, ferretLabel, parseNames } from '../../../app/lib/ferret-names.ts';
 import { askWorld } from '../../support/app/ask-world.ts';
 
 const listed = [
@@ -24,6 +24,19 @@ describe('what the list says of a ferret', () => {
     expect(parseNames({ ferrets: listed }).size).toBe(2);
     expect(parseNames(null).size).toBe(0);
     expect(parseNames({}).size).toBe(0);
+  });
+
+  it('names a ferret by its callsign in a Request title, never by its task, and by nothing while the list has not named it', () => {
+    const names = parseNames(listed);
+    expect(names.get('f1')?.task).toBe('Fix the build');
+    expect(calledBy(names, 'f1')).toBe('Ms-98');
+    expect(calledBy(names, 'nobody')).toBeUndefined();
+    expect(calledBy(new Map(), 'f1')).toBeUndefined();
+    // Learned of by a title only, or listed with no name: the id spelled as a callsign is not a name.
+    expect(calledBy(names, 'f2')).toBeUndefined();
+    const learned = new FerretNames();
+    learned.learn(new Map([['f1', 'Fix the build']]));
+    expect(calledBy(learned.getSnapshot(), 'f1')).toBeUndefined();
   });
 
   it('names an unlisted ferret by the callsign its id spells, and none by nothing', () => {

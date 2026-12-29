@@ -9,6 +9,7 @@ import { NodeSessionBrowserLauncher } from '../../../daemon/worker/launcher.ts';
 import type { BrowserAutomation } from '../../../daemon/pages/automation.ts';
 import type { BrowserInputFacts, BrowserInputFieldsPort } from '../../../daemon/target/lib/contracts.ts';
 import { BrowserSessionService } from '../../../daemon/pages/service.ts';
+import { loginEvidenceSource } from '../../../daemon/challenges/recognise.ts';
 import { unprovenListenerProver } from '../../support/listener-prover.ts';
 
 /**
@@ -142,6 +143,87 @@ describe.if(process.platform === 'linux')('a field the page re-rendered under th
     site?.stop(true);
     if (root !== '') await rm(root, { recursive: true, force: true });
   });
+
+  it("should see the box the login reader names by its structural path as the SAME element a ferret names by '#code', and another box as another", async () => {
+    await card();
+    // The reader's own fixed read, run in the page: the path it gives for the one-time-code box.
+    const evidence = JSON.parse(
+      await onPage(
+        async (driver, pageId) =>
+          (
+            await driver.evaluate(pageId, {
+              source: loginEvidenceSource([]),
+            })
+          ).text,
+      ),
+    ) as { fields: { selector: string; role: string }[] };
+    const path = evidence.fields.find(field => field.role === 'code')?.selector ?? '';
+    should(path).match(/nth-of-type/u);
+    should(path).not.equal('#code');
+    const byName = await look(CODE);
+    const byPath = await look([pointer('code', path)]);
+    const other = await look(WHO);
+    const key = (facts: BrowserInputFacts) =>
+      facts.fields.map(field => `${field.frameId}/${String(field.backendNodeId)}`);
+    should(key(byPath)).eql(key(byName));
+    should(key(other)).not.eql(key(byName));
+    should(byPath.navigationId).equal(byName.navigationId);
+  });
+
+  it('should type a code split over four boxes and then still read the page address whole, with its port', async () => {
+    await card();
+    const port = String(site.port);
+    // The digits are the port's own, in an order that is not a piece of the address: only a mask for each single digit would hide them.
+    let code = [...port].slice(0, 4).reverse();
+    for (let turn = 0; turn < 4 && `${base}/`.includes(code.join('')); turn += 1)
+      code = [...code.slice(1), code[0] ?? '0'];
+    should(`${base}/`.includes(code.join(''))).be.false();
+    await run(
+      `() => { for (const at of [1, 2, 3, 4]) { const box = document.createElement('input'); box.id = 'd' + at; box.maxLength = 1; box.autocomplete = 'one-time-code'; document.body.append(box); } return true; }`,
+    );
+    const boxes = [1, 2, 3, 4].map(at => pointer(`d${String(at)}`, `#d${String(at)}`));
+    const facts = await look(boxes);
+    await onPage(
+      async (driver, pageId) =>
+        await driver.inputType(
+          pageId,
+          facts,
+          code.map((text, at) => ({ field: `d${String(at + 1)}`, text })),
+          false,
+        ),
+    );
+    const href = (await run('() => location.href')) as string;
+    should(href).equal(`${base}/`);
+  });
+
+  it('should say of a field that it is covered only where something lies over it: on a scrolled page, in a scrolled box, in a frame of another site', async () => {
+    await card();
+    const isCovered = async (selector: string) => (await look([pointer('code', selector)])).fields[0]?.covered === true;
+    const lay = async (over: string) =>
+      await run(
+        `() => { const { left, top, width, height } = document.querySelector(${JSON.stringify(over)}).getBoundingClientRect(); const lid = document.createElement('div'); lid.id = 'lid'; lid.style.cssText = 'position:fixed;background:red;left:' + left + 'px;top:' + top + 'px;width:' + width + 'px;height:' + height + 'px'; document.body.append(lid); return true; }`,
+      );
+    await run(
+      `() => new Promise(loaded => { const box = document.createElement('div'); box.innerHTML = '<div style="height:1500px"></div><div id="box" style="height:120px;overflow:auto"><div style="height:400px"></div><input id="inner"><div style="height:400px"></div></div><iframe style="width:500px;height:400px"></iframe><div style="height:1500px"></div>'; document.body.append(box); const frame = box.querySelector('iframe'); frame.onload = () => loaded(true); frame.src = ${JSON.stringify(base.replace('127.0.0.1', 'localhost'))}; })`,
+    );
+    // Out of sight in its box, then scrolled to.
+    should(await isCovered('#inner')).be.true();
+    await run(`() => { document.querySelector('#inner').scrollIntoView({ block: 'center' }); return true; }`);
+    // Above what is shown of the page, though the page goes that far.
+    await run(`() => { scrollTo(0, 1000000); return true; }`);
+    should(await isCovered('#inner')).be.true();
+    await run(`() => { document.querySelector('#inner').scrollIntoView({ block: 'center' }); return true; }`);
+    const framed = 'iframe >> internal:control=enter-frame >> #code';
+    for (const [field, over] of [
+      ['#inner', '#inner'],
+      [framed, 'iframe'],
+    ] as const) {
+      should(await isCovered(field)).be.false();
+      await lay(over);
+      should(await isCovered(field)).be.true();
+      await run(`() => { document.querySelector('#lid').remove(); return true; }`);
+    }
+  }, 60_000);
 
   it('should record the maxlength and the label the page shows, whichever way the page gives the label', async () => {
     await browser.openPage('s1', 'verify', { url: `${base}/` });

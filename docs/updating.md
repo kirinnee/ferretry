@@ -82,7 +82,7 @@ as a switch, not as an update.
   releases GoReleaser publishes (see [Semantic Release](standards/semantic-release/index.md)). A stable build is offered the
   newest STABLE release of **its own major**: never an older or later major, a draft or a pre-release. It does not ask
   `releases/latest`, because while 5.x is held that stays on 4.x and a 5.x would hear "up to date" for ever. A test build
-  (`5.0.0-rc.1`) is offered the newest release of its major, pre-releases included. `fy daemon update` reads the same list
+  (`5.0.0-rc.1`) is offered the newest release of its major, pre-releases included. `fy update` reads the same list
   once and also hears of a later major (told, never installed unasked). One release is about 17 KB, so 20 are about 420 KB; the
   answer is capped at 1 MiB, in the daemon and in `fy`. **Only the newest 20 are read, on purpose:** once 5.x is being released
   the newest releases are 5.x, so the first page holds the newest of the running major; paging would cost megabytes for nothing.
@@ -148,11 +148,16 @@ Every preview is `5.0.0`, so a version says nothing. Each program carries the ti
 - **The press and `fy update`** run one of two scripts that are compiled into `fy`: `scripts/release/update.sh` for the installer's copy in `~/.local/bin`,
   `scripts/release/nix-update.sh` for a Nix entry. Download and checksums (for Nix: the build) first, then stop, a copy of the Ferretry folder (large files and unfinished uploads stay out of it, see [Going back](#going-back-to-an-older-build)), the new programs, start. Ferretry runs when it ends, also when it was off before. Never
   an older build than the one that asks. The script gets only the variables in `PREVIEW_UPDATE_ENVIRONMENT`.
+- **While a new build is being put up** its files take the place of the old ones one after the other, `checksums.txt` last: for a minute or two one is
+  missing or is not the one of its checksum. The installer, `fy update` and "Update now" then wait 20 seconds, and before the third and last try 60, and
+  download **every** file again, the checksums too, each with a time limit. Files that still do not match are never installed: "The new version is still being put up. Try again in a few minutes" (a signed release names the file too). Nothing was
+  stopped or copied by then. A connection that breaks has its own sentence and is not tried again.
 - **An installer that breaks off** half way gets the programs from before put back, and they run. When all the new ones are in and do not run, the last
   line says why, and names the folder the old ones are in (`~/.ferretry-before-<date>.programs`).
 - **The version from before stays** in that folder after a good update too, for [the way back](#going-back-to-an-older-build): a copy of the data alone is none.
   Only the one of the last update is kept; the older ones go when an update ended well.
-- **The copies stay** beside the folder (`~/.ferretry-before-<date>`); each update says how many there are and how big. Nothing deletes them.
+- **The copies stay** beside the folder (`~/.ferretry-before-<date>`); each update says how many there are and how big. Nothing deletes them by itself. Settings › Updates
+  shows them, and one press there (asked twice, with a passkey given for exactly that act, `delete-older-copies`) deletes the older ones. A copy to keep for good has to be moved to another folder first. The newest three always stay, and so does the copy the way back would use, also when it is older than those.
 - **Only the daemon in `fyd.service` offers the press**, because that is the one the scripts stop and start. Any other one, a Mac, and a Nix module show
   how to do it by hand.
 
@@ -161,7 +166,7 @@ Every preview is `5.0.0`, so a version says nothing. Each program carries the ti
 The app's page of such a computer shows one line, for Linux. It finds out itself whether Ferretry came by Nix or by the install line, and then does what the press does:
 
 ```bash
-bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/36bcc08cf45615ae3b056cfa767c91f8d7e16004/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi)
+bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/2d90a482bc785429eb9567092150ccf2f70dd154/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi)
 ```
 
 `GET` and `POST /v1/update-door` are the press. **Their form is frozen**, and so are the unlock and step-up routes it needs
@@ -185,7 +190,7 @@ It is built and run on Intel Linux. On ARM Linux the Nix install, the update and
 Nix needs its `nix-command` and `flakes` features switched on for the install line to work.
 The test build turns the passkey off, keeps pairing codes for two hours and starts only with `FY_PREVIEW_INSTANCE=1`; this one does none of that.
 
-**`fy update` (also spelled `fy daemon update`) takes the newest commit of the branch**, with a copy first ([One press on the preview](#one-press-on-the-preview)). An entry that follows anything else is updated by release numbers.
+**`fy update` takes the newest commit of the branch**, with a copy first ([One press on the preview](#one-press-on-the-preview)). An entry that follows anything else is updated by release numbers.
 
 - **A build from before Dec 26, 2026 has no such `fy update`:** it needs [the one line](#a-computer-that-is-too-old-for-the-press) once.
 - **Move to the main branch once 5.0 is merged:** _to be decided by the test run; no command is claimed here yet._
@@ -203,6 +208,14 @@ The updater proves it **from outside**, so it works from the first update and th
 `sqlite_master`; for each `.json` or `.jsonl` file its `format` (its first key). A database is read from a copy of the file and
 its `-wal`, made outside the home, so looking changes nothing on disk. Places another program writes in (a harness's own home,
 downloads, the shared history pool, conversation leases) and the update's own folder `state/updates/` are left out.
+
+**A project of more than 50 repositories closes the way back by the programs alone.** The limit is 500 (it was 50): an older build
+refuses the whole project list as soon as one project holds more than 50, and an older build reads a merge order of 100 lines at most
+(which is why a merge order never lists more). So the registry (`projects.json`) is format 2 since the limit moved, with a step that hands
+the old body on: the look above then sees a changed form, and an update that broke off half way keeps the NEW programs instead of putting
+the old ones over a list they refuse. Putting only the old programs back over the new data is no way back for such a computer; the way
+back that works is the one below: the copy of the Ferretry folder from before the update, put back WITH the old programs, holds the old
+list of at most 50. What was done after the update is not in it, as with every way back.
 
 | when                                                                | what is written                                                                                                      |
 | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
@@ -279,7 +292,7 @@ Linux only. On a Mac the script refuses.
 **Installed with the install line.** An update keeps the version from before beside its copy of the data. To go back to both:
 
 ```bash
-bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/36bcc08cf45615ae3b056cfa767c91f8d7e16004/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi) back
+bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/2d90a482bc785429eb9567092150ccf2f70dd154/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi) back
 ```
 
 It finds out itself how Ferretry was installed, so it is right for a Nix install too. What is said above holds here: it says what will happen, waits for Enter,
@@ -409,7 +422,7 @@ rolled back. After a successful switch, one `nix profile rollback` restores the 
 from the intermediate generation (the programs only). A shell switch installs the locked reference directly.
 
 **Nix updates leave a revision-pinned profile element, and guarded updates remain repeatable.**
-Plain `nix profile upgrade` cannot advance that immutable reference. `fy daemon update` and app updates
+Plain `nix profile upgrade` cannot advance that immutable reference. `fy update` and app updates
 recognise `github:kirinnee/ferretry/<40-hex-revision>` as the updater's own pin: they resolve the product
 flake again, read and guard the next revision's version, then replace the element by the same safe
 sequence. A second patch update works just like the first; a next-major candidate still requires its migration.
@@ -607,7 +620,7 @@ keeps a signature made for this file from meaning anything anywhere else. The up
 
 1. downloads `fy_<os>_<arch>.tar.gz`, `checksums.txt` and `checksums.txt.sig`;
 2. verifies the signature against a key compiled into `fy` (`packages/plugins/updates/contract/keys.ts`);
-3. verifies the archive's SHA-256 against its line in `checksums.txt`;
+3. verifies the archive's SHA-256 against its line in `checksums.txt` (files that do not belong together are all downloaded again, three times at most);
 4. unpacks `fy` and `fyd` next to the current ones as `*.new`, and `fyw` and `fyd-browser-worker` too **when they are already installed beside `fy`**
    (a worker machine; an update never puts a worker where there was none), each verified by the same signature and checksum.
    Every extracted executable's contents are fsynced, then its executable mode is set and fsynced, before any live replacement.
@@ -695,7 +708,7 @@ unset key
 
 - **Mid-turn is not a reason to refuse.** The daemon knows which ferrets are mid-turn
   (`turnState: working`) and the app and `fy` say so in one line, but an update asked for `now` goes
-  ahead: ferrets keep running through the restart (below). **Update when idle** (`when: 'when-idle'`,
+  ahead: most ferrets go on through the restart, and the line says which do not (below). **Update when idle** (`when: 'when-idle'`,
   `--when-idle`) is still there for whoever would rather wait for every turn to end.
   `--when-idle` fails closed: if the daemon is up but how many ferrets are mid-turn cannot be read, `fy daemon
 restart` and `fy update` refuse with one sentence and change nothing (run again, or leave the flag out); a
@@ -714,7 +727,15 @@ restart` and `fy update` refuse with one sentence and change nothing (run again,
 ## Ferrets keep running
 
 **A daemon restart — an update, `fy daemon restart`, or the service manager bringing a crashed daemon
-back — no longer interrupts a ferret mid-turn.** "Update now" goes ahead with one line saying so.
+back — does not interrupt a Claude Code or Codex ferret mid-turn, nor any agent in a terminal window, nor (on Linux) an agent spoken to
+directly: Antigravity, OpenCode, Copilot, dsh, Ferretry Free and Strict.** Each of those runs in a holder of its own, a tmux session that
+outlives the daemon, and the new daemon reads on where the old one stopped. Kiro, every agent spoken to directly on a Mac, and one on a
+disk that cannot give space back (a file with a hole in it) are children of the daemon: they lose the turn they are in, their chat says
+so, and the conversation stays. The daemon's log names such a disk when an agent starts on it. "Update now" goes ahead with one sentence
+saying which is which (`RESTART_AND_FERRETS` in `packages/std`).
+
+**The same holds for `fy daemon stop`:** the ferrets that go on keep working, and spending, with no Ferretry there. To end one, stop the
+ferret first (`fy stop`), then the daemon.
 
 What survives the restart, and why:
 
@@ -733,7 +754,7 @@ failing (`packages/protocol/src/lib/daemon-restart.ts`):
 - **Who waits.** A ferret always does (`FY_SESSION_ID` is set): it only exists because a daemon ran
   it, so a daemon that refuses it is restarting. A person waits only while a restart is known to be
   underway — `fy daemon restart` (and so every update) leaves `<state home>/restarting.json`, which
-  expires on its own after two minutes — so `fy list` against a daemon somebody _stopped_ still fails at
+  expires on its own after two minutes — so `fy status` against a daemon somebody _stopped_ still fails at
   once. `fy daemon …` itself never waits: those verbs are the restart.
 - **How long.** Up to 60 seconds from the first failure, looking again after 250 ms, 500 ms, 1 s, then
   every 2 s. It says `fy: daemon restarting, retrying for up to 60s…` once, on stderr (never on the MCP
@@ -860,7 +881,7 @@ around either. The agent hands the person the command instead:
 | ---------------------------------- | -------------------------------------------------------- |
 | `fy daemon status`                 | adds the install method and, when known, the update line |
 | `fy update [--check] [--yes] …`    | check, or apply the update for this install method       |
-| `fy daemon restart [--when-idle]`  | restart now (ferrets keep running), or once all are idle |
+| `fy daemon restart [--when-idle]`  | restart now (most ferrets go on), or once all are idle   |
 | `fy daemon install`                | on a `nix-shell` daemon, offers the nix profile install  |
 | `fy setup [--check] [--json]`      | reports the update and its command; never applies it     |
 | `GET /v1/daemon/update`            | the `DaemonUpdateView`                                   |
@@ -931,7 +952,7 @@ measurement on one machine is evidence for that behaviour, not the guard's claim
 so the constant moves only with the flake.
 
 - An update **past** the verified version needs an explicit yes: a second question in the app
-  ("Update anyway"), `--allow-unverified` for `fy harness update` (**`--yes` never implies it**), and
+  ("Update anyway"), `--allow-unverified` for `fy harness <claude-code|codex> update` (**`--yes` never implies it**), and
   `confirmUnverified: true` on the route, which otherwise answers `409 harness_update_unverified` with
   both versions.
 - A method that installs a chosen version (npm, pnpm, Bun, Volta, Claude's installer) is offered the
@@ -944,7 +965,7 @@ so the constant moves only with the flake.
   publish first. Homebrew and nixpkgs follow it, sometimes days later, which a result says
   ("This install method does not have 0.163.0 yet").
 - **When**: only when somebody looks — `GET /v1/harnesses/update` (the panel opening, the Machines
-  list's update dot on a Settings visit, `fy harness status`). An answer is reused for five minutes.
+  list's update dot on a Settings visit, `fy harness <claude-code|codex> status`). An answer is reused for five minutes.
   **There is no timer and no boot check**, and `FY_UPDATE_CHECK=off` switches the ask off.
 - **The installed version** comes from running the located file's `--version` with a throwaway `HOME`
   and every proxy pointed at a port nothing listens on, so it can read no login and reach no network.
@@ -970,13 +991,13 @@ outlive. One update per harness at a time (`409 harness_update_in_progress`).
 
 ### Surface
 
-| surface                                                                               | what                                                           |
-| ------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `fy harness status [--json]`                                                          | each harness: path and rule, method, version, verified, newest |
-| `fy harness update [claude\|codex] [--to <v>\|verified] [--yes] [--allow-unverified]` | update one or both, waiting for the outcome                    |
-| `GET /v1/harnesses/update`                                                            | the `HarnessUpdateView`; asks npm when the last answer is old  |
-| `POST /v1/harnesses/update`                                                           | start one harness's update                                     |
-| Settings › Machine › **Agent CLIs**                                                   | the same, with the update dot on the machine list              |
+| surface                                                                                    | what                                                          |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| `fy harness <claude-code\|codex> status [--json]`                                          | path and rule, method, version, verified, newest              |
+| `fy harness <claude-code\|codex> update [--to <v>\|verified] [--yes] [--allow-unverified]` | update that one, waiting for the outcome                      |
+| `GET /v1/harnesses/update`                                                                 | the `HarnessUpdateView`; asks npm when the last answer is old |
+| `POST /v1/harnesses/update`                                                                | start one harness's update                                    |
+| Settings › Machine › **Agent CLIs**                                                        | the same, with the update dot on the machine list             |
 
 Governance is the daemon update's own (`ownerOnly`): `fleet` `use` to read, `configure` plus a passkey
 step-up from a remote device to start, and never a ferret. The start is audited as `security.changed`

@@ -1,12 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount } from '../../contract/index.ts';
+import { START_RULES } from '../../contract/index.ts';
 import { remoteRepository } from '../../contract/repository.ts';
 import { GitSshCheck } from '../../daemon/features/push-check/check.ts';
 import { gitSshRoutes } from '../../daemon/features/push-check/routes.ts';
 import type { AuditDraft } from '@ferretry/core-gate/contract';
 import type { MergeVerdict } from '../../daemon/features/merge-consent/resolver.ts';
-import { UNREAD_FOR_GOOD } from '../../daemon/features/push-check/default-branch.ts';
+import { UNREAD_NOT_SHOWN, UNREAD_SIGNED_OUT } from '../../daemon/features/push-check/default-branch.ts';
 import { gitRemoteCommand, gitSshInvocation, projectWriteRefusal } from '../../daemon/features/push-check/policy.ts';
 import { ghWriteRefusal } from '../../daemon/features/push-check/gh-write.ts';
 import { gitEnvironment } from '../../daemon/features/launch/environment.ts';
@@ -86,11 +87,15 @@ test('git options keep protocol/port and cannot replace the pinned identity or r
 
 test('the caller’s project fences pushes; fetches and LFS downloads stay open', async () => {
   for (const command of [
+    // The name GitHub is asked for counts, owner and all: a fork of the same name is another repository.
+    "git-receive-pack 'octo/app'",
     "git-receive-pack 'acme/other'",
     'git-lfs-authenticate acme/other upload',
     'git-lfs-transfer acme/other upload',
   ])
-    expect(await check().check('mine', { argv: ['git@github.com', command] })).toEqual({ refused });
+    expect(await check().check('mine', { argv: ['git@github.com', command] })).toEqual({
+      refused: command.includes('octo') ? refused.replace('acme/other', 'octo/app') : refused,
+    });
   for (const command of [
     "git-upload-pack 'acme/other'",
     "git-upload-archive 'acme/other'",
@@ -237,10 +242,17 @@ describe('a write goes out as the TARGET repository’s account (pin, else the p
   });
   test('a gh write follows the same rule', () => {
     const write = ['api', 'repos/acme/app/issues', '-X', 'POST'];
-    expect(ghWriteRefusal(write, undefined, sibling, other, [account, other])).toBe(expected('acme/app'));
-    expect(ghWriteRefusal(write, undefined, sibling, account, [account, other])).toBeUndefined();
+    expect(ghWriteRefusal(write, undefined, sibling, other, [account, other], START_RULES)).toBe(expected('acme/app'));
+    expect(ghWriteRefusal(write, undefined, sibling, account, [account, other], START_RULES)).toBeUndefined();
     expect(
-      ghWriteRefusal(['api', 'repos/acme/zinc/issues', '-X', 'POST'], undefined, sibling, other, [account, other]),
+      ghWriteRefusal(
+        ['api', 'repos/acme/zinc/issues', '-X', 'POST'],
+        undefined,
+        sibling,
+        other,
+        [account, other],
+        START_RULES,
+      ),
     ).toBe(expected('acme/zinc'));
   });
   test('a managed push as the wrong account is refused before any key is asked for', async () => {
@@ -275,10 +287,17 @@ test('the scan’s canonical .git repo name is not stripped twice or confused wi
     await check([literal]).check('mine', { argv: ['git@github.com', "git-receive-pack 'acme/app.git'"] }),
   ).toHaveProperty('refused');
   expect(
-    ghWriteRefusal(['api', 'repos/acme/app.git/issues', '-X', 'POST'], undefined, literal, account, [account]),
+    ghWriteRefusal(
+      ['api', 'repos/acme/app.git/issues', '-X', 'POST'],
+      undefined,
+      literal,
+      account,
+      [account],
+      START_RULES,
+    ),
   ).toBeUndefined();
   expect(
-    ghWriteRefusal(['api', 'repos/acme/app/issues', '-X', 'POST'], undefined, literal, account, [account]),
+    ghWriteRefusal(['api', 'repos/acme/app/issues', '-X', 'POST'], undefined, literal, account, [account], START_RULES),
   ).toContain('not a repo');
 });
 
@@ -289,7 +308,14 @@ test('dot-prefixed project repos allow both SSH pushes and gh writes', async () 
       await check([dotted]).check('mine', { argv: ['git@github.com', `git-receive-pack 'acme/${name}.git'`] }),
     ).toHaveProperty('argv');
     expect(
-      ghWriteRefusal(['pr', 'edit', '1', '-R', `acme/${name}`, '--title', 'x'], undefined, dotted, account, [account]),
+      ghWriteRefusal(
+        ['pr', 'edit', '1', '-R', `acme/${name}`, '--title', 'x'],
+        undefined,
+        dotted,
+        account,
+        [account],
+        START_RULES,
+      ),
     ).toBeUndefined();
   }
 });
@@ -364,7 +390,8 @@ test('managed LFS disables multiplexing and accepts git-lfs’s default argv aft
 });
 
 describe('gh writes use the project fence', () => {
-  const judge = (argv: readonly string[]) => ghWriteRefusal(argv, 'acme/app', project, account, [account, other]);
+  const judge = (argv: readonly string[]) =>
+    ghWriteRefusal(argv, 'acme/app', project, account, [account, other], START_RULES);
   for (const argv of [
     ['pr', 'create', '--head', 'branch', '-R', 'acme/other'],
     ['pr', 'edit', '12', '--repo=ACME/other'],
@@ -462,6 +489,10 @@ describe('gh writes use the project fence', () => {
     ['POST', 'actions/runs/1/cancel'],
     ['POST', 'actions/jobs/1/rerun'],
     ['POST', 'check-runs/1/rerequest'],
+    ['PUT', 'pulls/1/update-branch'],
+    ['POST', 'labels'],
+    ['PATCH', 'labels/bug'],
+    ['PUT', 'issues/1/lock'],
   ])
     test(`REST ${method} ${endpoint} stays in the project`, () => {
       expect(judge(['api', `repos/acme/app/${endpoint}`, '-X', method as string])).toBeUndefined();
@@ -469,7 +500,8 @@ describe('gh writes use the project fence', () => {
     });
   test('REST allow-list is method-specific and unsupported endpoints remain readable', () => {
     expect(judge(['api', 'repos/acme/app/pulls/1/merge', '-X', 'POST'])).toContain('not a supported');
-    expect(judge(['api', 'repos/acme/app/pulls/1/update-branch', '-X', 'PUT'])).toContain('not a supported');
+    expect(judge(['api', 'repos/acme/app/releases', '-X', 'POST'])).toContain('"Make or change a release" is not open');
+    expect(judge(['api', 'user/repos', '-f', 'name=x'])).toContain('"Make a repository" is not open');
     expect(judge(['api', 'repos/acme/other/hooks', '-X', 'GET'])).toBeUndefined();
     expect(judge(['api', 'graphql', '-f', 'query=mutation {addComment}'])).toBeDefined();
   });
@@ -487,7 +519,7 @@ describe('a push to the default branch needs the owner’s yes (Q4, D18)', () =>
   const PUSH = { argv: ['git@github.com', "git-receive-pack 'Acme/App.git'"] };
   const ASK = { ...PUSH, ref: 'refs/heads/main', from: '1'.repeat(40), to: '2'.repeat(40) };
   const without = (options: {
-    branch?: string | undefined | typeof UNREAD_FOR_GOOD | Error;
+    branch?: string | undefined | typeof UNREAD_SIGNED_OUT | typeof UNREAD_NOT_SHOWN | Error;
     asked?: unknown[];
     verdict?: MergeVerdict;
     audits?: AuditDraft[];
@@ -531,12 +563,22 @@ describe('a push to the default branch needs the owner’s yes (Q4, D18)', () =>
     }
   });
 
-  test('a 401, 403 or 404 on the default branch is permanent: the sentence says to reconnect the account, not to try again', async () => {
-    const answer = await without({ branch: UNREAD_FOR_GOOD }).check('mine', PUSH);
+  test('a 401 on the default branch says to sign the account in again, and not to try again', async () => {
+    const answer = await without({ branch: UNREAD_SIGNED_OUT }).check('mine', PUSH);
     expect(answer).toMatchObject({ pushed: true });
     const said = (answer as { createOnly: string }).createOnly;
-    expect(said).toContain('Reconnect the Git account');
-    expect(said).toContain('can see the repository');
+    expect(said).toContain('Sign the Git account in again');
+    expect(said).not.toContain('Try again');
+  });
+
+  test('a 403 or 404 (another owner, an organization that blocks apps) never says to sign in or reconnect', async () => {
+    const answer = await without({ branch: UNREAD_NOT_SHOWN }).check('mine', PUSH);
+    expect(answer).toMatchObject({ pushed: true });
+    const said = (answer as { createOnly: string }).createOnly;
+    expect(said).toContain('does not show');
+    expect(said).toContain('an organization that has not allowed Ferretry');
+    expect(said).toContain('Signing in again does not change that');
+    expect(said).not.toContain('Reconnect');
     expect(said).not.toContain('Try again');
   });
 
@@ -807,7 +849,14 @@ describe('a repository added from elsewhere', () => {
   });
   test('a gh write to it is allowed too', () => {
     expect(
-      ghWriteRefusal(['api', 'repos/acme/zinc/issues', '-X', 'POST'], undefined, withExtra, account, [account]),
+      ghWriteRefusal(
+        ['api', 'repos/acme/zinc/issues', '-X', 'POST'],
+        undefined,
+        withExtra,
+        account,
+        [account],
+        START_RULES,
+      ),
     ).toBeUndefined();
   });
   test('another remote is still refused, and so is one whose own remote was never read', async () => {

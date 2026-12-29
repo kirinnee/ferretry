@@ -1,3 +1,554 @@
+/* ONE DOCUMENT OF THE WORK (work-document.tsx). Narrow (a phone, the column beside a chat): version, what is asked, the row with the menu button, the
+   text, the host's buttons at the foot; the list of pages is a panel from the left. Wide: the buttons beside the version and the pages as a column at the left. The width is the VIEW's own. */
+.fy-work-doc {
+  min-width: 0;
+  container-type: inline-size;
+}
+.fy-work-doc__grid {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap-md);
+}
+.fy-work-doc__main,
+.fy-work-doc__text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: calc(var(--space-unit) * 4);
+}
+.fy-work-doc__text {
+  font-size: var(--text-md);
+  line-height: var(--leading-base);
+  overflow-wrap: anywhere;
+  --md-font-size: var(--text-md);
+}
+.fy-work-doc__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+}
+.fy-work-doc__actions:empty {
+  display: none;
+}
+.fy-work-doc .fy-work-doc__next {
+  display: none;
+}
+/* The foot: how much was read, the next page and the yes stay in sight while the page is read. In a narrow view, and at every width where the view
+   is asked to keep them there. */
+.fy-work-doc[data-foot='always'] .fy-work-doc__actions {
+  position: sticky;
+  z-index: 2;
+  bottom: calc(var(--fy-doc-under, 0px) * -1);
+  padding-block: var(--gap-sm);
+  border-top: var(--divider-width) solid var(--divider-color);
+  background: var(--bg);
+}
+.fy-work-doc[data-foot='always'] .fy-work-doc__yes {
+  flex: 1 1 100%;
+}
+/* A link or a button the keyboard goes to is not left behind the row above or the foot. */
+.fy-work-doc[data-foot='always'] .fy-work-doc__main :is(a, button) {
+  scroll-margin-block: 4rem 9rem;
+}
+@container (max-width: 639.98px) {
+  .fy-work-doc[data-foot] .fy-work-doc__actions {
+    position: sticky;
+    z-index: 2;
+    bottom: calc(var(--fy-doc-under, 0px) * -1);
+    padding-block: var(--gap-sm);
+    border-top: var(--divider-width) solid var(--divider-color);
+    background: var(--bg);
+  }
+  .fy-work-doc[data-foot] .fy-work-doc__yes {
+    flex: 1 1 100%;
+  }
+  .fy-work-doc[data-foot] .fy-work-doc__yes > :is(p, .fy-read-count) {
+    flex: 1 1 100%;
+  }
+  .fy-work-doc[data-foot] .fy-work-doc__yes > :is(.fy-work-doc__next, .fy-work-approve, .fy-item-work__approve-wait) {
+    flex: 1 1 0;
+  }
+  .fy-work-doc[data-foot] .fy-work-doc__yes > .fy-work-approve:has(.fy-work-approve__refusal) {
+    flex-basis: 100%;
+  }
+  .fy-work-doc[data-foot] .fy-work-approve {
+    align-items: stretch;
+  }
+  .fy-work-doc[data-foot] .fy-work-doc__next {
+    display: inline-flex;
+    min-width: max-content;
+  }
+  .fy-work-doc[data-foot] .fy-work-doc__yes .kt-btn {
+    justify-content: center;
+    white-space: nowrap;
+  }
+  /* The foot has the next page already. */
+  .fy-work-doc[data-foot] .fy-work-doc__step[data-step='Next'] {
+    display: none;
+  }
+  /* A link or a button the keyboard goes to is not left behind the row above or the foot. */
+  .fy-work-doc[data-foot] .fy-work-doc__main :is(a, button) {
+    scroll-margin-block: 4rem 9rem;
+  }
+}
+.fy-work-doc__text:focus {
+  outline: none;
+}
+/* The row of a narrow view: menu button, the page's name, "4 of 9". It stays in sight while the page is read. */
+.fy-work-doc__bar {
+  position: sticky;
+  z-index: 2;
+  /* Under a head that sticks at the top of the same box, where there is one (an agenda item). */
+  top: calc(var(--fy-head-over, 0px) - var(--fy-doc-over, 0px));
+  display: flex;
+  min-width: 0;
+  min-height: 44px;
+  align-items: center;
+  gap: var(--gap-xs);
+  background: var(--bg);
+  border-block: var(--divider-width) solid var(--divider-color);
+}
+.fy-work-doc__menu {
+  display: inline-flex;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+}
+.fy-work-doc__menu:hover {
+  background: var(--accent-soft);
+}
+.fy-work-doc__here {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: baseline;
+  gap: var(--gap-sm);
+  color: var(--fg);
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+.fy-work-doc__count {
+  flex: none;
+  padding-inline: var(--gap-sm);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-work-doc__pages {
+  display: none;
+}
+.fy-doc-list {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--gap-sm);
+}
+.fy-doc-list__said {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-doc-hit {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: var(--gap-xs) var(--gap-sm);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.fy-doc-hit:hover {
+  background: var(--accent-soft);
+}
+.fy-doc-hit__where {
+  font-weight: var(--weight-medium);
+}
+.fy-doc-hit__heading {
+  margin-inline-start: var(--gap-sm);
+  color: var(--muted);
+  font-weight: var(--weight-normal);
+}
+.fy-doc-hit__line {
+  color: var(--muted);
+}
+.fy-doc-hit mark {
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--fg);
+  text-decoration: underline 2px var(--accent);
+  text-underline-offset: 3px;
+}
+/* How much was read, beside the button for the yes. */
+.fy-work-doc__yes {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-sm) var(--gap-md);
+}
+.fy-work-doc__yes > p {
+  margin: 0;
+}
+/* How many pages were read: a line that opens the names of the others. */
+.fy-read-count {
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-read-count__line,
+.fy-read-count__page {
+  padding: var(--gap-xs) 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.fy-read-count__page {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.fy-read-count__list {
+  display: flex;
+  max-height: 40vh;
+  flex-wrap: wrap;
+  align-items: baseline;
+  overflow-y: auto;
+  gap: 0 var(--gap-md);
+}
+.fy-work-doc__title {
+  margin: 0 0 var(--gap-xs);
+  font-size: var(--text-display);
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+/* The end of a page's text (it takes no room), and the line beside a part that changed since it was read: over the edge, so nothing moves. */
+.fy-work-doc__end {
+  height: 1px;
+  margin-block-start: calc(var(--space-unit) * -4 - 1px);
+}
+.fy-work-doc__text {
+  position: relative;
+}
+.fy-work-doc__changed {
+  position: absolute;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  inset-inline-start: -9px;
+}
+/* What stands above and below a page: the way back, and the pages before and after it. */
+.fy-work-doc__back {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--gap-xs);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: start;
+  cursor: pointer;
+}
+.fy-work-doc__steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--gap-sm);
+}
+.fy-work-doc__step {
+  display: flex;
+  min-width: 0;
+  min-height: 56px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: var(--gap-sm);
+  border: var(--stroke) solid var(--border-soft);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.fy-work-doc__step[data-step='Next'] {
+  align-items: flex-end;
+  text-align: end;
+}
+.fy-work-doc__step:hover {
+  background: var(--accent-soft);
+}
+.fy-work-doc__step-word {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.fy-work-doc__step[data-step='Next'] .fy-work-doc__step-word {
+  flex-direction: row-reverse;
+}
+.fy-work-doc__step-name {
+  font-weight: var(--weight-medium);
+}
+.fy-work-doc__page {
+  display: flex;
+  width: 100%;
+  min-height: 36px;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  padding: var(--gap-xs) var(--gap-sm);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.fy-work-doc__page:hover,
+.fy-work-doc__page[aria-current='page'] {
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+.fy-work-doc__group + .fy-work-doc__group {
+  margin-top: var(--gap-sm);
+}
+.fy-work-doc__group-name {
+  display: block;
+  padding: var(--gap-xs) var(--gap-sm);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+.fy-work-doc__mark {
+  flex: none;
+  color: var(--accent);
+  font-size: var(--text-xs);
+}
+@media (pointer: coarse) {
+  .fy-work-doc__page {
+    min-height: 44px;
+  }
+}
+@container (min-width: 640px) {
+  .fy-work-doc__grid {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .fy-work-doc__note,
+  .fy-work-doc__main {
+    grid-column: 1 / -1;
+  }
+  .fy-work-doc__actions {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .fy-work-doc[data-pages] .fy-work-doc__grid {
+    grid-template-columns: 13rem minmax(0, 1fr) auto;
+    column-gap: calc(var(--space-unit) * 6);
+  }
+  .fy-work-doc[data-pages] .fy-work-doc__head {
+    grid-column: 1 / 3;
+  }
+  .fy-work-doc[data-pages] .fy-work-doc__actions {
+    grid-column: 3;
+  }
+  /* Named, or it slips into the empty place of the buttons where nothing waits for a yes. */
+  .fy-work-doc[data-pages] .fy-work-doc__pages {
+    grid-column: 1;
+  }
+  .fy-work-doc[data-pages] .fy-work-doc__main {
+    grid-column: 2 / -1;
+  }
+  /* A foot that stays in sight stands under the text, not beside the version: nothing else may slip into that place. */
+  .fy-work-doc[data-foot='always'] .fy-work-doc__head {
+    grid-column: 1 / -1;
+  }
+  .fy-work-doc[data-foot='always'] .fy-work-doc__actions {
+    grid-row: auto;
+    grid-column: 1 / -1;
+  }
+  .fy-work-doc[data-pages][data-foot='always'] .fy-work-doc__actions {
+    grid-column: 2 / -1;
+  }
+  .fy-work-doc__bar {
+    display: none;
+  }
+  .fy-work-doc__pages {
+    position: sticky;
+    top: calc(var(--fy-head-over, 0px) + var(--gap-sm));
+    display: block;
+    /* In a box that scrolls and knows its height (an agenda item, with its answers under it) the list is never taller than what is seen of it. */
+    max-height: calc(
+      var(--fy-box-h, calc(var(--app-h, 100dvh) - 8rem + 2 * var(--gap-sm))) -
+      var(--fy-head-over, 0px) -
+      2 *
+      var(--gap-sm)
+    );
+    align-self: start;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
+/* THE COMMENTS of a design: numbers over the page's right edge at their words; the threads beside the page where there is room for both. */
+.fy-work-doc__line {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-sm);
+}
+.fy-work-doc__line > .kt-btn {
+  margin-inline-start: auto;
+}
+/* The text leaves a strip free at its end for the numbers: they never stand on a word. */
+.fy-work-doc__text:has(> .fy-doc-mark) {
+  padding-inline-end: 12px;
+}
+/* The button is as large as a finger needs (the floor for touch makes it so) and is not seen; the circle in it stays small. */
+.fy-doc-mark {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  inset-inline-end: -14px;
+  transform: translateY(-50%);
+  cursor: pointer;
+}
+.fy-doc-mark__number {
+  display: grid;
+  min-width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: var(--text-xs);
+}
+.fy-work-doc__beside {
+  display: none;
+}
+.fy-doc-comments {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+}
+.fy-doc-comment {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  overflow-wrap: anywhere;
+}
+.fy-doc-comments > .fy-doc-comment {
+  padding: var(--gap-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--panel-bg);
+}
+.fy-doc-comment[data-state='settled'] {
+  color: var(--muted);
+}
+.fy-doc-comment__head {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  gap: var(--gap-sm);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-doc-comment__number {
+  display: grid;
+  min-width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+.fy-doc-comment__quote {
+  margin: 0;
+  padding-inline-start: var(--gap-sm);
+  border-inline-start: 2px solid var(--border);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+/* Opened by itself, the dialog's title says the number already. */
+[role='dialog'] .fy-doc-comment__number {
+  display: none;
+}
+.fy-doc-comment__lost {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-doc-comment__who {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.fy-doc-comment__box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+}
+.fy-doc-comment__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+}
+@container (min-width: 900px) {
+  .fy-work-doc__main[data-beside] {
+    display: grid;
+    align-items: start;
+    grid-template-columns: minmax(0, 1fr) 16rem;
+    column-gap: calc(var(--space-unit) * 8);
+  }
+  .fy-work-doc__main[data-beside] > * {
+    grid-column: 1;
+  }
+  .fy-work-doc__main > .fy-work-doc__beside {
+    display: block;
+    grid-row: 1 / span 4;
+    grid-column: 2;
+  }
+}
+
 /* THE WORK SECTIONS of a task's detail: labelled facts, tagged lines and the one yes. Theme tokens only. */
 .fy-work-facts {
   display: grid;
@@ -68,4 +619,61 @@
   margin: 0;
   color: var(--err);
   font-size: var(--text-sm);
+}
+
+/* A drawing or a picture on a page of a design, and what stands behind it (page-body.tsx). */
+.fy-page-drawing,
+.fy-page-picture {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--gap-xs);
+  margin: var(--gap-md) 0;
+}
+.fy-page-drawing > :first-child {
+  align-self: stretch;
+}
+.fy-page-picture > img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-control);
+}
+.fy-page-picture > p {
+  margin: 0;
+}
+.fy-page-picture__name,
+.fy-page-source__name {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.fy-page-picture__path {
+  font-family: var(--font-mono);
+}
+.fy-page-source {
+  min-width: 0;
+  align-self: stretch;
+}
+/* A line cut off at the edge is not shown whole: the source goes on in the next line, never out of its box. */
+.fy-page-source :is(pre, pre *) {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+button.fy-page-source__name {
+  min-height: var(--control-h);
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--text-sm);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+@media (pointer: coarse) {
+  button.fy-page-source__name {
+    min-height: 44px;
+  }
 }

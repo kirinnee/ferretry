@@ -13,31 +13,31 @@ import {
   LOOP_PROJECTS_CONFIG,
   LOOPS_CONFIG,
   LOOPS_STORE,
-  LoopsPort,
+  RoundsHalfPort,
   WATCH_CONFIG,
 } from './contract/index.ts';
 import actions, { data, hooks, ui } from './manifest/generated/actions.ts';
 
 /**
- * Loops (PLAN §5): repeating work toward one outcome. L1 is the definition side — the loop files, a project's settings and the
- * machine ceiling (all config, default-deny loosening), the `loops.sqlite` rows, and the `fy loop` verbs, which are the ONLY
- * door an agent has to a loop. There is no loop runner here (L2) and no screen (L4). The ROUND runner (E10, `fy round start`)
- * drives a make task's rounds.
+ * Two things over one file of rows (`loops.sqlite`), which this plugin owns:
+ *  - WATCHES ("Watches" on screen): a probe on a timer that wakes a lead when something happened. On by itself: a watch starts no
+ *    ferret and spends nothing, and its first check waits for the owner's yes.
+ *  - LOOPS (PLAN §5): the loop files, a project's settings and the machine ceiling (all config, default-deny loosening), and the ROUND
+ *    runner (E10) that drives a make task's rounds. A loop starts many ferrets, so this half runs only when the plugin `rounds`
+ *    ("Loops" on screen, off until the owner's own line) asks for it through `RoundsHalfPort`; its routes, verbs, panels and words are there.
  *
  * This file is the hand-written shell: identity, what the plugin needs, provides and uses, and its state. Everything it
  * declares to the outside (routes, verbs, panels, the renderer, the hooks it takes and the event it publishes) is one
- * feature's fragment under `manifest/actions/NN-<feature>.actions.ts` (loops, rounds, watches, panels), merged in
+ * feature's fragment under `manifest/actions/NN-<feature>.actions.ts` (watches, panels), merged in
  * file-name order by `manifest/generated/actions.ts`: a feature is a new fragment and this file is not edited. The number
  * prefix is the order, which the package's contract hash covers.
  */
 export default definePlugin({
   id: 'loops',
-  title: 'Loops',
+  title: 'Watches',
   version: '5.0.0',
   api: 5,
   core: false,
-  // A loop starts many ferrets, so the owner turns it on; until then nothing speaks of it.
-  startsOff: true,
   kinds: ['command', 'view'],
 
   needs: { ferrets: FerretsPort },
@@ -55,14 +55,15 @@ export default definePlugin({
     runtimes: RuntimesPort,
     decisions: DecisionPort,
   },
-  provides: { loops: LoopsPort },
+  /** The loops half, built only when the `rounds` plugin asks for it. */
+  provides: { half: RoundsHalfPort },
 
   actions,
   hooks,
   ui,
 
-  // A lead reads how to start rounds and watches; Loops' words, so with Loops off a ferret is told nothing of them.
-  instructions: [{ id: 'loops', text: 'instructions/loops.md', when: { role: 'lead' } }],
+  // A lead reads how to start a watch, where there are tasks to watch for. How to start a loop is the `rounds` plugin's text: with loops off no ferret is told of them.
+  instructions: [{ id: 'watches', text: 'instructions/watches.md', when: { role: 'lead', withPlugin: 'board' } }],
 
   data: {
     state: [LOOPS_STORE],
@@ -75,11 +76,11 @@ export default definePlugin({
   /**
    * E10: `git rev-parse HEAD` (sealed, read only) and `sh -c` for a spec's APPROVED check commands, started as the lead inside its
    * limits. E12: `sh` runs a command probe's text and `curl` an http probe, ONLY for an owner-approved watch, as the lead, in its
-   * limits slice and with the kernel's sealed environment (see daemon/lib/watch/probes.ts). `env`, `systemd-run`, `ionice`,
+   * limits slice and with the kernel's sealed environment (see daemon/lib/watch/probes.ts). `env`, `systemd-run`, `ionice`, `choom`,
    * `taskpolicy` and `nice` are what Terminals' Placement wraps a child in (docs/ferret-limits.md).
    */
   permissions: {
-    spawn: ['git', 'sh', 'curl', 'env', 'systemd-run', 'ionice', 'taskpolicy', 'nice'],
+    spawn: ['git', 'sh', 'curl', 'env', 'systemd-run', 'ionice', 'choom', 'taskpolicy', 'nice'],
     network: [],
     secrets: [],
     roots: ['work'],

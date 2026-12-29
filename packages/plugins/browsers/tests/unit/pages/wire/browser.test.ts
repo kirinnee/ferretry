@@ -190,6 +190,11 @@ const browserCases: SchemaCase[] = [
     value: { viewer: 'a3f9c2d4-7b1e-4c8a-9d52-0e6f1a2b3c4d' },
   },
   { name: 'picture stopped', schema: browser.BrowserStreamPictureStoppedSchema, value: { pictureStopped: 'p1' } },
+  {
+    name: 'picture of a document that is gone',
+    schema: browser.BrowserStreamPictureStoppedSchema,
+    value: { pictureStopped: 'p1', document: 7 },
+  },
   { name: 'action result', schema: browser.BrowserActionResultSchema, value: navigateResult },
   { name: 'error code', schema: browser.BrowserErrorCodeSchema, value: 'not_running' },
 ];
@@ -418,6 +423,11 @@ describe('browser schemas', () => {
         name: 'picture stopped with anything but its page',
         schema: browser.BrowserStreamPictureStoppedSchema,
         value: { pictureStopped: 'p1', title: 'Secret' },
+      },
+      {
+        name: 'picture stopped with a document that is no number of one',
+        schema: browser.BrowserStreamPictureStoppedSchema,
+        value: { pictureStopped: 'p1', document: 0 },
       },
       { name: 'hello without a viewer', schema: browser.BrowserStreamHelloSchema, value: {} },
       { name: 'viewer id with a separator', schema: browser.BrowserViewerIdSchema, value: 'a/../b' },

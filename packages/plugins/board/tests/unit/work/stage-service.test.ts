@@ -1,6 +1,13 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { Task, TaskId, TriageRecord, WorkBlock, WorkStageRequest } from '../../../contract/index.ts';
+import {
+  type Task,
+  type TaskId,
+  type TriageRecord,
+  type WorkBlock,
+  type WorkStageRequest,
+  workSpecOf,
+} from '../../../contract/index.ts';
 import {
   type BoardCaller,
   BoardError,
@@ -36,6 +43,17 @@ const partly: TriageRecord = triage({
   discovery: ['investigation'],
 });
 
+/** A task triaged vague before a triage refused that: its scoping child F2 is stored, and it waits for it. */
+const scopedBefore = (record: TriageRecord = vague): Task[] => [
+  {
+    ...workTask(
+      { kind: 'make', stage: 'triage', triage: record, made: [F2] },
+      { id: F1, title: 'Make it nicer', dependsOn: [{ task: { id: F2 }, until: 'done-after', since: NOW }] },
+    ),
+  },
+  workTask({ kind: 'find-out', stage: 'triage', origin: { kind: 'scoping', of: F1 } }, { id: F2, parent: { id: F1 } }),
+];
+
 const refusal = async (work: Promise<unknown>): Promise<BoardError> => {
   try {
     await work;
@@ -53,7 +71,7 @@ const stored = (world: ReturnType<typeof workWorld>, id: TaskId): Task => {
 };
 
 describe('WorkService.triage', () => {
-  it('should give a legacy task its work block, a triaged event and the New lane, and say where it goes next', async () => {
+  it('should give a legacy task its work block, a triaged event and its lane, and stand it at its spec', async () => {
     // Arrange
     const world = workWorld([boardTask()]);
 
@@ -62,19 +80,19 @@ describe('WorkService.triage', () => {
 
     // Assert
     const task = stored(world, F1);
-    should(task.work).containEql({ kind: 'make', stage: 'triage' });
-    should(task.laneId).equal('new');
-    should(task.history.at(-1)).containEql({
+    should(task.work).containEql({ kind: 'make', stage: 'spec' });
+    should(task.laneId).equal('spec');
+    should(task.history.at(-1)).containEql({ type: 'staged', from: 'triage', to: 'spec', lane: 'spec' });
+    should(task.history.at(-2)).containEql({
       type: 'triaged',
       kind: 'make',
       size: 'small',
       route: 'spec',
-      lane: 'new',
     });
     should(answer.route).equal('spec');
     should(answer.made).deepEqual([]);
-    should(answer.card.work?.stage).equal('triage');
-    should(answer.card.lane).equal('new');
+    should(answer.card.work?.stage).equal('spec');
+    should(answer.card.lane).equal('spec');
     should(world.ports.changes.events.length).be.aboveOrEqual(1);
   });
 
@@ -113,10 +131,8 @@ describe('WorkService.triage', () => {
       should(answer.card.title).equal(name);
       should(task.title).equal(name);
       should(task.ask.text).equal(text);
-      should(task.history.slice(-2)).containDeepOrdered([
-        { type: 'field-edited', field: 'title' },
-        { type: 'triaged' },
-      ]);
+      should(task.history.slice(-2)).containDeepOrdered([{ type: 'triaged' }, { type: 'staged', to: 'spec' }]);
+      should(task.history.at(-3)).containEql({ type: 'field-edited', field: 'title' });
     }
   });
 
@@ -204,39 +220,43 @@ describe('WorkService.triage', () => {
     should(parent.history.map(event => event.type)).deepEqual(['created', 'triaged', 'depended']);
   });
 
-  it('should make a scoping find-out for a vague task, owned by the same lead', async () => {
+  it.each([
+    ['vague', vague],
+    ['partly clear with a blocking unknown', partly],
+  ])(
+    'should refuse a make task that is %s with the command that makes it a Discovery, and write nothing',
+    async (_what, record) => {
+      // Arrange
+      const world = workWorld([boardTask({ title: 'Make it nicer' })]);
+
+      // Act
+      const error = await refusal(world.work.triage(F1, { triage: record }, LEAD));
+      const answer = await world.work.triage(F1, { triage: { ...record, kind: 'find-out' } }, LEAD);
+
+      // Assert: the task itself becomes the Discovery, with no child
+      should(error.message).containEql('fy task triage F1 --kind discovery');
+      should(answer.made).deepEqual([]);
+      should([...world.store.cards.keys()]).deepEqual(['F1']);
+      should(stored(world, F1).work).containEql({ kind: 'find-out', stage: 'work' });
+    },
+  );
+
+  it('should make no child for a clear task', async () => {
     // Arrange
-    const world = workWorld([boardTask({ title: 'Make it nicer' })]);
-
-    // Act
-    const answer = await world.work.triage(F1, { triage: vague }, LEAD);
-
-    // Assert
-    const child = stored(world, F2);
-    should(answer.route).equal('scoping-with-owner');
-    should(child.title).equal('Scope: Make it nicer');
-    should(child.work).deepEqual({ kind: 'find-out', stage: 'triage', origin: { kind: 'scoping', of: 'F1' } });
-    should(child.brief).containEql('Inquiry: scoping');
-    should(child.owner).equal('lead');
-    should(stored(world, F1).dependsOn.map(each => each.task.id)).deepEqual(['F2']);
-  });
-
-  it('should make no child for a clear or a partly clear task', async () => {
-    // Arrange
-    const world = workWorld([boardTask(), boardTask({ id: 'F5' })]);
+    const world = workWorld([boardTask()]);
 
     // Act
     const clear = await world.work.triage(F1, { triage: triage() }, OWNER);
-    const some = await world.work.triage('F5' as TaskId, { triage: partly }, OWNER);
 
     // Assert
-    should([clear.route, some.route]).deepEqual(['spec', 'discovery']);
-    should([...world.store.cards.keys()].toSorted()).deepEqual(['F1', 'F5']);
+    should(clear.route).equal('spec');
+    should([...world.store.cards.keys()]).deepEqual(['F1']);
   });
 
   it('should refuse a record the rules refuse BEFORE it makes anything for the route', async () => {
     // Arrange: a task already at spec cannot be triaged, and its emergency record would have made a child
-    const world = workWorld([workTask({ stage: 'spec', triage: triage() }, { id: 'F1' })]);
+    const plan = workSpecOf({ version: 1, markdown: '## Goal\n\nA plan somebody wrote.' });
+    const world = workWorld([workTask({ stage: 'spec', triage: triage(), spec: plan }, { id: 'F1' })]);
 
     // Act
     const error = await refusal(world.work.triage(F1, { triage: triage({ emergency: true }) }, OWNER));
@@ -769,11 +789,9 @@ describe('WorkService.triage: the record, the child and the wait are ONE write',
 
     // Act
     const emergency = await refusal(world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD));
-    const scoping = await refusal(world.work.triage(F1, { triage: vague }, LEAD));
 
     // Assert
     should(emergency.code).equal('invalid');
-    should(scoping.code).equal('invalid');
     should([...world.store.cards.keys()]).deepEqual(['F1']);
     should(stored(world, F1)).equal(crowded);
   });
@@ -796,15 +814,14 @@ describe('WorkService.triage: the record, the child and the wait are ONE write',
   it('should fit the child title to the title schema for a one-word 200-character title, and keep the whole one in the brief', async () => {
     // Arrange
     const long = 'x'.repeat(200);
-    const world = workWorld([boardTask({ title: long }), boardTask({ id: 'F5', title: long })]);
+    const world = workWorld([boardTask({ title: long })]);
 
     // Act
     const emergency = await world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD);
-    const scoping = await world.work.triage('F5' as TaskId, { triage: vague }, LEAD);
 
     // Assert
-    should(emergency.made.length + scoping.made.length).equal(2);
-    for (const made of [...emergency.made, ...scoping.made]) {
+    should(emergency.made.length).equal(1);
+    for (const made of emergency.made) {
       const child = stored(world, made.id as TaskId);
       should(child.title.length).be.belowOrEqual(200);
       should(child.brief).containEql(long);
@@ -827,7 +844,7 @@ describe('WorkService: a task made to mitigate an emergency', () => {
     should([plain.route, again.route]).deepEqual(['spec', 'spec']);
     should(stored(world, F2).work).containEql({
       kind: 'act',
-      stage: 'triage',
+      stage: 'spec',
       emergency: true,
       priority: 'urgent',
       origin: { kind: 'mitigation', of: 'F1' },
@@ -838,7 +855,6 @@ describe('WorkService: a task made to mitigate an emergency', () => {
     // Arrange
     const world = workWorld([boardTask({ id: 'F1' }), boardTask({ id: 'F7' })]);
     await world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD);
-    await world.work.triage('F7' as TaskId, { triage: partly }, LEAD);
     await world.work.triage('F7' as TaskId, { triage: { ...partly, emergency: true } }, LEAD);
 
     // Act
@@ -903,10 +919,8 @@ describe('WorkService: the holds are read from the ids stored on the parent (O1)
 
   it('should keep a vague task out of spec and discovery-clear after its scoping is reparented away (probe b)', async () => {
     // Arrange
-    const world = workWorld([boardTask()]);
-    const made = await world.work.triage(F1, { triage: vague }, LEAD);
-    const scoping = made.made[0]?.id as TaskId;
-    reparented(world, scoping);
+    const world = workWorld(scopedBefore());
+    reparented(world, F2);
     await world.work.move(F1, { stage: 'discovery' }, LEAD);
 
     // Act
@@ -990,9 +1004,11 @@ describe('WorkService: the holds are read from the ids stored on the parent (O1)
     ]);
 
     // Act
-    const refused = await refusal(world.work.triage(F1, { triage: { ...partly, assumptions: twice } }, LEAD));
+    const refused = await refusal(
+      world.work.triage(F1, { triage: { ...partly, kind: 'find-out', assumptions: twice } }, LEAD),
+    );
     const moved = await world.work.move(F1, { stage: 'discovery' }, LEAD);
-    const again = await world.work.triage(F1, { triage: partly }, LEAD).catch((error: unknown) => error);
+    const again = await world.work.triage(F1, { triage: triage() }, LEAD).catch((error: unknown) => error);
 
     // Assert
     should(refused.message).containEql('is raised twice');
@@ -1009,7 +1025,7 @@ describe('WorkService: the holds are read from the ids stored on the parent (O1)
     const world = workWorld([workTask({ kind: 'make', stage: 'triage', triage: { ...partly, assumptions: twice } })]);
 
     // Act
-    const answer = await world.work.triage(F1, { triage: partly }, LEAD);
+    const answer = await world.work.triage(F1, { triage: { ...partly, kind: 'find-out' } }, LEAD);
 
     // Assert
     should(answer.route).equal('discovery');
@@ -1022,7 +1038,7 @@ describe('WorkService: a replayed request answers the first one', () => {
     // Arrange
     const world = workWorld([boardTask()]);
     const first = await world.work.triage(F1, { triage: triage() }, LEAD, 'clear');
-    await world.work.triage(F1, { triage: partly }, LEAD, 'partly');
+    await world.work.triage(F1, { triage: triage({ size: 'large' }) }, LEAD, 'large');
 
     // Act
     const again = await world.work.triage(F1, { triage: triage() }, LEAD, 'clear');
@@ -1392,8 +1408,7 @@ describe('WorkService: a hold is a recorded fact, never a dependency edge', () =
       stage: 'spec',
       discovery: { outcome: { outcome: 'clear' }, settle: ['Goal is unknown'], add: [] },
     };
-    const world = workWorld([boardTask({ title: 'Make it nicer' })]);
-    await world.work.triage(F1, { triage: goal }, LEAD);
+    const world = workWorld(scopedBefore(goal));
     await world.work.move(F1, { stage: 'discovery' }, LEAD);
     world.store.cards.set(F1, { ...stored(world, F1), dependsOn: [] });
 
@@ -1745,8 +1760,7 @@ describe('the waits a parent holds on what its triage and discovery made', () =>
 
   it('should hold a parent on its scoping find-out until the find-out is done, and then free it (never dangling)', async () => {
     // Arrange
-    const world = workWorld([boardTask({ title: 'Make it nicer' })]);
-    await world.work.triage(F1, { triage: vague }, LEAD);
+    const world = workWorld(scopedBefore());
 
     // Act
     const before = waits(world, F1);
@@ -1822,5 +1836,51 @@ describe('the waits a parent holds on what its triage and discovery made', () =>
     should(half.dangling).deepEqual([]);
     should(after.held).deepEqual([]);
     should(after.dangling).deepEqual([]);
+  });
+});
+
+describe('a triage that calls for a plan', () => {
+  const small = { triage: triage() };
+
+  it('should stand where it is while its design is not agreed: the triage is kept, nothing moves it', async () => {
+    const asked: string[] = [];
+    const world = workWorld([boardTask({ id: F1 })], {
+      designGo: async (_task, to) => {
+        asked.push(to);
+        throw new BoardError('blocked-by', 'the design is not agreed yet');
+      },
+    });
+
+    const answer = await world.work.triage(F1, small, LEAD);
+
+    should(asked).eql(['spec']);
+    should(answer.card.work.stage).equal('triage');
+    should(stored(world, F1).work.triage?.size).equal('small');
+    should(stored(world, F1).history.map(event => event.type)).eql(['created', 'triaged']);
+  });
+
+  it('should leave the task in the focus of the ferret that triaged it: what it does next is read by it', async () => {
+    const world = workWorld([boardTask({ id: F1 })]);
+
+    await world.work.triage(F1, small, LEAD);
+
+    should(await world.ports.focus.focusOf('lead')).eql({ id: F1 });
+    should(stored(world, F1).assignee).be.null();
+  });
+
+  it('should answer whoever says the spec stage by hand after it that it stands there already, and write nothing', async () => {
+    const world = workWorld([boardTask({ id: F1 })]);
+    await world.work.triage(F1, small, LEAD);
+    const before = stored(world, F1);
+    const says = async (caller: BoardCaller) =>
+      await world.work.move(F1, { stage: 'spec', reason: 'it is clear' }, caller);
+
+    const owner = await says(OWNER);
+    const ferret = await says(LEAD);
+
+    should(owner.next).equal('&F1 stands at its spec already: write its plan.');
+    should(ferret.next).equal('&F1 is at spec already: nothing was changed.');
+    should([owner, ferret].map(answer => answer.card.work.stage)).eql(['spec', 'spec']);
+    should(stored(world, F1)).eql(before);
   });
 });

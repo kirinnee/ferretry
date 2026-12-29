@@ -77,7 +77,7 @@ describe('the compaction hooks in the fixed layer', () => {
       should(Object.keys(layer.overlay.hooks).toSorted()).eql([
         'Notification',
         'PreCompact',
-        ...(mode === 'auto' ? ['PreToolUse'] : []),
+        'PreToolUse',
         'SessionStart',
         'Stop',
         'UserPromptSubmit',

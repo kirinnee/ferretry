@@ -477,6 +477,8 @@ describe('the runtime tiles', () => {
   });
 
   it('say only that none can start when no time is known, and say nothing while any can', async () => {
+    // The button needs the machine the page is on; the address names it.
+    window.history.pushState({}, '', '/d/box/new');
     const none = await draw(
       storeOf({
         wrapper: 'claude-a',
@@ -485,9 +487,12 @@ describe('the runtime tiles', () => {
         unavailableReason: 'Claude is not installed',
       }),
     );
+    // Nothing is quota-blocked here: it waits for a person (a program that is not installed), so the line says what to do and one button goes to the setup.
     expect(none.view.container.querySelector('[data-runtime-none-can-start]')?.textContent).toBe(
-      'No runtime can start now.',
+      'No runtime is ready yet. Set one up to start a ferret.Set up',
     );
+    expect(none.view.container.querySelectorAll('[data-runtime-none-can-start] button')).toHaveLength(1);
+    window.history.pushState({}, '', '/');
     const some = await draw(storeOf(...ROSTER));
     expect(some.view.container.querySelector('[data-runtime-none-can-start]')).toBeNull();
   });

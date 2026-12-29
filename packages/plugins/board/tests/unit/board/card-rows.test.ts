@@ -1,5 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { z } from 'zod';
+import { askedAtNote, factsFromHistory, movedOnNote, namedOnNote, putOnNote } from '../../../contract/index.ts';
 import {
   CARD_COLUMNS,
   cardParams,
@@ -11,6 +13,7 @@ import {
   linkRows,
   UNORDERED,
 } from '../../../daemon/adapters/store/card-rows.ts';
+import { withHistory } from '../../support/board.ts';
 import { boardTask, MACHINE } from './support.ts';
 
 const here = (machineId: string | undefined): boolean => machineId === undefined || machineId === MACHINE;
@@ -77,6 +80,60 @@ describe('a card as rows', () => {
 
     // Assert
     should(rows).eql(['branch:feat/x', 'commit:abc', 'doc:d.md', 'depends:F3', 'file:a.ts']);
+  });
+
+  it('should keep the two moments in rows of their own, and nothing of them in the body: the program before reads it strictly', () => {
+    // Arrange
+    const at = '2026-10-30T10:02:00.000Z';
+    const line = (seq: number, text: string) => ({ seq, at, type: 'note', text, actor: { kind: 'daemon' } });
+    const task = withHistory(boardTask(), [
+      ...boardTask().history,
+      line(2, askedAtNote('2026-10-30T10:01:00.000Z')),
+      line(3, putOnNote('#T7')),
+    ] as never);
+    const before = z.strictObject({
+      unfiledOnPurpose: z.boolean(),
+      claims: z.unknown().optional(),
+      released: z.unknown().optional(),
+      claimWaits: z.unknown().optional(),
+    });
+
+    // Act
+    const { body } = cardRow(task, here);
+    const links = linkRows(task, here).map(([, kind, ref, state, state_at]) => ({ kind, ref, state, state_at }));
+    const read = joinTask(task.id, body, [JSON.stringify(task.history[0])], links);
+
+    // Assert
+    should(links).eql([
+      { kind: 'asked-at', ref: '', state: null, state_at: '2026-10-30T10:01:00.000Z' },
+      { kind: 'topic-at', ref: '', state: null, state_at: at },
+    ]);
+    should(before.parse(JSON.parse(body).facts)).eql({ unfiledOnPurpose: false });
+    should(read.ok && [read.task.facts?.askedAt, read.task.facts?.topicAt]).eql(['2026-10-30T10:01:00.000Z', at]);
+  });
+
+  it('should keep beside the moment that the owner named the topic, and end it with a move', () => {
+    const note = (seq: number, text: string) => ({
+      ...{
+        seq,
+        at: `2026-10-30T10:0${String(seq)}:00.000Z`,
+        actor: { kind: 'daemon' as const },
+        type: 'note' as const,
+        text,
+      },
+    });
+    const facts = (...texts: string[]) => factsFromHistory(texts.map((text, at) => note(at + 2, text)) as never);
+    const named = facts(namedOnNote('#T20'));
+    should(named.topicNamed).equal(true);
+    const task = { ...boardTask(), facts: named };
+    const links = linkRows(task, here).map(([, kind, ref, state, state_at]) => ({ kind, ref, state, state_at }));
+    should(links).containDeep([{ kind: 'topic-at', state: 'named', state_at: '2026-10-30T10:02:00.000Z' }]);
+    const { body } = cardRow(task, here);
+    should(JSON.parse(body).facts).not.have.property('topicNamed');
+    const read = joinTask(task.id, body, [JSON.stringify(task.history[0])], links);
+    should(read.ok && read.task.facts?.topicNamed).equal(true);
+    should(facts(namedOnNote('#T20'), movedOnNote('#T3'))).not.have.property('topicNamed');
+    should(facts(putOnNote('#T20'))).not.have.property('topicNamed');
   });
 
   it('should keep the first 4 KiB of an event text, whole characters only', () => {

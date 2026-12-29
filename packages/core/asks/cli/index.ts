@@ -1,25 +1,32 @@
 import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import { readConfigText } from '@ferretry/std/yaml';
+import { z } from 'zod';
 import manifest from '../manifest.ts';
 import { AskIdSchema, MAX_OBJECT_FILE_BYTES, stripAskReferenceSigil } from '../contract/v2/index.ts';
 import { ANSWER_ON_ITEM, callOnce, MAY_HAVE_APPLIED_WORDS } from '../contract/index.ts';
 import { AsksController } from './lib/controller.ts';
 import { agendaAll, ALL_BUDGET_MS, ALL_GRACE_MS } from './lib/all.ts';
 import { itemVerbs } from './lib/item-verbs.ts';
-import { readVerb } from './lib/verb-flags.ts';
+import { rawOf, readVerb } from './lib/verb-flags.ts';
+import { namesFile, oldAddRefusal, type OpenTopic } from './lib/old-add.ts';
 import { composeNoticeRequest } from './lib/notify.ts';
 import { RequestsController } from './lib/requests.ts';
+import { WRITING_GUIDE } from './lib/guide.ts';
 import { RulesController } from './lib/rules.ts';
 import { AgendaDocController } from './lib/agenda-doc.ts';
 
 const text = (value: string | boolean | readonly string[] | undefined): string | undefined =>
   typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
 
+const OwnTopicsSchema = z.object({
+  topics: z.array(z.object({ id: z.string(), topic: z.object({ title: z.string() }) })).default([]),
+});
+
 /**
- * Asks' CLI half: every `fy agenda` item verb (`add`, `answer`, `show`, `patch`, `ls`, `history`, `snooze`, `unsnooze`, `done`, `dismiss`) and
+ * Asks' CLI half: every `fy agenda` item verb (`add`, `put`, `show`, `ls`, `history`, `snooze`, `unsnooze`, `done`, `dismiss`) and
  * `fy notify`. The v4 verbs `edit rest log merge split step needs-info discuss surface send-now` are gone in 5.0: the shell
- * refuses them as it refuses any word that is no verb (exit 2), and the routes answer their requests 410 "removed in 5.0".
+ * refuses them as it refuses any word that is no verb (exit 2), and the routes answer their requests 410.
  * They speak Asks' own board routes, so a ferret can raise, follow and answer its owner with the Agenda plugin off; the
  * Agenda plugin adds only its own views (`fy agenda`, `open`, `mode`, `clear`). `fy ask` is the shell's own list-and-answer.
  */
@@ -68,9 +75,24 @@ export default implementCli(manifest, {
     const docs = sentence(() => new AgendaDocController(client as never, terminal, 'agenda doc'));
     const requests = sentence(() => new RequestsController(client as never, terminal));
     // A removed verb still reads its options (an unknown one is named), then says what to run instead.
+    // An old word ends with 2, the code every word that is gone has.
+    const gone = (sentence: string): number => {
+      refused(sentence);
+      return 2;
+    };
+    /** The ferret's own open topics, so the new command names the one that stands already; none when they cannot be read (the refusal comes anyway). */
+    const openTopics = async (): Promise<readonly OpenTopic[]> => {
+      if (ferret === undefined) return [];
+      try {
+        const own = OwnTopicsSchema.parse(await client.call('GET /v1/agendas', { query: { ferret } }));
+        return own.topics.map(({ id, topic }) => ({ id, title: topic.title }));
+      } catch {
+        return [];
+      }
+    };
     const goneVerb = (sentence: string) => async (invocation: VerbInvocation) => {
       const read = readVerb('put', invocation);
-      return refused(!read.ok && read.message.includes('unknown option') ? read.message : sentence);
+      return !read.ok && read.message.includes('unknown option') ? refused(read.message) : gone(sentence);
     };
     const failed = (message: string): number => {
       io.err(`${message}\n`);
@@ -82,7 +104,6 @@ export default implementCli(manifest, {
         throw new Error('nothing is named: write its number, like A12 (a shell drops a bare # and all behind it)');
       return stripAskReferenceSigil(named);
     };
-    const addWithFlags = item('add', async (c, args, f) => void (await c.add(args, f)));
     const showOld = item('show', async (c, [id], f) => void (await c.show(id as string, f)));
     const putOld = item('put', async (c, [id], f) => void (await c.put(id as string, f)));
     /** A file with a top-level `type:` is an item (one door); anything else is the document the old put takes. */
@@ -155,10 +176,15 @@ export default implementCli(manifest, {
         'agenda doc answer <id>': docAgenda.answer,
         'request ls': requests(c => c.list()),
         'request end <id>': requests((c, v) => c.end(id(v), word(v, 'reason'))),
-        'agenda add [ask...]': async invocation =>
-          word(invocation, 'file') === undefined
-            ? await addWithFlags(invocation)
-            : await topics((c, v) => c.addItem(word(v, 'file'), v.options.new === true, word(v, 'reason')))(invocation),
+        'agenda add': async invocation => {
+          // One form for every item: a file. The flags it had before are answered with the whole new command, and nothing is written.
+          const raw = rawOf(invocation);
+          if (!namesFile(raw)) return gone(oldAddRefusal(raw, await openTopics()));
+          const read = readVerb('add', invocation);
+          if (!read.ok) return refused(read.message);
+          const { file, newItem, reason, json } = read.flags;
+          return await topics(c => c.addItem(text(file), newItem === true, text(reason), json === true))(invocation);
+        },
         'agenda answer <id> <text...>': goneVerb(
           `\`fy agenda answer\` is gone: answer the owner by rewriting the item, ${ANSWER_ON_ITEM}: fy agenda show <id> --yaml > f, edit f, fy agenda put <id> --file f`,
         ),
@@ -223,6 +249,10 @@ export default implementCli(manifest, {
         ),
         'agenda rule drop <id>': ruleVerb((c, v) => c.drop(v.args[0] as string)),
         'agenda rules': ruleVerb((c, v) => c.list(v.options.all === true)),
+        'agenda guide': async () => {
+          io.out(WRITING_GUIDE);
+          return 0;
+        },
         'agenda all': async () => {
           const own = text(ctx.env?.FY_SESSION_ID);
           if (own === undefined)

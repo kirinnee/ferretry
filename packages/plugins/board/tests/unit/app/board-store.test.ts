@@ -73,7 +73,7 @@ describe('DaemonBoardStore reads', () => {
     const { store, port } = open(fakePort({ ...daemon.port }));
     const { key } = store.watch(query, [laptop]);
     await flush();
-    // The open board: backlog…verify lanes with tasks in them; Done is not on it, and New / Spec hold nothing.
+    // The open board: backlog…verify lanes with tasks in them; Done is not on it, and Triage / Spec hold nothing.
     expect(
       pagesOf(port)
         .map(call => call.split(':')[2])
@@ -481,6 +481,40 @@ describe('DaemonBoardStore live updates', () => {
     expect(port.calls.filter(call => call.startsWith('changes:'))).toEqual([`changes:${laptop.daemonId}:2`]);
     expect(port.calls.filter(call => call.startsWith('card:'))).toEqual([]);
     expect(pagesOf(port)).toHaveLength(pages);
+  });
+
+  it('keeps the daemon number of a lane with a page unread when tasks move, leave or arrive live (the head never falls to the rows read)', async () => {
+    const daemon = fakeDaemon(
+      [
+        ...Array.from({ length: 5 }, (_, index) => boardTask(`F${index + 1}`)),
+        boardTask('F9', { laneId: 'ready', lane: 'ready' }),
+      ],
+      { pageSize: 2 },
+    );
+    const harness = open(fakePort({ ...daemon.port }));
+    const { key } = harness.store.watch(query, [laptop]);
+    await flush();
+    const counts = () => harness.store.view(key)?.slices.get(laptop.daemonId)?.laneCounts.get(PROJECT);
+    expect(counts()?.get('doing')).toBe(5);
+    const served = daemon.on(laptop);
+    // F1 (read) moves to another lane: doing 4, built 1.
+    served.set(boardTask('F1', { laneId: 'built', lane: 'built' }));
+    harness.store.noteEvent(laptop.daemonId, event(['F1']));
+    await flush();
+    expect(counts()?.get('doing')).toBe(4);
+    expect(counts()?.get('built')).toBe(1);
+    // F2 (read) leaves the board: doing 3. F5 (never read) leaves too: counted already by the daemon's next read, so no move now.
+    served.remove('F2');
+    harness.store.noteEvent(laptop.daemonId, event(['F2']));
+    await flush();
+    expect(counts()?.get('doing')).toBe(3);
+    // A new task in a lane every page of which was read: ready 2. A task that changed in a lane with a page unread is not counted twice.
+    served.set(boardTask('F20', { laneId: 'ready', lane: 'ready' }));
+    served.set(boardTask('F4', { title: 'changed' }));
+    harness.store.noteEvent(laptop.daemonId, event(['F20', 'F4']));
+    await flush();
+    expect(counts()?.get('ready')).toBe(2);
+    expect(counts()?.get('doing')).toBe(3);
   });
 
   it('reads a board.changed from a daemon one build behind, which still says cardIds', async () => {

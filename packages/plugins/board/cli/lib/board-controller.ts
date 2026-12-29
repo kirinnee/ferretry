@@ -5,6 +5,7 @@ import {
   type TaskResponse,
   formatTaskRef,
   taskWire,
+  type TaskId,
 } from '../../contract/index.ts';
 import { mergeProgress, parseProgressFile, type ProgressParts } from './board-progress.ts';
 import { explainingRefusals } from './board-refusal.ts';
@@ -32,6 +33,7 @@ import {
   buildClaimAction,
   buildClarifyAction,
   buildDependAction,
+  buildBringBackAction,
   buildDropAction,
   buildEditAction,
   buildFileAction,
@@ -125,6 +127,8 @@ export interface BoardControllerDependencies {
   readonly environment?: boolean;
   /** Asks the daemon whether a new task duplicates one; absent, creates are never checked. */
   readonly related?: RelatedCheck | undefined;
+  /** The line `fy task show` says about a task's design; `undefined` for a task that has none. */
+  readonly designLine?: (id: TaskId) => Promise<string | undefined>;
 }
 
 /**
@@ -213,7 +217,8 @@ export class BoardController {
           );
     if (options.json === true) return this.deps.output.success(asJson({ task: task, children }));
     const names = ferretNames(await this.directory());
-    this.deps.output.success(renderTask(task, children, names));
+    const design = await this.deps.designLine?.(task.id);
+    this.deps.output.success(`${renderTask(task, children, names)}${design === undefined ? '' : `\n${design}`}`);
   }
 
   // ─── writing ─────────────────────────────────────────────────────────────────────────────────
@@ -270,7 +275,12 @@ export class BoardController {
    * `--related F12` offered so the work is added to one instead; a strong duplicate refuses; `--new` skips the check.
    */
   private async noteInsteadOfCreate(
-    request: { readonly title: string; readonly summary?: unknown; readonly parent?: unknown },
+    request: {
+      readonly title: string;
+      readonly summary?: unknown;
+      readonly parent?: unknown;
+      readonly thread?: string | undefined;
+    },
     ask: string,
     options: TaskCreateFlags,
   ): Promise<boolean> {
@@ -298,7 +308,7 @@ export class BoardController {
     });
     if (signals.length > 0 && (options.broad?.trim() ?? '') === '') refuse(umbrellaRefusal(signals, binary));
     if (options.new === true || this.deps.related === undefined) return false;
-    const response = await this.deps.related.matches(title, ask);
+    const response = await this.deps.related.matches(title, ask, request.thread);
     if (response === undefined) return false;
     this.deps.related.refuseStrong(response, {
       json: options.json,
@@ -406,6 +416,10 @@ export class BoardController {
 
   async drop(idText: string, options: BoardCommonOptions & { readonly reason?: string }) {
     await this.perform('drop', requireTaskRef(idText), options, buildDropAction(options.reason));
+  }
+
+  async bringBack(idText: string, options: BoardCommonOptions & { readonly reason?: string }) {
+    await this.perform('bring-back', requireTaskRef(idText), options, buildBringBackAction(options.reason));
   }
 
   async clarify(idText: string, text: readonly string[], options: BoardCommonOptions & { readonly source?: string }) {

@@ -252,7 +252,7 @@ describe('checkouts of one repository are one repository', () => {
     });
     expect(asked).toEqual(['github-acorn']);
   });
-  test('95 checkouts of 16 repositories are not cut at 50: the cap counts repositories', async () => {
+  test('95 checkouts of 16 repositories are not cut at 50 or at 500: the cap counts repositories', async () => {
     const names = Array.from({ length: 95 }, (_, n) => `c${String(n).padStart(2, '0')}`);
     const { tree, checkouts } = flat(names, name => `git@github.com:o/repo${Number(name.slice(1)) % 16}.git`);
     const found = await scanRepos(P, { browser: world(tree, checkouts) });

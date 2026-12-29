@@ -3,10 +3,12 @@
  * site: what a yes does, and the owner's ONE choice. A ferret can only ask; nothing changes until this yes. The card holds names
  * and a host: no password, old or new, ever reaches it.
  */
+import { RequestButtons } from '@ferretry/app';
 import { ActionRow, Button } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { PasswordChangeAnswer, PasswordChangeCard } from '../../../contract/routes/index.ts';
 import { CHANGE_NO, CHANGE_STEPS, CHANGE_YES, changeLead, changeOutcome } from '../../lib/password-change-card.ts';
+import { AnswerNotice, AnswerTaken } from './answer-taken.tsx';
 
 export interface PasswordChangeCardProps {
   readonly card: PasswordChangeCard;
@@ -25,9 +27,11 @@ const PASSKEY_DECLINED = 'The passkey was not confirmed, so nothing was changed.
 export function PasswordChangeCardView({ card, askerName, askPasskey, onAnswer, onDone }: PasswordChangeCardProps) {
   const [sending, setSending] = useState<'yes' | 'no' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** What came of the answer that was taken: from then on the card has nothing to press. */
+  const [taken, setTaken] = useState<string | null>(null);
 
   const answer = async (choice: 'yes' | 'no'): Promise<void> => {
-    if (sending !== null) return;
+    if (sending !== null || taken !== null) return;
     setSending(choice);
     setNotice(null);
     try {
@@ -36,7 +40,7 @@ export function PasswordChangeCardView({ card, askerName, askPasskey, onAnswer, 
         setNotice(PASSKEY_DECLINED);
         return;
       }
-      changeOutcome(await onAnswer(choice), choice === 'yes');
+      setTaken(changeOutcome(await onAnswer(choice), choice === 'yes').words);
       onDone();
     } catch (cause) {
       setNotice(cause instanceof Error ? cause.message : String(cause));
@@ -53,40 +57,46 @@ export function PasswordChangeCardView({ card, askerName, askPasskey, onAnswer, 
       <p className="m-0 min-w-0 break-words text-cell text-muted" data-password-change-steps="">
         {CHANGE_STEPS}
       </p>
-      {notice === null ? null : (
-        <p className="m-0 text-ui text-err" data-password-change-notice="" role="alert">
-          {notice}
-        </p>
+      {taken === null ? (
+        <RequestButtons says={notice === null ? null : <AnswerNotice words={notice} />}>
+          {look => (
+            <ActionRow
+              secondary={
+                <Button
+                  busy={sending === 'no'}
+                  busyLabel="Declining…"
+                  className="min-h-[44px]"
+                  data-password-change-no=""
+                  data-request-at-once=""
+                  disabled={sending === 'yes'}
+                  onClick={() => void answer('no')}
+                  type="button"
+                >
+                  {CHANGE_NO}
+                </Button>
+              }
+              primary={
+                look ?? (
+                  <Button
+                    busy={sending === 'yes'}
+                    busyLabel="Starting…"
+                    className="min-h-[44px]"
+                    data-password-change-yes=""
+                    disabled={sending === 'no'}
+                    onClick={() => void answer('yes')}
+                    type="button"
+                    variant="primary"
+                  >
+                    {CHANGE_YES}
+                  </Button>
+                )
+              }
+            />
+          )}
+        </RequestButtons>
+      ) : (
+        <AnswerTaken words={taken} />
       )}
-      <ActionRow
-        secondary={
-          <Button
-            busy={sending === 'no'}
-            busyLabel="Declining…"
-            className="min-h-[44px]"
-            data-password-change-no=""
-            disabled={sending === 'yes'}
-            onClick={() => void answer('no')}
-            type="button"
-          >
-            {CHANGE_NO}
-          </Button>
-        }
-        primary={
-          <Button
-            busy={sending === 'yes'}
-            busyLabel="Starting…"
-            className="min-h-[44px]"
-            data-password-change-yes=""
-            disabled={sending === 'no'}
-            onClick={() => void answer('yes')}
-            type="button"
-            variant="primary"
-          >
-            {CHANGE_YES}
-          </Button>
-        }
-      />
     </div>
   );
 }

@@ -14,7 +14,7 @@ interface Surfaces {
 const loadSurfaces = (): Promise<Record<string, unknown>> => import(`./views/${'surfaces'}.tsx`);
 
 /**
- * Connector (app half): Settings › Claude connector — the switch, the address Claude is given, the sign-ins waiting for the
+ * Connector (app half): Settings › MCP server — the switch, the address Claude is given, the sign-ins waiting for the
  * owner's passkey, and the connected apps. Every surface reads and acts through the one generated client; nothing the
  * connector keeps secret (a token, a code, a handle) is ever on the wire to the app (docs/mcp-connector.md).
  */

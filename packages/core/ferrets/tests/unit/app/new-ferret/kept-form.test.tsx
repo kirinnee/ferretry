@@ -423,6 +423,20 @@ describe('a reload in the middle of a start', () => {
     expect(marked(stopped, 'data-new-ferret-notice')).toBe(0);
   });
 
+  it('keeps CHANGED words over a reload too: the start is compared by what it was SENT with, not by what was kept last', async () => {
+    const h = await sentAndLost();
+    type(h, 'prompt', 'A different, longer message');
+    // The kept words are now the changed ones; the kept start still says what it was sent with.
+    expect(keptForm(HERE)).toMatchObject({ prompt: 'A different, longer message' });
+    const again = reload(h, answering({ id: 'f7', state: 'running' }));
+    await settle();
+    expect(shown(again, 'prompt')).toBe('A different, longer message');
+    expect(marked(again, 'data-new-ferret-notice')).toBe(1);
+    expect(keptForm(HERE)).toMatchObject({ prompt: 'A different, longer message' });
+    expect(keptForm(HERE)?.attempt).toBeUndefined();
+    expect(posts(again)).toHaveLength(0);
+  });
+
   it('keeps words typed before the answer came: they are the next ferret’s', async () => {
     let answer = (): void => undefined;
     const during = new Promise<void>(done => {
@@ -483,6 +497,24 @@ describe('a reload in the middle of a start', () => {
     const opened = openForm(HERE, { entry: 'e2' });
     expect(opened.picked).toEqual(picked);
     expect(startAttemptFor(opened.draft, opened.attempt)).toEqual(attempt);
+  });
+});
+
+describe('the task a form was opened for', () => {
+  it('goes with the start, stands again after a reload, and never sticks to a form opened anew', () => {
+    const task = { id: 'F3', title: 'Bird Search' };
+    const opened = openForm(HERE, { entry: 'e1', folder: '/work/garden' }, 'Take over task &F3.', task);
+    const draft = { ...opened.draft, runtime: 'claude-a' };
+    const attempt = startAttemptFor(draft);
+    expect(JSON.parse(attempt.payload)).toMatchObject({ card: 'F3', folder: '/work/garden' });
+
+    const { prompt, title, folder, folderExact: _exact, ...chosen } = draft;
+    const link = { entry: 'e1', folder: '/work/garden' };
+    keepForm(HERE, { id: 'a', prompt, title, folder, chosen, attempt, link });
+    const again = openForm(HERE, link);
+    expect(again.draft.task).toEqual(task);
+    expect(startAttemptFor(again.draft, again.attempt).requestId).toBe(attempt.requestId);
+    expect(openForm(HERE, { entry: 'e2', folder: '/work/garden' }).draft.task).toBeUndefined();
   });
 });
 

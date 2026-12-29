@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { PREVIEW_INSTALLER, UPDATE_LINE } from '@ferretry/std';
 import { describeStop, waysOfDoor } from '../../../src/shell/machine-stop.ts';
 import { UpdateDoorStore } from '../../../src/shell/update-door.ts';
+import { RESTART_AND_FERRETS } from '@ferretry/std';
 import { sendsToTerminal, updateNowWords } from '../../../src/shell/update-now.tsx';
 
 const door = (over: object = {}): object => ({
@@ -63,6 +64,8 @@ describe('one press on a machine that is behind', () => {
     const { store, world, look, waiting } = page(door({ last: { ok: false, ended: 'yesterday' } }));
     await settle();
     expect(store.view()).toMatchObject({ phase: 'open', door: { behind: true } });
+    // Before the press the person reads which ferrets go on and which lose their turn.
+    expect(updateNowWords(store.view())).toEndWith(RESTART_AND_FERRETS);
     await store.press();
     expect(store.view()).toMatchObject({ phase: 'updating', down: false });
     world.answer = GONE;
@@ -97,7 +100,11 @@ describe('one press on a machine that is behind', () => {
     await settle();
     await store.press();
     expect(store.view()).toMatchObject({ phase: 'updating', ours: true });
-    expect(updateNowWords(store.view())).toStartWith('Downloading the new version.');
+    // Files that do not match yet are downloaded again for some minutes: the line must not look stuck, and a failure must not send to a press at once.
+    expect(updateNowWords(store.view())).toStartWith(
+      'Downloading the new version. When it has only just come out, this can take a few',
+    );
+    expect(updateNowWords({ ...store.view(), phase: 'failed' })).toContain('Wait a few minutes and press again');
   });
 
   test('an old report is never taken for the end of this press', async () => {
@@ -112,6 +119,24 @@ describe('one press on a machine that is behind', () => {
     expect(store.view().phase).toBe('failed');
     await store.press();
     expect(world.pressed).toBe(2);
+  });
+
+  test('after a way back the machine names a cut-off update that is none; a page that did not follow one says nothing of it', async () => {
+    // The copy was made in the middle of the update, so it holds the note of that update and no report of its end.
+    const { store, world, look } = page(door({ last: { ok: false, ended: 'the press before the way back' } }));
+    await settle();
+    expect(store.view().phase).toBe('open');
+    expect(updateNowWords(store.view())).not.toContain('did not work');
+    await look(30_000);
+    expect(store.view().phase).toBe('open');
+    // The next press is judged by its own end.
+    await store.press();
+    world.answer = door({ last: { ok: false, ended: 'the press before the way back' } });
+    await look();
+    expect(store.view().phase).toBe('updating');
+    world.answer = door({ behind: false, last: { ok: true, ended: 'now' } });
+    await look();
+    expect(store.view().phase).toBe('done');
   });
 
   test('a page loaded in the middle of an update follows it', async () => {

@@ -1,4 +1,4 @@
-import type { ProjectNeed, ProjectNeedReading } from '../../../contract/index.ts';
+import type { ProjectNeed, ProjectNeedItem, ProjectNeedReading } from '../../../contract/index.ts';
 
 /** The kinds of thing the strip counts, in the order it shows them. */
 const NEED_KINDS = ['asks', 'checks'] as const;
@@ -21,29 +21,51 @@ const SOURCE_WORDS: Readonly<Record<NeedKind, string>> = { asks: 'asks', checks:
 /** What the strip draws for one kind: a count to tap, and/or one short line saying what could not be read yet. */
 export interface NeedItem {
   readonly id: NeedKind;
+  /** A count to press (a source that cannot name each thing). */
   readonly button?: { readonly words: string; readonly to: string };
+  /** Each thing by its name, one row each (a source that can). */
+  readonly rows?: readonly ProjectNeedItem[];
   readonly note?: string;
 }
 
 const counted = (kind: NeedKind, need: ProjectNeed | undefined) =>
-  need !== undefined && need.count > 0 ? { words: COUNT_WORDS[kind](need.count), to: need.to } : undefined;
+  need !== undefined && need.items === undefined && need.count > 0
+    ? { words: COUNT_WORDS[kind](need.count), to: need.to }
+    : undefined;
+
+const named = (need: ProjectNeed | undefined): readonly ProjectNeedItem[] | undefined =>
+  need?.items === undefined || need.items.length === 0 ? undefined : need.items;
 
 /**
  * The strip's items. Every offered source is one of four (ready, failed, hidden, loading): a ready zero and a hidden source
- * draw nothing, a loading one says it is checking, a failed one says it could not check (beside the last count it knew), and
- * a ready count is a button. No items at all means every offered source is ready and zero, and the strip is not on the page.
+ * draw nothing, a loading one says it is checking only once it has been silent for a while (before that it draws nothing), a failed one says it could not check (beside the last count it knew), and
+ * a ready count is a button. No items at all means every offered source is ready and zero or has not answered yet, and the strip is not on the page.
  */
-export const needItems = (offered: readonly NeedKind[], reading: NeedsReading): readonly NeedItem[] =>
+export const needItems = (offered: readonly NeedKind[], reading: NeedsReading, silent = false): readonly NeedItem[] =>
   offered.flatMap((id): readonly NeedItem[] => {
     const source = reading[id] ?? { state: 'loading' as const };
     if (source.state === 'hidden') return [];
-    if (source.state === 'loading') return [{ id, note: `Checking ${SOURCE_WORDS[id]}…` }];
+    // A source that has not answered draws NOTHING at first: a box that said "Checking PRs… Checking asks…" came and went while the page
+    // filled and moved everything under it twice. Once it has been silent for a while (`silent`) it says so, else a slow read would look
+    // like "nothing needs you".
+    if (source.state === 'loading') return silent ? [{ id, note: `Checking ${SOURCE_WORDS[id]}…` }] : [];
     if (source.state === 'failed') {
       const last = counted(id, source.last);
-      return [{ id, note: `Couldn’t check ${SOURCE_WORDS[id]}`, ...(last === undefined ? {} : { button: last }) }];
+      const rows = named(source.last);
+      return [
+        {
+          id,
+          note: `Couldn’t check ${SOURCE_WORDS[id]}`,
+          ...(last === undefined ? {} : { button: last }),
+          ...(rows === undefined ? {} : { rows }),
+        },
+      ];
     }
     const button = counted(id, source.need);
-    return button === undefined ? [] : [{ id, button }];
+    const rows = named(source.need);
+    return button === undefined && rows === undefined
+      ? []
+      : [{ id, ...(button === undefined ? {} : { button }), ...(rows === undefined ? {} : { rows }) }];
   });
 
 /** The whole strip's counts as a sentence ("2 asks, 1 red check"), or `null` when no source has a count to say. */
@@ -56,7 +78,13 @@ export const needsSentence = (reading: NeedsReading): string | null => {
 };
 
 const sameNeed = (a: ProjectNeed | undefined, b: ProjectNeed | undefined): boolean =>
-  a === b || (a !== undefined && b !== undefined && a.count === b.count && a.to === b.to);
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.count === b.count &&
+    a.to === b.to &&
+    a.more === b.more &&
+    JSON.stringify(a.items ?? null) === JSON.stringify(b.items ?? null));
 
 /**
  * Whether two reports say the same thing, by VALUE. A source that draws again reports again, and a strip that took every

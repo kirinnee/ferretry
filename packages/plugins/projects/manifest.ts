@@ -2,6 +2,7 @@ import {
   FerretsChanged,
   FerretsPort,
   FerretStarted,
+  LaunchParts,
   LaunchRoots,
   StartDecide,
   NEW_FERRET_PROJECT_SLOT,
@@ -29,25 +30,16 @@ import {
   ProjectRemoved,
   ProjectAccountsChanged,
   ProjectChanged,
-  ProjectsFileSchema,
+  PROJECTS_STATE,
   PROJECT_SETTINGS_CONFIG,
   ProjectsPort,
   SETTINGS_PROPOSALS_STATE,
   SUGGESTIONS_STATE,
 } from './contract/index.ts';
-import { defineState, TREE_GIT_READS } from '@ferretry/kernel/contract';
+import { TREE_GIT_READS } from '@ferretry/kernel/contract';
 import { GatePort } from '@ferretry/core-gate/contract';
 import { ConversationPort, ReferenceCatalog } from '@ferretry/plugin-conversation/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
-
-/** `state/projects/projects.json`: the registry, `format: 1` first (§9.2). Damaged = the subsystem fails closed. */
-const PROJECTS_STATE = defineState({
-  name: 'projects',
-  path: 'projects.json',
-  store: 'json',
-  format: 1,
-  schema: ProjectsFileSchema,
-});
 
 /**
  * Projects (§2.3): the repositories Ferretry knows by name. A list of folders, kept by a small code plugin. It grants
@@ -69,6 +61,8 @@ export default definePlugin({
   hooks: {
     takes: [
       { hook: LaunchRoots, key: 'projects' },
+      // One instruction for a ferret in a project folder with no repository of its own, or in a linked worktree.
+      { hook: LaunchParts },
       { hook: FerretStarted },
       { hook: StartDecide },
       // The `+` menu of a ferret's composer: the machine's projects, by handle (Conversation reads it back through its one references route).
@@ -350,6 +344,16 @@ export default definePlugin({
         audit: { skip: 'a read of file names inside a registered project folder' },
         guard: 'secrets',
       }),
+      // The project's file reader: ONE file's content below a registered folder, a person's masked read done by Ferrets
+      // (the same service as `fs/file`). `filesystem.use` as that read; a ferret or the Warden's token is refused.
+      route('GET /v1/projects/:id/files/content', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemUse,
+        noStore: true,
+        audit: { skip: 'a file read records nothing, as fs/file does not' },
+        guard: 'secrets',
+      }),
       route('GET /v1/projects/:id/files/status', {
         minimum: 'operator',
         caller: 'person',
@@ -492,6 +496,9 @@ export default definePlugin({
     conversation: ConversationPort,
     logins: LoginsPort,
   },
+
+  // The list program (`fyd work`): a large project's files are listed and searched beside the daemon, never in it.
+  tail: { entry: 'tail/hosted.ts', hosts: 'work' },
 
   // Registering touches only the folder the owner named, once (`imports` root, §7.7); `git` clones and initialises. `ssh` is
   // only ever `ssh -G <nickname>` (prints the resolved ssh config, connects to nothing): it tells a GitHub nickname from a host.

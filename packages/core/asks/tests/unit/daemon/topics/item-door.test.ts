@@ -2,6 +2,7 @@
  * The one door (plan number 4): an item is written through `POST /v1/agendas {item}` and `PUT /v1/agendas/:id {item, etag}`, projected to
  * the plain agenda the build before this one reads, and carries its `page` beside it. His ticks are his: owner only, no version, no turn.
  */
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { AgendaBodySchema } from '../../../../contract/v2/index.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
@@ -61,22 +62,24 @@ const makeTopic = async (title = 'Garden shed') =>
     await send('POST', '/v1/topics', agentIn(LEAD), { topic: { ...TOPIC, title }, newItem: { reason: 'fixture' } }),
   ) as { id: string };
 
-const todo = (topic: string, over: Record<string, unknown> = {}) => ({
-  topic,
-  title: 'Three jobs on the frame',
-  type: 'todo',
-  about: 'The frame needs three jobs.',
-  where: 'The base is level.',
-  need: 'Tick them as you finish.',
-  tabs: 'not-needed',
-  steps: [
-    { id: 'level', text: 'Check the base' },
-    { id: 'brace', text: 'Fit the braces', detail: 'Corner ones first.' },
-    { id: 'paint', text: 'Paint the boards' },
-  ],
-  after: 'Then the roof is ordered.',
-  ...over,
-});
+const todo = (topic: string, over: Record<string, unknown> = {}) =>
+  itemFile({
+    topic,
+    title: 'Three jobs on the frame',
+    type: 'todo',
+    about: 'The frame needs three jobs.',
+    context: 'The shed in the garden is being built. Its base stands, the frame comes next.',
+    where: 'The base is level.',
+    need: 'Tick them as you finish.',
+    tabs: 'not-needed',
+    steps: [
+      { id: 'level', text: 'Check the base' },
+      { id: 'brace', text: 'Fit the braces', detail: 'Corner ones first.' },
+      { id: 'paint', text: 'Paint the boards' },
+    ],
+    after: 'Then the roof is ordered.',
+    ...over,
+  });
 const makeItem = async (topic: string, item: object = todo(topic), who: Who = agentIn(LEAD)) => {
   const made = await send('POST', '/v1/agendas', who, { item });
   expect([made.status, made.status === 200 ? '' : made.body]).toEqual([200, '']);
@@ -109,12 +112,15 @@ describe('an item is written whole and read in both versions', () => {
     const topic = await makeTopic();
     const made = await makeItem(topic.id);
     const got = await read(made.id);
-    expect(got.page).toMatchObject({ type: 'todo', leftOut: ['tabs'], need: 'Tick them as you finish.' });
+    expect(got.page).toMatchObject({
+      ...{ type: 'todo', leftOut: ['tabs'] },
+      overview: [{ label: 'You wanted', text: 'The frame needs three jobs.' }],
+    });
     expect(got.page.steps.map((step: { id: string }) => step.id)).toEqual(['level', 'brace', 'paint']);
     expect(got.page.ticks).toEqual({ round: 1, done: {} });
     expect(got.agenda.premise).toBe('The frame needs three jobs.');
     expect(got.agenda.context).toContain('Corner ones first.');
-    expect(got.agenda.context).toContain('Tick them as you finish.');
+    expect(got.agenda.whereWeAre).toEndWith('The base is level.\n\nTick them as you finish.');
     expect(got.action.type).toBe('form');
     expect(got.action.fields[0]).toMatchObject({ type: 'many', required: false });
     // the build before this one would accept that very document
@@ -172,7 +178,7 @@ describe('an item is written whole and read in both versions', () => {
     // the first write of the request happened (the topic), the second did not
     const half = await topics.createTopic(
       'asks',
-      { topic: { title: 'Half made shed', premise: item.about, context: '', tabs: [] }, urgency: 1 },
+      { topic: { title: 'Half made shed', premise: 'The frame needs three jobs.', context: '', tabs: [] }, urgency: 1 },
       { requestId: itemTopicRequestId('req-half'), by: LEAD },
     );
     const finished = await send('POST', '/v1/agendas', agentIn(LEAD), { item }, { id: 'req-half' });
@@ -584,25 +590,32 @@ describe('the checks a ferret meets (checks on)', () => {
     const topic = await makeTopic('Still true shed');
     const made = await makeItem(topic.id);
     const current = await read(made.id);
-    // only `where` changes: about and need are said again word for word
+    // only a line over the tabs changes: `now` is said again word for word, and the wish may stay as it was
+    const next = {
+      ...todo(topic.id),
+      overview: [
+        { label: 'You wanted', text: 'The frame needs three jobs.' },
+        { label: 'Now', text: 'One is done' },
+      ],
+    };
     const refused = await send(
       'PUT',
       `/v1/agendas/${made.id}`,
       agentIn(LEAD),
-      { etag: current.etag, item: todo(topic.id, { where: 'The braces are next.' }) },
+      { etag: current.etag, item: next },
       { strict: true },
     );
     expect(refused.status).toBe(400);
-    expect(jsonBody(refused).error).toMatch(/about|need/u);
-    expect(jsonBody(refused).error).not.toContain('premise');
+    expect(jsonBody(refused).error).toContain('now');
+    expect(jsonBody(refused).error).not.toMatch(/premise|whereWeAre/u);
     // the sentence says the names to write: writing exactly those lets it stand
     const named = /--still-true ([\w,:-]+)/u.exec(String(jsonBody(refused).error))?.[1]?.split(',') ?? [];
-    expect(named).toEqual(expect.arrayContaining(['about', 'need']));
+    expect(named).toEqual(['now', 'steps']);
     const allowed = await send(
       'PUT',
       `/v1/agendas/${made.id}`,
       agentIn(LEAD),
-      { etag: current.etag, item: todo(topic.id, { where: 'The braces are next.' }), stillTrue: named },
+      { etag: current.etag, item: next, stillTrue: named },
       { strict: true },
     );
     expect(allowed.status).toBe(200);
@@ -630,47 +643,27 @@ describe('the checks a ferret meets (checks on)', () => {
         { etag, item: { ...asked, type: 'got-it', fields: undefined, ...over }, ...(stillTrue && { stillTrue }) },
         { strict: true },
       );
-    for (const over of [{}, { about: 'The paint of the frame.' }, { title: 'About the paint' }]) {
+    const line = { overview: [{ label: 'Now', text: 'About the paint' }] };
+    for (const over of [{}, line, { title: 'About the paint' }]) {
       const refused = await put(over);
       expect(refused.status).toBe(400);
       const { error } = jsonBody(refused) as { error: string };
-      expect(error).toContain('the owner answered this, and where and need say word for word what they read before');
+      expect(error).toContain('the owner answered this, and now says word for word what they read before');
     }
     // the sentence names what to write: exactly that lets it stand
     const { error } = jsonBody(await put({})) as { error: string };
     const named = /--still-true ([\w,:-]+)/u.exec(error)?.[1]?.split(',') ?? [];
-    expect(named).toEqual(['about', 'need', 'where']);
+    expect(named).toEqual(['now']);
     expect((await put({}, named)).status).toBe(200);
   });
 
-  test('basis and around are compared by their own names, and stay until the ferret takes them out', async () => {
+  test('finished: the lines over it stay, and the result is all of "Now"', async () => {
     const topic = await makeTopic('Based shed');
-    const parts = { basis: 'The old frame was measured.', around: 'The roof comes later.', idea: true };
-    const made = await makeItem(topic.id, todo(topic.id, parts));
-    const current = await read(made.id);
-    expect(current.page).toMatchObject(parts);
-    const next = {
-      ...todo(topic.id, parts),
-      about: 'The frame stands.',
-      where: 'The braces are next.',
-      need: 'Tick it.',
-    };
-    const put = async (stillTrue?: readonly string[]) =>
-      await send(
-        'PUT',
-        `/v1/agendas/${made.id}`,
-        agentIn(LEAD),
-        { etag: current.etag, item: next, ...(stillTrue && { stillTrue }) },
-        { strict: true },
-      );
-    const refused = await put();
-    expect(refused.status).toBe(400);
-    expect(jsonBody(refused).error).toContain('--still-true basis,around,steps');
-    expect((await put(['basis', 'around', 'fields'])).status).toBe(200);
-    // finished: one result line, still marked as the ferret's own idea
+    const made = await makeItem(topic.id);
     await topics.finishAgenda(made.id as never, 'The frame is done.', { requestId: 'based-done', by: LEAD });
-    const done = (await read(made.id)).page;
-    expect([done.basis, done.around, done.idea]).toEqual([undefined, undefined, true]);
+    const done = await read(made.id);
+    expect(done.page.overview).toEqual([{ label: 'You wanted', text: 'The frame needs three jobs.' }]);
+    expect(done.agenda.whereWeAre).toBe('You did not answer this: Three jobs on the frame. The frame is done.');
   });
 
   test('an item near an open one of the same ferret is refused with the item verbs; --new with its reason passes and the reason stands on the item', async () => {
@@ -790,20 +783,21 @@ describe('the sentences follow the door that was used (read 3)', () => {
 });
 
 describe('read 3, the two parts meeting', () => {
-  const yesNo = (topic: string, title: string, over: Record<string, unknown> = {}) => ({
-    topic,
-    title,
-    type: 'choice',
-    about: `${title} is on the list.`,
-    where: 'Nothing is done.',
-    need: 'Pick one.',
-    tabs: 'not-needed',
-    options: [{ label: 'Yes' }, { label: 'No' }],
-    recommended: 'Yes',
-    why: 'It is the plan.',
-    after: 'Then the next job.',
-    ...over,
-  });
+  const yesNo = (topic: string, title: string, over: Record<string, unknown> = {}) =>
+    itemFile({
+      topic,
+      title,
+      type: 'choice',
+      about: `${title} is on the list.`,
+      where: 'Nothing is done.',
+      need: 'Pick one.',
+      tabs: 'not-needed',
+      options: [{ label: 'Yes' }, { label: 'No' }],
+      recommended: 'Yes',
+      why: 'It is the plan.',
+      after: 'Then the next job.',
+      ...over,
+    });
 
   test('another question with the same Yes / No after an answer is a new question; the same question is not', async () => {
     const topic = await makeTopic('Paint questions');

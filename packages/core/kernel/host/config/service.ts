@@ -245,6 +245,8 @@ export interface ConfigFilesOptions {
   readonly checks?: ConfigCheckMemo;
   /** The plugins that are off without a line in `plugins.yaml` (`Manifest.startsOff`), told to every judgement (`LooseningPlace`). */
   readonly startsOff?: ReadonlySet<string>;
+  /** The name a person reads for each plugin (`Manifest.title`), told to every judgement too. */
+  readonly titles?: ReadonlyMap<string, string>;
   /**
    * Gate's judge of a plugin's OWN loosening write (`Admission.judgeConfigWrite`, read live, with the call's actor):
    * true puts it into effect. Absent or throwing: held for the owner.
@@ -308,6 +310,12 @@ export interface ConfigFiles {
   confirm(id: string): Promise<boolean>;
   /** Drops ONE held edit: the file goes back to the version in effect. Only ever tightens. */
   discard(id: string): Promise<boolean>;
+  /**
+   * The daemon says "this text of this file is mine" before its first load: when the disk then holds EXACTLY that text, it is
+   * accepted as if the person had confirmed it (the ordinary record is written, with its plugin). A text that differs by a
+   * byte is held as any unconfirmed edit. Used once, by a start that made a new home and wrote its `config/plugins.yaml`.
+   */
+  acknowledge(path: string, text: string): void;
   /** Scan, evaluate, remember. Boot calls it once before any plugin reads; the watcher calls it on a change. */
   reload(): Promise<void>;
   /**
@@ -727,6 +735,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   const placeOf = (slot: Slot, paths: readonly string[]): LooseningPlace => ({
     ...(slot.name === undefined ? {} : { name: slot.name }),
     startsOff: plugin => options.startsOff?.has(plugin) === true,
+    titleOf: plugin => options.titles?.get(plugin),
     names: collection =>
       paths.flatMap(path =>
         path.startsWith(`${collection}/`) && !path.slice(collection.length + 1).includes('/')
@@ -1903,6 +1912,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     held: () => heldOf(settled),
     confirm,
     discard,
+    acknowledge,
     reload: async () => await serial(async () => await load(true)),
     onStateChange: listener => {
       const entry = (plugin: string, move: ConfigFileMove): void => listener(plugin, move);

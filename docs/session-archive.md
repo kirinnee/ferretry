@@ -4,7 +4,7 @@ A daemon keeps every session it ever ran, and nearly all of them are finished. *
 a finished autonomous ferret that ended more than **72 hours** ago leaves memory — its record leaves the ferret registry,
 the session store's index and the live ferret list (`GET /v1/ferrets`). It is archived, not deleted, and
 `GET /v1/archived-sessions` lists it. `config/retention.yaml` (`kinds.ferret.archiveAfter`) changes the age and `off` stops
-it; deleting an archived ferret is [docs/retention.md](retention.md) (`deleteAfter`, or `fy purge`).
+it; deleting an archived ferret is [docs/retention.md](retention.md) (`fy purge`, or `deleteAfter`, whose first time the owner is told first).
 
 **Boot reads only the live ferrets** (plus the lineage index, below): with 10,000 ended ferrets on disk the boot opens
 the records of the ones that are not archived and nothing else.
@@ -52,7 +52,9 @@ turns and compact-at, the Mailbox harness seam, forks, folder listing, restarts)
   un-marked, kept in memory and retained in the session store, and nothing is announced; the registry itself refuses to
   evict a held record that is not `stopped`.
 - **Reads** of an archived ferret (`GET /v1/ferrets/:id`, a pin, the agenda context) are answered from its documents on
-  disk and bring nothing back, **and so is a read of its transcript** (Context, the chat, the commands filler): they go through
+  disk and bring nothing back, **and so is a read of its transcript** (Context, the chat, the commands filler) and of what it is
+  stopped on (`FerretsApi.prompt`, which an open page asks again and again: a page left open must not hold its ferret back from the
+  archive). The transcript ones go through
   `FerretsApi.reading`, which builds the transcript members from the record on disk, never through `harness`, whose other
   members write. **A write brings it back:** a non-GET route naming it, a `FerretsApi` call that writes
   (resume, attach, rename, the Mailbox harness seam, ...), or any write to its session files; the record is read by id,
@@ -299,7 +301,7 @@ leaves, so a standing Ferrets would refuse is a rejection there too (keep live).
 - **A quarantined task keeps nobody.** A task Board cannot read is not in its snapshot, so it is not answered and keeps
   nobody, as today. Agenda's unparsed entries, by contrast, keep their ferret (above), so the two treat damaged data
   differently: Board's way keeps the archive working while any task is quarantined.
-- **A switched-off Board or Agenda stops the archive quietly.** Board and Agenda are off unless `config/plugins.yaml` says `work: on`, and it can turn either off on its own line; no pass
+- **A switched-off Board or Agenda stops the archive quietly.** Board and Agenda are off in a home from before unless `config/plugins.yaml` says `work: on` (a NEW home is given that line by its first start), and it can turn either off on its own line; no pass
   then runs (fail safe), and only a debug log says so, so an owner who sets `archiveAfter` sees nothing happen.
 - **Who answers is not checked.** The hook says which KIND of keep a contribution is, not which plugin sent it: the
   kernel names no contributor, so any plugin that contributes `kind: 'board'` counts as Board for "both have answered".

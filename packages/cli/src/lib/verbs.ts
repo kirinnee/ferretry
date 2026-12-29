@@ -18,7 +18,7 @@ interface ShellVerbLine {
 const JSON_OPTION = { flag: '--json', help: 'print the answer as JSON' } as const;
 const DRY_RUN = { flag: '--dry-run', help: 'show what would change and change nothing' } as const;
 const YES = { flag: '-y, --yes', help: 'skip the question and go ahead' } as const;
-const PLUGIN_ID: VerbArgDecl = { name: 'id', help: 'the plugin id (see `plugin list`)' };
+const PLUGIN_ID: VerbArgDecl = { name: 'id', help: 'the plugin: its name on screen or its id (see `plugin list`)' };
 const NO_RESTART = {
   flag: '--no-restart',
   help: 'only write config/plugins.yaml; the daemon picks it up at its next restart',
@@ -171,7 +171,7 @@ const shellVerbLines = (registry: CommandRegistry): readonly ShellVerbLine[] => 
   { verb: 'daemon stop', summary: 'stop the daemon and wait until it has released its address', args: [] },
   {
     verb: 'daemon restart',
-    summary: 'stop the daemon, wait for it to go quiet, then start it again; ferrets keep running',
+    summary: 'stop the daemon, wait for it to go quiet, then start it again; most ferrets go on',
     args: [],
     options: [{ flag: '--when-idle', help: 'wait until every turn has finished before restarting' }],
   },
@@ -325,28 +325,11 @@ const shellVerbLines = (registry: CommandRegistry): readonly ShellVerbLine[] => 
   },
 ];
 
-/**
- * The spellings today's `fy` had for verbs the 5.0 split renamed, each running the verb that replaced it (v4 parity: a
- * person's habit, a script and an agent's old instructions still work). Thin by design: the alias adds no behaviour, no
- * option and no help of its own, and every word after it is handed to the new verb. The docs/design/rebuild-parity.tsv
- * rows name the old and the new spelling together (V-0232, V-0245 … V-0248, V-0250; V-0436 is the shell's own `setup` verb, no longer an alias).
- */
-const SHELL_ALIAS_LINES = [
-  { verb: 'daemon tunnel', alias: 'tunnel' },
-  { verb: 'daemon update', alias: 'update' },
-  { verb: 'daemon import', alias: 'runtime link' },
-  // A list spelled the other way: `project list` and `profile ls` are the verbs, and each runs silently as the other.
-  { verb: 'project ls', alias: 'project list', hidden: true, quiet: true },
-  { verb: 'profile list', alias: 'profile ls', hidden: true, quiet: true },
-  // The Board's old noun: typed from habit, from an old transcript or from an agent's old instructions. It runs
-  // `task` and says so on stderr; it is not listed in `--help`.
-  { verb: 'card', alias: 'task', hidden: true },
-] as const satisfies readonly {
-  readonly verb: string;
-  readonly alias: string;
-  readonly hidden?: true;
-  readonly quiet?: true;
-}[];
+/** A list verb is taken in both spellings, for good: the other one runs as the verb and stands in no help. */
+const SECOND_SPELLINGS = [
+  { verb: 'project ls', alias: 'project list' },
+  { verb: 'profile list', alias: 'profile ls' },
+] as const;
 
 export interface VerbEntry {
   /** The words a person types, in order. */
@@ -360,12 +343,10 @@ export interface VerbEntry {
   readonly args?: readonly VerbArgDecl[];
   /** The options its `--help` lists. */
   readonly options?: readonly VerbOptionDecl[];
-  /** An alias (a data plugin's, or one of the shell's old spellings): the verb line it runs. */
+  /** A data plugin's alias, or the second spelling of a list verb: the verb line it runs. */
   readonly alias?: string;
-  /** Left out of `--help`: an old spelling that still runs, and says what replaced it on stderr. */
+  /** Left out of every help text: the second spelling of a verb that is listed. */
   readonly hidden?: true;
-  /** A hidden alias that runs without the "is now" line on stderr: a second spelling, not a renamed one. */
-  readonly quiet?: true;
   /** Declared the default of its group: the bare group runs it. */
   readonly default?: true;
   /** The other plugin it speaks of: while that is off it is not listed (`unsaid-plugins.ts`). */
@@ -415,23 +396,15 @@ export function buildVerbTable(registry: CommandRegistry): VerbTable {
       ...(shell.options === undefined ? {} : { options: shell.options }),
       ...(shell.default === true ? { default: true as const } : {}),
     });
-  for (const old of SHELL_ALIAS_LINES)
+  for (const { verb, alias } of SECOND_SPELLINGS)
     add({
-      words: verbWords(old.verb),
-      line: old.verb,
+      words: verbWords(verb),
+      line: verb,
       owner: 'shell',
-      summary: `the old spelling of \`${old.alias}\``,
-      args: [
-        {
-          name: 'words',
-          help: `whatever \`${old.alias}\` takes: every word is handed to it`,
-          optional: true,
-          variadic: true,
-        },
-      ],
-      alias: old.alias,
-      ...('hidden' in old ? { hidden: true as const } : {}),
-      ...('quiet' in old ? { quiet: true as const } : {}),
+      summary: `the other spelling of \`${alias}\``,
+      args: [{ name: 'words', help: `whatever \`${alias}\` takes`, optional: true, variadic: true }],
+      alias,
+      hidden: true,
     });
   for (const plugin of registry.plugins)
     for (const decl of declaredVerbs(plugin)) {

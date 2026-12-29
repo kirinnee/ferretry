@@ -2,31 +2,28 @@ import { implementDaemon } from '@ferretry/kernel/manifest';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import { openWorkerDb, type WorkerDb } from '@ferretry/kernel/worker-db';
 import { TaskWorkStarted } from '@ferretry/plugin-board/contract';
-import { LOOPS_STORE } from '../contract/index.ts';
+import { LOOPS_STORE, type RoundsHalf } from '../contract/index.ts';
 import manifest from '../manifest.ts';
-import { createLoopsApi } from './lib/api.ts';
-import { buildDefinitions } from './lib/definitions/wiring.ts';
-import { buildHooks } from './lib/hooks.ts';
-import { lazyDb } from './lib/lazy-db.ts';
-import { buildRoundRecords } from './lib/round-records.ts';
-import { boardAdapter, ferretsAdapter, runtimesHere } from './lib/rounds/adapters.ts';
-import { buildRounds } from './lib/rounds/wiring.ts';
 import { buildOwnerItems } from './lib/items/wiring.ts';
-import { buildRunsOn } from './lib/rounds/runs-on.ts';
+import { lazyDb } from './lib/lazy-db.ts';
+import { buildRoundsHalf } from './lib/rounds-half.ts';
+import { loopReferenceProvider } from './lib/reference-menu.ts';
+import { boardAdapter, ferretsAdapter } from './lib/rounds/adapters.ts';
+import { RunStore } from './lib/rounds/run-store.ts';
+import { LoopsStore } from './lib/store.ts';
 import { buildWatches } from './lib/watch/wiring.ts';
-import { loopRoutes } from './routes.ts';
+import { watchRoutes } from './watch-routes.ts';
 
 /** The loops database's worker program: `fyd --check` starts it, and a compiled binary embeds it beside the entry. */
 const LOOPS_DB_WORKER_URL = new URL('./worker/loops-db.worker.ts', import.meta.url);
 
 /**
- * Loops (daemon half, L1): the definition side. It holds the `loops.sqlite` rows on a worker thread (the main thread posts and
- * decodes; it keeps nothing that grows), keeps each loop's row in step with its file (`Reconciler`) and answers the `fy loop`
- * verbs, and (E10) drives a make task's rounds: `lib/rounds/`. The start gate it asks (`halt` row first, then the two files'
- * standing) is `Reconciler.startGate`.
+ * The daemon half. It holds the `loops.sqlite` rows on a worker thread (the main thread posts and decodes; it keeps nothing that
+ * grows) and runs the WATCHES. The loops half (the loop files, the round runner, their routes) is built only when the `rounds` plugin
+ * asks for it: `lib/rounds-half.ts`.
  *
- * This file is the composition root: it opens the database and calls one builder per feature (`lib/definitions/wiring.ts`,
- * `lib/round-records.ts`, `lib/watch/wiring.ts`, `lib/rounds/wiring.ts`, `lib/items/wiring.ts`, `lib/hooks.ts`).
+ * This file is the composition root: it opens the database and calls one builder per feature (`lib/watch/wiring.ts`,
+ * `lib/items/wiring.ts`, `lib/rounds-half.ts`).
  */
 export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) =>
   implementDaemon(manifest, {
@@ -36,77 +33,67 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
       // A damaged file is told once, here; every call after it answers `damaged` through the lazy handle.
       opening.catch((error: unknown) => kernel.log.error('loops.sqlite could not be opened', { error: String(error) }));
       const db = lazyDb(opening);
-      const definitions = buildDefinitions({ kernel, db, ferrets: needs.ferrets });
-      const { store, reconciler, nowMs } = definitions;
-      const records = buildRoundRecords({ db, store, ferrets: needs.ferrets, nowMs });
+      const ports = {
+        conversation: () => uses.conversation.current(),
+        placement: () => uses.placement.current(),
+        board: () => uses.board.current(),
+        asks: () => uses.asks.current(),
+      };
 
-      // The owner's items (a watch waiting for him, a stopped loop held for him) are built after the runs they read; a watch change
+      // The owner's items (a watch waiting for him, a stopped loop held for him) are built after the watches they read; a watch change
       // before that only waits for the next 15 s pass.
       let kickItems = (): void => undefined;
       const watches = buildWatches({
+        ...ports,
         kernel,
         db: lazyDb(opening),
         ferrets: needs.ferrets,
-        conversation: () => uses.conversation.current(),
-        placement: () => uses.placement.current(),
         started: task => kernel.events.publish(TaskWorkStarted, { task }),
         changed: () => kickItems(),
         decisions: () => uses.decisions.current(),
-        board: () => uses.board.current(),
-      });
-
-      // E10: the round runner. A plugin that is off answers its port with a throw, so a tick leaves a run where it is.
-      const runner = buildRounds({
-        watch: watches.service,
-        kernel,
-        db,
-        store,
-        rounds: records.rounds,
-        ferrets: needs.ferrets,
-        reconciler,
-        board: () => uses.board.current(),
-        asks: () => uses.asks.current(),
-        pulls: () => uses.pulls.current(),
-        conversation: () => uses.conversation.current(),
-        placement: () => uses.placement.current(),
         runtimes: () => uses.runtimes.current(),
+        pulls: () => uses.pulls.current(),
       });
 
+      let half: RoundsHalf | undefined;
       const ownerItems = buildOwnerItems({
         kernel,
+        asks: ports.asks,
+        conversation: ports.conversation,
         watches: watches.service,
-        runs: runner.runs,
-        board: boardAdapter(() => uses.board.current()),
+        runs: new RunStore(new LoopsStore(db), db),
+        board: boardAdapter(ports.board),
         ferrets: ferretsAdapter(needs.ferrets),
-        asks: () => uses.asks.current(),
-        conversation: () => uses.conversation.current(),
+        loopsOn: () => half !== undefined,
       });
       kickItems = ownerItems.kick;
-      records.service.bindPlaced(runner.placed);
-      buildRunsOn({ kernel, runs: runner.runs, board: () => uses.board.current() });
 
-      const api = createLoopsApi(definitions.service, store, nowMs, runner.judged);
       return {
-        routes: loopRoutes({
-          service: definitions.service,
-          settings: definitions.settings,
-          brake: definitions.brake,
-          runs: async (id, cursor, limit) => await api.runs(id, { cursor, limit }),
-          rounds: records.service,
-          roundRuns: runner.service,
-          detail: runner.detail,
-          watches: watches.service,
-        }),
-        provides: { loops: api },
-        hooks: buildHooks({
-          rounds: records.rounds,
-          ...runner,
-          activeWatches: watches.active,
-          runtimes: async () => await runtimesHere(() => uses.runtimes.current()),
-        }),
+        routes: watchRoutes(watches.service),
+        provides: {
+          half: {
+            start: () =>
+              (half ??= buildRoundsHalf({
+                ...ports,
+                kernel,
+                db,
+                ferrets: needs.ferrets,
+                watch: watches.service,
+                pulls: () => uses.pulls.current(),
+                runtimes: () => uses.runtimes.current(),
+              })),
+          },
+        },
+        hooks: {
+          // The tasks whose watch is active, one that waits for the owner's yes too: such a task is not over (the Board), and its topic is
+          // still in use (Asks reads it before archiving one).
+          'board.course': () => [{ id: 'loops', item: { open: watches.active } }],
+          'topic.activity:loops': { active: watches.active },
+          // The composer's `~` menu (reference.catalog): the machine's loops; empty while the loops half is off.
+          'reference.catalog:~': loopReferenceProvider(() => half?.api),
+        },
         beforeListen: async () => {
           await opening;
-          await reconciler.all();
           ownerItems.kick();
         },
       };

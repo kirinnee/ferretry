@@ -172,11 +172,31 @@ const title = async (): Promise<string> =>
 const count = async (): Promise<string> => (await page.locator('[data-deck-count] .sr-only').innerText()).trim();
 /** The head of the card: the one part that does not scroll, so a pull up or down on it is ours. */
 const HEAD = '[data-deck] .fy-ask-head';
-/** The meta line under the head: a place in the body that is no control. */
-/** The real scrolling body: the "what this is about" text. A sideways swipe from here is the common one. */
-const BODY = '[data-deck] [data-ask-why]';
+/** The real scrolling body: the name of its first card, whatever that card is. A sideways swipe from here is the common one, and it is no control. */
+const BODY = '[data-deck] .fy-ask-sheet h2:visible';
 
 const sleep = (ms: number) => page.waitForTimeout(ms);
+
+/**
+ * A BARE CHAT of a ferret with something waiting opens that ferret's first item by itself (173b). The rows below press the way a finger does,
+ * so they first SEE it open, then leave it with Escape: the chat shows, and stays the chat (it does not open a second time).
+ */
+const leaveTheItemThatOpened = async (): Promise<void> => {
+  const item = page.locator('[data-ask-page]').first();
+  await item.waitFor({ timeout: 15_000 });
+  await page.keyboard.press('Escape');
+  await item.waitFor({ state: 'hidden', timeout: 15_000 });
+  await sleep(3_500);
+  expect(await item.isVisible().catch(() => false), 'it does not open again').toBe(false);
+  expect(new URL(page.url()).pathname, 'the chat of the ferret').toMatch(/\/ferrets\/[^/]+\/chat$/u);
+};
+
+/** ONE MESSAGE BOX: the item's own box stands at the foot of its ferret's chat, under the sheet, never in it. */
+const ITEM_BOX = '[data-chat-foot="here"][data-ask-reply]';
+const itemBox = () =>
+  page.locator(`${ITEM_BOX} textarea, ${ITEM_BOX} [contenteditable="true"], ${ITEM_BOX} [role="textbox"]`).first();
+const typedIn = async (): Promise<string> =>
+  (await itemBox().evaluate(el => (el as HTMLTextAreaElement).value ?? el.textContent ?? '')).trim();
 
 /** Closes the first-run banners ("Connected", "Notifications are off") so a picture shows the deck, not them. */
 const closeBanners = async (): Promise<void> => {
@@ -210,8 +230,13 @@ const closeBanners = async (): Promise<void> => {
   }
 };
 
-/** "Answer quickly" stands as a button in the Inbox's one line. */
-const sortQuickly = async (): Promise<void> => {
+/**
+ * "Answer quickly" stands as a button in the Inbox's one line. The deck takes the list ONCE, when it opens, and a page just loaded may still
+ * show the list this device kept: an item raised a moment ago (`raised`, its title) must stand in the list first, or it waits behind the last card.
+ */
+const sortQuickly = async (raised?: string): Promise<void> => {
+  if (raised !== undefined)
+    await page.locator('.fy-ask-row__title', { hasText: raised }).first().waitFor({ timeout: 30_000 });
   await page.locator('[data-answer-quickly]:visible').click();
 };
 
@@ -404,15 +429,11 @@ test('an item rewritten in the middle of a drag is not put off', async () => {
   await raise('r', 'Fruit for the picnic', opts('Apples', 'Pears', 'Plums'));
   await page.goto(agendaUrl());
   await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
-  await sortQuickly();
+  await sortQuickly('Fruit for the picnic');
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   await sleep(2_000);
   for (let step = 0; step < 8 && (await title()) !== 'Fruit for the picnic'; step += 1) {
-    await drag(
-      '[data-deck] [data-ask-why], [data-deck] [data-agenda-after], [data-deck] [data-agenda-round] p, [data-deck] [data-agenda-round] h2',
-      -200,
-      0,
-    );
+    await drag(BODY, -200, 0);
     await sleep(500);
   }
   expect(await title()).toBe('Fruit for the picnic');
@@ -488,7 +509,7 @@ test('Later works on an agenda round (a choice and a got-it); Undo wakes it; Cha
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await page.goto(agendaUrl());
   await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
-  await sortQuickly();
+  await sortQuickly('The tent is booked');
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   await sleep(2_000);
   for (const [key, name] of [
@@ -497,20 +518,12 @@ test('Later works on an agenda round (a choice and a got-it); Undo wakes it; Cha
   ] as const) {
     for (let step = 0; step < 12 && (await title()) !== name; step += 1) {
       await sleep(700);
-      await drag(
-        '[data-deck] [data-ask-why], [data-deck] [data-agenda-after], [data-deck] [data-agenda-round] p, [data-deck] [data-agenda-round] h2',
-        -200,
-        0,
-      );
+      await drag(BODY, -200, 0);
       await sleep(700);
     }
     expect(await title()).toBe(name);
     await sleep(700);
-    await drag(
-      '[data-deck] [data-ask-why], [data-deck] [data-agenda-after], [data-deck] [data-agenda-round] p, [data-deck] [data-agenda-round] h2',
-      200,
-      0,
-    );
+    await drag(BODY, 200, 0);
     await laterBar().waitFor({ timeout: 10_000 });
     await sleep(1_500);
     expect(
@@ -600,7 +613,7 @@ test('Review on a repository approval (raised as the mcp plugin) opens its page;
   expect((await askOnMachine(title))?.state, 'still open on the machine').toBe('open');
 });
 
-test('A held change offers only Open in Settings, and that opens Settings', async () => {
+test('A held change offers only Decide, and a press on that answers nothing', async () => {
   if (world.raiseAs === undefined) throw new Error('this world has no in-process daemon');
   const title = 'A held change to the machine files';
   await world.raiseAs(
@@ -617,15 +630,69 @@ test('A held change offers only Open in Settings, and that opens Settings', asyn
   await sleep(1_000);
   if (shots !== undefined) await page.screenshot({ path: shots + '/held-change-390.jpg', type: 'jpeg', quality: 80 });
   const buttons = (await page.locator('[data-ask-page] button').allInnerTexts()).map(text => text.trim());
-  expect(buttons).toContain('Open in Settings');
-  // Nothing else on the page answers: the only named buttons are the item's own title and Open in Settings.
-  expect(buttons.filter(text => text !== '' && text !== title)).toEqual(['Open in Settings']);
-  expect((await askOnMachine(title))?.state, 'a held change stays open').toBe('open');
-  await page.getByRole('button', { name: 'Open in Settings' }).click();
-  await page.waitForURL(/settings/u, { timeout: 30_000 });
+  expect(buttons).toContain('Decide');
+  // Nothing else on the page answers: the only named buttons are the item's own title and Decide.
+  expect(buttons.filter(text => text !== '' && text !== title)).toEqual(['Decide']);
+  const before = page.url();
+  // This one is made up, so no request of a real held change stands behind it: the press only asks for it.
+  await page.getByRole('button', { name: 'Decide' }).click();
   await sleep(1_500);
-  if (shots !== undefined) await page.screenshot({ path: shots + '/held-settings-390.jpg', type: 'jpeg', quality: 80 });
-  expect(page.url()).toContain('settings');
+  if (shots !== undefined) await page.screenshot({ path: shots + '/held-decide-390.jpg', type: 'jpeg', quality: 80 });
+  expect(page.url(), 'the page stays').toBe(before);
+  expect((await askOnMachine(title))?.state, 'a held change stays open').toBe('open');
+});
+
+test('Two lines sent within 300 ms are both of the first item, in that order; the item stays and one line leads on', async () => {
+  const PICK = {
+    type: 'choice',
+    options: [
+      { id: 'green', label: 'Green' },
+      { id: 'blue', label: 'Blue' },
+    ],
+    recommended: 'green',
+    why: 'It is the colour of the garden.',
+  };
+  await raiseAgenda('q1', 'Colour of the garden door', PICK);
+  await raiseAgenda('q2', 'Oil for the old gate', PICK);
+  await (await inboxRow('Colour of the garden door')).click();
+  const words = page
+    .locator(
+      '[data-ask-page] [data-ask-reply] textarea, [data-ask-page] [data-ask-reply] [contenteditable="true"], [data-ask-page] [data-ask-reply] [role="textbox"]',
+    )
+    .first();
+  await words.waitFor({ timeout: 30_000 });
+  await sleep(1_500);
+  await words.click();
+  await page.keyboard.insertText('Green, please.');
+  const arrow = page.locator(ARROW).first();
+  await arrow.click();
+  const sent = Date.now();
+  await page.keyboard.insertText('And the frame too.');
+  await arrow.click();
+  const gap = Date.now() - sent;
+  await page.locator('[data-ask-onward]').waitFor({ timeout: 15_000 });
+  await sleep(1_500);
+  if (shots !== undefined) await page.screenshot({ path: shots + '/two-lines-390.jpg', type: 'jpeg', quality: 80 });
+  const left = await words.evaluate(el => (el as HTMLTextAreaElement).value ?? el.textContent ?? '');
+  expect(left.trim(), `both lines left the box (${String(gap)} ms apart)`).toBe('');
+  expect(await page.locator('[data-ask-page]').innerText()).toContain('Colour of the garden door');
+  // The first is the item's answer, the second a line of its own on the same item: whole, and with nothing of the first in it.
+  const answered = (await world.adminCall('GET', `/v1/agendas/${ids.q1}`)).text;
+  expect(answered, answered.slice(-900)).toContain('Green, please.');
+  expect(answered).not.toContain('Green, please.\\n\\nAnd the frame too.');
+  const lines = JSON.parse((await world.adminCall('GET', `/v1/agenda/asks/${ids.q1}/messages`)).text) as {
+    readonly rows: readonly { readonly text: string }[];
+  };
+  expect(
+    lines.rows.map(each => each.text).filter(text => text.includes('And the frame')),
+    JSON.stringify(lines).slice(0, 900),
+  ).toEqual(['And the frame too.']);
+  expect((await askOnMachine('Oil for the old gate'))?.state, 'the other item was not answered').toBe('open');
+  await page.locator('[data-ask-onward]').click();
+  await sleep(1_500);
+  expect(await page.locator('.fy-ask-head__words').first().innerText(), 'the line led on').not.toBe(
+    'Colour of the garden door',
+  );
 });
 
 const formAction = {
@@ -1070,6 +1137,7 @@ test('An item over the chat stands over the chat column only; its unsent words s
   await page.goto(`${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/ferrets/${TALK_FERRET}/chat`);
   await page.locator('[data-composer-send]').first().waitFor({ timeout: 90_000 });
   await sleep(1_500);
+  await leaveTheItemThatOpened();
   await closeBanners();
   await page.locator('[aria-controls^="fy-ferret-side"]').first().click();
   await page.locator('.fy-ferret-side').first().waitFor({ timeout: 30_000 });
@@ -1113,16 +1181,9 @@ test('An item over the chat stands over the chat column only; its unsent words s
   expect(before.sideReachable, "the middle of the side panel is the panel's own").toBe(true);
   expect(before.modal, 'not modal beside a side panel').toBeNull();
   // Unsent words in the item's own box.
-  const words = page
-    .locator(
-      '[data-ask-page] [data-ask-reply] textarea, [data-ask-page] [data-ask-reply] [contenteditable="true"], [data-ask-page] [data-ask-reply] [role="textbox"]',
-    )
-    .first();
-  await words.click();
+  await itemBox().click();
   await page.keyboard.type(OWN_WORDS);
-  const typed = async () =>
-    (await words.evaluate(el => (el as HTMLTextAreaElement).value ?? el.textContent ?? '')).trim();
-  expect(await typed(), 'the words are in the box').toContain(OWN_WORDS);
+  expect(await typedIn(), 'the words are in the box').toContain(OWN_WORDS);
   // A press inside the side panel does not close the item.
   const side = before.side;
   if (side !== null) await page.mouse.click(side.x + side.w / 2, 400);
@@ -1142,12 +1203,13 @@ test('An item over the chat stands over the chat column only; its unsent words s
   console.log('OVL item back to size:', JSON.stringify(back));
   expect(back.sheet, 'back to size shows it again').toBe('visible');
   expect(Math.abs((back.panel?.r ?? 0) - (back.chat?.r ?? 1)), 'in the chat column again').toBeLessThanOrEqual(1);
-  expect(await typed(), 'the unsent words are still in the item box').toContain(OWN_WORDS);
+  expect(await typedIn(), 'the unsent words are still in the item box').toContain(OWN_WORDS);
 });
 
-// PHONE: an item opened over a ferret's chat covers the whole page and is modal, as before (no side panel on a phone, so no chat column to stand over).
+// PHONE: over its own ferret's chat the item leaves two things in sight: the chat's head, where a press only closes it, and the ONE message box, which is
+// in use. So it is not modal; Tab goes through the item and that box, never into the head. With no chat of its ferret under it, it is the whole page, modal.
 // The way a finger goes: the agenda number under the box opens the LIST that grows out of the box's foot; a press on an item opens the sheet.
-test('On a phone an item opened over the chat covers the whole page and is modal, as before', async () => {
+test('On a phone an item over its own chat leaves only itself and the message box in reach; with no such chat under it, it is modal', async () => {
   await raise(
     'ph',
     'Which road for the Friday delivery van',
@@ -1158,6 +1220,7 @@ test('On a phone an item opened over the chat covers the whole page and is modal
   await page.goto(`${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/ferrets/${TALK_FERRET}/chat`);
   await page.locator('[data-composer-send]').first().waitFor({ timeout: 90_000 });
   await sleep(1_500);
+  await leaveTheItemThatOpened();
   await closeBanners();
   await page.locator('.fy-agenda-number').first().click();
   // With ONE open item of this ferret the number opens that item at once; with more it opens the list first and the row opens it.
@@ -1166,15 +1229,46 @@ test('On a phone an item opened over the chat covers the whole page and is modal
   if (await row.isVisible()) await row.click();
   await page.locator('[data-overlay-screen]').first().waitFor({ timeout: 30_000 });
   await sleep(800);
-  const o = await page.evaluate(() => {
-    const b = document.querySelector('.fy-overlay__panel')?.getBoundingClientRect();
-    return {
-      w: Math.round(b?.width ?? 0),
-      modal: document.querySelector('.fy-overlay__panel')?.getAttribute('aria-modal') ?? null,
-      vw: window.innerWidth,
-    };
-  });
+  const look = () =>
+    page.evaluate(() => {
+      const b = document.querySelector('.fy-overlay__panel')?.getBoundingClientRect();
+      return {
+        w: Math.round(b?.width ?? 0),
+        modal: document.querySelector('.fy-overlay__panel')?.getAttribute('aria-modal') ?? null,
+        vw: window.innerWidth,
+      };
+    });
+  const o = await look();
   console.log('OVL phone item:', JSON.stringify(o));
-  expect(o.modal, 'modal on a phone').toBe('true');
+  expect(o.modal, 'the box under it is in use, so nothing says that the rest cannot be reached').toBeNull();
   expect(o.w, 'the sheet takes the whole width').toBeGreaterThanOrEqual(o.vw - 1);
+  const been = new Set<string>();
+  for (let step = 0; step < 80; step += 1) {
+    await page.keyboard.press('Tab');
+    been.add(
+      await page.evaluate(() => {
+        const at = document.activeElement;
+        if (at === null || at === document.body) return 'nothing';
+        if (at.closest('.fy-overlay__panel') !== null) return 'item';
+        if (at.closest('[data-chat-foot="here"]') !== null) return 'box';
+        return at.closest('[data-chat-menu], [data-ferret-header], [data-phone-tab-row], .fy-chat-log') === null
+          ? 'elsewhere'
+          : 'chat behind';
+      }),
+    );
+  }
+  console.log('OVL phone Tab:', JSON.stringify([...been]));
+  expect(been.has('item'), 'Tab goes through the item').toBe(true);
+  expect(been.has('box'), 'and through its message box').toBe(true);
+  expect(been.has('chat behind'), 'never into the chat behind them').toBe(false);
+  await itemBox().click();
+  await page.keyboard.type(OWN_WORDS);
+  expect(await typedIn(), 'the box takes words').toContain(OWN_WORDS);
+  // The same item from the Agenda, opened cold: no chat of its ferret lies under it.
+  await page.goto(`${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda`);
+  await row.waitFor({ timeout: 60_000 });
+  await row.click();
+  await page.locator('[data-ask-page]').first().waitFor({ timeout: 30_000 });
+  await sleep(800);
+  expect((await look()).modal, 'the whole page is the item: modal').toBe('true');
 });

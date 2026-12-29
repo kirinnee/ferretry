@@ -6,6 +6,8 @@ import { AskIdSchema, RaiseKeySchema, type AskId } from './ids.ts';
 import { type RequestRead, RequestInputSchema } from './requests.ts';
 import { requireOwner } from './authority.ts';
 import type { ItemPage } from './item-page.ts';
+import type { HungAct } from './hung.ts';
+import type { ShownRequest } from './request-end.ts';
 import { UNSTORABLE_TEXT_MESSAGE, storableText } from './text.ts';
 import {
   type AnswerInput,
@@ -65,6 +67,9 @@ export const TopicTabSchema = z.strictObject({
 });
 export type TopicTab = z.infer<typeof TopicTabSchema>;
 
+/** The longest goal of a topic. */
+export const MAX_TOPIC_GOAL = 200;
+
 export const TopicPinSchema = z.strictObject({
   id: z.string().regex(SLUG, 'a pin id is lowercase letters, digits and - (up to 40)'),
   text: oneLine(200),
@@ -74,6 +79,17 @@ export const TopicPinSchema = z.strictObject({
 export const TopicBodySchema = z
   .strictObject({
     title: oneLine(MAX_TITLE),
+    /**
+     * What the topic is for, in one line; none is fine. A whole write that leaves it out KEEPS the stored one (a file written before the field
+     * was there cannot erase it), and an empty one takes it away.
+     */
+    goal: z
+      .string()
+      .trim()
+      .max(MAX_TOPIC_GOAL)
+      .regex(/^[^\r\n]*$/u, 'one line')
+      .refine(storableText, UNSTORABLE_TEXT_MESSAGE)
+      .optional(),
     premise: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
     context: z.string().max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE).default(''),
     tabs: z.array(TopicTabSchema).max(MAX_TOPIC_TABS),
@@ -303,6 +319,25 @@ export const AgendaReplyInputSchema = z.strictObject({
 export type AgendaReplyInput = z.infer<typeof AgendaReplyInputSchema>;
 
 /**
+ * ONE MORE LINE of the owner on an item they answered a moment ago, at the same door as the answer. It is no answer (the item is closed by then, and
+ * no round is named): it follows the answer to the item's ferret, on the same road, so the two arrive in the order they were written.
+ */
+export const AgendaMoreSchema = z.strictObject({ more: beside });
+export type AgendaMore = z.infer<typeof AgendaMoreSchema>;
+
+/** What the answer door takes: a reply, or one more line. Told apart by the line's own key, so a wrong reply is refused with the reply's own words. */
+export const AgendaAnswerBodySchema: z.ZodType<AgendaReplyInput | AgendaMore> = z
+  .custom<unknown>()
+  .transform((value, context) => {
+    const line = typeof value === 'object' && value !== null && 'more' in value;
+    const parsed = line ? AgendaMoreSchema.safeParse(value) : AgendaReplyInputSchema.safeParse(value);
+    if (parsed.success) return parsed.data;
+    for (const issue of parsed.error.issues)
+      context.addIssue({ code: 'custom', message: issue.message, path: [...issue.path] });
+    return z.NEVER;
+  });
+
+/**
  * What a fixed daemon part raises when work has stopped and only the owner can unblock it (Warden, the board, logins, detected prompts,
  * held changes, health checks): the agenda AND its Request fields in one call, on `topic` or, with none, on no
  * topic. One per problem: a raise with a problem key an open Request already holds joins it.
@@ -430,7 +465,9 @@ export interface TopicRead {
   readonly previous?: PreviousVersion;
   readonly state: 'open' | 'archived';
   readonly lead?: string;
-  readonly topic: TopicBody;
+  /** What the topic is for. It stands BESIDE `topic`: an app of before reads `topic` strictly and would refuse the whole read for a key it does not know. */
+  readonly goal?: string;
+  readonly topic: Omit<TopicBody, 'goal'>;
   /** Its agendas, the open ones first (newest first), then the closed ones: "open agendas on top, then the tabs". */
   readonly agendas: readonly AgendaSummary[];
   /** When the topic last changed: the newest of its own write and the last change of any agenda listed (a rewrite, a new round, an answer). */
@@ -504,15 +541,35 @@ export interface AgendaRead {
   readonly request?: RequestRead;
   /** The item's own page (type, parts left out, steps and his ticks), when the agenda was written as an item; absent on every other agenda. Beside `agenda`, never inside it. */
   readonly page?: ItemPage;
+  /** The acts on the item (`hung.ts`): the ones that wait first, then the ones that are over. Absent: none ever stood on it. */
+  readonly hung?: readonly HungAct[];
+  /** There are more acts than came. */
+  readonly hungMore?: true;
+  /** The Requests the item shows (`from-request`), in its own order: their numbers and how they stand, never their words. Absent: it shows none. */
+  readonly requests?: readonly ShownRequest[];
+  /** It is an act itself, and this is the item it stands on. */
+  readonly on?: AskId;
+  /**
+   * It is an act itself, and it rests, also where it stands alone now: a yes is refused until its button is shown (`POST /v1/agendas/:id/show-button`), so a page
+   * draws that in its place.
+   */
+  readonly rests?: true;
   /** Once it is closed (answered, dismissed or archived afterwards): a real answer, or a dismissal that carries none. */
   readonly closedAs?: AgendaClosedAs;
+  /** How many entries its talk has (`GET /v1/agendas/:id/talk`): the number on "History". Absent: nothing was said before. */
+  readonly talk?: number;
+  /** The answers of the current round that take the owner's typed words along, said by the part of the program that asks. Absent: it says of none. */
+  readonly wordsWith?: readonly string[];
+  /** Whether it may be answered in a chat, by the rule its reply is taken by (`answeredInChat`): said on a read over the MCP server only. */
+  readonly answeredInChat?: boolean;
 }
 
 /** The body of the version a topic's last whole write replaced. `of` is the etag of the version it precedes (the one the reader holds). */
 export interface TopicPreviousRead extends PreviousVersion {
   readonly id: AskId;
   readonly of: string;
-  readonly topic: TopicBody;
+  readonly goal?: string;
+  readonly topic: Omit<TopicBody, 'goal'>;
 }
 
 /** The body of the version an agenda's last whole write replaced (its rounds as they stood, replies stamped). */

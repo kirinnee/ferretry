@@ -19,8 +19,8 @@ describe('logins contract', () => {
     expect((await loginsConformance(() => fakeLogins([sampleLogin('work')]))).ok).toBe(true);
   });
 
-  test('the manifest declares seventeen routes (thirteen reads and sign-ins, two reviewed change routes, the two token-login routes) under /v1/logins or /v1/models, the five login keys and the two machine.credentials keys (antigravity, kiro)', () => {
-    expect(manifest.actions.routes).toHaveLength(17);
+  test('the manifest declares nineteen routes (fourteen reads and sign-ins, three reviewed change routes (stage, apply, give back), the two token-login routes) under /v1/logins or /v1/models, the five login keys and the two machine.credentials keys (antigravity, kiro)', () => {
+    expect(manifest.actions.routes).toHaveLength(19);
     expect(
       manifest.actions.routes.every(
         declared => declared.path.startsWith('/v1/logins') || declared.path.startsWith('/v1/models'),
@@ -35,6 +35,17 @@ describe('logins contract', () => {
         'machine.credentials:kiro',
       ],
     );
+  });
+
+  test('giving a staged change back is a narrowing person act: the grant and the device are asked, never a passkey', () => {
+    const declared = route('DELETE /v1/logins/changes/:changeId');
+    expect(declared?.caller).toBe('person');
+    expect(declared?.capability?.narrowing).toBe(true);
+    expect(String(declared?.capability?.capability)).toBe('fleet');
+    expect(declared?.capability?.axis).toBe('configure');
+    expect(declared?.noStore).toBe(true);
+    expect(declared?.unlockExempt).toBeUndefined();
+    expect(declared?.audit).not.toHaveProperty('skip');
   });
 
   test('both token-login routes are person acts on fleet/configure, never stored, and audited', () => {

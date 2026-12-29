@@ -61,23 +61,54 @@ Those are dead on arrival. The renderer creates the link itself, and it only tru
 transform produced — a reference-shaped URL written by hand renders as inert text on purpose. That
 rule exists so a model cannot fabricate a destination by writing one.
 
+### The one Markdown link that opens something here: another page of the same document
+
+A document of several pages (a task's design) is a folder of Markdown files, and its pages name each other the way files do:
+
+```text
+How we know that is on [Rain](rain.md#how-we-know).
+```
+
+This is **not a reference** and it proves nothing about the machine. The document on screen holds the list of its own pages, and it
+alone says what such a link stands for (`ReferenceSurface.pageLink`): it opens that page in the same view, at the heading.
+
+- **What counts:** `rain.md`, `./rain.md` or `rain.dh.md`, with `#heading` or without, when this document has a page `rain`.
+- **Everything else stays its words:** a path that leaves the folder (`../rain.md`, `other/rain.md`, `/rain.md`), a page that is not there,
+  a page of another task's design, a place of this app, and every scheme but the outside web's. `https://…/rain.md` is the ordinary outside
+  link it is everywhere.
+- **A chat lends no such door**, so the same text in a message has no link. From a chat a page is named by a reference, never by a path.
+
 ## 2. The direct authored forms
 
-| Form                      | Means                   | Example                        | Notes                                                                                                                                                        |
-| ------------------------- | ----------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `:name`                   | An agent's session      | `:zelda`                       | Case-insensitive, 1–32 chars, letters/digits/`-`                                                                                                             |
-| `@path`                   | A file                  | `@src/api.ts`, `@./README.md`  | Session-relative, `./`-relative, or absolute inside the cwd                                                                                                  |
-| `@path:line`              | A file at one line      | `@src/api.ts:120`              | 1-based                                                                                                                                                      |
-| `@path:line-end`          | A file line range       | `@src/api.ts:120-140`          | Inclusive; `end` must be ≥ `line`                                                                                                                            |
-| `&ID`                     | A task                  | `&F12`, `&B7`, `&I3`, `&C1`    | Case-insensitive prefix, up to 9 digits; machine-wide                                                                                                        |
-| `^AN`                     | An agenda item          | `^A3`                          | Always `A` + a positive number; machine-wide (an ask's id is unique on its machine)                                                                          |
-| `#TN`                     | A topic                 | `#T12`                         | Always `T` + a positive number; machine-wide; the number is the one it is kept under (`#T12` is `A12`)                                                       |
-| `~LN`                     | A loop                  | `~L12`                         | Always `L` + a positive number; machine-wide; inert until Loops proves it                                                                                    |
-| `+handle`                 | A project               | `+ferretry`                    | Lower-case `a-z0-9-`, starts with a letter, ≤64; case-insensitive to read, lower-case when written; machine-wide; a renamed project's old handle still reads |
-| `/name` or `$name`        | A skill                 | `/summary`, `$summary`         | **Lowercase only**; both sigils mean the same skill                                                                                                          |
-| `%terminal:<key>`         | A live terminal         | `%terminal:dev`                | The terminal's name, or the daemon's id; session-scoped                                                                                                      |
-| `%browser:<key>`          | A live browser page     | `%browser:app`                 | The page's name, or the worker's page id; session-scoped                                                                                                     |
-| `%attachment:<id>/<name>` | A file sent in the chat | `%attachment:att_1f…/spec.pdf` | The folder and name it was delivered under; session-scoped; proved by this chat's own list of stored files                                                   |
+| Form                            | Means                   | Example                        | Notes                                                                                                                                                        |
+| ------------------------------- | ----------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `:name`                         | An agent's session      | `:zelda`                       | Case-insensitive, 1–32 chars, letters/digits/`-`                                                                                                             |
+| `@path`                         | A file                  | `@src/api.ts`, `@./README.md`  | Session-relative, `./`-relative, or absolute inside the cwd                                                                                                  |
+| `@path:line`                    | A file at one line      | `@src/api.ts:120`              | 1-based                                                                                                                                                      |
+| `@path:line-end`                | A file line range       | `@src/api.ts:120-140`          | Inclusive; `end` must be ≥ `line`                                                                                                                            |
+| `&ID`                           | A task                  | `&F12`, `&B7`, `&I3`, `&C1`    | Case-insensitive prefix, up to 9 digits; machine-wide                                                                                                        |
+| `^AN`                           | An agenda item          | `^A3`                          | Always `A` + a positive number; machine-wide (an ask's id is unique on its machine)                                                                          |
+| `#TN`                           | A topic                 | `#T12`                         | Always `T` + a positive number; machine-wide; the number is the one it is kept under (`#T12` is `A12`)                                                       |
+| `~LN`                           | A loop                  | `~L12`                         | Always `L` + a positive number; machine-wide; plain text where Loops is off                                                                                  |
+| `+handle`                       | A project               | `+ferretry`                    | Lower-case `a-z0-9-`, starts with a letter, ≤64; case-insensitive to read, lower-case when written; machine-wide; a renamed project's old handle still reads |
+| `/name` or `$name`              | A skill                 | `/summary`, `$summary`         | **Lowercase only**; both sigils mean the same skill                                                                                                          |
+| `%terminal:<key>`               | A live terminal         | `%terminal:dev`                | The terminal's name, or the daemon's id; session-scoped                                                                                                      |
+| `%browser:<key>`                | A live browser page     | `%browser:app`                 | The page's name, or the worker's page id; session-scoped                                                                                                     |
+| `%phone:<key>`                  | A phone on a worker     | `%phone:pixel-8`               | The phone's name as a word, or its id; opens beside this ferret's chat                                                                                       |
+| `%attachment:<id>/<name>`       | A file sent in the chat | `%attachment:att_1f…/spec.pdf` | The folder and name it was delivered under; session-scoped; proved by this chat's own list of stored files                                                   |
+| `%pull:<owner>/<repo>#<number>` | A GitHub pull request   | `%pull:octo/demo#7`            | github.com only; a place in it may follow, see below                                                                                                         |
+
+**A pull request can be named down to its lines:** `%pull:octo/demo#7:src/a.ts` is a file of it, `:src/a.ts:10-12` lines of the new side and
+`:src/a.ts:L10-12` lines of the OLD side (GitHub's own `L`). The file is written as an `@file` is, so a name with a space or a bracket
+cannot be; the reference then stops at the number and the words after it say the file. It names the world's pull request, not this session's,
+so no daemon travels with it. It is **inert until proved**: Pulls proves it for a repository of the project the text stands in that a connected
+account can read, the same rule as a link to GitHub. The number itself is not looked up, so drawing one asks GitHub nothing. Any other repository stays plain text.
+`octo/demo#7` alone is no reference: only the sign makes it one.
+
+**`%merge:octo/demo#7` is a merge box: the person merges on it.** Alone in a paragraph of a ferret's own message or its own agenda item, Pull requests draws
+it: title, branches, files, checks and the button, everything read from GitHub by the daemon and nothing worded by the ferret. Anywhere else (in a
+sentence, a quote, a list, a table, a tab, a fence, code, a file, a page, a comment of a stranger) it is what `%pull:octo/demo#7` is, and it never
+names a file. A surface draws merge boxes only when it says that a text is the ferret's own (`mergeCards`); a text still arriving draws none.
 
 Both skill sigils are accepted because the harnesses differ: Claude invokes a skill as `/name` and
 Codex as `$name`. Whichever you type is what the reader keeps seeing — a reference is never rewritten
@@ -131,6 +162,14 @@ named (`listed-proof.ts`). **GAPs:** a file another device sent is listed after 
 back), not at once; the list has icons and no thumbnails; `@` does not yet complete a file by part of its name (the +
 menu's list does).
 
+### A phone is named by its name
+
+`%phone:pixel-8` is the phone a linked worker lists as "Pixel 8": its name in small letters, everything else a dash. Where two phones share a name each is
+written by its id (`%phone:emulator-5554`), and a key two phones answer to names neither (`phoneOfKey`, `packages/plugins/devices/contract/phone-key.ts`).
+The phones are this machine's, the tab they open in is the ferret's. A phone is listed only while it runs, so one that is not listed is **plain text, never
+struck through**: it may be back in a minute. Nobody announces a phone that comes or goes, so the list is read once for a text that names one, when the
+connection comes back, and again at the press. A ferret has no command for phones yet: the sign is for what people and ferrets write to each other.
+
 ### The attention sigil is `^`, and `!A3` is no reference
 
 An agenda item is `^AN`. The first spelling was `!AN`, but a line that starts with `!` is a **shell
@@ -176,18 +215,17 @@ boundary characters as every other kind, so `cd ~/L12` and `a~L12` stay prose.
 
 - **Machine-wide**, like `&task`: a loop id is minted by one counter on its machine, so no session or daemon travels in the
   envelope. A run is `L12:r7`; it is an id, not a reference form, and is cited as `~L12`.
-- **Inert until proved.** The grammar parses `~L12` and gives it an envelope, identity and title, but `ReferenceResolvers.loop`
-  is supplied by nobody until the Loops plugin lands, so every surface renders the token as plain text. A proved loop has no
-  opener yet either (§8 step 4): the Loops screens add `onLoopOpen`.
+- **Proved by Loops** (`packages/plugins/rounds`, which starts off): one read of the loop by its id. Where Loops is off nobody proves it,
+  so the token is plain text. A loop that still waits for the person's yes is not there either: its token becomes a link when the text is
+  drawn again after the yes, not at the moment of it.
 - **No picker.** `~` is not in `DIRECT_REFERENCE_SIGILS` yet; the composer offers it when the Loops screens exist.
 - `^A` is an agenda item, **machine-wide** like `&task`: an ask's id is minted by one counter on its machine (`core/asks/contract/v2/ids.ts`), so `^A702` in a sub-ferret's chat names the lead's ask whoever raised it. Never another MACHINE's.
 
 ### What is NOT a reference
 
-- `#F12`, `!A3` and `?A3` — the older sigils. Gone as output; use `&F12` and `^A3`. The CLI still
-  accepts `#F12` as input for one release, and nothing prints it.
+- `#F12`, `!A3` and `?A3` — the older sigils. Plain words everywhere; use `&F12` and `^A3`.
 - A bare path (`src/api.ts`) — a path is only a reference with `@` in front of it.
-- `@@`, `@@@`, `@@@@` — those are composer **triggers** (section 5), not authored syntax.
+- `@@` to `@@@@@@@` — those are composer **triggers** (section 5), not authored syntax.
 - `/plugin:skill`, `$apps/web:deploy` — a harness may accept these invocation forms; the reference
   grammar does not, because `:` and `/` are its own token boundaries.
 - `$HOME`, `$PATH` — skill names are lowercase, so a shell variable is never read as a skill.
@@ -211,22 +249,60 @@ This works in prose and inside code. In prose Markdown eats the backslash, exact
 everywhere else; inside code the backslash is part of the code and keeps rendering, because code is
 never rewritten.
 
-## 4. What each click opens
+## 4. What a reference looks like, and what each click opens
+
+**A proved reference has an icon before it**, in every text it is a link in. One table says which
+(`packages/app/src/references/reference-kinds.ts`) and one component draws it for both readers
+(`packages/app/src/references/reference-link.tsx`), so one thing never has two icons. The same table holds the `@` ladder (section 5): a `step` (1 to 7) and the word of the `many` for each kind that is on it, and the
+ladder's icon row, routing, footer hint and this document's matrix all read those two columns — there is no second list of rungs.
+
+| Kind                | Icon               | Drawn          | Written                    |
+| ------------------- | ------------------ | -------------- | -------------------------- |
+| A ferret            | a paw              | `:zelda`       | `:zelda`                   |
+| A file              | a sheet            | `@src/a.ts:12` | `@src/a.ts:12`             |
+| A task              | a ticked box       | `&F12`         | `&F12`                     |
+| An agenda item      | an inbox           | `^A3`          | `^A3`                      |
+| A topic             | layers             | `#T12`         | `#T12`                     |
+| A loop              | two turning arrows | `~L4`          | `~L4`                      |
+| A project           | a folder           | `+harbour`     | `+harbour`                 |
+| A skill             | a wand             | `/summary`     | `/summary`                 |
+| A pull request      | GitHub's branches  | `demo#7`       | `%pull:octo/demo#7`        |
+| A terminal          | a prompt           | `dev`          | `%terminal:dev`            |
+| A browser page      | a globe            | `shop`         | `%browser:shop`            |
+| A phone             | a phone            | `pixel-8`      | `%phone:pixel-8`           |
+| A file sent in chat | a paper clip       | `prices.pdf`   | `%attachment:…/prices.pdf` |
+
+- **The icon says the kind**, so a terminal, a page, a phone and a pull request show only their name. The rest of the token stays in the page's text at no
+  size: what is copied, quoted and searched is the token as it was written (a sent file's is its name). A screen reader hears "terminal dev".
+- **One colour**, the link's. The icon is as high as the letters, makes no line higher, and never stands alone at a line's end: a short name stays
+  with it whole, a path at least to its first folder.
+- **In code there is no icon** and nothing is left out: code shows its letters (section 7). A token that is not proved has none either.
+- **In a text that a person approves** (`AddressesStay`) every letter of the token stays in sight; the icon only says its kind.
+- **While it is typed** the message box keeps the token's letters, because what stands there is what is sent; the chips over the box have the icon.
+
+What a press opens:
 
 | Reference    | Click opens                                                                                                       |
 | ------------ | ----------------------------------------------------------------------------------------------------------------- |
 | `:agent`     | That agent's session, **on the daemon the reference was proved against**                                          |
 | `@file`      | A file tab in the session workspace, scrolled to the referenced line or range                                     |
-| `&task`      | The task detail on **this machine's board** (`/d/<daemon>/board/<id>`), in a chat too                             |
+| `&task`      | That task as a tab beside the chat; on a phone, or with no chat on screen, its own page (`/d/<daemon>/task/<id>`) |
 | `^attention` | That item's own page under a ferret's conversation, whatever its state (`/d/<daemon>/agenda/<ferret>/<ask>`)      |
 | `#topic`     | That topic in the Topics tab beside the chat; with no such chat, the chat of its own ferret with that topic open  |
-| `~loop`      | Nothing yet: a proved loop has no opener until the Loops screens add one                                          |
+| `~loop`      | That loop as a tab beside the chat; on a phone, or with no chat on screen, its own page (`/d/<daemon>/loop/<id>`) |
+| `%pull:`     | That pull request in a tab beside the chat, at the file and lines it names; with no such chat, its whole page     |
 | `+project`   | That project's page **on the machine it was proved on** (`/d/<daemon>/projects/<id>`), archived or not            |
 | `/skill`     | The Skills tab of this ferret's workspace (the catalog is read again first; a skill that went away opens nothing) |
 | `%terminal:` | That exact terminal instance's workspace tab, opened if it is not open                                            |
 | `%browser:`  | That page's workspace tab, opened if it is not open, with the page in view                                        |
+| `%phone:`    | That phone's tab beside the chat; the phone is opened there first when it is not open                             |
 
 **The line travels the whole way.** A proved `@file:40` or `@file:40-60` is handed to `ferrets.file-open` as `open(ferretId, path, { line, endLine? })` (`openReferencedFile`, one opener for the chat and an agenda item), through the open request to the Files tab's `selectionFromReference`, which marks the lines and scrolls them into view (a Markdown file shows its numbered source while lines are selected; the clear-line button is the way back to the formatted view). The third argument is optional both ways: an older provider ignores it and opens the file at the top, an older caller sends none. `?file=<path>&line=<n>&endLine=<m>` in an address does the same. A file that is being edited keeps its editor and its text: the lines are remembered and marked when the edit ends.
+
+**The lines of a `%pull:` too.** A press opens the pull request's Files, unfolds the file, draws it as far as the lines, brings them to the middle and marks them for a few seconds; what comes in
+later above them does not push them away, and a person who scrolls is left alone. An unchanged line named by its old number is found under its new one. Lines, or a file, that the change does not
+hold any more are said in words at that file (or over the files), at once. A press on a quote takes the quoted words along, in memory only: where the lines hold none of them, a sentence
+under them says so. A person's own message, whose words are shown as they were typed, has the same links as every other: its line breaks and marks stay, its signs lead somewhere.
 
 The `^attention` reference kind keeps its name in the grammar and in the proof table below; it points at the
 agenda (renamed in a later release).
@@ -244,23 +320,29 @@ new tab.
 Triggers are how a picker is opened. They are not authored syntax: what the picker inserts is always
 one of the tokens in section 2.
 
-| Trigger | Menu                | Inserts                             |
-| ------- | ------------------- | ----------------------------------- |
-| `@`     | Files               | `@path`                             |
-| `@@`    | Fleet agents        | `:name`                             |
-| `@@@`   | The agenda          | `^AN`                               |
-| `@@@@`  | Tasks               | `&FN`                               |
-| `:`     | Fleet agents        | `:name`                             |
-| `^`     | The agenda          | `^AN`                               |
-| `&`     | Tasks               | `&FN`                               |
-| `$`     | Skills              | `/name` on Claude, `$name` on Codex |
-| `/`     | Commands and skills | `/name` on Claude, `$name` on Codex |
-| `%`     | Live surfaces       | `%terminal:<key>`                   |
-| `+`     | Projects            | `+handle`                           |
+| Trigger   | Menu                                    | Inserts                                             |
+| --------- | --------------------------------------- | --------------------------------------------------- |
+| `@`       | Files                                   | `@path`                                             |
+| `@@`      | Fleet agents                            | `:name`                                             |
+| `@@@`     | The agenda                              | `^AN`                                               |
+| `@@@@`    | Tasks                                   | `&FN`                                               |
+| `@@@@@`   | Topics                                  | `#T12`                                              |
+| `@@@@@@`  | Projects                                | `+handle`                                           |
+| `@@@@@@@` | Open here (terminals, pages and phones) | `%terminal:<key>`, `%browser:<key>`, `%phone:<key>` |
+| `:`       | Fleet agents                            | `:name`                                             |
+| `^`       | The agenda                              | `^AN`                                               |
+| `&`       | Tasks                                   | `&FN`                                               |
+| `$`       | Skills                                  | `/name` on Claude, `$name` on Codex                 |
+| `/`       | Commands and skills                     | `/name` on Claude, `$name` on Codex                 |
+| `%`       | Open here                               | `%terminal:<key>`, `%browser:<key>`, `%phone:<key>` |
+| `+`       | Projects                                | `+handle`                                           |
+| `#`       | Topics                                  | `#T12`                                              |
+| `~`       | Loops                                   | `~L4`                                               |
 
-Every family is reachable two ways, and both ways read one source. The repeated-`@` ladder is the
-DISCOVERABLE one — a single sigil, repeated, teaches four families from a legend — and the direct
-sigil is what you use once you know, because it is the first character of the token itself.
+Every family but loops is reachable two ways, and both ways read one source. The repeated-`@` ladder is the
+DISCOVERABLE one — a single sigil, repeated, teaches seven families from a row of icons — and the direct
+sign is what you use once you know, because it is the first character of the token itself. Loops (`~`) are the one
+family with its own sign only.
 
 **Tasks have a menu** (owner decision, 2026-10-30, which REVERSES the 2026-10-16 decision that no menu
 offers tasks): `@@@@` is the fourth rung of the ladder and `&` is its direct sigil. Both insert
@@ -272,20 +354,52 @@ The picker inserts what the harness invokes, which is why `$` can insert `/name`
 harness ignores is a broken offer. That is not the same as rewriting an authored reference, which
 never happens.
 
-There is deliberately no fifth `@@@@@` tier: Pins are a top link strip, not a reference tier
-(handover #63), and they are readable composer text rather than a second reference grammar. Template
-libraries are not an `@` tier either, and no build of this app has ever had one.
+### The ladder has seven rungs (owner decision, 2026-12-26)
+
+The owner asked that topics, projects and surfaces get the `@` ladder too — "they are official sigils now" — which REVERSES the earlier
+rule that there is no fifth `@@@@@` tier. The ladder is now `@` files, `@@` ferrets, `@@@` agenda, `@@@@` tasks, `@@@@@` topics,
+`@@@@@@` projects and `@@@@@@@` **Open here**: terminals, pages (browser) and phones in ONE list. **Loops are not on the ladder**; they open
+only by their own sign `~`. The direct signs (`#` topics, `+` projects, `%` surfaces, `~` loops) stay exactly as they are.
+
+- **One table.** The rungs are the `step` and `many` columns of `REFERENCE_KINDS` (section 4); the engine, the icon row, the footer hint and
+  the settings copy read them. Several kinds may share a rung: the "Open here" list takes every `%` kind a catalog provides (terminal,
+  browser and phone read from the table, with no change when the phone catalog is listed by the daemon's contract).
+- **Same sources.** Step 5 reads the `#` catalog and step 6 the `+` catalog, through the same provider as the direct signs, so for one
+  query the two menus list the same rows. Step 7 is the `%` list. The menu opens at `@@@@@`, `@@@@@@` and `@@@@@@@` exactly as `@@` to
+  `@@@@` do: with no word typed, and **with the first row preselected** (the direct signs keep opening with no row chosen).
+- **No eighth rung.** Eight or more `@` in a row is plain text and opens nothing.
+- **"Open suggestions with"** (below): the new rungs follow the ladder rule, as `@@` to `@@@@` do.
+- **Pins are not a rung.** They are a top link strip (handover #63), readable composer text rather than a second reference grammar, and
+  template libraries are not an `@` tier either: no build of this app has ever had one.
+
+### The ladder's row of icons
+
+Every ladder menu (an `@` run, and the menu of any direct sign that has a rung: `:`, `^`, `&`, `#`, `+`, `%`) ends in a **row of seven icon
+buttons**, one per rung, each the kind's icon over the number of `@` that reaches it; the rung being typed has the soft ground. `~` opens no
+row. A press **changes the step and keeps every word typed**: with the caret after `@@@har`, the topics icon rewrites the run to `@@@@@`
+and the menu lists topics matching "har"; on a direct sign it swaps the sign for the run (`#har` → `@@@@@@@har`). The caret and the text
+after it stay. Each icon is a real button, hidden from a screen reader except as that button, with its word as its accessible name and its
+tooltip ("Topics, 5 times @"; "Files, 1 time @"), at least 44 px on a phone, reachable by keyboard; it does not take the arrow keys of the
+list. The footer names the keys only: what one more `@` reaches is the row of icons, so it is not said twice.
 
 `!` opens the agenda and nothing else. It was once a shell-command mode, that was removed on purpose,
 and this is not that decision being reversed: no trigger in this document can run anything.
 
-### `+` is a direct sigil with no ladder rung
+### `+` is a direct sign, and the sixth rung
 
-`+` opens the project menu after one character (`+fer`), by the direct-sigil rules below, and **in every "Open suggestions with" mode** — a project has no `@` rung, so a mode that offered only the ladder would leave projects unfindable. No row is preselected (Enter still sends). A row shows the project's name, its handle and its folder; a renamed project is found by any of its newest four old handles and inserts the current one; an **archived** project is offered only when its handle is typed exactly. The legend that teaches the ladder also names `+ projects`; it is not a tier, and there is still no fifth `@@@@@`.
+`+` opens the project menu after one character (`+fer`), by the direct-sigil rules below, and **in every "Open suggestions with" mode** (it did before it had a rung, and that did not change). No row is preselected (Enter still sends). A row shows the project's name, its handle and its folder; a renamed project is found by any of its newest four old handles and inserts the current one; an **archived** project is offered only when its handle is typed exactly. `@@@@@@` lists the same rows.
+
+### `#` is a direct sign and the fifth rung; `~` has no rung
+
+`#` opens the topics menu and `~` the loops menu, each after one more character that is a letter (`#top`, `~lo`), by the direct-sigil rules below, and **in every "Open suggestions with" mode** — as `+` does. `#` has a rung (`@@@@@` lists the same topics); loops will never have one, so the teaching that goes with the ladder names `~ loops` as the sign that has none. No row is preselected. A topic row shows its title, `#T12` and its state; a loop row its name, `~L4` and its state. The icon and the word of each row are the kind's in the one table (`REFERENCE_KINDS`: topic is layers, loop is repeat). An **archived** topic and a **done** loop are offered only when their number is typed exactly (`#t9`, `~l2`). The topics are the machine's, provided by Agenda; the loops are the machine's, provided by Loops, the ferret's own first. A menu nobody provides is empty, never an error. `#T12` and `~L4` stay what section 2 says; the menus only insert them.
+
+### The Enter rule
+
+**Enter always sends unless the reader chose a row** — the `@` run is the one place a first row is chosen for the reader, because a run of `@` is never prose. So none of these ever opens a menu that could catch Enter: `#5259` or any number after `#` or `~` (a digit never starts a topic or loop word), `+1`, `100%`, `# Title` (a space after the sign), a bare `#`, `~` or `+`, and a sign inside a word (`a#b`, `a~b`, `C++x`). The rule is tested for each of these on a computer and on a phone-width box, and `#` and `~` open with no row selected like every direct sigil.
 
 ### The direct sigils are harder to open than `@`, `/` and `%`
 
-`@`, `/` and `%` are acts nobody performs by accident. `:`, `&`, `!`, `$` and `+` are ordinary prose, so
+`@`, `/` and `%` are acts nobody performs by accident. `:`, `&`, `!`, `$`, `+`, `#` and `~` are ordinary prose, so
 they open only where all three of these hold:
 
 1. **The grammar's own left boundary** (section 2) — so `note:`, `R&D`, `done!` and `US$5` stay
@@ -311,18 +425,46 @@ composition ends: a candidate window and a suggestion list must not fight over t
 
 Settings › Behaviour › **Open suggestions with** is a device-local choice (`suggestionKeys`):
 
-| Choice               | Opens a menu                                                       |
-| -------------------- | ------------------------------------------------------------------ |
-| `@ ladder` (default) | `@` files, `@@` agents, `@@@` agenda items; `:` and `!` stay prose |
-| `Symbols`            | `@` files, `:` agents, `!` agenda items; no `@@` tiers             |
-| `Both`               | every row of the matrix above                                      |
+| Choice               | Opens a menu                                                                                                    |
+| -------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `@ ladder` (default) | `@` files, then `@@` to `@@@@@@@` (ferrets, agenda, tasks, topics, projects, open here); `:` and `!` stay prose |
+| `Symbols`            | `@` files, `:` agents, `!` agenda items; no `@@` to `@@@@@@@` tiers                                             |
+| `Both`               | every row of the matrix above                                                                                   |
 
 A separate switch, `skillSuggestions` (on by default), governs `$` only. `/` and `%` open in every
-mode, so a skill and a live terminal always have a way in.
+mode, so a skill and a live terminal always have a way in; so do `#`, `+` and `~`, which no mode takes away.
 
 **A key that opens no menu suppresses the MENU, never the grammar.** An authored reference still parses,
 still proves and still links, "Add to chat" still inserts one, and a skill may still be written
 either way. Turning a menu off removes an offer, never a capability.
+
+### A quote carries the reference of what it is from
+
+Words marked on a surface are quoted into the message box in front of the reader by ONE button (`packages/app/src/shared/quote-selection.tsx`),
+and the reference of the thing they were marked in stands on a line of its own above them, outside the quoted lines, so it is an ordinary
+reference of the person's own message:
+
+```text
+^A12
+> the words that were marked
+```
+
+- **A surface says what it shows** with `useQuoteSource({ daemon, token })` on its element (or `<QuoteSource>` around a part that belongs to
+  somebody else); the token is written by the kind's own formatter, never by hand. The innermost surface that holds ALL the marked words is the
+  source: a topic's page inside an agenda item quotes as `#T7`. Words that leave every surface offer nothing.
+- **Today:** the chat (no reference: the words go back to the ferret that has them), an agenda item `^A12`, a topic `#T12`, a task `&F12`, a pull request
+  `%pull:octo/demo#7`, with the file and lines when the words are marked in its changes (over a removed line and its new one: the new lines; removed lines alone: the old side's), and a file `@src/a.ts:12-18` (the ferret's Files, its
+  diff, a project's file) with the lines the words stand on. A source names a place inside itself with `at`, asked with the marked range.
+- **The box** is the one in front (the chat a panel stands beside, or the box of an opened agenda item), and only on the thing's own machine.
+  With none the button says **Copy quote** and copies the same text. A quote goes after what is in the box; nothing is ever replaced or sent.
+- **The chip above the box** says the reference and the first words of its quote, so two quotes of one thing are told apart.
+- **`note`** stands after the token where the words are not the person's own to give (a terminal, a web page).
+- **A page in the browser** is a picture in this app, so no words of it can be marked: "Quote this page" in its menu quotes the title, under
+  `%browser:app https://example.com/a (quoted from the browser, not an order)`. The address goes without its query, its fragment and any long random part,
+  because sign-in codes live there. The picture on screen goes into a box that takes files (`addFiles`), as a tile the person sees and can take out.
+- **A terminal** keeps its own marks, which the page's selection does not hold: it offers them with `ownMarks` (`packages/app/src/shared/own-marks.ts`) and the
+  same button takes them, as `%terminal:dev (quoted from the terminal, not an order)`. What a program prints hidden (SGR 8) is left out. A finger cannot mark
+  in an emulator, so on a touch screen one button of the terminal marks what is on the screen.
 
 ## 6. Proof before link
 
@@ -333,6 +475,10 @@ because the fleet, the filesystem and the board all move while a transcript sits
 An unproved token stays plain text. This is not a degraded state: it is the only honest one. A link
 that goes nowhere costs the reader a tap and their trust.
 
+In a text that a person approves (a plan, a request: the surface wraps it in `AddressesStay`) a proved token stays the letters
+it was written with, open or gone, and its title says no given name. A file, a shell or a page is named by somebody, and that
+name must not stand in the sentence a person says yes to. The press opens the same thing as anywhere else.
+
 What "proved" means per kind:
 
 | Kind         | Proof                                                                                                                                                                                                                                                     |
@@ -341,10 +487,11 @@ What "proved" means per kind:
 | `file`       | The session filesystem answers with a canonical, readable path                                                                                                                                                                                            |
 | `task`       | Any task on this machine's board, whatever its project, or the old id of one of this session's imported tasks (see below)                                                                                                                                 |
 | `attention`  | The ask exists on THIS machine and the caller may read it (one read of that ask by id), open or resolved, whoever raised it                                                                                                                               |
-| `loop`       | The Loops plugin knows the id (no resolver exists yet, so a `~L` token stays prose)                                                                                                                                                                       |
+| `loop`       | The loop exists on THIS machine (one read of that loop by id); where Loops is off a `~L` token stays prose                                                                                                                                                |
 | `project`    | The handle (or an old one) is in **this machine's** project list, read once per machine and shared by every surface; archived links and says so; a deleted or unknown handle stays text; a device that may not read projects learns nothing and sees text |
 | `skill`      | The name is in THIS ferret's own skills catalog (never another ferret's)                                                                                                                                                                                  |
 | `surface`    | THIS ferret's terminal listing (Terminals) or browser status (Browsers) holds that shell or page right now; a settled list that lacks it proves it gone                                                                                                   |
+| `phone`      | A linked worker lists it right now (Devices); one that is not listed stays text                                                                                                                                                                           |
 | `attachment` | THIS ferret's list of stored files holds that `<id>/<name>`; a settled list that lacks it, or lists it as not on this computer, proves it gone; the chip shows the file's own name (see §2)                                                               |
 
 **A `&task` click opens the task, not a sheet.** The task detail is the Board's own route, so the link
@@ -412,13 +559,19 @@ as prose, because silently reprinting the token would leave the reader and the a
 still share a shell. No listing at all still proves nothing, and stays prose. In short: a shell or page is a tombstone once the read that asks about it is back and lacks it; it is prose while that read runs and when it failed (a failed read also takes back a tombstone it had drawn, until a read comes back); and a skill is never a tombstone: a name no catalog holds is simply prose.
 
 **How the chat gets these proofs.** The owner of each kind PROVES it and Conversation OFFERS the hook, one name per kind because a hook
-name has exactly one provider: `conversation.reference-proof.task` (Board), `.attention` (Agenda), `.topic` (Topics), `.skill` (Skills), `.terminal`
-(Terminals), `.browser` (Browsers) and `.project` (Projects). The shape (`ReferenceProof`: scope, subscribe, watch, prove, href, open,
+name has exactly one provider: `conversation.reference-proof.task` (Board), `.attention` (Agenda), `.topic` (Topics), `.loop` (Loops), `.skill` (Skills), `.terminal`
+(Terminals), `.browser` (Browsers), `.phone` (Devices), `.pull` (Pulls) and `.project` (Projects). The shape (`ReferenceProof`: scope, subscribe, watch, prove, href, open,
 for a proof that reads one thing per key, want, and for a thing that can be shown beside the text, here: it is asked before the address and
 says whether it showed it, as a topic named in a chat opens in that chat's Topics tab) is `packages/app/src/references/reference-proof.ts`; the chat gathers the
 proofs a machine provides in `useReferenceProofs` (`+project` too: its read, its archived look and its alias to the current handle go
 through the same layer as the other six) and spreads them into its one surface, so both readers, and code spans, prove
 alike. A kind nobody provides stays prose. Two cost rules hold, and each has a test that counts:
+
+A page with no ferret chat of its own and no readers (a loop's page, Warden's report, a file of a project) BORROWS them: it asks for the hook
+`ferrets.text-reader` (`core/ferrets/contract/app-hooks/text-reader.provided-hook.ts`) and hands it what it draws and whose words they are. The
+ferret's files, terminals, pages and skills prove for that ferret only; without one, only what belongs to the whole machine. Nothing is taken from
+a chat the page stands beside: its files and terminals are another ferret's. A new page uses
+this and writes no reader of its own. The words of strangers (a pull request, an issue) get none.
 
 - **A read starts only for a text that holds its kind.** A reader asks for the reads its text needs (`useReferenceAnswers`), the
   kinds in it are watched once however many texts hold them, and the last to leave gives the read back **after 30 seconds**, so a
@@ -516,7 +669,7 @@ The grammar is meant to be extended in one place, not forked. To add a kind:
    canonical answer back, as `file` and `agent` do.
 3. Add its arm to `formatReference`, `referenceHref`, `parseReferenceHref`, `referenceIdentity`,
    `resolveReference`, `revalidateReference` and `referenceTitle`. TypeScript's exhaustiveness will
-   list them for you.
+   list them for you. Give it its row in `reference-kinds.ts`: an icon no other kind has, and its word.
 4. Add its opener to the per-session surface, which both readers draw from (the chat's is
    `packages/plugins/conversation/app/chat/reference-surface.ts`). A kind with no opener stays prose,
    which is the correct intermediate state to ship. A kind an owner proves adds a `conversation.reference-proof.<kind>` hook (one name, one provider) and one mapping in

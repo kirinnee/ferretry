@@ -2,6 +2,7 @@
  * AN ITEM THE OWNER ANSWERED STAYS ASLEEP (the owner, 2026-12-25: "it should stay slepted … until a new requirement from me comes up"): what a
  * ferret writes on it afterwards wakes it only when it waits for the owner: it ASKS something new, or it is a Got it they have to press, and the owner's answer stands exactly once, on what it was given to.
  */
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
@@ -40,25 +41,29 @@ const turn = async (id: string) => {
 const ASLEEP = { state: 'open', waiting: 'ferret' };
 const NEEDS_THE_OWNER = { state: 'open', waiting: 'owner' };
 
-const got = (title: string, where: string) => ({
-  topic,
-  title,
-  type: 'got-it',
-  about: 'You asked for it.',
-  where,
-  need: 'Press Got it.',
-  tabs: 'not-needed',
-  after: 'Nothing more.',
-});
-const pick = (title: string, over: Record<string, unknown> = {}) => ({
-  ...got(title, 'Nothing is done.'),
-  type: 'choice',
-  need: 'Pick one.',
-  options: [{ label: 'Yes' }, { label: 'No' }],
-  recommended: 'Yes',
-  why: 'It is the plan.',
-  ...over,
-});
+const got = (title: string, where: string) =>
+  itemFile({
+    topic,
+    title,
+    type: 'got-it',
+    context:
+      'The house is painted this spring, one part after the other. The walls are done and the shutters are next. It comes up now because the dry weather ends soon.',
+    about: 'You asked for it.',
+    where,
+    need: 'Press Got it.',
+    tabs: 'not-needed',
+    after: 'Nothing more.',
+  });
+const pick = (title: string, over: Record<string, unknown> = {}) =>
+  itemFile({
+    ...got(title, 'Nothing is done.'),
+    type: 'choice',
+    need: 'Pick one.',
+    options: [{ label: 'Yes' }, { label: 'No' }],
+    recommended: 'Yes',
+    why: 'It is the plan.',
+    ...over,
+  });
 const STEPS = [
   { id: 'wash', text: 'Wash the door' },
   { id: 'dry', text: 'Let it dry' },
@@ -489,7 +494,7 @@ describe('the owner’s own words instead of a press', () => {
     type: 'form',
     fields: [{ id: 'size', type: 'text', label: 'How big?' }],
   };
-  const form = (title: string, where: string) => ({ ...got(title, where), need: 'Fill it in.', ...FORM });
+  const form = (title: string, where: string) => itemFile({ ...got(title, where), need: 'Fill it in.', ...FORM });
 
   test('leave a form unfilled: it may be put again once it is explained, also after a Got it; unexplained it is refused', async () => {
     const id = await raise(form('The new shelf', 'I need its size.'));
@@ -497,7 +502,7 @@ describe('the owner’s own words instead of a press', () => {
     const same = await put(id, form('The new shelf', 'I need its size.'));
     expect(same.status).toBe(400);
     expect(String((jsonBody(same) as { error?: string }).error)).toContain(
-      'If their words asked you something back, answer it in `where` and say in `need` what is still open',
+      'If their words asked you something back, answer it in `now` and say in its last paragraph what is still open',
     );
     await ok(put(id, form('The new shelf', 'Big is how wide it is, in centimetres.')));
     expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
@@ -512,7 +517,7 @@ describe('the owner’s own words instead of a press', () => {
     expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
   });
 
-  test('are not a filled form: one that was filled in is refused as before, whatever `where` says', async () => {
+  test('are not a filled form: one that was filled in is refused as before, whatever `now` says', async () => {
     const id = await raise(form('The old shelf', 'I need its size.'));
     await answer(id, { type: 'form', values: { size: '80' } });
     const again = await put(id, form('The old shelf', 'It is 80 wide.'));

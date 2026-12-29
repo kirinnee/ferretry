@@ -14,6 +14,11 @@ import { hostProcessGroups } from './adapters/process-groups.ts';
 import { PendingTurns, TranscriptFiles } from './adapters/transcripts.ts';
 import { plainServers } from './lib/mcp.ts';
 import { AcpRunner } from './runner.ts';
+import { ACP_RUN_SECRETS } from '../contract/index.ts';
+import { StateRunJournals } from './adapters/run-journal.ts';
+import { RunSecrets } from './adapters/run-secrets.ts';
+import { LazyJournals } from './held-runs.ts';
+import { auditKind } from '@ferretry/core-gate/contract';
 
 export default implementDaemon(manifest, {
   build({ kernel, uses, hooks }) {
@@ -43,15 +48,49 @@ export default implementDaemon(manifest, {
       (entry, approved) =>
         createAcpHarness(entry, kernel, () => runner, runner, approved, hooks.providers(AcpHarnessQuirks)),
     );
+    const transcripts = new TranscriptFiles(kernel.clock, kernel.state, kernel.redaction, {
+      after: (ms, run) => kernel.clock.after(milliseconds(ms), run),
+    });
+    // The runs of held agents: kept only where the Vault can seal their MCP values (else every agent is a child of the daemon, as before).
+    let journals: StateRunJournals | undefined;
+    const journalsOnceSealed = (): StateRunJournals | undefined => {
+      const sealed = uses.sealed.current();
+      if (journals === undefined && sealed !== undefined)
+        journals = new StateRunJournals({
+          state: kernel.state,
+          transcripts,
+          secrets: new RunSecrets(sealed.open(kernel.state, ACP_RUN_SECRETS)),
+          redaction: kernel.redaction,
+          clock: kernel.clock,
+        });
+      return journals;
+    };
     const runner: AcpRunner = new AcpRunner({
+      held: { pipes: () => uses.heldPipes.current(), journals: new LazyJournals(journalsOnceSealed) },
+      // An agent that went on without our yes: one line in the security log, names and ids only (docs/audit.md, "A yes nobody gave").
+      audit: ({ ferret, requestId }) => {
+        void uses.gate
+          .current()
+          ?.audit({
+            event: auditKind('agent.went-on-without-yes'),
+            actor: { kind: 'host' },
+            subject: ferret,
+            outcome: 'refused',
+            detail: { requestId },
+          })
+          .catch(() => undefined);
+      },
+      // Every wish gets its task (docs/board.md): whoever keeps a ferret's work says it, and without them nothing is said and nothing held.
+      rule: {
+        note: async ferret => await uses.ferrets.current()?.workRule?.(ferret, 'prompt'),
+        handOver: async (ferret, acts) => await uses.ferrets.current()?.mayHandOver?.(ferret, acts),
+      },
       harnesses: () => directory,
       spawn: kernel.spawn,
       clock: kernel.clock,
       redaction: kernel.redaction,
       log: kernel.log.child('acp'),
-      transcripts: new TranscriptFiles(kernel.clock, kernel.state, kernel.redaction, {
-        after: (ms, run) => kernel.clock.after(milliseconds(ms), run),
-      }),
+      transcripts,
       pending: new PendingTurns(kernel.state),
       children: new ChildLedger(kernel.state, hostProcessGroups()),
       // This build has no way to open a `${secret:NAME}` for an agent (use, never read): a server that names one is refused.
@@ -59,6 +98,14 @@ export default implementDaemon(manifest, {
       // Terminals owns the ferret limits: every agent child is put in its ferret's own slice through its Placement port. Without
       // Terminals (a build that leaves it out) the command runs as it is given.
       place: async (ferret, command) => (await uses.placement.current()?.place(ferret, command)) ?? ok(command),
+      ends: {
+        began: async (ferret, agent) => await uses.placement.current()?.began(ferret, agent),
+        end: async (ferret, endAgent) => {
+          const placement = uses.placement.current();
+          if (placement === undefined) await endAgent();
+          else await placement.end(ferret, endAgent);
+        },
+      },
     });
     // Every agent child leads its own process group, so none dies with the daemon by itself: a stop ends them all, here. A daemon
     // killed outright runs no stop; what it left (each child was written down at spawn) is ended by the first question the boot asks
@@ -66,6 +113,8 @@ export default implementDaemon(manifest, {
     kernel.lifecycle.onStop(() => runner.shutdown());
     return {
       beforeListen: async () => {
+        // Every held agent is joined again from here; each door of the runner waits for its own ferret's join.
+        runner.boot();
         booting = true;
         if (approvals.isBound()) await load();
         else {

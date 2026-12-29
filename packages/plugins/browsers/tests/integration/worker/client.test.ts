@@ -480,6 +480,47 @@ describe('browser worker client — screencast', () => {
     should(second.map(frame => frame.dataBase64)).deepEqual(['AAAA', 'BBBB']);
   });
 
+  it("should take a viewer's wish for the pace of its page's cast, from a viewer that is in it only, and drop it when the viewer leaves", async () => {
+    // Arrange — the cast keeps its own pace (no fixed floor), two viewers on one page
+    const client = await connect({ frameIntervalMs: undefined });
+    const quick: BrowserScreencastFrame[] = [];
+    const other: BrowserScreencastFrame[] = [];
+    const quickListener = (frame: BrowserScreencastFrame): void => void quick.push(frame);
+    const otherListener = (frame: BrowserScreencastFrame): void => void other.push(frame);
+    await client.startScreencast('p1', VIEWPORT, quickListener);
+    await client.startScreencast('p1', VIEWPORT, otherListener);
+
+    // Act — a wish from a viewer that is in the cast, from one that is not, and from a page that has no cast
+    client.setScreencastPace('p1', quickListener, 34, false);
+    client.setScreencastPace('p1', () => undefined, 34, false);
+    client.setScreencastPace('p2', quickListener, 34, false);
+    await client.navigate('p1', 'emit-frames');
+    await waitFor(() => quick.length === 2 && other.length === 2, "both viewers to receive the cast's frames");
+
+    // Assert — every viewer of the page still gets every frame; the quick one leaves, and takes its wish along
+    should(quick.map(frame => frame.dataBase64)).deepEqual(['AAAA', 'BBBB']);
+    // The worker was told the pace the cast started with (the ordinary 66 ms, once per join that landed) and then the quickest wish
+    await waitFor(async () => (await castLog(client)).includes('pace:p1:34'), 'the worker to hear the quick wish');
+    should((await castLog(client)).filter(entry => entry.startsWith('pace:'))).containEql('pace:p1:66');
+    await client.stopScreencast('p1', quickListener);
+    client.setScreencastPace('p1', quickListener, 34, false);
+    // The other viewer is alone now, at the ordinary pace: the cast is told so once the second since the last change is over
+    should((await client.location()).activePageId).equal('p1');
+  });
+
+  it('should tell the worker no pace while the cast has a pace of its own fixed, as these tests do', async () => {
+    // Arrange — the default connection fixes the floor (frameIntervalMs 0), the way a test pins the cast
+    const client = await connect();
+    const listener = (): void => undefined;
+
+    // Act
+    await client.startScreencast('p1', VIEWPORT, listener);
+    client.setScreencastPace('p1', listener, 34, false);
+
+    // Assert — the worker was sent the start and nothing about a pace
+    should((await castLog(client)).filter(entry => entry.startsWith('pace:'))).deepEqual([]);
+  });
+
   it('should give a viewer that joins a running screencast of a still page a frame of its own', async () => {
     // Arrange: the worker sends one frame when a cast starts and none after, as Chrome does for a page that is not moving.
     const client = await connect({ endpoint: 'frame-on-start' });

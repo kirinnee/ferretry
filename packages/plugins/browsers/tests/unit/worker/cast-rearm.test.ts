@@ -17,7 +17,7 @@ interface Scheduled {
 }
 
 /** `restartMoves`: a restart stops the cast first, which moves its epoch, as the worker's own does. */
-function rig({ restartMoves = false }: { readonly restartMoves?: boolean } = {}) {
+function rig({ restartMoves = false, pace = 0 }: { readonly restartMoves?: boolean; readonly pace?: number } = {}) {
   const epochs = new Map<string, number>([['p1', 1]]);
   const timers: Scheduled[] = [];
   const restarts: string[] = [];
@@ -32,6 +32,7 @@ function rig({ restartMoves = false }: { readonly restartMoves?: boolean } = {})
       if (restartMoves) epochs.set(id, (epochs.get(id) ?? 0) + 1);
     },
     epoch: id => epochs.get(id),
+    pace: () => pace,
     usedUp: id => usedUp.push(id),
     queue: (id, work) => {
       const next = (queues.get(id) ?? Promise.resolve()).then(work);
@@ -69,6 +70,20 @@ describe('asking a cast for a fresh frame after the guard withheld one', () => {
     await fire();
 
     should(restarts).deepEqual(['p1']);
+  });
+
+  it('should wait two paces and a margin for a cast paced slowly, and never less than it always waited', () => {
+    // A page that moves at 5 a second sends its next good frame after 200 ms: the first ask waits for 450
+    const slow = rig({ pace: 200 });
+    slow.rearm.withheld(PAGE, 'p1', 1);
+    should(slow.timers.map(timer => timer.milliseconds)).deepEqual([450]);
+    // The ordinary pace of 66 ms is under the 250 it always waited, and so is no pace at all
+    const ordinary = rig({ pace: 66 });
+    ordinary.rearm.withheld(PAGE, 'p1', 1);
+    should(ordinary.timers.map(timer => timer.milliseconds)).deepEqual([250]);
+    const none = rig();
+    none.rearm.withheld(PAGE, 'p1', 1);
+    should(none.timers.map(timer => timer.milliseconds)).deepEqual([250]);
   });
 
   it('should not restart a cast whose pending ask was cancelled by a frame going out or the viewer leaving', async () => {
@@ -160,22 +175,24 @@ describe('asking a cast for a fresh frame after the guard withheld one', () => {
     should(timers[0]?.milliseconds).equal(500);
   });
 
-  it('should stop asking after a few withheld frames in a row, and start again once one goes out', async () => {
+  it('should say so after a few withheld frames in a row, ask seldom from then on, end, and start again once one goes out', async () => {
     const { rearm, restarts, usedUp, timers, fire } = rig();
 
-    for (let ask = 0; ask < 12; ask += 1) {
+    for (let ask = 0; ask < 45; ask += 1) {
       // Said once, when the eighth ask brought nothing, and not before.
       should(usedUp).have.length(ask > 8 ? 1 : 0);
       rearm.withheld(PAGE, 'p1', 1);
+      if (ask >= 8) should(timers.map(timer => timer.milliseconds)).eql(ask < 38 ? [10_000] : []);
       await fire();
     }
-    should(restarts).have.length(8);
+    should(restarts).have.length(38);
     should(timers).be.empty();
 
     rearm.settled('p1');
     rearm.withheld(PAGE, 'p1', 1);
+    should(timers.map(timer => timer.milliseconds)).eql([250]);
     await fire();
-    should(restarts).have.length(9);
+    should(restarts).have.length(39);
   });
 
   for (const replacement of ['resize', 'viewer join']) {
@@ -200,18 +217,18 @@ describe('asking a cast for a fresh frame after the guard withheld one', () => {
   it('should bound the asks of a cast across the casts its own restarts start, and bound a replacement afresh', async () => {
     const { rearm, epochs, restarts, timers, fire } = rig({ restartMoves: true });
 
-    for (let ask = 0; ask < 12; ask += 1) {
+    for (let ask = 0; ask < 45; ask += 1) {
       rearm.withheld(PAGE, 'p1', epochs.get('p1') ?? 0);
       await fire();
     }
-    should(restarts).have.length(8);
+    should(restarts).have.length(38);
     should(timers).be.empty();
 
     // A resize replaced the cast: its withheld frame is asked for again, with a fresh bound.
     epochs.set('p1', (epochs.get('p1') ?? 0) + 1);
     rearm.withheld(PAGE, 'p1', epochs.get('p1') ?? 0);
     await fire();
-    should(restarts).have.length(9);
+    should(restarts).have.length(39);
   });
 
   it('should ignore a withheld frame of a cast that was already replaced', async () => {

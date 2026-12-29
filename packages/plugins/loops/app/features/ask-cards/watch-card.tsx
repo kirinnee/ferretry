@@ -2,20 +2,23 @@
  * THE WATCH CARD (`ask:loops`, key `loops.watch:<task>:<digest>`): a watch waits for the owner's approval. The card reads the
  * watch LIVE (`GET /v1/watches/:task`), never from the item's words, and shows the WHOLE of what would run: the command or
  * target wrapped and never cut with hidden characters made visible, the folder, how often, the time limit, until when, what
- * wakes it and who is woken. Approve sends the digest of the row that is SHOWN; Reject stops the watch.
+ * wakes it and who is woken. Approve sends the digest of the row that is SHOWN; Not needed stops the watch. When another command stands there
+ * after a read, nothing can be pressed under what was read: the new one is drawn, with its buttons, only after a press asks for it.
  */
+import { viewerMoment } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
-import { type ReactNode, useState } from 'react';
-import { type LoopsAskCard, LoopsEndpoints, WATCH_APPROVAL_ON_AGENDA, type WatchRow } from '../../../contract/index.ts';
+import { type ReactNode, useEffect, useState } from 'react';
+import { type LoopsAskCard, WatchEndpoints, type WatchRow } from '../../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import { useLiveRead } from '../../hooks/use-live-read.ts';
-import { pacific } from '../../views/pacific.ts';
 import {
   everyWords,
   folderOf,
   holdsHiddenCharacters,
   limitWords,
+  LOOK_FIRST,
+  messageWords,
   refusalWords,
   TARGET_LABEL,
   wakeLines,
@@ -25,6 +28,9 @@ import { VisibleText } from './visible-text.tsx';
 
 type Client = Pick<PluginClient, 'call'>;
 type WatchAsk = Extract<LoopsAskCard, { readonly kind: 'watch' }>;
+
+/** How often an open card reads a watch that waits. */
+const WAITING_WATCH_REFRESH_MS = 10_000;
 
 /** What the card says once the watch is past waiting: the state, and no button. */
 const SETTLED = {
@@ -84,55 +90,84 @@ function WatchUnreadable({ task, why }: { readonly task: string; readonly why: s
   );
 }
 
+/** A command and a file mean nothing without the folder they are looked for in: it stands under them. An address needs none. */
+const runsInFolder = (row: WatchRow): boolean => row.spec.probe.kind === 'command' || row.spec.probe.kind === 'file';
+
+function Folder({ row }: { readonly row: WatchRow }): ReactNode {
+  const folder = folderOf(row);
+  return folder === undefined ? 'Not readable: the lead’s folder cannot be read now.' : <VisibleText text={folder} />;
+}
+
 function WatchFacts({ row }: { readonly row: WatchRow }): ReactNode {
   const { spec } = row;
-  const folder = folderOf(row);
   const until = spec.window === 'forever' ? undefined : spec.window.until;
   const wakes = wakeLines(spec);
+  const messages = messageWords(row);
   return (
-    <dl className="fy-ask-card__facts">
-      <Fact label="Started">{pacific(row.stats.startedAt)} Pacific</Fact>
-      <Fact label="Folder">
-        {folder === undefined ? 'Not readable: the lead’s folder cannot be read now.' : <VisibleText text={folder} />}
-      </Fact>
-      <Fact label="How often">{everyWords(spec.everySec)}</Fact>
-      <Fact label="Time limit">Each check runs {limitWords(spec.probe.timeoutSec)}.</Fact>
-      <Fact label="Until">{until === undefined ? 'No end: it runs until stopped.' : `${pacific(until)} Pacific`}</Fact>
-      <Fact label="Wakes when">
-        <ul className="fy-ask-card__list">
-          {wakes.map(line => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
-      </Fact>
-      <Fact label="Woken (name written by the ferret)">
-        <VisibleText text={spec.wake} />
-      </Fact>
-      <Fact label="Lead">
-        <VisibleText text={row.lead} />
-      </Fact>
-    </dl>
+    <>
+      <dl className="fy-ask-card__facts">
+        <Fact label="How often">{everyWords(spec.everySec)}</Fact>
+        <Fact label="Speaks when">
+          <ul className="fy-ask-card__list">
+            {wakes.map(line => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </Fact>
+        <Fact label="Until">{until === undefined ? 'No end: it runs until stopped.' : viewerMoment(until)}</Fact>
+        {messages === undefined ? null : <Fact label="Messages">{messages}</Fact>}
+      </dl>
+      <details className="fy-ask-card__more" data-watch-more="">
+        <summary>More about this watch</summary>
+        <dl className="fy-ask-card__facts">
+          {runsInFolder(row) ? null : (
+            <Fact label="Folder">
+              <Folder row={row} />
+            </Fact>
+          )}
+          <Fact label="Time limit">Each check runs {limitWords(spec.probe.timeoutSec)}.</Fact>
+          <Fact label="Started">{viewerMoment(row.stats.startedAt)}</Fact>
+          <Fact label="Woken (name written by the ferret)">
+            <VisibleText text={spec.wake} />
+          </Fact>
+          {spec.wake.replace(/^:/u, '') === row.lead ? null : (
+            <Fact label="Lead">
+              <VisibleText text={row.lead} />
+            </Fact>
+          )}
+        </dl>
+      </details>
+    </>
   );
 }
 
 function WatchBody({
   client,
   card,
+  name,
   row,
   reload,
-  approvalOn,
+  changed,
+  showNew,
+  refusal,
+  setRefusal,
 }: {
   readonly client: Client;
   readonly card: WatchAsk;
+  /** "the watch “<title of its task>”", or "this watch". */
+  readonly name: string;
   readonly row: WatchRow;
   readonly reload: () => void;
-  /** Whether the card offers Approve and Reject at all (the switch of the agenda approval). */
-  readonly approvalOn: boolean;
+  /** The watch is another one now than the row drawn here: nothing of it may be pressed. */
+  readonly changed: boolean;
+  readonly showNew: () => void;
+  readonly refusal: string | null;
+  readonly setRefusal: (refusal: string | null) => void;
 }): ReactNode {
   const [sending, setSending] = useState<'approve' | 'reject' | null>(null);
-  const [refusal, setRefusal] = useState<string | null>(null);
   const settled = settledOf(row);
   const { target, kind } = row.spec.probe;
+  const waiting = settled === undefined;
   // No known folder means no known place for the command to run: the daemon refuses an approval then, so none is offered.
   const unreadableFolder = folderOf(row) === undefined;
 
@@ -152,7 +187,7 @@ function WatchBody({
       else
         await client.call('POST /v1/watches/:task/stop', {
           params: { task: card.task },
-          // Reject names the start he SAW: a card out of date is refused, read again, and its new digest shown, not sent.
+          // Not needed names the start that was SEEN: a card out of date is refused, read again, and its new digest shown, not sent.
           body: { digest: row.digest },
         });
     } catch (failure) {
@@ -172,34 +207,47 @@ function WatchBody({
       data-watch-state={settled ?? 'waiting'}
     >
       <h3 className="fy-ask-card__title">
-        {settled === undefined ? `Approve a watch on ${card.task}?` : `The watch on ${card.task}`}
+        <VisibleText text={waiting ? `Approve ${name}` : `T${name.slice(1)}`} />
       </h3>
       <p className="fy-ask-card__line">
-        Once approved, it runs this on this machine every time it is due, with no further ask.
+        {kind === 'github'
+          ? 'Once approved, it reads this on GitHub through your account every time it is due, with no further ask.'
+          : 'Once approved, it runs this on this machine every time it is due, with no further ask.'}
       </p>
       <p className="fy-ask-card__label">{TARGET_LABEL[kind]} (written by the ferret):</p>
       <pre className="fy-ask-card__command" data-watch-target="">
         <VisibleText text={target} />
       </pre>
+      {runsInFolder(row) ? (
+        <p className="fy-ask-card__line fy-ask-card__folder" data-watch-folder="">
+          In folder: <Folder row={row} />
+        </p>
+      ) : null}
       {holdsHiddenCharacters(target) ? (
         <p className="fy-ask-card__line" data-hidden-note="">
           Some characters in it cannot be seen. They are written out like <code>\u202e</code>.
         </p>
       ) : null}
       <WatchFacts row={row} />
-      {row.digest === card.digest ? null : (
+      {changed ? (
+        <div className="fy-ask-card__actions">
+          <p className="fy-ask-card__line" data-changed-now="" role="status">
+            This watch changed. What is shown is the old one, and nothing of it can be approved.
+          </p>
+          <Button className="fy-ask-card__button" data-show-new="" onClick={showNew} type="button" variant="primary">
+            Show the new one
+          </Button>
+        </div>
+      ) : row.digest === card.digest ? null : (
         <p className="fy-ask-card__line" data-changed="" role="status">
           This watch changed after you were asked. What is shown is what it is now, and what Approve would approve.
         </p>
       )}
-      {settled === undefined && !approvalOn ? (
-        <p className="fy-ask-card__line" data-approval-off="">
-          Approving a watch from the agenda is switched off for now. Only the owner approves it, by typing{' '}
-          <code>{SHOWN_COMMANDS.watchApprove(card.task, row.digest)}</code> himself after reading it with{' '}
-          <code>{SHOWN_COMMANDS.watchShow(card.task)}</code>. Nothing runs until then.
-        </p>
-      ) : settled === undefined ? (
+      {changed ? null : waiting ? (
         <div className="fy-ask-card__actions">
+          <p className="fy-ask-card__line" data-look-first="">
+            {LOOK_FIRST[kind]}
+          </p>
           {unreadableFolder ? null : (
             <Button
               busy={sending === 'approve'}
@@ -216,14 +264,14 @@ function WatchBody({
           )}
           <Button
             busy={sending === 'reject'}
-            busyLabel="Rejecting…"
+            busyLabel="Stopping…"
             className="fy-ask-card__button"
             data-ask-reject=""
             disabled={sending !== null}
             onClick={() => void act('reject')}
             type="button"
           >
-            Reject
+            Not needed
           </Button>
           {unreadableFolder ? (
             <p className="fy-ask-card__line" data-no-approve="">
@@ -236,18 +284,18 @@ function WatchBody({
           <p className="fy-ask-card__line" data-settled={settled} role="status">
             {SETTLED[settled]}
           </p>
-          {settled === 'approvedUnreadable' && approvalOn ? (
+          {settled === 'approvedUnreadable' ? (
             <div className="fy-ask-card__actions">
               <Button
                 busy={sending === 'reject'}
-                busyLabel="Rejecting…"
+                busyLabel="Stopping…"
                 className="fy-ask-card__button"
                 data-ask-reject=""
                 disabled={sending !== null}
                 onClick={() => void act('reject')}
                 type="button"
               >
-                Reject
+                Not needed
               </Button>
             </div>
           ) : null}
@@ -265,16 +313,36 @@ function WatchBody({
 export function WatchCard({
   client,
   card,
-  approvalOn = WATCH_APPROVAL_ON_AGENDA,
+  name,
 }: {
   readonly client: Client;
   readonly card: WatchAsk;
-  readonly approvalOn?: boolean;
+  readonly name: string;
 }): ReactNode {
   const { state, reload } = useLiveRead(
-    () => endpointsClient(LoopsEndpoints, client).watch({ params: { task: card.task }, quiet: true }),
+    () => endpointsClient(WatchEndpoints, client).watch({ params: { task: card.task }, quiet: true }),
     [client, card.task],
   );
+  // The row the owner reads. A later read replaces it by itself only while it is the same watch (its digest).
+  const [read, setRead] = useState<WatchRow | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const live = state.kind === 'ready' ? state.value : null;
+  const same = live !== null && (read === null || read.digest === live.digest);
+  const drawn = same ? live : read;
+  useEffect(() => {
+    if (same) setRead(live);
+  }, [same, live]);
+  // Another command may take its place while the card is open: a watch that waits is read again, so that its Approve goes by itself.
+  const waits = live === null || settledOf(live) === undefined;
+  useEffect(() => {
+    if (!waits) return;
+    const timer = setInterval(reload, WAITING_WATCH_REFRESH_MS);
+    globalThis.addEventListener?.('focus', reload);
+    return () => {
+      clearInterval(timer);
+      globalThis.removeEventListener?.('focus', reload);
+    };
+  }, [waits, reload]);
   if (state.kind === 'reading')
     return (
       <p className="fy-ask-card__line" data-ask-card="watch" data-watch-state="reading" role="status">
@@ -282,5 +350,20 @@ export function WatchCard({
       </p>
     );
   if (state.kind === 'failed') return <WatchUnreadable task={card.task} why={state.why} />;
-  return <WatchBody approvalOn={approvalOn} card={card} client={client} reload={reload} row={state.value} />;
+  return (
+    <WatchBody
+      card={card}
+      name={name}
+      changed={!same}
+      client={client}
+      refusal={refusal}
+      reload={reload}
+      row={drawn ?? state.value}
+      setRefusal={setRefusal}
+      showNew={() => {
+        setRefusal(null);
+        setRead(live);
+      }}
+    />
+  );
 }

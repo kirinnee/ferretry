@@ -146,6 +146,21 @@ describe('Ferrets’ summary, as the chat draws it', () => {
     expect(statusMark(done).tone).toBe('ok');
   });
 
+  test('a ferret that could not start says so with the machine’s sentence, only while it stands stopped on it', () => {
+    const cause = { kind: 'start_failed', explained: 'the login team has ended; sign it in again' } as const;
+    expect(chatSessionOf(ferretSummary('f1', { state: 'stopped', cause })).notStarted).toEqual({
+      why: cause.explained,
+    });
+    // A record from before the sentence was kept, and a ferret another one started.
+    expect(
+      chatSessionOf(ferretSummary('f1', { state: 'stopped', cause: { kind: 'start_failed' }, parent: 'f0' as never }))
+        .notStarted,
+    ).toEqual({ helper: true });
+    expect('notStarted' in chatSessionOf(ferretSummary('f1', { state: 'starting' }))).toBe(false);
+    for (const other of [{ kind: 'stopped' }, { kind: 'agent_crashed', exitCode: 1 }] as const)
+      expect('notStarted' in chatSessionOf(ferretSummary('f1', { state: 'stopped', cause: other }))).toBe(false);
+  });
+
   test('a declared wait and the runtime’s usage carry over, in the names the chat reads', () => {
     const session = chatSessionOf(
       ferretSummary('f1', {

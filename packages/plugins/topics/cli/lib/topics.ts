@@ -15,9 +15,21 @@ import { z } from 'zod';
 const ChangeReadSchema = z.object({
   etag: z.string(),
   previous: z.object({ at: z.string() }).optional(),
-  topic: z.unknown().optional(),
+  goal: z.string().optional(),
+  topic: z.record(z.string(), z.unknown()),
 });
-const ChangePreviousSchema = z.object({ of: z.string(), at: z.string(), topic: z.unknown().optional() });
+const ChangePreviousSchema = z.object({
+  of: z.string(),
+  at: z.string(),
+  goal: z.string().optional(),
+  topic: z.record(z.string(), z.unknown()),
+});
+
+/** The topic as one document: a read gives the goal beside the topic, a file holds it under the title. */
+const whole = (read: { readonly goal?: string | undefined; readonly topic: object }): Record<string, unknown> => {
+  const { title, ...rest } = read.topic as { readonly title?: unknown };
+  return { title, ...(read.goal === undefined ? {} : { goal: read.goal }), ...rest };
+};
 
 /** A topic in a command to run: without the sign, which a shell would drop. */
 const typed = (id: string): string => topicReference(id).slice(1);
@@ -83,12 +95,13 @@ export class TopicsController {
 
   async showTopic(id: string, yaml: boolean, changes = false): Promise<void> {
     if (changes) return await this.#changes(id);
-    const read = (await this.client.call('GET /v1/topics/:id', { params: { id } })) as { etag: string; topic: unknown };
+    const read = (await this.client.call('GET /v1/topics/:id', { params: { id } })) as TopicRead;
     this.io.success(
       yaml
-        ? documentYaml({ etag: read.etag, topic: read.topic as Record<string, unknown> }, [
+        ? documentYaml({ etag: read.etag, topic: whole(read) }, [
             `${typed(id)} as one document: edit it, then \`fy topic put ${typed(id)} --file <this file>\`.`,
             'A topic is written whole: send every tab you keep. `etag` is the read-before-write token: leave it.',
+            '`goal` is what the topic is for (one line, at most 200 characters); `goal: ""` takes it away.',
           ])
         : JSON.stringify(read, null, 2),
     );
@@ -107,7 +120,7 @@ export class TopicsController {
         await this.client.call('GET /v1/topics/:id/previous', { params: { id } }),
       );
       if (previous.of !== current.etag) continue;
-      const changes = topicChanges(TopicBodySchema.parse(previous.topic), TopicBodySchema.parse(current.topic));
+      const changes = topicChanges(TopicBodySchema.parse(whole(previous)), TopicBodySchema.parse(whole(current)));
       this.io.success([`${topicReference(id)}: changed since ${previous.at}`, changesText(changes)].join('\n\n'));
       return;
     }
@@ -139,6 +152,30 @@ export class TopicsController {
           };
     const written = this.#parse(TopicReplaceSchema, { etag: read.etag, topic }, undefined);
     this.#put(id, await this.#send('PUT /v1/topics/:id', written, { id }, true));
+  }
+
+  /** The owner closes a topic; the daemon says who may. */
+  async closeTopic(id: string, why: string | undefined): Promise<void> {
+    if (!this.owner)
+      throw new Error(
+        "Closing a topic is the owner's, not a ferret's yet. Write what is left in the status tab and stop: the owner closes it.",
+      );
+    const done = (await this.#send('POST /v1/topics/:id/close', why === undefined ? {} : { why }, { id })) as {
+      closed?: boolean;
+    };
+    this.io.success(
+      done.closed === true ? `${topicReference(id)} is closed` : `${topicReference(id)} is not open: nothing to close`,
+    );
+  }
+
+  async openTopic(id: string): Promise<void> {
+    if (!this.owner) throw new Error("Opening a closed topic is the owner's; a ferret may not open it.");
+    const done = (await this.#send('POST /v1/topics/:id/open', {}, { id })) as { opened?: boolean };
+    this.io.success(
+      done.opened === true
+        ? `${topicReference(id)} is open again`
+        : `${topicReference(id)} was not closed by the owner: left as it is`,
+    );
   }
 
   async listTopics(): Promise<void> {
@@ -271,10 +308,10 @@ export class TopicsController {
     this.io.success(`topic ${result.id === undefined ? '' : topicReference(result.id)} created (${result.etag ?? ''})`);
   }
 
-  #put(id: string, result: { readonly etag?: string; readonly changed?: boolean }): void {
+  #put(id: string, result: { readonly etag?: string; readonly changed?: boolean; readonly hint?: string }): void {
     this.io.success(
       result.changed === true
-        ? `${topicReference(id)} written (${result.etag ?? ''})`
+        ? `${topicReference(id)} written (${result.etag ?? ''})${result.hint === undefined ? '' : `\n${result.hint}`}`
         : `${topicReference(id)}: no change`,
     );
   }

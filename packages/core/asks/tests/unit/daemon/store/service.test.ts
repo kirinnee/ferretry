@@ -250,6 +250,10 @@ describe('answers, closes and the machine’s own verbs', () => {
       's1',
     ]);
     expect(queued.ok && queued.value.every(row => row.effect_id.startsWith('deliver:an_'))).toBe(true);
+    // The dismissal waits for a ferret that is stopped (`hold`): "no answer is needed" never starts one. An answer does.
+    const holds = queued.ok ? queued.value.map(row => JSON.parse(row.payload) as { hold?: boolean; text: string }) : [];
+    expect(holds.filter(each => each.hold === true).map(each => each.text.includes('Ask 2'))).toEqual([true]);
+    expect(holds.filter(each => each.hold === undefined).map(each => each.text.includes('Blue'))).toEqual([true]);
   });
 
   test('the owner’s resolve and dismiss on a machine ask are acts; a note becomes a message; a closed ask is left alone', async () => {
@@ -514,5 +518,13 @@ describe('closeIfRevision', () => {
       await failure(other.closeIfRevision(ref, seen, { reason: 'withdrawn' }, { requestId: 'x1' })),
     ).toBeInstanceOf(AskForbiddenError);
     expect((await api.show(ref))?.state).toBe('open');
+  });
+});
+
+describe('openTaskLinks', () => {
+  test('is one read of the open questions that name a task: none on a new store, and a page that asks for nothing is still one pair wide', async () => {
+    const rig = await fresh();
+    expect(await rig.service().openTaskLinks(undefined, 5)).toEqual({ rows: [], next: null });
+    expect(await rig.service().openTaskLinks({ id: 7, task: 'F1' }, 0)).toEqual({ rows: [], next: null });
   });
 });

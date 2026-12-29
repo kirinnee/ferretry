@@ -6,8 +6,9 @@ import type { CiLogStep } from '../../../contract/job-log.ts';
  *
  * GitHub's raw log is one stream: every line starts with a UTC timestamp, steps have no marker of their own, and
  * `##[group]` / `##[endgroup]` bracket the folded parts inside a step. So a line goes to the step whose start time (as
- * the job's own step list gives it, at the precision it has) is the latest one at or before the line's time. Steps whose
- * start times are EQUAL cannot be told apart by the log, so they share ONE part. A log that cannot be placed that way (no
+ * the job's own step list gives it, at the precision it has) is the latest one at or before the line's time. GitHub gives a
+ * start in WHOLE seconds and a line in fractions of one, so the lines of the second a step starts in may still be the
+ * step's before it (`linesOfTheStepBefore`). A skipped step writes nothing and takes no line. Steps whose start times are EQUAL cannot be told apart by the log, so they share ONE part. A log that cannot be placed that way (no
  * step times) falls back to its `##[group]` sections.
  */
 
@@ -60,6 +61,9 @@ function shown(text: string): string | undefined {
 
 const hasError = (text: string): boolean => text.startsWith('##[error]');
 const FAILED = new Set(['failure', 'timed_out']);
+/** What GitHub itself writes first when a step begins: a run or an action, an action of the repository, a clean-up, the job's end. */
+const BEGINS = ['##[group]Run ', 'Prepare all required actions', 'Post job cleanup.', 'Cleaning up orphan processes'];
+const begins = (text: string): boolean => BEGINS.some(first => text.startsWith(first));
 
 interface Bucket {
   /** The job's steps this part of the log belongs to: one, or several when the log cannot tell them apart. */
@@ -113,7 +117,9 @@ function finish(buckets: readonly Bucket[], jobFailed: boolean): CiLogStep[] {
     const lead = bucket.members.find(isFailed) ?? bucket.members[0];
     return {
       ...(lead === undefined ? {} : { number: lead.number }),
-      name: bucket.name.slice(0, 500),
+      ...(bucket.members.length > 1 ? { numbers: bucket.members.map(step => step.number) } : {}),
+      // Whole: it is cut after it was masked (`masked.ts`).
+      name: bucket.name,
       failed,
       text: bucket.lines.join('\n'),
     };
@@ -131,7 +137,7 @@ export function splitJobLog(raw: string, steps: readonly ActionsStepInput[], job
   const lines = readLines(raw);
   const timed = steps
     .flatMap(step => {
-      const start = startOf(step.startedAt);
+      const start = step.conclusion === 'skipped' ? undefined : startOf(step.startedAt);
       return start === undefined ? [] : [{ step, start }];
     })
     .sort((a, b) => a.start - b.start || a.step.number - b.step.number);
@@ -164,10 +170,35 @@ function byTime(
     }
     (runs[at] as Run).lines.push(line);
   }
+  for (const [index, run] of runs.entries()) {
+    const before = runs[index - 1];
+    // One at a time: a second can hold more lines than a call can take as arguments.
+    if (before !== undefined)
+      for (const line of run.lines.splice(0, linesOfTheStepBefore(before, run))) before.lines.push(line);
+  }
   return finish(
     runs.flatMap(run => bucketsOf(run)),
     jobFailed,
   );
+}
+
+/**
+ * How many of the first lines of `run` are still the last ones of the steps `before` it: a start given to the second says only that the
+ * step began somewhere in it. They end where a step begins, and after the error of a step that failed: that error is the reason a person
+ * opens the log for. With no such line to go by only a failed step's errors are moved.
+ *
+ * Limit: an action made of several runs writes "##[group]Run" inside itself. In the second it ends in, its lines from there on still go
+ * to the next step, unless it failed and the error stands behind them.
+ */
+function linesOfTheStepBefore(before: Run, run: Run): number {
+  if (run.start % 1000 !== 0) return 0;
+  const later = run.lines.findIndex(line => line.at !== undefined && line.at >= run.start + 1000);
+  const second = later < 0 ? run.lines : run.lines.slice(0, later);
+  const error = before.steps.some(isFailed) ? second.findIndex(line => hasError(line.text)) : -1;
+  // One line past the second too: nothing in it began a step, and the next line does.
+  const next = run.lines.slice(0, second.length + 1).findIndex((line, index) => index > error && begins(line.text));
+  if (next >= 0) return next;
+  return error < 0 ? 0 : second.findLastIndex(line => hasError(line.text)) + 1;
 }
 
 /**

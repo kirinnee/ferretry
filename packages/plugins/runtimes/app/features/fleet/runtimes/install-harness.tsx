@@ -10,6 +10,7 @@
  * failure says the daemon's own reason and what to do, and "Try again" installs again. When the tool is here, the caller is told and
  * the sign-in begins in the same place.
  */
+import { isStepUpRefusal } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SetupScanSchema, ToolInstallResultSchema } from '../../../../contract/index.ts';
 import type { RuntimesClient } from '../../../lib/client.ts';
@@ -39,7 +40,8 @@ export const RETRY_MS = 5000;
 
 type Plan =
   | { readonly kind: 'reading' }
-  | { readonly kind: 'unread'; readonly sentence: string }
+  /** Nothing is known yet: the look failed, or (`confirm`) the machine wants the passkey first. */
+  | { readonly kind: 'unread'; readonly sentence: string; readonly confirm: boolean }
   | { readonly kind: 'here' }
   | { readonly kind: 'runnable'; readonly command: string; readonly pinned: boolean }
   | { readonly kind: 'by-hand'; readonly sentence: string };
@@ -117,7 +119,7 @@ export function InstallHarness({
 
   /** `fresh`: a press, or an install that ended, asks the machine again; cards that open together share one read. */
   const readPlan = useCallback(
-    async (fresh = false): Promise<Plan> => {
+    async (fresh: boolean | 'confirm' = false): Promise<Plan> => {
       try {
         const scan = SetupScanSchema.parse(await readScanShared(client, fresh));
         const tool = scan.tools.find(item => item.harness === harness);
@@ -139,7 +141,14 @@ export function InstallHarness({
         onLooked.current?.(next.kind === 'here');
         return next;
       } catch (error) {
-        const next: Plan = { kind: 'unread', sentence: changeRefusalSentence(error) };
+        const confirm = isStepUpRefusal(error);
+        const next: Plan = {
+          kind: 'unread',
+          confirm,
+          sentence: confirm
+            ? 'This computer asks for your passkey before it says which tools it has.'
+            : changeRefusalSentence(error),
+        };
         setPlan(next);
         // Nothing is known: the caller must not take the tool for missing.
         onLooked.current?.(undefined);
@@ -341,12 +350,20 @@ export function InstallHarness({
     >
       {showTitle ? (
         <p className="m-0 text-row font-semibold text-fg" data-install-title="">
-          {plan.kind === 'unread' ? 'Could not look at this computer' : 'Not on this computer yet'}
+          {plan.kind !== 'unread'
+            ? 'Not on this computer yet'
+            : plan.confirm
+              ? 'Confirm it’s you to look at this computer'
+              : 'Could not look at this computer'}
         </p>
       ) : null}
       {plan.kind === 'unread' ? (
         <>
-          <p className="m-0 text-cell text-warn" role="alert" data-install-note="">
+          <p
+            className={`m-0 text-cell ${plan.confirm ? 'text-muted' : 'text-warn'}`}
+            role={plan.confirm ? 'status' : 'alert'}
+            data-install-note=""
+          >
             {plan.sentence}
           </p>
           <Button
@@ -357,10 +374,10 @@ export function InstallHarness({
             busy={looking}
             onClick={() => {
               setLooking(true);
-              void readPlan(true).finally(() => setLooking(false));
+              void readPlan(plan.confirm ? 'confirm' : true).finally(() => setLooking(false));
             }}
           >
-            Try again
+            {plan.confirm ? 'Confirm it’s you' : 'Try again'}
           </Button>
         </>
       ) : null}

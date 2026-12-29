@@ -9,6 +9,7 @@ import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
 import { boardRuntimeOf } from '../../../app/views/runtime.ts';
 import { AsksList } from '../../../app/views/detail/board-detail-sections.tsx';
 import { boardTask, CHILD, fakeEnvironment, fakePort, flush, laptop, workstation } from './board-support.ts';
+import { openTab } from './work-detail-support.ts';
 
 const LEAD = 'mvuc7tsf-0c3d50df';
 const names = (ferret: string): string => (ferret === LEAD ? 'Denisha' : ferret.slice(0, 6));
@@ -140,7 +141,7 @@ describe('board-app: the card’s Agenda asks (v4 parity)', () => {
     expect(view.container.textContent).toBe('Reading the questions…');
   });
 
-  it('the card page draws a "Questions" section read from the ferret’s agenda, and none for a card with no asks', async () => {
+  it('the task page shows a question that waits at its top and the answered ones under Related, live, and none for a task with no asks', async () => {
     const asked = boardTask('F3', { openAsks: [{ ferret: LEAD, id: 'A1' }], owner: LEAD, assignee: null });
     const quiet = boardTask('F4', { owner: LEAD, assignee: null });
     const reads: string[] = [];
@@ -159,19 +160,17 @@ describe('board-app: the card’s Agenda asks (v4 parity)', () => {
       now: Date.parse('2026-08-01T12:00:00.000Z'),
       onClose: () => undefined,
       onNavigate: () => undefined,
-      phone: true,
       projectName: (id: string) => id,
-      siblings: [],
       store,
     };
     view = await mount(<BoardDetail {...props} taskId="F3" />);
     await flush();
-    const section = must(view.container.querySelector('[data-section="asks"]'), 'the Questions section');
-    expect(section.querySelector('h3')?.textContent).toBe('Questions2');
-    expect([...section.querySelectorAll('li')].map(row => row.textContent)).toEqual([
-      'Blocking · Ask A1',
-      'Answered · Done A7',
-    ]);
+    const rows = (section: string): (string | null)[] =>
+      [...(view?.container.querySelectorAll(`[data-section="${section}"] li`) ?? [])].map(row => row.textContent);
+    expect(view.container.querySelector('[data-section="asks"] h3')?.textContent).toBe('Waits for your answer');
+    expect(rows('asks')).toEqual(['Blocking · Ask A1']);
+    await openTab(view.container, 'related');
+    expect(rows('answered')).toEqual(['Answered · Done A7']);
     expect(reads).toEqual([LEAD]);
 
     // LIVE: a later agenda snapshot for the SAME, unchanged, mounted task updates its rows (no board refresh, no remount).
@@ -188,13 +187,8 @@ describe('board-app: the card’s Agenda asks (v4 parity)', () => {
       await flush();
     });
     expect(reads).toEqual([LEAD, LEAD]);
-    const live = must(view.container.querySelector('[data-section="asks"]'), 'the live section');
-    expect([...live.querySelectorAll('li')].map(row => row.textContent)).toEqual([
-      'Open · Retitled: OK to build?',
-      'Answered · Done A8',
-      'Answered · Done A7',
-    ]);
-    expect(live.querySelector('h3')?.textContent).toBe('Questions3');
+    expect(rows('asks')).toEqual(['Open · Retitled: OK to build?']);
+    expect(rows('answered')).toEqual(['Answered · Done A8', 'Answered · Done A7']);
     // Unmounting lets go of the watch: a later change reads nothing.
     await view.unmount();
     store.noteAsksChanged(laptop.daemonId);

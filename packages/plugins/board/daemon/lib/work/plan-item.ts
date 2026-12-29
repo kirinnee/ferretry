@@ -1,18 +1,26 @@
 /**
- * THE WORDS OF "APPROVE THE PLAN" (pure). The owner says yes to one stored version of one plan, so the item shows THAT text: what will be
- * done and what is hard to undo on its first screen, and the whole plan, word for word, in the tab Plan.
+ * THE WORDS OF "APPROVE THE SPEC" (pure). The owner says yes to one stored version of one plan, so the item shows THAT text: what will be
+ * done and what is hard to undo on its first screen, and the whole plan, word for word, in the tab Spec.
  *
- * The plan is a ferret's text and the rest is the program's: every ferret word stands behind "The plan says", and {@link asWritten} keeps
- * Markdown from eating or hiding a character of it (an `_` read as italics would show the owner another plan than the one approved).
+ * The plan is a ferret's text and the rest is the program's: every ferret word stands behind "The plan says", and is written as the board shows
+ * every text that is approved (`contract/work/plan-letters.ts`).
  */
 
 import { clipAtWord, clipText, MAX_ITEM_TAB_BODY } from '@ferretry/core-asks/contract/v2';
+import { everySignSeen } from '@ferretry/std';
+import { quotedWhole, wholeName } from './whole-words.ts';
 import {
   type ApprovalReason,
+  asWritten,
+  longerThanAny,
   newDecisionsIn,
+  type OpenedCode,
+  type PrLink,
   type RiskTag,
   specSectionList,
   undecidedIn,
+  type WrittenLine,
+  writtenLines,
 } from '../../../contract/index.ts';
 
 export interface PlanItemInput {
@@ -29,6 +37,10 @@ export interface PlanItemInput {
   readonly fits?: string | undefined;
   /** Whether the work is checked in a loop, and why, in one line: it stands under the goals. */
   readonly loop?: string | undefined;
+  /** What became of a design the owner never said yes to: it stands first, because this plan is asked about for that reason. */
+  readonly design?: string | undefined;
+  /** The pull requests of the task that are open already: the yes is said with them in sight. */
+  readonly pulls?: readonly Pick<PrLink, 'url' | 'number'>[] | undefined;
 }
 
 export interface PlanItemWords {
@@ -38,9 +50,10 @@ export interface PlanItemWords {
   readonly tabs: { id: string; title: string; body: string }[];
 }
 
-/** The first line of an item is read in lists and notices too: one short line. */
-const PREMISE_LENGTH = 160;
-const NAME_LENGTH = 48;
+/** The first line of an item is one plain paragraph: the task's name stands in it only whole, and the plan's goal only whole, under it. */
+/** A list shows 160 letters of the first line (`NOTICE_LINE_LENGTH`): the line with its longest name still fits. */
+const NAME_ROOM = 100;
+const GOAL_ROOM = 600;
 /** How many goals the first screen lists, and how long one may be: the rest is in the tab. */
 const GOALS_SHOWN = 5;
 const GOAL_LENGTH = 140;
@@ -48,38 +61,9 @@ const GOAL_LENGTH = 140;
 const DECISIONS_SHOWN = 3;
 /** Room kept in every tab for the program's own lines and a code block closed and opened again. */
 const TAB_ROOM = MAX_ITEM_TAB_BODY - 500;
-const LINE_ROOM = TAB_ROOM / 2;
+const LINE_ROOM = Math.floor(TAB_ROOM / 5) - 100;
 /** All pages together: an item keeps its tabs a second time as plain text, and that text has a limit of its own. */
 const PAGES_ROOM = 56_000;
-
-const CODE_SPAN = /(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/gu;
-
-const escaped = (text: string): string =>
-  text
-    .replace(/\\(?=[!-/:-@[-`{-~]|$)/gu, '\\\\')
-    // A `_` inside a word is only a `_`; a `*` or `~` with a space on both sides is only itself.
-    .replace(/(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, '\\_')
-    .replace(/(?<=\S)[*~]|[*~](?=\S)/gu, '\\$&')
-    // A comment or a tag would be hidden, though the ferret that builds reads it.
-    .replace(/</gu, '\\<')
-    // `[name]: address` is a definition, drawn nowhere; `[words](address)` hides the address, and `&#39;` is drawn as another character.
-    .replace(/\[/gu, '\\[')
-    .replace(/&(?=#?[\p{L}\p{N}]+;)/gu, '\\&')
-    .replace(/`/gu, '\\`');
-
-/** `draw` for everything but the code spans, which stay as they are: they are looked for FIRST, so no mark inside one is read as Markdown. */
-const outsideCode = (text: string, draw: (words: string) => string): string => {
-  let out = '';
-  let from = 0;
-  for (const span of text.matchAll(CODE_SPAN)) {
-    out += draw(text.slice(from, span.index)) + span[0];
-    from = span.index + span[0].length;
-  }
-  return out + draw(text.slice(from));
-};
-
-/** Text that a Markdown page draws letter for letter; a code span stays one, because nothing inside it is eaten. */
-export const asWritten = (text: string): string => outsideCode(text, escaped);
 
 /** The goals under "Done when", without their ids; a line that is no list item is still a goal the plan names. */
 const goalsOf = (markdown: string): readonly string[] => {
@@ -114,8 +98,14 @@ const reasonLines = (input: PlanItemInput, named: boolean): readonly string[] =>
 const listed = (text: string): string =>
   `- ${asWritten(clipAtWord(text, GOAL_LENGTH)).replace(/^(\d*)([-+>#.)])/u, '$1\\$2')}`;
 
+/**
+ * How the paragraph begins that says what to look at before a yes, for a spec and for a design. The Agenda's page finds it by these words
+ * (`before-yes.tsx`) and leads back to it from the buttons.
+ */
+export const noteBeforeYes = (sentences: readonly string[]): string => `**Before you say yes:** ${sentences.join(' ')}`;
+
 /** What the item says when the plan calls every decision the owner's own or a rule's. */
-const CLAIMED = 'The plan says its decisions are yours already, or follow a rule: check them in the tab Plan.';
+const CLAIMED = 'The spec says its decisions are yours already, or follow a rule: check them in the tab Spec.';
 
 /** Why to look before the yes, and WHICH decisions are new, in the plan's own words: "a decision you have not made" alone says nothing. */
 const beforeYouSayYes = (input: PlanItemInput): readonly string[] => {
@@ -135,20 +125,20 @@ const beforeYouSayYes = (input: PlanItemInput): readonly string[] => {
       ? []
       : [
           decided.length === 1
-            ? 'The plan makes a decision you have not made yet, in its own words:'
-            : `The plan makes ${String(decided.length)} decisions you have not made yet, in its own words:`,
+            ? 'The spec makes a decision you have not made yet, in its own words:'
+            : `The spec makes ${String(decided.length)} decisions you have not made yet, in its own words:`,
         ];
   return [
-    `**Before you say yes:** ${[...reasons, ...which].join(' ')}`,
+    noteBeforeYes([...reasons, ...which]),
     ...(decided.length === 0
       ? []
       : [
           [
             ...decided.slice(0, DECISIONS_SHOWN).map(listed),
-            ...(more > 0 ? [`- and ${String(more)} more, in the tab Plan`] : []),
+            ...(more > 0 ? [`- and ${String(more)} more, in the tab Spec`] : []),
             ...(claimed > 0
               ? [
-                  `- and ${String(claimed)} that the plan calls yours already, or a rule: check ${claimed === 1 ? 'it' : 'them'} in the tab Plan`,
+                  `- and ${String(claimed)} that the spec calls yours already, or a rule: check ${claimed === 1 ? 'it' : 'them'} in the tab Spec`,
                 ]
               : []),
           ].join('\n'),
@@ -159,105 +149,112 @@ const beforeYouSayYes = (input: PlanItemInput): readonly string[] => {
 const whatWillBeDone = (markdown: string): string => {
   const goals = goalsOf(markdown);
   if (goals.length === 0)
-    return 'The plan names no goals: nothing in it says when the work is done. Read the tab Plan.';
+    return 'The spec names no goals: nothing in it says when the work is done. Read the tab Spec.';
   const more = goals.length - GOALS_SHOWN;
   return [
-    'The plan says this will be done:',
+    'The spec says this will be done:',
     '',
     ...goals.slice(0, GOALS_SHOWN).map(listed),
-    ...(more > 0 ? [`- and ${String(more)} more, in the tab Plan`] : []),
+    ...(more > 0 ? [`- and ${String(more)} more, in the tab Spec`] : []),
   ].join('\n');
 };
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/u;
+const LINE_END = /\r\n|\r|\n/u;
+/** The longest line, cut before it is written: a sign written out is five at most (`&amp;`), so the line still fits a page and no sign is parted from what it stands for. */
+const cutLines = (text: string): string =>
+  everySignSeen(text)
+    .split(LINE_END)
+    .flatMap(line => {
+      const pieces = [];
+      for (let rest = line; ; ) {
+        const piece = clipText(rest, LINE_ROOM);
+        pieces.push(piece);
+        rest = rest.slice(piece.length);
+        if (rest === '') return pieces;
+      }
+    })
+    .join('\n');
 
 /**
- * The plan's lines as pages, none longer than a tab may be: the whole plan, never a part of it. A code block is drawn as it is; one that
- * runs over the end of a page is closed there and opened again on the next.
+ * The lines as pages, none longer than a tab may be: the whole plan, never a part of it. A code block that runs over the end of a page is closed there
+ * and opened again on the next.
  */
-const pagesOf = (markdown: string, shown: (line: string) => string): readonly string[] => {
+const pagesOf = (written: readonly WrittenLine[]): readonly string[] => {
   const pages: string[] = [];
   let lines: string[] = [];
   let size = 0;
-  let fence: { readonly mark: string; readonly line: string } | undefined;
+  let open: OpenedCode | undefined;
   const turn = (): void => {
-    if (fence !== undefined) lines.push(fence.mark);
+    if (open !== undefined) lines.push(open.mark);
     pages.push(lines.join('\n'));
-    lines = fence === undefined ? [] : [fence.line];
-    size = fence === undefined ? 0 : fence.line.length + 1;
+    lines = open === undefined ? [] : [open.line];
+    size = open === undefined ? 0 : open.line.length + 1;
   };
-  for (const raw of markdown.split(/\r\n|\r|\n/u)) {
-    const mark = FENCE.exec(raw);
-    const closes =
-      fence !== undefined &&
-      mark?.[2]?.trim() === '' &&
-      mark[1]?.[0] === fence.mark[0] &&
-      (mark[1]?.length ?? 0) >= fence.mark.length;
-    const opens =
-      fence === undefined && mark?.[1] !== undefined && !(mark[1].startsWith('`') && (mark[2] ?? '').includes('`'));
-    const text = fence !== undefined || opens ? raw : shown(raw);
-    let rest = text;
-    do {
-      const piece = clipText(rest, LINE_ROOM);
-      if (size > 0 && size + piece.length + 1 > TAB_ROOM) turn();
-      lines.push(piece);
-      size += piece.length + 1;
-      rest = rest.slice(piece.length);
-    } while (rest !== '');
-    if (closes) fence = undefined;
-    else if (opens) fence = { mark: mark?.[1] ?? '```', line: raw.slice(0, 200) };
+  for (const { text, opens, closes } of written) {
+    if (size > 0 && size + text.length + 1 > TAB_ROOM) turn();
+    lines.push(text);
+    size += text.length + 1;
+    if (closes === true) open = undefined;
+    else if (opens !== undefined) open = opens;
   }
   pages.push(lines.join('\n'));
   return pages;
 };
 
-// Bold that stands as a word of its own. In a path like "src/**/tests/**" the stars are characters of the path.
-const BOLD = /((?<![^\s(])\*\*(?=\S)[^*]+?(?<=\S)\*\*(?![^\s.,;:!?)]))/u;
-const withBold = (words: string): string =>
-  words
-    .split(BOLD)
-    .map((part, at) => (at % 2 === 1 ? `**${escaped(part.slice(2, -2))}**` : escaped(part)))
-    .join('');
-
-/** One line of the plan outside a code block: its list mark and its bold stay Markdown, every other character is shown. */
-const planLine = (line: string): string => {
-  const [, lead = '', rest = ''] = /^(\s*(?:[-*+]\s+)?)(.*)$/su.exec(line) ?? [];
-  return lead + outsideCode(rest, withBold);
+/** The whole text as one code block, whose mark is longer than any the text holds. */
+const asCode = (text: string): string => {
+  const mark = longerThanAny(text);
+  return `${mark}\n${text}\n${mark}`;
 };
 
 const planTabs = (markdown: string): PlanItemWords['tabs'] => {
-  const text = markdown.trim() === '' ? 'The plan is empty.' : markdown;
-  const written = pagesOf(text, planLine);
-  // A plan made almost only of marks doubles when each is shown: then the whole plan counts more than its marks.
+  const text = markdown.trim() === '' ? 'The spec is empty.' : cutLines(markdown);
+  const written = pagesOf(writtenLines(text));
+  // A plan made almost only of marks doubles when each is shown. A code block shows them all without that.
   const pages =
-    written.reduce((sum, page) => sum + page.length, 0) > PAGES_ROOM ? pagesOf(text, line => line) : written;
-  const title = (at: number): string => (at === 0 ? 'Plan' : `Plan, part ${String(at + 1)}`);
+    written.reduce((sum, page) => sum + page.length, 0) > PAGES_ROOM ? pagesOf(writtenLines(asCode(text))) : written;
+  const title = (at: number): string => (at === 0 ? 'Spec' : `Spec, part ${String(at + 1)}`);
   return pages.map((page, at) => ({
     id: at === 0 ? 'plan' : `plan-${String(at + 1)}`,
     title: title(at),
     body: [
-      at === 0 ? 'The whole plan. Your yes is for this text.\n\n---\n\n' : '',
+      at === 0 ? 'The whole spec. Your yes is for this text.\n\n---\n\n' : '',
       page,
       at + 1 < pages.length ? `\n\n---\n\nIt goes on in the tab “${title(at + 1)}”.` : '',
     ].join(''),
   }));
 };
 
+/** The most pull requests that are named; the rest are counted. */
+const MAX_PULLS = 3;
+/** That work was done before this yes, and where it is. Nothing of it is merged. */
+const begunLine = (pulls: PlanItemInput['pulls'] = []): readonly string[] => {
+  if (pulls.length === 0) return [];
+  const links = pulls.slice(0, MAX_PULLS).map(pull => `[pull request ${String(pull.number)}](${pull.url})`);
+  const more = pulls.length > MAX_PULLS ? ` and ${String(pulls.length - MAX_PULLS)} more` : '';
+  return [`Work on it has begun already and is not merged: ${links.join(', ')}${more}.`];
+};
+
 export const planItemWords = (input: PlanItemInput): PlanItemWords => {
-  const name = `“${clipAtWord(input.name, NAME_LENGTH)}”`;
-  const lead = `The plan for ${name}: `;
-  const goal = clipAtWord(input.goal, PREMISE_LENGTH - lead.length);
+  const name = wholeName(input.name, NAME_ROOM);
   const tabs = planTabs(input.markdown);
-  const where = tabs.length === 1 ? 'the tab Plan' : `the tabs ${tabs.map(tab => tab.title).join(' and ')}`;
+  const where = tabs.length === 1 ? 'the tab Spec' : `the tabs ${tabs.map(tab => tab.title).join(' and ')}`;
   return {
-    premise: goal === '' ? `The plan for ${name} waits for your yes.` : `${lead}${asWritten(goal)}`,
+    // One plain paragraph that says what it is; the plan's own goal, if it fits, whole on lines of its own under it.
+    premise: [
+      `The spec for ${name === undefined ? 'a task' : `the task ${name}`} waits for your yes.`,
+      ...quotedWhole(input.goal, GOAL_ROOM),
+    ].join('\n'),
     whereWeAre: [
+      'The spec waits for your yes.',
+      ...(input.design === undefined ? [] : [asWritten(input.design)]),
+      ...begunLine(input.pulls),
       ...(input.fits === undefined ? [] : [asWritten(input.fits)]),
       whatWillBeDone(input.markdown),
       ...(input.loop === undefined ? [] : [asWritten(input.loop)]),
       ...beforeYouSayYes(input),
     ].join('\n\n'),
-    context: `Say whether this is what you want. The whole plan is in ${where}.`,
+    context: `Say whether this is what you want. The whole spec is in ${where}.`,
     tabs,
   };
 };

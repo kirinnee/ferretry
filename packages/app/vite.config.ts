@@ -24,6 +24,7 @@ import { prefetchViewChunks } from './scripts/prefetch-view-chunks.ts';
 import { entityDecoderTrustedTypes, leafletTrustedTypes } from './scripts/trusted-types-plugins.ts';
 import { HOSTED_RELAY_DIRECTORY_ORIGIN } from '../plugins/connections/contract/hosted-directory.ts';
 import { durianBuild } from '../plugins/conversation/app/vite-durian.ts';
+import { durianDiffBuild } from './scripts/vite-durian-diff.ts';
 import { voiceBuild } from '../plugins/voice/app/vite-voice.ts';
 
 /** The release version this app is built from (`release.json`, §10.6), stamped into the HTML. */
@@ -100,7 +101,10 @@ export default defineConfig({
     ),
   },
   plugins: [
-    // Durian Hypermedia's source build, its stylesheet and one chart.js / dompurify (plugins/conversation/app/vite-durian.ts).
+    // Durian's diff viewer: its own view file, no parts, its own sheet (scripts/vite-durian-diff.ts). BEFORE the chat's plugin, which would
+    // otherwise answer for `durian-markdown/diff/view`.
+    durianDiffBuild.plugin,
+    // Durian Markdown's source build, its stylesheet and one chart.js / dompurify (plugins/conversation/app/vite-durian.ts).
     durianBuild.plugin,
     durianBuild.devWorkerUrlPlugin,
     leafletTrustedTypes,

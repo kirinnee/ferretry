@@ -5,9 +5,10 @@
  */
 
 import { type TaskView, formatTaskRef } from '../../../contract/index.ts';
+import { taskNumberFacts } from '../../lib/number-facts.ts';
 import { prHistory } from '../../../contract/pr-selection.ts';
 import { type ProseTerm, WorkProse } from '@ferretry/app';
-import { Loading } from '@ferretry/app/ui';
+import { ItemNumber, Loading, TextLink } from '@ferretry/app/ui';
 import { ExternalLink, GitBranch } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 import {
@@ -73,7 +74,13 @@ export function Prose({
       {docKey === undefined ? (
         taskProse(text)
       ) : (
-        <WorkProse className="fy-seg" docKey={docKey} text={text} {...(terms === undefined ? {} : { terms })} />
+        <WorkProse
+          className="fy-seg"
+          docKey={docKey}
+          illustrations
+          text={text}
+          {...(terms === undefined ? {} : { terms })}
+        />
       )}
     </div>
   );
@@ -140,42 +147,57 @@ export function HowToTest({ text, renderProse }: { readonly text: string; readon
   );
 }
 
-type Prose = (text: string) => ReactNode;
-
-export function AskSection({
+/** Who asked, when, and the chat it was said in: one quiet line. `mine`: the card already says whose ask it is, so only who wrote the task is left to say. */
+export function AskOrigin({
   task,
   names,
   now,
   onOpenSession,
-  renderProse = taskProse,
+  mine = false,
 }: {
   readonly task: TaskView;
   readonly names: FerretNames;
   readonly now: number;
   readonly onOpenSession: (sessionId: string) => void;
-  readonly renderProse?: ProseRenderer;
+  readonly mine?: boolean;
 }) {
   const origin = askOrigin(task, names, ageLabel(task.createdAt, now));
+  const who = mine ? (origin.who === 'you' ? null : `written by ${origin.who}`) : `from ${origin.who}`;
+  const via = origin.via === null ? null : `via ${origin.via}`;
+  const said = [[who, via].filter(part => part !== null).join(' '), origin.age].filter(
+    part => part !== null && part !== '',
+  );
+  return (
+    <span data-kind="ask-origin">
+      {said.join(' · ')}
+      {origin.sessionId === null ? null : (
+        <>
+          {said.length === 0 ? null : ' · '}
+          <button
+            className="fy-board-detail__link"
+            onClick={() => onOpenSession(origin.sessionId as string)}
+            type="button"
+          >
+            {origin.chat}
+          </button>
+        </>
+      )}
+    </span>
+  );
+}
+
+export function AskSection({
+  task,
+  names,
+  renderProse = taskProse,
+}: {
+  readonly task: TaskView;
+  readonly names: FerretNames;
+  readonly renderProse?: ProseRenderer;
+}) {
   return (
     <>
       <blockquote className="fy-board-detail__ask">{renderProse(askWords(task.ask.text))}</blockquote>
-      <p className="fy-board-detail__quiet" data-kind="ask-origin">
-        from {origin.who}
-        {origin.via === null ? null : ` via ${origin.via}`}
-        {origin.age === null ? null : ` · ${origin.age}`}
-        {origin.sessionId === null ? null : (
-          <>
-            {' · '}
-            <button
-              className="fy-board-detail__link"
-              onClick={() => onOpenSession(origin.sessionId as string)}
-              type="button"
-            >
-              {origin.chat}
-            </button>
-          </>
-        )}
-      </p>
       {task.clarifications.length === 0 ? null : (
         <ul className="fy-board-detail__list" data-kind="clarifications">
           {task.clarifications.map(clarification => (
@@ -240,7 +262,13 @@ export function ChildrenList({
       {lines.map(({ task, laneName }) => (
         <li key={task.id}>
           <button className="fy-board-detail__link" onClick={() => onOpen(task.id)} type="button">
-            {formatTaskRef({ id: task.id })} {task.title}
+            {task.title}{' '}
+            <ItemNumber
+              facts={taskNumberFacts(task, laneName)}
+              kind="task"
+              text={formatTaskRef({ id: task.id })}
+              within
+            />
           </button>
           <span className="fy-board-detail__quiet">
             {' '}
@@ -289,24 +317,12 @@ export function DependencyChips({ task, onOpen }: { readonly task: TaskView; rea
   );
 }
 
-/** What the task waits on and what waits on it, or one line saying nothing. Read-only: the owner edits no dependency. */
-export function DependsLine({ task, onOpen }: { readonly task: TaskView; readonly onOpen: (id: string) => void }) {
-  const none = task.dependsOn.length === 0 && task.blocks.length === 0;
-  return none ? (
-    <p className="fy-board-detail__quiet" data-kind="no-dependencies">
-      Nothing.
-    </p>
-  ) : (
-    <DependencyChips onOpen={onOpen} task={task} />
-  );
-}
-
 const Anchor = ({ value }: { readonly value: string }) =>
   isWebLink(value) ? (
-    <a className="fy-board-detail__anchor" href={value} rel="noreferrer" target="_blank">
+    <TextLink className="fy-board-detail__anchor" href={value}>
       {linkLabel(value)}
       <ExternalLink aria-hidden="true" size={10} />
-    </a>
+    </TextLink>
   ) : (
     <code>{value}</code>
   );
@@ -339,9 +355,9 @@ export function LinksSection({
         return (
           <li data-tone={line.tone} key={pr.url}>
             <BoardIcon name={prIconName(pr)} />{' '}
-            <a className="fy-board-detail__anchor" href={pr.url} rel="noreferrer" target="_blank">
+            <TextLink className="fy-board-detail__anchor" href={pr.url}>
               {pr.repo}#{pr.number}
-            </a>
+            </TextLink>
             <span className="fy-board-detail__quiet">
               {' '}
               · {line.state}

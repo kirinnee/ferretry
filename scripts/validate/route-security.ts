@@ -78,10 +78,30 @@ export function securityRowsOf(manifest: Manifest): DescriptorRow[] {
 const MINIMUM_RANK: Readonly<Record<string, number>> = { none: 0, authenticated: 1, operator: 2, 'admin-token': 3 };
 
 /**
+ * The same passkey demand, now bound to ONE named act: a `configure` demand that held nothing but its capability and axis, and holds
+ * the same two and an `act` now. The rule that decides (`decideCapability`) reads an act only to refuse a connector, so this can only
+ * refuse more. THE ACT IN A MANIFEST IS NO PROTECTION BY ITSELF: that only a proof given for this act is taken is the handler's work
+ * (`claimOwnerOnly` with the same act), which this check does not see. An act removed or swapped, any other proof field, another
+ * capability or axis, and a `use` (which the owner's switches may leave without a passkey) are NOT this.
+ */
+function nowNamesItsAct(was: unknown, now: unknown): boolean {
+  if (typeof was !== 'object' || was === null || typeof now !== 'object' || now === null) return false;
+  const before = was as Readonly<Record<string, unknown>>;
+  const { act, ...rest } = now as Readonly<Record<string, unknown>>;
+  return (
+    typeof act === 'string' &&
+    act !== '' &&
+    before.axis === 'configure' &&
+    Object.keys(before).sort().join() === 'axis,capability' &&
+    canonical(before) === canonical(rest)
+  );
+}
+
+/**
  * A difference that can only REFUSE more callers: minimum rank up, caller any → person, a capability, `noStore`,
  * `privilegedOnly` or a `registry` resolver added, a guard from `none` to `secrets`. `consultsGrants` added is NOT one:
  * it hands the handler a grant standing it can act on. A demand that CHANGES (any proof field) is never one: it needs
- * a reviewed `LOOSENINGS` line.
+ * a reviewed `LOOSENINGS` line. The one exception is {@link nowNamesItsAct}.
  */
 export function isTightening(diff: FieldDiff, was: DescriptorRow, now: DescriptorRow): boolean {
   switch (diff.field) {
@@ -94,8 +114,9 @@ export function isTightening(diff: FieldDiff, was: DescriptorRow, now: Descripto
       return (was.caller === undefined || was.caller === 'any') && now.caller === 'person';
     case 'guard':
       return diff.before === 'none' && diff.after === 'secrets';
-    case 'capability':
     case 'demand':
+      return (diff.before === '∅' && diff.after !== '∅') || nowNamesItsAct(was.demand, now.demand);
+    case 'capability':
     case 'noStore':
     case 'privilegedOnly':
     case 'registry':

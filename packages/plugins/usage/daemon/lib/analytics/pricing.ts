@@ -47,6 +47,14 @@ export interface AnalyticsTokenUsage {
   readonly cacheWriteInputTokens: number | null | undefined;
   readonly cacheWrite5mInputTokens?: number | null;
   readonly cacheWrite1hInputTokens?: number | null;
+  /**
+   * What the session cost, priced request by request where Context's fold read it (so with the cache lifetime of every
+   * write), in USD micros; `null` when any request had no price (never a floor passed off as a total). Absent: price the token
+   * counts here, as a reader that states no per-request price must.
+   */
+  readonly costUsdMicros?: number | null;
+  /** The model a request ran on that has no price, and why, where the fold priced request by request and met one. */
+  readonly unpriced?: { readonly model: string; readonly reason: AnalyticsPricingUnknownReason };
   /** Gross output including any separately billed reasoning tokens. */
   readonly outputTokens: number | null | undefined;
   /**
@@ -119,6 +127,7 @@ export type AnalyticsPricingUnknownReason =
   | 'invalid_created_at'
   | 'unknown_pricing_model'
   | 'pricing_outside_validity_window'
+  | 'conflicting_list_prices'
   | 'incomplete_token_counts'
   | 'invalid_token_counts'
   | 'negative_non_reasoning_output'
@@ -126,6 +135,7 @@ export type AnalyticsPricingUnknownReason =
   | 'missing_anthropic_cache_write_split'
   | 'inconsistent_anthropic_cache_write_split'
   | 'missing_reasoning_rate'
+  | 'missing_cache_write_rate'
   | 'invalid_rate_table'
   | 'cost_out_of_range';
 
@@ -154,6 +164,56 @@ const HALF_MILLION = TOKENS_PER_MILLION / 2n;
  */
 export function analyticsCatalogAliasGroups(catalog: readonly AnalyticsPricingRate[]): AnalyticsModelAliasGroup[] {
   return catalog.map(entry => ({ modelId: entry.modelId, aliases: entry.aliases }));
+}
+
+/** What a price list says about names, worked out once per list: every row and every request asks it. */
+interface CatalogNames {
+  readonly aliasGroups: readonly AnalyticsModelAliasGroup[];
+  readonly byModel: ReadonlyMap<string, readonly AnalyticsPricingRate[]>;
+  readonly identities: Map<string, AnalyticsModelIdentity | null>;
+}
+/** How many spellings one list remembers; the map is emptied when it is full, so odd names can never fill the memory. */
+const REMEMBERED_SPELLINGS = 500;
+/** Keyed by the list itself (a list is never changed, an edit makes a new one), so it goes when its list goes. */
+const catalogNames = new WeakMap<readonly AnalyticsPricingRate[], CatalogNames>();
+
+function namesOf(catalog: readonly AnalyticsPricingRate[]): CatalogNames {
+  const known = catalogNames.get(catalog);
+  if (known !== undefined) return known;
+  const byModel = new Map<string, AnalyticsPricingRate[]>();
+  for (const entry of catalog) {
+    const modelId = normalizeAnalyticsModelIdentity(entry.modelId)?.modelId;
+    if (modelId === undefined) continue;
+    const held = byModel.get(modelId);
+    if (held === undefined) byModel.set(modelId, [entry]);
+    else held.push(entry);
+  }
+  const made = { aliasGroups: analyticsCatalogAliasGroups(catalog), byModel, identities: new Map() };
+  catalogNames.set(catalog, made);
+  return made;
+}
+
+/** The list's prices of one model (its stable identity), in the list's order. */
+export function catalogRatesOf(
+  catalog: readonly AnalyticsPricingRate[],
+  modelId: string,
+): readonly AnalyticsPricingRate[] {
+  return namesOf(catalog).byModel.get(modelId) ?? [];
+}
+
+/** Which model a spelling names in this list. The same answer object is handed out again: nobody may change it. */
+export function catalogIdentityOf(
+  catalog: readonly AnalyticsPricingRate[],
+  raw: string | null | undefined,
+): AnalyticsModelIdentity | null {
+  if (raw === null || raw === undefined) return null;
+  const names = namesOf(catalog);
+  const known = names.identities.get(raw);
+  if (known !== undefined) return known;
+  const identity = normalizeAnalyticsModelIdentity(raw, names.aliasGroups);
+  if (names.identities.size >= REMEMBERED_SPELLINGS) names.identities.clear();
+  names.identities.set(raw, identity);
+  return identity;
 }
 
 function parseInstant(value: string | null | undefined): number | null {
@@ -217,8 +277,7 @@ function matchingRate(
   catalog: readonly AnalyticsPricingRate[],
 ): AnalyticsPricingRate | null {
   return (
-    catalog
-      .filter(entry => normalizeAnalyticsModelIdentity(entry.modelId)?.modelId === identity.modelId)
+    catalogRatesOf(catalog, identity.modelId)
       .filter(entry => {
         const from = parseInstant(entry.validFrom);
         const through = parseInstant(entry.validThrough);
@@ -328,19 +387,19 @@ export function snapshotAnalyticsUsagePricing(
   usage: AnalyticsTokenUsage,
   catalog: readonly AnalyticsPricingRate[],
 ): AnalyticsUsagePricingSnapshot {
-  const identity = normalizeAnalyticsModelIdentity(usage.pricingModel, analyticsCatalogAliasGroups(catalog));
+  const identity = catalogIdentityOf(catalog, usage.pricingModel);
   if (identity === null) return unknown(null, 'missing_pricing_model');
 
   const createdAt = parseInstant(usage.createdAt);
   if (createdAt === null) return unknown(identity, 'invalid_created_at');
 
-  const modelRates = catalog.filter(
-    entry => normalizeAnalyticsModelIdentity(entry.modelId)?.modelId === identity.modelId,
-  );
-  if (modelRates.length === 0) return unknown(identity, 'unknown_pricing_model');
+  if (catalogRatesOf(catalog, identity.modelId).length === 0) return unknown(identity, 'unknown_pricing_model');
 
   const rate = matchingRate(identity, createdAt, catalog);
   if (rate === null) return unknown(identity, 'pricing_outside_validity_window');
+
+  if (rate.source.kind === 'model_catalog' && rate.source.conflict === true)
+    return unknown(identity, 'conflicting_list_prices');
 
   const cost = tokenCost(usage, rate);
   if (cost.kind === 'unknown') return unknown(identity, cost.reason);
@@ -350,7 +409,7 @@ export function snapshotAnalyticsUsagePricing(
     identity,
     rate: {
       pricingKey: rate.pricingKey,
-      modelId: normalizeAnalyticsModelIdentity(rate.modelId)!.modelId,
+      modelId: identity.modelId,
       provider: rate.provider,
       currency: rate.currency,
       rateUnit: ANALYTICS_STORED_RATE_UNIT,
@@ -363,4 +422,54 @@ export function snapshotAnalyticsUsagePricing(
     },
     equivalentApiCostUsdMicros: cost.value,
   };
+}
+
+/** A model a stored row has no price for: why, and when its session began (it ended at the row's `finishedAt`). */
+export interface AnalyticsPriceGap {
+  readonly model: string;
+  readonly reason: AnalyticsPricingUnknownReason;
+  readonly createdAt: string | null;
+}
+
+/** The gaps a price list can close, each with the token kinds beside plain input and output whose rate was missing. */
+const GAPS_A_PRICE_CLOSES: Partial<
+  Record<AnalyticsPricingUnknownReason, { readonly write: 0 | 1; readonly reasoning: 0 | 1 }>
+> = {
+  unknown_pricing_model: { write: 0, reasoning: 0 },
+  pricing_outside_validity_window: { write: 0, reasoning: 0 },
+  conflicting_list_prices: { write: 0, reasoning: 0 },
+  missing_reasoning_rate: { write: 0, reasoning: 1 },
+  missing_cache_write_rate: { write: 1, reasoning: 0 },
+  // What the token counts say when a model of another maker has no cache-write rate.
+  invalid_rate_table: { write: 1, reasoning: 0 },
+};
+
+/**
+ * Whether `catalog` has the price that was missing, in force when the session began or when it ended. It decides only whether the
+ * session is worth reading again: its requests are priced one by one there, never from this answer.
+ */
+export function listClosesGap(
+  gap: AnalyticsPriceGap,
+  finishedAt: string | undefined,
+  catalog: readonly AnalyticsPricingRate[],
+): boolean {
+  const asked = GAPS_A_PRICE_CLOSES[gap.reason];
+  if (asked === undefined) return false;
+  return [gap.createdAt, finishedAt].some(
+    at =>
+      snapshotAnalyticsUsagePricing(
+        {
+          pricingModel: gap.model,
+          createdAt: at,
+          inputTokens: 1,
+          cachedInputTokens: 0,
+          cacheWriteInputTokens: asked.write,
+          cacheWrite5mInputTokens: asked.write,
+          cacheWrite1hInputTokens: 0,
+          outputTokens: 1,
+          reasoningTokens: asked.reasoning,
+        },
+        catalog,
+      ).kind === 'priced',
+  );
 }

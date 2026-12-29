@@ -7,7 +7,8 @@
  *
  * Sources (owner decision, dominik's point T6): only the system's own package manager; Chrome only from Google's own signed
  * package source, its key bound to that source alone (apt `signed-by`, dnf `gpgcheck=1` with `gpgkey`); never a downloaded package
- * file, never `curl` into a shell. Nix and a machine with no known manager get ONE line to run by hand, never a guess.
+ * file, never `curl` into a shell. The tunnel's program is not in this table: Connections owns it and loads Cloudflare's pinned release
+ * file as the person, with no root and no shell text (`TunnelProgramPort`); only a Mac's Homebrew has a line for it here. Nix and a machine with no known manager get ONE line to run by hand, never a guess.
  *
  * The scripts print marker lines: `@@begin` (sudo said yes), `@@start <id>`, `@@ok <id>` / `@@failed <id>`, `@@end`. A marker
  * says progress only: whether a tool is HERE comes from reading the machine again afterwards, never from a marker or an exit code.
@@ -38,8 +39,6 @@ interface ToolInfo {
   readonly use: string;
   readonly need: ToolNeed;
   readonly linuxOnly?: true;
-  /** The tunnel's program: offered on a Mac only (on Linux it is a link to a website, not a tool Ferretry gets). */
-  readonly darwinOnly?: true;
 }
 
 /** What the page says about each tool: the name, what it is for and how much it matters. */
@@ -57,16 +56,15 @@ export const TOOL_INFO: Readonly<Record<ToolId, ToolInfo>> = {
   fonts: { label: 'Fonts', use: 'text in browser pages', need: 'recommended', linuxOnly: true },
   gh: { label: 'gh', use: 'GitHub from the terminal', need: 'extra' },
   jq: { label: 'jq', use: 'reading JSON', need: 'extra' },
-  cloudflared: { label: 'cloudflared', use: 'the tunnel carrier', need: 'extra', darwinOnly: true },
+  cloudflared: { label: 'Cloudflare tunnel', use: 'reach this computer from outside', need: 'extra' },
 };
 
-/** The tools that apply on a system, in the page's order. */
+/**
+ * The tools that apply on a system, in the page's order. `gh` has no row: Ferretry brings its own, so the setup never asks for it
+ * (the id stays valid in the contract, so an old job file still reads).
+ */
 export const toolsFor = (platform: HostPlatform): readonly ToolId[] =>
-  TOOL_IDS.filter(
-    id =>
-      (TOOL_INFO[id].linuxOnly !== true || platform === 'linux') &&
-      (TOOL_INFO[id].darwinOnly !== true || platform === 'darwin'),
-  );
+  TOOL_IDS.filter(id => id !== 'gh' && (TOOL_INFO[id].linuxOnly !== true || platform === 'linux'));
 
 /**
  * ONE ROOT RUN AT A TIME ON THE COMPUTER: a lock (flock) in a root-owned folder, asked for without waiting and held for the whole run

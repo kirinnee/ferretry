@@ -19,11 +19,14 @@
  *     href = the item's own page.
  *   - `topic` ...... machine-wide: one read of the topic by id, only for ids a text holds. Topics' own, so it stands without the Agenda.
  *     href = its ferret's chat with that topic open beside it.
+ *   - `loop` ....... machine-wide: one read of the loop by id, only for ids a text holds (Loops). `here` opens its tab beside the chat, href = its page.
  *   - `skill` ...... per ferret: the ferret's skills catalog. No route: `open` shows the Skills tab. Never `closed`.
  *   - `terminal` ... per ferret: the live terminals (Terminals); `closed` is the tombstone, only from a read that started after the
  *     key was named (`listed-proof.ts`). `open` opens the tab.
  *   - `browser` .... per ferret: the live pages (Browsers); the same shape. A kind has ONE owner: `%terminal:` and `%browser:`
  *     are two kinds because Terminals and Browsers are two plugins, and a name with two providers is nobody.
+ *   - `pull` ....... per ferret: the repositories of the project the text stands in, one read however many are named (Pulls). The key is the
+ *     whole token behind `%pull:`, so its file and lines come along. `here` opens its tab beside the chat, href = its page.
  *
  * FAIL CLOSED. No provider (not installed, paused on that machine, two plugins giving the name, nothing read yet) leaves the
  * kind without a resolver and the token plain text. `prove` answering `undefined` is "cannot say", never "no".
@@ -39,10 +42,13 @@ export const REFERENCE_PROOF_KINDS = [
   'task',
   'attention',
   'topic',
+  'loop',
   'skill',
   'terminal',
   'browser',
+  'phone',
   'attachment',
+  'pull',
 ] as const;
 export type ReferenceProofKind = (typeof REFERENCE_PROOF_KINDS)[number];
 

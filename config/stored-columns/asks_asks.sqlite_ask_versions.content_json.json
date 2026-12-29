@@ -181,6 +181,9 @@
     {
       "additionalProperties": false,
       "properties": {
+        "by": {
+          "type": "string"
+        },
         "context": {
           "maxLength": 64000,
           "type": "string"
@@ -259,6 +262,25 @@
                     },
                     "need": {
                       "type": "string"
+                    },
+                    "overview": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "label": {
+                            "type": "string"
+                          },
+                          "more": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "type": "string"
+                          }
+                        },
+                        "required": ["label", "text"],
+                        "type": "object"
+                      },
+                      "type": "array"
                     },
                     "sections": {
                       "items": {
@@ -406,7 +428,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "fromWork": {
-                                "enum": ["spec", "cards"],
+                                "enum": ["spec", "cards", "design", "discovery", "plans", "result"],
                                 "type": "string"
                               },
                               "id": {
@@ -418,6 +440,21 @@
                               }
                             },
                             "required": ["id", "fromWork", "task"],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "fromRequest": {
+                                "pattern": "^A[1-9][0-9]{0,14}$",
+                                "type": "string"
+                              },
+                              "id": {
+                                "pattern": "^[a-z][a-z0-9-]{0,39}$",
+                                "type": "string"
+                              }
+                            },
+                            "required": ["id", "fromRequest"],
                             "type": "object"
                           }
                         ]
@@ -878,6 +915,126 @@
         }
       },
       "required": ["title", "why", "document"],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "context": {
+          "const": "",
+          "type": "string"
+        },
+        "document": {
+          "additionalProperties": false,
+          "properties": {
+            "links": {
+              "additionalProperties": false,
+              "default": {
+                "artifacts": [],
+                "tasks": []
+              },
+              "properties": {
+                "artifacts": {
+                  "default": [],
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "enum": ["spec", "plan", "result"],
+                        "type": "string"
+                      },
+                      "ref": {
+                        "maxLength": 512,
+                        "minLength": 1,
+                        "pattern": "^[^\\r\\n]*$",
+                        "type": "string"
+                      },
+                      "title": {
+                        "maxLength": 120,
+                        "minLength": 1,
+                        "pattern": "^[^\\r\\n]*$",
+                        "type": "string"
+                      }
+                    },
+                    "required": ["kind", "title", "ref"],
+                    "type": "object"
+                  },
+                  "maxItems": 20,
+                  "type": "array"
+                },
+                "tasks": {
+                  "default": [],
+                  "items": {
+                    "pattern": "^[BFIC][1-9][0-9]{0,8}$",
+                    "type": "string"
+                  },
+                  "maxItems": 50,
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "rounds": {
+              "items": {
+                "not": {}
+              },
+              "maxItems": 0,
+              "type": "array"
+            },
+            "whereWeAre": {
+              "maxLength": 64000,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": ["whereWeAre", "rounds"],
+          "type": "object"
+        },
+        "said": {
+          "additionalProperties": false,
+          "properties": {
+            "need": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "round": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          "required": ["round", "need"],
+          "type": "object"
+        },
+        "title": {
+          "maxLength": 240,
+          "minLength": 1,
+          "pattern": "^[^\\r\\n]*$",
+          "type": "string"
+        },
+        "why": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["title", "why", "context", "by", "document", "said"],
       "type": "object"
     }
   ]

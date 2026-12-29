@@ -10,7 +10,7 @@ import {
   type WorkHit,
   type WorkSearchResponse,
 } from '../../contract/index.ts';
-import { CHECK_READ_BYTES, checkMessage, diagnosticText, findingLine } from './check.ts';
+import { CHECK_READ_BYTES, checkedAs, checkMessage, diagnosticText, findingLine } from './check.ts';
 import { RENDER_GUIDE_TOPICS, renderGuideSection, renderGuideSectionName } from './guide.ts';
 import { RENDER_GUIDE_SECTION } from './guide-text.ts';
 
@@ -152,7 +152,7 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
     print(section(name));
   });
   /**
-   * `fy render check <file|->`: the doccheck for a message, run by the agent that wrote it. A problem is a line
+   * `fy render check <file|->`: the doccheck for a message or a `.dh.md` file, run by the agent that wrote it. A problem is a line
    * `line N: …`; an error (not a warning) makes the exit code 1. A file that cannot be read is a usage error (2), so
    * "1" always means "the message has a problem".
    */
@@ -164,7 +164,7 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
     const text = await readText(path, CHECK_READ_BYTES).catch(() => {
       throw new Usage(`cannot read ${diagnosticText(path)}`);
     });
-    const findings = checkMessage(text);
+    const findings = checkMessage(text, checkedAs(path));
     if (findings.length === 0) return print('no problems found');
     print(findings.map(findingLine).join('\n'));
     return findings.some(finding => finding.level === 'error') ? 1 : 0;
@@ -193,15 +193,8 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
       const query = words(invocation);
       if (query === '') throw new Usage(`say what to look for: ${BIN} search <words...>`);
       const kind = option(invocation, 'kind');
-      // The daemon reads every spelling (`wire-search.ts`): `card` is the old name of `task`; `topic` and `agenda` read the ask row's own kind.
-      if (
-        kind !== undefined &&
-        kind !== 'task' &&
-        kind !== 'card' &&
-        kind !== 'ask' &&
-        kind !== 'agenda' &&
-        kind !== 'topic'
-      )
+      if (kind === 'card') throw new Usage(`\`--kind ${kind}\` is gone. Type the same search with --kind task`);
+      if (kind !== undefined && kind !== 'task' && kind !== 'ask' && kind !== 'agenda' && kind !== 'topic')
         throw new Usage('--kind is one of task | ask | topic | agenda');
       const state = option(invocation, 'state');
       if (state !== undefined && state !== 'open' && state !== 'closed' && state !== 'all')
@@ -249,7 +242,7 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
             : [];
       if (answer.hits.length === 0) {
         const subject =
-          kind === 'card' || kind === 'task'
+          kind === 'task'
             ? 'tasks'
             : kind === 'ask'
               ? 'asks'

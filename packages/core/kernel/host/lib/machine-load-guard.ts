@@ -1,5 +1,5 @@
-import type { MachineHold, MachinePressure, MachineStrain } from '../../contract/ports/loop.ts';
-import { DiskStartHold } from './disk-start-hold.ts';
+import type { DiskSpace, MachineHold, MachinePressure, MachineStrain } from '../../contract/ports/loop.ts';
+import { DiskStartHold, usableDiskSpace } from './disk-start-hold.ts';
 
 /**
  * The pressure-stall lines, each a CLOSE and a lower REOPEN so a reading that hovers does not flap: a stall closes at its close line
@@ -57,15 +57,13 @@ export class MachineLoadGuard {
     return STALL_KEYS.some(key => this.stalled[key]);
   }
 
-  sample(atMs: number, lagMs: number, pressure: MachinePressure | undefined, freeDiskFraction?: number): MachineHold {
-    const disk = this.disk.sample(freeDiskFraction);
-    const diskStrain = disk && freeDiskFraction !== undefined ? { disk: freeDiskFraction } : {};
+  sample(atMs: number, lagMs: number, pressure: MachinePressure | undefined, space?: DiskSpace): MachineHold {
+    const diskHold = this.disk.sample(space);
+    const disk = diskHold !== undefined;
+    const diskSaid = diskHold === undefined ? {} : { disk: diskHold };
+    const diskStrain = disk && space !== undefined ? { disk: space.freeBytes / space.totalBytes } : {};
     // No usable disk reading is no opinion about the disk, never "the disk is fine".
-    const diskUnread =
-      freeDiskFraction === undefined ||
-      !Number.isFinite(freeDiskFraction) ||
-      freeDiskFraction < 0 ||
-      freeDiskFraction > 1;
+    const diskUnread = !usableDiskSpace(space);
     const diskNote = diskUnread ? { diskUnread: true as const } : {};
     if (
       pressure === undefined ||
@@ -83,6 +81,7 @@ export class MachineLoadGuard {
         shedOptional: true,
         holdStarts: disk,
         reason: disk ? 'disk' : 'unknown',
+        ...diskSaid,
         ...(disk ? { pressureMissing: true as const } : {}),
       });
       return this.current;
@@ -141,6 +140,7 @@ export class MachineLoadGuard {
               : shedOptional
                 ? 'delay'
                 : 'healthy',
+      ...diskSaid,
     });
     return this.current;
   }

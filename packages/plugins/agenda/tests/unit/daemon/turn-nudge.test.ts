@@ -250,7 +250,10 @@ describe('the nudge words', () => {
     expect(interactive).toContain('- Approve');
     expect(interactive).toContain('or your question tool');
     expect(auto).not.toContain('your question tool');
-    expect(auto).toContain('fy agenda add');
+    expect(auto).toContain(
+      '`fy agenda add --file f` (`type: todo` with `steps`, or `type: choice` with `options`; `fy agenda guide` shows how)',
+    );
+    expect(auto).not.toMatch(/--(?!file)\w/u);
   });
 
   test('what was already raised is said', () => {
@@ -262,7 +265,7 @@ describe('the nudge words', () => {
   test('nobody is sent to a notice; with its agenda off a ferret is reminded of nothing', () => {
     const asked = finishedTurn([said('user', 'go'), said('assistant', ASKING)]) as FinishedTurn;
     const [on, off] = [true, false].map(agenda => attentionNudge(asked, { ...subject, agenda }, 'fy')?.message);
-    expect(on).toContain('fy agenda add');
+    expect(on).toContain('fy agenda add --file f');
     expect(off).toBeUndefined();
     for (const words of [on, answerNudgeMessage('fy')]) expect(words).not.toMatch(/notify|notice|notification/iu);
   });
@@ -1554,7 +1557,7 @@ describe('the Board’s send-back turn about the owner’s task', () => {
   });
 
   // The message as the Board writes it (built-first.ts builtFirstMessage): a first line, then numbered steps.
-  const REAL = `${BACK}\n1. \`fy task triage F5 --kind make --size small --risk low --loop yes|no --loop-why "<one line>"\`\n2. \`fy task stage F5 spec --reason "the plan comes before the code"\`\n3. \`fy task spec --template make > plan.md\`, then fill that file in.\nOnly if the owner himself told you to build it without a plan: \`fy task stage F5 work --reason 'the owner said: "<his exact words>"'\` instead of the plan.`;
+  const REAL = `${BACK}\n1. \`fy task triage F5 --kind make --size small --risk low --title "<2 to 5 words that name the wish>"\`\n2. \`fy task stage F5 spec --reason "the plan comes before the code"\`\n3. \`fy task spec --template make > plan.md\`, then fill that file in.\nOnly if the owner himself told you to build it without a plan: \`fy task stage F5 work --reason 'the owner said: "<his exact words>"'\` instead of the plan.`;
   const afterBack = (back: TranscriptEvent, sends: NudgeSend[] = [ownerSend]) =>
     finishedTurn(
       [

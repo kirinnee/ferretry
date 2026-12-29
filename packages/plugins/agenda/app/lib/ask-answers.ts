@@ -22,20 +22,31 @@ import {
   MAY_HAVE_APPLIED,
   MemoryAgendaOutboxBackend,
   SETTLED_ELSEWHERE,
+  TAKEN_BACK,
 } from '../features/outbox/agenda-outbox.ts';
 import { browserAgendaOutboxBackend } from '../features/outbox/agenda-outbox-storage.ts';
 import type { AskRow } from '../../contract/index.ts';
 import { forgetKept, peekKept, putKept } from '../hooks/use-kept.ts';
 import { type AgendaCall, agendaCall, DaemonResponseError, requestIdHeaders } from './agenda-call.ts';
 import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from './agenda-round.ts';
-import { closedSentence } from './change-words.ts';
+import { closedSentence, notCountedFacts } from './change-words.ts';
+import { dismissNotCounted, type NotCounted, tellNotCounted } from '../shell.ts';
 import { type AnswerBody, boardOf, carriesWords } from './ask-answer.ts';
 import type { AskStore } from './ask-store.ts';
 import type { DaemonId } from './machine.ts';
 import { AGENDA_ANSWER, MACHINE_AGENDA_ACT, SESSION_AGENDA_ACT } from './agenda-wire.ts';
 
-/** How an answer ended for the screen that gave it. */
-export type AnswerOutcome = 'sent' | 'maybe';
+/** How an answer ended for the screen that gave it; `undone`: the owner took it back before it was sent. */
+export type AnswerOutcome = 'sent' | 'maybe' | 'undone';
+
+/** The Undo of an answer that waits a few seconds on this device. */
+interface AnswerUndo {
+  /** Takes it back: the item, its words and its picks are where they were. Rejects, in words, when it is too late. */
+  readonly run: () => Promise<void>;
+  /** Whether it can still be taken back; `subscribe` tells when that changes. */
+  readonly open: () => boolean;
+  readonly subscribe: (listener: () => void) => () => void;
+}
 
 /** An answer that is on this device: the screen that gave it may go on. */
 export interface PostedAnswer {
@@ -43,7 +54,12 @@ export interface PostedAnswer {
   readonly kept: boolean;
   /** How it ended. A refusal rejects with the machine's words; nobody has to listen, for the item is put back by itself. */
   readonly outcome: Promise<AnswerOutcome>;
+  /** Only for an answer that was posted to wait, and only where this device keeps it. */
+  readonly undo?: AnswerUndo;
 }
+
+/** What an Undo says that came too late. */
+export const TOO_LATE = 'It was sent already.';
 
 /** What the owner answers: the item, as its row says it. */
 type Answered = Pick<AskRow, 'id' | 'from' | 'about'> & Partial<AskRow>;
@@ -51,14 +67,26 @@ type Answered = Pick<AskRow, 'id' | 'from' | 'about'> & Partial<AskRow>;
 /** The words for an answer to an item that was rewritten after the owner read it. */
 export const CHANGED_SINCE = 'Your answer did not count: this changed in the meantime. Look at it again.';
 
-/** Whether an answer takes its item out of the lists: every one but the Undo of a Later. */
+/** The device's key for the words typed for an item outside its composer, and for words that came back. */
+export const answerWordsKey = (daemon: string, id: string): string => `${daemon}/${id}/words`;
+
+/** The key a further line is kept under until the machine has it: a page that closes in between loses nothing. */
+export const moreWordsKey = (daemon: string, id: string): string => `${daemon}/${id}/more`;
+
+/** Several lines as one text, in their order. */
+export const inLines = (...parts: readonly string[]): string => parts.filter(part => part !== '').join('\n\n');
+
+/** Whether an answer takes its item out of the lists: every one but the Undo of a Later, and a further line, which is no answer. */
 const hides = (request: AgendaOutboxRequest): boolean =>
-  request.route === 'round' || (request.body as { readonly action?: unknown }).action !== 'unsnooze';
+  request.route === 'round' ||
+  (request.route === 'act' && (request.body as { readonly action?: unknown }).action !== 'unsnooze');
 
 export class AgendaAnswers {
   readonly outbox: AgendaOutbox;
   /** The rows hidden by a posted answer: what goes back into the lists when the machine says no. */
   readonly #rows = new Map<string, AskRow>();
+  /** The items whose last answer was taken back: their words are drafts again. */
+  readonly #undone = new Set<string>();
 
   constructor(
     private readonly store: AskStore,
@@ -78,6 +106,10 @@ export class AgendaAnswers {
       // An answer queued before a reload reaches the daemon with nobody waiting: the lists are read again.
       onAcknowledged: entry => this.#taken(entry.daemonId as DaemonId, entry.itemId, entry.drafts),
       onRefused: entry => this.#putBack(entry),
+      onTakenBack: entry => {
+        this.#undone.add(`${entry.daemonId}/${entry.itemId ?? ''}`);
+        this.#putBack(entry);
+      },
     });
   }
 
@@ -103,15 +135,44 @@ export class AgendaAnswers {
     return this.outbox.snapshot().some(each => each.daemonId === daemon && each.itemId === item && hides(each.request));
   }
 
+  /** Whether the last answer to this item was taken back by the owner. */
+  wasUndone(daemon: DaemonId, item: string): boolean {
+    return this.#undone.has(`${daemon}/${item}`);
+  }
+
   /** The words that are on their way with an answer to this item, as they are kept under `key`. */
   wordsOnTheirWay(daemon: DaemonId, item: string, key: string): string | undefined {
-    return this.outbox.snapshot().findLast(each => each.daemonId === daemon && each.itemId === item)?.drafts?.[key];
+    return this.outbox
+      .snapshot()
+      .findLast(each => each.daemonId === daemon && each.itemId === item && hides(each.request))?.drafts?.[key];
   }
 
   /** The owner has seen why (the item is open in front of him, or answered again): the line and its row leave this device. */
   seen(daemon: DaemonId, item: string): void {
     for (const each of this.outbox.refusals())
       if (each.daemonId === daemon && each.itemId === item) this.outbox.dismissRefusal(each.id);
+    // The same line at the frame root is no longer true (the item is open, or answered again).
+    dismissNotCounted(`${daemon}/${item}`);
+  }
+
+  /** The answer of this device did not count and the person may have left the item: said at the frame root, until they close it. */
+  #notCounted(entry: AgendaOutboxEntry, facts: Omit<NotCounted, 'key'>): void {
+    const daemon = entry.daemonId as DaemonId;
+    const item = entry.itemId ?? '';
+    tellNotCounted({
+      ...facts,
+      key: `${daemon}/${item}`,
+      daemon,
+      about: entry.title,
+      onClose: () => this.seen(daemon, item),
+    });
+  }
+
+  /** The person put the refusal away in one place (the Inbox line): the same line at the frame root goes too. */
+  dismissRefusal(id: string): void {
+    const gone = this.outbox.refusals().find(each => each.id === id);
+    this.outbox.dismissRefusal(id);
+    if (gone?.itemId !== undefined) dismissNotCounted(`${gone.daemonId}/${gone.itemId}`);
   }
 
   /** The machine has it: the item stays hidden until the next read says so, and the words kept for it leave this device. */
@@ -121,9 +182,13 @@ export class AgendaAnswers {
       this.store.confirm(daemon, item);
     }
     // Words written since (another tab, the same item asked again) are not the ones that went.
+    this.#letGo(drafts);
+    this.answered(daemon);
+  }
+
+  #letGo(drafts: AgendaOutboxEntry['drafts']): void {
     for (const [key, words] of Object.entries(drafts ?? {}))
       if (peekKept(this.store, key) === words) forgetKept(this.store, key);
-    this.answered(daemon);
   }
 
   /** The machine said no: the words are back where they are kept, and the item is back in its lists. */
@@ -131,6 +196,14 @@ export class AgendaAnswers {
     const daemon = entry.daemonId as DaemonId;
     for (const [key, words] of Object.entries(entry.drafts ?? {}))
       if (peekKept(this.store, key) === '') putKept(this.store, key, words);
+    if (entry.request.route === 'more') {
+      // After what is kept there: the answer it followed may have come back too, and two lines come back in the order they were written.
+      const key = answerWordsKey(daemon, entry.itemId ?? '');
+      const { more } = entry.request.body as { readonly more: string };
+      putKept(this.store, key, inLines(peekKept(this.store, key), more));
+      this.#letGo(entry.drafts);
+      return;
+    }
     if (entry.itemId !== undefined) {
       const key = `${daemon}/${entry.itemId}`;
       const row = this.#rows.get(key);
@@ -147,14 +220,24 @@ export class AgendaAnswers {
     const { request, itemId: id = '', ferretId } = entry;
     const { body } = request;
     try {
-      if (request.route === 'round')
+      if (request.route !== 'act')
         return await agendaCall(client, AGENDA_ANSWER, { params: { id }, body, headers, signal });
       return ferretId === MACHINE_AGENDA_ID
         ? await agendaCall(client, MACHINE_AGENDA_ACT, { body, headers, signal })
         : await agendaCall(client, SESSION_AGENDA_ACT, { params: { ferretId }, body, headers, signal });
     } catch (failure) {
+      if (request.route === 'more' && refusedShape(failure))
+        throw new DaemonResponseError(400, TOO_OLD_FOR_MORE, 'invalid_request');
       if (tooOld(body, failure)) throw new DaemonResponseError(400, TOO_OLD, 'invalid_request');
-      throw await inWords(client, request.route === 'round' ? id : undefined, failure);
+      if (tooOldForLater(body, failure)) throw new DaemonResponseError(failure.status, TOO_OLD_FOR_LATER, failure.code);
+      throw await inWords(
+        client,
+        request.route === 'round' ? id : undefined,
+        failure,
+        facts => this.#notCounted(entry, facts),
+        sentChoiceOf(body),
+        sentWordsOf(body),
+      );
     }
   }
 
@@ -169,22 +252,50 @@ export class AgendaAnswers {
     return this.post(daemon, ask, { route: 'round', body: { etag: round.etag, reply } }, drafts);
   }
 
+  /** One more line on the item this device has just answered with words: it follows that answer to the same ferret, on the same road. */
+  more(daemon: DaemonId, ask: Answered, words: string): Promise<PostedAnswer> {
+    const key = moreWordsKey(daemon, ask.id);
+    const kept = inLines(peekKept(this.store, key), words);
+    putKept(this.store, key, kept);
+    return this.post(daemon, ask, { route: 'more', body: { more: words } }, { [key]: kept });
+  }
+
+  /** The lines a page closed over before this device had stored them: they stand with the item's words again. Asked as the item opens. */
+  async leftOver(daemon: DaemonId, item: string): Promise<boolean> {
+    await this.outbox.load();
+    const key = moreWordsKey(daemon, item);
+    const left = peekKept(this.store, key);
+    if (left === '' || this.outbox.snapshot().some(each => each.daemonId === daemon && each.itemId === item))
+      return false;
+    forgetKept(this.store, key);
+    putKept(
+      this.store,
+      answerWordsKey(daemon, item),
+      inLines(peekKept(this.store, answerWordsKey(daemon, item)), left),
+    );
+    return true;
+  }
+
   /**
    * Keeps one answer on this device and hides its item. It resolves THEN, not when the machine has answered; `drafts` are the owner's
-   * words and picks by the key they are kept under, so a refusal can put them back.
+   * words and picks by the key they are kept under, so a refusal can put them back. `holdMs`: it waits that long before it is sent, and can
+   * be taken back until then.
    */
   async post(
     daemon: DaemonId,
     ask: Answered,
     request: AgendaOutboxRequest,
     drafts?: AgendaOutboxEntry['drafts'],
+    holdMs?: number,
   ): Promise<PostedAnswer> {
     // A secret prompt takes no words here: refused before it is hidden, sent or stored (the outbox keeps every body it is given).
-    if (ask.type === 'input' && (request.route === 'round' || carriesWords(request.body as AnswerBody)))
+    if (ask.type === 'input' && (request.route !== 'act' || carriesWords(request.body as AnswerBody)))
       throw new Error('Answer this in its input form: a value is never sent as an ordinary answer.');
     // The last answer was refused and this one takes its place: its line goes now, its words went into this one.
     this.seen(daemon, ask.id);
-    if (isRow(ask)) this.#rows.set(`${daemon}/${ask.id}`, ask);
+    this.#undone.delete(`${daemon}/${ask.id}`);
+    // A line after the answer hides nothing, so nothing comes back into the lists when it is refused.
+    if (request.route !== 'more' && isRow(ask)) this.#rows.set(`${daemon}/${ask.id}`, ask);
     if (hides(request)) this.store.settle(daemon, ask.id);
     const sent = await this.outbox.submit({
       daemonId: daemon,
@@ -195,16 +306,27 @@ export class AgendaAnswers {
       ...(drafts === undefined ? {} : { drafts }),
       request,
       leaves: true,
+      ...(holdMs === undefined ? {} : { holdMs }),
     });
     const outcome = sent.settled.then((answer): AnswerOutcome => {
       // Nobody knows whether it landed: the outbox has put the item and the words back already, with a sentence that says so.
       if (answer === MAY_HAVE_APPLIED) return 'maybe';
+      // Everything was put back as it was taken away: there is nothing to forget.
+      if (answer === TAKEN_BACK) return 'undone';
       this.#taken(daemon, ask.id, drafts);
       return answer === SETTLED_ELSEWHERE ? 'maybe' : 'sent';
     });
     // The screen may be gone: a refusal is the outbox's to keep, never an error nobody catches.
     outcome.catch(() => undefined);
-    return { kept: sent.kept, outcome };
+    if (holdMs === undefined || !sent.kept) return { kept: sent.kept, outcome };
+    const undo: AnswerUndo = {
+      run: async () => {
+        if (!(await this.outbox.takeBack(sent.id))) throw new Error(TOO_LATE);
+      },
+      open: () => this.outbox.snapshot().some(each => each.id === sent.id && each.held),
+      subscribe: this.outbox.subscribe,
+    };
+    return { kept: true, outcome, undo };
   }
 
   /**
@@ -243,29 +365,69 @@ export class AgendaAnswers {
   }
 }
 
+/** Whether words went beside the answer. */
+const sentWordsOf = (body: unknown): boolean => {
+  const reply = (body as { readonly reply?: { readonly text?: string } } | null)?.reply;
+  return typeof reply?.text === 'string' && reply.text !== '';
+};
+
+/** The option an answer picked, when it is a pick. */
+const sentChoiceOf = (body: unknown): string | undefined => {
+  const reply = (body as { readonly reply?: { readonly type?: string; readonly choice?: string } } | null)?.reply;
+  return reply?.type === 'choice' ? reply.choice : undefined;
+};
+
 /** The words for a computer that takes a form's fields but not the words beside them: an app is often newer than a computer. */
 export const TOO_OLD =
   'Nothing was sent: this computer needs an update before it takes words together with a form. Your fields and your words are still here.';
+
+/** The words for a computer that knows no line after an answer. */
+export const TOO_OLD_FOR_MORE =
+  'Not sent: this computer needs an update before it takes a second message here. Your words are still here: send them in the chat.';
+
+/** Whether the machine could not read what it was sent. */
+const refusedShape = (failure: unknown): boolean =>
+  failure instanceof DaemonResponseError && failure.status === 400 && failure.code === 'invalid_request';
 
 /** Whether the machine refused the SHAPE of an answer that carries what only a newer one knows. */
 const tooOld = (body: unknown, failure: unknown): boolean => {
   const reply = (body as { readonly reply?: AgendaRoundReply } | null)?.reply;
   return (
-    failure instanceof DaemonResponseError &&
-    failure.status === 400 &&
-    failure.code === 'invalid_request' &&
+    refusedShape(failure) &&
     ((reply?.type === 'form' && (reply.text !== undefined || reply.fromBefore !== undefined)) ||
       (reply?.type === 'got-it' && reply.text !== undefined))
   );
 };
 
+/** The words for a computer that cannot put off yet what a watch or a loop asks. */
+export const TOO_OLD_FOR_LATER = 'Update this computer to put this off.';
+
+/** Whether a Later was refused by a computer that takes it for its own items alone; it says so in this one sentence. Any other refusal keeps its words. */
+const tooOldForLater = (body: unknown, failure: unknown): failure is DaemonResponseError =>
+  failure instanceof DaemonResponseError &&
+  failure.status === 403 &&
+  failure.message === 'these actions belong to the machine agenda' &&
+  (body as { readonly action?: unknown } | null)?.action === 'snooze';
+
 /** A refused reply in words of the owner's: who answered it first, or that it was rewritten. Every other failure as it came. */
-const inWords = async (client: AgendaCall, round: string | undefined, failure: unknown): Promise<unknown> => {
+const inWords = async (
+  client: AgendaCall,
+  round: string | undefined,
+  failure: unknown,
+  told?: (facts: Omit<NotCounted, 'key'>) => void,
+  sentChoice?: string,
+  sentWords = false,
+): Promise<unknown> => {
   if (!(failure instanceof DaemonResponseError)) return failure;
-  if (failure.code === 'ask_changed') return new DaemonResponseError(failure.status, CHANGED_SINCE, failure.code);
+  if (failure.code === 'ask_changed') {
+    told?.({ why: 'changed' });
+    return new DaemonResponseError(failure.status, CHANGED_SINCE, failure.code);
+  }
   if (failure.code !== 'closed' || round === undefined) return failure;
   // This very answer cannot be the one that closed it: the machine answers a repeat of it from its first result.
   const now = await readAgendaRound(client, round).catch(() => undefined);
+  const facts = notCountedFacts(now, sentChoice, sentWords);
+  if (facts !== undefined) told?.(facts);
   return new DaemonResponseError(failure.status, closedSentence(now), failure.code);
 };
 

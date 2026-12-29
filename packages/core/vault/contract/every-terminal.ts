@@ -1,4 +1,4 @@
-import { defineState } from '@ferretry/kernel/contract';
+import { defineState, isFerretCredentialName } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
 import { z } from 'zod';
 import { MAX_SECRETS_PER_DAEMON, SecretNameSchema } from './secrets.ts';
@@ -37,11 +37,18 @@ export const EVERY_TERMINAL_WARNING = 'Every ferret can read these. They share y
 /**
  * Names a terminal's environment is never given, however a secret is marked: the kernel gives every child its own `PATH`
  * and `HOME`, the login shell picks `SHELL`, `LD_*` and `DYLD_*` change what every command loads, and `FY_*` are the
- * daemon's own names (a ferret's identity, the admin token). Terminals applies the same rule again at every open
+ * daemon's own names (a ferret's identity, the admin token), as is a ferret's credential under dsh's name. Terminals applies the same rule again at every open
  * (`terminalEnvironmentNameProblem`), so a mark that slips past this one still never reaches a shell.
  */
 export function everyTerminalNameProblem(name: string): string | undefined {
-  if (name === 'PATH' || name === 'HOME' || name === 'SHELL' || name.startsWith('FY_') || /^(?:DYLD|LD)_/u.test(name))
+  if (
+    name === 'PATH' ||
+    name === 'HOME' ||
+    name === 'SHELL' ||
+    name.startsWith('FY_') ||
+    isFerretCredentialName(name) ||
+    /^(?:DYLD|LD)_/u.test(name)
+  )
     return `${name} cannot be put in every terminal: the daemon, the kernel or the login shell sets that name`;
   return undefined;
 }

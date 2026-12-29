@@ -18,6 +18,7 @@ export class RetentionRegistry {
     plugin: string,
     onStop: (fn: () => void) => void,
     unsettled: (caller: string) => Promise<string | undefined> = async () => undefined,
+    switchOff: (kind: string) => Promise<void> = async () => undefined,
   ): RetentionPort {
     const mine: Cancel[] = [];
     onStop(() => {
@@ -31,6 +32,13 @@ export class RetentionRegistry {
       },
       kinds: () => this.kinds(),
       unsettled,
+      neverDelete: async kind => {
+        if (this.byKind.get(kind)?.plugin !== plugin)
+          throw new Error(
+            `plugin ${plugin} does not offer retention kind ${kind}, so it cannot change when it is deleted`,
+          );
+        await switchOff(kind);
+      },
     };
   }
 

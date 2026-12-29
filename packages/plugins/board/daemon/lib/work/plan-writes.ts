@@ -12,6 +12,7 @@ import {
 import { withEvent } from '../board/task-actions.ts';
 import { pastDeadline } from './deadline.ts';
 import { isOpen, keyOf, nextIntentId } from './intent.ts';
+import { SLOT_WAIT_PREFIX } from './slot-wait.ts';
 import type { WorkTask } from './to-scheduler.ts';
 
 /** What a stage write stores and why it says so. `null`: the task already stands there. */
@@ -106,7 +107,7 @@ export const stallWrite = (task: WorkTask, why: string, now: string): PlanWrite 
   if (!move.ok) return { kind: 'refused', why: move.why };
   // `moveTo` allowed it, so the stage is one of the phases a task waits from.
   const from = CardPhaseSchema.parse(work.stage);
-  return written(task, { ...work, stage: 'stalled', resumeTo: from }, `waiting for a slot: ${why}`, now);
+  return written(task, { ...work, stage: 'stalled', resumeTo: from }, `${SLOT_WAIT_PREFIX}${why}`, now);
 };
 
 /** A stalled task that now fits, or no longer waits for a slot, goes back to the stage it left. */

@@ -20,6 +20,9 @@ const ANSWER_DOORS = [
   'POST /v1/machine/agenda',
   'POST /v1/topics',
   'PUT /v1/topics/:id',
+  // Closing a topic and opening it again: the owner's word, so a limited device may not give it.
+  'POST /v1/topics/:id/close',
+  'POST /v1/topics/:id/open',
   // Writing, ticking and ending: a word given in the owner's name, too.
   'POST /v1/agendas',
   'PUT /v1/agendas/:id',
@@ -30,6 +33,8 @@ const ANSWER_DOORS = [
   // The Requests page: Later, and taking an ended login or a signed-out account off the page.
   'POST /v1/requests/:id/later',
   'POST /v1/requests/:id/put-away',
+  // The button of a yes that rests while its ferret reads what the person wrote.
+  'POST /v1/agendas/:id/show-button',
   'POST /v1/agenda/clear-agents',
   // A look at a notice that only tells, and one Got it for the older ones: both end or put away what waits for the owner.
   'POST /v1/agenda/notices',
@@ -48,13 +53,14 @@ const OWNERS_ALONE: readonly string[] = [
   'POST /v1/agenda/notices',
   'POST /v1/requests/:id/later',
   'POST /v1/requests/:id/put-away',
+  'POST /v1/agendas/:id/show-button',
 ];
 const FERRET_DOORS = ANSWER_DOORS.filter(key => !OWNERS_ALONE.includes(key));
 
 /** The one door that is no answer: "Update now" (`update-press.test.ts` holds what it lets in). */
 const UPDATE_PRESS = 'POST /v1/update-door';
 
-test('exactly the nineteen answer doors and "Update now" say grantOnly, and no other route does', async () => {
+test('exactly the twenty-one answer doors and "Update now" say grantOnly, and no other route does', async () => {
   const said = [...(await declaredRoutes()).entries()]
     .filter(([, route]) => route.capability?.grantOnly === true)
     .map(([key]) => key)
@@ -149,6 +155,42 @@ test('with fleet.configure turned off for the whole machine nobody is let in by 
   expect(refused.outcome).toBe('403 grant_not_granted');
   if (refused.decision.outcome !== 'refused') throw new Error('the full device was admitted');
   expect(String(refused.decision.response.body)).not.toContain(LIMITED_DEVICE_WORDS);
+});
+
+/** What can cost a file for good: the purge itself, the yes that lets the setting delete by age, and letting go of a ferret the owner kept. */
+for (const key of [
+  'POST /v1/retention/purge',
+  'POST /v1/archived-ferrets/deleting',
+  'POST /v1/archived-ferrets/let-go',
+] as const)
+  test(`${key}: a --limited device and a ferret are refused, a full device and the host are let in`, async () => {
+    const route = await declaredRoute(key);
+    expect(route.capability).toMatchObject({ capability: 'fleet', axis: 'configure' });
+    // Not as an answer door: the purge's own strength, a passkey for each act where the owner switched that on.
+    expect(route.capability?.grantOnly).toBeUndefined();
+    const w = world();
+    w.enrol('full', FULL_DEVICE_GRANTS);
+    w.enrol('limited', LIMITED_DEVICE_GRANTS);
+    expect(admit(w, route, { device: 'limited' }).outcome).toBe('403 grant_device_not_granted');
+    expect(admit(w, route, { bearer: FERRET_TOKEN, arrival: local(true) }).outcome).toStartWith('403');
+    expect(admit(w, route, { device: 'full' }).outcome).toBe('admitted');
+    expect(admit(w, route, { bearer: ADMIN, arrival: local() }).outcome).toBe('admitted');
+  });
+
+test('Keep only saves: a --limited device may press it and read the list; a ferret may read it and press nothing', async () => {
+  const w = world();
+  w.enrol('limited', LIMITED_DEVICE_GRANTS);
+  const [read, keep] = [
+    await declaredRoute('GET /v1/archived-ferrets'),
+    await declaredRoute('POST /v1/archived-ferrets/keep'),
+  ];
+  const ferret = { bearer: FERRET_TOKEN, arrival: local(true) };
+  expect([admit(w, read, { device: 'limited' }).outcome, admit(w, keep, { device: 'limited' }).outcome]).toEqual([
+    'admitted',
+    'admitted',
+  ]);
+  expect(admit(w, read, ferret).outcome).toBe('admitted');
+  expect(admit(w, keep, ferret).outcome).toStartWith('403');
 });
 
 test('a --limited device still reads the agenda and still chats: those doors name no answer', async () => {

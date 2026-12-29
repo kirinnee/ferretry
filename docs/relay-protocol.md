@@ -35,7 +35,7 @@ among them. Which carriers a daemon holds is the daemon's answer rather than the
 | **Relay**  | A Cloudflare Worker + Durable Object forwarding opaque frames it cannot read.   | The **default** carrier (§15). Up to four; Ferretry operates one. |
 
 **The default asks nothing; a choice exists for whoever wants one.** The owner decided on 2026-10-21
-that a person may choose a carrier per device and machine — Auto, WebRTC only, tunnel only or relay
+that a person may choose a carrier per device and machine — Auto, direct only, WebRTC only, tunnel only or relay
 only (§15) — and a later decision the same day made **Relay the default**, with no Auto mode unless it
 is chosen: a device and machine nobody chose for goes through the relay (each rendezvous the daemon
 published, in its own order, then the hosted fallback). **The owner then said, on 2026-12-10, "also we should always go
@@ -3441,7 +3441,8 @@ walks, and in what order.
 
 | Preference      | Walk                                              | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | --------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Auto**        | direct → WebRTC → race(tunnel, relay)             | Chosen, never the default. Direct stays first because it has the fewest parties; WebRTC is the first remote carrier. A tunnel is tried only when the daemon published one. A WebRTC attempt costs about 0.4 s when it works and is bounded by its ICE deadline when it does not (§16).                                                                                                                                                                                                       |
+| **Auto**        | direct → race(tunnel, relay), then one move up    | Chosen, never the default. Direct stays first because it has the fewest parties. Nobody waits for WebRTC: it is no step of the walk. A page that opened on a relay moves off it once, to the tunnel or to WebRTC, when that way has really answered (**Auto moves once**, below).                                                                                                                                                                                                            |
+| **Direct only** | the machine's own addresses                       | The direct addresses the machine published, or else the one in this device's pairing, and nothing else. Refused with a sentence where the page is on `https` and every address is plain `http`: the browser blocks those before anything is sent (loopback excepted). Where every address that can be opened is a loopback one, a note says that it works only in a browser on that computer.                                                                                                |
 | **WebRTC only** | WebRTC                                            | The relay (or direct) session is still used to **introduce** the two ends — signalling only, never the session's bytes.                                                                                                                                                                                                                                                                                                                                                                      |
 | **Tunnel only** | tunnel                                            | Dials the tunnel this device kept; when there is none, or it does not carry, asks the daemon where it is (below). Says "not set up by the operator" when the hosted service advertises `available: false`, and "this machine has no tunnel yet" when the daemon still names none.                                                                                                                                                                                                            |
 | **Relay only**  | relay (published, then the hosted fallback)       | Chosen, and strict: never anything else, even when the relay cannot be reached.                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -3498,7 +3499,38 @@ again, only when:
 
 A clean close — the page leaving, a session concluding, a session cut and redialled on the same carrier — is **not** a
 failure and never starts a race. The loser is dialled again only after the winner fails. Auto applies the same rule to
-its race; a winner Auto found is dialled first, before direct and WebRTC are tried again.
+its race; a winner Auto found is dialled first, before direct is tried again.
+
+**Auto moves once.** Auto opens as the default does, on the way that answers first. Where that way is a **relay**, a better
+one is looked for beside it, and the page moves to it when it stands. A page on its own direct address or on a living tunnel
+looks for nothing and makes no offer.
+
+1. **A look** asks the machine's tunnel when it published one, and where there is none (or it says nothing) makes one
+   WebRTC offer (§16). A way counts only once the machine itself said `ready` on it **and** answered one ping, within 5 s, and
+   not when that answer took longer than 1 s, whatever the relay needs, or clearly longer than the relay's last one (more than
+   1.5 times it and 0.1 s). No byte of any session crosses it before that, and the relay carries everything meanwhile.
+2. **The move.** Every session opened from then on takes the better way. The page's requests open their next session there
+   **first**; what is under way on the old one is answered on the old one, which ends with its last request, so nothing is
+   sent twice and nothing waits. A stream whose owner can take it up again from what it holds (the live copies, the live
+   feed, the open chat) is opened beside the old one and changes over without an end. **A terminal, a voice call, a shared
+   browser and an upload are never moved**: they end where they began. The name on screen changes once, with the first
+   session on the better way.
+3. **Calm.** A look that finds nothing is repeated after 30 s, then 2 min, then every 10 min. When WebRTC falls, the relay the
+   page had moved off is dialled at once and first, and WebRTC is not tried again for 30 s, and after a second fall for half an
+   hour, so a path that dies every two minutes moves a page at most twice an hour. A line that **becomes very slow** (two answers
+   to a ping in a row, 4 s or more apart, that took more than 2 s each) counts as a fall while WebRTC still carries, because
+   the browser ends WebRTC on such a line and a relay session dialled only then needs most of a minute. Answers that waited
+   behind the page's own traffic (64 KB or more on its way around the ping, as in a large upload) do not count, so a slow line
+   on which the page itself keeps loading that much is not left. The relay is asked first, as in a look: only when it has said
+   `ready` and answered a ping, in no more than 1.5 times WebRTC's time and 0.1 s, do the page's sessions open anew there and
+   then end; where it does not, nothing
+   changes, nothing is counted, and it is asked again after 30 s. A terminal, a call, a shared browser or an upload stays on
+   WebRTC until it ends, and the connection is let go with the last of them. Both counts start over once the better way
+   carried for 10 min, and on another network (`online`, or another network type), at most once a minute.
+4. **A page nobody looks at looks for nothing.** It looks when it is shown again. A machine that refused the offer because it was
+   locked is asked again when it is unlocked.
+5. WebRTC under Auto is dialled for a new session only while its connection is up. "WebRTC only" is what a person picks who
+   wants WebRTC always, and it waits for it.
 
 "Tunnel only", "Relay only", "WebRTC only" and pairing are unchanged: there is nothing to race. The Connection panel names
 the carrier in use and why: "Connected over Cloudflare tunnel — it answered first when this page opened.", "Connected
@@ -3668,7 +3700,7 @@ Cloudflare Tunnel: Edit, Zone › DNS: Edit and Zone › Zone: Read on that zone
 2. `PUT /accounts/{account}/cfd_tunnel/{id}/configurations` with the ingress `tunnelIngress` builds:
    the session rule `hostname: <label>.<zone>`, `path: ^/v1/rendezvous/<daemonId>/client$`,
    `service: http://127.0.0.1:<originPort>`; then the connector rule — the same hostname and service with
-   `path: TUNNEL_CONNECTOR_PATH_PATTERN`, the nine fixed paths of the daemon's Claude connector (`/mcp`,
+   `path: TUNNEL_CONNECTOR_PATH_PATTERN`, the nine fixed paths of the daemon's MCP server (`/mcp`,
    `/oauth/{register,authorize,authorize/wait,token,revoke}`, `/.well-known/oauth-protected-resource[/mcp]`,
    `/.well-known/oauth-authorization-server`); then `http_status:404` for everything else. The daemon's tunnel
    listener answers `404` to the connector paths unless the owner switched the connector on.
@@ -3756,25 +3788,34 @@ partial one. The operator runbook is
   `enabled` key is on (writing it is the decision); `"enabled": false` is off, and a daemon that held a
   tunnel then releases it. At most one tunnel. **Migration:** a daemon updated from the implied-on
   release, whose document names no tunnel, releases the tunnel it holds on its first boot and says
-  `tunnel carrier off (opt-in) — released <url>; turn on with fy daemon tunnel on`.
+  `tunnel carrier off (opt-in) — released <url>; turn on with fy tunnel on`.
 - **Switching it, live.** `GET /v1/tunnel` (`authenticated`, no capability) answers
   `TunnelStatusView` — `enabled`, `explicit`, `state` (`off` · `unavailable` · `provisioning` ·
   `connecting` · `up`), `tunnelUrl` and one `sentence`; off by default it is
-  `Tunnel: off (opt-in) — turn on with fy daemon tunnel on or Settings › Connection`. `PUT /v1/tunnel`
+  `Tunnel: off (opt-in) — turn on with fy tunnel on or Settings › Connection`. `PUT /v1/tunnel`
   with `{ "enabled": true | false }` (`pairing.configure`, so a remote caller needs a step-up — see
   [grants.md](grants.md#turning-the-tunnel-on-or-off)) writes exactly that one entry into the document
   the daemon booted from, under the barrier grant and pricing writes hold, and applies it **without a
   restart**: on starts a new carrier; off withdraws the published tunnel, stops `cloudflared`, closes the
   dedicated listener and releases the tunnel, and answers only once the release has. Changes are
-  serialised. `fy daemon tunnel on|off|status` is the host's door to the
+  serialised. `fy tunnel on|off|status` is the host's door to the
   same route, and `fy daemon status` prints its sentence. The contract is
   `packages/protocol/src/lib/tunnel.ts`.
-- **`cloudflared` is a dependency, not a download.** The Nix package names the store's own binary
+- **`cloudflared` is never fetched by itself.** The Nix package names the store's own binary
   through `FY_CLOUDFLARED` (a `--set-default` wrapper, so an operator's own value wins and agents'
   `PATH` is untouched); the Homebrew cask depends on the `cloudflared` formula; the deb and rpm
-  packages _recommend_ it (neither distribution ships it by default); a standalone install requires it
-  on `PATH` or at `FY_CLOUDFLARED`. `FY_CLOUDFLARED` wins and does not fall back to `PATH` when it
-  names nothing runnable. Ferretry never fetches a binary itself. Without one the carrier is off, and
+  packages _recommend_ it (neither distribution ships it by default). `FY_CLOUDFLARED` wins and does not
+  fall back when it names nothing runnable; then `PATH`; last, Ferretry's own copy. **That copy is put
+  there only by a person's press** (Onboarding's "Computer tools" route: `fleet.configure`,
+  passkey, one job, security log): one release file at a fixed address, its size and SHA-256 compiled
+  into this Ferretry and judged on the closed file before it may run, into the plugin's own folder as
+  the person, never as root. The download may go through one redirect, to the exact hosts named beside
+  the pin. Before **each start** Ferretry looks at the
+  copy: a plain file with one name, the size that was written down, not writable by others, in folders
+  that are the person's own. It does not look at the file's own owner. The whole sum is taken once, when
+  the file is put there: a program that runs as the same user could rewrite the file between any look
+  and the start. A copy that was changed is not started. An
+  install never starts the tunnel. Without a `cloudflared` the carrier is off, and
   `fyd --check` and the boot trail say so with the remedy, in one line. The service is asked only
   when there is a `cloudflared` to run, so a daemon without one makes no tunnel request at all.
 - **The connector token stays in memory.** The daemon passes it to `cloudflared tunnel
@@ -3785,7 +3826,7 @@ partial one. The operator runbook is
   daemon's own host, so an arrival through it comes from a loopback peer. The tunnel therefore never
   points at the daemon's API listener: the daemon binds a **second** listener on `127.0.0.1`, on an
   ephemeral port (the `originPort` it provisions with), that serves **only**
-  `GET /v1/rendezvous/<its daemonId>/client` — plus, while the owner has the Claude connector switched on and
+  `GET /v1/rendezvous/<its daemonId>/client` — plus, while the owner has the MCP server switched on and
   it has no address of its own, the connector's nine fixed public paths (the kernel's public door,
   [grants.md](grants.md) "Public connector arrivals": credential-less, never a `/v1` route, `404` otherwise) — and
   answers `404` to everything else, and that stamps every
@@ -3914,7 +3955,7 @@ Each data channel then carries **exactly what a direct WebSocket carries** (§4)
 frames (§3), the same handshake against the pinned fingerprint (§6), the same records (§7), the same
 device proof, lease and §14 modes. Nothing above the channel knows which carrier it is on.
 
-What that buys over the relay, and why it is the preferred remote carrier under Auto or WebRTC only:
+What that buys over the relay, and why Auto moves off a relay to it:
 
 - **One leg instead of two.** A relayed byte goes phone → edge → home; a peer-to-peer byte goes phone
   → home. The relay's Durable Object sits where it was first created, near the daemon, so a phone far
@@ -4067,17 +4108,20 @@ libdatachannel — the daemon's engine, below — refuses an ICE restart: an off
 changed is rejected (`Invalid ICE settings from remote SDP`, measured against Chrome's `restartIce()`).
 So a phone that moves from Wi-Fi to cellular does not renegotiate the path it had. Its sessions end the
 way §9 already says sessions end — the keepalive or ICE consent freshness notices within seconds, the
-browser's immediate check on `online` and a network type change notices sooner — and the device does
+browser's immediate check on `online` and a network type change notices sooner; a browser that names no
+other network still says "connected" and opens channels over the dead path, so a session that closes at its own deadline drops the connection with it when a
+ping or a new channel stood unanswered for 3.5 s (longer on a slow line: 4 x its slowest recent pong + 2 s, up to 20 s) and
+nothing at all was heard on the connection meanwhile; one that is merely left does so only when it was the last on it — and the device does
 what it does on any carrier: re-sends reads, reopens streams from their cursors, never re-sends a
-write blind. Meanwhile the relay carries, and a fresh offer on the new network brings the session
-back to a peer-to-peer path. That is "resume without a full re-sync" in the only form §9 permits —
+write blind. Under Auto the relay carries meanwhile, and a fresh offer on the new network brings the page
+back to a peer-to-peer path (§15, "Auto moves once"). That is "resume without a full re-sync" in the only form §9 permits —
 the application's own cursors, not a session that pretends nothing happened.
 
 ### What the browser shows
 
 The active carrier is always named (§1): WebRTC when a channel carries the session, with the round
 trip read from the nominated candidate pair's `currentRoundTripTime` — polled every 5 seconds while
-the machine's Connection panel shows it, and never otherwise. When a slower carrier won AFTER WebRTC
+the machine's Connection panel shows it, and never otherwise. When a relay goes on carrying AFTER WebRTC
 was tried, the choice carries WebRTC's own sentence as the reason a faster carrier is not carrying
 ("no direct path found in 8 s — this network may block peer-to-peer connections", the daemon's
 refusal, or "this machine does not offer WebRTC yet — updating Ferretry on it adds it"). A WebRTC that
@@ -4089,8 +4133,10 @@ negotiates, every later one opens another channel on the same connection with no
 channel's first message can arrive in the same task as its `open` (measured in Chrome, on a peer that
 is already connected), so a channel buffers from the moment it is created and the socket is announced
 to the session only after the dial has resolved. A connection that `failed` or `closed`, or that
-cannot open a new channel within 4 seconds, is dropped; so is every connection when the device comes
-back online or its network type changes. The next dial negotiates afresh over the network the device
+cannot open a new channel within 4 seconds while nothing at all is heard on it, is dropped; so is every connection when
+the device comes back online or its network type changes. A browser's "change" that names no other type of network is only
+a new estimate of the line (Chrome fires it many times an hour): the held sessions are pinged and nothing is dropped. A
+session that is given up while its channel opens ends that channel alone. The next dial negotiates afresh over the network the device
 is on now — the renegotiation that stands in for the ICE restart libdatachannel refuses.
 
 ### The engine
@@ -4205,13 +4251,10 @@ rendezvous.
   the page (a network with no peer-to-peer path; Chrome's own `disable_non_proxied_udp` policy was
   measured NOT to stop a loopback connection), it falls back to the relay at the deadline and the
   Connection panel says why.
-- **GAP — no upgrade in place.** A connection that fell back to the relay stays there for the life of
-  the page's connection, as every winner does (§13, "The walk", rule 4); WebRTC is tried again only
-  when that carrier fails or the page reloads. A background upgrade would be a second, racing walk,
-  which §13 rules out until it can still say why each carrier won.
+- **GAP — a terminal, a call, a shared browser and an upload do not move** (§15, "Auto moves once"): one that was open when the
+  page moved stays on the relay until it ends.
 - **GAP — first contact still pays the direct attempt.** Auto tries direct first (§15; the default, Relay, never reaches WebRTC), so a page away
-  from home waits out its 4 seconds before WebRTC is even introduced; the measured 5.6–13.1 s above
-  includes it.
+  from home that knows a direct address waits out its 4 seconds before a relay carries it.
 - **GAP — no NAT is in any test.** Both peers run on one machine, so ICE pairs host candidates;
   whether a given home router or carrier-grade NAT lets two server-reflexive candidates meet is the
   STUN half, which only a device on a real network can show. Symmetric NAT on both ends is expected to

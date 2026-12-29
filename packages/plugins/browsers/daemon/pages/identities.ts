@@ -101,7 +101,7 @@ export class IdentityBrowsers implements BrowserSubsystem {
     onFrame: (frame: BrowserScreencastFrame) => void,
     onTerminal: (signal: ViewerTerminalSignal) => void,
     caller: string,
-    onPictureStopped?: (pageId: string) => void,
+    onPictureStopped?: (pageId: string, document?: number) => void,
   ): Promise<ViewerAttachment> {
     const identity = this.homeOf(sessionId);
     const attached = await this.serviceOf(identity).attachViewer(
@@ -133,12 +133,26 @@ export class IdentityBrowsers implements BrowserSubsystem {
     };
   }
 
+  setViewerPace(sessionId: string, viewer: ViewerRef, castMs: number, crisp: boolean): void {
+    const screen = this.screens.get(viewer.id);
+    if (screen === undefined || screen.sessionId !== sessionId || screen.caller !== viewer.caller) return;
+    screen.castMs = castMs;
+    screen.crisp = crisp;
+    this.serviceOf(screen.identity).setViewerPace(
+      sessionId,
+      { id: screen.attached.viewerId, caller: screen.caller },
+      castMs,
+      crisp,
+    );
+  }
+
   async dispatchHumanInput(
     sessionId: string,
     input: BrowserInputEvent,
     viewer: ViewerRef,
     page?: string,
     layout?: PictureLayout,
+    document?: number,
   ): Promise<void> {
     const identity = this.screenOf(viewer) ?? DEFAULT_BROWSER_IDENTITY;
     await this.serviceOf(identity).dispatchHumanInput(
@@ -147,6 +161,7 @@ export class IdentityBrowsers implements BrowserSubsystem {
       this.viewerIn(identity, viewer) ?? viewer,
       page,
       layout,
+      document,
     );
   }
 
@@ -450,6 +465,13 @@ export class IdentityBrowsers implements BrowserSubsystem {
       screen.attached = next;
       screen.identity = identity;
       previous.detach();
+      if (screen.castMs !== undefined)
+        this.serviceOf(identity).setViewerPace(
+          screen.sessionId,
+          { id: next.viewerId, caller: screen.caller },
+          screen.castMs,
+          screen.crisp ?? false,
+        );
     });
     screen.moving = move.catch(() => undefined);
     await move;
@@ -494,7 +516,11 @@ interface Screen {
   attached: ViewerAttachment;
   readonly onFrame: (frame: BrowserScreencastFrame) => void;
   readonly onTerminal: (signal: ViewerTerminalSignal) => void;
-  readonly onPictureStopped: ((pageId: string) => void) | undefined;
+  readonly onPictureStopped: ((pageId: string, document?: number) => void) | undefined;
   readonly caller: string;
+  /** The time between pictures the screen wishes its page's cast to keep: kept here too, so a screen that moves to another identity's Chrome brings it. */
+  castMs?: number | undefined;
+  /** Whether it wishes crisp pictures while the page moves: said, kept and carried with `castMs`. */
+  crisp?: boolean | undefined;
   moving: Promise<void>;
 }

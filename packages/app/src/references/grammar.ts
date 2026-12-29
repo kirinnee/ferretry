@@ -3,7 +3,7 @@
  *
  * References are authored as plain sigil tokens:
  *   `:agent`  `@file[:line[-end]]`  `&task`  `^attention`  `#topic`  `~loop`  `+project`  `%surface:key`
- *   `/skill` or `$skill`
+ *   `/skill` or `$skill`  `%pull:owner/repo#7[:file[:line[-end]]]`
  *
  * `^A3` is the attention sigil; `!A3` and `?A3` are no reference (plain words).
  * `#T12` names a topic. Topics are numbered with the asks, so its id is `A12`; `^A12` is an item's sign and names no topic.
@@ -131,7 +131,7 @@ interface LoopReference {
  * the kind now is what stops a second surface grammar being invented next to
  * this one.
  */
-const SURFACE_KINDS = ['terminal', 'browser', 'attachment'] as const;
+const SURFACE_KINDS = ['terminal', 'browser', 'phone', 'attachment'] as const;
 export type SurfaceKind = (typeof SURFACE_KINDS)[number];
 
 /**
@@ -163,6 +163,27 @@ export interface ResolvedProjectReference extends ProjectReference {
   readonly archived: boolean;
 }
 
+/**
+ * A GitHub pull request, by its repository and number (`%pull:octo/demo#7`), and optionally a file in it and lines of that file.
+ * The pull request is the world's, not this session's, so no daemon travels with it.
+ */
+export interface PullReference {
+  readonly kind: 'pull';
+  /** `owner/name` on github.com, as written. */
+  readonly repo: string;
+  readonly number: number;
+  readonly path?: string;
+  readonly line?: number;
+  readonly endLine?: number;
+  /** The lines are of the OLD side of the change (GitHub's `L`): absent, the new one. */
+  readonly old?: true;
+  /**
+   * Written `%merge:octo/demo#7`: alone in a paragraph of a ferret's own text it is the card the person can merge on; everywhere else it is
+   * the pull request, as `%pull:` is. Never with a file.
+   */
+  readonly merge?: true;
+}
+
 interface SkillReference {
   readonly kind: 'skill';
   /** Canonical lowercase skill name, without either sigil. */
@@ -178,6 +199,7 @@ export type Reference =
   | LoopReference
   | ProjectReference
   | SurfaceReference
+  | PullReference
   | SkillReference;
 
 /** An agent reference that a live fleet has proved, daemon and session both. */
@@ -211,6 +233,7 @@ export type ResolvedReference =
   | LoopReference
   | ResolvedProjectReference
   | ResolvedSurfaceReference
+  | PullReference
   | SkillReference;
 
 export interface ReferenceMatch {
@@ -222,7 +245,8 @@ export interface ReferenceMatch {
 }
 
 const INTEGER = /^[1-9][0-9]*$/u;
-const FILE_TOKEN = /^@(?!@)([/.\p{L}\p{N}_+@#-]*[\p{L}\p{N}_+@#-])(?::([1-9][0-9]*)(?:-([1-9][0-9]*))?)?$/u;
+const FILE_PATH_BODY = '[/.\\p{L}\\p{N}_+@#-]*[\\p{L}\\p{N}_+@#-]';
+const FILE_TOKEN = new RegExp(`^@(?!@)(${FILE_PATH_BODY})(?::([1-9][0-9]*)(?:-([1-9][0-9]*))?)?$`, 'u');
 /**
  * The BODY of each sigil token, written once.
  *
@@ -263,7 +287,7 @@ const PROJECT_TOKEN = new RegExp(`^\\${PROJECT_SIGIL}(${PROJECT_HANDLE_BODY})$`,
  * would swallow the full stop into the identity and address nothing.
  */
 const SURFACE_KEY = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
-const SURFACE_TOKEN = /^%(terminal|browser):([A-Za-z0-9][A-Za-z0-9_-]{0,63})$/iu;
+const SURFACE_TOKEN = /^%(terminal|browser|phone):([A-Za-z0-9][A-Za-z0-9_-]{0,63})$/iu;
 /**
  * An attachment is named by the folder and the file name the agent was delivered it under
  * (`…/attachments/<attachment id>/<delivered name>`, `deliveredFilename`), so the key is `<attachment id>/<name>` and
@@ -277,6 +301,19 @@ const ATTACHMENT_NAME_BODY = '[A-Za-z0-9_](?:[A-Za-z0-9_.-]{0,126}[A-Za-z0-9_])?
 const ATTACHMENT_KEY_BODY = `${ATTACHMENT_ID_BODY}/${ATTACHMENT_NAME_BODY}`;
 const ATTACHMENT_KEY = new RegExp(`^${ATTACHMENT_KEY_BODY}$`, 'u');
 const ATTACHMENT_TOKEN = new RegExp(`^%(attachment):(${ATTACHMENT_KEY_BODY})$`, 'iu');
+/**
+ * A pull request is `owner/name#number`, GitHub's own way to write one, behind `%pull:`. A file of it and its lines follow as an
+ * `@file` writes them; `L` before the lines says they are the old side's, which is GitHub's own letter for it.
+ */
+const PULL_REPO_BODY = '[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9_.-]{1,100}';
+const PULL_REPO = new RegExp(`^${PULL_REPO_BODY}$`, 'u');
+const PULL_BODY = `%pull:${PULL_REPO_BODY}#[1-9][0-9]{0,8}`;
+const PULL_TOKEN = new RegExp(
+  `^%pull:(${PULL_REPO_BODY})#([1-9][0-9]{0,8})(?::(${FILE_PATH_BODY})(?::(L)?([1-9][0-9]*)(?:-([1-9][0-9]*))?)?)?$`,
+  'u',
+);
+const MERGE_BODY = `%merge:${PULL_REPO_BODY}#[1-9][0-9]{0,8}`;
+const MERGE_TOKEN = new RegExp(`^%merge:(${PULL_REPO_BODY})#([1-9][0-9]{0,8})$`, 'u');
 // LOWERCASE ONLY, unlike an agent callsign. A skill name is a directory name,
 // not a daemon-normalised identity, and `$HOME`/`$PATH` are far more common in
 // prose and in code than a capitalised skill invocation is. Reading `$HOME` as
@@ -310,10 +347,14 @@ const CANDIDATE_ALTERNATIVES = [
   `${TOPIC_REFERENCE_SIGIL}${TOPIC_REFERENCE_BODY}${BOUNDARY_AFTER}`,
   `${LOOP_SIGIL}${LOOP_ID_BODY}${BOUNDARY_AFTER}`,
   `\\${PROJECT_SIGIL}${PROJECT_HANDLE_BODY}${BOUNDARY_AFTER}`,
-  `%(?:terminal|browser):[A-Za-z0-9][A-Za-z0-9_-]{0,63}${BOUNDARY_AFTER}`,
+  `%(?:terminal|browser|phone):[A-Za-z0-9][A-Za-z0-9_-]{0,63}${BOUNDARY_AFTER}`,
   `%attachment:${ATTACHMENT_KEY_BODY}${BOUNDARY_AFTER}`,
+  // With its file first: `%pull:octo/demo#7: see` is the pull request and a colon of the sentence.
+  `${PULL_BODY}:${FILE_PATH_BODY}(?::L?[1-9][0-9]*(?:-[1-9][0-9]*)?)?${BOUNDARY_AFTER_FILE}`,
+  `${PULL_BODY}${BOUNDARY_AFTER}`,
+  `${MERGE_BODY}${BOUNDARY_AFTER}`,
   `[/$]${SKILL_NAME_BODY}${BOUNDARY_AFTER}`,
-  `@(?!@)[/.\\p{L}\\p{N}_+@#-]*[\\p{L}\\p{N}_+@#-](?::[1-9][0-9]*(?:-[1-9][0-9]*)?)?${BOUNDARY_AFTER_FILE}`,
+  `@(?!@)${FILE_PATH_BODY}(?::[1-9][0-9]*(?:-[1-9][0-9]*)?)?${BOUNDARY_AFTER_FILE}`,
 ];
 const REFERENCE_CANDIDATE = new RegExp(`${BOUNDARY_BEFORE}(${CANDIDATE_ALTERNATIVES.join('|')})`, 'giu');
 const LEFT_BOUNDARY = new RegExp(`^[${BOUNDARY_BEFORE_CHARS}]$`, 'u');
@@ -344,7 +385,15 @@ export function isReferenceLeftBoundary(previous: string | undefined): boolean {
  * whose first character is the whole prefix. `/` is absent because it opens the
  * harness command line, which is not a reference family.
  */
-export const DIRECT_REFERENCE_SIGILS = [':', '&', ASK_REFERENCE_SIGIL, '$', PROJECT_SIGIL] as const;
+export const DIRECT_REFERENCE_SIGILS = [
+  ':',
+  '&',
+  ASK_REFERENCE_SIGIL,
+  '$',
+  PROJECT_SIGIL,
+  TOPIC_REFERENCE_SIGIL,
+  LOOP_SIGIL,
+] as const;
 export type DirectReferenceSigil = (typeof DIRECT_REFERENCE_SIGILS)[number];
 
 /**
@@ -369,6 +418,9 @@ const DIRECT_SIGIL_PREFIX = {
   $: new RegExp(`^${SKILL_NAME_BODY}$`, 'u'),
   // Every prefix of a handle is itself a handle prefix; a digit first never is (`+1` is a number, `+1 555` a phone).
   [PROJECT_SIGIL]: /^[a-z][a-z0-9-]{0,63}$/iu,
+  // A topic or a loop is found by a word of its title as a project is by its handle: a letter first, so `#5259`, `# Title` and `~7` are prose and never open a menu. `#T12` and `~L4` are prefixes of it.
+  [TOPIC_REFERENCE_SIGIL]: /^[a-z][a-z0-9-]{0,63}$/iu,
+  [LOOP_SIGIL]: /^[a-z][a-z0-9-]{0,63}$/iu,
 } as const satisfies { readonly [Sigil in DirectReferenceSigil]: RegExp };
 
 /**
@@ -418,6 +470,53 @@ function validCodeReference(reference: CodeReference): boolean {
   );
 }
 
+const FILE_PATH = new RegExp(`^${FILE_PATH_BODY}$`, 'u');
+
+function validPullReference(reference: PullReference): boolean {
+  if (!PULL_REPO.test(reference.repo) || /\/\.{1,2}$/u.test(reference.repo)) return false;
+  if (!Number.isSafeInteger(reference.number) || reference.number < 1 || reference.number > 999_999_999) return false;
+  const { path, line, endLine, old, merge } = reference;
+  if (merge !== undefined && path !== undefined) return false;
+  if (path === undefined) return line === undefined && endLine === undefined && old === undefined;
+  if (old !== undefined && line === undefined) return false;
+  // A name with a space or a bracket would be read back as another file.
+  if (!FILE_PATH.test(path)) return false;
+  return validCodeReference({
+    path,
+    ...(line === undefined ? {} : { line }),
+    ...(endLine === undefined ? {} : { endLine }),
+  });
+}
+
+/** A pull request from its written or carried parts; `null` for one the grammar cannot write down. */
+function pullOf(parts: {
+  readonly repo: string | undefined;
+  readonly number: string | undefined;
+  readonly path?: string | undefined;
+  readonly line?: string | undefined;
+  readonly end?: string | undefined;
+  readonly old: boolean;
+  readonly merge?: boolean;
+}): PullReference | null {
+  const number = positiveInteger(parts.number);
+  const line = positiveInteger(parts.line);
+  const endLine = positiveInteger(parts.end);
+  if (parts.repo === undefined || number === undefined) return null;
+  if ((parts.line !== undefined && line === undefined) || (parts.end !== undefined && endLine === undefined))
+    return null;
+  const reference: PullReference = {
+    kind: 'pull',
+    repo: parts.repo,
+    number,
+    ...(parts.path === undefined ? {} : { path: parts.path }),
+    ...(line === undefined ? {} : { line }),
+    ...(endLine === undefined ? {} : { endLine }),
+    ...(parts.old ? { old: true as const } : {}),
+    ...(parts.merge === true ? { merge: true as const } : {}),
+  };
+  return validPullReference(reference) ? reference : null;
+}
+
 /** Parse one complete canonical token. No pre-Ferretry sigils or implicit paths. */
 export function parseReferenceToken(raw: string): Reference | null {
   const agent = raw.match(AGENT_TOKEN);
@@ -449,6 +548,13 @@ export function parseReferenceToken(raw: string): Reference | null {
 
   const attachment = raw.match(ATTACHMENT_TOKEN);
   if (attachment?.[1] && attachment[2]) return { kind: 'surface', surface: 'attachment', key: attachment[2] };
+
+  const pull = raw.match(PULL_TOKEN);
+  if (pull !== null)
+    return pullOf({ repo: pull[1], number: pull[2], path: pull[3], old: pull[4] === 'L', line: pull[5], end: pull[6] });
+
+  const merge = raw.match(MERGE_TOKEN);
+  if (merge !== null) return pullOf({ repo: merge[1], number: merge[2], old: false, merge: true });
 
   const skill = raw.match(SKILL_TOKEN);
   if (skill?.[1]) return { kind: 'skill', name: skill[1] };
@@ -513,6 +619,8 @@ export interface ProjectProof {
   readonly archived: boolean;
 }
 export type ProjectReferenceResolver = (handle: ProjectHandle) => ProjectProof | null | undefined;
+/** Answers whether this pull request is one the reader can open here. Absent, nothing proves a `%pull:` token and it stays prose. */
+export type PullReferenceResolver = (reference: PullReference) => boolean;
 /** Answers whether this session's own skills catalog carries that name. */
 export type SkillReferenceResolver = (name: string) => boolean;
 
@@ -555,11 +663,14 @@ export interface ReferenceResolvers {
   readonly loop?: LoopReferenceResolver;
   readonly project?: ProjectReferenceResolver;
   readonly surface?: SurfaceReferenceResolver;
+  readonly pull?: PullReferenceResolver;
   readonly skill?: SkillReferenceResolver;
 }
 
 export interface RemarkReferencesOptions {
   readonly resolvers?: ReferenceResolvers;
+  /** The text is one that is approved: a token stays the letters it was written with, never a name in their place (see {@link withoutName}). */
+  readonly asWritten?: boolean;
 }
 
 /**
@@ -606,6 +717,14 @@ export function formatReference(reference: Reference | ResolvedReference): strin
     case 'surface':
       if (!validSurfaceReference(reference)) throw new TypeError('invalid surface reference');
       return `%${reference.surface}:${reference.key}`;
+    case 'pull': {
+      if (!validPullReference(reference)) throw new TypeError('invalid pull request reference');
+      const { path, line, endLine, old } = reference;
+      if (reference.merge === true) return `%merge:${reference.repo}#${reference.number}`;
+      const lines =
+        line === undefined ? '' : `:${old === true ? 'L' : ''}${line}${endLine === undefined ? '' : `-${endLine}`}`;
+      return `%pull:${reference.repo}#${reference.number}${path === undefined ? '' : `:${path}${lines}`}`;
+    }
     case 'skill':
       // `/name` over `$name`: it is the form the shipped harness invokes and the
       // one the composer's `/` trigger inserts. `$name` remains a valid AUTHORED
@@ -714,6 +833,8 @@ export function resolveReference(reference: Reference, resolvers: ReferenceResol
         return validSurfaceReference(reference) && resolvers.surface
           ? resolvedSurface(reference, resolvers.surface(reference))
           : null;
+      case 'pull':
+        return validPullReference(reference) && resolvers.pull?.(reference) ? reference : null;
       case 'skill':
         return resolvers.skill?.(reference.name) ? reference : null;
     }
@@ -783,6 +904,16 @@ export function referenceHref(reference: ResolvedReference): string {
       query.set('session', reference.sessionId);
       query.set('surface', reference.surface);
       query.set('key', reference.key);
+      break;
+    case 'pull':
+      if (!validPullReference(reference)) throw new TypeError('invalid resolved pull request reference');
+      query.set('repo', reference.repo);
+      query.set('number', String(reference.number));
+      if (reference.path !== undefined) query.set('path', reference.path);
+      if (reference.line !== undefined) query.set('line', String(reference.line));
+      if (reference.endLine !== undefined) query.set('end', String(reference.endLine));
+      if (reference.old === true) query.set('side', 'old');
+      if (reference.merge === true) query.set('merge', '1');
       break;
     case 'skill':
       if (!SKILL_NAME.test(reference.name)) throw new TypeError('invalid resolved skill reference');
@@ -858,6 +989,23 @@ export function parseReferenceHref(href: string | undefined): ResolvedReference 
     const asked: SurfaceReference = { kind: 'surface', surface, key };
     return resolvedSurface(asked, { state: 'open', daemonId: daemon as DaemonId, sessionId, surface, key });
   }
+  if (kind === 'pull') {
+    const optional = ['path', 'line', 'end', 'side', 'merge'].filter(key => query.has(key));
+    if (!exactKeys(query, ['kind', 'repo', 'number', ...optional])) return null;
+    const side = one(query, 'side');
+    if (side !== undefined && side !== 'old') return null;
+    const merge = one(query, 'merge');
+    if (merge !== undefined && merge !== '1') return null;
+    return pullOf({
+      repo: one(query, 'repo'),
+      number: one(query, 'number'),
+      path: one(query, 'path'),
+      line: one(query, 'line'),
+      end: one(query, 'end'),
+      old: side === 'old',
+      merge: merge === '1',
+    });
+  }
   if (kind === 'skill') {
     if (!exactKeys(query, ['kind', 'name'])) return null;
     const name = one(query, 'name');
@@ -887,6 +1035,9 @@ export function referenceIdentity(reference: ResolvedReference): string {
       // Identity is (daemon, session, kind, key) — the same four facts the
       // envelope carries, and nothing that a rename can move.
       return `surface:${reference.daemonId}:${reference.sessionId}:${reference.surface}:${reference.key}`;
+    case 'pull':
+      // The token says all of it: repository, number, file, side and lines.
+      return `pull:${formatReference(reference)}`;
     case 'skill':
       return `skill:${reference.name}`;
   }
@@ -936,6 +1087,8 @@ export function revalidateReference(
         // terminal with that id.
         return current?.daemonId === reference.daemonId && current.sessionId === reference.sessionId ? current : null;
       }
+      case 'pull':
+        return validPullReference(reference) && resolvers.pull?.(reference) ? reference : null;
       case 'skill':
         return resolvers.skill?.(reference.name) ? reference : null;
     }
@@ -970,9 +1123,21 @@ export function referenceTitle(reference: ResolvedReference): string {
       // A proved file has its own name: a screen reader reads that, never a long id.
       if (reference.label !== undefined) return `Open ${reference.label}`;
       return `Open this session's ${reference.surface} ${reference.key}`;
+    case 'pull':
+      return `Open pull request ${reference.repo}#${reference.number}${reference.path === undefined ? '' : ` at ${reference.path}`}`;
     case 'skill':
       return `Open the /${reference.name} skill`;
   }
+}
+
+/**
+ * A proved reference without the name its proof gave it. In a text that is approved a name must not stand where the token was written: whoever
+ * named the file, the shell or the page would put words into the sentence a person says yes to.
+ */
+export function withoutName(reference: ResolvedReference): ResolvedReference {
+  if (reference.kind !== 'surface' || reference.label === undefined) return reference;
+  const { label: _name, ...rest } = reference;
+  return rest;
 }
 
 /** What a tombstone SAYS: a file its name (the token carries a digit run of its id), anything else the token as written. */
@@ -1097,7 +1262,12 @@ function alignSource(source: string, value: string): SourceAlignment {
   return { escaped, limit: Number.POSITIVE_INFINITY };
 }
 
-function linkifyText(value: string, resolvers: ReferenceResolvers, alignment: SourceAlignment): MdNode[] | null {
+function linkifyText(
+  value: string,
+  resolvers: ReferenceResolvers,
+  alignment: SourceAlignment,
+  asWritten: boolean,
+): MdNode[] | null {
   const output: MdNode[] = [];
   let cursor = 0;
   let changed = false;
@@ -1105,7 +1275,8 @@ function linkifyText(value: string, resolvers: ReferenceResolvers, alignment: So
     // An escaped token is prose the author asked for, so it is not a link and not
     // a tombstone either: the reader wrote the bytes on purpose.
     if (match.start >= alignment.limit || alignment.escaped.has(match.start)) continue;
-    const resolved = resolveReference(match.reference, resolvers);
+    const proved = resolveReference(match.reference, resolvers);
+    const resolved = proved !== null && asWritten ? withoutName(proved) : proved;
     // A surface the owner proved GONE is the one case where absence is itself
     // evidence worth painting. It is a `delete` node, so it is inert by
     // construction: there is no href to forge and nothing to click.
@@ -1119,7 +1290,7 @@ function linkifyText(value: string, resolvers: ReferenceResolvers, alignment: So
             title: closedSurfaceTitle(match.reference),
           },
         },
-        children: [{ type: 'text', value: closedSurfaceText(match.reference, match.raw) }],
+        children: [{ type: 'text', value: asWritten ? match.raw : closedSurfaceText(match.reference, match.raw) }],
       });
       cursor = match.end;
       changed = true;
@@ -1161,7 +1332,7 @@ function nodeSource(node: MdNode, source: string | null): string | null {
   return source.slice(start, end);
 }
 
-function transformNode(node: MdNode, resolvers: ReferenceResolvers, source: string | null): void {
+function transformNode(node: MdNode, resolvers: ReferenceResolvers, source: string | null, asWritten: boolean): void {
   if (SKIP_CHILDREN.has(node.type) || !node.children) return;
   const children: MdNode[] = [];
   for (const child of node.children) {
@@ -1170,10 +1341,10 @@ function transformNode(node: MdNode, resolvers: ReferenceResolvers, source: stri
       // No recoverable source is not evidence of an escape: a synthesised node
       // carries no author's backslash to honour.
       const alignment = raw === null ? WHOLE : alignSource(raw, child.value);
-      children.push(...(linkifyText(child.value, resolvers, alignment) ?? [child]));
+      children.push(...(linkifyText(child.value, resolvers, alignment, asWritten) ?? [child]));
       continue;
     }
-    transformNode(child, resolvers, source);
+    transformNode(child, resolvers, source, asWritten);
     children.push(child);
   }
   node.children = children;
@@ -1188,9 +1359,9 @@ function transformNode(node: MdNode, resolvers: ReferenceResolvers, source: stri
  * in the source: see `alignSource`.
  */
 export function remarkReferences(options: RemarkReferencesOptions = {}) {
-  const { resolvers } = options;
+  const { resolvers, asWritten = false } = options;
   return (tree: MdNode, file?: MdFile): void => {
     if (!resolvers) return;
-    transformNode(tree, resolvers, typeof file?.value === 'string' ? file.value : null);
+    transformNode(tree, resolvers, typeof file?.value === 'string' ? file.value : null, asWritten);
   };
 }

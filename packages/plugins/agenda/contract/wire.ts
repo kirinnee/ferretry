@@ -86,7 +86,11 @@ export type AgendaOpenPage = z.infer<typeof AgendaOpenPageSchema>;
 
 // ─── clearing the agent ferrets' backlog ─────────────────────────────────────────────────────────────────────────
 export const AGENDA_CLEAR_AGENTS_NOTE = 'cleared: agent-ferret backlog';
-export const AgendaClearAgentsRequestSchema = z.strictObject({ dryRun: z.boolean().optional() });
+export const AgendaClearAgentsRequestSchema = z.strictObject({
+  dryRun: z.boolean().optional(),
+  /** Only this ferret's items, whatever its mode: a person is stopping it. */
+  ferret: z.string().min(1).max(200).optional(),
+});
 export type AgendaClearAgentsRequest = z.infer<typeof AgendaClearAgentsRequestSchema>;
 /** How many asks the call dismissed (or, on a dry run, would), on how many agent ferrets' agendas. */
 export const AgendaClearAgentsResultSchema = z.strictObject({
@@ -191,8 +195,8 @@ export const AgendaConfigSchema = z.strictObject({
 export type AgendaConfig = z.infer<typeof AgendaConfigSchema>;
 
 // ─── seen: the owner opened an ask ───────────────────────────────────────────────────────────────────────────────
-/** The tag an ask's buzz goes out under, and where a tap on it opens: Asks' (core), because Access sends that buzz. */
-export { agendaAskBuzzTag, askBuzzPath } from '@ferretry/core-asks/contract/v2';
+/** Where a tap on an ask's buzz opens: Asks' (core), because Access sends that buzz. */
+export { askBuzzPath } from '@ferretry/core-asks/contract/v2';
 /** The tag a stop's buzz goes out under: it is about the ferret, not one ask. */
 export const agendaStopBuzzTag = (ferret: string): string => `agenda-${ferret}`;
 

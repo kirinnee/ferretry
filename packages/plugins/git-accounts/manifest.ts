@@ -1,4 +1,4 @@
-import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
+import { FerretChanged, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { GatePort } from '@ferretry/core-gate/contract';
 import { BoardPort } from '@ferretry/plugin-board/contract';
 import { LoopsPort } from '@ferretry/plugin-loops/contract';
@@ -7,14 +7,18 @@ import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
 import { definePlugin, panel, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { AccountsGitView, GIT_VIEW_KEY, SshAgentsPort } from '@ferretry/plugin-accounts/contract';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
+import { AccessPort } from './contract/others.ts';
 import {
   ProjectChanged,
   ProjectAccountsChanged,
   ProjectRegistered,
   ProjectRemoved,
   ProjectsPort,
+  filesystemConfigure,
 } from '@ferretry/plugin-projects/contract';
 import {
+  GH_FILE_HOSTS,
+  GhAsksState,
   GIT_ACCOUNT_KEYS,
   GIT_ACCOUNT_TOKENS,
   GIT_JOB_LOG_HOSTS,
@@ -72,6 +76,8 @@ export default definePlugin({
     board: BoardPort,
     loops: LoopsPort,
     sshAgents: SshAgentsPort,
+    // Which devices are paired now: a yes for an hour or a day ends with the device that gave it. Without Access no yes lasts.
+    access: AccessPort,
   },
   provides: { gitAccounts: GitAccountsPort },
 
@@ -141,20 +147,27 @@ export default definePlugin({
   },
 
   ui: {
-    settings: [settingsTab('accounts', { icon: 'key-round', group: 'sites', label: 'GitHub accounts', order: 43 })],
+    settings: [
+      settingsTab('accounts', { icon: 'key-round', group: 'sites', label: 'GitHub accounts', order: 43 }),
+      settingsTab('github', { icon: 'git-pull-request', group: 'sites', label: 'GitHub', order: 44 }),
+    ],
     // A computer's first page: an account GitHub no longer accepts (with Agenda on, Agenda draws its notice).
-    panels: [panel('home.needs', { id: 'signed-out', order: 22 })],
+    panels: [
+      panel('home.needs', { id: 'signed-out', order: 22 }),
+      // Conversation's slot by its name: what this ferret may do on GitHub without asking right now, with "Take back".
+      panel('conversation.above-composer', { id: 'gh-leaves', order: 36 }),
+    ],
   },
   // A launch inside a project linked to an account gets that account's agent and git settings (B4).
   // Accounts shows each connected account's public facts beside the saved sign-ins (W4-5, `accounts.git-view`): read-only.
   hooks: {
-    takes: [{ hook: LaunchParts }, { hook: AccountsGitView, key: GIT_VIEW_KEY }],
+    takes: [{ hook: LaunchParts }, { hook: FerretChanged }, { hook: AccountsGitView, key: GIT_VIEW_KEY }],
     offers: [{ hook: GitAccountRetirers }],
   },
 
   /** Never reached by a ferret, through any root: the sealed OAuth tokens. */
   privacy: {
-    private: ['tokens.json', 'keys.json', 'merge-claims', 'merge-requests', 'merge-grants'],
+    private: ['tokens.json', 'keys.json', 'merge-claims', 'merge-requests', 'merge-grants', 'gh-asks'],
     public: [
       {
         path: 'project-keys.json',
@@ -173,6 +186,7 @@ export default definePlugin({
       MergeClaimsState,
       MergeRequestsState,
       MergeGrantsState,
+      GhAsksState,
     ],
     config: [GitAccountsConfigDef],
     readModels: ['list'],
@@ -182,21 +196,41 @@ export default definePlugin({
   },
 
   permissions: {
-    // `downloads`: agents' stable sockets and known_hosts. `agent-homes`: exact managed shim/config directory scopes.
-    roots: ['downloads', 'agent-homes'],
+    // `downloads`: agents' stable sockets and known_hosts, and the `gh` Ferretry brings. `agent-homes`: exact managed shim/config directory scopes.
+    roots: ['downloads', 'agent-homes', 'imports'],
+    // The copy of a repository writes into a person's folder through a held, write-pinned folder (the clone's own right).
+    writePins: [{ root: 'imports', capability: filesystemConfigure.capability }],
     setMode: true,
     // `gh` runs as an account, with its token in that child's environment alone (`GitAccountsApi.run`).
+    // `uname` names the CPU for Ferretry's own `gh`, `tar` unpacks its verified archive from stdin.
     // `ps` lists the processes once at boot, so an agent an earlier unclean run left behind can be ended (`sweep.ts`).
-    spawn: ['gh', 'git', 'jq', 'gojq', 'ssh-agent', 'ssh-add', 'ps', 'gpg', 'curl'],
+    spawn: [
+      'gh',
+      'git',
+      'jq',
+      'gojq',
+      'ssh-agent',
+      'ssh-add',
+      'ps',
+      'gpg',
+      'curl',
+      'mkdir',
+      'mv',
+      'find',
+      'rmdir',
+      'tar',
+      'uname',
+    ],
     // Which `gh` gets a token (B10 SEC): the daemon's PATH minus any folder in the state home, resolved by the kernel, and an answer
     // inside the state home is refused. Nothing is executed to find out, and no PATH value is ever returned to a caller.
     hostFacts: true,
     which: true,
     checkDirectory: true,
     // `fy gh-doctor`: where this pane's `gh` is and whether a GitHub token sits in it. Names only are read; no value is ever printed.
-    cliEnvReads: ['PATH', 'GH_CONFIG_DIR', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN'],
+    cliEnvReads: ['HOME', 'TMPDIR', 'PATH', 'GH_CONFIG_DIR', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN'],
     // The device flow and the profile read (github.com), the profile and key calls (api.github.com): nowhere else.
     // A job's log (`jobLog`): GitHub answers with one redirect to a signed address on a GitHub Actions blob host, read WITHOUT the token.
-    network: ['github.com', 'api.github.com', ...GIT_JOB_LOG_HOSTS],
+    // Ferretry's own `gh`: the release page and the two file hosts it sends to, with no token.
+    network: ['github.com', 'api.github.com', ...GIT_JOB_LOG_HOSTS, ...GH_FILE_HOSTS],
   },
 });

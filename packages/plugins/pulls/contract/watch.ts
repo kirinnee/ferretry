@@ -7,7 +7,8 @@
  */
 import { defineConfig, defineEvent, defineState, neverLoosens, type ConfigFileDef } from '@ferretry/kernel/contract';
 import { z } from 'zod';
-import { PullSummarySchema, RepoRefSchema } from './wire.ts';
+import { widenWatchLimits } from './watch.upgrade.ts';
+import { CI_STATES, PullSummarySchema, RepoRefSchema } from './wire.ts';
 
 // ─── what can notify ──────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -136,6 +137,68 @@ export const WatchedPullSchema = PullSummarySchema.extend({
 });
 export type WatchedPull = z.infer<typeof WatchedPullSchema>;
 
+const WatchUrl = z.url().max(500);
+
+/** One workflow run of ANY branch, out of the read the watch already makes. Text strangers wrote is cleaned and cut before it is kept. */
+export const WatchedRunSchema = z.strictObject({
+  id: z.number().int().positive(),
+  /** The workflow's name. */
+  name: z.string().max(100),
+  /** The run's title (a commit line or a PR title), cleaned and cut. */
+  title: z.string().max(200),
+  branch: z.string().max(255),
+  /** The commit the run is for: runs of one commit and branch are ONE row in the CI tab. */
+  headSha: z
+    .string()
+    .regex(/^[0-9a-f]{7,64}$/u)
+    .optional(),
+  event: z.string().max(40),
+  /** Our one CI word for the run. */
+  ci: z.enum(CI_STATES),
+  startedAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+  by: z.string().max(100).optional(),
+  url: WatchUrl.optional(),
+});
+export type WatchedRun = z.infer<typeof WatchedRunSchema>;
+
+/** One commit of the default branch. */
+export const WatchedCommitSchema = z.strictObject({
+  sha: z.string().regex(/^[0-9a-f]{7,64}$/u),
+  /** The first line of the message, cleaned and cut. */
+  line: z.string().max(200),
+  by: z.string().max(100).optional(),
+  at: z.iso.datetime(),
+  url: WatchUrl.optional(),
+});
+export type WatchedCommit = z.infer<typeof WatchedCommitSchema>;
+
+/** The repository's default branch: its newest commits and the CI word of the newest one. */
+export const WatchedMainSchema = z.strictObject({
+  branch: z.string().max(255),
+  /** Newest first; empty for a repository with no commit. */
+  commits: z.array(WatchedCommitSchema).max(5),
+  /** CI of the newest commit; absent when that was not read (never `passing` by default). */
+  ci: z.enum(CI_STATES).optional(),
+  /** The last GOOD look at this part. */
+  lookedAt: z.iso.datetime(),
+  /** When the newest commit's two check pages were last read (they are read at most once a minute while it runs). */
+  checksAt: z.iso.datetime().optional(),
+  /** Why the latest look did not answer; the commits above are then the last good ones. A code of ours. */
+  problem: z.string().max(60).optional(),
+});
+export type WatchedMain = z.infer<typeof WatchedMainSchema>;
+
+export const WatchedReleaseSchema = z.strictObject({
+  /** Absent with `lookedAt` present = looked, and the repository has no release. (The whole part absent = never read.) */
+  tag: z.string().max(255).optional(),
+  at: z.iso.datetime().optional(),
+  url: WatchUrl.optional(),
+  lookedAt: z.iso.datetime(),
+  problem: z.string().max(60).optional(),
+});
+export type WatchedRelease = z.infer<typeof WatchedReleaseSchema>;
+
 export const WatchedRepoSchema = z.strictObject({
   repo: RepoRefSchema,
   /** A `github-…` id: the account whose eyes these are. */
@@ -147,11 +210,27 @@ export const WatchedRepoSchema = z.strictObject({
   problem: z.string().max(60).optional(),
   /** Workflow runs queued or running in this repository right now, with or without an open PR (a branch push starts CI first). */
   activeRuns: z.number().int().nonnegative().max(1000).optional(),
+  /** The newest runs of any branch (up to 30), from the same read as `activeRuns`. Absent in a watch stored before this part. */
+  runs: z.array(WatchedRunSchema).max(30).optional(),
+  /** When `runs` was last read well, and why the latest read did not answer (a code of ours; `runs` then stays as it was). */
+  runsAt: z.iso.datetime().optional(),
+  runsProblem: z.string().max(60).optional(),
+  /** GitHub sent a FULL page of runs (30): the oldest commit in `runs` may have lost workflows over the edge. */
+  runsFull: z.boolean().optional(),
+  /** More open PRs than the `pulls` held (a look reads the newest 30): the Link header said there is a next page. */
+  morePulls: z.boolean().optional(),
+  /** The daemon kept only this repository's newest PRs (or fewer) to fit a big project's snapshot in its byte budget; the screen says so. */
+  bytesCut: z.boolean().optional(),
+  main: WatchedMainSchema.optional(),
+  release: WatchedReleaseSchema.optional(),
 });
 export type WatchedRepo = z.infer<typeof WatchedRepoSchema>;
 
+/** The repositories one project's watch holds: Projects' own cap (`MAX_PROJECT_REPOS`) plus the ones from elsewhere, as one number this plugin owns. */
+export const MAX_WATCHED_REPOS = 1000;
+
 export const WatchSnapshotSchema = z.strictObject({
-  repos: z.array(WatchedRepoSchema).max(50),
+  repos: z.array(WatchedRepoSchema).max(MAX_WATCHED_REPOS),
 });
 export type WatchSnapshot = z.infer<typeof WatchSnapshotSchema>;
 
@@ -159,12 +238,17 @@ export const WATCH_STATE = defineState({
   name: 'watch',
   path: 'watch/*.json',
   store: 'json',
-  format: 1,
+  format: 3,
+  // Format 2 held at most 50 repositories and no `bytesCut`; both only widen, so the step passes the body on (docs/upgrade-step.md).
+  // A format 1 file is one step too old (the Ferretry in between does that step), as the kernel's one-step rule says.
+  upgrade: { from: 2, run: widenWatchLimits },
+  // A snapshot is only what GitHub last said and is read again: a file the code cannot read (too old to upgrade, say a format 1 one from
+  // a computer that skipped releases) never takes the whole plugin down. It reads as "never looked", and the store replaces it on the next write.
+  onDamaged: { narrower: 'reads as never looked: the next look is a silent baseline and rewrites the file' },
   schema: WatchSnapshotSchema,
-  // 8 MiB. The 50 repos x 100 PRs bound is THIS schema's own (`max(50)`, `max(100)` above), not GitHub's. At those counts a snapshot
-  // is 6.4 MB with GitHub's own string limits (M, tests/unit/watch-size.test.ts); the reviewer's estimate with the longest real PR
-  // URLs (~171 chars) and refs (~255) is 8.43 MB (M, same test shape), 0.5% OVER 8 MiB (8.39 MB): a document no real account
-  // reaches (G). A real watch is ~0.25 MB (M). One past the cap is refused by the store, never truncated.
+  // 8 MiB. The schema's own bounds (`max(MAX_WATCHED_REPOS)`, `max(100)` PRs) allow far more than this, so the DAEMON cuts a snapshot
+  // to `SNAPSHOT_BUDGET_BYTES` (6 MiB, newest PRs kept, the repository says `morePulls`) BEFORE it writes: the store's refusal is the
+  // last line, never the way a big project is told. A real watch is ~0.25 MB per 50 repositories (M, tests/unit/watch-size.test.ts).
   maxBytes: 8 * 1024 * 1024,
 });
 
@@ -184,6 +268,13 @@ export const PullsChanged = defineEvent(
   }),
 );
 
+export const WatchedUnreadSchema = z.strictObject({
+  repo: RepoRefSchema,
+  /** Why the first look did not answer: a code of ours (`refusedWords` says it), never GitHub's text. */
+  code: z.string().max(60),
+});
+export type WatchedUnread = z.infer<typeof WatchedUnreadSchema>;
+
 export const WatchProjectViewSchema = z.strictObject({
   project: WatchProjectIdSchema,
   watch: z.boolean(),
@@ -194,11 +285,18 @@ export const WatchProjectViewSchema = z.strictObject({
   watchedBy: z.enum(['default', 'you']),
   /** The effective choice per event (the defaults with the project's own on top). */
   notify: z.record(z.enum(WATCH_EVENTS), z.boolean()),
-  repos: z.array(WatchedRepoSchema).max(50),
+  repos: z.array(WatchedRepoSchema).max(MAX_WATCHED_REPOS),
   /** Polling is paused to stay inside GitHub's limit, until this instant (the screen says it with `budgetSentence`). */
   pausedUntil: z.iso.datetime().optional(),
   /** A repository with no connected account to read it as: the screen says "connect an account". */
-  needsAccount: z.array(RepoRefSchema).max(50),
+  needsAccount: z.array(RepoRefSchema).max(MAX_WATCHED_REPOS),
+  /**
+   * Repositories with an account to read them that the watch has not read yet (a big project's first read takes time: the background
+   * is paced to GitHub's limit). Absent when none: the list is whole. The screen says "read N of M, the rest follows".
+   */
+  waiting: z.number().int().positive().max(MAX_WATCHED_REPOS).optional(),
+  /** Repositories whose first look failed (renamed, deleted, no access): not "still to come". Each is named with why (a code of ours), so the screen says which one and what to do. */
+  unreadable: z.array(WatchedUnreadSchema).min(1).max(MAX_WATCHED_REPOS).optional(),
 });
 export type WatchProjectView = z.infer<typeof WatchProjectViewSchema>;
 

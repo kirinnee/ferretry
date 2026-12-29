@@ -1,0 +1,24 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "agendaMode": {
+        "default": true,
+        "type": "boolean"
+      },
+      "agendaNudge": {
+        "default": true,
+        "type": "boolean"
+      },
+      "deadlineWarnHours": {
+        "default": 3,
+        "exclusiveMinimum": 0,
+        "type": "number"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "agenda.yaml",
+  "x-kind": "file"
+}

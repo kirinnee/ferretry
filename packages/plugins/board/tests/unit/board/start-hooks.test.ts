@@ -37,7 +37,7 @@ test('a ferret started with a title of its own names its task by it, never by it
       ...ports,
       ferrets: { stop: async () => undefined, get: async () => ({ title: 'Slug Length Limit' }) } as never,
     },
-    started({ brief: 'Some of my garden notes have long titles.' }),
+    started({ by: 'ferret', parent: 'lead' as FerretId, brief: 'Some of my garden notes have long titles.' }),
   );
   expect(opened).toMatchObject([{ name: 'wren', title: 'Slug Length Limit' }]);
 });
@@ -84,12 +84,32 @@ test('a start with a brief and no task makes one and tells the notes; a pack sta
     },
   });
   await ferretStartedTask(ports, started({ brief: 'do it', by: 'pack', parent: 'lead' as FerretId }));
-  await ferretStartedTask(ports, started({ brief: 'do it' }));
+  await ferretStartedTask(ports, started({ brief: 'do it', by: 'ferret', parent: 'lead' as FerretId }));
   expect(said).toEqual(['child: made a task', 'child: made a task']);
   expect(opened).toEqual([
     { ferret: 'child', name: 'wren', brief: 'do it', parent: 'lead', viaPack: true },
-    { ferret: 'child', name: 'wren', brief: 'do it', parent: undefined },
+    { ferret: 'child', name: 'wren', brief: 'do it', parent: 'lead' },
   ]);
+});
+
+test('the owner’s own start makes no task: the first message may be a question, and the ferret triages what is work', async () => {
+  const { ports, calls, said } = rig();
+  await ferretStartedTask(ports, started({ brief: 'On which day do we get new fruit?' }));
+  expect({ calls, said }).toEqual({ calls: [], said: [] });
+  // A task the owner starts a ferret ON is still handed over.
+  await ferretStartedTask(ports, started({ brief: 'go', card: 'F2' }));
+  expect(calls).toEqual(['takeOver']);
+});
+
+test('a seat of a round works on the round’s task and gets none of its own; a task it is handed is still taken over', async () => {
+  const { ports, calls, said } = rig();
+  await ferretStartedTask(
+    ports,
+    started({ by: 'loop', brief: 'review it', parent: 'lead' as FerretId, role: 'helper' }),
+  );
+  expect({ calls, said }).toEqual({ calls: [], said: [] });
+  await ferretStartedTask(ports, started({ by: 'loop', brief: 'review it', card: 'F2' }));
+  expect(calls).toEqual(['takeOver']);
 });
 
 test("Board's own start, a daemon worker and a start with no brief make no task", async () => {

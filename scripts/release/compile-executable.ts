@@ -59,6 +59,7 @@ import { basename, dirname, join, normalize, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { BunPlugin } from 'bun';
 import { installedPrebuild, nodeDataChannelPrebuild } from './node-datachannel-prebuild.ts';
+import { durianBun } from '../../packages/plugins/conversation/app/vite-durian.ts';
 import { pluginRegistryFor, pluginWorkers, type WorkerHalf } from './plugin-workers.ts';
 
 interface Rewrite {
@@ -222,6 +223,9 @@ const pluginPrograms =
         undefined,
         workers.map(path => `${basename(path).replace(/\.[cm]?[jt]sx?$/u, '')}.js`),
       );
+// The names a `fyd --plugin-child` may run, so that the child does not load every plugin to look one up (`host/plugin-child.ts`).
+if (registry !== undefined)
+  options.define.__FY_PLUGIN_PROGRAMS__ = JSON.stringify(pluginPrograms.map(program => program.file));
 const result = await Bun.build({
   entrypoints: [entry, ...workers, ...pluginPrograms.map(program => program.source)],
   // Bun 1.4 may otherwise retain the project path for extra entries even when their spelling agrees.
@@ -243,7 +247,7 @@ const result = await Bun.build({
   },
   define: options.define,
   external: UNUSED_OPTIONAL_MODULES,
-  plugins: [playwrightPortable, nodeDataChannelEmbedded(options.target)],
+  plugins: [durianBun.partLists, playwrightPortable, nodeDataChannelEmbedded(options.target)],
 });
 if (!result.success) {
   for (const log of result.logs) console.error(log);

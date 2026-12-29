@@ -19,11 +19,11 @@ import {
   type OpenedAnalyticsIndexStore,
 } from '../../lib/analytics/store.ts';
 import { NO_ANALYTICS_WRITES } from '../../lib/analytics/store-writes.ts';
-import {
-  type CommandCostEntry,
-  type CommandCostMarker,
-  type CommandCostSession,
-  type CommandCostStore,
+import type {
+  CommandCostEntry,
+  CommandCostMarker,
+  CommandCostSession,
+  CommandCostStore,
 } from '../../lib/analytics/command-costs.ts';
 import { COMMAND_GROUPS, type CommandCost, CommandCostSchema, mergeCommandCosts } from '../../../contract/index.ts';
 import type {
@@ -450,10 +450,41 @@ class SqliteAnalyticsStore implements AnalyticsIndexStore, CommandCostStore {
   ingested(): ReadonlyMap<string, AnalyticsIngestedMarker> {
     return new Map(
       this.database
-        .query<{ id: string; signature: string; usage_refusal: string | null }>(
-          'SELECT id, signature, usage_refusal FROM analytics_sessions',
+        .query<{
+          id: string;
+          signature: string;
+          usage_refusal: string | null;
+          tokens: number | null;
+          finished_at: string;
+          equivalent_api_cost_usd_micros: number | null;
+          created_at: string | null;
+          no_price_model: string | null;
+          no_price_reason: string | null;
+        }>(
+          `SELECT id, signature, usage_refusal, tokens, finished_at, equivalent_api_cost_usd_micros, created_at,
+                  CASE pricing_kind WHEN 'unpriced' THEN pricing_identity_model_id END AS no_price_model,
+                  CASE pricing_kind WHEN 'unpriced' THEN pricing_reason END AS no_price_reason
+           FROM analytics_sessions`,
         )
-        .map(row => [row.id, { signature: row.signature, hasUsage: row.usage_refusal === null }]),
+        .map(row => [
+          row.id,
+          {
+            signature: row.signature,
+            hasUsage: row.usage_refusal === null,
+            tokens: row.tokens,
+            finishedAt: row.finished_at,
+            dollars: row.equivalent_api_cost_usd_micros,
+            ...(row.no_price_model === null || row.no_price_reason === null
+              ? {}
+              : {
+                  noPrice: {
+                    model: row.no_price_model,
+                    reason: row.no_price_reason as AnalyticsPricingUnknownReason,
+                    createdAt: row.created_at,
+                  },
+                }),
+          },
+        ]),
     );
   }
 

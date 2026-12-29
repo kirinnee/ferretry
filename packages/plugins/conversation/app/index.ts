@@ -6,11 +6,18 @@ import type {
   ScreenProps,
   SettingsProps,
 } from '@ferretry/kernel/manifest';
-import { type BackgroundViewProps, type ProseProps, provideToShell, type ShellProvides } from '@ferretry/app';
+import {
+  type BackgroundViewProps,
+  type MarkdownDiffProps,
+  type ProseProps,
+  provideToShell,
+  type ShellProvides,
+} from '@ferretry/app';
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import {
   CONVERSATION_ADD_TO_CHAT_HOOK,
+  CONVERSATION_KEEP_WORDS_HOOK,
   CONVERSATION_DEVICE_OUTBOX_HOOK,
   CONVERSATION_ENQUEUE_SEND_HOOK,
   CONVERSATION_FOLLOW_FERRET_HOOK,
@@ -19,6 +26,7 @@ import {
 import { CONVERSATION_REFERENCE_PROOF_ATTACHMENT_HOOK } from '../contract/reference-proof.ts';
 import { addToChatFor } from './composer/add-to-chat.ts';
 import { clearAttachmentCaches } from './composer/attachment-blob-cache.ts';
+import { keepWordsFor } from './composer/keep-words-hook.ts';
 import { forgetAttachmentShelves } from './composer/attachment-shelf.ts';
 import { deviceOutboxFor } from './composer/device-outbox-hook.ts';
 import { enqueueSendFor } from './composer/enqueue-send-hook.ts';
@@ -89,7 +97,8 @@ export default provideToShell(
           | 'fork-row'
           | 'stuck-messages-row'
           | 'agenda-conversation'
-          | 'new-ferret-continue',
+          | 'new-ferret-continue'
+          | 'message-box',
       ) => lazyComponent<PanelProps>(async () => (await surfacesOf()).panels[id] as AppComponent<PanelProps>);
       return {
         screens: { chat: screen('chat'), queues: screen('queues') },
@@ -107,6 +116,7 @@ export default provideToShell(
           'stuck-messages-row': panel('stuck-messages-row'),
           'agenda-conversation': panel('agenda-conversation'),
           'new-ferret-continue': panel('new-ferret-continue'),
+          'message-box': panel('message-box'),
         },
         settings: {
           conversation: lazyComponent<SettingsProps>(
@@ -127,6 +137,8 @@ export default provideToShell(
     // S15: the shared "Add to chat" any surface calls (Board's cards today), over this plugin's own daemon.
     hooks: {
       [CONVERSATION_ADD_TO_CHAT_HOOK]: ({ daemon }) => addToChatFor(daemon),
+      // Words at the end of a ferret's own unsent words, safe against a draft that is read a moment after its box is drawn (Projects' Ask a ferret).
+      [CONVERSATION_KEEP_WORDS_HOOK]: ({ daemon }) => keepWordsFor(daemon),
       // `%attachment:<id>/<name>`: proved by the list of the ferret's stored files, shown by the file's own name, opened beside the chat.
       [CONVERSATION_REFERENCE_PROOF_ATTACHMENT_HOOK]: ({ client, daemon }) => attachmentProof(client, daemon),
       // This device's unsent words for a ferret, read only (Agenda's History draws "Saved on this device" from it).
@@ -174,6 +186,10 @@ export default provideToShell(
       await import('./hypermedia/dh-styles.ts');
       return (await import('./hypermedia/demoting-prose.tsx')).DemotingProse;
     }) as NonNullable<ShellProvides['prose']>,
+    // How a changed Markdown file is drawn as a diff (Durian's own viewer, loaded at the press of Rendered).
+    markdownDiff: lazyComponent<MarkdownDiffProps>(
+      async () => (await import('./hypermedia/md-diff.tsx')).default,
+    ) as NonNullable<ShellProvides['markdownDiff']>,
     // Settings › Appearance (S4): this device's conversation width and the key to a message's marks. No machine, no client.
     deviceSettings: {
       'chat-width': deviceSetting('chat-width'),

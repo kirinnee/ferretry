@@ -6,6 +6,7 @@
 
 import { beforeEach, describe, it } from 'bun:test';
 import should from 'should';
+import { CLOUDFLARED_CHANGED, type CloudflaredLocation } from '../../../daemon/lib/tunnel/connector.ts';
 import { CONNECTOR_RESTART_BACKOFF, ConnectorSupervisor } from '../../../daemon/lib/tunnel/supervisor.ts';
 import { FakeConnectorProcesses, ManualScheduler, registered, unregistered } from './support.ts';
 import { guarantee } from '../../support/guarantee.ts';
@@ -270,5 +271,78 @@ describe('the cloudflared supervisor', () => {
     // Assert
     should(scheduler.armed).deepEqual([]);
     should(notices).deepEqual([]);
+  });
+});
+
+describe('a program that is looked for again before each start', () => {
+  /** Answers the look in the order given; the last answer stays. */
+  const looking = (...answers: CloudflaredLocation[]) => {
+    const looks: number[] = [];
+    const refusals: string[] = [];
+    const subject = new ConnectorSupervisor({
+      executable: async () => {
+        looks.push(1);
+        return answers[Math.min(looks.length, answers.length) - 1] as CloudflaredLocation;
+      },
+      refused: reason => refusals.push(reason),
+      processes,
+      scheduler,
+      random: () => 0,
+      notice: line => notices.push(line),
+      registration: value => registrations.push(value),
+    });
+    return { subject, looks, refusals };
+  };
+  const at = (path: string): CloudflaredLocation => ({ kind: 'found', path, via: 'ferretry' });
+
+  it('should start what the look of THIS start found, so an update is used at the next start', async () => {
+    const { subject, looks } = looking(at('/own/one'), at('/own/two'));
+    subject.run(TOKEN);
+    await settle();
+    processes.latest.exit(1);
+    await settle();
+    scheduler.fire();
+    await settle();
+
+    should(processes.spawned.map(child => child.command.executable)).deepEqual(['/own/one', '/own/two']);
+    should(looks.length).equal(2);
+  });
+
+  it('should start nothing and say it once when the file was changed, and try nothing again by itself', async () => {
+    const { subject, refusals } = looking({ kind: 'absent', reason: CLOUDFLARED_CHANGED });
+    subject.run(TOKEN);
+    await settle();
+
+    should(processes.spawned.length).equal(0);
+    should(refusals).deepEqual([CLOUDFLARED_CHANGED]);
+    should(scheduler.armed).deepEqual([]);
+  });
+
+  it('should start nothing when it was stopped while it looked', async () => {
+    const { subject, refusals } = looking(at('/own/one'));
+    subject.run(TOKEN);
+    await subject.stop();
+    await settle();
+
+    should(processes.spawned.length).equal(0);
+    should(refusals).deepEqual([]);
+  });
+
+  it('should treat a look that fails as "not there"', async () => {
+    const refusals: string[] = [];
+    const subject = new ConnectorSupervisor({
+      executable: async () => await Promise.reject(new Error('the disk did not answer')),
+      refused: reason => refusals.push(reason),
+      processes,
+      scheduler,
+      random: () => 0,
+      notice: line => notices.push(line),
+      registration: value => registrations.push(value),
+    });
+    subject.run(TOKEN);
+    await settle();
+
+    should(processes.spawned.length).equal(0);
+    should(refusals.length).equal(1);
   });
 });

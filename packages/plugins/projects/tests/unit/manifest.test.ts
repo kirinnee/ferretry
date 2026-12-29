@@ -31,6 +31,7 @@ describe('projects manifest', () => {
       'PUT /v1/projects/:id/settings-proposal',
       'DELETE /v1/projects/:id/settings-proposal',
       'GET /v1/projects/:id/files',
+      'GET /v1/projects/:id/files/content',
       'GET /v1/projects/:id/files/status',
       'POST /v1/projects/:id/files/rescan',
     ]);
@@ -48,9 +49,9 @@ describe('projects manifest', () => {
     ])
       expect(caller(key)).toBe('person');
   });
-  test('owns exactly three state files, format 1, and needs nothing', () => {
+  test('owns exactly three state files, format 2 for the registry, and needs nothing', () => {
     expect(manifest.data.state.map(file => [file.path, file.format])).toEqual([
-      ['projects.json', 1],
+      ['projects.json', 2],
       ['suggestions.json', 1],
       ['settings-proposals.json', 1],
     ]);
@@ -79,9 +80,10 @@ describe('projects first-run steps', () => {
 });
 
 describe('projects launch roots', () => {
-  test('takes launch.roots under its one key: the known projects are what Ferrets reads', () => {
+  test('takes launch.roots under its one key and launch.parts for the folder words', () => {
     expect(manifest.hooks.takes.map(take => [take.hook.name, 'key' in take ? take.key : undefined])).toEqual([
       ['launch.roots', 'projects'],
+      ['launch.parts', undefined],
       ['ferret.started', undefined],
       ['start.decide', undefined],
       ['reference.catalog', '+'],

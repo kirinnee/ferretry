@@ -222,28 +222,70 @@ describe('browser frame governor', () => {
     should(sink.written).deepEqual(['frame-1']);
   });
 
-  it('should refuse a frame that would exceed the acknowledgement window and ask for a rebind', () => {
+  it('should go on after one interval when the clock was set back, not after the whole step', () => {
+    // Arrange: a frame went out, then the clock was set back ten seconds
+    const { clock, sink, governor } = build();
+    governor.bind('session-1');
+    governor.capture('session-1', 'frame-1', () => undefined);
+    clock.advance(-10_000);
+
+    // Act: a frame waits, and one interval goes by
+    governor.capture('session-1', 'frame-2', () => undefined);
+    should(sink.written).deepEqual(['frame-1']);
+    clock.advance(66);
+
+    // Assert
+    should(sink.written).deepEqual(['frame-1', 'frame-2']);
+  });
+
+  it('should release the oldest acknowledgement when the window is full, and keep the newest frame', () => {
     // Arrange
     const rejected: string[] = [];
+    const acknowledged: number[] = [];
     const { sink, governor } = build({ onAcknowledgementRejected: session => void rejected.push(session) });
     governor.bind('session-1');
     sink.acceptNext = false;
 
-    // Act
+    // Act: one frame more than the window holds
     for (let index = 0; index <= MAX_HELD_FRAME_ACKNOWLEDGEMENTS; index += 1) {
-      governor.capture('session-1', `frame-${index}`, () => undefined);
+      governor.capture('session-1', `frame-${String(index)}`, () => void acknowledged.push(index));
     }
 
-    // Assert: the window stays at its ceiling and the refused frame is not retained.
+    // Assert: the window stays at its ceiling, the newest frame waits, and only the oldest acknowledgement went. Nothing was refused or rebound.
     should(governor.snapshot().heldAcknowledgements).equal(MAX_HELD_FRAME_ACKNOWLEDGEMENTS);
-    should(governor.snapshot().pendingFrame).equal(`frame-${MAX_HELD_FRAME_ACKNOWLEDGEMENTS - 1}`);
-    should(rejected).deepEqual(['session-1']);
+    should(governor.snapshot().pendingFrame).equal(`frame-${String(MAX_HELD_FRAME_ACKNOWLEDGEMENTS)}`);
+    should(acknowledged).deepEqual([0]);
+    should(rejected).deepEqual([]);
+  });
 
-    // Act: a further overflow reports once per session, not once per frame.
-    governor.capture('session-1', 'frame-extra', () => undefined);
+  it('should end on the last frame when four arrive inside one interval, however close together', () => {
+    // Arrange: pictures at 0, 16, 33, 50 and 65 ms, the last one the page as it ends
+    for (const times of [
+      [0, 16, 33, 50, 65],
+      [0, 40, 41, 42, 43],
+    ]) {
+      const { clock, sink, governor } = build();
+      governor.bind('session-1');
+      const acknowledged: string[] = [];
+      let at = 0;
+      for (const [index, time] of times.entries()) {
+        clock.advance(time - at);
+        at = time;
+        governor.capture(
+          'session-1',
+          `picture-${String(index)}`,
+          () => void acknowledged.push(`picture-${String(index)}`),
+        );
+      }
 
-    // Assert
-    should(rejected).deepEqual(['session-1']);
+      // Act: the interval is over
+      clock.advance(200);
+
+      // Assert: the first went out at once and the LAST one went out when the interval was over; every acknowledgement was given
+      should(sink.written.at(-1)).equal('picture-4');
+      should(sink.written[0]).equal('picture-0');
+      should([...acknowledged].sort()).deepEqual(['picture-0', 'picture-1', 'picture-2', 'picture-3', 'picture-4']);
+    }
   });
 
   it('should report a rejected acknowledgement whether it throws or rejects', async () => {
@@ -471,5 +513,41 @@ describe('browser frame governor', () => {
     // Assert
     should(sink.written).deepEqual(['frame-1']);
     should(governor.snapshot().heldAcknowledgements).equal(1);
+  });
+
+  it('should look again at a waiting frame under a shorter interval, and send it as soon as that one is over', () => {
+    // Arrange — the first frame went out, the second waits out most of 66 ms
+    const { clock, sink, governor } = build();
+    governor.bind('session-1');
+    governor.capture('session-1', 'frame-1', () => undefined);
+    clock.advance(10);
+    governor.capture('session-1', 'frame-2', () => undefined);
+    should(clock.armedDelay).equal(MIN_FRAME_INTERVAL_MS - 10);
+
+    // Act — a viewer wants 30 a second
+    governor.setMinInterval(33);
+
+    // Assert — the wait is now what is left of 33 ms, and the frame goes out then
+    should(clock.armedDelay).equal(23);
+    clock.advance(23);
+    should(sink.written).deepEqual(['frame-1', 'frame-2']);
+  });
+
+  it('should keep the new interval for the frames after it, and never a negative one', () => {
+    // Arrange
+    const { clock, sink, governor } = build();
+    governor.bind('session-1');
+    governor.setMinInterval(200);
+    governor.capture('session-1', 'frame-1', () => undefined);
+    clock.advance(10);
+    governor.capture('session-1', 'frame-2', () => undefined);
+    should(clock.armedDelay).equal(190);
+
+    // Act — back to nothing at all between frames
+    governor.setMinInterval(-5);
+    clock.advance(10);
+
+    // Assert — the frame waiting went out the moment the interval allowed it
+    should(sink.written).deepEqual(['frame-1', 'frame-2']);
   });
 });

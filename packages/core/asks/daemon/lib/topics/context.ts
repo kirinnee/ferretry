@@ -14,7 +14,11 @@ export interface TopicsServiceDeps {
    * The one asks service: answers, snoozes and the per-ask reads are ITS (exactly once, the raiser's `apply`, the feed), and so is the
    * one queue each ask's acts wait in, which a whole write of an agenda waits in too.
    */
-  readonly asks: Pick<AsksService, 'answerAgenda' | 'snoozeAgenda' | 'exclusive' | 'find' | 'patch' | 'document'>;
+  readonly asks: Pick<
+    AsksService,
+    'answerAgenda' | 'addWords' | 'snoozeAgenda' | 'exclusive' | 'find' | 'patch' | 'document'
+  > &
+    Partial<Pick<AsksService, 'wordsWith'>>;
   readonly clock: { now(): string };
   readonly publish: { changed(payload: { readonly ask: AskId }): void };
   /** What still runs on a topic, from each owner (`topic.activity`); a key nobody provides is `'unavailable'`. */
@@ -30,6 +34,17 @@ export interface TopicsServiceDeps {
    * comes back archived with an open item on it.
    */
   readonly topicsLive?: () => boolean;
+  /** Whether a ferret was started by another (its question rests on its lead, never the owner: {@link markOf}). ABSENT: nobody is a helper. */
+  /** Every known secret value replaced by its marker, for text that leaves in a list (the same masking Find applies). ABSENT: nothing to mask. */
+  readonly mask?: (texts: readonly string[]) => Promise<readonly string[]>;
+  readonly isHelper?: (ferret: string) => Promise<boolean>;
+  /** Whether a ferret started another, itself or through one it started: whose Requests its item may show. ABSENT: only its own. */
+  readonly isLeadOf?: (lead: string, ferret: string) => Promise<boolean>;
+  /**
+   * One quiet line to a ferret, typed at its next turn: HELD, so it starts nobody and wakes nobody (a stopped ferret reads it when it runs).
+   * `sendId` makes a repeat the same message. ABSENT: nothing is told. A failure to tell never undoes what the owner did.
+   */
+  readonly tell?: (ferret: string, text: string, sendId: string) => Promise<void>;
 }
 
 export interface TopicsContext {

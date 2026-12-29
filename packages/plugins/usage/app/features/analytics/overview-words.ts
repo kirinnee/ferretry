@@ -7,6 +7,7 @@ import {
   formatMetric,
   metricReading,
   type OverviewMetric,
+  figureSign,
   type OverviewRow,
   type OverviewSplit,
   type OverviewTopSession,
@@ -34,7 +35,7 @@ export const METRIC_TITLES: Readonly<Record<OverviewMetric, string>> = {
 
 /** What a session with no figure for the metric is called. */
 export const UNKNOWN_WORDS: Readonly<Record<OverviewMetric, string>> = {
-  cost: 'unpriced',
+  cost: 'without a list price',
   tokens: 'not counted',
   turns: 'not counted',
   active: 'not timed',
@@ -63,7 +64,7 @@ export function overTimeSummary(totals: OverviewTotals, metric: OverviewMetric, 
   if (totals.sessions > 0 && reading.unknown >= totals.sessions)
     return `${METRIC_TITLES[metric]} not known: all ${String(totals.sessions)} ${totals.sessions === 1 ? 'session is' : 'sessions are'} ${UNKNOWN_WORDS[metric]}`;
   const unknown = reading.unknown > 0 ? `, ${String(reading.unknown)} ${UNKNOWN_WORDS[metric]}` : '';
-  return `${METRIC_TITLES[metric]} ${formatMetric(metric, reading.value)} in ${String(days)} days${unknown}`;
+  return `${METRIC_TITLES[metric]} ${figureSign(totals, metric)}${formatMetric(metric, reading.value)} in ${String(days)} days${unknown}`;
 }
 
 /** The closed line of a split: the largest part and its share, and how many parts there are. */

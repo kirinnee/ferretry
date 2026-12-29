@@ -657,6 +657,39 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       });
     },
 
+    async appendAll<Shape>(
+      def: StateFileDef<string, Shape>,
+      entries: readonly Shape[],
+      name?: string,
+    ): Promise<{ readonly offset: number; readonly end: number }> {
+      const at = locate(def, name);
+      if (def.store !== 'jsonl') throw new TypeError(`state ${def.name}: only a jsonl file is appended to`);
+      const lines = entries.map(entry => {
+        const line = encodeDocument(def, entry, false);
+        assertRecordSize(line);
+        return line;
+      });
+      const stale = await current(def, at);
+      if (stale !== undefined) throw new StoreDamagedError(stale);
+      return await serial.run(at.path, async () => {
+        await guardWrite(def, at);
+        const made =
+          options.pin?.holds(`${pluginId}/${at.relative}`) === true && (await fs.info(at.path)) === undefined;
+        const placed = await fs.appendLines(at.path, lines, fileMode(def));
+        if (made) await pinned(at);
+        return placed;
+      });
+    },
+
+    encodedBytes<Shape>(def: StateFileDef<string, Shape>, entries: readonly Shape[]): number {
+      if (def.store !== 'jsonl') throw new TypeError(`state ${def.name}: only a jsonl file is appended to`);
+      return entries.reduce((sum, entry) => {
+        const line = encodeDocument(def, entry, false);
+        assertRecordSize(line);
+        return sum + Buffer.byteLength(line, 'utf8') + 1;
+      }, 0);
+    },
+
     async makeDurable(def, name) {
       const at = locate(def, name);
       await serial.run(at.path, async () => await fs.makeDurable(at.path, `${home}/state`));

@@ -1,5 +1,6 @@
 import type { Instant } from '@ferretry/std';
-import { agendaAskBuzzTag, agendaStopBuzzTag, PUSH_SEEN_MAX_TAGS, type SeenFile } from '../../contract/index.ts';
+import { askLineTag } from '@ferretry/core-asks/contract/v2';
+import { agendaStopBuzzTag, PUSH_SEEN_MAX_TAGS, type SeenFile } from '../../contract/index.ts';
 
 /** `seen.json` over a store: when the owner last saw each ask. */
 export interface SeenStore {
@@ -24,9 +25,13 @@ export interface SeenFacts {
  * Nothing is cleared for an ask that never buzzed, which keeps a phone that must show something for every push from
  * collecting a "Handled" line for every ask a ferret ever closed. Tags only: never an endpoint, never ask words.
  */
-export function tagsToClear(ferret: string, ask: string, facts: SeenFacts): readonly string[] {
+export function tagsToClear(
+  ferret: string,
+  ask: Parameters<typeof askLineTag>[0],
+  facts: SeenFacts,
+): readonly string[] {
   const tags: string[] = [];
-  if (facts.askBuzzed) tags.push(agendaAskBuzzTag(ferret, ask));
+  if (facts.askBuzzed) tags.push(askLineTag(ask, ferret));
   if (facts.stopBuzzed && !facts.othersWaiting) tags.push(agendaStopBuzzTag(ferret));
   return tags.slice(0, PUSH_SEEN_MAX_TAGS);
 }

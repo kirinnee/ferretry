@@ -63,6 +63,38 @@ describe('a refused start gets its first message once, when it finally starts', 
     expect(await w.files.port.admitFirstTurn?.(ID, TASK)).toBe('settled');
   });
 
+  test('the page is told that the message is kept exactly while a Resume would send it, and asking changes nothing', async () => {
+    const w = await world();
+    refusing(w, 2);
+    expect(await w.service.firstMessageKept(ID)).toEqual({});
+    await startRefused(w);
+    expect(await w.service.firstMessageKept(ID)).toEqual({ messageKept: true });
+    expect((await resume(w)).ok).toBe(false);
+    expect(await w.service.firstMessageKept(ID)).toEqual({ messageKept: true });
+    expect(w.runner.deliveries).toHaveLength(0);
+
+    expect((await resume(w)).ok).toBe(true);
+    expect(typed(w)).toEqual([first(w)]);
+    expect(await w.service.firstMessageKept(ID)).toEqual({});
+    // It ran and was stopped, and then a Resume failed: the first message went out long ago.
+    await w.service.stop(ID, 'now');
+    expect(await w.service.firstMessageKept(ID)).toEqual({});
+    refusing(w, 1);
+    expect((await resume(w)).ok).toBe(false);
+    expect(w.registry.get(ID)?.cause).toEqual({
+      kind: 'start_failed',
+      explained: 'the repository files wait for an approval',
+    });
+    expect(await w.service.firstMessageKept(ID)).toEqual({});
+  });
+
+  test('a start without a message keeps none', async () => {
+    const w = await world();
+    refusing(w, 1);
+    await startRefused(w, { prompt: undefined });
+    expect(await w.service.firstMessageKept(ID)).toEqual({});
+  });
+
   test('a later stop and resume is an ordinary revive: the first task is not typed again', async () => {
     const w = await world();
     refusing(w, 1);
@@ -87,6 +119,46 @@ describe('a refused start gets its first message once, when it finally starts', 
     expect(typed(w)).toEqual([first(w)]);
     expect(queued(w)).toEqual([turnFileInstruction(turnFile(w, ID, 2))]);
     expect(await readFile(turnFile(w, ID, 2), 'utf8')).toContain('Also check the readme.');
+  });
+
+  test('a stop pressed while the first task still waits for a screen lets it be typed first: no word of it is lost', async () => {
+    const w = await world();
+    const looking = Promise.withResolvers<void>();
+    const screen = Promise.withResolvers<void>();
+    const deliver = w.runner.deliver.bind(w.runner);
+    w.runner.deliver = async (...delivery) => {
+      looking.resolve();
+      await screen.promise;
+      return await deliver(...delivery);
+    };
+    const started = w.service.start({ folder: '/work', by: 'owner', prompt: TASK }, PERSON_ORIGIN);
+    await looking.promise;
+    const stopped = w.service.stop(ID, 'now');
+    screen.resolve();
+    expect((await started).ok).toBe(true);
+    await stopped;
+    expect(typed(w)).toEqual([first(w)]);
+    expect(w.registry.get(ID)?.state).toBe('stopped');
+    expect(w.registry.get(ID)?.cause?.kind).toBe('stopped');
+  });
+
+  test('a stop pressed while the task is typed: the message behind it is not typed, and its sender is told', async () => {
+    const w = await world();
+    refusing(w, 1);
+    await startRefused(w);
+    const deliver = w.runner.deliver.bind(w.runner);
+    let stopped: Promise<void> | undefined;
+    w.runner.deliver = async (handle, delivery, ferret) => {
+      const outcome = await deliver(handle, delivery, ferret);
+      stopped = w.service.stop(ID, 'now');
+      return outcome;
+    };
+    const resumed = await resume(w, 'Also check the readme.');
+    await stopped;
+    expect(typed(w)).toEqual([first(w)]);
+    expect(queued(w)).toEqual([]);
+    expect(resumed.ok ? '' : resumed.error.reason).toContain('send it again');
+    expect(w.registry.get(ID)?.state).toBe('stopped');
   });
 
   test('5 refused twice, then approved: a refused resume writes no turn, and the task still arrives once', async () => {

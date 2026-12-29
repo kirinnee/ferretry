@@ -3,11 +3,12 @@
  * `PATH` that executes nothing), whether an app folder exists (`checkDirectory`), the platform name (`selfCounters.platform`: the
  * one kernel fact that names it without reaching a process list) and one `xcode-select -p`. No git, tmux or browser is started.
  */
-import type { PathsPort, SelfCountersPort, SpawnPort } from '@ferretry/kernel/contract';
+import { nixFolders, type PathsPort, type SelfCountersPort, type SpawnPort } from '@ferretry/kernel/contract';
+import type { TunnelProgramView } from '@ferretry/plugin-connections/contract';
 import { seconds } from '@ferretry/std';
 import type { HostPlatform } from '../../contract/index.ts';
 import type { CommandLineTools, HostProbe } from '../lib/host-tools.ts';
-import { nixBinDirs, whichWithNix } from '../lib/nix-path.ts';
+import { whichWithNix } from '../lib/nix-path.ts';
 
 /** The variable the tunnel carrier reads for the operator's own `cloudflared` (Connections declares the same one). */
 const CLOUDFLARED_OVERRIDE = 'FY_CLOUDFLARED';
@@ -21,6 +22,8 @@ export interface KernelProbeDeps {
   readonly counters: Pick<SelfCountersPort, 'platform'>;
   /** Ferretry's own home folder: its Nix profile link is looked in at the END of the search, when the folder exists. */
   readonly dataHome?: () => Promise<string | undefined>;
+  /** The tunnel's program as Connections, its owner, finds it; `undefined` while Connections is off. */
+  readonly tunnel?: () => Promise<TunnelProgramView | undefined>;
 }
 
 export function kernelProbe(deps: KernelProbeDeps): HostProbe {
@@ -32,10 +35,13 @@ export function kernelProbe(deps: KernelProbeDeps): HostProbe {
         name,
         async (what, directories) =>
           await deps.paths.which(what, directories === undefined ? undefined : { directories }),
-        nixBinDirs(await deps.dataHome?.(), deps.paths.home()),
+        nixFolders(deps.paths.home(), (await deps.dataHome?.()) !== undefined),
         async path => (await deps.paths.checkDirectory(path)).ok,
       ),
     cloudflared: async () => {
+      const said = await deps.tunnel?.();
+      if (said !== undefined)
+        return said.state === 'here' ? { path: said.path } : said.state === 'missing' ? 'absent' : 'unusable';
       const found = await deps.paths.locate('cloudflared', { override: CLOUDFLARED_OVERRIDE });
       return found.kind === 'found' ? { path: found.path } : found.kind === 'absent' ? 'absent' : 'unusable';
     },

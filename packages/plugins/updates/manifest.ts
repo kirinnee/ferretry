@@ -1,6 +1,7 @@
 import type { ConfigDef } from '@ferretry/kernel/contract';
 import { definePlugin, panel, route, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { FerretChanged, FerretsPort } from '@ferretry/core-ferrets/contract';
+import { STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import {
   AUDIT,
   CONFIGURE,
@@ -83,6 +84,24 @@ export default definePlugin({
         minimum: 'operator',
         caller: 'person',
         capability: CONFIGURE.fleet,
+        noStore: true,
+        audit: { record: AUDIT.securityChanged },
+        guard: GUARD_NONE,
+      }),
+      // The copies the updates left beside the Ferretry folder. Deleting is the owner's, with a passkey given for exactly that on a governed device.
+      route('GET /v1/daemon/update/copies', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.fleet,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/daemon/update/copies/delete', {
+        naturallyIdempotent: 'it names the copies it deletes, so a repeat finds none of them and deletes nothing',
+        minimum: 'operator',
+        caller: 'person',
+        capability: { ...CONFIGURE.fleet, act: STEP_UP_ACTS.deleteOlderCopies },
         noStore: true,
         audit: { record: AUDIT.securityChanged },
         guard: GUARD_NONE,

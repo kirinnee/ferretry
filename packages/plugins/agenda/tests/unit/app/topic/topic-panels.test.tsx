@@ -5,6 +5,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
+import { requestOpens } from '@ferretry/app';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { click, mountShell, spin } from '../../../support/app/agenda-mount.tsx';
@@ -75,7 +76,7 @@ describe('Decisions', () => {
     expect(first.querySelector('button[data-recommended] .fy-topic__answer-label')?.textContent).toBe('Yes');
   });
 
-  it('draws a held change with one Open in Settings and no answers, and keeps the answers of any other agenda', async () => {
+  it('draws a held change with one Decide, which opens its Request, and no answers, and keeps the answers of any other agenda', async () => {
     const world = topicWorld();
     world.topic = topicRead({ agendas: [summary(2), summary(3)] });
     world.agendas = { A2: openAgenda(2), A3: openAgenda(3) };
@@ -89,7 +90,9 @@ describe('Decisions', () => {
           each.querySelector('.fy-topic__answer-label')?.textContent ??
           each.textContent,
       ),
-    ).toEqual(['Open in Settings']);
+    ).toEqual(['Decide']);
+    await click(held, '[data-open-held]');
+    expect(requestOpens.take(world.runtime.connection.daemonId)).toBe('A2');
     expect(held.querySelector('[data-why]')).toBeNull();
     const other = root.querySelector('[data-agenda="A3"]') as HTMLElement;
     expect(
@@ -135,6 +138,7 @@ describe('Decisions', () => {
     world.asks = { A2: { raiser: 'board', raiseKey: 'board.spec:F1:v1' }, A3: { raiser: 'mcp' } };
     const root = await draw(world, { tab: 'decisions' });
     const board = root.querySelector('[data-agenda="A2"]') as HTMLElement;
+    const other = root.querySelector('[data-agenda="A3"]') as HTMLElement;
     expect(
       [...board.querySelectorAll('button')].map(
         each =>
@@ -142,9 +146,14 @@ describe('Decisions', () => {
           each.querySelector('.fy-topic__answer-label')?.textContent ??
           each.textContent,
       ),
-    ).toEqual(['Later', 'Approve', 'Not now']);
+    ).toEqual(['Later', 'Not now']);
+    // None of the plan stands on the row, so no yes does either: it leads to the item, where both do.
+    expect(board.querySelector('[data-read-plan]')?.textContent).toBe('Read the spec');
+    expect(board.querySelector('[data-read-plan]')?.getAttribute('href')).toBe(
+      board.querySelector('[data-open-page]')?.getAttribute('href') ?? 'no way',
+    );
+    expect(other.querySelector('[data-read-plan]')).toBeNull();
     expect(board.querySelector('[data-needs-words]')?.textContent).toBe('“Change” needs your words. Open it');
-    const other = root.querySelector('[data-agenda="A3"]') as HTMLElement;
     expect(
       [...other.querySelectorAll('button')].map(
         each =>

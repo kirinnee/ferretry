@@ -190,6 +190,7 @@ export function PeerMessageRow({
 
 export function SystemNoticeRow({ entry, rhythm }: { readonly entry: TranscriptEntry; readonly rhythm: Rhythm }) {
   const framed = stripFraming(entry.text);
+  const surface = useReferenceSurface();
   return (
     <div
       className="fy-message fy-message-system fy-message-chrome"
@@ -200,7 +201,7 @@ export function SystemNoticeRow({ entry, rhythm }: { readonly entry: TranscriptE
       <span className="fy-system-label" data-sender-chip>
         {ferretryChip(framed)}
       </span>
-      <Markdown className="fy-system-text" text={framed.body} />
+      <Markdown className="fy-system-text" text={framed.body} {...surface} />
       <MessageFooter clock={clockOfInstant(entry.at)} side="other" />
     </div>
   );
@@ -356,6 +357,12 @@ const FEATURE_ICONS: Readonly<Record<string, LucideIcon>> = {
   Delivery: Send,
 };
 
+/** What a watch wakes its ferret with (`wakeMessage` of the watches). */
+const WATCH_WAKE = /^Watch &?[A-Za-z]+\d+: /u;
+/** One plugin sends the words of loops and of watches; a person reads which of the two spoke. */
+const partOf = (feature: string, body: string): string =>
+  feature === 'Loops' && WATCH_WAKE.test(body) ? 'Watches' : feature;
+
 /**
  * Any message Ferretry itself typed into a ferret's chat — a Warden nudge, an agenda reminder, a delivery
  * notice — as one compact system line: the part of Ferretry's icon, its name, one line of what it said, and
@@ -375,7 +382,8 @@ export function FerretryMessageRow({
   const [open, setOpen] = useState(false);
   const detailId = useId();
   const Icon = FEATURE_ICONS[feature] ?? Cog;
-  const { line, long } = ferretryLine(stripFraming(text).body);
+  const { body } = stripFraming(text);
+  const { line, long } = ferretryLine(body);
   return (
     <div
       className="fy-message fy-message-system fy-message-chrome"
@@ -387,7 +395,7 @@ export function FerretryMessageRow({
       <Icon aria-hidden="true" className="fy-system-icon" size={12} />
       <span className="fy-system-text" data-system-more={long ? '' : undefined}>
         <span className="fy-system-label" data-sender-chip>
-          Ferretry · {feature}
+          Ferretry · {partOf(feature, body)}
         </span>
         <span aria-hidden="true"> · </span>
         <span className="fy-system-line">{line}</span>

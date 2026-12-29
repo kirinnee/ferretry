@@ -99,10 +99,16 @@ export async function timerRig(
   /** What the Ferrets port says of the lead now: `live`, `gone` (a complete roster) or `unknown` (still loading). */
   let standing: 'live' | 'gone' | 'unknown' =
     options.leadExists === 'unknown' ? 'unknown' : (options.leadExists ?? true) ? 'live' : 'gone';
+  /** What the lead is now: `alive`, `ended` (somebody chose it), `waiting` (a crash) or `unknown`. */
+  let alive: 'alive' | 'ended' | 'waiting' | 'unknown' = 'alive';
+  /** What the lead's own mode runs unasked: `free` (any command) or `ask`. */
+  let mode: 'free' | 'ask' | 'unknown' = 'free';
   /** What the Board says of each task: set by the test; `off` answers nothing, `throws` is a Board that cannot be read. */
   const taskEnds = new Map<string, TaskRead>();
   let board: 'on' | 'off' | 'throws' = 'on';
   const boardAsked: string[] = [];
+  /** The tasks whose topic is closed. */
+  const closed = new Set<string>();
   const deps: TimerDeps = {
     store,
     runner,
@@ -117,22 +123,26 @@ export async function timerRig(
     },
     folderOf,
     leadStanding: async () => standing,
+    leadAlive: async () => alive,
+    leadMode: async () => mode,
     taskEnd: async task => {
       boardAsked.push(task);
       if (board === 'throws') throw new Error('the Board is not running');
       return board === 'off' ? undefined : taskEnds.get(task);
     },
+    topicClosed: async task => closed.has(task),
     settings: () => options.settings ?? { brokenAfter: 3, maxProbes: 4 },
     warn: what => warnings.push(what),
   };
   const timer = new WatchTimer(deps);
-  const start = async (task: string, watch: WatchSpec, approved: boolean, again = 0) =>
-    await store.start('owner', `start-${task}-${String(again)}`, {
+  /** `by: 'self'` is a watch its ferret started for itself and gave its own yes (creator = the lead). */
+  const start = async (task: string, watch: WatchSpec, approved: boolean, again = 0, by: 'owner' | 'self' = 'owner') =>
+    await store.start(by === 'self' ? LEAD : 'owner', `start-${task}-${String(again)}`, {
       task,
       spec: watch,
       stats: emptyStats(time.clock.now()),
       lead: LEAD,
-      creator: 'owner',
+      creator: by === 'self' ? LEAD : 'owner',
       approvedDigest: approved
         ? bindingDigest({
             spec: watch,
@@ -142,7 +152,7 @@ export async function timerRig(
             generation: again + 1,
           })
         : null,
-      approvedBy: approved ? 'owner' : null,
+      approvedBy: approved ? by : null,
       startedAt: time.clock.nowMs(),
     });
   return {
@@ -155,6 +165,13 @@ export async function timerRig(
     setLead: (next: 'live' | 'gone' | 'unknown') => {
       standing = next;
     },
+    setAlive: (next: 'alive' | 'ended' | 'waiting' | 'unknown') => {
+      alive = next;
+    },
+    setMode: (next: 'free' | 'ask' | 'unknown') => {
+      mode = next;
+    },
+    leadMode: async () => mode,
     /** What the Board says of a task, as the service and the timer ask it. */
     taskEnd: deps.taskEnd,
     /** A daemon restart: a new timer on the same rows and the same ports. */
@@ -168,6 +185,7 @@ export async function timerRig(
       board = mode;
     },
     boardAsked,
+    closed,
     ran,
     woke,
     warnings,

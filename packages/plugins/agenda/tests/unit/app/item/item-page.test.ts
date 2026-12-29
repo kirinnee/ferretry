@@ -8,6 +8,8 @@ import {
   ITEM_TICKS,
   itemPageOf,
   partShown,
+  taskOfItem,
+  tasksOfItem,
   tickItem,
   tickRefusal,
   todoReply,
@@ -51,11 +53,23 @@ describe('itemPageOf', () => {
     expect([...(page?.done ?? [])]).toEqual(['water']);
   });
 
-  it('reads what the item is based on, what is around it and that it is the ferret’s own idea; an older item has none', () => {
-    const page = itemPageOf(read({ ...todo, basis: 'Dry soil.', around: 'Rain on Monday.', idea: true }));
-    expect([page?.basis, page?.around, page?.idea]).toEqual(['Dry soil.', 'Rain on Monday.', true]);
-    const older = itemPageOf(read(todo));
-    expect([older?.basis, older?.around, older?.idea]).toEqual([undefined, undefined, undefined]);
+  it('puts what an item of before rested on into its words, and loses none: around first, Based on after where we are, the idea in the line', () => {
+    const stored = (page: unknown) => ({
+      ...read(page),
+      agenda: { premise: 'Water the ferns', whereWeAre: 'The soil is dry.', rounds: [{}] },
+    });
+    const page = itemPageOf(
+      stored({ ...todo, leftOut: [], basis: 'Dry soil.', around: 'Rain on Monday.', idea: true }),
+    );
+    const where = { label: 'Where we are', text: 'The soil is dry.' };
+    expect(page?.overview).toEqual([{ label: 'My idea', text: 'Water the ferns' }, where]);
+    const now = page?.now ?? '';
+    expect(now.indexOf('Rain on Monday.')).toBeGreaterThanOrEqual(0);
+    expect(now.indexOf('Rain on Monday.')).toBeLessThan(now.indexOf('Based on: Dry soil.'));
+    // An item of before with none of them says none of them.
+    const older = itemPageOf(stored({ ...todo, leftOut: [] }));
+    expect(older?.overview).toEqual([{ label: 'Context', text: 'Water the ferns' }, where]);
+    expect(older?.now).not.toContain('Based on');
   });
 
   it('ignores a key it does not know (an older page, a newer daemon) instead of refusing the page', () => {
@@ -91,11 +105,9 @@ describe('itemPageOf', () => {
 
 describe('what is left out, and the count', () => {
   it('hides a part the page names, in one function, and hides nothing for an agenda with no page', () => {
-    const page = itemPageOf(read(todo));
-    expect(partShown(page, 'where')).toBe(false);
-    expect(partShown(page, 'about')).toBe(true);
-    expect(partShown(page, 'need')).toBe(true);
-    expect(partShown(undefined, 'where')).toBe(true);
+    expect(partShown(itemPageOf(read(todo)), 'tabs')).toBe(true);
+    expect(partShown(itemPageOf(read({ ...todo, leftOut: ['tabs'] })), 'tabs')).toBe(false);
+    expect(partShown(undefined, 'tabs')).toBe(true);
   });
 
   it('reads the topic an agenda is on', () => {
@@ -154,5 +166,77 @@ describe('a tick', () => {
     expect(isStaleTick(stale)).toBe(true);
     expect(isStaleTick(new DaemonResponseError(409, 'Answered already.', 'ask_closed'))).toBe(false);
     expect(tickRefusal(stale)).toContain('This step has changed');
+  });
+});
+
+describe('the one task an item is about', () => {
+  const item = (agenda: object, page?: object) => ({
+    agenda: {
+      title: 'The pump',
+      premise: '',
+      context: '',
+      whereWeAre: '',
+      links: { tasks: [] },
+      rounds: [],
+      ...agenda,
+    },
+    ...(page === undefined ? {} : { page }),
+  });
+  const of = (agenda: object, page?: object) => taskOfItem(item(agenda, page), undefined);
+
+  it('is the one its answer is the yes to, else the only one it links, whatever its words name', () => {
+    expect(taskOfItem(item({ links: { tasks: ['F1'] } }), 'F9')).toBe('F9');
+    expect(of({ links: { tasks: ['F1'] }, title: 'The pump of &F27' })).toBe('F1');
+    expect(of({ links: { tasks: ['F1', 'F2'] }, title: 'The pump of &F27' })).toBeUndefined();
+  });
+
+  it('is, with no link, the only one its words name: in the title, in what it says or in what it asks now', () => {
+    expect(of({ premise: 'The pump of &F27 is planned.' })).toBe('F27');
+    expect(of({ title: 'The pump of &F27', whereWeAre: '&F27 waits for you; (&F27) is planned.' })).toBe('F27');
+    const action = { type: 'choice', options: [{ id: 'yes', label: 'Buy it', detail: 'It is for &C4.' }] };
+    expect(of({ rounds: [{ action: { type: 'got-it', text: '&F1' } }, { action }] })).toBe('C4');
+    expect(of({ rounds: [{ action, after: 'Then &F8 goes on.' }] })).toBeUndefined();
+    expect(of({}, { need: 'Say yes to &F27.', steps: [{ id: 'a', text: 'Read &F27.' }] })).toBe('F27');
+    // What the owner wrote moves no tab under their eyes.
+    const reply = { type: 'words', text: 'And &F28?' };
+    expect(
+      of({
+        title: 'The pump of &F27',
+        rounds: [
+          { action, reply },
+          { action: { type: 'got-it' }, reply },
+        ],
+      }),
+    ).toBe('F27');
+    // An old item without a page says it in its context; with one, that holds the text of its tabs.
+    expect(of({ context: 'About &F27.' })).toBe('F27');
+    expect(of({ context: 'About &F27.' }, { need: 'Read it.' })).toBeUndefined();
+  });
+
+  it('several are all of them, each once, by the same order of who says it: the yes, the links, the words', () => {
+    const all = (agenda: object, asked?: string) => tasksOfItem(item(agenda), asked);
+    expect(all({ links: { tasks: ['F1', 'F2', 'F1'] }, title: 'The pump of &F27' })).toEqual(['F1', 'F2']);
+    expect(all({ links: { tasks: ['F1', 'F2'] } }, 'F9')).toEqual(['F9']);
+    expect(all({ title: '&F27 and &F28', premise: 'First &F28.' })).toEqual(['F27', 'F28']);
+    expect(all({})).toEqual([]);
+    expect(tasksOfItem(null, undefined)).toEqual([]);
+  });
+
+  it('is none when it names two, and code, links and other signs name nothing', () => {
+    expect(of({ title: '&F27 and &F28' })).toBeUndefined();
+    for (const premise of [
+      'Run `fy task show &F27`.',
+      '```\nfy task show &F27\n```',
+      '~~~~\n~~~\n&F27',
+      '[the pump of &F27](https://example.test/pump)',
+      'https://example.test/?a=1&F27',
+      'F27, ^A27 and AT&T27',
+      // Another machine's: this one may hold another task under the same number.
+      '&F27@laptop',
+    ])
+      expect(of({ premise }), premise).toBeUndefined();
+    expect(of({ premise: '```\n&F1\n```\nIt is &F27, not `&F2`.' })).toBe('F27');
+    for (const read of [null, 'x', {}, { agenda: null }, { agenda: {} }])
+      expect(taskOfItem(read, undefined)).toBeUndefined();
   });
 });

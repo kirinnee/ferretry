@@ -101,9 +101,22 @@ export default definePlugin({
       }),
       route('GET /v1/topics', read),
       route('GET /v1/topics/:id', read),
+      // The cards of the open topics, one small read with no topic body (the list's own row stays for older apps).
+      route('GET /v1/topic-overview', read),
       // The version a topic's last whole write replaced (E20b): the same read, the same grants.
       route('GET /v1/topics/:id/previous', read),
       route('PUT /v1/topics/:id', {
+        ...read,
+        capability: ANSWER_RIGHT,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics/:id' },
+      }),
+      // The owner's: close a topic (a ferret's new work on it is refused with the reason) and open it again.
+      route('POST /v1/topics/:id/close', {
+        ...read,
+        capability: ANSWER_RIGHT,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics/:id' },
+      }),
+      route('POST /v1/topics/:id/open', {
         ...read,
         capability: ANSWER_RIGHT,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics/:id' },
@@ -151,6 +164,16 @@ export default definePlugin({
       verb('topic pin <id> <text>', {
         summary: 'owner: pin a suggestion on the topic',
         args: [ID, { name: 'text', help: 'one line, at most 200 characters' }],
+        options: [],
+      }),
+      verb('topic close <id>', {
+        summary: 'owner: close a topic. A ferret cannot write to it any more; open it again with topic open',
+        args: [ID],
+        options: [{ flag: '--why <text>', help: 'one short line the ferret is told' }],
+      }),
+      verb('topic open <id>', {
+        summary: 'owner: open a closed topic again',
+        args: [ID],
         options: [],
       }),
       verb('topic unpin <id> <pin-id>', {

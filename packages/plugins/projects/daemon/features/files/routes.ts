@@ -1,4 +1,5 @@
-import { FerretSearchQuerySchema } from '@ferretry/core-ferrets/contract';
+import { type FerretsApi, FerretSearchQuerySchema, isSharedSecretRoot } from '@ferretry/core-ferrets/contract';
+import type { SecretPathBase } from '@ferretry/std';
 import { isFerretCall } from '@ferretry/core-gate/contract';
 import {
   ApiError,
@@ -13,16 +14,19 @@ import {
   MAX_PROJECT_FILE_MATCHES,
   type ProjectFilesAnswer,
   type ProjectFilesStatus,
+  type ProjectIndexSummary,
   ProjectIdSchema,
   type ProjectInfo,
 } from '../../../contract/index.ts';
+import { join } from 'node:path';
+import type { FolderPins } from './pins.ts';
 import type { ProjectRegistry } from '../../lib/registry.ts';
-import { belowHome } from '../folders/fence.ts';
+import { belowHome, visibilityOf } from '../folders/fence.ts';
 import { outsideHomeGate } from '../folders/outside-gate.ts';
 import { ProjectFolderRefused } from './build.ts';
-import { type CachedStatus, IndexCacheBusy, type ProjectIndexCache } from './cache.ts';
-import { listable } from './listing.ts';
-import { searchFiles } from './search.ts';
+import type { Listed, ProjectLists } from './beside.ts';
+import { IndexCacheBusy } from './cache.ts';
+import type { LookAtNames } from './look.ts';
 
 /** The project a request names, or the 400/404 that says why not. */
 async function projectOf(registry: ProjectRegistry, raw: string | undefined): Promise<ProjectInfo> {
@@ -89,7 +93,7 @@ export interface FilePlace {
  */
 async function admit(
   call: CallContext,
-  cache: ProjectIndexCache,
+  lists: Pick<ProjectLists, 'evict'>,
   project: ProjectInfo,
   place: FilePlace,
 ): Promise<void> {
@@ -103,22 +107,46 @@ async function admit(
   const resolved = await place.resolve(project.path);
   if (resolved !== undefined && belowHome(resolved, home) === undefined) await gate();
   if (resolved === project.path.replace(/(?<=.)\/+$/u, '')) return;
-  cache.evict(project.id);
+  lists.evict(project.id);
   throw new ProjectFolderRefused('unavailable');
 }
 
-const statusOf = (held: CachedStatus): ProjectFilesStatus => ({
-  rebuilding: held.rebuilding,
-  ...(held.index === undefined ? {} : { index: held.index.summary }),
+/** A summary that names only the folders the daemon let through; one it did not is left out without a word. */
+const summaryOf = (summary: ProjectIndexSummary, folders: ReadonlySet<string>): ProjectIndexSummary => ({
+  ...summary,
+  biggestFolders: summary.biggestFolders.filter(row => folders.has(row.folder)),
+  nestedWorktrees: summary.nestedWorktrees.filter(folder => folders.has(folder)),
 });
+
+const foldersOf = (summary: ProjectIndexSummary | undefined): readonly string[] =>
+  summary === undefined ? [] : [...summary.biggestFolders.map(row => row.folder), ...summary.nestedWorktrees];
+
+/** Said only where it matters: the small list was whole, so nothing is missing. */
+const reducedOf = (held: Listed): { readonly reduced?: true } =>
+  held.reduced && held.summary?.coverage === 'partial' ? { reduced: true } : {};
+
+/** The status of a project's list, with its folder names looked at like every other name. */
+async function statusOf(held: Listed, project: ProjectInfo, look: LookAtNames): Promise<ProjectFilesStatus> {
+  if (held.summary === undefined) return { rebuilding: held.rebuilding };
+  const shown = await look(project.path, {
+    paths: [],
+    folders: foldersOf(held.summary),
+    showHidden: false,
+    atMost: 0,
+  });
+  return { rebuilding: held.rebuilding, index: summaryOf(held.summary, shown.folders), ...reducedOf(held) };
+}
 
 /**
  * `GET /v1/projects/:id/files?q=<text>&limit=<1..200, default 50>`: the best matches in the project's file index, and what
  * the index could and could not see. The FIRST read of a project waits for its build; later ones answer from memory.
- * Search runs here, so a phone over a relay is sent a few rows and never the list.
+ * The search runs on this machine, so a phone over a relay is sent a few rows and never the list.
+ *
+ * Every name of the answer passed the daemon's own look. Of a SEARCH only what passed is counted, and `more` says that there
+ * are more than one page: a count the list program made would tell somebody who types a private name that it is there.
  */
 export const filesRoute =
-  (registry: ProjectRegistry, cache: ProjectIndexCache, place: FilePlace): RouteHandler =>
+  (registry: ProjectRegistry, lists: ProjectLists, place: FilePlace, look: LookAtNames): RouteHandler =>
   async call => {
     for (const [name] of call.request.query) {
       if (name !== 'q' && name !== 'limit' && name !== 'showHidden')
@@ -128,37 +156,131 @@ export const filesRoute =
     const query = queryOf(queryValue(call.request, 'q'));
     const limit = limitOf(queryValue(call.request, 'limit'));
     const showHidden = showHiddenOf(call, queryValue(call.request, 'showHidden'));
-    const held = await admit(call, cache, project, place)
-      .then(() => cache.read(project.id, project.path))
+    const what = { ...(query === undefined ? {} : { query }), showHidden };
+    const answer = await admit(call, lists, project, place)
+      .then(async (): Promise<ProjectFilesAnswer> => {
+        const held = await lists.ask('read', project, what);
+        // A read waits for the first list, so there is one; an answer without it is no answer to a read.
+        if (held.summary === undefined) throw new IndexCacheBusy();
+        const { files, folders } = await look(project.path, {
+          paths: held.paths,
+          folders: foldersOf(held.summary),
+          showHidden,
+          // One more than is shown says that there are more.
+          atMost: limit + 1,
+        });
+        const more = files.length > limit;
+        const page = files.slice(0, limit);
+        return {
+          files: page,
+          total: query === undefined && more ? held.total : page.length,
+          ...(more ? { more: true } : {}),
+          rebuilding: held.rebuilding,
+          index: summaryOf(held.summary, folders),
+          ...reducedOf(held),
+        };
+      })
       .catch(refusal);
-    const matches = searchFiles(listable(held.index.files, showHidden, held.index.base), query, limit);
-    const answer: ProjectFilesAnswer = {
-      files: [...matches.files],
-      total: matches.total,
-      rebuilding: held.rebuilding,
-      index: held.index.summary,
-    };
     return jsonResponse(answer);
+  };
+
+/** A control character (NUL, a line break, DEL) or a backslash: never part of a name served. */
+const hasUnusableCharacter = (text: string): boolean =>
+  [...text].some(character => {
+    const code = character.codePointAt(0) ?? 0;
+    return code < 0x20 || code === 0x7f || character === '\\';
+  });
+
+/** What a path below a project folder may look like before anything is opened: relative, no NUL, no `.` or `..` segment. */
+function contentPathOf(raw: string | undefined): string {
+  const bad = new ApiError(400, 'that path is not usable', 'invalid_path');
+  if (raw === undefined || raw === '' || raw.length > 4096 || raw.startsWith('/') || hasUnusableCharacter(raw))
+    throw bad;
+  if (raw.split('/').some(segment => segment === '.' || segment === '..' || segment === '')) throw bad;
+  return raw;
+}
+
+/**
+ * The list's own privacy verdict, asked again for what a read would open (without building an index): the project folder
+ * (it must be the registered place and not private), then EVERY folder on the way to the file. A private one is refused
+ * with the list's words; one that could not be judged is not opened. The folder is held only for the look and closed again.
+ */
+async function mayShow(pins: FolderPins, folder: string, path: string): Promise<SecretPathBase | undefined> {
+  const held = await pins.project(folder);
+  if (!held.ok) throw new ProjectFolderRefused(held.reason === 'private' ? 'private' : 'unavailable');
+  const rootReal = held.root.rootReal;
+  await held.root.close().catch(() => undefined);
+  // The folder itself is a key store or a secret name: nothing beneath it is innocent (as the list's build says).
+  if (isSharedSecretRoot(rootReal.split('/').filter(Boolean).join('/'))) throw new ProjectFolderRefused('private');
+  let real = rootReal;
+  for (const name of path.split('/').slice(0, -1)) {
+    real = join(real, name);
+    const verdict = await pins.descendant(real);
+    if (verdict === 'private') throw new ProjectFolderRefused('private');
+    if (verdict !== undefined) throw new ProjectFolderRefused('unavailable');
+  }
+  // The same base the list judges names with (the real root and the home), so the two never disagree about a home-only secret.
+  return pins.home === undefined ? undefined : { root: rootReal, home: pins.home };
+}
+
+/**
+ * `GET /v1/projects/:id/files/content?path=<relative>`: ONE file below a registered project's folder, read by a PERSON
+ * through Ferrets' own file read (`readProjectFileAsPerson`, the same service, pinner, policy and masking as
+ * `GET /v1/ferrets/:ferretId/fs/file`) and never by a reader of Projects'. Only `path` is a parameter. The place is
+ * admitted first, exactly as the index routes do: a folder that is no longer the registered one reads nothing. The folder
+ * handed over is the REGISTERED one; Ferrets cannot tell a registered folder from any string, so Projects names it after
+ * admission. No Ferrets (or one without the method): a plain 503, and no second reader.
+ */
+export const fileContentRoute =
+  (
+    registry: ProjectRegistry,
+    lists: Pick<ProjectLists, 'evict'>,
+    place: FilePlace,
+    ferrets: () => Pick<FerretsApi, 'readProjectFileAsPerson'> | undefined,
+    pins: () => Promise<FolderPins>,
+  ): RouteHandler =>
+  async call => {
+    for (const [name] of call.request.query) {
+      if (name !== 'path') throw new ApiError(400, `unknown files parameter ${name}`, 'unknown_parameter');
+    }
+    // A ferret's token is refused before the project, the folder or a file is touched (the manifest says caller: person; this is the second lock).
+    if (isFerretCall(call))
+      throw new ApiError(403, 'a project file is read by a person, not by a ferret', 'person_only');
+    const project = await projectOf(registry, call.params.get('id'));
+    const path = contentPathOf(queryValue(call.request, 'path'));
+    const read = ferrets()?.readProjectFileAsPerson;
+    if (read === undefined)
+      throw new ApiError(
+        503,
+        'files cannot be opened here: this machine has no file reader',
+        'file_reader_unavailable',
+      );
+    await admit(call, lists, project, place).catch(refusal);
+    const base = await mayShow(await pins(), project.path, path).catch(refusal);
+    // What the list never shows to anyone (a key, a sign-in file, a private folder's name wherever it sits) is not opened either.
+    if (visibilityOf(path, base) === 'secret')
+      throw new ApiError(403, 'this file is private and is not shown', 'project_file_private');
+    return jsonResponse(await read(project.path, path, isFerretCall(call)));
   };
 
 /** `GET /v1/projects/:id/files/status`: the coverage block alone, never waiting for a build, for a badge. */
 export const filesStatusRoute =
-  (registry: ProjectRegistry, cache: ProjectIndexCache, place: FilePlace): RouteHandler =>
+  (registry: ProjectRegistry, lists: ProjectLists, place: FilePlace, look: LookAtNames): RouteHandler =>
   async call => {
     const project = await projectOf(registry, call.params.get('id'));
-    const held = await admit(call, cache, project, place)
-      .then(() => cache.status(project.id, project.path))
+    const status = await admit(call, lists, project, place)
+      .then(async () => await statusOf(await lists.ask('status', project, { showHidden: false }), project, look))
       .catch(refusal);
-    return jsonResponse(statusOf(held));
+    return jsonResponse(status);
   };
 
 /** `POST /v1/projects/:id/files/rescan`: starts a rebuild (or joins the one running) and answers at once. */
 export const filesRescanRoute =
-  (registry: ProjectRegistry, cache: ProjectIndexCache, place: FilePlace): RouteHandler =>
+  (registry: ProjectRegistry, lists: ProjectLists, place: FilePlace, look: LookAtNames): RouteHandler =>
   async call => {
     const project = await projectOf(registry, call.params.get('id'));
-    const held = await admit(call, cache, project, place)
-      .then(() => cache.rescan(project.id, project.path))
+    const status = await admit(call, lists, project, place)
+      .then(async () => await statusOf(await lists.ask('rescan', project, { showHidden: false }), project, look))
       .catch(refusal);
-    return jsonResponse(statusOf(held));
+    return jsonResponse(status);
   };

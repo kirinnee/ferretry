@@ -8,18 +8,32 @@ import {
   closedCursorOf,
   parseClosedCursor,
   type AskRef,
-  type TopicBody,
-  TopicBodySchema,
   type TopicPreviousRead,
   type TopicRead,
+  ANSWER_IN_APP,
+  answeredInChat,
+  AskForbiddenError,
+  isRightQuestionRow,
   etagOf,
+  HUNG_ACTS_READ,
   readOfRequest,
+  requestMark,
   StoredRequestSchema,
 } from '../../../contract/v2/index.ts';
 import { readDocument } from '../document.ts';
+import { actsRead, shownRead } from '../hung/reads.ts';
+import { type HeldDb, planHeld, planItemOf, planRests, planShown, type ShownDb } from '../hung/statements.ts';
 import { planAskRow } from '../store/queries.ts';
 import { type AskDb, idText, waitingOf } from '../store/rows.ts';
-import { existingAgenda, existingSummary, existingTopic, existingTopicRead, isExisting } from './existing.ts';
+import {
+  existingAgenda,
+  existingSummary,
+  existingTopic,
+  existingTopicRead,
+  isExisting,
+  storedTopic,
+  topicAndGoal,
+} from './existing.ts';
 import { planPreviousBody, planPreviousStamp, previousAgenda, previousOf, previousTopic } from './previous.ts';
 import { type ObjectDb, type AgendasBefore, planAgendasOf, planObject, projectionOf } from './statements.ts';
 import {
@@ -34,6 +48,8 @@ import {
   type StoredAgenda,
 } from './service-parts.ts';
 import type { TopicsContext } from './context.ts';
+import { roundsWithReply } from './rounds-with-reply.ts';
+import { planSaidCounts, type SaidCount, talkCount } from './talk.ts';
 
 /**
  * A topic: its words and tabs, and its agendas (the open ones on top, newest first, then the latest closed ones; `moreClosed` says
@@ -75,14 +91,13 @@ export async function readTopic(
     snapshot.listing as readonly (readonly unknown[])[],
     (object as ObjectDb).updated_at,
   );
-  const stored = JSON.parse((object as ObjectDb).body_json) as { tabs: TopicBody['tabs'] };
   return {
     id: idText(row.id),
     etag: etagOf(idText(row.id), row.version),
     ...snapshot.previous,
     state: row.state === 'archived' ? 'archived' : 'open',
     ...(row.from_ferret === null ? {} : { lead: row.from_ferret }),
-    topic: TopicBodySchema.parse({ ...stored, title: row.title, premise: row.why, context: row.context ?? '' }),
+    ...topicAndGoal(storedTopic(row, (object as ObjectDb).body_json)),
     agendas: listed.agendas,
     updatedAt: listed.updatedAt,
     ...(listed.moreClosed === undefined ? {} : { moreClosed: listed.moreClosed }),
@@ -112,11 +127,21 @@ export async function previousAgendaRead(ctx: TopicsContext, ref: AskRef): Promi
     : undefined;
 }
 
-/** An agenda: its words, thread and links, and the current action. An old ask reads as an agenda too (its own topic). */
+/** A Request, whoever made it: it says so itself, or the owner's Requests know it by its raiser and key (a held setting). */
+const isRequest = (row: AskDb, object: ObjectDb): boolean =>
+  object.request_json !== null ||
+  requestMark({ type: 'agenda', raisedBy: row.raised_by, raiser: row.raiser, raiseKey: row.raise_key }) !== undefined;
+
+/**
+ * An agenda: its words, thread and links, and the current action. An old ask reads as an agenda too (its own topic).
+ *
+ * `inChat`: the read of an app that reaches this computer over the MCP server. It hears whether the item may be answered there. A
+ * Request is not read there at all: nothing of what stands in it goes out.
+ */
 export async function readAgenda(
   ctx: TopicsContext,
   ref: AskRef,
-  options: { readonly existing: boolean },
+  options: { readonly existing: boolean; readonly inChat?: boolean },
 ): Promise<AgendaRead | undefined> {
   const snapshot = await snapshotOf(ctx, numberOf(ref));
   if (snapshot === undefined) return undefined;
@@ -124,24 +149,23 @@ export async function readAgenda(
   if (row.kind !== 'agenda')
     return options.existing && row.kind !== 'topic' ? existingAgenda(row, ctx.deps.clock.now()) : undefined;
   const object = snapshot.object as ObjectDb;
+  if (options.inChat === true && isRequest(row, object)) {
+    // The program's own is listed nowhere there, so it reads as an id that is not there; but the merge, push, GitHub-command and tool questions
+    // are listed (they were before they were Requests) and say they are answered in the app.
+    if (row.raised_by !== 'agent' && !isRightQuestionRow({ raiser: row.raiser ?? undefined, raiseKey: row.raise_key }))
+      return undefined;
+    throw new AskForbiddenError(ANSWER_IN_APP);
+  }
   const stored = JSON.parse(object.body_json) as StoredAgenda;
-  // The owner's reply is stamped on the round it answered, and stays there once the agenda is archived: only a real answer is a
-  // reply (a dismissal is not, and a dismissed agenda is read as one: `closedAs`).
   const closedAs = closedAsOf(row);
-  const rounds = stored.rounds.map(
-    (round, index): AgendaRound =>
-      index === stored.rounds.length - 1 && closedAs === 'answered' && round.reply === undefined
-        ? {
-            ...round,
-            reply: {
-              at: row.closed_at as never,
-              by: row.answered_by ?? 'owner',
-              answer: JSON.parse(row.answer_json as string) as never,
-            },
-          }
-        : round,
-  );
+  const rounds = roundsWithReply(row, stored);
+  const talk = talkCount((await ctx.deps.store.rows<SaidCount>(planSaidCounts(row.id))) ?? [], rounds);
   const topic = idText(object.topic_id as number);
+  // Never for a Request: what a command, a merge or a sign-in allows is the press alone.
+  const wordsWith =
+    row.state === 'open' && row.raise_key !== null && !isRequest(row, object)
+      ? (ctx.deps.asks.wordsWith?.(row.raiser, row.raise_key) ?? [])
+      : [];
   return {
     id: idText(row.id),
     etag: etagOf(idText(row.id), row.version),
@@ -164,10 +188,27 @@ export async function readAgenda(
     // Beside `agenda`, never inside it: a reader that knows no page drops the neighbour, and the plain `agenda` above is all it reads.
     ...(stored.page === undefined ? {} : { page: stored.page }),
     action: (rounds.at(-1) as AgendaRound).action,
+    ...(talk === 0 ? {} : { talk }),
+    ...(wordsWith.length === 0 ? {} : { wordsWith }),
     ...(object.request_json === null
       ? {}
       : { request: readOfRequest(StoredRequestSchema.parse(JSON.parse(object.request_json))) }),
     ...(closedAs === undefined ? {} : { closedAs }),
+    ...snapshot.acts,
+    // Over the MCP server nothing of a Request goes out, not even that one is shown here.
+    ...(options.inChat === true ? {} : snapshot.shown),
+    ...(options.inChat === true
+      ? {
+          answeredInChat: answeredInChat({
+            raisedBy: row.raised_by,
+            raiser: row.raiser,
+            raiseKey: row.raise_key,
+            acts:
+              (snapshot.acts.hung?.filter(act => act.state !== 'ended').length ?? 0) +
+              (snapshot.shown.requests?.filter(each => each.state === 'open').length ?? 0),
+          }),
+        }
+      : {}),
   };
 }
 
@@ -307,20 +348,42 @@ async function snapshotOf(
       readonly object: ObjectDb | undefined;
       /** What the row says of the version it replaced ({@link previousOf}). */
       readonly previous: ReturnType<typeof previousOf>;
+      readonly acts: ReturnType<typeof actsRead>;
+      readonly shown: ReturnType<typeof shownRead>;
       readonly listing: readonly (readonly unknown[])[] | undefined;
     }
   | undefined
 > {
   // The row, its document and (a topic read) the pages of its agendas are ONE read transaction on the worker: one moment.
-  const [rows, objects, stamps, ...pages] = (await ctx.deps.store.together([
+  const [rows, objects, stamps, held, on, rests, shown, ...pages] = (await ctx.deps.store.together([
     planAskRow(id),
     planObject(id),
     planPreviousStamp(id),
+    planHeld(id, HUNG_ACTS_READ + 1),
+    planItemOf(id),
+    planRests(id),
+    planShown(id),
     ...(listing ? listPlans(id) : []),
-  ])) as [readonly AskDb[], readonly ObjectDb[], readonly unknown[], ...(readonly unknown[])[]];
+  ])) as [
+    readonly AskDb[],
+    readonly ObjectDb[],
+    readonly unknown[],
+    readonly HeldDb[],
+    readonly { id: number }[],
+    readonly unknown[],
+    readonly ShownDb[],
+    ...(readonly unknown[])[],
+  ];
   const row = rows[0];
   if (row === undefined) return undefined;
   const object = objects[0];
   if ((row.kind === 'topic' || row.kind === 'agenda') && object === undefined) throw noDocument(id);
-  return { row, object, previous: previousOf(idText(id), stamps), listing: listing ? pages : undefined };
+  return {
+    row,
+    object,
+    previous: previousOf(idText(id), stamps),
+    acts: actsRead(held, on, rests.length > 0),
+    shown: shownRead(shown),
+    listing: listing ? pages : undefined,
+  };
 }

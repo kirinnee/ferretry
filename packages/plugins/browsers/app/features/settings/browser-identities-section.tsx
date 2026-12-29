@@ -1,5 +1,13 @@
 import { daemonOfClient, PanelSlot, relativeTime, SettingSaveBar } from '@ferretry/app';
-import { type ChangeAuthority, Button, Loading, SetupNote, SetupSection } from '@ferretry/app/ui';
+import {
+  type ChangeAuthority,
+  Button,
+  ConfirmToSee,
+  isStepUpRefusal,
+  Loading,
+  SetupNote,
+  SetupSection,
+} from '@ferretry/app/ui';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   BROWSER_IDENTITY_ACCOUNTS_SLOT,
@@ -11,10 +19,11 @@ import { type BrowsersChange, type BrowsersDocument, newIdentityProblem } from '
 import { browsersApi, type CallClient, reasonOf } from '../../lib/clients.ts';
 import { BrowserIdentityPool } from './browser-identity-pool.tsx';
 import { mayChange, type SaveOutcome } from './browser-mode-section.tsx';
+import { useReadOnPress } from './use-read-on-press.ts';
 import './browser-identities.css';
 
 /** Said on an identity the file names and the daemon does not yet run with: it loosens, so the owner confirms it first. */
-export const IDENTITY_WAITS_WORDS = 'Waits for you: saved, but not in effect until you confirm it.';
+export const IDENTITY_WAITS_WORDS = 'Not in use yet';
 
 /** How often the list is read again while an identity is starting: a launch that settles (opened or failed) has no event to say so. */
 const STARTING_READ_MS = 1000;
@@ -26,6 +35,7 @@ const IDENTITIES_INTRO =
 type Reading =
   | { readonly kind: 'reading' }
   | { readonly kind: 'shown'; readonly view: BrowserIdentitiesView }
+  | { readonly kind: 'confirm' }
   | { readonly kind: 'unavailable'; readonly sentence: string };
 
 /** Where an identity's traffic goes, by the proxy's name: never how it signs in. */
@@ -88,11 +98,16 @@ export function BrowserIdentitiesSection({
   document,
   authority,
   save,
+  presses,
+  onConfirm,
 }: {
   readonly client: CallClient;
   readonly document: BrowsersDocument;
   readonly authority: ChangeAuthority | null;
   readonly save: (change: BrowsersChange) => Promise<SaveOutcome>;
+  /** How often "Confirm it’s you to see this" was pressed on this page, and the press itself. */
+  readonly presses: number;
+  readonly onConfirm: () => void;
 }) {
   const ids = useId();
   const [reading, setReading] = useState<Reading>({ kind: 'reading' });
@@ -102,29 +117,35 @@ export function BrowserIdentitiesSection({
   const [stopping, setStopping] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<SaveOutcome | null>(null);
   const [stopFailed, setStopFailed] = useState<string | null>(null);
-  const load = useCallback((): (() => void) => {
-    let current = true;
-    browsersApi(client)
-      .identities()
-      .then(
-        view => {
-          if (current) setReading({ kind: 'shown', view });
-        },
-        (caught: unknown) => {
-          if (current) setReading({ kind: 'unavailable', sentence: reasonOf(caught) });
-        },
-      );
-    return () => {
-      current = false;
-    };
-  }, [client]);
-  useEffect(() => load(), [load]);
+  const load = useCallback(
+    (pressed: boolean): (() => void) => {
+      let current = true;
+      browsersApi(client)
+        .identities(pressed ? { quiet: false } : undefined)
+        .then(
+          view => {
+            if (current) setReading({ kind: 'shown', view });
+          },
+          (caught: unknown) => {
+            if (current)
+              setReading(
+                isStepUpRefusal(caught) ? { kind: 'confirm' } : { kind: 'unavailable', sentence: reasonOf(caught) },
+              );
+          },
+        );
+      return () => {
+        current = false;
+      };
+    },
+    [client],
+  );
+  useReadOnPress(load, presses);
   // The file changed (a write took, or a held one was confirmed): what the daemon opens is read again.
   const readAt = useRef(document.etag);
   useEffect(() => {
     if (readAt.current === document.etag) return undefined;
     readAt.current = document.etag;
-    return load();
+    return load(false);
   }, [document.etag, load]);
 
   // A launch in progress settles without telling the page (it opens, or it fails): read again until no row is starting.
@@ -132,7 +153,7 @@ export function BrowserIdentitiesSection({
   useEffect(() => {
     if (!starting) return undefined;
     const reads: (() => void)[] = [];
-    const timer = setInterval(() => reads.push(load()), STARTING_READ_MS);
+    const timer = setInterval(() => reads.push(load(false)), STARTING_READ_MS);
     return () => {
       clearInterval(timer);
       for (const stopRead of reads) stopRead();
@@ -160,7 +181,7 @@ export function BrowserIdentitiesSection({
       .then(
         () => {
           setStopping(null);
-          load();
+          load(false);
         },
         (caught: unknown) => {
           setStopping(null);
@@ -177,6 +198,9 @@ export function BrowserIdentitiesSection({
         {IDENTITIES_INTRO}
       </p>
       {reading.kind === 'reading' ? <Loading kind="bar" label="Reading this machine’s identities…" /> : null}
+      {reading.kind === 'confirm' ? (
+        <ConfirmToSee line="This machine wants your passkey before it shows its identities." onConfirm={onConfirm} />
+      ) : null}
       {reading.kind === 'unavailable' ? (
         <SetupNote tone="warn" name="browser-identities-unavailable" title="This machine’s identities did not load">
           <span data-browser-identities-reason="">{reading.sentence}</span>
@@ -216,7 +240,6 @@ export function BrowserIdentitiesSection({
                 ]}
               />
               <BrowserIdentityPool
-                client={client}
                 identity={row.identity}
                 setting={document.config.identities?.[row.identity]}
                 mayChange={mayChange(authority)}
@@ -310,18 +333,13 @@ export function BrowserIdentitiesSection({
           </p>
         )}
         <p className="m-0 max-w-xl text-meta leading-base text-muted">
-          A proxy of its own is held for you to confirm, because it sees every site this identity visits. Leave it empty
-          to use the machine’s.
+          A proxy of its own needs your OK, because it sees every site this identity visits. Leave it empty to use the
+          machine’s.
         </p>
       </div>
       {outcome?.kind === 'refused' ? (
         <SetupNote live tone="warn" name="browser-identities-refusal">
           {outcome.sentence}
-        </SetupNote>
-      ) : null}
-      {outcome?.kind === 'pending' ? (
-        <SetupNote live tone="warn" name="browser-identities-held">
-          {IDENTITY_WAITS_WORDS}
         </SetupNote>
       ) : null}
       {/* The ONE Save bar, as the mode and proxy sections have: what is typed is saved by it, never by a button of its own. */}

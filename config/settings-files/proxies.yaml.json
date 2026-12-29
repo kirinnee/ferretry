@@ -1,0 +1,69 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "machine": {
+        "additionalProperties": false,
+        "default": {
+          "onDown": "stop",
+          "scope": ["ferrets"],
+          "via": "off"
+        },
+        "properties": {
+          "onDown": {
+            "default": "stop",
+            "enum": ["stop", "direct"],
+            "type": "string"
+          },
+          "scope": {
+            "default": ["ferrets"],
+            "items": {
+              "enum": ["ferrets"],
+              "type": "string"
+            },
+            "maxItems": 1,
+            "minItems": 1,
+            "type": "array"
+          },
+          "via": {
+            "default": "off",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "pool": {
+        "additionalProperties": {
+          "additionalProperties": false,
+          "properties": {
+            "password": {
+              "pattern": "^\\$\\{secret:PROXY_POOL_[A-Z0-9_]{1,53}\\}$",
+              "type": "string"
+            },
+            "url": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            "username": {
+              "pattern": "^\\$\\{secret:PROXY_POOL_[A-Z0-9_]{1,53}\\}$",
+              "type": "string"
+            }
+          },
+          "required": ["url"],
+          "type": "object"
+        },
+        "default": {},
+        "propertyNames": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+          "type": "string"
+        },
+        "type": "object"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "proxies.yaml",
+  "x-kind": "file"
+}

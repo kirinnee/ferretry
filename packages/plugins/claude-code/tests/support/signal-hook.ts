@@ -47,10 +47,11 @@ async function unlessGone(act: () => Promise<unknown>): Promise<void> {
 export async function runHook(
   command: string,
   env: Record<string, string>,
-  options: { readonly stdin?: string; readonly keepOpen?: boolean; readonly path?: string } = {},
+  options: { readonly stdin?: string; readonly keepOpen?: boolean; readonly path?: string; readonly cwd?: string } = {},
 ) {
   const payload = options.stdin ?? DEFAULT_PAYLOAD;
   const spawned = {
+    ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
     env: {
       PATH: [options.path, process.env.PATH ?? '/usr/bin:/bin'].filter(part => part !== undefined).join(':'),
       ...env,

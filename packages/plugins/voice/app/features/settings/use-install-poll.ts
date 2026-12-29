@@ -23,10 +23,12 @@ export interface InstallPoll {
 export function useInstallPoll<View extends { readonly state: string }>(args: {
   readonly client: VoiceEngineClient | null;
   readonly installing: boolean;
+  /** Whether this answer still waits for a download (absent: while its state is "installing"). Kept by identity, like `read`. */
+  readonly waits?: ((view: View) => boolean) | undefined;
   readonly read: (client: VoiceEngineClient) => Promise<View>;
   readonly apply: (view: View) => void;
 }): InstallPoll {
-  const { client, installing, read, apply } = args;
+  const { client, installing, read, apply, waits } = args;
   const [lost, setLost] = useState(false);
 
   useEffect(() => {
@@ -46,7 +48,7 @@ export function useInstallPoll<View extends { readonly state: string }>(args: {
             if (!current) return;
             setLost(false);
             apply(view);
-            if (view.state === 'installing') poll(0);
+            if (waits?.(view) ?? view.state === 'installing') poll(0);
           },
           () => {
             if (!current) return;
@@ -61,7 +63,7 @@ export function useInstallPoll<View extends { readonly state: string }>(args: {
       current = false;
       clearTimeout(timer);
     };
-  }, [installing, client, read, apply, lost]);
+  }, [installing, client, read, apply, waits, lost]);
 
   const recheck = useCallback(() => setLost(false), []);
   return { lost, recheck };

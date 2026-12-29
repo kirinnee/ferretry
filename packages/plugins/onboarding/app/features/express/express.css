@@ -13,6 +13,27 @@
   max-width: none;
   width: 100%;
 }
+.fy-ex-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fy-ex-fact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.fy-ex-fact > dt {
+  min-width: 72px;
+}
+/* A folder is one long word: it breaks anywhere rather than run off the page. */
+.fy-ex-fact {
+  min-width: 0;
+}
+.fy-ex-fact > dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .fy-ex-picks {
   display: grid;
   gap: 10px;

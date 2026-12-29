@@ -54,7 +54,7 @@ the login.
 | `fy new`, `fy start`                              | Refused, in words: the runtime (or its login) is disabled, why and until when, which runtime to use instead, and the command that turns it back on. |
 | `fy recommend`, Pack routing (`launch`, `assign`) | Skipped; a Pack that names it is refused with the code `disabled` ([pack-mode.md](pack-mode.md)).                                                   |
 | The Warden's failover order, auto-resume          | Skip it: the next runtime on the list is used.                                                                                                      |
-| A ferret **already running** on it                | **Keeps running.** Nothing is killed. Move one with `fy migrate <id> -a <other runtime>`; the switch-off notice says so.                            |
+| A ferret **already running** on it                | **Keeps running.** Nothing is killed. Move one with `fy ferret move <id> -a <other runtime>`; the switch-off notice says so.                        |
 | `until` falls due                                 | The daemon republishes the fleet at that instant and the runtime launches again — no edit, no restart.                                              |
 
 The refusal always names an alternative (another runtime of the same kind that is on), or says that
@@ -75,5 +75,5 @@ GAPs, declared:
   the ferret ends or is moved. Ferretry does not move it for you.
 - A wait (`3d`) is turned into an instant when the command runs; the file stores the instant.
 
-`fy migrate <id> -a <runtime>` onto a runtime that is itself off is refused with the same words, since
+`fy ferret move <id> -a <runtime>` onto a runtime that is itself off is refused with the same words, since
 a runtime that cannot serve a session cannot receive one either.

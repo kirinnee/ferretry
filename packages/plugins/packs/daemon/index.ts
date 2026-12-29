@@ -1,5 +1,10 @@
 import { tmpdir } from 'node:os';
-import type { FerretId, FerretsApi, FerretSummary } from '@ferretry/core-ferrets/contract';
+import {
+  DONE_WITHOUT_WORDS,
+  type FerretId,
+  type FerretsApi,
+  type FerretSummary,
+} from '@ferretry/core-ferrets/contract';
 import type { MailboxApi } from '@ferretry/core-mailbox/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
@@ -8,6 +13,7 @@ import { ferretReach } from '@ferretry/plugin-usage/contract';
 import {
   DEFAULT_ROUTING_FILE,
   type FerretPackPatchResult,
+  type FerretPackSwitch,
   type FerretResult,
   PACK_MESSAGES_MEMBERS_MAX,
   PACKS_CONFIG,
@@ -56,9 +62,6 @@ const BIN = 'fy';
 
 /** The temporary folders this machine has: the common ones, and its own `TMPDIR` (`os.tmpdir()`). */
 const SCRATCH_ROOTS: readonly string[] = [...COMMON_SCRATCH_ROOTS, tmpdir()];
-
-/** The summary a `signal done` with no message writes: not a result, so it reads as none. */
-const DEFAULT_COMPLETION_SUMMARY = 'Task completed; inspect chat and repository diff.\n';
 
 /** How long the routing line may take at a launch: past it the line is left out and the rest of Pack mode starts. */
 const ROUTING_DEADLINE_MS = 5000;
@@ -132,7 +135,7 @@ export default implementDaemon(manifest, {
       const found = await readFerretResult(
         summary,
         async () => await ferrets().summary(ferret as FerretId),
-        DEFAULT_COMPLETION_SUMMARY,
+        DONE_WITHOUT_WORDS,
       );
       if (found.summary === undefined) return found;
       const text = found.summary;
@@ -385,6 +388,11 @@ export default implementDaemon(manifest, {
       );
     };
 
+    const readSwitch = async (ferret: string): Promise<FerretPackSwitch | undefined> =>
+      (await ferrets().get(ferret as FerretId)) === undefined
+        ? undefined
+        : { enabled: (await switches.get(ferret)) ?? true };
+
     const setSwitch = async (ferret: string, enabled: boolean): Promise<FerretPackPatchResult | undefined> => {
       const summary = await ferrets().get(ferret as FerretId);
       if (summary === undefined) return undefined;
@@ -420,6 +428,7 @@ export default implementDaemon(manifest, {
           table,
           events,
           messages,
+          readSwitch,
           setSwitch,
         },
         kernel.redaction,

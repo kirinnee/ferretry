@@ -235,6 +235,10 @@ export const LINE_SCHEMAS: Readonly<Record<string, NamedSchema>> = {
     file: 'packages/plugins/accounts/contract/routes/sign-in-rules.ts',
     name: 'SignInRulesDocumentSchema',
   },
+  'accounts:sign-in-ways.json': {
+    file: 'packages/plugins/accounts/daemon/lib/ways/document.ts',
+    name: 'SignInWaysDocumentSchema',
+  },
   // Documents whose def carries no schema because the reader (in `daemon/`) parses with its own: a `schema` on a def would change
   // the read, so the schema the reader really uses is named here. Nothing about how a file is read or written changes.
   'accounts:accounts.json': {
@@ -248,6 +252,10 @@ export const LINE_SCHEMAS: Readonly<Record<string, NamedSchema>> = {
   'connections:tunnel.json': {
     file: 'packages/plugins/connections/daemon/adapters/tunnel/file-tunnel-holding.ts',
     name: 'HoldingSchema',
+  },
+  'connections:tunnel-program.json': {
+    file: 'packages/plugins/connections/daemon/adapters/tunnel/ferretry-cloudflared.ts',
+    name: 'InstalledProgramSchema',
   },
   'ferrets:auto-resume.json': {
     file: 'packages/core/ferrets/daemon/lib/session/auto-resume/types.ts',
@@ -803,6 +811,30 @@ const EXTRA: readonly { readonly id: string; readonly file: string; readonly nam
   },
 ];
 
+/**
+ * Documents the KERNEL keeps under `state/kernel/` that no plugin declares with `defineState`: the file, the schema its reader
+ * takes the file by (an export next to the reader), and the `format` inside. Each is hashed like a declared document.
+ */
+const KERNEL_DOCUMENTS: readonly {
+  readonly id: string;
+  readonly file: string;
+  readonly name: string;
+  readonly format: number;
+}[] = [
+  {
+    id: 'kernel:plugins-accepted.json',
+    file: 'packages/core/kernel/host/accepted-plugins.ts',
+    name: 'PluginsAcceptedSchema',
+    format: 1,
+  },
+  {
+    id: 'kernel:fence-departed.json',
+    file: 'packages/core/kernel/host/fence-departed.ts',
+    name: 'DepartedCheckpointSchema',
+    format: 1,
+  },
+];
+
 export interface Loaded {
   readonly stores: Computed[];
   readonly uncovered: Uncovered[];
@@ -994,6 +1026,29 @@ export async function load(root: string): Promise<Loaded> {
         id: extra.id,
         where: extra.file,
         why: `not importable here (${(error as Error).message})`,
+      });
+    }
+  }
+  for (const document of KERNEL_DOCUMENTS) {
+    try {
+      const schema = ((await import(join(root, document.file))) as Record<string, z.ZodType | undefined>)[
+        document.name
+      ];
+      if (schema === undefined) throw new Error(`${document.name} is not exported`);
+      computed.stores.push({
+        id: document.id,
+        kind: 'json',
+        format: document.format,
+        statements: 0,
+        hash: documentHash(schema),
+        step: '-',
+        where: document.file,
+      });
+    } catch (error) {
+      computed.uncovered.push({
+        id: document.id,
+        where: document.file,
+        why: `its schema cannot be taken here (${(error as Error).message})`,
       });
     }
   }

@@ -11,6 +11,9 @@ import {
   type AnalyticsRawSession,
   type AnalyticsResponse,
   analyticsRawMetricValue,
+  costFloorReason,
+  notCountedAgainLine,
+  oldCountsOf,
 } from '../../../contract/index.ts';
 import { useOptionalRouter } from '@ferretry/app';
 import { RouteLink } from '@ferretry/app/ui';
@@ -41,14 +44,19 @@ export const analyticsErrorMessage = (error: unknown): string => {
 const rawEquivalentCost = (row: AnalyticsRawSession): string => {
   const value = row.equivalentApiCostUsdMicros;
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
-    ? formatUsdMicros(BigInt(value))
-    : 'Unpriced';
+    ? `${costFloorReason(row) === undefined ? '' : '≥ '}${formatUsdMicros(BigInt(value))}`
+    : 'No list price';
 };
 
 const rawValue = (row: AnalyticsRawSession, metric: AnalyticsMetric | undefined): string => {
   if (metric === undefined) return rawEquivalentCost(row);
   const value = analyticsRawMetricValue(row, metric);
-  return formatMetricMeasure(metric, { value, known: value === null ? 0 : 1, total: 1 });
+  const floor = costFloorReason(row);
+  return formatMetricMeasure(
+    metric,
+    { value, known: value === null ? 0 : 1, total: 1 },
+    floor === undefined ? undefined : { [floor]: 1 },
+  );
 };
 
 /**
@@ -69,9 +77,11 @@ export function AnalyticsResponseView({
 }) {
   const router = useOptionalRouter();
   const metric = response.parsed.metric;
+  const recount = notCountedAgainLine(oldCountsOf(response.scope));
   const scope = (
     <p className="m-0 text-meta text-muted">
       {response.scope.matched} of {response.scope.indexed} session{response.scope.indexed === 1 ? '' : 's'} matched
+      {recount === null ? null : <span data-analytics-recount="">. {recount}</span>}
     </p>
   );
   if (response.kind === 'aggregate') {

@@ -52,18 +52,25 @@ function CommandRow({
   );
 }
 
-export function MachineStopPage({
-  daemon,
-  facts,
-  site = browserAppSite,
-  write = browserClipboardWriter(),
-}: {
+interface StopPageProps {
   readonly daemon: string | undefined;
   readonly facts: StopFacts;
   readonly site?: AppSite;
   /** The clipboard the command's copy button writes to (injected in tests, like every other copy button). */
   readonly write?: ClipboardWriter;
-}) {
+}
+
+/**
+ * Begins anew when the machine or its stop changes. The page asks the machine's update door once, when it is first drawn; one that stood
+ * there before the machine had answered would keep "no door" and show a command where the button belongs. It is kept HERE, because both
+ * the page and the sheet of an item draw it.
+ */
+export function MachineStopPage(props: StopPageProps) {
+  const { daemon, facts } = props;
+  return <StopPage key={`${daemon ?? ''}:${facts.kind}:${mayBeBehind(facts)}`} {...props} />;
+}
+
+function StopPage({ daemon, facts, site = browserAppSite, write = browserClipboardWriter() }: StopPageProps) {
   const { runtime, views, routes } = useShell();
   useRuntimeVersion(runtime);
   const { navigate } = useRouter();

@@ -6,6 +6,7 @@ import {
   type AskRow,
   askRefText,
   digestOf,
+  AskRowSchema,
   ferretsOfAsk,
   InMemoryReceipts,
   RaiseInputSchema,
@@ -70,7 +71,7 @@ describe('v2 ids and inputs', () => {
 });
 
 describe('the ferrets whose board an ask is on', () => {
-  const row = (over: Partial<Pick<AskRow, 'from' | 'about'>>): Pick<AskRow, 'from' | 'about'> => ({
+  const row = (over: Partial<Pick<AskRow, 'from' | 'about' | 'chat'>>): Pick<AskRow, 'from' | 'about' | 'chat'> => ({
     about: { kind: 'machine' },
     ...over,
   });
@@ -80,6 +81,27 @@ describe('the ferrets whose board an ask is on', () => {
     expect(ferretsOfAsk(row({ about: { kind: 'ferret', ref: 'f2' } }))).toEqual(['f2']);
     expect(ferretsOfAsk(row({ from: 'f1', about: { kind: 'ferret', ref: 'f2' } }))).toEqual(['f1', 'f2']);
     expect(ferretsOfAsk(row({ from: 'f1', about: { kind: 'ferret', ref: 'f1' } }))).toEqual(['f1']);
+  });
+
+  test('and the one in whose chat it stands, when it is about a task; a list with that word and one without are both read', () => {
+    const about = { kind: 'task', ref: 'F12' } as const;
+    expect(ferretsOfAsk(row({ about }))).toEqual([]);
+    expect(ferretsOfAsk(row({ about, chat: 'f3' }))).toEqual(['f3']);
+    expect(ferretsOfAsk(row({ about, from: 'f3', chat: 'f3' }))).toEqual(['f3']);
+    const plain = {
+      ...{
+        id: 'A1',
+        ref: '^A1',
+        type: 'reply',
+        state: 'open',
+        title: 'May the watch start?',
+        urgency: 2,
+        waiting: 'owner',
+      },
+      ...{ about, raisedBy: 'daemon', at: '2026-12-28T20:00:00.000Z' },
+    };
+    const list = [plain, { ...plain, chat: 'f3' }];
+    expect(AskRowSchema.array().parse(list) as unknown).toEqual(list);
   });
 
   test('is nobody for an ask no ferret raised and that is about no ferret', () => {

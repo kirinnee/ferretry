@@ -19,7 +19,8 @@ describe('fy plugin', () => {
     });
     should(await runFy(['plugin', 'list'], world)).equal(0);
     const text = io.stdout();
-    should(text).match(/board\s+code\s+on\s+5\.0\.0\s+differs\s+3 verbs, 2 routes, 2 tools/u);
+    should(text).match(/^NAME\s+ID\s+KIND/u);
+    should(text).match(/Board\s+board\s+code\s+on\s+5\.0\.0\s+differs\s+3 verbs, 2 routes, 2 tools/u);
     should(text).match(/tiny\s+data\s+on\s+-\s+daemon only/u);
   });
 

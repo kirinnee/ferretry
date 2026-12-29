@@ -16,7 +16,11 @@ import { ensureDom, render, run, runAsync, WithAppHooks } from '@ferretry/app/te
 import { FERRETS_FILE_OPEN_HOOK, FerretsChanged, type FerretLiveActivity } from '@ferretry/core-ferrets/contract';
 import type { ComponentProps, ReactElement } from 'react';
 import type { ReactTestInstance } from 'react-test-renderer';
-import { CONVERSATION_ABOVE_COMPOSER_SLOT, CONVERSATION_COMPOSER_SLOT } from '../../../../contract/index.ts';
+import {
+  CONVERSATION_ABOVE_COMPOSER_SLOT,
+  CONVERSATION_COMPOSER_SLOT,
+  CONVERSATION_RESTING_SLOT,
+} from '../../../../contract/index.ts';
 import { HandoffSourceProvider } from '../../../../app/chat/handoff-message.tsx';
 import { unreadChatSession } from '../../../../app/chat/chat-session.ts';
 import { AboutAskChip } from '../../../../app/chat/about-ask-chip.tsx';
@@ -213,6 +217,14 @@ describe('SessionChatPage', () => {
   const aboveComposerProps = (page: ReturnType<typeof draw>) =>
     page.root.findAll(node => node.type === PanelSlot && node.props.slot === CONVERSATION_ABOVE_COMPOSER_SLOT)[0]?.props
       .props;
+
+  test('tells the above-composer slot which item the box answers, and nothing of one in the ferret’s own chat', () => {
+    const props = (page: ReturnType<typeof draw>) =>
+      page.root.findAll(node => node.type === PanelSlot && node.props.slot === CONVERSATION_ABOVE_COMPOSER_SLOT)[0]
+        ?.props.props;
+    expect(props(draw({ ask: { id: 'A6' } }))).toMatchObject({ item: 'A6', turn: {} });
+    expect(props(draw())).not.toHaveProperty('item');
+  });
 
   test('hands the above-composer slot the rows, the turn, what the ferret waits on and the send ledger ids', () => {
     const page = draw({
@@ -1052,82 +1064,146 @@ describe('the issue line', () => {
   });
 
   test.each(['stopped', 'completed', 'failed'] as const)(
-    'tells the item that its box takes nothing while the ferret is %s, so a form there keeps a Send of its own',
+    'keeps the box of an item open while its ferret is %s, and shuts the box of the ferret’s own chat',
     status => {
       const told: boolean[] = [];
-      const page = draw({
-        ask: { id: 'A6', onUsable: (usable: boolean) => void told.push(usable) },
-        session: ferretView('shared', { state: { status } }),
-      });
-      expect(told).toEqual([false]);
-      expect(page.root.findByType(Composer).props.disabled).toBe(true);
+      const session = ferretView('shared', { state: { status } });
+      const page = draw({ ask: { id: 'A6', onUsable: (usable: boolean) => void told.push(usable) }, session });
+      expect(told).toEqual([true]);
+      expect(page.root.findByType(Composer).props.disabled).toBe(false);
+      expect(page.root.findByType(Composer).props.placeholder).toBe('Answer this item');
+      // Resume stands in the header there.
+      expect(draw({ session }).root.findByType(Composer).props.disabled).toBe(true);
     },
   );
 
-  test('says under an item why its box is shut and how to go on, for a finished and for a stopped ferret, and nowhere else', () => {
-    const went: string[] = [];
+  test('an item of a stopped ferret sends as one of a running ferret does: the answer by the item, other words as a message about it', () => {
+    const answered: string[] = [];
+    const session = ferretView('shared', { state: { status: 'stopped' } });
+    const page = draw({
+      ask: { id: 'A6', answersGoTo: 'ferret', answerForm: () => void answered.push('A6') },
+      session,
+    });
+    run(() => page.root.findByType(Composer).props.onFormSend());
+    expect(answered).toEqual(['A6']);
+    // Only a press answers this one: its words go to the ferret, with the item's own reference.
+    const words = draw({ ask: { id: 'A6', answersGoTo: 'ferret' }, session });
+    expect(words.root.findByType(Composer).props.onFormSend).toBeUndefined();
+    expect(words.root.findByType(Composer).props.api).toBeDefined();
+  });
+
+  test('lends a place beside that line for who has the item’s task now: only for a ferret that does not run, and an item about a task', () => {
+    const base = { client: fakeClient({}), daemonId: 'alpha', entries: [] };
+    const at = (status: 'stopped' | 'running') => ferretView('shared', { state: { status } });
+    const lent = (ask: { id: string; tasks?: readonly string[] } | undefined, status: 'stopped' | 'running') => {
+      const page = render(<SessionChatPage {...base} {...(ask === undefined ? {} : { ask })} session={at(status)} />);
+      mounted.push(page);
+      return page.root
+        .findAllByType(PanelSlot)
+        .flatMap(slot => (slot.props.slot === CONVERSATION_RESTING_SLOT ? [slot.props] : []));
+    };
+    for (const tasks of [['F3'], ['F3', 'F4']]) {
+      expect(lent({ id: 'A6', tasks }, 'stopped')).toMatchObject([{ props: { tasks }, subject: 'shared' }]);
+      expect(lent({ id: 'A6', tasks }, 'running')).toEqual([]);
+    }
+    expect(lent({ id: 'A6', tasks: [] }, 'stopped')).toEqual([]);
+    expect(lent({ id: 'A6' }, 'stopped')).toEqual([]);
+    expect(lent(undefined, 'stopped')).toEqual([]);
+  });
+
+  test('over the item of a plan the chat says only that its ferret does not run: what starts it is said in that place', () => {
+    const page = render(
+      <SessionChatPage
+        ask={{ id: 'A6', tasks: ['F3'], yes: true, answersGoTo: 'plugin' }}
+        client={fakeClient({})}
+        daemonId="alpha"
+        entries={[]}
+        session={ferretView('shared', { config: { teammate: 'nova' }, state: { status: 'stopped' } })}
+      />,
+    );
+    mounted.push(page);
+    const line = page.root.find(
+      node => typeof node.type === 'string' && node.props['data-ask-ferret-ended'] !== undefined,
+    );
+    expect(textOf(line)).toBe('Nova is stopped.');
+    const place = page.root.findAllByType(PanelSlot).find(slot => slot.props.slot === CONVERSATION_RESTING_SLOT);
+    expect(place?.props.props).toEqual({ tasks: ['F3'], yes: true });
+  });
+
+  test('a ferret that was read, ended, and was then deleted under an open item: no word that sending starts it, only that nothing can be sent', () => {
     const base = {
       client: fakeClient({}),
       daemonId: 'alpha',
       entries: [],
-      ask: { id: 'A6' },
-      onNavigate: (to: string) => void went.push(to),
+      ask: { id: 'A6', tasks: ['F3'] },
+      session: ferretView('shared', { state: { status: 'stopped' } }),
     };
-    const at = (status: 'completed' | 'stopped' | 'running') =>
+    const page = render(<SessionChatPage {...base} />);
+    mounted.push(page);
+    const lines = (name: string): string[] =>
+      page.root.findAll(node => typeof node.type === 'string' && node.props[name] !== undefined).map(textOf);
+    expect([lines('data-ask-ferret-ended').length, lines('data-composer-unread').length]).toEqual([1, 0]);
+    run(() => page.update(<SessionChatPage {...base} deleted />));
+    expect(lines('data-ask-ferret-ended')).toEqual([]);
+    expect(lines('data-composer-unread')).toEqual(['This ferret was deleted, so nothing can be sent to it.']);
+    expect(page.root.findAllByType(PanelSlot).some(slot => slot.props.slot === CONVERSATION_RESTING_SLOT)).toBe(false);
+  });
+
+  test('says over the box of an item what Send does with a ferret that is not running, and nowhere else', () => {
+    const base = { client: fakeClient({}), daemonId: 'alpha', entries: [], ask: { id: 'A6' } };
+    const at = (status: 'completed' | 'stopped' | 'starting' | 'running') =>
       ferretView('shared', { config: { teammate: 'nova' }, state: { status } });
     const said = (page: ReturnType<typeof render>): string =>
       page.root
-        .findAllByProps({ 'data-ask-ferret-ended': '' })
-        .filter(node => typeof node.type === 'string')
-        .map(node => textOf(node))
+        .findAll(node => typeof node.type === 'string' && node.props['data-ask-ferret-ended'] !== undefined)
+        .map(textOf)
         .join('|');
     const page = render(<SessionChatPage {...base} session={at('completed')} />);
     mounted.push(page);
-    expect(said(page)).toBe(
-      'Nova has finished, so it takes no messages now. To write to it, open its chat and press Resume.',
-    );
-    expect(page.root.findByType(Composer).props.disabled).toBe(true);
-    const link = page.root
-      .findByProps({ 'data-ask-ferret-ended': '' })
-      .findAll(node => node.type === 'a')[0] as ReactTestInstance;
-    expect(String(link.props.href)).toEndWith('/ferrets/shared/chat');
-    run(() => link.props.onClick({ button: 0, preventDefault: () => {} }));
-    expect(went).toEqual([String(link.props.href)]);
-
-    run(() => page.update(<SessionChatPage {...base} session={at('stopped')} />));
-    expect(said(page)).toBe(
-      'Nova is stopped, so it takes no messages now. To write to it, open its chat and press Resume.',
-    );
-    // The item has buttons. An answer to this ferret starts it again; what a plugin does with its answer is not known, so nothing is said of it.
-    const beside = (answersGoTo: 'ferret' | 'plugin', status: 'completed' | 'stopped') => {
-      run(() => page.update(<SessionChatPage {...base} ask={{ id: 'A6', answersGoTo }} session={at(status)} />));
+    const now = (props: Partial<Parameters<typeof SessionChatPage>[0]>): string => {
+      run(() => page.update(<SessionChatPage {...base} session={at('stopped')} {...props} />));
       return said(page);
     };
-    expect(beside('ferret', 'completed')).toBe(
-      'Nova has finished. Your answer above starts it again; to write to it, open its chat and press Resume.',
+    expect(said(page)).toBe('Nova has finished. What you send starts it again.');
+    expect(now({})).toBe('Nova is stopped. What you send starts it again.');
+    expect(now({ session: at('starting') })).toBe('Starting Nova. What you send goes to it once it runs.');
+    // It could not start: the machine's own reason, and that the next words try again (an answer already taken left the box empty).
+    const failed = (why?: string) => ({ ...at('stopped'), notStarted: why === undefined ? {} : { why } });
+    expect(now({ session: failed('its login has ended.') })).toBe(
+      'Nova could not start: its login has ended. What you send tries to start it again.',
     );
-    expect(beside('ferret', 'stopped')).toBe(
-      'Nova is stopped. Your answer above starts it again; to write to it, open its chat and press Resume.',
+    expect(now({ session: failed() })).toBe('Nova could not start. What you send tries to start it again.');
+    // An answer that goes to a part of the program starts no ferret, so none is promised; a plain message there still does.
+    const answerForm = () => undefined;
+    expect(now({ ask: { id: 'A6', answersGoTo: 'plugin', answerForm } })).toBe('Nova is stopped.');
+    expect(now({ ask: { id: 'A6', answersGoTo: 'plugin' } })).toBe('Nova is stopped. What you send starts it again.');
+    expect(now({ ask: { id: 'A6', answersGoTo: 'ferret', answerForm } })).toBe(
+      'Nova is stopped. What you send starts it again.',
     );
-    expect(beside('plugin', 'completed')).toBe('Nova has finished. To write to it, open its chat and press Resume.');
-    expect(beside('plugin', 'stopped')).toBe('Nova is stopped. To write to it, open its chat and press Resume.');
-    // The box says so too, and offers no "Reply to" on words nobody takes.
-    expect(page.root.findByType(Composer).props.placeholder).toBe('Closed until Nova runs again');
-    expect(page.root.findAllByType(AboutAskChip)).toHaveLength(0);
-    // Running again: the line goes and the box is open.
-    run(() => page.update(<SessionChatPage {...base} session={at('running')} />));
-    expect(said(page)).toBe('');
-    // Under an item the open box says what its words are.
-    expect(page.root.findByType(Composer).props.placeholder).toBe('Answer this item');
-    expect(page.root.findByType(Composer).props.answering).toBe('this item');
+    // The chip that says what the words are about stands beside it.
     expect(page.root.findAllByType(AboutAskChip)).toHaveLength(1);
-    expect(page.root.findByType(Composer).props.disabled).toBe(false);
-    // A device that may only look could not press Resume, and the ferret's own page says its state in the header.
-    run(() => page.update(<SessionChatPage {...base} canControl={false} session={at('completed')} />));
-    expect(said(page)).toBe('');
-    run(() => page.update(<SessionChatPage {...base} ask={undefined} session={at('completed')} />));
-    expect(said(page)).toBe('');
+    // Running again: the line goes.
+    expect(now({ session: at('running') })).toBe('');
+    // Under a CLOSED item the box is a reply to the ferret, by its name.
+    expect(now({ ask: { id: 'A6', closed: true }, session: at('running') })).toBe('');
+    expect(page.root.findByType(Composer).props.placeholder).toBe('Reply to Nova…');
+    // A device that may only look sends nothing, and the ferret's own page says its state in the header.
+    expect(now({ canControl: false })).toBe('');
+    expect(page.root.findByType(Composer).props.disabled).toBe(true);
+    expect(now({ ask: undefined })).toBe('');
     expect(page.root.findByType(Composer).props.placeholder).toBeUndefined();
+  });
+
+  test('a ferret that could not start says why over its empty chat; one that moved away, or simply stopped, does not', async () => {
+    const stopped = ferretView('shared', { state: { status: 'stopped' } });
+    const said = (page: ReturnType<typeof render>) => page.root.findAllByProps({ 'data-not-started': '' }).map(textOf);
+    const session = { ...stopped, notStarted: { why: 'the shed is locked' } };
+    const failed = draw({ session });
+    await runAsync(async () => undefined);
+    expect(said(failed)).toEqual(['It did not start.The shed is locked.']);
+    expect(said(draw({ session: stopped }))).toEqual([]);
+    const movedTo = { daemonId: 'beta', ferretId: 'f2', machine: 'Beta' };
+    expect(said(draw({ session: { ...session, movedTo } }))).toEqual([]);
   });
 
   test('leaves the composer on, with no such note, for a ferret that was read', () => {

@@ -14,7 +14,7 @@
  */
 
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
-import { type Reference, findReferences } from './grammar.ts';
+import { type PullReference, type Reference, findReferences, formatReference } from './grammar.ts';
 import type { ReferenceProof, ReferenceProofKind, ReferenceProofScope } from './reference-proof.ts';
 
 /** The proofs a surface holds, by kind. A kind with no entry is not proved: its tokens stay text. */
@@ -30,6 +30,12 @@ export interface ReferenceAnswers {
   readonly demand: (text: string | readonly ProofToken[]) => () => void;
 }
 
+/** A pull request as its proof names it: the token behind `%pull:` (or `%merge:`, the same thing), so its file and lines come along. */
+export const pullKeyOf = (reference: PullReference): string => {
+  const token = formatReference(reference);
+  return token.slice(token.indexOf(':') + 1);
+};
+
 /** A token as the proofs name it: which proof, and the key as typed. `undefined` for a kind no proof hook carries. */
 export const proofTokenOf = (
   reference: Reference,
@@ -41,12 +47,16 @@ export const proofTokenOf = (
       return { kind: 'attention', key: reference.id };
     case 'topic':
       return { kind: 'topic', key: reference.id };
+    case 'loop':
+      return { kind: 'loop', key: reference.id };
     case 'skill':
       return { kind: 'skill', key: reference.name };
     case 'project':
       return { kind: 'project', key: reference.handle };
     case 'surface':
       return { kind: reference.surface, key: reference.key };
+    case 'pull':
+      return { kind: 'pull', key: pullKeyOf(reference) };
     default:
       return undefined;
   }

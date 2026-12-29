@@ -65,18 +65,20 @@ const chat = () => {
   const skill = owner('ferret', { deploy: 'open' });
   const terminal = owner('ferret', { live: 'open', gone: 'closed' });
   const browser = owner('ferret', { app: 'open' });
+  const pull = owner('ferret', { 'octo/demo#7:src/a.ts:10-12': 'open' }, key => `/d/d1/pulls/${key}`);
   const proofs: Partial<Record<ReferenceProofKind, ReferenceProof>> = {
     task: task.proof,
     attention: ask.proof,
     skill: skill.proof,
     terminal: terminal.proof,
     browser: browser.proof,
+    pull: pull.proof,
   };
   const surface: ReferenceSurface = {
     ...referenceProofProps({ daemonId: 'd1', ferret: 'f1', proofs, onNavigate: to => void navigated.push(to) }),
     referenceAnswers: createReferenceAnswers(proofs, 'f1'),
   };
-  return { surface, navigated, task, ask, skill, terminal, browser };
+  return { surface, navigated, task, ask, skill, terminal, browser, pull };
 };
 
 const withSurface = (surface: ReferenceSurface, messages: ReactNode): ReactNode =>
@@ -126,6 +128,72 @@ describe('a chat message and the owners’ proofs', () => {
     await markdown.unmount();
   });
 
+  it('a pull request goes to its own address with its file and lines, in both readers; a repository nobody proves stays text', async () => {
+    const world = chat();
+    const text = 'see %pull:octo/demo#7:src/a.ts:10-12 and %pull:other/repo#7';
+    for (const reader of [
+      <HypermediaProse key="durian" text={text} />,
+      <Markdown key="markdown" {...(world.surface as Omit<ComponentProps<typeof Markdown>, 'text'>)} text={text} />,
+    ]) {
+      world.navigated.length = 0;
+      const view = await mount(withSurface(world.surface, reader) as never);
+      await interact(() => Promise.resolve());
+      expect(linked(view.container)).toEqual(['%pull:octo/demo#7:src/a.ts:10-12']);
+      const anchor = view.container.querySelector('a[data-fy-reference]') as HTMLAnchorElement;
+      expect(anchor.getAttribute('href')).toBe('/d/d1/pulls/octo/demo#7:src/a.ts:10-12');
+      await interact(async () => {
+        anchor.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+      });
+      expect(world.navigated).toEqual(['/d/d1/pulls/octo/demo#7:src/a.ts:10-12']);
+      expect(view.container.textContent).toContain('%pull:other/repo#7');
+      await view.unmount();
+    }
+  });
+
+  it('a loop has its page as address in both readers; a press shows it beside the chat, and goes to its page where no chat can show it', async () => {
+    const loop = owner('machine', { L4: 'open' }, key => `/d/d1/loop/${key}`);
+    const beside: string[] = [];
+    let room = true;
+    const proofs: Partial<Record<ReferenceProofKind, ReferenceProof>> = {
+      loop: {
+        ...loop.proof,
+        here: key => {
+          if (room) beside.push(key);
+          return room;
+        },
+      },
+    };
+    const navigated: string[] = [];
+    const surface: ReferenceSurface = {
+      ...referenceProofProps({ daemonId: 'd1', ferret: 'f1', proofs, onNavigate: to => void navigated.push(to) }),
+      referenceAnswers: createReferenceAnswers(proofs, 'f1'),
+    };
+    const text = 'see ~L4 and ~L5';
+    for (const reader of [
+      <HypermediaProse key="durian" text={text} />,
+      <Markdown key="markdown" {...(surface as Omit<ComponentProps<typeof Markdown>, 'text'>)} text={text} />,
+    ]) {
+      beside.length = 0;
+      navigated.length = 0;
+      const view = await mount(withSurface(surface, reader) as never);
+      await interact(() => Promise.resolve());
+      expect(linked(view.container)).toEqual(['~L4']);
+      const anchor = view.container.querySelector('a[data-fy-reference]') as HTMLAnchorElement;
+      expect(anchor.getAttribute('href')).toBe('/d/d1/loop/L4');
+      const press = () =>
+        interact(async () => {
+          anchor.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+        });
+      room = true;
+      await press();
+      expect([beside, navigated]).toEqual([['L4'], []]);
+      room = false;
+      await press();
+      expect([beside, navigated]).toEqual([['L4'], ['/d/d1/loop/L4']]);
+      await view.unmount();
+    }
+  });
+
   it('a card that went away since the paint opens nothing', async () => {
     const world = chat();
     const view = await mount(withSurface(world.surface, <HypermediaProse text="see &F12" />) as never);
@@ -161,7 +229,7 @@ describe('a chat message and the owners’ proofs', () => {
       withSurface(world.surface, <HypermediaProse text="nothing to link here, not even a path" />) as never,
     );
     await interact(() => Promise.resolve());
-    for (const each of [world.task, world.ask, world.skill, world.terminal, world.browser])
+    for (const each of [world.task, world.ask, world.skill, world.terminal, world.browser, world.pull])
       expect(each.events).toEqual([]);
     await view.unmount();
   });

@@ -1,10 +1,19 @@
 import { describe, expect, it } from 'bun:test';
-import { ScreenHrefProvider, useRouter } from '@ferretry/app';
+import { publishHeldFiles, requestOpens, ScreenHrefProvider, useRouter } from '@ferretry/app';
 import { type ReactNode, useState } from 'react';
-import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
+import {
+  interact,
+  type Mounted,
+  mount,
+  must,
+  noteClientDaemon,
+  RouterProvider,
+  settleUntil,
+} from '@ferretry/app/testing';
 import type { PullsClient } from '../../../app/lib/client.ts';
 import { EVENT_ORDER } from '../../../app/features/list/model.ts';
 import { PullsList } from '../../../app/features/list/pulls-list.tsx';
+import { ProjectPhoneNews } from '../../../app/features/list/phone-news.tsx';
 import { ProjectPulls } from '../../../app/features/list/project-section.tsx';
 import type { WatchOverview } from '../../../contract/index.ts';
 import { mixed, NOW, OTHER, overview, PROJECT, pull, REPO, view } from '../../fixtures/pulls-list-views.ts';
@@ -53,6 +62,15 @@ const screen = (client: PullsClient, url = '/pulls') => (
       <ScreenHrefProvider href={href}>
         <Live client={client} />
       </ScreenHrefProvider>
+    </RouterProvider>
+  </At>
+);
+
+/** The project's phone news (a Settings card's body): the same client, one project. */
+const news = (client: PullsClient) => (
+  <At url="/">
+    <RouterProvider>
+      <ProjectPhoneNews client={client} project={PROJECT} />
     </RouterProvider>
   </At>
 );
@@ -202,6 +220,20 @@ describe('the PRs screen', () => {
     expect(mounted.container.querySelector('[data-pulls-empty="no-account"]')).not.toBeNull();
     await mounted.unmount();
 
+    // A big project whose first read is not done says so, so a short list is never taken for a whole one.
+    const partway = overview(view({ waiting: 166 }));
+    mounted = await mount(screen(fake(() => partway)));
+    await shown(mounted, '[data-pulls-waiting]');
+    expect(mounted.container.querySelector('[data-pulls-waiting]')?.textContent).toBe(
+      'Read 1 of 167 repositories. 166 not read yet, the rest follows.',
+    );
+    await mounted.unmount();
+    const whole = overview(view());
+    mounted = await mount(screen(fake(() => whole)));
+    await shown(mounted, '[data-pulls-stop]');
+    expect(mounted.container.querySelector('[data-pulls-waiting]')).toBeNull();
+    await mounted.unmount();
+
     mounted = await mount(screen(fake(() => overview())));
     await shown(mounted, '[data-pulls-empty="no-projects"]');
     expect(mounted.container.querySelector('[data-pulls-empty] [data-empty-ferret="sit"]')).not.toBeNull();
@@ -231,8 +263,8 @@ describe('the PRs screen', () => {
     expect(patch?.init).toEqual({ params: { project: PROJECT }, body: { watch: true } });
     // It reads again so what is drawn is what the daemon holds.
     await settleUntil(
-      () => mounted.container.querySelector('[data-pulls-notify]') !== null,
-      'the notify choices',
+      () => mounted.container.querySelector('[data-pulls-stop]') !== null,
+      'the watching controls',
       interact,
     );
     await mounted.unmount();
@@ -271,7 +303,7 @@ describe('the PRs screen', () => {
         notify: Object.fromEntries(EVENT_ORDER.map(event => [event, false])),
       }),
     );
-    const mounted = await mount(screen(fake(() => current)));
+    const mounted = await mount(news(fake(() => current)));
     await shown(mounted, '[data-pulls-notify-hint]');
     expect(mounted.container.querySelector('[data-pulls-notify-hint]')?.textContent).toBe(
       'Pick what should notify your phone.',
@@ -285,7 +317,7 @@ describe('the PRs screen', () => {
   it('sends one notify choice at a time, and shows a refusal as the daemon worded it', async () => {
     const calls: Call[] = [];
     const mounted = await mount(
-      screen(fake(() => overview(view()), calls, new Error('this device may not change settings'))),
+      news(fake(() => overview(view()), calls, new Error('this device may not change settings'))),
     );
     await shown(mounted, '[data-pulls-notify-event="ciPassed"]');
     const box = must(mounted.container.querySelector<HTMLInputElement>('[data-pulls-notify-event="ciPassed"]'), 'box');
@@ -299,19 +331,29 @@ describe('the PRs screen', () => {
     await mounted.unmount();
   });
 
-  it('shows a daemon-held change as waiting, never as done', async () => {
-    const mounted = await mount(
-      screen(
-        fake(() => overview(view()), [], {
-          held: ['Turning this on is held for the owner.'],
-          view: { project: PROJECT, watch: true, notify: {} },
-        }),
-      ),
-    );
+  it('shows a daemon-held change as one line and Decide, never as done, and reads again after the answer', async () => {
+    const calls: Call[] = [];
+    const client = fake(() => overview(view()), calls, {
+      held: ['Turning this on is held for the owner.'],
+      view: { project: PROJECT, watch: true, notify: {} },
+    });
+    noteClientDaemon(client, 'pulls-m');
+    const mounted = await mount(news(client));
     await shown(mounted, '[data-pulls-notify-event="ciPassed"]');
     await click(must(mounted.container.querySelector('[data-pulls-notify-event="ciPassed"]'), 'box'));
-    await settleUntil(() => mounted.container.querySelector('[role="status"]') !== null, 'held line', interact);
-    expect(mounted.container.textContent).toContain('Waiting for you to confirm on the machine');
+    await interact(async () => publishHeldFiles('pulls-m', new Map([['pulls.yaml', 'A9']])));
+    expect(mounted.container.querySelector('[data-held-decide]')?.textContent).toContain('Waiting for your OK');
+    expect(mounted.container.textContent).not.toContain('confirm on the machine');
+    await click(must(mounted.container.querySelector('[data-held-decide-button]'), 'Decide'));
+    expect(requestOpens.take('pulls-m')).toBe('A9');
+    const reads = calls.filter(call => call.route === 'GET /v1/pulls/watch').length;
+    await interact(async () => publishHeldFiles('pulls-m', new Map()));
+    await settleUntil(
+      () => calls.filter(call => call.route === 'GET /v1/pulls/watch').length > reads,
+      'a new read',
+      interact,
+    );
+    expect(mounted.container.querySelector('[data-held-decide]')).toBeNull();
     await mounted.unmount();
   });
 

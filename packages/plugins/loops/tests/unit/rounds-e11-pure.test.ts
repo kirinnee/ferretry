@@ -5,7 +5,9 @@ import {
   type BreakerTrip,
   type Finding,
   OWNER_CHOICES,
+  FIXER_VERIFIER_GONE,
   RoundRuntimesSchema,
+  RoundStartRuntimesSchema,
   type RoundsAnswer,
   RuleRequestSchema,
 } from '../../contract/index.ts';
@@ -15,8 +17,8 @@ import type { Checkpoint } from '../../daemon/lib/rounds/checkpoint.ts';
 import type { StartIntent } from '../../daemon/lib/rounds/ledger.ts';
 import { quickFixDue, quickFixPrompt, quickFixTools } from '../../daemon/lib/rounds/quick-fix.ts';
 import { isVerifySlot, pendingName, verifierPrompt, verifyQueue, verifySlot } from '../../daemon/lib/rounds/verify.ts';
-import { buildRoundVerbs } from '../../cli/lib/round-commands.ts';
-import { renderRound, renderRuling } from '../../cli/lib/round-render.ts';
+import { buildRoundVerbs } from '../../../rounds/cli/lib/round-commands.ts';
+import { renderRound, renderRuling } from '../../../rounds/cli/lib/round-render.ts';
 
 const finding = (id: string, over: Partial<Finding> = {}): Finding => ({
   id,
@@ -209,10 +211,17 @@ describe('what a trip does (pure)', () => {
 });
 
 describe('contract words', () => {
-  test('a verifier may not run on the builder’s runtime; one on another is fine', () => {
+  test('a run an earlier build started keeps its fixer and verifier readable; a new start refuses both by one sentence', () => {
     const base = { builder: 'a', reviewers: ['b'] };
-    expect(RoundRuntimesSchema.safeParse({ ...base, verifier: 'a' }).success).toBe(false);
-    expect(RoundRuntimesSchema.safeParse({ ...base, verifier: 'c' }).success).toBe(true);
+    expect(RoundRuntimesSchema.safeParse({ ...base, fixer: 'c', verifier: 'c' }).success).toBe(true);
+    for (const gone of ['fixer', 'verifier']) {
+      const refused = RoundStartRuntimesSchema.safeParse({ ...base, [gone]: 'c' });
+      expect(refused.success).toBe(false);
+      expect(refused.success ? '' : refused.error.issues.map(issue => issue.message).join('; ')).toBe(
+        FIXER_VERIFIER_GONE,
+      );
+    }
+    expect(RoundStartRuntimesSchema.safeParse(base).success).toBe(true);
   });
 
   test('a rule names an issue and a reason, with optional evidence', () => {
@@ -274,11 +283,18 @@ describe('adapters', () => {
         {
           work: { stage: 'stalled', ownerHold: { ask: 'loops.trip:F12:g1:3', words: 'Same needs stayed open.' } },
           history: [{ type: 'staged', to: 'stalled', reason: 'rounds: same needs' }],
+          premise: ' ',
+          summary: 'The gate falls shut.',
         },
       ],
       [
         'F13',
-        { work: { stage: 'work' }, history: [{ type: 'staged', to: 'work', reason: 'more rounds: only the login' }] },
+        {
+          work: { stage: 'work' },
+          history: [{ type: 'staged', to: 'work', reason: 'more rounds: only the login' }],
+          premise: 'It fell twice.',
+          summary: 'The gate falls shut.',
+        },
       ],
     ]);
     const board = boardAdapter(() => ({ card: async (task: string) => cards.get(task) }) as never);
@@ -286,11 +302,13 @@ describe('adapters', () => {
       stage: 'stalled',
       hold: { ask: 'loops.trip:F12:g1:3', words: 'Same needs stayed open.' },
       lastReason: 'rounds: same needs',
+      purpose: 'The gate falls shut.',
     });
     expect(await board.hold('F13')).toEqual({
       stage: 'work',
       hold: undefined,
       lastReason: 'more rounds: only the login',
+      purpose: 'It fell twice.',
     });
     expect(await board.hold('F99')).toBeUndefined();
     await expect(boardAdapter(() => undefined).hold('F12')).rejects.toThrow('not running');

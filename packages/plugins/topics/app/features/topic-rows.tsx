@@ -1,8 +1,8 @@
-/** A list of topics, each in the height of an Inbox row: its mark, its words, and one quiet line with its number and when it was started. A row opens its topic. */
+/** A list of topics, each in the height of an Inbox row: its mark, its words, and its small number beside it, and one quiet line with when it was started. A row opens its topic. */
 import { topicReference } from '@ferretry/core-asks/contract/v2';
 import type { TopicList } from '../lib/topic-list.ts';
 import { startedAgo } from '../lib/topic-model.ts';
-import { TopicMark } from '../shell.ts';
+import { ItemNumber, TopicMark } from '../shell.ts';
 
 export function TopicRows({
   rows,
@@ -20,10 +20,11 @@ export function TopicRows({
         <li key={row.id}>
           <button className="fy-topics__row" data-topic-row={row.id} onClick={() => onOpen(row.id)} type="button">
             <TopicMark size={16} />
-            <span className="fy-topics__title">{row.title}</span>
-            <span className="fy-topics__meta">
-              {[topicReference(row.id), startedAgo(row.at, now ?? Date.now())].filter(each => each !== '').join(' · ')}
+            <span className="fy-topics__head">
+              <span className="fy-topics__title">{row.title}</span>
+              <ItemNumber facts={{ stands: 'Open' }} kind="topic" text={topicReference(row.id)} within />
             </span>
+            <span className="fy-topics__meta">{startedAgo(row.at, now ?? Date.now())}</span>
           </button>
         </li>
       ))}

@@ -1,11 +1,23 @@
 import type { FencedPath, KernelPorts, RootHandle, RootOpenedBytes } from '@ferretry/kernel/contract';
 import { milliseconds, seconds } from '@ferretry/std';
+import { oneFileOfZip } from './pinned-zip.ts';
 
 /** One release archive a plugin pins: the exact address, its size in bytes and its SHA-256 (hex). */
 export interface PinnedArchive {
   readonly url: string;
   readonly bytes: number;
   readonly sha256: string;
+  /** The download IS the program, not an archive: nothing is unpacked, everything else is the same road. */
+  readonly bare?: true;
+  /** The archive is a `.zip` (GitHub's `gh` for a Mac): the one member is taken out in the daemon, no `tar` runs. */
+  readonly zip?: true;
+  /** The SHA-256 (hex) of the program itself, where the plugin pins it too: the unpacked file is judged by it before anything may run it. */
+  readonly programSha256?: string;
+  /**
+   * The only hosts ONE redirect may land on, each compared whole. A release page that hands every download to a file host of its own
+   * (GitHub) needs it; without it any redirect is refused. The size and the SHA-256 decide in the end, wherever the bytes came from.
+   */
+  readonly landsOn?: readonly string[];
 }
 
 /**
@@ -28,20 +40,56 @@ const DOWNLOAD_IDLE_MS = 120_000;
 /** One matching entry prints one line; this only stops a listing that matches a huge folder filling memory. */
 const MAX_LISTING_BYTES = 65_536;
 
+const isRedirect = (response: Response): boolean => response.status >= 300 && response.status < 400;
+
+/** Where a pin lets its one redirect land: https on its own port, no name or password in it, on a host the pin names. */
+function landing(pin: PinnedArchive, response: Response): URL | undefined {
+  const next = URL.parse(response.headers.get('location') ?? '');
+  return next?.protocol === 'https:' &&
+    next.port === '' &&
+    next.username === '' &&
+    next.password === '' &&
+    pin.landsOn?.includes(next.hostname) === true
+    ? next
+    : undefined;
+}
+
 /**
- * GET the pinned URL and nothing else. The port never follows a redirect and a pinned address does not need one, so any
- * 3xx is refused rather than followed to a place no pin names.
+ * GET the pinned URL. The port never follows a redirect, and a 3xx is refused rather than followed to a place no pin names: the one
+ * exception is a pin's own `landsOn`, once. That second address can be a signed one, so no sentence and no error ever carries it.
  */
 async function get(
   kernel: Pick<KernelPorts, 'fetch'>,
   label: string,
-  url: string,
+  pin: PinnedArchive,
   signal: AbortSignal,
 ): Promise<Response> {
-  const response = await kernel.fetch.request(url, { signal });
-  if (response.status >= 300 && response.status < 400)
-    throw new Error(`The ${label} download was redirected away from its pinned address, so it was stopped.`);
-  return response;
+  const first = await kernel.fetch.request(pin.url, { signal }).catch(() => {
+    throw new Error(
+      `${label} could not be downloaded: its server was not reached. Check the connection and try again.`,
+    );
+  });
+  if (!isRedirect(first)) return first;
+  const next = landing(pin, first);
+  await first.body?.cancel().catch(() => undefined);
+  const second =
+    next === undefined
+      ? undefined
+      : await kernel.fetch.request(next, { signal }).catch(() => {
+          throw new Error(`${label} could not be downloaded: the server that holds the file was not reached.`);
+        });
+  if (second !== undefined && !isRedirect(second)) return second;
+  await second?.body?.cancel().catch(() => undefined);
+  throw new Error(`The ${label} download was redirected away from its pinned address, so it was stopped.`);
+}
+
+/** The body as it comes. A line that breaks in the middle is said in our words: the runtime's own are for a programmer. */
+async function* arriving(label: string, body: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
+  try {
+    yield* body;
+  } catch {
+    throw new Error(`${label} could not be installed: the connection broke off during the download. Try again.`);
+  }
 }
 
 /** Web Crypto, not a Node module: this file sits in a contract the browser bundle also reads. */
@@ -71,14 +119,14 @@ async function downloadVerified(
   };
   try {
     watch();
-    const response = await get(kernel, label, pin.url, ended.signal);
+    const response = await get(kernel, label, pin, ended.signal);
     watch();
     if (!response.ok || response.body === null)
       throw new Error(`${label} could not be downloaded (the server said ${response.status}).`);
     const refused = `The ${label} download is not the release this version expects, so it was thrown away.`;
     const bytes = new Uint8Array(pin.bytes);
     let received = 0;
-    for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+    for await (const chunk of arriving(label, response.body as unknown as AsyncIterable<Uint8Array>)) {
       watch();
       if (received + chunk.byteLength > pin.bytes) throw new Error(refused);
       bytes.set(chunk, received);
@@ -223,6 +271,9 @@ async function moveMember(root: FileRoot, held: RootOpenedBytes, to: FencedPath,
 
 type InstallOptions = Parameters<typeof installPinnedArchive>[1];
 
+/** The file name of an archive's member, without its folders. */
+const nameOf = (member: string): string => member.slice(member.lastIndexOf('/') + 1);
+
 /**
  * The unpack that keeps the program OUT of the daemon's memory (400 MB for Claude Code; read back through `tar`'s stdout and
  * collected it made the daemon reach 5 GB): `tar` itself writes the one member, from the verified bytes on its stdin, into a new
@@ -237,8 +288,10 @@ async function installThroughDisk(
   options: InstallOptions,
   archive: Uint8Array,
   size: number,
+  /** The program itself, when no `tar` is needed to get it. */
+  whole: Uint8Array | undefined,
 ): Promise<PinnedArchiveOutcome> {
-  const { label, member, candidate } = options;
+  const { label, member, candidate, pin } = options;
   const refused = { installed: false, sentence: `The ${label} release could not be unpacked.` } as const;
   const diskFull = {
     installed: false,
@@ -252,25 +305,32 @@ async function installThroughDisk(
   running.add(stage);
   try {
     await root.makeDirectory(unpackedAt, { mode: 0o700 });
-    const unpacked = await kernel.spawn.runBytes(
-      'tar',
-      ['-xzf', '-', '-C', unpackedAt, '--no-same-owner', '--no-same-permissions', member],
-      {
-        sealed: true,
-        env: { LC_ALL: 'C' },
-        stdin: archive,
-        timeout: seconds(120),
-        maxStdoutBytes: MAX_TREE_OUTPUT_BYTES,
-        killOnOutputLimit: true,
-      },
-    );
-    if (DISK_FULL.test(unpacked.stderr)) return diskFull;
-    if (unpacked.exitCode !== 0 || unpacked.stdoutTruncated) return refused;
-    held = await root.openBytes(`${unpackedAt}/${member}` as FencedPath);
+    const file = `${unpackedAt}/${whole === undefined ? member : nameOf(member)}` as FencedPath;
+    if (whole !== undefined) await root.writeBytes(file, whole, { mode: 0o600, exclusive: true });
+    else {
+      const unpacked = await kernel.spawn.runBytes(
+        'tar',
+        ['-xzf', '-', '-C', unpackedAt, '--no-same-owner', '--no-same-permissions', member],
+        {
+          sealed: true,
+          env: { LC_ALL: 'C' },
+          stdin: archive,
+          timeout: seconds(120),
+          maxStdoutBytes: MAX_TREE_OUTPUT_BYTES,
+          killOnOutputLimit: true,
+        },
+      );
+      if (DISK_FULL.test(unpacked.stderr)) return diskFull;
+      if (unpacked.exitCode !== 0 || unpacked.stdoutTruncated) return refused;
+    }
+    held = await root.openBytes(file);
     const sha256 = await held?.sha256?.();
     if (held === undefined || sha256 === undefined || (await held.stat()).size !== size) return refused;
+    // A bare program's own sum is the pin's: the file on the disk is judged by it before anything may run it.
+    const expected = pin.bare === true ? pin.sha256 : pin.programSha256;
+    if (expected !== undefined && sha256 !== expected) return refused;
     if (candidate !== undefined) {
-      const checked = `${stage}/checked/${member.slice(member.lastIndexOf('/') + 1)}` as FencedPath;
+      const checked = `${stage}/checked/${nameOf(member)}` as FencedPath;
       await moveMember(root, held, checked, sha256);
       const accepted = await candidate.accept(checked).catch(() => false);
       if (!accepted) return { installed: false, sentence: candidate.refusal };
@@ -288,7 +348,8 @@ async function installThroughDisk(
 }
 
 /**
- * The one way a plugin installs a program from a pinned release archive (`.tar.gz`): download from exactly the pinned URL,
+ * The one way a plugin installs a program from a pinned release archive (`.tar.gz`, a `.zip` where the pin says `zip`, or the program itself where it says
+ * `bare`: then no `tar` runs and the verified bytes are written as that one file, not executable yet): download from exactly the pinned URL,
  * check size and SHA-256 BEFORE anything is written, then the system `tar` reads those VERIFIED bytes on its stdin and writes the
  * one named `member` into a new private folder of the plugin's own `downloads` root ({@link installThroughDisk}). The archive is
  * never written, so nothing unverified is ever read back. The member is moved to `destination` in one atomic step, the only
@@ -327,28 +388,47 @@ export async function installPinnedArchive(
   const { label } = options;
   try {
     const archive = await downloadVerified(kernel, label, options.pin, options.idleMs, options.onBytes);
-    const size = await oneRegularFile(kernel, archive, options.member);
+    // Nothing to unpack with `tar`: the download is the program, or a zip, whose one member is taken out here.
+    const untarred = options.pin.bare === true || options.pin.zip === true;
+    const whole =
+      options.pin.zip === true
+        ? await oneFileOfZip(archive, options.member, MAX_MEMBER_BYTES)
+        : untarred
+          ? archive
+          : undefined;
+    const size = untarred ? whole?.byteLength : await oneRegularFile(kernel, archive, options.member);
     if (size === undefined) return { installed: false, sentence: `The ${label} release could not be unpacked.` };
     const root = kernel.roots.root('downloads');
-    if (takesFiles(root)) return await installThroughDisk(kernel, root, options, archive, size);
-    const unpacked = await kernel.spawn.runBytes('tar', ['-xzOf', '-', options.member], {
-      sealed: true,
-      stdin: archive,
-      timeout: seconds(120),
-      maxStdoutBytes: MAX_MEMBER_BYTES,
-      killOnOutputLimit: true,
-    });
-    if (unpacked.exitCode !== 0 || unpacked.stdoutTruncated || unpacked.stdout.byteLength === 0)
-      return { installed: false, sentence: `The ${label} release could not be unpacked.` };
+    if (takesFiles(root)) return await installThroughDisk(kernel, root, options, archive, size, whole);
+    const program = whole ?? (await unpackToMemory(kernel, archive, options.member));
+    if (program === undefined) return { installed: false, sentence: `The ${label} release could not be unpacked.` };
     const { candidate } = options;
     if (candidate !== undefined) {
-      const accepted = await tryCandidate(kernel, candidate, unpacked.stdout);
+      const accepted = await tryCandidate(kernel, candidate, program);
       if (!accepted) return { installed: false, sentence: candidate.refusal };
     }
-    return await publishMember(kernel, options.destination, unpacked.stdout);
+    return await publishMember(kernel, options.destination, program);
   } catch (error) {
     return { installed: false, sentence: error instanceof Error ? error.message : `${label} could not be installed.` };
   }
+}
+
+/** The older way, for a root without `publishFile`: the one member back through `tar`'s stdout, or `undefined` for any failure. */
+async function unpackToMemory(
+  kernel: Pick<KernelPorts, 'spawn'>,
+  archive: Uint8Array,
+  member: string,
+): Promise<Uint8Array | undefined> {
+  const unpacked = await kernel.spawn.runBytes('tar', ['-xzOf', '-', member], {
+    sealed: true,
+    stdin: archive,
+    timeout: seconds(120),
+    maxStdoutBytes: MAX_MEMBER_BYTES,
+    killOnOutputLimit: true,
+  });
+  return unpacked.exitCode !== 0 || unpacked.stdoutTruncated || unpacked.stdout.byteLength === 0
+    ? undefined
+    : unpacked.stdout;
 }
 
 /** Publishes the verified bytes at the candidate path, asks the plugin about that file, and always removes it again. */

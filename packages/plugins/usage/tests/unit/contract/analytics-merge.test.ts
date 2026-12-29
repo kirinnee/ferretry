@@ -440,6 +440,30 @@ describe('merging analytics answers across machines', () => {
       );
     });
 
+    it('should add the floors of each machine by reason and keep them absent when none has any', () => {
+      // Arrange
+      const zero = Object.fromEntries(MEASURES.map(key => [key, 3])) as Record<AnalyticsMeasureKey, number>;
+      const plain = answer([{ labels: {}, values: zero, status: 'completed' }], [], 'sum');
+      const floored = (costFloors: Record<string, number>): AnalyticsResponse =>
+        AnalyticsResponseSchema.parse({
+          ...plain,
+          results: (plain.kind === 'aggregate' ? plain.results : []).map(row => ({ ...row, costFloors })),
+        });
+
+      // Act
+      const merged = mergeAnalyticsResponses([
+        floored({ long_prompt: 2 }),
+        floored({ long_prompt: 1, price_changed: 4 }),
+        plain,
+      ]);
+      const none = mergeAnalyticsResponses([plain, plain]);
+
+      // Assert
+      const row = merged.kind === 'aggregate' ? merged.results[0]! : undefined;
+      should(row!.costFloors).deepEqual({ long_prompt: 3, price_changed: 4 });
+      should(none.kind === 'aggregate' && none.results[0]!.costFloors).be.undefined();
+    });
+
     it('should leave a complete merged sum without a lower bound', () => {
       // Arrange
       const zero = Object.fromEntries(MEASURES.map(key => [key, 3])) as Record<AnalyticsMeasureKey, number>;
@@ -641,5 +665,47 @@ describe('merging analytics answers across machines', () => {
 
       should(merged.running).deepEqual(counts(2, 1, 0, 1, 0));
     });
+  });
+});
+
+describe('the counts one machine reports and an older one does not', () => {
+  const next = random(7);
+  const left = sessions(next, 2);
+  const right = sessions(next, 2);
+  const withScope = (rows: readonly Session[], extra: object) => {
+    const base = answer(rows, [], 'sum');
+    return { ...base, scope: { ...base.scope, ...extra } } as AnalyticsResponse;
+  };
+  it('keeps a known count above zero (the "at least" and the old-way marks must not vanish)', () => {
+    const merged = mergeAnalyticsResponses([withScope(left, { atLeast: 1, countedOldWay: 2 }), withScope(right, {})]);
+    should(merged.scope).containEql({ atLeast: 1, countedOldWay: 2 });
+    const reversed = mergeAnalyticsResponses([withScope(right, {}), withScope(left, { atLeast: 1, countedOldWay: 2 })]);
+    should(reversed.scope).containEql({ atLeast: 1, countedOldWay: 2 });
+  });
+  it('says unknown only when the count is zero and the other machine is silent, and sums when both report', () => {
+    const merged = mergeAnalyticsResponses([withScope(left, { atLeast: 0, countedOldWay: 0 }), withScope(right, {})]);
+    should(merged.scope).not.have.property('atLeast');
+    should(merged.scope).not.have.property('countedOldWay');
+    const both = mergeAnalyticsResponses([withScope(left, { atLeast: 1 }), withScope(right, { atLeast: 2 })]);
+    should(both.scope).containEql({ atLeast: 3 });
+    // Those that can never be counted again are summed too, or the page would say for ever that they wait.
+    const kept = mergeAnalyticsResponses([
+      withScope(left, { countedOldWay: 2, oldWayKept: 2 }),
+      withScope(right, { countedOldWay: 1, oldWayKept: 1 }),
+    ]);
+    should(kept.scope).containEql({ countedOldWay: 3, oldWayKept: 3 });
+  });
+  it('sums how many rows of the index are not counted again, and says nothing when one machine does not tell', () => {
+    const withIndex = (rows: readonly Session[], extra: object) => {
+      const base = answer(rows, [], 'sum');
+      return { ...base, index: { ...base.index, ...extra } } as AnalyticsResponse;
+    };
+    const both = mergeAnalyticsResponses([
+      withIndex(left, { notCountedAgain: 2 }),
+      withIndex(right, { notCountedAgain: 1 }),
+    ]);
+    should(both.index.notCountedAgain).equal(3);
+    const silent = mergeAnalyticsResponses([withIndex(left, { notCountedAgain: 2 }), answer(right, [], 'sum')]);
+    should(silent.index).not.have.property('notCountedAgain');
   });
 });

@@ -6,7 +6,8 @@
  * itself. Anything that starts `git` or reads or writes a local file is OUT: ferrets clone and push with `git` and the
  * account's SSH key, never through `gh`.
  *
- * So the argv is checked against a strict ALLOW-list of SUBCOMMAND + FLAGS, never a deny-list: a command, subcommand or
+ * So the argv is checked against a strict ALLOW-list of SUBCOMMAND (the one table, `contract/gh-acts.ts`;
+ * for `api` the project fence asks it, `gh-write`, not this file) + FLAGS, never a deny-list: a command, subcommand or
  * flag nobody listed (`auth`, `extension`, `repo clone`, `pr checkout`, anything a later `gh` adds) is refused because it
  * is not named, not because someone remembered it. Formatting flags must never reach the token child: service.run
  * extracts jq for a separately bound child with an empty environment; templates have no safe stdin formatter here.
@@ -20,25 +21,21 @@
  * (`pr merge --delete-branch` may run `git` in an empty scratch folder with an empty HOME).
  */
 import { ApiError } from '@ferretry/kernel/contract';
-import { GIT_ACCOUNT_CODES } from '../../contract/index.ts';
+import {
+  closedRow,
+  damagedWords,
+  GH_ROWS,
+  type GhRules,
+  ghRows,
+  GIT_ACCOUNT_CODES,
+  MAX_GH_ARG_LENGTH,
+  MAX_GH_ARGS,
+} from '../../contract/index.ts';
+import { textsIn } from './gh-flags.ts';
 import { mergeMutation, mergeShaped, SYNC_MERGE } from './merge-shape.ts';
 
-/** Subcommands per command. `api` has none (its own grammar below); `search` takes any one of its kinds. */
-const GH_SUBCOMMANDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  [
-    'pr',
-    new Set(['list', 'view', 'diff', 'checks', 'comment', 'review', 'create', 'edit', 'close', 'reopen', 'merge']),
-  ],
-  ['issue', new Set(['list', 'view', 'create', 'comment', 'edit', 'close', 'reopen'])],
-  ['run', new Set(['list', 'view', 'watch', 'cancel', 'rerun'])],
-  ['workflow', new Set(['list', 'view'])],
-  ['repo', new Set(['view'])],
-  ['release', new Set(['list', 'view'])],
-]);
-const SEARCH_KINDS: ReadonlySet<string> = new Set(['repos', 'issues', 'prs', 'code', 'commits']);
-
-const MAX_ARGS = 64;
-const MAX_ARG_BYTES = 16 * 1024;
+/** One argument of a Linux program holds 128 KiB; a longer one would fail with a sentence nobody understands. */
+const MAX_ARG_BYTES = 128 * 1024 - 1;
 /** Flags that read a local file or directory into a request, or aim the token at another host: refused everywhere. */
 const REFUSED_FLAGS: ReadonlySet<string> = new Set([
   '--hostname',
@@ -189,14 +186,17 @@ function checkApi(args: readonly string[]): void {
     refuse('raw GraphQL mutations are not run as an account; use a repository command');
 }
 
-function checkCommand(command: string, args: readonly string[]): void {
-  const sub = args[1];
-  const allowed = command === 'search' ? SEARCH_KINDS : GH_SUBCOMMANDS.get(command);
-  if (sub === undefined || allowed === undefined || !allowed.has(sub))
-    refuse(`"${command} ${(sub ?? '').slice(0, 40)}" is not run as an account`);
+function checkCommand(command: string, args: readonly string[], rules: GhRules): void {
+  const rows =
+    ghRows(args) ?? refuse(`"${command.slice(0, 40)} ${(args[1] ?? '').slice(0, 40)}" is not run as an account`);
+  const closed = closedRow(rows, rules);
+  if (closed !== undefined) refuse(rules.damaged ? damagedWords(closed) : `"${GH_ROWS[closed].name}" is not open`);
   let repoNext = false;
+  const texts = textsIn(args);
   for (let at = 2; at < args.length; at += 1) {
     const arg = args[at] as string;
+    // A text is somebody's words: it may be a list, or name a path and an address.
+    if (texts.has(at)) continue;
     checkShape(arg);
     const flag = arg.startsWith('--') ? (arg.split('=', 1)[0] as string) : arg;
     // A short flag has no value of its own; `--flag=value` carries one; anything else is a value or a positional.
@@ -211,20 +211,27 @@ function checkCommand(command: string, args: readonly string[]): void {
   if (repoNext) refuse('a repository flag needs a value');
 }
 
-/** Throws a 403 unless every part of `args` is something a run as an account may do. */
-export function checkGhArgs(args: readonly string[]): void {
-  if (args.length === 0 || args.length > MAX_ARGS) refuse('wrong number of arguments');
+/**
+ * Throws a 403 unless every part of `args` is something a run as an account may do. `rules` are the person's choices for ferrets; they bind
+ * a ferret (`ferret`) and, for every other caller, only the start values apply to a command and none to `gh api` (as before).
+ */
+export function checkGhArgs(args: readonly string[], rules: GhRules, ferret: boolean): void {
+  if (args.length === 0 || args.length > MAX_GH_ARGS) refuse('wrong number of arguments');
   for (const arg of args)
-    if (arg.length > MAX_ARG_BYTES || arg.includes('\0')) refuse('an argument is too long or has a NUL');
+    if (arg.length > MAX_GH_ARG_LENGTH || new TextEncoder().encode(arg).length > MAX_ARG_BYTES || arg.includes('\0'))
+      refuse('an argument is too long or has a NUL');
   for (const arg of args) if (REFUSED_HOSTS.test(arg)) refuse('a host the token is not sent to');
   const command = args[0] as string;
   if (command === 'api') {
     checkApi(args);
+    // The seam is the authority, so it asks the rows for `gh api` too (a ferret's; the person's own `fy gh api` is as it was). A GraphQL
+    // text needs every row that looks, so one closed looking row closes it.
+    const rows = ferret ? ghRows(args) : undefined;
+    const closed = rows === undefined ? undefined : closedRow(rows, rules);
+    if (closed !== undefined) refuse(rules.damaged ? damagedWords(closed) : `"${GH_ROWS[closed].name}" is not open`);
     return;
   }
-  if (command !== 'search' && !GH_SUBCOMMANDS.has(command))
-    refuse(`"${command.slice(0, 40)}" is not a command Ferretry runs as an account`);
-  checkCommand(command, args);
+  checkCommand(command, args, rules);
 }
 
 /** Every shape a GitHub token has, wherever it is printed: `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` and `github_pat_`. */

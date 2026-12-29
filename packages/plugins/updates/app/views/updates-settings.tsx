@@ -8,6 +8,7 @@ import {
   Badge,
   type BuildStanding,
   Button,
+  daemonOfClient,
   SettingGroup,
   SettingRow,
   SettingSwitch,
@@ -18,9 +19,10 @@ import {
   useUpdateDoor,
   viewerTime,
 } from '@ferretry/app';
-import { Loading } from '@ferretry/app/ui';
+import { Loading, WaitsForYourOk } from '@ferretry/app/ui';
 import type { AppComponent, PluginClient, SettingsProps } from '@ferretry/kernel/manifest';
-import { useEffect, useState } from 'react';
+import { RESTART_AND_FERRETS } from '@ferretry/std';
+import { type ReactNode, useEffect, useState } from 'react';
 import {
   type DaemonUpdateSettingsHeld,
   type DaemonUpdateView,
@@ -38,6 +40,7 @@ import {
   updateRequest,
 } from '../lib/behind.ts';
 import { pollUpdateStatus } from '../lib/poll-status.ts';
+import { OlderCopies } from './older-copies.tsx';
 
 export const createSettings = (client: PluginClient): AppComponent<SettingsProps> =>
   function UpdatesSettings() {
@@ -86,7 +89,7 @@ export const createSettings = (client: PluginClient): AppComponent<SettingsProps
         );
         if ('held' in answer) {
           setView(DaemonUpdateViewSchema.parse(answer.view));
-          setNote(`Waiting for your confirmation: ${answer.held.join('; ')}.`);
+          // What waits is decided in the Requests window: the line under the page opens it; nothing is said as done.
         } else setView(DaemonUpdateViewSchema.parse(answer));
       } catch (cause) {
         setNote(cause instanceof Error ? cause.message : 'The setting could not be changed.');
@@ -95,16 +98,20 @@ export const createSettings = (client: PluginClient): AppComponent<SettingsProps
 
     if (view === null) return <UpdatesWaiting door={door} readError={readError} />;
     return (
-      <UpdatesView
-        view={view}
-        appVersion={appVersion}
-        standing={standing}
-        door={door}
-        note={note}
-        readError={readError}
-        onStart={(target, when) => void start(target, when)}
-        onAutoInstall={next => void setAutoInstall(next)}
-      />
+      <>
+        <UpdatesView
+          view={view}
+          appVersion={appVersion}
+          standing={standing}
+          door={door}
+          note={note}
+          readError={readError}
+          copies={view.previewBehind === undefined ? null : <OlderCopies client={client} />}
+          onStart={(target, when) => void start(target, when)}
+          onAutoInstall={next => void setAutoInstall(next)}
+        />
+        <WaitsForYourOk daemon={daemonOfClient(client)} file="updates.yaml" />
+      </>
     );
   };
 
@@ -160,6 +167,8 @@ export interface UpdatesViewProps {
   readonly door?: UpdateDoorHold | undefined;
   readonly note: string | null;
   readonly readError: string | null;
+  /** The row of the copies the updates left; only an install that follows the preview makes them. */
+  readonly copies?: ReactNode;
   readonly onStart: (target: string, when: 'now' | 'when-idle') => void;
   readonly onAutoInstall: (next: boolean) => void;
 }
@@ -191,6 +200,7 @@ export function UpdatesView({
   door,
   note,
   readError,
+  copies,
   onStart,
   onAutoInstall,
 }: UpdatesViewProps) {
@@ -216,7 +226,8 @@ export function UpdatesView({
           hint={headlineSentence(view)}
           control={() => <Badge tone={badge.tone}>{badge.text}</Badge>}
         />
-        {preview ? null : (
+        {/* Never checked: the badge and the sentence above already say so; "Unknown" and "Last checked: Not checked yet" would say it twice more. */}
+        {preview || view.check.state === 'never' ? null : (
           <SettingRow
             name="Newest release"
             hint={`Last checked: ${lastCheckedWords(view)}`}
@@ -244,11 +255,7 @@ export function UpdatesView({
         {offer.kind === 'update' ? (
           <SettingRow
             name={`Update to ${offer.target}`}
-            hint={
-              offer.midTurn > 0
-                ? `${offer.midTurn} mid-turn now; they keep running through the restart.`
-                : 'Running ferrets keep running through the restart.'
-            }
+            hint={offer.midTurn > 0 ? `${offer.midTurn} mid-turn now. ${RESTART_AND_FERRETS}` : RESTART_AND_FERRETS}
             wide
             control={() => (
               <span className="flex min-w-0 max-w-full flex-wrap gap-2 max-md:[&>button]:w-full [&>button]:h-auto [&>button]:max-w-full [&>button]:whitespace-normal">
@@ -273,6 +280,7 @@ export function UpdatesView({
           </SettingRow>
         ) : null}
         {view.job?.state === 'finished' ? <SettingRow name="Last update" hint={view.job.report.message} /> : null}
+        {copies}
       </SettingGroup>
       <SettingGroup label="This app">
         <SettingRow

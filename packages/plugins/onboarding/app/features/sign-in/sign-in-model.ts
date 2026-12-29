@@ -9,6 +9,8 @@
  *   - machine        a tool whose OWN CLI holds the machine's sign-in (`signIn: 'machine'`, Antigravity): Ferretry holds no credential and
  *                    cannot read whether it is signed in, so the row only offers **Sign in**, which shows the command to run in a
  *                    terminal. It is on the page but never holds Next.
+ *   - own            a tool whose own plugin signs in from the app and that takes a key too (`ownSignIn`, Kiro) is `ready` or `needs-sign-in` like
+ *                    Claude Code and Codex: its program says yes or no, or a key login of it works.
  *   - missing        a ticked tool that is NOT on this machine (its install failed, is still running, was passed over, or its fact is still
  *                    unread): the row draws that tool's install card, so the setup never goes on without a word. It holds Next until the tool is
  *                    here. A tool with its own sign-in flow (Claude Code, Codex) shows the card inside its own sign-in instead.
@@ -64,21 +66,29 @@ const isMachineSignIn = (tool: HarnessView): boolean => tool.signIn === 'machine
 const isMissingTool = (tool: HarnessView): boolean =>
   !isBuiltin(tool) && !SIGN_IN_TOOLS.includes(tool.key) && tool.install?.found !== true;
 
+/** A tool on this machine that takes a login (a key, an endpoint) of its own and has no sign-in flow here: OpenCode, and any tool a plugin adds. */
+const takesAKey = (tool: HarnessView): boolean => tool.install?.found === true && (tool.accepts?.length ?? 0) > 0;
+
 const hasRow = (tool: HarnessView): boolean =>
-  SIGN_IN_TOOLS.includes(tool.key) || isMachineSignIn(tool) || isOffered(tool) || isMissingTool(tool);
+  SIGN_IN_TOOLS.includes(tool.key) ||
+  isMachineSignIn(tool) ||
+  tool.ownSignIn === true ||
+  isOffered(tool) ||
+  isMissingTool(tool) ||
+  takesAKey(tool);
 
 /** Whether the page will have a sign-in row for the tool once it is on this machine: only then may the page before it say "signs in next". */
-export const signsInHere = (tool: Pick<HarnessView, 'key' | 'signIn'>): boolean =>
-  SIGN_IN_TOOLS.includes(tool.key) || tool.signIn === 'machine';
+export const signsInHere = (tool: Pick<HarnessView, 'key' | 'signIn' | 'ownSignIn'>): boolean =>
+  SIGN_IN_TOOLS.includes(tool.key) || tool.signIn === 'machine' || tool.ownSignIn === true;
 
 /** The two ways a row offers when it is not ready. */
 export type Way = 'sign-in' | 'key';
 
 type RowState =
-  | { readonly kind: 'ready'; readonly words: string }
+  | { readonly kind: 'ready'; readonly words: string; readonly seenOnly?: true }
   | { readonly kind: 'checking' }
   | { readonly kind: 'needs-sign-in'; readonly words: string }
-  | { readonly kind: 'machine'; readonly words: string }
+  | { readonly kind: 'machine'; readonly words: string; readonly seen?: 'no' }
   | { readonly kind: 'missing'; readonly words: string }
   | { readonly kind: 'fixed'; readonly words: string };
 
@@ -92,6 +102,8 @@ export interface SignInRow {
   readonly refusal?: string;
   /** The tool takes only a key, proxy or endpoint (the built-in Ferretry agent): the row never offers a subscription **Sign in**. */
   readonly keysOnly?: true;
+  /** The tool's own plugin signs in: the row opens that plugin's `sign-in` panel. */
+  readonly ownSignIn?: true;
   /** The tool is not on this computer yet (its card installs it): its sign-in cannot wait, so the page's line never names it. */
   readonly notHere?: true;
 }
@@ -115,10 +127,27 @@ const readyWords = (login: LoginView, label: string): string => {
 
 /** One tool's row: the first login that works wins, then one still being checked, then one that can be signed in. */
 export function rowOf(
-  tool: Pick<HarnessView, 'key' | 'label' | 'signIn' | 'accepts'>,
+  tool: Pick<HarnessView, 'key' | 'label' | 'signIn' | 'accepts' | 'signedIn' | 'ownSignIn'>,
   list: LoginList,
   keys: readonly string[] = [tool.key],
 ): SignInRow {
+  // Its program was asked and answered by its exit code, so a "yes" counts like a login that works; anything else opens its panel.
+  if (tool.ownSignIn === true && tool.signIn === 'machine')
+    return {
+      key: tool.key,
+      label: tool.label,
+      ownSignIn: true,
+      state:
+        tool.signedIn === 'yes'
+          ? { kind: 'ready', words: 'Signed in on this computer' }
+          : { kind: 'needs-sign-in', words: loginWayOf(tool).words },
+    };
+  if (tool.signIn === 'machine' && tool.signedIn === 'yes')
+    return {
+      key: tool.key,
+      label: tool.label,
+      state: { kind: 'ready', words: 'Signed in on this computer', seenOnly: true },
+    };
   if (tool.signIn === 'machine')
     return {
       key: tool.key,
@@ -126,9 +155,10 @@ export function rowOf(
       state: {
         kind: 'machine',
         words: `${tool.label} signs in with its own CLI on this machine. Ferretry stores nothing.`,
+        ...(tool.signedIn === 'no' ? { seen: 'no' as const } : {}),
       },
     };
-  const way = loginWayOf({ accepts: tool.accepts }).words;
+  const way = loginWayOf({ accepts: tool.accepts, ownSignIn: tool.ownSignIn }).words;
   const mine = list.logins.filter(login => drives(login, keys));
   const live = mine.filter(enabled);
   const ready = live.find(works);
@@ -147,6 +177,7 @@ export function rowOf(
     label: tool.label,
     state,
     ...(login === undefined ? {} : { loginId: login.id }),
+    ...(tool.ownSignIn === true ? { ownSignIn: true as const } : {}),
   };
 }
 
@@ -204,7 +235,12 @@ export function rowsOf(
   return shown.flatMap((tool, place) => {
     if (isMissingTool(tool)) return [missingRowOf(tool)];
     if (!isBuiltin(tool)) {
-      const row = rowOf(tool, list);
+      const plain = rowOf(tool, list);
+      // A tool with no sign-in of its own here that takes a key only (OpenCode): the row offers the key, never a subscription Sign in.
+      const row =
+        !SIGN_IN_TOOLS.includes(tool.key) && tool.signIn !== 'machine' && tool.ownSignIn !== true && takesKeysOnly(tool)
+          ? { ...plain, keysOnly: true as const }
+          : plain;
       return [tool.install?.found === true ? row : { ...row, notHere: true as const }];
     }
     return shown.findIndex(isBuiltin) === place ? [builtinRowOf(builtin, list)] : [];
@@ -215,10 +251,12 @@ export function rowsOf(
 export const needsLogin = (row: SignInRow): boolean => row.state.kind !== 'ready';
 
 /** Whether the page has nothing to ask: no ticked tool, or every one of them already works. */
-export const nothingToAsk = (rows: readonly SignInRow[]): boolean => !rows.some(needsLogin);
+export const nothingToAsk = (rows: readonly SignInRow[]): boolean =>
+  !rows.some(needsLogin) && !rows.some(row => row.state.kind === 'ready' && row.state.seenOnly === true);
 
 /** A row that COUNTS toward Next: a login Ferretry can read. A machine sign-in cannot be read, so it never counts (it never holds Next). */
-const counts = (row: SignInRow): boolean => row.state.kind !== 'machine';
+const counts = (row: SignInRow): boolean =>
+  row.state.kind !== 'machine' && !(row.state.kind === 'ready' && row.state.seenOnly === true);
 
 /** Next is DARK only while no ticked tool that counts has a login that works: one ready tool is enough, the others can be signed in later in Settings. */
 export const nextIsDark = (rows: readonly SignInRow[]): boolean => {
@@ -247,7 +285,15 @@ export const missingLine = (rows: readonly SignInRow[]): string => {
   const open = rows.filter(
     row => needsLogin(row) && row.notHere !== true && row.state.kind !== 'missing' && row.state.kind !== 'checking',
   );
-  return open.length === 0 ? '' : `${namesOf(open)} can wait.`;
+  // A tool whose sign-in cannot be seen is not "open": it may well be signed in. Only one seen to be signed out can wait.
+  const unseen = open.filter(row => row.state.kind === 'machine' && row.state.seen !== 'no');
+  const waiting = open.filter(row => !unseen.includes(row));
+  return [
+    waiting.length === 0 ? '' : `${namesOf(waiting)} can wait.`,
+    ...unseen.map(row => `Ferretry cannot see whether ${row.label} is signed in.`),
+  ]
+    .filter(line => line !== '')
+    .join(' ');
 };
 
 const namesOf = (held: readonly SignInRow[]): string => {

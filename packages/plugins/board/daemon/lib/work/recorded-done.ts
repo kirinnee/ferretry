@@ -18,6 +18,7 @@ import { type TaskContext, withEvent } from '../board/task-actions.ts';
 import { waitingOn } from './dependencies.ts';
 import type { WorkHost } from './stage-service.ts';
 import { quickDoneRecorded, quickFinish, quickRecordDone } from './quick-path.ts';
+import { backAtWork } from './slot-wait.ts';
 
 /** What the finishing of a quick task's done needs of its write: the clock and the actor, as the board's own events take them. */
 type DoneContext = Pick<TaskContext, 'now' | 'actor' | 'index'>;
@@ -94,10 +95,11 @@ export class RecordedDones {
       await this.host.settlePending(follow);
       return await this.host.write<Task | null>(
         id,
-        async current => {
-          before = current;
-          if (current === undefined || (await isArchivedBoard(this.ports.archived, current.projectId)))
+        async stored => {
+          before = stored;
+          if (stored === undefined || (await isArchivedBoard(this.ports.archived, stored.projectId)))
             return { task: null, result: null };
+          const current = backAtWork(stored);
           // Nobody else has looked at it: the owner is asked, and only his answer ends it.
           if ((await this.ports.unseen?.(current)) === true) return { task: null, result: null };
           const now = this.ports.clock.now();
@@ -113,8 +115,8 @@ export class RecordedDones {
               { type: 'staged', from: step.from, to: step.to, reason: told ?? step.reason, lane: step.lane },
               { now, actor: { kind: 'daemon' } },
             );
-          const stored = requireValidTask(next);
-          return { task: stored, result: stored };
+          const ended = requireValidTask(next);
+          return { task: ended, result: ended };
         },
         undefined,
         { archived: 'maintain' },

@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'bun:test';
+import { getForegroundPinScope, quoteBoxInFront } from '@ferretry/app';
 import type { PanelProps } from '@ferretry/kernel/manifest';
-import { ensureDom, mount, type Mounted, runAsync } from '@ferretry/app/testing';
+import { ensureDom, mount, type Mounted, runAsync, WithSlotPanels } from '@ferretry/app/testing';
 import {
   AgendaConversationPanel,
   isAgendaConversationProps,
 } from '../../../../app/slots/agenda-conversation-panel.tsx';
 import { ConversationClientProvider } from '../../../../app/client.ts';
+import { CONVERSATION_RESTING_SLOT } from '../../../../contract/index.ts';
 import { fakeClient } from '../../../support/app/fake-client.ts';
 import { ferretSummary } from '../../../support/app/ferret-view.ts';
 
@@ -51,6 +53,14 @@ describe('the open ask’s conversation (slot agenda.conversation)', () => {
     await mounted.unmount();
   });
 
+  test('the box in front is the item’s own, so words quoted there never land in the chat it covers', async () => {
+    const { mounted } = await open({ ferret: 'f1', ask: 'A3' });
+    expect(getForegroundPinScope()).toEqual({ daemonId: 'alpha', ferretId: 'f1', item: 'A3' });
+    expect(quoteBoxInFront('alpha')).toEqual({ daemonId: 'alpha', ferretId: 'f1', item: 'A3' });
+    await mounted.unmount();
+    expect(getForegroundPinScope()).toBeNull();
+  });
+
   test('hands the form card’s Send on to the chat, which answers the form with it', async () => {
     let answered = 0;
     const { mounted } = await open({ ferret: 'f1', ask: 'A3', answerForm: () => (answered += 1), formChanges: 2 });
@@ -59,16 +69,30 @@ describe('the open ask’s conversation (slot agenda.conversation)', () => {
     await mounted.unmount();
   });
 
-  test('hands on who gets an answer, for the line above the shut box of a stopped one', async () => {
-    for (const [answersGoTo, line] of [
-      ['ferret', 'Your answer above starts it again'],
-      ['plugin', 'is stopped. To write to it'],
-      [undefined, 'so it takes no messages now'],
-    ] as const) {
-      const { mounted } = await open({ ferret: 'f1', ask: 'A3', answersGoTo }, { state: 'stopped' });
-      expect(mounted.container.querySelector('[data-ask-ferret-ended]')?.textContent).toContain(line);
-      await mounted.unmount();
-    }
+  test('the box of a stopped ferret’s item is open, and the line over it says what Send does', async () => {
+    const { mounted } = await open({ ferret: 'f1', ask: 'A3', answersGoTo: 'ferret' }, { state: 'stopped' });
+    expect(mounted.container.querySelector('[data-ask-ferret-ended]')?.textContent).toContain('starts it again');
+    expect(mounted.container.querySelector('textarea:disabled')).toBeNull();
+    await mounted.unmount();
+  });
+
+  test('the tasks of the item, and that it is a yes, reach what is said over the box of a stopped ferret', async () => {
+    const lent: Record<string, unknown>[] = [];
+    const says = (props: Record<string, unknown>) => {
+      lent.push(props);
+      return <p data-test-resting="">{String(props['tasks'])}</p>;
+    };
+    const mounted = await mount(
+      <WithSlotPanels slots={{ [CONVERSATION_RESTING_SLOT]: [{ plugin: 'board', id: 'who-has-it', view: says }] }}>
+        <ConversationClientProvider client={daemon({ state: 'stopped' })}>
+          <AgendaConversationPanel {...({ ferret: 'f1', ask: 'A3', tasks: ['F3', 'F4'], yes: true } as PanelProps)} />
+        </ConversationClientProvider>
+      </WithSlotPanels>,
+    );
+    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 50)));
+    expect(mounted.container.querySelector('[data-test-resting]')?.textContent).toBe('F3,F4');
+    expect(lent.at(-1)).toMatchObject({ subject: 'f1', tasks: ['F3', 'F4'], yes: true });
+    await mounted.unmount();
   });
 
   test('draws the conversation embedded: not the whole ferret page', async () => {

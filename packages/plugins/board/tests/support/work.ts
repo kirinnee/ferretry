@@ -20,7 +20,8 @@ import {
 } from '../../daemon/lib/work/spec-service.ts';
 import { ProveService } from '../../daemon/lib/work/prove-service.ts';
 import { RoundOutcomeService } from '../../daemon/lib/work/round-outcome-service.ts';
-import { WorkService } from '../../daemon/lib/work/stage-service.ts';
+import { AnswerService } from '../../daemon/lib/work/answer-service.ts';
+import { type WorkPorts, WorkService } from '../../daemon/lib/work/stage-service.ts';
 import { boardTask, MemoryBoardStore, NOW, world } from './board.ts';
 import type { MemoryLoopDecisions } from './loop-decisions.ts';
 import { MemoryReviewMarks } from './review-marks.ts';
@@ -43,6 +44,12 @@ export const TOPIC = { ferret: 'lead', id: 'A7' } as const;
 export const workWorld = (
   tasks: readonly Task[] = [],
   options: {
+    /** The open topics of the ferret that calls (`--topic`); absent: none can be named. */
+    readonly threads?: WorkPorts['threads'];
+    /** Whether the owner named a topic the ferret did not raise; absent: only its own can be named. */
+    readonly olderTopics?: WorkPorts['olderTopics'];
+    /** The untriaged tasks of ferrets are parts of a triaged one (`asParts`), so they may begin. */
+    readonly parts?: true;
     readonly helpers?: HelperDirectory;
     readonly moving?: BoardServiceDependencies['moving'];
     /** The archived boards (name of an archived project's board, else `undefined`): the board and Work both ask it. */
@@ -65,6 +72,8 @@ export const workWorld = (
     readonly startRefused?: (task: Task, holder: string, sentence: string) => Promise<void>;
     /** Rounds are in use (Loops is on): a make spec they cannot read is refused when it is written. `false`: Loops is off. Absent: nobody says. */
     readonly roundsInUse?: boolean;
+    /** Loops is on: a loop could be started on the task later. */
+    readonly loopsOn?: boolean;
     /** The GitHub repository of the task's project when rounds are in use (default one); `null`: the project names none. */
     readonly repository?: string | null;
     /** What is asked before a move is written (the wiring's `beforeMove`); absent: nothing. */
@@ -73,7 +82,7 @@ export const workWorld = (
     readonly hisPress?: SpecEffects['hisPress'];
     /** What he wrote beside it, as the tiny check looks it up. */
     readonly beside?: (task: Task, since?: string) => Promise<string | undefined>;
-    /** Loop or no loop (`loops.json`) in memory; absent: no such question is asked (every older test). */
+    /** Loop or no loop as an older build kept it (`loops.json`), in memory. */
     readonly loops?: MemoryLoopDecisions;
     /** The owner is answering the open plan item just now, so it cannot be taken back. */
     readonly answeringNow?: true;
@@ -87,9 +96,12 @@ export const workWorld = (
     readonly course?: Pick<CourseRead, 'hold'>;
     /** Loops is switched off, so no rounds can run; absent: it is live. */
     readonly loopsOff?: true;
+    /** What the design of a task holds back (`design-world.ts`); absent: no designs. */
+    readonly designGo?: WorkPorts['designGo'];
+    readonly designUnsettled?: SpecEffects['designUnsettled'];
   } = {},
 ) => {
-  const store = new MemoryBoardStore(tasks);
+  const store = options.parts === true ? MemoryBoardStore.ofParts(tasks) : new MemoryBoardStore(tasks);
   const ports = world({ store });
   const board = new BoardService({
     ...ports,
@@ -99,7 +111,6 @@ export const workWorld = (
   });
   const reviews = new MemoryReviewMarks();
   const roundRuns = new RoundRuns(() => options.loopsOff !== true);
-  const loopNotes: string[] = [];
   /** The lines said on the tasks that waited on one that went back. */
   const waitingNotes: { task: TaskId; text: string }[] = [];
   const warned: string[] = [];
@@ -121,16 +132,14 @@ export const workWorld = (
       waitingNotes.push({ task, text });
     },
     warn: (message: string) => void warned.push(message),
+    ...(options.designGo === undefined ? {} : { designGo: options.designGo }),
     ...(options.beside === undefined ? {} : { beside: options.beside }),
-    ...(options.loops === undefined
-      ? {}
-      : {
-          loops: options.loops,
-          loopNote: async (_task: TaskId, text: string) => {
-            loopNotes.push(text);
-          },
-        }),
+    ...(options.threads === undefined ? {} : { threads: options.threads }),
+    ...(options.olderTopics === undefined ? {} : { olderTopics: options.olderTopics }),
+    ...(options.loops === undefined ? {} : { loops: options.loops }),
   };
+  const marked: { task: TaskId; runs: boolean }[] = [];
+  Object.assign(workPorts, { markLoop: async (task: TaskId, runs: boolean) => void marked.push({ task, runs }) });
   const prove = new ProveService(workPorts, board);
   const rounds = new RoundOutcomeService(workPorts, board);
   // The asks a spec raises are only recorded: what the owner answers is the wiring's, tested there.
@@ -229,40 +238,41 @@ export const workWorld = (
   };
   const spec = new SpecService(workPorts, board, topics, asks, {
     ...(options.pause === undefined ? {} : { pause: options.pause }),
-    ...(options.roundsInUse !== undefined
+    ...(options.roundsInUse !== undefined || options.loopsOn !== undefined
       ? {
           rounds: {
             inUse: () => options.roundsInUse === true,
+            readable: () => options.loopsOn === true,
             repositoryOf: async () => options.repository ?? (options.repository === null ? null : 'pebble/garden'),
           },
         }
       : {}),
     ...(options.hisPress === undefined ? {} : { hisPress: options.hisPress }),
+    ...(options.designUnsettled === undefined ? {} : { designUnsettled: options.designUnsettled }),
   });
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
-  const work = new WorkService(
-    workPorts,
-    board,
-    options.startRefused,
-    options.beforeMove,
-    (id, caller, write) => spec.turnLoop(id, caller, write),
-    {
-      leaving: (task, caller) => spec.leaving(task, caller),
-      arrived: (id, caller) => spec.arrived(id, caller),
-    },
-  );
+  const work = new WorkService(workPorts, board, options.startRefused, options.beforeMove, {
+    leaving: (task, caller) => spec.leaving(task, caller),
+    arrived: (id, caller) => spec.arrived(id, caller),
+  });
+  /** What a ferret was told when its tiny task turned out not to be tiny. */
+  const notTiny: string[] = [];
+  const answers = new AnswerService(workPorts, board, work, async (_task, sentence) => void notTiny.push(sentence));
   return {
     store,
     ports,
+    workPorts,
     board,
     work,
+    answers,
+    notTiny,
     prove,
     rounds,
     spec,
     raised,
     reviews,
     roundRuns,
-    loopNotes,
+    marked,
     waitingNotes,
     warned,
   };

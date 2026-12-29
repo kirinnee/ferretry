@@ -206,6 +206,8 @@ function paneShowsLiveStatus(pane: string): boolean {
 
 /** A rule drawn flush left, the way Claude draws the rules above and below its composer. */
 const FLUSH_RULE = /^[─━]{3,}/u;
+/** The rule above Claude's composer when the session's name fills it from the left (` [2 messages, oldest first … ─`): it still ends as a rule. */
+const NAMED_RULE = /[─━]\s*$/u;
 /** Claude's prompt row: its glyph in the first column. */
 const CLAUDE_PROMPT_ROW = /^[❯>](?:[\s ].*)?$/u;
 /** Codex's prompt row: its glyph in the first column. */
@@ -249,9 +251,13 @@ function composerTop(lines: readonly string[]): number {
       if (above.trim() !== '' && !DRAFT_CONTINUATION.test(above)) return 0;
       row -= 1;
     }
-    return row > 0 && CLAUDE_PROMPT_ROW.test(lines[row] as string) && FLUSH_RULE.test(lines[row - 1] as string)
-      ? row - 1
-      : 0;
+    if (row === 0 || !CLAUDE_PROMPT_ROW.test(lines[row] as string)) return 0;
+    const above = lines[row - 1] as string;
+    // A name may leave no rule at the row's start; then the plain rule under the box has to prove it.
+    const ruled =
+      FLUSH_RULE.test(above) ||
+      (NAMED_RULE.test(above) && lines.slice(row + 1, bottom + 1).some(below => FLUSH_RULE.test(below)));
+    return ruled ? row - 1 : 0;
   }
   return 0;
 }
@@ -459,13 +465,24 @@ export function paneShowsStartupWait(pane: string): boolean {
   return CODEX_STARTUP_WAIT.test((lines.at(-1) ?? '').toLowerCase());
 }
 
+/**
+ * The rows a start-up modal's words are read from: the live region, for above a proven composer the same words are the conversation (an
+ * agent writing "sign in" or "log in" held its idle pane "not ready" for hours in v4). Beside Claude's box, a rule above it and one
+ * below, only what TOUCHES it from above: the rule carries the session's name, the box what was typed, the status line under it a folder or a title, all of them
+ * somebody's own words.
+ */
+function startupRows(lines: readonly string[]): string {
+  const top = composerTop(lines);
+  // Row 0 is also what an unproven composer answers, and then the whole frame is read.
+  const claude =
+    top > 0 && CLAUDE_PROMPT_ROW.test(lines[top + 1] ?? '') && lines.slice(top + 2).some(row => FLUSH_RULE.test(row));
+  return lines.slice(liveRegionStart(lines), claude ? top : undefined).join('\n');
+}
+
 /** Whether the pane is working, parked, or on a modal: it shows no idle composer however it is drawn. */
 function paneIsBusyOrBlocked(pane: string): boolean {
-  // A modal replaces the composer, so it is read from the live region: above a proven composer the same words are
-  // the conversation (an agent writing "sign in" or "log in" held its idle pane "not ready" for hours in v4).
-  const lines = pane.replaceAll('\r\n', '\n').split('\n');
-  const live = lines.slice(liveRegionStart(lines)).join('\n').toLowerCase();
-  if (STARTUP_BLOCKERS.some(marker => live.includes(marker)) || paneShowsActiveWork(pane)) return true;
+  const startup = startupRows(pane.replaceAll('\r\n', '\n').split('\n')).toLowerCase();
+  if (STARTUP_BLOCKERS.some(marker => startup.includes(marker)) || paneShowsActiveWork(pane)) return true;
   // A parked submission is drawn in the composer, and the composer is not idle until Codex sends it.
   if (paneShowsStartupWait(pane)) return true;
   // A permission prompt's cursor row reads as a prompt line, and a message typed into it picks a row.

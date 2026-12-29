@@ -105,6 +105,13 @@ export interface KindTogether {
   readonly of: number;
   /** Every counted login reported a week limit in one unit, so the number is weighed by plan size. */
   readonly weighed: boolean;
+  /**
+   * The five hours stop the whole kind NOW: every login that counts has its five hours empty and says when they are back.
+   * `until` is the first time one is back ("1:20 PM"); the week is NOT made smaller by it.
+   */
+  readonly fiveStop?: { readonly until: string; readonly logins: number };
+  /** How the number is made, when there is something to say (several logins counted and their plans differ or are not known). */
+  readonly how?: HowMade;
   readonly members: readonly Counted[];
   readonly leftOut: readonly LeftOut[];
   /**
@@ -146,6 +153,8 @@ export interface StatusRow {
   readonly five?: number;
   /** "fresh again Thu 3:00 PM". */
   readonly resets?: string;
+  /** When its week is full again, as an instant: what the credits say comes back and when. Only a login that counts. */
+  readonly weekResetsAt?: number;
   /** "fresh again 4:10 PM": when the five hours are full again, where that is known. */
   readonly fiveResets?: string;
   /** Why it does not count, in words ("signed out", "does not tell us"). */
@@ -206,6 +215,65 @@ const freshWords = (at: number, now: number, zone: string | undefined): string =
   const when = today ? quotaWhen(at, now, zone, 'short').replace(/^\S+ /u, '') : quotaWhen(at, now, zone, 'short');
   return `fresh again ${when.replace(/ (AM|PM)$/u, '\u00a0$1')}`;
 };
+
+/**
+ * How big each Claude plan is next to Pro: Pro 1, Max 5, Ultra 10 (the week is what is weighed). SOURCES, read on the maker's own
+ * pages on 27 Dec 2026 (the help pages show no date of their own; the changelog is dated 30 Oct 2026):
+ *   - Max: https://support.claude.com/en/articles/11049741 "The Max plan includes five times the Pro plan's usage every five hours
+ *     and every week." (also https://claude.com/changelog/ultra-plan: "The Max plan includes five times Pro's usage.")
+ *   - Ultra, called "Max 20x" until 30 Oct 2026: https://support.claude.com/en/articles/17728952 "The Ultra plan includes 10 times the
+ *     Pro plan's usage every week." and https://claude.com/changelog/ultra-plan (title "The Max 20x plan is now called Ultra"):
+ *     "Ultra ... includes 10 times the Pro plan's usage every week, and has no five-hour limit for verified accounts." So Ultra is 10, NOT 20.
+ * No source for a number = no weighing by it: a plan we cannot place counts the logins as equal (`howMade`). When the maker changes a
+ * size, change it here and the date above. Codex has no table: OpenAI gives only an order (help.openai.com/en/articles/9793128).
+ * Source of the Max and Ultra sizes: support.claude.com pages above, read 28 Dec 2026: Max 5x and Ultra 10x of Pro every week.
+ */
+export const CLAUDE_PLAN_SIZES: Readonly<Record<string, number>> = { pro: 1, max: 5, ultra: 10 };
+/**
+ * What a person reads for a Codex plan word: Codex's own names for its three Pro plans (openai/codex, codex-rs/tui/src/subscription.rs,
+ * read 28 Dec 2026: `prolite` is Pro 100, `pro` is Pro 200, `promax` is Pro 500). Any other word is shown capitalised as it is read.
+ */
+const CODEX_PRO_NAMES: Readonly<Record<string, string>> = { prolite: 'Pro 100', pro: 'Pro 200', promax: 'Pro 500' };
+/** The plan as a person reads it: a Claude plan word capitalised; a Codex word by Codex's own name for it. */
+const planNameOf = (kindId: string, planType: string): string => {
+  const word = planType.toLowerCase();
+  const named = kindId === 'chatgpt' && Object.hasOwn(CODEX_PRO_NAMES, word) ? CODEX_PRO_NAMES[word] : undefined;
+  return named ?? `${planType.charAt(0).toUpperCase()}${planType.slice(1)}`;
+};
+/** The size of a Claude plan word, or `undefined` for a word that is not one of ours (never a lookup through the prototype). */
+const planSizeOf = (planType: string | undefined): number | undefined =>
+  planType !== undefined && Object.hasOwn(CLAUDE_PLAN_SIZES, planType) ? CLAUDE_PLAN_SIZES[planType] : undefined;
+/**
+ * How big a Codex plan is, in the unit OpenAI itself uses: 1 = one week of PLUS. SOURCE: https://learn.chatgpt.com/docs/pricing
+ * names three Pro plans (100, 200 and 500 dollars) and NO multiple of Plus for any of them, so Pro (and every other word) has NO size
+ * here and a Pro login is counted apart, in percent of its own week. Read 28 Dec 2026.
+ */
+export const CODEX_PLAN_SIZES: Readonly<Record<string, number>> = { plus: 1 };
+
+/**
+ * What one login is worth in CREDITS, the unit a kind is counted in (Claude: 1 credit = one week of Pro; Codex: 1 credit = one week
+ * of Plus), from the plan word its own tool or maker states; `undefined` where there is none. A name is never turned into a size.
+ */
+export function creditSizeOf(kindId: string, planWord: string | undefined): number | undefined {
+  const word = planWord?.toLowerCase();
+  const table = kindId === 'claude' ? CLAUDE_PLAN_SIZES : kindId === 'chatgpt' ? CODEX_PLAN_SIZES : undefined;
+  return table !== undefined && word !== undefined && Object.hasOwn(table, word) ? table[word] : undefined;
+}
+
+/** The plan sizes in the order they are said: the biggest first. */
+const PLAN_WORDS: readonly (readonly [string, string])[] = [
+  ['ultra', 'Ultra'],
+  ['max', 'Max'],
+  ['pro', 'Pro'],
+];
+/** The unit a plan size is counted in (a provider's own limit has its own unit, and the two are never mixed). */
+const PLAN_UNIT = 'plan size';
+
+/** How a kind's number is made, in one grey line; `onPage` is true only where a person must read it at once (a plan is NOT known). */
+export interface HowMade {
+  readonly words: string;
+  readonly onPage: boolean;
+}
 
 export interface QuotaTogether {
   readonly total: TotalTogether;
@@ -457,6 +525,91 @@ function refreshesOf(
   });
 }
 
+/**
+ * What to say about how a kind's number is made. Claude: weighed by plan size when every counted login names its plan, else
+ * counted as equal, naming the login whose plan is not known. ChatGPT: logins on different plans are counted as equal, because OpenAI
+ * does not say how big each is. One plan only, or one login: nothing to say.
+ */
+function howMade(
+  kindId: string,
+  counted: readonly Row[],
+  weighed: boolean,
+  shorts: ReadonlyMap<string, string>,
+): HowMade | undefined {
+  if (counted.length < 2) return undefined;
+  const plans = counted.map(row => row.entry.login.status.planType);
+  if (kindId === 'claude') {
+    const unknown = counted.find(row => planSizeOf(row.entry.login.status.planType) === undefined);
+    if (unknown !== undefined) {
+      const name = shorts.get(unknown.entry.login.id) ?? unknown.entry.name;
+      return { words: `Counted as equal: the plan of ${name} is not known.`, onPage: true };
+    }
+    if (!weighed || new Set(plans).size < 2) return undefined;
+    const present = PLAN_WORDS.filter(([key]) => plans.includes(key));
+    return {
+      words: `Weighed by plan size: ${present.map(([key, word]) => `${word} ${String(CLAUDE_PLAN_SIZES[key])}`).join(', ')}.`,
+      onPage: false,
+    };
+  }
+  if (kindId === 'chatgpt' && new Set(plans).size > 1)
+    return { words: 'Counted as equal: OpenAI does not say how big each plan is.', onPage: false };
+  return undefined;
+}
+
+/**
+ * The five hours stop a kind when every counted login that STILL HAS A WEEK is empty and each says when it is back. A login whose week
+ * is used up waits for the week, not for the five hours, so it is not looked at: no login with a week left = no box (the week itself
+ * is empty, and the refresh line says when). The time is the first of THEIR times, never one of a login that cannot go on anyway.
+ */
+function fiveStopOf(
+  counted: readonly Row[],
+  now: number,
+  zone: string | undefined,
+): { readonly until: string; readonly logins: number } | undefined {
+  const withWeek = counted.filter(row => Math.round(row.left) > 0);
+  if (withWeek.length === 0) return undefined;
+  const backs: number[] = [];
+  for (const row of withWeek) {
+    const { fiveLeft, fiveResetsAt } = row.entry.facts;
+    if (fiveLeft === undefined || Math.round(fiveLeft) > 0 || fiveResetsAt === undefined || fiveResetsAt <= now)
+      return undefined;
+    backs.push(fiveResetsAt);
+  }
+  return { until: freshWords(Math.min(...backs), now, zone).replace(/^fresh again /u, ''), logins: backs.length };
+}
+
+/**
+ * What a login that COUNTS in the page's own blocks weighs in the spending bars: the one owner of "whose block is it" is this file
+ * (`kindOfLogin`), so the bars never sort logins again by program. The size is the login's worth in credits (`creditSizeOf`:
+ * Claude by its plan word, ChatGPT by Plus; `undefined` where its plan does not say). A kind with no bars (another maker's key,
+ * whichever program runs it) answers nothing.
+ */
+function burnSizeOf(row: Pick<StatusRow, 'kindId' | 'size'>): { readonly size: number | undefined } | undefined {
+  if (row.kindId === 'claude' || row.kindId === 'chatgpt') return { size: creditSizeOf(row.kindId, row.size) };
+  return undefined;
+}
+
+/** One login that COUNTS in a block of the page that has bars, and what it weighs there. */
+export interface BurnRow {
+  readonly id: string;
+  /** The page's own name for it. */
+  readonly name: string;
+  readonly kindId: string;
+  /** Its size next to Pro (1, 5, 10); absent where the plan is not known. */
+  readonly size: number | undefined;
+}
+
+/**
+ * The logins the spending bars add up, by the page's own rule: those that COUNT in a block of Claude or ChatGPT (one sign-in once;
+ * a signed-out or switched-off login, and a key of another maker run in any program, are not there).
+ */
+export function burnRowsOf(logins: readonly LoginView[], now: number): readonly BurnRow[] {
+  return quotaTogether(logins, now).rows.flatMap(row => {
+    const weight = row.counts ? burnSizeOf(row) : undefined;
+    return weight === undefined ? [] : [{ id: row.id, name: row.screen.name, kindId: row.kindId, size: weight.size }];
+  });
+}
+
 /** The pure answer: one block per kind that has a login, from the list as `GET /v1/logins` sent it. */
 export function quotaTogether(logins: readonly LoginView[], now: number, zone?: string): QuotaTogether {
   const chip = chipNames(logins);
@@ -467,9 +620,15 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
     const name = chip[index] ?? login.id;
     names.set(login.id, name);
     shorts.set(login.id, shortName(login, name));
-    const facts = weekFacts(login, now);
-    const kind = kindOfLogin(login, facts.left !== undefined);
+    const measured = weekFacts(login, now);
+    const kind = kindOfLogin(login, measured.left !== undefined);
     if (kind === undefined) return;
+    // A Claude plan's size is its weight where the login reports no limit of its own (Claude does not).
+    const planSize = kind.id === 'claude' ? planSizeOf(login.status.planType) : undefined;
+    const facts: WeekFacts =
+      planSize !== undefined && measured.limit === undefined
+        ? { ...measured, limit: planSize, unit: PLAN_UNIT }
+        : measured;
     const block = byKind.get(kind.id) ?? { label: kind.label, groups: new Map<string, Entry[]>() };
     byKind.set(kind.id, block);
     // Every `store: host` login of one tool is the same sign-in: one group, counted once.
@@ -506,11 +665,12 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
         screen: screenOf.get(login.id) as ScreenName,
         kindId: id,
         plan: block.label,
-        ...(planType === undefined ? {} : { size: `${planType.charAt(0).toUpperCase()}${planType.slice(1)}` }),
+        ...(planType === undefined ? {} : { size: planNameOf(id, planType) }),
         counts: why === undefined,
         ...(why !== undefined || facts.left === undefined ? {} : { week: facts.left }),
         ...(why !== undefined || facts.fiveLeft === undefined ? {} : { five: facts.fiveLeft }),
         ...(why !== undefined || facts.resetsAt === undefined ? {} : { resets: freshWords(facts.resetsAt, now, zone) }),
+        ...(why !== undefined || facts.resetsAt === undefined ? {} : { weekResetsAt: facts.resetsAt }),
         ...(why !== undefined || facts.fiveResetsAt === undefined
           ? {}
           : { fiveResets: freshWords(facts.fiveResetsAt, now, zone) }),
@@ -585,6 +745,8 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
     const units = new Set(counted.map(row => row.entry.facts.unit));
     const weighed =
       counted.length >= 2 && counted.every(row => row.entry.facts.limit !== undefined) && units.size === 1;
+    const how = howMade(id, counted, weighed, shorts);
+    const fiveStop = fiveStopOf(counted, now, zone);
     const refreshes = refreshesOf(counted, weighed, now, names, shorts, zone);
     const next = refreshes.find(refresh => refresh.points > 0);
     kinds.push({
@@ -594,6 +756,8 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
       counted: counted.length,
       of: block.groups.size,
       weighed,
+      ...(how === undefined ? {} : { how }),
+      ...(fiveStop === undefined ? {} : { fiveStop }),
       members,
       leftOut,
       ...(counted.length > 0

@@ -493,6 +493,8 @@ interface BoardLane {
   readonly total: number;
   /** The lane has another page to read. */
   readonly more: boolean;
+  /** Its count is not known (see `WorkColumn.countUnknown`): a number drawn for it says "N+". */
+  readonly countUnknown?: boolean;
 }
 
 /**

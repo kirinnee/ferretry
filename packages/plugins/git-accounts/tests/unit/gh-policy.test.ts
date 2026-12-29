@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+
+import { START_RULES } from '../../contract/index.ts';
 import {
   fillPlaceholders,
   isFollowing,
@@ -11,7 +13,7 @@ function each(rows: readonly (readonly string[])[], title: string, run: (argv: s
   for (const row of rows) test(title.replace('%s', row.join(' ')), () => run([...row]));
 }
 
-const verdict = (...argv: string[]) => judgeGh(argv);
+const verdict = (...argv: string[]) => judgeGh(argv, START_RULES);
 const sentenceOf = (...argv: string[]): string => {
   const v = verdict(...argv);
   if (v.kind !== 'refuse') throw new Error(`expected a refusal for ${argv.join(' ')}, got ${v.kind}`);
@@ -27,35 +29,36 @@ describe("Ferretry's gh policy: what is allowed", () => {
       ['pr', 'create', '-H', 'feat', '--title', 't'],
       ['pr', 'checks', '12', '--watch'],
       ['issue', 'list'],
-      ['issue', 'develop', '4', '--list'],
+      ['pr', 'ready', '12'],
+      ['pr', 'update-branch', '12', '--rebase'],
+      ['issue', 'pin', '4'],
+      ['label', 'create', 'bug', '--color', 'ff0000'],
+      ['label', 'edit', 'bug', '--name', 'fault'],
+      ['repo', 'list', 'o', '--source'],
+      ['variable', 'get', 'X'],
+      ['ruleset', 'view', '7'],
+      ['gist', 'list'],
+      ['project', 'item-list', '1'],
       ['run', 'watch', '99'],
-      ['workflow', 'run', 'ci.yml'],
       ['release', 'list'],
       ['repo', 'view', 'o/r'],
-      ['repo', 'fork', 'o/r'],
       ['api', 'repos/{owner}/{repo}/pulls'],
       ['search', 'prs', 'is:open'],
       ['label', 'list'],
       ['secret', 'list'],
-      ['variable', 'set', 'X', '--body', 'y'],
       ['cache', 'list'],
       ['ruleset', 'list'],
-      ['gist', 'view', 'abc'],
-      ['project', 'list'],
-      ['org', 'list'],
-      ['status'],
-      ['browse', '--no-browser'],
     ],
     '%s passes the policy',
     argv => {
-      expect(judgeGh(argv).kind).toBe('run');
+      expect(judgeGh(argv, START_RULES).kind).toBe('run');
     },
   );
 
   test('a command gets its plain two-word name for the audit, never an argument', () => {
     expect(verdict('pr', 'list', '--search', 'secret thing')).toMatchObject({ command: 'pr list' });
     expect(verdict('api', 'repos/o/r/issues')).toMatchObject({ command: 'api' });
-    expect(verdict('status')).toMatchObject({ command: 'status' });
+    expect(verdict('repo', 'list')).toMatchObject({ command: 'repo list' });
   });
 
   test('repository commands are marked, so the runner names the repository; others are not', () => {
@@ -123,12 +126,7 @@ describe("Ferretry's gh policy: every refusal says what to do instead", () => {
       ['pr', 'co', '12'],
       ['repo', 'clone', 'o/r'],
       ['repo', 'sync'],
-      ['repo', 'fork', 'o/r', '--clone'],
-      ['repo', 'fork', 'o/r', '--clone=true'],
-      ['repo', 'create', 'x', '--source', '.'],
-      ['repo', 'create', 'x', '--push'],
       ['gist', 'clone', 'abc'],
-      ['issue', 'develop', '4', '--checkout'],
       ['run', 'download', '9'],
       ['release', 'download', 'v1'],
     ],
@@ -160,11 +158,10 @@ describe("Ferretry's gh policy: every refusal says what to do instead", () => {
       ['issue', 'create', '--body-file', '-'],
       ['api', 'x', '--input', 'f.json'],
       ['api', 'x', '-F', 'a=@f'],
-      ['release', 'create', 'v1', '--notes-file', 'n.md'],
     ],
     '%s reads a local file: pass the text',
     argv => {
-      expect(sentenceOf(...argv)).toContain('does not read local files');
+      expect(sentenceOf(...argv)).toContain('does not read local files here');
     },
   );
 
@@ -190,7 +187,42 @@ describe("Ferretry's gh policy: every refusal says what to do instead", () => {
   });
 
   each(
-    [['extra'], ['frobnicate', 'now'], ['pr', 'frobnicate'], ['pr'], ['repo', 'delete', 'o/r'], ['browse']],
+    [
+      ['release', 'create', 'v1'],
+      ['release', 'delete', 'v1'],
+      ['workflow', 'run', 'ci.yml'],
+      ['repo', 'create', 'x', '--private'],
+      ['variable', 'set', 'X', '--body', 'y'],
+      ['secret', 'set', 'X'],
+      ['label', 'delete', 'bug'],
+      ['cache', 'delete', '--all'],
+      ['gist', 'create', 'x.md'],
+      ['gist', 'rename', 'a', 'b'],
+      ['project', 'item-add', '1'],
+      ['issue', 'edit', '4', '--add-project', 'Board'],
+      ['issue', 'create', '--title', 't', '-p', 'Board'],
+    ],
+    '%s: its row is named, and who can do it',
+    argv => {
+      expect(sentenceOf(...argv)).toMatch(/^Refused: ".+" is not open to ferrets\. Ask the person/u);
+    },
+  );
+
+  each(
+    [
+      ['repo', 'fork', 'o/r'],
+      ['issue', 'develop', '4'],
+      ['issue', 'transfer', '4', 'o/r'],
+      ['org', 'list'],
+      ['status'],
+      ['repo', 'edit'],
+      ['extra'],
+      ['frobnicate', 'now'],
+      ['pr', 'frobnicate'],
+      ['pr'],
+      ['repo', 'delete', 'o/r'],
+      ['browse'],
+    ],
     '%s is not named in the allow-list',
     argv => {
       expect(verdict(...argv).kind).toBe('refuse');
@@ -204,7 +236,7 @@ describe("Ferretry's gh policy: every refusal says what to do instead", () => {
   });
 
   test('nothing at all is refused with a sentence', () => {
-    expect(judgeGh([]).kind).toBe('refuse');
+    expect(judgeGh([], START_RULES).kind).toBe('refuse');
   });
 });
 

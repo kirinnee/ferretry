@@ -27,6 +27,8 @@ import {
   isStopWordOnly,
   loneWords,
   SPEAKER_DROP_CODES,
+  SPEED_CODES,
+  speedAsked,
 } from '../../../contract/index.ts';
 import { Announcer } from './announce.ts';
 import { type ReplyKeywords, openKeywords } from './keyword-spotter.ts';
@@ -37,7 +39,7 @@ import { dictationDone, isDictation } from './dictate.ts';
 import { Corrector } from './correct.ts';
 import { KeptOffer } from './kept.ts';
 import { LoneTurns } from './lone-turns.ts';
-import { logStreamEnd } from './end-log.ts';
+import { logCallCounts, logStreamEnd } from './end-log.ts';
 import { CLOSE_FOR, codeOf, sentenceOf } from './refusals.ts';
 import { ReplyOut } from './reply-out.ts';
 import { SHORT_HOLD } from '../speaker/held-short.ts';
@@ -65,6 +67,8 @@ const NO_START_MS = 5_000;
 const OVERLOAD_AFTER = 3;
 /** The most audio ever held: a whole turn plus the most it may be behind; a stuck engine call cannot grow it further. */
 const SAMPLES_CAP = Math.round((TURN_MAX_MS / 1000) * SECOND) + BEHIND;
+/** How long a close waits for the last unit to go out. */
+const LAST_WORD_MS = 1_000;
 
 /**
  * One open voice stream: audio in, snapshots out, and the machine deciding when a turn ends and whether to send it.
@@ -157,6 +161,7 @@ export class VoiceStream implements SocketHandler {
       streamId: parts.streamId,
       log: parts.log,
       ended: () => this.ended,
+      slowClass: () => this.start?.class === 'a',
       noteSoon: (ms, voiced) => this.deliverer.cut(ms, voiced),
       pauseMs: () => (this.doneSamples / SECOND) * 1000,
       encode: async samples => {
@@ -169,7 +174,9 @@ export class VoiceStream implements SocketHandler {
       areaBytes: () => CLASS_UNIT_SIZES[this.start?.class ?? 'clean'].downOpusBytes,
       // The first sound after a silence goes down at once, not at the next tick (reply-out.ts); the tick goes on as ever.
       soundReady: () => {
-        if (this.start !== undefined) this.emit();
+        if (this.start === undefined) return;
+        this.emit();
+        this.sendAhead();
       },
     });
     this.lone = new LoneTurns({
@@ -253,6 +260,7 @@ export class VoiceStream implements SocketHandler {
     const start = StreamStartSchema.safeParse(parsed);
     if (!start.success) throw new StreamProtocolError('the start record is not one the stream defines');
     this.start = start.data;
+    this.parts.onStart?.(start.data.purpose);
     this.speaker.begin(start.data);
     this.assembler = new UnitAssembler(uplinkUnitBytesOf(start.data.class));
     this.codec = this.parts.codecs.open(start.data.class);
@@ -347,9 +355,12 @@ export class VoiceStream implements SocketHandler {
       this.endWith(STREAM_CLOSES.silentPhone);
       return;
     }
-    if (this.start !== undefined) this.emit();
+    if (this.start !== undefined) {
+      this.emit();
+      this.sendAhead();
+    }
     // The unit just sent was the last one a dictation has to say: its words are all down (or it has none), so it ends itself.
-    if (dictationDone(this.start, this.last, this.words)) this.endWith(STREAM_CLOSES.ended);
+    if (dictationDone(this.start, this.last, this.words)) this.endWith(STREAM_CLOSES.ended, true);
     if (!this.ended && this.phase !== 'loading') void this.step();
   }
 
@@ -385,6 +396,7 @@ export class VoiceStream implements SocketHandler {
       // Muting ends an open utterance; audio buffered before the mute is looked at before it is acknowledged.
       if (this.phase === 'hearing') await this.hear(this.uplink.muted);
       else if (this.phase === 'idle') {
+        this.speaker.join();
         // A mute ends the sentence being skipped, once the sound before it has been looked at (the first words after it are whole).
         if (this.headless && this.uplink.muted && this.samples.length <= this.seenLength) this.headless = false;
         const holdMs = (this.holdSamples / SECOND) * 1000;
@@ -636,6 +648,9 @@ export class VoiceStream implements SocketHandler {
       this.setWords(text, true);
       return this.settle({ turn, outcome: 'dropped', code: other });
     }
+    // "Speak faster.", or "Faster." over the reply, is a wish about the voice, no message: the page changes the speed, with its own rights. After words that wait it is their end.
+    const pace = this.start?.purpose === 'chat' && !this.held.active ? speedAsked(text, this.overReply) : undefined;
+    if (pace !== undefined) return this.settle({ turn, outcome: 'dropped', code: SPEED_CODES[pace] });
     if (this.held.short && isStopWordOnly(text)) this.expireShort(false); // a bare stop the lock let through is never held or joined: the held words are dropped first
     const words = this.held.join(text); // held words are the start of this one: "Our budget for dinner is" + "thirty dollars" is one message
     // Only a noise, after nothing or after another noise (what carries on an unfinished sentence is part of it).
@@ -858,6 +873,15 @@ export class VoiceStream implements SocketHandler {
     return false;
   }
 
+  /** The reply's finished sound goes down before its time, so a connection that stops for a moment is not heard (`SEND_AHEAD_MS`). */
+  private sendAhead(): void {
+    for (let left = this.replyOut.aheadUnits(); left > 0 && !this.ended; left -= 1) {
+      const sound = this.replyOut.nextSound();
+      if (sound === undefined) return;
+      this.emit(() => sound);
+    }
+  }
+
   /** One unit: always parseable alone, always carrying a fresh nonce, with the next piece of the words that fits (`() => undefined`: no reply sound, a unit between ticks). */
   private emit(nextSound = () => this.replyOut.nextSound()): void {
     if (this.ended) return;
@@ -898,14 +922,50 @@ export class VoiceStream implements SocketHandler {
     try {
       this.emit();
     } finally {
-      this.endWith(CLOSE_FOR[code] ?? STREAM_CLOSES.failed);
+      const close = CLOSE_FOR[code] ?? STREAM_CLOSES.failed;
+      // A device that lost its permission is shown nothing more, also not what still waits.
+      this.endWith(close, close !== STREAM_CLOSES.forbidden);
     }
   }
 
-  private endWith(close: { readonly code: number; readonly reason: string }): void {
+  /** Ends the stream; with `lastWord` what was just sent goes out first ({@link closeOnceSent}). */
+  private endWith(close: { readonly code: number; readonly reason: string }, lastWord = false): void {
     if (this.ended) return;
     this.finish(close.code);
-    this.parts.downstream.close(close.code, close.reason);
+    if (lastWord) this.closeOnceSent(close);
+    else this.parts.downstream.close(close.code, close.reason);
+  }
+
+  /**
+   * A close throws away whatever still waits in the socket, and a unit sent in the same moment always waits: the close follows once the
+   * socket is empty, {@link LAST_WORD_MS} at most (a device that does not read any more is not waited for).
+   */
+  private closeOnceSent(close: { readonly code: number; readonly reason: string }): void {
+    const { downstream, clock, log, streamId } = this.parts;
+    let closed = false;
+    const cancels: (() => void)[] = [];
+    const shut = (): void => {
+      if (closed) return;
+      closed = true;
+      for (const cancel of cancels) cancel();
+      try {
+        downstream.close(close.code, close.reason);
+      } catch {
+        // Called by a timer or by the socket: nobody else would catch it.
+        log.info('voice.stream.unclosed', { stream: streamId, code: close.code });
+      }
+    };
+    const look = (): void => {
+      if (closed) return;
+      try {
+        if (downstream.drained === undefined || downstream.bufferedBytes() === 0) shut();
+        else cancels.push(downstream.drained(look));
+      } catch {
+        shut();
+      }
+    };
+    cancels.push(clock.after(milliseconds(LAST_WORD_MS), shut));
+    look();
   }
 
   private finish(code: number): void {
@@ -916,6 +976,7 @@ export class VoiceStream implements SocketHandler {
     this.ended = true;
     const end = { purpose: this.start?.purpose, code, openedAt: this.openedAt };
     logStreamEnd(this.parts, { ...end, unitsIn: this.uplink.unitsIn, linesSpoken: this.replyOut.linesSpoken });
+    logCallCounts(this.parts, this.replyOut.counts(), this.parts.where);
     this.speaker.end();
     this.dropStream();
     this.keywords?.close();

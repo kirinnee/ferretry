@@ -248,6 +248,19 @@ describe('a notice from Ferretry itself', () => {
     );
   });
 
+  test('leads to the ferret it names', () => {
+    const navigated: string[] = [];
+    const view = render(
+      <ReferenceSurfaceProvider surface={proved(navigated)}>
+        <TranscriptRow entry={{ id: 'n', kind: 'system', text: 'Your message to :torrey did not reach it.' }} />
+      </ReferenceSurfaceProvider>,
+    );
+    const link = view.root.findByType('a');
+    run(() => link.props.onClick({ button: 0, preventDefault: () => undefined, currentTarget: null }));
+    expect(navigated).toHaveLength(1);
+    expect(navigated[0]).toContain('mvb0sw7d-27f71326');
+  });
+
   test('omits the clock when the record had none', () => {
     const view = render(<TranscriptRow entry={{ id: 'n', kind: 'system', text: 'A notice.' }} />);
     expect(view.root.findAllByType('time')).toHaveLength(0);
@@ -281,6 +294,13 @@ describe('a Ferretry message from any part of Ferretry', () => {
       expect(textOf(view)).toContain('Still with us?');
       expect(view.root.findAllByProps({ className: 'fy-system-details' })).toHaveLength(0);
     }
+  });
+
+  test('what a watch says reads Watches, what a loop says reads Loops: one plugin sends both', () => {
+    const chip = (text: string) => textOf(render(<TranscriptRow entry={entryFor('Loops', text)} />));
+    expect(chip('Watch F12: the page answers 500.')).toContain('Ferretry · Watches');
+    expect(chip('Round 2 of F12 starts.')).toContain('Ferretry · Loops');
+    expect(chip('Watch out in round 2.')).toContain('Ferretry · Loops');
   });
 
   test('a move notice wears the arrows icon, and a part with no icon of its own the cog', () => {

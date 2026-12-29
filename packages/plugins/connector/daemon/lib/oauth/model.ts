@@ -144,7 +144,7 @@ export class ConnectorMemory {
     const queue = this.lanes[lane];
     if (queue.length >= LANE_BOUNDS[lane])
       return Promise.reject(
-        new OAuthError('temporarily_unavailable', 'The connector is busy. Please try again shortly.', 503, 5),
+        new OAuthError('temporarily_unavailable', 'The MCP server is busy. Please try again shortly.', 503, 5),
       );
     return new Promise<T>((resolve, reject) => {
       queue.push(async () => {

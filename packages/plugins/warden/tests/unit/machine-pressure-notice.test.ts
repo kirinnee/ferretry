@@ -15,6 +15,7 @@ const healthy: MachineHold = { shedOptional: false, holdStarts: false, reason: '
 const held: MachineHold = { shedOptional: true, holdStarts: true, reason: 'disk' };
 const fullDisk: MachineStrain = { disk: 0.03 };
 const MIN = 60_000;
+const GIB = 1024 ** 3;
 
 function memoryStore(): ListedNoticesStore & { readonly members: Map<string, readonly string[]> } {
   const members = new Map<string, readonly string[]>();
@@ -131,6 +132,16 @@ describe('the words come from the guard and follow the pressure', () => {
     expect(request.context).toContain('already running');
     expect(request.howToResolve).toContain('Free disk space');
     expect(request.howToResolve).toContain('closes by itself');
+  });
+
+  test('a big disk says what is free and what new ferrets wait for, and is said anew when two GB have gone', async () => {
+    const on = (free: number): MachineHold => ({ ...held, disk: { freeBytes: free * GIB, wantBytes: 24 * GIB } });
+    const { world, notice, request } = await lasting(on(19), { disk: 0.01 });
+    expect(request.subject).toBe('Disk: 99% full (1% free). 19.0 GB are free, new automatic ferrets wait for 24.0 GB.');
+    await notice.sync(on(17.5), { disk: 0.009 });
+    expect(world.raised).toHaveLength(1);
+    await notice.sync(on(16.9), { disk: 0.009 });
+    expect(world.raised.at(-1)?.request.subject).toContain('16.9 GB are free');
   });
 
   test('what Ferretry did is read from the hold, never assumed', async () => {

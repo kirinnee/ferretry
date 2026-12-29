@@ -1,6 +1,7 @@
 import { definePort, defineEvent } from '@ferretry/kernel/contract';
+import type { PictureRead } from '@ferretry/std';
 import { GitAccountIdSchema, type GitAccount, type GitAccountId, type GitAccountKeys } from './wire.ts';
-import type { GitPullEnqueue, GitPullMerge } from './merge.ts';
+import type { GitPullEnqueue, GitPullMerge, MergedByPerson } from './merge.ts';
 import { z } from 'zod';
 
 /**
@@ -68,11 +69,41 @@ export const GIT_JOB_LOG_DEFAULT_BYTES = 2 * 1024 * 1024;
  */
 export const GIT_JOB_LOG_HOSTS = ['*.actions.githubusercontent.com', '*.blob.core.windows.net'] as const;
 
+/** One file of a repository at one commit, named by its parts: the address is built by the seam. */
+export interface GitFileRef {
+  readonly owner: string;
+  readonly repo: string;
+  /** The file's path in the repository, as it is written there. */
+  readonly path: string;
+  /** The full commit id, never a branch. */
+  readonly commit: string;
+}
+/** A picture file's bytes, or why there are none to draw (`@ferretry/std` says what a picture is). */
+export type GitPicture =
+  | (Extract<PictureRead, { readonly kind: 'picture' }> & { readonly bytes: Uint8Array })
+  | Exclude<PictureRead, { readonly kind: 'picture' }>
+  /** Over `MAX_PICTURE_BYTES`: the reading stopped there. */
+  | { readonly kind: 'too_large' }
+  | { readonly kind: 'absent' };
+
+declare const PASS: unique symbol;
+/** What a yes at Ask me is worth: an object only Git accounts makes and knows again. One built anywhere else opens nothing. */
+export interface GitRunPass {
+  readonly [PASS]: true;
+}
+
 /** One `gh` run with an account's token in the child's environment. The token is never an argument or an answer. */
 export interface GitRunSpec {
   /** The program; `gh` only (the declared spawn). */
   readonly program: 'gh';
   readonly args: readonly string[];
+  /**
+   * Whether a FERRET asked. The rows of the GitHub table (what a person chose to allow) bind ferrets only: the person's own `fy gh` keeps
+   * the start values. Required: a caller that does not say is a caller that does not compile, never one that is let through.
+   */
+  readonly forFerret: boolean;
+  /** A yes of the person to this very command (`AskPasses`): it opens rows that stand at Ask me, once. Never taken from a request. */
+  readonly pass?: GitRunPass;
   /** Milliseconds; default 60 s, at most 5 min. */
   readonly timeoutMs?: number;
 }
@@ -95,6 +126,11 @@ export interface GitAccountsApi {
    */
   jobLog(account: GitAccountId, job: GitJobRef, options?: { readonly maxBytes?: number }): Promise<GitJobLog>;
   /**
+   * One PICTURE of a repository at one commit, read as raw bytes (`api()` hands on checked JSON, which no picture passes). Only what its own
+   * first bytes say is one of the five kinds of picture leaves: any other file is `unknown`, so no text of a repository is read out here.
+   */
+  picture(account: GitAccountId, file: GitFileRef): Promise<GitPicture>;
+  /**
    * Merges ONE pull request as the account: `PUT /repos/{owner}/{name}/pulls/{number}/merge` and no other PUT (`api()`
    * has none, on purpose). The caller has already decided the merge may happen: consent is the caller's to check, and
    * the person's merge route is the only caller outside Git accounts' own `gh`. `sha` pins the head that was shown.
@@ -106,6 +142,21 @@ export interface GitAccountsApi {
    * `200` with `errors` is a refusal. Consent is the caller's to check, as it is for `mergePull`.
    */
   enqueuePull(account: GitAccountId, enqueue: GitPullEnqueue): Promise<GitApiAnswer>;
+  /**
+   * Whether the rounds passed this head of a pull request (the judge's pass every ferret's merge needs); `undefined`: nobody can say here.
+   * Never rejects.
+   */
+  mergeReviewed(pull: Omit<MergedByPerson, 'ferret'>): Promise<boolean | undefined>;
+  /**
+   * The person merged it by their own press: an open question about the same pull request closes, a ferret that waits on it hears that it is
+   * merged, and so does the ferret that showed the card, each once. A stopped ferret is not started by it. Never rejects.
+   */
+  mergedByPerson(merged: MergedByPerson): Promise<void>;
+  /**
+   * GitHub says it is merged and no press here did it: an open question about it closes as no longer needed (never as the person's yes), and the
+   * ferret that asked hears so, once. After {@link mergedByPerson} it does nothing. Never rejects.
+   */
+  mergedAtGithub(merged: Omit<MergedByPerson, 'ferret'>): Promise<void>;
   /**
    * Runs `gh` as the account: the daemon puts the token in THAT child's environment (`GH_TOKEN`), sealed from the
    * host's own variables, and returns the child's scrubbed output. The use-never-read seam: there is no getter.
@@ -121,6 +172,12 @@ export interface GitAccountsApi {
   agentSocket(account: GitAccountId, project: string): Promise<string | undefined>;
   /** A `known_hosts` file pinning GitHub's published host keys (`GITHUB_HOST_KEYS`), for `UserKnownHostsFile`. */
   knownHostsFile(): Promise<string>;
+  /**
+   * Additive (Loops' watches that start without a yes): what the person chose, in the GitHub table, for ferrets READING repositories (the row `read`, the one
+   * that also lets `gh pr checks` go) at THIS moment, read from the file in effect and never cached: `on` (no question), `ask`, `off`, or `unknown` when it cannot be
+   * read. Names no repository and holds no value that is secret. Never throws.
+   */
+  lookSetting?(): Promise<'on' | 'ask' | 'off' | 'unknown'>;
 }
 export const GitAccountsPort = definePort<GitAccountsApi>('git-accounts');
 

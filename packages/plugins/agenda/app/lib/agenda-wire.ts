@@ -15,6 +15,8 @@ export const MACHINE_AGENDA_ACT = 'POST /v1/machine/agenda';
 export const AGENDA_ONE = 'GET /v1/agendas/:id';
 /** The owner's reply to the current round of an E7a agenda, under the etag its read returned. */
 export const AGENDA_ANSWER = 'POST /v1/agendas/:id/answer';
+/** The button of an act that rests while its ferret reads what the person wrote (`lib/item-acts.ts`). */
+export const AGENDA_SHOW_BUTTON = 'POST /v1/agendas/:id/show-button';
 /** Dismiss the agent ferrets' backlog. */
 export const AGENDA_CLEAR_AGENTS = 'POST /v1/agenda/clear-agents';
 /** One ferret's Agenda mode switch. */
@@ -30,6 +32,9 @@ export const TOPIC_ONE = 'GET /v1/topics/:id';
 export const TOPIC_PREVIOUS = 'GET /v1/topics/:id/previous';
 /** One search over every task and agenda item (Conversation's; the index is Asks' and Board's own). */
 export const WORK_SEARCH = 'GET /v1/search';
+
+/** The talk of one item, read when History is opened (Asks'; `ItemTalkSchema` is its answer). */
+export const AGENDA_TALK = 'GET /v1/agendas/:id/talk';
 
 /** The version an agenda's last whole write replaced (Asks'). */
 export const AGENDA_PREVIOUS = 'GET /v1/agendas/:id/previous';

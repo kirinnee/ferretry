@@ -7,10 +7,12 @@ import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import type { SealedDocumentHandle } from '@ferretry/core-vault/contract';
 import type { FetchPort, StatePort } from '@ferretry/kernel/contract';
 import type { GitAccount, GitAccountId, GitAccountsFile } from '../../contract/index.ts';
+import { START_RULES } from '../../contract/index.ts';
 import { FetchGithubHttp } from '../../daemon/adapters/github-http.ts';
 import { SignedOutNotices } from '../../daemon/features/signed-out/notices.ts';
 import { AccountBook } from '../../daemon/lib/accounts.ts';
 import { GitAccountsService } from '../../daemon/lib/service.ts';
+import { breathe } from '../support/breathe.ts';
 
 const ID = 'github-4242' as GitAccountId;
 const account = (rest: Partial<GitAccount> = {}): GitAccount => ({
@@ -256,12 +258,21 @@ describe('what counts as signed out', () => {
     let hold: Promise<void> | undefined;
     let logHold: Promise<void> | undefined;
     let logThrows: Error | undefined;
+    /** Answers for the next requests, in order ('down' = no answer at all); then `status`. */
+    const queued: (number | 'down')[] = [];
+    /** The second look (a request with no `onApiStatus`) waits here while it is set. */
+    let lookHold: Promise<void> | undefined;
+    let looks = 0;
     const http = {
       // What the real adapter does: report the status the moment the headers arrive. `hold` delays that arrival (the
       // body-side ordering is judged against the real adapter below).
       request: async (request: { onApiStatus?: (status: number) => void }) => {
-        const answer = status;
-        await hold;
+        const look = request.onApiStatus === undefined;
+        if (look) looks += 1;
+        const next = queued.shift();
+        const answer = next ?? status;
+        await (look ? lookHold : hold);
+        if (answer === 'down') throw new Error('no answer');
         request.onApiStatus?.(answer);
         return { status: answer, body: {}, headers: {} };
       },
@@ -282,11 +293,22 @@ describe('what counts as signed out', () => {
       async () => [],
       async () => ({}) as never,
       (_id, work) => work(),
+      () => START_RULES,
     );
     service.watchSignIn((_id, refused) => heard.push(refused));
     const call = async (answer: number) => {
       status = answer;
       await service.api(ID, { method: 'GET', path: '/user' });
+      await service.settled();
+    };
+    const queue = (...answers: (number | 'down')[]) => queued.push(...answers);
+    const holdLook = () => {
+      let release = () => {};
+      lookHold = new Promise<void>(resolve => (release = resolve));
+      return () => {
+        lookHold = undefined;
+        release();
+      };
     };
     const holdNext = () => {
       let release = () => {};
@@ -310,7 +332,19 @@ describe('what counts as signed out', () => {
       };
     };
     const failLogBlob = (error: Error | undefined) => (logThrows = error);
-    return { service, heard, call, holdNext, setStatus, setLogStatus, holdLogBlob, failLogBlob };
+    return {
+      service,
+      heard,
+      call,
+      holdNext,
+      setStatus,
+      setLogStatus,
+      holdLogBlob,
+      failLogBlob,
+      queue,
+      holdLook,
+      looks: () => looks,
+    };
   };
   const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
@@ -327,14 +361,92 @@ describe('what counts as signed out', () => {
     expect(it.heard).toEqual([false, true, true, false, false]);
   });
 
+  test('a 401 and then a good answer: nobody is told the account is signed out', async () => {
+    const it = rig();
+    it.queue(401, 200);
+    await it.call(401);
+    expect(it.heard).not.toContain(true);
+    expect((await it.service.list())[0]).not.toHaveProperty('needsReconnect');
+  });
+
+  test('a 401 and then a 401: the account is marked and told ONCE', async () => {
+    const it = rig();
+    it.queue(401, 401);
+    await it.call(401);
+    expect(it.heard).toEqual([true]);
+    expect((await it.service.list())[0]?.needsReconnect).toBe(true);
+  });
+
+  test('a 401 and then a 500 or no answer: nothing is told, and the next 401 looks again', async () => {
+    const it = rig();
+    for (const second of [500, 'down'] as const) {
+      it.queue(401, second);
+      await it.call(401);
+      expect(it.heard).toEqual([]);
+      expect((await it.service.list())[0]).not.toHaveProperty('needsReconnect');
+    }
+    expect(it.looks()).toBe(2);
+    it.queue(401, 401);
+    await it.call(401);
+    expect(it.looks()).toBe(3);
+    expect(it.heard).toEqual([true]);
+  });
+
+  test('a new sign-in while the second look is out: nothing of the old look counts', async () => {
+    const it = rig();
+    const release = it.holdLook();
+    it.queue(401, 401);
+    await it.service.api(ID, { method: 'GET', path: '/user' });
+    await settle();
+    it.service.accepted(ID);
+    release();
+    await it.service.settled();
+    expect(it.heard).toEqual([false]);
+    expect((await it.service.list())[0]).not.toHaveProperty('needsReconnect');
+  });
+
+  test('401s heard while one look is out share it: GitHub is asked ONCE', async () => {
+    const it = rig();
+    const release = it.holdLook();
+    it.queue(401, 401, 401);
+    await it.service.api(ID, { method: 'GET', path: '/user' });
+    await it.service.api(ID, { method: 'GET', path: '/user' });
+    release();
+    await it.service.settled();
+    expect(it.looks()).toBe(1);
+    expect(it.heard).toEqual([true]);
+  });
+
+  test('an account already marked is told again at once, with no second look', async () => {
+    const it = rig();
+    it.queue(401, 401);
+    await it.call(401);
+    expect(it.looks()).toBe(1);
+    await it.call(401);
+    expect(it.looks()).toBe(1);
+    expect(it.heard).toEqual([true, true]);
+  });
+
   test('a recorded sign-out stands after a restart until GitHub accepts the account', async () => {
     const it = rig([account({ signedOut: { at: '2026-12-21T09:00:00.000Z', told: true } })]);
     expect((await it.service.list())[0]?.needsReconnect).toBe(true);
+    it.setStatus(401);
     await it.service.restore();
-    await it.call(401);
+    await it.service.settled();
     expect(it.heard).toEqual([true]);
+    expect((await it.service.list())[0]?.needsReconnect).toBe(true);
     await it.call(200);
     expect(it.heard).toEqual([true, false]);
+  });
+
+  test('at the start ONE look is made for each recorded sign-out, and a wrong mark clears by itself when GitHub accepts the account', async () => {
+    const it = rig([account({ signedOut: { at: '2026-12-21T09:00:00.000Z', told: true } })]);
+    it.setStatus(200);
+    await it.service.restore();
+    await it.service.settled();
+    expect(it.looks()).toBe(1);
+    // GitHub accepted the account at the start: it is told so (the notice layer then closes the record).
+    expect(it.heard).toEqual([false]);
   });
 
   test('a 401 for the OLD token that lands after a new token was stored does not sign the new one out', async () => {
@@ -383,12 +495,14 @@ describe('what counts as signed out', () => {
     const join = { pullRequestId: 'PR_kwDOabc', sha: 'abcdef0' };
     it.setStatus(401);
     await it.service.mergePull(ID, merge);
+    await it.service.settled();
     expect(it.heard).toEqual([true]);
     it.setStatus(200);
     await it.service.mergePull(ID, merge);
     expect(it.heard).toEqual([true, false]);
     it.setStatus(401);
     await it.service.enqueuePull(ID, join);
+    await it.service.settled();
     expect(it.heard).toEqual([true, false, true]);
   });
 
@@ -401,7 +515,9 @@ describe('what counts as signed out', () => {
     expect(it.heard).toEqual([false, false]);
     expect((await it.service.list())[0]).not.toHaveProperty('needsReconnect');
     it.setLogStatus(401, 401);
+    it.setStatus(401);
     await it.service.jobLog(ID, { owner: 'o', repo: 'r', jobId: 7 }).catch(() => undefined);
+    await it.service.settled();
     expect(it.heard).toEqual([false, false, true]);
     expect((await it.service.list())[0]?.needsReconnect).toBe(true);
   });
@@ -428,8 +544,10 @@ describe('what counts as signed out', () => {
     await it.service.restore();
     it.setLogStatus(200, 302);
     it.failLogBlob(new Error('blob host timed out'));
+    await it.service.settled();
     await it.service.jobLog(ID, { owner: 'o', repo: 'r', jobId: 7 }).catch(() => undefined);
-    expect(it.heard).toEqual([false]);
+    // Once at the start (the look found GitHub accepting it), once for the log's own good answer.
+    expect(it.heard).toEqual([false, false]);
   });
 });
 
@@ -453,13 +571,14 @@ describe('what the REAL adapter reports before it reads a body (adapter + servic
     const network: FetchPort = { request: async () => answers.shift()!.response };
     const service = new GitAccountsService(
       it.book,
-      new FetchGithubHttp(network),
+      new FetchGithubHttp(network, breathe),
       {} as never,
       {} as never,
       () => undefined,
       async () => [],
       async () => ({}) as never,
       (_id, work) => work(),
+      () => START_RULES,
     );
     const notices = it.notices();
     service.watchSignIn((id, refused) => void notices.changed(id, refused));
@@ -471,7 +590,9 @@ describe('what the REAL adapter reports before it reads a body (adapter + servic
   test('a 401 whose body then breaks still signs the account out and raises the notice', async () => {
     const it = rig();
     const bad = gated(401);
-    it.answers.push(bad);
+    const again = gated(401);
+    again.finish();
+    it.answers.push(bad, again);
     const pending = it.ask().then(
       () => 'answered',
       () => 'failed',
@@ -479,6 +600,7 @@ describe('what the REAL adapter reports before it reads a body (adapter + servic
     await it.idle();
     bad.break();
     expect(await pending).toBe('failed');
+    await it.service.settled();
     await it.idle();
     expect(await it.open()).toHaveLength(1);
     expect((await it.service.list())[0]?.needsReconnect).toBe(true);
@@ -489,13 +611,16 @@ describe('what the REAL adapter reports before it reads a body (adapter + servic
     const it = rig();
     const older = gated(200);
     const newer = gated(401);
-    it.answers.push(older, newer);
+    const again = gated(401);
+    again.finish();
+    it.answers.push(older, newer, again);
     const first = it.ask();
     await it.idle();
     const second = it.ask();
     await it.idle();
     newer.finish();
     await second;
+    await it.service.settled();
     await it.idle();
     expect(await it.open()).toHaveLength(1);
     older.finish();

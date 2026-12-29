@@ -37,6 +37,8 @@ export interface SignInPorts {
   readonly nowMs: () => number;
   /** A one-shot timer; the returned function cancels it. */
   readonly after: (milliseconds: number, run: () => void) => () => void;
+  /** A sign-in ended well, maybe with another account: what was read of the one before is not true any more. */
+  readonly onSignedIn?: () => void;
 }
 
 /** How long agy may take to show a screen this reader knows, before this is "a screen it does not know". */
@@ -213,6 +215,7 @@ export class AntigravitySignInFlow {
     this.#tail = '';
     this.#stage = next;
     child?.kill();
+    if (next.stage === 'signed-in') this.#ports.onSignedIn?.();
   }
 }
 

@@ -11,10 +11,12 @@ import { RadarChart, type RadarAxis, type RadarItem, vizTone } from '@ferretry/a
 import { useState } from 'react';
 import { Segmented } from '../../shell/segmented.tsx';
 import {
+  figureSign,
   formatDollars,
   formatDuration,
   formatTokens,
   type OverviewGroup,
+  type OverviewMetric,
   type OverviewRow,
   type OverviewTotals,
   overviewGroups,
@@ -27,7 +29,7 @@ const SPLIT_WORDS: Readonly<Record<Split, string>> = { model: 'Model', runtime: 
 const MAX_PICKED = 3;
 
 interface Measure {
-  readonly key: string;
+  readonly key: OverviewMetric;
   readonly label: string;
   /** What a session with no figure is called. */
   readonly unknownWord: string;
@@ -40,7 +42,7 @@ const MEASURES: readonly Measure[] = [
   {
     key: 'cost',
     label: 'Cost',
-    unknownWord: 'unpriced',
+    unknownWord: 'no list price',
     known: totals => ({ sessions: totals.sessions - totals.unpriced, sum: totals.costMicros / 1_000_000 }),
     text: formatDollars,
   },
@@ -116,9 +118,10 @@ export function SideBySide({ rows }: { readonly rows: readonly OverviewRow[] }) 
           const value = perSession(group.totals, measure);
           if (value === null) return measure.unknownWord;
           const { sessions } = measure.known(group.totals);
+          const amount = `${figureSign(group.totals, measure.key)}${measure.text(value)}`;
           return sessions < group.totals.sessions
-            ? `${measure.text(value)} · ${String(sessions)} of ${String(group.totals.sessions)}`
-            : measure.text(value);
+            ? `${amount} · ${String(sessions)} of ${String(group.totals.sessions)}`
+            : amount;
         }),
       },
     ];

@@ -1,5 +1,6 @@
 import {
   Activity,
+  AppWindow,
   Archive,
   ArrowLeftRight,
   AudioLines,
@@ -14,6 +15,7 @@ import {
   Cpu,
   Download,
   FileCog,
+  FileText,
   Folder,
   Gauge,
   GitPullRequest,
@@ -32,7 +34,10 @@ import {
   Mic,
   Monitor,
   Palette,
+  Paperclip,
+  PawPrint,
   PlugZap,
+  Repeat,
   Rocket,
   ScrollText,
   Server,
@@ -43,6 +48,7 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
+  SquareCheck,
   Stethoscope,
   Tag,
   Terminal,
@@ -62,7 +68,7 @@ import type { NavEntry } from '../layout/engine.ts';
  * destination and every Settings item reads the same size and weight. A name nothing here answers to draws nothing (the
  * label still stands), and `icons.test.ts` fails a declaration whose name is missing, so that never reaches a person.
  */
-const ICONS: Readonly<Record<string, LucideIcon>> = {
+export const ICONS: Readonly<Record<string, LucideIcon>> = {
   // destinations (nav targets)
   list: List,
   inbox: Inbox,
@@ -118,6 +124,13 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   'wand-sparkles': WandSparkles,
   wifi: Wifi,
   zap: Zap,
+  // the icon before a reference (`references/reference-kinds.ts`) and on the `@` ladder's row, where no destination or tab above has it already
+  'app-window': AppWindow,
+  'file-text': FileText,
+  paperclip: Paperclip,
+  'paw-print': PawPrint,
+  repeat: Repeat,
+  'square-check': SquareCheck,
 };
 
 /** The icon the shell's own nav items carry (they are not plugin screens, so no manifest names one). */

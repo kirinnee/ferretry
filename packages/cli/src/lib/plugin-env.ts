@@ -6,11 +6,12 @@
  * name and any name that is not a POSIX variable name, whatever the manifest says. Pure: an environment in, the allowed
  * part out.
  */
+import { isFerretCredentialName } from '@ferretry/kernel/contract';
 import type { CliEnvironment } from '@ferretry/kernel/manifest';
 import type { Environment } from './credential.ts';
 
 /**
- * - `FY_SESSION_ID`: the ferret this process runs inside (`fy pack`, `fy card --mine`, `fy instructions`).
+ * - `FY_SESSION_ID`: the ferret this process runs inside (`fy pack`, `fy task --mine`, `fy instructions`).
  * - `FY_SESSION_MODE`, `FY_SUB_FERRET`, `FY_HYPERMEDIA`, `FY_PACK`, `FY_AGENDA`, `FY_BROWSER_STEALTH`, `FY_LEARNING_PASSIVE`: the launch switches
  *   `fy instructions` reports, the same variables the runtime wrapper composed the appended prompt from.
  * - `PWD`: where `fy` was run, for a folder typed relative to it (`fy pack <folder>`). It is NOT copied from the
@@ -29,9 +30,10 @@ const PLUGIN_ENV_NAMES = [
   'PWD',
 ] as const;
 
-/** A name the shell may be asked for: a POSIX variable name, and never one of Ferretry's own (`FY_TOKEN`, `FY_SESSION_TOKEN`…). */
+/** A name the shell may be asked for: a POSIX variable name, never one of Ferretry's own (`FY_*`) nor a ferret's credential under dsh's name. */
 const READABLE_NAME = /^[A-Z_][A-Z0-9_]*$/u;
-const isReadable = (name: string): boolean => READABLE_NAME.test(name) && !name.startsWith('FY_');
+const isReadable = (name: string): boolean =>
+  READABLE_NAME.test(name) && !name.startsWith('FY_') && !isFerretCredentialName(name);
 
 /**
  * A family a manifest may declare and a half may ask for: one POSIX prefix, an underscore, then `*` (`ZAI_*`), at

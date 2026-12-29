@@ -42,7 +42,7 @@ type Sent = { lead: string; label: unknown; message: string; sendId: string };
 
 async function wired(
   conversation: (sent: Sent[]) => unknown,
-  options: { decisions?: WatchDecisionApi; watch?: Record<string, unknown>; board?: unknown } = {},
+  options: { decisions?: WatchDecisionApi; watch?: Record<string, unknown>; board?: unknown; asks?: unknown } = {},
 ) {
   const time = virtualClock();
   const db = memoryDb(() => time.clock.nowMs());
@@ -67,10 +67,13 @@ async function wired(
     ferrets: { get: async () => ({}) as never, resolve: async () => ({ kind: 'unknown' }) } as never,
     conversation: () => api as never,
     placement: () => undefined,
+    runtimes: () => undefined,
+    pulls: () => undefined,
     started: task => void started.push(task),
     changed: () => undefined,
     decisions: () => options.decisions,
     board: () => options.board as never,
+    asks: () => options.asks as never,
   });
   const watch = spec({ everySec: 3600, ...options.watch });
   await new WatchStore(db).start('owner', 'start-F1', {

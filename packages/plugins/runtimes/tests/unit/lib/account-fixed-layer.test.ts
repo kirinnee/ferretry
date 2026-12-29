@@ -1,5 +1,4 @@
 import { describe, it } from 'bun:test';
-import { AGENDA_SHAPE_LINE } from '../../../daemon/lib/foreign.ts';
 import should from 'should';
 import {
   AGENDA_ENV,
@@ -726,7 +725,7 @@ describe('hypermedia teaching', () => {
     // Charts, pictures, media, maps and live tasks are one fence kind, every type named (a diagram is the mermaid part).
     should(teaching).containEql('fy-render');
     should(teaching).containEql('`type: chart|svg|html|map|image|video|audio|pdf|lottie|task|board`');
-    should(teaching).containEql('a part named chart is shown as code');
+    should(teaching).containEql('chart (fy-render only)');
     // The spec is one command away, and so is the check; both are named with the binary.
     should(teaching).containEql('`zz render guide <part>`');
     should(teaching).containEql('`zz render check <file|->`');
@@ -745,11 +744,11 @@ describe('hypermedia teaching', () => {
     should(teaching).containEql(
       'Explainers are ADHD-friendly: answer first, one idea per line, plain words, bold only the key point, an example per point.',
     );
-    // fy-render draws in the chat and in that ferret's Queue panel (docs/fy-render.md "Where a block renders"): the
-    // agenda, tasks, the Board, PR text and the standalone All-queues page show the block as code, so the teaching
-    // names the Queue panel and must not promise any of the others.
+    // fy-render draws in the chat, in that ferret's Queue panel and, a few kinds, in a tab of an item or a topic
+    // (docs/fy-render.md "Where a block renders"): tasks, the Board, PR text and the standalone All-queues page show the
+    // block as code, so the teaching must not promise any of them.
     should(teaching).containEql(
-      "fy-render draws in chat and the ferret's Queue panel only; agenda and tasks draw the other parts and show fy-render as code; never in files, docs, commits.",
+      'fy-render draws in chat, Queue panel, item and topic tabs, tasks (chart, svg, lottie, still html, inline image); never in files, docs, commits.',
     );
     should(teaching).containEql('Queue panel');
     should(teaching).not.containEql('Chat only');
@@ -766,6 +765,11 @@ describe('hypermedia teaching', () => {
     should(teaching).containEql('plain text, never links');
     // In every prompt, so it is capped: 1,209 before r12 H6; the sigils and the check took it to 1,362 with one part, and teaching every part that draws (with Mermaid's own `%% @step`) to 1,542, under the integration cap of 1,550.
     should(teaching.length).be.below(1_550);
+    // The parts have a name, and a file that holds one has an ending of its own; names other programs read are kept.
+    should(teaching).containEql(
+      'Write Durian Markdown (= dh.md = dmd) everywhere: chat, agenda, topics, tasks, files.',
+    );
+    should(teaching).containEql('A new file with a part is `<name>.dh.md`, else `.md`; README, AGENTS.md stay.');
     // Mermaid's step marker is a comment line; a bare `@step` inside a mermaid fence is one frame, not a step.
     should(teaching).containEql('mermaid: `%% @step <caption>`');
   });
@@ -839,23 +843,33 @@ describe('AGENDA_INSTRUCTION', () => {
     should(text).containEql('`ls`, `show <id>` read them.');
   });
 
-  it('should teach the one command that opens one, cold-readable, with the shape of every kind', () => {
+  it('should teach the one form that opens one, a file, cold-readable, and no flag it had before', () => {
     // Act
     const text = AGENDA_INSTRUCTION('zz');
 
-    // Assert — premise and context are part of the one command: every item is read cold.
-    should(text).containEql('Open: `zz agenda add --title "<topic>" --premise "<now>" --context "<facts>" "<ask>"`.');
-    // The tabs are the live document (&F923): the main tab is no longer a short status, so the open line names none.
-    should(text).containEql('Title ≤40, ask ≤80. Read cold');
-    should(text).not.containEql('short status');
-    // The owner's formatting rule: short points, answer first, no Markdown headings anywhere.
+    // Assert
     should(text).containEql(
-      'Read cold: no ids/paths/jargon (`--term X=meaning`); short points, answer first, no headings.',
+      'Open: `zz agenda add --file f`, the whole item as one file (`zz agenda guide` shows one).',
     );
-    // ONE ANSWER SHAPE PER KIND, in the protocol's own words (the CLI's help and refusals say the same).
-    should(text).containEql(AGENDA_SHAPE_LINE);
-    // When it is needed: it blocks now, will block later, or by a time.
-    should(text).containEql('`--blocking`=stuck, `--will-block`=later, `--by <time>`.');
+    should(text).containEql(
+      'Title ≤40; `overview` 1–3 lines; `now` ~80 words, its last paragraph the ask. Read cold: no ids/paths/jargon; short points, answer first, no headings.',
+    );
+    should(text).not.containEql('short status');
+    for (const gone of [
+      '--title',
+      '--premise',
+      '--context',
+      '--term',
+      '--kind',
+      '-k ',
+      '-o ',
+      '-q ',
+      '--step',
+      '--field',
+      '--blocking',
+      '--by',
+    ])
+      should(text).not.containEql(gone);
   });
 
   it("should teach the states: Needs you buzzes, Resting is quiet, the owner's reply rests it, only the ferret marks Done", () => {
@@ -866,24 +880,25 @@ describe('AGENDA_INSTRUCTION', () => {
     should(text).containEql('Needs you buzzes; Resting is quiet.');
     should(text).containEql('Owner reply/answer rests it;');
     // The ferret's answer ON the item brings it back; an owner's question is answered there, its options open.
-    should(text).containEql('`answer <id> "…"` returns it.');
+    should(text).containEql('`put` returns it.');
     // The owner (&C48): "make sure the chat ALWAYS update their asks, their body"; tabs hold any kind, and steps and
     // explainers stay in them.
     // And READ → EDIT (the owner: "we need to read to know what needs to be updated"): every part, the ask's too.
-    // A-29 (the owner on !A404): asks stack on the one item, EVERY open ask stays floated, answered Q&A goes to History.
+    // A-29 (the owner on !A404): asks stack on the one item, EVERY open ask stays in sight, what was answered stands in History.
     should(text).containEql('Ask/answer stack on ONE item.');
     // The owner's rule as 5.0 does it (PR 3179): every update rewrites the WHOLE item through one document.
     should(text).containEql(
-      'Every update rewrites the WHOLE item: `show <id> --yaml > f`, edit, `patch <id> --file f` (stale→show).',
+      'Every update rewrites the WHOLE item: `show <id> --yaml > f`, edit, `put <id> --file f` (stale→show).',
     );
     // A merge is a close with a reason plus a patch of the target.
-    should(text).containEql('Merge: `done <from> --reason "merged into ^A<to>"`, `patch <to> --file`.');
-    // ^A304: the owner's chat words go VERBATIM onto the item, in a tab (there is no `log` verb to copy them).
-    should(text).containEql("Owner's words VERBATIM in tab `Conversation`; chat links it.");
+    should(text).containEql('Merge: `done <from> --reason "merged into ^A<to>"`, `put <to> --file f`.');
+    // ^A304: the owner's words stand VERBATIM on the item. The program keeps them there itself, with what the ferret answered (the item's History,
+    // 2026-12-28), so no ferret copies the talk into a tab.
+    should(text).containEql('The talk with the owner stands under the item by itself: write no tab for it.');
+    should(text).not.containEql('`Conversation`');
+    should(text).not.containEql('`History`');
     should(text).not.containEql("rewrite all that's stale");
-    should(text).containEql(
-      'Float EVERY open ask: where we are atop context + ask (what I need); Q&A→`History`, oldest first.',
-    );
+    should(text).containEql('EVERY open ask stays in `now`.');
     should(text).containEql('Tabs by kind, serial stays one; steps/explainers stay.');
     should(text).not.containEql('(main)');
     should(text).not.containEql('--back');
@@ -902,8 +917,8 @@ describe('AGENDA_INSTRUCTION', () => {
 
     // Assert — the bug batch is ONE agenda with a line per bug and where each is tracked.
     should(text).containEql('Bug batch: ONE agenda, line each + where tracked.');
-    // Both owner-question cases: it is about an item → answer ON it, the options stay; there is none → ONE `-k info`.
-    should(text).containEql('Owner Q: answer ON it, options stay; no item: ONE `-k info`.');
+    // Both owner-question cases: it is about an item → answer ON it, the options stay; there is none → ONE Got it.
+    should(text).containEql('Owner Q: answer ON it, options stay; no item: ONE `got-it`.');
     // The retired tracking rule stays gone.
     should(text).not.containEql('No tracking items');
   });
@@ -912,10 +927,11 @@ describe('AGENDA_INSTRUCTION', () => {
     // Act
     const text = AGENDA_INSTRUCTION('zz');
 
-    // Only the verbs 5.0 has (packages/core/asks/cli/index.ts): `add`, `answer`, `show`, `ls`, `done`.
-    should(text).containEql('`answer <id> "…"`');
+    // Only the verbs 5.0 has (packages/core/asks/cli/index.ts): `add`, `put`, `show`, `ls`, `done`.
+    should(text).not.containEql('answer <id>');
+    should(text).not.containEql('patch');
     should(text).containEql('`done <from> --reason "merged into ^A<to>"`');
-    should(text).containEql('`patch <id> --file f`');
+    should(text).containEql('`put <id> --file f`');
     should(text).not.containEql('Attention');
     should(text).not.containEql('`fy ');
     // The retired rules: an agenda now evolves into a tracker, and a reply no longer parks it.

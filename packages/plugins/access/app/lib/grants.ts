@@ -130,7 +130,7 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
   'approve-paste-rule': 'let Ferretry paste a sealed copy for ferrets without asking, under this one paste rule',
   'show-terminals': 'show open terminals',
   'test-browser-proxy': 'test the browser proxy',
-  'approve-connector': 'approve a Claude connector',
+  'approve-connector': 'approve an app for the MCP server',
   'approve-sign-in-grant': 'let a ferret sign in',
   'approve-plugin': 'approve a plugin to run with your rights, exactly as you read it',
   'approve-account-default': 'use this account automatically',
@@ -140,6 +140,7 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
   'reveal-value': 'reveal this one value',
   'export-accounts': 'export exactly these accounts and included parts',
   'copy-accounts': 'copy exactly these accounts, and whether their 2FA codes go, to the one machine shown',
+  'delete-older-copies': 'delete the older copies of your data',
 };
 
 /**

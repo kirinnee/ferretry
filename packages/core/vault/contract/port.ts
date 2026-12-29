@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { EveryTerminalOutcome } from './every-terminal.ts';
 import type { InputRaise, InputRequestId, InputRequestState } from './inputs.ts';
 import type { PhoneApprovalAgentView, PhoneApprovalAsk } from './phone.ts';
+import type { OpenSignIn } from './sign-in-run.ts';
 import type { ObserveResult, PushNumberRead } from './targets.ts';
 import type {
   AuthorizedOutcome,
@@ -229,6 +230,12 @@ export interface VaultApi {
    */
   pageNoticed?(report: unknown): Promise<void>;
   /**
+   * ONE SIGN-IN ON A FERRET'S TAB, as one request (`sign-in-run.ts`): Browsers read a sign-in step there and drives the tab;
+   * the Vault asks the owner, holds what they typed for this sign-in alone, and types it. Refused with a sentence when no run
+   * can be opened (the caller then raises an ordinary request). Browsers alone is handed it. Additive: absent, no run is opened.
+   */
+  openSignIn?: OpenSignIn;
+  /**
    * A page script is about to run, anywhere on the machine (today's `RuleSignInGrants.running`): until the returned
    * call, every page card counts as scripted. Memory only: a restart ends every script.
    */
@@ -336,6 +343,13 @@ export const VaultPort = definePort<VaultApi>('vault');
 
 /** The set of secret names changed (never a value). A wake-up. */
 export const SecretsChanged = defineEvent('vault.secrets-changed', z.strictObject({ generation: z.number().int() }));
+
+/**
+ * The list of open input requests moved: one was raised (and is now held), or one ended. An empty wake-up: no id, no ferret,
+ * no words. The ask is announced a moment BEFORE the request is held, so a reader that hears only the ask can read a list
+ * without it; this one is sent when the list really holds the new state.
+ */
+export const InputsChanged = defineEvent('vault.inputs-changed', z.strictObject({}));
 
 /** A hold began or ended on a target; the guard generation moved. A wake-up; the truth is `OutputGuard`. */
 export const HoldsChanged = defineEvent(

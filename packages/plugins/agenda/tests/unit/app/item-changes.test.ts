@@ -51,10 +51,12 @@ describe('what changed on an item, in the words of the page', () => {
       expect(all).not.toContain(machine);
   });
 
-  it('shows Based on alone when only it changed, under the names of the page', () => {
+  it('shows Now alone when only what an item of before rested on changed: that stands in Now, the other parts are not shown again', () => {
     const a = doc(choice(OPTS, 'south-quay'), {}, { basis: 'old', around: 'same' });
     const b = doc(choice(OPTS, 'south-quay'), {}, { basis: 'new', around: 'same' });
-    expect(itemChanges(a, b)).toEqual([{ key: 'basis', label: 'Based on', before: 'old', after: 'new' }]);
+    expect(itemChanges(a, b)).toEqual([
+      { key: 'now', label: 'Now', before: 'same\n\nBased on: old', after: 'same\n\nBased on: new' },
+    ]);
   });
 
   it('draws a form as its questions and choices, with no ids or types', () => {
@@ -77,9 +79,18 @@ describe('what changed on an item, in the words of the page', () => {
 
   it('shows a part that only one version has as new or removed', () => {
     const a = doc(choice(OPTS, 'south-quay'), {}, {});
-    const b = doc(choice(OPTS, 'south-quay'), {}, { basis: 'fresh' });
-    expect(itemChanges(a, b)).toEqual([{ key: 'basis', label: 'Based on', after: 'fresh' }]);
-    expect(itemChanges(b, a)).toEqual([{ key: 'basis', label: 'Based on', before: 'fresh' }]);
+    const b = doc(choice(OPTS, 'south-quay'), {}, { tabs: [{ id: 'notes', title: 'Notes', body: 'Fresh.' }] });
+    expect(itemChanges(a, b)).toEqual([{ key: 'tab:notes', label: 'Tab: Notes', after: 'Fresh.' }]);
+    expect(itemChanges(b, a)).toEqual([{ key: 'tab:notes', label: 'Tab: Notes', before: 'Fresh.' }]);
+  });
+
+  it('names the lines over the tabs "Over the tabs" and shows them when only they changed', () => {
+    const line = (text: string) => ({ overview: [{ label: 'Wanted', text }], now: 'Here' });
+    const a = doc(choice(OPTS, 'south-quay'), { whereWeAre: 'Here' }, line('A bench'));
+    const b = doc(choice(OPTS, 'south-quay'), { whereWeAre: 'Here' }, line('Two benches'));
+    expect(itemChanges(a, b)).toEqual([
+      { key: 'overview', label: 'Over the tabs', before: '**Wanted** A bench', after: '**Wanted** Two benches' },
+    ]);
   });
 });
 
@@ -96,28 +107,32 @@ describe('what changed on an item names the first part as the page does, and mis
     ...extra,
   });
 
-  it('calls it the ferret’s own idea when it is one, and never what you wanted', () => {
+  /** Where it stands is a card too, and did not change. */
+  const HERE = '\n\n**Where we are** Here';
+
+  it('shows the line over the tabs by its own label, "My idea" for the ferret’s own, never "You wanted" for one', () => {
     const a = plain({ premise: 'Old.' }, { page: page({ idea: true }) });
     const b = plain({ premise: 'New.' }, { page: page({ idea: true }) });
     expect(itemChanges(a, b)).toEqual([
-      { key: 'premise', label: 'The ferret’s own idea', before: 'Old.', after: 'New.' },
+      { key: 'overview', label: 'Over the tabs', before: `**My idea** Old.${HERE}`, after: `**My idea** New.${HERE}` },
     ]);
-    const asked = plain({ premise: 'Not asked by you: a tidy-up.' }, { page: page() });
-    expect(
-      itemChanges(asked, plain({ premise: 'Not asked by you: a bigger tidy-up.' }, { page: page() }))[0]?.label,
-    ).toBe('The ferret’s own idea');
   });
 
   it('calls it what this is about for an item with no page and for a request', () => {
     expect(itemChanges(plain({ premise: 'A' }), plain({ premise: 'B' }))[0]?.label).toBe('What this is about');
     const ask = (premise: string) => plain({ premise }, { page: page(), request: {} });
-    expect(itemChanges(ask('A'), ask('B'))[0]?.label).toBe('What this is about');
+    expect(itemChanges(ask('A'), ask('B'))[0]?.label).toBe('Over the tabs');
   });
 
-  it('says when an idea became a wish', () => {
+  it('says when an idea became a wish: the label of the line over the tabs changes', () => {
     const changes = itemChanges(plain({}, { page: page({ idea: true }) }), plain({}, { page: page() }));
     expect(changes).toEqual([
-      { key: 'whose', label: 'Whose idea', before: 'The ferret’s own idea', after: 'What you wanted' },
+      {
+        key: 'overview',
+        label: 'Over the tabs',
+        before: `**My idea** You asked for it.${HERE}`,
+        after: `**Context** You asked for it.${HERE}`,
+      },
     ]);
   });
 
@@ -213,7 +228,7 @@ describe('what changed on an item: every kind of part', () => {
         sections: [{ id: 'k', title: 'Cost', body: 'Cheap.' }],
       }),
     );
-    expect(labels(a, b)).toEqual(['What I need', 'Steps', 'Cost']);
+    expect(labels(a, b)).toEqual(['Now', 'Steps', 'Cost']);
     const left = doc({ type: 'got-it' }, {}, pg({ leftOut: ['where', 'need', 'about'] }));
     expect(itemChanges(left, left)).toEqual([]);
   });
@@ -254,11 +269,13 @@ describe('what changed on an item: every kind of part', () => {
       { id: 'a', title: 'Plan', body: 'New.' },
       { id: 'w', fromWork: 'spec', task: 'F12' },
       { id: 'c', fromWork: 'cards', task: 'F13' },
+      { id: 'd', fromWork: 'design', task: 'F13' },
     );
     const text = JSON.stringify(itemChanges(a, b));
     expect(text).toContain('Tab: Plan');
-    expect(text).toContain('The plan of F12 is shown here');
+    expect(text).toContain('The spec of F12 is shown here');
     expect(text).toContain('The task list of F13 is shown here');
+    expect(text).toContain('The design of F13 is shown here');
   });
 });
 

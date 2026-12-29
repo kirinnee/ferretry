@@ -11,6 +11,11 @@ export interface OpenQuestion {
   readonly read: AgendaRead;
   /** What to do about it, for one that is not answered here (a login that ended, a prompt on the phone): the words of the notice it stands for. */
   readonly howTo?: string;
+  /**
+   * Set where the text a yes is for is NOT in this read: the owner's yes to a design, whose item holds only the list of its pages. Worked out by the daemon from who raised it
+   * and under which key, never stored: an item written before it has it too. The card then offers no yes and says where the text is read.
+   */
+  readonly textElsewhere?: true;
 }
 
 export interface OpenQuestions {

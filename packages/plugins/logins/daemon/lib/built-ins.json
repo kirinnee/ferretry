@@ -140,7 +140,7 @@
       "docs": "https://learn.chatgpt.com/docs/models",
       "verified": "2026-10-18",
       "unverified": [
-        "GPT-6 requests over 272K input tokens (cache included) cost more, and the live session cost prices each request at its tier (longContext below). Insights still prices a whole session at the short-context rate, so a long-context session is under-counted THERE."
+        "GPT-6 requests over 272K input tokens (cache included) cost more, and the live session cost prices each request at its tier (longContext below). Insights prices a whole session at the short-context rate, so a finished long-context session is under-counted THERE and says at least."
       ],
       "customIds": false,
       "codex": {
@@ -943,11 +943,12 @@
           },
           {
             "id": "MiniMax-M2.7",
-            "label": "MiniMax M2.7 (retires 2026-11-18)",
+            "label": "MiniMax M2.7",
             "tier": "balanced",
             "context": 200000,
             "efforts": [],
-            "default": false
+            "default": false,
+            "noPrice": "It is not on MiniMax's price page."
           }
         ]
       },
@@ -1194,7 +1195,8 @@
       "unverified": [
         "OpenRouter's Codex guide names only ~openai/gpt-sol-latest; whether Astra and Luna have ~latest aliases is not documented.",
         "Haiku 5.5 costs five times as much for a request whose prompt is over 100,000 tokens; analytics prices whole sessions, so its price is the lower one and a long-prompt session is under-counted.",
-        "The prices are those of the models the ~latest aliases resolve to today (Opus, Sonnet and Haiku 5.5, GPT-6.1 Sol); OpenRouter may move an alias.",
+        "The prices are those of the models the ~latest aliases resolve to today (Opus, Fable 5.2, Sonnet and Haiku 5.5, GPT-6.1 Sol); OpenRouter may move an alias.",
+        "The Fable (latest) model is OpenRouter's own Fable: its Claude Code guide names ANTHROPIC_DEFAULT_FABLE_MODEL as ~anthropic/claude-fable-latest[1m], and its list (read 2026-12-28) prices it at 8 and 40 dollars a million tokens, twice Opus. No real run was made against it.",
         "A transcript may name the resolved model (anthropic/claude-opus-5.5) rather than the alias, and that spelling is not priced."
       ],
       "customIds": true,
@@ -1223,6 +1225,26 @@
               "cacheWrite1h": 8,
               "source": "https://openrouter.ai/api/v1/models",
               "verified": "2026-10-20"
+            }
+          },
+          {
+            "id": "~anthropic/claude-fable-latest",
+            "label": "Claude Fable (latest)",
+            "tier": "best",
+            "suffix": "[1m]",
+            "context": 1000000,
+            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "defaultEffort": "high",
+            "default": false,
+            "price": {
+              "provider": "anthropic",
+              "input": 8,
+              "output": 40,
+              "cacheRead": 0.2,
+              "cacheWrite5m": 10,
+              "cacheWrite1h": 16,
+              "source": "https://openrouter.ai/api/v1/models",
+              "verified": "2026-12-28"
             }
           },
           {
@@ -1299,6 +1321,7 @@
       "unverified": [
         "Vercel's API lists anthropic/claude-opus-5.6 and anthropic/claude-sonnet-5.6 with these prices and 1M context; the claude-code/ picker prefix has not been confirmed for 5.6.",
         "Vercel's guide shows claude-code/anthropic/claude-opus-5; the 5.5 and 5.6 ids here follow its documented format and were not read on that page.",
+        "Vercel's API lists anthropic/claude-fable-5.2 at 8 and 40 dollars a million tokens, twice Opus (read 2026-12-28); its guide names no Fable with the claude-code/ prefix, so the id here follows the format of the others and was not tried with a real key.",
         "Haiku 5.5 costs five times as much for a request whose prompt is over 100,000 tokens; analytics prices whole sessions, so its price is the lower one and a long-prompt session is under-counted.",
         "Vercel lists no 1-hour cache write price; Anthropic's, which every other Vercel price matches, is used."
       ],
@@ -1348,6 +1371,26 @@
               "cacheWrite1h": 8,
               "source": "https://ai-gateway.vercel.sh/v1/models",
               "verified": "2026-10-20"
+            }
+          },
+          {
+            "id": "claude-code/anthropic/claude-fable-5.2",
+            "label": "Fable 5.2",
+            "tier": "best",
+            "suffix": "[1m]",
+            "context": 1000000,
+            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "defaultEffort": "high",
+            "default": false,
+            "price": {
+              "provider": "anthropic",
+              "input": 8,
+              "output": 40,
+              "cacheRead": 0.2,
+              "cacheWrite5m": 10,
+              "cacheWrite1h": 16,
+              "source": "https://ai-gateway.vercel.sh/v1/models",
+              "verified": "2026-12-28"
             }
           },
           {
@@ -1616,7 +1659,8 @@
             "context": 128000,
             "efforts": ["low", "medium", "high"],
             "defaultEffort": "medium",
-            "default": true
+            "default": true,
+            "noPrice": "Runs on your own computer through Ollama: there is no per-token price."
           },
           {
             "id": "gpt-oss:120b",
@@ -1625,7 +1669,8 @@
             "context": 128000,
             "efforts": ["low", "medium", "high"],
             "defaultEffort": "medium",
-            "default": false
+            "default": false,
+            "noPrice": "Runs on your own computer through Ollama: there is no per-token price."
           }
         ]
       },
@@ -1640,7 +1685,8 @@
         "Mistral's Responses API is stateless, so Codex features that resume a response on the server do not work.",
         "Mistral does not rank its models for coding, so the tiers follow size; a person's own file can re-rank them.",
         "Mistral Medium 3.5 (`mistral-medium-latest`) is left out: its model page says it is deprecated since 2026-10-31 and retires 2027-04-30, and points to Mistral Large 4.",
-        "Ids, aliases and context sizes are the ones Mistral's model pages and its Responses API page show; no Codex run against Mistral was made."
+        "Ids, aliases and context sizes are the ones Mistral's model pages and its Responses API page show; no Codex run against Mistral was made.",
+        "Prices are Mistral's list prices read 2026-12-26 (docs.mistral.ai/inference/pricing). Mistral Small 4 lists no cached-input price, so its cache read is priced at the input price (no discount stated)."
       ],
       "customIds": true,
       "codex": {
@@ -1652,7 +1698,15 @@
             "context": 1048576,
             "efforts": ["low", "medium", "high"],
             "defaultEffort": "high",
-            "default": true
+            "default": true,
+            "price": {
+              "provider": "mistral",
+              "input": 0.7,
+              "output": 2.1,
+              "cacheRead": 0.07,
+              "source": "https://docs.mistral.ai/inference/pricing",
+              "verified": "2026-12-26"
+            }
           },
           {
             "id": "mistral-small-2603",
@@ -1661,11 +1715,877 @@
             "context": 262144,
             "reasoning": true,
             "efforts": [],
-            "default": false
+            "default": false,
+            "price": {
+              "provider": "mistral",
+              "input": 0.15,
+              "output": 0.6,
+              "cacheRead": 0.15,
+              "source": "https://docs.mistral.ai/inference/pricing",
+              "verified": "2026-12-26"
+            }
           }
         ]
       },
       "id": "mistral-codex",
+      "origin": "built-in"
+    },
+    "baseten": {
+      "label": "Baseten",
+      "docs": "https://docs.baseten.co/inference/model-apis/overview",
+      "verified": "2026-12-26",
+      "unverified": [
+        "This maker's pages read list no cache-write price: a written token is charged as input.",
+        "No page read states a price step for a very long prompt or an end day for a price.",
+        "Baseten writes contexts as '1048k' and '1000k'; they are taken as 1,048,000 and 1,000,000.",
+        "Baseten's fast variants (own slugs and prices) are not listed."
+      ],
+      "customIds": false,
+      "claude": {
+        "tiers": {
+          "opus": "zai-org/GLM-5.4",
+          "sonnet": "zai-org/GLM-5.4",
+          "haiku": "zai-org/GLM-5.3-Flash",
+          "subagent": "zai-org/GLM-5.3-Flash"
+        },
+        "models": [
+          {
+            "id": "zai-org/GLM-5.4",
+            "label": "GLM 5.4",
+            "tier": "best",
+            "context": 1048000,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "noPrice": "Makers sell this model under the same name at different prices, so no one price is taken for it."
+          },
+          {
+            "id": "moonshotai/Kimi-K3.1-Pro",
+            "label": "Kimi K3.1 Pro",
+            "tier": "best",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "moonshot",
+              "input": 2,
+              "output": 10,
+              "cacheRead": 0.2,
+              "cacheWrite": 2,
+              "source": "https://www.baseten.co/pricing",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+            "label": "DeepSeek V4.1 Flash 1214",
+            "tier": "balanced",
+            "context": 1048000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "noPrice": "Makers sell this model under the same name at different prices, so no one price is taken for it."
+          },
+          {
+            "id": "zai-org/GLM-5.3-Flash",
+            "label": "GLM 5.3 Flash",
+            "tier": "fast",
+            "context": 1048000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.15,
+              "source": "https://www.baseten.co/pricing",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "id": "baseten",
+      "origin": "built-in"
+    },
+    "deepinfra": {
+      "label": "DeepInfra",
+      "docs": "https://docs.deepinfra.com/integrations/anthropic",
+      "verified": "2026-12-26",
+      "unverified": [
+        "This maker's pages read list no cache-write price: a written token is charged as input.",
+        "No page read states a price step for a very long prompt or an end day for a price.",
+        "DeepInfra's own Claude Code page says to add [1m] to the 1M models so Claude Code does not compact at 200K; the suffix is set on the Claude Code side only."
+      ],
+      "customIds": false,
+      "claude": {
+        "tiers": {
+          "opus": "zai-org/GLM-5.4[1m]",
+          "sonnet": "deepseek-ai/DeepSeek-V4.1-Flash-1214[1m]",
+          "haiku": "zai-org/GLM-5.3-Flash[1m]",
+          "subagent": "deepseek-ai/DeepSeek-V4.1-Flash-1214[1m]"
+        },
+        "models": [
+          {
+            "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+            "label": "DeepSeek V4.1 Flash 1214",
+            "tier": "balanced",
+            "suffix": "[1m]",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "noPrice": "Makers sell this model under the same name at different prices, so no one price is taken for it."
+          },
+          {
+            "id": "zai-org/GLM-5.4",
+            "label": "GLM-5.4",
+            "tier": "best",
+            "suffix": "[1m]",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "noPrice": "Makers sell this model under the same name at different prices, so no one price is taken for it."
+          },
+          {
+            "id": "moonshotai/Kimi-K3",
+            "label": "Kimi K3",
+            "tier": "best",
+            "suffix": "[1m]",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "moonshot",
+              "input": 2.85,
+              "output": 14.25,
+              "cacheRead": 0.285,
+              "cacheWrite": 2.85,
+              "source": "https://api.deepinfra.com/v1/openai/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "zai-org/GLM-5.3-Flash",
+            "label": "GLM-5.3-Flash",
+            "tier": "fast",
+            "suffix": "[1m]",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.15,
+              "source": "https://api.deepinfra.com/v1/openai/models",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "codex": {
+        "models": [
+          {
+            "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+            "label": "DeepSeek V4.1 Flash 1214",
+            "tier": "balanced",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "noPrice": "Makers sell this model under the same name at different prices, so no one price is taken for it."
+          },
+          {
+            "id": "zai-org/GLM-5.4",
+            "label": "GLM-5.4",
+            "tier": "best",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "noPrice": "Makers sell this model under the same name at different prices, so no one price is taken for it."
+          },
+          {
+            "id": "moonshotai/Kimi-K3",
+            "label": "Kimi K3",
+            "tier": "best",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "moonshot",
+              "input": 2.85,
+              "output": 14.25,
+              "cacheRead": 0.285,
+              "cacheWrite": 2.85,
+              "source": "https://api.deepinfra.com/v1/openai/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "zai-org/GLM-5.3-Flash",
+            "label": "GLM-5.3-Flash",
+            "tier": "fast",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.15,
+              "source": "https://api.deepinfra.com/v1/openai/models",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "id": "deepinfra",
+      "origin": "built-in"
+    },
+    "fireworks": {
+      "label": "Fireworks",
+      "docs": "https://docs.fireworks.ai/serverless/pricing",
+      "verified": "2026-12-26",
+      "unverified": [
+        "This maker's pages read list no cache-write price: a written token is charged as input.",
+        "No page read states a price step for a very long prompt or an end day for a price.",
+        "Fireworks' price page lists Standard prices; Priority, Spot, Flex and Ultra-fast modes cost differently and are not used.",
+        "The GLM 5.3 Flash page read gave no context window, so none is shown."
+      ],
+      "customIds": false,
+      "claude": {
+        "tiers": {
+          "opus": "accounts/fireworks/models/glm-5p4",
+          "sonnet": "accounts/fireworks/models/glm-5p4",
+          "haiku": "accounts/fireworks/models/glm-5p3-flash",
+          "subagent": "accounts/fireworks/models/glm-5p3-flash"
+        },
+        "models": [
+          {
+            "id": "accounts/fireworks/models/glm-5p4",
+            "label": "GLM 5.4",
+            "tier": "best",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "price": {
+              "provider": "zai",
+              "input": 1.4,
+              "output": 4.4,
+              "cacheRead": 0.26,
+              "cacheWrite": 1.4,
+              "source": "https://docs.fireworks.ai/serverless/pricing",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "accounts/fireworks/models/kimi-k3p1-pro",
+            "label": "Kimi K3.1 Pro",
+            "tier": "best",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "moonshot",
+              "input": 2,
+              "output": 10,
+              "cacheRead": 0.2,
+              "cacheWrite": 2,
+              "source": "https://docs.fireworks.ai/serverless/pricing",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+            "label": "DeepSeek V4.1 Flash 1214",
+            "tier": "balanced",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "deepseek",
+              "input": 0.15,
+              "output": 0.6,
+              "cacheRead": 0.003,
+              "cacheWrite": 0.15,
+              "source": "https://docs.fireworks.ai/serverless/pricing",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "accounts/fireworks/models/glm-5p3-flash",
+            "label": "GLM 5.3 Flash",
+            "tier": "fast",
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.15,
+              "source": "https://docs.fireworks.ai/serverless/pricing",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "codex": {
+        "models": [
+          {
+            "id": "accounts/fireworks/models/glm-5p4",
+            "label": "GLM 5.4",
+            "tier": "best",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "price": {
+              "provider": "zai",
+              "input": 1.4,
+              "output": 4.4,
+              "cacheRead": 0.26,
+              "cacheWrite": 1.4,
+              "source": "https://docs.fireworks.ai/serverless/pricing",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "accounts/fireworks/models/kimi-k3p1-pro",
+            "label": "Kimi K3.1 Pro",
+            "tier": "best",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "moonshot",
+              "input": 2,
+              "output": 10,
+              "cacheRead": 0.2,
+              "cacheWrite": 2,
+              "source": "https://docs.fireworks.ai/serverless/pricing",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+            "label": "DeepSeek V4.1 Flash 1214",
+            "tier": "balanced",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "deepseek",
+              "input": 0.15,
+              "output": 0.6,
+              "cacheRead": 0.003,
+              "cacheWrite": 0.15,
+              "source": "https://docs.fireworks.ai/serverless/pricing",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "accounts/fireworks/models/glm-5p3-flash",
+            "label": "GLM 5.3 Flash",
+            "tier": "fast",
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.15,
+              "source": "https://docs.fireworks.ai/serverless/pricing",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "id": "fireworks",
+      "origin": "built-in"
+    },
+    "friendli": {
+      "label": "Friendli",
+      "docs": "https://friendli.ai/docs/guides/model-apis/pricing",
+      "verified": "2026-12-26",
+      "unverified": [
+        "This maker's pages read list no cache-write price: a written token is charged as input.",
+        "No page read states a price step for a very long prompt or an end day for a price.",
+        "GLM-5.3 is left out of Friendli's list: its docs page and its live model list show two different prices.",
+        "Friendli's contexts are the 1,048,576 its model pages state; the maker's Claude Code and Codex pages name no suffix."
+      ],
+      "customIds": false,
+      "claude": {
+        "tiers": {
+          "opus": "zai-org/GLM-5.4",
+          "sonnet": "zai-org/GLM-5.4",
+          "haiku": "zai-org/GLM-5.3-Flash",
+          "subagent": "zai-org/GLM-5.3-Flash"
+        },
+        "models": [
+          {
+            "id": "zai-org/GLM-5.4",
+            "label": "GLM-5.4",
+            "tier": "best",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "noPrice": "Makers sell this model under the same name at different prices, so no one price is taken for it."
+          },
+          {
+            "id": "zai-org/GLM-5.2",
+            "label": "GLM-5.2",
+            "tier": "balanced",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 1.4,
+              "output": 4.4,
+              "cacheRead": 0.26,
+              "cacheWrite": 1.4,
+              "source": "https://friendli.ai/docs/examples/models/zai-glm-5-2/overview",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "zai-org/GLM-5.3-Flash",
+            "label": "GLM-5.3-Flash",
+            "tier": "fast",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.15,
+              "source": "https://friendli.ai/docs/examples/models/zai-glm-5-3-flash/overview",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "codex": {
+        "models": [
+          {
+            "id": "zai-org/GLM-5.4",
+            "label": "GLM-5.4",
+            "tier": "best",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "noPrice": "Makers sell this model under the same name at different prices, so no one price is taken for it."
+          },
+          {
+            "id": "zai-org/GLM-5.2",
+            "label": "GLM-5.2",
+            "tier": "balanced",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 1.4,
+              "output": 4.4,
+              "cacheRead": 0.26,
+              "cacheWrite": 1.4,
+              "source": "https://friendli.ai/docs/examples/models/zai-glm-5-2/overview",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "zai-org/GLM-5.3-Flash",
+            "label": "GLM-5.3-Flash",
+            "tier": "fast",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.15,
+              "source": "https://friendli.ai/docs/examples/models/zai-glm-5-3-flash/overview",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "id": "friendli",
+      "origin": "built-in"
+    },
+    "novita": {
+      "label": "Novita",
+      "docs": "https://docs.novita.ai/guides/llm-recommended",
+      "verified": "2026-12-26",
+      "unverified": [
+        "Novita's list states a cache-write price only for Kimi K3.1 Pro (2.00); for the others a written token is charged as input.",
+        "No page read states a price step for a very long prompt or an end day for a price.",
+        "moonshotai/kimi-k3.1-pro is also the way OpenRouter writes that model; its price is the same at every maker that lists it today, so it keeps it."
+      ],
+      "customIds": false,
+      "claude": {
+        "tiers": {
+          "opus": "moonshotai/kimi-k3.1-pro",
+          "sonnet": "moonshotai/kimi-k3.1-pro",
+          "haiku": "zai-org/glm-5.3-flash",
+          "subagent": "zai-org/glm-5.3-flash"
+        },
+        "models": [
+          {
+            "id": "moonshotai/kimi-k3.1-pro",
+            "label": "Kimi K3.1 Pro",
+            "tier": "best",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "price": {
+              "provider": "moonshot",
+              "input": 2,
+              "output": 10,
+              "cacheRead": 0.2,
+              "cacheWrite": 2,
+              "source": "https://api.novita.ai/openai/v1/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "zai-org/glm-5.4",
+            "label": "GLM-5.4",
+            "tier": "best",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "noPrice": "Makers sell this model under the same name at different prices, so no one price is taken for it."
+          },
+          {
+            "id": "deepseek/deepseek-v4.1-flash-1214",
+            "label": "DeepSeek V4.1 Flash 1214",
+            "tier": "balanced",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "noPrice": "Another maker (OpenRouter) writes this name the same way, so a price read on Novita's list is not taken for it."
+          },
+          {
+            "id": "zai-org/glm-5.3-flash",
+            "label": "GLM-5.3-Flash",
+            "tier": "fast",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.15,
+              "source": "https://api.novita.ai/openai/v1/models",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "id": "novita",
+      "origin": "built-in"
+    },
+    "synthetic": {
+      "label": "Synthetic",
+      "docs": "https://dev.synthetic.new/docs/api/models",
+      "verified": "2026-12-26",
+      "unverified": [
+        "Prices are the usage-based prices of Synthetic's own model list; a plan spends its credits on them at a discount, and its list shows 0 for a cache write, so a written token is charged as input here.",
+        "No page read states a price step for a very long prompt or an end day for a price.",
+        "Synthetic says pinning model names risks 404 errors when it rotates models (it recommends its syn: aliases, which move); these are pinned names."
+      ],
+      "customIds": false,
+      "claude": {
+        "tiers": {
+          "opus": "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
+          "sonnet": "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
+          "haiku": "hf:zai-org/GLM-5.3-Flash",
+          "subagent": "hf:zai-org/GLM-5.3-Flash"
+        },
+        "models": [
+          {
+            "id": "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
+            "label": "DeepSeek V4.1 Flash 12/14",
+            "tier": "balanced",
+            "context": 524288,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "price": {
+              "provider": "deepseek",
+              "input": 0.6,
+              "output": 1.2,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.6,
+              "source": "https://api.synthetic.new/openai/v1/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "hf:moonshotai/Kimi-K3.1-Pro",
+            "label": "Kimi K3.1 Pro",
+            "tier": "best",
+            "context": 524288,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "moonshot",
+              "input": 2,
+              "output": 10,
+              "cacheRead": 0.2,
+              "cacheWrite": 2,
+              "source": "https://api.synthetic.new/openai/v1/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "hf:zai-org/GLM-5.3",
+            "label": "GLM-5.3 (beta)",
+            "tier": "best",
+            "context": 524288,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 1.4,
+              "output": 4.4,
+              "cacheRead": 0.26,
+              "cacheWrite": 1.4,
+              "source": "https://api.synthetic.new/openai/v1/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "hf:zai-org/GLM-5.3-Flash",
+            "label": "GLM-5.3-Flash",
+            "tier": "fast",
+            "context": 524288,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.04,
+              "cacheWrite": 0.15,
+              "source": "https://api.synthetic.new/openai/v1/models",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "id": "synthetic",
+      "origin": "built-in"
+    },
+    "together": {
+      "label": "Together AI",
+      "docs": "https://docs.together.ai/docs/serverless/models",
+      "verified": "2026-12-26",
+      "unverified": [
+        "This maker's pages read list no cache-write price: a written token is charged as input.",
+        "No page read states a price step for a very long prompt or an end day for a price.",
+        "GLM-5.3 here costs 1.26 / 3.96 on its own pages; no other list in this build carries that model."
+      ],
+      "customIds": false,
+      "claude": {
+        "tiers": {
+          "opus": "zai-org/GLM-5.3",
+          "sonnet": "zai-org/GLM-5.3",
+          "haiku": "zai-org/GLM-5.3-Flash",
+          "subagent": "zai-org/GLM-5.3-Flash"
+        },
+        "models": [
+          {
+            "id": "zai-org/GLM-5.3",
+            "label": "GLM-5.3",
+            "tier": "best",
+            "context": 1048575,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "price": {
+              "provider": "zai",
+              "input": 1.26,
+              "output": 3.96,
+              "cacheRead": 0.234,
+              "cacheWrite": 1.26,
+              "source": "https://docs.together.ai/docs/serverless/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "moonshotai/Kimi-K3.1-Pro",
+            "label": "Kimi K3.1 Pro",
+            "tier": "best",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "moonshot",
+              "input": 2,
+              "output": 10,
+              "cacheRead": 0.2,
+              "cacheWrite": 2,
+              "source": "https://docs.together.ai/docs/serverless/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+            "label": "DeepSeek V4.1 Flash 1017",
+            "tier": "balanced",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "deepseek",
+              "input": 0.3,
+              "output": 1.2,
+              "cacheRead": 0.006,
+              "cacheWrite": 0.3,
+              "source": "https://docs.together.ai/docs/serverless/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "zai-org/GLM-5.3-Flash",
+            "label": "GLM-5.3 Flash",
+            "tier": "fast",
+            "context": 1048575,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.15,
+              "source": "https://docs.together.ai/docs/serverless/models",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "codex": {
+        "models": [
+          {
+            "id": "zai-org/GLM-5.3",
+            "label": "GLM-5.3",
+            "tier": "best",
+            "context": 1048575,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "price": {
+              "provider": "zai",
+              "input": 1.26,
+              "output": 3.96,
+              "cacheRead": 0.234,
+              "cacheWrite": 1.26,
+              "source": "https://docs.together.ai/docs/serverless/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "moonshotai/Kimi-K3.1-Pro",
+            "label": "Kimi K3.1 Pro",
+            "tier": "best",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "moonshot",
+              "input": 2,
+              "output": 10,
+              "cacheRead": 0.2,
+              "cacheWrite": 2,
+              "source": "https://docs.together.ai/docs/serverless/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+            "label": "DeepSeek V4.1 Flash 1017",
+            "tier": "balanced",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "deepseek",
+              "input": 0.3,
+              "output": 1.2,
+              "cacheRead": 0.006,
+              "cacheWrite": 0.3,
+              "source": "https://docs.together.ai/docs/serverless/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "zai-org/GLM-5.3-Flash",
+            "label": "GLM-5.3 Flash",
+            "tier": "fast",
+            "context": 1048575,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.15,
+              "source": "https://docs.together.ai/docs/serverless/models",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "id": "together",
       "origin": "built-in"
     },
     "google-gemini": {
@@ -1675,7 +2595,8 @@
       "unverified": [
         "Google does not rank the Gemini 4 family, so each model's tier and the default follow its list price (https://ai.google.dev/gemini-api/docs/pricing); a person's own file can re-rank them.",
         "No reasoning effort is listed: the API takes a thinking budget or level per model, which this catalog does not model yet.",
-        "Models are not priced here (the price maker list has no Google); Suggestions carry models.dev's list cost.",
+        "Prices are the Gemini API standard (paid tier) list prices read 2026-12-26; a model the price page does not list says why in \"noPrice\". Gemini 4 models: Google charges no cache write until 2027-01-12 (then 1.25x the input price), caching is implicit only. Gemini 3.8 Flash and 3.5 Flash-Lite: Google takes a price for keeping a cache by the hour, which is not counted here.",
+        "Gemini 3.8 Flash carries both prices Google states: introductory through 2026-12-31, the list price from 2027-01-01 (days read as UTC; Google does not name a zone). A session is priced at the one in force the day it started; a session that ran across 2027-01-01 is priced at the lower of the two and says at least.",
         "Ids were read on the Gemini API models page and cross-checked against models.dev (provider google), 2026-11-23."
       ],
       "customIds": true,
@@ -1688,7 +2609,15 @@
             "context": 1048576,
             "reasoning": true,
             "efforts": [],
-            "default": false
+            "default": false,
+            "price": {
+              "provider": "google",
+              "input": 3,
+              "output": 15,
+              "cacheRead": 0.15,
+              "source": "https://ai.google.dev/gemini-api/docs/pricing",
+              "verified": "2026-12-26"
+            }
           },
           {
             "id": "gemini-4-carbon",
@@ -1697,7 +2626,15 @@
             "context": 1048576,
             "reasoning": true,
             "efforts": [],
-            "default": true
+            "default": true,
+            "price": {
+              "provider": "google",
+              "input": 4,
+              "output": 20,
+              "cacheRead": 0.2,
+              "source": "https://ai.google.dev/gemini-api/docs/pricing",
+              "verified": "2026-12-26"
+            }
           },
           {
             "id": "gemini-4-argon",
@@ -1706,7 +2643,8 @@
             "context": 1048576,
             "reasoning": true,
             "efforts": [],
-            "default": false
+            "default": false,
+            "noPrice": "Google's Gemini API price page lists no price for Gemini 4 Argon."
           },
           {
             "id": "gemini-4-hydrogen",
@@ -1715,7 +2653,15 @@
             "context": 1048576,
             "reasoning": true,
             "efforts": [],
-            "default": false
+            "default": false,
+            "price": {
+              "provider": "google",
+              "input": 1.5,
+              "output": 7.5,
+              "cacheRead": 0.075,
+              "source": "https://ai.google.dev/gemini-api/docs/pricing",
+              "verified": "2026-12-26"
+            }
           },
           {
             "id": "gemini-3.8-flash",
@@ -1724,7 +2670,21 @@
             "context": 1048576,
             "reasoning": true,
             "efforts": [],
-            "default": false
+            "default": false,
+            "price": {
+              "provider": "google",
+              "input": 1.5,
+              "output": 7.5,
+              "cacheRead": 0.15,
+              "introductory": {
+                "until": "2026-12-31",
+                "input": 0.75,
+                "output": 3.75,
+                "cacheRead": 0.075
+              },
+              "source": "https://ai.google.dev/gemini-api/docs/pricing",
+              "verified": "2026-12-26"
+            }
           },
           {
             "id": "gemini-3.5-flash-lite",
@@ -1733,7 +2693,15 @@
             "context": 1048576,
             "reasoning": true,
             "efforts": [],
-            "default": false
+            "default": false,
+            "price": {
+              "provider": "google",
+              "input": 0.3,
+              "output": 2.5,
+              "cacheRead": 0.03,
+              "source": "https://ai.google.dev/gemini-api/docs/pricing",
+              "verified": "2026-12-26"
+            }
           }
         ]
       },
@@ -1764,7 +2732,8 @@
             "context": 1048576,
             "reasoning": true,
             "efforts": [],
-            "default": false
+            "default": false,
+            "noPrice": "Google's Gemini API price page lists no price for Gemini 4 Argon."
           },
           {
             "id": "gemini-4-hydrogen",
@@ -1805,7 +2774,8 @@
       "unverified": [
         "Which of these a person can use depends on their Copilot plan and their organization's policy; Copilot's own list is the final word.",
         "Each tier and the default follow list price; Copilot does not rank its models.",
-        "No reasoning effort is listed here (`copilot --effort` takes its own levels per model), and the models are not priced here (Copilot bills credits, not per-token list prices).",
+        "GPT-6 requests over 272K input tokens cost more (longContext in the OpenAI catalog); Insights prices a whole session at the short-context rate, so a finished long-context session is under-counted THERE and says at least.",
+        "No reasoning effort is listed here (`copilot --effort` takes its own levels per model). Copilot bills premium requests, not tokens, so a model here is priced at its maker list price (the same model in the own catalog of the maker) and that price is a value, not a bill; only gpt-6.1-terra, which no maker catalog here lists, carries its own; its cache-write price is the 30-minute one (OpenAI also lists a 12-hour write at 2.50, long prompts 5.00).",
         "Ids were read from models.dev (provider github-copilot) and each name was found on GitHub's supported-models page, 2026-11-23; models that models.dev marks as going away are left out."
       ],
       "customIds": true,
@@ -1854,7 +2824,23 @@
             "context": 1050000,
             "reasoning": true,
             "efforts": [],
-            "default": false
+            "default": false,
+            "price": {
+              "provider": "openai",
+              "input": 1,
+              "output": 5,
+              "cacheRead": 0.05,
+              "cacheWrite": 1.25,
+              "longContext": {
+                "above": 272000,
+                "input": 2,
+                "output": 7.5,
+                "cacheRead": 0.1,
+                "cacheWrite": 2.5
+              },
+              "source": "https://developers.openai.com/api/docs/pricing",
+              "verified": "2026-12-26"
+            }
           },
           {
             "id": "gpt-6-luna",
@@ -1913,7 +2899,8 @@
             "label": "Auto",
             "tier": "balanced",
             "efforts": [],
-            "default": true
+            "default": true,
+            "noPrice": "Kiro bills credits and publishes no per-token price for Auto."
           }
         ]
       },
@@ -1927,7 +2914,7 @@
       "unverified": [
         "xAI does not rank its models, so each tier and the default follow list price and release order; a person's own file can re-rank them.",
         "No reasoning effort is listed: xAI's reasoning controls differ by model and are not modelled here yet.",
-        "Models are not priced here (the price maker list has no xAI); Suggestions carry models.dev's list cost.",
+        "Prices are xAI's list prices read 2026-12-26 (docs.x.ai/developers/pricing); a prompt of 200,000 tokens or more is priced whole at the higher rate (longContext above 199999). The live session cost prices each request at its tier; Insights prices a whole session at the short-context rate, so a finished long-context session is under-counted THERE and says at least.",
         "Ids were read on xAI's models page and cross-checked against models.dev (provider xai), 2026-11-23."
       ],
       "customIds": true,
@@ -1940,7 +2927,21 @@
             "context": 500000,
             "reasoning": true,
             "efforts": [],
-            "default": true
+            "default": true,
+            "price": {
+              "provider": "xai",
+              "input": 2,
+              "output": 6,
+              "cacheRead": 0.5,
+              "longContext": {
+                "above": 199999,
+                "input": 4,
+                "output": 12,
+                "cacheRead": 1
+              },
+              "source": "https://docs.x.ai/developers/pricing",
+              "verified": "2026-12-26"
+            }
           },
           {
             "id": "grok-4.6",
@@ -1949,7 +2950,21 @@
             "context": 500000,
             "reasoning": true,
             "efforts": [],
-            "default": false
+            "default": false,
+            "price": {
+              "provider": "xai",
+              "input": 2,
+              "output": 6,
+              "cacheRead": 0.5,
+              "longContext": {
+                "above": 199999,
+                "input": 4,
+                "output": 12,
+                "cacheRead": 1
+              },
+              "source": "https://docs.x.ai/developers/pricing",
+              "verified": "2026-12-26"
+            }
           },
           {
             "id": "grok-4.5",
@@ -1958,7 +2973,21 @@
             "context": 500000,
             "reasoning": true,
             "efforts": [],
-            "default": false
+            "default": false,
+            "price": {
+              "provider": "xai",
+              "input": 2,
+              "output": 6,
+              "cacheRead": 0.3,
+              "longContext": {
+                "above": 199999,
+                "input": 4,
+                "output": 12,
+                "cacheRead": 0.6
+              },
+              "source": "https://docs.x.ai/developers/pricing",
+              "verified": "2026-12-26"
+            }
           },
           {
             "id": "grok-4.3",
@@ -1967,7 +2996,21 @@
             "context": 1000000,
             "reasoning": true,
             "efforts": [],
-            "default": false
+            "default": false,
+            "price": {
+              "provider": "xai",
+              "input": 1.25,
+              "output": 2.5,
+              "cacheRead": 0.2,
+              "longContext": {
+                "above": 199999,
+                "input": 2.5,
+                "output": 5,
+                "cacheRead": 0.4
+              },
+              "source": "https://docs.x.ai/developers/pricing",
+              "verified": "2026-12-26"
+            }
           }
         ]
       },
@@ -1982,7 +3025,7 @@
         "Mistral's models page names Mistral Large 4, Medium 3.5 and Small 4 but renders their API ids in the browser; the `-latest` aliases and context sizes come from models.dev (provider mistral), 2026-11-23.",
         "mistral-large-latest is marked beta by models.dev.",
         "Mistral does not rank its models for coding, so the tiers follow size; a person's own file can re-rank them.",
-        "No reasoning effort is listed, and the models are not priced here (the price maker list has no Mistral); Suggestions carry models.dev's list cost."
+        "No reasoning effort is listed. The three `latest` names are aliases that move, so none states a price (see noPrice); the pinned ids are priced in mistral-codex.yaml."
       ],
       "customIds": true,
       "opencode": {
@@ -1994,7 +3037,8 @@
             "context": 1048576,
             "reasoning": true,
             "efforts": [],
-            "default": false
+            "default": false,
+            "noPrice": "An alias that moves to Mistral's newest model of that size; its price page does not say which model it names today."
           },
           {
             "id": "mistral-medium-latest",
@@ -2003,7 +3047,8 @@
             "context": 262144,
             "reasoning": true,
             "efforts": [],
-            "default": true
+            "default": true,
+            "noPrice": "Mistral's price page has no row for it."
           },
           {
             "id": "mistral-small-latest",
@@ -2012,7 +3057,8 @@
             "context": 262144,
             "reasoning": true,
             "efforts": [],
-            "default": false
+            "default": false,
+            "noPrice": "An alias that moves to Mistral's newest model of that size; its price page does not say which model it names today."
           }
         ]
       },
@@ -2025,7 +3071,7 @@
       "id": "anthropic-api-key",
       "origin": "built-in",
       "label": "Anthropic API key",
-      "summary": "Claude Code with an API key from the Claude Platform console, billed per token.",
+      "summary": "An API key from the Claude Platform console, billed per token.",
       "group": "popular",
       "docs": "https://code.claude.com/docs/en/model-config",
       "verified": "2026-10-16",
@@ -2080,7 +3126,7 @@
       "id": "amazon-bedrock",
       "origin": "built-in",
       "label": "Amazon Bedrock (AWS profile)",
-      "summary": "Claude Code through Amazon Bedrock, using an AWS profile from ~/.aws on this machine. The profile is named, never copied.",
+      "summary": "Amazon Bedrock, using an AWS profile from ~/.aws on this machine. The profile is named, never copied.",
       "group": "cloud",
       "docs": "https://code.claude.com/docs/en/amazon-bedrock",
       "verified": "2026-10-16",
@@ -2144,7 +3190,7 @@
       "id": "amazon-bedrock-api-key",
       "origin": "built-in",
       "label": "Amazon Bedrock (API key)",
-      "summary": "Claude Code through Amazon Bedrock with a Bedrock API key, which skips the AWS credential chain.",
+      "summary": "Amazon Bedrock with a Bedrock API key, which skips the AWS credential chain.",
       "group": "cloud",
       "docs": "https://code.claude.com/docs/en/amazon-bedrock",
       "verified": "2026-10-16",
@@ -2216,7 +3262,7 @@
       "id": "bedrock-mantle",
       "origin": "built-in",
       "label": "Bedrock Mantle (AWS profile)",
-      "summary": "Claude Code through Bedrock Mantle, using an AWS profile from ~/.aws on this machine. Mantle model ids have no version suffix.",
+      "summary": "Bedrock Mantle, using an AWS profile from ~/.aws on this machine. Mantle model ids have no version suffix.",
       "group": "cloud",
       "docs": "https://code.claude.com/docs/en/amazon-bedrock",
       "verified": "2026-10-16",
@@ -2276,7 +3322,7 @@
       "id": "google-vertex",
       "origin": "built-in",
       "label": "Google Vertex AI",
-      "summary": "Claude Code through Vertex AI in your Google Cloud project, using application-default credentials or a credentials file on this machine — named, never copied.",
+      "summary": "Vertex AI in your Google Cloud project, using application-default credentials or a credentials file on this machine — named, never copied.",
       "group": "cloud",
       "docs": "https://code.claude.com/docs/en/google-vertex-ai",
       "verified": "2026-10-16",
@@ -2352,7 +3398,7 @@
       "id": "microsoft-foundry-api-key",
       "origin": "built-in",
       "label": "Microsoft Foundry (API key)",
-      "summary": "Claude Code through your Microsoft Foundry resource with its API key. The model variables are your deployment names.",
+      "summary": "Your Microsoft Foundry resource with its API key. The model variables are your deployment names.",
       "group": "cloud",
       "docs": "https://code.claude.com/docs/en/microsoft-foundry",
       "verified": "2026-10-16",
@@ -2465,7 +3511,7 @@
       "id": "microsoft-foundry-azure-cli",
       "origin": "built-in",
       "label": "Microsoft Foundry (Azure CLI)",
-      "summary": "Claude Code through your Microsoft Foundry resource, signed in with the Azure CLI on this machine (Entra ID). Nothing is copied.",
+      "summary": "Your Microsoft Foundry resource, signed in with the Azure CLI on this machine (Entra ID). Nothing is copied.",
       "group": "cloud",
       "docs": "https://code.claude.com/docs/en/microsoft-foundry",
       "verified": "2026-10-16",
@@ -2563,7 +3609,7 @@
       "id": "zai-glm",
       "origin": "built-in",
       "label": "GLM / Z.ai",
-      "summary": "Claude Code, GitHub Copilot and OpenCode on GLM models with a Z.ai Coding Plan key.",
+      "summary": "Your Z.ai Coding Plan key.",
       "group": "popular",
       "docs": "https://docs.z.ai/devpack/tool/claude",
       "verified": "2026-10-16",
@@ -2694,7 +3740,7 @@
       "id": "kimi",
       "origin": "built-in",
       "label": "Kimi / Moonshot",
-      "summary": "Claude Code and Codex on Kimi models with one Moonshot platform key (platform.kimi.ai; keys from platform.kimi.com are a separate system).",
+      "summary": "Your Moonshot platform key (platform.kimi.ai). Keys from platform.kimi.com are another system.",
       "group": "popular",
       "docs": "https://platform.kimi.ai/docs/guide/claude-code-kimi",
       "verified": "2026-10-16",
@@ -2795,7 +3841,7 @@
       "id": "minimax",
       "origin": "built-in",
       "label": "MiniMax (Token Plan)",
-      "summary": "Claude Code and Codex on MiniMax models with one Token Plan subscription key (a pay-as-you-go key is a different key). Codex 0.146.0 or newer is recommended.",
+      "summary": "Your MiniMax Token Plan key. A pay-as-you-go key is another one.",
       "group": "popular",
       "docs": "https://platform.minimax.io/docs/api-reference/text-anthropic-api.md",
       "verified": "2026-10-16",
@@ -2888,7 +3934,7 @@
       "id": "deepseek",
       "origin": "built-in",
       "label": "DeepSeek",
-      "summary": "Claude Code and Codex on DeepSeek models with one DeepSeek platform key.",
+      "summary": "Your DeepSeek platform key.",
       "group": "popular",
       "docs": "https://api-docs.deepseek.com/quick_start/agent_integrations/claude_code",
       "verified": "2026-10-16",
@@ -2979,7 +4025,7 @@
       "id": "qwen-coding-plan",
       "origin": "built-in",
       "label": "Qwen (Alibaba Coding Plan)",
-      "summary": "Claude Code on Qwen models with a Model Studio Coding Plan key. A Token Plan or pay-as-you-go key uses a different base URL — change it here.",
+      "summary": "Your Model Studio Coding Plan key. Another address? Under More fields.",
       "docs": "https://www.alibabacloud.com/help/en/model-studio/claude-code",
       "verified": "2026-10-16",
       "unverified": [],
@@ -3053,7 +4099,7 @@
       "id": "openrouter",
       "origin": "built-in",
       "label": "OpenRouter",
-      "summary": "Claude Code and Codex through OpenRouter with one key, on Anthropic and OpenAI models or any other it routes to.",
+      "summary": "Your OpenRouter key, on Anthropic and OpenAI models or any other it routes to.",
       "group": "popular",
       "docs": "https://openrouter.ai/docs/guides/guides/claude-code-integration",
       "verified": "2026-10-16",
@@ -3156,7 +4202,7 @@
       "id": "vercel-ai-gateway",
       "origin": "built-in",
       "label": "Vercel AI Gateway",
-      "summary": "Claude Code through the Vercel AI Gateway, which lists the gateway's models in the model picker.",
+      "summary": "The Vercel AI Gateway, which lists the gateway's models in the model picker.",
       "docs": "https://vercel.com/docs/ai-gateway/coding-agents/claude-code",
       "verified": "2026-10-16",
       "unverified": [
@@ -3239,7 +4285,7 @@
       "id": "litellm",
       "origin": "built-in",
       "label": "LiteLLM proxy",
-      "summary": "Claude Code through your own LiteLLM proxy, with a master or virtual key.",
+      "summary": "Your own LiteLLM proxy, with a master or virtual key.",
       "group": "self-hosted",
       "docs": "https://docs.litellm.ai/docs/tutorials/claude_responses_api",
       "verified": "2026-10-16",
@@ -3311,10 +4357,695 @@
       }
     },
     {
+      "id": "baseten",
+      "origin": "built-in",
+      "label": "Baseten",
+      "summary": "Open models with one Baseten key.",
+      "docs": "https://docs.baseten.co/reference/inference-api/messages",
+      "verified": "2026-12-26",
+      "unverified": [
+        "Baseten accepts the key only as a bearer token, so Claude Code sends it that way.",
+        "No Codex: Baseten's Responses side refuses previous_response_id (HTTP 501) and nobody has tried Codex on it.",
+        "Baseten's own Claude Code route is a local gateway (Baseten Switch); this login sends Claude Code straight to the Messages address its reference gives. No real Claude Code run was made.",
+        "OpenCode's own Baseten entry (models.dev) uses the same address, https://inference.baseten.co/v1."
+      ],
+      "halves": {
+        "claude": {
+          "env": {
+            "ANTHROPIC_BASE_URL": {
+              "value": "https://inference.baseten.co",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_AUTH_TOKEN": {
+              "secretName": "BASETEN_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_SMALL_FAST_MODEL": {
+              "value": "zai-org/GLM-5.3-Flash",
+              "required": false,
+              "allowEmpty": false,
+              "description": "the small model, set so no request falls back to a model of another maker"
+            }
+          },
+          "models": []
+        }
+      },
+      "opencode": {
+        "docs": "https://docs.baseten.co/inference/model-apis/coding-agents",
+        "env": {
+          "BASETEN_API_KEY": {
+            "secretName": "BASETEN_API_KEY",
+            "required": true,
+            "allowEmpty": false
+          }
+        },
+        "models": []
+      },
+      "harness": "claude",
+      "env": {
+        "ANTHROPIC_BASE_URL": {
+          "value": "https://inference.baseten.co",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_AUTH_TOKEN": {
+          "secretName": "BASETEN_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_SMALL_FAST_MODEL": {
+          "value": "zai-org/GLM-5.3-Flash",
+          "required": false,
+          "allowEmpty": false,
+          "description": "the small model, set so no request falls back to a model of another maker"
+        }
+      },
+      "models": [],
+      "test": {
+        "kind": "request",
+        "url": "https://api.baseten.co/v1/model_apis/zai-org/GLM-5.4",
+        "keyVariable": "ANTHROPIC_AUTH_TOKEN",
+        "header": "authorization",
+        "scheme": "Bearer",
+        "headers": {},
+        "note": "Reads one model's rate limits for your key. Sends no tokens."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "Baseten shows spend in its console; cost is counted from the transcript where the model has a price."
+      },
+      "catalog": "baseten",
+      "detect": {
+        "hosts": ["inference.baseten.co", "api.baseten.co"],
+        "variables": ["BASETEN_*"],
+        "keyPrefixes": []
+      }
+    },
+    {
+      "id": "deepinfra",
+      "origin": "built-in",
+      "label": "DeepInfra",
+      "summary": "Open models with one DeepInfra key.",
+      "docs": "https://docs.deepinfra.com/integrations/anthropic",
+      "verified": "2026-12-26",
+      "unverified": [
+        "DeepInfra also resells Claude models at /anthropic: a Claude Code slot left empty would run one. Every slot (opus, sonnet, haiku, the small model, the helpers) is set to a DeepInfra open model here.",
+        "DeepInfra's Responses side takes function tools only and is stateless. No real Claude Code or Codex run was made against DeepInfra.",
+        "DeepInfra keys have scopes: make this one an inference-only key.",
+        "OpenCode is not offered: models.dev gives DeepInfra's entry no address to compare."
+      ],
+      "halves": {
+        "claude": {
+          "env": {
+            "ANTHROPIC_BASE_URL": {
+              "value": "https://api.deepinfra.com/anthropic",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_AUTH_TOKEN": {
+              "secretName": "DEEPINFRA_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_SMALL_FAST_MODEL": {
+              "value": "zai-org/GLM-5.3-Flash",
+              "required": false,
+              "allowEmpty": false,
+              "description": "the small model, set so no request falls back to a resold Claude"
+            }
+          },
+          "models": []
+        },
+        "codex": {
+          "docs": "https://docs.deepinfra.com/apis/responses",
+          "env": {
+            "DEEPINFRA_API_KEY": {
+              "secretName": "DEEPINFRA_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            }
+          },
+          "codexProvider": {
+            "id": "deepinfra",
+            "name": "DeepInfra",
+            "baseUrl": "https://api.deepinfra.com/v1/openai",
+            "keyVariable": "DEEPINFRA_API_KEY",
+            "model": "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+          },
+          "models": []
+        }
+      },
+      "harness": "claude",
+      "env": {
+        "ANTHROPIC_BASE_URL": {
+          "value": "https://api.deepinfra.com/anthropic",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_AUTH_TOKEN": {
+          "secretName": "DEEPINFRA_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_SMALL_FAST_MODEL": {
+          "value": "zai-org/GLM-5.3-Flash",
+          "required": false,
+          "allowEmpty": false,
+          "description": "the small model, set so no request falls back to a resold Claude"
+        },
+        "DEEPINFRA_API_KEY": {
+          "secretName": "DEEPINFRA_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        }
+      },
+      "codexProvider": {
+        "id": "deepinfra",
+        "name": "DeepInfra",
+        "baseUrl": "https://api.deepinfra.com/v1/openai",
+        "keyVariable": "DEEPINFRA_API_KEY",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+      },
+      "models": [],
+      "test": {
+        "kind": "none",
+        "reason": "DeepInfra's model lists answer without a key, so they cannot show that a key works, and no read that asks for the key and spends nothing is documented. Add the login, then try a message."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "DeepInfra shows its balance in its dashboard only; cost is counted from the transcript where the model has a price."
+      },
+      "catalog": "deepinfra",
+      "detect": {
+        "hosts": ["api.deepinfra.com"],
+        "variables": ["DEEPINFRA_*"],
+        "keyPrefixes": []
+      }
+    },
+    {
+      "id": "fireworks",
+      "origin": "built-in",
+      "label": "Fireworks",
+      "summary": "Open models with one Fireworks key. A Fire Pass key does not work; it takes a platform key.",
+      "docs": "https://docs.fireworks.ai/tools-sdks/anthropic-compatibility",
+      "verified": "2026-12-26",
+      "unverified": [
+        "A Fire Pass key does not work in Codex: Fireworks says the Responses API is not supported with Fire Pass keys. This login takes a Fireworks platform key.",
+        "A Nexus account has its own keys and plan; its key is not a platform key. This login is for the platform's pay-per-token key.",
+        "No real Claude Code, Codex or OpenCode run was made against Fireworks when this was written.",
+        "OpenCode's own Fireworks entry (models.dev) uses the same address, https://api.fireworks.ai/inference/v1."
+      ],
+      "halves": {
+        "claude": {
+          "env": {
+            "ANTHROPIC_BASE_URL": {
+              "value": "https://api.fireworks.ai/inference",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_AUTH_TOKEN": {
+              "secretName": "FIREWORKS_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_SMALL_FAST_MODEL": {
+              "value": "accounts/fireworks/models/glm-5p3-flash",
+              "required": false,
+              "allowEmpty": false,
+              "description": "the small model, set so no request falls back to a model of another maker"
+            }
+          },
+          "models": []
+        },
+        "codex": {
+          "docs": "https://docs.fireworks.ai/nexus/harnesses/codex",
+          "env": {
+            "FIREWORKS_API_KEY": {
+              "secretName": "FIREWORKS_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            }
+          },
+          "codexProvider": {
+            "id": "fireworks",
+            "name": "Fireworks",
+            "baseUrl": "https://api.fireworks.ai/inference/v1",
+            "keyVariable": "FIREWORKS_API_KEY",
+            "model": "accounts/fireworks/models/glm-5p4"
+          },
+          "models": []
+        }
+      },
+      "opencode": {
+        "docs": "https://opencode.ai/docs/providers/",
+        "env": {
+          "FIREWORKS_API_KEY": {
+            "secretName": "FIREWORKS_API_KEY",
+            "required": true,
+            "allowEmpty": false
+          }
+        },
+        "models": []
+      },
+      "harness": "claude",
+      "env": {
+        "ANTHROPIC_BASE_URL": {
+          "value": "https://api.fireworks.ai/inference",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_AUTH_TOKEN": {
+          "secretName": "FIREWORKS_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_SMALL_FAST_MODEL": {
+          "value": "accounts/fireworks/models/glm-5p3-flash",
+          "required": false,
+          "allowEmpty": false,
+          "description": "the small model, set so no request falls back to a model of another maker"
+        },
+        "FIREWORKS_API_KEY": {
+          "secretName": "FIREWORKS_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        }
+      },
+      "codexProvider": {
+        "id": "fireworks",
+        "name": "Fireworks",
+        "baseUrl": "https://api.fireworks.ai/inference/v1",
+        "keyVariable": "FIREWORKS_API_KEY",
+        "model": "accounts/fireworks/models/glm-5p4"
+      },
+      "models": [],
+      "test": {
+        "kind": "request",
+        "url": "https://api.fireworks.ai/v1/serverless/models?use_cases=coding",
+        "keyVariable": "ANTHROPIC_AUTH_TOKEN",
+        "header": "authorization",
+        "scheme": "Bearer",
+        "headers": {},
+        "note": "Lists the coding models the key can use. Spends nothing."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "Fireworks shows credits in its console; cost is counted from the transcript where the model has a price."
+      },
+      "catalog": "fireworks",
+      "detect": {
+        "hosts": ["api.fireworks.ai"],
+        "variables": ["FIREWORKS_*"],
+        "keyPrefixes": ["fw_"]
+      }
+    },
+    {
+      "id": "friendli",
+      "origin": "built-in",
+      "label": "Friendli",
+      "summary": "GLM models with one Friendli key. The Messages and Responses routes are in beta.",
+      "docs": "https://friendli.ai/docs/examples/agents/claude-code",
+      "verified": "2026-12-26",
+      "unverified": [
+        "Friendli's own pages call its Messages and Responses routes Beta and say they may not be supported by every model; no real Claude Code or Codex run was made against them.",
+        "GLM-5.3 is left out: its docs page and its live model list show two different prices.",
+        "OpenCode is not offered: its own Friendli entry names the key in a form this build's OpenCode half does not take."
+      ],
+      "halves": {
+        "claude": {
+          "env": {
+            "ANTHROPIC_BASE_URL": {
+              "value": "https://api.friendli.ai/serverless",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_AUTH_TOKEN": {
+              "secretName": "FRIENDLIAI_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_SMALL_FAST_MODEL": {
+              "value": "zai-org/GLM-5.3-Flash",
+              "required": false,
+              "allowEmpty": false,
+              "description": "the small model, set so no request falls back to a model of another maker"
+            }
+          },
+          "models": []
+        },
+        "codex": {
+          "docs": "https://friendli.ai/docs/examples/agents/codex",
+          "env": {
+            "FRIENDLIAI_API_KEY": {
+              "secretName": "FRIENDLIAI_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            }
+          },
+          "codexProvider": {
+            "id": "friendliai",
+            "name": "FriendliAI",
+            "baseUrl": "https://api.friendli.ai/serverless/v1",
+            "keyVariable": "FRIENDLIAI_API_KEY",
+            "model": "zai-org/GLM-5.4"
+          },
+          "models": []
+        }
+      },
+      "harness": "claude",
+      "env": {
+        "ANTHROPIC_BASE_URL": {
+          "value": "https://api.friendli.ai/serverless",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_AUTH_TOKEN": {
+          "secretName": "FRIENDLIAI_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_SMALL_FAST_MODEL": {
+          "value": "zai-org/GLM-5.3-Flash",
+          "required": false,
+          "allowEmpty": false,
+          "description": "the small model, set so no request falls back to a model of another maker"
+        },
+        "FRIENDLIAI_API_KEY": {
+          "secretName": "FRIENDLIAI_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        }
+      },
+      "codexProvider": {
+        "id": "friendliai",
+        "name": "FriendliAI",
+        "baseUrl": "https://api.friendli.ai/serverless/v1",
+        "keyVariable": "FRIENDLIAI_API_KEY",
+        "model": "zai-org/GLM-5.4"
+      },
+      "models": [],
+      "test": {
+        "kind": "none",
+        "reason": "Friendli's model list answers without a key, so it cannot show that a key works, and its only key-checking reads (cost and usage) need a date range. Add the login, then try a message."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "Friendli shows credits in its console only; cost is counted from the transcript where the model has a price."
+      },
+      "catalog": "friendli",
+      "detect": {
+        "hosts": ["api.friendli.ai"],
+        "variables": ["FRIENDLIAI_*"],
+        "keyPrefixes": ["flp_"]
+      }
+    },
+    {
+      "id": "novita",
+      "origin": "built-in",
+      "label": "Novita",
+      "summary": "Open models with one Novita key.",
+      "docs": "https://docs.novita.ai/guides/claude-code",
+      "verified": "2026-12-26",
+      "unverified": [
+        "No Codex: Novita's model list marks a Responses route but no page gives its address.",
+        "Novita's own page writes its OpenAI-compatible address as https://api.novita.ai/openai/v1; models.dev (OpenCode) writes https://api.novita.ai/openai. Both answered the same way when read without a key (the model list byte for byte, and a chat request refused for the key on both), so they are one place: OpenCode is offered.",
+        "No real Claude Code or OpenCode run was made against Novita when this was written."
+      ],
+      "halves": {
+        "claude": {
+          "env": {
+            "ANTHROPIC_BASE_URL": {
+              "value": "https://api.novita.ai/anthropic",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_AUTH_TOKEN": {
+              "secretName": "NOVITA_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_SMALL_FAST_MODEL": {
+              "value": "zai-org/glm-5.3-flash",
+              "required": false,
+              "allowEmpty": false,
+              "description": "the small model, set so no request falls back to a model of another maker"
+            }
+          },
+          "models": []
+        }
+      },
+      "opencode": {
+        "docs": "https://opencode.ai/docs/providers/",
+        "env": {
+          "NOVITA_API_KEY": {
+            "secretName": "NOVITA_API_KEY",
+            "required": true,
+            "allowEmpty": false
+          }
+        },
+        "models": []
+      },
+      "harness": "claude",
+      "env": {
+        "ANTHROPIC_BASE_URL": {
+          "value": "https://api.novita.ai/anthropic",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_AUTH_TOKEN": {
+          "secretName": "NOVITA_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_SMALL_FAST_MODEL": {
+          "value": "zai-org/glm-5.3-flash",
+          "required": false,
+          "allowEmpty": false,
+          "description": "the small model, set so no request falls back to a model of another maker"
+        }
+      },
+      "models": [],
+      "test": {
+        "kind": "request",
+        "url": "https://api.novita.ai/openapi/v1/billing/balance/detail",
+        "keyVariable": "ANTHROPIC_AUTH_TOKEN",
+        "header": "authorization",
+        "scheme": "Bearer",
+        "headers": {},
+        "note": "Reads your account balance. Spends nothing."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "Novita reports a balance but this build does not read it yet; cost is counted from the transcript where the model has a price."
+      },
+      "catalog": "novita",
+      "detect": {
+        "hosts": ["api.novita.ai"],
+        "variables": ["NOVITA_*"],
+        "keyPrefixes": []
+      }
+    },
+    {
+      "id": "synthetic",
+      "origin": "built-in",
+      "label": "Synthetic",
+      "summary": "Open models with one Synthetic key. A monthly subscription with weekly credits.",
+      "docs": "https://dev.synthetic.new/docs/guides/claude-code",
+      "verified": "2026-12-26",
+      "unverified": [
+        "Synthetic is a subscription (plans from $9 a month, credits that come back over the week), with extra use billed at API prices. The prices shown here are its API prices; a plan uses them at a discount.",
+        "No Codex: Synthetic has no Responses page.",
+        "How much of the weekly credit is left (its /v2/quotas read) is not shown yet.",
+        "OpenCode's own Synthetic entry (models.dev) uses the same address, https://api.synthetic.new/openai/v1.",
+        "No real Claude Code or OpenCode run was made against Synthetic when this was written."
+      ],
+      "halves": {
+        "claude": {
+          "env": {
+            "ANTHROPIC_BASE_URL": {
+              "value": "https://api.synthetic.new/anthropic",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_AUTH_TOKEN": {
+              "secretName": "SYNTHETIC_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_SMALL_FAST_MODEL": {
+              "value": "hf:zai-org/GLM-5.3-Flash",
+              "required": false,
+              "allowEmpty": false,
+              "description": "the small model, set so no request falls back to a model of another maker"
+            }
+          },
+          "models": []
+        }
+      },
+      "opencode": {
+        "docs": "https://dev.synthetic.new/docs/guides/opencode",
+        "env": {
+          "SYNTHETIC_API_KEY": {
+            "secretName": "SYNTHETIC_API_KEY",
+            "required": true,
+            "allowEmpty": false
+          }
+        },
+        "models": []
+      },
+      "harness": "claude",
+      "env": {
+        "ANTHROPIC_BASE_URL": {
+          "value": "https://api.synthetic.new/anthropic",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_AUTH_TOKEN": {
+          "secretName": "SYNTHETIC_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_SMALL_FAST_MODEL": {
+          "value": "hf:zai-org/GLM-5.3-Flash",
+          "required": false,
+          "allowEmpty": false,
+          "description": "the small model, set so no request falls back to a model of another maker"
+        }
+      },
+      "models": [],
+      "test": {
+        "kind": "request",
+        "url": "https://api.synthetic.new/v2/quotas",
+        "keyVariable": "ANTHROPIC_AUTH_TOKEN",
+        "header": "authorization",
+        "scheme": "Bearer",
+        "headers": {},
+        "note": "Reads your subscription's quota. Synthetic says this read does not count against the limits."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "Synthetic's quota read is not used yet; cost is counted from the transcript where the model has a price."
+      },
+      "catalog": "synthetic",
+      "detect": {
+        "hosts": ["api.synthetic.new"],
+        "variables": ["SYNTHETIC_*"],
+        "keyPrefixes": []
+      }
+    },
+    {
+      "id": "together",
+      "origin": "built-in",
+      "label": "Together AI",
+      "summary": "Open models with one Together key. A first purchase of 15 dollars is needed before it gives out a key.",
+      "docs": "https://docs.together.ai/docs/inference/messages-api",
+      "verified": "2026-12-26",
+      "unverified": [
+        "Together gives out no key until a first credit purchase of at least $15 (free promo credit does not count).",
+        "Together supports Messages and Responses for five named models only (GLM-5.2, GLM-5.3, GLM-5.3 Flash, DeepSeek V4.1 Flash 1017, Kimi K3.1 Pro); this login offers four of them. Other models 'may return malformed output'.",
+        "Together's Responses side is stateless (no stored responses). No real Claude Code or Codex run was made against Together.",
+        "OpenCode is not offered: models.dev gives Together's entry no address to compare."
+      ],
+      "halves": {
+        "claude": {
+          "env": {
+            "ANTHROPIC_BASE_URL": {
+              "value": "https://api.together.ai",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_AUTH_TOKEN": {
+              "secretName": "TOGETHER_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_SMALL_FAST_MODEL": {
+              "value": "zai-org/GLM-5.3-Flash",
+              "required": false,
+              "allowEmpty": false,
+              "description": "the small model, set so no request falls back to a model of another maker"
+            }
+          },
+          "models": []
+        },
+        "codex": {
+          "docs": "https://docs.together.ai/docs/inference/responses-api",
+          "env": {
+            "TOGETHER_API_KEY": {
+              "secretName": "TOGETHER_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            }
+          },
+          "codexProvider": {
+            "id": "together",
+            "name": "Together AI",
+            "baseUrl": "https://api.together.ai/v1",
+            "keyVariable": "TOGETHER_API_KEY",
+            "model": "zai-org/GLM-5.3"
+          },
+          "models": []
+        }
+      },
+      "harness": "claude",
+      "env": {
+        "ANTHROPIC_BASE_URL": {
+          "value": "https://api.together.ai",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_AUTH_TOKEN": {
+          "secretName": "TOGETHER_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_SMALL_FAST_MODEL": {
+          "value": "zai-org/GLM-5.3-Flash",
+          "required": false,
+          "allowEmpty": false,
+          "description": "the small model, set so no request falls back to a model of another maker"
+        },
+        "TOGETHER_API_KEY": {
+          "secretName": "TOGETHER_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        }
+      },
+      "codexProvider": {
+        "id": "together",
+        "name": "Together AI",
+        "baseUrl": "https://api.together.ai/v1",
+        "keyVariable": "TOGETHER_API_KEY",
+        "model": "zai-org/GLM-5.3"
+      },
+      "models": [],
+      "test": {
+        "kind": "request",
+        "url": "https://api.together.ai/v1/models",
+        "keyVariable": "ANTHROPIC_AUTH_TOKEN",
+        "header": "authorization",
+        "scheme": "Bearer",
+        "headers": {},
+        "note": "Lists the models the key can use. Spends nothing."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "Together shows credits in its console only; cost is counted from the transcript where the model has a price."
+      },
+      "catalog": "together",
+      "detect": {
+        "hosts": ["api.together.ai", "api.together.xyz"],
+        "variables": ["TOGETHER_*"],
+        "keyPrefixes": []
+      }
+    },
+    {
       "id": "custom-gateway",
       "origin": "built-in",
       "label": "Custom gateway",
-      "summary": "Claude Code through any gateway that speaks the Anthropic Messages API. Fill in its address and the model it serves.",
+      "summary": "Any gateway that speaks the Anthropic Messages API.",
       "group": "self-hosted",
       "docs": "https://code.claude.com/docs/en/llm-gateway",
       "verified": "2026-10-16",
@@ -3398,7 +5129,7 @@
       "id": "openai-api-key",
       "origin": "built-in",
       "label": "OpenAI API key",
-      "summary": "Codex with an OpenAI platform API key, billed per token, through the Responses API.",
+      "summary": "An OpenAI platform API key, billed per token, through the Responses API.",
       "group": "popular",
       "docs": "https://developers.openai.com/codex/config-advanced",
       "verified": "2026-10-16",
@@ -3461,7 +5192,7 @@
       "id": "azure-openai",
       "origin": "built-in",
       "label": "Azure OpenAI",
-      "summary": "Codex on your Azure OpenAI resource with its API key. The model is your deployment name. Entra ID sign-in is not supported by Codex.",
+      "summary": "Your Azure OpenAI resource with its API key. The model is your deployment name. Entra ID sign-in is not supported.",
       "group": "cloud",
       "docs": "https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/codex",
       "verified": "2026-10-16",
@@ -3538,7 +5269,7 @@
       "id": "mistral",
       "origin": "built-in",
       "label": "Mistral",
-      "summary": "Codex on Mistral models with one Mistral API key, through Mistral's Responses API.",
+      "summary": "Your Mistral API key, through Mistral's Responses API.",
       "docs": "https://docs.mistral.ai/studio/conversations/responses",
       "verified": "2026-11-27",
       "unverified": [
@@ -3605,7 +5336,7 @@
       "id": "ollama-codex",
       "origin": "built-in",
       "label": "Ollama (local)",
-      "summary": "Codex on a model Ollama serves on this machine, through Codex's own Ollama provider. Nothing leaves the machine.",
+      "summary": "A model Ollama serves on this machine. Nothing leaves the machine.",
       "group": "self-hosted",
       "docs": "https://docs.ollama.com/integrations/codex",
       "verified": "2026-10-16",
@@ -3649,7 +5380,7 @@
       "id": "github-copilot-api-key",
       "origin": "built-in",
       "label": "GitHub Copilot token",
-      "summary": "The GitHub Copilot CLI with a fine-grained GitHub token, on the Claude, GPT and Gemini models your Copilot plan includes.",
+      "summary": "A fine-grained GitHub token, on the Claude, GPT and Gemini models your Copilot plan includes.",
       "group": "popular",
       "docs": "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli",
       "verified": "2026-11-28",
@@ -3704,7 +5435,7 @@
       "id": "kiro-api-key",
       "origin": "built-in",
       "label": "Kiro API key",
-      "summary": "The Kiro CLI signed in with a Kiro API key, on the models your Kiro plan includes.",
+      "summary": "A Kiro API key, on the models your Kiro plan includes.",
       "group": "popular",
       "docs": "https://kiro.dev/docs/getting-started/authentication/",
       "verified": "2026-12-02",

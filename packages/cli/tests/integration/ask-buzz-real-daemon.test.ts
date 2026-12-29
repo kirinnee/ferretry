@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { enrolment, PRELOAD, pushes } from './support/one-phone.ts';
 import { bootRealDaemon } from './support/real-daemon.ts';
@@ -54,18 +54,26 @@ describe.each([
     const daemon = await booted;
     const before = await pushes(daemon);
     expect((await daemon.fy('f1', ['notify', 'FYI only', '--ferret', 'f1'])).code).toBe(0);
-    const added = await daemon.fy('f1', [
-      'agenda',
-      'add',
-      'Pick eu-west?',
-      '--title',
-      'Region',
-      '--premise',
-      'A relay ships Friday',
-      '--context',
-      'Two regions are near',
-      '--json',
-    ]);
+    const item = join(daemon.home, 'region.yaml');
+    await writeFile(
+      item,
+      `type: choice
+newTopic: Relay
+title: Region
+overview:
+  - {label: You wanted, text: "Region"}
+now: |
+  The relay carries the calls of the shop. It moves on Friday, and two regions are near the phones that use it.
+
+  Pick a region.
+options: [{label: East}, {label: West}]
+recommended: East
+why: It is nearer.
+tabs: not-needed
+after: I move it there.
+`,
+    );
+    const added = await daemon.fy('f1', ['agenda', 'add', '--file', item]);
     if (workOn) expect([added.err, added.code]).toEqual(['', 0]);
     else expect([added.err, added.code]).toEqual([expect.stringContaining('Agenda is turned off'), 69]);
     await Bun.sleep(1_500);

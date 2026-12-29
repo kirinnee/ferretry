@@ -1,6 +1,7 @@
 import type { PullDetail } from '../../../contract/index.ts';
 import { ReviewableFiles } from '../compose/index.ts';
 import type { PullAddress, PullsClient } from '../../lib/client.ts';
+import type { ThingPlace } from '../../lib/thing.ts';
 
 /** The Files tab: the diff with its review threads, and the ways to quote and comment on it (E5, E6, E7). */
 export function FilesTab({
@@ -8,8 +9,11 @@ export function FilesTab({
   daemon,
   address,
   pull,
+  at,
   refresh,
 }: {
+  /** The comment or the lines a link led to. */
+  readonly at?: ThingPlace | undefined;
   readonly client: PullsClient;
   readonly daemon: string;
   readonly address: PullAddress;
@@ -19,7 +23,7 @@ export function FilesTab({
 }) {
   return (
     <section aria-label="Files" data-pull-files="">
-      <ReviewableFiles address={address} client={client} daemon={daemon} pull={pull} refresh={refresh} />
+      <ReviewableFiles address={address} at={at} client={client} daemon={daemon} pull={pull} refresh={refresh} />
     </section>
   );
 }

@@ -65,8 +65,10 @@ describe('AsksSpecAsks', () => {
     const agenda = (raised[0] as Raised).input.agenda;
     should(agenda.topic).equal('A7');
     should(agenda.links).eql({ tasks: ['F1'], artifacts: [] });
-    should(agenda.premise).equal('The plan for “Badge colour”: Ship it.');
-    should(agenda.whereWeAre).equal('The plan says this will be done:\n\n- the badge is green');
+    should(agenda.premise).equal('The spec for the task “Badge colour” waits for your yes.\n> Ship it.');
+    should(agenda.whereWeAre).equal(
+      'The spec waits for your yes.\n\nThe spec says this will be done:\n\n- the badge is green',
+    );
     should((raised[0] as Raised).input.tabs.map(tab => tab.id)).eql(['plan']);
     should((raised[0] as Raised).input.tabs[0]?.body).endWith(PLAN);
     should(agenda.rounds).have.length(1);
@@ -129,7 +131,7 @@ describe('AsksSpecAsks', () => {
     const agenda = (raised[0] as Raised).input.agenda;
     should(agenda.whereWeAre).containEql('Loop: no.');
     should(agenda.rounds[0]?.action.options[0]?.detail).equal(
-      'Work starts. No other ferret checks it: the plan says no loop.',
+      'Work starts. No other ferret checks it: the spec says no loop.',
     );
     should(JSON.stringify(agenda)).not.match(/another ferret checks|Rounds stop after/u);
   });
@@ -146,9 +148,9 @@ describe('AsksSpecAsks', () => {
     });
 
     const agenda = (raised[0] as Raised).input.agenda;
-    should(agenda.title).equal('Approve the plan: Two lines of words');
-    should(agenda.premise).equal('The plan for “Two lines of words” waits for your yes.');
-    should(agenda.whereWeAre).startWith('The plan names no goals');
+    should(agenda.title).equal('Approve the spec: Two lines of words');
+    should(agenda.premise).equal('The spec for the task “Two lines of words” waits for your yes.');
+    should(agenda.whereWeAre).startWith('The spec waits for your yes.\n\nThe spec names no goals');
   });
 
   it('should name the yes by the first words of the plan’s goal while the task is still called "New work"', async () => {
@@ -162,7 +164,7 @@ describe('AsksSpecAsks', () => {
       reasons: [],
     });
 
-    should((raised[0] as Raised).input.agenda.title).equal('Approve the plan: Give Slugify a Maximum Length');
+    should((raised[0] as Raised).input.agenda.title).equal('Approve the spec: Give Slugify a Maximum Length');
   });
 
   it('should close an ask with a sentence that says why when one is given, as withdrawn and never as a yes', async () => {
@@ -194,7 +196,9 @@ describe('AsksSpecAsks', () => {
     should(agenda.whereWeAre).endWith(
       '**Before you say yes:** It changes stored data. It goes past a limit you agreed to before. It makes a decision you have not made yet.',
     );
-    should(agenda.premise).match(/^The plan for “A plan with a title that goes on[^”]*…”: Ship it\.$/u);
+    should(agenda.premise).equal(
+      'The spec for the task “A plan with a title that goes on and on and on, far past what a title may say” waits for your yes.\n> Ship it.',
+    );
     should(agenda.premise).not.containEql('F1');
     checkNoticeWords({ title: agenda.title, why: agenda.premise, context: agenda.context });
   });
@@ -202,8 +206,8 @@ describe('AsksSpecAsks', () => {
   it('should raise the topic’s word once with its two option ids, in words that name no task', async () => {
     const { raised, adapter } = view();
 
-    await adapter.autonomy({ topic: TOPIC });
-    await adapter.autonomy({ topic: TOPIC });
+    await adapter.autonomy({ topic: TOPIC, title: 'Apples' });
+    await adapter.autonomy({ topic: TOPIC, title: 'Apples' });
 
     should(raised).have.length(1);
     should(raised[0]?.meta.raiseKey).equal('board.autonomy:A7');
@@ -216,10 +220,27 @@ describe('AsksSpecAsks', () => {
     should(JSON.stringify(agenda)).not.containEql('F1');
   });
 
+  it('should name its topic in its own words, a name that does not fit left out, never cut; a topic with no name read is “this topic”', async () => {
+    const said = async (title: string | undefined): Promise<string> => {
+      const { raised, adapter } = view();
+      await adapter.autonomy({ topic: TOPIC, title });
+      const { title: head, premise, context } = (raised[0] as Raised).input.agenda;
+      checkNoticeWords({ title: head, why: premise, context });
+      return premise;
+    };
+
+    should(await said('Apples')).equal(
+      'Work on the topic “Apples” needs one answer, once.\nShould its ferrets keep experimenting, running specs and merging on their own, or ask you every time?',
+    );
+    should(await said('apples and pears '.repeat(14).trim())).startWith('Work on this topic needs one answer, once.\n');
+    should(await said('apples and pears '.repeat(4).trim())).startWith('Work on the topic “apples and pears apples');
+    should(await said(undefined)).startWith('Work on this topic needs one answer, once.\n');
+  });
+
   it('should recommend asking every time, and say with the topic’s word that each spec needs a yes', async () => {
     const { raised, adapter } = view();
 
-    await adapter.autonomy({ topic: TOPIC });
+    await adapter.autonomy({ topic: TOPIC, title: 'Apples' });
 
     const agenda = (raised[0] as Raised).input.agenda;
     const round = agenda.rounds[0] as unknown as { after: string; action: { recommended: string; why: string } };
@@ -235,7 +256,7 @@ describe('AsksSpecAsks', () => {
       const { raised, adapter } = view();
       const draft = { task: make, topic: TOPIC, version: 1, markdown: PLAN, reasons: [], ...byMerge };
       await adapter.approval({ ...draft, loopsOff: true });
-      await adapter.autonomy({ topic: TOPIC, loopsOff: true });
+      await adapter.autonomy({ topic: TOPIC, title: undefined, loopsOff: true });
       const said = JSON.stringify(raised.map(each => each.input.agenda));
       should(said).not.match(/\bloops?\b|another ferret|other ferret|Rounds|may run rounds|what rounds cost/u);
       should(said).containEql(
@@ -268,7 +289,7 @@ describe('AsksSpecAsks', () => {
     await should(adapter.approval({ task: TASK, topic: TOPIC, version: 1, markdown: '', reasons: [] })).be.rejectedWith(
       none,
     );
-    await should(adapter.autonomy({ topic: TOPIC })).be.rejectedWith(none);
+    await should(adapter.autonomy({ topic: TOPIC, title: 'Apples' })).be.rejectedWith(none);
   });
 
   it('should close the open ask of an entry and nothing for an entry with none', async () => {
@@ -338,6 +359,7 @@ describe('AsksSpecTopics', () => {
     const pins = [{ id: 'dark', text: 'dark mode' }];
 
     should(await topics({ autonomy: 'own', pinned: pins, title: 't' }).fieldsOf({ ferret: 'lead', id: 'A7' })).eql({
+      title: 't',
       autonomy: 'own',
       pinned: pins,
     });

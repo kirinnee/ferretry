@@ -17,6 +17,8 @@ export * from './app-hooks.ts';
 export * from './bash-dialog.ts';
 export * from './tool-dialog.ts';
 export * from './callsign.ts';
+export * from './due-ferrets.ts';
+export * from './ferret-title.ts';
 export * from './compaction-text.ts';
 export * from './context-window.ts';
 export * from './agent-address.ts';
@@ -29,9 +31,12 @@ export * from './say-nothing.ts';
 export * from './history.ts';
 export * from './job-keeping.ts';
 export * from './hooks.ts';
+export { taskAskCommand } from './task-hook.ts';
+export { type HandOver, handsOver } from './hands-over.ts';
 export * from './ids.ts';
 export * from './ended-why.ts';
 export * from './last-words.ts';
+export * from './over-without-done.ts';
 export * from './new-ferret-handoff.ts';
 export * from './pinned-archive.ts';
 export * from './pinned-program.ts';
@@ -55,6 +60,7 @@ export { type CompactAtParse, checkCompactAt, compactAtUnused, parseCompactAt } 
 export * from './transfer.ts';
 export * from './subtree.ts';
 export * from './result.ts';
+export * from './kept-tools.ts';
 export * from './task-title.ts';
 export * from './tree-git.ts';
 export * from './tree-index.ts';
@@ -70,7 +76,7 @@ export * from './assigned-task.ts';
  * the app's chat parses the same shapes.
  */
 export { type FerretContext, FerretContextSchema, type FerretView, FerretViewSchema } from './view/ferret-view.ts';
-export { type OutdatedReason } from './view/ferret-view.ts';
+export type { OutdatedReason } from './view/ferret-view.ts';
 export {
   compactionFreed,
   type FerretCompactionDone,

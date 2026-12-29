@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { mount } from '@ferretry/app/testing';
+import { publishHeldFiles, requestOpens } from '@ferretry/app';
+import { interact, mount, noteClientDaemon } from '@ferretry/app/testing';
 import { ProxyTab } from '../../../app/features/proxy-tab.tsx';
 import { editedProxiesText, routeWords, secretNamesFor } from '../../../app/lib/proxies-config.ts';
 import { pageClock } from '../support/page-clock.ts';
@@ -35,6 +36,35 @@ interface Script {
   readonly staleOnce?: boolean;
   readonly browserText?: string;
 }
+
+it('a machine that asks for the passkey first: it says so with the way to it, and the press shows the proxies', async () => {
+  const reads: unknown[] = [];
+  const client = {
+    call: async (route: string, init?: { quiet?: boolean }) => {
+      if (route === 'GET /v1/proxies' || route === 'GET /v1/config/file') {
+        reads.push(init?.quiet);
+        if (init?.quiet !== false)
+          throw Object.assign(new Error('needs a passkey confirmation'), {
+            status: 403,
+            code: 'grant_step_up_required',
+          });
+      }
+      if (route === 'GET /v1/proxies') return { machine: { via: 'off', onDown: 'stop', scope: ['ferrets'] }, pool: [] };
+      if (route === 'GET /v1/config/file')
+        return { path: 'proxies.yaml', exists: true, text: YAML, etag: 'e1', state: 'ok' };
+      throw new Error('not in this row');
+    },
+  } as never;
+  const view = await mount(<ProxyTab client={client} />);
+  await settle();
+  expect(view.container.textContent).toBe(
+    'This machine wants your passkey before it shows its proxies.Confirm it’s you to see this',
+  );
+  expect(reads).toEqual([undefined, undefined]);
+  await click(view.container.querySelector('[data-confirm-to-see] button'), 'the way to it');
+  expect(view.container.querySelector('[data-proxy-tab]')).not.toBeNull();
+  await view.unmount();
+});
 
 const tab = async (script: Script = {}, confirmPollMs?: number) => {
   let state: 'ok' | 'pending' = 'ok';
@@ -167,7 +197,7 @@ describe('Settings › Proxy', () => {
     );
     expect(lastPut(calls)).toContain('via: eu1');
     expect(q(view.container, '[data-proxy-held-why]')?.textContent).toContain('goes through the proxy "eu1"');
-    expect(q(view.container, '[data-proxy-held-why]')?.textContent).toContain('stays until you confirm');
+    expect(q(view.container, '[data-proxy-held-why]')?.textContent).toContain('stays until you allow it');
     await view.unmount();
   });
 
@@ -178,8 +208,18 @@ describe('Settings › Proxy', () => {
     await click(q(view.container, '[data-proxy-machine-save]'), 'Save machine proxy');
     expect(q(view.container, '[data-proxy-held-why]')?.textContent).toContain('it sends traffic through "eu1"');
     await view.unmount();
+    noteClientDaemon(client, 'proxy-machine');
     const again = await mount(<ProxyTab client={client} />);
     await settle();
+    await interact(() => publishHeldFiles('proxy-machine', new Map([['proxies.yaml', 'A3']])));
+    expect(again.container.querySelectorAll('[data-held-decide]')).toHaveLength(1);
+    expect(again.container.textContent).not.toContain('Settings › Files');
+    expect(
+      [...again.container.querySelectorAll('button')].filter(each => /^confirm/iu.test(each.textContent ?? '')),
+    ).toEqual([]);
+    await click(q(again.container, '[data-held-decide-button]'), 'Decide');
+    expect(requestOpens.take('proxy-machine')).toBe('A3');
+    await interact(() => publishHeldFiles('proxy-machine', undefined));
     expect(q(again.container, '[data-proxy-held-why]')?.textContent).toContain('it sends traffic through "eu1"');
     await again.unmount();
   });

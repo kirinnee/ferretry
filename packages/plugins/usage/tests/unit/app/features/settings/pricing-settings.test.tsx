@@ -5,6 +5,7 @@ import {
   type AnalyticsPricingRate,
   type AnalyticsPricingSyncPreview,
   type AnalyticsPricingView,
+  PRICE_FROM_ALWAYS,
 } from '../../../../../contract/index.ts';
 import { useMemo } from 'react';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
@@ -233,6 +234,15 @@ const change = (renderer: ReactTestRenderer, attribute: string, value: string, n
   run(() => target.props.onChange({ currentTarget: { value: next } }));
 };
 
+/** One of the form's choice boxes, by the field it stands for. */
+const selectOf = (renderer: ReactTestRenderer, field: string): ReactTestInstance => {
+  const found = renderer.root.findAllByType(SelectBox).find(box => box.props['data-pricing-field'] === field);
+  if (found === undefined) throw new Error(`missing choice ${field}`);
+  return found;
+};
+const choose = (renderer: ReactTestRenderer, field: string, next: string): void =>
+  run(() => selectOf(renderer, field).props.onChange(next));
+
 /** The feed cards are one radio group: choosing a feed is selecting its radio. */
 const feedRadios = (renderer: ReactTestRenderer): ReactTestInstance[] =>
   renderer.root.findAll(node => node.type === 'input' && node.props.type === 'radio');
@@ -258,7 +268,8 @@ const enterValidManualDraft = (renderer: ReactTestRenderer, pricingKey: string, 
   change(renderer, 'data-pricing-field', 'pricingKey', pricingKey);
   change(renderer, 'data-pricing-field', 'modelId', modelId);
   change(renderer, 'data-pricing-field', 'aliases', `${modelId}-alias`);
-  change(renderer, 'data-pricing-field', 'validFrom', '2026-08-06T00:00:00.000Z');
+  choose(renderer, 'from', 'day');
+  change(renderer, 'data-pricing-field', 'validFrom', '2026-08-06');
   change(renderer, 'data-pricing-field', 'verifiedAt', '2026-08-06T01:00:00.000Z');
   change(renderer, 'data-pricing-rate-field', 'input', '1.25');
   change(renderer, 'data-pricing-rate-field', 'output', '10');
@@ -339,10 +350,118 @@ describe('PricingSettings', () => {
     expect(marked(renderer, 'data-pricing-field', 'pricingKey')[0]?.props.value).toBe('operator:deepseek-flash');
     expect(marked(renderer, 'data-pricing-field', 'modelId')[0]?.props.value).toBe('deepseek-flash');
     // The provider is the app's SelectBox: its props carry the chosen value and the list.
-    const provider = renderer.root.findByType(SelectBox);
-    expect(provider.props['data-pricing-field']).toBe('provider');
-    expect(provider.props.value).toBe('deepseek');
+    expect(selectOf(renderer, 'provider').props.value).toBe('deepseek');
     expect(marked(renderer, 'data-pricing-rate-field', 'input')[0]?.props.value).toBe('1.25');
+    // Neither the list nor the form shows the year 1970.
+    expect(rendered).not.toContain('1970');
+    expect(selectOf(renderer, 'from').props.value).toBe('always');
+  });
+
+  it('stores a new price as one that has always applied, checked now, when neither is said', async () => {
+    const api = pricingApi(pricingView({ catalog: [] }));
+    const renderer = await renderPricing(api);
+    press(renderer, 'data-pricing-add');
+    enterValidManualDraft(renderer, 'manual:made-up', 'made-up-1');
+    choose(renderer, 'from', 'always');
+    change(renderer, 'data-pricing-field', 'verifiedAt', '');
+    expect(selectOf(renderer, 'from').props).toMatchObject({ value: 'always', label: 'Effective from' });
+    expect(selectOf(renderer, 'from').props.options[0]).toEqual({ value: 'always', label: 'Always' });
+    expect(marked(renderer, 'data-pricing-field', 'verifiedAt')[0]?.props.placeholder).toBe('Now');
+    expect(marked(renderer, 'data-pricing-field', 'validFrom')).toHaveLength(0);
+    expect(text(renderer)).not.toContain('Ferrets that began earlier');
+    // What "Always" means for the days gone by, and only beside "Always".
+    expect(text(renderer)).toContain('Also for old work that had no price. Choose a day only');
+    choose(renderer, 'from', 'day');
+    expect(text(renderer)).not.toContain('Also for old work');
+    choose(renderer, 'from', 'always');
+
+    const before = Date.now();
+    submitPricingForm(renderer);
+    await settle();
+
+    const { rate } = sentBody(api.calls[1]).operations[0];
+    expect(rate.validFrom).toBe(PRICE_FROM_ALWAYS);
+    expect(Date.parse(rate.verifiedAt)).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(rate.verifiedAt)).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('begins a price with the chosen day on the viewer’s own clock, and asks for the day when none is chosen', async () => {
+    const api = pricingApi(pricingView({ catalog: [] }));
+    const renderer = await renderPricing(api);
+    press(renderer, 'data-pricing-add');
+    enterValidManualDraft(renderer, 'manual:made-up', 'made-up-1');
+    const day = (): ReactTestInstance | undefined => marked(renderer, 'data-pricing-field', 'validFrom')[0];
+    expect([day()?.props.type, day()?.props.value]).toEqual(['date', '2026-08-06']);
+    // A screen reader hears what the day leaves out, then what is wrong.
+    expect(day()?.props['aria-describedby']).toEndWith('-valid-from-detail');
+    // The day is taken out again.
+    change(renderer, 'data-pricing-field', 'validFrom', '');
+    submitPricingForm(renderer);
+    expect(day()?.props['aria-invalid']).toBe(true);
+    expect(day()?.props['aria-describedby']).toEndWith('-valid-from-error');
+    expect(text(renderer)).toContain('Choose a day.');
+    expect(api.calls).toHaveLength(1);
+
+    change(renderer, 'data-pricing-field', 'validFrom', '2026-08-07');
+    submitPricingForm(renderer);
+    await settle();
+    expect(sentBody(api.calls[1]).operations[0].rate.validFrom).toBe(new Date(2026, 7, 7).toISOString());
+  });
+
+  it('keeps the very instant of a price that is edited, and one that has always applied stays so and says Always', async () => {
+    for (const validFrom of ['2026-08-01T13:45:00.000Z', PRICE_FROM_ALWAYS]) {
+      const api = pricingApi(pricingView({ catalog: [manualRate({ validFrom })] }));
+      const renderer = await renderPricing(api);
+      expect(text(renderer)).not.toContain('1970');
+      expect(text(renderer).includes('Always')).toBe(validFrom === PRICE_FROM_ALWAYS);
+      press(renderer, 'data-pricing-edit', manualRate().pricingKey);
+      expect(selectOf(renderer, 'from').props.value).toBe(validFrom === PRICE_FROM_ALWAYS ? 'always' : 'day');
+      change(renderer, 'data-pricing-rate-field', 'input', '9.5');
+      submitPricingForm(renderer);
+      await settle();
+      expect(sentBody(api.calls[1]).operations[0].rate).toMatchObject({ validFrom, rates: { input: 9_500_000 } });
+    }
+  });
+
+  it('says what a chosen day means for the ferrets that began before it, by whether an older price of the model stands', async () => {
+    const listed = manualRate({
+      pricingKey: 'model-catalog:listed',
+      modelId: 'listed-1',
+      aliases: ['listed'],
+      validFrom: PRICE_FROM_ALWAYS,
+      source: { kind: 'model_catalog', catalog: 'openai', sourceUrl: 'https://pricing.example.test/list' },
+    });
+    const view = pricingView({ catalog: [manualRate()], modelCatalogRates: [listed] });
+    const renderer = await renderPricing(pricingApi(view));
+    const line = (): string | undefined => /Ferrets that began earlier [^."]*\./u.exec(text(renderer))?.[0];
+    press(renderer, 'data-pricing-add');
+    change(renderer, 'data-pricing-field', 'pricingKey', 'manual:second');
+    change(renderer, 'data-pricing-field', 'modelId', manualRate().modelId.toUpperCase());
+    choose(renderer, 'from', 'day');
+    expect(line()).toBeUndefined();
+    change(renderer, 'data-pricing-field', 'validFrom', '2026-09-01');
+    expect(line()).toBe('Ferrets that began earlier keep the old price.');
+    // The other price begins later: before the chosen day there is none.
+    change(renderer, 'data-pricing-field', 'validFrom', '2026-07-01');
+    expect(line()).toBe('Ferrets that began earlier get no price.');
+    change(renderer, 'data-pricing-field', 'modelId', 'made-up-1');
+    expect(line()).toBe('Ferrets that began earlier get no price.');
+    // A list price is replaced whole, for the days before too; its other names count.
+    for (const name of ['listed-1', 'listed']) {
+      change(renderer, 'data-pricing-field', 'modelId', name);
+      expect(line()).toBe(
+        'Ferrets that began earlier get no price: your price takes the place of the list price for all days.',
+      );
+    }
+    choose(renderer, 'from', 'always');
+    expect(line()).toBeUndefined();
+  });
+
+  it('does not count the edited price as its own older one', async () => {
+    const renderer = await renderPricing(pricingApi(pricingView({ catalog: [manualRate()] })));
+    press(renderer, 'data-pricing-edit', manualRate().pricingKey);
+    change(renderer, 'data-pricing-field', 'validFrom', '2026-09-01');
+    expect(text(renderer)).toContain('Ferrets that began earlier get no price.');
   });
 
   it('shows an initial error and retries only when the operator asks', async () => {
@@ -380,13 +499,14 @@ describe('PricingSettings', () => {
     submitPricingForm(renderer);
     expect(api.calls).toHaveLength(1);
     expect(marked(renderer, 'data-pricing-field', 'pricingKey')[0]?.props['aria-invalid']).toBe(true);
-    expect(marked(renderer, 'data-pricing-field', 'validFrom')[0]?.props['aria-invalid']).toBe(true);
+    // No day is no mistake (the price always applies), and neither is no word on when it was checked.
+    expect(marked(renderer, 'data-pricing-field', 'validFrom')).toHaveLength(0);
+    expect(marked(renderer, 'data-pricing-field', 'verifiedAt')[0]?.props['aria-invalid']).toBe(false);
     expect(marked(renderer, 'data-pricing-rate-field', 'input')[0]?.props['aria-invalid']).toBe(true);
 
     change(renderer, 'data-pricing-field', 'pricingKey', 'manual:gpt-5.1:2026-08');
     change(renderer, 'data-pricing-field', 'modelId', 'gpt-5.1');
     change(renderer, 'data-pricing-field', 'aliases', 'gpt-5.1-chat');
-    change(renderer, 'data-pricing-field', 'validFrom', '2026-08-06T00:00:00.000Z');
     change(renderer, 'data-pricing-field', 'verifiedAt', '2026-08-06T01:00:00.000Z');
     change(renderer, 'data-pricing-rate-field', 'input', '1.25');
     change(renderer, 'data-pricing-rate-field', 'output', '10');

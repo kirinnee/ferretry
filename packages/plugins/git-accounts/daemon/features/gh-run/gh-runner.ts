@@ -20,6 +20,11 @@ import { auditKind } from '@ferretry/core-gate/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { MergeHold, PokeRequest } from '@ferretry/plugin-pulls/contract';
 import {
+  askedRows,
+  GH_ROWS,
+  type GhRow,
+  type GhRules,
+  ghRows,
   GIT_ACCOUNT_AUDIT,
   GIT_ACCOUNT_CODES,
   type GhRunAnswer,
@@ -28,16 +33,30 @@ import {
   type GitAccountId,
   type GitAccountsApi,
   type MergeConsentSource,
+  type GitRunPass,
   type GitRunResult,
+  rulesOnceAsked,
+  START_RULES,
 } from '../../../contract/index.ts';
 import { decideAccountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
 import { repositoriesBelow } from '../../lib/repositories-below.ts';
-import { ghHelpArgs, splitGhFormat } from '../../lib/gh-format.ts';
-import { fillPlaceholders, isFollowing, judgeGh, namesRepository, withRepository } from './gh-policy.ts';
+import { GH_REFUSED_SIGN_IN, ghHelpArgs, splitGhFormat } from '../../lib/gh-format.ts';
+import {
+  fillPlaceholders,
+  type GhVerdict,
+  isFollowing,
+  judgeGh,
+  namesRepository,
+  withRepository,
+} from './gh-policy.ts';
 import { remoteRepository } from '../../../contract/repository.ts';
-import { ghWriteRefusal } from '../push-check/gh-write.ts';
+import type { Allowed, AskedCommand, GhAsk } from '../gh-ask/ask.ts';
+import { notAskable } from '../gh-ask/plan.ts';
+import { commandTargets, ghWriteRefusal } from '../push-check/gh-write.ts';
 import type { MergeConsent, MergeRefusal, MergeTarget } from '../merge-consent/resolver.ts';
-import { type MergeAct, mergeActOf, pullOf, immediateMergeArgs } from '../merge-consent/target.ts';
+import { branchPull, type MergeAct, mergeActOf, pullOf, immediateMergeArgs } from '../merge-consent/target.ts';
+import { projectWriteRefusal } from '../push-check/policy.ts';
+import { updateBranch } from './branch-update.ts';
 
 const PLAIN_RUN_MS = 120_000;
 /** The seam clamps a run to 5 minutes; a followed workflow gets all of it. */
@@ -48,17 +67,17 @@ const MAX_REFUSAL_LENGTH = 1_000;
 
 const NO_PROJECT =
   "This folder is in no project linked to a GitHub account, so Ferretry's gh has no account here. Link one on the project page.";
-/** The folder is above more than one repository: they are named, so the next command is right. */
+/** The folder is in no repository and its project has several: they are named, so the next command is right. */
 const whichRepository = (repositories: string): string =>
-  `This folder is above more than one repository: ${repositories}. Go into one (\`cd\`), or name it with -R OWNER/NAME.`;
+  `This folder is in no repository, and its project has more than one: ${repositories}. Go into one (\`cd\`), or name it with -R OWNER/NAME.`;
 /** And they do not all have the same account: only the repository itself says which. */
 const whichAccount = (repositories: string): string =>
-  `This folder is above repositories that do not all use the same GitHub account: ${repositories}. Go into one (\`cd\`) and run gh there.`;
-/** The list of them was cut short: which account the rest has is not known from above. */
-const whichListed = (repositories: string): string =>
-  `This folder is above repositories of a project whose list of them is cut short. Listed are: ${repositories}. Go into one (\`cd\`) and run gh there.`;
+  `This folder is in no repository, and its project's do not all use the same GitHub account: ${repositories}. Go into one (\`cd\`) and run gh there.`;
 const NO_REPOSITORY =
   "Ferretry's gh does not know which repository this folder is. Name it with -R OWNER/NAME, or open the project page so Ferretry scans its repositories.";
+
+const HOLDS_SECRET =
+  'Refused: this text holds a value your Vault keeps secret. Take it out: GitHub shows a text to everybody who can read it.';
 
 /** Who is calling: a ferret (with the one folder it may work in) or a person. */
 export interface GhCaller {
@@ -71,17 +90,23 @@ export interface GhCaller {
 
 export interface GhRunnerDeps {
   readonly commonDirectory: CommonDirectory;
+  /** The rules a FERRET's `gh` is judged by, read from the config file in effect NOW (called per run; never cached, never from a request). */
+  readonly rules: () => GhRules;
   /** The owner's home folder (a project there or above is the home project: the ownership table ranks its scan last). */
   readonly home?: () => Promise<string>;
   readonly accounts: Pick<GitAccountsApi, 'list' | 'run' | 'api'>;
   /** Consent for a ferret's merge (owner, Q4): nothing a ferret runs merges without it. */
   readonly consent: Pick<MergeConsent, 'decide' | 'dispatch' | 'verify' | 'refusal'>;
+  /** The person's yes to a command whose row stands at Ask me. */
+  readonly asking: Pick<GhAsk, 'decide' | 'spend' | 'own'>;
   readonly help: (args: readonly string[]) => Promise<GitRunResult>;
   /** The registered projects; empty when Projects is not there. */
   readonly projects: () => Promise<readonly ProjectInfo[]>;
   /** A ferret's own work folder (real path, as Ferrets resolves it); `undefined` when it cannot be placed. */
   readonly workFolder: (ferret: string) => Promise<string | undefined>;
   readonly audit: (draft: AuditDraft) => Promise<void>;
+  /** Whether a text holds a value the Vault keeps: a ferret never sends one to GitHub. */
+  readonly holdsSecret?: (text: string) => Promise<boolean>;
   /**
    * `PullsPort.mergeOrder` (#3576): what the board's merge gate holds this pull request for (task waits and the project's repo
    * order), typed so no hold, a hold and an unreadable gate are three answers. Rejects when Board cannot be read, which is an
@@ -99,6 +124,48 @@ export const WAITS_UNREADABLE =
 
 /** Why a ferret's merge was refused, in one word for the audit line: consent's reasons, and the project's repo order. */
 type Reason = MergeRefusal | 'repo-order';
+
+/** What one call was settled to. */
+interface Settled {
+  readonly account: GitAccount;
+  /** The project the folder belongs to, by id. */
+  readonly folderProject: string | undefined;
+  readonly repo: string | undefined;
+  readonly project: ProjectInfo | undefined;
+  readonly argv: readonly string[];
+}
+interface Unsettled {
+  readonly refused: string;
+  readonly detail: Record<string, string | number>;
+}
+
+/** `gh api` asks nobody: one form is shown, bound and sent (a merge through the API is the same). */
+const onlyPlainAsks = (rows: readonly GhRow[]): string =>
+  `Refused: "${rows.map(row => GH_ROWS[row].name).join('" and "')}" stands at Ask me, and the person can be asked only for the plain command. Use it (for example \`gh release create\`) in place of gh api.`;
+
+const askDetail = (allowed: Allowed) => ({
+  consent: allowed.lasting === true ? 'owner-yes-for-a-while' : 'owner-yes',
+  consentRef: allowed.ask,
+});
+
+/** The command with the ONE repository it names: two of them (`-R` and an address) are two answers to "where", so nobody is asked. */
+function askedCommand(
+  ferret: string,
+  project: string,
+  account: GitAccount,
+  repo: string | undefined,
+  argv: readonly string[],
+  rows: readonly GhRow[],
+): AskedCommand | { readonly refused: string } {
+  // An update of a branch is the daemon's own API call by now, and its path names the repository.
+  const path = argv[0] === 'api' ? /^repos\/([^/]+\/[^/]+)\//u.exec(argv[3] ?? '')?.[1] : undefined;
+  const targets = path === undefined ? (commandTargets(argv, repo) ?? []) : [path];
+  const named = [...new Set(targets.map(each => each.toLowerCase()))];
+  const [only] = named;
+  return only === undefined || named.length > 1
+    ? { refused: 'Refused: this command names more than one repository. Name one.' }
+    : { ferret, project, account: { id: account.id, login: account.login }, repo: only, argv, rows };
+}
 
 const plain = (path: string): string => (path.length > 1 ? path.replace(/\/+$/u, '') : path);
 const inside = (root: string, folder: string): boolean =>
@@ -136,7 +203,14 @@ export class GhRunner {
         }
       });
     }
-    const verdict = judgeGh(format.argv);
+    if (caller.ferret !== undefined && format.argv[0] === 'ask')
+      return { exitCode: 0, stdout: await this.deps.asking.own(caller.ferret, format.argv.slice(1)), stderr: '' };
+    // The rows are for ferrets: the person's own `fy gh` keeps the start values (the seam judges the same way).
+    const standing = caller.ferret === undefined ? START_RULES : this.deps.rules();
+    // The rows of this command that stand at Ask me are judged as open here and asked for below; the seam opens them for a yes alone.
+    const asked = caller.ferret === undefined ? [] : askedRows(ghRows(format.argv) ?? [], standing);
+    const rules = rulesOnceAsked(standing, asked);
+    const verdict = judgeGh(format.argv, rules);
     if (verdict.kind === 'refuse') {
       await this.#record(caller, 'refused', { command: verdict.command });
       return { refused: verdict.sentence };
@@ -145,84 +219,31 @@ export class GhRunner {
       await this.#record(caller, 'refused', { command: verdict.command, ...detail });
       return { refused: sentence };
     };
-
-    if (caller.ferret !== undefined && request.account !== undefined)
-      return refused('A ferret does not choose the account: Ferretry uses the one linked to its project.', {});
-    const cwd = plain(request.cwd);
-    if (!clean(cwd)) return refused('The folder must be a plain absolute path.', {});
-    const own = caller.ferret === undefined ? undefined : await this.deps.workFolder(caller.ferret);
-    if (caller.ferret !== undefined && (own === undefined || !inside(plain(own), cwd)))
-      return refused("Ferretry's gh runs only for the folder this ferret works in.", {});
-
-    const accounts = await this.deps.accounts.list();
-    const projects = await this.deps.projects();
-    const exists = (id: string) => accounts.some(account => account.id === id);
-    const home = await this.deps.home?.();
-    const at = (folder: string) => decideAccountForFolder(folder, projects, exists, this.deps.commonDirectory, home);
-    // A plain folder inside the ferret's own (its notes, say) is no repository of its own to ask: the ferret's folder answers for it.
-    const plainInside = async (): Promise<boolean> =>
-      own !== undefined && plain(own) !== cwd && (await this.deps.commonDirectory(cwd)) === undefined;
-    const here = (await at(cwd)) ?? ((await plainInside()) && own !== undefined ? await at(plain(own)) : undefined);
-    if (here !== undefined && 'several' in here)
-      return refused(whichAccount(repositoriesBelow(here.below, accounts)).slice(0, MAX_REFUSAL_LENGTH), {});
-    if (here !== undefined && 'unlisted' in here && here.below.length > 0)
-      return refused(whichListed(repositoriesBelow(here.below, accounts)).slice(0, MAX_REFUSAL_LENGTH), {});
-    const found = here !== undefined && 'account' in here ? here : undefined;
-    if (own !== undefined && plain(own) !== cwd) {
-      // A ferret is handed the account of its OWN folder (B4's launch); a project nested below it must not lend it another. Above
-      // repositories with several accounts, or a list cut short, it was handed none: there the repository it is run in says which,
-      // inside its own project.
-      const mine = await at(plain(own));
-      const unsaid =
-        mine === undefined
-          ? undefined
-          : 'several' in mine
-            ? mine.several
-            : 'unlisted' in mine
-              ? mine.unlisted
-              : undefined;
-      const same =
-        unsaid !== undefined
-          ? unsaid.id === found?.project
-          : (mine !== undefined && 'account' in mine ? mine.project : undefined) === found?.project &&
-            (mine !== undefined && 'account' in mine ? mine.account : undefined) === found?.account;
-      if (!same) return refused("Ferretry's gh runs only for the folder this ferret works in.", {});
+    if (asked.length > 0) {
+      if (format.argv[0] === 'api') return refused(onlyPlainAsks(asked), {});
+      const unasked = notAskable(format.argv);
+      if (unasked !== undefined) return refused(unasked, {});
     }
-    const chosen = request.account === undefined ? undefined : pick(accounts, request.account);
-    if (request.account !== undefined && chosen === undefined)
-      return refused('No connected GitHub account has that login or id.', {});
-    const account = chosen ?? accounts.find(each => each.id === found?.account);
-    if (account === undefined) return refused(NO_PROJECT, {});
 
+    const settled = await this.#settle(caller, request, verdict, rules);
+    if ('refused' in settled) return refused(settled.refused, settled.detail);
+    const { account, folderProject, repo, project } = settled;
+    let argv = settled.argv;
     if (verdict.kind === 'auth-status') {
       await this.#record(caller, 'succeeded', { command: verdict.command, account: account.id, exitCode: 0 });
       return { exitCode: 0, stdout: signedInAs(account), stderr: '' };
     }
 
-    const repo = remoteRepository(found?.repo?.remote, account.host);
-    let argv = verdict.argv;
-    if (repo !== undefined && argv[0] === 'api') argv = fillPlaceholders(argv, repo);
-    if (verdict.repoCommand && !namesRepository(argv)) {
-      if (repo === undefined)
-        return refused(
-          found?.below === undefined
-            ? NO_REPOSITORY
-            : whichRepository(repositoriesBelow(found.below, accounts)).slice(0, MAX_REFUSAL_LENGTH),
-          { account: account.id },
-        );
-      argv = withRepository(argv, repo);
+    // A row at Ask me: the person is asked only about what nothing else refuses, so this comes after all of the above.
+    let yes: { readonly command: AskedCommand; readonly allowed: Allowed } | undefined;
+    if (asked.length > 0 && caller.ferret !== undefined && project !== undefined) {
+      const command = askedCommand(caller.ferret, project.id, account, repo, argv, asked);
+      if ('refused' in command) return refused(command.refused, { account: account.id });
+      const answer = await this.deps.asking.decide(command);
+      if ('refused' in answer)
+        return refused(answer.refused.slice(0, MAX_REFUSAL_LENGTH), { account: account.id, reason: 'ask' });
+      yes = { command, allowed: answer.allowed };
     }
-    const writeRefused =
-      caller.ferret === undefined
-        ? undefined
-        : ghWriteRefusal(
-            argv,
-            repo,
-            projects.find(each => each.id === found?.project),
-            account,
-            accounts,
-          );
-    if (writeRefused !== undefined) return refused(writeRefused, { account: account.id });
 
     // A ferret's merge needs consent, found in one place and named in the record (owner, Q4).
     let consent: MergeConsentSource | undefined;
@@ -238,7 +259,7 @@ export class GhRunner {
       });
     if (act !== undefined && caller.ferret !== undefined) {
       const gate = await this.#mergeGate(caller.ferret, act, {
-        project: found?.project,
+        project: folderProject,
         account: account.id,
         repo,
       });
@@ -319,8 +340,20 @@ export class GhRunner {
               ...(last.reason === undefined ? {} : { reason: last.reason }),
             });
         }
+        let pass: GitRunPass | undefined;
+        if (yes !== undefined) {
+          const sent = await this.#spend(caller, request, format.argv, yes);
+          if ('refused' in sent)
+            return refused(sent.refused.slice(0, MAX_REFUSAL_LENGTH), {
+              account: account.id,
+              ...askDetail(yes.allowed),
+            });
+          ({ argv, pass } = sent);
+        }
         const result = await this.deps.accounts.run(account.id, {
           program: 'gh',
+          forFerret: caller.ferret !== undefined,
+          ...(pass === undefined ? {} : { pass }),
           args: format.filter === undefined ? argv : [...argv, '--jq', format.filter],
           timeoutMs: isFollowing(argv) ? FOLLOW_RUN_MS : PLAIN_RUN_MS,
         });
@@ -336,7 +369,16 @@ export class GhRunner {
           ...((merged?.repo ?? repo) === undefined ? {} : { repo: merged?.repo ?? repo }),
           ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
           ...(consent === undefined ? {} : consentDetail(consent)),
+          ...(yes === undefined ? {} : askDetail(yes.allowed)),
         });
+        if (result.exitCode !== 0 && GH_REFUSED_SIGN_IN.test(result.stderr)) {
+          // `gh` blames the sign-in and tells a person to run `gh auth login`, which is wrong inside Ferretry: the account is signed in again on its page.
+          return {
+            exitCode: result.exitCode,
+            stdout: result.stdout,
+            stderr: `GitHub no longer accepts the sign-in of @${account.login}. Sign it in again in Settings › GitHub accounts.\n`,
+          };
+        }
         return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
       } catch (error) {
         // The seam under this one is narrower than this policy and says so in a sentence: pass that sentence on, cut to
@@ -352,6 +394,108 @@ export class GhRunner {
         throw error;
       }
     });
+  }
+
+  /**
+   * Which account, repository and project this call is for, and every refusal that needs no question: run once before anybody is asked and
+   * again, whole, right before a command somebody said yes to is sent.
+   */
+  async #settle(
+    caller: GhCaller,
+    request: GhRunRequest,
+    verdict: Exclude<GhVerdict, { readonly kind: 'refuse' }>,
+    rules: GhRules,
+  ): Promise<Settled | Unsettled> {
+    const refused = (sentence: string, detail: Record<string, string | number>): Unsettled => ({
+      refused: sentence,
+      detail,
+    });
+    if (caller.ferret !== undefined && request.account !== undefined)
+      return refused('A ferret does not choose the account: Ferretry uses the one linked to its project.', {});
+    const cwd = plain(request.cwd);
+    if (!clean(cwd)) return refused('The folder must be a plain absolute path.', {});
+    const own = caller.ferret === undefined ? undefined : await this.deps.workFolder(caller.ferret);
+    if (caller.ferret !== undefined && (own === undefined || !inside(plain(own), cwd)))
+      return refused("Ferretry's gh runs only for the folder this ferret works in.", {});
+
+    const accounts = await this.deps.accounts.list();
+    const projects = await this.deps.projects();
+    const exists = (id: string) => accounts.some(account => account.id === id);
+    const home = await this.deps.home?.();
+    const at = (folder: string) => decideAccountForFolder(folder, projects, exists, this.deps.commonDirectory, home);
+    const here = await at(cwd);
+    if (here !== undefined && 'several' in here)
+      return refused(whichAccount(repositoriesBelow(here.below, accounts)).slice(0, MAX_REFUSAL_LENGTH), {});
+    const found = here !== undefined && 'account' in here ? here : undefined;
+    if (own !== undefined && plain(own) !== cwd) {
+      // A ferret is handed the account of its OWN folder (B4's launch); a project nested below it must not lend it another. In no
+      // repository, and with several accounts, it was handed none: there the repository it is run in says which,
+      // inside its own project.
+      const mine = await at(plain(own));
+      const unsaid = mine !== undefined && 'several' in mine ? mine.several : undefined;
+      const same =
+        unsaid !== undefined
+          ? unsaid.id === found?.project
+          : (mine !== undefined && 'account' in mine ? mine.project : undefined) === found?.project &&
+            (mine !== undefined && 'account' in mine ? mine.account : undefined) === found?.account;
+      if (!same) return refused("Ferretry's gh runs only for the folder this ferret works in.", {});
+    }
+    const chosen = request.account === undefined ? undefined : pick(accounts, request.account);
+    if (request.account !== undefined && chosen === undefined)
+      return refused('No connected GitHub account has that login or id.', {});
+    const account = chosen ?? accounts.find(each => each.id === found?.account);
+    if (account === undefined) return refused(NO_PROJECT, {});
+
+    const repo = remoteRepository(found?.repo?.remote, account.host);
+    const project = projects.find(each => each.id === found?.project);
+    if (verdict.kind === 'auth-status') return { account, folderProject: found?.project, repo, project, argv: [] };
+
+    let argv = verdict.argv;
+    if (repo !== undefined && argv[0] === 'api') argv = fillPlaceholders(argv, repo);
+    if (verdict.repoCommand && !namesRepository(argv)) {
+      if (repo === undefined)
+        return refused(
+          found?.below === undefined
+            ? NO_REPOSITORY
+            : whichRepository(repositoriesBelow(found.below, accounts)).slice(0, MAX_REFUSAL_LENGTH),
+          { account: account.id },
+        );
+      argv = withRepository(argv, repo);
+    }
+    if (caller.ferret !== undefined) {
+      const writeRefused = ghWriteRefusal(argv, repo, project, account, accounts, rules);
+      if (writeRefused !== undefined) return refused(writeRefused, { account: account.id });
+      if ((await this.deps.holdsSecret?.(argv.join('\n'))) === true)
+        return refused(HOLDS_SECRET, { account: account.id });
+      if (project !== undefined && ghRows(argv)?.includes('branch') === true) {
+        const update = await updateBranch(argv, repo, {
+          read: path => this.deps.accounts.api(account.id, { method: 'GET', path }),
+          refusal: target => projectWriteRefusal(target, project, account, accounts),
+        });
+        if ('refused' in update) return refused(update.refused, { account: account.id });
+        argv = update.argv;
+      }
+    }
+
+    return { account, folderProject: found?.project, repo, project, argv };
+  }
+
+  /** The yes of the person, right before the send: everything is judged again, by the rows as they stand now, and the yes is used up. */
+  async #spend(
+    caller: GhCaller,
+    request: GhRunRequest,
+    argv: readonly string[],
+    yes: { readonly command: AskedCommand; readonly allowed: Allowed },
+  ) {
+    const rules = rulesOnceAsked(this.deps.rules(), yes.command.rows);
+    const verdict = judgeGh(argv, rules);
+    if (verdict.kind === 'refuse') return { refused: verdict.sentence };
+    const now = await this.#settle(caller, request, verdict, rules);
+    if ('refused' in now) return { refused: now.refused };
+    const { command } = yes;
+    if (now.project === undefined) return { refused: NO_PROJECT };
+    const again = askedCommand(command.ferret, now.project.id, now.account, now.repo, now.argv, command.rows);
+    return 'refused' in again ? again : await this.deps.asking.spend(again, yes.allowed);
   }
 
   /**
@@ -594,10 +738,3 @@ const REPO_PART = /^[A-Za-z0-9._-]{1,100}$/u;
 const OPEN_ONLY = 'That pull request is not open, so there is nothing to merge.';
 const BY_NUMBER =
   'Name the pull request by its number or its address so Ferretry knows exactly which one: `gh pr merge 12`.';
-
-/** The pull request of a branch, when exactly one is open. */
-const branchPull = (body: unknown): number | undefined => {
-  const rows = Array.isArray(body) ? (body as { number?: unknown }[]) : [];
-  const only = rows.length === 1 ? rows[0]?.number : undefined;
-  return typeof only === 'number' && Number.isSafeInteger(only) && only > 0 ? only : undefined;
-};

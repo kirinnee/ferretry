@@ -18,7 +18,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function rig(guarded = false, scale = 2) {
+function rig(guarded = false, scale = 2, spacing = 0, crisp?: { on: boolean }) {
   let alive = true;
   const clock = { now: 1000 };
   const shots: ReturnType<typeof deferred>[] = [];
@@ -32,6 +32,8 @@ function rig(guarded = false, scale = 2) {
     alive: () => alive,
     guarded: () => guarded,
     scale: () => scale,
+    spacing: () => spacing,
+    ...(crisp === undefined ? {} : { crisp: () => crisp.on }),
     native: () => {
       const d = deferred();
       natives.push(d);
@@ -139,6 +141,22 @@ describe('one cast frame state machine', () => {
     expect(r.sends.map(each => each.pixels)).toEqual(['A', 'B', 'sharp B']);
     expect(r.shots).toHaveLength(2);
     expect(r.timers.size).toBe(0);
+  });
+
+  it('waits two frames of the pace before it sharpens a page that moves slowly, never less than the quiet it always waited', async () => {
+    // Arrange: frames 200 ms apart (a viewer that saves data), and 20 ms apart in the ordinary rig
+    const slow = rig(false, 2, 200);
+    await slow.native('A');
+    await slow.native('B');
+    // Act + Assert: not after 150 ms, which would be between two frames of a page that is still moving
+    expect(() => slow.fire(SHARP_SETTLE_MS)).toThrow();
+    slow.fire(400);
+    await slow.shot('sharp B');
+    expect(slow.shots).toHaveLength(1);
+    const quick = rig(false, 2, 20);
+    await quick.native('A');
+    quick.fire(SHARP_SETTLE_MS);
+    expect(quick.shots).toHaveLength(1);
   });
 
   it('reconciles A -> sharp B -> A even when the held native A equals the previous A', async () => {
@@ -1390,4 +1408,118 @@ describe('a change that comes back after it was once mistaken for a redraw', () 
       }
     });
   }
+});
+
+describe('crisp pictures while the page moves', () => {
+  /** A change Chrome draws, and the crisp shot of it. */
+  const moved = async (r: ReturnType<typeof rig>, native: string, pixels: string) => {
+    r.clock.now += 100;
+    r.subject.arrived(native, native);
+    await r.shot(pixels);
+    r.fire(SHARP_ECHO_MS);
+  };
+
+  it('are shot for every change, with no soft one between, and the last is confirmed once', async () => {
+    const r = rig(false, 2, 0, { on: true });
+    await moved(r, 'A', 'crisp-A');
+    await moved(r, 'B', 'crisp-B');
+    expect(r.natives).toHaveLength(0);
+    expect(r.sends.map(each => [each.pixels, each.sharp])).toEqual([
+      ['crisp-A', true],
+      ['crisp-B', true],
+    ]);
+    r.fire(SHARP_CONFIRM_MS);
+    await r.shot('crisp-B');
+    r.advance(60_000);
+    expect(r.shots).toHaveLength(3);
+    expect(r.sends).toHaveLength(2);
+  });
+
+  it('are not taken at one pixel per pixel, nor while the wish is not there; the wish counts from the next change', async () => {
+    const plain = rig(false, 1, 0, { on: true });
+    await plain.native('A');
+    expect([plain.shots.length, plain.sends.length]).toEqual([0, 1]);
+    const wish = { on: false };
+    const r = rig(false, 2, 0, wish);
+    await r.native('A');
+    expect([r.shots.length, r.sends.length]).toEqual([0, 1]);
+    wish.on = true;
+    await moved(r, 'B', 'crisp-B');
+    expect(r.sends.at(-1)).toEqual({ pixels: 'crisp-B', sharp: true, event: undefined });
+  });
+
+  it('are still sent when a person scrolls during the shot: an input for every picture never holds them all back', async () => {
+    const r = rig(false, 2, 0, { on: true });
+    r.clock.now += 20;
+    r.subject.arrived('A', 'A');
+    r.subject.touched();
+    await r.shot('crisp-A');
+    expect(r.sends.map(each => each.pixels)).toEqual(['crisp-A']);
+  });
+
+  it('never show the document before: a shot that crosses a new one is dropped', async () => {
+    const r = rig(false, 2, 0, { on: true });
+    r.clock.now += 20;
+    r.subject.arrived('A', 'A');
+    r.subject.documentChanged();
+    await r.shot('crisp-A');
+    expect(r.sends).toHaveLength(0);
+  });
+
+  it('never show the document before: a refused shot that crosses a new one sends nothing, and the next change is shot again', async () => {
+    const r = rig(false, 2, 0, { on: true });
+    r.clock.now += 20;
+    r.subject.arrived('A', 'A');
+    r.subject.documentChanged();
+    r.shots.at(-1)?.reject(new Error('the page went away'));
+    await r.flush();
+    r.advance(SHARP_ECHO_MS);
+    expect([r.natives.length, r.sends.length, r.withheld.length]).toEqual([0, 0, 0]);
+    await moved(r, 'B', 'crisp-B');
+    expect(r.sends.map(each => each.pixels)).toEqual(['crisp-B']);
+  });
+
+  it('give way to the picture Chrome drew when a shot is refused, once, and are tried again with the next change', async () => {
+    const r = rig(false, 2, 0, { on: true });
+    r.clock.now += 20;
+    r.subject.arrived('A', 'A');
+    r.shots.at(-1)?.reject(new Error('a write is in flight'));
+    await r.flush();
+    r.fire(SHARP_ECHO_MS);
+    r.natives.at(-1)?.resolve('A');
+    await r.flush();
+    expect(r.sends).toEqual([{ pixels: 'A', sharp: false, event: 'A' }]);
+    expect(r.withheld).toHaveLength(0);
+    await moved(r, 'B', 'crisp-B');
+    expect(r.sends.at(-1)?.pixels).toBe('crisp-B');
+  });
+
+  it('a refused shot gives way to the newest change that came meanwhile, not to its own', async () => {
+    const r = rig(false, 2, 0, { on: true });
+    r.clock.now += 20;
+    r.subject.arrived('A', 'A');
+    r.clock.now += 20;
+    r.subject.arrived('B', 'B');
+    r.shots.at(-1)?.reject(new Error('a write is in flight'));
+    await r.flush();
+    r.fire(SHARP_ECHO_MS);
+    r.natives.at(-1)?.resolve('B');
+    await r.flush();
+    expect(r.sends).toEqual([{ pixels: 'B', sharp: false, event: 'B' }]);
+  });
+
+  it('end on a page whose every shot looks the same: it goes back to the pictures Chrome draws, and then goes quiet', async () => {
+    const r = rig(false, 2, 0, { on: true });
+    for (let n = 0; n < 8; n += 1) {
+      r.clock.now += 2_000;
+      r.subject.arrived(`redraw-${String(n)}`, `redraw-${String(n)}`);
+      r.shots.at(-1)?.resolve('same');
+      r.natives.at(-1)?.resolve(`redraw-${String(n)}`);
+      await r.flush();
+      r.advance(SHARP_ECHO_MS);
+      await r.flush();
+    }
+    expect(r.natives.length).toBeGreaterThan(0);
+    expect(r.shots.length).toBeLessThan(8);
+  });
 });

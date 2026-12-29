@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ScreenHrefProvider } from '@ferretry/app';
+import { ScreenHrefProvider, viewerMoment } from '@ferretry/app';
 import {
   ensureDom,
   installManualClock,
@@ -205,13 +205,13 @@ describe('the Watches panel', () => {
     expect(first.getAttribute('data-state')).toBe('active');
     expect(first.textContent).toContain('Active. The window is open.');
     expect(first.querySelector('[data-quiet]')?.textContent).toContain(
-      'Checked 120 times, 1 wake. 119 quiet in a row since Dec 18',
+      `Checked 120 times, 1 wake. 119 quiet in a row since ${viewerMoment('2026-12-18T17:02:00.000Z')}`,
     );
     expect(first.querySelector('[data-last]')?.textContent).toContain('quiet.');
     expect(first.querySelector('a')?.getAttribute('href')).toBe(`/d/${DAEMON}/task/F1`);
     const second = root.querySelector('[data-watch="F2"]') as HTMLElement;
     expect(second.textContent).toContain('Ended, waiting for approval. The window passed, with wakes.');
-    expect(second.querySelector('[data-last]')?.textContent).toContain('woke the lead');
+    expect(second.querySelector('[data-last]')?.textContent).toContain('found something');
   });
 
   it('words a stopped watch and one with no check on record', async () => {
@@ -303,7 +303,7 @@ describe('the checks of the topic’s watches (the Log tab)', () => {
     );
     const rows = [...root.querySelectorAll('[data-check]')];
     expect(rows.map(each => each.getAttribute('data-outcome'))).toEqual(['wake', 'quiet']);
-    expect(rows[0]?.textContent).toContain('woke the lead');
+    expect(rows[0]?.textContent).toContain('found something');
     expect(rows[1]?.textContent).toContain('quiet');
     expect(rows[0]?.querySelector('a')?.getAttribute('href')).toBe(`/d/${DAEMON}/task/F1`);
     expect(root.querySelector('.fy-watch__more')).toBeNull();

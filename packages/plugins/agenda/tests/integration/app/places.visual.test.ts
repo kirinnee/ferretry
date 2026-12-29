@@ -103,7 +103,7 @@ for (const width of [390, 1280]) {
         expect(await page.$('[data-agenda-clear-agents-button]')).toBeNull();
         // each Request has a sign and a button of its own
         expect(await page.$$eval('[data-place-group="requests"] .fy-request-row__sign', nodes => nodes.length)).toBe(2);
-        expect(await page.$$eval('[data-request-open]', nodes => nodes.map(node => node.textContent))).toEqual([
+        expect(await page.$$eval('[data-request-act]', nodes => nodes.map(node => node.textContent))).toEqual([
           'Open',
           'Enter',
         ]);
@@ -130,7 +130,7 @@ for (const width of [390, 1280]) {
               right('[data-place-group="requests"] .fy-ask-row__more'),
               right('[data-ask="A6"] .fy-ask-row__more'),
             ],
-            answer: [right('[data-request-open]'), right('[data-ask="A6"] [data-row-answer]')],
+            answer: [right('[data-request-act]'), right('[data-ask="A6"] [data-row-answer]')],
             rows: [right('[data-place-group="requests"] .fy-request-row'), right('[data-ask="A6"]')],
           };
         });
@@ -337,7 +337,9 @@ for (const width of [390, 1280]) {
           page.evaluate(() => {
             const rgb = (value: string): [number, number, number, number] => {
               const found = value.match(/[\d.]+/gu)?.map(Number) ?? [0, 0, 0, 1];
-              return [found[0] ?? 0, found[1] ?? 0, found[2] ?? 0, found[3] ?? 1];
+              // A colour that was mixed is computed as `color(srgb 0.5 0.4 0.1)`: channels from 0 to 1, not to 255.
+              const scale = value.startsWith('color(srgb') ? 255 : 1;
+              return [(found[0] ?? 0) * scale, (found[1] ?? 0) * scale, (found[2] ?? 0) * scale, found[3] ?? 1];
             };
             const light = ([r, g, b]: number[]): number => {
               const f = (c: number): number => {
@@ -464,7 +466,7 @@ for (const [width, wide, column] of [
   check(`an open item is one column, the answers in the first screen, at ${width} ${wide}`, () =>
     scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
       await run.goto(`/?theme=watercolour-light&style=paint&item=1${wide}`);
-      await page.waitForSelector('.fy-ask-choice');
+      await page.waitForSelector('.fy-dock-answer');
       await settled(page);
       const seen = await page.evaluate(() => {
         const box = (selector: string) => {
@@ -473,39 +475,67 @@ for (const [width, wide, column] of [
             ? undefined
             : { left: rect.left, top: rect.top, bottom: rect.bottom, width: rect.width };
         };
-        const order = ['about', 'background', 'links'].map(part => box(`[data-ask-part="${part}"]`));
-        const [about, background, links] = order;
-        const [answers, page] = [box('.fy-ask-page__answers'), box('[data-ask-page]')];
+        const now = box('.fy-now-text');
+        const [does, after] = [box('[data-now-part="answers"]'), box('[data-now-part="after"]')];
+        const links = box('[data-item-below-fold="links"]');
+        const [answers, page] = [box('[data-dock-place="answers"]'), box('[data-ask-page]')];
         const main = document.querySelector('.fy-main') as HTMLElement;
         const frame = getComputedStyle(main);
         const room = main.clientWidth - Number.parseFloat(frame.paddingLeft) - Number.parseFloat(frame.paddingRight);
-        const words = document.querySelector('[data-ask-part="about"] .fy-ask-part__text p')?.getBoundingClientRect();
+        const words = document.querySelector('.fy-now-text p')?.getBoundingClientRect();
         return {
-          // from the top: about, the answers, then what is looked up; all begin at one edge
-          under: [about, answers, background, links].every(
+          // from the top: its words, what each answer does, what follows, then what is looked up; all begin at one edge
+          under: [now, does, after, links].every(
             (part, at, all) => part !== undefined && (at === 0 || part.top >= (all[at - 1]?.bottom ?? Number.NaN)),
           ),
-          edges: new Set([about, background, links].map(part => Math.round(part?.left ?? -1))).size,
-          first: (answers?.bottom ?? 9_999) < window.innerHeight,
-          more: document.querySelector('[data-brief="cut"]') !== null,
-          repeated: document.querySelector('[data-ask-part="where"]') !== null,
-          // the words fill the page's own width, at most 1200 px
-          fullWords: Math.abs((words?.width ?? 0) - Math.min(1200, about?.width ?? 0)) <= 1,
-          // the question stands whole over the answers, and words and answers end at one right edge
-          // nothing behind them: they stand on the page itself, on the left edge of the words
-          noGround:
-            getComputedStyle(document.querySelector('.fy-ask-need') as HTMLElement).backgroundColor ===
-            'rgba(0, 0, 0, 0)',
-          oneLeftEdge: Math.abs((words?.left ?? 0) - (answers?.left ?? 9_999)) <= 1,
-          asked: document.querySelector('.fy-ask-need__words')?.textContent,
-          oneRightEdge:
-            Math.abs(
-              (words?.right ?? 0) - (document.querySelector('.fy-ask-need')?.getBoundingClientRect().right ?? 9_999),
-            ) <= 1,
+          edges: new Set([now, does, after, links].map(part => Math.round(part?.left ?? -1))).size,
+          // the answers are always in sight, at the bottom of the page
+          first: (answers?.bottom ?? 9_999) <= window.innerHeight && (answers?.top ?? 0) > window.innerHeight - 200,
+          repeated: document.querySelector('[data-item-card="Where we are"]') !== null,
+          fullWords: (words?.width ?? 0) > 0 && (words?.right ?? 0) <= (page ? page.left + page.width : 0) + 1,
           page: Math.abs((page?.width ?? 0) - room) < 1 ? 'all' : Math.round(page?.width ?? 0),
-          // a calm head, and the first real words right under it
-          head: (box('.fy-ask-head')?.bottom ?? 99) - (page?.top ?? 0) <= 56,
-          firstWords: (words?.top ?? 99) - (page?.top ?? 0) <= 72,
+          // a calm head, then the row of tabs, and the first real words right under it. On a phone the number stands beside the title, so a title that
+          // fills two lines without it may take a third, if the words then begin no lower than under a line for the number.
+          ...(() => {
+            const bottom = () => (box('.fy-ask-head')?.bottom ?? 99) - (page?.top ?? 0);
+            const first = () => document.querySelector('.fy-now-text p')?.getBoundingClientRect().top ?? 999;
+            const now = { head: bottom(), first: first() };
+            const old = document.createElement('style');
+            old.textContent =
+              '.fy-ask-sheet > .fy-ask-state { display: flex !important } .fy-ask-page__title > :not(.fy-ask-head__heading) { display: none !important }';
+            const phone = window.innerWidth < 560;
+            if (phone) document.head.append(old);
+            const words = document.querySelector('.fy-ask-head__words') as HTMLElement;
+            const lines = Math.round(
+              words.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(words).lineHeight),
+            );
+            const before = first();
+            old.remove();
+            // The small line under the head: with a ferret's name in it, or with nothing but the press "Open the new item", it is seen, and the number stands once.
+            const line = document.querySelector('.fy-ask-state') as HTMLElement;
+            const seenOnce = (tag: 'p' | 'button'): boolean => {
+              const part = document.createElement(tag);
+              part.className = tag === 'p' ? 'fy-ask-page__meta' : 'kt-btn';
+              part.textContent = 'Willow';
+              line.append(part);
+              const shown = part.getBoundingClientRect().height > 0;
+              const numbers = [
+                ...document.querySelectorAll(
+                  '.fy-ask-state__number, .fy-ask-page__title > :not(.fy-ask-head__heading)',
+                ),
+              ].filter(each => each.getBoundingClientRect().height > 0).length;
+              part.remove();
+              return shown && numbers === 1;
+            };
+            return {
+              head: now.head <= (phone && lines >= 2 ? 70 : 56),
+              noLower: now.first <= before + 1,
+              lineWithName: seenOnce('p'),
+              lineWithPress: seenOnce('button'),
+            };
+          })(),
+          firstWords:
+            (document.querySelector('.fy-now-text p')?.getBoundingClientRect().top ?? 999) - (page?.top ?? 0) <= 180,
           middle: Math.abs((page?.left ?? 0) * 2 + (page?.width ?? 0) - window.innerWidth) <= 1,
           sideways: document.documentElement.scrollWidth > window.innerWidth,
         };
@@ -514,21 +544,17 @@ for (const [width, wide, column] of [
         under: true,
         edges: 1,
         first: true,
-        more: true,
         repeated: false,
         fullWords: true,
-        asked: 'Where shall it stand this year?',
-        noGround: true,
-        oneLeftEdge: true,
-        oneRightEdge: true,
         page: column,
         head: true,
+        noLower: true,
+        lineWithName: true,
+        lineWithPress: true,
         firstWords: true,
         middle: true,
         sideways: false,
       });
-      await page.click('[data-ask-more-words]');
-      expect(await page.$('[data-brief]')).toBeNull();
       await run.shot(page, `item-${width}-${wide === '' ? 'full' : wide.slice(6)}`);
       if (wide !== '') {
         await run.goto(`/?theme=watercolour-light&style=paint&place=inbox${wide}`);
@@ -704,142 +730,132 @@ check(
     }),
 );
 
-// A ferret's own item with a page draws the four coloured segments: 8 px between two of them, the name in a 156 px column on a wide page, the words under the
-// name on a phone (also in the cut one), and the answers still in the FIRST SCREEN.
-for (const [width, big] of [
-  [390, false],
-  [344, false],
-  [390, true],
-  [1280, false],
+// An item reads from the top: title, one to three cards, the tabs, and "Now" at once (the owner, 2026-12-28); the answers at the bottom of the page, also in an
+// item of before with a very long wish (`item=3`), and the lines to look things up in stand folded UNDER all of it.
+for (const [width, big, item] of [
+  [390, false, 4],
+  [344, false, 4],
+  [390, true, 4],
+  [1280, false, 4],
+  [390, false, 3],
+  [1280, false, 3],
 ] as const)
   check(
-    `a ferret's item with a page: the segments, 8 px apart, the name's column, the answers in the first screen, at ${width}${big ? ' with a big text size' : ''}`,
+    `${item === 4 ? 'an item of today' : 'an item of before'}: the content comes at once, the rest is folded under it, at ${width}${big ? ' with a big text size' : ''}`,
     () =>
       scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
-        await run.goto('/?theme=watercolour-light&style=paint&item=3');
-        await page.waitForSelector('.fy-ask-choice');
+        await run.goto(`/?theme=watercolour-light&style=paint&item=${item}`);
+        await page.waitForSelector('.fy-dock-answer');
         if (big) await page.evaluate(() => document.documentElement.style.setProperty('font-size', '22px'));
         await settled(page);
         const seen = await page.evaluate(() => {
-          const rect = (element: Element | null | undefined) => element?.getBoundingClientRect();
-          const segs = [...document.querySelectorAll('[data-seg]')];
-          const gaps = segs.slice(1).map((each, at) => {
-            const [before, after] = [rect(segs[at]), rect(each)];
-            return before !== undefined && after !== undefined && before.bottom <= after.top + 0.5
-              ? Math.round(after.top - before.bottom)
-              : -1;
-          });
-          const wanted = document.querySelector('[data-seg="wanted"]');
-          const text = wanted?.querySelector('.fy-ask-part__text');
-          const head = wanted?.querySelector('.fy-ask-part__head');
-          const prose = wanted?.querySelector('.fy-ask-part__prose');
-          const para = wanted?.querySelector('.fy-ask-part__prose p');
-          const lines = (() => {
-            if (para === null || para === undefined) return [] as DOMRect[];
-            const range = document.createRange();
-            range.selectNodeContents(para);
-            return [...range.getClientRects()].filter(each => each.width > 1);
-          })();
-          const box = rect(text);
-          const answers = rect(document.querySelector('.fy-ask-page__answers'));
+          const rect = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
+          // An item that has only "Now" draws no row of tabs.
+          const tablist = document.querySelector('[data-item-tab]') === null ? [] : ['[role="tablist"]'];
+          const now = '[data-now-part="update"]';
+          const order = [
+            ...['.fy-ask-head', '[data-item-overview]', ...tablist, now],
+            ...['[data-now-part="answers"]', '[data-now-part="after"]', '[data-item-below]'],
+          ].map(rect);
+          const cards = [...document.querySelectorAll<HTMLElement>('[data-item-card]')];
+          const answers = rect('[data-dock-place="answers"]');
           return {
-            names: segs.map(each => each.getAttribute('data-seg')),
-            // Between the segments that touch one another (what you wanted / based on, context / where we are)
-            gapsAreEight: gaps.filter(each => each === 8).length >= 2 && gaps.every(each => each === 8 || each > 8),
-            column: Math.round((rect(prose)?.left ?? 0) - (box?.left ?? 0)),
-            cut: text?.getAttribute('data-brief') === 'cut',
-            // the name is the first piece inside the (cut) box
-            nameFirst: text?.firstElementChild === head,
-            // a phone: the second line of the words begins at the left edge of the box, under the name
-            secondLineUnder: lines.length < 2 ? null : Math.abs((lines.at(1)?.left ?? 0) - (box?.left ?? 0)) <= 1,
-            // words that begin with a list: the first point stands UNDER the name, not touching it
-            listUnder: (() => {
-              const part = document.querySelector('[data-seg="around"]');
-              const [name, point] = [rect(part?.querySelector('.fy-ask-part__head')), rect(part?.querySelector('li'))];
-              return name === undefined || point === undefined ? null : point.top >= name.bottom;
-            })(),
-            firstScreen: (answers?.bottom ?? 9_999) < window.innerHeight,
+            order: order.every((part, at) => part !== undefined && part.top >= (order[at - 1]?.bottom ?? part.top) - 1),
+            // From the top of the page to the first word of the content.
+            content: Math.round((rect(now)?.top ?? 9_999) - (rect('[data-ask-page]')?.top ?? 0)),
+            // The answers stand at the bottom of the page, in sight whatever is read.
+            bottom: (answers?.bottom ?? 9_999) <= window.innerHeight && (answers?.top ?? 0) > window.innerHeight - 200,
+            cards: cards.map(card => card.dataset.itemCard),
+            // No card is cut, and none stands in another.
+            cut: cards.some(card =>
+              [card, ...card.querySelectorAll<HTMLElement>('*')].some(
+                each => each.scrollWidth > each.clientWidth + 1 && getComputedStyle(each).display !== 'inline',
+              ),
+            ),
+            nested:
+              document.querySelector('[data-item-card] [data-item-card], [data-item-card] [data-answer]') !== null,
+            colours: new Set(cards.map(card => getComputedStyle(card).backgroundColor)).size,
+            tabs: [...document.querySelectorAll('[data-item-tab]')].map(tab => tab.getAttribute('data-item-tab')),
+            folds: [...document.querySelectorAll('[data-item-below-toggle]')].map(fold => [
+              fold.closest('[data-item-below-fold]')?.getAttribute('data-item-below-fold'),
+              fold.getAttribute('aria-expanded'),
+              fold.getBoundingClientRect().height >= 44,
+            ]),
+            all: document.querySelector('[data-now-all]') !== null,
             sideways: document.documentElement.scrollWidth > window.innerWidth,
           };
         });
-        // One object, so a red row shows every number at once.
-        expect({
-          names: seen.names,
-          gapsAreEight: seen.gapsAreEight,
-          nameFirst: seen.nameFirst,
-          cut: seen.cut,
-          firstScreen: seen.firstScreen,
-          sideways: seen.sideways,
-          ...(width < 640
-            ? { secondLineUnder: seen.secondLineUnder, listUnder: seen.listUnder }
-            : { column: seen.column }),
-        }).toEqual({
-          names: ['wanted', 'based', 'around', 'where'],
-          gapsAreEight: true,
-          nameFirst: true,
-          cut: true,
-          firstScreen: true,
+        await run.shot(page, `item-${item}-${width}${big ? '-big' : ''}`);
+        expect(seen).toMatchObject({
+          order: true,
+          tabs: item === 4 ? ['item:now', 'numbers', 'spec'] : [],
+          bottom: true,
+          cards: item === 4 ? ['You wanted', 'Now', 'What I need from you'] : ['Where we are', 'What I need from you'],
+          cut: false,
+          nested: false,
+          colours: item === 4 ? 3 : 2,
+          folds:
+            item === 4
+              ? [
+                  ['tasks', 'false', true],
+                  ['links', 'false', true],
+                  ['history', 'false', true],
+                ]
+              : [['links', 'false', true]],
+          // Only the item of before is long enough to be folded, and only on a phone.
+          all: item === 3 && width === 390,
           sideways: false,
-          ...(width < 640 ? { secondLineUnder: true, listUnder: true } : { column: 184 }),
         });
+        if (!big) expect(seen.content, 'the content begins near the top').toBeLessThanOrEqual(width < 640 ? 390 : 330);
+        if (item === 4) {
+          await page.click('[data-item-below-fold="history"] button');
+          await page.waitForSelector('[data-item-talk-entry]');
+          expect(await page.locator('[data-item-talk-entry]').count()).toBe(3);
+        }
         expect(run.errors).toEqual([]);
       }),
   );
 
-// EVERY name (also "The ferret's own idea", the longest) ends at least 8 px left of its words, on a wide page and in a box just over 640 px (a side panel).
-for (const boxed of [false, true])
-  check(`every name stands 8 px or more left of its words at 1280${boxed ? ', in a box just over 640 px' : ''}`, () =>
-    scene.open({ width: 1280, height: 844, scheme: 'light' }, async (page, run) => {
-      await run.goto('/?theme=watercolour-light&style=paint&item=3');
-      await page.waitForSelector('.fy-ask-choice');
-      if (boxed)
-        await page.evaluate(() => {
-          const column = document.querySelector('.fy-ask-page') as HTMLElement | null;
-          if (column !== null) Object.assign(column.style, { width: '720px', maxWidth: '720px' });
-        });
+// With no ferret's name the small line is there for the sleep alone, and goes with it.
+for (const width of [390, 1280])
+  check(`an item that sleeps says until when and can be brought back, at ${width}`, () =>
+    scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
+      await run.goto('/?theme=watercolour-light&style=paint&item=1&asleep=1');
+      await page.waitForSelector('.fy-dock-answer');
       await settled(page);
-      const seen = await page.evaluate(() => {
-        const parts = [...document.querySelectorAll('[data-seg]')].map(part => {
-          const label = part.querySelector('.fy-ask-part__label');
-          const words = part.querySelector('.fy-ask-part__prose');
-          const range = document.createRange();
-          if (label !== null) range.selectNodeContents(label);
-          return {
-            name: label?.textContent ?? '',
-            gap: Math.round((words?.getBoundingClientRect().left ?? 0) - range.getBoundingClientRect().right),
-          };
-        });
-        // the name stands on the FIRST line of its words, never in the middle of a part of several lines
-        const top = [...document.querySelectorAll('[data-seg]')].map(part => {
-          const [label, words] = [part.querySelector('.fy-ask-part__label'), part.querySelector('.fy-ask-part__prose')];
-          return Math.abs((label?.getBoundingClientRect().top ?? 0) - (words?.getBoundingClientRect().top ?? 0));
-        });
-        // the small sign is centred on the first line of the name (23 px tall)
-        const sign = [...document.querySelectorAll('[data-seg]')].map(part => {
-          const [label, mark] = [part.querySelector('.fy-ask-part__label'), part.querySelector('[data-seg-sign]')];
-          const [l, m] = [label?.getBoundingClientRect(), mark?.getBoundingClientRect()];
-          return Math.abs((m?.top ?? 0) + (m?.height ?? 0) / 2 - ((l?.top ?? 0) + 11.5));
-        });
+      const look = await page.evaluate(() => {
+        const inSight = (selector: string): boolean => {
+          const part = document.querySelector(selector);
+          const rect = part?.getBoundingClientRect();
+          if (part == null || rect === undefined || rect.height === 0 || rect.right > window.innerWidth) return false;
+          const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+          return top !== null && (part.contains(top) || top.contains(part));
+        };
         return {
-          names: parts.map(each => each.name),
-          least: Math.min(...parts.map(each => each.gap)),
-          highest: Math.max(...top),
-          signOff: Math.max(...sign),
+          names: document.querySelectorAll('.fy-ask-state > [data-ask-ferret]').length,
+          words: inSight('[data-ask-sleeps] .fy-ask-page__meta'),
+          button: inSight('[data-ask-bring-back]'),
+          numbers: [
+            ...document.querySelectorAll('.fy-ask-state__number, .fy-ask-page__title > :not(.fy-ask-head__heading)'),
+          ].filter(each => each.getBoundingClientRect().height > 0).length,
+          sideways: document.documentElement.scrollWidth > window.innerWidth,
         };
       });
-      expect(seen.names).toContain('The ferret\u2019s own idea');
-      expect(seen.least).toBeGreaterThanOrEqual(8);
-      expect(seen.highest).toBeLessThanOrEqual(3);
-      expect(seen.signOff).toBeLessThanOrEqual(2);
+      expect(look).toEqual({ names: 0, words: true, button: true, numbers: 1, sideways: false });
+      await run.shot(page, `item-asleep-${width}`);
+      await page.click('[data-ask-bring-back]');
+      await page.waitForSelector('[data-ask-sleeps]', { state: 'detached' });
+      const line = await page.evaluate(() => document.querySelector('.fy-ask-state')?.getBoundingClientRect().height);
+      expect(line, 'awake: no empty line is left').toBe(0);
       expect(run.errors).toEqual([]);
     }),
   );
 
 // A wide page reads the answers, what is needed and the grey lines at the sizes lizzette named; a phone keeps its own.
-check('the sizes of a wide page: 15 px names, 14 px lines, the badge 13, what is needed 15, at 1280', () =>
+check('the sizes of a wide page: 15 px words on the cards and in "Now", 14 px names, the badge 13, at 1280', () =>
   scene.open({ width: 1280, height: 844, scheme: 'light' }, async (page, run) => {
     await run.goto('/?theme=watercolour-light&style=paint&item=3');
-    await page.waitForSelector('.fy-ask-choice');
+    await page.waitForSelector('.fy-dock-answer');
     await settled(page);
     const size = await page.evaluate(() => {
       const of = (selector: string) => {
@@ -847,13 +863,15 @@ check('the sizes of a wide page: 15 px names, 14 px lines, the badge 13, what is
         return element === null ? null : Math.round(Number.parseFloat(getComputedStyle(element).fontSize));
       };
       return {
-        name: of('.fy-ask-choice__label'),
+        card: of('[data-item-card] p'),
+        name: of('.fy-item-card__name'),
+        now: of('.fy-now-text p'),
+        part: of('.fy-now-part__name'),
         detail: of('.fy-ask-choice__detail'),
-        needed: of('.fy-ask-need__words'),
         mark: of('.fy-ask-choice__mark'),
       };
     });
-    expect(size).toEqual({ name: 15, detail: 14, needed: 15, mark: 13 });
+    expect(size).toEqual({ card: 15, name: 14, now: 15, part: 14, detail: 15, mark: 13 });
     expect(run.errors).toEqual([]);
   }),
 );

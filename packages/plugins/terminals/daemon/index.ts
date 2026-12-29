@@ -58,7 +58,16 @@ import {
 import manifest, { HeldPipeFolders, JobAttachments, JobFiles } from '../manifest.ts';
 import { WorktreeGuard } from './lib/terminal/worktree-guard.ts';
 import { maskedInk, maskedText } from './lib/terminal/redacted-capture.ts';
-import { hostPlatform, hostUserId, readText, realpath, signalProcess, stat } from './adapters/host/fs.ts';
+import {
+  hostPlatform,
+  hostRuntimeDirectory,
+  hostUserId,
+  readText,
+  realpath,
+  signalProcess,
+  stat,
+} from './adapters/host/fs.ts';
+import { KEPT_TOOLS_EVERY_MS, KeptTools } from './adapters/terminal/kept-tools.ts';
 import { ExecutableCodePrograms } from './adapters/system/executable-code-programs.ts';
 import { KernelProgramProof } from './adapters/system/kernel-program-proof.ts';
 import {
@@ -131,10 +140,12 @@ import { JobService, JobServiceError } from './adapters/jobs/job-service.ts';
 import { executableIdentityOf, trustedExecutables } from './adapters/jobs/executable-identity.ts';
 import { harnessAncestor } from './adapters/jobs/harness-ancestry.ts';
 import type { JobKeeperSource } from '@ferretry/core-ferrets/contract';
+import { forgetDeletedFerrets, keptInTerminalsFile } from './adapters/terminal/deleted-ferrets.ts';
 import { HeldFiles } from './adapters/held-pipes/files.ts';
 import { HostProcessProof } from './adapters/held-pipes/process-proof.ts';
 import { processIncarnationFor } from './adapters/session/processes/process-incarnation.ts';
 import { HeldPipes } from './adapters/held-pipes/service.ts';
+import { TmuxServerLauncher } from './adapters/tmux/server-launch.ts';
 import { StateJobFiles } from './adapters/jobs/job-files.ts';
 import { JobRuntimeError, TmuxJobRuntime } from './adapters/jobs/tmux-job-runtime.ts';
 import { openEnvironment } from './lib/terminal/every-terminal-environment.ts';
@@ -151,6 +162,8 @@ const TERMINAL_IDLE_TIMEOUT_MS = 60 * 60_000;
 const CLOSE_FINISHED_EVERY_MS = 5 * 60_000;
 /** How often finished jobs past the retention window are deleted. */
 const JOB_RETENTION_EVERY_MS = 10 * 60_000;
+/** How often what is kept of deleted ferrets is looked for. */
+const DELETED_FERRETS_EVERY_MS = 10 * 60_000;
 /** How often attachments whose harness died are asked to detach. */
 const JOB_ORPHAN_EVERY_MS = 15_000;
 /** How long after a job ended its attachment is left to report it before the backstop treats it as unattended. */
@@ -726,7 +739,17 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         async (name, env) => await kernel.paths.whichFor(name, env),
       )
     : undefined;
+  // ONE launcher with ONE queue for every pane this daemon starts (a Claude or Codex ferret AND a held agent): tmux's
+  // `update-environment` belongs to the whole server and is set and put back inside one launch, so two must never overlap.
+  const launcher = new TmuxServerLauncher({
+    tmux,
+    spawn: kernel.spawn,
+    socketPath,
+    locate: async name => await kernel.paths.which(name),
+  });
+  const paneHost = paneProcessHost(kernel.spawn);
   const runner = new TmuxRunner({
+    launcher,
     scopes: panes,
     // A stop that ended the session drops the pane and compacts its ring in terminals.json (CORE-1c).
     ended: async ferret => await panes.forget(ferret),
@@ -745,7 +768,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     wrap: async (ferret, command) => await processes.limits.command(ferret, command),
     guardPane: processes.guardPane,
     // `identify` and `signalDescendant` (c58-37): the pane's root start, and the one proved-descendant signal.
-    processes: paneProcessHost(kernel.spawn),
+    processes: paneHost,
     // A stop waits on this clock for the session and every process under it to be gone before it says so.
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     remember: async (ferret, running) => await remember(ferret, running.handle, running.pid),
@@ -953,6 +976,14 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     },
   });
 
+  // What a project's own tools left in memory goes with its ferret (docs/project-tools.md).
+  const keptTools = new KeptTools(hostRuntimeDirectory, async ferret => await ferrets.get(ferret as FerretId));
+  kernel.jobs.add({
+    id: 'terminals-kept-tools',
+    schedule: { every: milliseconds(KEPT_TOOLS_EVERY_MS) },
+    run: async () => await keptTools.sweep(),
+  });
+
   // ─── the tmux release ─────────────────────────────────────────────────────────────────────────────────────────────
   // Read-only questions on a one-shot client: `tmux -V` and `display-message` on this daemon's own socket, asked fresh
   // for each doctor report as today's doctor did, each child killed at its bound. Neither starts a server.
@@ -976,20 +1007,49 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   };
 
   /** The ferret limits as a port (docs/ferret-limits.md): the ACP runner puts its children in the ferret's own slice through it. */
-  const placement = new LimitsPlacement(processes.limits);
+  const placement = new LimitsPlacement(processes.limits, runner);
 
   // Held pipes: a child in a pane of its own on a pipe it holds, for a plugin whose agent must outlive this daemon (the ACP runner).
-  const heldPipes = new HeldPipes(
-    kernel.spawn,
-    kernel.clock,
+  const heldFiles = new HeldFiles(kernel.state, HeldPipeFolders, kernel.spawn);
+  const heldPipes = new HeldPipes({
+    clock: kernel.clock,
     tmux,
-    new HeldFiles(kernel.state, HeldPipeFolders, kernel.spawn),
-    new HostProcessProof(),
-    hostPlatform === 'linux',
-    undefined,
-    process.execPath,
-    async name => await kernel.paths.which(name),
-  );
+    launcher,
+    files: heldFiles,
+    proof: new HostProcessProof(),
+    supported: hostPlatform === 'linux',
+    which: async name => await kernel.paths.which(name),
+  });
+
+  // What is still kept here of a DELETED ferret goes: the closed lines of its agent, its control history and its launch scope (docs/retention.md).
+  let toldStuck = 0;
+  const forgetDeleted = async (signal: AbortSignal): Promise<void> => {
+    const count = await forgetDeletedFerrets({
+      places: [
+        {
+          ferrets: async () => await heldFiles.ferrets(),
+          forget: async ferret => await heldPipes.forget(ferret as FerretId),
+        },
+        keptInTerminalsFile({ panes, host: paneHost, sessionOf: ferretTmuxSession }),
+      ],
+      deleted: async ferret => await ferrets.purgeDone?.(ferret as FerretId),
+      pause: async () => await kernel.clock.sleep(milliseconds(0)),
+      signal,
+      // Something may stay for good (a file that is not ours): said once after a start, and again when the number changes.
+      failed: count => {
+        if (count !== toldStuck)
+          log.warn('not everything kept of deleted ferrets could be removed; the next pass tries again', { count });
+        toldStuck = count;
+      },
+    });
+    if (count > 0) log.info('removed what was kept of deleted ferrets', { count });
+  };
+  kernel.jobs.add({ id: 'terminals-deleted-ferrets-start', schedule: { onceAfterStart: true }, run: forgetDeleted });
+  kernel.jobs.add({
+    id: 'terminals-deleted-ferrets',
+    schedule: { every: milliseconds(DELETED_FERRETS_EVERY_MS) },
+    run: forgetDeleted,
+  });
 
   const routes = terminalRouteHandlers(subsystem);
   return {
@@ -1126,6 +1186,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       // A ferret that stopped or went away: its pane leaves terminals.json, its ring is compacted or (gone) dropped (CORE-1c).
       'ferrets.changed': async (change: { readonly ferret: string; readonly state?: string; readonly gone?: true }) => {
         if (change.gone === true || change.state === 'stopped') callMeter?.ended(change.ferret, change.gone === true);
+        await keptTools.changed(change);
         try {
           await endedFerretOf(panes, async ferret => await ferrets.get(ferret as FerretId))(change);
         } catch (error) {

@@ -9,9 +9,9 @@ import { registerSpeakerLock } from '../../../app/features/speaker-lock/speaker-
 import {
   HIDDEN,
   NOT_SENT_LABELS,
+  NOTE_SENTENCES,
   SPEAKER_ASK_SENTENCE,
   speakerView,
-  UNAVAILABLE_SENTENCE,
 } from '../../../app/features/speaker-lock/speaker-view.ts';
 import { LiveVoiceSettingsProvider } from '../../../app/hooks/use-live-voice-settings.ts';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
@@ -144,11 +144,12 @@ describe('the view of a snapshot', () => {
     expect(speakerView(undefined, new Set())).toBe(HIDDEN);
   });
 
-  test('learning and locked have a sentence; off says nothing; unavailable is a note, not a status', () => {
+  test('learning and locked have a sentence; off says nothing; a lock that does not run, or not yet, is a note, not a status', () => {
     expect(speakerView({ lock: 'learning' }, new Set()).status).toBe('Learning your voice…');
     expect(speakerView({ lock: 'locked' }, new Set()).status).toBe('Locked to your voice');
-    expect(speakerView({ lock: 'off' }, new Set())).toMatchObject({ status: null, unavailable: false, ask: null });
-    expect(speakerView({ lock: 'unavailable' }, new Set())).toMatchObject({ status: null, unavailable: true });
+    expect(speakerView({ lock: 'off' }, new Set())).toMatchObject({ status: null, note: null, ask: null });
+    for (const lock of ['unavailable', 'coming', 'failed'] as const)
+      expect(speakerView({ lock }, new Set())).toMatchObject({ status: null, note: lock });
   });
 
   test('an open question shows until it is answered; a lock that is off or cannot run never asks', () => {
@@ -340,7 +341,7 @@ describe('a machine that cannot run the lock', () => {
     const r = rig();
     await begin(r);
     await hear(r, { speaker: { lock: 'unavailable' } });
-    expect(text('[data-speaker-note]')).toBe(UNAVAILABLE_SENTENCE);
+    expect(text('[data-speaker-note]')).toBe(NOTE_SENTENCES.unavailable);
     expect(q('[data-speaker-status]')).toBeNull();
     await hear(r, { speaker: { lock: 'unavailable' } });
     expect(mounted?.container.querySelectorAll('[data-speaker-note]')).toHaveLength(1);
@@ -348,6 +349,51 @@ describe('a machine that cannot run the lock', () => {
     expect(q('[data-speaker-note]')).toBeNull();
     await hear(r, { speaker: { lock: 'unavailable' } });
     expect(q('[data-speaker-note]')).toBeNull();
+  });
+});
+
+describe('a lock that is still being downloaded', () => {
+  const note = (): string | null => q('[data-speaker-note]')?.getAttribute('data-speaker-note') ?? null;
+
+  test('the call says so; the note goes by itself when the lock joins, and once it holds the voice that is said until the person speaks again', async () => {
+    const r = rig();
+    await begin(r);
+    await hear(r, { speaker: { lock: 'coming' } });
+    expect(text('[data-speaker-note]')).toBe(NOTE_SENTENCES.coming);
+    expect(q('[data-speaker-status]')).toBeNull();
+    // It has joined and knows nobody yet: the mark says learning, and no sentence promises more.
+    await hear(r, { speaker: { lock: 'learning' } });
+    expect(note()).toBeNull();
+    expect(text('[data-speaker-status]')).toBe('Learning your voice…');
+    await hear(r, { state: 'working', turn: 1, speaker: { lock: 'locked' } });
+    expect(text('[data-speaker-note]')).toBe(NOTE_SENTENCES.joined);
+    await hear(r, { state: 'listening', turn: 2, speaker: { lock: 'locked' } });
+    expect(note()).toBe('joined');
+    await hear(r, { state: 'hearing', turn: 2, speaker: { lock: 'locked' } });
+    expect(note()).toBeNull();
+    await hear(r, { state: 'listening', turn: 3, speaker: { lock: 'locked' } });
+    expect(note()).toBeNull();
+  });
+
+  test('a lock that was there from the start never says that it joined', async () => {
+    const r = rig();
+    await begin(r);
+    await hear(r, { speaker: { lock: 'learning' } });
+    await hear(r, { speaker: { lock: 'locked' } });
+    expect(note()).toBeNull();
+  });
+
+  test('put away while it waits, it is not said again; that the download failed still is', async () => {
+    const r = rig();
+    await begin(r);
+    await hear(r, { speaker: { lock: 'coming' } });
+    await interact(() => (q('[data-speaker-note-dismiss]') as HTMLElement).click());
+    await hear(r, { speaker: { lock: 'coming' } });
+    expect(note()).toBeNull();
+    await hear(r, { speaker: { lock: 'failed' } });
+    expect(text('[data-speaker-note]')).toBe(NOTE_SENTENCES.failed);
+    // Not final, and no promise of when: a download that failed is left alone for a while before the next use tries again.
+    expect(NOTE_SENTENCES.failed).toContain('tries again later');
   });
 });
 

@@ -2,6 +2,7 @@ import {
   type AsksApiV2,
   AskIdSchema,
   type AskId,
+  type CloseReason,
   NOTICE_LINE_LENGTH,
   NOTICE_TITLE_LENGTH,
   RaiseKeySchema,
@@ -20,6 +21,7 @@ import {
   type InputAgendaPort,
   type InputAgentNotifier,
   type InputCard,
+  SIGN_IN_TITLE,
   type InputCardResult,
   PASTE_TITLE,
 } from '../../lib/inputs/ports.ts';
@@ -70,6 +72,8 @@ export interface InputPromptSource {
   /** null: a live legacy record whose generation was not stored; keep it until its producer ends or replaces it. */
   currentCard?(requestId: string): Promise<InputCardState | null | undefined>;
   pendingCards?(): Promise<readonly string[]>;
+  /** How the request ended, so its card says it: a value that was given is not one nobody waits for any more. */
+  endOf?(requestId: string): Promise<InputCardEnd | undefined>;
   rememberCard?(state: InputCardState): Promise<void> | void;
   forgetCard?(requestId: string, id: AgendaId): void;
   promptForCard?(sessionId: string, id: AgendaId): Promise<string | undefined>;
@@ -104,6 +108,12 @@ export interface InputCardState {
   readonly pending: boolean;
 }
 
+/** How a request ended, and on which of its cards. */
+export interface InputCardEnd {
+  readonly state: 'pending' | 'delivering' | 'delivered' | 'refused' | 'expired' | 'cancelled';
+  readonly generation: number;
+}
+
 const familyOf = (key: string): string | undefined => {
   const request = requestOfInputKey(key);
   return request === undefined ? undefined : inputRaiseKey(request);
@@ -122,7 +132,17 @@ const titleOf = (title: string): string => {
   return clipAtWord(said, NOTICE_TITLE_LENGTH) || 'Input request';
 };
 
+/**
+ * A sign-in's card says as little as Asks allows: "A ferret signs in", the one word Asks needs for a reason, and no sentence that
+ * sends the owner anywhere. Its title is read on a locked phone, so it holds neither a name nor an address or an id.
+ */
+const signInWords = (card: Pick<InputCard, 'title'>): { title: string; why: string } => ({
+  title: titleOf(card.title),
+  why: 'Sign-in',
+});
+
 const wordsOf = (card: Pick<InputCard, 'title' | 'ask'>): { title: string; why: string; whole?: string } => {
+  if (card.title === SIGN_IN_TITLE) return signInWords(card);
   const ask = oneLine(card.ask);
   // A paste says first what is pasted and where; its source, size and reference follow, one sentence to a line.
   const pasteEnd = card.title === PASTE_TITLE ? ask.indexOf('. It is ') : -1;
@@ -155,10 +175,14 @@ const desiredOf = (sessionId: string, card: InputCard): DesiredOneOff => {
       title: words.title,
       why: words.why,
       context: contextOf(card, words.whole),
-      howToResolve:
-        card.title === PASTE_TITLE
-          ? 'Open the request, then allow or cancel it. You type nothing.'
-          : 'Open the input and type the value in its form. Nothing is sent until you press Send.',
+      ...(card.title === SIGN_IN_TITLE
+        ? {}
+        : {
+            howToResolve:
+              card.title === PASTE_TITLE
+                ? 'Open the request, then allow or cancel it. You type nothing.'
+                : 'Open the input and type the value in its form. Nothing is sent until you press Send.',
+          }),
       about: { kind: 'ferret', ref: sessionId },
       urgency: card.blocking ? BLOCKING_URGENCY : 1,
       raisedBy: 'daemon',
@@ -180,6 +204,14 @@ export class InputAsksAdapter implements InputAgendaPort {
     const current =
       this.records.currentCard === undefined ? this.#active.get(request) : await this.records.currentCard(request);
     return current === null ? null : current?.pending === true ? current : undefined;
+  }
+
+  /** Why each card of a request closes: its last card says how the request ended. What is not known, and a card that gave way to a newer one, is taken back. */
+  async #ending(request: string, desired: DesiredOneOff | undefined): Promise<(key: string) => CloseReason> {
+    const end = desired === undefined ? await this.records.endOf?.(request).catch(() => undefined) : undefined;
+    const reason = end?.state === 'delivered' ? 'approved' : end?.state === 'expired' ? 'expired' : 'withdrawn';
+    const last = end === undefined ? undefined : inputRaiseKey(request, end.generation);
+    return key => (key === last ? reason : 'withdrawn');
   }
 
   async raise(sessionId: string, card: InputCard): Promise<InputCardResult> {
@@ -253,7 +285,15 @@ export class InputAsksAdapter implements InputAgendaPort {
         const desired = current == null ? undefined : desiredOf(current.sessionId, current.card);
         if (this.#active.get(request)?.id === id) this.#active.delete(request);
         this.records.forgetCard?.(request, id);
-        await reconcileOneOff(this.asks, inputRaiseKey(request), familyOf, desired?.key === key ? undefined : desired);
+        const next = desired?.key === key ? undefined : desired;
+        await reconcileOneOff(
+          this.asks,
+          inputRaiseKey(request),
+          familyOf,
+          next,
+          undefined,
+          await this.#ending(request, next),
+        );
       })
       .catch(() => undefined);
   }
@@ -269,13 +309,9 @@ export class InputAsksAdapter implements InputAgendaPort {
       }),
       async ({ current, keep }, cancelled) => {
         if (current === null || (keep && current === undefined)) return;
-        const id = await reconcileOneOff(
-          this.asks,
-          inputRaiseKey(request),
-          familyOf,
-          current === undefined ? undefined : desiredOf(current.sessionId, current.card),
-          cancelled,
-        );
+        const desired = current === undefined ? undefined : desiredOf(current.sessionId, current.card);
+        const ended = await this.#ending(request, desired);
+        const id = await reconcileOneOff(this.asks, inputRaiseKey(request), familyOf, desired, cancelled, ended);
         card = id as string as AgendaId | undefined;
         if (current !== undefined && id !== undefined && id !== current.id)
           await this.records.rememberCard?.({ ...current, id: id as string as AgendaId });

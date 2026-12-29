@@ -1,4 +1,4 @@
-/** Settings › Claude connector: every state of the tab over a scripted client, and every act it can take. */
+/** Settings › MCP server: every state of the tab over a scripted client, and every act it can take. */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { installManualClock, type ManualClock, type Mounted } from '@ferretry/app/testing';
 import { instantFromEpochMs } from '@ferretry/std';
@@ -43,13 +43,13 @@ const open = async (answers: Answers, options: { focus?: string | null; pollMs?:
 const read = (status: ConnectorStatus) => ({ 'GET /v1/connector': status });
 const switchOf = (root: ParentNode): HTMLElement => root.querySelector('[role="switch"]') as HTMLElement;
 
-describe('Settings › Claude connector', () => {
+describe('Settings › MCP server', () => {
   it('is off by default: the switch is off, the daemon’s reason is said, and no address is shown', async () => {
     const { root } = await open(read(OFF));
     expect(root.querySelector('[data-settings="connector"]')).not.toBeNull();
     expect(switchOf(root).getAttribute('aria-checked')).toBe('false');
-    expect(text(root, '[data-setting-hint]')).toContain('Off. Nothing on this machine answers Claude.');
-    expect(text(root, '[data-setting-hint]')).toContain('Switch it on in Settings › Claude connector.');
+    expect(text(root, '[data-setting-hint]')).toContain('Off. No AI app can reach this machine.');
+    expect(text(root, '[data-setting-hint]')).toContain('Switch it on in Settings › MCP server.');
     expect(root.querySelector('[data-connector-url]')).toBeNull();
     expect(text(root, '[data-connector-empty="pending"]')).toContain('No sign-in is waiting');
     expect(text(root, '[data-connector-empty="grants"]')).toBe('Nothing is connected.');
@@ -68,7 +68,7 @@ describe('Settings › Claude connector', () => {
   it('shows the address Claude is given, where it comes from, and that an address in config wins', async () => {
     const { root } = await open(read(ON));
     expect(text(root, '[data-connector-url]')).toBe('https://ferretry.example/mcp');
-    expect(root.querySelector('[aria-label="Copy the connector address"]')).not.toBeNull();
+    expect(root.querySelector('[aria-label="Copy the MCP server address"]')).not.toBeNull();
     expect(text(root, '[data-connector-source]')).toContain('config/connector.yaml');
     expect(text(root, '[data-connector-source]')).toContain('always wins over the built-in tunnel');
   });
@@ -227,10 +227,77 @@ describe('Settings › Claude connector', () => {
   it('says a machine without the connector needs an update, naming the command', async () => {
     const { root } = await open({ 'GET /v1/connector': refusal(404, 'unknown_route', 'no route GET /v1/connector') });
     expect(root.querySelector('[data-setup-note="connector-outdated"]')?.textContent).toContain(
-      'This machine needs an update to use the Claude connector.',
+      'This machine needs an update to be an MCP server.',
     );
     expect(root.textContent).toContain('fy update');
     expect(root.querySelector('[role="switch"]')).toBeNull();
+  });
+
+  it('a machine that asks for the passkey first: it says so with the way to it, and only the press is the person’s own read', async () => {
+    const wants = refusal(403, 'grant_step_up_required', 'needs a passkey confirmation');
+    const quiets: unknown[] = [];
+    mounted = await mountSettled(
+      <ConnectorSettings
+        client={
+          {
+            call: async (_route: string, init?: { quiet?: boolean }) => {
+              quiets.push(init?.quiet);
+              if (init?.quiet !== false) throw wants;
+              return ON;
+            },
+          } as never
+        }
+        now={NOW}
+        focus={null}
+        pollMs={600_000}
+      />,
+    );
+    const root = mounted.container;
+    expect(text(root, '[data-confirm-to-see]')).toBe(
+      'This machine wants your passkey before it shows which apps are connected.Confirm it’s you to see this',
+    );
+    expect(root.querySelector('[data-setup-note="connector-failed"]')).toBeNull();
+    await click(root, '[data-confirm-to-see] button');
+    expect(root.querySelector('[data-connector-url]')).not.toBeNull();
+    // The page's own look never opens the passkey prompt, whatever is tapped meanwhile.
+    expect(quiets).toEqual([true, false]);
+  });
+
+  it('a list that stands when the time of the passkey is over says that it may be old, and never asks by itself', async () => {
+    clock = installManualClock();
+    let over = false;
+    const quiets: unknown[] = [];
+    mounted = await mountSettled(
+      <ConnectorSettings
+        client={
+          {
+            call: async (_route: string, init?: { quiet?: boolean }) => {
+              quiets.push(init?.quiet);
+              if (over && init?.quiet !== false)
+                throw refusal(403, 'grant_step_up_required', 'needs a passkey confirmation');
+              return over ? { ...ON, pending: [pendingView()] } : ON;
+            },
+          } as never
+        }
+        now={NOW}
+        focus={null}
+        pollMs={5}
+      />,
+    );
+    const root = mounted.container;
+    expect(root.querySelector('[data-confirm-to-see]')).toBeNull();
+    over = true;
+    await wait(clock as ManualClock, 40);
+    expect(root.querySelector('[data-connector-url]')).not.toBeNull();
+    expect(text(root, '[data-confirm-to-see] p')).toBe(
+      'What you see here may be old. This machine wants your passkey before it looks again.',
+    );
+    expect(quiets.every(quiet => quiet === true)).toBe(true);
+    // The press shows what came meanwhile: an app that waits for a yes.
+    expect(root.querySelector('[data-connector-empty="pending"]')).not.toBeNull();
+    await click(root, '[data-confirm-to-see] button');
+    expect(root.querySelector('[data-connector-empty="pending"]')).toBeNull();
+    expect(root.querySelector('[data-confirm-to-see]')).toBeNull();
   });
 
   it('says so when the machine does not answer, and keeps what it showed through a failed poll', async () => {

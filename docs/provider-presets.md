@@ -177,10 +177,30 @@ opencode: # what OpenCode is given
   environment and its Claude, Codex and Copilot halves, and the base of its Codex provider (inside the Codex half, or at the top of a
   login made for Codex alone) — is absent or the same whole origin (scheme, host and port; case and a trailing slash do not count) as the
   maker's own, each asked by itself, one pure function (`standsAtPresetAddress`); an address that cannot be read is another address. The
+  makers and their own hosts are one table beside it (`contract/maker-hosts.ts`), and a test walks the presets so none is left out. A login of no
+  preset, or of a gateway preset, is not in it and is handed what it always was. The
   launch, the model list, the environment and the key rule read one answer (`opencodeKeyAnswer`: key / no key / other address), and a
   launch on another address says "OpenCode uses ‹maker›'s own address, this login uses another one. To use OpenCode anyway, give its part
   a key of its own." At another address an `opencode:` half counts only when it names a secret the login does NOT send to its other tools
-  (a half a preset wrote carries the same one); the same key stored under two names therefore looks like such a choice.
+  (a half a preset wrote carries the same one); the same key stored under two names therefore looks like such a choice. dsh works with
+  DeepSeek alone and follows the same rule; it has no part of its own, so its sentence names a login at DeepSeek's own address instead.
+  **The other tools' halves.** A preset writes the maker's address into every half it makes. When another address is typed for one tool, a
+  new login gets that tool's half alone (a half asked for by name is refused with the sentence below). In a login that already has them,
+  the Claude, Codex or Copilot half nobody typed an address for _rests_ (`restingHalves`, `contract/resting-halves.ts`): the file is not
+  changed, the half is not started and no wrapper is made with its key, and the start, the login's page and `fy login` say "Codex uses
+  ‹maker›'s own address, this login uses another one, so it gets no key. To use it there too, give its part a key of its own." A key of
+  its own is a secret no other tool of the login sends. A half with no address written is judged at the address its tool then uses. An address counts by its
+  name: at a maker only one that begins with a tool's word (`ANTHROPIC_`, `OPENAI_`, `COPILOT_`) or the maker's own (`DEEPSEEK_`) does, so
+  a `DATABASE_URL` or a `JIRA_BASE_URL` beside the key, for the commands a ferret runs, changes nothing; the Test and the quota ask the
+  same function (`holdsAddress`).
+- **Set up a tool that gets no key** (`login.half`, `contract/half-setup.ts`): the login's page has one button for each such tool, with two choices
+  and none chosen: the same key at an address typed there, or a key of its own at the maker. The sentence beside Save names the key and the
+  host. The daemon writes the tool's part whole, address and key together, and judges the result by the rule above: the maker's own address
+  with the shared key (said on the page as it is typed), or a key that already goes elsewhere, is refused with the same sentence. A pasted key goes with the apply alone; it is
+  stored before the login is written, under the name of the key that tool shares with a number behind it (`DEEPSEEK_API_KEY_2`; a name the store
+  holds is refused), and taken away again when the login was surely not written. Where that is not sure, or the change waits for the owner, the key
+  stays and the answer says so: no login ever names a pasted key that is not there (a name typed over the API is only shown as "needs", as in Edit variables). After the save the Test asks that tool's address with that tool's key (`half` on the Test route), and asks first where a
+  Test costs a token.
 - **Both routes, one policy.** The pane and the `opencode acp` route are launched with the same login-owned environment (the half
   alone, never another half's), the same catalog-derived strip and the same `${secret:NAME}` references; the provider key is opaque on
   both (`ChildEnvironment` names only), never in the argv.

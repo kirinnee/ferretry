@@ -2,6 +2,8 @@ import { ApiError } from '@ferretry/kernel/contract';
 import type { EndpointHandler } from '@ferretry/kernel/manifest';
 import { GIT_ACCOUNT_CODES } from '@ferretry/plugin-git-accounts/contract';
 import { type CiEndpoints, type CiJobLog, JOB_LOG_MAX_BYTES, PULLS_CODES } from '../../../contract/index.ts';
+import { maskedLog } from './masked.ts';
+import type { CiScope } from './reader.ts';
 import { failWith, onlyParameters, positiveInt, scopeOf, type CiRouteDeps } from './routes.ts';
 import { splitJobLog } from './log-parse.ts';
 
@@ -59,6 +61,16 @@ export class JobLogCache {
   }
 }
 
+/** What GitHub refused, and what gives it: a log needs more than being able to see that the job failed. */
+async function refusedLog(deps: CiRouteDeps, scope: CiScope): Promise<string> {
+  const login = (await deps.accounts.list()).find(account => account.id === scope.account)?.login;
+  const who = login === undefined ? 'the connected account' : `@${login}`;
+  return (
+    `GitHub does not let ${who} read this log. It needs the “repo” permission and read access to ${scope.repo.owner}/${scope.repo.name}; ` +
+    'an organization that has not allowed Ferretry hides it too. Connecting the account again changes nothing unless the permission was missing.'
+  );
+}
+
 /**
  * `GET /v1/pulls/:project/:repo/jobs/:jobId/log`: one job's log as steps, the failed ones marked. The job is read first
  * (its steps and times place the log's lines); then the log itself through the account seam, which keeps the token off
@@ -73,7 +85,7 @@ export const jobLogHandler =
     const scope = await scopeOf(deps, params);
     const key = `${scope.project}|${scope.account}|${scope.repo.owner}/${scope.repo.name}|${jobId}`;
     const kept = cache.get(key);
-    if (kept !== undefined) return kept;
+    if (kept !== undefined) return await maskedLog(kept, deps.redaction);
     const job = await deps.reader.job(scope, jobId);
     if (!job.ok) return failWith(job.error);
     let fetched: Awaited<ReturnType<CiRouteDeps['accounts']['jobLog']>>;
@@ -88,7 +100,7 @@ export const jobLogHandler =
       if (error.code === GIT_ACCOUNT_CODES.unknownAccount)
         throw new ApiError(409, 'the GitHub account linked to this project is gone', PULLS_CODES.noAccount);
       if (error.status === 404) throw new ApiError(404, error.message, PULLS_CODES.notFound);
-      if (error.status === 403) throw new ApiError(502, error.message, PULLS_CODES.denied);
+      if (error.status === 403) throw new ApiError(502, await refusedLog(deps, scope), PULLS_CODES.denied);
       throw new ApiError(502, error.message, PULLS_CODES.github);
     }
     if (cache.generation !== generation)
@@ -107,5 +119,5 @@ export const jobLogHandler =
       totalBytes: fetched.totalBytes,
     };
     if (job.value.status === 'completed') cache.put(key, log, generation);
-    return log;
+    return await maskedLog(log, deps.redaction);
   };

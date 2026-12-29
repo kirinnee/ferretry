@@ -144,7 +144,7 @@ describe('Create a project', () => {
     await createAt(mounted);
     await settled(mounted, c => c.querySelector('[data-github-accounts]') !== null, 'the accounts');
     expect(must(mounted.container.querySelector('[data-github-skip-line]'), 'the line').textContent).toBe(
-      'Until you set this up, ferrets here push with your own SSH setup, unchecked.',
+      'Without one, ferrets use the Git access this computer already has.',
     );
     await press(button(mounted, 'Skip for now'));
     await step(mounted, 'defaults');
@@ -387,10 +387,14 @@ describe('the broad-root warning on the folder step (F6061 U4)', () => {
     const mounted = await mount(page(base([], { [FOLDERS]: broad })));
     await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
     await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
+    // Not on arrival: the warning comes when the person presses Next on it, and Next stays pressable.
+    expect(mounted.container.querySelector('[data-explorer-broad]')).toBeNull();
+    expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(false);
+    await press(button(mounted, 'Next'));
+    await settled(mounted, c => c.querySelector('[data-explorer-broad]') !== null, 'the warning after Next');
     expect(must(mounted.container.querySelector('[data-explorer-broad]'), 'the warning').textContent).toContain(
       BROAD_ROOT_WARNING,
     );
-    expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(false);
     await mounted.unmount();
     const plain = await mount(page(base([])));
     await press(must(plain.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));

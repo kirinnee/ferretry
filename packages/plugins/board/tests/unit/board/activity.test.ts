@@ -15,6 +15,8 @@ import {
   strongSignalAt,
 } from '../../../daemon/lib/board/index.ts';
 import { boardTask, FakeSessions, liveSession, MACHINE, NOW, rosterOf } from './support.ts';
+import { APPROVED_SPEC } from '../../support/work.ts';
+import { triage } from '../work/fixtures.ts';
 
 const NOW_MS = Date.parse(NOW);
 const MINUTE = 60_000;
@@ -106,6 +108,35 @@ describe('stale thresholds', () => {
     should(at('built')).equal(3 * DAY);
     should(at('proven')).be.null();
     should(at('done')).be.null();
+  });
+});
+
+describe('a task that is triaged and that nobody has begun', () => {
+  const OWED = { kind: 'make', stage: 'spec', triage: triage() } as const;
+  const owed = (age: number, over: Partial<Task> = {}) => aged(age, { id: 'F1', assignee: null, work: OWED, ...over });
+  const activityOf = (task: Task, roster?: FerretRoster) => derive([task], roster).get('F1')?.activity;
+
+  it('should rest as long as one in Triage; with a ferret on it, or its plan written, as long as one in Spec', () => {
+    should(taskStaleAfterMs(owed(0))).equal(3 * DAY);
+    should(taskStaleAfterMs(owed(0, { assignee: 'child' }))).equal(2 * HOUR);
+    should(taskStaleAfterMs(owed(0, { work: { ...OWED, spec: APPROVED_SPEC } }))).equal(2 * HOUR);
+    should(activityOf(owed(3 * HOUR))).equal('idle');
+    should(activityOf(owed(3 * DAY + HOUR))).equal('stale');
+    should(activityOf(owed(3 * HOUR, { assignee: 'child' }))).equal('stale');
+  });
+
+  it('should not be orphaned when its lead has ended, and be when the ferret on it has', () => {
+    const nobody = rosterOf([]);
+    should(activityOf(owed(HOUR), nobody)).equal('idle');
+    should(activityOf(owed(HOUR, { assignee: 'child' }), nobody)).equal('orphaned');
+  });
+
+  it('should not hide that the ferret of the task above it has ended', () => {
+    const above = aged(HOUR, { id: 'F9', owner: 'gone', assignee: 'gone', laneId: 'doing' });
+    const under = (over: Partial<Task> = {}) =>
+      derive([above, owed(HOUR, { parent: { id: 'F9' }, ...over })]).get('F9')?.activity;
+    should(under()).equal('orphaned');
+    should(under({ assignee: 'child' })).equal('idle');
   });
 });
 
@@ -277,7 +308,19 @@ describe('the activity state', () => {
     const activity = derive(tasks, everyoneIdle, asks);
 
     // Assert
-    should(['F1', 'F2', 'F3', 'F4'].map(id => activity.get(id)?.activity)).eql(['idle', 'idle', 'stale', 'stale']);
+    should(['F1', 'F2', 'F3', 'F4'].map(id => activity.get(id)?.activity)).eql(['idle', 'idle', 'idle', 'idle']);
+  });
+
+  it('should never call a task stale while a question about it is open: waiting for the owner, put off by them, or resting with a lead; once answered it can go stale again', () => {
+    const ask = { ferret: 'lead', id: 'A9' };
+    const tasks = ['F1', 'F2', 'F3', 'F4'].map(id => aged(5 * DAY, { id }));
+    const asks = new Map([
+      ['F1', { open: [ask], ownerWaits: true }],
+      ['F2', { open: [ask], ownerWaits: false }],
+      ['F3', { open: [], ownerWaits: false }],
+    ]);
+    const activity = derive(tasks, everyoneIdle, asks as never);
+    should(['F1', 'F2', 'F3', 'F4'].map(id => activity.get(id)?.activity)).eql(['idle', 'idle', 'idle', 'stale']);
   });
 
   it("should go stale past its lane's threshold, never in verify, closed or dropped", () => {

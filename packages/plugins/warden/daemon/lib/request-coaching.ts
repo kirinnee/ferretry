@@ -124,7 +124,7 @@ export function coachMessage(agendaOn = true): string {
     );
   return (
     "Ferretry's Warden: your last turn ended on a question to the owner, and you have no ask open. " +
-    'Only what stands on the agenda is guaranteed to reach the owner, your chat may never be read. Put it on an item now with `fy agenda add`: one line, the choice, your pick, then carry on. ' +
+    'Only what stands on the agenda is guaranteed to reach the owner, your chat may never be read. Put it on an item now with `fy agenda add --file f`: one line, the choice, your pick, then carry on. ' +
     'A result or an answer is a `got-it` item too. No reply is needed.'
   );
 }

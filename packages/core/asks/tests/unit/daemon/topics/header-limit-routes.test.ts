@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
@@ -6,7 +7,7 @@ import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts'
 
 /**
  * The limit of a header (160 characters, one line) is held where a FERRET writes: the topic routes, for a topic's `premise` and
- * `context` and an item's `about`, refused 400 `invalid` before anything is stored, with ONE sentence that names every part that is
+ * `context`, refused 400 `invalid` before anything is stored, with ONE sentence that names every part that is
  * too long. It is never held against the owner, and never against a daemon part that raises through the service (Board, Loops,
  * Warden, Logins, MCP: nobody would read a refusal at night). A topic or item stored long before the limit still reads, lists and
  * is answered.
@@ -61,17 +62,18 @@ const PREMISE_SENTENCE =
 const topicBody = (over: Record<string, unknown> = {}) => ({
   topic: { title: 'Fence plans', premise: 'The fence behind the shed.', context: '', tabs: [], ...over },
 });
-const item = (topic: string, title: string, over: Record<string, unknown> = {}) => ({
-  topic,
-  title,
-  type: 'got-it',
-  about: 'Why it matters.',
-  where: 'Where it stands.',
-  need: 'Press Got it.',
-  tabs: 'not-needed',
-  after: 'It will be done.',
-  ...over,
-});
+const item = (topic: string, title: string, over: Record<string, unknown> = {}) =>
+  itemFile({
+    topic,
+    title,
+    type: 'got-it',
+    about: 'Why it matters.',
+    where: 'Where it stands.',
+    need: 'Press Got it.',
+    tabs: 'not-needed',
+    after: 'It will be done.',
+    ...over,
+  });
 const topicOf = async (who: object, title: string, over: Record<string, unknown> = {}): Promise<string> => {
   const made = await send(strict, 'POST', '/v1/topics', who, topicBody({ title, ...over }));
   expect([made.status, made.status === 200 ? '' : textOf(made)]).toEqual([200, '']);
@@ -103,17 +105,18 @@ describe('a ferret writes a topic', () => {
       'POST',
       '/v1/topics',
       agentIn('f-hl-2'),
-      topicBody({ title: 'Two long ones', premise: long(412), context: long(300) }),
+      topicBody({ title: 'Two long ones', premise: long(412), context: long(400) }),
     );
     expect(refused.status).toBe(400);
     const words = textOf(refused);
     expect(words).toContain('premise is 412 characters');
-    expect(words).toContain('context is 300 characters');
+    expect(words).toContain('context is 400 characters');
     expect(words).toContain('160 at most');
+    expect(words).toContain('320 at most');
     expect(words).toContain('put the rest on a page (tabs)');
   });
 
-  test('with a header of exactly 160 characters, an empty context and the pages beside it: written', async () => {
+  test('with a header of exactly 160 characters, a context of 320 and the pages beside it: written', async () => {
     const lead = agentIn('f-hl-3');
     const made = await send(
       strict,
@@ -123,7 +126,7 @@ describe('a ferret writes a topic', () => {
       topicBody({
         title: 'Just short enough',
         premise: long(160),
-        context: '',
+        context: long(320),
         tabs: [{ id: 'plan', title: 'Plan', type: 'status', body: long(5_000, 'plan ') }],
       }),
     );
@@ -168,67 +171,33 @@ describe('a ferret writes a topic', () => {
 });
 
 describe('an item is written by a ferret', () => {
-  test('with an about over 160 characters: refused 400 invalid, says to put the rest in where or a tab, and no item is made', async () => {
+  test('over the tabs stand one to three cards: a longer one or a fourth is refused, and no item is made', async () => {
     const lead = agentIn('f-hl-6');
     const topic = await topicOf(lead, 'Items here');
-    const refused = await send(strict, 'POST', '/v1/agendas', lead, {
-      item: item(topic, 'Too wordy an about', { about: long(200) }),
-    });
-    expect([refused.status, textOf(refused)]).toEqual([
-      400,
-      'about is 200 characters: a header of one short line (160 at most); put the rest in `where` or a tab',
-    ]);
-    const open = textOf(await send(strict, 'GET', `/v1/agendas?topic=${topic}`, human));
-    expect(open).not.toContain('Too wordy an about');
-  });
-
-  test('with about not-needed, or 160 characters: written', async () => {
-    const lead = agentIn('f-hl-7');
-    const topic = await topicOf(lead, 'Items fine');
-    for (const [title, about] of [
-      ['Not needed', 'not-needed'],
-      ['Exactly 160', long(160)],
+    const line = (text: string) => ({ label: 'You wanted', text });
+    for (const [overview, says] of [
+      [[line(long(241))], '240'],
+      [Array.from({ length: 4 }, (_, at) => ({ label: `Line ${String(at)}`, text: 'Short.' })), '3'],
+      [[], '1'],
+      [[{ label: 'A label that is far too long', text: 'Short.' }], '24'],
     ] as const) {
-      const made = await send(strict, 'POST', '/v1/agendas', lead, { item: item(topic, title, { about }) });
-      expect([title, made.status, made.status === 200 ? '' : textOf(made)]).toEqual([title, 200, '']);
+      const refused = await send(strict, 'POST', '/v1/agendas', lead, {
+        item: { ...item(topic, 'Too wordy a line'), overview },
+      });
+      expect([says, refused.status]).toEqual([says, 400]);
+      expect(textOf(refused)).toContain('overview');
+      expect(textOf(refused)).toContain(says);
     }
-  });
-
-  test('put back with the same long about and --still-true about: refused with the same sentence; shortened it is written', async () => {
-    const lead = agentIn('f-hl-8');
-    const topic = await topicOf(lead, 'Old items');
-    // An item stored long, before the limit (the checks off).
-    const made = await send(lax, 'POST', '/v1/agendas', lead, {
-      item: item(topic, 'Old long about', { about: long(250) }),
+    expect(textOf(await send(strict, 'GET', `/v1/agendas?topic=${topic}`, human))).not.toContain('Too wordy a line');
+    const made = await send(strict, 'POST', '/v1/agendas', lead, {
+      item: item(topic, 'Exactly 240', { about: long(240) }),
     });
-    expect(made.status).toBe(200);
-    const id = (jsonBody(made) as { id: string }).id;
-    // It still reads and the owner can answer it.
-    const read = await send(strict, 'GET', `/v1/agendas/${id}`, human);
-    expect(read.status).toBe(200);
-    expect(textOf(read)).toContain(long(250));
-    const etag = await etagOf('agendas', id);
-    const back = await send(strict, 'PUT', `/v1/agendas/${id}`, lead, {
-      etag,
-      stillTrue: ['about', 'need'],
-      item: item(topic, 'Old long about', { about: long(250), where: 'It moved on.' }),
-    });
-    expect([back.status, textOf(back)]).toEqual([
-      400,
-      'about is 250 characters: a header of one short line (160 at most); put the rest in `where` or a tab',
-    ]);
-    expect(await etagOf('agendas', id)).toBe(etag);
-    const short = await send(strict, 'PUT', `/v1/agendas/${id}`, lead, {
-      etag,
-      stillTrue: ['need'],
-      item: item(topic, 'Old long about', { about: 'Short now.', where: 'It moved on.' }),
-    });
-    expect([short.status, short.status === 200 ? '' : textOf(short)]).toEqual([200, '']);
+    expect([made.status, made.status === 200 ? '' : textOf(made)]).toEqual([200, '']);
   });
 });
 
 describe('the owner and the daemon’s own parts are never refused', () => {
-  test('the owner writes a long premise, context and about', async () => {
+  test('the owner writes a long premise and context', async () => {
     const made = await send(
       strict,
       'POST',
@@ -238,10 +207,6 @@ describe('the owner and the daemon’s own parts are never refused', () => {
     );
     expect([made.status, made.status === 200 ? '' : textOf(made)]).toEqual([200, '']);
     const id = (jsonBody(made) as { id: string }).id;
-    const raised = await send(strict, 'POST', '/v1/agendas', human, {
-      item: item(id, 'Owner long about', { about: long(300) }),
-    });
-    expect([raised.status, raised.status === 200 ? '' : textOf(raised)]).toEqual([200, '']);
     const put = await send(strict, 'PUT', `/v1/topics/${id}`, human, {
       etag: await etagOf('topics', id),
       topic: topicBody({ title: 'Owner long', premise: long(500), context: long(400) }).topic,
@@ -249,7 +214,7 @@ describe('the owner and the daemon’s own parts are never refused', () => {
     expect([put.status, put.status === 200 ? '' : textOf(put)]).toEqual([200, '']);
   });
 
-  test('a part of the daemon that raises through the service gets its long premise and about in, as before (nobody would read a refusal at night)', async () => {
+  test('a part of the daemon that raises through the service gets its long premise in, as before (nobody would read a refusal at night)', async () => {
     // As Board, Loops, Warden, Logins and MCP raise: through the service as the plugin itself, never through a route.
     const made = await topics.createTopic(
       'vault',
@@ -259,11 +224,5 @@ describe('the owner and the daemon’s own parts are never refused', () => {
     const read = await topics.readTopic(made.id, { existing: false });
     expect(read?.topic.premise).toBe(long(412));
     expect(read?.topic.context).toBe(long(300));
-    const raised = await topics.createItem(
-      'vault',
-      { item: item(made.id, 'Raised at night too', { about: long(300) }) as never },
-      { requestId: 'hl-night-2' },
-    );
-    expect(raised.id).toBeDefined();
   });
 });

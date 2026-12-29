@@ -1,0 +1,108 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "decision": {
+        "enum": ["agent", "jev"],
+        "type": "string"
+      },
+      "enabled": {
+        "type": "boolean"
+      },
+      "jev": {
+        "additionalProperties": false,
+        "properties": {
+          "usdPerDay": {
+            "maximum": 100,
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "limits": {
+        "additionalProperties": false,
+        "properties": {
+          "autoChildren": {
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "interactiveChildren": {
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxDepth": {
+            "maximum": 4,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "probe": {
+        "additionalProperties": false,
+        "properties": {
+          "cacheSeconds": {
+            "maximum": 3600,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "timeoutSeconds": {
+            "maximum": 300,
+            "minimum": 5,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "routing": {
+        "additionalProperties": false,
+        "properties": {
+          "prompt": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "suggested": {
+            "additionalProperties": false,
+            "properties": {
+              "acceptedAt": {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                "type": "string"
+              },
+              "at": {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                "type": "string"
+              },
+              "by": {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              "mode": {
+                "enum": ["clean-up", "generate"],
+                "type": "string"
+              },
+              "via": {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": ["by", "via", "at", "acceptedAt"],
+            "type": "object"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "packs.yaml",
+  "x-kind": "file"
+}

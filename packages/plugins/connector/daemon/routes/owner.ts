@@ -29,7 +29,7 @@ import type { ConnectorService } from '../lib/service.ts';
  * WHO MAY APPROVE. Approving adds access, so a GOVERNED caller (a phone, a browser — even one on the host) must hold
  * `pairing.configure` AND prove a fresh passkey FOR THIS ACT (`approve-connector`), claimed atomically so one
  * confirmation approves one sign-in; a catalog-install or add-device proof never buys a connector. The machine's own
- * admin token over loopback (`fy connector approve`) is ungoverned and asks nothing beyond the credential. Denying and
+ * admin token over loopback (`fy mcp-server approve`) is ungoverned and asks nothing beyond the credential. Denying and
  * revoking only take access away and ask no proof.
  *
  * WHEN IT IS OFF. `GET` still answers (`enabled: false` and the sentence saying why), and still lists the grants that were
@@ -56,7 +56,7 @@ function claimApproval(call: CallContext): ApiResponse | undefined {
   if (call.claimFreshStepUp?.(STEP_UP_ACTS.approveConnector) === true) return undefined;
   return jsonResponse(
     {
-      error: 'approving a Claude connector needs a passkey confirmation for it, from this device',
+      error: 'approving an app for the MCP server needs a passkey confirmation for it, from this device',
       code: STEP_UP_REQUIRED_CODE,
       demand: { capability: 'pairing', axis: 'configure', act: 'approve-connector' },
     } satisfies StepUpRequiredBody,
@@ -80,7 +80,7 @@ export function ownerRoutes(service: ConnectorService) {
     const status = await service.status();
     return status.enabled
       ? undefined
-      : errorResponse(409, status.disabledReason ?? 'The connector is off.', CONNECTOR_REFUSAL_CODES.disabled);
+      : errorResponse(409, status.disabledReason ?? 'The MCP server is off.', CONNECTOR_REFUSAL_CODES.disabled);
   };
   return {
     'GET /v1/connector': async (): Promise<ApiResponse> => jsonResponse(await service.status()),

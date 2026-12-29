@@ -44,6 +44,7 @@ const KeptFormSchema = z.object({
       mode: z.enum(['auto', 'interactive']),
       fast: z.boolean(),
       remoteControl: z.boolean(),
+      task: z.object({ id: z.string().min(1), title: z.string() }).optional(),
       harnessConversation: z.string().optional(),
       conversationSource: ConversationSourceSchema.optional(),
       harness: HarnessKeySchema.optional(),
@@ -51,8 +52,22 @@ const KeptFormSchema = z.object({
     .optional(),
   /** The conversation picked to continue, as its row said it. */
   picked: KeptPickSchema.optional(),
+  /** How many files were in the box when this was kept (never the files): a reload says they must be added again. */
+  files: z.number().int().min(1).optional(),
   /** The start that was sent for these words and not confirmed yet. */
-  attempt: z.object({ requestId: z.string().min(1), payload: z.string() }).optional(),
+  /**
+   * A start with no files keeps its whole body (`payload`). A start WITH files keeps only the digest of the body (`digest`, SHA-256): the
+   * files are the person's own and too big for the browser's store, and the by-request question needs no more. Records of the old form read as before.
+   */
+  attempt: z
+    .object({
+      requestId: z.string().min(1),
+      payload: z.string().optional(),
+      digest: z.string().optional(),
+      words: z.string().optional(),
+    })
+    .refine(each => each.payload !== undefined || each.digest !== undefined)
+    .optional(),
 });
 export type KeptForm = z.infer<typeof KeptFormSchema>;
 

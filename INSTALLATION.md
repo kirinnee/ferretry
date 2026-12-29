@@ -173,30 +173,36 @@ window instead — for an owner who browses and signs in through it — and on L
 
 The daemon can also be reached through a Cloudflare Tunnel that Ferretry's hosted service provisions
 for it ([docs/relay-protocol.md](docs/relay-protocol.md) §15). **The tunnel is opt-in, per machine:** a
-daemon runs none until you turn it on, with `fy daemon tunnel on` or in the app under Settings ›
-Connection. It applies at once, without a restart; `fy daemon tunnel off` turns it off and releases it,
-and `fy daemon tunnel status` (or `fy daemon status`) shows where it is. The daemon runs
-**`cloudflared`** for that, and `cloudflared` is a **dependency, never a download**: Ferretry never
-fetches a binary itself.
+daemon runs none until you turn it on, with `fy tunnel on` or in the app under Settings ›
+Connection. It applies at once, without a restart; `fy tunnel off` turns it off and releases it,
+and `fy tunnel status` (or `fy daemon status`) shows where it is. The daemon runs
+**`cloudflared`** for that. Ferretry never fetches it by itself: it comes with some installs, and
+otherwise a person presses for it.
+
+**By a press:** Settings › Computer tools › Extras › Cloudflare tunnel, or the button in the Connection settings when the tunnel is on
+and the program is missing. Ferretry then loads one release file from Cloudflare's GitHub releases, checks its size and SHA-256
+against the numbers built into Ferretry, and puts it in its own folder. It needs no password and no package manager. On a Mac with
+Homebrew the press uses Homebrew. Your own `cloudflared` is always used first and never changed.
 
 | Install route      | How `cloudflared` arrives                                                                                                                                          |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Homebrew cask      | The cask depends on the `cloudflared` formula, so `brew install --cask kirinnee/ferretry/ferretry@5` installs it.                                                  |
 | Nix                | The `fyd` package names the store's own `cloudflared` through `FY_CLOUDFLARED`; nothing to install.                                                                |
 | deb / rpm          | Recommended, not required: neither distribution ships it by default. Add [Cloudflare's package repository](https://pkg.cloudflare.com/) and install `cloudflared`. |
-| One-line installer | Install `cloudflared` yourself (your package manager, or Cloudflare's releases) so it is on the daemon's `PATH`, or point `FY_CLOUDFLARED` at it.                  |
+| One-line installer | By the press above; or install it yourself so it is on the daemon's `PATH`, or point `FY_CLOUDFLARED` at it.                                                       |
 
 The daemon looks at `FY_CLOUDFLARED` first (an absolute path to the binary, in the daemon's own
-environment — for a service, the unit's or plist's environment) and otherwise searches its `PATH`. A
+environment — for a service, the unit's or plist's environment), then searches its `PATH`, and last uses the copy Ferretry
+installed by a press. A
 `FY_CLOUDFLARED` that names nothing runnable is reported as such; the daemon does not fall back to
 `PATH` behind your back. Without `cloudflared` the tunnel carrier is simply off — direct and relay
 sessions are unaffected — and both the boot log and `fyd --check` say so in one line with the remedy:
 
 ```text
-tunnel       off — cloudflared is not on this daemon’s PATH, so this daemon has no tunnel carrier — install cloudflared (…) or set FY_CLOUDFLARED to its path, then restart. Ferretry never downloads it itself.
+tunnel       off — cloudflared is not on this daemon’s PATH, so this daemon has no tunnel carrier — install it in the app (Settings › Connection, or Computer tools), …
 ```
 
-`fy daemon tunnel on|off` writes `{ "kind": "tunnel", "source": "discovery", "enabled": true|false }`
+`fy tunnel on|off` writes `{ "kind": "tunnel", "source": "discovery", "enabled": true|false }`
 into the `carriers` list in `config/daemon.json` for you; it needs the daemon running, and adds nothing
 else to the file. A daemon updated from a release where the tunnel came on by itself, and whose file
 names no tunnel, releases the tunnel it held on its first boot and says how to turn it back on.
@@ -204,15 +210,15 @@ names no tunnel, releases the tunnel it held on its first boot and says how to t
 ## Updating
 
 ```bash
-fy daemon update --check   # how this host installed Ferretry, the latest release, what updating takes
-fy daemon update           # update the way it was installed, restart, and roll the programs back if it does not come up
+fy update --check   # how this host installed Ferretry, the latest release, what updating takes
+fy update           # update the way it was installed, restart, and roll the programs back if it does not come up
 ```
 
-Homebrew and nix profile installs, and standalone binaries, update themselves: `fy daemon update`
+Homebrew and nix profile installs, and standalone binaries, update themselves: `fy update`
 runs `brew update` then `brew upgrade --cask kirinnee/ferretry/ferretry@5` (the cask it was installed from), or `nix profile upgrade`, restarts the daemon, and checks that the
 new version serves within 30 seconds — rolling back the nix profile or the previous binary when it does
 not. A daemon running from a temporary `nix shell` is offered a switch to a nix profile install, which
-fixes updates for good (`fy daemon update --switch-to-profile`; `fy daemon install` offers the same).
+fixes updates for good (`fy update --switch-to-profile`; `fy daemon install` offers the same).
 home-manager, nix-darwin, NixOS and apt/dnf installs are shown the exact steps instead: their version
 is pinned by your own configuration, or needs `sudo`.
 
@@ -240,7 +246,7 @@ the standalone signing setup, is [docs/updating.md](docs/updating.md).
 Ferretry runs the `fyd` this host has installed. `fy daemon install`, `start` and `restart` resolve it
 — `FY_DAEMON_BIN` first, then `PATH` — and record that absolute path in the systemd unit or launchd
 agent. Upgrading is your package manager's job; `fy daemon restart` picks the new one up. Going back
-needs more than the older programs: see [Going back to an older build](docs/updating.md#going-back-to-an-older-build). `fy daemon update` upgrades
+needs more than the older programs: see [Going back to an older build](docs/updating.md#going-back-to-an-older-build). `fy update` upgrades
 and restarts for you where the install method allows it (see [Updating](#updating)).
 
 ```bash
@@ -385,7 +391,7 @@ nix --extra-experimental-features "nix-command flakes" profile install "github:k
   The test build turns the passkey off, keeps pairing codes for two hours and starts only with `FY_PREVIEW_INSTANCE=1`; this one does none of that.
 - Do not use plain `github:kirinnee/ferretry` yet: it still links to the version 4 app, which cannot talk to a 5.0 daemon.
 - `#v5` keeps existing: if a tree has no preview app, `#v5` is the production build, so the name `#v5` keeps working.
-- **fy daemon update cannot update an install that follows a branch: it compares release numbers and does not see new commits, and it refuses a branch as a source.**
+- **`fy update` takes the newest commit of the branch**, with a copy first. A branch other than this one is refused as a source.
 - How this machine updates: one line that makes a copy first, see [docs/updating.md](docs/updating.md#going-back-to-an-older-build). How it moves to the main branch later is not decided yet.
 
 ## Daemon credential
@@ -444,7 +450,7 @@ Ubuntu 20.04 (3.0a) and Debian 11 (3.1c) are too old. To move to a newer tmux, i
    - **In the app.** Pair your phone (step 4) and the app opens these questions by itself. A tool
      that is installed but not signed in offers **Sign in now** right there.
    - **In the terminal.** `fy daemon setup` asks the same questions.
-   - **In a script**, with no questions: `fy daemon import claude` or `fy daemon import codex`. Add
+   - **In a script**, with no questions: `fy runtime link claude` or `fy runtime link codex`. Add
      `--name <runtime>` to name the runtime yourself.
 
    `fy runtimes` lists what was made.
@@ -452,7 +458,7 @@ Ubuntu 20.04 (3.0a) and Debian 11 (3.1c) are too old. To move to a newer tmux, i
 3. **Check the logins.**
 
    ```bash
-   fy credentials
+   fy login ls
    ```
 
    This shows each login's status (**Ready**, **Refresh due**, **Needs sign-in** or **Checking**)
@@ -461,7 +467,7 @@ Ubuntu 20.04 (3.0a) and Debian 11 (3.1c) are too old. To move to a newer tmux, i
    due** needs nothing from you; the login renews itself the first time it is used.
 
    A login that shows **Needs sign-in** is fixed with one command, such as
-   `fy credential signin <id>`. That one sign-in covers every runtime that uses the login. You can
+   `fy login signin <id>`. That one sign-in covers every runtime that uses the login. You can
    do the same from the browser: Settings → **Machines** → your machine → **Sign-ins**.
 
 4. **Pair your phone.**
@@ -499,8 +505,8 @@ Ubuntu 20.04 (3.0a) and Debian 11 (3.1c) are too old. To move to a newer tmux, i
    ```
 
    Add `--mode interactive` for a session you drive yourself, and `fy attach <id>` to open it in this
-   terminal. A runtime that is not an agent runtime cannot run sessions; asking for it says so. Make one
-   with `fy runtime set <name> --agent`.
+   terminal. List your runtimes with `fy runtime ls`; make one with
+   `fy runtime add <name> --login <id> --profile <name>`.
 
 The hosted app at `https://ferretry-v5.pages.dev` is the only browser origin a daemon accepts by default.
 If you serve the PWA yourself, add that page's origin to `corsOrigins` in

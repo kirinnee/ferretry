@@ -334,7 +334,7 @@ const characters = (count: number): string => count.toLocaleString('en-US');
  * and the body keeps the current state.
  */
 const agendaTooLongMessage = (field: string, length: number, maximum: number): string =>
-  `${field} is ${characters(length)} characters; the most is ${characters(maximum)}. Do not trim it: put the full report in a file or artifact, add it with --link, and keep ${field} to the current state and the choice.`;
+  `${field} is ${characters(length)} characters; the most is ${characters(maximum)}. Do not trim it: put the full report in a file or artifact, add it as a link, and keep ${field} to the current state and the choice.`;
 
 /** Prose that, over `maximum`, is refused with `agendaTooLongMessage` rather than a bare "too big". */
 const longProse = (field: string, maximum: number) =>
@@ -384,7 +384,7 @@ export const agendaTabNameProblem = (name: string): string | undefined => {
       reserved => reserved.toLowerCase() === name.toLowerCase(),
     )
   )
-    return `"${name}" is a fixed tab: the main tab is --where-file, the full picture is --body-file`;
+    return `"${name}" is a fixed tab, with a field of its own`;
   return undefined;
 };
 
@@ -705,8 +705,8 @@ export const agendaFormProblems = (item: {
   readonly fields?: readonly AgendaFormField[] | undefined;
 }): string[] => {
   const fields = item.fields;
-  if (fields === undefined) return item.kind === 'form' ? ['a form needs at least one field (--field)'] : [];
-  if (item.kind !== undefined && item.kind !== 'form') return ['fields belong to a form (--kind form)'];
+  if (fields === undefined) return item.kind === 'form' ? ['a form needs at least one field'] : [];
+  if (item.kind !== undefined && item.kind !== 'form') return ['fields belong to a form'];
   const ids = fields.map(field => field.id);
   return [
     ...(new Set(ids).size === ids.length ? [] : ['every field needs its own id']),
@@ -738,32 +738,13 @@ export const agendaNoticeProblems = (value: {
 };
 
 /**
- * What a NEW ferret-raised item lacks of the two fields a cold reader starts from: the premise (the situation)
- * and the context (the facts around it). Both are required on every new item a ferret raises; a notice is read,
- * not answered, so it is exempt, and an item already on the board keeps working without them — this is checked
- * when an item is raised, never when one is read. A blank field counts as missing.
- */
-export const agendaBriefRequiredProblems = (value: {
-  readonly notice?: true | undefined;
-  readonly premise?: string | undefined;
-  readonly context?: string | null | undefined;
-}): string[] => {
-  if (value.notice === true) return [];
-  const blank = (field: string | null | undefined): boolean => (field ?? '').trim() === '';
-  return [
-    ...(blank(value.premise) ? ['premise (--premise) is required: the situation, what is going on'] : []),
-    ...(blank(value.context) ? ['context (--context) is required: the facts around it'] : []),
-  ];
-};
-
-/**
  * The agenda fields an edit clears before `agenda.patch.1`: they have no empty value to write, so clearing is named.
  * `questionAnswer` is the ferret's stale answer to the owner's question (`--clear-question-answer`, `agenda.asks.1`).
  */
 const AGENDA_FLAG_CLEARABLE_FIELDS = ['blockingNow', 'willBlock', 'neededBy', 'questionAnswer'] as const;
 
 /**
- * The agenda fields an edit can clear. An older PATCH's `null` (`agenda.patch.1`; 5.0's `fy agenda patch` writes a whole document instead, docs/agenda.md § Patch)
+ * The agenda fields an edit can clear. An older PATCH's `null` (`agenda.patch.1`; 5.0's `fy agenda put` writes a whole document instead, docs/agenda.md § Patch)
  * also clears the optional writing past {@link AGENDA_FLAG_CLEARABLE_FIELDS}; a daemon without that feature refuses
  * those as malformed, so a client sends them only to one that reports it. Never `title`, `subject`, `premise` or
  * `context` (a cold reader starts from them), nor the ask's shape (a new ask replaces it).
@@ -1276,7 +1257,7 @@ const AgendaItemBaseShape = {
   task: TaskRefSchema.nullable().optional(),
   /**
    * The owner's one tap may close the linked task too: the answer row offers "Done · closes &F12". Set by
-   * `fy agenda add --offer-close`, and by the daemon for a to-do or review on a task in the to-test lane.
+   * an older `fy`, and by the daemon for a to-do or review on a task in the to-test lane.
    */
   offerClose: z.literal(true).optional(),
   /** The input request an `input` card presents; present exactly on that kind (`agendaInputProblems`). */
@@ -1772,7 +1753,7 @@ export const AgendaEditRequestSchema = z.strictObject({
   why: prose(MAX_AGENDA_DETAIL_LENGTH).optional(),
   howToResolve: prose(MAX_AGENDA_DETAIL_LENGTH).optional(),
   /**
-   * READ BEFORE WRITE (`agenda.patch.1`, the older patch; 5.0's `fy agenda patch` reads the document's `etag` instead): the item's revision (`agendaItemRevision`) as the writer
+   * READ BEFORE WRITE (`agenda.patch.1`, the older patch; 5.0's `fy agenda put` reads the document's `etag` instead): the item's revision (`agendaItemRevision`) as the writer
    * read it. When the item has changed since, the edit is refused `stale` and nothing is written: read it again.
    */
   revision: z

@@ -1,6 +1,8 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
+  type AnalyticsPricingUnknownReason,
+  listClosesGap,
   snapshotAnalyticsUsagePricing,
   type AnalyticsPricingRate,
   type AnalyticsPricingRates,
@@ -360,5 +362,45 @@ describe('snapshotAnalyticsUsagePricing: one meaning of input', () => {
     if (actual.kind !== 'priced') throw new Error('expected priced usage');
     // 10_000 @ 2 + 500_000 @ 2.5 = 20_000 + 1_250_000
     should(actual.equivalentApiCostUsdMicros).equal(1_270_000);
+  });
+});
+
+describe('listClosesGap', () => {
+  const START = '2026-07-30T12:00:00Z';
+  const END = '2026-07-30T18:00:00Z';
+  const closes = (reason: AnalyticsPricingUnknownReason, over: Partial<AnalyticsPricingRate> = {}, model = 'model-a') =>
+    listClosesGap({ model, reason, createdAt: START }, END, [{ ...openAiRate, ...over }]);
+
+  it('should close a missing price with one in force when the session began or ended, by any spelling of the model', () => {
+    should(closes('unknown_pricing_model')).be.true();
+    should(closes('unknown_pricing_model', {}, 'model-a-preview')).be.true();
+    should(closes('unknown_pricing_model', {}, 'model-b')).be.false();
+    // It came while the session ran, or ended while it ran.
+    should(closes('pricing_outside_validity_window', { validFrom: '2026-07-30T15:00:00Z' })).be.true();
+    should(closes('pricing_outside_validity_window', { validThrough: '2026-07-30T15:00:00Z' })).be.true();
+    should(closes('pricing_outside_validity_window', { validFrom: '2026-07-31T00:00:00Z' })).be.false();
+    should(closes('pricing_outside_validity_window', { validThrough: '2026-07-29T00:00:00Z' })).be.false();
+  });
+
+  it('should close a missing part of a price only with that part', () => {
+    const none = rates(2_000_000, 200_000, 10_000_000);
+    for (const reason of ['missing_cache_write_rate', 'invalid_rate_table'] as const) {
+      should(closes(reason)).be.true();
+      should(closes(reason, { rates: none })).be.false();
+    }
+    should(closes('missing_reasoning_rate')).be.false();
+    should(closes('missing_reasoning_rate', { rates: { ...none, reasoning: 10_000_000 } })).be.true();
+  });
+
+  it('should close nothing that no price can mend, nor a gap two lists disagree on while they still do', () => {
+    should(closes('missing_anthropic_cache_write_split')).be.false();
+    should(closes('incomplete_token_counts')).be.false();
+    const listed = {
+      kind: 'model_catalog',
+      catalog: 'invented',
+      sourceUrl: 'https://prices.example.test/list',
+    } as const;
+    should(closes('conflicting_list_prices', { source: { ...listed, conflict: true } })).be.false();
+    should(closes('conflicting_list_prices', { source: { kind: 'manual' } })).be.true();
   });
 });

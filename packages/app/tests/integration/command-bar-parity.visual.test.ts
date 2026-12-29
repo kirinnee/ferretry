@@ -109,7 +109,7 @@ describe('the command bar ranks the best match first (E114, E159, E216, E231)', 
   };
 
   for (const variant of VARIANTS) {
-    it(`${variant.name}: puts the ferret named "shivam" above every fuzzy destination, and Enter opens it`, async () => {
+    it.concurrent(`${variant.name}: puts the ferret named "shivam" above every fuzzy destination, and Enter opens it`, async () => {
       const { tab, close } = await typed(variant, 'shivam');
       try {
         const labels = await options(tab);
@@ -123,7 +123,7 @@ describe('the command bar ranks the best match first (E114, E159, E216, E231)', 
       }
     });
 
-    it(`${variant.name}: offers "Pair a device" as a destination, and Enter opens the Connect page (E139b)`, async () => {
+    it.concurrent(`${variant.name}: offers "Pair a device" as a destination, and Enter opens the Connect page (E139b)`, async () => {
       const { tab, close } = await typed(variant, 'pair a device');
       try {
         const labels = await options(tab);

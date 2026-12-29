@@ -74,6 +74,25 @@
             "need": {
               "type": "string"
             },
+            "overview": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "more": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": ["label", "text"],
+                "type": "object"
+              },
+              "type": "array"
+            },
             "sections": {
               "items": {
                 "additionalProperties": false,
@@ -220,7 +239,7 @@
                     "additionalProperties": false,
                     "properties": {
                       "fromWork": {
-                        "enum": ["spec", "cards"],
+                        "enum": ["spec", "cards", "design", "discovery", "plans", "result"],
                         "type": "string"
                       },
                       "id": {
@@ -232,6 +251,21 @@
                       }
                     },
                     "required": ["id", "fromWork", "task"],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "fromRequest": {
+                        "pattern": "^A[1-9][0-9]{0,14}$",
+                        "type": "string"
+                      },
+                      "id": {
+                        "pattern": "^[a-z][a-z0-9-]{0,39}$",
+                        "type": "string"
+                      }
+                    },
+                    "required": ["id", "fromRequest"],
                     "type": "object"
                   }
                 ]

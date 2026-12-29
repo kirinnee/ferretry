@@ -1,14 +1,14 @@
 /**
  * The `conversation.modes` panel `ferret-work-mode`: the "Work" switch for one ferret, beside Agenda's. Read and set through
  * `GET|PATCH /v1/ferrets/:ferretId/work-mode`; the daemon decides who may set it and its sentence ("from your next message on") is the line under it.
+ * A first reading that failed says so and can be asked for again.
  */
 import { ListChecks } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { ActionButton } from '@ferretry/app/ui';
 import type { PanelProps } from '@ferretry/kernel/manifest';
-import { ModePatchResultSchema, ModeReadingSchema } from '@ferretry/plugin-conversation/contract';
+import { ModeReadingSchema, pressMode } from '@ferretry/plugin-conversation/contract';
 import type { BoardRuntime } from './runtime.ts';
-
-const why = (reason: unknown): string => (reason instanceof Error ? reason.message : String(reason));
 
 export function createWorkModePanel(runtime: BoardRuntime) {
   return function WorkModePanel({ subject }: PanelProps) {
@@ -24,28 +24,34 @@ export function createWorkModePanel(runtime: BoardRuntime) {
         // The list failed: a helper is not known, so the switch is drawn (the daemon refuses what a helper may not do anyway).
         .catch(() => setHelper(false));
     }, [subject]);
-    useEffect(() => {
+    const [failed, setFailed] = useState(false);
+    const look = useCallback(async () => {
       if (subject === undefined) return;
-      runtime.client
+      await runtime.client
         .call('GET /v1/ferrets/:ferretId/work-mode', { params: { ferretId: subject } })
         .then(read => setOn(ModeReadingSchema.parse(read).enabled))
-        .catch(() => undefined);
+        .catch(() => setFailed(true));
     }, [subject]);
+    useEffect(() => {
+      setFailed(false);
+      void look();
+    }, [look]);
     const flip = useCallback(
       (next: boolean): void => {
         if (subject === undefined) return;
-        runtime.client
-          .call('PATCH /v1/ferrets/:ferretId/work-mode', {
-            params: { ferretId: subject },
-            body: { enabled: next },
-            headers: { 'x-fy-request-id': crypto.randomUUID() },
-          })
-          .then(answer => {
-            const result = ModePatchResultSchema.parse(answer);
-            setOn(result.enabled);
-            setLine(result.note);
-          })
-          .catch((reason: unknown) => setLine(`Work was not switched: ${why(reason)}`));
+        const params = { ferretId: subject };
+        void pressMode('Work', next, {
+          write: () =>
+            runtime.client.call('PATCH /v1/ferrets/:ferretId/work-mode', {
+              params,
+              body: { enabled: next },
+              headers: { 'x-fy-request-id': crypto.randomUUID() },
+            }),
+          read: () => runtime.client.call('GET /v1/ferrets/:ferretId/work-mode', { params }),
+        }).then(({ enabled, says }) => {
+          if (enabled !== undefined) setOn(enabled);
+          setLine(says);
+        });
       },
       [subject],
     );
@@ -64,8 +70,15 @@ export function createWorkModePanel(runtime: BoardRuntime) {
           />
           <ListChecks className="shrink-0" size={15} aria-hidden="true" />
           Work
-          <span className="text-meta text-muted">{on === undefined ? '' : on ? 'On' : 'Off'}</span>
+          <span className="text-meta text-muted">
+            {on === undefined ? (failed ? 'Could not read it' : '') : on ? 'On' : 'Off'}
+          </span>
         </label>
+        {on === undefined && failed ? (
+          <ActionButton className="min-h-[44px]" onAction={look}>
+            Try again
+          </ActionButton>
+        ) : null}
         {line === '' ? null : <p className="px-2 pb-1 text-meta text-muted">{line}</p>}
       </div>
     );

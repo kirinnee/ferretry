@@ -81,6 +81,27 @@ describe('what a poll decides', () => {
     expect(second.outcome).toEqual({ kind: 'keep-waiting' });
   });
 
+  test('V-wait a helper that waits for nothing it names: what comes is its last words, and no other wait says so', () => {
+    const noteOf = (over: object): string | undefined => {
+      const { outcome } = decideWait({ ferret: at({ state: 'idle', ...over } as never), expired: false }, fresh);
+      return outcome.kind === 'keep-waiting' ? outcome.note : undefined;
+    };
+    const since = '2026-11-06T09:00:00.000Z';
+    const helper = { parent: 'lead', mode: 'auto', waiting: { since } };
+    const told =
+      'the ferret waits and does not say for what; unless something of its own still runs, this ends in some seconds with its last words';
+    expect(noteOf(helper)).toBe(told);
+    expect(noteOf({ ...helper, waiting: { since, peer: 'lead' } })).toBe(told);
+    for (const other of [
+      { ...helper, parent: undefined },
+      { ...helper, mode: 'interactive' },
+      { ...helper, waiting: { since, condition: 'CI' } },
+      { ...helper, waiting: { since, until: '2026-11-06T10:00:00.000Z' } },
+      { ...helper, waiting: { since, peer: 'a-sibling' } },
+    ])
+      expect(noteOf(other)).toContain('the daemon will wake it, so this keeps waiting');
+  });
+
   test('V-wait a ferret waiting in the machine’s start line is said to be in line, not to have declared a wait', () => {
     const queued = at({
       state: 'starting',
@@ -153,6 +174,7 @@ function world(
       if (next instanceof Error) throw next;
       return next as FerretSummary;
     },
+    waited: async () => ({ asked: false, over: null }),
     result: async reference => {
       resultReads.push(reference);
       if (answer instanceof Error) throw answer;
@@ -528,6 +550,7 @@ describe('the deadline bounds a read in flight', () => {
     const err: string[] = [];
     const ports: WaitPorts = {
       events: async () => [],
+      waited: async () => ({ asked: false, over: null }),
       result: async () => Promise.reject(new Error('never asked: the wait never settles')),
       // A hung daemon: the read settles only when its signal aborts, as the client's read does.
       get: async (_reference, signal) => {

@@ -42,12 +42,22 @@ export interface FreshDaemon {
    * (not when it has finished starting what it owes): the moment a person's first press after a restart lands in.
    * `whileDown` runs with no daemon (a file the next boot will find changed). Answers how long the stop took.
    */
-  readonly restart: (whileDown?: () => Promise<void>) => Promise<{ readonly stopMs: number }>;
+  readonly restart: (whileDown?: () => Promise<void>, how?: RestartOptions) => Promise<{ readonly stopMs: number }>;
+}
+
+/** How a daemon is taken down and what comes up in its place. */
+interface RestartOptions {
+  /** `SIGKILL` gives the daemon no time to let go of anything (default `SIGTERM`, the polite stop). */
+  readonly signal?: 'SIGTERM' | 'SIGKILL';
+  /** The executable of a SECOND BUILD that starts in its place on the same home (a copy named `fyd` with its `fy` beside it); the folder's old build stays on PATH. */
+  readonly executable?: string;
 }
 
 export interface FreshDaemonOptions {
   /** Write the one synthetic Claude sign-in the host's own `~/.claude` would hold. */
   readonly signedInToClaude?: boolean;
+  /** Modules the daemon's process loads first (`bun --preload`): a test's seam at the process boundary. */
+  readonly preloads?: readonly string[];
   /** No Claude Code on the machine at all (no `claude` on PATH, none named to the daemon): a machine whose only AI tool is the built-in agent. */
   readonly withoutClaude?: boolean;
   /**
@@ -62,6 +72,8 @@ export interface FreshDaemonOptions {
   readonly clientBesideDaemon?: string;
   /** When the housekeeping jobs may begin, in seconds after the start (default: an hour, so never within a test). */
   readonly backgroundDelaySeconds?: number;
+  /** Hosts outside this machine the daemon may reach, for a realworld test of exactly them (default: none). */
+  readonly mayReach?: readonly string[];
   /** Where a port comes from; a test swaps it to hand out a port that is taken, to prove the start is repeated on a fresh one. */
   readonly pick?: () => Promise<number> | number;
   /** Runs once the folders exist and BEFORE the daemon starts: files a machine already had (a built shell, say). */
@@ -160,7 +172,10 @@ async function startOnPort(options: FreshDaemonOptions, port: number): Promise<F
   const url = `http://127.0.0.1:${port}`;
   let logs = '';
   // Offline, and gone when this test process is, even if it is killed before its teardown.
-  const launch = testDaemon(path.join(ROOT, 'packages/core/kernel/host/fyd.ts'), [LOOPBACK_ONLY]);
+  const launch = testDaemon(path.join(ROOT, 'packages/core/kernel/host/fyd.ts'), [
+    LOOPBACK_ONLY,
+    ...(options.preloads ?? []),
+  ]);
   const spawnDaemon = () =>
     Bun.spawn([daemonExecutable, ...launch.cmd.slice(1)], {
       cwd: ROOT,
@@ -179,6 +194,7 @@ async function startOnPort(options: FreshDaemonOptions, port: number): Promise<F
         FY_UPDATE_CHECK: 'off',
         FYD_BACKGROUND_DELAY_SECONDS: String(options.backgroundDelaySeconds ?? 3600),
         ...launch.env,
+        ...(options.mayReach === undefined ? {} : { FY_TEST_MAY_REACH: options.mayReach.join(',') }),
       },
       stdout: 'pipe',
       stderr: 'pipe',
@@ -214,14 +230,18 @@ async function startOnPort(options: FreshDaemonOptions, port: number): Promise<F
     await rm(root, { recursive: true, force: true });
   };
 
-  const restart = async (whileDown?: () => Promise<void>): Promise<{ readonly stopMs: number }> => {
+  const restart = async (
+    whileDown?: () => Promise<void>,
+    how: RestartOptions = {},
+  ): Promise<{ readonly stopMs: number }> => {
     const stoppingAt = Date.now();
-    child.kill('SIGTERM');
+    child.kill(how.signal ?? 'SIGTERM');
     await Promise.race([child.exited, Bun.sleep(10_000)]);
     if (child.exitCode === null) child.kill('SIGKILL');
     await child.exited;
     const stopMs = Date.now() - stoppingAt;
     await whileDown?.();
+    if (how.executable !== undefined) daemonExecutable = how.executable;
     logs += '\n--- restarted ---\n';
     ready = false;
     child = spawnDaemon();

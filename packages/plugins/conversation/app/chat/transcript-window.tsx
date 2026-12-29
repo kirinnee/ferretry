@@ -27,6 +27,8 @@ interface WindowProps extends SharedProps {
 }
 interface ChunkProps extends SharedProps {
   readonly piece: TranscriptSettledPiece;
+  /** Before the staging marker: the row is held back, `display: none` (`chat.css`, `transcript-staging.ts`). */
+  readonly staged: boolean;
   readonly last: boolean;
   readonly lastAssistant: number;
   readonly stripAt: number;
@@ -34,7 +36,16 @@ interface ChunkProps extends SharedProps {
   readonly measure: (id: string, height: number) => void;
 }
 
-const Chunk = memo(function Chunk({ piece, last, lastAssistant, stripAt, compaction, measure, ...shared }: ChunkProps) {
+const Chunk = memo(function Chunk({
+  piece,
+  staged,
+  last,
+  lastAssistant,
+  stripAt,
+  compaction,
+  measure,
+  ...shared
+}: ChunkProps) {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = box.current;
@@ -47,7 +58,12 @@ const Chunk = memo(function Chunk({ piece, last, lastAssistant, stripAt, compact
     return () => observer.disconnect();
   }, [piece.id, measure]);
   return (
-    <div className="fy-transcript-piece" data-transcript-piece={piece.id} ref={box}>
+    <div
+      className="fy-transcript-piece"
+      data-staged={staged ? '' : undefined}
+      data-transcript-piece={piece.id}
+      ref={box}
+    >
       {piece.items.map((item, index) => (
         <Fragment key={screenIdOf(item.entry)}>
           {stripAt === index && compaction !== undefined ? <CompactionStrip compaction={compaction} /> : null}
@@ -218,10 +234,21 @@ export function TranscriptWindow({
   let space = 0,
     spaceKey = '',
     rowIndex = 0;
+  // THE STAGED ROWS CARRY AN ATTRIBUTE: everything before the marker is hidden by `[data-staged]` (`chat.css`), so the browser does not
+  // have to ask every row of a long chat whether a marker follows it (a `:has(~ .marker)` rule, 55 ms of selector time in one scroll).
+  const stagedIndex =
+    stagedBefore === null ? -1 : pieces.findIndex(piece => piece.items.some(item => item.entry.id === stagedBefore));
+  let beforeMarker = stagedIndex >= 0;
   const flush = () => {
     if (space > 0) {
       output.push(
-        <div aria-hidden="true" className="fy-transcript-space" key={`space:${spaceKey}`} style={{ height: space }} />,
+        <div
+          aria-hidden="true"
+          className="fy-transcript-space"
+          data-staged={beforeMarker ? '' : undefined}
+          key={`space:${spaceKey}`}
+          style={{ height: space }}
+        />,
       );
       space = 0;
     }
@@ -231,6 +258,7 @@ export function TranscriptWindow({
     if (staged) {
       flush();
       output.push(<div aria-hidden="true" className={STAGED_MARKER_CLASS} key="staged" />);
+      beforeMarker = false;
     }
     const mounted =
       pieces.length <= 16 ||
@@ -244,6 +272,7 @@ export function TranscriptWindow({
           key={piece.id}
           {...shared}
           piece={piece}
+          staged={beforeMarker}
           measure={measure}
           last={index === pieces.length - 1}
           lastAssistant={
@@ -266,7 +295,12 @@ export function TranscriptWindow({
   flush();
   return (
     <>
-      <span aria-hidden="true" className="fy-transcript-window-anchor" ref={anchor} />
+      <span
+        aria-hidden="true"
+        className="fy-transcript-window-anchor"
+        data-staged={stagedIndex >= 0 ? '' : undefined}
+        ref={anchor}
+      />
       {output}
     </>
   );

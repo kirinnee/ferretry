@@ -36,7 +36,7 @@ export interface PhoneApprovalCard {
 }
 
 /** Why a card is closed: the owner's "Not me", the clock, the session, or the approval's own move-on. */
-export type PhoneApprovalClose = 'answered' | 'expired' | 'withdrawn' | 'source-gone';
+export type PhoneApprovalClose = 'answered' | 'refused' | 'expired' | 'withdrawn' | 'source-gone';
 
 export interface PhoneApprovalAsksPort {
   raise(ferret: string, card: PhoneApprovalCard): Promise<{ ok: true; id: string } | { ok: false; message: string }>;

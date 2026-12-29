@@ -37,7 +37,7 @@ import {
   type PrUpdate,
   type PrUpdateOutcome,
 } from '../board/index.ts';
-import { mayMoveByPr } from '../work/github-moves.ts';
+import { hasNewMerge, mayMoveByPr } from '../work/github-moves.ts';
 import type { FerretTranscriptTail } from '../board/transcript-events.ts';
 import {
   isIssueCard,
@@ -161,6 +161,8 @@ export class GitHubWatcher {
   private readonly notIn = new Map<string, Set<string>>();
   /** Per task: the revision at which a write read its spec and found it does not ask for the automatic build (one entry per task). */
   private readonly declined = new Map<Task['id'], number>();
+  /** Tasks with a merge seen since this start, until a write has judged it: the one it was seen in only caches, and the checks may still run. */
+  private readonly newlyMerged = new Set<Task['id']>();
   /** The keys warned about, so each problem is reported once until it clears. */
   private readonly warned = new Set<string>();
   /** Per task: what its ferret's work showed at the transcript stamp it was read at. Bounded by the linkable tasks. */
@@ -632,6 +634,7 @@ export class GitHubWatcher {
       if (outcome === undefined) continue;
       sent.push([task, outcome]);
       if (outcome.task !== null) wrote.add(task.id);
+      if (outcome.task !== null && hasNewMerge(task, outcome.task)) this.newlyMerged.add(task.id);
       queueChanged ||= outcome.queueMoved === true;
       builds.push({ live: outcome.task ?? task, update });
     }
@@ -642,8 +645,10 @@ export class GitHubWatcher {
       if (!mayMoveByPr(live) || this.declined.get(live.id) === taskRevision(live)) continue;
       // `unnamed`: a cache write changes no history, so it keeps the revision, and the same edge name would be answered from the cache
       // write's stored answer; the build is state-based (stage work, merged, green, no wait) and idempotent.
-      const outcome = await this.write(live, () => batch.recordPullRequests(live.id, update, undefined, false));
+      const asked = this.newlyMerged.has(live.id) ? { ...update, newMerge: true as const } : update;
+      const outcome = await this.write(live, () => batch.recordPullRequests(live.id, asked, undefined, false));
       if (outcome === undefined) continue;
+      this.newlyMerged.delete(live.id);
       sent.push([live, outcome]);
       if (outcome.task !== null) wrote.add(live.id);
       this.owed = outcome.queueMoved === true;

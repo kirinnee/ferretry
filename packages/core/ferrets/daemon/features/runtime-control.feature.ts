@@ -1,5 +1,5 @@
 import { harnessFrom } from '../lib/harnesses.ts';
-import { jsonObject, milliseconds } from '@ferretry/std';
+import { milliseconds } from '@ferretry/std';
 import {
   FerretDetailsFile,
   FerretLaunchBasisFiles,
@@ -8,12 +8,15 @@ import {
   RuntimeStart,
   type FerretId,
   type LaunchOrigin,
+  type RuntimeModelCatalog,
 } from '../../contract/index.ts';
 import { SessionMoveError } from '../lib/runtime/mounts/session-move.ts';
 import { SessionRuntimeError } from '../lib/session/runtime-control/types.ts';
 import { parseSessionId } from '../lib/session-id.ts';
 import { createSessionDirectory } from '../lib/session/directory/index.ts';
 import { FerretRuntimeControl, runtimeQuarantineState } from '../lib/session/runtime-control/index.ts';
+import { launchFacts } from '../lib/ferrets/launch-facts.ts';
+import { PickKeeper } from '../lib/session/runtime-control/pick-keeper.ts';
 import { restartWords } from '../lib/session/runtime-control/restart-words.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
@@ -38,6 +41,33 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     directory: id => `sessions/${id}`,
     ended: () => true,
     yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)),
+  });
+  const served = async (ferret: FerretId): Promise<RuntimeModelCatalog | undefined> => {
+    const runtime = registry.get(ferret)?.runtime;
+    if (runtime === undefined) return undefined;
+    const source = hooks.provider(RuntimeStart, RUNTIME_START_KEY);
+    return source === 'unavailable' ? undefined : await source.catalog?.(runtime);
+  };
+  const say = (what: string) => (ferret: FerretId, error: unknown) =>
+    f.log.warn(what, { ferret, error: error instanceof Error ? error.message : String(error) });
+  const picks = new PickKeeper({
+    now: () => kernel.clock.now(),
+    served,
+    details: ferret => registry.detailsOf(ferret),
+    launchedAt: ferret => registry.get(ferret)?.launches?.at(-1)?.at,
+    writeDetails: async (ferret, details) => {
+      await kernel.state.write(FerretDetailsFile, details, ferret);
+      registry.putDetails(ferret, details);
+    },
+    rebase: async (ferret, model) => {
+      const basis = await kernel.state.read(FerretLaunchBasisFiles, ferret);
+      if (basis.ok && basis.value !== undefined)
+        await kernel.state.write(FerretLaunchBasisFiles, { ...basis.value, model }, ferret);
+    },
+    updateConfig: async (ferret, change) => await sessionStore.updateConfig(parseSessionId(ferret), change),
+    exclusive: async (ferret, work) => await sessionFiles.serial.run(ferret, work),
+    runs: async ferret => (await launchFacts(sessionStore, ferret, each => picks.modelPickedAt(each)))?.model,
+    notKept: say('an effort typed into a ferret could not be kept for its next restart'),
   });
   const control = new FerretRuntimeControl({
     resolve: async reference => {
@@ -68,39 +98,13 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     serial: sessionFiles.serial,
     // What the runtime this ferret was started on serves: Runtimes' to say (Ferrets cannot import it), asked by the name on the
     // ferret's own record, never by anything a caller sent. No recorded runtime, or none that can say, is no account.
-    served: async ferret => {
-      const runtime = registry.get(ferret)?.runtime;
-      if (runtime === undefined) return undefined;
-      const source = hooks.provider(RuntimeStart, RUNTIME_START_KEY);
-      return source === 'unavailable' ? undefined : await source.catalog?.(runtime);
-    },
+    served,
     directSwitchOf: ferret => {
       const key = registry.get(ferret)?.harness;
       return key === undefined ? undefined : harnessFrom(hooks, key)?.directSwitch;
     },
-    // What the ferret now runs, written where each reader of it looks: its start options (a resume starts the agent with them),
-    // the launch basis (so the change is not then called "restart needed") and its session document (the readout, the list, Usage).
-    recordChoice: async (ferret, change) => {
-      const before = registry.detailsOf(ferret);
-      const options = {
-        ...before?.options,
-        ...(change.model === undefined ? {} : { model: change.model }),
-        ...(change.effort === undefined ? {} : { effort: change.effort }),
-      };
-      const details = { ...before, options };
-      await kernel.state.write(FerretDetailsFile, details, ferret);
-      registry.putDetails(ferret, details);
-      const basis = await kernel.state.read(FerretLaunchBasisFiles, ferret);
-      if (basis.ok && basis.value !== undefined && change.model !== undefined)
-        await kernel.state.write(FerretLaunchBasisFiles, { ...basis.value, model: change.model }, ferret);
-      await sessionStore.updateConfig(parseSessionId(ferret), current => ({
-        ...(jsonObject(current) ?? {}),
-        ...(change.model === undefined
-          ? {}
-          : { model: change.model, modelHint: change.model, launchModelSource: 'requested' }),
-        ...(change.effort === undefined ? {} : { launchReasoningEffort: change.effort }),
-      }));
-    },
+    recordChoice: async (ferret, change) => await picks.record(ferret, change),
+    pickNotKept: say('a model or effort changed on a running ferret could not be kept for its next restart'),
     // NOT LIVE: the ferret is relaunched on its own runtime and conversation with the change, through the move onto its own
     // runtime, so the same gate refuses work that would be lost, and in the same words.
     restartOn: async (ferret, change, _requestId, caller) => {
@@ -140,6 +144,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     sleeper: { sleep: async delay => await kernel.clock.sleep(milliseconds(delay)) },
     clientName: CLIENT_NAME,
   });
+  f.late.modelPickedAt = ferret => picks.modelPickedAt(ferret);
+  f.late.effortSet = (ferret, set) => void picks.set(ferret, set);
   // The ferret-settings feature changes a ferret through this same control (and asks it what the harness can express).
   f.late.runtimeControl = control;
   return { port: { runtimeControl: control } };

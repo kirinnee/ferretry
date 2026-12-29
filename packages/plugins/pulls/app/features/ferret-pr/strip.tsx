@@ -9,10 +9,13 @@ import { useScreenHref } from '@ferretry/app';
 import { Badge, RouteLink } from '@ferretry/app/ui';
 import type { BadgeTone } from '@ferretry/app/ui';
 import { GitPullRequest } from 'lucide-react';
+import type { MouseEvent } from 'react';
 import type { CiState, FerretPull } from '../../../contract/index.ts';
 import { repoSegment } from '../../../contract/repo-segment.ts';
 import type { CiStatus } from '../../../contract/wire.ts';
 import { StatusIcon, STATUS_TEXT } from '../ci-run/ci-status.tsx';
+import { pageOfThing } from '../../lib/open-thing.ts';
+import type { PullThing } from '../../lib/thing.ts';
 import { CI_ROW_WORDS } from '../list/model.ts';
 import { REVIEW_WORDS } from '../pr-page/format.ts';
 
@@ -38,33 +41,47 @@ const REVIEW_TONE: Readonly<Record<Pull['review'], BadgeTone>> = {
 const STATE_TONE: Readonly<Record<Pull['state'], BadgeTone>> = { open: 'accent', merged: 'ok', closed: 'pend' };
 
 export interface FerretPrStripProps {
+  /** The ferret the strip stands in: with it (and a side panel listening) a press opens the PR beside the chat. */
+  readonly ferret?: string | undefined;
   readonly daemon: string | undefined;
   readonly pull: Pull;
   readonly onOpen?: (to: string) => void;
 }
 
-export function FerretPrStrip({ daemon, pull, onOpen }: FerretPrStripProps) {
+export function FerretPrStrip({ daemon, ferret, pull, onOpen }: FerretPrStripProps) {
   const hrefOf = useScreenHref();
-  const to =
-    daemon === undefined
-      ? undefined
-      : hrefOf(daemon, 'pulls', 'pull', {
-          project: pull.project,
-          repo: repoSegment(pull.repo),
-          number: String(pull.number),
-        });
-  const ciTab =
-    daemon === undefined
-      ? undefined
-      : hrefOf(daemon, 'pulls', 'pull-ci', {
-          project: pull.project,
-          repo: repoSegment(pull.repo),
-          number: String(pull.number),
-        });
+  const pageOf = (screen: 'pull' | 'pull-ci'): string | undefined => {
+    if (daemon === undefined) return undefined;
+    const { project, repo, number } = pull;
+    const page = hrefOf(daemon, 'pulls', screen, { project, repo: repoSegment(repo), number: String(number) });
+    // Under a chat the whole page's way back is that chat.
+    return page === undefined || ferret === undefined ? page : `${page}?from=link`;
+  };
+  const to = pageOf('pull');
+  const ciTab = pageOf('pull-ci');
   const ci = CI_STATUS[pull.ci];
   const { checks } = pull;
   /** Red jobs the line does not name: past the first {@link SHOWN_RED}, and past the ones the answer carried. */
   const unnamed = Math.max(checks.failed, pull.failedJobs.length) - Math.min(pull.failedJobs.length, SHOWN_RED);
+  /**
+   * A plain press opens the PR as a tab beside the chat. A new-tab press, a middle press, a copied address, or a place with no such
+   * column (a phone, a layout that leaves the panel out) stays the link it is and goes to the whole page.
+   */
+  const openBeside =
+    (tab?: PullThing['tab']) =>
+    (event: MouseEvent<HTMLAnchorElement>): void => {
+      if (daemon === undefined || ferret === undefined) return;
+      const { project, repo, number } = pull;
+      const thing: PullThing = {
+        kind: 'pull',
+        project,
+        owner: repo.owner,
+        name: repo.name,
+        number,
+        ...(tab === undefined ? {} : { tab }),
+      };
+      if (pageOfThing(daemon, thing).here()) event.preventDefault();
+    };
   const label = (
     <>
       <GitPullRequest aria-hidden="true" size={14} />
@@ -82,7 +99,7 @@ export function FerretPrStrip({ daemon, pull, onOpen }: FerretPrStripProps) {
       ) : (
         <RouteLink
           className="inline-flex items-center gap-1 text-fg no-underline hover:underline"
-          onNavigate={onOpen ?? (() => undefined)}
+          {...(onOpen === undefined ? { onClick: openBeside() } : { onNavigate: onOpen })}
           to={to}
         >
           {label}
@@ -128,7 +145,7 @@ export function FerretPrStrip({ daemon, pull, onOpen }: FerretPrStripProps) {
               <RouteLink
                 className="text-err underline"
                 data-ferret-pr-more=""
-                onNavigate={onOpen ?? (() => undefined)}
+                {...(onOpen === undefined ? { onClick: openBeside('ci') } : { onNavigate: onOpen })}
                 to={ciTab}
               >
                 +{unnamed} more

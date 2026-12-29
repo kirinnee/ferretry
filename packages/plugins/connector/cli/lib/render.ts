@@ -40,16 +40,16 @@ function renderGrant(grant: ConnectorGrantView): string {
  */
 export function renderStatus(status: ConnectorStatus, clientName: string, now: number): string {
   if (!status.enabled)
-    return ['The Claude connector is off.', status.disabledReason === undefined ? '' : plainText(status.disabledReason)]
+    return ['The MCP server is off.', status.disabledReason === undefined ? '' : plainText(status.disabledReason)]
       .filter(line => line !== '')
       .join('\n');
-  const lines = ['The Claude connector is on.', `MCP URL: ${status.mcpUrl ?? '(unknown)'}`, ''];
+  const lines = ['The MCP server is on.', `MCP URL: ${status.mcpUrl ?? '(unknown)'}`, ''];
   if (status.pending.length === 0) lines.push('No sign-in is waiting.');
   else
     lines.push(
       `Waiting for you (${String(status.pending.length)}):`,
       ...status.pending.map(entry => renderPending(entry, now)),
-      `Approve the one whose code matches the page you opened: \`${clientName} connector approve <code>\`.`,
+      `Approve the one whose code matches the page you opened: \`${clientName} mcp-server approve <code>\`.`,
     );
   lines.push('');
   const live = status.grants.filter(grant => grant.revokedAt === undefined);
@@ -58,13 +58,13 @@ export function renderStatus(status: ConnectorStatus, clientName: string, now: n
     lines.push(
       `Approved clients (${String(live.length)} live):`,
       ...status.grants.map(renderGrant),
-      `Take one away: \`${clientName} connector revoke <id>\`.`,
+      `Take one away: \`${clientName} mcp-server revoke <id>\`.`,
     );
   return lines.join('\n');
 }
 
 export const renderApproved = (grant: ConnectorGrantView, clientName: string): string =>
-  `Approved ${JSON.stringify(plainText(grant.clientName))} (${grant.id}). It can ${scopesWords(grant.scopes)} until you revoke it with \`${clientName} connector revoke ${grant.id}\`.`;
+  `Approved ${JSON.stringify(plainText(grant.clientName))} (${grant.id}). It can ${scopesWords(grant.scopes)} until you revoke it with \`${clientName} mcp-server revoke ${grant.id}\`.`;
 
 export const renderDenied = (pending: ConnectorPendingView): string =>
   `Denied ${JSON.stringify(plainText(pending.clientName))}. Nothing was signed in.`;

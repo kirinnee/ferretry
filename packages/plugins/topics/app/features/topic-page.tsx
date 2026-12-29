@@ -19,7 +19,16 @@
  */
 
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react';
-import { diffBlocks } from '@ferretry/core-asks/contract/v2';
+import {
+  diffBlocks,
+  groupMembers,
+  groupOf,
+  groupSpoken,
+  groupTabLabel,
+  groupTabs,
+  pageToOpen,
+  topicReference,
+} from '@ferretry/core-asks/contract/v2';
 import {
   TOPIC_HEALTH_SLOT,
   type TopicHealthSlotProps,
@@ -27,12 +36,25 @@ import {
   type TopicReadView,
   topicVersions,
 } from '../../contract/index.ts';
+import { pagesReadOf } from '../lib/topic-page-reads.ts';
 import { useOpenAgendas } from '../hooks/use-open-agendas.ts';
 import { useTopic } from '../hooks/use-topic.ts';
 import { heldTabs, type TopicTabId, updatedAgo } from '../lib/topic-model.ts';
 import { pageAddress, readTabAddress, type TopicTabKey, tabAddress } from '../lib/topic-pages.ts';
 import type { TopicRuntime } from '../lib/topic-runtime.ts';
-import { Button, ChangesSince, changeReads, PageTabs, PanelSlot, pagePanelId, pageTabId } from '../shell.ts';
+import {
+  Button,
+  ChangesSince,
+  changeReads,
+  GroupArrow,
+  ItemNumber,
+  PageGroupList,
+  PageTabs,
+  PanelSlot,
+  pagePanelId,
+  pageTabId,
+  useQuoteSource,
+} from '../shell.ts';
 import { TopicTabBody } from './topic-tab-body.tsx';
 import { TOPIC_TAB_PLACES, type TopicTabPlaceProps, useTopicTabs } from './topic-tab-places.tsx';
 
@@ -74,22 +96,25 @@ function TitleLine({ onList, children }: { readonly onList: (() => void) | undef
 
 /** The page's own box and its way out: a page of its own is the document's main part; beside a chat it is a part of the chat's page. */
 function TopicFrame({
+  daemon,
   id,
   state,
   onBack,
   children,
 }: {
+  readonly daemon: string | undefined;
   readonly id: string;
   readonly state?: string;
   readonly onBack: (() => void) | undefined;
   readonly children: ReactNode;
 }) {
   const Box = onBack === undefined ? 'div' : 'main';
+  const quoted = useQuoteSource(daemon === undefined ? undefined : { daemon, token: topicReference(id) });
   return (
-    <div className="fy-topic-box">
+    <div className="fy-topic-box" ref={quoted}>
       <Box className="fy-topic" data-state={state} data-topic={id}>
         {onBack === undefined ? null : (
-          <Button onClick={onBack} type="button" variant="quiet">
+          <Button className="fy-topic__back" onClick={onBack} type="button" variant="quiet">
             Back
           </Button>
         )}
@@ -114,7 +139,7 @@ export function TopicPage({ runtime, topic: id, onBack, onList, tab: wanted = nu
   );
   if (state.kind !== 'ready')
     return (
-      <TopicFrame id={id} onBack={onBack}>
+      <TopicFrame daemon={runtime.daemon} id={id} onBack={onBack}>
         <TitleLine onList={onList}>
           <p role={state.kind === 'reading' ? 'status' : 'alert'}>
             {state.kind === 'reading'
@@ -192,17 +217,66 @@ function ReadyTopic({
   };
   // The topic's own pages stand right after Now.
   const [first = 'now', ...rest] = row;
-  const pageTabs = [
-    builtInTab(first),
-    ...pages.map(each => ({ key: pageAddress(each.id), title: each.title })),
-    ...rest.map(builtInTab),
-  ];
+  // A tab written "Plan / Costs" lies under "Plan": one tab for the group, its list under it. A press opens the page last read there.
+  const read = useMemo(() => pagesReadOf(daemon, id), [daemon, id]);
+  const [listed, setListed] = useState<string | undefined>();
+  const openPage = key.kind === 'page' ? key.id : undefined;
+  const groups = groupTabs(pages);
+  const pageEntries = groups.map(each => {
+    if (each.kind === 'flat') return { key: pageAddress(each.tab.id), title: each.tab.title };
+    const inside = openPage !== undefined && groupMembers(each).some(member => member.id === openPage);
+    const target = pageToOpen(each, inside ? openPage : read.get(each.name));
+    return {
+      key: pageAddress(target.id),
+      title: groupTabLabel(each, inside ? openPage : undefined),
+      spoken: groupSpoken(each, inside ? openPage : undefined),
+      badge: <GroupArrow />,
+    };
+  });
+  const pageTabs = [builtInTab(first), ...pageEntries, ...rest.map(builtInTab)];
+  const listedGroup =
+    listed === undefined ? undefined : groups.find(each => each.kind === 'group' && each.name.toLowerCase() === listed);
+  const pickTab = (next: string, how: 'press' | 'key' = 'press'): void => {
+    const pageId = next.startsWith('page:') ? next.slice(5) : undefined;
+    const group = pageId === undefined ? undefined : groupOf(pages, pageId);
+    if (group !== undefined && pageId !== undefined) {
+      read.set(group.name, pageId);
+      // The list opens on a PRESS only: an arrow key along the tabs opens the page and leaves the focus on the tab.
+      setListed(how === 'press' ? group.name.toLowerCase() : undefined);
+    } else setListed(undefined);
+    pick(next);
+  };
+  const chooseIn = (pageId: string): void => {
+    const group = groupOf(pages, pageId);
+    if (group !== undefined) read.set(group.name, pageId);
+    setListed(undefined);
+    pick(pageAddress(pageId));
+  };
+  /** The id of the tab the list hangs under (looked up by the list itself once the tab is in the page). */
+  const anchorId = (): string | undefined => {
+    const group = listedGroup;
+    if (group === undefined || group.kind !== 'group') return undefined;
+    const inside = openPage !== undefined && groupMembers(group).some(member => member.id === openPage);
+    return pageTabId(base, pageAddress(pageToOpen(group, inside ? openPage : read.get(group.name)).id));
+  };
   return (
-    <TopicFrame id={id} onBack={onBack} state={topic.state}>
+    <TopicFrame daemon={daemon} id={id} onBack={onBack} state={topic.state}>
       <header className="fy-topic__head">
         <TitleLine onList={onList}>
-          <h1 className="fy-topic__title">{topic.topic.title}</h1>
+          <div className="fy-topic__headline">
+            <h1 className="fy-topic__title">{topic.topic.title}</h1>
+            <ItemNumber
+              facts={{ stands: topic.state === 'archived' ? 'Archived' : 'Open' }}
+              kind="topic"
+              text={topicReference(id)}
+            />
+          </div>
         </TitleLine>
+        {topic.goal === undefined ? null : (
+          <p className="fy-topic__goal" data-topic-goal="">
+            <span className="fy-topic__goalWord">Goal:</span> {topic.goal}
+          </p>
+        )}
         <div className="fy-topic__meta">
           {topic.state === 'archived' ? <span data-topic-archived="">archived</span> : null}
           {updated === '' ? null : <span>{updated}</span>}
@@ -219,9 +293,18 @@ function ReadyTopic({
         current={current}
         label="Pages of this topic"
         marker="data-tab"
-        onPick={pick}
+        onPick={pickTab}
         tabs={pageTabs}
       />
+      {listedGroup === undefined || listedGroup.kind !== 'group' ? null : (
+        <PageGroupList
+          anchorId={anchorId()}
+          group={listedGroup}
+          onChoose={chooseIn}
+          onClose={() => setListed(undefined)}
+          openId={openPage}
+        />
+      )}
       <section
         className="fy-topic__panel"
         data-page={page?.id}

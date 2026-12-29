@@ -66,6 +66,8 @@ export interface FeatureContribution {
 export interface LateBindings {
   /** Releases a stopped or removed ferret's draft boundary and pending readers (the events feature). */
   forgetReplyDraft?: (ferret: FerretId) => void;
+  /** The over-without-done judge's inputs: a turn's end, a sign a turn began (the over-without-done feature). */
+  over?: Pick<import('../lib/over/service.ts').OverService, 'turnEnded' | 'turnBegan'>;
   /** Brings a ferret's next turn-watch look forward (the turn-watch feature). */
   wakeTurnWatch?: (ferret: FerretId) => void;
   /** Hands each pane look of the turn watch to that ferret's tail: the same look the turn uses, never a second capture (the composition, which owns the tails). */
@@ -88,6 +90,10 @@ export interface LateBindings {
   startLine?: StartLine;
   /** The runtime control of a running ferret (the runtime-control feature): the settings feature changes a ferret through it. */
   runtimeControl?: FerretRuntimeControl;
+  /** Keeps a level set by hand in a ferret's pane (the runtime-control feature), told by each look of the turn watch. */
+  effortSet?: NonNullable<import('../modules/turn-watch.ts').TurnWatchDeps['effortSet']>;
+  /** When a model was last picked in Ferretry on this running ferret, in this daemon's life (the runtime-control feature). */
+  modelPickedAt?: (ferret: string) => string | undefined;
   /** A ferret's state changed or it stopped (the ferret-settings feature: a turn that ended applies what was queued for it). */
   ferretChanged?: (payload: FerretChangedPayload) => void;
   /** The `ferret_settings` tool (the ferret-settings feature). */

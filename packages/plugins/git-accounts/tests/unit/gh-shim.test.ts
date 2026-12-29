@@ -90,6 +90,22 @@ describe('every ferret’s launch gets the shim, and never a token', () => {
     ] satisfies LaunchPart[]);
   });
 
+  test('gh could not be fetched: a ferret in a linked folder is told so at the start, one elsewhere is not', async () => {
+    const start = async (linked: boolean) =>
+      await ghShimLaunchParts(
+        async () => folders,
+        async () => linked,
+        async () => folders.paneConfig,
+        async () => 'gh is missing on this computer.',
+      ).parts(spec);
+    expect((await start(true)).at(-1)).toEqual({
+      kind: 'instruction',
+      id: 'git-accounts-gh-missing',
+      text: 'gh is missing on this computer.',
+    });
+    expect(await start(false)).toHaveLength(2);
+  });
+
   test('no GitHub token name and no PATH/HOME in the env it contributes; the sentence says what is refused', async () => {
     const parts = await ghShimLaunchParts(
       async () => folders,
@@ -131,17 +147,36 @@ describe('fy gh -- <args>', () => {
     expect(run.err).toEqual(['warn\n']);
   });
 
-  test('sends bytes of nothing: no file named in the argv and no stdin is read; the daemon refuses those forms', async () => {
-    const run = cli({ refused: 'gh is not run that way: --body-file is not allowed' });
+  test('a body from a file outside the ferret’s own folders is neither read nor sent', async () => {
+    const run = cli({ exitCode: 0, stdout: '', stderr: '' }, { read: { HOME: '/home/me' } });
     const code = await run.verbs.gh(typed(['--', 'pr', 'comment', '1', '--body-file', '/home/me/.ssh/id_ed25519']));
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(run.read()).toBe(false);
-    expect(run.calls[0]?.body).toEqual({
-      argv: ['pr', 'comment', '1', '--body-file', '/home/me/.ssh/id_ed25519'],
-      cwd: '/work/app',
-    });
-    expect(run.err).toEqual(['gh is not run that way: --body-file is not allowed\n']);
-    expect(run.out).toEqual([]);
+    expect(run.calls).toEqual([]);
+    expect(run.err.join('')).toContain('no file of this repository');
+  });
+
+  test('one of its own is sent as the text it holds', async () => {
+    const sent = async (home: string, name = 'notes.md') => {
+      const run = cli(
+        { exitCode: 0, stdout: '', stderr: '' },
+        { exists: ['/work/app/.git'], texts: { '/work/app/notes.md': 'Apples\n' }, read: { HOME: home } },
+      );
+      return [
+        await run.verbs.gh(typed(['--', 'pr', 'comment', '1', '--body-file', name])),
+        run.calls[0]?.body,
+        run.err.join(''),
+      ];
+    };
+    expect(await sent('/home/ferret')).toMatchObject([0, { argv: ['pr', 'comment', '1', '--body=Apples\n'] }, '']);
+    // The shell's own HOME is what is asked: a checkout that is the home folder is none.
+    expect(await sent('/work/app')).toMatchObject([
+      2,
+      undefined,
+      expect.stringContaining('no file of this repository'),
+    ]);
+    // Not known: no file at all is sent, and the ferret is told why.
+    expect(await sent('')).toMatchObject([2, undefined, expect.stringContaining('HOME is not set here')]);
   });
 
   test('a refusal is a sentence on stderr and exit 1; a run ended by a signal exits 124', async () => {
@@ -221,7 +256,11 @@ describe('gh pr create names the ferret’s branch (the daemon runs in an empty 
   test('finds the repository above the folder', async () => {
     const run = cli(
       { exitCode: 0, stdout: '', stderr: '' },
-      { env: { PWD: '/work/app/src/deep' }, exists: [HEAD], texts: { [HEAD]: 'ref: refs/heads/main' } },
+      {
+        env: { PWD: '/work/app/src/main/java/com/acme/shop/apples/sorted/by/size' },
+        exists: [HEAD],
+        texts: { [HEAD]: 'ref: refs/heads/main' },
+      },
     );
     await run.verbs.gh(typed(create));
     expect(bodyOf(run).slice(-2)).toEqual(['--head', 'main']);

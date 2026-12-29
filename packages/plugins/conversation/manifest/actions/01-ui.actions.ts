@@ -7,7 +7,12 @@
  */
 import { panel, renderer, screen, settingsTab } from '@ferretry/kernel/manifest';
 import { AGENDA_CONVERSATION_SLOT, CONVERSATION_MODES_SLOT } from '../../contract/index.ts';
-import { ACTIONS_ROW_SLOT, FILES_SEARCH_SLOT, NEW_FERRET_CONTINUE_SLOT } from '@ferretry/core-ferrets/contract';
+import {
+  ACTIONS_ROW_SLOT,
+  FILES_SEARCH_SLOT,
+  MESSAGE_BOX_SLOT,
+  NEW_FERRET_CONTINUE_SLOT,
+} from '@ferretry/core-ferrets/contract';
 import { fragment } from '../kit.ts';
 
 export default fragment({
@@ -46,6 +51,8 @@ export default fragment({
       panel(AGENDA_CONVERSATION_SLOT, { id: 'agenda-conversation', order: 10 }),
       // "Continue a past conversation" on Ferrets' New ferret page (`app/slots/new-ferret-continue-panel.tsx`).
       panel(NEW_FERRET_CONTINUE_SLOT, { id: 'new-ferret-continue', order: 10 }),
+      // The chat's own box for a first message (`app/slots/message-box-panel.tsx`), on the new-ferret page and the project's first step.
+      panel(MESSAGE_BOX_SLOT, { id: 'message-box', order: 10 }),
     ],
     settings: [
       settingsTab('conversation', {

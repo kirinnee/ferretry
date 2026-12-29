@@ -1,9 +1,17 @@
 /** The New ferret form as this browser keeps it (`new-ferret-kept.ts`): what the page opens with, and when it is written. */
 
-import type { ContinuePick } from '@ferretry/core-ferrets/contract';
+import type { ContinuePick, HandedTask } from '@ferretry/core-ferrets/contract';
 import { useEffect, useRef, useState } from 'react';
 import type { FerretsClient } from '../../lib/client.ts';
-import { emptyNewFerretDraft, type NewFerretDraft, type StartAttempt, startedByAttempt } from './new-ferret-draft.ts';
+import {
+  wordsDigest,
+  emptyNewFerretDraft,
+  keepableAttempt,
+  type NewFerretDraft,
+  restoredAttempt,
+  type StartAttempt,
+  startedByAttempt,
+} from './new-ferret-draft.ts';
 import { dropForm, keepForm, type KeptForm, keptForm } from './new-ferret-kept.ts';
 
 /** How the page was opened: what its address names (a Launch button's runtime, the folder of "Start a ferret here"), and where. */
@@ -32,7 +40,7 @@ export interface OpenedForm {
  * runtime is a new wish, also when it is the same link: what it names wins, and of the kept form only the words (and a
  * folder it says nothing about) stay.
  */
-export function openForm(daemon: string, link: FormLink, handed?: string): OpenedForm {
+export function openForm(daemon: string, link: FormLink, handed?: string, task?: HandedTask): OpenedForm {
   const kept = handed === undefined ? keptForm(daemon) : undefined;
   const at = kept?.link;
   const again =
@@ -42,7 +50,7 @@ export function openForm(daemon: string, link: FormLink, handed?: string): Opene
     return {
       link,
       again,
-      draft: { ...emptyNewFerretDraft, ...linked, prompt: handed ?? '' },
+      draft: { ...emptyNewFerretDraft, ...linked, prompt: handed ?? '', ...(task === undefined ? {} : { task }) },
       kept,
       attempt: undefined,
       picked: null,
@@ -65,7 +73,7 @@ export function openForm(daemon: string, link: FormLink, handed?: string): Opene
       ...linked,
     },
     kept,
-    attempt: whole ? kept.attempt : undefined,
+    attempt: whole && kept.attempt !== undefined ? restoredAttempt(kept.attempt) : undefined,
     picked: chosen === undefined ? null : (kept.picked ?? null),
   };
 }
@@ -81,6 +89,7 @@ const changedByPerson = (before: NewFerretDraft, now: NewFerretDraft): boolean =
   before.mode !== now.mode ||
   before.fast !== now.fast ||
   before.remoteControl !== now.remoteControl ||
+  before.task?.id !== now.task?.id ||
   (now.model !== '' && before.model !== now.model) ||
   (before.runtime !== '' && now.runtime !== '' && before.runtime !== now.runtime) ||
   (before.folder !== '' && now.folder !== '' && before.folder !== now.folder);
@@ -93,6 +102,8 @@ const stillFilled = (before: NewFerretDraft, now: NewFerretDraft): NewFerretDraf
 });
 
 export interface KeptFormHandle {
+  /** This form's key: the box keeps its files under it. */
+  readonly formId: string;
   /** The browser refused to keep the words (its storage is full): a reload would lose them. */
   readonly refused: boolean;
   /** The ferret a start before the reload turned out to have started. */
@@ -112,9 +123,12 @@ export function useKeptForm(options: {
   readonly opened: OpenedForm;
   readonly draft: NewFerretDraft;
   readonly picked: ContinuePick | null;
+  /** How many files the box holds now (their number is kept, never the files). */
+  readonly fileCount?: number;
   readonly onStartedBefore: () => void;
 }): KeptFormHandle {
   const { daemon, client, opened, draft, picked } = options;
+  const fileCount = options.fileCount ?? 0;
   const [id] = useState(() => opened.kept?.id ?? crypto.randomUUID());
   const attempt = useRef<StartAttempt | undefined>(opened.attempt);
   const over = useRef(false);
@@ -123,6 +137,7 @@ export function useKeptForm(options: {
   const lastRuntime = useRef(draft.runtime);
   if (draft.runtime !== '') lastRuntime.current = draft.runtime;
   const [refused, setRefused] = useState(false);
+  const refusedNow = useRef(false);
   const [startedBefore, setStartedBefore] = useState<string | null>(null);
   const { prompt, title, folder, folderExact, ...chosen } = draft;
 
@@ -131,6 +146,7 @@ export function useKeptForm(options: {
     if (over.current) return;
     if (!sending && prompt.trim() === '' && title.trim() === '') {
       dropForm(daemon, id);
+      refusedNow.current = false;
       setRefused(false);
       return;
     }
@@ -144,13 +160,25 @@ export function useKeptForm(options: {
       link: opened.link,
       chosen: { ...chosen, runtime: lastRuntime.current },
       ...(picked === null ? {} : { picked }),
-      ...(pending === undefined ? {} : { attempt: pending }),
+      ...(latest.current.fileCount > 0 ? { files: latest.current.fileCount } : {}),
+      ...(pending === undefined || keepableAttempt(pending) === undefined ? {} : { attempt: keepableAttempt(pending) }),
     });
-    setRefused(!kept);
+    // Only a CHANGE is an update: the same answer at every key would draw the page once more per key.
+    if (refusedNow.current !== !kept) {
+      refusedNow.current = !kept;
+      setRefused(!kept);
+    }
   };
 
-  const latest = useRef({ write, prompt, title, onStartedBefore: options.onStartedBefore });
-  latest.current = { write, prompt, title, onStartedBefore: options.onStartedBefore };
+  const latest = useRef({ write, prompt, title, fileCount, onStartedBefore: options.onStartedBefore });
+  latest.current = { write, prompt, title, fileCount, onStartedBefore: options.onStartedBefore };
+  // The number of files is kept with the form: a reload then says they are gone, instead of dropping them without a word.
+  const countSeen = useRef(fileCount);
+  useEffect(() => {
+    if (countSeen.current === fileCount) return;
+    countSeen.current = fileCount;
+    if (!over.current && (prompt.trim() !== '' || title.trim() !== '')) latest.current.write();
+  }, [fileCount, prompt, title]);
 
   // Written at every change, not a moment later: a page that is loaded again gives no notice. A page that only opened
   // writes nothing: what it fills in by itself is no reason to file older words under this place.
@@ -170,14 +198,19 @@ export function useKeptForm(options: {
     const sent = before?.attempt;
     if (before === undefined || sent === undefined) return undefined;
     let live = true;
-    void startedByAttempt(client, sent).then(ferret => {
+    void startedByAttempt(client, restoredAttempt(sent)).then(async ferret => {
       if (!live || over.current || ferret === undefined) return;
       // Pressed again meanwhile: that press answers by itself.
       if (attempt.current !== undefined && attempt.current.requestId !== sent.requestId) return;
+      // The words are compared with what the start was SENT with (its digest), never with what was kept last: those may be the changed ones.
+      // A start that carries no digest of its words counts as changed, so the words stay.
+      const sentWith = restoredAttempt(sent).words;
+      const now = await wordsDigest({ prompt: latest.current.prompt, title: latest.current.title });
+      if (!live || over.current) return;
       attempt.current = undefined;
       setStartedBefore(ferret);
-      // Words changed since are the next ferret's, and stay.
-      if (latest.current.prompt !== before.prompt || latest.current.title !== before.title) latest.current.write();
+      // Words changed since are the next ferret's, and stay: the kept start is taken out at once and the form written.
+      if (sentWith === undefined || now === undefined || now !== sentWith) latest.current.write();
       else {
         dropForm(daemon, before.id);
         latest.current.onStartedBefore();
@@ -189,6 +222,7 @@ export function useKeptForm(options: {
   }, [before, client, daemon]);
 
   return {
+    formId: id,
     refused,
     startedBefore,
     sending: next => {

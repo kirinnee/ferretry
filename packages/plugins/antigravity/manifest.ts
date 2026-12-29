@@ -4,7 +4,13 @@ import { Harnesses, StartDecide } from '@ferretry/core-ferrets/contract';
 import { AcpPort } from '@ferretry/plugin-acp/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { audit, cap } from '@ferretry/core-gate/contract';
-import { ANTIGRAVITY, ANTIGRAVITY_CONFIG, ANTIGRAVITY_HOMES, ANTIGRAVITY_RELEASE_HOST } from './contract/index.ts';
+import {
+  ANTIGRAVITY,
+  ANTIGRAVITY_CONFIG,
+  ANTIGRAVITY_HOMES,
+  ANTIGRAVITY_RELEASE_HOST,
+  MACHINE_LEFT,
+} from './contract/index.ts';
 
 export default definePlugin({
   id: ANTIGRAVITY,
@@ -26,6 +32,14 @@ export default definePlugin({
         noStore: true,
         audit: { skip: 'a read of the one sign-in the person started; not recorded' },
         guard: { none: "the state names Google's sign-in link, which authorizes nothing alone" },
+      }),
+      route('GET /v1/antigravity/usage', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: { skip: "a read of what is left on the machine's own sign-in; it spends nothing and names no account" },
+        guard: { none: 'agy answers with percentages and refill times only' },
       }),
       route('POST /v1/antigravity/sign-in', {
         minimum: 'operator',
@@ -57,7 +71,8 @@ export default definePlugin({
     ],
   },
   // Onboarding's Sign in page mounts this panel for Antigravity (its machine sign-in, driven from the app).
-  ui: { panels: [panel('settings', { id: 'sign-in', order: 30 })] },
+  // The Logins list and Status mount `left`: what is left on that sign-in, from the same read the sign-in panel makes.
+  ui: { panels: [panel('settings', { id: 'sign-in', order: 30 }), panel(MACHINE_LEFT, { id: 'left', order: 10 })] },
   hooks: { takes: [{ hook: Harnesses, key: ANTIGRAVITY }, { hook: StartDecide }] },
   // `downloads` holds the one pinned release this plugin installs; `tar` unpacks the verified bytes (size and SHA-256 matched) from stdin.
   permissions: {

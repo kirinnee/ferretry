@@ -1,4 +1,9 @@
-import { askReference, stripAskReferenceSigil } from '@ferretry/core-asks/contract/v2';
+import {
+  askIdOfTopicReference,
+  askReference,
+  requireTopicId,
+  stripAskReferenceSigil,
+} from '@ferretry/core-asks/contract/v2';
 import type { z } from 'zod';
 import {
   type BoardActivityFilter,
@@ -141,14 +146,23 @@ export function createPrLinks(options: BoardCreateOptions): string[] {
   return trimmedAll(options.pr).map(requirePrUrl);
 }
 
-/** The ask `--approval` / `--thread` names, in any spelling `fy ask` takes (`^A12`, the older `!A12` / `?A12`, `A12`). */
+/** The ask `--approval` / `--thread` names, as `fy ask` takes it (`^A12` or `A12`), or a topic (`T12`). */
 const requireAgendaFlag = (flag: string, value: string): string => {
-  const parsed = AskIdTextSchema.safeParse(stripAskReferenceSigil(value));
+  const parsed = AskIdTextSchema.safeParse(askIdOfTopicReference(value.trim()) ?? stripAskReferenceSigil(value));
   return parsed.success
     ? parsed.data
     : refuse(
         `${flag}: "${value.trim()}" is not an ask reference — they look like ${askReference('A3')} (see \`fy ask list\`)`,
       );
+};
+
+/** The topic a flag names (`T12`), as its id; `^A12` is an item's sign and names no topic. */
+export const requireTopicFlag = (value: string, label: string): string => {
+  try {
+    return requireTopicId(value);
+  } catch (error) {
+    return refuse(`${label}: ${error instanceof Error ? error.message : String(error)}`);
+  }
 };
 
 export function buildBoardCreateRequest(
@@ -325,6 +339,13 @@ export const buildAssignAction = (assignee: string | null): TaskActionRequest =>
 
 /** `claim` names no one: the daemon takes the caller's own session from its credential. */
 export const buildClaimAction = (): TaskActionRequest => action({ action: 'claim' }, 'cannot claim');
+
+/** A dropped task comes back where it was; `reason` (optional) is kept in its history. */
+export const buildBringBackAction = (reason: string | undefined): TaskActionRequest =>
+  action(
+    { action: 'bring-back', ...(present(reason) === undefined ? {} : { reason: present(reason) }) },
+    'cannot bring back',
+  );
 
 /** `adopt` names no one either: the caller is the adopter, and `reason` (optional) is kept in the task's history. */
 export const buildAdoptAction = (reason: string | undefined): TaskActionRequest =>

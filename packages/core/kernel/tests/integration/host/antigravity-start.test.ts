@@ -95,7 +95,8 @@ test('the real Ferrets + Runtimes start an Antigravity runtime on the machine si
     expect(specs).toHaveLength(1);
     expect(specs[0]?.harness).toBe('antigravity');
     expect(specs[0]?.command).toContain('--dangerously-skip-permissions');
-    expect(specs[0]?.command.join(' ')).toContain('--model gemini-3.8-flash-medium');
+    // Google names no default: nothing is pinned, the start is allowed all the same, and the tool starts on its own default.
+    expect(specs[0]?.command.join(' ')).not.toContain('--model');
     expect(JSON.stringify(started.body)).not.toContain('"login"');
     // Several runtimes may use the one sign-in of this computer: the hand-written second one starts, on the same harness, with no login.
     const before = (await host.request('GET', '/v1/config/file?path=runtimes/agy-two.yaml')).body;
