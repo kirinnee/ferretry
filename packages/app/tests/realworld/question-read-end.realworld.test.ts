@@ -270,6 +270,65 @@ test('in the Requests window the box of a long command is read to its end too; a
   }
 });
 
+test('in the window no box hides only a line or two: it shows them, and where more is hidden the line over the buttons leads to the end', async () => {
+  await forgotten();
+  await phone.goto(`${origin()}/ferrets`);
+  const card = phone.locator('[data-requests-modal] [data-right-question]');
+  // The answers stand in the foot of the window, beside the card and not in it.
+  const line = phone.locator('[data-requests-answers] button[data-right-question-gate]');
+  let ledByLine = 0;
+  for (const [width, height] of [
+    [390, 660],
+    [390, 844],
+    [1280, 800],
+  ] as const) {
+    await phone.setViewportSize({ width, height });
+    for (const lines of [2, 3, 4, 5, 9]) {
+      await ask(`edge-${width}-${height}-${lines}`, LONG.slice(0, lines));
+      await card.waitFor({ timeout: 60_000 });
+      await sleep(2_000);
+      /** What the box itself hides, and what the part of the window that scrolls around it hides. */
+      const hides = await phone.locator('[data-requests-modal] [data-read-to-end]').evaluate(box => {
+        let around = box.parentElement;
+        while (around !== null && !/auto|scroll/u.test(getComputedStyle(around).overflowY))
+          around = around.parentElement;
+        return {
+          box: box.scrollHeight - box.clientHeight,
+          window: around === null ? 0 : around.scrollHeight - around.clientHeight,
+        };
+      });
+      const { yes, end } = await look(phone);
+      const wayStands = await line.isVisible();
+      say(`edge: ${JSON.stringify({ width, height, lines, ...hides, free: yes, line: wayStands })}`);
+      await shot(phone, `edge-${width}-${height}-${lines}`);
+      expect(hides.box > 4 && hides.box <= 48, 'a box hides only a line or two').toBe(false);
+      // The rule of the guard is as it was: free exactly where the end is in sight.
+      expect(yes).toBe(end);
+      if (wayStands) {
+        const at = await line.evaluate(each => {
+          const { left, width: wide, bottom } = each.getBoundingClientRect();
+          return { x: left + wide / 2, y: bottom + 5 };
+        });
+        const below = await phone.evaluate(
+          place => document.elementFromPoint(place.x, place.y)?.closest('[data-right-question-gate]') === null,
+          at,
+        );
+        expect(below, 'the finger-room of the line does not lie over what stands below it').toBe(true);
+        await line.click();
+        await comesFree(phone);
+        expect((await look(phone)).end, 'nothing covers the end').toBe(true);
+        ledByLine += 1;
+      }
+      await sleep(800);
+      await phone.locator('[data-right-question-answer="No"]').filter({ visible: true }).last().click();
+      await card.waitFor({ state: 'detached', timeout: 30_000 });
+    }
+  }
+  say(`edge: the line led to the end ${ledByLine} times`);
+  expect(ledByLine).toBeGreaterThan(0);
+  await phone.setViewportSize({ width: 390, height: 660 });
+});
+
 /** Every answer at the bottom of the question's own page: its words, and whether a press on it would count. */
 const answers = (): Promise<{ readonly says: string; readonly free: boolean }[]> =>
   phone.evaluate(() =>
@@ -397,78 +456,114 @@ interface Stood {
   readonly first: boolean;
   /** The same two at the moment the first yes came free, and whether the whole text had room on the screen. */
   readonly free: { readonly last: number; readonly first: boolean; readonly fits: boolean } | null;
+  /** Now: a yes is free, and the last line is not on the screen. */
+  readonly blind: boolean;
 }
-/** Looks at every frame, by itself and never by the part that holds the yes, at what a person has before their eyes. */
-const watchLines = (where: string): Promise<void> =>
-  phone.evaluate(part => {
-    const box = document.querySelector<HTMLElement>(`${part} [data-read-to-end]`);
-    if (box === null) throw new Error('no text to read');
-    const signs = (): { first: DOMRect; last: DOMRect } | undefined => {
-      const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
-      const texts: Text[] = [];
-      while (walk.nextNode()) {
-        const each = walk.currentNode as Text;
-        if (each.data.trim() !== '' && each.parentElement?.closest('button, summary, [aria-hidden="true"]') === null)
-          texts.push(each);
-      }
-      const place = (text: Text, at: number): DOMRect => {
-        const sign = document.createRange();
-        sign.setStart(text, at);
-        sign.setEnd(text, at + 1);
-        return sign.getBoundingClientRect();
-      };
-      const [first, last] = [texts[0], texts.at(-1)];
-      if (first === undefined || last === undefined) return undefined;
-      return {
-        first: place(first, first.data.length - first.data.trimStart().length),
-        last: place(last, last.data.trimEnd().length - 1),
-      };
+/**
+ * Looks at every frame, by itself and never by the part that holds the yes, at what a person has before their eyes. It begins BEFORE the text is drawn, else its
+ * first moments are missing. `part` is where the request will stand: a place on the page, or the title of its card in the chat.
+ */
+const lookOn = (part: string): void => {
+  const place = (): Element | undefined =>
+    part.startsWith('[')
+      ? (document.querySelector(part) ?? undefined)
+      : [...document.querySelectorAll('[data-chat-request]')].find(card => card.textContent?.includes(part));
+  let box = document.createElement('div') as HTMLElement;
+  const signs = (): { first: DOMRect; last: DOMRect } | undefined => {
+    const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    const texts: Text[] = [];
+    while (walk.nextNode()) {
+      const each = walk.currentNode as Text;
+      if (each.data.trim() !== '' && each.parentElement?.closest('button, summary, [aria-hidden="true"]') === null)
+        texts.push(each);
+    }
+    const signAt = (text: Text, at: number): DOMRect => {
+      const sign = document.createRange();
+      sign.setStart(text, at);
+      sign.setEnd(text, at + 1);
+      return sign.getBoundingClientRect();
     };
-    const around = (): HTMLElement[] => {
-      const found: HTMLElement[] = [];
-      for (let each: HTMLElement | null = box; each !== null && each !== document.body; each = each.parentElement)
-        if (/auto|scroll|hidden|clip/u.test(getComputedStyle(each).overflowY)) found.push(each);
-      return found;
+    const [first, last] = [texts[0], texts.at(-1)];
+    if (first === undefined || last === undefined) return undefined;
+    return {
+      first: signAt(first, first.data.length - first.data.trimStart().length),
+      last: signAt(last, last.data.trimEnd().length - 1),
     };
-    const stands = (rect: DOMRect): boolean => {
-      if (rect.height === 0 || rect.top < -1 || rect.bottom > innerHeight + 1) return false;
-      for (const each of around()) {
-        const edge = each.getBoundingClientRect();
-        if (rect.top < edge.top - 1 || rect.bottom > edge.bottom + 1) return false;
-      }
-      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-      return hit !== null && box.contains(hit);
-    };
-    const seen = { last: 0, first: false, free: null as null | { last: number; first: boolean; fits: boolean } };
-    const page = window as unknown as { lines: typeof seen };
-    page.lines = seen;
-    let since: number | undefined;
-    const each = (now: number): void => {
-      if (page.lines !== seen) return;
-      const at = signs();
-      since = at !== undefined && stands(at.last) ? (since ?? now) : undefined;
-      seen.last = Math.round(Math.max(seen.last, since === undefined ? 0 : now - since));
-      if (at !== undefined && stands(at.first)) seen.first = true;
-      // Clearly room for all of it, also under a head that sticks: such a text nobody had to scroll through.
-      const room = Math.min(
-        innerHeight,
-        ...around()
-          .filter(one => one.scrollHeight > one.clientHeight + 4)
-          .map(one => one.clientHeight),
-      );
-      const fits = at !== undefined && at.last.bottom - at.first.top + 130 < room;
-      const isFree = [
-        ...document.querySelectorAll<HTMLButtonElement>(`${part} :is([data-answer], [data-right-question-answer])`),
-      ].some(button => !button.disabled && button.textContent?.trim() !== 'No');
-      if (isFree) seen.free ??= { last: seen.last, first: seen.first, fits };
+  };
+  const around = (): HTMLElement[] => {
+    const found: HTMLElement[] = [];
+    for (let each: HTMLElement | null = box; each !== null && each !== document.body; each = each.parentElement)
+      if (/auto|scroll|hidden|clip/u.test(getComputedStyle(each).overflowY)) found.push(each);
+    return found;
+  };
+  const stands = (rect: DOMRect): boolean => {
+    if (rect.height === 0 || rect.top < -1 || rect.bottom > innerHeight + 1) return false;
+    for (const each of around()) {
+      const edge = each.getBoundingClientRect();
+      if (rect.top < edge.top - 1 || rect.bottom > edge.bottom + 1) return false;
+    }
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return hit !== null && box.contains(hit);
+  };
+  const seen = {
+    last: 0,
+    first: false,
+    drawn: 0,
+    blind: false,
+    free: null as null | { last: number; first: boolean; fits: boolean },
+  };
+  const page = window as unknown as { lines: typeof seen };
+  page.lines = seen;
+  let since: number | undefined;
+  const each = (now: number): void => {
+    if (page.lines !== seen) return;
+    const there = place()?.querySelector<HTMLElement>('[data-read-to-end]') ?? undefined;
+    if (there === undefined) {
       requestAnimationFrame(each);
-    };
+      return;
+    }
+    if (there !== box) {
+      // Drawn, or drawn anew: another text to look at, from its first frame.
+      box = there;
+      since = undefined;
+      Object.assign(seen, { last: 0, first: false, free: null, drawn: seen.drawn + 1 });
+    }
+    const at = signs();
+    since = at !== undefined && stands(at.last) ? (since ?? now) : undefined;
+    seen.last = Math.round(Math.max(seen.last, since === undefined ? 0 : now - since));
+    if (at !== undefined && stands(at.first)) seen.first = true;
+    // Clearly room for all of it, also under a head that sticks: such a text nobody had to scroll through.
+    const room = Math.min(
+      innerHeight,
+      ...around()
+        .filter(one => one.scrollHeight > one.clientHeight + 4)
+        .map(one => one.clientHeight),
+    );
+    const fits = at !== undefined && at.last.bottom - at.first.top + 130 < room;
+    const isFree = [
+      ...(place()?.querySelectorAll<HTMLButtonElement>(':is([data-answer], [data-right-question-answer])') ?? []),
+    ].some(button => !button.disabled && button.textContent?.trim() !== 'No');
+    seen.blind = isFree && since === undefined;
+    if (isFree) seen.free ??= { last: seen.last, first: seen.first, fits };
     requestAnimationFrame(each);
-  }, where);
+  };
+  requestAnimationFrame(each);
+};
 const stood = (): Promise<Stood> => phone.evaluate(() => (window as unknown as { lines: Stood }).lines);
 /** A turn of the wheel, as a person scrolls: beside the card, so the part around it moves and not the box in it. */
-const wheel = async (by: number): Promise<void> => {
-  await phone.mouse.move(3, 250);
+/** The mouse in the middle of what scrolls around the text: a folded request at the top pushes the chat down, and a wheel over anything else moves nothing. */
+const wheel = async (by: number, where: string): Promise<void> => {
+  const at = await phone.evaluate(part => {
+    let around = document.querySelector(`${part} [data-read-to-end]`)?.parentElement ?? null;
+    while (
+      around !== null &&
+      !(/auto|scroll/u.test(getComputedStyle(around).overflowY) && around.scrollHeight > around.clientHeight + 1)
+    )
+      around = around.parentElement;
+    const room = around?.getBoundingClientRect() ?? new DOMRect(0, 0, innerWidth, innerHeight);
+    return { x: room.left + 3, y: room.top + room.height / 2 };
+  }, where);
+  await phone.mouse.move(at.x, at.y);
   await phone.mouse.wheel(0, by);
   await sleep(500);
 };
@@ -496,7 +591,7 @@ const bring = async (where: string, which: 'first' | 'last'): Promise<void> => {
       { part: where, side: which },
     );
     if (Math.abs(off) < 30) return;
-    await wheel(off);
+    await wheel(off, where);
   }
 };
 
@@ -517,6 +612,20 @@ const ANSWERS = [
 ] as const;
 let nth = 0;
 /** One request: untouched, after a throw to the bottom, after the way to the end. Says what was wrong. */
+const answerNo = async (where: string): Promise<void> => {
+  const no = phone
+    .locator(`${where} :is([data-answer], [data-right-question-answer])`)
+    .filter({ hasText: /^No$/u })
+    .first();
+  await underNoWindow();
+  await no.scrollIntoViewIfNeeded();
+  // A press on a button that has just moved is not sent, and the card says so: then once more, so that no request stays open for the next case.
+  for (let tries = 0; tries < 3 && (await no.isVisible()); tries += 1) {
+    await sleep(800);
+    await no.click();
+    await sleep(1_500);
+  }
+};
 const readsRight = async (
   place: 'chat' | 'page',
   count: number,
@@ -533,11 +642,13 @@ const readsRight = async (
     spare === undefined
       ? ''
       : ', and in the other two books of the garden behind the house, which nobody has opened since the spring';
+  const title = `garden book number ${String(nth).padStart(3, '0')}`;
+  if (place === 'chat') await phone.evaluate(lookOn, title);
   const id = await world.raiseAs(
     'git-accounts',
     {
       kind: 'choice',
-      title: `Tal wants to write in the garden book ${nth}${long}`,
+      title: `Tal wants to write in the ${title}${long}`,
       why: ['- Repository: `octo/garden`', '- Ferret: `Tal`', '', '```sh', ...LONG.slice(0, lines), '```'].join('\n'),
       options: ANSWERS.slice(0, count),
       about: { kind: 'ferret', ref: TALK_FERRET },
@@ -565,19 +676,20 @@ const readsRight = async (
     }
   }
   await phone.locator(`${where} [data-read-to-end]`).first().waitFor({ timeout: 90_000 });
-  await watchLines(where);
   const judge = async (when: string): Promise<void> => {
     const now = await stood();
     say(`lines: ${name}, ${when}: ${JSON.stringify(now)}`);
     await shot(phone, `lines-${nth}-${when}`);
     // A little less than the half second: the first look is not on a frame.
-    if (now.free !== null && (now.free.last < 350 || (now.free.fits && !now.free.first)))
+    if (now.free !== null && (now.free.last < 350 || !now.free.first))
       wrong.push(`${name}, ${when}: free with ${JSON.stringify(now.free)}`);
+    // Nobody did anything yet, so what the page itself pushed out of sight is not read.
+    if (when === 'untouched' && now.blind) wrong.push(`${name}: free by itself with its last line out of sight`);
   };
   await sleep(2_500);
   await judge('untouched');
   await underNoWindow();
-  await wheel(20_000);
+  await wheel(20_000, where);
   await sleep(1_500);
   await underNoWindow();
   await judge('thrown');
@@ -603,17 +715,83 @@ const readsRight = async (
     await judge('by hand');
   }
   if ((await stood()).free === null) wrong.push(`${name}: a dead end, no yes comes free`);
-  const no = phone
-    .locator(`${where} :is([data-answer], [data-right-question-answer])`)
-    .filter({ hasText: /^No$/u })
-    .first();
-  await underNoWindow();
-  await no.scrollIntoViewIfNeeded();
-  await sleep(800);
-  await no.click();
-  await sleep(1_500);
+  await answerNo(where);
   if (at !== null) await phone.setViewportSize(at);
   return wrong;
+};
+
+/** Where the chat around that request stands. */
+const chatAt = (where: string): Promise<number> =>
+  phone.evaluate(part => {
+    let around = document.querySelector(part)?.parentElement ?? null;
+    while (around !== null && !/auto|scroll/u.test(getComputedStyle(around).overflowY)) around = around.parentElement;
+    return Math.round(around?.scrollTop ?? -1);
+  }, where);
+
+test('in the chat the line over the buttons leads to the first line, then to the end, by Enter alone and by a press, and the chat stays where it led', async () => {
+  if (world.raiseAs === undefined) throw new Error('this world has no in-process daemon');
+  await phone.setViewportSize({ width: 390, height: 660 });
+  await forgotten();
+  await phone.goto(`${origin()}/ferrets/${TALK_FERRET}/chat`);
+  await sleep(6_000);
+  // With two answers the first line stands so near the chat's end that the chat could take the way for a reader who came back.
+  for (const [count, lines, by] of [
+    [4, 2, 'Enter'],
+    [4, 24, 'Enter'],
+    [2, 2, 'Enter'],
+    [2, 24, 'Enter'],
+    [2, 2, 'press'],
+    [2, 24, 'press'],
+  ] as const) {
+    nth += 1;
+    const title = `garden book number ${String(nth).padStart(3, '0')}`;
+    await phone.evaluate(lookOn, title);
+    const id = await world.raiseAs(
+      'git-accounts',
+      {
+        kind: 'choice',
+        title: `Tal wants to write in the ${title}`,
+        why: ['- Repository: `octo/garden`', '- Ferret: `Tal`', '', '```sh', ...LONG.slice(0, lines), '```'].join('\n'),
+        options: ANSWERS.slice(0, count),
+        about: { kind: 'ferret', ref: TALK_FERRET },
+      },
+      `lines-${nth}`,
+      `gh-ask:lines-${nth}:1`,
+    );
+    const where = `[data-chat-request="${id}"]`;
+    await phone.locator(`${where} [data-read-to-end]`).first().waitFor({ timeout: 90_000 });
+    await sleep(2_500);
+    await underNoWindow();
+    expect((await stood()).free).toBeNull();
+    const way = phone.locator(`${where} button[data-right-question-gate]`);
+    let presses = 0;
+    for (; presses < 4 && (await stood()).free === null; presses += 1) {
+      if (by === 'press') await way.click();
+      else {
+        await way.focus();
+        await phone.keyboard.press('Enter');
+      }
+      await sleep(250);
+      const led = await chatAt(where);
+      await sleep(1_750);
+      say(
+        `way: ${count} answers, ${lines} lines, ${by} ${presses + 1}: ${JSON.stringify([led, await chatAt(where), await stood()])}`,
+      );
+      expect(await chatAt(where)).toBe(led);
+    }
+    await shot(phone, `way-${count}-${lines}-${by}`);
+    expect((await stood()).free).toMatchObject({ first: true });
+    expect(presses).toBeLessThanOrEqual(2);
+    // It stays: the line is gone from over the buttons, the chat changed its size, and the last line still stands there.
+    await sleep(1_500);
+    expect((await stood()).blind).toBe(false);
+    await answerNo(where);
+  }
+});
+
+/** On its own page the look begins with the document itself. */
+const lookFromTheStart = async (): Promise<void> => {
+  await phone.addInitScript({ content: `(${lookOn.toString()})('[data-ask-page]')` });
 };
 
 test('in the chat no yes is free before the lines themselves stood on the screen, whatever stands under them; once they did, it is', async () => {
@@ -641,13 +819,27 @@ test('in the chat no yes is free before the lines themselves stood on the screen
   expect(wrong).toEqual([]);
 });
 
-test('on its own page the same, and a text that only just has room there under a high head is no dead end', async () => {
+test('on its own page the same', async () => {
+  await lookFromTheStart();
+  const wrong: string[] = [];
+  // The wide screen lays this page out twice, and the text slides then.
+  await phone.setViewportSize({ width: 1280, height: 800 });
+  for (const count of [2, 4]) wrong.push(...(await readsRight('page', count, 24)));
+  await phone.setViewportSize({ width: 390, height: 660 });
+  for (const [count, lines] of [
+    [4, 2],
+    [4, 24],
+    [2, 24],
+  ] as const)
+    wrong.push(...(await readsRight('page', count, lines)));
+  expect(wrong).toEqual([]);
+});
+
+test('on its own page a text that only just has room there under a high head is no dead end', async () => {
+  await lookFromTheStart();
   const wrong: string[] = [];
   await phone.setViewportSize({ width: 390, height: 660 });
   for (const [count, lines, spare] of [
-    [4, 2, undefined],
-    [4, 24, undefined],
-    [2, 24, undefined],
     [4, 6, 30],
     [4, 6, 50],
     [2, 6, 60],
