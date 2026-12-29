@@ -76,80 +76,78 @@ interface Fake {
   pressed: string[];
 }
 
-/** The lines that can stand above the composer beside the speaker lock's note, and what a person presses on each. */
-const LINES = [
-  {
-    line: 'no_memory',
-    at: '[data-voice-mode-device-reads]',
-    press: '[data-voice-mode-device-reads] [aria-label="Dismiss"]',
-  },
-  { line: 'too_slow', at: '[data-voice-mode-device-reads]', press: '[data-voice-mode-anyway]' },
-  { line: 'hear', at: '[data-voice-mode-hear]', press: '[data-voice-mode-hear-reply]' },
-  { line: 'resume', at: '[data-voice-mode-resume-notice]', press: '[data-voice-mode-resume]' },
-] as const;
-
 describe('Voice mode inline', () => {
-  for (const width of [390, 1280])
-    it(`the speaker lock's note and question cover no line above the composer: each is whole and a real press lands on its button (${width})`, async () => {
-      const context = await browser.newContext({ viewport: { width, height: 844 }, reducedMotion: 'reduce' });
-      const origin = server?.url.origin ?? '';
-      await context.route('**/*', async route =>
-        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+  it("the speaker lock's note and question cover no line above the composer: each is whole and a real press lands on its button (390 and 1280)", async () => {
+    const DEVICE = '[data-voice-mode-device-reads]';
+    const HEAR = '[data-voice-mode-hear]';
+    const RESUME = '[data-voice-mode-resume-notice]';
+    const NOTE = '[data-speaker-note]';
+    const ASK = '[data-speaker-ask]';
+    const context = await browser.newContext({ viewport: { width: 1280, height: 844 }, reducedMotion: 'reduce' });
+    const origin = server?.url.origin ?? '';
+    await context.route('**/*', async route =>
+      new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+    );
+    const tab = await context.newPage();
+    /** What something else lies on, of each element: looked at in nine places from edge to edge, and in the middle of each of its buttons. */
+    const covered = async (...selectors: string[]): Promise<string[]> =>
+      await tab.evaluate(
+        all =>
+          all.flatMap(selector => {
+            const element = document.querySelector(selector);
+            if (element === null) return [`${selector} is not there`];
+            const free = (of: Element, x: number, y: number): boolean => {
+              const box = of.getBoundingClientRect();
+              return of.contains(document.elementFromPoint(box.left + box.width * x, box.top + box.height * y));
+            };
+            return [
+              ...[0.03, 0.5, 0.97].flatMap(x =>
+                [0.1, 0.5, 0.9].flatMap(y => (free(element, x, y) ? [] : [`${selector} at ${x},${y}`])),
+              ),
+              ...[...element.querySelectorAll('button')].flatMap(button =>
+                free(button, 0.5, 0.5) ? [] : [`${selector}: the button ${button.textContent}`],
+              ),
+            ];
+          }),
+        selectors,
       );
-      // Each case begins as a new person's page: the choice of one is not the next one's.
-      await context.addInitScript(() => localStorage.clear());
-      const tab = await context.newPage();
-      /** The parts of an element that something else lies on, looked at in nine places from edge to edge. */
-      const covered = async (selector: string): Promise<string[]> =>
-        await tab.locator(selector).evaluate(element => {
-          const box = element.getBoundingClientRect();
-          return [0.03, 0.5, 0.97].flatMap(x =>
-            [0.1, 0.5, 0.9].flatMap(y => {
-              const top = document.elementFromPoint(box.left + box.width * x, box.top + box.height * y);
-              return element.contains(top) ? [] : [`${x},${y}: ${top?.className ?? 'nothing'}`];
-            }),
-          );
-        });
-      const press = async (selector: string): Promise<void> => {
-        const box = await tab.locator(selector).boundingBox();
-        if (box === null) throw new Error(`no ${selector}`);
-        await tab.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-      };
-      const pressed = async (): Promise<string[]> =>
-        await tab.evaluate(() => (window as unknown as { __fake: Fake }).__fake.pressed);
-      try {
-        // The question lies in the note's own place: one line under it says the same as four.
-        for (const lock of ['unavailable', 'ask'] as const)
-          for (const { line, at, press: button } of lock === 'ask' ? LINES.slice(0, 1) : LINES) {
-            const said = `${lock} ${line}`;
-            const layer = lock === 'ask' ? '[data-speaker-ask]' : '[data-speaker-note]';
-            await tab.goto(
-              `${origin}/?theme=studio-light&talk=lines&lock=${lock}&line=${line}${width === 390 ? '&phone=1' : ''}`,
-            );
-            await tab.locator('[data-voice-mode-start]').click();
-            await tab.locator(at).waitFor({ state: 'visible' });
-            await tab.locator(layer).waitFor({ state: 'visible' });
-            expect({ said, line: await covered(at), layer: await covered(layer) }).toEqual({
-              said,
-              line: [],
-              layer: [],
-            });
-            await press(button);
-            if (line === 'no_memory') await tab.locator(at).waitFor({ state: 'detached' });
-            else if (line === 'too_slow')
-              await tab.waitForFunction(() =>
-                (window as unknown as { __fake: Fake }).__fake.starts.some(start => start.includes('machine_anyway')),
-              );
-            else expect(await pressed()).toEqual([line]);
-            if (line !== 'no_memory') continue;
-            // The layer's own buttons are free too.
-            await press(lock === 'ask' ? '[data-speaker-answer] >> nth=0' : '[data-speaker-note-dismiss]');
-            await tab.locator(layer).waitFor({ state: 'detached' });
-          }
-      } finally {
-        await context.close();
+    const press = async (selector: string): Promise<void> => {
+      const box = await tab.locator(selector).first().boundingBox();
+      if (box === null) throw new Error(`no ${selector}`);
+      await tab.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    };
+    const fakeOf = async (): Promise<Fake> =>
+      await tab.evaluate(() => (window as unknown as { __fake: Fake }).__fake as Fake);
+    try {
+      await tab.goto(`${origin}/?theme=studio-light&talk=lines`);
+      await tab.locator('[data-voice-mode-start]').click();
+      for (const each of [DEVICE, HEAR, RESUME, NOTE]) await tab.locator(each).waitFor({ state: 'visible' });
+      for (const width of [1280, 390]) {
+        await tab.setViewportSize({ width, height: 844 });
+        expect({ width, covered: await covered(DEVICE, HEAR, RESUME, NOTE) }).toEqual({ width, covered: [] });
+        await press('[data-voice-mode-hear-reply]');
+        await press('[data-voice-mode-resume]');
       }
-    });
+      expect((await fakeOf()).pressed).toEqual(['hear', 'resume', 'hear', 'resume']);
+      await press('[data-speaker-note-dismiss]');
+      await tab.locator(NOTE).waitFor({ state: 'detached' });
+      // The lock's question lies in the same place as its note.
+      await tab.evaluate(() => (window as unknown as { __ask: () => void }).__ask());
+      await tab.locator(ASK).waitFor({ state: 'visible' });
+      for (const width of [390, 1280]) {
+        await tab.setViewportSize({ width, height: 844 });
+        expect({ width, covered: await covered(DEVICE, HEAR, RESUME, ASK) }).toEqual({ width, covered: [] });
+      }
+      await press('[data-speaker-answer]');
+      await tab.locator(ASK).waitFor({ state: 'detached' });
+      await press('[data-voice-mode-anyway]');
+      await tab.waitForFunction(() =>
+        (window as unknown as { __fake: Fake }).__fake.starts.some(start => start.includes('machine_anyway')),
+      );
+    } finally {
+      await context.close();
+    }
+  });
 
   it("a reply is spoken by the machine's voice, and talking over it stops it and hushes the machine; Stop then ends it all (390, light)", async () => {
     const context = await browser.newContext({
