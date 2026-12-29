@@ -64,14 +64,12 @@ import { listKind } from './kind-reads.ts';
 import { chooseCard, isNamed, isStale, orderCards, TAP_WAIT } from './requests-model.ts';
 import { readClosed, writeClosed } from './requests-closed.ts';
 import { POPUP, pressedHere, useLiveAfter, useTypingPause } from './popup-guards.ts';
-import { quietThePage } from './page-tap-guard.ts';
+import { quietThePage, takesText } from './page-tap-guard.ts';
 import { holdModalSignal, modalSeat, takeColdAsk, tappedAsks } from './requests-seat.ts';
 
 const POLL_MS = 3_000;
 /** How long a card that left the list, with no press of this person behind it, stays before it gives way (it was answered elsewhere). */
 const ANSWERED_ELSEWHERE_MS = 1_500;
-/** A press or key inside the window this recently is the person's own answer on its way: that card is kept as it is. */
-const PRESS_BEHIND_ANSWER_MS = 10_000;
 
 /** The bar's words for one request: its title without the ask's number ("^A237 · "), which a person does not need to read. */
 const barWords = (title: string | undefined): string =>
@@ -155,8 +153,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     // The card on screen that left the list before its own answer (the daemon tells the list BEFORE it answers a Send): the window
     // keeps it, as last read, until its answer comes or the owner closes it, and no other card takes its place.
     leftKey: undefined as string | undefined,
-    // When the person last pressed or typed INSIDE the window (a click, a key, a touch): an answer on its way from here is theirs.
-    windowPressAt: Number.NEGATIVE_INFINITY,
+    // The card a button of which was pressed in this window (not a Details toggle): only its answer can be on its way from HERE.
+    pressedKey: undefined as string | undefined,
     // Set by Next: the card chosen next is the owner's pick.
     ownerStep: false,
     // The person's own changes that were made HERE (they pressed on this device just before): only these open at once; on their other
@@ -477,9 +475,6 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
 
   // A card that has just been drawn takes no press for half a second: its content is inert until then.
   const cardLive = useLiveAfter(open && card !== undefined ? `${card.key}@${card.version ?? ''}` : undefined);
-  const notePress = useCallback((): void => {
-    live.current.windowPressAt = Date.now();
-  }, []);
   const guard = useCallback(
     (node: HTMLDivElement | null) => {
       node?.toggleAttribute('inert', !cardLive);
@@ -550,19 +545,21 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     open && card !== undefined && settledKey !== card.key && !cards.some(each => each.key === card.key)
       ? card.key
       : undefined;
-  // Nobody pressed here: its buttons go dead at once and the window says so; it goes a moment later unless half-written words stand in it or
-  // another dialog (the passkey's) is open over it. A card that WAS pressed on keeps its place as last read, whatever the list says.
-  const answeredElsewhere = goneKey !== undefined && Date.now() - live.current.windowPressAt >= PRESS_BEHIND_ANSWER_MS;
+  // No answer was pressed HERE for it: nothing can come for it any more, so its buttons go dead at once and the window says so; it goes a
+  // moment later unless half-written words stand in it or another dialog (the passkey's) is open over it. A card an answer was pressed on
+  // here keeps its place as last read until that answer comes, however long it takes.
+  const answeredElsewhere = goneKey !== undefined && live.current.pressedKey !== goneKey;
   useEffect(() => {
     if (goneKey === undefined) return;
     const fire = (): void => {
       const now = live.current;
       if (now.currentKey !== goneKey || now.settledKey === goneKey) return;
-      if (Date.now() - now.windowPressAt < PRESS_BEHIND_ANSWER_MS) return;
+      if (now.pressedKey === goneKey) return;
       const modal = document.querySelector('[data-requests-modal]');
+      // Only a field that takes text holds words (a tick box always has a value).
       const words = [
         ...(modal?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea') ?? []),
-      ].some(field => field.value.trim() !== '');
+      ].some(field => takesText(field) && field.value.trim() !== '');
       const another = document.querySelectorAll('[role="dialog"]').length > 1;
       if (words || another) {
         timer = setTimeout(fire, ANSWERED_ELSEWHERE_MS);
@@ -678,9 +675,6 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
         <div
           data-requests-live={live.current.alive && cardLive ? '' : undefined}
           data-requests-modal=""
-          onClickCapture={notePress}
-          onKeyDownCapture={notePress}
-          onPointerDownCapture={notePress}
           data-requests-modal-card={card?.key}
           ref={guard}
         >
@@ -697,7 +691,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
               data-requests-elsewhere=""
               role="status"
             >
-              Answered on another device.
+              Answered or closed elsewhere.
             </p>
           ) : null}
           {card === undefined ? null : (
@@ -707,6 +701,12 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
                 key={card.key}
                 live={cardLive}
                 stillMs={POPUP.liveAfterMs}
+                onPress={button => {
+                  // A Details toggle or a menu is not an answer on its way.
+                  if (button.hasAttribute('aria-expanded') || button.hasAttribute('aria-haspopup')) return;
+                  if (button.hasAttribute('data-request-look')) return;
+                  live.current.pressedKey = card.key;
+                }}
                 onDone={() => settle(card.key)}
                 onLater={later}
                 onRefresh={relist}

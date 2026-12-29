@@ -50,7 +50,7 @@ const inWindow = (target: EventTarget | null): boolean =>
 
 /** Inputs where Space is a press (a box to tick, a button) and not a letter. */
 const NOT_TEXT = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'image', 'range', 'color']);
-const takesText = (target: EventTarget | null): boolean =>
+export const takesText = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement &&
   (target.isContentEditable ||
     target instanceof HTMLTextAreaElement ||
