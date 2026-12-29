@@ -39,8 +39,8 @@ export interface StartWiringNeeds {
   readonly projects: () => ProjectsApi | undefined;
   readonly names: Pick<FerretNames, 'nameOf'>;
   readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
-  /** Whether the task's spec or design waits for the owner's yes. */
-  readonly waitsForYes: (id: TaskId) => Promise<boolean>;
+  /** Whether the task's spec or design waits for the owner's yes, and whether that yes itself starts a ferret. */
+  readonly waitsForYes: (id: TaskId) => Promise<'no' | 'waits' | 'starts'>;
   readonly runtimes: () => Pick<RuntimesApi, 'default' | 'catalog'> | undefined;
   readonly log: { readonly warn: (message: string) => void };
 }
