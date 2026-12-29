@@ -1,0 +1,73 @@
+import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
+import type { BoardTaskFacts, BoardTasksApi } from '../../contract/others.ts';
+import type { WaitOfferOf, WaitSource } from '../lib/waits.ts';
+
+/** Has this ferret stopped working since then? Its record says when it last changed, so a turn that ended and a new one that began are still seen. */
+export function ferretWaits(ferrets: Pick<FerretsApi, 'get' | 'purgeDone'>): WaitSource {
+  return {
+    offers: async ({ ferret }) => {
+      const found = ferret === undefined ? undefined : await ferrets.get(ferret as FerretId);
+      if (found === undefined || found.state !== 'working') return [];
+      return [
+        { kind: 'ferret-rests', ref: found.id, words: `${found.name ?? 'the ferret'} has finished or needs you` },
+      ];
+    },
+    look: async (on, since) => {
+      if (on.kind !== 'ferret-rests') return undefined;
+      const found = await ferrets.get(on.ref as FerretId);
+      if (found === undefined)
+        return (await ferrets.purgeDone?.(on.ref as FerretId)) === true
+          ? { seen: 'never', said: 'the ferret was deleted.' }
+          : undefined;
+      const name = found.name ?? 'the ferret';
+      if (found.state === 'stopped') return { seen: 'yes', said: `${name} has stopped.` };
+      return found.state === 'idle' || Date.parse(found.stateAt) > Date.parse(since)
+        ? { seen: 'yes', said: `${name} has finished or needs you.` }
+        : { seen: 'not-yet' };
+    },
+  };
+}
+
+const pullWords = (pull: BoardTaskFacts['links']['prs'][number]): string => `pull request ${String(pull.number)}`;
+const isDone = (task: BoardTaskFacts): boolean => task.dropped === null && task.work.stage === 'done';
+/** The Board's own ends without a build (its `endedUnbuilt`). */
+const UNBUILT_STAGES: ReadonlySet<string> = new Set(['failed', 'dropped', 'superseded']);
+const isOver = (task: BoardTaskFacts): boolean => task.dropped !== null || UNBUILT_STAGES.has(task.work.stage);
+
+/** Is this task done, is this pull request merged? What the Board has stored of both: its watcher keeps it up to date, and nothing here asks GitHub. */
+export function boardWaits(board: () => BoardTasksApi | undefined): WaitSource {
+  const taskOf = async (id: string): Promise<BoardTaskFacts | undefined> => await board()?.card(id);
+  return {
+    offers: async ({ tasks }) => {
+      const offers: WaitOfferOf[] = [];
+      for (const id of tasks) {
+        const task = await taskOf(id);
+        if (task === undefined || isOver(task) || isDone(task)) continue;
+        offers.push({ kind: 'task-done', ref: task.id, words: `&${task.id} is done` });
+        for (const pull of task.links.prs)
+          if (pull.state === 'open')
+            offers.push({ kind: 'pull-merged', ref: `${task.id} ${pull.url}`, words: `${pullWords(pull)} is merged` });
+      }
+      return offers;
+    },
+    look: async on => {
+      if (on.kind === 'ferret-rests') return undefined;
+      // A pull request is read on the task that names it: `F12 https://…`.
+      const [id = '', url] = on.ref.split(' ');
+      const task = await taskOf(id);
+      if (task === undefined) return undefined;
+      if (on.kind === 'task-done') {
+        const name = `&${task.id}`;
+        if (isDone(task)) return { seen: 'yes', said: `${name} is done.` };
+        return isOver(task) ? { seen: 'never', said: `${name} was ended without being done.` } : { seen: 'not-yet' };
+      }
+      const pull = task.links.prs.find(each => each.url === url);
+      // `unknown`: GitHub has not said yet, which is neither yes nor never.
+      if (pull === undefined || pull.state === 'unknown') return undefined;
+      if (pull.state === 'merged') return { seen: 'yes', said: `${pullWords(pull)} was merged.` };
+      return pull.state === 'closed'
+        ? { seen: 'never', said: `${pullWords(pull)} was closed without a merge.` }
+        : { seen: 'not-yet' };
+    },
+  };
+}

@@ -64,6 +64,7 @@ import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import { answerWordsKey, inLines, type PostedAnswer } from '../../lib/ask-answers.ts';
 import { ledHere, PressedBefore } from '../../components/answered-line.tsx';
 import { laterAct } from '../../lib/later-act.ts';
+import { lastTime, putWait } from '../../lib/item-waits.ts';
 import { noteApproved, noteLater } from '../../lib/answered-notice.ts';
 import { closedLine, closedWord } from '../../lib/closed-words.ts';
 import { choiceSent, NOT_SURE, type Sent } from '../../lib/answer-words.ts';
@@ -187,6 +188,8 @@ import { bringForward, setAside, useWordsBack } from '../../hooks/use-words-back
 import { useFresh } from '../../hooks/use-fresh.ts';
 import { openedByItself } from '../../lib/first-item.ts';
 import { MAY_NOT_ANSWER, useMayAnswer } from '../../hooks/use-may-answer.ts';
+import type { WaitOffer } from '../../../contract/index.ts';
+import { useCanWait, useItemWaits } from '../../hooks/use-item-waits.ts';
 import { useOlderForm } from '../../hooks/use-older-form.ts';
 import { useSeenPage } from '../../hooks/use-seen-notices.ts';
 
@@ -288,9 +291,14 @@ const withWords = (reply: AgendaRoundReply, text: string): AgendaRoundReply =>
 const ownsKeys = (target: EventTarget): boolean =>
   target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable]') !== null;
 
+/** One empty list, so a page of an item that names no task reads what it can wait for once. */
+const NO_TASKS: readonly string[] = [];
+
 /** What a Later left: when the item comes back (the machine has it), and whether another act on it is on its way. */
 interface LaterState {
   readonly at: Date;
+  /** What it waits for until then, if anything. */
+  readonly on?: WaitOffer | undefined;
   readonly busy: boolean;
 }
 
@@ -939,6 +947,17 @@ export function AskPage({
     composer,
     heard,
   });
+  /** The tasks this item names: with its ferret, what a Later can wait for beside its last time (`lib/item-waits.ts`). */
+  const itemTasks = readyNow?.agenda.links?.tasks ?? NO_TASKS;
+  const mayWait = mayAnswer && shown?.state === 'open' && shown.request === undefined;
+  const canWait = useCanWait(
+    runtime.client,
+    mayWait && (!agenda || readyNow !== undefined) ? id : undefined,
+    itemTasks,
+    `${String(shown?.version ?? 0)}:${shown?.waiting ?? ''}`,
+  );
+  const { waits, again: readWaitsAgain } = useItemWaits(runtime);
+  const whyBack = waits.backs.find(each => each.ask === id)?.said;
   const width = usePageWidth();
   const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
     // A menu drawn over the page still bubbles its keys here (a portal): they are the menu's.
@@ -1218,7 +1237,7 @@ export function AskPage({
     posted.outcome.then(() => here.current && setRoundTurn(turn => turn + 1)).catch(() => undefined);
     return posted;
   };
-  const snooze = async (until: Date | null, keep: LaterState | null): Promise<void> => {
+  const snooze = async (until: Date | null, keep: LaterState | null, on?: WaitOffer): Promise<void> => {
     // ONE ACT AT A TIME: an answer and a Later never travel together.
     if (subject === undefined || giving.current) return;
     giving.current = true;
@@ -1226,6 +1245,11 @@ export function AskPage({
     setLaterNote(null);
     setLater(held => (held === null ? { at: until ?? new Date(), busy: true } : { ...held, busy: true }));
     try {
+      // What it waits for goes first: were it refused, nothing would be put off.
+      if (until !== null && on !== undefined) {
+        await putWait(runtime.client, id, on, until.toISOString(), itemTasks);
+        readWaitsAgain();
+      }
       const posted = await laterWith(until?.toISOString() ?? null);
       if (until !== null && go !== undefined && posted.kept) {
         // The Undo goes after the Later, never before it: only one that arrived can be undone.
@@ -1243,7 +1267,7 @@ export function AskPage({
         // Nobody knows it arrived: only a Later the machine confirmed says "Back at"; this one says it is not sure.
         setLaterNote(NOT_SURE);
         setLater(keep === null ? null : { ...keep, busy: false });
-      } else setLater(until === null ? null : { at: until, busy: false });
+      } else setLater(until === null ? null : { at: until, busy: false, on });
     } catch (failure) {
       setLater(keep === null ? null : { ...keep, busy: false });
       setLaterNote(failureWords(failure));
@@ -1292,6 +1316,16 @@ export function AskPage({
         onChanges={hasChanges ? () => setChangesOpen(true) : undefined}
         onAskAbout={canType ? () => askAbout('About', plainTitle(subject.title)) : undefined}
         onCopyLink={copyLink}
+        onWait={on => {
+          const until = lastTime(new Date());
+          if (deck === undefined) void snooze(until, later, on);
+          else
+            void putWait(runtime.client, id, on, until.toISOString(), itemTasks).then(
+              () => deck.laterAt?.({ id, version: seenVersion }, until),
+              failure => setLaterNote(failureWords(failure)),
+            );
+        }}
+        waits={canWait}
         onLater={
           canLater && deck === undefined
             ? at => void snooze(at, later)
@@ -1574,8 +1608,9 @@ export function AskPage({
         <AskLaterBar
           back={later.at}
           busy={later.busy}
-          onChange={at => void snooze(at, later)}
+          onChange={at => void snooze(at, later, later.on)}
           onUndo={() => void snooze(null, later)}
+          waitsFor={later.on?.words}
         />
       )}
       {laterNote === null ? null : (
@@ -2079,7 +2114,13 @@ export function AskPage({
               onBack={readAgain}
               runtime={runtime}
               until={subject.snoozedUntil}
+              waitsFor={waits.waits.find(each => each.ask === id)?.on.words}
             />
+          ) : null}
+          {open && later === null && subject.waiting !== 'snoozed' && whyBack !== undefined ? (
+            <p className="fy-ask-page__meta" data-ask-why-back="">
+              {whyBack}
+            </p>
           ) : null}
         </div>
         <AskReferences ferret={subject.from} runtime={runtime}>

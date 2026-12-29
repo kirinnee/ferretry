@@ -23,3 +23,21 @@ export interface AccessBuzzApi {
   clear?(tags: readonly string[], except?: string): Promise<number>;
 }
 export const AccessPort = definePort<AccessBuzzApi>('access');
+
+/** What Agenda reads of a task, a stand-in for Board's port in the same way: is it done, and are its pull requests merged (`daemon/adapters/wait-sources.ts`). */
+export interface BoardTaskFacts {
+  readonly id: string;
+  readonly dropped: unknown;
+  readonly work: { readonly stage: string };
+  readonly links: {
+    readonly prs: readonly {
+      readonly url: string;
+      readonly number: number;
+      readonly state: 'unknown' | 'open' | 'closed' | 'merged';
+    }[];
+  };
+}
+export interface BoardTasksApi {
+  card(id: string): Promise<BoardTaskFacts | undefined>;
+}
+export const BoardTasksPort = definePort<BoardTasksApi>('board');

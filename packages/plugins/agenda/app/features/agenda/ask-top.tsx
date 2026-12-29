@@ -8,10 +8,14 @@ import { Clock, Ellipsis } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { backAt, LATER_CHOICES, ownTime } from '../../lib/later-times.ts';
 import { Button, ContextMenu } from '../../shell.ts';
+import type { WaitOffer } from '../../../contract/index.ts';
 
 interface AskToolsProps {
   /** Puts the item off until `at`; absent where the machine cannot take a Later (a notice, an agenda round, a plugin's own card). */
   readonly onLater?: ((at: Date) => void) | undefined;
+  /** What this item can wait for instead of a time; each is one more line of the menu. */
+  readonly waits?: readonly WaitOffer[] | undefined;
+  readonly onWait?: ((on: WaitOffer) => void) | undefined;
   /** When a press of the clock comes back. */
   readonly laterAt: (now: Date) => Date;
   /** What the clock says on hover, where it is more than "Later" (Answer quickly names the arrow key). */
@@ -32,6 +36,8 @@ interface AskToolsProps {
 
 export function AskTools({
   onLater,
+  waits = [],
+  onWait,
   laterAt,
   laterTitle = 'Later',
   onSkip,
@@ -55,6 +61,13 @@ export function AskTools({
             onSelect: () => onLater(choice.at(new Date())),
           })),
           { key: 'own', label: 'Later: my own time…', onSelect: onOwnTime },
+          ...(onWait === undefined
+            ? []
+            : waits.map((on, index) => ({
+                key: `wait-${String(index)}`,
+                label: `Later: when ${on.words}`,
+                onSelect: () => onWait(on),
+              }))),
         ]),
     ...(onAskAbout === undefined ? [] : [{ key: 'ask', label: 'Ask about this', onSelect: onAskAbout }]),
     ...(onChanges === undefined ? [] : [{ key: 'changes', label: 'What changed', onSelect: onChanges }]),
@@ -167,11 +180,14 @@ export function OwnTime({
 /** What a Later says: when it comes back, and the two ways to change your mind. */
 export function AskLaterBar({
   back,
+  waitsFor,
   busy,
   onChange,
   onUndo,
 }: {
   readonly back: Date;
+  /** What it waits for beside its last time, in words ("pull request 41 is merged"). */
+  readonly waitsFor?: string | undefined;
   readonly busy: boolean;
   readonly onChange: (at: Date) => void;
   readonly onUndo: () => void;
@@ -181,7 +197,13 @@ export function AskLaterBar({
     <div data-ask-later-bar="" role="status">
       <p className="fy-ask-page__line">
         {/* A time is said only once the machine has it. */}
-        <span>{busy ? 'Sending…' : `Back at ${backAt(back, new Date())}`}</span>
+        <span>
+          {busy
+            ? 'Sending…'
+            : waitsFor === undefined
+              ? `Back at ${backAt(back, new Date())}`
+              : `Waits until ${waitsFor}, at the latest ${backAt(back, new Date())}`}
+        </span>
         {' · '}
         <Button
           data-ask-change=""
