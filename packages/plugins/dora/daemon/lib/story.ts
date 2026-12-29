@@ -163,7 +163,10 @@ export function holdsOf(task: Task, whole: Range): readonly Hold[] {
   );
   const holds: Hold[] = [];
   const owned = (from: number, to: number): readonly Hold[] =>
-    overlapOf([{ from, to }], activeIn(lanes)).map(range => make(task.owner, range.from, range.to));
+    // Where nobody recorded what the task was at, an owner is not taken to have worked on it.
+    overlapOf([{ from, to }], activeIn(lanes.filter(({ lane }) => lane !== null))).map(range =>
+      make(task.owner, range.from, range.to),
+    );
   let cursor = whole.from;
   for (const hold of [...assigned].sort((a, b) => a.from - b.from)) {
     const from = Math.max(hold.from, cursor);
