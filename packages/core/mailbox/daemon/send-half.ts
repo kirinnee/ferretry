@@ -727,14 +727,48 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * (one question or a tabbed form of several) and from the transcript's open `request_user_input` call for a Codex one.
    * The pane read here remains the second guard for a form the watch has not yet stored (it looks every 2 s).
    */
-  const stopForNow = async (ferret: SessionId, bound: Awaited<ReturnType<typeof terminal.bind>>): Promise<void> => {
+  const stopForNow = async (
+    ferret: SessionId,
+    bound: Awaited<ReturnType<typeof terminal.bind>>,
+    mayCut: boolean,
+  ): Promise<boolean> => {
     const pane = await lookAtPane.observe(ferret);
     // Pending, as the route and the port answer a launch still in flight (503 `session_launching`).
     if (pane.startupParked === true) throw new SessionSendError('pending', startupParkedPending(ferret).message);
-    if (!pane.activeWork || pane.blockingPrompt !== undefined) return;
+    if (!mayCut || !pane.activeWork || pane.blockingPrompt !== undefined) return false;
     // A send-now is a person (or a ferret) choosing to stop the turn: what it rewinds is never finished for them.
     stops.stopped(ferret, Date.parse(clock.now()), undefined);
     await bound.stopActive();
+    return true;
+  };
+  /** What a ferret reads first after its step was cut by a send: who did it (a ferret by its name, else the owner). */
+  const cutWords = (request: TypedSend, name: string | undefined): string => {
+    const go = 'Go on with your work after reading this.\n\n';
+    if (request.senderSessionId !== undefined)
+      return `Your step was interrupted by ferret ${name ?? request.senderSessionId}, not by the owner. ${go}`;
+    const daemon = request.warden ?? request.agenda ?? request.loops ?? request.board ?? request.notice;
+    return daemon === undefined
+      ? `Your step was interrupted by the owner. ${go}`
+      : `Your step was interrupted by Ferretry itself, not by the owner. ${go}`;
+  };
+  /**
+   * WHO MAY CUT WHOM, only DOWNWARDS: the owner (and the daemon's own callers) may cut any ferret; a ferret only a ferret below it, at any
+   * depth, that is, one its lead chain leads to it. A helper does not cut its lead, and a ferret does not cut a peer: that message goes
+   * the ordinary urgent way, no key is pressed, and its sender is told so (`SendResult.notCut`). Absent: the cut is allowed.
+   */
+  const leadsFerret = async (lead: string, below: SessionId): Promise<boolean> => {
+    let at: string | undefined = (await ferrets.get(below))?.parent;
+    for (let depth = 0; at !== undefined && depth < 32; depth += 1) {
+      if (at === lead) return true;
+      at = (await ferrets.get(at as SessionId))?.parent;
+    }
+    return false;
+  };
+  const NOT_CUT_WORDS =
+    'your message was sent the ordinary urgent way and the step was not cut: only the owner or a lead may cut a ferret, and only one below it.';
+  const cutRefusal = async (request: TypedSend, ferret: SessionId): Promise<string | undefined> => {
+    if (request.now !== true || request.senderSessionId === undefined) return undefined;
+    return (await leadsFerret(request.senderSessionId, ferret)) ? undefined : NOT_CUT_WORDS;
   };
   /**
    * TODAY'S `authorizeSend` REFUSAL, for every send (plain or now): a ferret holding an unanswered structured question
@@ -1020,13 +1054,17 @@ export function buildSendHalf(deps: SendHalfDeps) {
     // owner's answer to an ask included, is never typed between two keys of a stop or onto a pane a resume is replacing.
     // The order is always lane, then queue (the revive above takes only the queue, inside its resume), so it cannot deadlock.
     // Ferrets offering no queue (a unit fixture) leaves the lane as the only guard, as before.
-    const typed = async (): Promise<SendResult> =>
-      await typeOnPane(
+    const typed = async (): Promise<SendResult> => {
+      const notCut = await cutRefusal(request, ferret);
+      const sent = await typeOnPane(
         ferret,
         request,
         await liveLeadTarget(request, first, async () => await readTarget(ferret)),
         resume,
+        notCut === undefined,
       );
+      return notCut === undefined ? sent : { ...sent, notCut };
+    };
     return ferrets.exclusive === undefined
       ? await typed()
       : await ferrets.exclusive(ferret, timing.waited(ferret, request.sendId, 'mutationWaitMs', typed));
@@ -1037,6 +1075,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     request: TypedSend,
     first: SendTarget,
     resume?: MailboxResume,
+    mayCut = true,
   ): Promise<SendResult> => {
     // Opened BEFORE the record: an unknown ferret or a seam that is off types nothing and keeps nothing. No caller goes
     // to Ferrets: a send has no target rule (the path names where it goes, as for every caller); a ferret is a SENDER.
@@ -1047,11 +1086,12 @@ export function buildSendHalf(deps: SendHalfDeps) {
     const words = resume?.words ?? (await typedText(ferret, request));
     // Pending passive notices follow the sender's own words as one daemon-authored block; the row keeps its words apart.
     const carry = resume?.carry ?? passiveBlock(await ledger.list(ferret), words.text);
-    const text = words.text + carry.block;
     const { fromName } = words;
     // SEND-NOW: the turn is stopped FIRST and BEFORE the record exists: a stop that is refused (a hold, a gone pane, a
     // runner that cannot stop) types nothing and keeps nothing, so the id starts over. The pane is READ before any key.
-    if (request.now === true) await stopForNow(ferret, bound);
+    const cutHere = request.now === true && (await stopForNow(ferret, bound, mayCut));
+    // The receiver is told FIRST who cut its step, so a ferret never takes a cut by another ferret for the owner's stop.
+    const text = `${cutHere ? cutWords(request, fromName) : ''}${words.text}${carry.block}`;
     // A repeat of a send that already has a live row types nothing and writes no document: no orphan for the owner's words.
     const repeated = resume === undefined ? await keptSend(ferret, request.sendId, request.queued === true) : undefined;
     if (repeated !== undefined) return repeated;
