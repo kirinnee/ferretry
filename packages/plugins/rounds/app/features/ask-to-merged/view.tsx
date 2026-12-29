@@ -5,7 +5,7 @@
  * line: the figure is only known by reading. Something that jumps into it calls `revealFold('task-detail', 'ask-to-merged')`.
  * Every figure is a recorded one (see `model.ts`).
  */
-import { useOptionalRouter, useRead } from '@ferretry/app';
+import { useOptionalRouter, usePluginOffered, useRead, useViewPlace } from '@ferretry/app';
 import { Fold, FoldPage, RouteLink, TimelineChart, type TimelineWindow, windowOnBar } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
@@ -146,7 +146,10 @@ const ASK_TO_MERGED_PAGE = 'task-detail';
 
 export const createAskToMergedPanel = (client: Client) =>
   function AskToMergedPanel({ subject }: { readonly subject?: string | undefined }): ReactNode {
-    if (subject === undefined) return null;
+    const daemon = useViewPlace()?.daemon;
+    // The `dora` plugin answers the same question and more: where the machine runs it, its section stands here alone.
+    const answered = usePluginOffered(daemon, 'dora') && daemon !== undefined;
+    if (subject === undefined || answered) return null;
     return (
       <FoldPage page={ASK_TO_MERGED_PAGE}>
         <Fold className="fy-a2m" id="ask-to-merged" level={3} title="From ask to merge">

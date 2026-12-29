@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { ensureDom, interact, mount, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, interact, mount, type Mounted, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import { forgetFoldStores, revealFold } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { AskRowSchema } from '@ferretry/core-asks/contract/v2';
@@ -56,6 +56,32 @@ describe('the "From ask to merge" section', () => {
     expect(mounted.container.textContent).toContain('From ask to merge');
     await open(mounted.container);
     expect(asked).toContain('GET /v1/board/tasks/:taskId');
+  });
+
+  test('gives way where the machine runs DORA, whose section answers the same, and stands where it does not', async () => {
+    const shell = (listed: boolean) => {
+      const surfaces = [{ id: 'dora', manifest: {} }];
+      const runtime = {
+        surfaces,
+        listedSurfaces: () => (listed ? surfaces : []),
+        standing: () => (listed ? { state: 'allowed' } : { state: 'blocked', reason: 'off' }),
+        subscribe: () => () => undefined,
+      };
+      return { runtime } as never;
+    };
+    const Panel = createAskToMergedPanel(daemon().client);
+    for (const listed of [true, false]) {
+      mounted = await mount(
+        <ShellContext.Provider value={shell(listed)}>
+          <WithViewPlace place={{ daemon: 'd1', machine: 'd1', online: true } as never}>
+            <Panel subject="F7" />
+          </WithViewPlace>
+        </ShellContext.Provider>,
+      );
+      expect((mounted.container.textContent ?? '').includes('From ask to merge')).toBe(!listed);
+      await mounted.unmount();
+      mounted = null;
+    }
   });
 
   test('a jump into the section opens it, and a closed one has no line (its figure is only known by reading)', async () => {

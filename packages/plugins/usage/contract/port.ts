@@ -1,3 +1,4 @@
+import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { definePort } from '@ferretry/kernel/contract';
 import type { ProviderQuotaReading } from '@ferretry/plugin-logins/contract';
 import type { AnalyticsResponse } from './analytics.ts';
@@ -14,6 +15,7 @@ import type { UsageFeedView } from './feed.ts';
 import type { SessionSpend } from './context.ts';
 import type { SpentToday, SpentTodayRequest } from './spend.ts';
 import type { PerformanceProfileView } from './performance.ts';
+import type { HelpersRead, HelpersWindow, TimeBetween, TimeBetweenRequest } from './time-between.ts';
 import type { BudgetsView } from './wire.ts';
 import type { UsageLoginReading, UsageReadingsRequest } from './readings.ts';
 
@@ -92,6 +94,14 @@ export interface UsageApi {
    * The caller has already checked who may see those sessions.
    */
   sessionSpend(sessions: readonly string[]): Promise<ReadonlyMap<string, SessionSpend>>;
+  /**
+   * What these ferrets did, used and cost between two times, from the folds Time and Context already hold (`contract/time-between.ts`), one
+   * answer per request in their order. It reads transcripts within Pack's limits and shares its gate, so it can refuse with `time_busy`.
+   * The caller has already checked who asks. Additive.
+   */
+  timeBetween?(requests: readonly TimeBetweenRequest[]): Promise<readonly TimeBetween[]>;
+  /** Every ferret started under these in a window, the archived ones too, nearest first and at most its `limit`. Additive. */
+  helpersUnder?(ferrets: readonly FerretId[], window: HelpersWindow): Promise<HelpersRead>;
   pricing(): Promise<AnalyticsPricingView>;
   patchPricing(patch: AnalyticsPricingPatch): Promise<AnalyticsPricingView>;
   previewPricing(request: AnalyticsPricingSyncPreviewRequest): Promise<AnalyticsPricingSyncPreview>;
