@@ -580,6 +580,22 @@ describe('a merge card', () => {
     expect(w.sent).toHaveLength(2);
   });
 
+  it('a passkey that was put off is said in words about the merge, and it can be tried again', async () => {
+    const w = await open(card(), {
+      merge: () => {
+        throw Object.assign(new Error('changing the settings for the secret store needs a passkey confirmation.'), {
+          code: 'grant_step_up_required',
+        });
+      },
+    });
+    await w.shows('Merge');
+    await w.still();
+    await w.press('Merge');
+    await w.shows('Not merged: it needs your passkey.');
+    expect(w.root.textContent).not.toContain('secret store');
+    await settleUntil(() => !w.button('Try again').disabled, 'it can be tried again', interact);
+  });
+
   it('an answer that never came is not said as merged or as failed', async () => {
     const w = await open(card(), { merge: () => ({ kind: 'unknown' }) });
     await w.shows('Merge');

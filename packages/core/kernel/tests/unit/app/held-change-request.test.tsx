@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'bun:test';
 import { type RequestKind, requestOpens, useRequestKinds } from '@ferretry/app';
 import { WaitsForYourOk } from '@ferretry/app/ui';
-import { interact, mount, must, ShellContext } from '@ferretry/app/testing';
+import { interact, mount, must, ShellContext, unseenFoot } from '@ferretry/app/testing';
 import type { ComponentProps, ReactNode } from 'react';
 import { ConfigChanged } from '../../../contract/index.ts';
 import {
@@ -24,6 +24,7 @@ import {
   UNKNOWN_AUTHOR,
 } from '../../../app/config-files/held-change-request.tsx';
 import type { ConfigPending } from '../../../app/config-files/api.ts';
+import { CANNOT_ALLOW_WORDS } from '../../../app/config-files/cannot-allow.ts';
 import type { KernelClient } from '../../../app/lib/client.ts';
 import { recordingClient, Refusal } from '../../support/app-client.ts';
 
@@ -113,6 +114,20 @@ describe('the card of one held change', () => {
     await bare.unmount();
   });
 
+  it('is not allowed unseen: at the foot of the window only No stands until the end of the card was in sight', async () => {
+    const foot = async (change: ConfigPending) => {
+      const w = card(route => (route === 'GET /v1/config/status' ? status([change]) : {}));
+      const [listed] = await heldChangeKind(w.client, 'seen-m').list();
+      return await unseenFoot(must(listed, 'a card'));
+    };
+    expect(await foot({ ...pending, alone: true })).toEqual({ look: true, atOnce: ['No'], other: [] });
+    // A No that may drop more than the card names waits for the end too, also where nothing can be allowed.
+    expect(await foot(pending)).toEqual({ look: true, atOnce: [], other: [] });
+    const refused = { ...pending, changes: [`a change: ${CANNOT_ALLOW_WORDS}`] };
+    expect(await foot(refused)).toEqual({ look: true, atOnce: [], other: [] });
+    expect(await foot({ ...refused, alone: true })).toEqual({ look: false, atOnce: ['No'], other: [] });
+  });
+
   it('the Requests list hands each held file only its own warnings', async () => {
     const warn = (path: string) => ({ severity: 'warning', path, message: `warning of ${path}`, fix: 'f' });
     const w = card(route =>
@@ -179,6 +194,15 @@ describe('the card of one held change', () => {
       await view.unmount();
     }
     expect(heldChangeCard(recordingClient(() => ({})).client, pending).leaveAfterMs).toBeGreaterThan(0);
+  });
+
+  it("may be drawn whole in the asking ferret's chat: it says so, names the ferret by its session id, and holds no field", () => {
+    const client = recordingClient(() => ({})).client;
+    const named = heldChangeCard(client, { ...pending, ferret: 'f-wren' });
+    expect(named.anywhere).toBe(true);
+    expect(named.from).toBe('f-wren');
+    // A change nobody's ferret made (the person's own save) belongs to no chat.
+    expect(heldChangeCard(client, { ...pending, etag: 'etag-2' }).from).toBeUndefined();
   });
 
   it('Allow is tried first: inside the minute the machine takes it and no passkey is asked', async () => {

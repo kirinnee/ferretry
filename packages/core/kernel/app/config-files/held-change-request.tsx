@@ -26,6 +26,7 @@ import {
   type BackgroundViewProps,
   daemonSettingsHref,
   publishHeldFiles,
+  RequestButtons,
   type RequestCard,
   type RequestKind,
   useOptionalRouter,
@@ -146,6 +147,8 @@ export function HeldChangeCard({
   const busy = doing.status === 'busy';
   // The daemon's own words say it cannot be allowed here: no Allow (it would ask the passkey and be refused), Refuse alone.
   const noAllow = cannotBeAllowedHere(pending.changes);
+  // A No that may drop more than the card names is no harmless answer: it waits for the end of the card as the yes does.
+  const noAtOnce = knowsNoLaterChange(pending);
   // Decided: nothing waits any more, so nothing is left to press.
   if (doing.status === 'done')
     return (
@@ -229,39 +232,55 @@ export function HeldChangeCard({
           )}
         </div>
       </details>
-      {doing.status === 'failed' ? (
-        <span role="alert" className="min-w-0 break-words text-cell leading-base text-err" data-held-change-failed="">
-          {doing.sentence}
-        </span>
-      ) : null}
       {/* Sticky: on a short screen (a phone with its keyboard open) the buttons stay in sight while the text scrolls under them. */}
-      <span
-        className="sticky bottom-0 z-10 flex min-w-0 flex-wrap items-center gap-2 border-t border-border-soft bg-surface py-2"
-        data-held-change-actions=""
+      <RequestButtons
+        says={
+          doing.status === 'failed' ? (
+            <span
+              role="alert"
+              className="min-w-0 break-words text-cell leading-base text-err"
+              data-held-change-failed=""
+            >
+              {doing.sentence}
+            </span>
+          ) : null
+        }
       >
-        {noAllow ? null : (
-          <Button
-            type="button"
-            variant="primary"
-            className="min-h-[44px]"
-            data-held-change-allow=""
-            disabled={busy || !mayDecide}
-            onClick={() => decide('allow')}
+        {look => (
+          <span
+            className="sticky bottom-0 z-10 flex min-w-0 flex-wrap items-center gap-2 border-t border-border-soft bg-surface py-2"
+            data-held-change-actions=""
           >
-            {doing.status === 'busy' && doing.act === 'allow' ? 'Allowing…' : 'Allow'}
-          </Button>
+            {noAllow && !(look && !noAtOnce)
+              ? null
+              : (look ?? (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    className="min-h-[44px]"
+                    data-held-change-allow=""
+                    disabled={busy || !mayDecide}
+                    onClick={() => decide('allow')}
+                  >
+                    {doing.status === 'busy' && doing.act === 'allow' ? 'Allowing…' : 'Allow this change'}
+                  </Button>
+                ))}
+            {look && !noAtOnce ? null : (
+              <Button
+                type="button"
+                {...(noAllow ? { variant: 'primary' as const } : {})}
+                className="min-h-[44px]"
+                data-held-change-refuse=""
+                data-request-at-once={noAtOnce ? '' : undefined}
+                disabled={busy || !mayDecide}
+                onClick={() => decide('refuse')}
+              >
+                {doing.status === 'busy' && doing.act === 'refuse' ? 'Saying no…' : 'No'}
+              </Button>
+            )}
+          </span>
         )}
-        <Button
-          type="button"
-          {...(noAllow ? { variant: 'primary' as const } : {})}
-          className="min-h-[44px]"
-          data-held-change-refuse=""
-          disabled={busy || !mayDecide}
-          onClick={() => decide('refuse')}
-        >
-          {doing.status === 'busy' && doing.act === 'refuse' ? 'Saying no…' : 'No'}
-        </Button>
-      </span>
+      </RequestButtons>
     </section>
   );
 }
@@ -351,11 +370,13 @@ function heldSetCardOf(
     if (movedSince(seen.first(daemon, file.path, nowOf(file)), nowOf(file))) return 'edited';
     return seenHere.has(file.path) ? undefined : 'joined';
   };
+  const from = files.find(file => file.ferret !== undefined)?.ferret;
   return heldSetCard({
     client,
     set,
     files,
     raisedAt,
+    ...(from === undefined ? {} : { from }),
     markOf,
     warnings,
     ...(reviewTo === undefined ? {} : { reviewTo }),
@@ -397,6 +418,9 @@ export function heldChangeCard(
     ...(pending.ask === undefined ? {} : { ask: pending.ask }),
     pending: true,
     ...(pending.ownSave === true ? { own: true as const } : {}),
+    // No field, value or code: it may be drawn whole in the asking ferret's chat, on its item and in a list.
+    anywhere: true as const,
+    ...(pending.ferret === undefined ? {} : { from: pending.ferret }),
     // The key already holds the version (path and etag): a new text under a finger is a new card.
     version: pending.etag,
     rank: 1,

@@ -170,6 +170,7 @@ const feedListeners = new Set<() => void>();
 export function publishRequestFeed(daemon: string, feed: RequestFeed | undefined): void {
   if (feed === undefined) feeds.delete(daemon);
   else feeds.set(daemon, feed);
+  if (feed !== undefined) endAnswered(daemon, feed.cards);
   for (const listener of [...feedListeners]) listener();
 }
 
@@ -201,11 +202,15 @@ export const COMING_MS = 3_000;
 /** The pages that have said their card for an ask is COMING (not read yet), per machine and ask, each with its timer. */
 const coming = new Map<string, Map<string, Set<{ timer: ReturnType<typeof setTimeout> | undefined }>>>();
 
+/** The requests answered on a page that the list still holds, per machine and ask ({@link holdAnsweredRequest}). */
+const answered = new Map<
+  string,
+  Map<string, { readonly version: string; readonly timer: ReturnType<typeof setTimeout> }>
+>();
+
 const announceDrawn = (daemon: string): void => {
-  const asks = drawn.get(daemon);
-  const soon = coming.get(daemon);
-  // On the screen = held by a card that has read, or coming from a page that is about to draw it.
-  const now = new Set([...(asks === undefined ? [] : asks.keys()), ...(soon === undefined ? [] : soon.keys())]);
+  // On the screen = held by a card that has read, coming from a page that is about to draw it, or just answered on one.
+  const now = new Set([drawn, coming, answered].flatMap(places => [...(places.get(daemon)?.keys() ?? [])]));
   const before = drawnSnapshots.get(daemon) ?? NOT_DRAWN;
   // The snapshot keeps its identity while the set of asks does not change (a second place holding one is not a change).
   if (before.size === now.size && [...now].every(ask => before.has(ask))) return;
@@ -241,6 +246,43 @@ export function holdRequestOnScreen(daemon: string, ask: string, reveal?: () => 
     announceDrawn(daemon);
     for (const listener of [...titleListeners]) listener();
   };
+}
+
+/** What a card is about, as one word: another request, or another version of it, is another thing to press. */
+export const requestVersion = (card: RequestCard): string => `${card.key}@${card.version ?? ''}`;
+
+const lists = (cards: readonly RequestCard[], ask: string, version: string): boolean =>
+  cards.some(card => card.pending && card.ask === ask && requestVersion(card) === version);
+
+/** Forgets the answered ones the list holds no more, or holds as another version. */
+function endAnswered(daemon: string, cards: readonly RequestCard[]): void {
+  for (const [ask, one] of [...(answered.get(daemon) ?? [])])
+    if (!lists(cards, ask, one.version)) letGoAnswered(daemon, ask);
+}
+
+function letGoAnswered(daemon: string, ask: string): void {
+  const one = answered.get(daemon)?.get(ask);
+  if (one === undefined) return;
+  clearTimeout(one.timer);
+  answered.get(daemon)?.delete(ask);
+  announceDrawn(daemon);
+}
+
+/**
+ * "THIS REQUEST WAS JUST ANSWERED ON A PAGE": the list was read before the press and still holds it, so without this the window would take it as a
+ * request that stands on no page, and open with the very card just answered. Not a hold of the card: an item goes to the next one with the press,
+ * and its card is gone. It ends when the list lets the request go or holds another version of it, when somebody opens the request, and after `ms` in
+ * any case: an answer that did not count is never hidden.
+ */
+export function holdAnsweredRequest(daemon: string, card: RequestCard, ms: number): void {
+  const { ask } = card;
+  const version = requestVersion(card);
+  if (ask === undefined || !lists(feeds.get(daemon)?.cards ?? [], ask, version)) return;
+  const asks = answered.get(daemon) ?? new Map();
+  answered.set(daemon, asks);
+  clearTimeout(asks.get(ask)?.timer);
+  asks.set(ask, { version, timer: setTimeout(() => letGoAnswered(daemon, ask), ms) });
+  announceDrawn(daemon);
 }
 
 /** Ends every `coming` of `ask` on `daemon` (timers stopped); the caller announces. */
@@ -378,6 +420,7 @@ export function openRequest(askRef: AskRef): void {
     }
     return;
   }
+  letGoAnswered(askRef.daemon, askRef.ask);
   wanted.set(askRef.daemon, askRef.ask);
   for (const listener of [...openListeners]) listener(askRef.daemon);
 }

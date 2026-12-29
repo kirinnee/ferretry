@@ -31,7 +31,7 @@ export interface PullsServices {
   readonly projects: Pick<ProjectsApi, 'find' | 'mergeConsent'>;
   readonly accounts: Pick<
     GitAccountsApi,
-    'list' | 'jobLog' | 'picture' | 'mergePull' | 'enqueuePull' | 'mergeReviewed' | 'mergedByPerson'
+    'list' | 'jobLog' | 'picture' | 'mergePull' | 'enqueuePull' | 'mergeReviewed' | 'mergedByPerson' | 'mergedAtGithub'
   >;
   /** Every check of a commit, complete or `unknown`: what a merge card stands on. */
   readonly checksOn: PullsApi['checksOn'];
@@ -87,6 +87,7 @@ export const pullsRoutes = (services: PullsServices, watch: ReturnType<typeof wa
             await services.accounts.mergeReviewed({ repo: `${repo.owner}/${repo.name}`, number, headSha }),
         },
         mergedByPerson: async merged => await services.accounts.mergedByPerson(merged),
+        mergedAtGithub: async merged => await services.accounts.mergedAtGithub(merged),
       }),
     ),
   };

@@ -607,6 +607,11 @@
 .fy-overlay--over-chat .fy-ask-reply {
   padding: 0;
 }
+/* The message box under it is the chat's own, so a phone with its browser's bars leaves less than a page's least height: the words give way and scroll, the
+   answers at the foot never do. */
+.fy-overlay--over-chat .fy-overlay__body .fy-page-fill.fy-ask-page {
+  min-height: 0;
+}
 /* A phone's keyboard makes the sheet take the whole screen: the box keeps its edges then too. */
 @media (max-width: 767.98px) {
   .fy-overlay__body .fy-ask-reply.fy-ask-reply {
@@ -951,17 +956,6 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
   word-break: break-word;
-}
-/* "Details" beside a merge box: Git accounts' own words, whole, closed until they are wanted. */
-.fy-ask-need__more > summary {
-  min-height: 2.75rem;
-  display: flex;
-  align-items: center;
-  width: fit-content;
-  cursor: pointer;
-  font-size: var(--text-sm);
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
 }
 /* A tab of a program's question holds what was too long for the card: a line that ran out to the side would be a part nobody saw. */
 .fy-ask-need__facts :is(pre, code),

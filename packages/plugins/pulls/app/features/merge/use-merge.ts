@@ -1,3 +1,4 @@
+import { STEP_UP_REFUSAL_CODE } from '@ferretry/app/ui';
 import { useCallback, useRef, useState } from 'react';
 import type { ExpectedAccount, MergeMethod, MergeRequest } from '../../../contract/index.ts';
 import { type PullAddress, type PullsClient, pullParams, pullsApi } from '../../lib/client.ts';
@@ -23,6 +24,9 @@ export type MergeAction =
       readonly card?: NonNullable<MergeRequest['card']>;
     }
   | { readonly kind: 'queue'; readonly anyway?: boolean };
+
+/** The passkey was put off, so nothing was sent to GitHub. */
+const PASSKEY_PUT_OFF = 'Not merged: it needs your passkey.';
 
 function mintRequestId(): string {
   const uuid = globalThis.crypto?.randomUUID?.();
@@ -96,7 +100,11 @@ export function useMerge(
         } else {
           // A refusal that certainly sent nothing: the same id may be sent again after the person fixes the cause.
           held.current = undefined;
-          setPhase({ status: 'failed', message: failure.message });
+          setPhase({
+            status: 'failed',
+            // The daemon names the grant behind it, which is not what was pressed here.
+            message: failure.code === STEP_UP_REFUSAL_CODE ? PASSKEY_PUT_OFF : failure.message,
+          });
           if (action.kind === 'merge' && action.card !== undefined) onChanged();
           else if (failure.code?.startsWith('pulls_merge_stale')) onChanged();
         }

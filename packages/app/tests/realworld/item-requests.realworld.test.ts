@@ -277,8 +277,23 @@ test('two Requests: each in its own tab, a list that ticks itself, and nothing t
   expect(await waits()).toContain('Two last steps before the evening');
 });
 
+/** What a person sees of the buttons at the bottom on a phone with its browser's bars, and lower: `whole`, or what lies over the upper or lower edge. */
+const bottomAt = async (page: Page, height: number): Promise<readonly string[]> => {
+  await page.setViewportSize({ width: 390, height });
+  await sleep(900);
+  return await page.locator('[data-dock-request] button').evaluateAll(buttons =>
+    buttons.map(button => {
+      const { left, width, top, bottom } = button.getBoundingClientRect();
+      const free = (y: number): boolean => button.contains(document.elementFromPoint(left + width / 2, y));
+      return `${button.textContent?.trim() ?? ''}: ${bottom <= innerHeight && free(top + 3) && free(bottom - 3) ? 'whole' : 'cut'}`;
+    }),
+  );
+};
+
 test('a long command under long words, on a phone: the bottom leads to the card first, then all its buttons stand there whole', async () => {
   await forgotten();
+  // Another request waits in the line at the top, which takes its height from the page.
+  await ask('name the paths', 'ab79');
   const lines = Array.from({ length: 24 }, (_, at) => `Bed ${at + 1}: water it at night, and write down how much.`);
   const asked = await ask('push 40 commits to main', 'ab78', ['', lines.join('\n\n')]);
   const words = Array.from(
@@ -303,12 +318,30 @@ test('a long command under long words, on a phone: the bottom leads to the card 
     await shot(phone, '6-not-as-meant');
     throw new Error(`the bottom does not lead to the request: ${JSON.stringify(seen)}`);
   });
-  expect(await phone.locator('[data-dock-request] [data-right-question-answer]').count()).toBe(0);
+  // Only the answer that gives nothing stands there before the end of the card was seen.
+  expect(await phone.locator('[data-dock-request] [data-right-question-answer]').allInnerTexts()).toEqual(['No']);
+  await phone.locator('[data-requests-bar]').waitFor({ timeout: 30_000 });
+  for (const height of [660, 560])
+    expect([height, await bottomAt(phone, height)]).toEqual([height, ['See the request: whole', 'No: whole']]);
+  await shot(phone, '6-low-unseen');
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await sleep(900);
   await shot(phone, '6-long-unseen');
   await look.click();
   const no = phone.locator('[data-dock-request] [data-right-question-answer="No"]');
-  await no.waitFor({ timeout: 30_000 });
+  // The command is longer than its box: the press leads to the card, and the yes waits until the box was read to its end too.
+  await phone.locator('[data-dock-request] [data-right-question-gate]').waitFor({ timeout: 30_000 });
+  const yes = phone.locator('[data-dock-request] [data-right-question-answer="Allow once"]');
+  expect(await yes.isDisabled()).toBe(true);
+  await phone.locator('[data-item-request] [data-read-to-end]').evaluate(box => {
+    box.scrollTop = box.scrollHeight;
+  });
+  await yes.and(phone.locator(':enabled')).waitFor({ timeout: 30_000 });
   await sleep(700);
+  for (const height of [660, 560])
+    expect([height, await bottomAt(phone, height)]).toEqual([height, ['Allow this command: whole', 'No: whole']]);
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await sleep(900);
   await shot(phone, '7-long-seen');
   const cut = await phone.locator('[data-dock-request]').evaluate(box => box.scrollHeight - box.clientHeight);
   expect(cut, 'no button is cut off').toBeLessThanOrEqual(1);

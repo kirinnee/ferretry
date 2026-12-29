@@ -3,11 +3,12 @@
  * file that moved or joined is marked and not ticked, one refusal never stops the others.
  */
 import { describe, expect, it } from 'bun:test';
-import { interact, mount, must } from '@ferretry/app/testing';
+import { interact, mount, must, unseenFoot } from '@ferretry/app/testing';
 import type { ConfigPending } from '../../../app/config-files/api.ts';
 import {
   type AskSetPasskey,
   HeldSetCard,
+  heldSetCard,
   type Mark,
   SET_EDITED_WORDS,
   SET_JOINED_WORDS,
@@ -71,6 +72,27 @@ function card(
 }
 
 describe('the card of a list of held changes', () => {
+  it('names the asking ferret by its session id but is never drawn whole outside the window (it has tick boxes)', async () => {
+    const client = recordingClient(() => ({})).client;
+    const base = {
+      client,
+      set: 'f-wren',
+      files: FILES,
+      raisedAt: '2026-12-29T00:00:00.000Z',
+      markOf: () => undefined,
+      warnings: [],
+    };
+    const named = heldSetCard({ ...base, from: 'f-wren' });
+    expect(named.from).toBe('f-wren');
+    expect(named.anywhere).toBeUndefined();
+    expect(heldSetCard(base).from).toBeUndefined();
+    // Nothing of the list is allowed unseen: only the refusal stands at the foot of the window until its end was in sight.
+    const alone = heldSetCard({ ...base, files: FILES.map(each => ({ ...each, alone: true })) });
+    expect(await unseenFoot(alone)).toEqual({ look: true, atOnce: ['Refuse 3'], other: [] });
+    // A refusal that may drop more than the card names waits for the end too.
+    expect(await unseenFoot(named)).toEqual({ look: true, atOnce: [], other: [] });
+  });
+
   it('puts every file on top under Can cost money or give a right today (no sentence is known harmless yet) and hides nothing', async () => {
     const quiet = file('models/quiet.yaml', ['a new model may be listed']);
     const money = file('limits.yaml', ['the daily spend cap was raised from 50 to 200']);
