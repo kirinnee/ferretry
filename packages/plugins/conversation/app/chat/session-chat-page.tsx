@@ -587,7 +587,14 @@ export function SessionChatPage({
         <div className="flex min-w-0 items-center" data-ferret-header="">
           <div className="min-w-0 flex-1">
             <ChatTurnContext.Provider value={toolbarTurn}>
-              <PanelSlot daemon={daemonId} quietWhenOff slot="ferret.toolbar" subject={ferretId} />
+              {/* A ferret deleted under the open page: the head is drawn anew, so it reads again and offers no Resume. */}
+              <PanelSlot
+                daemon={daemonId}
+                key={deleted ? 'deleted' : 'ferret'}
+                quietWhenOff
+                slot="ferret.toolbar"
+                subject={ferretId}
+              />
             </ChatTurnContext.Provider>
           </div>
           <ModesMenu daemon={daemonId} ferret={ferretId} moved={session.movedTo !== undefined} />
