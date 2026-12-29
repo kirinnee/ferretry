@@ -7,7 +7,7 @@
  * paired with, over the same sealed stream voice mode uses (`purpose: 'dictate'`), and gets the words back.
  *
  * It is never silent and never a fallback for a CHOICE: {@link shouldDictateOnMachine} says yes only when no engine on this device
- * fits, and never for a person who picked browser voice. When it is used the mic names it ({@link dictatingOnLabel}).
+ * fits, and never for a person who picked browser voice. When it is used every surface names it (`where-sound-goes.ts`).
  *
  * The take is one stream. Live words arrive while the person speaks. STOP is the device muting its own microphone: the machine
  * then decodes what it has, sends the final text once, and ends the stream itself. The session waits for that text (bounded), so
@@ -26,9 +26,6 @@ import {
 } from './browser-recognition.ts';
 import type { OnDeviceSession, OnDeviceSupport } from './on-device-voice.ts';
 import type { DictationEngineId } from './stt-settings.ts';
-
-/** What the mic says while this engine is the one in use. */
-export const dictatingOnLabel = (machine: string): string => `Dictating on ${machine}`;
 
 /**
  * The lightest engine's memory while it transcribes: Parakeet 110M is "a third of the memory" of 0.6B's ~1 GB (D, the catalog
@@ -62,6 +59,19 @@ export function shouldDictateOnMachine(input: MachineDictationInput): boolean {
   return !(fits && input.voices.some(voice => voice.support.available));
 }
 
+/** `navigator.deviceMemory` in GB, or `null` when this browser does not say. */
+export const readDeviceMemoryGb = (): number | null => {
+  const memory = (globalThis.navigator as { readonly deviceMemory?: unknown } | undefined)?.deviceMemory;
+  return typeof memory === 'number' && Number.isFinite(memory) && memory > 0 ? memory : null;
+};
+
+/** The computer that turns this device's dictation into words, by name, or `null` while the device (or its browser) does it itself. */
+export const listeningComputer = (
+  machine: Pick<MachineVoice, 'machine'> | null,
+  input: Omit<MachineDictationInput, 'machineReady'>,
+): string | null =>
+  machine !== null && shouldDictateOnMachine({ ...input, machineReady: true }) ? machine.machine : null;
+
 /** How long Stop waits for the machine's final text before it gives the take up. */
 const FINISH_BUDGET_MS = 15_000;
 /** After Stop's mute cue has left, the microphone itself is closed this long after: well inside a second, never waiting for the machine's decode. */
@@ -85,8 +95,10 @@ const ambientTimers: Timers = {
 export interface MachineVoiceOptions {
   /** The shell's plugin client for the paired machine (only its `socket` is used). */
   readonly client: Pick<VoicePluginClient, 'socket'>;
-  /** The machine's name, for the sentence on the mic. */
+  /** The machine's name, for the sentences that say where the sound goes. */
   readonly machine: string;
+  /** Its daemon's id, what a yes to dictating there is kept by; absent when the page does not know it. */
+  readonly daemon?: string;
   /** The microphone; the browser's own when omitted. */
   readonly createMic?: () => MicSource;
   readonly timers?: Timers;
@@ -95,13 +107,13 @@ export interface MachineVoiceOptions {
 /** The machine as a dictation engine: one session per take. */
 export class MachineVoice {
   readonly machine: string;
-  readonly label: string;
+  readonly daemon: string | undefined;
   readonly #options: MachineVoiceOptions;
 
   constructor(options: MachineVoiceOptions) {
     this.#options = options;
     this.machine = options.machine;
-    this.label = dictatingOnLabel(options.machine);
+    this.daemon = options.daemon;
   }
 
   /** One dictation over the machine's transcriber. `start()` opens the stream; nothing leaves the device before it. */
