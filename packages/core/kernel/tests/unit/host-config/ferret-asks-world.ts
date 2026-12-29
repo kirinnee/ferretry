@@ -14,6 +14,7 @@ import { PluginsConfig } from '../../../plugin.ts';
 import { captureLog, HOME, manualClock } from './support.ts';
 
 export const DISK = `${HOME}/config/plugins.yaml`;
+const NOTE = '[ferretry] ';
 export const WREN = 'ferret-wren' as FerretId;
 export const HERON = 'ferret-heron' as FerretId;
 const port = (name: string) => ({ [name]: { name } });
@@ -116,7 +117,9 @@ export async function world(options: Options = {}) {
     },
     tell: async (ferret, text, sendId) => {
       if (state.tellFails) throw new Error('no pane');
-      if (!told.some(each => each.sendId === sendId)) told.push({ ferret, text, sendId });
+      // Every word to a ferret bears the mark of Ferretry's own notes, so it is never taken for a person's.
+      if (!text.startsWith(NOTE)) throw new Error(`not marked as a note: ${text}`);
+      if (!told.some(each => each.sendId === sendId)) told.push({ ferret, text: text.slice(NOTE.length), sendId });
       return 'queued';
     },
     find: async query => ({

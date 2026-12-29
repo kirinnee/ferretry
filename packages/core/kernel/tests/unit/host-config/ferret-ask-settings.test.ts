@@ -51,6 +51,8 @@ const MCP = defineConfig({
 const DEFS = [
   { plugin: 'ferrets', def: LIMITS },
   { plugin: 'voice', def: open('voice.yaml') },
+  // Declared and not for persons only: that no ferret may name it hangs on the list alone.
+  { plugin: 'vault', def: open('vault.yaml') },
   { plugin: 'warden', def: open('warden.yaml') },
   { plugin: 'agenda', def: open('agenda.yaml') },
   { plugin: 'accounts', def: open('accounts.yaml') },
@@ -133,9 +135,11 @@ describe('an ask for settings changes nothing, and shows every line', () => {
           fleet: {
             ...written?.fleet,
             ...(total === undefined ? { memoryMax: undefined } : {}),
-            ...(total !== undefined && max.endsWith('%')
-              ? { memoryMax: `${String((total * Number.parseInt(max, 10)) / 100)} GB` }
-              : {}),
+            ...(total === undefined
+              ? {}
+              : {
+                  memoryMax: `${String(max.endsWith('%') ? (total * Number.parseInt(max, 10)) / 100 : Number.parseInt(max, 10))} GB`,
+                }),
           },
         };
       },
@@ -156,13 +160,13 @@ describe('an ask for settings changes nothing, and shows every line', () => {
     const name = 'Memory for all ferrets together';
     const key = 'fleet › memoryMax';
     expect(await lines('keep: false\n', [max('40G')], 32 * GIB)).toEqual([
-      { key, name, fromHolds: '16 GB', to: '40G' },
+      { key, name, fromHolds: '16 GB', to: '40G', toHolds: '40 GB' },
     ]);
     expect(await lines('fleet:\n  memoryMax: 25%\n', [max('75%')], 32 * GIB)).toEqual([
       { key, name, from: '25%', fromHolds: '8 GB', to: '75%', toHolds: '24 GB' },
     ]);
     expect(await lines('fleet:\n  memoryMax: 20G\n', [max()], 32 * GIB)).toEqual([
-      { key, name, from: '20G', toHolds: '16 GB' },
+      { key, name, from: '20G', fromHolds: '20 GB', toHolds: '16 GB' },
     ]);
     // Nobody measured the memory, or its measuring failed: the line stands without a guess.
     for (const unknown of [undefined, new Error('no')])
@@ -229,6 +233,8 @@ describe('never askable', () => {
         path,
         'not_askable',
       ]);
+    // The one that is declared, and for nobody but by the list: refused in its own words.
+    expect((await refusal(() => w.set([{ path: 'vault.yaml', key: ['x'], value: 1 }]))).status).toBe(403);
     expect(w.raised).toHaveLength(0);
     w.stop();
   });
