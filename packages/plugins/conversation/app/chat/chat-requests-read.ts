@@ -1,5 +1,5 @@
 /**
- * THE READ OF ONE FERRET'S OWN REQUESTS FOR ITS CHAT: `GET /v1/ferrets/:ferretId/requests`. Each row is a number, a title, when it was raised and whether it
+ * THE ONE READ OF ONE FERRET'S OWN REQUESTS FOR ITS CHAT (the chat is its only reader): `GET /v1/ferrets/:ferretId/requests`. Each row is a number, a title, when it was raised and whether it
  * waits or how it ended (the daemon's one `requestSaid`). Nothing of what was asked is in it. A row this app cannot read is counted and left out, never half
  * drawn, and a read that fails says nothing: the chat keeps what it last had. A read is QUIET: it never raises a passkey prompt.
  */
