@@ -60,7 +60,7 @@ import {
   type CredentialViewOptions,
   type RenewOutcome,
 } from './credential-status.ts';
-import type { Credential } from '../shared/credential.ts';
+import { type Credential, takesAddress } from '../shared/credential.ts';
 import {
   type CredentialStoreInspection,
   storeInspectionWords,
@@ -1106,6 +1106,9 @@ export class FleetCredentialsService {
       store: entry.credential.store,
       ...(email === undefined ? {} : { email }),
       ...(entry.credential.label === undefined ? {} : { label: entry.credential.label }),
+      ...(takesAddress(entry.credential)
+        ? { goesTo: entry.credential.address === undefined ? {} : { address: entry.credential.address } }
+        : {}),
       needsLabel: needsLabel(entry, email, emails, entries),
       ...disabledField(entry.credential.disabled, this.deps.listCache?.now() ?? 0),
       ...budgetField(this.deps.budget?.view(entry.id)),

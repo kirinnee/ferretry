@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { Harness, RunSpec } from '@ferretry/core-ferrets/contract';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { fakeLogins } from '@ferretry/plugin-logins/contract/testing';
 import type { LaunchRecordSource } from '@ferretry/plugin-conversation/contract';
 import type { McpLaunchNamesSource } from '@ferretry/plugin-mcp/contract';
 import type { CodexApi } from '../../contract/index.ts';
@@ -53,6 +54,33 @@ describe('Conversation reads the launch record through a hook, not through a use
     await harness.start(box.spec('f1'), box.runner, ENV);
     expect(await recorded()).toEqual(await codex.recordedLaunch?.(FERRET));
     expect(await recorded()).toMatchObject({ channel: 'typed' });
+  });
+});
+
+describe('what counts for a ferret is compared on the login Ferrets says it is on', () => {
+  test('its own login has a provider: current on that login, and changed when Ferrets names none', async () => {
+    const { box, harness } = world();
+    const logins = fakeLogins();
+    logins.setTemplates([
+      {
+        id: 'own',
+        kind: 'templates',
+        harness: 'codex',
+        env: { PROVIDER_API_KEY: '${secret:OWN_KEY}' },
+        codexProvider: {
+          id: 'own',
+          name: 'Own',
+          baseUrl: 'https://llm.example.test/v1',
+          keyVariable: 'PROVIDER_API_KEY',
+          model: 'own-model',
+        },
+      } as never,
+    ]);
+    box.onLogin('own', logins);
+    await harness.start({ ...box.spec('f1'), runtime: 'runtime', login: 'own' }, box.runner, ENV);
+    expect(await harness.launchSettings?.(FERRET)).toEqual({ kind: 'current' });
+    box.onLogin(undefined, logins);
+    expect(await harness.launchSettings?.(FERRET)).toMatchObject({ kind: 'drifted' });
   });
 });
 

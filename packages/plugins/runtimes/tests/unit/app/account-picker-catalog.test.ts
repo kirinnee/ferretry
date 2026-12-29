@@ -510,3 +510,10 @@ describe('checkAccountPickerHealth', () => {
     await expect(checkAccountPickerHealth(fixture.client)).rejects.toThrow('machine asleep');
   });
 });
+
+it('says beside a runtime what of its profile is not used with its login, for the page a ferret starts on', () => {
+  const beside = { place: 'signed-in', leftOut: ['ANTHROPIC_BASE_URL'], takenOut: [], kept: [] } as const;
+  const runtime = runtimeView({ wrapper: 'claude-you' });
+  expect(pickerAccount({ ...runtime, beside }).leftOut).toContain('ANTHROPIC_BASE_URL of this profile is not used');
+  expect(pickerAccount(runtime)).not.toHaveProperty('leftOut');
+});

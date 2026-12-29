@@ -83,6 +83,7 @@ import { loginUsers } from './lib/service/login-users.ts';
 import { fleetFromFiles } from './lib/service/fleet-from-files.ts';
 import { createProfileLayers } from './lib/service/profile-layers.ts';
 import { createRuntimesApi } from './lib/service/runtimes-api.ts';
+import { endNoticeWhenSettled, noticeLeftOut } from './lib/service/left-key-notice.ts';
 import { toldRuntimesFrom } from './lib/service/told-runtimes.ts';
 import { loginsModelCatalogs } from './adapters/model-sources.ts';
 import { statePins } from './adapters/starter-pins.ts';
@@ -107,7 +108,16 @@ const runtimesFile = RUNTIMES_CONFIG as unknown as ConfigFileDef<RuntimesFile>;
 export interface RuntimesAssembly {
   readonly catalog: Pick<
     FleetCatalogService,
-    'machine' | 'components' | 'profiles' | 'previewProfile' | 'runtimes' | 'propose' | 'read' | 'apply' | 'serialise'
+    | 'machine'
+    | 'components'
+    | 'profiles'
+    | 'previewProfile'
+    | 'runtimes'
+    | 'settle'
+    | 'propose'
+    | 'read'
+    | 'apply'
+    | 'serialise'
   > &
     Partial<
       Pick<
@@ -580,11 +590,22 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       );
       // What the views can have read already is the baseline: a login added before the first publish is told too.
       void told.after();
+      /** The one notice about gateways that are not used, against the runtimes as they are now. Never rejects. */
+      const tellLeftOut = async (tell: typeof noticeLeftOut): Promise<void> => {
+        try {
+          await tell(ctx.uses?.asks?.current(), (await assembly.catalog.runtimes()).runtimes);
+        } catch (error) {
+          ctx.kernel.log.warn(
+            `the notice about a gateway that is not used could not be raised: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      };
       const fromFiles = fleetFromFiles({
         republish: async () => {
           watchOwners();
           const outcome = await assembly.catalog.publishFromFiles?.();
           void told.after();
+          if (outcome === 'applied') void tellLeftOut(endNoticeWhenSettled);
           return outcome;
         },
         warn: message => {
@@ -659,6 +680,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           assembly.endFirstMoment?.();
           published.resolve();
           await fromFiles.now();
+          await tellLeftOut(noticeLeftOut);
         },
       });
       // A republish that cannot run (the model is not readable yet) is said once and never fails the event.

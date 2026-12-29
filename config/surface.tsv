@@ -1384,6 +1384,7 @@ flag	runtime set --login
 flag	runtime set --profile
 flag	runtime set --yes
 flag	runtime set -y
+flag	runtime settle --pid
 flag	runtime show --json
 flag	runtimes --json
 flag	search --all
@@ -2857,6 +2858,7 @@ route	POST /v1/runtimes/machine/tools/install
 route	POST /v1/runtimes/profiles/preview
 route	POST /v1/runtimes/proposals
 route	POST /v1/runtimes/proposals/:proposalId/apply
+route	POST /v1/runtimes/settle
 route	POST /v1/search/related
 route	POST /v1/secrets
 route	POST /v1/secrets/:name/keep
@@ -3430,6 +3432,7 @@ verb	runtime rename
 verb	runtime rm
 verb	runtime scan
 verb	runtime set
+verb	runtime settle
 verb	runtime show
 verb	runtimes
 verb	search

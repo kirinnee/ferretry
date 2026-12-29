@@ -314,6 +314,18 @@ export class OwnedLoginStore {
     return factsOfMaterial(resolution.harness, await this.#material(resolution, []));
   }
 
+  /** One read of a store, for the one word on what it holds (`store-kinds.ts`), which keeps nothing of it. */
+  async material(resolution: StoredCredentialResolution): Promise<CredentialMaterial> {
+    return await this.#material(resolution, []);
+  }
+
+  /** The text of the account file beside a Claude store, for the same word; nothing when there is none. */
+  async accountText(source: CredentialEmailSource): Promise<string | undefined> {
+    if (isHarness(source, 'codex')) return undefined;
+    const path = this.#path(source.accountFile);
+    return (await this.root.stat(path)) === undefined ? undefined : await this.root.readText(path);
+  }
+
   /** Today's CredentialEmailReader: Codex's claims, or Claude's account file, kept only while its stamp holds. */
   async email(source: CredentialEmailSource): Promise<string | undefined> {
     if (isHarness(source, 'codex')) {

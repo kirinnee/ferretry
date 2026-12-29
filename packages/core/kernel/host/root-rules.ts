@@ -135,9 +135,11 @@ const OWNER_SIGN_INS = [['.claude', '.credentials.json'], ['.codex', 'auth.json'
  * roots port's own ownership fact) and the owner's home. The holder (Runtimes) may open any declared name beside a
  * harness home. Logins holds no root and may open exactly THREE files: the owner's default sign-ins
  * (`<owner home>/.claude/.credentials.json` and `<owner home>/.codex/auth.json`: the first is read for its expiry and
- * shape to say whether a `store: host` login is dead, both for the one free usage read the owner allowed) and
+ * shape to say whether a `store: host` login is dead, both for the one free usage read the owner allowed and to say in one word
+ * whether a key or an account lies there) and
  * `<owner home>/.claude.json` (read for the two ids of the account a `store: host` Claude login is), never another
- * file of the same name, and needs no `harness-home` declaration for them; with no owner home known
+ * file of the same name, and needs no `harness-home` declaration for them. Where the person's Codex home is named elsewhere
+ * (`codexHome`), the default folder's file is not the one a ferret signs in with, so it is not opened. With no owner home known
  * (none, relative, not normalized, or the filesystem root the kernel substitutes for an unset `HOME`) it opens nothing
  * (`pins: []`). Any other plugin may open nothing. One fact, read by the real roots port and the testing host.
  */
@@ -145,6 +147,7 @@ export function harnessFileGrant(
   plugin: string,
   holdsRoot: boolean,
   ownerHome: string | undefined,
+  codexHome?: string,
 ): Pick<HarnessFileAsk, 'mayHold' | 'pins'> {
   if (holdsRoot) return { mayHold: true };
   if (plugin !== 'logins') return { mayHold: false };
@@ -154,7 +157,10 @@ export function harnessFileGrant(
     ownerHome.startsWith('/') &&
     posix.normalize(ownerHome) === ownerHome &&
     !ownerHome.endsWith('/');
-  return { mayHold: true, pins: known ? OWNER_SIGN_INS.map(file => posix.join(ownerHome, ...file)) : [] };
+  if (!known) return { mayHold: true, pins: [] };
+  const moved = codexHome !== undefined && codexHome !== posix.join(ownerHome, '.codex');
+  const files = OWNER_SIGN_INS.filter(([folder]) => !(moved && folder === '.codex'));
+  return { mayHold: true, pins: files.map(file => posix.join(ownerHome, ...file)) };
 }
 
 /**

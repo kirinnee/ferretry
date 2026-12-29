@@ -180,4 +180,47 @@ describe('the New ferret runtime picker over a real daemon', () => {
       await host.stop();
     }
   });
+
+  it('says under the runtime chosen what of its profile is not used with its login', async () => {
+    const { host, client } = await world();
+    try {
+      const beside = { place: 'signed-in', leftOut: ['ANTHROPIC_BASE_URL'], takenOut: [], kept: [] };
+      const saying = {
+        call: async (route: string) => {
+          const answer = await client.call<{ runtimes?: { name: string }[] }>(route);
+          return route !== 'GET /v1/runtimes' || answer.runtimes === undefined
+            ? answer
+            : {
+                ...answer,
+                runtimes: answer.runtimes.map(entry => (entry.name === 'claude-two' ? { ...entry, beside } : entry)),
+              };
+        },
+      };
+      const Panel = createNewFerretAccountPanel(saying as never);
+      const view = (value: string) =>
+        createElement(
+          Panel as never,
+          {
+            value,
+            onValueChange: () => undefined,
+            onChosen: () => undefined,
+            fallbackId: 'runtime',
+            labelId: 'runtime-label',
+            fallbackPlaceholder: 'e.g. claude-default',
+            noAccounts: null,
+          } as never,
+        );
+      const mounted = await mount(view('claude-default'));
+      await settle();
+      expect(mounted.container.querySelector('[data-account-left-out]')).toBeNull();
+      await mounted.render(view('claude-two'));
+      await settle(10);
+      expect(mounted.container.querySelector('[data-account-left-out]')?.textContent).toContain(
+        'ANTHROPIC_BASE_URL of this profile is not used',
+      );
+      await mounted.unmount();
+    } finally {
+      await host.stop();
+    }
+  });
 });
