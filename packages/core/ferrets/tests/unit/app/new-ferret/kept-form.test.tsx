@@ -500,6 +500,24 @@ describe('a reload in the middle of a start', () => {
   });
 });
 
+describe('the task a form was opened for', () => {
+  it('goes with the start, stands again after a reload, and never sticks to a form opened anew', () => {
+    const task = { id: 'F3', title: 'Bird Search' };
+    const opened = openForm(HERE, { entry: 'e1', folder: '/work/garden' }, 'Take over task &F3.', task);
+    const draft = { ...opened.draft, runtime: 'claude-a' };
+    const attempt = startAttemptFor(draft);
+    expect(JSON.parse(attempt.payload)).toMatchObject({ card: 'F3', folder: '/work/garden' });
+
+    const { prompt, title, folder, folderExact: _exact, ...chosen } = draft;
+    const link = { entry: 'e1', folder: '/work/garden' };
+    keepForm(HERE, { id: 'a', prompt, title, folder, chosen, attempt, link });
+    const again = openForm(HERE, link);
+    expect(again.draft.task).toEqual(task);
+    expect(startAttemptFor(again.draft, again.attempt).requestId).toBe(attempt.requestId);
+    expect(openForm(HERE, { entry: 'e2', folder: '/work/garden' }).draft.task).toBeUndefined();
+  });
+});
+
 describe('the kept forms of a machine', () => {
   it('are a few, the newest first, and go one by one or all with the machine', () => {
     for (let at = 0; at < 12; at += 1) keepForm(HERE, form(`f${at}`, `words ${at}`));
