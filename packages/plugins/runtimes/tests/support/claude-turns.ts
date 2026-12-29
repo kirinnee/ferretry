@@ -44,12 +44,11 @@ await mkdir(folder, { recursive: true });
 
 const messages: string[] = [];
 const background = new Set<string>();
-let entries = 0;
 let last: string | null = null;
 
 async function record(role: 'user' | 'assistant', content: readonly unknown[]): Promise<void> {
-  entries += 1;
-  const uuid = `${role}-${String(entries)}-${session}`;
+  // New at every start too, as Claude's are: a record whose uuid came before proves nothing about a later message.
+  const uuid = crypto.randomUUID();
   const message = { role, content, ...(role === 'assistant' ? { stop_reason: 'end_turn' } : {}) };
   const row = { type: role, uuid, parentUuid: last, sessionId: session, timestamp: new Date().toISOString(), message };
   last = uuid;
