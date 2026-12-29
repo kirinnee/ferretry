@@ -37,6 +37,7 @@ import {
   removeVoiceEngine,
   type VoiceEngineClient,
 } from './voice-engine-api.ts';
+import { WAITS_FOR_MEMORY } from './install-words.ts';
 import { useInstallPoll } from './use-install-poll.ts';
 import { useEngineFileWatch } from './use-engine-file-watch.ts';
 import { NO_ANSWER_WORDS, TalkPointer, VOICE_READ_WAIT_MS, VoiceModeUnread } from './voice-mode-unread.tsx';
@@ -182,7 +183,9 @@ function VoiceModePanel({
                 <div className="h-full bg-accent" style={{ width: `${percent}%` }} />
               </div>
               <p className="fy-vs-note" role="status">
-                Downloading to {view.machine}: {megabytes(view.doneBytes)} of {megabytes(view.sizeBytes)}.
+                {view.waiting === true
+                  ? WAITS_FOR_MEMORY
+                  : `Downloading to ${view.machine}: ${megabytes(view.doneBytes)} of ${megabytes(view.sizeBytes)}.`}
               </p>
             </>
           )}

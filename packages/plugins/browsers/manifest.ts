@@ -796,6 +796,13 @@ export default definePlugin({
     config: [
       defineConfig({
         file: 'browsers.yaml',
+        names: {
+          mode: 'How the ferrets’ browser runs',
+          maxRunning: 'Browsers at once',
+          engine: 'Which browser is used',
+          stealth: 'Stealth',
+          'captcha.apiKey': 'Key of the captcha solver',
+        },
         schema: BrowsersConfigSchema,
         axis: 'configure',
         loosens: browsersLoosens,

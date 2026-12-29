@@ -1,4 +1,4 @@
-import { type AgentControlKind, type AgentControlReader } from '@ferretry/kernel/contract';
+import type { AgentControlKind, AgentControlReader } from '@ferretry/kernel/contract';
 import type { AgentControl, FerretId } from '../../../contract/index.ts';
 
 /** Which switch of "What agents may control" answers each kind (today's `FIELD`, copied). */
@@ -18,6 +18,21 @@ export const SWITCH_OF_KIND: Readonly<Record<AgentControlKind, keyof AgentContro
 export function agentControlReader(
   agentControl: (ferret: FerretId) => Promise<AgentControl>,
   callsignOf: (ferret: FerretId) => string | undefined = () => undefined,
+  stateOf?: (ferret: FerretId) => string | undefined,
+  owedReturn: (ferret: FerretId) => boolean = () => false,
 ): AgentControlReader {
-  return { allows: async (ferret, kind) => (await agentControl(ferret))[SWITCH_OF_KIND[kind]] === true, callsignOf };
+  return {
+    allows: async (ferret, kind) => (await agentControl(ferret))[SWITCH_OF_KIND[kind]] === true,
+    callsignOf,
+    ...(stateOf === undefined
+      ? {}
+      : {
+          standingOf: ferret => {
+            const state = stateOf(ferret);
+            if (state === undefined) return 'gone';
+            if (state !== 'stopped') return 'here';
+            return owedReturn(ferret) ? 'away' : 'ended';
+          },
+        }),
+  };
 }

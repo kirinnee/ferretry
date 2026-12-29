@@ -44,6 +44,12 @@ export interface DoctorFinding {
 }
 export const DoctorChecks = defineHook('doctor.checks', { mode: 'contribute', item: z.custom<DoctorCheck>() });
 
+/** Who measured the memory this computer's ferrets may use (Terminals): the shares and defaults of `limits.yaml` are counted from it. */
+export interface MemoryBudget {
+  bytes(): Promise<number | undefined>;
+}
+export const MemoryBudgets = defineHook('memory.budget', { mode: 'contribute', item: z.custom<MemoryBudget>() });
+
 /** A plugin turned on or off, or the daemon restarted on a new build (§9.6). A core event. */
 export const PluginsChanged = defineEvent('kernel.plugins-changed', z.strictObject({ generation: z.number().int() }));
 
@@ -63,6 +69,12 @@ export const ConfigChanged = defineEvent(
     state: z.enum(['absent', 'valid', 'invalid', 'held']),
     etag: z.string().min(1).max(128),
   }),
+);
+
+/** What ferrets asked to have turned on or off moved (`GET /v1/config/asks`): how many wait. No name, no reason. */
+export const FerretAsksChanged = defineEvent(
+  'kernel.ferret-asks-changed',
+  z.strictObject({ open: z.number().int().min(0).max(1000) }),
 );
 
 /**

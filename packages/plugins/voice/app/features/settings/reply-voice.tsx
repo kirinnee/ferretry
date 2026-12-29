@@ -29,6 +29,8 @@ import {
   removeReplyVoice,
   type VoiceEngineClient,
 } from './voice-engine-api.ts';
+import { useAnywayChoice } from '../../hooks/use-anyway-voice.ts';
+import { WAITS_FOR_MEMORY } from './install-words.ts';
 import { AskBeforeRemove } from './ask-before-remove.tsx';
 import { replyMemory } from './memory-line.ts';
 import { switchLabel } from './switch-label.ts';
@@ -263,7 +265,7 @@ export function HearIt({
     };
     handle.current = openVoiceStream(
       client,
-      { t: 'start', v: 2, codec: 'opus', class: testClassOf(), purpose: 'test', reply: 'machine' },
+      { t: 'start', v: 2, codec: 'opus', class: testClassOf(), purpose: 'test', reply: 'machine_anyway' },
       createMic(),
       {
         onSnapshot: () => undefined,
@@ -388,6 +390,26 @@ export function HearIt({
   );
 }
 
+/** The computer was measured too slow to speak without gaps: who reads the calls then, and the person's own choice about it. */
+function TooSlow({ machine }: { readonly machine: string }) {
+  const choice = useAnywayChoice(useOptionalVoiceClient());
+  return (
+    <>
+      <p className="fy-vs-note" data-tone="warn" data-voice-reply-too-slow={choice?.on === true ? 'anyway' : 'device'}>
+        <AlertTriangle size={14} aria-hidden="true" className="mr-1 inline align-text-bottom" />
+        {choice?.on === true
+          ? `${machine} is too slow to read aloud without gaps. You chose its voice anyway.`
+          : `${machine} is too slow to read aloud without gaps, so this device's own voice reads your calls. It is measured again from time to time.`}
+      </p>
+      {choice === undefined ? null : (
+        <button type="button" className="kt-btn" data-voice-reply-anyway="" onClick={() => choice.set(!choice.on)}>
+          {choice.on ? "Use this device's voice" : `Use ${machine}'s voice anyway`}
+        </button>
+      )}
+    </>
+  );
+}
+
 export interface ReplyVoiceRowProps {
   readonly state: ReplyVoiceState;
   /** The reply voice the machine speaks with: while it is ElevenLabs, Hear it belongs to that row and is not offered here. */
@@ -476,7 +498,9 @@ export function ReplyVoiceRow({ state, speechReady, hear, provider = 'kokoro' }:
               <div className="h-full bg-accent" style={{ width: `${percent}%` }} />
             </div>
             <p className="fy-vs-note" role="status">
-              Downloading to {view.machine}: {megabytes(view.doneBytes)} of {megabytes(view.sizeBytes)}.
+              {view.waiting === true
+                ? WAITS_FOR_MEMORY
+                : `Downloading to ${view.machine}: ${megabytes(view.doneBytes)} of ${megabytes(view.sizeBytes)}.`}
             </p>
           </>
         )}
@@ -485,7 +509,9 @@ export function ReplyVoiceRow({ state, speechReady, hear, provider = 'kokoro' }:
             Installed on {view.machine}.
           </p>
         )}
-        {view.state === 'ready' && view.runtime !== undefined && (
+        {view.state === 'ready' && view.tooSlow === true && provider === 'kokoro' && <TooSlow machine={view.machine} />}
+        {/* "Fast voice." names the engine, and would contradict the line above on a machine too slow for it. */}
+        {view.state === 'ready' && view.runtime !== undefined && !(view.tooSlow && view.runtime.kind === 'native') && (
           <p className="fy-vs-note" data-voice-runtime={view.runtime.kind}>
             {view.runtime.sentence}
           </p>

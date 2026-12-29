@@ -137,6 +137,32 @@ describe('tmux pane queue', () => {
     should(pane.queued).be.true();
   });
 
+  it('should ask the caller’s last step once, right before the first key, and type nothing when it refuses', async () => {
+    const pane = new BusyPane(true);
+    const { subject } = queue(pane);
+    const refused = async () => {
+      throw new Error('not any more');
+    };
+    const failure = await subject.queue(SESSION, 'an old message', undefined, refused).catch((error: unknown) => error);
+    should((failure as Error).message).equal('not any more');
+    should(pane.composer).equal('');
+    should(pane.keysSent()).deepEqual([]);
+
+    const seen: string[] = [];
+    const allowed = async () => void seen.push(pane.composer);
+    should(await subject.queue(SESSION, 'an old message', undefined, allowed)).equal('held');
+    should(seen).deepEqual(['']);
+
+    // A composer that holds a person's words is refused before that step: nothing was begun.
+    pane.composer = 'my draft';
+    pane.queued = false;
+    const occupied = await subject
+      .queue(SESSION, 'an old message', undefined, allowed)
+      .catch((error: unknown) => error);
+    should((occupied as Error).name).equal('ComposerOccupiedError');
+    should(seen).have.length(1);
+  });
+
   it('should press nothing while an open slash menu would run another command than the one written', async () => {
     // Enter RUNS THE LIT ROW of the menu: a half-typed "/cl" with /clear lit would run /clear.
     const pane = new BusyPane(true);

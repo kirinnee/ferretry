@@ -95,3 +95,39 @@ test('empty values and empty split parts never turn an absent credential into a 
     }
   }
 });
+
+test('each kind of line break in a stored value is found in a file', async () => {
+  const cases: readonly (readonly [string, string, boolean])[] = [
+    // value, file, found
+    ['fixture-first\nfixture-second', 'xx fixture-first\r\nfixture-second yy', true],
+    ['fixture-first\r\nfixture-second', 'xx fixture-first\nfixture-second yy', true],
+    ['fixture-first\r\nfixture-second', 'xx fixture-first\r\r\nfixture-second yy', true],
+    ['fixture-first\nfixture-second\n', 'fixture-first\nfixture-second', true],
+    ['fixture-first\nfixture-second\r\n', 'fixture-first\nfixture-second', true],
+    ['fixture-first\nfixture-second\r', 'fixture-first\nfixture-second', true],
+    ['fixture-first\nfixture-second\r', 'fixture-first\nfixture-second\r', true],
+    ['fixture-first\nfixture-second', 'fixture-first fixture-second', false],
+    ['fixture-first\nfixture-second\r', 'fixture-first\nfixture-seco', false],
+  ];
+  for (const [value, file, found] of cases) {
+    const redaction = new VaultRedaction({ values: async () => new Map([['FIXTURE', value]]) });
+    for (const bigEndian of [false, true]) {
+      const bytes = Buffer.from(file, 'utf16le');
+      if (bigEndian) bytes.swap16();
+      expect(await redaction.read(scope => scope.holdsEncodedValue?.(bytes, 8)), JSON.stringify([value, file])).toBe(
+        found,
+      );
+    }
+    const utf8 = Buffer.from(file, 'utf8');
+    expect(await redaction.read(scope => scope.holdsEncodedValue?.(utf8, 8)), JSON.stringify([value, file])).toBe(
+      found,
+    );
+  }
+  // The last input of a regular expression is not the value.
+  /(?:)/u.exec('');
+  const redaction = new VaultRedaction({
+    values: async () => new Map([['FIXTURE', 'fixture-first\r\nfixture-second\r\n']]),
+  });
+  await redaction.read(scope => scope.holdsEncodedValue?.(Buffer.from('fixture-first\nfixture-second'), 8));
+  expect(RegExp.input.includes('fixture-first')).toBe(false);
+});

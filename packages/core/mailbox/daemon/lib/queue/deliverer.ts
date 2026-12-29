@@ -11,7 +11,7 @@ import {
   reasonForWaiting,
 } from '../../../contract/index.ts';
 import type { QueueEvent } from '../../../contract/index.ts';
-import { deliveryOrder, planDelivery, promotedToUrgent } from '../../../contract/index.ts';
+import { deliveryOrder, planDelivery, promotedToUrgent, TERMINAL_SEND_STATUSES } from '../../../contract/index.ts';
 import type { SessionQueueStore } from '../../../contract/index.ts';
 import { defaultQueueCoalesceSettings, type QueueCoalesceSettings } from '../../../contract/index.ts';
 
@@ -62,6 +62,8 @@ export interface QueueTransport {
   handOver(id: SessionId, delivery: QueueDelivery): Promise<HandOver>;
   /** Where a message handed over before now stands, per the send ledger; `undefined` when it never got there. */
   fate(id: SessionId, messageId: string): Promise<SendFate | undefined>;
+  /** Whether the ledger holds this message as one NOTHING was ever typed for: it cannot have arrived. */
+  neverTyped(id: SessionId, messageId: string): Promise<boolean>;
   /**
    * The composer holds text: finishes it when it is a send of this session's own left unsubmitted — one
    * verified, counted Enter — and says whose it is (`OwnDraft`).
@@ -294,22 +296,34 @@ export class QueueDeliverer {
   /** Brings every message already handed over up to what the send ledger proves. */
   private async settle(id: SessionId): Promise<void> {
     let stalled = false;
+    let stopped: boolean | undefined;
     const now = Date.parse(this.ports.clock.now());
     for (const message of await this.messages(id)) {
       if (message.state !== 'typing' && message.state !== 'delivered' && message.state !== 'unconfirmed') continue;
       // A member of a combined turn is proven by the ONE ledger record the turn was sent under.
-      const fate = await this.ports.transport.fate(id, message.deliveredAs ?? message.id);
+      const sentAs = message.deliveredAs ?? message.id;
+      const fate = await this.ports.transport.fate(id, sentAs);
       for (const move of movesFrom(message, fate))
         await this.move(id, message.id, move.state, forPerson(message, fate, move.failure));
-      if (
-        message.state === 'typing' &&
-        fate === 'accepted' &&
-        now - Date.parse(message.stateAt) >= this.settings.recheckMs
-      )
-        stalled = true;
+      if (message.state !== 'typing' || fate !== 'accepted') continue;
+      stopped ??= await this.hasStopped(id);
+      // The terminal it was typed into is gone, so it holds nobody any more: it may have arrived, and its proof can still come.
+      // The ledger's row is left as it is: whether it is typed again stays the tracker's alone.
+      // One nothing was typed for did NOT arrive: the tracker's next look fails it, and its sender is told to send it again.
+      if (stopped) {
+        if (!(await this.ports.transport.neverTyped(id, sentAs))) await this.move(id, message.id, 'unconfirmed');
+      } else if (now - Date.parse(message.stateAt) >= this.settings.recheckMs) stalled = true;
     }
     if (stalled) this.recheck(id, now);
     else this.rechecked.delete(id);
+  }
+
+  /** Whether the session has really ended (a stop nobody could confirm has not). One that cannot be read has not either. */
+  private async hasStopped(id: SessionId): Promise<boolean> {
+    return await this.ports.view(id).then(
+      view => TERMINAL_SEND_STATUSES.has(view.target.status),
+      () => false,
+    );
   }
 
   /**

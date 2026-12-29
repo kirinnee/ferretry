@@ -40,10 +40,6 @@ const ENDED_KEY_PREFIX = 'logins.login-ended:';
 /** Only the Requests of this machine that are open. */
 const SIGN_IN_LIST_QUERY = { state: 'open', in: 'machine', requests: 'only', limit: '200' } as const;
 
-/** A login's own ferret waits (so it comes first); "ends soon" can wait a little. */
-const ENDED_RANK = 0.8;
-const SOON_RANK = 1;
-
 const RowSchema = z.looseObject({
   id: z.string().regex(/^A[1-9][0-9]*$/u),
   title: z.string().optional(),
@@ -159,7 +155,6 @@ export function loginSignInKind(client: KindClient, open: (login: string | undef
               pending: true,
               // Words and one button that opens a page: no field, no value, no code, so it may stand whole in a chat and on an item too.
               anywhere: true,
-              rank: SOON_RANK,
               raisedAt: each.row.at,
               version: 'unread',
               title: each.row.title ?? 'Sign-in request',
@@ -186,7 +181,6 @@ export function loginSignInKind(client: KindClient, open: (login: string | undef
             // Words and one button that opens a page: no field, no value, no code, so it may stand whole in a chat and on an item too.
             anywhere: true,
             ...(card.kind === 'ended' ? { raisedAsNotice: true as const } : {}),
-            rank: card.kind === 'ended' ? ENDED_RANK : SOON_RANK,
             raisedAt: row.at,
             version: String(whole.version),
             title: whole.title,

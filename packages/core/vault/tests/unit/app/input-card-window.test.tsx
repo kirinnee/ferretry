@@ -187,6 +187,31 @@ describe('a card that takes a value, in the window', () => {
     expect(card.sent()).toBe(1);
   });
 
+  it.each([
+    ['one value', () => pageRequest()],
+    ['a login', () => login()],
+  ])(
+    '%s: Send that was off because the machine still looks at the field begins anew when it comes free, typed or not',
+    async (_name, asked) => {
+      const card = await opened({ ...asked(), observedDigest: undefined } as InputRequest);
+      const boxes = [...card.root.querySelectorAll<HTMLInputElement>('main input:not([type="checkbox"])')];
+      for (const box of boxes) await typeInto(box, 'roses');
+      await still();
+      await still();
+      expect(card.send().disabled).toBe(true);
+      expect(card.send().hasAttribute('data-waits-for-typing')).toBe(false);
+      await card.again(asked());
+      expect(card.send().disabled).toBe(false);
+      await press(card.box(boxes.length - 1), 'Enter');
+      await settle();
+      expect(card.sent()).toBe(0);
+      await still();
+      await press(card.box(boxes.length - 1), 'Enter');
+      await settle();
+      expect(card.sent()).toBe(1);
+    },
+  );
+
   it('a value that is pasted and sent at once goes, once the card stood there', async () => {
     const card = await opened(terminalRequest());
     await still();

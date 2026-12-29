@@ -128,7 +128,7 @@ describe('board manifest', () => {
       'board.work-dispatch',
       'board.loop-now',
     ]);
-    expect(Object.keys(manifest.uses ?? {})).toEqual(['projects', 'conversation', 'usage', 'runtimes']);
+    expect(Object.keys(manifest.uses ?? {})).toEqual(['projects', 'conversation', 'usage', 'runtimes', 'places']);
   });
   test('a wish made and triaged in one step is audited as any act on a task', () => {
     const audit = manifest.actions.routes.find(route => route.key === 'POST /v1/board/triage')?.audit;

@@ -390,6 +390,11 @@ export interface AgentControlReader {
    * by its id. Absent on a reader that cannot say (a stand-in): the sentence then names the id with no link.
    */
   callsignOf?(ferret: FerretId): string | undefined;
+  /**
+   * Whether the ferret is still there: `away` (its terminal is gone, after a restart of the computer for one, and it is owed its return),
+   * `ended` (stopped, its record kept), `gone` (no live record: archived or deleted). What a ferret asked of the owner leaves with it. Absent on a reader that cannot say: nothing leaves for this reason.
+   */
+  standingOf?(ferret: FerretId): 'here' | 'away' | 'ended' | 'gone';
 }
 
 export const AgentControlPort = defineBoundPort<AgentControlReader>('agent-control', 'ferrets');

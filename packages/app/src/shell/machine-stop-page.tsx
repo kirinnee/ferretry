@@ -61,7 +61,7 @@ interface StopPageProps {
 }
 
 /**
- * Begins anew when the machine or its stop changes. The page asks the machine's update door once, when it is first drawn; one that stood
+ * Begins anew when the machine or its stop changes. The page takes the machine's update door when it is first drawn; one that stood
  * there before the machine had answered would keep "no door" and show a command where the button belongs. It is kept HERE, because both
  * the page and the sheet of an item draw it.
  */
@@ -84,7 +84,8 @@ function StopPage({ daemon, facts, site = browserAppSite, write = browserClipboa
     watch.current = watching;
     return () => watching.stop();
   }, [waits, site]);
-  // The machine's own door is asked once per page: the one route that answers across builds.
+  // The machine's own door, the one route that answers across builds. It is asked again while the page is in sight: the machine may be updated from
+  // another device, and then this page goes too, by the same fresh load as after its own press.
   const [calls] = useState((): UpdateDoorCalls | undefined => {
     const connection = daemon === undefined || !mayBeBehind(facts) ? undefined : runtime.connection(daemon);
     return connection?.kind === 'connected' ? connection.client.forPackage('updates') : undefined;

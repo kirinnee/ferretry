@@ -48,9 +48,6 @@ const REPO_FILES_KEY_PREFIX = 'mcp.repo-files:';
 /** Only the Requests of this machine that are open; rows are read by what they say, never by their words. */
 const SIGN_IN_LIST_QUERY = { state: 'open', in: 'machine', requests: 'only', limit: '200' } as const;
 
-/** After a code and the grants: a tool is gone until it is signed in, but nothing waits on a clock. */
-const SIGN_IN_RANK = 1;
-
 const RowSchema = z.looseObject({
   id: z.string().regex(/^A[1-9][0-9]*$/u),
   title: z.string().optional(),
@@ -179,7 +176,6 @@ export function mcpSignInKind(
               pending: true,
               // Words and one button that opens a page: no field, no value, no code, so it may stand whole in a chat and on an item too.
               anywhere: true,
-              rank: SIGN_IN_RANK,
               raisedAt: each.row.at,
               version: 'unread',
               title: each.row.title ?? 'Sign-in request',
@@ -204,7 +200,6 @@ export function mcpSignInKind(
               ask: row.id,
               pending: true,
               // Not `anywhere`: it sends the person to the item and approves nothing, since a yes is given over the files read in full, so it stands in no chat and on no item.
-              rank: SIGN_IN_RANK,
               raisedAt: row.at,
               version: String(whole.version),
               title: whole.title,
@@ -229,7 +224,6 @@ export function mcpSignInKind(
             pending: true,
             // Words and one button that opens a page: no field, no value, no code, so it may stand whole in a chat and on an item too.
             anywhere: true,
-            rank: SIGN_IN_RANK,
             raisedAt: row.at,
             version: String(whole.version),
             title: whole.title,

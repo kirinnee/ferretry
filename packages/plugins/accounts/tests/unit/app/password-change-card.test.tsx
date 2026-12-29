@@ -86,14 +86,14 @@ const query = (root: Element, selector: string) => root.querySelector<HTMLElemen
 const answers = (world: ReturnType<typeof rig>) => world.calls.filter(each => each.route.endsWith('/answer'));
 
 describe('the password change kind', () => {
-  it("lists the daemon's requests quietly, ranked with a grant, and follows ask changes", async () => {
+  it("lists the daemon's requests quietly, and follows ask changes", async () => {
     const world = rig([change()]);
     const kind = passwordChangeKind(world.client);
     const cards = await kind.list();
     expect(cards.map(each => [each.ask, each.title, each.pending, each.raisedAt])).toEqual([
       ['A7', 'Change a password', true, AT],
     ]);
-    expect(cards.every(each => each.rank > 0 && each.rank < 1 && each.key === each.ask)).toBe(true);
+    expect(cards.every(each => each.runsOutAt === undefined && each.key === each.ask)).toBe(true);
     expect(world.calls.every(each => each.quiet)).toBe(true);
     let heard = 0;
     const off = kind.subscribe?.(() => {

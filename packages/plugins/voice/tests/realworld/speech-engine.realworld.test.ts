@@ -44,9 +44,6 @@ class MemoryFiles implements EnginePathsPort {
   async put(file: EngineFile, chunks: AsyncIterable<Uint8Array>) {
     await putHeld(this.held, file, chunks);
   }
-  async write(file: { role: string }, bytes: Uint8Array) {
-    this.held.set(file.role, bytes);
-  }
   async remove(file: { role: string }) {
     this.held.delete(file.role);
   }

@@ -759,6 +759,7 @@ export class TmuxRunner implements Runner {
         pane.session,
         text,
         options?.sendNow,
+        options?.beforeWrite,
       );
     } catch (error) {
       throw typedNotLost(error, pane.written());

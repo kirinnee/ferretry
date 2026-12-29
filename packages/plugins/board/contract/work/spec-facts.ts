@@ -15,6 +15,7 @@
 import type { ApprovalInput, Autonomy, DecisionSource, Idea } from './approval.ts';
 import { DECISION_SOURCES } from './approval.ts';
 import type { RiskTag, WorkKind } from './kinds.ts';
+import { addedIn } from './plan-added.ts';
 import {
   indentOf,
   specFirstSectionWords,
@@ -176,11 +177,14 @@ const sourceOf = (words: string): DecisionSource => {
 
 /**
  * The `Decisions` rows, each in its words and with its mark: a list item is a row (its own lines decide its mark), a paragraph line is
- * a row too, and a row with no recognisable mark is `new` (not traceable to anyone).
+ * a row too, and a row with no recognisable mark is `new` (not traceable to anyone). A decision another plugin added (`plan-added.ts`) is one more.
  */
 const decisionRows = (markdown: string): readonly { readonly words: string; readonly source: DecisionSource }[] => {
+  const added = addedIn(markdown).flatMap(line =>
+    line.decision === true ? [{ words: line.text, source: 'new' as const }] : [],
+  );
   const read = specSectionGroups(markdown, 'Decisions');
-  if (read === undefined) return [];
+  if (read === undefined) return added;
   return [
     ...read.groups
       .filter(group => !saysNoDecision(group.text))
@@ -189,6 +193,7 @@ const decisionRows = (markdown: string): readonly { readonly words: string; read
         source: group.lines.some(line => NEW_MARK.test(line)) ? ('new' as const) : sourceOf(group.text),
       })),
     ...read.prose.filter(line => !saysNoDecision(line)).map(line => ({ words: line, source: sourceOf(line) })),
+    ...added,
   ];
 };
 

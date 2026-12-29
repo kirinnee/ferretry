@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  askedAtOnce,
   SignInCardSchema,
   SignInOriginSchema,
   SignInPageStepSchema,
@@ -128,5 +129,80 @@ describe('what crosses the seam', () => {
     expect(SignInCardSchema.safeParse(card).success).toBe(true);
     const typed = { ...card, steps: [{ origin: START, kind: 'password', state: 'now', value: 'x' }] };
     expect(SignInCardSchema.safeParse(typed).success).toBe(false);
+  });
+});
+
+describe('the boxes of a known way, all asked at once', () => {
+  const ID = 'https://id.example.net';
+
+  test('each box names the address of its own step, in the order of the way', () => {
+    expect(
+      askedAtOnce([
+        { origin: START, kind: 'username' },
+        { origin: ID, kind: 'password' },
+        { origin: ID, kind: 'code', codeFrom: 'app' },
+      ]),
+    ).toEqual([
+      { role: 'username', origin: START },
+      { role: 'password', origin: ID },
+      { role: 'code', origin: ID },
+    ]);
+  });
+
+  for (const codeFrom of ['email', 'sms', undefined] as const)
+    test(`a code ${codeFrom ?? 'nobody said the source of'} is asked when its page is there, not before`, () => {
+      const code = { origin: START, kind: 'code', ...(codeFrom === undefined ? {} : { codeFrom }) } as const;
+      expect(askedAtOnce([{ origin: START, kind: 'login' }, code])?.map(each => each.role)).toEqual([
+        'username',
+        'password',
+      ]);
+    });
+
+  for (const kind of ['person', 'phone'] as const)
+    test(`nothing after a step done by hand (${kind}) is asked at once: what is held is let go there`, () => {
+      const byHand = { origin: START, kind };
+      const username = { origin: START, kind: 'username' } as const;
+      const password = { origin: START, kind: 'password' } as const;
+      const code = { origin: START, kind: 'code', codeFrom: 'app' } as const;
+      expect(askedAtOnce([username, byHand, password])).toBeUndefined();
+      expect(askedAtOnce([username, password, byHand, code])?.map(each => each.role)).toEqual(['username', 'password']);
+      expect(askedAtOnce([username, password, byHand, password])).toBeUndefined();
+    });
+
+  test('a value asked for twice, and a single box, are asked step by step', () => {
+    const password = { origin: START, kind: 'password' } as const;
+    expect(askedAtOnce([{ origin: START, kind: 'login' }, password])).toBeUndefined();
+    expect(askedAtOnce([password])).toBeUndefined();
+    expect(askedAtOnce([])).toBeUndefined();
+  });
+});
+
+describe('what a request says when a save or a saved account did not work', () => {
+  const step = { origin: START, kind: 'login', state: 'now' };
+  test('a save that failed is said on the open request, and only as true', () => {
+    const save = {
+      uses: [{ role: 'password', origin: START }],
+      name: 'Example',
+      askCodeFrom: false,
+      until: '2026-12-29T00:00:00.000Z',
+    };
+    expect(SignInSaveOfferSchema.safeParse({ ...save, failed: true }).success).toBe(true);
+    expect(SignInSaveOfferSchema.safeParse({ ...save, failed: false }).success).toBe(false);
+  });
+  test('a step says why it is typed by hand after a press on a saved account', () => {
+    const card = (problem: string) => ({ start: START, mode: 'steps', phase: 'ask', steps: [{ ...step, problem }] });
+    for (const problem of ['refused', 'too_old', 'saved_unusable'])
+      expect(SignInCardSchema.safeParse(card(problem)).success).toBe(true);
+    expect(SignInCardSchema.safeParse(card('other')).success).toBe(false);
+  });
+});
+
+describe('a saved account on the request', () => {
+  const card = { start: START, mode: 'all', phase: 'ask', steps: [{ origin: START, kind: 'login', state: 'now' }] };
+  const saved = { entry: 'EXAMPLE', label: 'Example', username: 'sam@example.com', makesCode: false };
+
+  test('it is named, and nothing else of it stands there', () => {
+    expect(SignInCardSchema.safeParse({ ...card, saved }).success).toBe(true);
+    expect(SignInCardSchema.safeParse({ ...card, saved: { ...saved, password: 'x' } }).success).toBe(false);
   });
 });

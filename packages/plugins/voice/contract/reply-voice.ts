@@ -38,12 +38,16 @@ export const ReplyVoiceViewSchema = z.strictObject({
   doneBytes: z.number().int().nonnegative(),
   /** Whether the voice is in memory now. It is unloaded after ten idle minutes, or one minute after the last call. */
   loaded: z.boolean(),
+  /** As the engine view's. */
+  waiting: z.boolean().optional(),
   failure: VoiceFailureSchema.optional(),
   selfTest: ReplyVoiceSelfTestSchema.optional(),
   /** Which engine runs the voice; present once it is installed. */
   runtime: VoiceRuntimeSchema.optional(),
   /** Only when it is slower than the speed asked for: the highest speed this computer makes speech at without holes, and speaks at now. */
   keepsUpTo: z.number().min(1).max(REPLY_SPEED_MAX).optional(),
+  /** Measured: this machine makes the voice slower than it is heard, so a device's own voice reads a whole call instead (`daemon/lib/reply/pace.ts`). */
+  tooSlow: z.literal(true).optional(),
 });
 export type ReplyVoiceView = z.infer<typeof ReplyVoiceViewSchema>;
 
@@ -69,9 +73,10 @@ export interface ReplyVoiceApi {
   remove(): Promise<ReplyVoiceView>;
   /**
    * Loads the voice into memory now, so the first line a person hears is not what pays for the load. `early`: a call is only opening
-   * and nobody waits for it, so it is refused (`not_ready`) while an Install runs.
+   * and nobody waits for it, so it is refused (`not_ready`) while an Install runs. A machine measured too slow refuses (`too_slow`)
+   * unless the person wants its voice `anyway`; when that measure is old it is made again first, with a line nobody hears.
    */
-  warm(when?: { readonly early: true }): Promise<void>;
+  warm(when?: { readonly early: true } | { readonly anyway: true }): Promise<void>;
   /** One short piece of text (a sentence or a clause) as sound. Loads the voice first if it is not in memory. */
   speak(text: string): Promise<ReplySpeech>;
 }
