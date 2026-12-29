@@ -37,6 +37,7 @@ export default {
     });
     const fleetUseGranted = (): boolean => gate.policy()?.grants.fleet.use === true;
     const log: VoiceStreamDeps['log'] = { info: (message, fields) => streamLog.info(message, fields) };
+    const pressed = (): void => built(f.late.room, 'room keeper').pressed();
     f.late.stream = { registry, send, resolveFerret, fleetUseGranted, log };
     // The sound codec of each stream (Opus, WebAssembly) is a channel of the voice host: a stream's sound is never decoded here.
     const codecs: CodecPort = {
@@ -47,6 +48,7 @@ export default {
         engine: built(f.late.engine, 'speech engine'),
         reply: built(f.late.replyVoice, 'reply voice'),
         log,
+        pressed,
         stay,
       }),
       sockets: {
@@ -63,6 +65,7 @@ export default {
           clock: kernel.clock,
           cpus: () => kernel.hostFacts.cpus,
           registry,
+          pressed,
           send,
           terms: ferretId => contextFeed.terms(ferretId),
           shortWords: {

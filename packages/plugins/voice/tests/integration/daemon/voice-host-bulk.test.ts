@@ -158,13 +158,112 @@ describe('an open download keeps the host alive (M3)', () => {
     await host.terminate();
   }, 60_000);
 
+  test('a call right behind that proof, with the download still open, waits for the program to go; beside an open engine it does not', async () => {
+    const { host, openEngine, download, release } = stalledBeside();
+    const [proof, other] = [await openEngine(), await openEngine()];
+    const pid = spawns.pids.at(-1) ?? 0;
+    const done = download();
+    await proof.terminate('tested');
+    await host.settled();
+    await other.terminate('tested');
+    let free = false;
+    const settled = host.settled().then(() => (free = true));
+    await Bun.sleep(50);
+    expect([free, alive(pid)]).toEqual([false, true]);
+    release();
+    await done;
+    await settled;
+    expect(alive(pid)).toBe(false);
+    await openEngine();
+    expect(spawns.pids.at(-1)).not.toBe(pid);
+    await host.terminate();
+  }, 60_000);
+
+  test('a call opens its sound codec first: that waits too, so the used host is not kept by it, and codec and models share a new one', async () => {
+    const { host, openEngine, download, release } = stalledBeside();
+    const proof = await openEngine();
+    const pid = spawns.pids.at(-1) ?? 0;
+    const done = download();
+    await proof.terminate('tested');
+    const models = host.settled();
+    const codec = openEngine();
+    // One that is given up while it waits is never opened, and hears it.
+    const given = host.channel('reply', 'reply voice');
+    const heard: (string | undefined)[] = [];
+    given.onEnd(reason => void heard.push(reason));
+    const asked = given.call({ kind: 'probe' }).catch((error: unknown) => error);
+    await given.terminate();
+    expect(heard).toEqual([undefined]);
+    await expect(given.call({ kind: 'probe' })).rejects.toBeInstanceOf(ChildStopped);
+    await Bun.sleep(50);
+    expect([alive(pid), spawns.pids.at(-1)]).toEqual([true, pid]);
+    release();
+    await done;
+    expect(await models).toEqual({ downloading: false });
+    expect(await asked).toBeInstanceOf(ChildStopped);
+    expect(alive(pid)).toBe(false);
+    await codec;
+    const fresh = spawns.pids.at(-1);
+    expect(fresh).not.toBe(pid);
+    await openEngine();
+    expect(spawns.pids.at(-1)).toBe(fresh);
+    await host.terminate();
+  }, 60_000);
+
+  test('two pages that open a call in that time wait together, and neither opens the used host for the other', async () => {
+    const { host, clock, openEngine, download, release } = stalledBeside();
+    const proof = await openEngine();
+    const pid = spawns.pids.at(-1) ?? 0;
+    const done = download();
+    await proof.terminate('tested');
+    let opened = 0;
+    const one = openEngine().then(() => void (opened += 1));
+    await clock.advance(6_000);
+    const two = openEngine().then(() => void (opened += 1));
+    await clock.advance(3_000);
+    await Bun.sleep(50);
+    expect(opened).toBe(0);
+    // Ten seconds after the FIRST of them, not ten more for the second.
+    await clock.advance(1_500);
+    await Promise.all([one, two]);
+    expect([opened, spawns.pids.at(-1)]).toEqual([2, pid]);
+    release();
+    await done;
+    await host.terminate();
+  }, 60_000);
+
+  test('a download that outlasts that wait is said; the call behind it is not kept waiting for its end', async () => {
+    const { host, clock, openEngine, download, release } = stalledBeside();
+    const proof = await openEngine();
+    const pid = spawns.pids.at(-1) ?? 0;
+    const done = download();
+    await proof.terminate('tested');
+    const asked = host.settled();
+    await clock.advance(10_500);
+    expect(await asked).toEqual({ downloading: true });
+    expect(alive(pid)).toBe(true);
+    // Nobody waits a second time, and the reason stays the download, also once the call has opened something there.
+    const codec = await openEngine();
+    expect(await host.settled()).toEqual({ downloading: true });
+    await codec.terminate('idle');
+    release();
+    await done;
+    expect(await host.settled()).toEqual({ downloading: false });
+    expect(alive(pid)).toBe(false);
+    await host.terminate();
+  }, 60_000);
+
   test('an engine opened during that download keeps the host, and what lets IT go decides', async () => {
     const { host, clock, openEngine, download, release } = stalledBeside();
     const proof = await openEngine();
     const pid = spawns.pids.at(-1) ?? 0;
     const done = download();
     await proof.terminate('tested');
-    const next = await openEngine();
+    // It waits for the used host to go, and works in it only because the download outlasts the wait.
+    const opening = openEngine();
+    await clock.advance(10_500);
+    const next = await opening;
+    expect(spawns.pids.at(-1)).toBe(pid);
     release();
     await done;
     await next.terminate('pick');

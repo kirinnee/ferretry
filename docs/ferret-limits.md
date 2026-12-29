@@ -71,8 +71,8 @@ before its harness ran, while the daemon's own scope probe passed.
 highest): hearing alone 1176 MiB on ARM and 999 on Intel; with speaking and the stop words 1804 and 1700. That is 63 % of voice's edge on 8 GiB. With the voice lock the program itself took 2105 to
 2165 MiB on 4 processors, 2225 to 2291 on 8 and 2178 to 2331 on 32: 80 % of the edge on 8 GiB, 76 % where it is 3. Google's hearing is in none of these numbers.
 
-A computer with 4 GiB hears, and has no room to speak beside it. While voice hears there, about 0.45 GiB is left for ferrets below the soft
-edge.
+On a small computer the voice lock stays out first (up to about 6 GiB), then speaking, and hearing last. A computer with 4 GiB hears, and its replies stay text: hearing asks for 1.3 GB, speaking for 0.8. While voice hears there, about 0.45 GiB is left for
+ferrets below the soft edge; when they need more, voice is ended, not they.
 
 **What is left on 4 GiB is tight.** Of the 2 GiB that ferrets and voice can never take, the two helpers may take 1 GiB each at their own edges. In use
 they hold far less at a time (the Tail host 0.7 GiB with 300 tails); both at their edge at once would leave the daemon nothing of its own.
@@ -94,6 +94,28 @@ daemon once, `docs/design/voice-modes.md` D3 b; changed on 2026-12-28.)
 - **Where there is no fence** (a Mac, a container without a user manager, `enabled: false`) voice starts as any child, and the daemon log
   says why. It is still ended first when memory runs out ([Who is ended first](#who-is-ended-first)), but it has no hard edge there.
 - With `enabled: true` written by the owner on a computer that cannot keep limits, voice does not start and says that sentence, as a ferret does.
+
+**Before each model is loaded** the daemon asks how much room voice has (`PlacementApi.voiceRoom`): the smaller of what is left below voice's own
+edge and below the ferrets' **soft** edge, never the computer's free memory. Old files and file names the kernel can drop count as free, files
+that running programs have mapped do not. A voice program that is still ending is waited for first, and one that is only kept by a
+download after an Install proved itself in it (10 s at most): what it holds is about to be free, and nothing new is
+opened in it meanwhile, not even a sound codec. When a longer download keeps it and
+nothing fits beside it, the call says so: "Voice is still downloading. Try again when the download is done." Without a
+fence it is voice's own cap, and on Linux what the computer (or the container around the daemon) still has. A model that does not fit is
+not started, and the call ends with one sentence: "Voice needs about 1.3 GB and 0.6 GB is free for it. Nothing was started." and what
+a person can do about it. When only the reply voice does not fit, the call goes on as text and one sentence says why. The
+device's own voice never takes over in the middle ([One voice, always](voice/reply-voice.md)); `reply-out.ts` is the one place that says why
+there is no speaking (`reply_voice_no_room`). No ferret is ever stopped for voice.
+
+**While a model is loaded** the daemon looks once a second. It ends voice in order when two looks in a row say that ferrets and voice stand at
+97 % of their soft edge, or, without a fence, that voice holds more than its cap: every open call is told "Voice stopped so that your ferrets can
+go on." and how to start it again. When memory runs out faster than that, the kernel ends voice alone, and the call says
+"Voice ran out of memory and was ended." Either way the page does not open the call again by itself (close code 4413). **The rule is the daemon's, not
+the page's:** after two endings within ten minutes nothing is loaded until somebody presses voice, and a page that opens the same call again
+is no press.
+
+- **GAP:** on a Mac the computer's free memory is not read, so there only the cap holds voice back.
+- **GAP:** what each model needs is a measured number in the code (`voice/daemon/lib/room/room-keeper.ts`), not learned on this computer.
 
 **No CPU quota by default** — a hard quota idles cores the machine has. A weight only matters when the
 machine is busy, which is exactly when it should. An operator can still set one (`cpuPercent`).

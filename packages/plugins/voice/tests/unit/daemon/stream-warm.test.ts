@@ -12,6 +12,7 @@ const rig = (
     readonly speech?: 'ready' | 'not_installed';
     readonly reply?: 'ready' | 'absent';
     readonly fails?: boolean;
+    readonly pressed?: () => void;
   } = {},
 ) => {
   const did: string[] = [];
@@ -33,6 +34,7 @@ const rig = (
       warm: async (when?: { early: true }) => void (await run(when?.early === true ? 'reply' : 'late')),
     },
     log: { info: (message: string, fields: unknown) => logged.push([message, fields]) },
+    pressed: options.pressed,
   } as unknown as WarmDeps;
   const route = warmRoutes(deps)['POST /v1/voice/warm'];
   const press = async () => {
@@ -52,6 +54,13 @@ describe('POST /v1/voice/warm: a call was opened, so the models load before its 
     expect((await r.press()).status).toBe(202);
     expect(r.did.sort()).toEqual(['reply', 'speech']);
     expect(r.logged).toEqual([]);
+  });
+
+  test('is said to be a press before anything loads, so voice that was kept off may try again', async () => {
+    const order: string[] = [];
+    const r = rig({ pressed: () => void order.push(`pressed, ${r.did.length} loaded`) });
+    await r.press();
+    expect(order).toEqual(['pressed, 0 loaded']);
   });
 
   test('presses that come while a load is running ask for no second one', async () => {
