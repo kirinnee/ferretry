@@ -59,7 +59,8 @@ const scene = visualScene({ entry: 'fixtures/due-scene.tsx', from: import.meta.d
 for (const [width, mode] of [[390, 'light'], [390, 'dark'], [1280, 'light']] as const)
   it('due ' + width + mode, () => scene.open({ width, scheme: mode }, async (page, run) => {
     await run.goto('/?due=1&theme=watercolour-' + mode + '&style=paint');
-    await page.waitForSelector('[data-due-ferret]');
+    page.on('console', m => console.log('CONSOLE', m.text().slice(0, 600)));
+    await page.waitForSelector('[data-due-ferret]', { timeout: 8000 }).catch(async () => { console.log('ERRORS', JSON.stringify(run.errors).slice(0, 1500)); console.log('TEXT', (await page.evaluate(() => document.body.innerHTML)).slice(0, 2500)); await run.shot(page, 'fail-' + width + mode); throw new Error('no list'); });
     await settled(page);
     await run.shot(page, 'due-' + width + '-' + mode + '-1');
     await page.getByRole('button', { name: 'Keep Willow' }).click();
