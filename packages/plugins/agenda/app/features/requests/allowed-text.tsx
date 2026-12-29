@@ -2,7 +2,7 @@
  * WHAT A YES LETS THROUGH IS SEEN FIRST, to its last line: the question's own words and every tab that holds what is allowed. One part for the card of a
  * request and for the question's own page, so both hold the same yes for the same reason.
  */
-import { Markdown, ShownWhole, STOOD_STILL } from '@ferretry/app';
+import { leadTo, Markdown, ShownWhole, STOOD_STILL } from '@ferretry/app';
 import { ReadToEnd } from '@ferretry/app/ui';
 import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import type { AskFull } from '../../../contract/index.ts';
@@ -59,7 +59,7 @@ function Words({
   readonly box: RefObject<HTMLDivElement | null>;
 }) {
   return (
-    <div className="flex min-w-0 scroll-mb-6 flex-col gap-2" data-right-question-text="" ref={box}>
+    <div className="flex min-w-0 scroll-mt-32 scroll-mb-6 flex-col gap-2" data-right-question-text="" ref={box}>
       {/* One box per text: a new text is a new box, so it is read again. */}
       <ReadToEnd
         key={text}
@@ -162,7 +162,10 @@ export function useAllowedText(
   const ready = ask !== undefined && tabsRead && seen && whole;
   const [stays, setStays] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const lead = useCallback((): void => box.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' }), []);
+  const lead = useCallback((): void => {
+    const read = box.current?.querySelector('[data-read-to-end]') ?? null;
+    if (read !== null) box.current?.scrollIntoView?.({ block: leadTo(read), behavior: 'smooth' });
+  }, []);
   return {
     seen,
     stays,
