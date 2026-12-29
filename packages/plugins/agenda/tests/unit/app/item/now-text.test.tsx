@@ -5,6 +5,7 @@
 import { afterAll, afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
 import { AgendaRoundRest, roundWords } from '../../../../app/features/agenda/agenda-round.tsx';
+import { MergeCardsHere } from '../../../../app/features/agenda/merge-cards-here.tsx';
 import type { AgendaRound } from '../../../../app/lib/agenda-round.ts';
 import { click, mountShell } from '../../../support/app/agenda-mount.tsx';
 
@@ -37,7 +38,8 @@ const CHOICE = {
   recommended: 'front',
   why: 'Everybody comes in there.',
 };
-const roundOf = (action: unknown): AgendaRound =>
+const SAYS = 'Every door was looked at.\n\nThe last door is the red one.\n\nPick a door.';
+const roundOf = (action: unknown, says = SAYS): AgendaRound =>
   ({
     id: 'A9',
     etag: 'etag-1',
@@ -46,7 +48,7 @@ const roundOf = (action: unknown): AgendaRound =>
     agenda: {
       title: 'Which door?',
       premise: 'A lock without a key',
-      whereWeAre: 'Every door was looked at.\n\nThe last door is the red one.\n\nPick a door.',
+      whereWeAre: says,
       context: '',
       links: { tasks: [], artifacts: [] },
       rounds: [{ action, after: 'I order it.' }],
@@ -58,10 +60,19 @@ const roundOf = (action: unknown): AgendaRound =>
       tabs: [],
     },
   }) as unknown as AgendaRound;
-const draw = async (high: number, action: unknown = CHOICE, more: { readonly allows?: boolean } = {}) => {
+const draw = async (
+  high: number,
+  action: unknown = CHOICE,
+  more: { readonly allows?: boolean } = {},
+  { says, cards = false }: { readonly says?: string; readonly cards?: boolean } = {},
+) => {
   lines = high;
-  const round = roundOf(action);
-  mounted = await mountShell(<AgendaRoundRest id="A9" round={round} words={roundWords(round, undefined)} {...more} />);
+  const round = roundOf(action, says);
+  mounted = await mountShell(
+    <MergeCardsHere when={cards}>
+      <AgendaRoundRest id="A9" round={round} words={roundWords(round, undefined)} {...more} />
+    </MergeCardsHere>,
+  );
 
   const { container: root } = mounted;
   return {
@@ -96,6 +107,17 @@ describe('a very long Now', () => {
     const page = await draw(40, CHOICE, { allows: true });
     expect(page.press()).toBeNull();
     expect(page.text()?.hasAttribute('data-folded')).toBe(false);
+  });
+
+  it('one that holds a merge box is never folded; where no box may stand the token is a word like any other', async () => {
+    // Not the last paragraph: that one is what is asked, and stands over the answers.
+    const says = SAYS.replace('Pick a door.', '%merge:octo-fake/garden#7\n\nPick a door.');
+    const boxed = await draw(40, CHOICE, {}, { says, cards: true });
+    expect(boxed.press()).toBeNull();
+    expect(boxed.text()?.hasAttribute('data-folded')).toBe(false);
+    await mounted?.unmount();
+    const plain = await draw(40, CHOICE, {}, { says });
+    expect(plain.press()?.textContent).toBe('Show all');
   });
 
   it('a Got it has nothing under it to reach: whole', async () => {

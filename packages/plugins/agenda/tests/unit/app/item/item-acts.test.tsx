@@ -113,8 +113,14 @@ const open = async (
   options: {
     readonly says?: Partial<SpecSeen>;
     readonly action?: object;
-    readonly note?: 'fails';
+    /** What the question of an act says to look at first; `fails`: it cannot be read. */
+    readonly note?: string;
     readonly over?: object;
+    /** What the ferret says on the first tab. */
+    readonly now?: string;
+    /** Conversation's view draws the words. */
+    readonly boxes?: boolean;
+    readonly talk?: object;
     readonly onItem?: (row: { readonly id: string }) => void;
   } = {},
 ) => {
@@ -130,7 +136,7 @@ const open = async (
       title: 'The shop page is slow',
       premise: 'The page is slow.',
       context: '',
-      whereWeAre: 'The cause is found.\n\nRead each spec.',
+      whereWeAre: options.now ?? 'The cause is found.\n\nRead each spec.',
       links: { tasks: [], artifacts: [] },
       rounds: [{ action, after: 'I build it.' }],
     },
@@ -155,7 +161,7 @@ const open = async (
       title: 'Approve the spec',
       premise: '',
       context: '',
-      whereWeAre: 'Look first: a grey box stands there.',
+      whereWeAre: options.note ?? 'Look first: a grey box stands there.',
       links: { tasks: [], artifacts: [] },
       rounds: [{ action: CHOICE, after: 'Work starts.' }],
     },
@@ -172,6 +178,7 @@ const open = async (
   world.daemon.routes = {
     'POST /v1/agendas/:id/answer': hear('answer'),
     'POST /v1/agendas/:id/show-button': hear('show'),
+    ...(options.talk === undefined ? {} : { 'GET /v1/agendas/:id/talk': () => options.talk }),
   };
   const table = tableOf(world);
   const Panel = (props: Record<string, unknown>) => {
@@ -191,9 +198,15 @@ const open = async (
     }, []);
     return slot?.kind === 'documents' ? null : <div data-board-view="">The spec of {slot?.task}</div>;
   };
+  /** Conversation's view, as far as this file asks: the words, and whether a merge box may stand in them. */
+  const Prose = ({ text, mergeCards }: { readonly text: string; readonly mergeCards?: boolean }) => (
+    <div data-probe-boxes={mergeCards === true ? 'may' : 'never'}>{text}</div>
+  );
   const shell = {
     runtime: {
-      surfaces: [],
+      surfaces: [{ id: 'conversation', manifest: { ui: {} }, app: { shell: { prose: Prose } } }],
+      standing: () => ({ state: options.boxes === true ? 'allowed' : 'blocked' }),
+      uiHidden: () => false,
       appHook: () => undefined,
       subscribe: () => () => undefined,
       version: () => 0,
@@ -258,6 +271,35 @@ const open = async (
     },
   };
 };
+
+describe('a merge box on an item with an act', () => {
+  it('may stand in what the ferret says under "Now", and never in the note over the yes to a document, nor in History', async () => {
+    const token = '%merge:octo-fake/garden#7';
+    const page = await open(['F1'], [act('F1')], {
+      boxes: true,
+      note: token,
+      now: token,
+      over: { talk: 1 },
+      talk: {
+        entries: [{ kind: 'answer', round: 0, by: 'ferret-1', at: '2026-12-09T10:00:00.000Z', words: token }],
+        left: 0,
+        older: false,
+      },
+    });
+    const now = page.find('[data-ask-part="now"] [data-probe-boxes]');
+    expect([now?.textContent, now?.dataset.probeBoxes]).toEqual([token, 'may']);
+    // The item waits, and what stands on its page can be pressed.
+    expect(now?.closest('[inert]')).toBeNull();
+    await click(page.root, '[data-item-below-fold="history"] button');
+    await settle();
+    const said = page.find('[data-item-talk-ferret] [data-probe-boxes]');
+    expect([said?.textContent, said?.dataset.probeBoxes]).toEqual([token, 'never']);
+    await click(page.root, '[data-answer="act:read"]');
+    await settle();
+    const note = page.find('[data-act-note="F1"] [data-probe-boxes]');
+    expect([note?.textContent, note?.dataset.probeBoxes]).toEqual([token, 'never']);
+  });
+});
 
 describe('one act: the bottom button', () => {
   it('is the way to the spec first, then the yes, sent once with the version that was read', async () => {

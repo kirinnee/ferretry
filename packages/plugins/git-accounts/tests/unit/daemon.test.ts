@@ -450,6 +450,8 @@ describe('listing, removing and the port', () => {
       'knownHostsFile',
       'list',
       'mergePull',
+      'mergeReviewed',
+      'mergedByPerson',
       'picture',
       'recordKeys',
       'run',

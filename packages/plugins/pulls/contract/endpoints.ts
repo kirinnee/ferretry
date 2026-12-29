@@ -15,6 +15,7 @@ import {
   MergeRequestSchema,
   MergeStateSchema,
 } from './merge.ts';
+import { MergeCardSchema } from './merge-card.ts';
 import { PullPageAnswerSchema } from './page.ts';
 import {
   PostAnswerSchema,
@@ -180,6 +181,8 @@ export const PostEndpoints = endpoints({
 
 export const MergeEndpoints = endpoints({
   state: endpoint('GET /v1/pulls/:project/:repo/:number/merge-state', { response: MergeStateSchema, names }),
+  /** What a merge card draws, read from GitHub anew at each asking; the daemon alone says whether it can merge. */
+  card: endpoint('GET /v1/pulls/:project/:repo/:number/merge-box', { response: MergeCardSchema, names }),
   /** Merges as the person's account, pinned to the head they saw. `202 unknown` when the call may have reached GitHub. */
   merge: endpoint('POST /v1/pulls/:project/:repo/:number/merge', {
     request: MergeRequestSchema,

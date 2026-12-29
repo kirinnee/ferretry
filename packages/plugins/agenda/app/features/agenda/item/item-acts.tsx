@@ -11,6 +11,7 @@ import { Button } from '../../../shell.ts';
 import { useAgendaRound } from '../agenda-round.tsx';
 import type { AskChoice } from '../ask-need.tsx';
 import { AskSection } from '../ask-section.tsx';
+import { MergeCardsHere } from '../merge-cards-here.tsx';
 import './item-acts.css';
 
 const RESTS = 'You wrote something. Your ferret reads it first.';
@@ -98,14 +99,17 @@ export function ActNote({
   return (
     <div className="fy-act" data-act-note={act.thing}>
       {agenda.whereWeAre === undefined ? null : (
-        <AskSection
-          docKey={`agenda:${act.id}:where`}
-          label="Before you say yes"
-          ownName
-          part="where"
-          text={agenda.whereWeAre}
-          whole
-        />
+        // The program's words over the yes to a document: no second thing to press stands in them, whosever item this is.
+        <MergeCardsHere when={false}>
+          <AskSection
+            docKey={`agenda:${act.id}:where`}
+            label="Before you say yes"
+            ownName
+            part="where"
+            text={agenda.whereWeAre}
+            whole
+          />
+        </MergeCardsHere>
       )}
       {after === undefined ? null : <p className="fy-act__line">{after}</p>}
     </div>

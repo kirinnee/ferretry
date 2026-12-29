@@ -433,6 +433,7 @@ export {
   useAddressesStay,
   type LinkPlace,
   LinkPlaceProvider,
+  useLinkPlace,
   type OwnPage,
   type OwnPages,
 } from './links/own-pages.tsx';
@@ -589,7 +590,7 @@ export {
 } from './shared/viewer-time.ts';
 
 // ─── mounting other plugins' views, and addressing screens ────────────────────────────────────────────────────────
-export { RendererView } from './shell/renderer-view.tsx';
+export { RendererView, useRendererDraws } from './shell/renderer-view.tsx';
 // The two pages onboarding's setup flow draws from the shell: name this machine, and this device's appearance.
 export { type NameDecision, NameThisMachine } from './shell/name-machine.tsx';
 export { DeviceAppearance } from './shell/device-appearance.tsx';
