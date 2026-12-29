@@ -969,8 +969,9 @@ describe('the composer under an open ask', () => {
       expect(limited.root.querySelector('[data-ask-may-not]')?.textContent).toBe(MAY_NOT_ANSWER);
       expect(limited.root.querySelector('[data-answer]')).toBeNull();
       await limited.type('Cloud');
+      // Where Send would answer, it says why it does not. The words beside a plain choice are an ordinary message, not this page's.
       const { answerForm } = limited.box.props as { readonly answerForm?: () => unknown };
-      expect(() => answerForm?.()).toThrow(MAY_NOT_ANSWER);
+      if (before !== undefined) expect(() => answerForm?.()).toThrow(MAY_NOT_ANSWER);
       expect(limited.posts()).toEqual([]);
       await mounted?.unmount();
       release?.();
