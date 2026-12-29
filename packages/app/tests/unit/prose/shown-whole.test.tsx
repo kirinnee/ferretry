@@ -239,6 +239,30 @@ describe('a text with a yes beside it, looked at where it stands', () => {
     expect((await look('the peas', term)).as()).toBe('page');
   });
 
+  it('reads the word Durian draws for a term as the text’s own, and its open meaning as not the text’s', async () => {
+    const drawn = (open: boolean) => (
+      <p>
+        the{' '}
+        <span data-dh-inline="glossary">
+          <button className="glossary-term" data-dh-slot="term" type="button">
+            peas
+          </button>
+        </span>
+        {open ? (
+          <span data-dh-slot="popover" role="dialog">
+            a green seed more
+          </span>
+        ) : null}
+      </p>
+    );
+    // The word of the term is a button and stands in the text; a meaning that is open is read by nobody as the text.
+    expect((await look('the peas', drawn(false))).as()).toBe('page');
+    await view?.unmount();
+    expect((await look('the peas', drawn(true))).as()).toBe('page');
+    await view?.unmount();
+    expect((await look('the peas seed', drawn(true))).as()).toBe('code');
+  });
+
   it('says nothing of a page that is itself out of sight', async () => {
     const said: boolean[] = [];
     view = await mount(
