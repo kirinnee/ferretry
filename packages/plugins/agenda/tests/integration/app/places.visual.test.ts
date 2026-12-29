@@ -500,8 +500,26 @@ for (const [width, wide, column] of [
           oneLeftEdge: Math.abs((about?.left ?? 0) - (answers?.left ?? 9_999)) <= 1,
           asked: document.querySelector('.fy-ask-need__words')?.textContent,
           page: Math.abs((page?.width ?? 0) - room) < 1 ? 'all' : Math.round(page?.width ?? 0),
-          // a calm head, then the row of tabs, and the first real words right under it
-          head: (box('.fy-ask-head')?.bottom ?? 99) - (page?.top ?? 0) <= 56,
+          // a calm head, then the row of tabs, and the first real words right under it. On a phone the number stands beside the title, so a title that
+          // fills two lines without it may take a third (lizzette, 2026-12-28), if the words then begin no lower than under a line for the number.
+          ...(() => {
+            const bottom = () => (box('.fy-ask-head')?.bottom ?? 99) - (page?.top ?? 0);
+            const first = () =>
+              document.querySelector('[data-ask-part="background"] p')?.getBoundingClientRect().top ?? 999;
+            const now = { head: bottom(), first: first() };
+            const old = document.createElement('style');
+            old.textContent =
+              '.fy-ask-sheet > .fy-ask-state { display: flex !important } .fy-ask-page__title > :not(.fy-ask-head__heading) { display: none !important }';
+            const phone = window.innerWidth < 560;
+            if (phone) document.head.append(old);
+            const words = document.querySelector('.fy-ask-head__words') as HTMLElement;
+            const lines = Math.round(
+              words.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(words).lineHeight),
+            );
+            const before = first();
+            old.remove();
+            return { head: now.head <= (phone && lines >= 2 ? 70 : 56), noLower: now.first <= before + 1 };
+          })(),
           firstWords:
             (document.querySelector('[data-ask-part="background"] p')?.getBoundingClientRect().top ?? 999) -
               (page?.top ?? 0) <=
@@ -521,6 +539,7 @@ for (const [width, wide, column] of [
         oneLeftEdge: true,
         page: column,
         head: true,
+        noLower: true,
         firstWords: true,
         middle: true,
         sideways: false,
