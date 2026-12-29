@@ -8,6 +8,8 @@ interface Case {
   readonly back: string;
   /** Whether a picture is still given (covered), or withheld; `next`: withheld once, and given when it is asked for again. */
   readonly sent: boolean | 'next';
+  /** The frame came late: the page's own list has the main one alone. */
+  readonly late?: true;
   readonly options?: {
     readonly fullPage?: boolean;
     readonly target?: { readonly kind: 'selector'; readonly selector: string };
@@ -18,8 +20,8 @@ const INK = 'color:#f0f;font:bold 22px monospace;background:#fff';
 const CODE = `<input id="f" autocomplete="one-time-code" value="${VALUE}" style="position:absolute;left:30px;top:40px;width:300px;height:40px;${INK}">`;
 const move = { go: "f.style.top='240px'", back: "f.style.top='40px'" };
 /** A frame that holds the field, moved by the page around it. */
-const framed = (host: string) => ({
-  body: `<iframe id="f" src="//${host}/cover?inner" style="position:absolute;left:30px;top:40px;width:360px;height:120px"></iframe><script>f.src=f.src.replace('//${host}','//${host}:'+location.port)</script>`,
+const framed = (host: string, inner = 'inner') => ({
+  body: `<iframe id="f" src="//${host}/cover?${inner}" style="position:absolute;left:30px;top:40px;width:360px;height:120px"></iframe><script>f.src=f.src.replace('//${host}','//${host}:'+location.port)</script>`,
   ...move,
   sent: true,
 });
@@ -129,6 +131,19 @@ export const DURING: Readonly<Record<string, Case>> = {
   },
   'a frame of the same site moves': framed('127.0.0.1'),
   'a frame of another site moves': framed('localhost'),
+  'a frame of another site moves, having come late': { ...framed('localhost'), late: true },
+  'a frame in a frame of another site moves, having come late': { ...framed('localhost', 'middle'), late: true },
+  'a field in a frame is shown for a moment': {
+    ...framed('127.0.0.1', 'hidden'),
+    go: "f.contentWindow.f.style.display=''",
+    back: "f.contentWindow.f.style.display='none'",
+  },
+  'an empty field in a frame is filled and shown for a moment': {
+    ...framed('127.0.0.1', 'empty'),
+    go: `f.contentWindow.f.value='${VALUE}';f.contentWindow.f.style.display=''`,
+    back: "f.contentWindow.f.style.display='none'",
+    sent: 'next',
+  },
   'text that shows the value moves': {
     body: `${CODE.replace('#f0f', '#fff')}<p id="p" style="position:absolute;left:30px;top:120px;${INK}">code ${VALUE} here</p>`,
     go: "p.style.top='300px'",
@@ -165,10 +180,17 @@ export const DURING: Readonly<Record<string, Case>> = {
     sent: false,
   },
 };
+/** What a frame shows. */
+const INNER: Readonly<Record<string, string>> = {
+  inner: CODE,
+  middle: framed('127.0.0.1').body.replace('left:30px;top:40px', 'left:0;top:0'),
+  hidden: CODE.replace('style="', 'style="display:none;'),
+  empty: CODE.replace(VALUE, '').replace('style="', 'style="display:none;'),
+};
 export const coverPage = (url: URL): string => {
   const name = decodeURIComponent(url.search.slice(1));
   if (url.pathname !== '/cover') return '';
-  return `<body style="margin:0;background:#fff">${name === 'inner' ? CODE : (DURING[name]?.body ?? '')}</body>`;
+  return `<body style="margin:0;background:#fff">${INNER[name] ?? DURING[name]?.body ?? ''}</body>`;
 };
 
 /** How many pixels of a picture are magenta. */

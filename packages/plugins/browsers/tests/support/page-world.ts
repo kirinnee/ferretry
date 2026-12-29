@@ -339,6 +339,7 @@ export class FakeWorld {
   readonly disposed: FakeElement[] = [];
   readonly main = new FakeFrame(PAGE_URL, 'page-target');
   frames: FakeFrame[] = [this.main];
+  isFrameListWhole = true;
   pageUrl = PAGE_URL;
   bodyText = 'Welcome back';
   /** The page shows what its fields hold in its text (a page that echoes). */
@@ -522,6 +523,7 @@ export class FakeWorld {
       title: async () => this.title,
       mainFrame: () => this.main,
       frames: () => this.frames,
+      isFrameListWhole: async () => this.isFrameListWhole,
       ...(this.listening
         ? {
             on: (_event: 'request', listener: () => void) => this.listeners.add(listener),

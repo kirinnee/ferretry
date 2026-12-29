@@ -28,7 +28,9 @@ function twoTabs(
     } as unknown as Page;
     lifecycle.set(name, 'active');
     const session = {
+      on: () => undefined,
       async send(method: string, { state }: { state: State } = { state: 'active' }) {
+        if (method === 'Target.setAutoAttach') return {};
         if (method === 'Animation.enable') throw new Error(INSPECTION_FAILURE);
         expect(method).toBe('Page.setWebLifecycleState');
         commands.push([name, state]);
