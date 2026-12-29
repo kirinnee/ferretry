@@ -5,7 +5,8 @@ import { PermissionCard } from '../../../../app/views/prompt-cards.tsx';
 import type { PermissionRequest } from '../../../../contract/index.ts';
 
 const params = new URLSearchParams(location.search);
-document.documentElement.dataset.theme = params.get('theme') ?? 'paint-light';
+const mode = params.get('theme') === 'paint-dark' ? 'dark' : 'light';
+Object.assign(document.documentElement.dataset, { style: 'paint', palette: 'watercolour', mode, theme: `watercolour-${mode}` });
 const request = {
   id: '0123456789abcdef',
   harness: 'acp:ferretry-strict',
@@ -30,7 +31,7 @@ createRoot(document.getElementById('root') as HTMLElement).render(
       <InfoRow label="Folder" mono>
         /home/sam/work/seeds
       </InfoRow>
-      <InfoRow hint="You allowed this on a question. It ends with this chat." label="May write in">
+      <InfoRow label="May write in">
         garden, for this chat
         <button className="fy-info-inline-action" type="button">
           Take back

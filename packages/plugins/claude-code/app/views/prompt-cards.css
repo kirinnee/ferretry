@@ -120,3 +120,8 @@
   padding: 8px;
   white-space: pre-wrap;
 }
+/* Two lines in one answer: what it does, and where. */
+.fy-prompt-card button:has(small) {
+  padding-block: 8px;
+  text-align: left;
+}
