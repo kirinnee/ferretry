@@ -96,8 +96,10 @@ function rig(options: { refuseStart?: boolean; refuseLastFrameOption?: boolean; 
   };
   /** The waits of the asks still pending; `fire` lets them pass and the work they queue finish. */
   const pending = () => timers.filter(timer => !timer.cleared).map(timer => timer.milliseconds);
-  const fire = async () => {
-    for (const timer of timers.splice(0)) if (!timer.cleared) timer.work();
+  const fire = async (upTo = Number.POSITIVE_INFINITY) => {
+    const due = timers.filter(timer => timer.milliseconds <= upTo);
+    timers.splice(0, timers.length, ...timers.filter(timer => !due.includes(timer)));
+    for (const timer of due) if (!timer.cleared) timer.work();
     await tail;
   };
   /** A page somebody watches, whose scans answer at once from here on. */
@@ -454,13 +456,34 @@ describe('Screencasts — a page that goes to another document', () => {
     r.casts.documentReplaced(r.page);
     await r.withheldFrame();
     expect(r.pending()).toEqual([10_000, 2_000, 2_000]);
-    await r.fire();
+    // Its first quick ask is there two seconds later, and the seldom one is gone.
+    await r.fire(2_000);
     expect(r.pending()).toEqual([250]);
     for (let n = 0; n < 9; n += 1) {
       await r.fire();
       await r.withheldFrame();
     }
     expect(r.stops()).toHaveLength(2);
+  });
+
+  it('has one ask waiting, and the picture in the end, when a seldom one is at work as the new document is asked for', async () => {
+    const r = rig();
+    await r.watch();
+    for (let n = 0; n < 9; n += 1) {
+      await r.withheldFrame();
+      await r.fire();
+    }
+    await r.withheldFrame();
+    r.casts.documentReplaced(r.page);
+    expect(r.pending()).toEqual([10_000, 2_000]);
+    await r.fire();
+    await r.withheldFrame();
+    expect(r.pending()).toHaveLength(1);
+    r.tab.shown = true;
+    await r.fire();
+    await r.picture('new', 1);
+    expect(r.pictures()).toEqual(['new']);
+    expect(r.pending()).toEqual([]);
   });
 
   it('asks for the picture when Chrome sends none of the new document, and not once it came or everybody left', async () => {
