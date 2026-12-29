@@ -112,7 +112,7 @@ const droppedRefusal = (task: Task, to: CardStage): string | undefined => {
   if (task.dropped === null) return undefined;
   const by = task.history.findLast(event => event.type === 'dropped')?.actor.kind;
   if (by !== 'ferret')
-    return `${by === 'owner' ? `the owner dropped &${task.id}` : `no ferret is known to have dropped &${task.id}`}: only the owner brings it back`;
+    return `${by === 'owner' ? `the owner dropped &${task.id}` : `no ferret is known to have dropped &${task.id}`}. It does not come back: make a new task`;
   // Not parked either: from there it would go on as what it was before the drop, with nobody's yes.
   return !isPhase(to) || rank(to) > rank('spec')
     ? `&${task.id} was dropped, and what was agreed about it is over. ${nearest(task.id, 'spec')}`

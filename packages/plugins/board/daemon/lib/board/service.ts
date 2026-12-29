@@ -143,6 +143,8 @@ export interface BoardServiceDependencies {
   readonly unseen?: (task: Task) => Promise<boolean>;
   /** Told of a Discovery that is done, after every write of it (`AnswerService.judgeAgain`). Never rejects. */
   readonly answered?: (task: Task) => Promise<unknown>;
+  /** Told of a dropped task, after every write of it: what still asks for a yes to it is taken back (`DroppedAsks`). Never rejects. */
+  readonly dropped?: (task: Task) => Promise<unknown>;
   /** Which tasks have a round run now (`round-runs.ts`), so the views read them under Doing. Absent: none is known. */
   readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
   readonly changes: BoardChangeSink;
@@ -1309,6 +1311,7 @@ export class BoardService {
     await this.recorded.settled(task);
     // A Discovery that ended (by its answer, a plain done or a move) may say that the tiny task it was made for is not tiny.
     if (task.work.kind === 'find-out' && task.work.stage === 'done') await this.ports.answered?.(task);
+    if (task.dropped !== null) await this.ports.dropped?.(task);
   }
 
   /**
