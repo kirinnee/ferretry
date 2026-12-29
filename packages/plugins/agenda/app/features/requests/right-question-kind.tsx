@@ -338,13 +338,14 @@ export function rightQuestionKind(
           key: row.id,
           ask: row.id,
           pending: true,
-          ...(row.from === undefined ? {} : { from: row.from }),
+          // Its row often says only whom it is about (a program's own question).
+          ...(ferretOf(row) === undefined ? {} : { from: ferretOf(row) as string }),
           rank: RIGHT_RANK,
           raisedAt: row.at,
           version: 'unread',
           title: plainTitle(row.title),
           render: hooks => (
-            <UnreadRightQuestion ask={row.id} daemon={daemon} ferret={row.from} onRefresh={hooks.onRefresh} />
+            <UnreadRightQuestion ask={row.id} daemon={daemon} ferret={ferretOf(row)} onRefresh={hooks.onRefresh} />
           ),
         });
         let ask: AskFull;

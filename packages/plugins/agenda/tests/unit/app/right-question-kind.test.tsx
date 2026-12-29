@@ -420,7 +420,8 @@ describe('a question that cannot be read whole', () => {
 
   it('the only question there is cannot be read: it stands as the small card, never as nothing', async () => {
     const cards = await rightQuestionKind('made-up', world([TOOL], { A8: broken }).client as never, fleetIn({})).list();
-    expect(cards.map(card => card.key)).toEqual(['A8']);
+    // Its row names no ferret that asked, only the one it is about: that one is whose request it is.
+    expect(cards.map(card => [card.key, card.from])).toEqual([['A8', 'f1']]);
   });
 
   it('a question of a shape this app does not know is the small card too; only "there is no such question" leaves one out', async () => {
