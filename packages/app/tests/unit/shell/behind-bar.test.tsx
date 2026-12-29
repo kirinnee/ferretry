@@ -25,7 +25,9 @@ const Kinds = () => {
       onClick={event => {
         const button = event.currentTarget;
         void Promise.allSettled(kinds.map(async kind => await kind.list())).then(all => {
-          button.dataset.said = all.map(one => one.status).join(' ');
+          button.dataset.said = all
+            .map((one, at) => (kinds[at]?.closed ? `closed, ${one.status}` : one.status))
+            .join(' ');
         });
       }}
       type="button"
@@ -96,23 +98,24 @@ const saidByKinds = async (): Promise<string | undefined> => {
 describe('one part of a computer is closed', () => {
   test('the computer is older: every page says so at the top, and one press there updates it', async () => {
     const transport = await open({ accounts: { contract: 'older' } });
-    expect(bar()?.textContent).toContain('laptop is older than this app.');
-    expect(bar()?.textContent).toContain('a request that waits there may not show');
+    expect(bar()?.textContent).toContain('laptop needs an update: some parts are closed');
+    expect(bar()?.textContent).toContain('a request may wait there unseen');
     const press = [...must(bar(), 'the line').querySelectorAll('button')].find(b => b.textContent === 'Update now');
     await interact(() => must(press, 'the button').click());
     await settle();
     expect(transport.paths().filter(path => path === 'POST /v1/update-door')).toHaveLength(1);
   });
 
-  test('a list of requests is told that something could not be read, so it never says that nothing waits', async () => {
+  // Not a read that failed: an item waits for a list with no failed read before it says that its request was answered elsewhere.
+  test('a list of requests is told that some are closed, so it never says that nothing waits', async () => {
     await open({ accounts: { contract: 'older' } });
-    expect(await saidByKinds()).toBe('rejected');
+    expect(await saidByKinds()).toBe('closed, fulfilled');
   });
 
   test('the app is the older side: the line says to reload, and asks no door', async () => {
     const transport = await open({ accounts: { contract: 'newer' } }, { app: 1, daemon: 2 });
     expect(bar()?.dataset.behindBar).toBe('reload');
-    expect(bar()?.textContent).toContain('Until you reload');
+    expect(bar()?.textContent).toContain('This app does not match laptop');
     expect(transport.paths().filter(path => path.endsWith('/v1/update-door'))).toEqual([]);
   });
 

@@ -33,18 +33,18 @@ export function BehindBar() {
   const machine = paired === undefined ? 'This computer' : daemonTitle(paired);
   if (runtime.remedy(daemon) === 'update-daemon')
     return (
-      <div data-behind-bar="update">
+      <div className="fy-behind" data-behind-bar="update">
         <UpdatesBehind
           key={daemon}
           calls={client.forPackage('updates')}
-          words={`${machine} is older than this app. Until it is updated some parts are closed, and a request that waits there may not show.`}
+          words={`${machine} needs an update: some parts are closed, and a request may wait there unseen.`}
         />
       </div>
     );
   return (
     <div className="fy-shell-line fy-shell-line--warn" data-behind-bar="reload">
       <p className="m-0" role="status">
-        {`This app does not match ${machine}. Until you reload some parts are closed, and a request that waits there may not show.`}
+        {`This app does not match ${machine}: some parts are closed, and a request may wait there unseen.`}
       </p>
       <Button variant="primary" onClick={reload}>
         Reload
@@ -53,12 +53,12 @@ export function BehindBar() {
   );
 }
 
-/** A source of requests nobody can read. */
-const CLOSED: RequestKind = { list: () => Promise.reject(new Error('a part of this computer is closed')) };
+/** The requests nobody can read: none is listed, and trying again cannot help. */
+const CLOSED: RequestKind = { closed: true, list: async () => [] };
 
 /**
  * Stands in the lists of requests for the parts that are closed, which register no kind of their own: without it every list would count the kinds
- * that are left, find them answered, and say that nothing waits. With it they say that something could not be read.
+ * that are left, find them answered, and say that nothing waits.
  */
 export function ClosedRequests({ daemon }: { readonly daemon: string }) {
   useRegisterRequestKind(daemon, 'closed-parts', CLOSED);

@@ -59,7 +59,7 @@ const DECLARATION_DEPTH = 12;
 /**
  * Turns declaration data (descriptors, schemas, tokens) into stable JSON. Functions become `true`. NOTHING IS LEFT OUT FOR BEING DEEP: a part
  * that is dropped is a change no hash shows, and the app would open on a build it cannot read. A schema is written out whole (it is a finite
- * tree: zod writes a circle as a `$ref`), and a declaration that is too deep fails.
+ * tree: zod writes a circle as a `$ref`); a declaration that is too deep fails, and so does a schema zod cannot write.
  */
 export function toStableJson(value: unknown, toJsonSchema: ToJsonSchema, depth = 0, limit = DECLARATION_DEPTH): Json {
   if (depth > limit) throw new Error(`a declaration is more than ${limit} levels deep`);
@@ -70,12 +70,7 @@ export function toStableJson(value: unknown, toJsonSchema: ToJsonSchema, depth =
   if (typeof value === 'bigint' || typeof value === 'symbol') return String(value);
   if (value instanceof RegExp) return `/${value.source}/${value.flags}`;
   if (isZod(value)) {
-    let written: unknown;
-    try {
-      written = toJsonSchema(value, { unrepresentable: 'any', io: 'input' });
-    } catch {
-      return { unrepresentable: true };
-    }
+    const written = toJsonSchema(value, { unrepresentable: 'any', io: 'input' });
     return toStableJson(written, toJsonSchema, 0, Number.POSITIVE_INFINITY);
   }
   if (Array.isArray(value)) return value.map(item => toStableJson(item, toJsonSchema, depth + 1, limit));

@@ -112,4 +112,12 @@ describe('nothing is left out of a hash for being deep', () => {
     circle.again = circle;
     expect(() => toStableJson(circle, toJsonSchema)).toThrow('levels deep');
   });
+
+  test('a schema that cannot be written fails too: left out without a word, no change to it would ever show', async () => {
+    const { z } = (await import(ZOD)) as { z: typeof import('zod').z };
+    const refuses = (): never => {
+      throw new Error('this schema cannot be written');
+    };
+    expect(() => toStableJson({ body: z.string() }, refuses)).toThrow('cannot be written');
+  });
 });

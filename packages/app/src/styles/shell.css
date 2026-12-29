@@ -574,7 +574,8 @@
 .fy-status:empty {
   display: none;
 }
-.fy-status > .fy-shell-line {
+.fy-status > .fy-shell-line,
+.fy-behind > .fy-shell-line {
   margin: 0;
   padding: 6px 12px;
   border-bottom: var(--border-width) solid var(--border);
