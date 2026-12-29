@@ -64,7 +64,7 @@ export function followTail(
   ferretId: string,
   out: TailSpeakHost['out'],
 ): (() => void) | undefined {
-  if (parts.tail === undefined || start?.reply !== 'machine') return undefined;
+  if (parts.tail === undefined || start?.reply === undefined) return undefined;
   const { tail, clock, streamId, log } = parts;
   return startTailSpeak({ tail, ferretId, out, clock, streamId, log });
 }

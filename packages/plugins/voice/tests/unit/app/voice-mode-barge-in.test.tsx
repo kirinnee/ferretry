@@ -144,6 +144,7 @@ function rig() {
     client,
     mic,
     fakePlayer,
+    device,
     deviceSaid,
     deviceStops: () => deviceStops - stopsAtSpeak,
     listeners: () => listeners,
@@ -181,6 +182,7 @@ const tree = (r: ReturnType<typeof rig>): ReactElement => (
       client={r.client}
       createMic={() => r.mic}
       createPlayer={() => r.fakePlayer}
+      deviceSpeaker={() => r.device}
       fallback={<textarea data-composer="" />}
       ferretId="ferret-1"
       store={r.store}
