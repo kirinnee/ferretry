@@ -206,8 +206,8 @@ owner switched to with `/model` — unless the person restarting it picks anothe
 **The effort.** It is given to Claude Code as `--effort` on the command line: Claude Code does not read the `effortLevel` of the
 home's own `settings.json` (measured). In this order: the newest effort picked in Ferretry (at the start, or changed on the running
 ferret in the app or with `fy ferret effort`), else the `effortLevel` of the person's own Claude settings, else no flag, which leaves
-the model's default. **GAP:** an effort typed by hand into a Claude ferret's terminal (`/effort`) lasts until its next restart, because
-Ferretry does not read Claude Code's own report of it yet.
+the model's default. **GAP:** an effort typed by hand into a ferret's terminal (`/effort`) lasts until its next
+restart; change it in the app to keep it.
 
 ### The conversation
 

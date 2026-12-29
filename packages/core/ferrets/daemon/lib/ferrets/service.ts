@@ -26,7 +26,6 @@ import {
   decideStart,
   launchDetails,
   launchFastOf,
-  withEffort,
   launchOptions,
   movedLaunchOptions,
   unusedCompactAtDetails,
@@ -2861,13 +2860,6 @@ export class FerretsService
     const mode = launchMode(effectiveMode(record, this.registry.detailsOf(record.id)));
     // Fast mode is what the session is ON (the chip's answer): a live `/fast` after the start wins over the start's own.
     const liveFast = await this.ports.session?.launchFast?.(record.id).catch(() => undefined);
-    // The same for the effort. A move hands its own options in: they already hold the level its plan chose.
-    const recorded =
-      options ??
-      withEffort(
-        this.registry.detailsOf(record.id)?.options,
-        await this.ports.session?.launchEffort?.(record.id).catch(() => undefined),
-      );
     const base: Omit<LaunchSpec, 'parts'> = {
       ferret: record.id,
       name: record.name,
@@ -2880,7 +2872,7 @@ export class FerretsService
       // Set from the login or machine sign-in only, never by a launch part.
       ...credential.value,
       ...(account === undefined ? {} : { account }),
-      ...launchOptions(recorded, launchFastOf(decidedFast, liveFast)),
+      ...launchOptions(options ?? this.registry.detailsOf(record.id)?.options, launchFastOf(decidedFast, liveFast)),
       ...(mode === undefined ? {} : { mode }),
       ...(ownCompactAt === undefined ? {} : { compactAt: ownCompactAt }),
       folder: record.folder as FencedPath,
@@ -3015,9 +3007,6 @@ export class FerretsService
       pid: started.value.running.pid,
     });
     if (!held.ok) return err(held.error);
-    // The level is on the harness now: what it reports from here on is a newer choice. A write that fails leaves the pick standing.
-    if (spec.effort !== undefined)
-      await this.ports.session?.effortGiven?.(record.id, spec.effort, launchedAt).catch(() => undefined);
     // What this launch RAN ON, kept for the out-of-date check; only once the harness really started.
     // A write that fails leaves no record at all (never the previous launch's), so nothing is compared against it.
     // The launch never WAITS for the harness version (asking the tool can take seconds, and a reboot revives ferrets one at a

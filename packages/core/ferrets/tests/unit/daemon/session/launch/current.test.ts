@@ -8,7 +8,6 @@ import {
   movedModelSource,
   pickedModelSource,
   plannedModelSource,
-  relaunchEffort,
   relaunchModelSource,
 } from '../../../../../daemon/lib/session/launch/index.ts';
 import {
@@ -76,62 +75,34 @@ describe('currentLaunchModel', () => {
 });
 
 describe('currentLaunchEffort', () => {
-  const GIVEN = '2027-01-15T08:00:00.000Z';
-
-  it('should take the newest choice: the level the harness named after Ferretry gave the picked one', () => {
-    const config = launchConfig({ launchReasoningEffort: 'medium', launchEffortAt: GIVEN });
-    const reported = (observedEffortAt?: string) =>
-      launchState({
-        observedReasoningEffort: 'max',
-        observedModelAt: LATER,
-        ...(observedEffortAt === undefined ? {} : { observedEffortAt }),
-      });
-
-    for (const read of [currentLaunchEffort, relaunchEffort]) {
-      should(read(config, reported(LATER))).equal('max');
-      should(read(config, reported(EARLIER))).equal('medium');
-      // A record from before the moment was kept: it proves nothing, the pick stands.
-      should(read(config, reported())).equal('medium');
-      should(read(config, launchState())).equal('medium');
-    }
+  it('should keep the pick, whatever the harness reports: its own default, or the level of the login it was moved from', () => {
+    const config = launchConfig({ launchReasoningEffort: 'high' });
+    for (const observedModelAt of [EARLIER, LATER])
+      should(currentLaunchEffort(config, launchState({ observedReasoningEffort: 'medium', observedModelAt }))).equal(
+        'high',
+      );
+    should(currentLaunchEffort(config, launchState())).equal('high');
   });
 
-  it('should keep the low picked for Claude on a ferret moved from Codex on ultra, also after Claude’s first answers', () => {
-    // Codex named its level before the move; the move gave Claude the picked one.
+  it('should keep the low picked for Claude on a ferret moved from Codex on ultra, also after Claude’s first answer', () => {
+    // Codex named its level before the move; Claude's answer names its model and no level, and moves the one moment they share.
     const codex = projectObservedModel([
       { kind: 'settings', timestamp: EARLIER, settings: { model: 'gpt-9', reasoningEffort: 'ultra' } } as never,
     ]);
     const before = launchState(observedModelStatePatch(launchState(), codex));
-    const config = launchConfig({ launchReasoningEffort: 'low', launchEffortAt: GIVEN });
-    // Claude's answer names its model and no level: it must not make the old level look new.
     const answer = projectObservedModel([
       { kind: 'usage', timestamp: LATER, usage: { model: 'claude-sonnet-5' } } as never,
     ]);
     const after = launchState({ ...before, ...observedModelStatePatch(before, answer) });
+    should(after).match({ observedReasoningEffort: 'ultra', observedModelAt: LATER });
 
-    should(after).match({ observedReasoningEffort: 'ultra', observedEffortAt: EARLIER, observedModelAt: LATER });
-    should(currentLaunchEffort(config, after)).equal('low');
-    should(relaunchEffort(config, after)).equal('low');
+    should(currentLaunchEffort(launchConfig({ launchReasoningEffort: 'low' }), after)).equal('low');
   });
 
-  it('should keep the pick of a ferret whose harness was never given it, whatever default that harness reports', () => {
-    const config = launchConfig({ launchReasoningEffort: 'high' });
-    const state = launchState({ observedReasoningEffort: 'medium', observedModelAt: LATER, observedEffortAt: LATER });
-
-    should(currentLaunchEffort(config, state)).equal('high');
-    should(relaunchEffort(config, state)).equal('high');
-  });
-
-  it('should ask for no level on a relaunch where nobody picked one, and carry the reported one on a move', () => {
-    const state = launchState({ observedReasoningEffort: 'medium', observedModelAt: LATER });
-
-    should(relaunchEffort(launchConfig(), state)).be.undefined();
-    should(currentLaunchEffort(launchConfig(), state)).equal('medium');
-    // Named before the last decision and only repeated since by records that name no level: not carried.
-    should(currentLaunchEffort(launchConfig(), launchState({ ...state, observedEffortAt: EARLIER }))).be.undefined();
-    should(
-      currentLaunchEffort(launchConfig(), launchState({ observedReasoningEffort: 'max', observedModelAt: EARLIER })),
-    ).be.undefined();
+  it('should take the report since the last decision where nobody picked one, and nothing when neither says', () => {
+    const reported = (observedModelAt: string) => launchState({ observedReasoningEffort: 'max', observedModelAt });
+    should(currentLaunchEffort(launchConfig(), reported(LATER))).equal('max');
+    should(currentLaunchEffort(launchConfig(), reported(EARLIER))).be.undefined();
     should(currentLaunchEffort(launchConfig(), launchState())).be.undefined();
   });
 });

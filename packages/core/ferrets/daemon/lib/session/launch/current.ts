@@ -163,26 +163,14 @@ export function currentLaunchFast(config: SessionConfig, state: SessionState): b
 }
 
 /**
- * The reasoning effort the session is on: the newest choice. A level that was picked stands until the harness reports another one
- * AFTER Ferretry really gave it the picked one (`launchEffortAt`, against the moment the harness last NAMED a level: its other records
- * say nothing about the effort, and a level from before a move must not look new). With no such moment on record the pick stands, because the report
- * may be the default of a harness that never got it. Where nothing was picked, the report since the last decision. (Claude Code's
- * own report of its effort is not read yet, so for it the pick always stands: docs/launch-settings.md.)
+ * The reasoning effort a move carries: the one that was PICKED in Ferretry (at the start, or changed on the running ferret, which
+ * writes it here), else what the harness reported since the last decision.
+ *
+ * A pick is never overruled by a report, because a report proves no choice: `observedModelAt` moves with every record, also with one
+ * that names no level, so what Codex said before a move to Claude would look newer than the level picked for Claude, and a Claude
+ * that never got the pick reported its own default. A level typed by hand into the terminal therefore lasts until the next relaunch.
  */
 export function currentLaunchEffort(config: SessionConfig, state: SessionState): string | undefined {
-  const { launchReasoningEffort: picked, launchEffortAt: given } = config;
-  const { observedReasoningEffort: reported, observedEffortAt: at } = state;
-  if (picked === undefined) {
-    const named = at ?? state.observedModelAt;
-    return named !== undefined && Date.parse(named) > Date.parse(decidedAt(config)) ? reported : undefined;
-  }
-  if (reported === undefined || given === undefined || at === undefined) return picked;
-  return Date.parse(at) > Date.parse(given) ? reported : picked;
+  if (config.launchReasoningEffort !== undefined) return config.launchReasoningEffort;
+  return observedSinceDecision(config, state) ? state.observedReasoningEffort : undefined;
 }
-
-/**
- * The effort a relaunch asks for: the newest choice, and NOTHING where nobody picked one. A report alone is the model's own
- * default as often as it is a choice, and a relaunch must not turn a default into a choice.
- */
-export const relaunchEffort = (config: SessionConfig, state: SessionState): string | undefined =>
-  config.launchReasoningEffort === undefined ? undefined : currentLaunchEffort(config, state);

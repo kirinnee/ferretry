@@ -3,7 +3,6 @@ import { currentLaunchEffort, currentLaunchModel } from '../session/launch/index
 import { parseSessionId, type SessionId } from '../session-id.ts';
 import { FerretIdSchema } from '../../../contract/ids.ts';
 import type { FerretId } from '../../../contract/index.ts';
-import type { Instant } from '@ferretry/kernel/contract';
 import type { FerretsCore } from './core.ts';
 
 /** Read-only session launch settings, shared by the service and its session-file port. */
@@ -21,10 +20,6 @@ export interface SessionLaunchReads {
    * neither was ever decided, or the documents are unreadable: the launch then follows the start options.
    */
   launchFast?(ferret: FerretId): Promise<boolean | undefined>;
-  /** The effort a relaunch of this ferret should ask for (`relaunchEffort`); `undefined`: the launch follows the start options. */
-  launchEffort?(ferret: FerretId): Promise<string | undefined>;
-  /** Records that a launch gave the harness this level at `at`, so a later report can be told from an earlier one. */
-  effortGiven?(ferret: FerretId, effort: string, at: Instant): Promise<void>;
   /**
    * What the session config says about the runtime this ferret launched as (`agent`, `command[0]`), or `undefined` when
    * the document is missing or is not an object. Rejects when it cannot be read.

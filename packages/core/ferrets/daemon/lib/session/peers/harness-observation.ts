@@ -42,7 +42,6 @@ export interface ObservedRuntimePolicy {
       | 'observedModelAt'
       | 'observedModelEvidenceAt'
       | 'observedReasoningEffort'
-      | 'observedEffortAt'
       | 'observedFast'
       | 'contextTokens'
       | 'contextAt'
