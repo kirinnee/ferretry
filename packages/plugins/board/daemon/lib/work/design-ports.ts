@@ -145,6 +145,8 @@ export interface DesignTold {
   /** The task is past its spec: it did not move, and the spec is looked at again. */
   readonly later?: true;
   readonly requestId?: string;
+  /** When the owner answered, where that is known. */
+  readonly answeredAt?: string;
 }
 
 /** `waits`: its ferret does not run and is told when it does. `noted`: nobody could be told, the task's story says so. */

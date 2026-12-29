@@ -255,9 +255,15 @@ export function specWiring(wiring: SpecWiringPorts) {
     try {
       const choice = answer.answer.choice;
       if (choice === SPEC_APPROVE)
-        await service.approve(id, { version: spec.version }, OWNER, `board.spec-approve.${at}`);
+        await service.approve(id, { version: spec.version }, OWNER, `board.spec-approve.${at}`, answer.at);
       else if (choice === SPEC_CHANGE)
-        await service.change(id, { version: spec.version, text: answer.answer.text }, OWNER, `board.spec-change.${at}`);
+        await service.change(
+          id,
+          { version: spec.version, text: answer.answer.text },
+          OWNER,
+          `board.spec-change.${at}`,
+          answer.at,
+        );
       else await service.park(id, { version: spec.version }, OWNER, `board.spec-park.${at}`);
       return 'applied';
     } catch (error) {

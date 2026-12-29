@@ -238,6 +238,8 @@ export interface SpecTold {
   readonly fits?: FitsApplied;
   /** The request the write was stamped with; for an answer of the owner's it names the answer. */
   readonly requestId?: string;
+  /** When the owner answered, where that is known. */
+  readonly answeredAt?: string;
 }
 
 /** With `:after-A12` when the item took the place of an earlier one of the same version ({@link SpecApprovalDraft.after}). */
@@ -426,12 +428,16 @@ export class SpecService {
     return { lines: [...list.lines], total: list.total, cut: list.cut };
   }
 
-  /** `fy task approve`: the yes. WHO may say it is read from the stored spec, never claimed by the caller. */
+  /**
+   * `fy task approve`: the yes. WHO may say it is read from the stored spec, never claimed by the caller. `answeredAt`: when an answer on the agenda was
+   * given; a yes said here is given now, which is what its task keeps.
+   */
   async approve(
     id: TaskId,
     request: WorkApproveRequest,
     caller: BoardCaller,
     requestId?: string,
+    answeredAt?: string,
   ): Promise<WorkSpecResponse> {
     // Whether the plan THIS yes is about needed the owner (a plan the lead could have approved is no plan "that needed a yes").
     let neededOwner = false;
@@ -474,10 +480,13 @@ export class SpecService {
         done.task.work.spec.approved !== undefined
           ? (await waitingOn(done.task, this.ports).catch(() => [])).map(each => each.ref)
           : undefined;
+      const spec = done.task.work?.spec;
+      const said = answeredAt ?? (spec?.version === done.version ? spec.approved?.at : undefined);
       await this.effects.told?.({
         verb: 'approve',
         task: done.task,
         version: done.version,
+        ...(said === undefined ? {} : { answeredAt: said }),
         ...(waitsFor === undefined ? {} : { waitsFor }),
         ...(fits === undefined ? {} : { fits }),
         ...(requestId === undefined ? {} : { requestId }),
@@ -660,6 +669,7 @@ export class SpecService {
     request: { readonly version: number; readonly text?: string | undefined },
     caller: BoardCaller,
     requestId: string,
+    answeredAt?: string,
   ): Promise<WorkSpecResponse> {
     const done = await this.act(id, caller, requestId, { change: request }, async (held, context) => {
       this.requireWaiting(held, request.version);
@@ -683,6 +693,7 @@ export class SpecService {
       version: request.version,
       words: request.text ?? '',
       requestId,
+      ...(answeredAt === undefined ? {} : { answeredAt }),
     });
     return done.response;
   }
