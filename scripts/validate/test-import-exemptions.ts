@@ -1,5 +1,6 @@
 import { dirname, resolve } from 'node:path';
 import type { Area, ImportEdge } from '../gen/lib/imports.ts';
+import { acpFerretsDoorExemption } from './acp-ferrets-door-exemption.ts';
 import { acpSeamExemption } from './acp-seam-exemption.ts';
 import { boardPerfExemption } from './board-perf-exemption.ts';
 import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
@@ -456,6 +457,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => copilotDeliveryExemption(edge), // the eleventh exemption
   ({ edge }) => kiroLoginExemption(edge), // Kiro's launch SIT login
   ({ edge }) => acpSeamExemption(edge), // the fy acp slim root's seam
+  ({ edge }) => acpFerretsDoorExemption(edge), // the id of a message through Ferrets' real door to the real ACP runner
   ({ edge }) => mcpCodexRealExemption(edge), // MCP's real-Codex proof
   ({ edge }) => tailBrokenIdExemption(edge), // A broken transcript id through the real Claude translator, runtime and log writer
   ({ edge }) => durianSceneExemption(edge), // The shell's Durian build proofs read the one pin and the one Bun seam of Conversation

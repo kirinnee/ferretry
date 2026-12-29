@@ -449,8 +449,10 @@ export interface AcpApi {
   /**
    * Puts `text` to the ferret's agent: a prompt now when none is running, else held in the ferret's own FIFO and sent when
    * the one running ends. `unavailable`: no live agent for this ferret (nothing sent); `uncertain`: it may have been sent.
+   * `sendId` is the send the message belongs to, when it came with one: a message held here and let go unsent because the agent
+   * ended is then told as never sent (`neverSent`) by that id.
    */
-  send(ferret: string, text: string): Promise<AcpSendOutcome>;
+  send(ferret: string, text: string, sendId?: string): Promise<AcpSendOutcome>;
   /**
    * A harness names the executables its agent runs as, each an exact absolute path it resolved (a runtime and its entry file, or a
    * CLI). The runner starts only a command whose every program path was named here: a path nobody registered is refused, whatever

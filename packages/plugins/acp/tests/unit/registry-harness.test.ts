@@ -25,12 +25,14 @@ function fixture(overrides: Partial<AcpHarnessDeps> = {}, input = entry) {
   const resumed: string[] = [];
   const stops: unknown[] = [];
   const sent: unknown[] = [];
+  const sentIds: (string | undefined)[] = [];
   const names: unknown[] = [];
   const port = {
     trustEnvironment: (value: readonly string[]) => names.push(value),
     session: async () => 'session-1',
-    send: async (ferret: string, text: string) => {
+    send: async (ferret: string, text: string, sendId?: string) => {
       sent.push([ferret, text]);
+      sentIds.push(sendId);
       return 'handed';
     },
     draft: () => ({ id: 'draft-1', text: 'writing' }),
@@ -83,6 +85,7 @@ function fixture(overrides: Partial<AcpHarnessDeps> = {}, input = entry) {
     resumed,
     stops,
     sent,
+    sentIds,
     names,
   };
 }
@@ -184,6 +187,10 @@ describe('a standard ACP harness from registry data', () => {
     expect(f.launches[0]?.acp?.config).toEqual({});
     expect(await f.subject.inject?.(spec.ferret, 'hello')).toBe('handed');
     expect(f.sent).toEqual([[spec.ferret, 'hello']]);
+    // The send id of a message goes to ACP with it, and none where none came.
+    expect(await f.subject.inject?.(spec.ferret, 'again', 'send-7')).toBe('handed');
+    expect(f.sentIds).toEqual([undefined, 'send-7']);
+    f.sent.splice(1);
     expect(await f.subject.replyDraft?.(spec.ferret, new AbortController().signal)).toEqual({
       id: 'draft-1',
       text: 'writing',
