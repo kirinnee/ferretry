@@ -53,6 +53,7 @@ import {
   SECURITY_SETTING_COPY,
   SECURITY_SETTING_PRESETS,
   type SecuritySettingsClient,
+  ALWAYS_ASK_LINES,
   securityFailureSentence,
   WIDEN_WITH_PASSKEY_SENTENCE,
   widenAtMachineSentence,
@@ -62,14 +63,13 @@ type SecuritySettingsClientFactory = (connection: DaemonConnection) => Promise<S
 
 /**
  * Two groups, because they save differently: the switch takes effect NOW; the numbers are one form with ONE Save bar.
- * The numbers follow the order the design lists them in. The change
- * confirmation window is shown only while the machine asks per act, because with it off the number
- * governs nothing a person could see.
+ * The numbers follow the order the design lists them in. The time one passkey covers is ALWAYS shown (owner order, point
+ * 170): it governs every act that asks for a passkey, whether or not the machine asks per act.
  */
 const SWITCH_FIELDS = ['stepUpOnActions'] as const satisfies readonly SecuritySwitchField[];
-const numberFieldsFor = (view: SecuritySettingsView): readonly NumericSecuritySetting[] => [
+const NUMBER_FIELDS: readonly NumericSecuritySetting[] = [
+  'stepUpWindowMinutes',
   'unlockValidityHours',
-  ...(view.settings.stepUpOnActions ? (['stepUpWindowMinutes'] as const) : []),
   'deviceKeyRotationDays',
   'idleExpiryDays',
 ];
@@ -133,7 +133,11 @@ function NumberRow({ field, view, draft, busy, onDraft }: NumberRowProps) {
               value={onPreset ? shown : CUSTOM_CHOICE}
               disabled={busy}
               options={[
-                ...presets.map(value => ({ id: String(value), label: describeSettingValue(field, value) })),
+                ...presets.map(value => ({
+                  id: String(value),
+                  label:
+                    field === 'stepUpWindowMinutes' && value === 0 ? 'Always ask' : describeSettingValue(field, value),
+                })),
                 ...(onPreset ? [] : [{ id: CUSTOM_CHOICE, label: 'Other' }]),
               ]}
               onChange={next => {
@@ -172,6 +176,16 @@ function NumberRow({ field, view, draft, busy, onDraft }: NumberRowProps) {
           {' · '}
           <span data-security-bounds={field}>{boundsLabel(field)}</span>
         </p>
+        {field === 'stepUpWindowMinutes' ? (
+          <div className="fy-acc-fine" data-security-always-ask="">
+            <p>These always ask for a passkey, whatever this says:</p>
+            <ul className="list-disc pl-5">
+              {ALWAYS_ASK_LINES.map(line => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         {note === null ? null : (
           <Notice
             tone={outOfBounds === null ? 'info' : 'err'}
@@ -443,8 +457,7 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
   };
 
   // The Limits form: what is typed, judged field by field; Save sends every changed number as ONE patch and stays off while any is refused.
-  const numberFields = numberFieldsFor(view);
-  const judged = numberFields.map(field => ({ field, ...judgeNumber(field, view, drafts[field]) }));
+  const judged = NUMBER_FIELDS.map(field => ({ field, ...judgeNumber(field, view, drafts[field]) }));
   const changed = judged.filter(row => row.dirty);
   const formBlocked = changed.some(row => row.parsed === null || row.blocked || row.outOfBounds !== null);
   const formPatch = Object.fromEntries(
@@ -500,7 +513,7 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
             />
           }
         >
-          {numberFields.map(field => (
+          {NUMBER_FIELDS.map(field => (
             <NumberRow
               key={field}
               field={field}

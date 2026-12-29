@@ -52,6 +52,7 @@ import { holdPasskeySkips, passkeysSkipped } from './lib/passkey-skipped.ts';
 import { inlinePasskeyOffered, onInlinePasskeyOffer, provideInlineUnlock } from './lib/inline-passkey-offer.ts';
 import {
   fetchSecuritySettings,
+  stepUpMinuteSentence,
   stepUpStaysSentence,
   UNLOCK_STAYS_FALLBACK,
   unlockStaysSentence,
@@ -161,6 +162,11 @@ export function accessPasskey(ports: PasskeyPorts): PasskeyProvision {
     scope: async daemon => {
       const view = await fetchSecuritySettings(await client(daemon));
       return stepUpStaysSentence(view.settings.stepUpWindowMinutes);
+    },
+    // One ordinary change: its passkey starts the minute, so say what follows ("Always ask" keeps the one-change line).
+    ridesScope: async daemon => {
+      const view = await fetchSecuritySettings(await client(daemon));
+      return stepUpMinuteSentence(view.settings.stepUpWindowMinutes);
     },
   });
   const unlockGate = new StepUpGate({

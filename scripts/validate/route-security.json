@@ -12313,6 +12313,14 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/step-up/minute",
+      "minimum": "operator",
+      "caller": "person",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "POST /v1/step-up/options",
       "minimum": "operator",
       "caller": "person",

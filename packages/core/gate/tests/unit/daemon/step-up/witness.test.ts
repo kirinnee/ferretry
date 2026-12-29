@@ -109,4 +109,19 @@ describe('the step-up witness, read live and failing closed', () => {
     }));
     expect(await maybe.verifyStoredProof(proof, challenge)).toBe(false);
   });
+
+  test('point 170: the minute flag reaches the witness it forwards to (a dropped argument made the minute never ride)', () => {
+    const seen: unknown[][] = [];
+    const witness = {
+      ...answering([]),
+      claimFresh: ((...args: unknown[]) => {
+        seen.push(args);
+        return true;
+      }) as unknown as StepUpWitness['claimFresh'],
+    };
+    const forwarded = new FailClosedStepUps(() => witness);
+    expect(forwarded.claimFresh(subject, 'loosen-config' as never, undefined, 5, false, true)).toBe(true);
+    expect(forwarded.claimFresh(subject, 'registry-install' as never, 'b' as never, 5, false, true)).toBe(true);
+    expect(seen.map(args => args[5])).toEqual([true, true]);
+  });
 });

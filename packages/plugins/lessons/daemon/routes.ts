@@ -314,7 +314,11 @@ function applyRefusal(call: CallContext, capability: 'fleet' | 'filesystem'): Ap
       403,
     );
   }
-  if (capability === 'filesystem' && governance.governed && call.claimFreshStepUp?.() !== true)
+  if (
+    capability === 'filesystem' &&
+    governance.governed &&
+    call.claimFreshStepUp?.(undefined, undefined, { minute: true }) !== true
+  )
     return stepUpRefusal(`writing a lesson into ${where} from this device needs a passkey confirmation`, capability);
   return undefined;
 }
