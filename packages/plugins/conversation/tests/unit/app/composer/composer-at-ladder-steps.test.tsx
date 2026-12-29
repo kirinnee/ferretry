@@ -528,8 +528,9 @@ describe('the ladder row of icons at the foot of the menu', () => {
       await settleUntil(() => rows(view).length > 0, 'the topics', runAsync);
       expect(rows(view).map(row => row.props['aria-selected'])).toEqual([true]);
       type(view, '@@@@@@@');
-      await settleUntil(() => heading(view) === 'Open here' && rows(view).length === 2, 'open here', runAsync);
-      expect(rows(view).map(row => row.props['aria-selected'])).toEqual([true, false]);
+      await settleUntil(() => heading(view) === 'Open here' && rows(view).length === 3, 'open here', runAsync);
+      // A terminal, a page and a phone, in one list, the first row chosen.
+      expect(rows(view).map(row => row.props['aria-selected'])).toEqual([true, false, false]);
     });
 
     test('eight @ open no menu and Enter sends the text', async () => {
