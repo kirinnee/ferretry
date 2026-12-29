@@ -6,20 +6,23 @@
  * instructions were fixed when it started, so a change takes effect at its next launch and nothing is sent to it; the
  * daemon's own `note` says so, and the host shows it. The machine's own switch and the depth limit still apply on top of it.
  *
- * The daemon has no read of one ferret's switch yet (PENDING.md, "One ferret's own switch"), so the state shown is
- * the answer the daemon last gave on this page, and ON — what absent means — until then. The answer is kept, so the toggle
- * never flips back under the reader.
+ * The state is read when the switch is drawn (`GET …/pack/switch`), and says neither on nor off until it is known. Once switched, the
+ * daemon's answer is kept, so the toggle never flips back under the reader. An answer that got lost is looked up again, and what is true
+ * is said (`pressMode`).
  */
 
 import { endpointsClient } from '@ferretry/kernel/manifest';
-import { useCallback, useMemo, useState } from 'react';
+import { plainReading, pressedLine, pressMode } from '@ferretry/plugin-conversation/contract';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PacksEndpoints } from '../../../contract/endpoints.ts';
 import { type PacksClient, refusalSentence } from '../../lib/client.ts';
 import { cn, daemonOfClient, pageLines } from '../../ui.ts';
 
 export interface PackFerretSwitch {
-  /** Whether one ferret may delegate, with the answer the daemon last gave. */
-  readonly onFor: (ferretId: string) => boolean;
+  /** Whether one ferret may delegate, as the daemon said it last; `undefined` until it was read. */
+  readonly onFor: (ferretId: string) => boolean | undefined;
+  /** Reads one ferret's switch (an answer already given wins). */
+  readonly read: (ferretId: string) => Promise<void>;
   /** Switches one ferret. The answer and a refusal are both said on the page's line. */
   readonly tap: (ferretId: string, next: boolean) => Promise<void>;
 }
@@ -28,24 +31,42 @@ export function usePackFerretSwitch({ client }: { readonly client: PacksClient }
   const api = useMemo(() => endpointsClient(PacksEndpoints, client), [client]);
   const [answered, setAnswered] = useState<ReadonlyMap<string, boolean>>(new Map());
 
-  const onFor = useCallback((ferretId: string) => answered.get(ferretId) ?? true, [answered]);
+  const onFor = useCallback((ferretId: string) => answered.get(ferretId), [answered]);
+
+  const read = useCallback(
+    async (ferretId: string) => {
+      const { enabled } = await api.readSwitch({ params: { ferretId } });
+      setAnswered(current => (current.has(ferretId) ? current : new Map(current).set(ferretId, enabled)));
+    },
+    [api],
+  );
 
   const tap = useCallback(
     async (ferretId: string, next: boolean) => {
       const about = { daemon: daemonOfClient(client), ferret: ferretId, act: 'pack-mode' };
       pageLines.drop(about);
-      try {
-        const result = await api.setSwitch({ params: { ferretId }, body: { enabled: next } });
-        setAnswered(current => new Map(current).set(ferretId, next));
-        pageLines.say(about, { kind: 'answer', says: `: ${result.note}` });
-      } catch (reason) {
-        pageLines.say(about, { kind: 'refused', says: `’s Pack mode was not switched: ${refusalSentence(reason)}` });
-      }
+      const pressed = await pressMode('Pack mode', next, {
+        write: async () => {
+          const { restartRequired, note } = await api
+            .setSwitch({ params: { ferretId }, body: { enabled: next } })
+            // The machine's own words, or a plain sentence where it gave none; its status says whether anything can have changed.
+            .catch((reason: unknown) => {
+              throw Object.assign(new Error(refusalSentence(reason)), {
+                status: (reason as { readonly status?: unknown } | null)?.status,
+              });
+            });
+          return { ferret: ferretId, enabled: next, restartRequired, note };
+        },
+        read: async () => plainReading('Pack mode', (await api.readSwitch({ params: { ferretId } })).enabled),
+      });
+      const { enabled } = pressed;
+      if (enabled !== undefined) setAnswered(current => new Map(current).set(ferretId, enabled));
+      pageLines.say(about, pressedLine(pressed));
     },
     [api, client],
   );
 
-  return { onFor, tap };
+  return { onFor, read, tap };
 }
 
 /** The switch: one checkbox row, labelled by what it decides. */
@@ -56,7 +77,12 @@ export function PackSwitchRow({
   readonly ferretId: string;
   readonly control: PackFerretSwitch;
 }) {
-  const on = control.onFor(ferretId);
+  const { onFor, read, tap } = control;
+  useEffect(() => {
+    read(ferretId).catch(() => undefined);
+  }, [read, ferretId]);
+  const known = onFor(ferretId);
+  const on = known === true;
   return (
     <label
       className={cn('flex min-h-[44px] cursor-pointer items-center gap-2 text-ui', on ? 'text-fg' : 'text-muted')}
@@ -67,10 +93,13 @@ export function PackSwitchRow({
         role="switch"
         aria-checked={on}
         checked={on}
-        onChange={event => void control.tap(ferretId, event.currentTarget.checked)}
+        disabled={known === undefined}
+        onChange={event => void tap(ferretId, event.currentTarget.checked)}
       />
       <span>Pack mode</span>
-      <span className="text-meta text-faint">{on ? 'On · next launch' : 'Off · next launch'}</span>
+      <span className="text-meta text-faint">
+        {known === undefined ? '' : on ? 'On · next launch' : 'Off · next launch'}
+      </span>
     </label>
   );
 }

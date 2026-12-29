@@ -72,7 +72,24 @@ describe('Lessons in a ferret’s toolbar', () => {
     });
     await click(passiveSwitch(root));
     await waitFor(() => pageSays('refused').length === 1, 'the refusal');
-    expect(pageSays()).toEqual(['A ferret’s lessons were not switched: fleet.use is closed']);
+    expect(pageSays()).toEqual(['A ferret’s Passive lessons were not switched: fleet.use is closed']);
+  });
+
+  it('looks again when the answer got lost, and says how the switch really stands', async () => {
+    const daemon = fakeLessonsDaemon();
+    daemon.state.ferrets = [{ ferretId: 'ferret-hadi', passive: false, since: AT, setBy: 'default' }];
+    mounted = await mount(panel(daemon));
+    const root = mounted.container;
+    await waitFor(() => !passiveSwitch(root).disabled, 'the switch to enable');
+    // It was switched, and the answer never came.
+    daemon.once('PATCH /v1/ferrets/:ferretId/lessons', async () => {
+      daemon.state.ferrets = [{ ferretId: 'ferret-hadi', passive: true, since: AT, setBy: 'owner' }];
+      throw new Error('socket closed');
+    });
+    await click(passiveSwitch(root));
+    await waitFor(() => pageSays('answer').length === 1, 'what is true');
+    expect(pageSays()).toEqual(['A ferret: Passive lessons are on.']);
+    await waitFor(() => passiveSwitch(root).checked, 'the switch to show it');
   });
 
   it('opens the scan dialog scoped to this ferret, and View in Lessons goes to the screen', async () => {

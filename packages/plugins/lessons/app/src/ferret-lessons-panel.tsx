@@ -3,15 +3,16 @@
  *
  * The switch only decides whether the ferret is INSTRUCTED to file lessons. Switching a running ferret
  * re-instructs it with a queued message that costs it one turn; the daemon's own note says so, on
- * the page's own line (`pageLines`). The scan opens the same dialog as the Lessons screen,
+ * the page's own line (`pageLines`). An answer that got lost is looked up again, and what is true is said (`pressMode`). The scan opens the same dialog as the Lessons screen,
  * scoped to this ferret — estimate first, and nothing runs until Start.
  */
 
 import { GraduationCap, ScanSearch } from 'lucide-react';
 import { useState } from 'react';
 import { Button, pageLines } from '@ferretry/app/ui';
+import { plainReading, pressedLine, pressMode } from '@ferretry/plugin-conversation/contract';
 import type { LessonsFerret, LessonsScanScope } from '../../contract/index.ts';
-import { type LessonsConnection, lessonsErrorMessage } from './api.ts';
+import type { LessonsConnection } from './api.ts';
 import { usePassiveLessons } from './passive.tsx';
 import { ScanDialog } from './scan-dialog.tsx';
 import { useLessonsScan } from './use-scan.ts';
@@ -38,12 +39,15 @@ export function FerretLessonsPanel({
   const toggle = async (next: boolean): Promise<void> => {
     const about = { daemon: connection.daemon, ferret: ferretId, act: 'passive-lessons' };
     pageLines.drop(about);
-    try {
-      const { note } = await lessons.set(ferretId, next);
-      if (note !== undefined) pageLines.say(about, { kind: 'answer', says: `: ${note}` });
-    } catch (reason) {
-      pageLines.say(about, { kind: 'refused', says: `’s lessons were not switched: ${lessonsErrorMessage(reason)}` });
-    }
+    const pressed = await pressMode('Passive lessons', next, {
+      are: true,
+      write: async () => {
+        const { lessons: stands, reinstructed, note } = await lessons.set(ferretId, next);
+        return { ferret: ferretId, enabled: stands.passive, restartRequired: !reinstructed, note };
+      },
+      read: async () => plainReading('Passive lessons', await lessons.look(ferretId), true),
+    });
+    pageLines.say(about, pressedLine(pressed));
   };
   const [scanScope, setScanScope] = useState<LessonsScanScope | null>(null);
   const known = lessons.records !== null;

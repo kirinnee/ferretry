@@ -30,6 +30,8 @@ export interface PassiveLessonsState {
   readonly passive: ReadonlySet<string>;
   /** Switches one ferret and returns what the daemon did; throws with its refusal. */
   readonly set: (ferretId: string, passive: boolean) => Promise<FerretLessonsPatchResult>;
+  /** Reads now, shows what was read, and says whether this ferret learns. */
+  readonly look: (ferretId: string) => Promise<boolean>;
 }
 
 const NOBODY: ReadonlySet<string> = new Set();
@@ -47,9 +49,17 @@ export function usePassiveLessons(
     },
     [api, show],
   );
+  const look = useCallback(
+    async (ferretId: string) => {
+      const now = await api.ferrets();
+      show(() => now);
+      return now.some(entry => entry.ferretId === ferretId && entry.passive);
+    },
+    [api, show],
+  );
   const passive = useMemo(
     () => (value === undefined ? NOBODY : new Set(value.filter(entry => entry.passive).map(entry => entry.ferretId))),
     [value],
   );
-  return { records: value ?? null, unavailable: value === undefined && error !== undefined, passive, set };
+  return { records: value ?? null, unavailable: value === undefined && error !== undefined, passive, set, look };
 }
