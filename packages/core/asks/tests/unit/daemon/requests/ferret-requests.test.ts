@@ -77,10 +77,16 @@ describe("a ferret's Requests", () => {
     const ofHelper = FerretRequestsSchema.parse(jsonBody(await read(human, 'f-help'))).requests.map(each => each.id);
     expect(ofHelper).toEqual([onlyHelps.id, helps.id]);
     const by = Object.fromEntries(body.requests.map(each => [each.title, each]));
-    expect(by['Allow npm publish?']).toMatchObject({ state: 'open' });
+    expect(by['Allow npm publish?'], JSON.stringify(body.requests)).toMatchObject({ state: 'open' });
     expect(by['Allow npm publish?']?.ended).toBeUndefined();
-    expect(by['Allow a push?']).toMatchObject({ state: 'ended', ended: { said: 'yes' } });
-    expect(by['Allow a delete?']).toMatchObject({ state: 'ended', ended: { said: 'no' } });
+    expect(by['Allow a push?'], JSON.stringify(body.requests)).toMatchObject({
+      state: 'ended',
+      ended: { said: 'yes' },
+    });
+    expect(by['Allow a delete?'], JSON.stringify(body.requests)).toMatchObject({
+      state: 'ended',
+      ended: { said: 'no' },
+    });
     // Nothing of what was asked: a row holds only these keys.
     for (const row of body.requests)
       for (const key of Object.keys(row)) expect(['at', 'ended', 'id', 'state', 'title']).toContain(key);
@@ -119,7 +125,7 @@ describe('the ends of Requests by their numbers', () => {
     const no = await raise('f-ends', 'Allow a rm?', 'k-e-no');
     await answer(no.id, no.etag, 'deny');
     const response = await ends(human, `${waits.id},${yes.id},${no.id},A9999999`);
-    expect(response.status).toBe(200);
+    expect(response.status, String(response.body)).toBe(200);
     const rows = RequestEndsSchema.parse(jsonBody(response)).requests;
     expect(rows.map(each => [each.id, each.state, each.ended?.said])).toEqual([
       [waits.id, 'open', undefined],
