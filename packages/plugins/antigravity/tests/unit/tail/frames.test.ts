@@ -76,7 +76,7 @@ describe('agy frames folded into events', () => {
       },
     ]);
     const tool = folded.events.at(-1);
-    expect(tool?.t === 'tool' && tool.text?.endsWith('…[truncated]')).toBe(true);
+    expect(tool?.t === 'tool' && tool.text).toBe('x'.repeat(20_000));
   });
 
   it('holds a permission request until our answer, and marks a failed tool', () => {
