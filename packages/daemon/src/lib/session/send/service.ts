@@ -34,7 +34,7 @@ import {
   strandableText,
   strandedSend,
 } from './stranded.ts';
-import type { SendRetractionProof } from './retraction.ts';
+import type { SendRetractionProof, SendTurnAnswer } from './retraction.ts';
 import { isOpenSend } from './tracking.ts';
 import {
   type ComposerDraftAction,
@@ -97,6 +97,8 @@ export interface SessionSendPorts {
    * recalled by a person. Without it no delivered send is ever pressed.
    */
   readonly retraction?: SendRetractionProof | undefined;
+  /** Whether the running turn of a Claude session was answered already. Without it a `--now` cuts the turn as it stands. */
+  readonly turnAnswer?: SendTurnAnswer | undefined;
 }
 
 /** One ferret's message inside a combined delivery (`SendMessageRequest.parts`). */
@@ -221,6 +223,9 @@ export function paneNotReadyRefusal(error: SendPaneNotReady): SendNotReady {
         : 'send it again once its turn ends';
   return new SendNotReady(`the agent never came to a prompt (${error.message}); ${remedy}`, reason);
 }
+
+/** How long after its typing a send may still be missing from the transcript, for {@link SessionSendService} `mayCut`. */
+const JUST_TYPED_MS = 15_000;
 
 /** What the locked section decided, before anything that must happen outside the lock. */
 type LockedOutcome =
@@ -691,7 +696,7 @@ export class SessionSendService {
     // same safe key the interrupt uses; either way the pane is read again, and a pane that has since
     // died routes to a revive rather than being typed into.
     const second =
-      request.now === true && first.activeWork
+      request.now === true && first.activeWork && (await this.mayCut(target))
         ? await this.ports.terminal.stopActiveTurn(request.id)
         : await this.ports.terminal.observe(request.id);
     this.refuseWhileParked(request.id, second);
@@ -700,6 +705,22 @@ export class SessionSendService {
     if (second.draft !== undefined) throw composerOccupiedRefusal(second.draft);
     if (settled === 'idle') return await this.deliver(target, request, payload, sender);
     return await this.queue(target, request, payload, sender);
+  }
+
+  /**
+   * Whether the running turn may be ended for a `--now` message. Claude UNDOES a turn that is cut before its first answer and puts its text
+   * back into the box, unsent, where it holds up every later message, so such a turn is left to run: the message then rides Claude's own
+   * queue, which hands it over at the turn's next step. A send typed a moment ago whose record is not in the transcript yet is such a turn
+   * too; the last answer there belongs to the turn before it.
+   */
+  private async mayCut(target: SendTarget): Promise<boolean> {
+    const proof = this.ports.turnAnswer;
+    if (target.harness !== 'claude' || proof === undefined) return true;
+    const typedAfter = Date.parse(this.ports.clock.now()) - JUST_TYPED_MS;
+    const records = await this.ports.ledger.list(target.id);
+    if (records.some(one => one.fate === 'accepted' && Date.parse(one.attemptAt ?? one.acceptedAt) > typedAfter))
+      return false;
+    return await proof.answered(target.id).catch(() => false);
   }
 
   /**

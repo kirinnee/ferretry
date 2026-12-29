@@ -64,6 +64,7 @@ this page, which is still how a message reaches the pane.
   hand-over did (`answerOf`), so a message into an empty box is answered exactly as the direct path
   answered it; one held for a draft or a question is answered `queued` at once, with the message id as
   `sendId`. `--now` (stop the running turn first) is a flag on the queued message (`interrupt`), not a separate path: it keeps its place, and when its turn comes AND the input box is empty the deliverer hands it over with the send path's own stop-then-type.
+  A Claude turn that has not been answered yet is NOT stopped: Claude Code undoes a turn cut before its first word and puts its text back into the box, unsent. The message then rides Claude's own queue (`turnAnsweredInTail`).
 - **No board news and no board alert is typed into the owner's own chat** (an interactive session): board news
   is not sent at all ([ferret-messages.md](ferret-messages.md#what-the-board-types-into-a-chat)), and a board
   alert is journalled instead (below). The other daemon notices still are typed there; see **Every producer**.
