@@ -1179,6 +1179,14 @@ describe('the composer under an open ask', () => {
     });
     const items = [
       { over: CHOICE },
+      // A plain question with two answers and nothing beside them.
+      {
+        over: {
+          type: 'choice',
+          why: 'The old disk is full.',
+          options: [{ label: 'Cloud' }, { label: 'Home server' }],
+        } as never,
+      },
       { over: { type: 'permission', raiser: 'tools', why: 'The old disk is full.' } as never, waits: true },
       {
         over: {
