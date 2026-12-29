@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { WRITING_GUIDE } from '../../../cli/lib/guide.ts';
 import { needOf } from '../../../contract/v2/index.ts';
+import {
+  MAX_OVERVIEW_LABEL,
+  MAX_OVERVIEW_LINES,
+  MAX_OVERVIEW_MORE,
+  MAX_OVERVIEW_TEXT,
+} from '../../../contract/v2/item-words.ts';
 import { contextTooPoor } from '../../../daemon/lib/topics/context-cold.ts';
 import { firstTabProblem } from '../../../daemon/lib/topics/first-tab-words.ts';
 
@@ -10,7 +16,7 @@ describe('the guide to writing for the owner', () => {
       (match[1] as string).replaceAll('\\n', '\n'),
     );
     expect(bad).toContain('P95');
-    const overview = [{ label: 'Now', text: 'Three seconds, only the map is left' }];
+    const overview = [{ label: 'Where we are', text: 'Three seconds, down from six. Only the map is left.' }];
     const item = { type: 'choice' as const, title: 'What happens to the map?', overview };
     expect(contextTooPoor({ ...item, now: `${bad}\n\nPick one.` })).toBeDefined();
     expect(contextTooPoor({ ...item, now: good as string })).toBeUndefined();
@@ -19,7 +25,15 @@ describe('the guide to writing for the owner', () => {
   });
 
   test('names the two fields of an item, and none that is gone', () => {
-    expect(WRITING_GUIDE).toContain('- `overview`: 1 to 3 short lines that stand over the tabs');
+    expect(WRITING_GUIDE).toContain('- `overview`: up to 3 coloured boxes over everything else');
+    // The numbers it names are the ones that hold.
+    for (const said of [
+      `a label has up to ${String(MAX_OVERVIEW_LABEL)} characters`,
+      `a text up to ${String(MAX_OVERVIEW_TEXT)}`,
+      `(up to ${String(MAX_OVERVIEW_MORE)} characters)`,
+      `up to ${String(MAX_OVERVIEW_LINES)} coloured boxes`,
+    ])
+      expect(WRITING_GUIDE).toContain(said);
     expect(WRITING_GUIDE).toContain('- `now`: the first tab');
     for (const gone of ['`about`', '`where`', '`need`', '`basis`', '`around`'])
       expect(WRITING_GUIDE).not.toContain(gone);

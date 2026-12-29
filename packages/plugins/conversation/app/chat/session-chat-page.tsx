@@ -154,9 +154,9 @@ export interface AskReply {
   readonly answersGoTo?: 'ferret' | 'plugin' | undefined;
   /** The item is closed: the box says "Reply to <ferret>", not "Answer this item". */
   readonly closed?: true | undefined;
-  /** The one task the item is about: over the box of a ferret that does not run a plugin says who has it now (`conversation.resting`). */
-  readonly task?: string | undefined;
-  /** The item is the yes to that task's plan: what starts its ended ferret again is said by the plugin that takes the yes, in that same place. */
+  /** The tasks the item is about: over the box of a ferret that does not run a plugin says who has them now (`conversation.resting`). */
+  readonly tasks?: readonly string[] | undefined;
+  /** The item is the yes to the plan of its one task: what starts its ended ferret again is said by the plugin that takes the yes, in that same place. */
   readonly yes?: true | undefined;
   /** The box stands at the foot of its ferret's own chat, in the place of the chat's box (`item-box.ts`). Absent: under the item, as a box of its own. */
   readonly oneBox?:
@@ -507,7 +507,8 @@ export function SessionChatPage({
         : session.state.status === 'starting'
           ? 'starting'
           : undefined;
-  const yesSaysIt = ask?.yes === true && ask.task !== undefined && ended;
+  const askTasks = ask?.tasks ?? [];
+  const yesSaysIt = ask?.yes === true && askTasks.length > 0 && ended;
   const onUsable = ask?.onUsable;
   const usable = showComposer && !composerShut;
   // While the first read is on its way nobody knows yet: "no" would make the item page draw a second box for a moment.
@@ -750,10 +751,10 @@ export function SessionChatPage({
                     why={session.notStarted?.why}
                   />
                 )}
-                {restUnderAsk === undefined || ask?.task === undefined ? null : (
+                {restUnderAsk === undefined || askTasks.length === 0 ? null : (
                   <PanelSlot
                     daemon={daemonId}
-                    props={{ task: ask.task, ...(yesSaysIt ? { yes: true } : {}) } satisfies ConversationRestingProps}
+                    props={{ tasks: askTasks, ...(yesSaysIt ? { yes: true } : {}) } satisfies ConversationRestingProps}
                     quietWhenOff
                     slot={CONVERSATION_RESTING_SLOT}
                     subject={ferretId}

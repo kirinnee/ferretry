@@ -112,11 +112,10 @@ test('an item from before the rule stands whole on the first tab, however long i
   const root = await draw(question(around));
   const first = root.querySelector('[data-item-pane="item:now"]') as HTMLElement;
   expect(first.hidden).toBe(false);
-  // What the item wanted may stand in the line over the tabs; what the line cannot hold stands whole in "Now". The rest stands in "Now" whole.
-  for (const [name, words] of Object.entries({ around, about: ABOUT, where: WHERE, need: NEED })) {
-    const holder = name === 'about' ? root : first;
-    expect({ name, drawn: holder.textContent?.includes(words) }).toEqual({ name, drawn: true });
-  }
+  // What a card holds whole stands on it; what is too long for one stands whole in "Now".
+  const seen = `${root.querySelector('[data-item-overview]')?.textContent}${first.textContent}`;
+  for (const [name, words] of Object.entries({ around, about: ABOUT, where: WHERE, need: NEED }))
+    expect({ name, drawn: seen.split(words).length - 1 }).toEqual({ name, drawn: 1 });
 });
 
 test('of a plain question "Based on" stands in "Now" with the rest, and there is no tab "More"', async () => {

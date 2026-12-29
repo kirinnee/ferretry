@@ -193,8 +193,10 @@ describe('one to three answers stand on the message box', () => {
       'Home serverMy pick, my pick',
     ]);
     expect(inItem(root)).toBe(0);
-    const said = [...root.querySelectorAll('[data-ask-said] > li')].map(each => each.textContent);
-    expect(said).toEqual(['CloudCosts 3 dollars.', 'Home serverMy pickBecause it is free.']);
+    const said = [...root.querySelectorAll('[data-now-part="answers"] [data-ask-said] > li')].map(each =>
+      each.textContent?.replace(/\s+/gu, ' ').trim(),
+    );
+    expect(said).toEqual(['Cloud: Costs 3 dollars.', 'Home server My pickBecause it is free.']);
   });
 
   it('one press answers, with the words in the box, exactly once', async () => {
@@ -517,7 +519,6 @@ describe('the composer under an open ask', () => {
     const parts = [...root.querySelectorAll<HTMLElement>('[data-ask-part], [data-ask-answer], [data-answer]')];
     // The need's card stands first, its answers under the last top card (here the message box takes them: only the words of the choices stand).
     expect(parts.map(part => part.dataset.askPart ?? (part.dataset.answer === undefined ? 'need' : 'option'))).toEqual([
-      'choices',
       'about',
       'background',
       'where',
@@ -1175,13 +1176,9 @@ describe('the words left in the message box, named before the press (read 2, blo
     expect(later.box.props.answersGoTo).toBeUndefined();
   });
 
-  it('names the one task the item is about to the box, and none where it links several or none', async () => {
+  it('names the tasks the item is about to the box, one or several, and none where it links none', async () => {
     const item = { type: 'agenda', about: { kind: 'machine' } } as never;
-    for (const [tasks, task] of [
-      [['F3'], 'F3'],
-      [['F3', 'F4'], undefined],
-      [[], undefined],
-    ] as const) {
+    for (const tasks of [['F3'], ['F3', 'F4'], []]) {
       const { box } = await open(item, undefined, {
         before: table => {
           todo(table);
@@ -1189,7 +1186,7 @@ describe('the words left in the message box, named before the press (read 2, blo
           table.world.daemon.agendas.A1 = { ...round, agenda: { ...round.agenda, links: { tasks } } };
         },
       });
-      expect(box.props.task).toBe(task);
+      expect(box.props.tasks).toEqual(tasks);
       release?.();
       await mounted?.unmount();
       mounted = null;

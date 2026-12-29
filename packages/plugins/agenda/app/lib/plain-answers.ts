@@ -31,6 +31,7 @@ export const plainAnswers = ({
   round,
   choices,
   wordy,
+  opensWords = false,
 }: {
   readonly subject: { readonly raiser?: string | undefined };
   readonly type: AskFull['type'] | undefined;
@@ -39,6 +40,8 @@ export const plainAnswers = ({
   readonly choices: readonly { readonly key: string }[];
   /** One of the answers is the owner's words. */
   readonly wordy: boolean;
+  /** An answer may open a field of its own over the buttons (what should change); a place with no room for one leaves it out. */
+  readonly opensWords?: boolean;
 }): boolean =>
   !allowsSomething(type, round) &&
   !answeredInParts(round) &&
@@ -48,7 +51,7 @@ export const plainAnswers = ({
   choices.length > 0 &&
   choices.length <= MOST_IN_DOCK &&
   !wordy &&
-  !choices.some(choice => asksForWords(subject, choice.key));
+  (opensWords || !choices.some(choice => asksForWords(subject, choice.key)));
 
 /**
  * Whether an item's own tabs may DRAW a diagram, a chart or an inline picture: only an item a ferret raised for itself, with no Request on its

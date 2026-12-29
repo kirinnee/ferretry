@@ -579,42 +579,28 @@ describe('a task’s design', () => {
     ] as const) {
       const w = world(design(1, { a: 'a' }), ['a']);
       w.start = start as TaskStartState;
-      const root = await show(w, { approve: 'host', onActions: () => undefined });
-      expect(root.querySelector('.fy-work-doc__host')).not.toBeNull();
+      const root = await show(w, { approve: 'host', answers: true });
+      expect(root.querySelector('.fy-work-doc')).not.toBeNull();
       expect(root.querySelector('[data-yes-starts]')?.textContent).toBe(said as never);
       await view?.unmount();
     }
   });
 
-  it('offers its host an empty place at its foot while the version waits, and takes it back with itself', async () => {
-    const places: (HTMLElement | null)[] = [];
-    const onActions = (place: HTMLElement | null): void => void places.push(place);
+  it('says what the host’s yes starts under the count of the pages, for as long as the version waits, and keeps no foot of its own', async () => {
     const w = world(design(2, { a: 'a', b: 'b' }), ['a', 'b']);
-    const root = await show(w, { approve: 'host', onActions });
-    expect(places).toHaveLength(1);
-    expect(places[0]?.childNodes).toHaveLength(0);
-    // What the yes does stands over the host's buttons.
-    expect(places[0]?.previousElementSibling?.textContent).toBe('Your yes starts a ferret, with Garden Claude.');
-    // Under the count and the next page, in the part that stays in sight at every width.
-    expect(places[0]?.closest('.fy-work-doc__yes')?.textContent).toContain('You have read 0 of 2 pages.');
-    expect(find('.fy-work-doc').dataset.foot).toBe('always');
-    // A page more, a read that failed, a newer version: the same place, told once.
-    await press(find('[data-step="Next"]'));
+    const root = await show(w, { approve: 'host', answers: true });
+    const line = () => root.querySelector('[data-yes-starts]');
+    expect(line()?.textContent).toBe('Your yes starts a ferret, with Garden Claude.');
+    expect(line()?.closest('.fy-work-doc__yes')?.textContent).toContain('You have read 0 of 2 pages.');
+    expect(find('.fy-work-doc').dataset.foot).toBeUndefined();
     const good = w.now;
-    w.now = new Error('the machine did not answer');
-    await again(w, { approve: 'host', onActions, stamp: '2' });
-    w.now = design(3, { a: 'a' });
-    await again(w, { approve: 'host', onActions, stamp: '3' });
-    expect(places).toHaveLength(1);
     w.now = { ...(good as DesignView), state: 'approved' };
-    await again(w, { approve: 'host', onActions, stamp: '4' });
-    expect(places.at(-1)).toBeNull();
-    expect(root.querySelector('.fy-work-doc__host')).toBeNull();
-    // Its own yes and its host's never stand side by side.
+    await again(w, { approve: 'host', answers: true, stamp: '2' });
+    expect(line()).toBeNull();
+    // Only read here, in an item that asks for something else: no word of a yes.
     await view?.unmount();
-    places.length = 0;
-    await show(world(design(1, { a: 'a' }), ['a']), { onActions });
-    expect(places).toEqual([]);
+    await show(world(design(1, { a: 'a' }), ['a']), { approve: 'host' });
+    expect(document.querySelector('[data-yes-starts]')).toBeNull();
   });
 
   it('is the panel an item shows for kind “design”, and says when the task has none', async () => {
