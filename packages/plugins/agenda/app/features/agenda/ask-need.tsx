@@ -22,6 +22,8 @@ export interface AskChoice {
   readonly held?: boolean;
   /** `danger`: this press cannot be taken back; `calm`: the harmless answer beside it. */
   readonly tone?: 'danger' | 'calm' | undefined;
+  /** It ALLOWS something: at the bottom a press counts only when the button has stood still there, so nothing that moves puts it under a finger. */
+  readonly allows?: boolean;
   /** In a list: shares its line with the short answer next to it. */
   readonly half?: boolean;
   readonly onPress: () => void;
@@ -242,23 +244,28 @@ export function AskNeed({
   const card = titled && !asksNothing && hasAsk;
   const choicesList = said ? (
     <ul className="fy-ask-said" data-ask-said="">
-      {choices.map(choice => (
-        <li key={choice.key}>
-          <span className="fy-ask-said__line">
-            <strong className="fy-ask-choice__label">
-              {choice.label}
-              {detailOf(choice) === undefined ? '' : ':'}
-            </strong>{' '}
-            {detailOf(choice) === undefined ? null : <span className="fy-ask-choice__detail">{detailOf(choice)}</span>}{' '}
-            {choice.recommended === true ? <span className="fy-ask-choice__mark">My pick</span> : null}
-          </span>
-          {choice === picked ? (
-            <span className="fy-ask-choice__why" data-ask-recommend="">
-              {reasonWords(why as string, becausePrefix)}
+      {/* A name alone would say nothing that its button does not. */}
+      {choices
+        .filter(choice => detailOf(choice) !== undefined || choice.recommended === true)
+        .map(choice => (
+          <li key={choice.key}>
+            <span className="fy-ask-said__line">
+              <strong className="fy-ask-choice__label">
+                {choice.label}
+                {detailOf(choice) === undefined ? '' : ':'}
+              </strong>{' '}
+              {detailOf(choice) === undefined ? null : (
+                <span className="fy-ask-choice__detail">{detailOf(choice)}</span>
+              )}{' '}
+              {choice.recommended === true ? <span className="fy-ask-choice__mark">My pick</span> : null}
             </span>
-          ) : null}
-        </li>
-      ))}
+            {choice === picked ? (
+              <span className="fy-ask-choice__why" data-ask-recommend="">
+                {reasonWords(why as string, becausePrefix)}
+              </span>
+            ) : null}
+          </li>
+        ))}
     </ul>
   ) : null;
   /** The reason where no option on the page carries it. */
