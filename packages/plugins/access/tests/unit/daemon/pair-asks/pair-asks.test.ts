@@ -162,3 +162,69 @@ describe('a ferret asks for a device to be added', () => {
     expect(w.closed).toEqual([{ id: 'A77', reason: 'source-gone' }]);
   });
 });
+
+describe('an Asks that fails or is not there', () => {
+  const book = (port: Record<string, unknown> | undefined, warnings: string[]) =>
+    new PairAsks({
+      asks: () => port as never,
+      nowMs: () => 1_000_000,
+      ids: () => 'ask1',
+      warn: message => warnings.push(message),
+    });
+
+  test('a request that cannot be raised leaves no ask behind, and the ferret is told the owner cannot be asked', async () => {
+    const warnings: string[] = [];
+    const asks = book(
+      {
+        raiseRequest: async () => {
+          throw new Error('no store');
+        },
+      },
+      warnings,
+    );
+    const answer = await asks.ask('f1', WISH);
+    expect(answer.phase).toBe('left');
+    expect(answer.sentence).toContain('cannot be asked');
+    expect(await asks.list()).toEqual([]);
+    expect(warnings).toHaveLength(1);
+  });
+
+  test('no Asks at all: nothing is raised and the ferret is told so', async () => {
+    const answer = await book(undefined, []).ask('f1', WISH);
+    expect(answer.phase).toBe('left');
+    expect(answer.sentence).toContain('cannot be asked');
+  });
+
+  test('a request that cannot be ended is a warning, and the ask is still gone', async () => {
+    const warnings: string[] = [];
+    const asks = book(
+      {
+        raiseRequest: async () => ({ id: 'A1' }),
+        close: async () => {
+          throw new Error('no store');
+        },
+      },
+      warnings,
+    );
+    await asks.ask('f1', WISH);
+    const [one] = await asks.list();
+    expect(await asks.decline(one?.id ?? '')).toBe(true);
+    expect(await asks.list()).toEqual([]);
+    expect(warnings).toEqual(['the request of a pairing ask could not be ended']);
+  });
+
+  test('a restart that cannot read the earlier requests warns and goes on', async () => {
+    const warnings: string[] = [];
+    await book(
+      {
+        find: async () => {
+          throw new Error('no store');
+        },
+      },
+      warnings,
+    ).sweep();
+    expect(warnings).toHaveLength(1);
+    // And with no Asks there is nothing to sweep.
+    await book(undefined, []).sweep();
+  });
+});
