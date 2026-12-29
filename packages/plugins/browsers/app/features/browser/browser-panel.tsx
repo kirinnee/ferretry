@@ -12,7 +12,7 @@
 import { useFullscreen, usePanelIntent, useWorkspaceInstanceList } from '@ferretry/app';
 import type { PanelIntent } from '@ferretry/kernel/manifest';
 import { Button } from '@ferretry/app/ui';
-import { useCallback, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useBrowserControl } from '../../hooks/use-browser-control.ts';
 import { useBrowserLogin } from '../../hooks/use-browser-login.ts';
 import type { DaemonBrowserLoginStore } from '../../lib/browser-login.ts';
@@ -24,6 +24,9 @@ import { BrowserSurfaceList, browserPageLabel } from './browser-surface-list.tsx
 import { remoteBrowserPage } from './remote-browser-chrome.tsx';
 import { type UnifiedBrowserDependencies, UnifiedBrowserSurface } from './unified-browser-surface.tsx';
 import './browser.css';
+
+/** The panel as the workspace names it; a page's tab is this and the page's id. */
+const PANEL = 'browsers.browser';
 
 export interface BrowserPanelProps {
   readonly daemon: BrowserDaemon;
@@ -92,7 +95,7 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
   );
   const onShow = remoteBrowserPage(status);
   const workspace = useWorkspaceInstanceList(
-    'browsers.browser',
+    PANEL,
     [
       ...livePages.map(candidate => {
         const pageKey = candidate.name ?? candidate.id;
@@ -131,6 +134,19 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
     endedId === undefined || livePages.some(item => item.id === endedId)
       ? undefined
       : pages.ended.find(item => item.id === endedId);
+
+  // The page of the marked tab closed under the reader: the tab stays on it and says so. The picture of another page is shown when the
+  // reader goes to that page's tab, never under this one's name.
+  const markedGone =
+    livePages.length === 0
+      ? undefined
+      : pages.ended.find(
+          item =>
+            workspace?.active() === `${PANEL}:${item.id}` && !livePages.some(candidate => candidate.id === item.id),
+        )?.id;
+  useEffect(() => {
+    if (markedGone !== undefined) setEndedId(markedGone);
+  }, [markedGone]);
 
   const newPage = useCallback((): void => void pages.act({ action: 'new-page' }), [pages]);
   usePanelIntent(intent, 'new-page', newPage);
