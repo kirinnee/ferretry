@@ -15,6 +15,7 @@ import {
   channelsOn,
   HOME_FILES,
   launchCommand,
+  launchEffort,
   projectPinOf,
   settingsFlags,
 } from './launch.ts';
@@ -51,6 +52,7 @@ export function claudeRun({ spec, env, binary, inputs, tokenLogin, conversation 
     home: spec.home,
     permissionMode: inputs.permissionMode,
     model: spec.model,
+    effort: launchEffort(spec.effort, inputs.settings),
     channels,
     dangerousRmWaiver: inputs.dangerousRmWaiver,
     conversation,
