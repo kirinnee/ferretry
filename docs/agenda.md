@@ -125,6 +125,10 @@ Full, which is the standard), as a page and over a page, and so are Answer quick
    same frame **the next item that needs the owner** stands there, read ahead (the order of the list it stands in, then from the top; Requests first in Requests; never news or a secure entry; opened from a ferret's chat, only THAT ferret's items, the owner, 2026-12-26: "scope it to the current ferret ONLY"), or, when there is none,
    the place or the chat it all began in. A line in it says "Answered “<title>”: <answer>"; for half a second it takes no touch, so a double tap never answers it. The machine hears it behind that, once and only once, also over a reload or a lost line. Every answer goes this way: a choice, words, a
    form, a to-do, Approve, Got it, Not needed, Later, a tap on an Inbox row.
+   **Send with words in the box stays on the item.** A person writes many short lines one after the other, and the second one must never answer ANOTHER item: so only a press on a button (and the arrow with fields
+   and no words) goes on by itself. The page says "Sent to <ferret>." and one line leads on ("Next: <title>", or the way back when nothing is left). Every further line goes to the same ferret as a line about this item, on the
+   answer's own road (`{more}` at `POST /v1/agendas/:id/answer`), so it arrives after the answer; it answers nothing and moves nothing. When the ferret asks anew on the item, Send answers that. The item a press led to also takes
+   no Send for half a second.
    **What the machine refuses comes back**: the item is first in its list again with the reason ("Your answer did not count: this changed in the meantime. Look at it again."), and its page has the owner's words and picks in it. That refusal is kept on
    this device until its page was opened. An item that is in no list any more says so in one line over the list. **Where the machine
    cannot say whether an answer landed** (it went down in the middle of it) the item comes back the same way, with every word and pick, and says "Not sure this arrived"; it is not sent again by itself. An answer that has waited
@@ -1837,7 +1841,7 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
     scrolling; an item rewritten while the finger was down is not put off and says "This changed. Look again.". Words in the message box
     stay there for Skip and Later (the page keeps drafts on this device); they never travel with a Later.
   - **An answer is only pressed**, on the page, and goes out at once through the page's own path. The item
-    leaves on the press, the bar says "Answered: <the answer>" and the next item comes. Refused: the deck says so, and the item comes
+    leaves on the press, the bar says "Answered: <the answer>" and the next item comes. **Words sent with the arrow leave the item where it is**, for a further line, and "Next: <title>", a swipe and the arrow keys lead on from it. Refused: the deck says so, and the item comes
     again at the end with the reason and the owner's words. The page's own Skip is the same Skip as left; "Not needed" closes at the press, and its Undo brings the item again at the end.
   - **What a swipe does** comes from one small object (`features/deck/deck-actions.ts`: left, right, the default time), so a setting
     can replace it later. The times are one pure function each (`later-times.ts`).

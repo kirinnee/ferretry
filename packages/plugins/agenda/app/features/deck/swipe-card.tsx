@@ -141,8 +141,8 @@ export function SwipeCard<Held>({ children, says, capture, disabled, onCommit, r
           data-direction={direction}
           role="status"
         >
-          {does === 'skip' ? <SkipForward aria-hidden="true" size={18} /> : <Clock aria-hidden="true" size={18} />}
-          {does === 'skip' ? 'Skip' : 'Later'}
+          {does === 'later' ? <Clock aria-hidden="true" size={18} /> : <SkipForward aria-hidden="true" size={18} />}
+          {does === 'skip' ? 'Skip' : does === 'next' ? 'Next' : 'Later'}
         </p>
       )}
       <div className="fy-deck__card" data-deck-card="">

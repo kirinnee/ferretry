@@ -12,7 +12,9 @@ import {
   AgendaCreateSchema,
   type RequestMeta,
   AgendaReplaceSchema,
-  AgendaReplyInputSchema,
+  AgendaAnswerBodySchema,
+  ANSWER_IN_APP,
+  AskForbiddenError,
   type ItemCreate,
   ItemCreateSchema,
   ItemReplaceSchema,
@@ -315,7 +317,16 @@ export function topicRoutes(
       );
     }),
     'POST /v1/agendas/:id/answer': guarded(async call => {
-      const body = await parseBody(call.request, AgendaReplyInputSchema);
+      const body = await parseBody(call.request, AgendaAnswerBodySchema);
+      if ('more' in body) {
+        // A line, not an answer. A chat outside the app sends its own messages, so it has no use for this door.
+        if (inChat(call)) throw new AskForbiddenError(ANSWER_IN_APP);
+        await service.addWords('asks', pathId(call) as never, body.more, {
+          requestId: requestIdOf(call),
+          by: actorId(call),
+        });
+        return jsonResponse({ added: true });
+      }
       const { until } = await service.answerAgenda(
         'asks',
         pathId(call) as never,
