@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { RunnerHandle } from '@ferretry/core-ferrets/contract';
 import { FakeHeldPipes } from '../support/held-pipes.ts';
 import { MemoryRunJournals } from '../support/run-journal-memory.ts';
+import { RESTART_CUT_OFF } from '../../contract/index.ts';
 import { FERRET, until, type World, world } from '../support/world.ts';
 
 /**
@@ -167,6 +168,21 @@ describe('Stop while words wait', () => {
       expect(await w.runner.neverSent(FERRET, id)).toBe(true);
     }
   });
+});
+
+describe('a turn a person stopped in the middle is no cut-off turn', () => {
+  for (const how of ['polite', 'now'] as const)
+    test(`Stop ${how}, then the next start: no word of a restart in the records, and nothing interrupted`, async () => {
+      const { w, handle } = await begun({ prompts: [[{ hang: true }]], closeLiveMs: 50 });
+      await w.runner.deliver(handle, { text: 'Invented first words.' }, FERRET);
+      await until(async () => (await promptsOnTheWire(w)) === 1);
+      await w.runner.stop(handle, how, FERRET);
+      await Bun.sleep(300);
+      const after = w.restarted();
+      expect(await after.gone(FERRET)).toBe(true);
+      expect(await after.interruption(FERRET)).toBeUndefined();
+      expect(JSON.stringify(await w.records())).not.toContain(RESTART_CUT_OFF);
+    });
 });
 
 describe('a held agent: its saved queue is emptied by a Stop', () => {
