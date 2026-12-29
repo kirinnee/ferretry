@@ -58,16 +58,21 @@ describe('signed-out GitHub accounts in the window', () => {
     expect(list[0]).toMatchObject({ pending: true, raisedAsNotice: true, title: 'GitHub @octo needs signing in' });
   });
 
-  it('a merge question whose read fails is no card of this kind: only a notice is a signed-out account', async () => {
-    const list = await cards(
-      client(
-        [
-          { id: 'A1', raiser: 'git-accounts', type: 'yesno', at: AT },
-          { id: 'A2', raiser: 'git-accounts', type: 'notice', at: AT },
-        ],
-        { A2: whole() },
-      ),
-    );
+  it('a merge question whose read FAILS is no card of this kind: only a notice is a signed-out account', async () => {
+    const both = {
+      call: async (route: string, init?: { params?: { ask?: string } }): Promise<unknown> => {
+        if (route === 'GET /v1/agenda/asks')
+          return {
+            rows: [
+              { id: 'A1', raiser: 'git-accounts', type: 'yesno', title: 'wants to merge', at: AT },
+              { id: 'A2', raiser: 'git-accounts', type: 'notice', at: AT },
+            ],
+          };
+        if (init?.params?.ask === 'A2') return whole();
+        throw new DaemonCallError(500, 'internal', 'the read broke');
+      },
+    };
+    const list = await gitSignedOutKind(both as never, () => undefined).list();
     expect(list.map(card => card.ask)).toEqual(['A2']);
   });
 

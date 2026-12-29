@@ -65,7 +65,8 @@ export function gitAccountRows(
   const rows = z.looseObject({ rows: z.array(z.unknown()) }).parse(page).rows;
   return rows.flatMap(each => {
     const row = RowSchema.safeParse(each);
-    return row.success && row.data.raiser === GIT_ACCOUNTS_RAISER
+    // A signed-out account is a NOTICE; a merge, a push, a GitHub command are right questions (janely's kind) and never this kind's, not even as a card it could not read.
+    return row.success && row.data.raiser === GIT_ACCOUNTS_RAISER && row.data.type === 'notice'
       ? [{ id: row.data.id, at: row.data.at, ...(row.data.title === undefined ? {} : { title: row.data.title }) }]
       : [];
   });
