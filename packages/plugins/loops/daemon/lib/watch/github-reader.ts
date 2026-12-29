@@ -90,7 +90,10 @@ export const githubReader = (deps: GithubReaderDeps): GithubReader => {
         return 'a github target is owner/repo#12 (a pull request of this project)';
       const parsed = parseGithubTarget(target) as NonNullable<ReturnType<typeof parseGithubTarget>>;
       // The setting comes first: with reading OFF no read goes out at all, and nobody is asked about a look that can never happen.
-      if ((await deps.pulls()?.lookSetting?.()) === 'off') return 'reading GitHub is off in the settings';
+      // With ASK (or a setting that cannot be read) nothing is read before the person's yes either: the repository is checked when the read is.
+      const setting = await deps.pulls()?.lookSetting?.();
+      if (setting === 'off') return 'reading GitHub is off in the settings';
+      if (setting !== 'on') return undefined;
       if ((await project(lead)) === undefined)
         return 'this ferret has no project, so there is no repository to read: start the watch from a ferret that works in a project';
       const id = (await project(lead)) as string;

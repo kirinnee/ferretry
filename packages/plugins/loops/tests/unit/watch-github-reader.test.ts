@@ -90,6 +90,17 @@ describe('the checks of a pull request, read through Pulls', () => {
     expect(r.asked).toEqual([]);
   });
 
+  test('with reading on ASK, or a setting that cannot be read, the start refuses nothing and GitHub is not asked at all before the yes', async () => {
+    for (const setting of ['ask', 'unknown']) {
+      const r = rig({
+        setting,
+        runs: { kind: 'unknown', why: 'that project, repository or account cannot be resolved' },
+      });
+      expect(await r.reader.refusal?.('acme/oak#12', LEAD)).toBeUndefined();
+      expect(r.asked).toEqual([]);
+    }
+  });
+
   test('a read that is not whole (Pulls says unknown: another repository, no account, a cut list) is an error, never a change', async () => {
     expect((await read(rig({ runs: { kind: 'unknown', why: 'x' } }))).ok).toBe(false);
   });
