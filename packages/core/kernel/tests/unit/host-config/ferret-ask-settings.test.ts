@@ -53,6 +53,10 @@ const DEFS = [
   { plugin: 'voice', def: open('voice.yaml') },
   // Declared and not for persons only: that no ferret may name it hangs on the list alone.
   { plugin: 'vault', def: open('vault.yaml') },
+  // Only asked about, and only the settings of the list.
+  { plugin: 'terminals', def: open('terminals.yaml') },
+  { plugin: 'search', def: open('search.yaml') },
+  { plugin: 'writing', def: open('writing.yaml') },
   { plugin: 'warden', def: open('warden.yaml') },
   { plugin: 'agenda', def: open('agenda.yaml') },
   { plugin: 'accounts', def: open('accounts.yaml') },
@@ -237,6 +241,57 @@ describe('never askable', () => {
     expect((await refusal(() => w.set([{ path: 'vault.yaml', key: ['x'], value: 1 }]))).status).toBe(403);
     expect(w.raised).toHaveLength(0);
     w.stop();
+  });
+
+  test('a file no ferret may write: only the settings of the list may be asked for, by the exact path, and no whole section around another', async () => {
+    const w = await settings({ files: { 'terminals.yaml': 'perFerret: 4\nenvironment:\n  EDITOR: vi\n' } });
+    for (const change of [
+      { path: 'terminals.yaml', key: ['environment', 'PATH'], value: '/tmp/x' },
+      { path: 'terminals.yaml', key: ['environment'], value: { EDITOR: 'nano' } },
+      { path: 'terminals.yaml', key: ['environment'] },
+      { path: 'terminals.yaml', key: ['brand-new'], value: 1 },
+      { path: './terminals.yaml', key: ['perFerret'], value: 6 },
+      { path: 'x/terminals.yaml', key: ['perFerret'], value: 6 },
+      { path: 'loops/shed.yaml', key: ['usdPerDay'], value: 6 },
+    ])
+      expect([change, (await refusal(() => w.set([change]))).code]).toEqual([change, 'not_askable']);
+    expect(await w.set([{ path: 'terminals.yaml', key: ['perFerret'], value: 6 }])).toContain('Asked the owner');
+    const [file] = (await w.one()).files ?? [];
+    expect(file).toMatchObject({ title: 'Limits for terminals', lines: [{ key: 'perFerret', from: '4', to: '6' }] });
+    expect(await say(w, 'yes')).toMatchObject({ outcome: 'allowed' });
+    expect(await w.read('terminals.yaml')).toBe('perFerret: 6\nenvironment:\n  EDITOR: vi\n');
+    w.stop();
+  });
+
+  test('what costs money or reaches every ferret is said above the lines; a line with a key says that too', async () => {
+    const w = await settings();
+    const providers = [{ provider: 'serper', key: '${secret:SERPER_API_KEY}' }];
+    await w.set([{ path: 'search.yaml', key: ['providers'], value: providers }]);
+    const [file] = (await w.one()).files ?? [];
+    expect(file?.note).toBe('A search made with a key can cost money.');
+    expect(file?.loosens.join()).toContain('SERPER_API_KEY');
+    w.stop();
+  });
+
+  test('the text every ferret is told is shown whole, both ways, up to 4,000 characters; a key in any line of it is refused', async () => {
+    const long = (lines: number): string => Array.from({ length: lines }, () => 'Water the roses at noon.').join('\n');
+    const wish = (value: string) => [{ path: 'writing.yaml', key: ['prompt'], value }];
+    const was = long(80);
+    const w = await settings({ files: { 'writing.yaml': JSON.stringify({ prompt: was }) } });
+    expect((await refusal(() => w.set(wish(long(170))))).code).toBe('not_showable');
+    expect((await refusal(() => w.set(wish(`${long(80)}\napi_key: sk-ant-api03-${'aB3dE6gH'.repeat(6)}`)))).code).toBe(
+      'not_showable',
+    );
+    await w.set(wish(long(90)));
+    expect((await w.one()).files?.[0]).toMatchObject({
+      note: 'Every ferret is told this text when it starts.',
+      lines: [{ key: 'prompt', from: was, to: long(90) }],
+    });
+    w.stop();
+    // What stands there now is too long to be read: nothing about it can be asked for.
+    const full = await settings({ files: { 'writing.yaml': JSON.stringify({ prompt: long(200) }) } });
+    expect((await refusal(() => full.set(wish('Short.')))).code).toBe('not_showable');
+    full.stop();
   });
 
   test('a guard, by its own name, inside a whole section, by taking it away; the guard on may be asked', async () => {

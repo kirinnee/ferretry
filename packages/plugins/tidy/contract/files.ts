@@ -16,5 +16,10 @@ export const TidyConfigFile = defineConfig({
   schema: TidyConfigSchema,
   axis: 'configure',
   loosens: tidyLoosens,
+  names: {
+    'scratch.enabled': 'Clear the scratch files of stopped ferrets by itself',
+    'scratch.ttlHours': 'Hours after a ferret stopped until they are cleared',
+    'scratch.perSweep': 'Most ferrets cleared at one time',
+  },
 });
 export const TidyConfigDef = TidyConfigFile as ConfigDef;
