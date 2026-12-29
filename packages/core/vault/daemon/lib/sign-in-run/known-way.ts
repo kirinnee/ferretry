@@ -26,6 +26,8 @@ export interface KnownPlan {
   pos: number;
   /** The owner has pressed Send on the card that asked everything: nothing is asked at once any more. */
   pressed: boolean;
+  /** The way was GUESSED (no way is kept for the start): a site that does not follow it has not changed. */
+  guessed?: true;
 }
 
 /**
@@ -47,12 +49,38 @@ export function planOf(
 }
 
 /**
+ * THE WAY GUESSED for a saved account when none is kept for the start, all at the page's own address: a username page is followed by its
+ * password (and the code from the app, if the account makes one); a login page only by the code, and only if the account makes one (else
+ * it is one press already). Any other first step: nothing. The guess is never kept; only what was typed is.
+ */
+export function guessedWay(
+  start: string,
+  at: { readonly origin: string; readonly kind: SignInStepKind },
+  makesCode: boolean,
+): { readonly start: string; readonly steps: readonly SignInWayStep[] } | undefined {
+  const code: SignInWayStep = { origin: at.origin, kind: 'code', codeFrom: 'app' };
+  if (at.kind === 'username')
+    return {
+      start,
+      steps: [
+        { origin: at.origin, kind: 'username' },
+        { origin: at.origin, kind: 'password' },
+        ...(makesCode ? [code] : []),
+      ],
+    };
+  if (at.kind === 'login' && makesCode) return { start, steps: [{ origin: at.origin, kind: 'login' }, code] };
+  return undefined;
+}
+
+/**
  * Which step of the way the page is at: the first one AFTER the step it was at, with the same origin and kind. A step of the
  * way that never came is skipped (the site asked for less this time). `-1`: this is not the next step of the way, whatever
  * else it is (another address, another kind, an earlier step, a step the way does not have).
  */
 export function nextStepOf(plan: KnownPlan, at: { readonly origin: string; readonly kind: SignInStepKind }): number {
-  for (let index = plan.pos + 1; index < plan.steps.length; index += 1) {
+  // A guessed way skips nothing: a code page right after the name page is not the guess's password, and not the app's code either.
+  const end = plan.guessed === true ? Math.min(plan.pos + 2, plan.steps.length) : plan.steps.length;
+  for (let index = plan.pos + 1; index < end; index += 1) {
     const step = plan.steps[index] as SignInWayStep;
     if (step.origin === at.origin && step.kind === at.kind) return index;
   }

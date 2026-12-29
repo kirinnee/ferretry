@@ -23,7 +23,7 @@ import { FIELD_LABELS, barredFromLoginPassword, pageFieldKind, passwordSignalled
 import type { InputFieldValue, InputTimers, TypeResult } from '../inputs/ports.ts';
 import type { InputFieldElement } from '../inputs/wire.ts';
 import type { HeldRole, KeepOutcome, KeptAccount, SignInHolder } from './holder.ts';
-import { codeFromOf, nextStepOf, originOf, planOf, rowsAhead, type KnownPlan } from './known-way.ts';
+import { codeFromOf, guessedWay, nextStepOf, originOf, planOf, rowsAhead, type KnownPlan } from './known-way.ts';
 
 /**
  * ONE SIGN-IN UNDER WAY, from the Vault's side (docs/input-requests.md, "A sign-in is one request"): the part of
@@ -755,8 +755,20 @@ export class VaultSignInRun implements SignInRun {
     if (this.#planRead || this.#rows.length > 0) return true;
     const way = await this.#deps.ways.get(this.#deps.start).catch(() => undefined);
     if (this.#ended || epoch !== this.#epoch) return false;
+    let plan = planOf(way, this.#deps.start, at);
+    // No kept way that makes a plan: a saved account that can be used at this address is asked ONCE, for the steps a site usually has.
+    const saved = this.#deps.saved;
+    const guess =
+      plan === undefined && saved !== undefined ? guessedWay(this.#deps.start, at, saved.offer.makesCode) : undefined;
+    const offered = guess !== undefined && (await this.#savedOffered(at.origin, ROLES_OF[at.kind]));
+    // After the wait, whatever it answered: an older call never writes over the plan of a newer one.
+    if (this.#ended || epoch !== this.#epoch) return false;
+    if (guess !== undefined && offered) {
+      const guessed = planOf(guess, this.#deps.start, at);
+      if (guessed !== undefined) plan = { ...guessed, guessed: true };
+    }
     this.#planRead = true;
-    this.#plan = planOf(way, this.#deps.start, at);
+    this.#plan = plan;
     return true;
   }
 
@@ -778,10 +790,14 @@ export class VaultSignInRun implements SignInRun {
 
   /** The kept way is not followed any more: every value not typed yet is let go and it is asked step by step from here. */
   #endPlan(changed: boolean): void {
+    const { guessed } = this.#plan ?? {};
     if (this.#plan === undefined) return;
     this.#deps.holder.letGoUnused();
+    // The guess is left: the press no longer covers the rows it made up.
+    if (this.#plan.guessed === true) this.#covered = [];
     this.#plan = undefined;
-    if (changed) this.#changed = true;
+    // A site that does not follow a GUESSED way has not changed: nothing was known of it.
+    if (changed && guessed !== true) this.#changed = true;
   }
 
   #takeTurn(): number {
