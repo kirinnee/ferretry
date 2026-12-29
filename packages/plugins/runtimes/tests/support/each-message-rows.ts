@@ -238,7 +238,13 @@ export function eachMessageRows({
       countedOnce([...WORDS, AFTER_THE_STOP]);
       const dry = await world.fy('purge', '--kind', 'ferret').done(30_000);
       expect(dry.out).toContain("What was said stays on this computer in the agent's own files.");
-      const purged = await world.fy('purge', '--kind', 'ferret', '--yes').done(60_000);
+      const purge = async () => await world.fy('purge', '--kind', 'ferret', '--yes').done(60_000);
+      let purged = await purge();
+      // On a busy machine it stands back for the live ferrets and says so itself: it is run again, as it asks.
+      for (let again = 0; again < 5 && purged.out.includes('More are still due: run'); again += 1) {
+        expect(purged.out, purged.err).toContain('Deleted 0 ferret items.');
+        purged = await purge();
+      }
       expect(purged.out, purged.err).toContain('Deleted 1 ferret item.');
       expect(purged.out).toContain("What was said stays on this computer in the agent's own files.");
       expect([404, 410]).toContain((await world.daemon.call('GET', `/v1/ferrets/${ferret}`)).status);

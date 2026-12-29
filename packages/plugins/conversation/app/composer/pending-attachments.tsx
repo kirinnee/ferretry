@@ -166,8 +166,8 @@ export function PendingAttachmentStrip({
             className={cn(
               'relative flex items-center gap-1.5 rounded-control border bg-surface-2 p-1',
               entry.status === 'failed'
-                ? 'min-w-[252px] max-w-[320px] border-err-border'
-                : 'min-w-[230px] max-w-[320px] border-border-soft',
+                ? 'min-w-[min(320px,calc(100vw_-_2rem))] max-w-[320px] border-err-border'
+                : 'min-w-[min(320px,calc(100vw_-_2rem))] max-w-[320px] border-border-soft',
             )}
             key={entry.localId}
             role={entry.status === 'failed' ? 'alert' : 'status'}

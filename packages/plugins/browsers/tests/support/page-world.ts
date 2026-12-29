@@ -100,6 +100,12 @@ export class FakeSession implements InputCdpSession {
   detached = false;
   /** Where focus really lands when asked for a node: another node, to play a page that moves focus. */
   focusLandsOn: number | undefined;
+  /** The write goes to this node although the focus proof named another: a page that moves the focus right after it. */
+  insertLandsOn: number | undefined;
+  /** What the look after a write answers instead of whether the field got it; `never` plays a page behind a dialog. */
+  arrival: 'never' | Error | undefined;
+  /** What the watched field held when the watch began. */
+  private watched: { readonly node: number; readonly held: string | undefined } | undefined;
   /** How far this session's document is scrolled: a box is measured from the corner of what is shown, a hit test counts from the document's. */
   scrolled = { x: 0, y: 0 };
   /** What this session says of its document's scroll, when it is not how far it is scrolled. */
@@ -279,6 +285,18 @@ export class FakeSession implements InputCdpSession {
           if (reads) return { result: { value: { label: element.label ?? '', form: element.form ?? null } } };
           return { result: { objectId: `doc-${String(this.world.frames.indexOf(element.frame))}` } };
         }
+        // The look around a write: what the field held before it, and whether it got anything since.
+        if (declared.includes('watch the write')) {
+          if (!this.isolatedObjects.has(objectId)) this.pageWorld.push('Runtime.callFunctionOn');
+          this.watched = { node, held: this.values.get(node) };
+          return { result: { objectId: 'watch' } };
+        }
+        if (declared.includes('did the write arrive')) {
+          if (this.arrival instanceof Error) throw this.arrival;
+          if (this.arrival === 'never') return await new Promise(() => undefined);
+          const watched = this.watched as { readonly node: number; readonly held: string | undefined };
+          return { result: { value: this.values.get(watched.node) !== watched.held } };
+        }
         // The grant fill's pagehide clear, armed from the trusted world only.
         if (String(params.functionDeclaration).includes('pagehide')) {
           if (!this.isolatedObjects.has(objectId)) this.pageWorld.push('Runtime.callFunctionOn');
@@ -307,6 +325,7 @@ export class FakeSession implements InputCdpSession {
         return { result: {} };
       }
       case 'Input.insertText':
+        if (this.insertLandsOn !== undefined) this.focused = this.insertLandsOn;
         this.typed.push({ backendNodeId: this.focused, text: String(params.text) });
         if (this.focused !== undefined) this.values.set(this.focused, String(params.text));
         this.world.onInput?.();
