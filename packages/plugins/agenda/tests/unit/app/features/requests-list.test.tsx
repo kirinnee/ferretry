@@ -10,6 +10,7 @@ import {
   type RequestCard,
   requestOpens,
   STOOD_STILL,
+  viewerClock,
 } from '@ferretry/app';
 import { ensureDom, installManualClock, interact, type ManualClock, type Mounted } from '@ferretry/app/testing';
 import type { AskRow } from '../../../../contract/index.ts';
@@ -141,7 +142,9 @@ describe('a press on a row of the list of Requests', () => {
     expect(page.at(PUSH, '[data-yes]')).toBeNull();
     await feed([cardOf(LABEL), CODE_CARD]);
     await page.ends(PUSH, { said: 'yes', at: '2026-12-28T23:14:00.000Z', by: 'device:phone' });
-    expect(page.at(PUSH, '[data-request-card]')?.textContent).toBe('Allowed · you · 3:14 PM');
+    expect(page.at(PUSH, '[data-request-card]')?.textContent).toBe(
+      `Allowed · you · ${viewerClock('2026-12-28T23:14:00.000Z')}`,
+    );
     expect(page.order()).toEqual(['A1', 'A2', 'A3']);
     expect(page.root.querySelector('.fy-requests-group__count')?.textContent).toBe('2');
     await page.press(PUSH);
@@ -153,7 +156,9 @@ describe('a press on a row of the list of Requests', () => {
     await page.press(LABEL);
     await feed([cardOf(PUSH), CODE_CARD]);
     await page.ends(LABEL, { said: 'no', at: '2026-12-28T23:20:00.000Z', by: 'ferret-2' });
-    expect(page.at(LABEL, '[data-request-card]')?.textContent).toBe('Not allowed · another ferret · 3:20 PM');
+    expect(page.at(LABEL, '[data-request-card]')?.textContent).toBe(
+      `Not allowed · another ferret · ${viewerClock('2026-12-28T23:20:00.000Z')}`,
+    );
     // What is left to press is the row itself, which folds.
     expect([...(page.at(LABEL)?.querySelectorAll('button') ?? [])].map(each => each.className)).toEqual([
       'fy-ask-row__open',

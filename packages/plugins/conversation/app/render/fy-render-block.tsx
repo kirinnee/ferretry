@@ -75,6 +75,7 @@ import {
 import { fyRenderHeightKey, recallFyRenderHeight, rememberFyRenderHeight } from './fy-render-height-memory.ts';
 import { FyRenderZoomImage } from './fy-render-image-zoom.tsx';
 import {
+  COMING_DRAWING_ATTRIBUTE,
   FY_RENDER_HTML_PAGE_TOKENS,
   FY_RENDER_HTML_TOKENS,
   mermaidThemeVariables,
@@ -188,18 +189,19 @@ const svgDataUrl = (payload: string): string => `data:image/svg+xml,${encodeURIC
  */
 const useViewportPresence = (
   ref: RefObject<HTMLElement | null>,
-): { near: boolean; visible: boolean; held: boolean } => {
-  const [presence, setPresence] = useState({ held: false, near: false, visible: false });
+): { near: boolean; visible: boolean; held: boolean; looked: boolean } => {
+  /** `looked`: the observer has answered, so `near: false` means far. */
+  const [presence, setPresence] = useState({ held: false, looked: false, near: false, visible: false });
   useEffect(() => {
     const element = ref.current;
     if (element === null || typeof IntersectionObserver === 'undefined') {
-      setPresence({ held: true, near: true, visible: true });
+      setPresence({ held: true, looked: true, near: true, visible: true });
       return;
     }
     const observer = new IntersectionObserver(
       entries => {
         const visible = entries.some(entry => entry.isIntersecting);
-        setPresence(previous => ({ ...previous, near: previous.near || visible, visible }));
+        setPresence(previous => ({ ...previous, looked: true, near: previous.near || visible, visible }));
       },
       { rootMargin: NEAR_MARGIN },
     );
@@ -285,7 +287,7 @@ export function FyRenderBlock({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const block = useSettledBlock(arriving, settleMs);
   const presentation = fyRenderPresentation(block);
-  const { near, visible, held } = useViewportPresence(hostRef);
+  const { near, visible, held, looked } = useViewportPresence(hostRef);
   /** A media block whose file could not be read just now: nothing is drawn, so a slow link may offer it again. */
   const [unread, setUnread] = useState(false);
   useKeepDrawn(near && !unread);
@@ -538,6 +540,8 @@ export function FyRenderBlock({
       compiled.source !== source ||
       ((compiled.palette !== resolved.key || compiled.drawn !== diagramSource) && visible));
   const diagram = mermaid && fallback === null && compiled !== null;
+  /** A diagram that is being made, or may be in a moment: whoever waits for the end of the text around it waits for this too. */
+  const coming = mermaid && fallback === null && compiled === null && (near || !looked);
   /** The compiled diagram's natural size, from its `viewBox`: what the viewport fits, zooms and pans. */
   const natural = diagram && compiled !== null ? viewBoxSize(compiled.svg) : null;
   /** An authored SVG with a size is shown through the same viewport. Without one it stays a plain image. */
@@ -846,6 +850,7 @@ export function FyRenderBlock({
           data-fy-render-presentation={presentation}
           data-fy-render-tools={toolsShown || paused || fullscreen ? 'shown' : 'hover'}
           data-fy-render-type={block.type}
+          {...(coming ? { [COMING_DRAWING_ATTRIBUTE]: '' } : {})}
           {...touch}
         >
           <div

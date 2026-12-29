@@ -1,8 +1,9 @@
 /**
- * THE PARTS OF ONE PAGE OF A DESIGN, in their order: text, drawings, pictures. What is approved is shown whole, so a part is a drawing or a picture
+ * THE PARTS OF ONE PAGE OF A DESIGN, AND OF A TEXT SOMEBODY SAYS YES TO (a spec, plans), in their order: text, drawings, pictures. What is approved is shown whole, so a part is a drawing or a picture
  * only where there is no doubt about it, and all the rest stays text, letter for letter:
  *
- *  - A DRAWING is a closed block at the edge of the page whose word is `mermaid` or `fy-render`. Where a block begins and ends is told by the one
+ *  - A DRAWING is a closed block at the edge of the page whose word is `mermaid` or `fy-render`, or whose first word is one of a grid of words
+ *    (`tierlist`, `alignment`). Where a block begins and ends is told by the one
  *    reader of an approved text (`writtenLines`), so a block that only quotes another stays the code it is. Its `source` is what the page would
  *    show of it as text.
  *  - A PICTURE is a line of its own, `![words](pictures/bed.png)`, that names a picture of this very version.
@@ -30,6 +31,9 @@ export type PagePart<P extends Named = DesignPicture> =
   | { readonly kind: 'picture'; readonly words: string; readonly picture: P; readonly line: number };
 
 const DRAWN: ReadonlySet<string> = new Set(['mermaid', 'fy-render']);
+/** Grids of plain words, whose title stands behind the word: `tierlist title="What to sow first"`. */
+const GRIDS: ReadonlySet<string> = new Set(['tierlist', 'alignment']);
+const isDrawn = (word: string): boolean => DRAWN.has(word) || GRIDS.has(word.split(/\s/u, 1)[0] ?? '');
 const PICTURE = /^!\[([^[\]]*)\]\(([^()<>"'\\&]+)\)[ \t]*$/u;
 
 /** Whether a comment of HTML is still open behind this line, which another reader would hide with all that stands in it. */
@@ -74,7 +78,7 @@ export const pageParts = <P extends Named = DesignPicture>(
       while (upto < written.length - 1 && written[upto]?.closes !== true) upto += 1;
       const ends = written[upto]?.closes === true;
       const above = text.at(-1)?.names === true ? text.length - 1 : text.length;
-      if (ends && !hidden && line.word !== undefined && DRAWN.has(line.word)) {
+      if (ends && !hidden && line.word !== undefined && isDrawn(line.word)) {
         const source = [...text.slice(above), ...written.slice(index, upto + 1)];
         text = text.slice(0, above);
         endText();

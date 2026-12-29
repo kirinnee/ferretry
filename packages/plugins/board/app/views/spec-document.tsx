@@ -34,6 +34,7 @@ function SpecText({
   version,
   markdown,
   note,
+  waits,
   onShown,
 }: {
   readonly task: TaskView;
@@ -41,6 +42,8 @@ function SpecText({
   readonly markdown: string;
   /** What this device knew when the version was drawn; `null` until known (nothing is said about earlier reads before then). */
   readonly note: ReadNote | null;
+  /** It may still get a yes: what stands behind each drawing is open. */
+  readonly waits: boolean;
   readonly onShown: (whole: boolean) => void;
 }) {
   const before = note !== null && (note.kind === 'newer' || note.kind === 'again') ? note.before : null;
@@ -78,7 +81,14 @@ function SpecText({
             : null}
         </p>
       )}
-      <ApprovedProse onShown={onShown} parts={parts} terms={task.terms} text={markdown}>
+      <ApprovedProse
+        docKey={`task:${task.id}:spec:${String(version)}`}
+        onShown={onShown}
+        parts={parts}
+        terms={task.terms}
+        text={markdown}
+        waits={waits}
+      >
         {drawn =>
           diff.sections.map((section, at) => (
             // The place of a section (its headings and its count) is one of a kind, so a repeated heading never shares a key.
@@ -231,6 +241,8 @@ export function SpecDocument({
         asks,
       });
   }, [task.id, version, newest, canApprove, written, whole, wasRead, asks]);
+  /** The version whose sources are folded, because nobody is asked about it. It stays so when a newer one comes: nothing opens under the reader. */
+  const folded = useRef<number | null>(null);
   if (spec === undefined || shown === null || view === null) return null;
   // The press names the task AND the version of the text that is drawn; a refusal reads the task and the yes again.
   const approve = async (version: number): Promise<BoardResult<WorkSpecResponse, BoardWriteError>> => {
@@ -242,6 +254,8 @@ export function SpecDocument({
     return answer;
   };
   const approved = view.state === 'approved' || view.state === 'needs-no-yes';
+  const quiet = approved || view.state === 'none' || (view.state === 'unread' && spec.approved !== undefined);
+  if (!newer) folded.current = quiet && !view.canApprove ? shown.version : null;
   // The host's buttons stand under this view: here only what their yes starts.
   const hosts = who === 'host' && answers === true && !approved && !newer;
   // Its own yes stands at the foot, where one arrives when the text was read.
@@ -286,6 +300,7 @@ export function SpecDocument({
                     onShown={setStands}
                     task={task}
                     version={shown.version}
+                    waits={folded.current !== shown.version}
                   />
                   <span aria-hidden="true" className="fy-work-doc__end" ref={end} />
                 </>

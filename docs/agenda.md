@@ -821,6 +821,8 @@ The owner can put an open item away ("we are waiting for approval"): **for** a w
 clock in a to-test item's head (never a button in the answer row), and on a phone the Inbox swipe-down compass offers the same four choices (one
 list, `snoozePicks`, for both; Custom… asks for the time on a sheet); on the command line `fy agenda snooze <id> --for 4h | --until 17:00`, and
 `fy agenda unsnooze <id>` brings it back now.
+Every time the app shows (until when an item sleeps, its history, an answer) is on the reader's own clock with the zone named, the same clock a
+Later is picked on (`viewer-time.ts` in the app). The page of an item that sleeps has **Bring back now**, as the menu of its row does.
 
 - **It wakes on its own** at `until`, or at its `neededBy` when that is sooner — a deadline is never slept
   through (`agendaWakeAt`). The daemon's waker sweeps every minute and reads only the boards, so a snooze

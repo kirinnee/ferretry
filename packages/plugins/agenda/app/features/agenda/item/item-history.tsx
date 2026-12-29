@@ -8,12 +8,12 @@
  * - What a ferret wrote is text: `WorkProse` checks every link in it, and nothing in it is HTML.
  * - An older round keeps the words he had read then (the daemon gives them; this only draws them). What was never kept says so, and is never made up.
  */
+import { viewerMoment } from '@ferretry/app';
 import { useEffect, useState } from 'react';
 import type { AgendaRound } from '../../../lib/agenda-round.ts';
 import { agendaCall } from '../../../lib/agenda-call.ts';
 import type { AgendaRuntime } from '../../../lib/agenda-runtime.ts';
 import type { FerretName } from '../../../lib/ferret-names.ts';
-import { pacificMoment } from '../../../lib/ask-time.ts';
 import { WorkProse } from '../../../shell.ts';
 import { answeredLead } from '../answered-by.ts';
 import { YourAnswer } from '../your-answer.tsx';
@@ -162,7 +162,7 @@ const entryNode = (entry: ItemTalkEntry, at: number, round: AgendaRound, names: 
       </p>
     );
   if (entry.kind === 'answer') {
-    const when = Number.isNaN(new Date(entry.at).getTime()) ? undefined : pacificMoment(entry.at);
+    const when = Number.isNaN(new Date(entry.at).getTime()) ? undefined : viewerMoment(entry.at);
     const who = whoOf(entry.by, names);
     return (
       <section aria-label={who} className="fy-item-talk__ferret" data-item-talk-ferret="">
