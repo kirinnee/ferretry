@@ -470,7 +470,7 @@ the order they came: one question at a time, each its own id, so a yes given to 
 most, and the seventeenth is refused to the agent as invalid params, as every second one was before. **Stop** answers all of them
 cancelled; the end of the turn or of the agent clears them; a question an MCP App's call caused leaves with its request. A message
 still stays refused (not delivered) while a question waits. This is the same on the old way (a child of the daemon) and on a held
-agent that outlives a restart of Ferretry.
+agent that outlives a restart of Ferretry (all of them but Kiro, on Linux: [updating.md](updating.md#ferrets-keep-running)).
 
 On a held agent, the open questions and "an answer is on its way" (never WHICH answer) are in the run file. After a restart the question
 comes back with its old id, so the Agenda holds no second one and a question read twice makes no second line in the chat. A question
