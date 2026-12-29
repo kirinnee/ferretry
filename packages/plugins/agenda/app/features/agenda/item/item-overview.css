@@ -20,6 +20,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.fy-item-overview dd p {
+/* Two classes: the margin of prose is written with one, and may be loaded after this. */
+.fy-item-overview .fy-item-overview__line dd p {
   margin: 0;
 }
