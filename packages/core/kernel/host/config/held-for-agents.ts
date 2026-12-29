@@ -111,6 +111,18 @@ export function hideCredentialValues(text: string): { readonly text: string; rea
   return unsafe ? undefined : { text: out, hidden };
 }
 
+/**
+ * One changed setting as a line a person reads before a yes, or `undefined` when it cannot be shown WHOLE: too long, a character no card
+ * shows, or a value that stands where a key would (hidden by its key's name, by its look, or by the file's own masking). `hides` is what the
+ * app hides of the document it stands in.
+ */
+export function showableSetting(key: string, value: string, hides: readonly string[]): string | undefined {
+  const line = `${key}: ${value}`;
+  const read = hideCredentialValues(line);
+  if (read === undefined || read.hidden || !clear(line)) return undefined;
+  return hides.some(part => part !== '' && value.includes(part)) ? undefined : value;
+}
+
 /** The fallback when not even the plain words are clear: a whole sentence with the file, never a value. */
 const fileOnly = (path: string): string =>
   `A program or address in ${path} cannot be shown safely, so ${CANNOT_ALLOW}. Open the file and add it yourself.`;

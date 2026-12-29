@@ -462,6 +462,12 @@ export function notInEffectYet(settings: readonly string[], instead?: string): r
   ];
 }
 
+/** What this computer brings to the settings that depend on it. */
+export interface SettingFacts {
+  /** The memory all ferrets may be given a share of; absent when nobody measured it. */
+  readonly memoryBytes?: number;
+}
+
 interface ConfigBase<Shape> {
   readonly kind: 'config';
   readonly schema: z.ZodType<Shape>;
@@ -490,6 +496,16 @@ interface ConfigBase<Shape> {
    * A save that leaves the key as it was, or takes it out, must answer nothing. Never throws; each sentence refuses the save.
    */
   refuses?(before: Shape | undefined, after: Shape, name?: string): readonly ConfigNote[];
+  /**
+   * Plain names of its settings, by their dotted key ("fleet.memoryMax"; `*` stands for any one part of the key): what a person reads on a
+   * request that asks to change one. A setting with no name here is shown by its key.
+   */
+  readonly names?: Readonly<Record<string, string>>;
+  /**
+   * What holds with this file as written, every setting stated, so a request can say what an unset one comes to. Without it the schema's own
+   * defaults are said. A size or a share is given as the words a person reads ("28 GB").
+   */
+  inForce?(written: Shape | undefined, facts: SettingFacts): unknown;
   /** Person-only and passkey-checked (`plugins.yaml`, `gate.yaml`). */
   readonly personOnly?: true;
   /**
@@ -545,6 +561,8 @@ export function defineConfig<Shape>(spec: {
   heldForAgents?(before: Shape | undefined, after: Shape | undefined): readonly HeldWords[];
   notes?(written: unknown, name?: string): readonly ConfigNote[];
   refuses?(before: Shape | undefined, after: Shape, name?: string): readonly ConfigNote[];
+  readonly names?: Readonly<Record<string, string>>;
+  inForce?(written: Shape | undefined, facts: SettingFacts): unknown;
   readonly personOnly?: true;
   readonly credentialRecords?: true;
 }): ConfigFileDef<Shape>;
@@ -558,6 +576,8 @@ export function defineConfig<Shape>(spec: {
   heldForAgents?(before: Shape | undefined, after: Shape | undefined): readonly HeldWords[];
   notes?(written: unknown, name?: string): readonly ConfigNote[];
   refuses?(before: Shape | undefined, after: Shape, name?: string): readonly ConfigNote[];
+  readonly names?: Readonly<Record<string, string>>;
+  inForce?(written: Shape | undefined, facts: SettingFacts): unknown;
   readonly personOnly?: true;
   readonly credentialRecords?: true;
   readonly originKey?: true;

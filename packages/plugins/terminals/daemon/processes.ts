@@ -181,6 +181,8 @@ export interface Processes {
   readonly guardPane: (ferret: string, pid: number, command: readonly string[]) => Promise<string | undefined>;
   /** The doctor's `tmux-scope` row. */
   readonly scopeDoctor: () => Promise<TmuxScopeFinding | undefined>;
+  /** The memory the ferret limits are counted from, as measured when the daemon came up. */
+  readonly memoryBudgetBytes: () => Promise<number>;
 }
 
 /** Every vault-scrubbed string in the Processes tab goes through ONE `Redaction.read` per answer (S17). */
@@ -505,6 +507,7 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
     guardPane,
     scopeDoctor,
     memory,
+    memoryBudgetBytes: async () => (await measured).memoryCeilingBytes,
     routes: {
       ...processRoutes(processes, deps.ferrets),
       ...consoleInputRoutes(console, deps.ferrets),
