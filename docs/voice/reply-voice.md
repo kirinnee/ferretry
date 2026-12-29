@@ -85,7 +85,7 @@ Without it voice mode still listens, and the device's own voice reads the reply,
   machine says on the stream: `reply`, and `replyWhy` beside a state that is not `ready`. It is kept across every stream the call opens, and nothing moves it afterwards.
   - `ready`: the machine reads. So does a voice that is being `installing`: every line is tried again, and it speaks as soon as it is there.
   - `absent`: this device reads the whole call. `replyWhy` says why: `not_installed`, `too_slow` (measured, below) or `not_started` (a load that failed).
-  - `loading`: nothing is decided and the first line, or a whole reply, WAITS on the page: `LOAD_LIMIT_MS` (10 s) from that line on at most, then this device reads the call. `loading` with
+  - `loading`: nothing is decided and the first line, or a whole reply, WAITS on the page: `LOAD_LIMIT_MS` (10 s) from that line on at most, then this device reads the call ("took too long to start", never "did not start"; nothing is remembered, and the next call asks again). `loading` with
     `too_slow` is a machine that is being measured again: no line waits for that, the device has the call as soon as there is one to say.
   - A device that cannot play the machine's sound at all (no output, no decoder) reads the call; one that stops playing it **after** some was heard says nothing more, and the page says so.
   - The person's own choice of this device (Settings) stands above all of it.

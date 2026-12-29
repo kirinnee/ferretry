@@ -71,9 +71,10 @@ export function useSessionSpeaker(input: SessionSpeakerInput) {
         }),
   );
   useEffect(() => {
-    if (speaker === undefined) return undefined;
-    reader.attach(speaker, () => !phoneVoice.current);
+    // Without a player this device reads the call, and the reader must know that too: only a voice that keeps the text here, and the page says so.
+    if (speaker === undefined) wholeVoice();
+    reader.attach(speaker ?? null, () => !phoneVoice.current);
     return () => reader.attach(null);
-  }, [reader, speaker, phoneVoice]);
+  }, [reader, speaker, phoneVoice, wholeVoice]);
   return { stream, wholeVoice, machineReply, speaker };
 }

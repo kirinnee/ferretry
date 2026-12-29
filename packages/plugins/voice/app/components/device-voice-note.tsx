@@ -1,13 +1,19 @@
 /**
  * WHOSE VOICE READS THIS CALL, said once at its start when it is this device's own and not by choice (`session-voice.ts`): why, and, on a
  * computer that is too slow, the one press that takes its voice anyway. Above it, while this device waits for a tap before it may speak
- * (`silent-voice.ts`), the button that lets it. The line stays until it is put away.
+ * (`silent-voice.ts`), the button that lets it.
+ *
+ * The line goes by itself a while after this device's first word: whoever wonders about the voice finds the answer, and then the call has the
+ * room. Settings keeps the reason and the same choice. With no voice at all it stays, or the silence would be without a word.
  */
 import { Volume2, X } from 'lucide-react';
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { silentVoice } from '../lib/voice-chat/silent-voice.ts';
 import { type DeviceCall, deviceCallSentence } from '../lib/voice-mode/session-voice.ts';
 import { Button } from '../shell-voice.ts';
+
+/** How long the line stays after this device's first word, and after a press on its choice. */
+const STAYS_MS = 15_000;
 
 export interface DeviceVoiceNoteProps {
   readonly machine: string;
@@ -15,12 +21,32 @@ export interface DeviceVoiceNoteProps {
   readonly device: DeviceCall | null;
   /** Takes the computer's voice anyway. Its answer: whether for this call, or (this device has begun) from the next one on. */
   readonly takeAnyway: () => 'now' | 'next';
+  /** This device's voice is being heard. */
+  readonly reading: boolean;
+  /** A suite supplies its own {@link STAYS_MS}. */
+  readonly staysMs?: number;
 }
 
-export function DeviceVoiceNote({ machine, device, takeAnyway }: DeviceVoiceNoteProps) {
+export function DeviceVoiceNote({
+  machine,
+  device,
+  takeAnyway,
+  reading,
+  staysMs = STAYS_MS,
+}: DeviceVoiceNoteProps) {
   const again = useSyncExternalStore(silentVoice.subscribe, silentVoice.get, () => null);
   const [closed, setClosed] = useState<DeviceCall | null>(null);
   const [next, setNext] = useState(false);
+  const [heard, setHeard] = useState<DeviceCall | null>(null);
+  useEffect(() => {
+    if (reading && device !== null) setHeard(device);
+  }, [reading, device]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a press on the choice changes the words, and they get their own while.
+  useEffect(() => {
+    if (heard === null || heard !== device) return undefined;
+    const timer = setTimeout(() => setClosed(heard), staysMs);
+    return () => clearTimeout(timer);
+  }, [heard, device, next, staysMs]);
   // None installed is an old state with its own offer to install one: said here only when nobody can read at all.
   const shown = device !== null && closed !== device && (device.why !== 'not_installed' || device.mute);
   return (
