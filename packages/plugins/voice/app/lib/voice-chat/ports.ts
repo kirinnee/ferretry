@@ -73,7 +73,7 @@ export interface SpeakerPort {
    * Make later speech allowed. iOS only lets speech start from a tap, so a caller that will speak later
    * calls this INSIDE the tap. Safe to call any number of times, and never audible.
    */
-  unlock(): void;
+  unlock(refused?: () => void): void;
   /** Say the request, replacing any reading already going (which hears `stopped`). */
   speak(request: SpeakRequest, onEvent: (event: SpeakerEvent) => void): void;
   /**

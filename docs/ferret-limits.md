@@ -45,7 +45,7 @@ before its harness ran, while the daemon's own scope probe passed.
 
 | Where           | Setting         | Default                          |
 | --------------- | --------------- | -------------------------------- |
-| the fleet slice | `CPUWeight`     | 50 (voice 200; daemon: its unit) |
+| the fleet slice | `CPUWeight`     | 50 (daemon: its unit)            |
 |                 | `MemoryHigh`    | budget − 4 GiB (slows)           |
 |                 | `MemoryMax`     | budget − 2 GiB (kills inside)    |
 |                 | `MemorySwapMax` | 10 % of the budget               |
@@ -54,6 +54,86 @@ before its harness ran, while the daemon's own scope probe passed.
 |                 | `MemoryMax`     | 30 % of the budget               |
 |                 | `TasksMax`      | 4096                             |
 |                 | `CPUWeight`     | 100 (200 if a person started it) |
+| voice           | `MemoryMax`     | 40 % of the budget, 4.5 GiB most |
+|                 | `MemorySwapMax` | 0                                |
+|                 | `CPUQuota`      | all processors but one, 4 most   |
+|                 | `CPUWeight`     | 2000 (among the ferrets)         |
+|                 | `TasksMax`      | 512                              |
+
+| Computer | Ferrets and voice, soft / hard | Of that, voice at most | Left at the hard edge |
+| -------- | ------------------------------ | ---------------------- | --------------------- |
+| 4 GiB    | 2 / 3 GiB                      | 1.6 GiB                | 1 GiB                 |
+| 6 GiB    | 3 / 4.5 GiB                    | 2.4 GiB                | 1.5 GiB               |
+| 8 GiB    | 4 / 6 GiB                      | 3.2 GiB                | 2 GiB                 |
+| 16 GiB   | 12 / 14 GiB                    | 4.5 GiB                | 2 GiB                 |
+
+The ferrets' edges are what they were before voice moved in, on every computer, with voice or without it: only voice has an edge it did not have.
+
+**What one call takes** (measured 2026-12-29 through the real slices on GitHub's 4-processor computers, native hearing, what the group is charged at its
+highest): hearing alone 1176 MiB on ARM and 999 on Intel; with speaking and the stop words 1804 and 1700. With the voice lock the program
+itself took 2109 to 2270 MiB on Intel and 2451 to 2620 on ARM there, 80 % of voice's edge on 8 GiB; 2178 to 2331 on 32 processors. In a whole call on
+6 GiB of ARM, hearing and speaking without the lock, the program's own part was 2315 MiB at its highest, 94 % of voice's edge there: nothing was
+ended, and what is asked for before a load (2.4 GB) is that number. **Google's larger
+hearing takes more**, because its model stays mapped and is needed at once. On the same two computers, ARM and Intel: with speaking 2635 and 2621 MiB on
+8 GiB, 80 % of voice's edge there; with the voice lock and the stop words as well 3560 and 3469, of which the program's own part is 1798 and 1721 and
+about 690 is the fast model's file, left in memory by its Install, which the kernel drops when it needs the room. The small one with all of it: 2507 and
+2527, its own part 1246 and 1269. The edge is the highest of these, 3560, divided by 0.85 and rounded up to the next half GiB.
+
+On a small computer the voice lock stays out first (up to about 6 GiB, with Google's larger hearing up to 8), then speaking, and hearing last. A computer with 4 GiB hears, and this device reads its replies:
+hearing asks for 1.6 GB (Google's larger one 2.3, the small one 1.2), speaking for 0.8. While voice hears there, about 0.5 GiB is left for
+ferrets below the soft edge; when they need more, voice is ended, not they.
+
+**An edge is never lowered under use.** When a person lowers `memoryMax` below what the ferrets hold now, the old hard edge stays: writing it would end
+ferrets at once. The soft edge is written at once and brings the use down; the next ferret or voice host that starts asks again. When the slice is there and
+does not say what it holds, the edge waits as well: in doubt no ferret is ended.
+
+### Voice
+
+The voice host ([voice/host.md](voice/host.md)) starts in `<product>_fleet-voice.slice`, **inside** the ferrets' slice. So ferrets and voice
+together never take more than the ferrets may, and the order is: Ferretry itself, then voice, then the ferrets. (It was planned above the
+daemon once, `docs/design/voice-modes.md` D3 b; changed on 2026-12-28.)
+
+- Past its hard edge the kernel ends the voice host alone. The next use starts it again.
+- Terminals makes the slice ready before EACH start (`PlacementApi.voice`), and the kernel starts the child in it (`SpawnOptions.slice`, the
+  manifest's `permissions.slices`). The voice plugin never runs `systemd-run` itself.
+- **Where there is no fence** (a Mac, a container without a user manager, `enabled: false`) voice starts as any child, and the daemon log
+  says why. It is still ended first when memory runs out ([Who is ended first](#who-is-ended-first)), but it has no hard edge there.
+- With `enabled: true` written by the owner on a computer that cannot keep limits, voice does not start and says that sentence, as a ferret does.
+
+**Before each model is loaded** the daemon asks how much room voice has (`PlacementApi.voiceRoom`): the smaller of what is left below voice's own
+edge and below the ferrets' **soft** edge, never the computer's free memory. Old files and file names the kernel can drop count as free, files
+that running programs have mapped do not. A voice program that is still ending is waited for first, and one that is only kept by a
+download after an Install proved itself in it (10 s at most): what it holds is about to be free, and nothing new is
+opened in it meanwhile, not even a sound codec. When a longer download keeps it and
+nothing fits beside it, the call says so: "Voice is still downloading. Try again when the download is done." Without a
+fence it is voice's own cap, and on Linux what the computer (or the container around the daemon) still has. A model that does not fit is
+not started, and the call ends with one sentence: "Voice needs 1.6 GB, 0.6 GB is free. Nothing was started." and what
+a person can do about it: stop a ferret, change from Google's larger listening to the fast one (or to the small Google where a Google model was picked), or dictate on the device itself. An Install that was on its way when voice made room for the ferrets says that, and
+Install goes on from there. When only the reply voice does not fit, this device's own voice reads
+the whole call and one sentence says why; when it stops fitting in the middle, the call goes on as text. The
+device's own voice never takes over in the middle ([One voice, always](voice/reply-voice.md)); `reply-out.ts` is the one place that says why
+there is no speaking (`reply_voice_no_room`, and `replyWhy: no_memory` on the stream: a call that begins so is read by this device from its first word). No ferret is ever stopped for voice.
+
+**What a loaded model does not hold yet is taken all the same.** A model that has only just loaded holds little and grows with the first sentence it
+works on, so the models that stand count with what they were let in for, or with what voice holds when that is more. (On 6 GiB speaking was let in
+beside Google's larger hearing in the second it had loaded, and voice then stood at its edge: seen on 2026-12-29.) So there the larger one hears, and
+this device reads the replies.
+
+**An Install's own test may wait.** When both installs run at once on a small computer, one test finds no room beside the other. It waits a minute at
+most, as long as another part of voice holds memory, Settings says so, and Cancel ends the wait. A call never waits: it is refused with its sentence.
+
+**A download is asked for too.** It loads no model, but it is saved by the voice program, which takes memory like any start of it. After voice ran out of
+memory twice within ten minutes, or while the ferrets stand at their edge, no further file is fetched: Install says why, and goes on from there.
+
+**While a model is loaded** the daemon looks once a second. It ends voice in order when two looks in a row say that ferrets and voice stand at
+97 % of their soft edge, or, without a fence, that voice holds more than its cap: every open call is told "Voice stopped so that your ferrets can
+go on." and how to start it again; over its own cap it is told that voice needed more memory than it may use. When memory runs out faster than that, the kernel ends voice alone, and the call says
+"Voice ran out of memory and was ended." Either way the page does not open the call again by itself (close code 4413). **The rule is the daemon's, not
+the page's:** after two endings within ten minutes nothing is loaded until somebody presses voice, and a page that opens the same call again
+is no press.
+
+- **GAP:** on a Mac the computer's free memory is not read, so there only the cap holds voice back.
+- **GAP:** what each model needs is a measured number in the code (`voice/daemon/lib/room/room-keeper.ts`), not learned on this computer.
 
 **No CPU quota by default** — a hard quota idles cores the machine has. A weight only matters when the
 machine is busy, which is exactly when it should. An operator can still set one (`cpuPercent`).
@@ -165,7 +245,7 @@ does not stop it.
 lines, and a ferret's Info › Overview says when _it_ was slowed or stopped. For the box above:
 
 ```text
-ferrets: memory 44 GiB soft / 46 GiB hard of a 48 GiB user budget · CPU weight 50 (daemon 100, voice 200) · disk priority: no effect on this disk (scheduler none)
+ferrets: memory 44 GiB soft / 46 GiB hard of a 48 GiB user budget · CPU weight 50 (daemon 100; among the ferrets voice 2000) · disk priority: no effect on this disk (scheduler none)
 each ferret: memory 12 GiB soft / 14.4 GiB hard · up to 4096 processes
 swap: up to 4.8 GiB, shared by all ferrets; it comes on top of their memory limits
 3 ferrets slowed for memory now: gertrude, …
@@ -328,7 +408,7 @@ tighter version stays in effect meanwhile — the same rule as every other file,
 cannot give itself the machine:
 
 - raising any cap or weight above what it resolved to before (judged by the bytes it means on this machine —
-  `memoryMax: 30G` against a computed 46 GiB is a tightening and applies at once);
+  `memoryMax: 30G` against a computed 46 GiB is a tightening and applies at the next start, or as soon as the ferrets hold less than it);
 - taking a cap away (back to the default can't be proved tighter, so it is held);
 - switching limits off (`enabled: false`) or `ionice: false`.
 
@@ -346,14 +426,14 @@ doesn't validate is left alone and said so. The settings panel no longer edits a
 
 ## The daemon outranks the ferrets
 
-CPU weights compare **siblings**. Under the user's manager the siblings are `app.slice` (the daemon, 100), the
-fleet slice (50) and the voice slice (200, `docs/design/voice-modes.md` §2.5), so when the machine is busy the
-daemon gets twice a busy fleet's share and voice more than either. The daemon's own unit adds `CPUWeight=200`,
+CPU weights compare **siblings**. Under the user's manager the siblings are `app.slice` (the daemon, 100) and the
+fleet slice (50), so when the machine is busy the daemon gets twice a busy fleet's share. Inside the fleet's share voice (2000) stands
+before the ferrets (100, or 200 for one a person started), up to its own processor cap. The daemon's own unit adds `CPUWeight=200`,
 which only orders it against the other services inside `app.slice`.
 
 **`fy daemon status` and the app's Limits panel print what the kernel holds, not these defaults.** The daemon's
-weight is read from its own cgroup's `cpu.weight` and the voice worker's from `<product>_voice.slice`, counted only
-while a worker scope is alive in it (otherwise "not running; gets 200 when it starts"). A file that cannot be read
+weight is read from its own cgroup's `cpu.weight` and the voice worker's from `<product>_fleet-voice.slice`, counted only
+while a worker scope is alive in it (otherwise "not running; gets 2000 when it starts"). A file that cannot be read
 is "unknown", and macOS prints neither. So `systemctl --user set-property` or an edited unit shows up as what it is.
 
 The slice names carry **no dash** on purpose: systemd reads a dash in a slice name as hierarchy
@@ -487,7 +567,7 @@ found from its **group**: the oldest process of each harness scope of the ferret
 so it can be ended). From the harness's process down the chain, the first process that is not a shell is the harness proper
 (a wrapper script that does not `exec` is a shell): it and everything it runs for itself that is not a shell (MCP servers, the
 Codex app-server, `fy mcp serve`) are spared, and only the shell directly below it is a tool command that may end. Every
-`tmux: server`; this home's daemon (by number and start time) and what it started that stands in its own cgroup (the voice host).
+`tmux: server`; this home's daemon (by number and start time) and what it started that stands in the voice slice, or without limits in its own cgroup (the voice host).
 These are said once as "Left 1 that keeps this ferret running." When the harness is above the script and a signal went out, it is
 not said (a common word on its command line would report it every time); when nothing went out, it is. A harness that is started through a
 launcher runs as `node` (or `bun`, `MainThread`) then `codex` or `claude` (npm's Codex launcher, 0.170.0, replaces node with the native binary through `process.execve` where Node has it (22.15 and later): measured on Node 24, the harness is plain `codex`; on an older Node the launcher spawns it and stays as its parent, which is the case this rule is for, tested with stand-ins only): when the first non-shell is one of those three and the next
@@ -516,7 +596,7 @@ live only there) and asks a small `sh` program of ours, `kill-look` (in a folder
 one), which of the NUMBERS of the line it must leave alone; then it runs the shell's own `builtin kill` on the rest, words and order
 unchanged (when something is left out, what stays always gets the signal named, TERM when none was written, and a `--`, so a later `-9`
 can never become the signal). The program only reads and prints. It protects: systemd (found by what the process is, never by its number), every `tmux: server`,
-this home's daemon (number and start time) with what it started in its own cgroup (the voice host), **every process in another ferret's
+this home's daemon (number and start time) with the voice host, **every process in another ferret's
 group** (its shells, servers, tests, harness and Codex: the one group rule `pkill` uses, one text in `group-rule.ts`), the operand `-1`,
 and a process group that holds any of these. A ferret's own group and background jobs, a person's own shell and a process in no ferret's
 group are free. A process whose group cannot be read is refused only when its environment names another ferret (`FY_SESSION_ID`,

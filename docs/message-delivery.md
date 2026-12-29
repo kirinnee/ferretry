@@ -57,9 +57,14 @@ this page, which is still how a message reaches the pane.
   the line; the same right as reading the ferret), made of the start line's own sentences (`startNoteWords`, `start-line.ts`,
   the table that also words `fy status` and `fy new`). `fy send`, `fy queue` and the app ask it once, only while a message
   waits for a start, and say it in place of "still starting"; a 404 (an older daemon), a refusal or an unknown shape leaves
-  today's words and never fails the send. For a ferret whose start FAILED the same read says `{ "messageKept": true }` while its
-  first message was never handed over (the proof a resume makes, `firstTaskOwed`): its page then says that Resume sends it
-  (`"filesLost": true` beside it: the files that came with it are gone, and the page and the message both say so).
+  today's words and never fails the send. For a ferret whose FIRST message
+  was never sent — it was stopped before the typing began, its start failed, or a resume went past it — the same read says
+  `{ "messageNotSent": true }`, and `{ "messageUnsure": true }` when its typing began and nothing proved that it arrived
+  (`"filesLost": true` beside either: the files that came with it are gone). The page shows the words with one button that sends:
+  `POST …/resume { "firstMessage": true }` types what the daemon kept, to a stopped ferret or to one that runs, admitted once by the
+  effect ledger right before the first key; `DELETE …/first-message` throws it away. Resume in the app, and a person's new words,
+  start the ferret and leave the first message unsent (`leaveFirstTurn` writes that down before the launch); a restart, an approval,
+  `fy resume` and a ferret's own resume type the one of a FAILED start, as the start would have, for nobody sees that button there.
 - **Deliverer** — `QueueDeliverer` (`lib/session/queue/deliverer.ts`) is the one owner of WHEN and IN WHAT
   ORDER. It asks `planDelivery` what is next, marks it `typing` on disk, then hands it to the tracked send
   path under one id (`SendPathQueueTransport.handOver` → `SessionSendService.send`, the ONE function that
@@ -74,6 +79,10 @@ this page, which is still how a message reaches the pane.
   being typed, and the stop waits (up to `drainMs`, 15 s) for that hand-over rather than cutting it in half. Both harnesses follow one rule: Claude Code's own queue shows a
   message typed mid-turn, so its hand-over is proven at once; Codex steers it into the running turn and
   shows nothing, so it stays `typing` — holding the next message — until Codex's transcript proves it.
+  Once the ferret has really stopped it is marked `unconfirmed` and holds nobody: its terminal is gone, the
+  ledger row stays the tracker's, and a proof that comes later still makes it `read`, or `failed` when it is
+  proven absent. One NOTHING was typed for is not marked: the tracker fails it at once. (A stop nobody confirmed
+  marks nothing. A restart so quick that no look falls between its stop and its start marks nothing either.)
   A `typing` message whose ledger row is still `accepted` after `recheckMs` (60 s) is put to the send
   tracker (`QueueTransport.recheck` → `SendTracker.check`), at most once per `recheckMs` per session, so a
   hand-over nothing else is watching cannot hold the queue ([below](#b153-a-send-that-gave-up-before-its-first-key)).
@@ -139,7 +148,14 @@ this page, which is still how a message reaches the pane.
   | `cancelled` | cancelled mark | `taken back before it was typed; the agent never saw it`                                                                                                                                |
 
   A queue-backed row never shows the red "retry did not go through" copy and never offers a resend or retry:
-  the tick and its reason replace them. Two rules keep it honest. A queue state of `delivered` or `read`
+  the tick and its reason replace them. One exception, a message of the PERSON'S that was never sent
+  (`app/queue/not-sent.ts`): the queue says `failed` and nothing was typed (no ledger row, one taken back, or one proved
+  absent). It reads "Not sent", stands whole instead of folding, for a day from when it was written, and has one **Send
+  again**. A message the RUNNER held behind a turn counts too: when the agent ends first, the runner says it let the words go
+  (`Runner.neverSent`), the ledger settles them `timed_out` and the queue goes from `delivered` to `failed`; a runner that
+  cannot say leaves today's "may have arrived". The press is a NEW message through the ordinary send, files included, under an id worked out from the old one
+  (`<id>-again-1`), so two presses, two devices or a lost answer are one message; it starts a stopped ferret as any
+  message of the person's does, and it stands for the old one in the chat. One that MAY have landed keeps its warning. Two rules keep it honest. A queue state of `delivered` or `read`
   WINS over any ledger fate, and a ledger row that already says `delivered` outranks a queue that has not
   caught up — a message the agent received is never shown as "not delivered". And a ledger `timed_out` row
   whose `unaccountedReason` is `session_ended` is shown as "Not sure it arrived" (quiet, not red): the session ended
@@ -556,6 +572,11 @@ For Codex the queue is `codex queue`, which writes `queue_1.sqlite` in the `CODE
 with. The launch records that choice once (`launch-settings/<ferret>.json`, `sqlite: pooled | own`) and `inject` reads
 it and always sets the same value in the child ([shared history](design/shared-history.md)); a launch with none
 recorded answers `unavailable`, and the message is typed as before.
+
+After a turn that was cut off (a stop, or Escape in the terminal) Codex starts nothing from that queue until something is
+typed in its window, so a message queued then would be acknowledged and stay there. `inject` reads Codex's own last word
+about a turn in its log: `turn_aborted` answers `unavailable`, and the message is typed. That turn opens the queue again,
+and Codex then gives out what it still held, once. Such a message is never typed a second time by Ferretry.
 
 ## Never two copies behind a running turn
 

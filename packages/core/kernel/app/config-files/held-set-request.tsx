@@ -334,7 +334,6 @@ export function heldSetCard(input: {
     ...(ask === undefined ? {} : { ask }),
     ...(input.from === undefined ? {} : { from: input.from }),
     pending: true,
-    rank: 1,
     raisedAt: input.raisedAt,
     title: `Allow ${String(changes)} ${changes === 1 ? 'change' : 'changes'} to ${area}?`,
     leaveAfterMs: DECIDED_STAYS_MS,

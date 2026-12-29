@@ -18,6 +18,7 @@ import { answeredInChat, saysHeavy } from '@ferretry/core-asks/contract/v2';
 import type { AskRow } from '../../../contract/index.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
 import { useFootFull } from '../../hooks/use-foot-room.ts';
+import { useAskedAnew } from '../../hooks/use-asked-anew.ts';
 import { useFresh } from '../../hooks/use-fresh.ts';
 import { useGiveAnswer } from '../../hooks/use-give-answer.ts';
 import { useMayAnswer } from '../../hooks/use-may-answer.ts';
@@ -27,7 +28,7 @@ import { askAnswers } from '../../lib/ask-answer.ts';
 import { plainTitle, recommendedOf } from '../../lib/ask-view.ts';
 import { actsWait, itemActsOf } from '../../lib/item-acts.ts';
 import { toneOf } from '../../lib/item-cards.ts';
-import { itemPageOf } from '../../lib/item-page.ts';
+import { askedOf, itemPageOf } from '../../lib/item-page.ts';
 import { plainAnswers } from '../../lib/plain-answers.ts';
 import { composerQuoteTarget, daemonFerretScope, usePageCovered } from '../../shell.ts';
 import { roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
@@ -139,8 +140,27 @@ function Answers({
   }, [wrong]);
   const at = useRef<HTMLElement | null>(null);
 
+  const anew = useAskedAnew({
+    id: row.id,
+    asked:
+      shown === undefined || (agenda && ready === undefined)
+        ? undefined
+        : ready === undefined
+          ? `${title} ${shown.version}`
+          : askedOf(title, ready),
+    over:
+      (shown !== undefined && shown.state !== 'open') ||
+      phase.kind === 'sent' ||
+      (ready !== undefined && !roundIsOpen(ready)),
+    sending: phase.kind === 'sending',
+  });
   const press = (send: () => Promise<void>): void => {
     if (giving.current) return;
+    const held = anew.holds();
+    if (held !== undefined) {
+      onRefused({ title, message: held });
+      return;
+    }
     onBusy(true);
     void send().finally(() => onBusy(false));
   };

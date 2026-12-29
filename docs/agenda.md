@@ -1839,7 +1839,7 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
   - **Each item is shown as its own ask page**: same parts, same buttons, same real message box (Background folded). The deck draws no
     second ask, no frame and no head of its own: "3/12" (and Skip, where it is a button) stand in the item's one head line, beside the clock, "…" and X.
     The item scrolls between that line and the message box, which are always in sight; on a phone both are one line high. Every option is the same size, one under the other, the pick only a small badge.
-  - **Order**: most urgent first, then the one waiting longest, the same for Inbox and Requests. The list is taken once when the
+  - **Order**: in the Inbox most urgent first, then the one waiting longest; Requests are one queue, the oldest first. The list is taken once when the
     deck opens, from the rows of the SAME place and filter; an item answered, put off or closed elsewhere drops out, one raised since
     waits for **All sorted**, which offers it.
   - **A swipe never answers.** Touch only (the gesture's `pointerType`, never the width: a mouse uses the buttons). **Left is Skip**:

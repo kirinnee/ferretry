@@ -1,6 +1,7 @@
 /**
- * THE REQUESTS MODAL: the cards waiting on THIS machine show as a modal, one at a time, lowest rank first (a code) and the newest
- * first, WHEN THE OWNER ASKS FOR IT (a tap, `openRequest`, Next, the bar's Open). The app never opens it by itself over a page:
+ * THE REQUESTS MODAL: the cards waiting on THIS machine show as a modal, one at a time, as ONE QUEUE: the oldest first, a new one always at the end, whatever
+ * it is about. What is open is never replaced or moved by a new one. A card that runs out in minutes (a code) keeps its place too: the window says how long
+ * it has left and opens it on a press. The window comes WHEN THE OWNER ASKS FOR IT (a tap, `openRequest`, Next, the bar's Open) or after a pause in typing:
  * with cards waiting and no window up, ONE quiet line in the frame's status strip says so (the request's title, or "3 requests wait for you") with Open and
  * Put away, and the Needs-you count stays. The shell mounts it once per paired
  * machine at the frame root (`shell.background`, so it is there on every page, phone included), and it draws nothing
@@ -61,9 +62,9 @@ import {
   useRequestsMustWait,
 } from '@ferretry/app';
 import { Dialog } from '@ferretry/app/ui';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { listKind } from './kind-reads.ts';
-import { chooseCard, isNamed, isStale, orderCards, TAP_WAIT } from './requests-model.ts';
+import { chooseCard, isNamed, isStale, leftWords, orderCards, runsOutNext, TAP_WAIT } from './requests-model.ts';
 import { readClosed, writeClosed } from './requests-closed.ts';
 import { POPUP, pressedHere, useLiveAfter, useTypingPause } from './popup-guards.ts';
 import { quietThePage, takesText } from './page-tap-guard.ts';
@@ -72,6 +73,8 @@ import { holdModalSignal, modalSeat, takeColdAsk, tappedAsks } from './requests-
 const POLL_MS = 3_000;
 /** How long a card that left the list, with no press of this person behind it, stays before it gives way (it was answered elsewhere). */
 const ANSWERED_ELSEWHERE_MS = 1_500;
+/** A press on a card counts as an answer on its way for this long; after it only while the card greys that button (a press may have been "Show me the end"). */
+const JUST_PRESSED_MS = 3_000;
 
 /** The bar's words for one request: its title without the ask's number ("^A237 · "), which a person does not need to read. */
 const barWords = (title: string | undefined): string =>
@@ -112,6 +115,90 @@ function personIsOn(modal: Element, mouseMoved: boolean): boolean {
     (mouseMoved && test(() => modal.matches(':hover'))) ||
     test(() => modal.querySelector(':focus-visible') !== null) ||
     modal.querySelector('details[open]') !== null
+  );
+}
+
+/** Whether words stand in a field of this part (they go with the card that is left; a tick is no word). */
+const hasTyped = (part: ParentNode | null): boolean =>
+  [
+    ...(part?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      'input:not([type="checkbox"]):not([type="radio"]), textarea',
+    ) ?? []),
+  ].some(field => field.value !== '');
+
+/**
+ * The card behind this one that runs out first: how long it has left, and a press that opens it now. The card on screen keeps its place in the queue.
+ *
+ * - It stands in the window's last row with the count, no higher than the buttons there: when it comes or goes, no answer moves under a finger.
+ * - Its button is dead for its first half second, as a new card is, and while an answer of the open card is on its way (that answer is still to be told).
+ * - Words typed in the open card go with it, so the first press says that and the second one opens.
+ */
+function RunsOut({
+  children,
+  card,
+  isSending,
+  isTyped,
+  onOpen,
+}: {
+  /** The count it stands beside; on a phone, under. */
+  readonly children: ReactNode;
+  readonly card: RequestCard;
+  readonly isSending: () => boolean;
+  readonly isTyped: () => boolean;
+  readonly onOpen: () => void;
+}) {
+  // Looked at again every second, and by a press that comes too early.
+  const [, setLooks] = useState(0);
+  const [warned, setWarned] = useState(false);
+  useEffect(() => {
+    const every = setInterval(() => setLooks(count => count + 1), 1_000);
+    return () => clearInterval(every);
+  }, []);
+  const live = useLiveAfter(`${card.key} ${String(warned)}`);
+  const left = leftWords(card.runsOutAt, Date.now());
+  if (left === undefined) return children;
+  const press = (): void => {
+    if (isSending()) setLooks(count => count + 1);
+    else if (isTyped() && !warned) setWarned(true);
+    else onOpen();
+  };
+  return (
+    <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+      <div className="flex min-w-0 flex-1 flex-col md:flex-row md:gap-3">
+        {/* The words of a second press need the whole room. */}
+        {warned ? null : children}
+        <p
+          className="m-0 flex min-w-0 text-meta text-warn md:flex-1"
+          data-requests-runs-out={card.key}
+          title={barWords(card.title)}
+        >
+          {warned ? (
+            <span>Press again. This clears what you typed.</span>
+          ) : (
+            <>
+              <span className="truncate">
+                <span className="sr-only md:not-sr-only">Also waiting: </span>
+                {barWords(card.title)}
+              </span>
+              <span className="shrink-0">
+                {`, ${left}`}
+                <span className="sr-only md:not-sr-only"> left</span>
+              </span>
+            </>
+          )}
+        </p>
+      </div>
+      <button
+        aria-label={`Open: ${barWords(card.title)}`}
+        className="kt-btn shrink-0"
+        data-requests-open-now=""
+        disabled={!live || isSending()}
+        onClick={press}
+        type="button"
+      >
+        Open
+      </button>
+    </div>
   );
 }
 
@@ -178,11 +265,14 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     leftKey: undefined as string | undefined,
     // The card a button of which was pressed in this window (not a Details toggle): only its answer can be on its way from HERE.
     pressedKey: undefined as string | undefined,
+    pressedButton: undefined as Element | undefined,
+    pressedAt: Number.NEGATIVE_INFINITY,
     // Set by Next: the card chosen next is the owner's pick.
     ownerStep: false,
     // The person's own changes that were made HERE (they pressed on this device just before): only these open at once; on their other
-    // devices such a change waits in the list. Decided once per card and then kept.
+    // devices such a change waits in the list. Decided once for each change, when it is first listed, and then kept.
     ownHere: new Set<string>(),
+    ownJudged: new Set<string>(),
     // How many cards of this batch the owner has already passed (answered or Next): "2 of 3". Back to 0 when nothing waits.
     passed: 0,
     // Reads every kind again (set below): what the other places that draw a card ask for.
@@ -219,6 +309,10 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       settled: now.settledKey !== undefined && now.settledKey === now.currentKey,
       dismissed: new Set([...now.dismissed, ...now.resting.keys()]),
       pinnedAsk: pinned,
+      // The person who steps through with Next sees these too.
+      elsewhere: now.ownerStep
+        ? new Set()
+        : new Set(list.filter(card => card.own === true && !now.ownHere.has(card.key)).map(card => card.key)),
     });
     // The open window's card left the list (and not because a PAGE began to draw it): the daemon dropped it, so its answer is on
     // its way. Nothing else opens by itself from now on, and when another card would take its place and nobody chose that (no
@@ -260,6 +354,12 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     const open = now.kinds
       .flatMap(kind => now.states.get(kind)?.cards ?? [])
       .filter(card => card.ask === undefined || !now.onScreen.has(card.ask));
+    for (const card of open) {
+      const change = `${card.key} ${card.raisedAt} ${card.version ?? ''}`;
+      if (card.own !== true || now.ownJudged.has(change)) continue;
+      now.ownJudged.add(change);
+      if (pressedHere(Date.now())) now.ownHere.add(card.key);
+    }
     now.cards = open;
     setCards(open);
     // A request that is settled is forgotten: only once every registered kind has listed, so a kind that is still reading
@@ -476,12 +576,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   // passkey); one the person put off (Later) never again.
   const mustWait = useRequestsMustWait();
   const paused = useTypingPause(card !== undefined && card.pending);
-  const madeHere = (each: RequestCard): boolean => {
-    if (each.own !== true || live.current.ownHere.has(each.key)) return true;
-    if (!pressedHere(Date.now())) return false;
-    live.current.ownHere.add(each.key);
-    return true;
-  };
+  const madeHere = (each: RequestCard): boolean => each.own !== true || live.current.ownHere.has(each.key);
   const mayOpen =
     card === undefined ||
     card.key === askedKey ||
@@ -531,12 +626,33 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
 
   // A card that has just been drawn takes no press for half a second: its content is inert until then.
   const cardLive = useLiveAfter(open && card !== undefined ? `${card.key}@${card.version ?? ''}` : undefined);
+  const content = useRef<HTMLDivElement | null>(null);
   const guard = useCallback(
     (node: HTMLDivElement | null) => {
+      content.current = node;
       node?.toggleAttribute('inert', !cardLive);
     },
     [cardLive],
   );
+  /** Presses on a button that takes none yet: it looks alive, so the card says that nothing was sent. */
+  const [early, setEarly] = useState(0);
+  const pressedEarly = (event: MouseEvent): void => {
+    if (cardLive || answeredElsewhere) return;
+    const isUnder = [...(content.current?.querySelectorAll('button') ?? [])].some(button => {
+      const { left, right, top, bottom } = button.getBoundingClientRect();
+      return event.clientX >= left && event.clientX < right && event.clientY >= top && event.clientY < bottom;
+    });
+    if (isUnder) setEarly(count => count + 1);
+  };
+  /** Later stands where Next stood: the second tap on Next puts nothing off. */
+  const nextAt = useRef(Number.NEGATIVE_INFINITY);
+  const [soonFor, setSoonFor] = useState<string | undefined>();
+  const laterTooSoon = card !== undefined && soonFor === card.key;
+  const pressLater = (): void => {
+    const isEarly = performance.now() - nextAt.current < POPUP.liveAfterMs;
+    setSoonFor(isEarly ? card?.key : undefined);
+    if (!isEarly) later();
+  };
   const waiting =
     card === undefined
       ? []
@@ -544,6 +660,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   const next = (): void => {
     // The window goes: a second tap of the same finger must not count on a card that stood under it.
     noteRequestPress();
+    nextAt.current = performance.now();
+    setSoonFor(undefined);
     const now = live.current;
     if (card !== undefined) {
       now.dismissed.add(card.key);
@@ -658,6 +776,15 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     : orderCards(cards).filter(
         each => !live.current.barAway.has(each.key) && (each.own !== true || live.current.ownHere.has(each.key)),
       );
+  /** Opens exactly this card, the person's own pick. */
+  const pick = (target: RequestCard): void => {
+    const now = live.current;
+    now.leftKey = undefined;
+    now.kept = undefined;
+    now.currentKey = target.key;
+    setCurrentKey(target.key);
+    setAskedKey(target.key);
+  };
   /** Opens exactly the card the line stands for (the first of it), whatever was closed before or put away. */
   const openFromBar = (): void => {
     const now = live.current;
@@ -668,12 +795,24 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     now.resting.delete(target.key);
     now.fromBar = target.key;
     remember();
-    now.leftKey = undefined;
-    now.kept = undefined;
-    now.currentKey = target.key;
-    setCurrentKey(target.key);
-    setAskedKey(target.key);
+    pick(target);
   };
+  const runsOut = runsOutNext(waiting, Date.now());
+  /** An answer of the open card is on its way: one of its buttons was pressed a moment ago, or stands greyed since. */
+  const isSending = (): boolean => {
+    const { pressedAt, pressedButton, pressedKey } = live.current;
+    if (settled || card === undefined || pressedKey !== card.key) return false;
+    return performance.now() - pressedAt < JUST_PRESSED_MS || pressedButton?.matches(':disabled') === true;
+  };
+  const count = (
+    <p className="m-0 shrink-0 text-meta text-muted" data-requests-more="">
+      {laterTooSoon
+        ? 'Too soon, nothing was put off. Press again.'
+        : live.current.passed + waiting.length === 0
+          ? ''
+          : `${live.current.passed + 1} of ${live.current.passed + waiting.length + 1}`}
+    </p>
+  );
   const putAway = (): void => {
     for (const each of barCards) live.current.barAway.add(each.key);
     remember();
@@ -718,17 +857,35 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
                 ref={setAnswersAt}
               />
               <div className="flex w-full items-center justify-between gap-3">
-                <p className="m-0 text-meta text-muted" data-requests-more="">
-                  {live.current.passed + waiting.length === 0
-                    ? ''
-                    : `${live.current.passed + 1} of ${live.current.passed + waiting.length + 1}`}
-                </p>
+                {runsOut === undefined || laterTooSoon ? (
+                  count
+                ) : (
+                  <RunsOut
+                    card={runsOut}
+                    isSending={isSending}
+                    isTyped={() => !settled && hasTyped(content.current)}
+                    key={runsOut.key}
+                    onOpen={() => {
+                      noteRequestPress();
+                      pick(runsOut);
+                    }}
+                  >
+                    {count}
+                  </RunsOut>
+                )}
                 {settled ? (
-                  <button className="kt-btn" data-requests-next="" data-variant="primary" onClick={next} type="button">
+                  <button
+                    className="kt-btn"
+                    data-requests-next=""
+                    data-variant="primary"
+                    key="next"
+                    onClick={next}
+                    type="button"
+                  >
                     {waiting.length === 0 ? 'Close' : 'Next'}
                   </button>
                 ) : (
-                  <button className="kt-btn" data-requests-later="" onClick={later} type="button">
+                  <button className="kt-btn" data-requests-later="" key="later" onClick={pressLater} type="button">
                     Later
                   </button>
                 )}
@@ -742,53 +899,59 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
         title={card === undefined ? 'This machine is locked' : card.title}
         width="34rem"
       >
-        <div
-          data-requests-live={live.current.alive && cardLive ? '' : undefined}
-          data-requests-modal=""
-          data-requests-modal-card={card?.key}
-          ref={guard}
-        >
-          {locked ? (
-            <p className="m-0 mb-3 text-ui leading-base text-warn" data-requests-locked="" role="status">
-              This machine is locked, so what you see here may be out of date
-              {card === undefined ? ' and cannot be read yet' : ''}. Choose “Later”, then press Unlock at the top of
-              this machine’s page.
-            </p>
-          ) : null}
-          {answeredElsewhere ? (
-            <p
-              className="m-0 mb-3 text-ui font-semibold leading-base text-muted"
-              data-requests-elsewhere=""
-              role="status"
-            >
-              Answered or closed elsewhere.
-            </p>
-          ) : null}
-          {card === undefined ? null : (
-            <div data-requests-card-box="" inert={answeredElsewhere}>
-              <RequestBody
-                buttonsAt={answersAt}
-                card={card}
-                key={card.key}
-                live={cardLive}
-                stillMs={POPUP.liveAfterMs}
-                onPress={button => {
-                  // Only a real button can be an answer on its way: a Details summary, a link, a tick box or a menu is not.
-                  if (button.tagName !== 'BUTTON') return;
-                  if (button.hasAttribute('aria-expanded') || button.hasAttribute('aria-haspopup')) return;
-                  live.current.pressedKey = card.key;
-                }}
-                onDone={() => settle(card.key)}
-                onLater={later}
-                onRefresh={() => {
-                  // The card came back from a press that did not go through (refused, or the passkey was dismissed): nothing is on its way.
-                  if (live.current.pressedKey === card.key) live.current.pressedKey = undefined;
-                  relist();
-                }}
-                surface="window"
-              />
-            </div>
-          )}
+        {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: it only says that a press on a button that takes none yet sent nothing; no key gets to such a button */}
+        <div onClick={pressedEarly}>
+          <div
+            data-requests-live={live.current.alive && cardLive ? '' : undefined}
+            data-requests-modal=""
+            data-requests-modal-card={card?.key}
+            ref={guard}
+          >
+            {locked ? (
+              <p className="m-0 mb-3 text-ui leading-base text-warn" data-requests-locked="" role="status">
+                This machine is locked, so what you see here may be out of date
+                {card === undefined ? ' and cannot be read yet' : ''}. Choose “Later”, then press Unlock at the top of
+                this machine’s page.
+              </p>
+            ) : null}
+            {answeredElsewhere ? (
+              <p
+                className="m-0 mb-3 text-ui font-semibold leading-base text-muted"
+                data-requests-elsewhere=""
+                role="status"
+              >
+                Answered or closed elsewhere.
+              </p>
+            ) : null}
+            {card === undefined ? null : (
+              <div data-requests-card-box="" inert={answeredElsewhere}>
+                <RequestBody
+                  buttonsAt={answersAt}
+                  card={card}
+                  early={early}
+                  key={card.key}
+                  live={cardLive}
+                  stillMs={POPUP.liveAfterMs}
+                  onPress={button => {
+                    // Only a real button can be an answer on its way: a Details summary, a link, a tick box or a menu is not.
+                    if (button.tagName !== 'BUTTON') return;
+                    if (button.hasAttribute('aria-expanded') || button.hasAttribute('aria-haspopup')) return;
+                    live.current.pressedKey = card.key;
+                    live.current.pressedAt = performance.now();
+                    live.current.pressedButton = button;
+                  }}
+                  onDone={() => settle(card.key)}
+                  onLater={later}
+                  onRefresh={() => {
+                    // The card came back from a press that did not go through (refused, or the passkey was dismissed): nothing is on its way.
+                    if (live.current.pressedKey === card.key) live.current.pressedKey = undefined;
+                    relist();
+                  }}
+                  surface="window"
+                />
+              </div>
+            )}
+          </div>
         </div>
       </Dialog>
     </>

@@ -2,12 +2,14 @@ import { describe, expect, test } from 'bun:test';
 import {
   DEFAULT_LIVE_VOICE_SETTINGS,
   LIVE_VOICE_SETTINGS_KEY,
+  type LiveVoiceSettings,
   LiveVoiceSettingsStore,
   MAX_VOICE_ID_CHARS,
   normaliseLiveVoiceSettings,
   parseLiveVoiceSettings,
   READING_LENGTH_OPTIONS,
   readOptionsOf,
+  withAnyway,
 } from '../../../app/lib/voice-chat/live-settings.ts';
 
 const memory = (initial: Record<string, string> = {}) => {
@@ -31,6 +33,7 @@ describe('defaults', () => {
       voiceModeSounds: true,
       speakProgress: false,
       replyOnPhone: false,
+      anywayOn: [],
       pauseStyle: 'quick',
       replyRoute: 'direct',
       lockToMyVoice: false,
@@ -78,12 +81,26 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
       voiceModeSounds: false,
       speakProgress: true,
       replyOnPhone: true,
+      anywayOn: ['machine-1'],
       pauseStyle: 'thinker',
       replyRoute: 'loopback',
       lockToMyVoice: true,
       lockLevel: 'strict',
-    } as const;
+    } satisfies LiveVoiceSettings;
     expect(parseLiveVoiceSettings(JSON.stringify(good))).toEqual(good);
+  });
+
+  test('a computer’s voice taken anyway: by its id, once, newest last, and at most 32 are kept', () => {
+    expect(withAnyway(['a', 'b'], 'a', true)).toEqual(['b', 'a']);
+    expect(withAnyway(['a', 'b'], 'a', false)).toEqual(['b']);
+    const many = Array.from({ length: 40 }, (_, at) => `machine-${at}`);
+    const kept = parseLiveVoiceSettings(JSON.stringify({ format: 1, anywayOn: many })).anywayOn;
+    expect([kept.length, kept.at(-1)]).toEqual([32, 'machine-39']);
+    for (const bad of ['machine-1', [7], [''], null])
+      expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, anywayOn: bad, rate: 1.5 }))).toMatchObject({
+        anywayOn: [],
+        rate: 1.5,
+      });
   });
 
   test('the old speakerLock key is ignored: a stored true is OFF now, and a rewrite drops the old key', () => {
@@ -160,6 +177,7 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
       JSON.stringify({ format: 1, autoRead: true, token: 'secret', text: 'a reply' }),
     );
     expect(Object.keys(parsed).sort()).toEqual([
+      'anywayOn',
       'autoRead',
       'format',
       'lockLevel',

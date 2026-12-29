@@ -30,9 +30,9 @@ function mayTypeAgain(error: unknown): boolean {
  * with the LAST rejection (never a made-up one), so the caller says what it said before.
  */
 export async function typePointer(
-  runner: Runner,
+  runner: Pick<Runner, 'deliver' | 'alive'>,
   handle: RunnerHandle,
-  pointer: Pick<RunnerDelivery, 'text' | 'starting'>,
+  pointer: Pick<RunnerDelivery, 'text' | 'starting' | 'beforeWrite'>,
   still: () => boolean,
   pause: (ms: number) => Promise<void>,
   ferret?: FerretId,

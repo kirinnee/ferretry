@@ -29,3 +29,4 @@
 2 packages/core/kernel/host/scratch.ts::walk  # bounded folders: the channel's own 0700 run folder, made for this one run, holding the few names its caller declared (and the ones a same-user process may add, which the channel then refuses)
 1 packages/core/kernel/host/state/host-fs.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 2 packages/core/kernel/plugin.ts::unmarked-write  # agent/tools and agent/config run whatever tool the body names: no repeat rule can be claimed for the route
+3 packages/core/kernel/host/config/ferret-asks.ts::whole-read  # one settings file a person writes by hand (the plugins switched on and off), read when a ferret asks for a change and when the answer is carried out

@@ -190,6 +190,12 @@ export type BrowserRecoveryAct =
       readonly signIn: string;
       /** The boxes the step reader proved for this step (W1-16): the card asks for exactly these. Absent: the login facts' fields. */
       readonly fields?: readonly BrowserStepField[];
+      /**
+       * The site's own password sign-in, of an account the owner is asked for first: the WHOLE sign-in may be one request, which
+       * the owner answers with one press on this account (the Vault's `openSignIn` with `signIn`). Where no such run can be opened,
+       * and when this is absent, it is a card for this step alone.
+       */
+      readonly whole?: true;
     }
   /**
    * The page needs a person (a passkey, "verify it's you"): hand it to the owner, press nothing. `because: 'authority'`:
@@ -337,7 +343,17 @@ export type BrowserMachineSignInAnswer =
   /** The owner has this request to answer (their input card); the window stays until it settles, then closes. */
   | { readonly status: 'waiting'; readonly request: string }
   /** Why it stopped, in a fixed sentence a ferret can act on. */
-  | { readonly status: 'stopped'; readonly why: string };
+  | {
+      readonly status: 'stopped';
+      readonly why: string;
+      /** The page showed no sign-in step, so nothing was asked and nothing was typed. */
+      readonly noStep?: true;
+      /**
+       * The page the address led to belongs to a saved account: the host of its sign-in step (`auth.example.com`), never an address.
+       * Nothing was asked and nothing was typed: Accounts chooses the account for THAT host and goes on by its switch.
+       */
+      readonly savedAt?: string;
+    };
 
 /** What the owner cleared for a machine sign-in, by id only: the sign-in to run and the sign-ins (it and its providers) it may raise. */
 export interface BrowserClearedSignIn {
@@ -404,6 +420,8 @@ export interface BrowsersMachineSignIn {
     readonly ferret: FerretId;
     readonly profile: string;
     readonly url: string;
+    /** The one saved, Ask first sign-in `sign_in` chose here (an id): the owner's one press on the request signs in with it. */
+    readonly signIn?: string;
   }): Promise<BrowserMachineSignInAnswer>;
   /**
    * W4-1b: the machine's own window opens `url` (a host-bound https page of `host`; the site's `/.well-known/change-password`, which a browser follows to the real page) in `profile`, reads it as a change-password form and

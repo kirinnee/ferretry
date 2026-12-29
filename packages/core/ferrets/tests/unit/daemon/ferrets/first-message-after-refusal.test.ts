@@ -63,14 +63,14 @@ describe('a refused start gets its first message once, when it finally starts', 
     expect(await w.files.port.admitFirstTurn?.(ID, TASK)).toBe('settled');
   });
 
-  test('the page is told that the message is kept exactly while a Resume would send it, and asking changes nothing', async () => {
+  test('the page is told that the message was not sent exactly while it waits, and asking changes nothing', async () => {
     const w = await world();
     refusing(w, 2);
     expect(await w.service.firstMessageKept(ID)).toEqual({});
     await startRefused(w);
-    expect(await w.service.firstMessageKept(ID)).toEqual({ messageKept: true });
+    expect(await w.service.firstMessageKept(ID)).toEqual({ messageNotSent: true });
     expect((await resume(w)).ok).toBe(false);
-    expect(await w.service.firstMessageKept(ID)).toEqual({ messageKept: true });
+    expect(await w.service.firstMessageKept(ID)).toEqual({ messageNotSent: true });
     expect(w.runner.deliveries).toHaveLength(0);
 
     expect((await resume(w)).ok).toBe(true);
@@ -119,6 +119,25 @@ describe('a refused start gets its first message once, when it finally starts', 
     expect(typed(w)).toEqual([first(w)]);
     expect(queued(w)).toEqual([turnFileInstruction(turnFile(w, ID, 2))]);
     expect(await readFile(turnFile(w, ID, 2), 'utf8')).toContain('Also check the readme.');
+  });
+
+  test('a stop pressed while the task is typed: the message behind it is not typed, and its sender is told', async () => {
+    const w = await world();
+    refusing(w, 1);
+    await startRefused(w);
+    const deliver = w.runner.deliver.bind(w.runner);
+    let stopped: Promise<void> | undefined;
+    w.runner.deliver = async (handle, delivery, ferret) => {
+      const outcome = await deliver(handle, delivery, ferret);
+      stopped = w.service.stop(ID, 'now');
+      return outcome;
+    };
+    const resumed = await resume(w, 'Also check the readme.');
+    await stopped;
+    expect(typed(w)).toEqual([first(w)]);
+    expect(queued(w)).toEqual([]);
+    expect(resumed.ok ? '' : resumed.error.reason).toContain('send it again');
+    expect(w.registry.get(ID)?.state).toBe('stopped');
   });
 
   test('5 refused twice, then approved: a refused resume writes no turn, and the task still arrives once', async () => {

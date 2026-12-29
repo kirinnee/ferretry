@@ -68,18 +68,25 @@ result, and the question an edit of `deleteAfter` asks the owner) it says so: "W
 
 In the ferret's own lane, in this order: (1) it must still be archived (the lineage row, the only archive record) and not held in memory, and nothing may be
 unfinished (a send begun and never settled, a move in flight); (2) the **tombstone** — `purge: started` on its lineage row —
-is committed **before any file goes**, so every door then answers `410 ferret_purged` and a late write throws instead of
+is committed **before any file goes**, so every door that looks it up through Ferrets then answers `410 ferret_purged` and a late write throws instead of
 making the folder again; (3) its session folder (`state/ferrets/sessions/<id>`), then its other documents, then `ferret.json` LAST, are removed, and `purge: done` takes the row's archive facts (name, times) with it; (4) `purge: done` is committed (a commit that fails counts as "gone", never "deleted").
 A crash between (2) and (4) leaves `started`, which the runner finds by one indexed query and finishes. The lineage **row
 stays** (who started whom never changes) and the tombstone is **final**: a put of the same id never clears it, a boot never
 reads or holds a purged ferret (even one whose `ferret.json` a crash left behind) and never forgets its row. **The boot always reads the index** (one page on a machine that never archived or purged): there is no
-purge mark file and no flag to delete by hand that could make a boot skip a tombstone, so a purged id always answers
-`410` and is never revived. Its chat, open or opened by an old link, says that the ferret was deleted, asks nothing more and has no box. Words a person had
+purge mark file and no flag to delete by hand that could make a boot skip a tombstone, so a purged ferret is never revived.
+Its whole id answers `410 ferret_purged` at every door that looks it up through Ferrets; its old name answers `404`, because its names went with its documents. Its chat, open or opened by an old link, says that the ferret was deleted, asks nothing more and has no box. Words a person had
 started to write there stand under it, from this device, with Copy; files that were added and not sent are named.
 A page left open does not hold its ferret back. **If the boot cannot read the index, no archive or purge runs and the database is not written** until a background read succeeds and reconciles memory with it once (CORE-79; docs/session-archive.md): the tombstone is only ever read, never guessed. (The state port's atomic write already fsyncs the folder after its rename, so the database file
 and every document survive a power loss together.) A write that revives an archived ferret while a
 purge is under way gets the purge's answer: `not_archived` for the purge, or `410 ferret_purged` for the write — never both. The harness's
-own transcript lives outside every folder named here and is never touched.
+own transcript lives outside every folder named here and is never touched. **The agent's private home stays too** (`state/<harness>/agent-homes/<id>`): some agents
+keep what was said inside it, and every deletion says that this stays.
+
+**What Terminals keeps goes a little later**: the closed lines of the ferret's agent (`state/terminals/held-pipes/<id>`), its control history and its launch scope
+(`terminals.json`). A purge announces nothing, so Terminals asks Ferrets after a start and every ten minutes, and removes only what Ferrets says is a finished
+purge; an answer that cannot be given keeps everything, and an agent that cannot be proved gone keeps its lines.
+
+**An answered item that is archived** goes on saying what became of its answer (it waits for a stopped ferret, it arrived, the ferret is gone).
 
 ### Declared gaps
 

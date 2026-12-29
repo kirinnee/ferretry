@@ -90,6 +90,7 @@ export function SidePaneToggle({ daemon, subject, paneless = false }: SidePaneTo
             : `Show side panels, ${count} ${count === 1 ? 'ask waits' : 'asks wait'} on you`
       }
       className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+      data-over-item=""
       data-side-toggle=""
       data-waiting={count === 0 ? undefined : count}
       onClick={() => sidePaneOpen.set(!open)}

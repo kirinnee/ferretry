@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { hostAllowed } from '@ferretry/kernel/manifest';
 import { ENGINE_HOSTS } from '../../../contract/index.ts';
-import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
+import { type EngineFile, KWS_FILES } from '../../../daemon/lib/engine/catalog.ts';
 import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
 import { KeywordEngine } from '../../../daemon/lib/engine/keyword-engine.ts';
 import type { EnginePathsPort, KeywordThread } from '../../../daemon/lib/engine/ports.ts';
@@ -21,7 +21,7 @@ const bytesOf = (text: string): Uint8Array => new TextEncoder().encode(text);
 const pin = (role: string, text: string): EngineFile => ({
   role,
   label: role,
-  url: `https://www.modelscope.cn/x/${role}`,
+  url: `https://github.com/x/${role}`,
   bytes: bytesOf(text).byteLength,
   sha256: createHash('sha256').update(bytesOf(text)).digest('hex'),
 });
@@ -54,9 +54,6 @@ class Files implements EnginePathsPort {
   }
   async size(file: { role: string }) {
     return this.held.get(file.role)?.byteLength;
-  }
-  async write(file: { role: string }, bytes: Uint8Array) {
-    this.held.set(file.role, bytes);
   }
   async verify(wanted: readonly EngineFile[]) {
     return verifyHeld(this.held, wanted);
@@ -333,8 +330,8 @@ describe('what Settings says of a model that is not here', () => {
   });
 });
 
-describe('the host the larger files are sent on to', () => {
-  const CDN = 'https://cdn-lfs-cn-1.modelscope.cn/prod/lfs-objects/';
+describe('the host a release file is sent on to', () => {
+  const CDN = 'https://release-assets.githubusercontent.com/github-production-release-asset/';
   const sentOn = (url: string, to: string): Response =>
     new Response(null, { status: 302, headers: { location: `${to}${url.split('/').at(-1)}` } });
 
@@ -363,16 +360,27 @@ describe('the host the larger files are sent on to', () => {
     expect(test.threads).toHaveLength(0);
   });
 
-  test('is that one name: a step to any other host is refused by the guard every download goes through', () => {
-    expect(hostAllowed('www.modelscope.cn', ENGINE_HOSTS)).toBe(true);
-    expect(hostAllowed('cdn-lfs-cn-1.modelscope.cn', ENGINE_HOSTS)).toBe(true);
+  test('is GitHub and its release host: a step to any other host is refused by the guard every download goes through', () => {
+    expect(hostAllowed('github.com', ENGINE_HOSTS)).toBe(true);
+    expect(hostAllowed('release-assets.githubusercontent.com', ENGINE_HOSTS)).toBe(true);
     for (const other of [
-      'cdn-lfs-cn-2.modelscope.cn',
-      'modelscope.cn',
-      'x.modelscope.cn',
-      'cdn-lfs-cn-1.modelscope.cn.example.com',
+      'objects.githubusercontent.com',
+      'githubusercontent.com',
+      'x.github.com',
+      'release-assets.githubusercontent.com.example.com',
     ])
       expect(hostAllowed(other, ENGINE_HOSTS)).toBe(false);
+  });
+
+  test('no Voice file is fetched from the old source any more: no host of the list and no address of a pinned file names it', () => {
+    expect((ENGINE_HOSTS as readonly string[]).some(host => host.includes('model' + 'scope'))).toBe(false);
+    // The same five files as before, by size: a machine that has the model already keeps it (its pins did not move).
+    expect(KWS_FILES).toHaveLength(5);
+    expect(KWS_FILES.reduce((sum, file) => sum + file.bytes, 0)).toBe(6_038_918);
+    for (const file of KWS_FILES) {
+      expect(file.url.startsWith('https://github.com/kirinnee/litert-torch/releases/download/')).toBe(true);
+      expect(hostAllowed(new URL(file.url).hostname, ENGINE_HOSTS)).toBe(true);
+    }
   });
 
   test('a step to the same host over plain http is not taken', async () => {
@@ -394,7 +402,7 @@ describe('the host the larger files are sent on to', () => {
         const { hostname } = new URL(url);
         if (!hostAllowed(hostname, ENGINE_HOSTS))
           throw Object.assign(new Error(`${hostname} is not declared`), { name: 'PermissionError' });
-        return sentOn(url, 'https://cdn-lfs-cn-2.modelscope.cn/');
+        return sentOn(url, 'https://elsewhere.example.com/');
       },
     });
     test.engine.prefetch();

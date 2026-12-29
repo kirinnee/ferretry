@@ -7,13 +7,13 @@
  * Two lists feed it: the ferrets' asks and questions, and the machine's own Requests (`use-request-rows.ts`), which also know what is on no ferret's
  * board. Each thing stands once. One with a card on top (a password, an approval on the phone) opens that card with its button.
  */
-import { openRequest, useCloseOverlay } from '@ferretry/app';
+import { openRequest, SurePresses, useCloseOverlay } from '@ferretry/app';
 import { Button, ConfirmToSee, Loading } from '@ferretry/app/ui';
 import { type ReactNode, useEffect, useState } from 'react';
 import type { OpenQuestion } from '../../../contract/v2/index.ts';
 import { AskCard } from './ask-card.tsx';
 import { UNFIT_ANSWER } from './asks-api.ts';
-import { type WaitingAsk, controlOf, headingOf, newestFirst } from './asks-model.ts';
+import { type WaitingAsk, controlOf, headingOf, oldestFirst } from './asks-model.ts';
 import { QuestionCard } from './question-card.tsx';
 import type { AsksView } from './use-asks.ts';
 import type { QuestionsView } from './use-questions.ts';
@@ -315,7 +315,7 @@ export function RequestRows({ asks, questions, requests, cards, daemon, ferretLi
         card: <QuestionCard answer={questions.answer} question={question} />,
       }),
     ),
-    ...(a.status === 'ready' ? newestFirst(a.asks) : []).map((ask): Entry => {
+    ...(a.status === 'ready' ? oldestFirst(a.asks) : []).map((ask): Entry => {
       const control = controlOf(ask.item);
       return {
         key: `a/${ask.ferret.id}/${ask.item.id}`,
@@ -328,7 +328,7 @@ export function RequestRows({ asks, questions, requests, cards, daemon, ferretLi
         onCard: onCard(ask.item.id),
       };
     }),
-  ].sort((left, right) => Date.parse(right.at) - Date.parse(left.at));
+  ].sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
   return (
     <Page count={entries.length}>
       {confirmRest}
@@ -348,11 +348,13 @@ export function RequestRows({ asks, questions, requests, cards, daemon, ferretLi
         ) : null
       ) : (
         <section aria-label="Requests" className="flex min-w-0 flex-col rounded-panel" style={GROUND}>
-          <ul className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
-            {entries.map(entry => (
-              <Row entry={entry} key={entry.key} now={now} />
-            ))}
-          </ul>
+          <SurePresses>
+            <ul className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
+              {entries.map(entry => (
+                <Row entry={entry} key={entry.key} now={now} />
+              ))}
+            </ul>
+          </SurePresses>
         </section>
       )}
       {a.status === 'ready' && a.unread.length > 0 ? (

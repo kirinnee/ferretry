@@ -49,9 +49,6 @@ import { yesWords } from '../../lib/yes-end.ts';
 import { yesSays } from '../../lib/yes-says.ts';
 import { mergeWordsBeside, useMergeQuestion } from '../agenda/merge-question.tsx';
 
-/** After a code and the grants, before the held settings: a ferret is held up by it. */
-const RIGHT_RANK = 0.6;
-
 /** A decided card stays this long to say what was sent, then the window leaves by itself when nothing else waits. */
 const DECIDED_STAYS_MS = 3_000;
 
@@ -336,7 +333,6 @@ export function rightQuestionKind(
           // Its row often says only whom it is about (a program's own question).
           ...(ferretOf(row) === undefined ? {} : { from: ferretOf(row) as string }),
           ...(mayAnswer ? {} : { notHere: true as const }),
-          rank: RIGHT_RANK,
           raisedAt: row.at,
           version: 'unread',
           title: plainTitle(row.title),
@@ -372,7 +368,6 @@ export function rightQuestionKind(
           anywhere: true,
           ...(ferretOf(ask) === undefined ? {} : { from: ferretOf(ask) as string }),
           ...(mayAnswer ? {} : { notHere: true as const }),
-          rank: RIGHT_RANK,
           raisedAt: ask.at,
           // The version of the words this card shows: a rewritten question is a new card, and its half second of dead buttons starts again.
           version: `${String(ask.version)}${tabsRead ? '' : '-unread'}`,

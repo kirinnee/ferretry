@@ -3,8 +3,8 @@
  * owns, so Asks draws the queue and nobody imports the owner.
  *
  * A KIND is a plugin's source of waiting cards on ONE machine: it reads them with its own background client, says when
- * they changed, and each card draws itself. The host asks no kind what is inside a card: it orders by `rank`, then newest
- * first, shows one at a time, and finds a tapped card by its `ask` (the agenda item id, `A3`).
+ * they changed, and each card draws itself. The host asks no kind what is inside a card: it keeps ONE QUEUE, the
+ * oldest first, whatever a card is about.
  *
  * The registry is per machine and holds only what a mounted kind gave it: a plugin registers from a background view
  * (`useRegisterRequestKind`), which mounts once per paired machine and unmounts with it. Nothing is persisted, and a card
@@ -51,9 +51,12 @@ export interface RequestCard {
   readonly pending: boolean;
   /** The ask was raised as a notice, so the machine's counts of what waits on the owner leave it out: a page that compares the two must too. */
   readonly raisedAsNotice?: true;
-  /** Lower shows first (a code is 0: it expires in seconds). Cards of one rank are shown newest first. */
-  readonly rank: number;
-  /** ISO instant the card was raised. */
+  /**
+   * ISO instant the card runs out, for one that lives only minutes (a code, an approval on the phone). It moves nothing: while it waits behind another card,
+   * the window says how long it has left and opens it on a press.
+   */
+  readonly runsOutAt?: string;
+  /** ISO instant the card was raised: its place in the one queue, the oldest first. */
   readonly raisedAt: string;
   /**
    * The request is the PERSON'S OWN change (a switch they pressed): its window opens at once, but only on the device where they pressed

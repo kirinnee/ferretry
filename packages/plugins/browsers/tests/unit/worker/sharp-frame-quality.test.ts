@@ -2,6 +2,7 @@
 import { expect, it } from 'bun:test';
 import type { BrowserContext, CDPSession, Page } from 'playwright-core';
 import { BrowserCapture, MOVING_FRAME_QUALITY, SHARP_FRAME_QUALITY } from '../../../daemon/worker/capture/index.ts';
+import { scanOf } from '../../support/capture-scan.ts';
 
 /** A page whose fake Chrome notes what each screenshot asked for; `inspected` is whether the field guard looked at it first. */
 async function fakePage(inspected: boolean) {
@@ -37,9 +38,9 @@ async function fakePage(inspected: boolean) {
   const fields = capture.of(page);
   fields.captureSessions = async () => [];
   fields.hasKnownNodes = () => true;
-  fields.scan = async () => ({ rects: [], filled: false, hides: [] });
+  fields.scan = async () => scanOf();
   if (inspected) await capture.inspect([page]);
-  return { capture, page, asked };
+  return { capture, page, asked, fields };
 }
 
 it('takes the still page at quality 80 and a moving one at 50', async () => {
@@ -55,4 +56,24 @@ it('takes the still page at quality 80 also when the page was not looked at by t
   await capture.sharpFrame(page).catch(() => undefined);
   expect(asked.length, 'a picture was asked for').toBeGreaterThan(0);
   expect(asked.map(each => each.quality).every(quality => quality === 80)).toBe(true);
+});
+
+it('hears that a person typed figures or pasted into the page, and nothing of words', async () => {
+  const { capture, page, fields } = await fakePage(false);
+  let told = 0;
+  fields.figuresTyped = () => {
+    told += 1;
+  };
+  const key = { kind: 'key', type: 'keyDown', code: '' } as const;
+  const after = (event: Parameters<typeof capture.personTypes>[1]) => {
+    capture.personTypes(page, event);
+    return told;
+  };
+  expect(after({ kind: 'mouse', type: 'mousePressed', x: 4, y: 4 })).toBe(0);
+  expect(after({ ...key, key: 'a', text: 'a' })).toBe(0);
+  expect(after({ kind: 'insertText', text: 'words' })).toBe(0);
+  expect(after({ ...key, key: '4', text: '4' })).toBe(1);
+  expect(after({ kind: 'insertText', text: 'no 4' })).toBe(2);
+  expect(after({ ...key, key: 'v', modifiers: 2 })).toBe(3);
+  expect(after({ ...key, key: 'v', modifiers: 4 })).toBe(4);
 });

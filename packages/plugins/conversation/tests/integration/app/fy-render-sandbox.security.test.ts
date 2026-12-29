@@ -1208,7 +1208,11 @@ describe('fy-render sandbox — the frame cannot escape its own box', () => {
         }),
       );
 
-      // Assert — the request DID reach the server, attributed to the frame.
+      // Assert — the request DID reach the server, attributed to the frame. The frame starts its own
+      // navigation 100 ms after its reply, and `drive` stops 150 ms after that reply, so the ledger is
+      // waited for (up to 5 s) instead of being looked at once.
+      for (let waited = 0; waited < 5_000 && !ledger.some(hit => hit.path === '/beacon?probe=selfnav'); waited += 50)
+        await new Promise(done => setTimeout(done, 50));
       should(ledger.map(hit => hit.path)).containEql('/beacon?probe=selfnav');
 
       // Assert — and what it still cannot do is move the top document, so the

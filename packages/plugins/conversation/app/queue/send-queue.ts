@@ -210,7 +210,7 @@ const isOwnSpoken = (message: QueuedMessage): boolean =>
  * refused) on a SPOKEN message of the person's, while the queue still holds the same message as waiting or has delivered it, is
  * not a take-back: the queue goes on with it. Without this the tombstone kept its flag, the queue message counted as seen,
  * and the fold dropped the row, so the person's words stood nowhere. A message this device just took back never revives, and
- * a queue that cancelled or gave the message up keeps the tombstone. A typed message keeps today's rule.
+ * a queue that cancelled the message keeps the tombstone (one it gave up: {@link givenBack}). A typed message keeps today's rule.
  */
 const revived = (row: LedgerSendRecord, message: QueuedMessage, takenBack: ReadonlySet<string>): LedgerSendRecord => {
   if (row.withdrawn !== true || !isOwnSpoken(message) || takenBack.has(row.sendId)) return row;
@@ -220,13 +220,25 @@ const revived = (row: LedgerSendRecord, message: QueuedMessage, takenBack: Reado
   return { ...open, fate: 'accepted' };
 };
 
+/**
+ * The owner's own message whose row was taken back (nothing was typed) and that the queue then gave up on, a Stop for one: it was
+ * never sent, and its words stand nowhere else. Left a tombstone, the chat would draw it nowhere. One this device just took back stays away.
+ */
+const givenBack = (row: LedgerSendRecord, message: QueuedMessage, takenBack: ReadonlySet<string>): LedgerSendRecord => {
+  const by = senderOf(message);
+  const owners = message.sender === 'human' && (by === undefined || (by.kind === 'owner' && by.feature === undefined));
+  if (row.withdrawn !== true || message.state !== 'failed' || !owners || takenBack.has(row.sendId)) return row;
+  const { withdrawn: _withdrawn, ...open } = row;
+  return { ...open, fate: 'timed_out', fateAt: message.stateAt };
+};
+
 /** Takes the pieces of a ledger row that contradict "the agent has it" off a row that arrived. */
 const joinedRow = (
   held: LedgerSendRecord,
   message: QueuedMessage,
   takenBack: ReadonlySet<string>,
 ): LedgerSendRecord => {
-  const row = revived(held, message, takenBack);
+  const row = givenBack(revived(held, message, takenBack), message, takenBack);
   const view: QueueView = {
     ...viewOf(message),
     ...(isOwnSpoken(message) && (isQueueWaiting(message.state) || isQueueArrived(message.state))
@@ -243,6 +255,14 @@ const joinedRow = (
       queue: view,
     };
   }
+  // NEVER SENT, and the row is a TURN OF SEVERAL (it names a part of Ferretry where the message names none): the queue gives each of
+  // them back alone, so each stands with its own words, files and author. The row's text is the whole turn, other people's words too.
+  if (fate === 'timed_out' && row.by?.feature !== undefined && view.by?.feature === undefined)
+    return {
+      ...synthesize(message),
+      fate,
+      ...(row.unaccountedReason === undefined ? {} : { unaccountedReason: row.unaccountedReason }),
+    };
   if (fate === row.fate) return { ...row, queue: view };
   return { ...row, fate, fateAt: view.stateAt, queue: view };
 };

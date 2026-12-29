@@ -108,7 +108,7 @@ interface BoundTerminal {
    * `plugin_unavailable`: the runner cannot queue, or a long message's file could not be written (no session folder
    * bound, or the write failed). Throws exactly as {@link deliver} does.
    */
-  queue(text: string, sendId: string): Promise<QueueOutcome | undefined>;
+  queue(text: string, sendId: string, plain?: boolean): Promise<QueueOutcome | undefined>;
   /**
    * One look at the pane through the SAME open of the ferret's terminal the typing will use (so a look is not another
    * open). `undefined` when the runner cannot look or the pane cannot be read: the terminal's own checks then decide.
@@ -312,9 +312,11 @@ export function terminalSeam(ferrets: Pick<FerretsApi, 'harness'>): TerminalSeam
           const busy = 'refused' in delivered.error && delivered.error.refused === 'not_ready';
           throw busy && delivered.error.why === 'busy' ? new PaneBusy(answer) : answer;
         },
-        queue: async (text, sendId) => {
+        queue: async (text, sendId, plain) => {
           await yieldToTyping(look, sender);
-          const queued = await harness.queue(text, { sendId }).catch(uncertain);
+          const queued = await harness
+            .queue(text, { sendId, ...(plain === true ? { plain: true as const } : {}) })
+            .catch(uncertain);
           if (queued.ok) return queued.value;
           if ('refused' in queued.error && queued.error.refused === 'plugin_unavailable') return undefined;
           throw deliveryAnswer(ferret, queued.error);

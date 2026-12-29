@@ -61,9 +61,8 @@ export const agentStoppedRemedy = (id: string, clientName: string): string =>
   `To start it again with your message, run: ${clientName} resume ${id} "<message>" (your own helpers only; ` +
   `if the owner stopped it, only the owner can start it). Otherwise ask the owner.`;
 
-/** The remedy a person is told when their queued message found the ferret stopped: send it again, which starts it. */
-const personStoppedRemedy = (id: string, clientName: string): string =>
-  `To start it, send your message again, or run: ${clientName} resume ${id}.`;
+/** The remedy a person is told when their queued message found the ferret stopped: the button under it in the chat, which starts it. */
+const PERSON_STOPPED_REMEDY = 'Press Send again under it in the chat: that starts the ferret.';
 
 /**
  * The sentence a message refused at a stopped ferret says. A quiet caller's, the Warden's and a notice's have nobody to
@@ -72,7 +71,7 @@ const personStoppedRemedy = (id: string, clientName: string): string =>
 export const stoppedRefusal = (request: StoppedAsk, id: string, clientName: string): string => {
   const fact = `the ferret is stopped and ${quietNoun(request)} never revives it, so nothing was typed`;
   if (quietCaller(request) || request.warden === true || request.notice === true) return fact;
-  return `${fact}. ${request.senderSessionId === undefined ? personStoppedRemedy(id, clientName) : agentStoppedRemedy(id, clientName)}`;
+  return `${fact}. ${request.senderSessionId === undefined ? PERSON_STOPPED_REMEDY : agentStoppedRemedy(id, clientName)}`;
 };
 
 /** Which ferrets to tell that a QUEUED message of theirs was refused: one per message, so every sender of a batch. */
@@ -147,7 +146,7 @@ export async function keepForNext(
 }
 
 /** A slash or shell command is read by the harness itself: words under it would break it, so what waits goes on waiting. */
-const carriesNotes = (words: string): boolean => !/^\s*[/!]/u.test(words);
+export const carriesNotes = (words: string): boolean => !/^\s*[/!]/u.test(words);
 
 /**
  * The lead the passive route may write to, read again INSIDE Ferrets' lifecycle lock: a stop or a mode change while the

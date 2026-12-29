@@ -147,6 +147,19 @@ export function waitingInFerretryQueue(
  * what it waits behind is an unconfirmed send of Ferretry's own — that a re-submit was attempted.
  */
 export function describeSendResult(
+  result: Pick<
+    SendResult,
+    'disposition' | 'fate' | 'waitReason' | 'waitBehind' | 'label' | 'heldUntil' | 'path' | 'notCut'
+  >,
+  startWait?: string,
+): string {
+  // `--now` from a ferret that does not lead the receiver: the message went, the step was not cut, and the sender is told.
+  return result.notCut === undefined
+    ? describedSend(result, startWait)
+    : `${describedSend(result, startWait)}. NOT cut: ${result.notCut}`;
+}
+
+function describedSend(
   result: Pick<SendResult, 'disposition' | 'fate' | 'waitReason' | 'waitBehind' | 'label' | 'heldUntil' | 'path'>,
   startWait?: string,
 ): string {

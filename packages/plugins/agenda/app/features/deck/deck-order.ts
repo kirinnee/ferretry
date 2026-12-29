@@ -1,24 +1,28 @@
 /**
- * THE ORDER OF THE DECK (docs/agenda.md "Answer quickly"): the questions, then the Got its; inside each the most urgent first and, among equals, the one waiting longest. The deck
+ * THE ORDER OF THE DECK (docs/agenda.md "Answer quickly"): the questions, then the Got its; inside each the most urgent first and, among equals, the one waiting longest. Requests are one queue, the oldest first whatever their urgency. The deck
  * takes its list ONCE when it opens ({@link openDeck}); after that an item answered or closed elsewhere is dropped
  * ({@link keepOpen}) and an item raised since waits for "All sorted" ({@link arrivals}). Pure: nothing here reads or draws.
  */
 
 import type { AskRow } from '../../../contract/index.ts';
 
-type Orderable = Pick<AskRow, 'id' | 'urgency' | 'at' | 'type' | 'gotIt'>;
+type Orderable = Pick<AskRow, 'id' | 'urgency' | 'at' | 'type' | 'gotIt' | 'request'>;
+
+/** What moves a row up. Requests stand before the items and none of them passes another: they are one queue, as in their list and in the window. */
+const lift = ({ request, urgency }: Pick<AskRow, 'urgency' | 'request'>): number =>
+  request === undefined ? urgency : Number.POSITIVE_INFINITY;
 
 /** A typed value or a secret (Vault draws it, and holds its own view while it sends) is never in the deck: it is in the list. */
 export const isTyped = (row: Pick<AskRow, 'type'>): boolean => row.type === 'input';
 
-/** Questions before Got its, most urgent first, then the oldest; two equal rows keep the order they came in. */
+/** Questions before Got its, Requests before the items, most urgent first among items, then the oldest; two equal rows keep the order they came in. */
 const deckOrder = <Row extends Orderable>(rows: readonly Row[]): readonly Row[] =>
   rows
     .map((row, index) => ({ row, index }))
     .sort(
       (a, b) =>
         Number(a.row.gotIt !== undefined) - Number(b.row.gotIt !== undefined) ||
-        b.row.urgency - a.row.urgency ||
+        (lift(a.row) === lift(b.row) ? 0 : lift(b.row) - lift(a.row)) ||
         Date.parse(a.row.at) - Date.parse(b.row.at) ||
         a.index - b.index,
     )

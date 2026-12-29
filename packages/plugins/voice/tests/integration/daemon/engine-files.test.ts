@@ -14,9 +14,16 @@ import { join } from 'node:path';
 import type { HostFactsPort } from '@ferretry/kernel/contract';
 import { state } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
-import { MODELS_STATE, REPLY_SPEND_STATE, VERIFIED_STATE, VoiceEngineError } from '../../../contract/index.ts';
+import {
+  MODELS_STATE,
+  REPLY_PACE_STATE,
+  REPLY_SPEND_STATE,
+  VERIFIED_STATE,
+  VoiceEngineError,
+} from '../../../contract/index.ts';
 import { FileProofs, type FileIdentity, identityOfEtag, SETTLE_WAIT_MS } from '../../../daemon/adapters/file-proofs.ts';
 import { StateEngineFiles } from '../../../daemon/adapters/state-engine-files.ts';
+import { StateReplyPace } from '../../../daemon/adapters/state-reply-pace.ts';
 import { StateReplySpend } from '../../../daemon/adapters/state-reply-spend.ts';
 import { StateVerifiedMemo } from '../../../daemon/adapters/state-verified-memo.ts';
 import { VoiceHost, voiceHostCommand } from '../../../daemon/adapters/voice-host-client.ts';
@@ -43,7 +50,8 @@ const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).di
 const text = (value: string): Uint8Array => new TextEncoder().encode(value);
 const chunksOf = (...parts: Uint8Array[]): AsyncIterable<Uint8Array> =>
   (async function* () {
-    for (const part of parts) yield part;
+    // A copy each: a yielded chunk is the lane's, and these tests use their bytes again.
+    for (const part of parts) yield part.slice();
   })();
 
 const BODY = text('the pinned bytes of a model, long enough to be a file');
@@ -221,13 +229,12 @@ describe('the engine files adapter proves, writes and removes', () => {
     expect(m.hashed).toEqual([`${ENGINE_DIR}/encoder`]);
   });
 
-  test('write replaces a file whole and forgets what was believed of it; remove deletes it', async () => {
+  test('a file somebody else replaced is hashed again, whatever was believed of it; remove deletes it', async () => {
     const m = await machine();
     await m.files.put(ENCODER, chunksOf(BODY));
     await settle();
     await m.files.verify([ENCODER]);
-    await m.files.write(ENCODER, text('replaced by a write that was not proved'));
-    expect(await readFile(m.files.pathOf(ENCODER), 'utf8')).toBe('replaced by a write that was not proved');
+    await writeFile(m.files.pathOf(ENCODER), text('replaced by a write that was not proved'));
     await settle();
     expect(await m.files.verify([ENCODER])).toEqual([ENCODER]);
     await m.files.remove(ENCODER);
@@ -437,6 +444,17 @@ describe('the two small state files', () => {
     expect(await spend.read()).toEqual({ day: '2026-12-09', chars: 1234 });
     await writeFile(join(m.home, 'state', 'voice', REPLY_SPEND_STATE.path), '{ not json');
     expect(await spend.read()).toBeUndefined();
+  });
+
+  test('whether this machine is too slow to speak is kept over a restart, as numbers in a file of its own; a broken file is "not measured"', async () => {
+    const m = await machine();
+    const pace = new StateReplyPace(m.port);
+    expect(await pace.read()).toBeUndefined();
+    const known = { voice: 'native/75635ea3b85a/2', slow: { at: 7, by: 'calls' as const } };
+    await pace.write(known);
+    expect(await new StateReplyPace(m.port).read()).toEqual(known);
+    await writeFile(join(m.home, 'state', 'voice', REPLY_PACE_STATE.path), '{ not json');
+    expect(await pace.read()).toBeUndefined();
   });
 
   test('the memo reads back what was written, and a document that is not a memo reads as an empty one', async () => {

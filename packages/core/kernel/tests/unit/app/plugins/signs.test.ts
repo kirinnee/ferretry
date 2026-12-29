@@ -15,6 +15,7 @@ const INITIALS_ONLY: readonly string[] = [
   'codex',
   'copilot',
   'create',
+  'ddd',
   'dsh',
   'ferretry-harness',
   'ferrets',

@@ -1,7 +1,7 @@
 import { GatePort } from '@ferretry/core-gate/contract';
 import { SyncObjects } from '@ferretry/kernel/contract';
 import { definePlugin, route } from '@ferretry/kernel/manifest';
-import { AgendaContext, AskDeliveries } from './contract/index.ts';
+import { AgendaContext, AskDeliveries, Places, PlacesPort } from './contract/index.ts';
 import { AsksRulesFile } from './contract/rules.ts';
 import {
   ANSWER_RIGHT,
@@ -47,7 +47,7 @@ export default definePlugin({
     { word: 'answer', means: 'your reply to an ask', insteadOf: ['response'] },
   ],
   needs: { gate: GatePort },
-  provides: { asksV2: AsksPortV2 },
+  provides: { asksV2: AsksPortV2, places: PlacesPort },
   workers: ['asks-db'],
   ui,
   data: {
@@ -65,6 +65,8 @@ export default definePlugin({
       { hook: AgendaModes },
       // Topics' switch for one ferret: asked at each topic a ferret makes and by every reader of a right (merge, plan, "own").
       { hook: TopicsModes },
+      // What plugins add to a task's plan, its ferret's start and its verbs (docs/places.md).
+      { hook: Places },
     ],
     takes: [{ hook: SyncObjects }],
   },

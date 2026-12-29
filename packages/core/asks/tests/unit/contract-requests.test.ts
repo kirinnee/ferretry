@@ -90,8 +90,8 @@ describe('who may raise', () => {
     for (const part of REQUEST_RAISERS) expect(raiserProblem('request', { raisedBy: 'daemon' }, part)).toBeUndefined();
     expect(raiserProblem('request', { raisedBy: 'daemon' }, 'stranger')).toContain('fixed daemon part');
     // Named, never by a pattern: git accounts and tools may, a plugin that merely starts with the same letters may not.
-    for (const named of ['git-accounts', 'tools']) expect(REQUEST_RAISERS.has(named)).toBe(true);
-    for (const other of ['git-accounts2', 'tools-x', 'plugin-host', 'mcp', 'loops'])
+    for (const named of ['git-accounts', 'tools', 'access']) expect(REQUEST_RAISERS.has(named)).toBe(true);
+    for (const other of ['git-accounts2', 'tools-x', 'access2', 'plugin-host', 'mcp', 'loops'])
       expect(raiserProblem('request', { raisedBy: 'daemon' }, other)).toContain('fixed daemon part');
     expect(raiserProblem('request', { raisedBy: 'agent' }, 'asks')).toContain('a ferret cannot raise');
     expect(raiserProblem('request', { raisedBy: 'human' }, 'asks')).toContain('fixed daemon part');

@@ -48,6 +48,14 @@ export interface ServiceResumeOptions extends Omit<ResumeOptions, 'actor' | 'que
    * their one owner), so the start gate and the launch both see the target and never the previous runtime.
    */
   readonly target?: ResumeTarget;
+  /** Send the ferret's first message, which was never sent (the page's "Send it now"), once. Refused, and nothing started, when none waits. */
+  readonly sendFirst?: true;
+  /**
+   * Start only: a first message that a failed start never typed is left unsent. A person's Resume in the app sets it, for the page shows the
+   * words with a button of their own; a person's new words leave it as well. Absent (a restart, an approval, a terminal, a ferret), such a
+   * message is typed as the start would have.
+   */
+  readonly leaveFirst?: true;
   /**
    * Who asked, for the author recorded beside the revive's turn document (today's `resumeTurnAuthor`): ATTRIBUTION only,
    * never authority. Absent: `unknown`, so the turn names no author.

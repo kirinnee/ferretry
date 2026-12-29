@@ -85,6 +85,7 @@ export const PLUGIN_ASKS: Readonly<Record<string, PluginAskRule>> = {
   voice: { on: true, off: true, brings: 'Talking and spoken replies can use the paid voices you set.' },
   // Nothing more is allowed or spent by these.
   board: { on: true, off: true },
+  ddd: { on: true, off: true },
   feed: { on: true, off: true },
   layouts: { on: true, off: true },
   lessons: { on: true, off: true },
@@ -235,10 +236,11 @@ export function settingsFileTitle(path: string): string {
 }
 
 /** What a yes to settings does, in a few words: every file by name while that is short, else how many. */
-export function changeWords(names: readonly string[]): string {
+export function changeWords(names: readonly string[], most = 50): string {
   const last = names.at(-1) ?? 'settings';
   const all = names.length < 2 ? last : `${names.slice(0, -1).join(', ')} and ${last}`;
-  return all.length <= 50 ? `Change ${all}` : `Change ${String(names.length)} settings files`;
+  if (all.length <= most) return `Change ${all}`;
+  return names.length === 1 ? 'Change a settings file' : `Change ${String(names.length)} settings files`;
 }
 
 interface GuardedSetting {

@@ -107,6 +107,25 @@ export function useStillReading(reads: boolean): void {
   }, [reads, tell]);
 }
 
+const EndPlace = createContext<((at: HTMLSpanElement | null) => void) | undefined>(undefined);
+
+/**
+ * Where what must be read ends, for a kind that has more below it which allows nothing (a tick box that is off, a folded picture): placed right after the last
+ * thing a person has to see before they answer, in a box that is `relative`: it lies on that box's lower edge and takes no room. A card without one is read to
+ * its own end.
+ */
+export function RequestEnd() {
+  const place = useContext(EndPlace);
+  return place === undefined ? null : (
+    <span
+      aria-hidden="true"
+      className="absolute inset-x-0 bottom-0 block h-px scroll-mb-4"
+      data-request-end="kind"
+      ref={place}
+    />
+  );
+}
+
 /**
  * The one line right above the buttons, for what a person needs to know to press them. IT KEEPS ITS ROOM while it is empty, so words that come and go move no
  * button and take nothing from the text. Above, for that is in sight when a button was pressed; what stands under it may lie below the edge.
@@ -188,7 +207,6 @@ export function RequestButtons({
 // ─── the card ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const PRESSED = 'button, a, summary, [role="button"], input, select, textarea';
-const TOO_SOON_MS = 4_000;
 /** One line on a phone. */
 const TOO_SOON_WORDS = 'Too soon, not sent. Press again.';
 
@@ -198,6 +216,7 @@ export function RequestBody({
   surface,
   live: given,
   stillMs,
+  early = 0,
   buttonsAt,
   onPress,
   onDone,
@@ -208,6 +227,8 @@ export function RequestBody({
   readonly surface: RequestSurface;
   readonly live?: boolean;
   readonly stillMs?: number;
+  /** Counts the presses on it that its host held back itself, because it had just come: the card says so. */
+  readonly early?: number;
   readonly buttonsAt?: HTMLElement | null | undefined;
   /** A press on one of its buttons counted, before anything came of it (the button, so a host can tell an answer from a Details toggle). */
   readonly onPress?: ((button: Element) => void) | undefined;
@@ -228,8 +249,8 @@ export function RequestBody({
   const isWindow = surface === 'window';
   /** The page's word that the machine lists it no more; the window's `live` is only its count. */
   const isOver = given === false && !isWindow;
-  const { end, seen, counting, tell } = useEndSeen(body, isAway && !isOver, what, isWindow);
-  const look = useCallback((): void => end.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' }), [end]);
+  const { end, read, setKindEnd, seen, counting, tell } = useEndSeen(body, isAway && !isOver, what, isWindow);
+  const look = useCallback((): void => read.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' }), [read]);
   const waits = useRef(false);
   waits.current = isAway && !seen;
   /** The way to the request stands in the place of what allows. */
@@ -242,12 +263,16 @@ export function RequestBody({
     setRows(now => now + 1);
     return () => setRows(now => now - 1);
   }, []);
+  /** Presses that sent nothing since the last one that counted. The words stay until the next press that counts, the next letter typed, or another version. */
   const [soon, setSoon] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another version is another request.
+  useEffect(() => setSoon(0), [what]);
+  const typed = useCallback((): void => setSoon(0), []);
+  const told = useRef(early);
   useEffect(() => {
-    if (soon === 0) return undefined;
-    const timer = setTimeout(() => setSoon(0), TOO_SOON_MS);
-    return () => clearTimeout(timer);
-  }, [soon]);
+    if (early !== told.current) setSoon(last => last + 1);
+    told.current = early;
+  }, [early]);
   const slipped = useSlippedPress(() => setSoon(last => last + 1));
   /** Nothing can be pressed on it (it has just come, or the machine lists it no more): also no press by a program or a key that passes `inert`. The window keeps its own count. */
   const alive = useRef(live);
@@ -307,13 +332,16 @@ export function RequestBody({
       data-request-body={card.key}
       data-request-surface={surface}
       onClickCapture={guard}
+      onInputCapture={typed}
       onPointerDownCapture={touch}
     >
       <div inert={isOver || (isWindow && !live)} ref={body}>
         <Reading.Provider value={tell}>
-          <RowPlace.Provider value={place}>
-            {card.render({ onDone, onRefresh, surface, ...(onLater === undefined ? {} : { later: onLater }) })}
-          </RowPlace.Provider>
+          <EndPlace.Provider value={isAway ? setKindEnd : undefined}>
+            <RowPlace.Provider value={place}>
+              {card.render({ onDone, onRefresh, surface, ...(onLater === undefined ? {} : { later: onLater }) })}
+            </RowPlace.Provider>
+          </EndPlace.Provider>
         </Reading.Provider>
         {isAway ? <span aria-hidden="true" className="block h-px scroll-mb-4" data-request-end="" ref={end} /> : null}
       </div>
@@ -380,7 +408,9 @@ function useInFront(box: RefObject<HTMLElement | null>, wanted: boolean, inWindo
  */
 function useEndSeen(card: RefObject<HTMLElement | null>, wanted: boolean, version: string, inWindow: boolean) {
   const end = useRef<HTMLSpanElement>(null);
-  const inFront = useInFront(end, wanted, inWindow);
+  const [kindEnd, setKindEnd] = useState<HTMLSpanElement | null>(null);
+  const read = useMemo(() => (kindEnd === null ? end : { current: kindEnd }), [kindEnd]);
+  const inFront = useInFront(read, wanted, inWindow);
   const [seenFor, setSeenFor] = useState<string | undefined>();
   const [readers, setReaders] = useState(0);
   const tell = useCallback((by: 1 | -1): void => setReaders(now => now + by), []);
@@ -413,7 +443,7 @@ function useEndSeen(card: RefObject<HTMLElement | null>, wanted: boolean, versio
     };
   }, [inFront, version]);
   const seen = seenFor === version;
-  return { end, seen, counting: !seen && countingFor === version, tell };
+  return { end, read, setKindEnd, seen, counting: !seen && countingFor === version, tell };
 }
 
 /**
