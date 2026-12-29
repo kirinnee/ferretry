@@ -61,10 +61,11 @@ export const VOICE_STOP_WORDS_QUERY = 'stopWords';
 
 /**
  * The model that hears "stop" at once while a reply plays (the keyword spotter), when it is NOT on this machine and could be: still
- * being downloaded, not there yet, or its last download failed. Absent: it is there, or this machine never uses it.
+ * being downloaded, not there yet, or why its last download did not end: `failed` (no answer, or a broken one: worth another try), `moved`
+ * (the place it comes from is not where this build looks: only an update helps), `no_disk`. Absent: it is there, or this machine never uses it.
  */
 export const VoiceStopWordsSchema = z.strictObject({
-  state: z.enum(['downloading', 'missing', 'failed']),
+  state: z.enum(['downloading', 'missing', 'failed', 'moved', 'no_disk']),
   sizeBytes: z.number().int().positive(),
 });
 export type VoiceStopWords = z.infer<typeof VoiceStopWordsSchema>;

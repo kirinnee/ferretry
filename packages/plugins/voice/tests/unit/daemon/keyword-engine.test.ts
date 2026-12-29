@@ -295,6 +295,16 @@ describe('what Settings says of a model that is not here', () => {
     expect(await test.engine.open()).toBeDefined();
   });
 
+  test('Try again pressed again and again is one download', async () => {
+    const test = rig();
+    for (let press = 0; press < 5; press += 1) test.engine.fetchAgain();
+    await test.engine.settled();
+    expect(test.requested).toHaveLength(MODEL.length);
+    test.engine.fetchAgain();
+    await test.engine.settled();
+    expect(test.requested).toHaveLength(MODEL.length);
+  });
+
   test('the line at the start names the state, and starts no download', async () => {
     const said = async (options: Parameters<typeof rig>[0]) => {
       const test = rig(options);
@@ -351,17 +361,33 @@ describe('the host the larger files are sent on to', () => {
       expect(hostAllowed(other, ENGINE_HOSTS)).toBe(false);
   });
 
-  test('a step the guard refuses is a failed download the page says, not silence', async () => {
+  test('a step the guard refuses, and a file that is not there any more, are said as a place that has moved', async () => {
     const test = rig({
       answer: url => {
         const { hostname } = new URL(url);
-        if (!hostAllowed(hostname, ENGINE_HOSTS)) throw new Error(`${hostname} is not declared`);
+        if (!hostAllowed(hostname, ENGINE_HOSTS))
+          throw Object.assign(new Error(`${hostname} is not declared`), { name: 'PermissionError' });
         return sentOn(url, 'https://cdn-lfs-cn-2.modelscope.cn/');
       },
     });
     test.engine.prefetch();
     await test.engine.settled();
-    expect((await test.engine.lacking())?.state).toBe('failed');
+    expect((await test.engine.lacking())?.state).toBe('moved');
+    for (const status of [404, 410]) {
+      const gone = rig({ answer: () => new Response('', { status }) });
+      gone.engine.prefetch();
+      await gone.engine.settled();
+      expect((await gone.engine.lacking())?.state).toBe('moved');
+    }
+  });
+
+  test('a full disk is said as one, and nothing is asked of the network', async () => {
+    const test = rig();
+    (test.files as { freeBytes: () => Promise<number> }).freeBytes = async () => 1_000;
+    test.engine.prefetch();
+    await test.engine.settled();
+    expect((await test.engine.lacking())?.state).toBe('no_disk');
+    expect(test.requested).toEqual([]);
   });
 });
 

@@ -1,17 +1,25 @@
 import type { Clock } from '@ferretry/kernel/contract';
 import { minutes, seconds } from '@ferretry/std';
-import type { VoiceStopWords } from '../../../contract/index.ts';
+import { VoiceEngineError, type VoiceStopWords } from '../../../contract/index.ts';
 import type { KeywordHit, KeywordPort } from '../stream/keyword-spotter.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { reasonOf } from '../native/install.ts';
 import { MAX_CONSECUTIVE_STOPS, StopLedger, wasStopped } from '../native/stopped.ts';
 import { KWS_FILES, type EngineFile } from './catalog.ts';
 import { IDLE_UNLOAD } from './engine.ts';
-import { installFiles } from './installer.ts';
+import { installFiles, SourceMovedError } from './installer.ts';
 import type { EnginePathsPort, HttpPort, KeywordThread, LetGo } from './ports.ts';
 
 /** How long a model that would not download is left alone before the next use tries again. */
 const FETCH_RETRY = minutes(10);
+
+/** What the page says of a download that did not end. */
+const whyOf = (error: unknown): VoiceStopWords['state'] =>
+  error instanceof SourceMovedError
+    ? 'moved'
+    : error instanceof VoiceEngineError && error.code === 'no_disk'
+      ? 'no_disk'
+      : 'failed';
 
 /** How long the thread is given to let go of its native handles before it is ended regardless. */
 const RELEASE_WAIT = seconds(8);
@@ -69,8 +77,8 @@ export class KeywordEngine {
   /** Set after a failed download, cleared by the clock: no retry storm. */
   private fetchHold = false;
   private cancelHold: (() => void) | undefined;
-  /** The last download failed (forgotten when the next one begins). */
-  private fetchFailed = false;
+  /** Why the last download did not end (forgotten when the next one begins). */
+  private fetchFailed: VoiceStopWords['state'] | undefined;
   private cancelIdle: (() => void) | undefined;
   /** Bumped by every {@link unload}: a load that began before it is superseded and ends its own thread. */
   private generation = 0;
@@ -102,7 +110,7 @@ export class KeywordEngine {
   async lacking(): Promise<VoiceStopWords | undefined> {
     if (!this.parts.enabled() || !(await this.nativeInstalled()) || (await this.present())) return undefined;
     return {
-      state: this.fetching !== undefined ? 'downloading' : this.fetchFailed ? 'failed' : 'missing',
+      state: this.fetching !== undefined ? 'downloading' : (this.fetchFailed ?? 'missing'),
       sizeBytes: this.files.reduce((sum, file) => sum + file.bytes, 0),
     };
   }
@@ -182,11 +190,11 @@ export class KeywordEngine {
     try {
       // Every await is inside the try: a state-port I/O error must be a fetch that failed, never a rejection nobody awaits.
       if (!(await this.nativeInstalled()) || (await this.present())) return;
-      this.fetchFailed = false;
+      this.fetchFailed = undefined;
       this.parts.log.info('voice.keywords.fetch', { bytes: this.files.reduce((sum, file) => sum + file.bytes, 0) });
       await installFiles(this.parts.http, this.parts.files, () => undefined, this.files);
     } catch (error) {
-      this.fetchFailed = true;
+      this.fetchFailed = whyOf(error);
       this.fetchHold = true;
       this.cancelHold = this.parts.clock.after(FETCH_RETRY, () => this.endHold());
       this.parts.log.warn('voice.keywords.fetch_failed', { reason: reasonOf(error) });

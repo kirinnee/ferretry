@@ -89,6 +89,16 @@ async function get(http: HttpPort, url: string, signal?: AbortSignal): Promise<R
   throw new VoiceEngineError('download_failed', 'A speech file kept redirecting; the download was stopped.');
 }
 
+/** A pinned file is not where this build looks for it: asking again never helps, an update does. */
+export class SourceMovedError extends VoiceEngineError {
+  constructor(file: EngineFile, options?: ErrorOptions) {
+    super('download_failed', `${file.label} could not be downloaded: the place it comes from has moved.`, options);
+  }
+}
+
+/** The guard's refusal of a step to a host the manifest does not name (the host's own class, known here by its name). */
+const refusedByGuard = (error: unknown): boolean => error instanceof Error && error.name === 'PermissionError';
+
 /** The response for one pinned file, or the sentence that says why there is none. */
 async function open(
   http: HttpPort,
@@ -101,8 +111,10 @@ async function open(
   } catch (error) {
     if (error instanceof VoiceEngineError) throw error;
     throwIfCancelled(signal);
+    if (refusedByGuard(error)) throw new SourceMovedError(file, { cause: error });
     throw new VoiceEngineError('download_failed', `${file.label} could not be downloaded.`, { cause: error });
   }
+  if (response.status === 404 || response.status === 410) throw new SourceMovedError(file);
   if (!response.ok || response.body === null)
     throw new VoiceEngineError(
       'download_failed',

@@ -17,7 +17,7 @@ afterEach(async () => {
   mounted = null;
 });
 
-type Lacking = 'downloading' | 'missing' | 'failed' | undefined;
+type Lacking = 'downloading' | 'missing' | 'failed' | 'moved' | 'no_disk' | undefined;
 const daemon = daemonConnection({ daemonId: 'daemon-a', baseUrl: 'http://127.0.0.1:1', deviceId: 'token-a' });
 const engine = (state: Lacking) => ({
   machine: 'Studio Mac',
@@ -88,6 +88,20 @@ describe('the stop words’ model on Settings › Voice', () => {
     expect(state()).toBe('failed');
     expect(button()?.disabled).toBe(false);
   }, 10_000);
+
+  it('a place that has moved does not blame the internet, and offers no press that cannot help', async () => {
+    await open(['moved']);
+    expect(note()?.textContent).toContain('An update of Ferretry will bring it');
+    expect(note()?.textContent).not.toContain('internet');
+    expect(button()).toBeNull();
+  });
+
+  it('a full disk is named, with a way to try again', async () => {
+    await open(['no_disk']);
+    expect(note()?.textContent).toContain('too little free space on Studio Mac');
+    expect(note()?.textContent).not.toContain('internet');
+    expect(button()?.textContent).toContain('Try again');
+  });
 
   it('one that was never fetched is offered with its size', async () => {
     await open(['missing']);
