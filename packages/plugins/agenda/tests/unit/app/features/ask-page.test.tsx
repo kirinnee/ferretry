@@ -1737,4 +1737,18 @@ describe('an ask closed with the owner’s yes while its page is open', () => {
     await spin();
     expect(again).toBe(0);
   });
+
+  it('stays on a value that was given: that is no yes to a document, and its own card says what came of it', async () => {
+    const world = askWorld();
+    const entry = { type: 'input', raiser: 'vault', raiseKey: `vault.input:${'a'.repeat(32)}` };
+    world.daemon.asks.A1 = full(1, { ...entry, state: 'open' } as never);
+    let left = 0;
+    await open(tableOf(world), 'A1', () => {
+      left += 1;
+    });
+    world.daemon.asks.A1 = full(1, { ...entry, state: 'dismissed', closeReason: 'approved' } as never);
+    await interact(() => world.changed());
+    await spin();
+    expect(left).toBe(0);
+  });
 });

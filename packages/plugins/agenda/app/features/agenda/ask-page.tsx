@@ -588,7 +588,15 @@ export function AskPage({
       sawOpen.current = true;
       return;
     }
-    if (!sawOpen.current || shown.closeReason !== 'approved' || deck !== undefined || !here.current) return;
+    // A value that was given is no yes to a document: its own card says "Sent", and the page stays.
+    if (
+      !sawOpen.current ||
+      shown.closeReason !== 'approved' ||
+      shown.type === 'input' ||
+      deck !== undefined ||
+      !here.current
+    )
+      return;
     sawOpen.current = false;
     // The page cannot know the draft when the message box belongs on it but is not mounted, or has not said yet whether it is usable.
     const cannotKnow = drawsComposer && usable !== false && (composer() === null || usable === undefined);
