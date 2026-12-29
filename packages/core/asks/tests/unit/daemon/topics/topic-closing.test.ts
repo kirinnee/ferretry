@@ -331,8 +331,9 @@ describe('the owner closes a topic', () => {
       activity: (() => 'unavailable') as never,
     });
     const words = await refusal(racing.createAgenda('asks', agenda(topic.id), meta('ferret-a')));
-    expect(once).toBe(false);
+    // The sentence first: a create refused for another reason, before the race, says so here.
     expect(words).toContain('no longer an open topic');
+    expect(once).toBe(false);
     expect(await stateOf(topic.id)).toBe('archived');
   });
 
