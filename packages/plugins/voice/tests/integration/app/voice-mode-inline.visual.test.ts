@@ -1,7 +1,8 @@
 /**
  * VOICE MODE WORKS INLINE, in a real browser (`fixtures/voice-mode-panel-scene.tsx`), over a fake machine, on a phone (390, light):
  * a reply is spoken by the machine's voice, talking over it stops it and hushes the machine (and tells it where the person's
- * ears were), and Stop then ends it all. No console error, no sideways overflow.
+ * ears were), and Stop then ends it all. No console error, no sideways overflow. And every line that can stand above the composer is whole and
+ * can be pressed while the speaker lock says something in the same place.
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -72,9 +73,83 @@ interface Fake {
   composed: { words: string; files: string[] }[];
   sounds: number;
   clock: number;
+  pressed: string[];
 }
 
+/** The lines that can stand above the composer beside the speaker lock's note, and what a person presses on each. */
+const LINES = [
+  {
+    line: 'no_memory',
+    at: '[data-voice-mode-device-reads]',
+    press: '[data-voice-mode-device-reads] [aria-label="Dismiss"]',
+  },
+  { line: 'too_slow', at: '[data-voice-mode-device-reads]', press: '[data-voice-mode-anyway]' },
+  { line: 'hear', at: '[data-voice-mode-hear]', press: '[data-voice-mode-hear-reply]' },
+  { line: 'resume', at: '[data-voice-mode-resume-notice]', press: '[data-voice-mode-resume]' },
+] as const;
+
 describe('Voice mode inline', () => {
+  for (const width of [390, 1280])
+    it(`the speaker lock's note and question cover no line above the composer: each is whole and a real press lands on its button (${width})`, async () => {
+      const context = await browser.newContext({ viewport: { width, height: 844 }, reducedMotion: 'reduce' });
+      const origin = server?.url.origin ?? '';
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+      );
+      // Each case begins as a new person's page: the choice of one is not the next one's.
+      await context.addInitScript(() => localStorage.clear());
+      const tab = await context.newPage();
+      /** The parts of an element that something else lies on, looked at in nine places from edge to edge. */
+      const covered = async (selector: string): Promise<string[]> =>
+        await tab.locator(selector).evaluate(element => {
+          const box = element.getBoundingClientRect();
+          return [0.03, 0.5, 0.97].flatMap(x =>
+            [0.1, 0.5, 0.9].flatMap(y => {
+              const top = document.elementFromPoint(box.left + box.width * x, box.top + box.height * y);
+              return element.contains(top) ? [] : [`${x},${y}: ${top?.className ?? 'nothing'}`];
+            }),
+          );
+        });
+      const press = async (selector: string): Promise<void> => {
+        const box = await tab.locator(selector).boundingBox();
+        if (box === null) throw new Error(`no ${selector}`);
+        await tab.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      };
+      const pressed = async (): Promise<string[]> =>
+        await tab.evaluate(() => (window as unknown as { __fake: Fake }).__fake.pressed);
+      try {
+        for (const lock of ['unavailable', 'ask'] as const)
+          for (const { line, at, press: button } of LINES) {
+            const said = `${lock} ${line}`;
+            const layer = lock === 'ask' ? '[data-speaker-ask]' : '[data-speaker-note]';
+            await tab.goto(
+              `${origin}/?theme=studio-light&talk=lines&lock=${lock}&line=${line}${width === 390 ? '&phone=1' : ''}`,
+            );
+            await tab.locator('[data-voice-mode-start]').click();
+            await tab.locator(at).waitFor({ state: 'visible' });
+            await tab.locator(layer).waitFor({ state: 'visible' });
+            expect({ said, line: await covered(at), layer: await covered(layer) }).toEqual({
+              said,
+              line: [],
+              layer: [],
+            });
+            await press(button);
+            if (line === 'no_memory') await tab.locator(at).waitFor({ state: 'detached' });
+            else if (line === 'too_slow')
+              await tab.waitForFunction(() =>
+                (window as unknown as { __fake: Fake }).__fake.starts.some(start => start.includes('machine_anyway')),
+              );
+            else expect(await pressed()).toEqual([line]);
+            if (line !== 'no_memory') continue;
+            // The layer's own buttons are free too.
+            await press(lock === 'ask' ? '[data-speaker-answer]' : '[data-speaker-note-dismiss]');
+            await tab.locator(layer).waitFor({ state: 'detached' });
+          }
+      } finally {
+        await context.close();
+      }
+    });
+
   it("a reply is spoken by the machine's voice, and talking over it stops it and hushes the machine; Stop then ends it all (390, light)", async () => {
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
