@@ -5,16 +5,12 @@
  * Every row here is either the ladder reading the ONE table (`REFERENCE_KINDS`: `step`, `many`) or a menu that must equal the one of the
  * direct sign for the same family — a second reading would be a second definition.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { NavIcon, REFERENCE_KINDS, type ReferenceKindName, writeMdComposePref } from '@ferretry/app';
 import { ensureDom, render, run, runAsync, settleUntil } from '@ferretry/app/testing';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import { readFileSync } from 'node:fs';
-import {
-  REFERENCE_CATALOG_PREFIXES,
-  type ReferenceCatalogEntry,
-  type ReferenceCatalogPrefix,
-} from '../../../../contract/index.ts';
+import type { ReferenceCatalogEntry, ReferenceCatalogPrefix } from '../../../../contract/index.ts';
 import {
   COMPOSER_DIRECT_ONLY_MARKS,
   COMPOSER_REFERENCE_TIERS,
@@ -276,22 +272,13 @@ describe('the menus of steps 5 and 6 are the menus of # and +, from the same rea
 
 describe('step 7 is "Open here": every kind of the surfaces catalogs in one list', () => {
   // The phone catalog's prefix is listed by the daemon's contract in the piece that also provides it (the phones' own); the list takes it up
-  // with no change here. These rows stand in for that piece: the prefix is listed for the length of this block only.
-  beforeAll(() => {
-    (REFERENCE_CATALOG_PREFIXES as unknown as string[]).push('%phone');
-  });
-  afterAll(() => {
-    (REFERENCE_CATALOG_PREFIXES as unknown as string[]).splice(
-      REFERENCE_CATALOG_PREFIXES.indexOf('%phone' as never),
-      1,
-    );
-  });
+  // with no change here, so until then the daemon is not asked for it and the list is terminals and pages.
   const merged = () => {
     const client = clientOver();
     return { client, options: { daemon, scope, client } };
   };
 
-  test('terminals, pages and a made-up phone kind are merged, each with its own sign and icon', async () => {
+  test('terminals and pages are merged, each with its own sign and icon', async () => {
     const { options } = merged();
     const result = await createReferencesProvider(options).candidates(referenceAsked(7, ''));
     expect(result.contextLabel).toBe('Open here');
@@ -299,7 +286,6 @@ describe('step 7 is "Open here": every kind of the surfaces catalogs in one list
     expect(result.candidates.map(each => [each.replacement, each.badge, each.icon])).toEqual([
       ['%terminal:dev', undefined, REFERENCE_KINDS.terminal.icon],
       ['%browser:shop', undefined, REFERENCE_KINDS.browser.icon],
-      ['%phone:pixel', undefined, REFERENCE_KINDS.phone.icon],
     ]);
   });
 
@@ -311,30 +297,17 @@ describe('step 7 is "Open here": every kind of the surfaces catalogs in one list
     expect(percent.contextLabel).toBe('Open here');
   });
 
-  test('while the contract does not list the phone catalog, it is not asked for and the list is terminals and pages', async () => {
-    const phones = (REFERENCE_CATALOG_PREFIXES as unknown as string[]).indexOf('%phone');
-    (REFERENCE_CATALOG_PREFIXES as unknown as string[]).splice(phones, 1);
-    try {
-      const client = clientOver();
-      const result = await createReferencesProvider({ daemon, scope, client }).candidates(referenceAsked(7, ''));
-      expect(replacements(result)).toEqual(['%terminal:dev', '%browser:shop']);
-      expect(client.calls.map(call => call.query.prefix).sort()).toEqual(['%browser', '%terminal']);
-    } finally {
-      (REFERENCE_CATALOG_PREFIXES as unknown as string[]).push('%phone');
-    }
-  });
-
-  test('a phone catalog nobody provides yet leaves terminals and pages as they are, and is read like the others', async () => {
-    const client = clientOver({ ...CATALOGS, '%phone': undefined });
+  test('the phone catalog is not listed by the contract yet, so it is not asked for and terminals and pages stand as they are', async () => {
+    const client = clientOver();
     const result = await createReferencesProvider({ daemon, scope, client }).candidates(referenceAsked(7, ''));
     expect(replacements(result)).toEqual(['%terminal:dev', '%browser:shop']);
-    expect(client.calls.map(call => call.query.prefix).sort()).toEqual(['%browser', '%phone', '%terminal']);
+    expect(client.calls.map(call => call.query.prefix).sort()).toEqual(['%browser', '%terminal']);
   });
 
   test('a catalog that cannot be read leaves the others on the list', async () => {
     const client = fakeClient((call: RecordedCall) => {
       const prefix = call.query.prefix as ReferenceCatalogPrefix;
-      if (prefix === '%phone') throw new Error('phones offline');
+      if ((prefix as string) === '%browser') throw new Error('pages offline');
       return {
         ferret: call.params.ferretId,
         prefix,
@@ -343,7 +316,7 @@ describe('step 7 is "Open here": every kind of the surfaces catalogs in one list
       };
     });
     const result = await createReferencesProvider({ daemon, scope, client }).candidates(referenceAsked(7, ''));
-    expect(replacements(result)).toEqual(['%terminal:dev', '%browser:shop']);
+    expect(replacements(result)).toEqual(['%terminal:dev']);
   });
 });
 
@@ -548,9 +521,9 @@ describe('the ladder row of icons at the foot of the menu', () => {
       await settleUntil(() => rows(view).length > 0, 'the topics', runAsync);
       expect(rows(view).map(row => row.props['aria-selected'])).toEqual([true]);
       type(view, '@@@@@@@');
-      await settleUntil(() => heading(view) === 'Open here' && rows(view).length === 3, 'open here', runAsync);
-      // A terminal, a page and a phone, in one list, the first row chosen.
-      expect(rows(view).map(row => row.props['aria-selected'])).toEqual([true, false, false]);
+      await settleUntil(() => heading(view) === 'Open here' && rows(view).length === 2, 'open here', runAsync);
+      // A terminal and a page, in one list, the first row chosen.
+      expect(rows(view).map(row => row.props['aria-selected'])).toEqual([true, false]);
     });
 
     test('eight @ open no menu and Enter sends the text', async () => {
