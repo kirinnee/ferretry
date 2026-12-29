@@ -11,6 +11,7 @@ import {
   StateTerminalPanes,
   type TerminalsStateFile,
 } from '../../../../daemon/adapters/terminal/state-surface-events.ts';
+import { keptInTerminalsFile } from '../../../../daemon/adapters/terminal/deleted-ferrets.ts';
 import { endedFerretOf, pruneEndedPanes } from '../../../../daemon/adapters/terminal/prune-ended-panes.ts';
 import { SurfaceControl } from '../../../../daemon/lib/agent-tools/control.ts';
 import { SURFACE_EVENT_TYPES } from '../../../../contract/index.ts';
@@ -255,9 +256,24 @@ describe('what terminals.json still names of a ferret with no pane', () => {
 
     should(await w.panes.withoutPane(sessionOf)).deepEqual(['f2', 'f1']);
 
-    // As the pass over deleted ferrets does it: that one goes whole, the others stay.
-    await w.panes.forget('f1', { scope: 'fy-f1', ring: 'drop' });
-    await w.panes.forget('f2', { scope: 'fy-f2', ring: 'drop' });
+    // The pass over deleted ferrets: while a helper runs in the scope, or nobody can say, the scope's name stays.
+    const member = { pid: 4242, start: 1, root: 4242 };
+    const answers: (() => Promise<readonly (typeof member)[]>)[] = [
+      async () => Promise.reject(new Error('made-up fault')),
+      async () => [member],
+      async () => [],
+    ];
+    const place = keptInTerminalsFile({
+      panes: w.panes,
+      host: { scopeMembers: async () => (await answers.shift()?.()) ?? [] },
+      sessionOf,
+    });
+    should(await place.ferrets()).deepEqual(['f2', 'f1']);
+    await place.forget('f1').should.be.rejectedWith('made-up fault');
+    should(await place.forget('f1')).be.false();
+    should(await w.panes.scopeOf('fy-f1')).equal('ferretry-agent-f1-1.scope');
+    should(await place.forget('f1')).be.true();
+    should(await place.forget('f2')).be.true();
     should(await w.panes.withoutPane(sessionOf)).deepEqual([]);
     should(await w.panes.scopeOf('fy-f1')).be.undefined();
     should(await w.events.history('f2')).deepEqual([]);

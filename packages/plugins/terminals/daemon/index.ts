@@ -140,7 +140,7 @@ import { JobService, JobServiceError } from './adapters/jobs/job-service.ts';
 import { executableIdentityOf, trustedExecutables } from './adapters/jobs/executable-identity.ts';
 import { harnessAncestor } from './adapters/jobs/harness-ancestry.ts';
 import type { JobKeeperSource } from '@ferretry/core-ferrets/contract';
-import { forgetDeletedFerrets } from './adapters/terminal/deleted-ferrets.ts';
+import { forgetDeletedFerrets, keptInTerminalsFile } from './adapters/terminal/deleted-ferrets.ts';
 import { HeldFiles } from './adapters/held-pipes/files.ts';
 import { HostProcessProof } from './adapters/held-pipes/process-proof.ts';
 import { processIncarnationFor } from './adapters/session/processes/process-incarnation.ts';
@@ -747,6 +747,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     socketPath,
     locate: async name => await kernel.paths.which(name),
   });
+  const paneHost = paneProcessHost(kernel.spawn);
   const runner = new TmuxRunner({
     launcher,
     scopes: panes,
@@ -767,7 +768,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     wrap: async (ferret, command) => await processes.limits.command(ferret, command),
     guardPane: processes.guardPane,
     // `identify` and `signalDescendant` (c58-37): the pane's root start, and the one proved-descendant signal.
-    processes: paneProcessHost(kernel.spawn),
+    processes: paneHost,
     // A stop waits on this clock for the session and every process under it to be gone before it says so.
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     remember: async (ferret, running) => await remember(ferret, running.handle, running.pid),
@@ -1021,6 +1022,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   });
 
   // What is still kept here of a DELETED ferret goes: the closed lines of its agent, its control history and its launch scope (docs/retention.md).
+  let toldStuck = 0;
   const forgetDeleted = async (signal: AbortSignal): Promise<void> => {
     const count = await forgetDeletedFerrets({
       places: [
@@ -1028,19 +1030,17 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
           ferrets: async () => await heldFiles.ferrets(),
           forget: async ferret => await heldPipes.forget(ferret as FerretId),
         },
-        {
-          ferrets: async () => await panes.withoutPane(ferretTmuxSession),
-          forget: async ferret => {
-            await panes.forget(ferret, { scope: ferretTmuxSession(ferret), ring: 'drop' });
-            return true;
-          },
-        },
+        keptInTerminalsFile({ panes, host: paneHost, sessionOf: ferretTmuxSession }),
       ],
       deleted: async ferret => await ferrets.purgeDone?.(ferret as FerretId),
       pause: async () => await kernel.clock.sleep(milliseconds(0)),
       signal,
-      failed: count =>
-        log.warn('not everything kept of deleted ferrets could be removed; the next pass tries again', { count }),
+      // Something may stay for good (a file that is not ours): said once after a start, and again when the number changes.
+      failed: count => {
+        if (count !== toldStuck)
+          log.warn('not everything kept of deleted ferrets could be removed; the next pass tries again', { count });
+        toldStuck = count;
+      },
     });
     if (count > 0) log.info('removed what was kept of deleted ferrets', { count });
   };

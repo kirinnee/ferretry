@@ -1,3 +1,6 @@
+import type { PaneProcessHost } from '../tmux/tmux-runner.ts';
+import type { StateTerminalPanes } from './state-surface-events.ts';
+
 /** How many ferrets one pass asks about before it lets other work run. */
 const ASKED_PER_TURN = 8;
 
@@ -48,3 +51,22 @@ export async function forgetDeletedFerrets(options: {
   if (failed > 0) options.failed(failed);
   return removed;
 }
+
+/**
+ * What `terminals.json` keeps of a ferret: its control history and its launch scope. The scope is the only way to find a helper the ferret
+ * left running, so it stays while anything runs in it, and while that cannot be read (that throws, and the next pass asks again).
+ */
+export const keptInTerminalsFile = (options: {
+  readonly panes: Pick<StateTerminalPanes, 'withoutPane' | 'scopeOf' | 'forget'>;
+  readonly host: Pick<PaneProcessHost, 'scopeMembers'>;
+  readonly sessionOf: (ferret: string) => string;
+}): KeptPerFerret => ({
+  ferrets: async () => await options.panes.withoutPane(options.sessionOf),
+  forget: async ferret => {
+    const session = options.sessionOf(ferret);
+    const scope = await options.panes.scopeOf(session);
+    const left = scope === undefined ? [] : ((await options.host.scopeMembers?.(scope, ferret)) ?? []);
+    await options.panes.forget(ferret, { ring: 'drop', ...(left.length > 0 ? {} : { scope: session }) });
+    return left.length === 0;
+  },
+});
