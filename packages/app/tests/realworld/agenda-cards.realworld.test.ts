@@ -162,6 +162,39 @@ describe('the cards of an agenda item', () => {
                   ),
                 };
               });
+              const look = await page.evaluate(() => {
+                // The middle of the first line of the words, wherever their box begins.
+                const middle = (element: Element | null): number => {
+                  const words = document.createRange();
+                  words.selectNodeContents(element ?? document.body);
+                  const first = words.getClientRects()[0];
+                  return first === undefined ? Number.NaN : first.top + first.height / 2;
+                };
+                const shown = (selector: string): HTMLElement[] =>
+                  [...document.querySelectorAll<HTMLElement>(selector)].filter(
+                    each => each.getClientRects().length > 0,
+                  );
+                const clear = 'rgba(0, 0, 0, 0)';
+                return {
+                  off: shown('.fy-item-overview dt').map(label =>
+                    Math.abs(middle(label) - middle(label.nextElementSibling?.querySelector('p') ?? null)),
+                  ),
+                  numbers: shown('.fy-ask-sheet *').filter(
+                    each => each.childElementCount === 0 && each.textContent === '^A1',
+                  ).length,
+                  boxInBox: shown('.fy-item__answer .fy-cl__list').filter(
+                    list => getComputedStyle(list.closest('.fy-item__answer') ?? list).backgroundColor !== clear,
+                  ).length,
+                  noMark: shown('.fy-ask-sheet .fy-cl__tick').filter(
+                    tick => getComputedStyle(tick).borderTopColor === clear,
+                  ).length,
+                };
+              });
+              expect(look.off.length, 'the lines over the item').toBeGreaterThan(0);
+              for (const off of look.off) expect(off, 'a label stands level with its words').toBeLessThanOrEqual(3);
+              expect(look.numbers, 'the number of the item stands once').toBe(1);
+              expect(look.boxInBox, 'the list of choices stands in no second box').toBe(0);
+              expect(look.noMark, 'every choice of the form shows an empty ring or box').toBe(0);
               // A form stands in its own part; a choice's buttons and a Got it stand on the message box or in their own small frame.
               if (kind === 'item-form') expect(found.there, 'the questions are there, under the cards').toBe(true);
               expect(found.inCard, 'no field and no button inside a top card').toBe(false);

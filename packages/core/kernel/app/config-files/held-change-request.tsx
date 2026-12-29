@@ -36,7 +36,7 @@ import { Button, RouteLink } from '@ferretry/app/ui';
 import { useEffect, useMemo, useState } from 'react';
 import { ConfigChanged } from '../../contract/index.ts';
 import type { KernelClient } from '../lib/client.ts';
-import { type ConfigIssue, type ConfigPending, confirmHeld, discardHeld, readConfigStatus } from './api.ts';
+import { type ConfigIssue, type ConfigPending, discardHeld, readConfigStatus, tryConfirmHeld } from './api.ts';
 import { cannotBeAllowedHere } from './cannot-allow.ts';
 import { ConfigIssueList } from './config-issue-list.tsx';
 import { askedBy, questionOf, titleSaysIt } from './held-change-words.ts';
@@ -122,8 +122,16 @@ export function HeldChangeCard({
   const decide = (act: 'allow' | 'refuse'): void => {
     if (!mayDecide) return;
     setDoing({ status: 'busy', act });
-    const allow = async (): Promise<string | null> =>
-      askPasskey === undefined || (await askPasskey(pending.path)) ? await confirmHeld(client, pending) : NOT_CONFIRMED;
+    // The yes is tried FIRST: the machine says whether a minute that a passkey already began covers it. Only a refusal that wants the passkey opens the
+    // prompt, once, and the same yes is then sent once more.
+    const allow = async (): Promise<string | null> => {
+      const first = await tryConfirmHeld(client, pending);
+      if (first.kind === 'done') return null;
+      if (first.kind === 'failed') return first.sentence;
+      if (askPasskey === undefined || !(await askPasskey(pending.path))) return NOT_CONFIRMED;
+      const again = await tryConfirmHeld(client, pending);
+      return again.kind === 'done' ? null : again.kind === 'failed' ? again.sentence : NOT_CONFIRMED;
+    };
     void (act === 'allow' ? allow() : discardHeld(client, pending)).then(sentence => {
       if (sentence === null) {
         setDoing({ status: 'done', act });

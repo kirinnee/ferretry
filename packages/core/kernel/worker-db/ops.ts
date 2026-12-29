@@ -607,6 +607,8 @@ export function mutate(db: SqliteHandle, now: number, mutation: Mutation): Mutat
  * Leases the effects that are due (`pending`, `lease_until <= now`), as many as fit the answer cap (at least one: a
  * stored payload is ≤ the write cap, which is below the answer cap). An effect whose tries are used up becomes `dead`
  * here instead of being handed out again. Each claim is a new `attempts`, which is the lease token.
+ * Those due at the same time go in the order they were WRITTEN (rowid), never by their id: an id is made by chance, and two answers of a
+ * person given one after the other would reach their ferret the wrong way round half the time.
  */
 export function claimOutbox(
   db: SqliteHandle,
@@ -617,7 +619,7 @@ export function claimOutbox(
 ): ClaimAnswer {
   return db.transaction(() => {
     const due = db.query<{ effect_id: string; kind: string; payload: string; attempts: number }>(
-      "SELECT effect_id, kind, payload, attempts FROM outbox WHERE state = 'pending' AND lease_until <= ? ORDER BY lease_until, effect_id LIMIT ?",
+      "SELECT effect_id, kind, payload, attempts FROM outbox WHERE state = 'pending' AND lease_until <= ? ORDER BY lease_until, rowid LIMIT ?",
       [now, Math.max(1, Math.min(limit, DB_LIMITS.sweepChunk))],
     );
     const leaseUntil = now + leaseMs;

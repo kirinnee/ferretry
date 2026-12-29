@@ -7,10 +7,21 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { AskRow } from '../../contract/index.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { boardOf } from '../lib/ask-answer.ts';
+import { plainTitle } from '../lib/ask-view.ts';
 import { nextItem } from '../lib/next-item.ts';
 import { OPEN_QUERY } from '../lib/places.ts';
 import { readAhead } from '../lib/read-ahead.ts';
 import { useAskList } from './use-ask-list.ts';
+
+/** The way on from an item, asked for while it still stands in its list: a press takes it, and a page that stays names where it leads. */
+export interface Onward {
+  (): void;
+  /** The title of the item it leads to; none: it leads back to where the item was opened. */
+  readonly title?: string | undefined;
+}
+
+export const onwardTo = (row: Pick<AskRow, 'title'> | undefined, go: () => void): Onward =>
+  Object.assign(() => go(), { title: row === undefined ? undefined : plainTitle(row.title) });
 
 /**
  * The next item is of ONE ferret: `ferret` (the chat the item was opened from), else the ferret of the item just answered, wherever it was opened from

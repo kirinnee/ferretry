@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { ROUNDS_STOPS } from '../../../contract/index.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
@@ -7,7 +7,7 @@ import type { BoardPort } from '../../../app/lib/board-client.ts';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
 import { ApproveSpec } from '../../../app/views/detail/work-sections.tsx';
 import { boardTask, fakeEnvironment, fakePort, flush, laptop } from './board-support.ts';
-import { CREATED, openTab, specState, specTask, tabsOf } from './work-detail-support.ts';
+import { CREATED, openTab, specState, specTask, tabsOf, withoutSight } from './work-detail-support.ts';
 
 ensureDom();
 
@@ -17,7 +17,12 @@ ensureDom();
  */
 
 let view: Mounted | null = null;
+let sightBack: () => void = () => undefined;
+beforeEach(() => {
+  sightBack = withoutSight();
+});
 afterEach(async () => {
+  sightBack();
   await view?.unmount();
   view = null;
 });

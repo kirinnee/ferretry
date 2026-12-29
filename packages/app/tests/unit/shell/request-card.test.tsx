@@ -41,9 +41,10 @@ const wait = (ms: number): Promise<void> =>
   });
 
 let answered: string[] = [];
-let sights: ((share: number, only?: 'card' | 'end') => void)[] = [];
-/** The card and its end come into sight, or only one of them. */
-const sees = (share: number, only?: 'card' | 'end'): void => {
+type Seen = 'card' | 'end' | 'foot';
+let sights: ((share: number, only?: Seen) => void)[] = [];
+/** The card, its end and its answers at the foot of a page come into sight, or only one of them. */
+const sees = (share: number, only?: Seen): void => {
   for (const tell of sights) tell(share, only);
 };
 let mounted: Mounted | undefined;
@@ -56,7 +57,7 @@ beforeEach(() => {
   STOOD_STILL.ms = 60;
   forgetStoodPress();
   globalThis.IntersectionObserver = class {
-    #what: 'card' | 'end' = 'card';
+    #what: Seen = 'card';
     constructor(tell: (seen: readonly unknown[]) => void) {
       sights.push((share, only) => {
         if (only !== undefined && only !== this.#what) return;
@@ -71,7 +72,11 @@ beforeEach(() => {
       });
     }
     observe(element: Element): void {
-      this.#what = element.hasAttribute('data-request-end') ? 'end' : 'card';
+      this.#what = element.hasAttribute('data-request-end')
+        ? 'end'
+        : element.hasAttribute('data-request-here')
+          ? 'card'
+          : 'foot';
     }
     disconnect(): void {}
   } as unknown as typeof IntersectionObserver;
@@ -132,6 +137,17 @@ const here = async (props: Partial<RequestHereProps> = {}, around: (card: ReactN
   };
 };
 
+/** A page with a foot, where the answers of a card stand. */
+function Dock({ children }: { readonly children: (place: HTMLElement | null) => ReactNode }) {
+  const [place, setPlace] = useState<HTMLElement | null>(null);
+  return (
+    <>
+      {children(place)}
+      <footer ref={setPlace} />
+    </>
+  );
+}
+
 describe('which card stands here', () => {
   it('is drawn whole only where its kind said so; one that says nothing is the way to the window, with nothing of the card', async () => {
     const { anywhere: _, ...silent } = cardOf({ render: () => <input data-code="" defaultValue="123456" /> });
@@ -141,6 +157,15 @@ describe('which card stands here', () => {
     expect(page.root.textContent).toBe('Tal wants to push the gardenOpen the request');
     await page.press('[data-request-open]');
     expect(requestOpens.take(DAEMON)).toBe('A12');
+  });
+
+  it('says its title once in a list, where the row above has it: the card keeps it as its name', async () => {
+    list([cardOf()]);
+    const page = await here({ surface: 'list' });
+    expect(page.find('h3')).toBeNull();
+    expect(page.find('[data-request-here="card"]')?.getAttribute('aria-label')).toBe('Tal wants to push the garden');
+    await mounted?.unmount();
+    expect((await here({ surface: 'chat' })).find('h3')?.textContent).toBe('Tal wants to push the garden');
   });
 
   it('is found by its number alone, on its machine', async () => {
@@ -296,16 +321,6 @@ describe('a press', () => {
 });
 
 describe('the row of answers', () => {
-  function Dock({ children }: { readonly children: (place: HTMLElement | null) => ReactNode }) {
-    const [place, setPlace] = useState<HTMLElement | null>(null);
-    return (
-      <>
-        {children(place)}
-        <footer ref={setPlace} />
-      </>
-    );
-  }
-
   it("stands at the page's bottom when the page gives a place: the same row, once, with the same guard", async () => {
     list([cardOf()]);
     const page = await here({}, () => (
@@ -443,6 +458,22 @@ describe('no window over a card in front of the person', () => {
     return null;
   };
   const held = (): boolean => seen.at(-1)?.has('A12') === true;
+
+  it('holds while its answers stand in sight at the foot of a page, though the card itself is under the edge', async () => {
+    list([cardOf()]);
+    await here({}, () => (
+      <>
+        <Window />
+        <Dock>{place => <RequestHere ask="A12" buttonsAt={place} daemon={DAEMON} surface="item" />}</Dock>
+      </>
+    ));
+    await interact(() => sees(0));
+    expect(held()).toBe(false);
+    await interact(() => sees(1, 'foot'));
+    expect(held()).toBe(true);
+    await interact(() => sees(0, 'foot'));
+    expect(held()).toBe(false);
+  });
 
   it('holds only while the card is really in sight, and never one that is only the way to the window', async () => {
     list([cardOf()]);

@@ -288,6 +288,8 @@ export interface PaneProcessHost {
   ownedProcess?(pid: number, ferret: string): Promise<ProcessSnapshot | undefined>;
   /** Linux: start, parent and exact cgroup from one pinned proc directory. */
   processOf?(pid: number): Promise<ProcessSnapshot | undefined>;
+  /** Linux: the command line, to tell a browser a program drives from the person's own. Read for that alone: never said, never logged. */
+  commandOf?(pid: number): Promise<string | undefined>;
 }
 
 export interface TmuxRunnerOptions {

@@ -1,6 +1,6 @@
 /**
- * ONE BOARD TASK: the title (truncated), its one-line summary (truncated, when it has one), and a meta line of
- * short segments (`&F412 · ● 4m · How to test · PR ✓ · ⛓ 1 · subs 2/3 · owner→assignee`; on a task to test, How to
+ * ONE BOARD TASK: the title (truncated) with its number `&F412`, its one-line summary (truncated, when it has one), and a
+ * meta line of short segments (`● 4m · How to test · PR ✓ · ⛓ 1 · subs 2/3 · owner→assignee`; on a task to test, How to
  * test comes before the activity). A task waiting to be tested that says nothing about how wears a quiet "no test
  * steps" instead.
  *

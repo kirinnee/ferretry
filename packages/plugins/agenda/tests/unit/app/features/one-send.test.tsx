@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ensureDom, installManualClock, interact, type ManualClock, type Mounted } from '@ferretry/app/testing';
 import { flushKept, KEPT_STORAGE_KEY, putKept } from '../../../../app/hooks/use-kept.ts';
 import { type FormField, keepForm } from '../../../../app/lib/form-values.ts';
+import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { TOO_OLD } from '../../../../app/lib/ask-answers.ts';
 import { click, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
@@ -74,6 +75,8 @@ const EARLIER = { action: { type: 'form', fields: FIELDS } };
 
 const open = async (read: unknown, table = tableOf(askWorld())) => {
   await close();
+  // No press led here a moment ago: the box would take no Send for half a second.
+  answeredNotice.clear();
   table.world.daemon.asks.A1 = full(1, { from: FERRET, type: 'agenda', title: 'The new bed' });
   table.world.daemon.agendas.A1 = read;
   const opened = await openWithBox(table);

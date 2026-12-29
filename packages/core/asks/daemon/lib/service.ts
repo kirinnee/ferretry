@@ -555,6 +555,51 @@ export class AsksService {
     });
   }
 
+  /**
+   * One more line of the owner on a ferret's own item ({@link AgendaMoreSchema}): kept with the item and told to the ferret by the answer's own
+   * outbox, never by a message of the chat, which would arrive before an answer that still waits there. It moves nothing on the item.
+   */
+  async addWords(caller: string, ref: AskRef, words: string, meta: RequestMeta): Promise<void> {
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const by = actorOf(caller, meta.by, 'answer');
+    await this.#act(
+      by,
+      requestId,
+      'more',
+      ref,
+      { words },
+      {
+        authorize: row => {
+          requireOwner(by, 'A line on an answered item');
+          // A topic answers nothing, and a secret is never typed as words.
+          if (row.raised_by !== 'agent' || row.from_ferret === null || row.kind === 'topic' || row.kind === 'input')
+            throw new AskRefusedError('no ferret reads words on this item: they stay yours', 'invalid');
+          // The answer it followed did not count, or the ferret asks anew: a line that goes alone would answer nothing and tell half of it.
+          if (row.state === 'open')
+            throw new AskRefusedError(
+              'This item waits for an answer again, so this line did not go. Send answers it.',
+              'not_answered',
+            );
+        },
+        decide: row => {
+          const at = this.#deps.clock.now();
+          return {
+            statements: [insertMessage(row.id, by, words, at)],
+            changes: [mark(row.id)],
+            outbox: [
+              {
+                effectId: `more:${receiptKey(ref, requestId)}`,
+                kind: 'deliver',
+                // `at`: a stop that came after these words is not undone by them (the drainer compares it), as for a `tell`.
+                payload: JSON.stringify({ ferret: row.from_ferret, text: `^${idText(row.id)} ${words}`, at }),
+              },
+            ],
+          };
+        },
+      },
+    );
+  }
+
   /** An agenda's `later` reply: {@link AsksService.snooze} with the same `check` inside the ask's queue as {@link AsksService.answerAgenda}. */
   async snoozeAgenda(
     caller: string,
@@ -1150,15 +1195,19 @@ export class AsksService {
   static readonly ARRIVED_FIXED = ' has your answer now.';
   static readonly LOST_FIXED = ' may not have your answer:';
 
-  /** The ask and the messages of the item that came AFTER this answer (`deliver:<answerId>`); `undefined` for an effect with no act (a `tell`, a notice). */
+  /** The ask and the messages of the item that came AFTER this answer (`deliver:<answerId>`), or after the answer a further line followed (`more:<ask>/…`); `undefined` for an effect with no act (a `tell`, a notice). */
   async #afterAnswer(effectId: string): Promise<{ askId: number; texts: readonly string[] } | undefined> {
-    const prefix = 'deliver:';
-    if (!effectId.startsWith(prefix)) return undefined;
+    const [, kind, of] = /^(deliver|more):([^/]+)/u.exec(effectId) ?? [];
+    if (kind === undefined || of === undefined) return undefined;
     const { store } = this.#deps;
-    const act = await store.one<{ ask_id: number; at: string }>({
-      sql: 'SELECT ask_id, at FROM ask_acts WHERE answer_id = ? LIMIT 1',
-      params: [effectId.slice(prefix.length)],
-    });
+    const act = await store.one<{ ask_id: number; at: string }>(
+      kind === 'deliver'
+        ? { sql: 'SELECT ask_id, at FROM ask_acts WHERE answer_id = ? LIMIT 1', params: [of] }
+        : {
+            sql: 'SELECT ask_id, at FROM ask_acts WHERE ask_id = ? ORDER BY at DESC LIMIT 1',
+            params: [askNumber(of as AskRef)],
+          },
+    );
     if (act === undefined) return undefined;
     const rows = await store.rows<{ who: string; text: string }>({
       sql: 'SELECT who, text FROM ask_messages WHERE ask_id = ? AND at >= ? ORDER BY seq LIMIT 500',

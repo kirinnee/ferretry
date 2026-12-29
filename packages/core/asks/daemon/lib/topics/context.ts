@@ -14,7 +14,10 @@ export interface TopicsServiceDeps {
    * The one asks service: answers, snoozes and the per-ask reads are ITS (exactly once, the raiser's `apply`, the feed), and so is the
    * one queue each ask's acts wait in, which a whole write of an agenda waits in too.
    */
-  readonly asks: Pick<AsksService, 'answerAgenda' | 'snoozeAgenda' | 'exclusive' | 'find' | 'patch' | 'document'>;
+  readonly asks: Pick<
+    AsksService,
+    'answerAgenda' | 'addWords' | 'snoozeAgenda' | 'exclusive' | 'find' | 'patch' | 'document'
+  >;
   readonly clock: { now(): string };
   readonly publish: { changed(payload: { readonly ask: AskId }): void };
   /** What still runs on a topic, from each owner (`topic.activity`); a key nobody provides is `'unavailable'`. */

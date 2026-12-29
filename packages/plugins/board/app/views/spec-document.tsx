@@ -3,7 +3,8 @@
  * daemon carries only the current text, so the older one is the reader's own record: `item-work-read.ts`). A task's page and an item of the
  * Agenda draw this one.
  *
- *  - THE YES. When the version waits for the owner's yes and this caller may say it, `ApproveSpec` stands over the text (`approve: 'here'`). A
+ *  - THE YES. When the version waits for the owner's yes and this caller may say it, `ApproveSpec` stands at the foot (`approve: 'here'`) and takes
+ *    a press once the end of the text was in sight (`use-end-seen.ts`). A
  *    host that says the yes itself (`'host'`, an item whose buttons are the approval) gets no button and no word about it here, and is told
  *    what is on screen (`onSpec`), so it can only ever approve a text that was read.
  *  - A NEWER VERSION WHILE THE OWNER READS never replaces the text under the finger: the view says one version came and offers to read it, and
@@ -17,11 +18,12 @@ import { type BoardResult, stopsBesideApprove, type TaskView, type WorkSpecRespo
 import { useSpecState } from '../hooks/use-spec-state.ts';
 import type { BoardWriteError } from '../lib/board-client.ts';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
-import { browserKeeper, noteRead, type ReadNote, type SpecRead } from '../lib/item-work-read.ts';
+import { browserKeeper, noteEnd, noteRead, type ReadNote, type SpecRead } from '../lib/item-work-read.ts';
 import { useHostPlace } from '../hooks/use-host-place.ts';
 import type { DaemonConnection } from '../lib/machine.ts';
 import { diffSections } from '../lib/spec-sections.ts';
 import { type SpecView, specView } from '../lib/work-detail.ts';
+import { canTellSight, useEndSeen } from '../hooks/use-end-seen.ts';
 import { WorkDocument } from './detail/work-document.tsx';
 import { ApproveSpec } from './detail/work-sections.tsx';
 import { YesStartsLine } from './detail/yes-starts-line.tsx';
@@ -53,9 +55,12 @@ function SpecText({
           First time you read it on this device.
         </p>
       ) : before === null ? (
-        <p className="fy-item-work__changes" data-again="">
-          You read this version here before.
-        </p>
+        // Opened is not read: nothing is said of a text whose end was never in sight.
+        note.kind === 'again' && note.end === true ? (
+          <p className="fy-item-work__changes" data-again="">
+            You read this version here before.
+          </p>
+        ) : null
       ) : (
         <p className="fy-item-work__changes" data-since={before.version}>
           {note.kind === 'again'
@@ -107,6 +112,10 @@ export interface SpecSeen {
   readonly canApprove: boolean;
   /** Whether every sign of that version stands on the page (`ShownWhole`): a yes waits for it. */
   readonly whole: boolean;
+  /** This device had the end of that very text in sight, here or on another page. */
+  readonly read?: boolean | undefined;
+  /** For a host that watches the end itself: says that it came into sight. */
+  readonly onEnd?: (() => void) | undefined;
   /** The open item on the owner's agenda that asks for this yes (`A12`), as the board has it; absent when none does. */
   readonly asks?: string | undefined;
 }
@@ -163,6 +172,10 @@ export function SpecDocument({
   const [stands, setStands] = useState(false);
   const [focusNext, setFocusNext] = useState(false);
   const versionLine = useRef<HTMLParagraphElement>(null);
+  /** The version whose end was in sight: only that one can be said yes to here. A browser that cannot tell holds nothing back. */
+  const [read, setRead] = useState<number | null>(null);
+  const end = useRef<HTMLSpanElement>(null);
+  const foot = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (settled) return;
     const timer = setTimeout(() => setSettled(true), APPROVE_SETTLE_MS);
@@ -182,10 +195,9 @@ export function SpecDocument({
   const shownText = shown?.markdown;
   useEffect(() => {
     if (shownVersion === undefined || shownText === undefined || shownText === '') return;
-    setNoted({
-      version: shownVersion,
-      note: noteRead(browserKeeper(), daemon, task.id, { version: shownVersion, markdown: shownText }),
-    });
+    const note = noteRead(browserKeeper(), daemon, task.id, { version: shownVersion, markdown: shownText });
+    setNoted({ version: shownVersion, note });
+    if (note.kind === 'again' && note.end === true) setRead(shownVersion);
   }, [daemon, task.id, shownVersion, shownText]);
   const view = useMemo(() => specView(task, stateOf, now), [task, stateOf, now]);
   const version = shown?.version;
@@ -194,13 +206,32 @@ export function SpecDocument({
   const whole = written && stands;
   // Only the version on screen can be said yes to, and only while it is also the version the board holds.
   const canApprove = !newer && view?.canApprove === true && view.version === version && settled;
+  const here = who === 'here' && canApprove;
+  const onEnd = (): void => {
+    if (shown === null) return;
+    noteEnd(browserKeeper(), daemon, task.id, shown);
+    setRead(shown.version);
+  };
+  useEndSeen(end, here && whole ? `${task.id}:${String(version)}` : undefined, onEnd, foot);
   const asks = stateOf?.agenda;
   const seen = useRef(onSpec);
   seen.current = onSpec;
+  const wasRead = version !== undefined && read === version;
+  const ended = useRef(onEnd);
+  ended.current = onEnd;
   useEffect(() => {
     if (written && version !== undefined && newest !== undefined)
-      seen.current?.({ task: task.id, version, newest, canApprove, whole, asks });
-  }, [task.id, version, newest, canApprove, written, whole, asks]);
+      seen.current?.({
+        task: task.id,
+        version,
+        newest,
+        canApprove,
+        whole,
+        read: wasRead,
+        onEnd: () => ended.current(),
+        asks,
+      });
+  }, [task.id, version, newest, canApprove, written, whole, wasRead, asks]);
   const hostPlace = useHostPlace(onActions);
   if (spec === undefined || shown === null || view === null) return null;
   // The press names the task AND the version of the text that is drawn; a refusal reads the task and the yes again.
@@ -215,8 +246,10 @@ export function SpecDocument({
   const approved = view.state === 'approved' || view.state === 'needs-no-yes';
   // One line stays at the foot: where a newer version came, the line that says so.
   const hosts = who === 'host' && onActions !== undefined && !approved && !newer;
+  // Its own yes stands at the foot too, where one arrives when the text was read.
+  const own = who === 'here' && !newer && view.canApprove && view.version === shown.version;
   return (
-    <div className="fy-item-work" data-foot={hosts ? '' : undefined} data-item-work="spec" data-task={task.id}>
+    <div className="fy-item-work" data-foot={hosts || own ? '' : undefined} data-item-work="spec" data-task={task.id}>
       <WorkDocument
         actions={
           hosts ? (
@@ -224,23 +257,25 @@ export function SpecDocument({
               <YesStartsLine machine={machine} store={store} task={task} />
               <div className="fy-work-doc__host" ref={hostPlace} />
             </div>
+          ) : own ? (
+            <div className="fy-work-doc__yes" ref={foot}>
+              {settled ? (
+                <ApproveSpec
+                  note={stopsBesideApprove(task.work?.kind, view.reasons, loopsOn)}
+                  onApprove={approve}
+                  unread={whole && read !== shown.version && canTellSight()}
+                  version={shown.version}
+                  waits={!whole}
+                />
+              ) : (
+                <div aria-hidden="true" className="fy-item-work__approve-wait" data-approve-waits="" />
+              )}
+            </div>
           ) : undefined
         }
-        foot={hosts}
-        footAlways={hosts}
+        foot={hosts || own}
+        footAlways={hosts || own}
         headRef={versionLine}
-        note={
-          who === 'host' || newer || !view.canApprove || view.version !== shown.version ? null : settled ? (
-            <ApproveSpec
-              note={stopsBesideApprove(task.work?.kind, view.reasons, loopsOn)}
-              onApprove={approve}
-              version={shown.version}
-              waits={!whole}
-            />
-          ) : (
-            <div aria-hidden="true" className="fy-item-work__approve-wait" data-approve-waits="" />
-          )
-        }
         pages={[
           {
             id: 'spec',
@@ -249,13 +284,16 @@ export function SpecDocument({
               shown.markdown === '' ? (
                 <p className="fy-board-detail__quiet">The text of version {shown.version} is not on this read.</p>
               ) : (
-                <SpecText
-                  markdown={shown.markdown}
-                  note={noted !== null && noted.version === shown.version ? noted.note : null}
-                  onShown={setStands}
-                  task={task}
-                  version={shown.version}
-                />
+                <>
+                  <SpecText
+                    markdown={shown.markdown}
+                    note={noted !== null && noted.version === shown.version ? noted.note : null}
+                    onShown={setStands}
+                    task={task}
+                    version={shown.version}
+                  />
+                  <span aria-hidden="true" className="fy-work-doc__end" ref={end} />
+                </>
               ),
           },
         ]}

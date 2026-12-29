@@ -644,6 +644,29 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
+/* The words went and the item stays: what became of them, and the one way on, cut at the end of the line. */
+.fy-dock-stays {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  padding: var(--gap-xs) var(--ask-dock-gutter) 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-dock-stays > p {
+  flex: none;
+  margin: 0;
+}
+.fy-dock-stays > button {
+  min-width: 0;
+  min-height: var(--control-h);
+}
+.fy-dock-stays__way {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .fy-dock-note:not(:empty) {
   padding: var(--gap-xs) var(--ask-dock-gutter);
 }

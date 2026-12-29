@@ -164,6 +164,7 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
           feed={requests}
           filter={filter}
           names={open.names}
+          onPage={openAsk}
           onRequest={openRequestRow}
           runtime={runtime}
         />

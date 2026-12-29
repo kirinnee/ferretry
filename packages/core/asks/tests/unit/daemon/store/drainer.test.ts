@@ -66,6 +66,57 @@ describe('draining the asks outbox', () => {
     expect(calls).toEqual([]);
   });
 
+  test('a later line of a ferret waits behind one that could not be typed yet, and never passes it; another ferret waits for nobody', async () => {
+    const to = (n: number, ferret: string, attempts = 1) =>
+      effect(n, attempts, JSON.stringify({ ferret, text: `line ${n}` }));
+    const { calls, store } = world([
+      [to(1, 'wren'), to(2, 'wren'), to(3, 'robin')],
+      [to(4, 'wren')],
+      [to(4, 'wren', 2), to(1, 'wren', 2), to(2, 'wren', 2)],
+      [to(4, 'wren', 3)],
+    ]);
+    const sent: string[] = [];
+    let busy = true;
+    const one = drainer(store, async (ferret, text) => {
+      if (busy && ferret === 'wren') throw new AskNotTypedError('composer occupied');
+      sent.push(`${ferret}: ${text}`);
+    });
+    await one.drain();
+    expect(sent).toEqual(['robin: line 3']);
+    const again = 1_000 + retryAfterMs(1);
+    expect(calls.filter(each => each.startsWith('release'))).toEqual([
+      `release deliver:an_1 1 ${again}`,
+      `release deliver:an_2 1 ${again}`,
+    ]);
+    busy = false;
+    for (let turn = 0; turn < 3; turn += 1) await one.drain();
+    expect(sent).toEqual(['robin: line 3', 'wren: line 1', 'wren: line 2', 'wren: line 4']);
+  });
+
+  test('a line whose first is never tried again waits a minute at most', async () => {
+    const { store } = world([
+      [effect(1, 1, JSON.stringify({ ferret: 'wren', text: 'first' }))],
+      [effect(2, 1, JSON.stringify({ ferret: 'wren', text: 'second' }))],
+    ]);
+    const sent: string[] = [];
+    let now = 1_000;
+    const one = new OutboxDrainer({
+      store,
+      nowMs: () => now,
+      warn: () => undefined,
+      delivery: () => ({
+        send: async (_ferret, text) => {
+          if (text === 'first') throw new AskNotTypedError('starting');
+          sent.push(text);
+        },
+      }),
+    });
+    await one.drain();
+    now += retryAfterMs(1) + 60_000;
+    await one.drain();
+    expect(sent).toEqual(['second']);
+  });
+
   test('a ferret that cannot be typed into yet is retried later without a warning; any other failure warns', async () => {
     const warned: string[] = [];
     const first = world([[effect(1, 2)]]);

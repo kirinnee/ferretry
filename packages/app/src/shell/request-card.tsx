@@ -238,6 +238,7 @@ export interface RequestHereProps {
   readonly daemon: string;
   /** The Request, by its number (`A12`), never by its words. */
   readonly ask: string;
+  /** In a `list` the row right above already says its title, so the card keeps it as its name only. */
   readonly surface: Exclude<RequestSurface, 'window'>;
   /** Where the card's own row of answers stands: `undefined` in the card, `null` while that place is not on the page yet. */
   readonly buttonsAt?: HTMLElement | null | undefined;
@@ -296,7 +297,11 @@ export function RequestHere({
   const reading = card === undefined && (feed === undefined || feed.reading > 0);
   const readTooLong = useTooLong(reading && over === undefined, REQUEST_WAITS.read);
   const box = useRef<HTMLElement>(null);
-  const front = useInFront(box, stands);
+  // Its answers at the foot of a page are the card too: a page whose top line comes and goes must not call the window over a request that is open here.
+  const foot = useMemo(() => ({ current: buttonsAt ?? null }), [buttonsAt]);
+  const cardInFront = useInFront(box, stands);
+  const footInFront = useInFront(foot, stands);
+  const front = cardInFront || footInFront;
   useRequestOnScreen(
     daemon,
     stands && front ? ask : undefined,
@@ -337,7 +342,7 @@ export function RequestHere({
     const go = listed === undefined && onPage !== undefined ? onPage : () => openRequest({ daemon, ask });
     return (
       <section className="flex min-w-0 flex-col items-start gap-2" data-request-here="way" data-request-ask={ask}>
-        {card === undefined ? null : (
+        {card === undefined || surface === 'list' ? null : (
           <h3 className="m-0 min-w-0 break-words text-ui font-semibold text-fg">{card.title}</h3>
         )}
         <Button data-request-open="" onClick={go} type="button" variant="primary">
@@ -355,7 +360,9 @@ export function RequestHere({
       data-request-left={left ? '' : undefined}
       ref={box}
     >
-      <h3 className="m-0 min-w-0 break-words text-ui font-semibold text-fg">{card.title}</h3>
+      {surface === 'list' ? null : (
+        <h3 className="m-0 min-w-0 break-words text-ui font-semibold text-fg">{card.title}</h3>
+      )}
       {locked ? (
         <p className="m-0 text-ui leading-base text-warn" data-request-locked="" role="status">
           This machine is locked, so what you see here may be out of date. Press Unlock at the top of this machine’s

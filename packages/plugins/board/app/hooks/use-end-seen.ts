@@ -7,6 +7,9 @@ import { type RefObject, useEffect, useRef } from 'react';
 /** How long the end stands in sight before the text counts as read. */
 export const END_SEEN_MS = 1000;
 
+/** Whether this browser can say what is in sight at all: where it cannot, nothing may wait for the end of a text. */
+export const canTellSight = (): boolean => typeof IntersectionObserver !== 'undefined';
+
 export const useEndSeen = (
   /** Stands right after the text. */
   end: RefObject<HTMLElement | null>,
@@ -21,7 +24,7 @@ export const useEndSeen = (
   const asked = onSeen !== undefined;
   useEffect(() => {
     const mark = end.current;
-    if (!asked || of === undefined || mark === null || typeof IntersectionObserver === 'undefined') return;
+    if (!asked || of === undefined || mark === null || !canTellSight()) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let inside = false;
     let watch: IntersectionObserver | undefined;

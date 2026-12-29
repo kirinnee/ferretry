@@ -141,6 +141,32 @@ export async function confirmHeld(
   }
 }
 
+/** What the first try of an Allow came to: it went through, it was refused for a reason, or the machine wants the passkey first (no minute is running, or this act always asks). */
+export type HeldAnswer =
+  | { readonly kind: 'done' }
+  | { readonly kind: 'failed'; readonly sentence: string }
+  | { readonly kind: 'step-up' };
+
+/**
+ * Tries to confirm one held edit and says which of the three it came to, never throwing. The machine itself decides whether the passkey minute covers this
+ * act: only a refusal that wants the passkey is a `step-up`; the caller then asks for it once and sends the same confirm once more.
+ */
+export async function tryConfirmHeld(
+  client: KernelClient,
+  pending: Pick<ConfigPending, 'path' | 'etag'>,
+): Promise<HeldAnswer> {
+  try {
+    const result = ConfigConfirmResultSchema.parse(
+      await client.call('POST /v1/config/confirm', { body: { path: pending.path, etag: pending.etag } }),
+    );
+    return result.confirmed ? { kind: 'done' } : { kind: 'failed', sentence: result.reason ?? STALE_CONFIRM };
+  } catch (cause) {
+    return StepUpBodySchema.safeParse((cause as { readonly body?: unknown } | null)?.body).success
+      ? { kind: 'step-up' }
+      : { kind: 'failed', sentence: reasonOf(cause) };
+  }
+}
+
 /** What a refusal says when the change it named is no longer the one waiting. */
 const STALE_DISCARD =
   'That change is no longer the one waiting — the file changed since. It was read again; review it before deciding.';
