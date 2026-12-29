@@ -375,7 +375,9 @@ describe('SignInHolder: masks and prints', () => {
         'has',
         'keep',
         'letGoUnused',
+        'letGoMarked',
         'lifetime',
+        'markOf',
         'over',
         'page',
         'refused',
@@ -566,5 +568,31 @@ describe('SignInHolder: several values in one write', () => {
 
     should(holder.has('code')).equal(false);
     should(holder.canKeep()).equal(true);
+  });
+});
+
+describe('SignInHolder: letting go of one taking only', () => {
+  it('should let go of the value a taking made, and say nothing is held when none is', () => {
+    const { holder } = build();
+    should(holder.markOf('password')).equal(undefined);
+    holder.take('password', ORIGIN, SECRET);
+    const mark = holder.markOf('password') as number;
+
+    holder.letGoMarked('password', mark);
+
+    should(holder.has('password')).equal(false);
+    should(holder.markOf('password')).equal(undefined);
+  });
+
+  it('should leave a newer value of the same role alone: only the taking it was asked about goes', () => {
+    const { holder } = build();
+    holder.take('password', ORIGIN, SECRET);
+    const old = holder.markOf('password') as number;
+    holder.take('password', ORIGIN, 'newer-made-up-secret-3');
+
+    holder.letGoMarked('password', old);
+
+    should(holder.has('password')).equal(true);
+    should(holder.markOf('password')).not.equal(old);
   });
 });

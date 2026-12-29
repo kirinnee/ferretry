@@ -91,6 +91,8 @@ interface Slot {
   /** The exact address it was taken for (the one on the card when the owner pressed Send): the only one it may be typed at or saved for. */
   readonly origin: string;
   readonly codeFrom?: CodeSource;
+  /** Which taking made this slot: a counter, never a value. A later `take` of the same role is another slot. */
+  readonly mark: number;
 }
 
 export class SignInHolder {
@@ -99,6 +101,7 @@ export class SignInHolder {
   /** `text` of a slot is cleared (set to '') when it is gone; the slot stays so `too_old` can be told from `nothing`. */
   readonly #slots = new Map<HeldRole, Slot>();
   readonly #tooOld = new Set<HeldRole>();
+  #marks = 0;
   #firstAt: number | undefined;
   #ended = false;
 
@@ -134,7 +137,15 @@ export class SignInHolder {
     if (role !== 'username')
       this.#deps.values.hold(this.#binding.ferret, text, `sign-in ${role}`, INPUT_MAX_REDACTION_SECONDS);
     this.#tooOld.delete(role);
-    this.#slots.set(role, { text, used: false, takenAt: now, origin, ...(codeFrom === undefined ? {} : { codeFrom }) });
+    this.#marks += 1;
+    this.#slots.set(role, {
+      text,
+      used: false,
+      takenAt: now,
+      origin,
+      mark: this.#marks,
+      ...(codeFrom === undefined ? {} : { codeFrom }),
+    });
     if (this.#firstAt === undefined) {
       this.#firstAt = now;
       this.#deps.timers
@@ -271,6 +282,16 @@ export class SignInHolder {
     this.#expire();
     const slot = this.#slots.get(role);
     return !this.#ended && slot !== undefined && !slot.used && slot.text !== '' && !this.#codeIsOld(role, slot);
+  }
+
+  /** Which taking made the value held for `role` now (a counter, never the value); `undefined` when none is held. */
+  markOf(role: HeldRole): number | undefined {
+    return this.#slots.get(role)?.mark;
+  }
+
+  /** Lets go of the value of `role` only if it is still the one made by that taking: a newer one is never touched. */
+  letGoMarked(role: HeldRole, mark: number): void {
+    if (this.#slots.get(role)?.mark === mark) this.refused(role);
   }
 
   /** Whether the code held for `role` was let go because it waited too long for its page: a yes or no, never the value. */

@@ -631,11 +631,12 @@ export class VaultSignInRun implements SignInRun {
     if (saved === undefined || this.#savedGone) return 'ok';
     if (!this.#covered.some(step => step.origin === at.origin && step.kind === at.kind)) return 'ok';
     // The values THIS read put in the holder: only these go when it is cut short, never what a newer step took for itself.
-    const took: HeldRole[] = [];
+    const took: { readonly role: HeldRole; readonly mark: number }[] = [];
     const letGo = (): void => {
       for (const each of took) {
-        this.#deps.holder.refused(each);
-        this.#savedRoles.delete(each);
+        // Only the value THIS read made: a newer step that took its own for the role keeps it.
+        this.#deps.holder.letGoMarked(each.role, each.mark);
+        this.#savedRoles.delete(each.role);
       }
     };
     for (const role of roles) {
@@ -656,7 +657,7 @@ export class VaultSignInRun implements SignInRun {
         if (row !== undefined) row.problem = 'saved_unusable';
         return 'ok';
       }
-      took.push(role);
+      took.push({ role, mark: this.#deps.holder.markOf(role) as number });
       this.#savedRoles.add(role);
     }
     return 'ok';

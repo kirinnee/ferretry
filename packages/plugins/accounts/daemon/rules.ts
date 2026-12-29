@@ -340,6 +340,8 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     switchOf: core.switchOf,
     nowMs: () => kernel.clock.nowMs(),
   });
+  // A saved account's one press may be the whole sign-in only where the owner would be asked for it: the grants' own reading.
+  core.whole.current = async ask => await justInTime.askedFirst(ask.ferret, ask.profile, ask.signIn, ask.account);
   // THE sign_in TOOL (W1-13): the first caller of the just-in-time grant's `need`. A ferret's cap is memory only.
   const signInCap = new CallCap(SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS, () => kernel.clock.nowMs());
   // DEVICE CODES (W3-2): RAM only; reads a ferret's terminal through the Vault's look, raises one ask a code.
