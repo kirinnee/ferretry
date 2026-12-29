@@ -16,7 +16,14 @@ import {
   useRequestOnScreenTitle,
   useRequestsOnScreen,
 } from '../../../src/index.ts';
-import { ensureDom, installManualClock, interact, type ManualClock, mount } from '../../../src/testing/index.ts';
+import {
+  ensureDom,
+  installManualClock,
+  interact,
+  type ManualClock,
+  mount,
+  WithViewPlace,
+} from '../../../src/testing/index.ts';
 
 ensureDom();
 
@@ -70,6 +77,53 @@ describe('the request seam', () => {
     expect(seen.at(-1)).toEqual([second]);
     await late.unmount();
     await reader.unmount();
+  });
+});
+
+describe('a device that may not answer', () => {
+  const cards = async (authority: unknown, press?: string) => {
+    let read: readonly RequestKind[] = [];
+    const asked: string[] = [];
+    const place = {
+      authorityOf: (route: string) => {
+        asked.push(route);
+        return authority;
+      },
+    };
+    const own: RequestKind = {
+      list: async () => [
+        { key: 'r', pending: true, rank: 1, raisedAt: '2026-12-28T10:00:00.000Z', title: 'A', render: () => null },
+      ],
+    };
+    const Source = () => {
+      useRegisterRequestKind('m3', 'x', own, press);
+      return null;
+    };
+    const Reader = () => {
+      read = useRequestKinds('m3');
+      return null;
+    };
+    const mounted = await mount(
+      <WithViewPlace place={place as never}>
+        <Source />
+        <Reader />
+      </WithViewPlace>,
+    );
+    const listed = (await read[0]?.list()) ?? [];
+    await mounted.unmount();
+    return { notHere: listed.map(card => card.notHere), asked: [...new Set(asked)] };
+  };
+
+  it('has it said on every card of the kind, by the right of the route a press goes to', async () => {
+    const press = 'POST /v1/config/confirm';
+    expect(await cards({ kind: 'refused', refusal: 'device-not-granted' }, press)).toEqual({
+      notHere: [true],
+      asked: [press],
+    });
+    // A lock is opened with the press; what is not known yet is no refusal; a kind that names no route is asked nothing.
+    for (const kind of ['open', 'locked', 'step-up', 'unknown'])
+      expect((await cards({ kind }, press)).notHere).toEqual([undefined]);
+    expect(await cards({ kind: 'refused', refusal: 'not-granted' })).toEqual({ notHere: [undefined], asked: [] });
   });
 });
 
