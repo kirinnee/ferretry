@@ -10,6 +10,11 @@ import { ferretSummary } from '../../../../contract/testing/index.ts';
 
 const PIN = '2026-12-01T09:00:00.000Z';
 
+/** Every promise already resolved has told its readers. */
+const settled = async (): Promise<void> => {
+  for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+};
+
 function rig(linkMark: (summary: FerretSummary) => FerretSummary = summary => summary) {
   const timers: (() => void)[] = [];
   const delays: number[] = [];
@@ -33,6 +38,7 @@ function rig(linkMark: (summary: FerretSummary) => FerretSummary = summary => su
       },
     },
     pinnedAt: () => new Promise((resolve, reject) => loads.push({ resolve, reject })),
+    tags: async () => new Map([['beta', { tags: ['garden'] }]]),
     linkMark,
     warn: message => warnings.push(message),
   });
@@ -56,19 +62,28 @@ describe('pins in the synced objects', () => {
     // The read began at the first ask.
     expect(loads).toHaveLength(1);
     loads[0]?.resolve(new Map([['alpha', PIN]]));
-    await Promise.resolve();
-    await Promise.resolve();
+    await settled();
     await tick();
     expect(rows().alpha?.pinnedAt).toBe(PIN);
     expect(rows().beta).not.toHaveProperty('pinnedAt');
+  });
+
+  test('the tags ride the same read: the row and ferret:<id> carry them', async () => {
+    const { status, loads, rows, tick } = rig();
+    rows();
+    loads[0]?.resolve(new Map());
+    await settled();
+    await tick();
+    expect(rows().beta).toMatchObject({ tags: ['garden'] });
+    expect(status('beta')).toMatchObject({ tags: ['garden'] });
+    expect(rows().alpha).not.toHaveProperty('tags');
   });
 
   test('ferret:<id> carries the pin as the fleet row does', async () => {
     const { status, loads, rows, tick } = rig();
     rows();
     loads[0]?.resolve(new Map([['alpha', PIN]]));
-    await Promise.resolve();
-    await Promise.resolve();
+    await settled();
     await tick();
     expect(status('alpha')?.pinnedAt).toBe(PIN);
     expect(status('beta')).not.toHaveProperty('pinnedAt');
@@ -78,8 +93,7 @@ describe('pins in the synced objects', () => {
     const { sources, rows, loads, tick } = rig();
     rows();
     loads[0]?.resolve(new Map());
-    await Promise.resolve();
-    await Promise.resolve();
+    await settled();
     await tick();
     sources.pinChanged('alpha');
     sources.pinChanged('beta');
@@ -91,11 +105,9 @@ describe('pins in the synced objects', () => {
         ['beta', PIN],
       ]),
     );
-    await Promise.resolve();
-    await Promise.resolve();
+    await settled();
     loads[1]?.resolve(new Map([['alpha', PIN]]));
-    await Promise.resolve();
-    await Promise.resolve();
+    await settled();
     await tick();
     expect(rows().beta?.pinnedAt).toBe(PIN);
     expect(rows().alpha?.pinnedAt).toBe(PIN);
@@ -105,16 +117,13 @@ describe('pins in the synced objects', () => {
     const { sources, rows, loads, warnings, tick } = rig();
     rows();
     loads[0]?.resolve(new Map([['alpha', PIN]]));
-    await Promise.resolve();
-    await Promise.resolve();
+    await settled();
     sources.pinChanged('beta');
     loads[1]?.reject(new Error('disk'));
-    await Promise.resolve();
-    await Promise.resolve();
+    await settled();
     sources.pinChanged('beta');
     loads[2]?.reject(new Error('disk'));
-    await Promise.resolve();
-    await Promise.resolve();
+    await settled();
     await tick();
     expect(rows().alpha?.pinnedAt).toBe(PIN);
     expect(warnings).toHaveLength(1);
