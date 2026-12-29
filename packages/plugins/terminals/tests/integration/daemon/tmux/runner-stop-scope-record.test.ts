@@ -102,6 +102,7 @@ test('a valid reopened scope still selects only owned members and leaves a cross
   const w = await world('ferretry-agent-own-1.scope');
   await w.stop();
   expect(w.signals).toEqual(['SIGTERM:10', 'SIGTERM:12', 'SIGTERM:77']);
-  expect(w.reads).toEqual(['ferretry-agent-own-1.scope']);
+  // The stop looks into the group again after the window is closed, and never into another one.
+  expect(new Set(w.reads)).toEqual(new Set(['ferretry-agent-own-1.scope']));
   expect(w.live.has(11)).toBe(true);
 });
