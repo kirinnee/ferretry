@@ -179,7 +179,6 @@ const POPUP_AT_START = { ...POPUP };
 beforeEach(() => {
   POPUP.pauseMs = Number.POSITIVE_INFINITY;
   POPUP.liveAfterMs = 0;
-  POPUP.backAgainMs = 4_000;
   forgetKeysAndPresses();
   forgetPageQuiet();
   forgetStoodPress();
@@ -2348,7 +2347,6 @@ describe('the window that comes by itself', () => {
 
   it('comes again for a card the page took and lost at once, and does not come and go without end: the second time it rests far longer', async () => {
     POPUP.pauseMs = 0;
-    POPUP.backAgainMs = 20;
     const world = rig([card('a')]);
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     const takes = async (ms: number): Promise<void> => {
@@ -2373,12 +2371,15 @@ describe('the window that comes by itself', () => {
       await takes(20);
       expect(shown()).toBeNull();
       expect(bar()).not.toBeNull();
-      await interact(() => new Promise(done => setTimeout(done, 40)));
+      await interact(() => clock.advance(3_900));
+      await settle();
+      expect(shown()).toBeNull();
+      await interact(() => clock.advance(200));
       await settle();
       expect(shown()).toBe('a');
       // The second time in a row it rests eight times as long: the two would take it from each other in every frame.
       await takes(20);
-      await interact(() => new Promise(done => setTimeout(done, 40)));
+      await interact(() => clock.advance(31_000));
       await settle();
       expect(shown()).toBeNull();
       expect(bar()).not.toBeNull();
