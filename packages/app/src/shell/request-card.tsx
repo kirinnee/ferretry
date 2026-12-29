@@ -207,10 +207,14 @@ export function RequestBody({
   const isWindow = surface === 'window';
   /** The page's word that the machine lists it no more; the window's `live` is only its count. */
   const isOver = given === false && !isWindow;
-  const { end, seen, tell } = useEndSeen(body, isAway && !isOver, what, isWindow);
+  const { end, seen, counting, tell } = useEndSeen(body, isAway && !isOver, what, isWindow);
   const look = useCallback((): void => end.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' }), [end]);
   const waits = useRef(false);
   waits.current = isAway && !seen;
+  /** The way to the request stands in the place of what allows. */
+  const leads = isAway && !seen && !counting;
+  const isCounting = useRef(counting);
+  isCounting.current = counting;
   /** How many rows of answers the kind draws away from the card; one that has none keeps its buttons in the card, and the way to them stands there instead. */
   const [rows, setRows] = useState(0);
   const enter = useCallback(() => {
@@ -243,13 +247,13 @@ export function RequestBody({
       if (!isMine(button) && !isDead) return;
       const unseen =
         waits.current && row.current?.contains(pressed) === true && !pressed.hasAttribute('data-request-at-once');
-      if (unseen || (isDead && over.current)) {
+      if ((unseen && !isCounting.current) || (isDead && over.current)) {
         event.preventDefault();
         event.stopPropagation();
         return;
       }
       // A card that has just come says so too: it looks alive, so a press that did nothing would seem lost.
-      if (isMine(button) && stood.may(button) && !isDead) {
+      if (isMine(button) && stood.may(button) && !isDead && !unseen) {
         setSoon(0);
         stood.pressed();
         counts.current?.(button);
@@ -263,8 +267,8 @@ export function RequestBody({
   );
   const at = isOver && isAway && !seen ? null : buttonsAt;
   const place = useMemo<Row>(
-    () => ({ at, isOver, box: row, soon: soon !== 0, look: isAway && !seen ? look : undefined, enter }),
-    [at, isOver, soon, isAway, seen, look, enter],
+    () => ({ at, isOver, box: row, soon: soon !== 0, look: leads ? look : undefined, enter }),
+    [at, isOver, soon, leads, look, enter],
   );
   return (
     <div data-request-body={card.key} data-request-surface={surface} onClickCapture={guard}>
@@ -276,7 +280,7 @@ export function RequestBody({
         </Reading.Provider>
         {isAway ? <span aria-hidden="true" className="block h-px scroll-mb-4" data-request-end="" ref={end} /> : null}
       </div>
-      {at && !seen && rows === 0 && !isWindow ? createPortal(<LookAtIt look={look} />, at) : null}
+      {at && leads && rows === 0 && !isWindow ? createPortal(<LookAtIt look={look} />, at) : null}
       {/* A kind whose buttons stand in its own card (a form with a field): in the window its line stands at the foot, for that is always in sight. */}
       {rows > 0 || at === null ? null : isWindow && at ? (
         createPortal(<RequestNote className="" soon={soon !== 0} />, at)
@@ -331,6 +335,10 @@ function useInFront(box: RefObject<HTMLElement | null>, wanted: boolean, inWindo
  * THE END OF A CARD WHOSE BUTTONS STAND AWAY FROM IT: they come only once it stood in front of the person for a moment, this very version of it. A blink is
  * not enough: while a page still builds, the card can stand in sight until the words above it come and push it down. Never how MUCH of the card: a long one
  * on a low screen would never be enough.
+ *
+ * `counting`: the end stands in front since the card came, and its moment is not over. The answers may be DRAWN then, and still count for nothing: so their own
+ * half second (`use-stood-still.ts`) runs beside this one and not after it. Once for each version: answers may need more room than the way to the
+ * request, and that can push the end out of sight. Then the way stands there until the end was seen, and nothing swings to and fro.
  */
 function useEndSeen(card: RefObject<HTMLElement | null>, wanted: boolean, version: string, inWindow: boolean) {
   const end = useRef<HTMLSpanElement>(null);
@@ -339,18 +347,31 @@ function useEndSeen(card: RefObject<HTMLElement | null>, wanted: boolean, versio
   const [readers, setReaders] = useState(0);
   const tell = useCallback((by: 1 | -1): void => setReaders(now => now + by), []);
   const reads = readers > 0;
+  const [countingFor, setCountingFor] = useState<string | undefined>();
+  const lostFor = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!inFront || reads) return undefined;
     // A picture has its height only once it is loaded, and then the end moves down: until then this is not the end.
+    const isLoading = (): boolean => [...(card.current?.querySelectorAll('img') ?? [])].some(each => !each.complete);
     const count = (): void => {
-      const isLoading = [...(card.current?.querySelectorAll('img') ?? [])].some(each => !each.complete);
-      if (isLoading) timer = setTimeout(count, STOOD_STILL.ms);
+      if (isLoading()) timer = setTimeout(count, STOOD_STILL.ms);
       else setSeenFor(version);
     };
     let timer = setTimeout(count, STOOD_STILL.ms);
-    return () => clearTimeout(timer);
+    if (lostFor.current !== version && !isLoading()) setCountingFor(version);
+    return () => {
+      clearTimeout(timer);
+      setCountingFor(undefined);
+    };
   }, [card, inFront, reads, version]);
-  return { end, seen: seenFor === version, tell };
+  useEffect(() => {
+    if (!inFront) return undefined;
+    return () => {
+      lostFor.current = version;
+    };
+  }, [inFront, version]);
+  const seen = seenFor === version;
+  return { end, seen, counting: !seen && countingFor === version, tell };
 }
 
 /**

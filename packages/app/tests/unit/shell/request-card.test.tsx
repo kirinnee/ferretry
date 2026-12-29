@@ -556,6 +556,40 @@ describe('the row of answers', () => {
     expect(page.find('footer [data-no]')).toBe(no);
   });
 
+  it('draws the yes at once when the end is in sight from the start, and counts a press when both half seconds are over: not one after the other', async () => {
+    list([twoAnswers()]);
+    const page = await docked();
+    await interact(() => sees(1));
+    expect([page.find('footer [data-yes]') !== null, page.find('[data-request-look]')]).toEqual([true, null]);
+    await page.press('footer [data-yes]');
+    expect([answered, page.find('[data-request-too-soon]') !== null]).toEqual([[], true]);
+    // One half second (60 ms here) and the tenth of a second in which the buttons are looked at.
+    await wait(110);
+    await page.press('footer [data-yes]');
+    expect(answered).toEqual(['yes']);
+  });
+
+  it('takes the yes back when the end leaves the sight before, and then draws it only once the end was seen: nothing swings', async () => {
+    list([twoAnswers()]);
+    const page = await docked();
+    const stands = (): string => (page.find('footer [data-yes]') === null ? 'the way' : 'the yes');
+    const seen: string[] = [];
+    for (const share of [1, 0, 1, 0, 1]) {
+      await interact(() => sees(share));
+      seen.push(stands());
+    }
+    expect(seen).toEqual(['the yes', 'the way', 'the way', 'the way', 'the way']);
+    await wait(90);
+    expect(stands()).toBe('the yes');
+    // Another version begins anew.
+    await interact(() => list([{ ...twoAnswers(), version: '2' }]));
+    expect(stands()).toBe('the way');
+    await interact(() => sees(1));
+    expect(stands()).toBe('the yes');
+    await page.press('footer [data-yes]');
+    expect(answered).toEqual([]);
+  });
+
   it('takes a No before the end was seen', async () => {
     list([twoAnswers()]);
     const page = await docked();
