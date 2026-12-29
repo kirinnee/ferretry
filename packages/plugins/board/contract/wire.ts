@@ -991,6 +991,8 @@ export const CardActionRequestSchema = z.discriminatedUnion('action', [
   }),
   z.strictObject({ action: z.literal('undepend'), task: CardRefSchema, reason }),
   z.strictObject({ action: z.literal('drop'), reason }),
+  /** A dropped task stands again where it was. A person's alone: no ferret takes a drop back this way. */
+  z.strictObject({ action: z.literal('bring-back'), reason: reason.optional() }),
   z.strictObject({
     action: z.literal('clarify'),
     text: z.string().min(1).max(MAX_TASK_BRIEF_LENGTH),

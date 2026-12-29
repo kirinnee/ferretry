@@ -176,6 +176,12 @@ describe('when it is over', () => {
     expect(of({ effect: 'choose', choice: 'Allow once' })).toBe('yes');
     expect(of({ effect: 'choose', choice: 'No' })).toBe('no');
     expect(of(undefined, { closeReason: 'approved' })).toBe('yes');
+    // A value given to the Vault allows nothing: it is an answer, with nothing of the value in it. Any other yes of the Vault is one.
+    const vault = { raiser: 'vault', raiseKey: 'vault.input:ab' };
+    expect(of(undefined, { ...vault, closeReason: 'approved' })).toBe('answered');
+    expect(of(undefined, { ...vault, closeReason: 'withdrawn' })).toBe('other');
+    expect(of(undefined, { ...vault, closeReason: 'expired' })).toBe('late');
+    expect(of(undefined, { raiser: 'vault', raiseKey: 'vault.view:ab', closeReason: 'approved' })).toBe('yes');
     expect(of(undefined, { closeReason: 'expired' })).toBe('late');
     expect(of(undefined, { closeReason: 'superseded' })).toBe('other');
     expect(of({ effect: 'reject', text: 'expired: deny was used' })).toBe('late');

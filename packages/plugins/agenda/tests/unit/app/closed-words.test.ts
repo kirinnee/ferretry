@@ -13,6 +13,10 @@ describe('closedWord', () => {
     expect(closedWord({ state: 'dismissed', closeReason: 'approved' })).toBe('Approved');
     expect(closedWord({ state: 'dismissed', closeReason: 'refused' })).toBe('Refused');
   });
+  it('says Answered for a value that was given: it allowed nothing', () => {
+    expect(closedWord({ state: 'dismissed', type: 'input', closeReason: 'approved' })).toBe('Answered');
+    expect(closedWord({ state: 'dismissed', type: 'input', closeReason: 'withdrawn' })).toBe('Closed');
+  });
   it('says Dismissed only for the owner’s own clear', () => {
     expect(closedWord({ state: 'dismissed', closeReason: 'dismissed' })).toBe('Dismissed');
   });

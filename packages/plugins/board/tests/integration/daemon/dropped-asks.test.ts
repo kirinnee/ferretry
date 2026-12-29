@@ -109,11 +109,34 @@ describe('a task dropped while its plan waits for the yes', () => {
 
     expect(answer.status).toBe(400);
     expect(answer.body).toContain(
-      who === 'owner' ? 'does not move any more' : 'It does not come back: make a new task',
+      who === 'owner' ? `bring it back first (fy task bring-back ${id})` : 'Only the owner brings it back',
     );
     expect((await w.store.get(id as never))?.work?.stage).toBe('dropped');
     expect(w.asked(id)).toEqual([GONE]);
   });
+
+  test.each(['owner', `ferret:${LEAD}`])(
+    'dropped by %s, a person brings it back: at its plan again, and asked again, once',
+    async who => {
+      const w = await world();
+      const id = await w.waiting();
+      await w.drop(id, who);
+
+      const bring = async (by: string) =>
+        await w.host.request('POST', `/v1/board/tasks/${id}`, { body: { action: 'bring-back' }, headers: as(by) });
+      const refused = await bring(`ferret:${LEAD}`);
+      expect([refused.status, refused.body]).toEqual([403, expect.stringContaining('only the owner may bring back')]);
+      expect(w.asked(id)).toEqual([GONE]);
+
+      expect((await bring('owner')).status).toBe(200);
+      expect((await w.store.get(id as never))?.work?.stage).toBe('spec');
+      expect(w.asked(id)).toEqual([GONE, OPEN]);
+
+      const twice = await bring('owner');
+      expect([twice.status, twice.body]).toEqual([400, expect.stringContaining('is not dropped')]);
+      expect(w.asked(id)).toEqual([GONE, OPEN]);
+    },
+  );
 
   test('a question that outlived its task goes after the next start, and one of a task that stands is left', async () => {
     const w = await world();

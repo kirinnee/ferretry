@@ -299,6 +299,7 @@ export type BoardVerb =
   | 'depend'
   | 'undepend'
   | 'drop'
+  | 'bring-back'
   | 'clarify'
   | 'link'
   | 'patch'
@@ -322,6 +323,7 @@ const PAST: Readonly<Record<BoardVerb, string>> = {
   depend: 'dependency recorded',
   undepend: 'dependency removed',
   drop: 'dropped',
+  'bring-back': 'is back where it was',
   clarify: 'clarified',
   link: 'linked',
   assign: 'assigned',

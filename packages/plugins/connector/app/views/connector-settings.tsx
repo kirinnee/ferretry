@@ -22,7 +22,7 @@ import {
   UPDATE_DAEMON_COMMAND,
   useViewPlace,
 } from '@ferretry/app';
-import { Loading, SetupNote, useNow } from '@ferretry/app/ui';
+import { ConfirmToSee, Loading, SetupNote, useNow } from '@ferretry/app/ui';
 import { useEffect, useState } from 'react';
 import type { ConnectorGrantView, ConnectorStatus } from '../../contract/index.ts';
 import type { ConnectorClient } from '../lib/client.ts';
@@ -189,6 +189,12 @@ export function ConnectorSettings({
         <SetupNote tone="warn" name="connector-outdated" title={NEEDS_UPDATE}>
           Update it with `{UPDATE_DAEMON_COMMAND}`, then reload this page.
         </SetupNote>
+      ) : null}
+      {connector.read.kind === 'confirm' ? (
+        <ConfirmToSee
+          line="This machine wants your passkey before it shows which apps are connected."
+          onConfirm={() => void connector.confirm()}
+        />
       ) : null}
       {connector.read.kind === 'failed' ? (
         <SetupNote tone="warn" name="connector-failed">

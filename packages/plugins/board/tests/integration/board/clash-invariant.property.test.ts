@@ -140,6 +140,7 @@ const STEPS_OF: Record<ActionName, Maker> = {
     reason: 'go',
   }),
   drop: () => ({ reason: 'not needed' }),
+  'bring-back': () => ({}),
   clarify: () => ({ text: 'more words', source: 'owner' }),
   link: ({ random, id }) =>
     PRS[id] !== undefined && random.next() < 0.8 ? { pr: PRS[id] } : { branch: 'work/branch' },

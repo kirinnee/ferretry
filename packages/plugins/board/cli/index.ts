@@ -343,6 +343,9 @@ export default implementCli(manifest, {
         'task drop': verb(async invocation => {
           await board.drop(first(invocation), withReason(invocation));
         }),
+        'task bring-back': verb(async invocation => {
+          await board.bringBack(first(invocation), withReason(invocation));
+        }),
         'task clarify': verb(async invocation => {
           await board.clarify(first(invocation), rest(invocation), {
             json: json(invocation),

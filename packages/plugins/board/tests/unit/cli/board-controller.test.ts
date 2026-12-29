@@ -842,6 +842,15 @@ describe('the action verbs', () => {
     should(sent(gateway)).eql([{ action: 'claim' }]);
   });
 
+  it('should bring a dropped task back, with the reason when there is one', async () => {
+    const { controller, gateway } = harness();
+
+    await controller.bringBack('F1', { reason: ' after all ' });
+    await controller.bringBack('F1', {});
+
+    should(sent(gateway)).eql([{ action: 'bring-back', reason: 'after all' }, { action: 'bring-back' }]);
+  });
+
   it('should adopt a task, naming no one and carrying the reason', async () => {
     // Arrange
     const { controller, gateway } = harness();

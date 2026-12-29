@@ -233,6 +233,35 @@ describe('Settings › MCP server', () => {
     expect(root.querySelector('[role="switch"]')).toBeNull();
   });
 
+  it('a machine that asks for the passkey first: it says so with the way to it, and only the press is the person’s own read', async () => {
+    const wants = refusal(403, 'grant_step_up_required', 'needs a passkey confirmation');
+    const quiets: unknown[] = [];
+    mounted = await mountSettled(
+      <ConnectorSettings
+        client={
+          {
+            call: async (_route: string, init?: { quiet?: boolean }) => {
+              quiets.push(init?.quiet);
+              if (init?.quiet !== false) throw wants;
+              return ON;
+            },
+          } as never
+        }
+        now={NOW}
+        focus={null}
+        pollMs={600_000}
+      />,
+    );
+    const root = mounted.container;
+    expect(text(root, '[data-confirm-to-see]')).toBe(
+      'This machine wants your passkey before it shows which apps are connected.Confirm it’s you to see this',
+    );
+    expect(root.querySelector('[data-setup-note="connector-failed"]')).toBeNull();
+    await click(root, '[data-confirm-to-see] button');
+    expect(root.querySelector('[data-connector-url]')).not.toBeNull();
+    expect(quiets).toEqual([undefined, false]);
+  });
+
   it('says so when the machine does not answer, and keeps what it showed through a failed poll', async () => {
     clock = installManualClock();
     const failed = await open({ 'GET /v1/connector': new Error('closed') });
