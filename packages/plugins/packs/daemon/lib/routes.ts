@@ -5,6 +5,7 @@ import { rawAnswer, serveEndpoints } from '@ferretry/kernel/manifest';
 import {
   PacksEndpoints,
   type FerretPackPatchResult,
+  type FerretPackSwitch,
   type PackEvents,
   type PackMessages,
   type PackTable,
@@ -60,6 +61,8 @@ export interface PackSubsystem {
     options: { readonly limit: number; readonly includeFerretry: boolean },
   ): Promise<PackMessages | undefined>;
   /** `undefined` when there is no such ferret. */
+  /** How one ferret's own switch stands; `undefined` where there is no such ferret. */
+  readSwitch(ferret: string): Promise<FerretPackSwitch | undefined>;
   setSwitch(ferret: string, enabled: boolean): Promise<FerretPackPatchResult | undefined>;
 }
 
@@ -135,6 +138,11 @@ export function packRoutes(subsystem: PackSubsystem, redaction: Redaction, log: 
           limit: messagesLimit(call.request.query.get('limit')?.[0]),
           includeFerretry: call.request.query.get('ferretry')?.[0] === '1',
         });
+        if (found === undefined) throw new ApiError(404, `no ferret ${ferretId}`, 'not-found');
+        return found;
+      },
+      readSwitch: async ({ params: { ferretId } }) => {
+        const found = await subsystem.readSwitch(ferretId);
         if (found === undefined) throw new ApiError(404, `no ferret ${ferretId}`, 'not-found');
         return found;
       },
