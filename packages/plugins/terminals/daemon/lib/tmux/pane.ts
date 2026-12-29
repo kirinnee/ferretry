@@ -473,7 +473,9 @@ export function paneShowsStartupWait(pane: string): boolean {
  */
 function startupRows(lines: readonly string[]): string {
   const top = composerTop(lines);
-  const claude = CLAUDE_PROMPT_ROW.test(lines[top + 1] ?? '') && lines.slice(top + 2).some(row => FLUSH_RULE.test(row));
+  // Row 0 is also what an unproven composer answers, and then the whole frame is read.
+  const claude =
+    top > 0 && CLAUDE_PROMPT_ROW.test(lines[top + 1] ?? '') && lines.slice(top + 2).some(row => FLUSH_RULE.test(row));
   return lines.slice(liveRegionStart(lines), claude ? top : undefined).join('\n');
 }
 
