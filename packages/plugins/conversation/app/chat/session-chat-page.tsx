@@ -190,6 +190,8 @@ export interface SessionChatPageProps {
    * announcement for a refresh failure, and a second `role=status` here made assistive tech say it twice.
    */
   readonly refreshError?: string | null;
+  /** The machine said this ferret was deleted: said in place of any failure, and there is no box to write to it. */
+  readonly deleted?: boolean;
   /** The ferret's FIRST read is still on its way: an unread ferret is being opened, and nothing says it could not be read. */
   readonly opening?: boolean;
   /** The ferret started moments ago and has written nothing yet. */
@@ -271,6 +273,10 @@ function CompactIssue({ sentence }: { readonly sentence: string }) {
   );
 }
 
+/** What the chat of a deleted ferret says in place of its messages and its box. The talk itself is the harness's file, which no deletion touches. */
+const DELETED_WORDS =
+  "This ferret was deleted and cannot be brought back. What was said stays on its computer in the agent's own files.";
+
 /** One shared empty ledger, so a page given none does not rebuild the slot's props on every render. */
 const NO_SENDS: readonly LedgerSendRecord[] = [];
 
@@ -283,6 +289,7 @@ export function SessionChatPage({
   sends = NO_SENDS,
   canControl = true,
   refreshError = null,
+  deleted = false,
   opening = false,
   starting = false,
   transcriptUnbound = false,
@@ -483,18 +490,18 @@ export function SessionChatPage({
         sends,
         question,
         ended,
-        live: !isUnread(session) && refreshError === null,
+        live: !isUnread(session) && refreshError === null && !deleted,
       }),
-    [session, shownEntries, sends, question, ended, refreshError],
+    [session, shownEntries, sends, question, ended, refreshError, deleted],
   );
   // The ferret's own chat box gives way to the question's form (a typed message would not answer it). An agenda item's
   // reply box is not that box: it answers THE ITEM, through the Agenda's answer route, so a question the ferret is
   // waiting on never takes it away (the item is a card of that very question as often as not).
-  const showComposer = session.movedTo === undefined && (askId !== undefined || !awaitingAnswer);
+  const showComposer = session.movedTo === undefined && (askId !== undefined || !(awaitingAnswer || deleted));
   // Under an item the box stays open when the ferret has ended: the person's own words start it again, once (see `ended-under-ask.tsx`), so nobody
   // has to leave the item for Resume. On the ferret's own page Resume stands in the header, and its box is shut as before.
   const endedUnderAsk = askId !== undefined && ended && canControl;
-  const composerShut = (ended && !endedUnderAsk) || !canControl || isUnread(session);
+  const composerShut = (ended && !endedUnderAsk) || !canControl || isUnread(session) || deleted;
   const restUnderAsk: FerretRest | undefined =
     askId === undefined || !canControl
       ? undefined
@@ -600,7 +607,11 @@ export function SessionChatPage({
       ) : null}
       {/* Independent failures, ONE line: an unprovable transcript never hides that the session itself could not be read, because
           the notice carries the read's own sentence behind its ⓘ. A read failure alone is its own one line. */}
-      {transcriptUnbound ? (
+      {deleted ? (
+        <p className="m-0 px-3 py-1 text-ui text-fg" data-session-deleted="" role="status">
+          {DELETED_WORDS}
+        </p>
+      ) : transcriptUnbound ? (
         <TranscriptUnboundNotice issue={refreshError} onCheckAgain={() => onRefresh?.()} />
       ) : refreshError !== null ? (
         <CompactIssue sentence={refreshError} />
@@ -740,7 +751,9 @@ export function SessionChatPage({
               <>
                 {isUnread(session) && !opening ? (
                   <p className="m-0 px-3 py-1 text-meta text-warn" data-composer-unread="" role="status">
-                    This ferret could not be read, so nothing can be sent to it until it can.
+                    {deleted
+                      ? 'This ferret was deleted, so nothing can be sent to it.'
+                      : 'This ferret could not be read, so nothing can be sent to it until it can.'}
                   </p>
                 ) : null}
                 {restUnderAsk === undefined ? null : (
