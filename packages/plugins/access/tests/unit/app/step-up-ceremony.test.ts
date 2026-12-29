@@ -96,6 +96,82 @@ describe('running the ceremony', () => {
   });
 });
 
+describe('point 170: the minute of a passkey this page saw', () => {
+  const hadPublicKeyCredential = 'PublicKeyCredential' in globalThis;
+  beforeEach(() => {
+    Object.defineProperty(globalThis, 'PublicKeyCredential', { value: class {}, configurable: true, writable: true });
+  });
+  afterEach(() => {
+    if (!hadPublicKeyCredential) Reflect.deleteProperty(globalThis, 'PublicKeyCredential');
+  });
+  const SUBJECT = `ad_${'a'.repeat(64)}` as never;
+  /** A machine of its own per row (the page's memory of a passkey is kept per machine); the daemon answers the minute as told. */
+  function machine(id: string, minuteAnswers: boolean) {
+    const paths: string[] = [];
+    let sheets = 0;
+    const connection = daemonConnection({ daemonId: id, baseUrl: 'https://m.example', deviceId: 'device-m' });
+    const client: StepUpClient = {
+      request: async <T>(path: string, schema: z.ZodType<T>): Promise<T> => {
+        paths.push(path);
+        if (path === '/v1/step-up/minute' && !minuteAnswers)
+          throw new Error('no passkey of this device stood in the last minute');
+        return schema.parse(
+          path === '/v1/step-up/options'
+            ? {
+                challenge: toBase64Url(Uint8Array.of(5, 6, 7)),
+                rpId: 'ferretry.pages.dev',
+                allowCredentials: [{ type: 'public-key', id: toBase64Url(Uint8Array.of(0xaa, 0xbb)) }],
+                timeout: 60_000,
+              }
+            : { expiresAt: INSTANT },
+        );
+      },
+    };
+    const credentials: CredentialsPort = {
+      create: async () => null,
+      get: async () => {
+        sheets += 1;
+        return {
+          type: 'public-key',
+          rawId: buffer(0xaa, 0xbb),
+          response: { clientDataJSON: buffer(0x7b, 0x7d), authenticatorData: buffer(1, 2, 3), signature: buffer(4, 5) },
+        } as unknown as Credential;
+      },
+    };
+    const run = stepUpCeremony({ client: async () => client, credentials, origin: ORIGIN });
+    return { connection, run, paths, sheets: () => sheets };
+  }
+
+  it('asks the daemon for the minute first, and raises no second passkey sheet when it says yes', async () => {
+    const m = machine('daemon-minute-yes', true);
+    await m.run(m.connection); // the passkey this page saw
+    await m.run(m.connection, STEP_UP_ACTS.approveAccountDefault, SUBJECT);
+    should(m.sheets()).equal(1);
+    should(m.paths).eql(['/v1/step-up/options', '/v1/step-up', '/v1/step-up/minute']);
+  });
+
+  it('falls through to the passkey when the daemon refuses the minute', async () => {
+    const m = machine('daemon-minute-no', false);
+    await m.run(m.connection);
+    await m.run(m.connection, STEP_UP_ACTS.approveAccountDefault, SUBJECT);
+    should(m.sheets()).equal(2);
+    should(m.paths).eql([
+      '/v1/step-up/options',
+      '/v1/step-up',
+      '/v1/step-up/minute',
+      '/v1/step-up/options',
+      '/v1/step-up',
+    ]);
+  });
+
+  it('never asks for the minute before this page itself saw a passkey', async () => {
+    const m = machine('daemon-minute-unseen', true);
+    await m.run(m.connection, STEP_UP_ACTS.approveAccountDefault, SUBJECT);
+    should(m.paths).eql(['/v1/step-up/options', '/v1/step-up']);
+    should(m.sheets()).equal(1);
+  });
+});
+
 describe('adding a passkey', () => {
   const hadPublicKeyCredential = 'PublicKeyCredential' in globalThis;
   beforeEach(() => {

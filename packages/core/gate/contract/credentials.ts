@@ -125,6 +125,7 @@ export interface ClaimFreshWitness {
     bound?: string,
     notAfterMs?: number,
     spentAtAdmission?: boolean,
+    minute?: boolean,
   ): boolean;
   (subject: StepUpSubject, act: Exclude<EveryCallerStepUpAct, StoredProofStepUpAct>, bound: string): boolean;
 }

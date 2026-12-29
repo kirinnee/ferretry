@@ -20,6 +20,7 @@ import { Fingerprint, ShieldCheck } from 'lucide-react';
 import { useId, useRef, useSyncExternalStore } from 'react';
 import { useDialogFocus } from '../../shell-grants.ts';
 import { AFTER_WINDOW_SENTENCE, NO_WINDOW_SENTENCE } from '../../lib/passkey-panel.ts';
+import { STEP_UP_ONCE_SENTENCE } from '../../lib/security-settings-client.ts';
 import type { StepUpGate } from '../../lib/step-up-gate.ts';
 
 const copyWriter = browserClipboardWriter();
@@ -52,8 +53,10 @@ export const STEP_UP_BOUND_SCOPE_NOTE =
  * What a confirmation stamped for one act buys (an import's `loosen-config`, adding a device): that act, once. The
  * daemon spends the proof on it, so a second import asks again; promising the window here was the O12 S4 lie.
  */
-export const STEP_UP_ONCE_SCOPE_NOTE =
-  'This confirms this one change. The next change like it asks for your passkey again.';
+export const STEP_UP_ONCE_SCOPE_NOTE = STEP_UP_ONCE_SENTENCE;
+
+/** The same prompt for an ordinary change before the machine has said its minute: neutral, and true whatever it is set to. */
+const STEP_UP_RIDES_SCOPE_NOTE = 'Then nothing else asks for the time this machine is set to, except what always asks.';
 
 /** What a confirmation does when a bound request shares its prompt with others: it is stamped for none of them, and buys the ordinary window. */
 export const sharedBoundNote = (scope: string): string =>
@@ -124,7 +127,9 @@ export function StepUpDialog({ gate, machineName, describeLine, copy = STEP_UP_C
       : prompt.shared === true && stepUp
         ? sharedBoundNote(prompt.scope ?? STEP_UP_SCOPE_NOTE)
         : prompt.once === true && stepUp
-          ? STEP_UP_ONCE_SCOPE_NOTE
+          ? prompt.rides === true
+            ? (prompt.ridesScope ?? STEP_UP_RIDES_SCOPE_NOTE)
+            : STEP_UP_ONCE_SCOPE_NOTE
           : (prompt.scope ?? copy.scope);
   // A confirmation bound to a staged thing lists what it approves, one line each (a standing rule brings the daemon's own
   // words).
