@@ -102,6 +102,7 @@ export {
   useNeedsAnswers,
   RequestHere,
   STOOD_STILL,
+  useStoodStill,
   useLiveAfter,
   RequestLine,
   useRequestCardAsks,
