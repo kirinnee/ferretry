@@ -128,7 +128,7 @@ const FILES = {
       status: 'modified',
       additions: 1,
       deletions: 1,
-      patch: '@@ -1,1 +1,1 @@\n-# The beds\n+# The beds and their hours',
+      patch: '@@ -1,1 +1,1 @@\n-# The old beds\n+# The beds and their hours',
     },
   ],
   truncated: false,
@@ -197,7 +197,13 @@ const RUN = {
       end: at(9),
       queuedMs: 60_000,
       url: LINKS.job,
-      steps: [step(1, 'Install', 1, 3), step(2, 'Run the pump', 3, 9, 'failed')],
+      steps: [
+        step(1, 'Install', 1, 3),
+        step(2, 'Run the pump', 3, 9, 'failed'),
+        { number: 3, name: 'Water the far beds', status: 'skipped' },
+        step(4, 'Post Install', 9, 9),
+        step(5, 'Complete job', 9, 9),
+      ],
     },
   ],
 };
@@ -219,6 +225,13 @@ const LOG = {
         'bed 9: no water after 30 seconds',
         '##[error]The pump test ended with exit code 1.',
       ].join('\n'),
+    },
+    {
+      number: 4,
+      numbers: [4, 5],
+      name: 'Post Install + Complete job',
+      failed: false,
+      text: 'Putting the tools away\nCleaning up',
     },
   ],
   truncated: false,
@@ -272,6 +285,12 @@ const BEDS = [
   '```',
 ].join('\n');
 
+/** The same page BEFORE the pull request: an older heading, and a link that led to another address behind the same words (a change a picture cannot show). */
+const BEDS_BEFORE = BEDS.replace('# The beds and their hours', '# The old beds').replace(
+  'https://example.com/pump-book',
+  'https://example.com/old-pump-book',
+);
+
 const REPO_AT = `/v1/pulls/${PROJECT}/octo-fake~garden`;
 const ANSWERS: Readonly<Record<string, unknown>> = {
   '/v1/pulls/for-ferret/zoe/project': {
@@ -309,7 +328,36 @@ const linked = (words: string): string => `${words} ${LINKS.pull}`;
 export const githubAnswer = (request: TransportRequest): TransportAnswer | undefined => {
   if (request.method === 'GET') {
     if (request.path.split('?')[0] === `${REPO_AT}/42/content`)
-      return json({ kind: 'text', text: BEDS, sha: 'c'.repeat(40) });
+      return json({
+        kind: 'text',
+        text: request.query?.side === 'base' ? BEDS_BEFORE : BEDS,
+        sha: 'c'.repeat(40),
+      });
+    // The ferret's own change (Changes, Files): one Markdown file, its old text at `rev=head`, its new text in the folder.
+    if (request.path.split('?')[0] === '/v1/ferrets/zoe/fs/changes')
+      return json({
+        repo: true,
+        branch: 'main',
+        changes: [{ path: 'docs/beds.md', status: ' M', additions: 1, deletions: 1 }],
+      });
+    if (request.path.split('?')[0] === '/v1/ferrets/zoe/fs/file' && request.query?.path === 'docs/beds.md') {
+      const text = request.query.rev === 'head' ? BEDS_BEFORE : BEDS;
+      return json({ path: 'docs/beds.md', size: text.length, content: text });
+    }
+    if (request.path.split('?')[0] === '/v1/ferrets/zoe/fs/diff')
+      return {
+        status: 200,
+        body: [
+          'diff --git a/docs/beds.md b/docs/beds.md',
+          '--- a/docs/beds.md',
+          '+++ b/docs/beds.md',
+          '@@ -1,1 +1,1 @@',
+          '-# The old beds',
+          '+# The beds and their hours',
+          '',
+        ].join('\n'),
+        headers: { 'content-type': 'text/plain' },
+      };
     const answer = ANSWERS[request.path];
     if (answer !== undefined) return json(answer);
     const under = base(request);

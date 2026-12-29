@@ -4,10 +4,11 @@
  * watcher's PR observations (a merge moves the task a minute later), a second PR, and a ferret's triage. It runs on both kinds of task: one
  * a ferret thought of, and one that is the owner's own ask (which a ferret's start does not move: only its triage does). After EVERY write the replayed lane is the
  * lane Board stores (or the stretch is "Not known"), every earlier stretch still says what Board stored then, no row is Done, and a
- * task whose only PR merged with nobody working after it ends at that merge.
+ * task whose only PR merged with nobody working after it ends at that merge, unless it stands at its spec with the plan still to write:
+ * no merge moves that one, so it is open.
  */
 import { describe, expect, test } from 'bun:test';
-import type { Task, TaskEvent } from '@ferretry/plugin-board/contract';
+import { isPlanOwed, type Task, type TaskEvent } from '@ferretry/plugin-board/contract';
 import { AGENT_ASK, boardTask, OTHER_PROJECT, PROJECT } from '../../../board/tests/support/board.ts';
 import { triage } from '../../../board/tests/unit/work/fixtures.ts';
 import { handBackWrite, resumeWrite, stallWrite } from '../../../board/daemon/lib/work/plan-writes.ts';
@@ -46,6 +47,8 @@ const boardRun = (ask: { readonly text: string; readonly source: string } = AGEN
 describe('the replay against what the Board stores', () => {
   /** The event types the writers really made, over every slice (the last case of the replay below says the property is not vacuous). */
   const written = new Set<string>();
+  /** How often a merge met a task whose plan was still owed (the same last case asks for one at least). */
+  let planOwed = 0;
   /**
    * Seeds `from` to `to` of one kind of task. All 90 seeds were ONE case, which takes 1.7 s on a quiet server and timed out at
    * Bun's 5000 ms beside other work (red twice at load 138 and 238, green alone), so the seeds are dealt over several cases
@@ -179,12 +182,16 @@ describe('the replay against what the Board stores', () => {
           here,
         ).toBe(ended.end - T0);
         expect(view.rows.reduce((sum, row) => sum + row.share, 0)).toBe(view.rows.length === 0 ? 0 : 100);
-        // A task whose only PR merged, and that nobody but the daemon touched after, ended at that merge.
+        // A task whose only PR merged, and that nobody but the daemon touched after, ended at that merge. One whose plan is still owed
+        // stands at its spec from its triage on, and a merge does not write the plan: it is open until now.
         const only = prs.length === 1 ? prs[0] : undefined;
         if (only?.mergedAt != null) {
           const merged = only.mergedAt;
           const quiet = events.every(event => Date.parse(event.at) <= merged || event.actor.kind === 'daemon');
-          if (quiet) expect(ended, here).toEqual({ end: merged, kind: 'merged' });
+          if (quiet && isPlanOwed(task)) {
+            planOwed += 1;
+            expect(ended, here).toEqual({ end, kind: 'open' });
+          } else if (quiet) expect(ended, here).toEqual({ end: merged, kind: 'merged' });
         }
       }
     }
@@ -203,6 +210,7 @@ describe('the replay against what the Board stores', () => {
   test('the property is not vacuous: the writers really made each of these', () => {
     for (const type of ['staged', 'assigned', 'dropped', 'refiled', 'linked', 'note', 'triaged'])
       expect([...written]).toContain(type);
+    expect(planOwed).toBeGreaterThan(0);
   });
 
   test('a ferret that started on the task holds it with no assigned event; a drop ends the task in Done', async () => {
@@ -234,7 +242,7 @@ describe('the replay against what the Board stores', () => {
     const run = boardRun(OWNER_ASK);
     run.tick(H);
     await run.world.work.quickStart(ID, { kind: 'ferret', ferret: 'mara' });
-    // Nothing moved: no event, still in New, and nobody holds it.
+    // Nothing moved: no event, still in Triage, and nobody holds it.
     expect(run.stored().history.map(event => event.type)).toEqual(['created']);
     expect((await run.world.board.card(ID)).card.lane).toBe('new');
     expect(run.stored().assignee).toBeNull();

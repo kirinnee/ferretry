@@ -84,7 +84,7 @@ async function replaceFile(path: string, bytes: Uint8Array): Promise<void> {
 export function nativeFor(engine: string | undefined): NativeParts {
   return {
     target: engine === 'wasm' ? undefined : nativeTargetFor(process.platform, process.arch),
-    threads: () => nativeThreads(availableParallelism()),
+    threads: () => nativeThreads(availableParallelism(), process.arch),
     platform: `${process.platform}-${process.arch}`,
   };
 }

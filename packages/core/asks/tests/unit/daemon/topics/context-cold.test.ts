@@ -5,14 +5,14 @@ import { contextTooPoor, neverHeld, SentBack } from '../../../../daemon/lib/topi
  * Point 112, tried with real words: five made-up contexts that only their writer understands and five a stranger can read. The judge is a
  * program, not a model, so the count is the same every run. A bad one is judged right when it is sent back, a good one when it goes.
  */
+const ASK = 'Pick a colour for the shed door.';
 const ASKED = {
   type: 'choice' as const,
   title: 'Door colour',
-  about: 'A door in a calm colour.',
-  need: 'Pick a colour for the shed door.',
-  where: 'The door is bare wood.',
+  overview: [{ label: 'You wanted', text: 'A door in a calm colour.' }],
+  now: ASK,
 };
-const item = (context: string, over: object = {}) => ({ ...ASKED, context, ...over });
+const item = (context: string, over: object = {}) => ({ ...ASKED, now: `${context}\n\n${ASK}`, ...over });
 
 const BAD: readonly (readonly [string, string])[] = [
   ['one line of shorthand', 'P95 on r3 still over the gate, B did not help.'],
@@ -86,7 +86,7 @@ describe('a context that somebody with no clue can read', () => {
     expect({ sentBack, let_ }).toEqual({ sentBack: 5, let_: GOOD.length });
     for (const [name, text] of BAD) {
       const sentence = contextTooPoor(item(text));
-      expect(sentence, name).toStartWith('context is too thin for somebody who knows nothing of it:');
+      expect(sentence, name).toStartWith('now is too thin for somebody who knows nothing of it:');
       expect(sentence, name).toContain('send the same item once more and it goes through');
       expect(sentence?.includes('\n'), name).toBe(false);
     }
@@ -109,13 +109,13 @@ describe('a context that somebody with no clue can read', () => {
     expect(contextTooPoor(item(thin, { urgency: 2 }))).toBeUndefined();
     expect(contextTooPoor(item(thin, { urgency: 1 }))).toBeDefined();
     expect(contextTooPoor(item(thin, { title: 'Password for the shop' }))).toBeUndefined();
-    expect(contextTooPoor(item(thin, { need: 'Sign in to the bank page.' }))).toBeUndefined();
+    expect(contextTooPoor(item(thin, { now: `${thin}\n\nSign in to the bank page.` }))).toBeUndefined();
     expect(contextTooPoor(item(thin, { type: 'got-it' }))).toBeUndefined();
     expect(contextTooPoor(item(thin, { options: [{ label: 'Commit it' }, { label: 'Leave it' }] }))).toBeUndefined();
     expect(contextTooPoor({ ...ASKED })).toBeUndefined();
-    expect(contextTooPoor(item('not-needed'))).toBeUndefined();
-    expect(neverHeld({ title: 'x', about: 'y', need: 'z', urgency: 3 })).toBe(true);
-    expect(neverHeld({ title: 'x', about: 'y', need: 'z' })).toBe(false);
+    const plain = { title: 'x', overview: [{ label: 'Now', text: 'y' }], now: 'z' };
+    expect(neverHeld({ ...plain, urgency: 3 })).toBe(true);
+    expect(neverHeld(plain)).toBe(false);
   });
 
   test('one time back, then through: a key is new once, and the list stays bounded', () => {

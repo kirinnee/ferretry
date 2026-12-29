@@ -122,6 +122,13 @@ describe('worker-db outbox: leases, tokens, retry and dead letters', () => {
     expect(claimOutbox(db, T0 + 30_000, 10, 30_000).effects).toMatchObject([{ effectId: 'e1', attempts: 2 }]);
   });
 
+  test('effects due together are handed out in the order they were written, whatever their ids are', () => {
+    const db = fresh();
+    for (const effectId of ['z', 'm', 'a'])
+      mutate(db, T0, { request: own(), statements: [], outbox: [{ ...effect, effectId }] });
+    expect(claimOutbox(db, T0, 10, 1_000).effects.map(each => each.effectId)).toEqual(['z', 'm', 'a']);
+  });
+
   test('the same effect id written twice is one effect; completing it removes it', () => {
     const db = fresh();
     mutate(db, T0, { request: own(), statements: [], outbox: [effect] });

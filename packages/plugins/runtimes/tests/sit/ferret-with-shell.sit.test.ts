@@ -28,7 +28,14 @@ describe.skipIf(!nixInstalled)('a ferret on a runtime with a built project shell
     expect(started.status, `${started.text}\n${rig.daemon.logs().slice(-1500)}`).toBe(201);
     const seen = await rig.probed(started.id);
     expect(seen.FY).toBe(path.join(rig.daemon.bin, 'fy'));
-    expect(seen.SIGNAL_RC, seen.SIGNAL_OUT).toBe('0');
+    expect(seen.DONE, seen.SIGNAL_OUT).toBe('probe');
+  });
+
+  it('a done is a stop: a command that stands after `fy signal done` does not run', async () => {
+    const started = await rig.startOn('claude-starter');
+    const seen = await rig.probed(started.id);
+    expect(seen.DONE, seen.SIGNAL_OUT).toBe('probe');
+    expect(await rig.wentOn(started.id)).toBe(false);
   });
 
   it('a shell that holds only its own folders: the ferret starts, finds the ferret’s fy and the tool server, and says it is done', async () => {
@@ -40,7 +47,7 @@ describe.skipIf(!nixInstalled)('a ferret on a runtime with a built project shell
     expect(folders).toContain(rig.daemon.bin);
     expect(seen.FY).toBe(path.join(rig.daemon.bin, 'fy'));
     expect(seen.TOOLS).toBe(seen.FY);
-    expect(seen.SIGNAL_RC, seen.SIGNAL_OUT).toBe('0');
+    expect(seen.DONE, seen.SIGNAL_OUT).toBe('probe');
   });
 
   it('a shell with its own tmux: the daemon still starts tmux itself, so the shell’s is never the server', async () => {
@@ -48,7 +55,7 @@ describe.skipIf(!nixInstalled)('a ferret on a runtime with a built project shell
     expect(started.status, `${started.text}\n${rig.daemon.logs().slice(-1500)}`).toBe(201);
     const seen = await rig.probed(started.id);
     expect(await Bun.file(rig.usedMarker('shell-tmux', 'tmux')).exists()).toBe(false);
-    expect(seen.SIGNAL_RC, seen.SIGNAL_OUT).toBe('0');
+    expect(seen.DONE, seen.SIGNAL_OUT).toBe('probe');
   });
 
   // DECLARED GAP, not a wish: a shell that brings a program of its OWN named `fy` has it found first (its tools win, the whole

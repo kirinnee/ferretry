@@ -141,27 +141,32 @@ export function HowToTest({ text, renderProse }: { readonly text: string; readon
   );
 }
 
-/** Who asked, when, and the chat it was said in: one quiet line. */
+/** Who asked, when, and the chat it was said in: one quiet line. `mine`: the card already says whose ask it is, so only who wrote the task is left to say. */
 export function AskOrigin({
   task,
   names,
   now,
   onOpenSession,
+  mine = false,
 }: {
   readonly task: TaskView;
   readonly names: FerretNames;
   readonly now: number;
   readonly onOpenSession: (sessionId: string) => void;
+  readonly mine?: boolean;
 }) {
   const origin = askOrigin(task, names, ageLabel(task.createdAt, now));
+  const who = mine ? (origin.who === 'you' ? null : `written by ${origin.who}`) : `from ${origin.who}`;
+  const via = origin.via === null ? null : `via ${origin.via}`;
+  const said = [[who, via].filter(part => part !== null).join(' '), origin.age].filter(
+    part => part !== null && part !== '',
+  );
   return (
     <span data-kind="ask-origin">
-      from {origin.who}
-      {origin.via === null ? null : ` via ${origin.via}`}
-      {origin.age === null ? null : ` · ${origin.age}`}
+      {said.join(' · ')}
       {origin.sessionId === null ? null : (
         <>
-          {' · '}
+          {said.length === 0 ? null : ' · '}
           <button
             className="fy-board-detail__link"
             onClick={() => onOpenSession(origin.sessionId as string)}

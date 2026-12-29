@@ -105,14 +105,13 @@ describe('readTools', () => {
     const { view } = await read({ platform: 'linux', commands: { 'apt-get': '/usr/bin/apt-get' }, privilege: 'free' });
     expect(ToolsViewSchema.safeParse(view).success).toBe(true);
     expect(view.manager).toBe('apt');
-    expect(view.tools.map(entry => entry.id)).toEqual(['tmux', 'git', 'chrome', 'x11', 'fonts', 'gh', 'jq']);
+    expect(view.tools.map(entry => entry.id)).toEqual(['tmux', 'git', 'chrome', 'x11', 'fonts', 'jq']);
     expect(view.tools.map(entry => entry.need)).toEqual([
       'required',
       'recommended',
       'recommended',
       'recommended',
       'recommended',
-      'extra',
       'extra',
     ]);
     expect(view.tools.every(entry => entry.state === 'missing')).toBe(true);
@@ -266,14 +265,16 @@ describe('readTools', () => {
     expect(ToolsViewSchema.safeParse(view).success).toBe(true);
   });
 
-  test('gh and jq are looked up by name', async () => {
+  test('jq is looked up by name; gh has no row, whether the computer has one or not (Ferretry brings its own)', async () => {
     const { view } = await read({
       platform: 'linux',
       commands: { 'apt-get': '/x', gh: '/usr/bin/gh' },
       privilege: 'free',
     });
-    expect(row(view, 'gh')?.state).toBe('present');
     expect(row(view, 'jq')?.state).toBe('missing');
+    expect(row(view, 'gh')).toBeUndefined();
+    const without = await read({ platform: 'linux', commands: { 'apt-get': '/x' }, privilege: 'free' });
+    expect(row(without.view, 'gh')).toBeUndefined();
   });
 });
 
@@ -339,5 +340,31 @@ describe('readTools: the tunnel program', () => {
     expect(await note({ state: 'missing', waiting: false })).toContain('has no cloudflared for this computer');
     expect(await note({ ...missing, changed: 'it was changed' })).toBe('It was changed. Install it again.');
     expect(await note({ state: 'unusable', waiting: true, path: '/nope' })).toContain('/nope');
+  });
+});
+
+describe('readTools: the real folders of Nix', () => {
+  const asNix = async (home: string | undefined, elsewhere = false) =>
+    (
+      await readTools({
+        probe: probeOf({ platform: 'linux' }),
+        privilege: async () => 'asks',
+        fonts: async () => 'missing',
+        nix: async () => ({
+          look: FRESH,
+          home,
+          ...(elsewhere ? { elsewhere: true } : {}),
+          download: { path: '/home/sam/.ferretry/nix/download/x', installer: NIX_INSTALLERS['linux-x64'] },
+        }),
+      })
+    ).nix;
+  test('/nix for the whole computer and the programs folder under Ferretry’s own home, with the real pin', async () => {
+    const nix = await asNix('/home/sam/.local/share/ferretry');
+    expect(nix?.folder?.nix).toBe('/nix');
+    expect(nix?.folder?.programs).toMatch(/^\/home\/sam\/\.local\/share\/ferretry\/nix\/[0-9a-f]{12}\/profile$/u);
+  });
+  test('a home that cannot hold them names /nix alone, never a guess for the programs', async () => {
+    expect((await asNix(undefined))?.folder).toEqual({ nix: '/nix' });
+    expect((await asNix('/home/sam/.local/share/ferretry', true))?.folder).toEqual({ nix: '/nix' });
   });
 });

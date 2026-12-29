@@ -6,6 +6,8 @@
  * Two quick changes start two reads, and the older answer can come last: every read is counted and only the newest is drawn. A
  * read that fails keeps the notices already drawn instead of wiping them.
  */
+import { daemonOfClient } from '@ferretry/app';
+import { WaitsForYourOk } from '@ferretry/app/ui';
 import { ConfigChanged } from '@ferretry/kernel/contract';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type ConfigStatusView, readConfigStatus } from '../../../lib/config-files.ts';
@@ -50,6 +52,7 @@ export function LoginFileNotices({
           {notice}
         </p>
       ))}
+      <WaitsForYourOk daemon={daemonOfClient(client)} file="logins/" onAnswered={() => void read()} />
     </div>
   );
 }

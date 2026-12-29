@@ -8,9 +8,9 @@ describe('still-true words in an item file', () => {
     expect(toCompared('options')).toBe('options');
   });
 
-  it('says the file’s word back: recommended, about, need', () => {
-    expect(inItemWords('Not written: recommendation, premise are word for word what they were.')).toBe(
-      'Not written: recommended, about are word for word what they were.',
+  it('says the file’s word back: recommended, overview, now', () => {
+    expect(inItemWords('Not written: recommendation, premise, whereWeAre are word for word what they were.')).toBe(
+      'Not written: recommended, overview, now are word for word what they were.',
     );
   });
 });

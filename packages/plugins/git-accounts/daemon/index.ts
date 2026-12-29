@@ -29,9 +29,8 @@ import type { AgentProcessTable } from './features/ssh-keys/sweep.ts';
 import { AskPasses } from './features/gh-ask/passes.ts';
 import { GhRunner } from './features/gh-run/gh-runner.ts';
 import { mergeOrderVia } from './features/gh-run/merge-order.ts';
-import { ghLocator } from './lib/gh-locator.ts';
+import { hostGh } from './features/own-gh/wire.ts';
 import { programLocator } from './lib/program-locator.ts';
-import { ghShimLaunchParts } from './features/gh-shim/parts.ts';
 import { closeGhConfig, type GhShimFolders, installGhShim } from './features/gh-shim/shim.ts';
 import { ghRoutes } from './features/gh-run/routes.ts';
 import { backupRoutes } from './features/backup/routes.ts';
@@ -74,6 +73,7 @@ export interface GitAccountsOverrides {
   /** A test's own listeners for the two Unix sockets (signing-only agent, GnuPG signer): a unit test binds no real socket. */
   readonly listenSigning?: typeof listenSigningAgent;
   readonly listenGpg?: GpgListen;
+  readonly ghRelease?: Parameters<typeof hostGh>[3]; // a test's own small release of `gh`
 }
 
 export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
@@ -176,6 +176,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       // them when an account goes. Neither holds a token.
       const keys: { service?: ProjectKeyService; gpg?: GpgKeyService } = {};
       const passes = new AskPasses();
+      const ghProgram = hostGh(kernel, locatorPorts, projects, overrides.ghRelease); // the computer's own `gh`, else the one we bring
       const service = new GitAccountsService(
         book,
         http,
@@ -196,8 +197,8 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           const hooksLeft = takenDown.flatMap(result => (result.status === 'fulfilled' ? result.value : []));
           return [...keysLeft, ...hooksLeft];
         },
-        // The `gh` that gets a token is the real one: never a file in the state home, even if the daemon's own PATH names the shim folder.
-        ghLocator(locatorPorts),
+        // The `gh` that gets a token: never the shim, even if the daemon's own PATH names its folder.
+        ghProgram.program,
         (id, work) => locks.run(id, work),
         () => ghRulesFrom(kernel.config),
         passes,
@@ -308,6 +309,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         reconcile();
         backup.changed();
         void closedPushes();
+        void ghProgram.needed();
       };
       return {
         routes: {
@@ -325,6 +327,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           ...backupRoutes(backup, async draft => await needs.gate.audit(draft)),
           ...repositoryAndCopyRoutes(repositories, kernel, service, keyService, projects, needs.gate),
           ...ghRoutes(gh, kernel.config),
+          ...ghProgram.routes,
           ...gitSshRoutes(ssh),
           ...merge.routes,
           ...mergeConsentRoutes({
@@ -359,7 +362,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
             },
             {
               id: 'git-accounts-gh',
-              item: ghShimLaunchParts(shimFolders, folderWantsGithub(folderDeps), () =>
+              item: ghProgram.launchParts(shimFolders, folderWantsGithub(folderDeps), () =>
                 closeGhConfig(shimFolder, kernel.log),
               ),
             },
@@ -383,8 +386,8 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         beforeListen: async () => {
           // A change made while the daemon was off is caught up a minute after it starts.
           backup.changed();
-          // Always started; the test hook only watches it.
-          // What GitHub last refused is known before the accounts are listed: a recorded sign-out stands, and its notice
+          void ghProgram.needed();
+          // Always started (the test hook only watches it). What GitHub last refused is known before the accounts are listed: a recorded sign-out stands, and its notice
           // matches the books. A failure here is said and never stops the keys coming back.
           const signIn = service
             .restore()
@@ -404,7 +407,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           });
           overrides.booted?.(booting);
         },
-        provides: { gitAccounts: gitAccountsProvides(service, keyService, agents) },
+        provides: { gitAccounts: gitAccountsProvides(service, keyService, agents, consent) },
       };
     },
   });

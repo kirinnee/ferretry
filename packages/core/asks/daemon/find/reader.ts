@@ -29,6 +29,7 @@ import { isWordSearch, SEARCH_WINDOW } from '../lib/store/queries.ts';
 import { type AskListDb, plainLine, summaryOf, toRow, waitingOf } from '../lib/store/rows.ts';
 import {
   cursorKey,
+  findsByKey,
   LIST_ROWS_PER_READ,
   MESSAGES_PER_READ,
   OPEN_TASK_LINKS_SQL,
@@ -57,6 +58,9 @@ export type FoundDb = AskListDb & {
   readonly why_head: string;
   readonly got_it_rounds: number | null;
   readonly said_at: string | null;
+  readonly open_acts: number;
+  /** It stands on an item: no row of its own. */
+  readonly on_item: number;
 };
 
 export interface FindReaderDeps {
@@ -149,9 +153,10 @@ export class FindReader {
   }> {
     const { store, clock } = this.deps;
     const size = Math.max(1, Math.min(limit, OPEN_TASK_LINKS_PAGE));
+    const part = [after?.id ?? 0, after?.task ?? '', size + 1];
     const read = await store.rows<OpenTaskLinkRow>({
       sql: OPEN_TASK_LINKS_SQL,
-      params: [after?.id ?? 0, after?.task ?? '', size + 1, after?.id ?? 0, after?.task ?? '', size + 1, size + 1],
+      params: [...part, ...part, ...part, size + 1],
     });
     const now = clock.now();
     const rows = read.slice(0, size).map(row => ({
@@ -285,7 +290,7 @@ export class FindReader {
       for (const raw of await store.rows<FoundDb>(planDelta(live.slice(from, from + READ_CHUNK), query, caller))) {
         const masked = maskRow(raw, scope);
         const row = toRow(masked, now);
-        const waitsOnOwner = query.in !== 'me' || row.waiting === 'owner';
+        const waitsOnOwner = (query.in !== 'me' || row.waiting === 'owner') && (raw.on_item === 0 || findsByKey(query));
         if (waitsOnOwner && (words === undefined || holdsWords(masked, words))) rows.push(row);
         else left.push(row.id);
       }

@@ -6,6 +6,7 @@ import {
   CAST_PACE_CHANGE_MS,
   CastPace,
   castMsOf,
+  crispOf,
   FASTEST_CAST_MS,
   ORDINARY_CAST_MS,
   SLOWEST_CAST_MS,
@@ -62,24 +63,24 @@ describe('one page cast pace', () => {
   it('starts at the ordinary pace, and puts the first change in effect at once', () => {
     const { applied, pace } = build();
     should(pace.current()).equal(ORDINARY_CAST_MS);
-    pace.want([34]);
+    pace.want([{ castMs: 34 }]);
     should(applied).deepEqual([34]);
     should(pace.current()).equal(34);
   });
 
   it('applies nothing when the wishes come to the pace already in effect', () => {
     const { applied, pace } = build();
-    pace.want([undefined]);
-    pace.want([ORDINARY_CAST_MS, 200]);
+    pace.want([{ castMs: undefined }]);
+    pace.want([{ castMs: ORDINARY_CAST_MS }, { castMs: 200 }]);
     should(applied).deepEqual([]);
   });
 
   it('holds a second change until the second is over, and then puts in effect the newest wish only', () => {
     const { clock, applied, pace } = build();
-    pace.want([34]);
+    pace.want([{ castMs: 34 }]);
     clock.advance(100);
-    pace.want([200]);
-    pace.want([100]);
+    pace.want([{ castMs: 200 }]);
+    pace.want([{ castMs: 100 }]);
     should(applied).deepEqual([34]);
     should(clock.armed).equal(CAST_PACE_CHANGE_MS - 100);
     clock.advance(CAST_PACE_CHANGE_MS - 100);
@@ -89,32 +90,58 @@ describe('one page cast pace', () => {
 
   it('puts nothing in effect when the wishes are back where they were by the time the second is over', () => {
     const { clock, applied, pace } = build();
-    pace.want([34]);
+    pace.want([{ castMs: 34 }]);
     clock.advance(100);
-    pace.want([200]);
-    pace.want([34]);
+    pace.want([{ castMs: 200 }]);
+    pace.want([{ castMs: 34 }]);
     clock.advance(CAST_PACE_CHANGE_MS);
     should(applied).deepEqual([34]);
   });
 
   it('puts a change in effect at once when the last change is a second old', () => {
     const { clock, applied, pace } = build();
-    pace.want([34]);
+    pace.want([{ castMs: 34 }]);
     clock.advance(CAST_PACE_CHANGE_MS);
-    pace.want([120]);
+    pace.want([{ castMs: 120 }]);
     should(applied).deepEqual([34, 120]);
   });
 
   it('says nothing more after it is disposed, and leaves no timer behind', () => {
     const { clock, applied, pace } = build();
-    pace.want([34]);
+    pace.want([{ castMs: 34 }]);
     clock.advance(10);
-    pace.want([200]);
+    pace.want([{ castMs: 200 }]);
     should(clock.armed).not.be.undefined();
     pace.dispose();
     should(clock.cancelled).equal(1);
-    pace.want([100]);
+    pace.want([{ castMs: 100 }]);
     clock.advance(CAST_PACE_CHANGE_MS);
     should(applied).deepEqual([34]);
+  });
+});
+
+describe('crisp pictures while the page moves', () => {
+  it('are asked for only when every viewer wishes them, and for nobody when nobody watches', () => {
+    should(crispOf([])).equal(false);
+    should(crispOf([{ crisp: true }])).equal(true);
+    should(crispOf([{ crisp: true }, { crisp: false }])).equal(false);
+    should(crispOf([{ crisp: true }, {}])).equal(false);
+  });
+
+  it('are put in effect as the pace is: at once, then at most once a second, the newest wish last', () => {
+    const clock = new Clock();
+    const applied: unknown[] = [];
+    const pace = new CastPace(clock, (castMs, crisp) => applied.push([castMs, crisp]));
+    pace.want([{ castMs: 67, crisp: true }]);
+    should(pace.crisp()).equal(true);
+    pace.want([{ castMs: 67, crisp: true }, {}]);
+    pace.want([{ castMs: 67, crisp: true }, {}]);
+    should(pace.crisp()).equal(true);
+    clock.advance(1_000);
+    should(pace.crisp()).equal(false);
+    should(applied).deepEqual([
+      [67, true],
+      [66, false],
+    ]);
   });
 });

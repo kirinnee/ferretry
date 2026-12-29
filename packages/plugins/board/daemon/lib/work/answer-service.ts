@@ -1,7 +1,7 @@
 /**
  * THE END OF A DISCOVERY, AND SOMETHING UNKNOWN ON THE WAY (docs/board.md "The end of a Discovery"): `fy task answer` and `fy task unknown`.
  *
- * - `answer`: what was found, the end of the task and every task that comes out of it are ONE store write, or nothing. A next task is born in New and
+ * - `answer`: what was found, the end of the task and every task that comes out of it are ONE store write, or nothing. A next task is born in Triage and
  *   triaged by itself. Whose ask it is, its owner, project, topic and visibility come from the Discovery's own record: no request can say them.
  * - `unknown`: a task under way gets a Discovery under it, triaged and at work, and waits for it.
  *
@@ -460,7 +460,7 @@ export class AnswerService {
     );
   }
 
-  /** One next task: in New, untriaged, beside the Discovery and never under it. */
+  /** One next task: in Triage, untriaged, beside the Discovery and never under it. */
   private async nextTask(
     from: Task,
     over: Task | undefined,

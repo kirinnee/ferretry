@@ -59,7 +59,15 @@ function unboundFn<T extends (...args: never[]) => unknown>(what: string): T {
 type MoveOwn = Partial<
   Pick<
     SessionMoveNeeds,
-    'sessions' | 'preflight' | 'pane' | 'restart' | 'login' | 'paneIdentity' | 'transcripts' | 'agentState'
+    | 'sessions'
+    | 'preflight'
+    | 'pane'
+    | 'restart'
+    | 'login'
+    | 'paneIdentity'
+    | 'transcripts'
+    | 'agentState'
+    | 'modelPickedAt'
   >
 >;
 

@@ -4,6 +4,7 @@
  */
 import { z } from 'zod';
 import { PosterAnswerSchema } from './post.ts';
+import { CardPressSchema } from './card-press.ts';
 import { REVIEW_STATES } from './wire.ts';
 
 export const MERGE_METHODS = ['merge', 'squash', 'rebase'] as const;
@@ -26,6 +27,8 @@ export const MERGE_CODES = {
   notMergeable: 'pulls_merge_not_mergeable',
   /** The repository does not allow this merge method. */
   methodNotAllowed: 'pulls_merge_method_not_allowed',
+  /** A card's press found something else than what was drawn, or no longer ready: look again. */
+  cardChanged: 'pulls_merge_card_changed',
   /** An earlier repo's PR of the same card is still open (the project's repo order): the owner may merge anyway. */
   repoOrder: 'pulls_merge_repo_order',
 } as const;
@@ -39,6 +42,8 @@ export const MergeRequestSchema = z.strictObject({
   account: PosterAnswerSchema,
   /** The person chose to merge although an earlier repo's PR of the card is still open (a ferret has no such choice). */
   anyway: z.boolean().optional(),
+  /** The press came from a merge card ({@link CardPressSchema}). */
+  card: CardPressSchema.optional(),
 });
 export type MergeRequest = z.infer<typeof MergeRequestSchema>;
 

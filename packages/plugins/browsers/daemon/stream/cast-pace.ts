@@ -25,17 +25,29 @@ export const castMsOf = (wishes: readonly (number | undefined)[]): number => {
   return Math.min(SLOWEST_CAST_MS, Math.max(FASTEST_CAST_MS, Math.round(least)));
 };
 
+/** What one viewer wishes of the page's cast: the time between pictures (nothing until it said), and crisp pictures while the page moves. */
+interface CastWish {
+  readonly castMs?: number | undefined;
+  readonly crisp?: boolean | undefined;
+}
+
+/** Crisp in motion only when EVERY viewer wishes it: the pictures are the same for all, and nobody is sent the larger ones for somebody else. */
+export const crispOf = (wishes: readonly CastWish[]): boolean =>
+  wishes.length > 0 && wishes.every(wish => wish.crisp === true);
+
 /** One page's pace in effect, and what is waiting to be put in effect when the second is over. */
 export class CastPace {
   private applied: number;
   private appliedAt: number | undefined;
   private wanted: number;
+  private appliedCrisp = false;
+  private wantedCrisp = false;
   private timer: FrameTimer | undefined;
   private disposed = false;
 
   constructor(
     private readonly clock: FrameClock,
-    private readonly apply: (castMs: number) => void,
+    private readonly apply: (castMs: number, crisp: boolean) => void,
     initialMs: number = ORDINARY_CAST_MS,
   ) {
     this.applied = initialMs;
@@ -47,12 +59,18 @@ export class CastPace {
     return this.applied;
   }
 
+  /** Whether the pictures are crisp while the page moves, now in effect. */
+  crisp(): boolean {
+    return this.appliedCrisp;
+  }
+
   /** The viewers' wishes are as these now: put in effect at once when the last change is a second old, otherwise when the second is over. */
-  want(wishes: readonly (number | undefined)[]): void {
+  want(wishes: readonly CastWish[]): void {
     if (this.disposed) return;
-    this.wanted = castMsOf(wishes);
+    this.wanted = castMsOf(wishes.map(wish => wish.castMs));
+    this.wantedCrisp = crispOf(wishes);
     if (this.timer !== undefined) return;
-    if (this.wanted === this.applied) return;
+    if (!this.another()) return;
     const wait = this.appliedAt === undefined ? 0 : this.appliedAt + CAST_PACE_CHANGE_MS - this.clock.now();
     if (wait <= 0) {
       this.put();
@@ -60,7 +78,7 @@ export class CastPace {
     }
     this.timer = this.clock.schedule(() => {
       this.timer = undefined;
-      if (!this.disposed && this.wanted !== this.applied) this.put();
+      if (!this.disposed && this.another()) this.put();
     }, wait);
   }
 
@@ -70,9 +88,14 @@ export class CastPace {
     this.timer = undefined;
   }
 
+  private another(): boolean {
+    return this.wanted !== this.applied || this.wantedCrisp !== this.appliedCrisp;
+  }
+
   private put(): void {
     this.applied = this.wanted;
+    this.appliedCrisp = this.wantedCrisp;
     this.appliedAt = this.clock.now();
-    this.apply(this.applied);
+    this.apply(this.applied, this.appliedCrisp);
   }
 }

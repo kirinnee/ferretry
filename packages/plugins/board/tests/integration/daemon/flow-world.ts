@@ -9,6 +9,7 @@ import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import type { Instant } from '@ferretry/std';
 import { requiredSections, triageDepth, type Task, type TriageRecord } from '../../../contract/index.ts';
+import { bornTitle } from '../../../daemon/lib/board/ferret-tasks.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 import { as, boot, makeTask } from './harness.ts';
 
@@ -53,11 +54,20 @@ export const refused = (answer: Answered): string => {
   return (JSON.parse(answer.body) as { error?: string }).error ?? answer.body;
 };
 
-const through = (view: AsksApiV2): AsksApiV2 =>
+/** What the board said to a ferret in the owner's voice (Asks' `tell`), once per send id. */
+export type Told = Map<string, { readonly ferret: string; readonly line: string }>;
+
+const through = (view: AsksApiV2, told: Told | undefined): AsksApiV2 =>
   withAgendas(
     new Proxy(view, {
       get: (target, property) => {
         if (property === 'topicFields') return async () => ({ autonomy: 'ask', pinned: [], title: 'Garden' });
+        if (property === 'tell' && told !== undefined)
+          return async (ferret: string, line: string, sendId: string) => {
+            if (told.has(sendId)) return 'known';
+            told.set(sendId, { ferret, line });
+            return 'queued';
+          };
         const member = Reflect.get(target, property) as unknown;
         return typeof member === 'function' ? (member as (...args: unknown[]) => unknown).bind(target) : member;
       },
@@ -65,12 +75,12 @@ const through = (view: AsksApiV2): AsksApiV2 =>
   );
 
 /** A lead `f1` with its helper `h1`, and another lead `f2`, on a board that is on. */
-export const world = async () => {
+export const world = async (told?: Told) => {
   const time = { now: () => '2026-11-06T09:00:00.000Z' as Instant };
   const talk = fakeConversation({ now: () => time.now() });
   const base = await boot({
     store: new StubAsksV2Store(),
-    through,
+    through: view => through(view, told),
     uses: {
       conversation: talk,
       projects: {
@@ -160,6 +170,24 @@ export const world = async () => {
     });
     await base.host.settle();
   };
+  /** A ferret with the task the Board made for its owner's first message before 28 Dec 2026: none is made now, and those stand on real boards. */
+  const startedBefore = async (ferret: string, brief: string): Promise<string> => {
+    await started(ferret, { by: 'owner', brief });
+    const id = await wish(bornTitle(brief), brief, {
+      assignee: ferret,
+      ask: { text: brief, source: 'owner (first message)' },
+    });
+    okay(await send(`ferret:${ferret}`, `/${id}`, { action: 'focus' }));
+    const made = await get(id);
+    // As it was stored: nothing in its story but that it was made, and on no topic.
+    const { topic: _none, ...work } = (made as Stored).work;
+    await base.store.write(
+      id as never,
+      async current =>
+        ({ task: { ...(current as Stored), work, visibilitySource: 'default' } as never, result: undefined }) as never,
+    );
+    return id;
+  };
   /** Every task that is stored, whoever may see it. */
   const everything = async (): Promise<readonly Stored[]> => {
     const ids = ['F', 'C', 'B', 'I'].flatMap(kind => Array.from({ length: 40 }, (_, at) => `${kind}${String(at + 1)}`));
@@ -179,7 +207,23 @@ export const world = async () => {
   };
   return {
     ...base,
-    ...{ talk, send, get, flow, change, wish, own, triages, stage, answers, discovery, admits, started, everything },
+    ...{
+      talk,
+      send,
+      get,
+      flow,
+      change,
+      wish,
+      own,
+      triages,
+      stage,
+      answers,
+      discovery,
+      admits,
+      started,
+      startedBefore,
+      everything,
+    },
     ...{ heldBy, heard, view, done },
   };
 };

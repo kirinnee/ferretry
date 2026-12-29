@@ -6,12 +6,20 @@ import { implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
 import * as hostFacts from '../../../daemon/adapters/cgroups/host-facts.ts';
 import * as hostFs from '../../../daemon/adapters/host/fs.ts';
+import { ProcPaneProcesses } from '../../../daemon/adapters/cgroups/proc-pane-processes.ts';
 import { ProcCgroupPlacements } from '../../../daemon/adapters/cgroups/proc-placements.ts';
 import { RunnerCgroupPaneLedger } from '../../../daemon/adapters/cgroups/runner-pane-ledger.ts';
 import { SpawnCgroupCommands } from '../../../daemon/adapters/cgroups/spawn-cgroup-commands.ts';
 import { buildTerminals } from '../../../daemon/index.ts';
-import { CgroupLaunchPlanner, EnforcementRuntime, FleetMemoryWatcher } from '../../../daemon/lib/cgroups/index.ts';
+import {
+  agentScopeName,
+  CgroupLaunchPlanner,
+  EnforcementRuntime,
+  FleetMemoryWatcher,
+  PanePlacementGuard,
+} from '../../../daemon/lib/cgroups/index.ts';
 import { GIBIBYTE, LimitsViewSchema } from '../../../daemon/lib/protocol/limits.ts';
+import * as processesModule from '../../../daemon/processes.ts';
 import { TerminalsPort } from '../../../contract/index.ts';
 import manifest from '../../../manifest.ts';
 import { ALL_ON, fakeFerrets, fakeVault, FERRET, ScriptedTmux } from '../../support/daemon/half.ts';
@@ -103,6 +111,58 @@ it('should show a ferret only its own and its helper’s rows on GET /v1/cgroups
   expect(view.throttled.map(row => row.sessionId)).toEqual([FERRET, HELPER]);
   expect(view.killed.map(row => row.sessionId)).toEqual([FERRET, HELPER]);
   expect(response.body).not.toContain(OTHER);
+  await host.stop();
+});
+
+/** From the look after a start to the page: programs that could not follow their pane are a warning, and a ferret reads of its own only. */
+it('should warn on GET /v1/cgroups/config of programs that run outside their ferret’s limit', async () => {
+  const OTHER = 'f-other';
+  spyOn(ProcPaneProcesses.prototype, 'identity').mockImplementation(async pid => ({
+    ppid: 1,
+    start: String(pid),
+    comm: 'x',
+  }));
+  spyOn(PanePlacementGuard.prototype, 'check').mockImplementation(async ({ ferret }) => ({
+    kind: 'moved',
+    scope: `${ferret}-new.scope`,
+    left: {
+      line: 'stayed in the old group',
+      programs: ferret === OTHER ? [{ pid: 7, start: '7' }] : [5, 6].map(pid => ({ pid, start: String(pid) })),
+    },
+  }));
+  const build = spyOn(processesModule, 'buildProcesses');
+  const { host, asOwner } = await subject(
+    undefined,
+    'linux',
+    undefined,
+    undefined,
+    (caller, target) => caller === target,
+  );
+  const built = build.mock.results[0]?.value as ReturnType<typeof processesModule.buildProcesses> | undefined;
+  if (built === undefined) throw new Error('the processes were not built');
+  for (const ferret of [FERRET, OTHER])
+    expect(
+      await built.guardPane(ferret, 5000, [
+        'systemd-run',
+        '--user',
+        '--scope',
+        `--unit=${agentScopeName(ferret, 'n1')}`,
+        '--slice=ferret.slice',
+        '--',
+        'x',
+      ]),
+    ).toBe(`${ferret}-new.scope`);
+
+  const outside = async () =>
+    LimitsViewSchema.parse(JSON.parse((await host.request('GET', '/v1/cgroups/config')).body)).warnings.filter(line =>
+      line.includes('outside'),
+    );
+  const own = await outside();
+  asOwner();
+
+  expect(own).toHaveLength(1);
+  expect(own[0]).toStartWith('2 programs of ');
+  expect(await outside()).toHaveLength(2);
   await host.stop();
 });
 

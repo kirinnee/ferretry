@@ -1695,6 +1695,7 @@ flag	task supersede --json
 flag	task supersede --session
 flag	task supersede --words
 flag	task supersede -f
+flag	task triage --ask
 flag	task triage --assume
 flag	task triage --assume-blocking
 flag	task triage --discovery
@@ -1707,6 +1708,7 @@ flag	task triage --less-risk
 flag	task triage --loop
 flag	task triage --loop-said
 flag	task triage --loop-why
+flag	task triage --new
 flag	task triage --no
 flag	task triage --perf
 flag	task triage --perf-mode
@@ -2009,6 +2011,7 @@ route	DELETE /v1/git-accounts/:id/repositories/copy/:job
 route	DELETE /v1/git-accounts/gh-leaves/:ask
 route	DELETE /v1/git-accounts/merge-grants/:ferret
 route	DELETE /v1/hosts/:id
+route	DELETE /v1/kiro/sign-in
 route	DELETE /v1/layouts/:layoutId
 route	DELETE /v1/logins/changes/:changeId
 route	DELETE /v1/logins/sign-in/:flowId
@@ -2085,8 +2088,10 @@ route	GET /v1/agenda/open
 route	GET /v1/agendas
 route	GET /v1/agendas/:id
 route	GET /v1/agendas/:id/previous
+route	GET /v1/agendas/:id/talk
 route	GET /v1/antigravity/sign-in
 route	GET /v1/antigravity/usage
+route	GET /v1/archived-ferrets
 route	GET /v1/archived-sessions
 route	GET /v1/audit
 route	GET /v1/board
@@ -2108,6 +2113,7 @@ route	GET /v1/board/tasks/:taskId/design/comments
 route	GET /v1/board/tasks/:taskId/design/parts/:sha
 route	GET /v1/board/tasks/:taskId/history
 route	GET /v1/board/tasks/:taskId/spec
+route	GET /v1/board/tasks/:taskId/start
 route	GET /v1/board/topics/:ask
 route	GET /v1/board/work/decisions
 route	GET /v1/board/work/join/:taskId
@@ -2203,6 +2209,7 @@ route	GET /v1/ferrets/:ferretId/question
 route	GET /v1/ferrets/:ferretId/queue
 route	GET /v1/ferrets/:ferretId/references
 route	GET /v1/ferrets/:ferretId/relaunch-settings
+route	GET /v1/ferrets/:ferretId/requests
 route	GET /v1/ferrets/:ferretId/result
 route	GET /v1/ferrets/:ferretId/sends
 route	GET /v1/ferrets/:ferretId/sends/:sendId
@@ -2235,6 +2242,7 @@ route	GET /v1/git-accounts/:id/repositories/copy-state/:project
 route	GET /v1/git-accounts/:provider/device/:flowId
 route	GET /v1/git-accounts/gh-acts
 route	GET /v1/git-accounts/gh-leaves
+route	GET /v1/git-accounts/gh-program
 route	GET /v1/git-accounts/merge-consent/:project
 route	GET /v1/git-accounts/merge-grants
 route	GET /v1/git-accounts/project-keys
@@ -2245,6 +2253,8 @@ route	GET /v1/health
 route	GET /v1/hosts
 route	GET /v1/input-requests
 route	GET /v1/instructions/:part
+route	GET /v1/kiro/sign-in
+route	GET /v1/kiro/sign-in/look
 route	GET /v1/layouts
 route	GET /v1/layouts/current
 route	GET /v1/layouts/themes
@@ -2315,6 +2325,7 @@ route	GET /v1/pulls/:project/:repo/:number
 route	GET /v1/pulls/:project/:repo/:number/content
 route	GET /v1/pulls/:project/:repo/:number/ferrets
 route	GET /v1/pulls/:project/:repo/:number/files
+route	GET /v1/pulls/:project/:repo/:number/merge-box
 route	GET /v1/pulls/:project/:repo/:number/merge-state
 route	GET /v1/pulls/:project/:repo/:number/poster
 route	GET /v1/pulls/:project/:repo/:number/threads
@@ -2363,6 +2374,7 @@ route	GET /v1/renders/:id
 route	GET /v1/renders/:id/meta
 route	GET /v1/rendezvous/:daemonId/client
 route	GET /v1/requests
+route	GET /v1/requests/ends
 route	GET /v1/requests/rows
 route	GET /v1/restarts
 route	GET /v1/retention/due
@@ -2517,10 +2529,14 @@ route	POST /v1/agenda/notices
 route	POST /v1/agendas
 route	POST /v1/agendas/:id/answer
 route	POST /v1/agendas/:id/promote
+route	POST /v1/agendas/:id/show-button
 route	POST /v1/agent/config
 route	POST /v1/agent/tools
 route	POST /v1/antigravity/sign-in
 route	POST /v1/antigravity/sign-in/code
+route	POST /v1/archived-ferrets/deleting
+route	POST /v1/archived-ferrets/keep
+route	POST /v1/archived-ferrets/let-go
 route	POST /v1/board/cards
 route	POST /v1/board/cards/:cardId
 route	POST /v1/board/cards/:cardId/start
@@ -2546,6 +2562,7 @@ route	POST /v1/board/tasks/:taskId/supersede
 route	POST /v1/board/tasks/:taskId/triage
 route	POST /v1/board/tasks/:taskId/unknown
 route	POST /v1/board/topics/:ask/move
+route	POST /v1/board/triage
 route	POST /v1/browser/identities/:identity/stop
 route	POST /v1/browser/login
 route	POST /v1/browser/proxy/test
@@ -2642,6 +2659,7 @@ route	POST /v1/ferrets/:ferretId/unpin
 route	POST /v1/ferrets/:ferretId/waited
 route	POST /v1/ferrets/:id/runtime
 route	POST /v1/ferrets/auto-preview
+route	POST /v1/ferrets/hook-ask
 route	POST /v1/ferrets/hook-event
 route	POST /v1/gc
 route	POST /v1/git-accounts/:id/backup/restore
@@ -2652,11 +2670,13 @@ route	POST /v1/git-accounts/:id/repositories/refresh
 route	POST /v1/git-accounts/:id/repositories/search
 route	POST /v1/git-accounts/:provider/device
 route	POST /v1/git-accounts/:provider/token
+route	POST /v1/git-accounts/gh-program
 route	POST /v1/git-accounts/gh/run
 route	POST /v1/git-accounts/ssh/ask
 route	POST /v1/git-accounts/ssh/check
 route	POST /v1/git-accounts/ssh/pushed
 route	POST /v1/hosts/local
+route	POST /v1/kiro/sign-in
 route	POST /v1/layouts
 route	POST /v1/layouts/reset
 route	POST /v1/lessons/proposals/:id
@@ -2836,6 +2856,7 @@ route	POST /v1/speedups/:provider/test
 route	POST /v1/ssh-grants/:ask/answer
 route	POST /v1/ssh-plan
 route	POST /v1/step-up
+route	POST /v1/step-up/minute
 route	POST /v1/step-up/options
 route	POST /v1/stt/enhance
 route	POST /v1/system/open-url
@@ -2906,6 +2927,7 @@ route	PUT /v1/ferrets/:ferretId/agenda/:id
 route	PUT /v1/ferrets/:ferretId/fs/file
 route	PUT /v1/git-accounts/:id/backup/:owner
 route	PUT /v1/git-accounts/merge-grants/:ferret
+route	PUT /v1/kiro/sign-in/use
 route	PUT /v1/layouts/current
 route	PUT /v1/layouts/theme
 route	PUT /v1/lessons/global

@@ -4,7 +4,7 @@ import type { BrowserCapture } from '../../../daemon/worker/capture/index.ts';
 import { Screencasts } from '../../../daemon/worker/screencasts.ts';
 
 /** A tab whose first-frame scan can be held open, and whose Chrome session counts its listeners. */
-function rig(options: { refuseStart?: boolean; refuseLastFrameOption?: boolean } = {}) {
+function rig(options: { refuseStart?: boolean; refuseLastFrameOption?: boolean; scale?: number } = {}) {
   const tab = { closed: false, broken: false, instant: false, shown: false, resizes: 0 };
   const clock = { now: 0 };
   const sent: string[] = [];
@@ -37,6 +37,7 @@ function rig(options: { refuseStart?: boolean; refuseLastFrameOption?: boolean }
       if (!tab.shown) throw new Error('withheld');
       return data;
     },
+    sharpFrame: async () => 'crisp',
     paintsOwnPixels: () => false,
     framesEnded: (page: Page) => void ended.push(page),
   } as unknown as BrowserCapture;
@@ -55,7 +56,7 @@ function rig(options: { refuseStart?: boolean; refuseLastFrameOption?: boolean }
     capture,
     id: () => 'page-1',
     session: async () => session,
-    viewport: () => ({ width: 390, height: 700 }),
+    viewport: () => ({ width: 390, height: 700, ...(options.scale === undefined ? {} : { scale: options.scale }) }),
     applyViewport: async () => {
       tab.resizes += 1;
       if (tab.broken) throw new Error('the page cannot be resized');
@@ -220,7 +221,7 @@ describe('Screencasts — the pace Chrome is held to', () => {
   it('holds the acknowledgement of a frame until the pace is due, and lets it go then', async () => {
     const r = rig();
     await r.watch();
-    r.casts.setPace('page-1', 200);
+    r.casts.setPace('page-1', 200, false);
     await r.frame(1);
     await r.frame(2);
     expect(r.acks()).toBe(1);
@@ -232,19 +233,36 @@ describe('Screencasts — the pace Chrome is held to', () => {
   it('lets what waits go at once when the pace is taken back, and says nothing for a page it does not cast', async () => {
     const r = rig();
     await r.watch();
-    r.casts.setPace('page-1', 5_000);
+    r.casts.setPace('page-1', 5_000, false);
     await r.frame(1);
     await r.frame(2);
     expect(r.acks()).toBe(1);
-    r.casts.setPace('page-1', 0);
+    r.casts.setPace('page-1', 0, false);
     expect(r.acks()).toBe(2);
-    expect(() => r.casts.setPace('nobody', 200)).not.toThrow();
+    expect(() => r.casts.setPace('nobody', 200, false)).not.toThrow();
+  });
+
+  it('sends a page in motion crisp once the daemon says so, and as Chrome draws it again when it takes that back or the last viewer left', async () => {
+    const r = rig({ scale: 2 });
+    r.tab.shown = true;
+    await r.watch();
+    await r.picture('soft-1', 1);
+    r.casts.setPace('page-1', 66, true);
+    await r.picture('soft-2', 2);
+    expect(r.pictures()).toEqual(['soft-1', 'crisp']);
+    await r.casts.stop('page-1');
+    await r.watch();
+    await r.picture('soft-3', 3);
+    r.casts.setPace('page-1', 66, true);
+    r.casts.setPace('page-1', 66, false);
+    await r.picture('soft-4', 4);
+    expect(r.pictures()).toEqual(['soft-1', 'crisp', 'soft-3', 'soft-4']);
   });
 
   it('keeps the pace through a restart of the cast, a resize or a viewer that joins, and releases what waited under the old cast', async () => {
     const r = rig();
     await r.watch();
-    r.casts.setPace('page-1', 5_000);
+    r.casts.setPace('page-1', 5_000, false);
     await r.frame(1);
     await r.frame(2);
     expect(r.acks()).toBe(1);
@@ -260,7 +278,7 @@ describe('Screencasts — the pace Chrome is held to', () => {
   it('forgets the pace and what waits when the last viewer leaves, so the next cast of the page starts unpaced', async () => {
     const r = rig();
     await r.watch();
-    r.casts.setPace('page-1', 5_000);
+    r.casts.setPace('page-1', 5_000, false);
     await r.frame(1);
     await r.frame(2);
     // Chrome is never left holding a frame: what waited is acknowledged as the cast ends

@@ -27,10 +27,11 @@ describe('board manifest', () => {
     const byKey = new Map<string, Record<string, unknown>>(
       manifest.actions.routes.map(route => [route.key, route as unknown as Record<string, unknown>] as const),
     );
-    // The Work routes (triage, stage) are new in 5.0: no old client ever called them, so they have no former path.
+    // The Work routes (triage, stage) are new in 5.0: no old client ever called them, so they have no former path. Nor has the read of a start.
     const taskKeys = [...byKey.keys()].filter(
       key =>
         key.includes('/v1/board/tasks') &&
+        key !== 'GET /v1/board/tasks/:taskId/start' &&
         !/\/(triage|answer|unknown|stage|spec|spec\/approve|supersede|hold|design|design\/.+)$/u.test(key),
     );
     expect(taskKeys).toHaveLength(6);
@@ -104,7 +105,7 @@ describe('board manifest', () => {
       expect(person.has(key)).toBe(true);
     expect([...person].filter(key => key.includes('/plans'))).toEqual([]);
   });
-  test('it takes start.decide, sitrep.lines, turn.ended, ferret.started (D2 #12), ferret.done (a ferret’s signal done) and Conversation’s search.sources and reference.catalog (&), Ferrets’ ferret.changed (a ferret’s archive archives its steps) and session.archive-keeps, Asks’ agenda.context (board) and topic.activity (board), Ferrets’ launch.parts (the compaction lines), uses Conversation and Usage, and offers card.moving, board.round-roles and board.work-dispatch', () => {
+  test('it takes start.decide, sitrep.lines, turn.ended, ferret.started (D2 #12), ferret.done (a ferret’s signal done) and Conversation’s search.sources and reference.catalog (&), Ferrets’ ferret.changed (a ferret’s archive archives its steps) session.archive-keeps and ferret.work-rule (what it hears beside a message and before a commit), Asks’ agenda.context (board) and topic.activity (board), Ferrets’ launch.parts (the compaction lines), uses Conversation and Usage, and offers card.moving, board.round-roles and board.work-dispatch', () => {
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
       'start.decide',
       'sitrep.lines',
@@ -115,6 +116,7 @@ describe('board manifest', () => {
       'search.sources',
       'reference.catalog',
       'session.archive-keeps',
+      'ferret.work-rule',
       'agenda.context',
       'topic.activity',
       'launch.parts',
@@ -126,7 +128,11 @@ describe('board manifest', () => {
       'board.work-dispatch',
       'board.loop-now',
     ]);
-    expect(Object.keys(manifest.uses ?? {})).toEqual(['projects', 'conversation', 'usage']);
+    expect(Object.keys(manifest.uses ?? {})).toEqual(['projects', 'conversation', 'usage', 'runtimes']);
+  });
+  test('a wish made and triaged in one step is audited as any act on a task', () => {
+    const audit = manifest.actions.routes.find(route => route.key === 'POST /v1/board/triage')?.audit;
+    expect(audit !== undefined && 'record' in audit && String(audit.record)).toBe('task.acted');
   });
   test('state files are the cards database, the boards, since when they are on by default, the sweep, the lines for stopped ferrets, the answers cursor, the review marks, the loop answers, the watch, the planning skill and the designs, all format 1', () => {
     expect(manifest.data.state.map(file => [file.path, file.format])).toEqual([

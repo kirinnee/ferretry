@@ -8,10 +8,10 @@
  * changes the machine ends in a `ChangeApplyPanel`, so a caller that may not change it is told why before it clicks.
  */
 
-import { Loading } from '@ferretry/app/ui';
+import { Loading, WaitsForYourOk } from '@ferretry/app/ui';
 import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useContext } from 'react';
 import {
   keyRefused,
   LOGIN_METER_SLOT,
@@ -56,7 +56,7 @@ import {
   RemoveZone,
   SignOutZone,
 } from './login-changes-panels.tsx';
-import { type LoginChanges, useLoginChanges } from '../lib/login-changes.ts';
+import { LoginAnswers, type LoginChanges, useLoginChanges } from '../lib/login-changes.ts';
 import { LocalModelsPanel } from './local-models-panel.tsx';
 import { environmentChip, LoginEnvironmentSection } from './login-environment.tsx';
 import { MissingKeyForms } from './missing-key-form.tsx';
@@ -696,9 +696,17 @@ export interface SignInsTabProps {
 
 /** The tab, in the container its columns are measured against (the Settings panel's width, never the window's). */
 export function SignInsTab(props: SignInsTabProps) {
+  const [answers, setAnswers] = useState(0);
   return (
     <div className="fy-lg">
-      <SignInsBody {...props} />
+      <WaitsForYourOk
+        daemon={daemonOfClient(props.client)}
+        file="logins/"
+        onAnswered={() => setAnswers(count => count + 1)}
+      />
+      <LoginAnswers.Provider value={answers}>
+        <SignInsBody {...props} />
+      </LoginAnswers.Provider>
     </div>
   );
 }
@@ -707,6 +715,11 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
   // The logins whose page, or a box of whose card, is open now: a background read never takes one of them away.
   const holding = useRef<ReadonlySet<string>>(new Set());
   const [state, reload, settle] = useLoginReads(client, holding);
+  // What waited was answered in the Requests window: the logins are read again.
+  const answers = useContext(LoginAnswers);
+  useEffect(() => {
+    if (answers > 0) void reload();
+  }, [answers, reload]);
   const [adding, setAdding] = useState(false);
   // The page the address names, and the way the tab opens one: a link from another tab (Runtimes'
   // "Add a new login in Sign-ins", a runtime's login that needs sign-in) lands on the login's page.

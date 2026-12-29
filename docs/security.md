@@ -17,6 +17,8 @@ The detailed contracts live elsewhere. This page links to them and does not repl
   middle can't read it.
 - **You unlock each machine once with your passkey** (Face ID, Touch ID or a PIN). Until you do, the
   machine refuses everything. After it, you have full access for **8 hours** by default.
+- **One passkey covers the next minute.** After you use your passkey, nothing else asks for it for the next minute on this device (you can make it 0, 5 or 15). Each new passkey starts the minute again.
+- **Some things always ask**: adding a device or giving it more, a secret shown or copied, a passkey added or removed, making the minute longer or the unlock off, a standing sign-in rule, and the two files that say who may do what and how strong a yes must be (`gate.yaml`, `accounts.yaml`).
 - **Adding a device always asks for your passkey again**, even while unlocked.
 - **A public registry can be read by anyone.** Making it public always asks for a fresh passkey — from a device that just proved it; the host's own admin token and a ferret are refused, so it is done from the app. Guests read only that registry, code plugins stay members only, and turning it off ends live guest sessions. Copies already taken stay.
 - **Loosening any security setting only works at the machine**, with the `fy` command.
@@ -296,6 +298,10 @@ Said plainly, because "zero trust" sounds like more than it is:
   login's short name ("Claude · work") stands in its place; the owner at the computer and a device holding `fleet.configure` are told
   it. This keeps it out of chats and away from the model makers. It is **no lock**: the harness writes the address into its own files,
   and a program running as the same user can read it there.
+- **A folder you allowed in direnv.** In the mode in which nothing asks, a Claude ferret's commands load such a folder by themselves, as your
+  own terminal does: every ferret there runs that file and gets what it sets, keys included. A file it reads can change without a new yes,
+  by a ferret too. Ferretry refuses a ferret's `direnv allow`, but that stops accidents, not intent: a program running as you can say that yes
+  itself ([project tools](project-tools.md)).
 - **Anything inside an unlock.** While a machine is unlocked for a device, that device — and any code
   running in the app on it — has full access there, with no more prompts, until the unlock ends. Closing
   the page does **not** end it. Only adding a device still asks. This is the price of "unlock once".

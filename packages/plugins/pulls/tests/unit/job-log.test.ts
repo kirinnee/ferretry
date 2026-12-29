@@ -12,7 +12,8 @@ import { T0, at, ghJob, ghStep } from '../fixtures/fake-github/ci.ts';
 
 const PROJECT = '11111111-1111-4111-8111-111111111111';
 const ESC = String.fromCharCode(27);
-const stamp = (sec: number, text: string) => `${at(sec).replace('Z', '.1234567Z')} ${text}`;
+/** A line at a second and a fraction of it: GitHub gives a step's start in whole seconds, and a line in fractions of one. */
+const stamp = (sec: number, text: string, fraction = '1234567') => `${at(sec).replace('Z', `.${fraction}Z`)} ${text}`;
 
 const STEPS = [
   { name: 'Set up job', number: 1, status: 'completed', conclusion: 'success', startedAt: at(0), completedAt: at(2) },
@@ -33,8 +34,9 @@ const LOG = [
   stamp(2, '##[endgroup]'),
   stamp(5, `${ESC}[31mFAIL${ESC}[0m math.test.ts`),
   '    expected 2 got 3',
-  stamp(8, '##[error]Process completed with exit code 1.'),
-  stamp(9, 'Cleaning up'),
+  // The step after it "starts" in the same second as the reason is written.
+  stamp(9, '##[error]Process completed with exit code 1.', '0500000'),
+  stamp(9, 'Cleaning up orphan processes', '0600000'),
 ].join('\n');
 
 describe('stripAnsi', () => {
@@ -55,7 +57,144 @@ describe('splitJobLog', () => {
     expect(steps[1]?.text).toBe(
       'bun test\nFAIL math.test.ts\n    expected 2 got 3\n##[error]Process completed with exit code 1.',
     );
-    expect(steps[2]?.text).toBe('Cleaning up');
+    expect(steps[2]?.text).toBe('Cleaning up orphan processes');
+    // A part of one step says one number.
+    expect(steps.some(step => 'numbers' in step)).toBe(false);
+  });
+
+  const step = (number: number, name: string, start: number, conclusion = 'success') => ({
+    name,
+    number,
+    status: 'completed',
+    conclusion,
+    startedAt: at(start),
+    completedAt: at(start + 1),
+  });
+  const cut = (lines: readonly string[], steps: readonly ReturnType<typeof step>[]) =>
+    splitJobLog(
+      lines.join('\n'),
+      steps,
+      steps.some(each => each.conclusion === 'failure'),
+    ).map(part => [part.number, part.failed, part.text]);
+
+  test('a failed step keeps its reason, written in the second the next step starts in, and the next keeps its first line', () => {
+    for (const [begin, shown] of [
+      ['##[group]Run upload the pictures', '▸ Run upload the pictures'],
+      ['Prepare all required actions', 'Prepare all required actions'],
+      ['Post job cleanup.', 'Post job cleanup.'],
+      ['Cleaning up orphan processes', 'Cleaning up orphan processes'],
+    ] as const)
+      expect(
+        cut(
+          [
+            stamp(0, '##[group]Run water the beds'),
+            // A run inside the action, in that very second, is no new step: the error comes behind it.
+            stamp(4, '##[group]Run open the tap', '0500000'),
+            stamp(4, 'bed 9: no water', '1000000'),
+            '    a line without a time',
+            stamp(4, '##[error]The pump gave up.', '1100000'),
+            stamp(4, '##[error]Process completed with exit code 1.', '1200000'),
+            stamp(4, 'a last word', '1300000'),
+            stamp(4, begin, '3000000'),
+            stamp(5, 'its own line'),
+          ],
+          [step(1, 'Water the beds', 0, 'failure'), step(2, 'Then', 4)],
+        ),
+      ).toEqual([
+        [
+          1,
+          true,
+          '▸ Run water the beds\n▸ Run open the tap\nbed 9: no water\n    a line without a time\n##[error]The pump gave up.\n##[error]Process completed with exit code 1.\na last word',
+        ],
+        [2, false, `${shown}\nits own line`],
+      ]);
+  });
+
+  test('two failed steps one behind the other: each keeps its own reason; the last step loses nothing', () => {
+    expect(
+      cut(
+        [
+          stamp(0, '##[group]Run one'),
+          stamp(3, '##[error]one broke', '1000000'),
+          stamp(3, '##[group]Run two', '2000000'),
+          stamp(3, '##[error]two broke', '9000000'),
+        ],
+        [step(1, 'One', 0, 'failure'), step(2, 'Two', 3, 'failure')],
+      ),
+    ).toEqual([
+      [1, true, '▸ Run one\n##[error]one broke'],
+      [2, true, '▸ Run two\n##[error]two broke'],
+    ]);
+  });
+
+  test('a step that passed keeps its last lines and its own "##[error]", and a skipped one takes no line', () => {
+    expect(
+      cut(
+        [
+          stamp(0, '##[group]Run one'),
+          stamp(2, '##[error]only said, not meant', '1000000'),
+          stamp(2, 'one is done', '2000000'),
+          stamp(3, '##[group]Run three', '0100000'),
+          stamp(3, '##[error]three says it too', '5000000'),
+          stamp(5, 'three is done', '1000000'),
+          stamp(5, 'Post job cleanup.', '2000000'),
+        ],
+        [step(1, 'One', 0), step(2, 'Two', 2, 'skipped'), step(3, 'Three', 3), step(4, 'Post one', 5)],
+      ),
+    ).toEqual([
+      [1, false, '▸ Run one\n##[error]only said, not meant\none is done'],
+      [3, false, '▸ Run three\n##[error]three says it too\nthree is done'],
+      [4, false, 'Post job cleanup.'],
+    ]);
+  });
+
+  test('a step whose first line comes a second later leaves that whole second to the one before', () => {
+    expect(
+      cut(
+        [
+          stamp(0, '##[group]Run one'),
+          stamp(4, 'one is done', '9000000'),
+          stamp(5, '##[group]Run two', '0100000'),
+          stamp(5, 'two is done', '5000000'),
+        ],
+        [step(1, 'One', 0), step(2, 'Two', 4)],
+      ),
+    ).toEqual([
+      [1, false, '▸ Run one\none is done'],
+      [2, false, '▸ Run two\ntwo is done'],
+    ]);
+  });
+
+  test('where no line says that a step begins, only the reason of a failed one is moved', () => {
+    const lines = [
+      stamp(0, 'one'),
+      stamp(4, '##[error]one broke', '1000000'),
+      stamp(4, '##[error]exit code 1', '1500000'),
+      stamp(4, 'two', '2000000'),
+      stamp(7, 'two is done'),
+      // Far behind the second: a beginning inside the step, not its own.
+      stamp(8, '##[group]Run inside two'),
+    ];
+    expect(cut(lines, [step(1, 'One', 0, 'failure'), step(2, 'Two', 4)])).toEqual([
+      [1, true, 'one\n##[error]one broke\n##[error]exit code 1'],
+      [2, false, 'two\ntwo is done\n▸ Run inside two'],
+    ]);
+    expect(cut(lines, [step(1, 'One', 0), step(2, 'Two', 4)])).toEqual([
+      [1, false, 'one'],
+      [2, false, '##[error]one broke\n##[error]exit code 1\ntwo\ntwo is done\n▸ Run inside two'],
+    ]);
+  });
+
+  test('a start given to the fraction is taken at its word', () => {
+    expect(
+      cut(
+        [stamp(0, 'one'), stamp(4, 'two', '6000000'), stamp(4, 'Post job cleanup.', '7000000')],
+        [step(1, 'One', 0), step(2, 'Two', 4.5)],
+      ),
+    ).toEqual([
+      [1, false, 'one'],
+      [2, false, 'two\nPost job cleanup.'],
+    ]);
   });
 
   test('without step times it falls back to the ##[group] sections and marks the one with an error', () => {
@@ -85,7 +224,8 @@ describe('splitJobLog', () => {
     ].join('\n');
     const split = splitJobLog(grouped, both, true);
     expect(split).toHaveLength(1);
-    expect(split[0]).toMatchObject({ number: 1, name: 'Lint + Cleanup', failed: true });
+    expect(split[0]).toMatchObject({ number: 1, numbers: [1, 2], name: 'Lint + Cleanup', failed: true });
+    expect(CiJobLogSchema.shape.steps.safeParse(split).success).toBe(true);
     expect(split[0]?.text).toContain('lint broke');
     expect(split[0]?.text).toContain('cleaned');
     // One group per step in order gives no more evidence: still one part.
@@ -117,6 +257,8 @@ describe('splitJobLog', () => {
       true,
     );
     expect(three[0]?.name).toBe('B + A + C + 1 more');
+    // Every step it belongs to is told by its number, in the order they ran, also the ones the name leaves out.
+    expect([three[0]?.number, three[0]?.numbers]).toEqual([2, [1, 2, 3, 4]]);
     expect(three[0]?.failed).toBe(true);
   });
 

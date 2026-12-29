@@ -127,9 +127,15 @@ export interface BrowserAutomation extends BrowserInputFieldsPort, BrowserCopyPo
   /**
    * The time between pictures one viewer of a page's stream wishes its cast to keep (33 to 200 ms). The page's cast keeps the quickest wish of
    * its viewers, changed at most once a second; a viewer that never says is counted at the ordinary 15 a second. A driver that cannot pace its
-   * cast leaves this out.
+   * cast leaves this out. `crisp`: this viewer wishes every picture at the full pixels of its screen, also while the page moves; the cast does so
+   * only when EVERY viewer wishes it, so nobody is sent the larger pictures for somebody else.
    */
-  setScreencastPace?(pageId: string, listener: (frame: BrowserScreencastFrame) => void, castMs: number): void;
+  setScreencastPace?(
+    pageId: string,
+    listener: (frame: BrowserScreencastFrame) => void,
+    castMs: number,
+    crisp: boolean,
+  ): void;
   dispatchInput(pageId: string, input: BrowserInputEvent): Promise<void>;
   close(): Promise<void>;
 }

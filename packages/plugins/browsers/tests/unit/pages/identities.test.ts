@@ -548,19 +548,19 @@ describe('identity browsers — one Chrome per identity behind the one surface',
     const viewer = { id: attachment.viewerId, caller: 'admin' };
 
     // Act — its wish; another caller's; another session's; a screen nobody holds
-    pages.setViewerPace('s1', viewer, 34);
-    pages.setViewerPace('s1', { ...viewer, caller: 'other' }, 200);
-    pages.setViewerPace('s2', viewer, 200);
-    pages.setViewerPace('s1', { id: 'nobody', caller: 'admin' }, 200);
+    pages.setViewerPace('s1', viewer, 34, true);
+    pages.setViewerPace('s1', { ...viewer, caller: 'other' }, 200, false);
+    pages.setViewerPace('s2', viewer, 200, false);
+    pages.setViewerPace('s1', { id: 'nobody', caller: 'admin' }, 200, false);
 
     // Assert — only the page it is on heard it, once
-    should(tabsOf('agent').paces).deepEqual([{ pageId: home.id, castMs: 34 }]);
+    should(tabsOf('agent').paces).deepEqual([{ pageId: home.id, castMs: 34, crisp: true }]);
 
     // Act — it moves to the other identity's Chrome
     await pages.act('s1', { action: 'activate-page', pageId: work.id }, { viewer });
 
     // Assert — the page it moved to hears the same wish
-    should(tabsOf('work').paces).deepEqual([{ pageId: work.id, castMs: 34 }]);
+    should(tabsOf('work').paces).deepEqual([{ pageId: work.id, castMs: 34, crisp: true }]);
     attachment.detach();
   });
 
@@ -577,14 +577,14 @@ describe('identity browsers — one Chrome per identity behind the one surface',
     );
     const viewer = { id: attachment.viewerId, caller: 'admin' };
     await pages.act('s1', { action: 'activate-page', pageId: first.id }, { viewer });
-    pages.setViewerPace('s1', viewer, 34);
+    pages.setViewerPace('s1', viewer, 34, true);
     const before = tabsOf('agent').paces.length;
 
     // Act — it moves to the other page of the same Chrome
     await pages.act('s1', { action: 'activate-page', pageId: second.id }, { viewer });
 
     // Assert — the page it moved to hears the same wish, once, and not the one it left
-    should(tabsOf('agent').paces.slice(before)).deepEqual([{ pageId: second.id, castMs: 34 }]);
+    should(tabsOf('agent').paces.slice(before)).deepEqual([{ pageId: second.id, castMs: 34, crisp: true }]);
     attachment.detach();
   });
 
@@ -601,7 +601,7 @@ describe('identity browsers — one Chrome per identity behind the one surface',
 
     // Act
     await pages.closeIdentity('agent');
-    pages.setViewerPace('s1', { id: attachment.viewerId, caller: 'admin' }, 34);
+    pages.setViewerPace('s1', { id: attachment.viewerId, caller: 'admin' }, 34, false);
 
     // Assert
     should(tabsOf('agent').paces).deepEqual([]);

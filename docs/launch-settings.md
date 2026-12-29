@@ -9,7 +9,7 @@ when a ferret is created).
 
 | Setting                                                           | Why it is live                                                                                   |
 | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Model and effort switched from Info › Change, `/model`, `/effort` | sent to the running CLI; the daemon records what the CLI then reports                            |
+| Model and effort switched from Info › Change, `/model`, `/effort` | sent to the running CLI; a pick in Ferretry is written for its next restart at once              |
 | Fast mode, from the ⚡ switch or `/fast`                          | sent to the running CLI and confirmed by what it reports ([fast-mode.md](fast-mode.md))          |
 | What other devices may do (grants, operator password)             | the daemon decides every request with the document as it is now ([grants.md](grants.md))         |
 | What agents may control (terminals, browsers, files, …)           | the daemon asks the policy on every agent call ([agent-tools.md](agent-tools.md))                |
@@ -201,7 +201,18 @@ withheld template or a failed read starts the ferret as a plain login (said in t
 the wrapper also hands Codex (a declared GAP).
 
 A restart **keeps the conversation, the model, the effort and fast mode** the ferret is on — including a model the
-owner switched to with `/model` — unless the person restarting it picks another.
+owner switched to with `/model`, and an effort typed by hand where the harness names it (below) — unless the person
+restarting it picks another.
+
+**The effort.** It is given to Claude Code as `--effort` on the command line: Claude Code does not read the `effortLevel` of the
+home's own `settings.json` (measured). In this order: the newest effort picked in Ferretry (at the start, or changed on the running
+ferret in the app or with `fy ferret effort`), else the `effortLevel` of the person's own Claude settings, else no flag, which leaves
+the model's default. A level set by hand in a Claude ferret's terminal (`/effort`, typed or taken from its list) counts as picked: it is
+read from the line Claude Code answers the command with, never from the level of an answer, which a skill can name for its own turn.
+`/effort auto` gives the pick up. **GAP:** one set by hand in another agent's terminal lasts until its next restart; change it in the
+app to keep it.
+
+A model picked for a running ferret drops a level picked before that the new model does not take.
 
 ### The conversation
 
@@ -749,8 +760,33 @@ between event sweeps), under the same `events` switches in `warden.yaml`: `turn-
 ferret" is "sweep now".
 
 The report hooks are in the `fixed-layer` fingerprint, so a ferret launched before them keeps the old ones until Restart CLI; the fixed layer is Ferretry’s own and never marks a ferret **Restart needed** (`outdatedReasons` in `launch-basis.ts`).
-Declared gaps: no `toolUseId` (Claude's `Notification` hook carries none, and `PermissionRequest` and `UserPromptSubmit`
-are not used yet), nothing is stored, and the Warden's detectors do not yet read the report as proof (it only brings the
+
+Both harnesses also ask `POST /v1/ferrets/hook-ask` on that socket, with the same credential. At `UserPromptSubmit`, a
+second command sends only `{"event":"prompt"}` and adds the daemon's reminder to the model's context, separately from
+the person's words. It drains the prompt without sending it. A `PreToolUse` hook on `Bash` (also Codex's hook name for
+its shell tools) looks locally at **only `tool_input.command`**. For `git commit`, `git push` or `gh pr create` in command
+position, it sends only `{"event":"hand-over"}`; the daemon can refuse it until the task is triaged. Reading commands,
+other Git operations, amend, dry runs, tag-only pushes, deletion pushes, quoted arguments, here-document bodies and
+`fy` arguments ask nothing. No prompt, command, branch or folder is sent or saved by these hooks.
+
+Each ask has a 1 s connection limit and 2 s total limit. A missing credential or home says nothing. Missing `curl`, a
+daemon that is away or late, or a non-200 answer leaves the prompt unchanged. A hand-over goes through with this
+message, at most once per session (an empty `task-hook-away` marker in the ferret's own session folder remembers it and
+is removed with that folder by the existing ferret cleanup):
+“Ferretry did not answer, so this went through without a look at its task.” A Claude background job asks nothing.
+Only the daemon's written no stops a command. The ask runs in an inner part and the hook itself always ends with 0: a harness reads exit 2 as
+“blocked”, and 2 is also what a shell ends with at text it cannot read. So a `sed`, `git` or `curl` that fails lets the command go. The look stands in
+a function, not inside `$( )`, for bash 3.2 (a Mac's `sh`) cannot read a `case` there.
+Existing hooks keep their order and results. Ferrets already running keep their launch's hooks until their next start;
+this fixed-layer change never adds **Restart needed**.
+
+A commit continuing a merge, cherry-pick, revert or rebase also goes through: the local look checks Git's state folder,
+including a plain `-C` or `cd` before the commit. If it cannot establish that folder, it allows the command. This is a
+reminder at recognised hand-overs, not a shell interpreter: aliases, scripts, `sh -c "git commit"`, and unrecognised
+runners or Git directory overrides can pass without asking. The two harnesses use one shared shell text in
+`packages/core/ferrets/contract/task-hook.ts`.
+Declared gaps: no `toolUseId` in a state report (Claude's `Notification` hook carries none), no state-report payload is
+stored, and the Warden's detectors do not yet read the report as proof (it only brings the
 sweep forward). **Codex sends `turn-done`, `waiting-permission` and both compaction kinds** from four hooks that
 Ferretry approves in the launch command, on Codex 0.170 or newer once that executable has passed a check, so not in a
 launch in the daemon's first seconds or the first one after a Codex update ([harness-dialogs.md](harness-dialogs.md)); it has no idle hook. The route,

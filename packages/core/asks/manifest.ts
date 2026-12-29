@@ -111,6 +111,7 @@ export default definePlugin({
       route('GET /v1/agendas', read),
       route('GET /v1/agendas/:id', read),
       route('GET /v1/agendas/:id/previous', read),
+      route('GET /v1/agendas/:id/talk', read),
       route('PUT /v1/agendas/:id', {
         ...read,
         capability: ANSWER_RIGHT,
@@ -132,10 +133,18 @@ export default definePlugin({
       route('GET /v1/requests', read),
       // The Requests page's list: the owner's Requests, open and lately ended, each once (the core's own, so it works with the Agenda off).
       route('GET /v1/requests/rows', read),
+      route('GET /v1/ferrets/:ferretId/requests', read),
+      route('GET /v1/requests/ends', read),
       // What waits on the owner on an agenda object, whole: the core's own views draw it while Agenda is off (the owner's; a ferret reads only the title and the task of what was asked about its own tasks).
       route('GET /v1/questions', read),
       route('POST /v1/agendas/:id/promote', {
         ...read,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
+      }),
+      // The button of an act that rests while its ferret reads what the person wrote on the item (`contract/v2/hung.ts`).
+      route('POST /v1/agendas/:id/show-button', {
+        ...read,
+        capability: ANSWER_RIGHT,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
       }),
       route('POST /v1/requests/:id/end', {

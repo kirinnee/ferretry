@@ -214,6 +214,24 @@ describe('the Agenda screen', () => {
     expect(closed).toEqual(['closed']);
   });
 
+  it('an answer pressed on the item that ?ask= opens leads to the next one of that ferret, and with none left to the list', async () => {
+    const w = askWorld({ '': page([row(1, { from: 'ferret-1' }), row(2, { from: 'ferret-1' })]) });
+    w.daemon.asks.A1 = full(1, { from: 'ferret-1', type: 'choice', options: [{ label: 'Blue' }] });
+    const table = tableOf(w, DAEMON);
+    goTo('/d/x/agenda?ask=A1');
+    const Screen = createAgendaScreen(table.runtime);
+    const root = await draw(<Screen {...screenProps()} />);
+    await click(root, { text: 'Blue' });
+    expect(here()).toContain('A2');
+    await mounted?.unmount();
+    const last = askWorld({ '': page([row(1, { from: 'ferret-1' }), row(2, { from: 'ferret-2' })]) });
+    last.daemon.asks.A1 = w.daemon.asks.A1;
+    goTo('/d/x/agenda?ask=A1');
+    const Last = createAgendaScreen(tableOf(last, DAEMON).runtime);
+    await click(await draw(<Last {...screenProps()} />), { text: 'Blue' });
+    expect(here()).toBe(`/d/${DAEMON}/agenda`);
+  });
+
   it('draws the list for a malformed ?ask=', async () => {
     const table = tableOf(world(), DAEMON);
     goTo('/d/x/agenda?ask=not-an-ask');

@@ -529,7 +529,7 @@ test('the machine’s own Kiro sign-in starts and resumes through the real Ferre
       .resume(id, undefined, { origin: PERSON_ORIGIN, replaceLiveTerminal: true });
     expect(refused).toMatchObject({
       ok: false,
-      error: { reason: expect.stringContaining('not signed in on this machine') },
+      error: { reason: expect.stringContaining('not signed in on this computer') },
     });
     expect(await runner.paneOf(id)).toBe(live);
     expect(await runner.alive(live, id)).toBe(true);
@@ -539,7 +539,7 @@ test('the machine’s own Kiro sign-in starts and resumes through the real Ferre
       body: { runtime: 'kiro-host', folder: '/work/project', mode: 'interactive', name: 'Fern-two' },
     });
     expect(again.status, again.body).not.toBe(201);
-    expect(again.body).toContain('not signed in on this machine');
+    expect(again.body).toContain('not signed in on this computer');
     expect(runner.starts).toBe(2);
     // The fake itself agrees: with no sign-in it prints the login question and exits, which is what the launch never reaches.
     const out = await runLaunch(first, world);

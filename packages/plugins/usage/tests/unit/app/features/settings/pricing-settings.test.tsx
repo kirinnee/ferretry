@@ -369,6 +369,11 @@ describe('PricingSettings', () => {
     expect(marked(renderer, 'data-pricing-field', 'verifiedAt')[0]?.props.placeholder).toBe('Now');
     expect(marked(renderer, 'data-pricing-field', 'validFrom')).toHaveLength(0);
     expect(text(renderer)).not.toContain('Ferrets that began earlier');
+    // What "Always" means for the days gone by, and only beside "Always".
+    expect(text(renderer)).toContain('Also for old work that had no price. Choose a day only');
+    choose(renderer, 'from', 'day');
+    expect(text(renderer)).not.toContain('Also for old work');
+    choose(renderer, 'from', 'always');
 
     const before = Date.now();
     submitPricingForm(renderer);

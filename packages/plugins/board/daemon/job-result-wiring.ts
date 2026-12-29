@@ -2,6 +2,7 @@
 import { type ApplyingAnswer, type AsksApiV2, ASK_STATES, isOwner } from '@ferretry/core-asks/contract/v2';
 import { type FerretsApi, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import type { Task, TaskId } from '../contract/index.ts';
+import { AsksTaskAskReader } from './adapters/asks.ts';
 import type { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
 import { type AlertAbout, effectiveAssignee, type TranscriptEvent } from './lib/board/index.ts';
 import { type OwnItem, parseResultEntry, resultWords } from './lib/work/job-result.ts';
@@ -84,7 +85,14 @@ export const ownItems =
       const { title, premise, whereWeAre, context } = read.agenda;
       items.push({
         id: row.id,
-        words: [title, premise, whereWeAre, read.page === undefined ? context : (read.page.need ?? '')].join('\n'),
+        words: [
+          title,
+          premise,
+          whereWeAre,
+          ...(read.page === undefined ? [context] : [read.page.need ?? '']),
+          // What stands over the tabs is said to the owner too: the first of these lines is the premise.
+          ...(read.page?.overview ?? []).slice(1).map(line => line.text),
+        ].join('\n'),
         ...answeredCommit(read.agenda.rounds.at(-1)),
         offersCommit: offersCommit(
           read.agenda.rounds.flatMap(({ action }) =>
@@ -99,6 +107,14 @@ export const ownItems =
     }
     return items;
   };
+
+/**
+ * The tasks an open question names: by an item's links or its tabs, or by a request about it, as the Board's own "Needs you" reads them. EVERY
+ * question counts, also one he put on Later or wrote back on; a plain Got it is none. A read that fails throws: the tasks then stay where they are.
+ */
+export const askedAbout =
+  (asks: ConstructorParameters<typeof AsksTaskAskReader>[0]) => async (): Promise<ReadonlySet<TaskId>> =>
+    new Set((await new AsksTaskAskReader(asks).mentioned()).map(question => question.cardId));
 
 export function resultWiring(needs: ResultNeeds) {
   const holderOf = (task: Task): string => task.assignee ?? task.owner;

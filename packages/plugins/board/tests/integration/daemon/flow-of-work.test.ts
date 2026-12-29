@@ -114,9 +114,12 @@ describe('2. nothing else is refused', () => {
     await w.host.stop();
   });
 
-  test('a ferret starts on it by the owner’s Start: it is not stopped, it holds the task in New and reads the command', async () => {
+  test('a ferret starts on it by the owner’s Start: it is not stopped, it holds the task in Triage and reads the command', async () => {
     const w = await world();
     const id = await w.wish('Garden water', 'Why is the water late?');
+    // While the ferret he wrote it to is at it, no second one is put beside it.
+    expect((await w.admits({ by: 'owner', card: id })).allow).toBe(false);
+    w.ferrets.setState(ferretId('f1'), 'stopped');
     for (const by of ['board', 'owner']) expect(await w.admits({ by, card: id })).toEqual({ allow: true });
     await w.started('n1', { by: 'owner', card: id, brief: 'Go on with it' });
     expect(w.ferrets.stops).toEqual([]);
@@ -130,7 +133,8 @@ describe('2. nothing else is refused', () => {
     expect(await w.admits({ by: 'owner' })).toEqual({ allow: true });
     await w.started('n1', { by: 'owner', brief: 'Look why the water is late' });
     expect(w.ferrets.stops).toEqual([]);
-    expect((await w.heldBy('n1')).map(task => task.work.stage)).toEqual(['triage']);
+    // The first message may be a question: the ferret makes the task of what is work (`fy task triage --new`).
+    expect(await w.heldBy('n1')).toEqual([]);
     await w.host.stop();
   });
 });
@@ -189,7 +193,7 @@ describe('a plain question makes no task anybody sees', () => {
     const w = await world();
     for (const [at, [name, events, seen]] of TURNS.entries()) {
       const ferret = `n${String(at + 1)}`;
-      await w.started(ferret, { by: 'owner', brief: events[0].text });
+      await w.startedBefore(ferret, events[0].text);
       const [mine, ...more] = await w.heldBy(ferret);
       expect({ name, made: mine !== undefined, more }).toEqual({ name, made: true, more: [] });
       await w.host.clock.advance(1_000);
@@ -216,8 +220,7 @@ describe('a plain question makes no task anybody sees', () => {
       await w.talk.send(ferretId('n1'), { kind: 'owner' }, { message });
       await w.host.clock.advance(1_000);
     };
-    await w.started('n1', { by: 'owner', brief: question });
-    const id = (await w.heldBy('n1'))[0]?.id ?? '';
+    const id = await w.startedBefore('n1', question);
     await writes(second);
     const timestamp = w.host.clock.now();
     const events = [said(question), reads, replies, said(second), reads, replies];
@@ -304,7 +307,7 @@ describe('3. a helper works on a part', () => {
     await w.host.stop();
   });
 
-  test('a task a helper held in New goes to work as a part when its lead’s task is triaged', async () => {
+  test('a task a helper held in Triage goes to work as a part when its lead’s task is triaged', async () => {
     const w = await world();
     const id = await w.wish('Gate paint', 'Paint the gate green');
     const held = await w.own('Buy the paint', 'Buy the paint', { parent: { id }, assignee: 'h1' });

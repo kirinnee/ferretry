@@ -181,6 +181,31 @@ function host(subject: World, overrides: Partial<InlineObserverPorts> = {}): Inl
 const turnStateOf = async (subject: World, id: SessionId) =>
   ((await subject.storage.readState(id)) as Record<string, unknown>).turnState;
 
+describe('InlineObserverHost — a level set in the pane', () => {
+  it('should tell the newest one with its instant, and none that has no instant', async () => {
+    const subject = await world();
+    await subject.storage.writeState(A, { id: A, status: 'running', turn: 1 });
+    const settings = (setEffort: string, timestamp?: string): TranscriptEvent => ({
+      kind: 'settings',
+      harness: 'claude',
+      role: 'system',
+      ...(timestamp === undefined ? {} : { timestamp }),
+      settings: { setEffort },
+    });
+    const told: unknown[] = [];
+    const observer = host(subject, { effortSet: (id, set) => void told.push([id, set]) });
+
+    subject.events.set(A, [settings('max', '2026-10-22T07:00:00.000Z'), settings('low', '2026-10-22T07:01:00.000Z')]);
+    await observer.turns.run();
+    subject.events.set(A, [settings('high')]);
+    await observer.turns.run();
+
+    should(told).deepEqual([[A, { level: 'low', at: '2026-10-22T07:01:00.000Z' }]]);
+    // It is no word on what the ferret runs now, so the document names none.
+    should((await subject.storage.readState(A)) as object).not.have.property('observedReasoningEffort');
+  });
+});
+
 describe('InlineObserverHost — facts', () => {
   it('should never read a state document storage told it about, and read an untold one once', async () => {
     // Arrange — A was written before the host existed; B after, so storage tells the host about it.

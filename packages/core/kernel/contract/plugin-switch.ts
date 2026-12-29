@@ -167,6 +167,11 @@ const noneStartsOff: StartsOff = () => false;
 const SPOKEN: Readonly<Record<string, string>> = { loops: 'Watches', rounds: 'Loops' };
 /** The word a person reads for a plugin id: the id itself for every other one. */
 export const spokenPlugin = (id: string): string => SPOKEN[id] ?? id;
+/** The word that names this plugin alone in a command: its id, unless the screens call ANOTHER plugin by that word (`loops`: "watches"). */
+export const pluginWord = (id: string): string =>
+  Object.entries(SPOKEN).some(([other, word]) => other !== id && word.toLowerCase() === id)
+    ? spokenPlugin(id).toLowerCase()
+    : id;
 /** Whether that word is in the plural: "Loops are off", but "Board is off". */
 export const spokenAsMany = (id: string): boolean => SPOKEN[id] !== undefined;
 

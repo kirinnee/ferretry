@@ -36,6 +36,22 @@ const durianStyles = async (page: Page) => {
     document.head.prepend(sheet);
   }, css);
 };
+/** Durian's DIFF stylesheet (the second name, `durian-diff`), made by its own script and laid under `.fy-dh12` as the app's build does (`vite-durian-diff.ts`). */
+const durianDiffStyles = async (page: Page) => {
+  const owner = resolve(import.meta.dir, '../../../plugins/conversation');
+  const root = dirname(Bun.resolveSync('durian-diff/package.json', owner));
+  const script = `import { buildCss } from ${JSON.stringify(join(root, 'scripts/build-css.ts'))}; process.stdout.write(buildCss());`;
+  const css = execFileSync(process.execPath, ['--eval', script], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH ?? '' },
+    maxBuffer: 16 * 1024 * 1024,
+  }).replace(/\.dh-doc(?![\w-])/gu, '.fy-dh12 .dh-doc');
+  await page.evaluate(text => {
+    const sheet = document.createElement('style');
+    sheet.textContent = text;
+    document.head.prepend(sheet);
+  }, css);
+};
 const look = (scheme: string) => `github=1&theme=watercolour-${scheme}&style=paint&mode=${scheme}`;
 const CHAT = '/d/ws/ferrets/zoe/chat';
 
@@ -194,6 +210,23 @@ describe('the red check of a pull request', () => {
         await page.locator('[data-ci-log-here] mark').waitFor({ timeout: 10_000 });
         await seen('[data-ci-log-here]');
         await run.shot(page, `${String(width)}-${scheme}-search`);
+        // The log of two steps that ended together folds open under the last of them.
+        const row = (number: number) => page.locator(`[data-ci-step="${String(number)}"]`);
+        await row(4).locator('button[aria-expanded]').click();
+        await row(5).locator('[data-ci-log-line="2"]').waitFor({ timeout: 10_000 });
+        const under = await row(5).evaluate(each => {
+          const head = each.querySelector('button[aria-expanded]')?.getBoundingClientRect();
+          const box = each.querySelector('[data-ci-log-box]')?.getBoundingClientRect();
+          const copy = each.querySelector('[data-onboarding-copy]')?.getBoundingClientRect();
+          return {
+            below: head !== undefined && box !== undefined && box.top >= head.bottom - 1,
+            touch: Math.min(head?.height ?? 0, copy?.height ?? 0, copy?.width ?? 0),
+            apart: head !== undefined && copy !== undefined && copy.left >= head.right - 1,
+          };
+        });
+        expect([under.below, under.apart]).toEqual([true, true]);
+        if (width === 390) expect(under.touch).toBeGreaterThanOrEqual(44);
+        await run.shot(page, `${String(width)}-${scheme}-shared`);
         // Nothing pushes the page sideways.
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         expect(run.errors).toEqual([]);
@@ -238,49 +271,132 @@ describe('the text of a pull request and of an issue', () => {
         expect(run.errors).toEqual([]);
       }));
 
-    it(`a Markdown file of it is read like its comments, at ${String(width)}, ${scheme}`, () =>
+    it(`a Markdown file of it is drawn by Durian's diff and read like its comments, at ${String(width)}, ${scheme}`, () =>
       scene.open({ width, scheme }, async (page, run) => {
         const asked: string[] = [];
+        const told: string[] = [];
+        page.on('console', message => {
+          if (['warning', 'error'].includes(message.type())) told.push(message.text().slice(0, 300));
+        });
         page.on('request', request => asked.push(request.url()));
         await open(page, run.goto, CHAT, scheme);
         await durianStyles(page);
+        await durianDiffStyles(page);
         await press(page, `${HOME}/pull/42`, '[data-pull-header]');
         await page.locator('[data-pull-tab="files"]').first().click();
         const file = page.locator('[data-diff-file="docs/beds.md"]').first();
-        await file.locator('[data-diff-view="rendered"]').click();
-        const sides = file.locator('[data-pull-file-text]');
-        await sides.nth(1).locator('.dh-doc table td').first().waitFor({ timeout: 20_000 });
-        await sides.nth(0).locator('.dh-doc table td').first().waitFor({ timeout: 20_000 });
-        for (const side of [sides.nth(0), sides.nth(1)]) {
-          expect(await side.locator('img, iframe, a[data-fy-reference]').count()).toBe(0);
-          // One link leads out; the only others are the headings' own, to a place in this same text.
-          const leads = await side.evaluate(root =>
-            [...root.querySelectorAll('a')].map(link => {
-              const to = link.getAttribute('href') ?? '';
-              return to.startsWith('#') && root.querySelector(`[id="${to.slice(1)}"]`) !== null
-                ? 'its own heading'
-                : to;
-            }),
+        // One bar over every file (`diff-view-bar.tsx`): Code or Rendered.
+        await page.locator('[data-diff-bar]').first().getByText('Rendered', { exact: true }).click();
+        // A file's text is read when the file is near the screen: bring it there.
+        await file.scrollIntoViewIfNeeded();
+        const viewer = file.locator('[data-md-diff="stranger"]');
+        await viewer
+          .locator('.dh-doc')
+          .first()
+          .waitFor({ timeout: 30_000 })
+          .catch(async (error: unknown) => {
+            const said = await file.innerText().catch(() => '');
+            throw new Error(
+              `the viewer did not draw. The file says: ${said.slice(0, 700)} | the page said: ${told.slice(0, 5).join(' // ')}`,
+              { cause: error },
+            );
+          });
+        // The change is SEEN: the word taken out and the words put in are marked, and the viewer does not say there is none.
+        expect(await viewer.locator('.dh-del').first().innerText()).toContain('old');
+        expect(await viewer.locator('.dh-ins').first().innerText()).toContain('hours');
+        expect(await viewer.innerText()).not.toMatch(/no changes/iu);
+        // One switch only: the package's own Rendered / Raw and Split / Unified buttons are not shown beside ours.
+        expect(await viewer.locator('.dh-seg:visible').count()).toBe(0);
+        // A stranger's text: nothing is drawn that asks, runs or presses.
+        expect(await viewer.locator('img, iframe, a[data-fy-reference], video, audio, form, input').count()).toBe(0);
+        // The links that lead out are OUR link (it says where it goes); the others are the headings' own, to a place in this same text.
+        const leads = await viewer.evaluate(root =>
+          [...root.querySelectorAll('a')].map(link => {
+            const to = link.getAttribute('href') ?? '';
+            if (to.startsWith('#')) return 'its own heading';
+            return link.hasAttribute('data-gh-link') ? to : `NOT OURS ${to}`;
+          }),
+        );
+        for (const lead of leads)
+          expect(['its own heading', 'https://example.com/pump-book', 'https://example.com/old-pump-book']).toContain(
+            lead,
           );
-          expect(leads).toEqual(['its own heading', 'https://example.com/pump-book']);
-          const said = await side.innerText();
-          for (const words of [
-            '(https://example.com/pump-book)',
-            'the next page',
-            'the plan of the beds',
-            '<!-- the hours are of summer -->',
-            '<script>',
-          ])
-            expect(said).toContain(words);
-        }
+        expect(leads).toContain('https://example.com/pump-book');
+        // The address behind the same words changed: a picture cannot show it, so a line says so.
+        const unseen = viewer.locator('[data-md-diff-unseen]');
+        expect(await unseen.count()).toBe(1);
+        expect(await unseen.innerText()).toContain('Open Code.');
         expect(await page.title()).not.toBe('ran');
         expect(asked.filter(url => url.includes('example.com'))).toEqual([]);
-        await sides.nth(0).scrollIntoViewIfNeeded();
+        await viewer.scrollIntoViewIfNeeded();
         await run.shot(page, `${String(width)}-${scheme}-file`);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         expect(run.errors).toEqual([]);
       }));
 
+    // The cap of browser time is full: the change of a ferret is seen at one width dark and one width light; the other looks are in the units.
+    ((width === 1280 && scheme === 'dark') || (width === 390 && scheme === 'light') ? it : it.skip)(
+      `a ferret's own Markdown change is drawn by the same viewer, at ${String(width)}, ${scheme}`,
+      () =>
+        scene.open({ width, scheme }, async (page, run) => {
+          const asked: string[] = [];
+          const told: string[] = [];
+          page.on('console', message => {
+            if (['warning', 'error'].includes(message.type())) told.push(message.text().slice(0, 300));
+          });
+          page.on('request', request => asked.push(request.url()));
+          await run.goto(`${CHAT}?file=docs/beds.md&${look(scheme)}`);
+          await durianStyles(page);
+          await durianDiffStyles(page);
+          await settled(page, { within: 30_000 }).catch(() => undefined);
+          // The file opens drawn as itself: the git diff button of its toolbar shows the change.
+          await page.getByRole('button', { name: 'Show git diff for docs/beds.md' }).click({ timeout: 30_000 });
+          // What the file's plain reading asked is the file reader's own; from here on, only the diff viewer is looked at.
+          asked.length = 0;
+          // The file's own bar over a change: Code or Rendered.
+          await page
+            .locator('[data-diff-bar]')
+            .first()
+            .getByText('Rendered', { exact: true })
+            .click({ timeout: 20_000 })
+            .catch(async (error: unknown) => {
+              await run.shot(page, `${String(width)}-${scheme}-changes-not-found`);
+              const said = await page
+                .locator('body')
+                .innerText()
+                .catch(() => '');
+              throw new Error(
+                `no Rendered bar: ${said.slice(0, 900)} | ${told.slice(0, 4).join(' // ')} | asked ${asked.filter(url => url.includes('/fs')).join(' ')}`,
+                { cause: error },
+              );
+            });
+          const viewer = page.locator('[data-md-diff="own"]');
+          await viewer
+            .locator('.dh-doc')
+            .first()
+            .waitFor({ timeout: 30_000 })
+            .catch(async (error: unknown) => {
+              const said = await page
+                .locator('body')
+                .innerText()
+                .catch(() => '');
+              throw new Error(
+                `the change did not draw: ${said.slice(0, 600)} | the page said: ${told.slice(0, 4).join(' // ')}`,
+                {
+                  cause: error,
+                },
+              );
+            });
+          expect(await viewer.locator('.dh-del').first().innerText()).toContain('old');
+          expect(await viewer.locator('.dh-ins').first().innerText()).toContain('hours');
+          expect(await viewer.locator('.dh-seg:visible').count()).toBe(0);
+          expect(await viewer.locator('img, iframe, video, audio, form, input').count()).toBe(0);
+          expect(asked.filter(url => url.includes('example.com'))).toEqual([]);
+          await run.shot(page, `${String(width)}-${scheme}-changes`);
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+          expect(run.errors).toEqual([]);
+        }),
+    );
     it(`an issue takes a comment as the account on the button, at ${String(width)}, ${scheme}`, () =>
       scene.open({ width, scheme }, async (page, run) => {
         await open(page, run.goto, CHAT, scheme);
@@ -298,13 +414,32 @@ describe('the text of a pull request and of an issue', () => {
 });
 
 describe('the same link in an item, a topic and a task', () => {
-  for (const path of ['/d/ws/agenda/zoe/A60', '/d/ws/topic/A40', '/d/ws/task/F12'])
+  // An item stands over its ferret's chat, and that chat's words hold the same link: the item's own is the one that is pressed and waited for.
+  const PLACES = { '/d/ws/agenda/zoe/A60': '[data-ask-page]', '/d/ws/topic/A40': '', '/d/ws/task/F12': '' };
+  for (const [path, within] of Object.entries(PLACES))
     it(`${path} opens our page, and Back leads there again`, () =>
       scene.open({ width: 390, scheme: 'dark' }, async (page, run) => {
         await open(page, run.goto, path, 'dark');
-        await press(page, `${HOME}/pull/42`, '[data-pull-header]');
+        await press(page, `${HOME}/pull/42`, '[data-pull-header]', within);
         await page.locator('[data-pull-back="link"]').click();
-        await page.waitForSelector(`a[data-own-page][href="${HOME}/pull/42"]`, { timeout: 20_000 });
+        await page.waitForSelector(`${within} a[data-own-page][href="${HOME}/pull/42"]`, { timeout: 20_000 });
         expect(await page.evaluate(() => location.pathname)).toBe(path);
       }));
+
+  it('on a wide window the pull request is a tab beside the chat, and the item stays open', () =>
+    scene.open({ width: 1280, scheme: 'dark' }, async (page, run) => {
+      const path = '/d/ws/agenda/zoe/A60';
+      await open(page, run.goto, path, 'dark');
+      await page.locator(`[data-ask-page] a[data-own-page][href="${HOME}/pull/42"]`).first().click();
+      const head = page.locator('.fy-ferret-side [data-pull-header]').first();
+      await head.waitFor({ timeout: 20_000 });
+      const inSight = await head.evaluate(element => {
+        const box = element.getBoundingClientRect();
+        const at = document.elementFromPoint(box.left + 40, box.top + box.height / 2);
+        return at !== null && element.contains(at);
+      });
+      expect(inSight, 'the tab is in sight, not under the item').toBe(true);
+      expect(await page.locator('.fy-overlay [data-ask-page]').isVisible(), 'the item is still open').toBe(true);
+      expect(await page.evaluate(() => location.pathname)).toBe(path);
+    }));
 });

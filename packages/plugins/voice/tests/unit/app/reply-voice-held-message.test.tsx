@@ -49,9 +49,9 @@ describe('the message after a held move to ElevenLabs', () => {
     const said = page.container.querySelector('[data-pending]')?.textContent ?? '';
     // The kernel's own words, never a copy: the sentences the daemon gave (their full stops come off, the words add their own), then the way out.
     expect(said).toBe(waitingChangeWords(changes.map(change => change.replace(/\.$/u, ''))));
-    // The cost sentence is in it whole, before any way out is named.
+    // The cost sentence is in it whole, and no way to a settings page is named: the page's own Decide opens the Request.
     expect(said).toContain(ELEVENLABS_COST_SENTENCE.replace(/\.$/u, ''));
-    expect(said.indexOf(ELEVENLABS_COST_SENTENCE.replace(/\.$/u, ''))).toBeLessThan(said.indexOf('Settings › Files'));
+    expect(said).not.toContain('Settings ›');
     expect(said).not.toContain('.;');
     expect(said).not.toContain('..');
   });

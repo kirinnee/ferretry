@@ -51,7 +51,7 @@ export interface AgendaConversationSlotProps {
    */
   readonly fields?: 'empty' | 'before' | 'filled';
   /**
-   * Told whether the message box can take words now (a stopped, unread or moved ferret takes none), at first and on every change: the page
+   * Told whether the message box can take words now (an unread or moved ferret takes none; a stopped one is started by them), at first and on every change: the page
    * draws a box of its own for an answer in words only while it cannot.
    */
   readonly onUsable?: (usable: boolean) => void;
@@ -61,11 +61,15 @@ export interface AgendaConversationSlotProps {
   readonly asked?: number;
   /**
    * Who gets an answer pressed on the ask: this ferret (that starts it again when it has ended) or the plugin that raised it (what it does then is
-   * the plugin's). Absent: the ask has no button to press. The panel says no more than this of a ferret that has ended.
+   * the plugin's). Absent: the ask has no button to press. The line over the box of a ferret that has ended promises a start by it.
    */
   readonly answersGoTo?: 'ferret' | 'plugin';
   /** The ask is closed: nothing is answered any more, so the box says "Reply to <ferret>" and not "Answer this item". Absent: the ask is open. */
   readonly closed?: true;
+  /** The one task the ask is about (`F12`), for what is said over the box of a ferret that does not run. Absent: it is about none, or several. */
+  readonly task?: string | undefined;
+  /** The ask is the owner's yes to a plan of that task: what the yes does to a ferret that does not run is the Board's to say, beside the box. */
+  readonly yes?: true;
 }
 
 /** A narrowing for a contributing panel: the props are untyped at the shell, so the panel checks what it reads. */
@@ -180,6 +184,10 @@ export interface SpecSeen {
   readonly canApprove: boolean;
   /** Whether every sign of the version on screen stands there: the item's Approve waits for it. */
   readonly whole: boolean;
+  /** This device had the end of that very text in sight before, on its task's page or here: then nobody is asked to read it again. */
+  readonly read?: boolean | undefined;
+  /** The item says that the end came into sight. */
+  readonly onEnd?: (() => void) | undefined;
   /** The open item on the owner's agenda that asks for this yes (`A12`), as the board has it; absent when none does. */
   readonly asks?: string | undefined;
 }

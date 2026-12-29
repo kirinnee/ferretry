@@ -105,6 +105,19 @@ describe('bringing a lock up to its file (refreshLock)', () => {
     );
     // no metadata answer for the address: nix could not read it
     expect(await down.service.refreshLock('web')).toEqual({ kind: 'behind', reason: 'failed', heals: true });
+    // the page is told that the newer lock is being made again; once it is made (or waits for a person) it says nothing
+    expect((await down.service.list())[0]?.making).toBe('failed');
+  });
+
+  test('a shell that waits for a person is NOT said to be made again, and one that is current says nothing', async () => {
+    const h = shellsHarness();
+    await lockedWith(h, packagesItem(['hello']), packagesLock(['hello']));
+    expect(await h.service.refreshLock('web')).toEqual({ kind: 'current' });
+    expect((await h.service.list())[0]?.making).toBeUndefined();
+    const none = shellsHarness();
+    await lockedWith(none, { packages: ['hello', 'jq'], floating: false }, packagesLock(['hello']));
+    expect(await none.service.refreshLock('web')).toEqual({ kind: 'behind', reason: 'waits-for-you', heals: false });
+    expect((await none.service.list())[0]?.making).toBeUndefined();
   });
 
   test('edited twice quickly: the result for the first edit is thrown away and the next look makes the latest', async () => {
@@ -222,6 +235,27 @@ const typoNix = (nix: FakeNix) => {
 };
 
 describe('the new lock is BUILT first, and only a build that worked replaces the old one', () => {
+  test('after the maker gives up the summary says so, a new look clears it, and a reason that comes tells the page', async () => {
+    const h = shellsHarness({ zone: 'UTC' });
+    typoNix(h.nix);
+    await lockedWith(h, packagesItem(['hello']), packagesLock(['hello']));
+    await h.service.launchParts('web');
+    h.tree.documents.set('shells/web', packagesItem(['hello', 'no-such-package']));
+    expect(await h.service.refreshLock('web')).toEqual({ kind: 'behind', reason: 'cannot-build', heals: true });
+    expect((await h.service.list())[0]).toMatchObject({ making: 'cannot-build' });
+    expect((await h.service.list())[0]?.gaveUp).toBeUndefined();
+    expect(h.published.filter(each => each.event === 'shells.changed')).toHaveLength(1); // the reason came: the page reads again
+    h.service.gaveUp('web');
+    h.service.gaveUp('web'); // told twice, said once
+    const given = (await h.service.list())[0];
+    expect(given?.gaveUp).toBe(true);
+    expect(given?.making).toBeUndefined();
+    expect(h.published.filter(each => each.event === 'shells.changed')).toHaveLength(2);
+    expect(await h.service.refreshLock('web')).toEqual({ kind: 'behind', reason: 'cannot-build', heals: true }); // the file changed: a new look
+    expect((await h.service.list())[0]?.gaveUp).toBeUndefined();
+    expect((await h.service.list())[0]?.making).toBe('cannot-build');
+  });
+
   test('a typo in a package name: the old lock stays, the ferret starts in its shell and is told why, a right edit heals it', async () => {
     const h = shellsHarness({ zone: 'UTC' });
     typoNix(h.nix);

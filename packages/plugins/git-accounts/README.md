@@ -73,6 +73,10 @@ An org may also restrict classic tokens by policy; then only an org owner can al
   go on, and the audit line says the order was overridden. If Pulls is off nothing here knows the order (a declared gap).
 - **A ferret merges only what the judge passed on that exact head, and only on the owner's word**: the pull request's topic
   runs on its own, or he says yes to that merge. His yes never replaces the judge's pass. The rule is `daemon/lib/merge-grant`; the whole order is in docs/secrets.md.
+- **The person merges on a merge box.** A ferret puts `%merge:owner/repo#7` in its message or its agenda item, and the question of a waiting
+  `gh pr merge` shows the same one. A press is the person's merge and the yes in one: the daemon reads the pull request again and merges only the
+  head, the branch and the way that were drawn, with the project's switch on Ask me or On, every check GitHub requires green and no rule of GitHub against it.
+  A review that has not passed the head is said on it and does not stop the person. The ferret that showed it, and one that waits, hear it once.
 - **A push to the default branch is a merge with no pull request**, so no topic covers it: he is asked about that push. For a set-up project
   the push check tells the `fy git-ssh` helper which refs a ferret may not change (the repository's default branch as
   GitHub names it). The helper reads the command list git sends first, before ssh sends a byte; for a push that names it,

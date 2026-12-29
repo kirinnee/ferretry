@@ -221,6 +221,61 @@ describe('fy render check: a mermaid diagram’s steps', () => {
   });
 });
 
+describe('fy render check: a .dh.md file', () => {
+  const terminal = `${FENCE}terminal\n$ bun test\n12 pass\n${FENCE}\n`;
+  const picture = `${FENCE}fy-render\ntype: svg\nalt: A dot\n---\n<svg viewBox="0 0 1 1"><circle r="1"/></svg>\n${FENCE}\n`;
+  const checked = async (path: string, text: string) => {
+    const { check, out } = harness({ [path]: text });
+    return { code: await check([path]), lines: out.join('').trim().split('\n') };
+  };
+
+  test('with a part it is clean, whatever the case of its ending', async () => {
+    for (const path of ['docs/run.dh.md', 'docs/RUN.DH.MD'])
+      expect(await checked(path, `# Run\n\n${terminal}`)).toEqual({ code: 0, lines: ['no problems found'] });
+  });
+
+  test('a mermaid diagram alone is a part: the file is clean', async () => {
+    const diagram = `${FENCE}mermaid\nflowchart TB\n  A --> B\n${FENCE}\n`;
+    expect(await checked('flow.dh.md', `# Flow\n\n${diagram}`)).toEqual({ code: 0, lines: ['no problems found'] });
+  });
+
+  test('an fy-render block is a problem on its line, a good one too; in a message the same block is fine', async () => {
+    const text = `# Run\n\n${terminal}\n${picture}`;
+    expect(await checked('run.dh.md', text)).toEqual({
+      code: 1,
+      lines: [
+        'line 8: an fy-render block in a file is shown as code; keep it for a chat message or a page (a topic, an agenda item, a design)',
+      ],
+    });
+    expect(await checked('message.md', text)).toEqual({ code: 0, lines: ['no problems found'] });
+    expect(await checked('-', text)).toEqual({ code: 0, lines: ['no problems found'] });
+  });
+
+  test('with no part it should be a plain .md, and a plain .md with none is fine', async () => {
+    const found = await checked('plain.dh.md', '# Plain\n\nOnly words.\n');
+    expect(found.code).toBe(1);
+    expect(found.lines).toHaveLength(1);
+    expect(found.lines[0]).toMatch(/^line 1: .*no part.*name it \.md/u);
+    expect(await checked('plain.md', '# Plain\n\nOnly words.\n')).toEqual({ code: 0, lines: ['no problems found'] });
+  });
+
+  test('a chart fence is sent to a table, never to the fy-render chart a file cannot draw', async () => {
+    const chart = `${FENCE}chart\nkind: bar\n${FENCE}\n`;
+    const found = await checked('numbers.dh.md', `# Numbers\n\n${terminal}\n${chart}`);
+    expect(found).toEqual({
+      code: 0,
+      lines: [
+        'line 8: warning: a chart fence is not drawn by the app, so it is shown as plain code; write the numbers as a table',
+      ],
+    });
+  });
+
+  test('past the cap it says it was not checked, not that the file is shown as text', async () => {
+    const found = await checked('big.dh.md', 'a'.repeat(MESSAGE_LIMITS.maxInputBytes + 1));
+    expect(found).toEqual({ code: 1, lines: ['line 1: the file is over 300,000 bytes, so it is too long to check'] });
+  });
+});
+
 describe('fy render check: input bounds', () => {
   const cap = MESSAGE_LIMITS.maxInputBytes;
   const badBlock = `${FENCE}fy-render\ntype: mermaid\n---\nflowchart TB\n${FENCE}\n`;

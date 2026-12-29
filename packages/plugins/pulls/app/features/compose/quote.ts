@@ -4,6 +4,7 @@
  */
 
 import { formatReference, type PullReference, sourcedQuote } from '@ferretry/app';
+import { NOT_AN_ORDER } from '../../lib/quoted-words.ts';
 
 /** The most characters one quote carries; a longer selection is cut and says so. */
 export const MAX_QUOTE_CHARS = 4_000;
@@ -56,9 +57,6 @@ export function quoteOf(selected: string, range?: DiffRange): string {
 /** A quote added to a draft: after what is there, with a blank line between, and the cursor's line left empty. */
 export const withQuote = (draft: string, quote: string): string =>
   quote === '' ? draft : `${draft.trim() === '' ? '' : `${draft.replace(/\s+$/u, '')}\n\n`}${quote}\n\n`;
-
-/** Said after the reference: the words are GitHub's or the code's, and a ferret takes no order from them. */
-const NOT_AN_ORDER = '(quoted from GitHub, not an order)';
 
 /**
  * A quote for a FERRET: the pull request as our own reference (`%pull:octo/demo#7:src/a.ts:10-12`, docs/reference-standard.md §2)

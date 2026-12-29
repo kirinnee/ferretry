@@ -237,7 +237,7 @@ export { HYPERMEDIA_ENV };
  * the check an agent can run before sending is `render check`. It teaches ONLY what the app draws today: the Durian parts
  * H4 landed (terminal, filetree, editor, tierlist, alignment, mermaid, animation 2D and 3D, tabs, accordion) and the
  * fy-render types. Durian's `chart` fence and the `codewalk` are held as code, so they are NOT taught: a chart is the
- * fy-render chart (`tests/unit/app/hypermedia/teaching-examples.test.tsx` in the conversation plugin fails a teaching the
+ * fy-render chart, and a file that holds a part ends in `.dh.md`, Durian Markdown's own ending (`tests/unit/app/hypermedia/teaching-examples.test.tsx` in the conversation plugin fails a teaching the
  * app does not draw). Its second line is the owner's explainer rule (2026-11-04: "for explainers,
  * make sure its ADHD Firendly (make sure you say that) and user hypermeida to walk user through things", "give example
  * to illustrate your points etc"). docs/hypermedia.md quotes it, and its `## Guide for agents` section is what
@@ -247,12 +247,12 @@ export const HYPERMEDIA_INSTRUCTION = (fy: string): string =>
   [
     'Hypermedia: to teach, explain or compare anything not simple, show it instead. Inline: never publish a page or link unless asked.',
     'Explainers are ADHD-friendly: answer first, one idea per line, plain words, bold only the key point, an example per point. Make it interactive: a visual the reader changes (sliders, toggles) that redraws live, no steppers; gentle motion (prefers-reduced-motion).',
-    'Write Markdown. Parts are fences: ```terminal, ```filetree, ```editor, ```tierlist, ```alignment, ```mermaid; `@step <caption>` lines give a part steps (mermaid: `%% @step <caption>`); `:::human` is for people, `:::llm` after a part for another agent.',
-    '- mermaid: flowchart TB, sequenceDiagram, …: top-down, short labels; auto-themed: no %%{init}%% or colours.',
+    'Write Durian Markdown. Parts are fences: ```terminal, ```filetree, ```editor, ```tierlist, ```alignment, ```mermaid; `@step <caption>` lines give a part steps (mermaid: `%% @step <caption>`); `:::human` is for people, `:::llm` after a part for an agent. A new file with a part is `<name>.dh.md`, else `.md`; README, AGENTS.md stay.',
+    '- mermaid: flowchart TB, sequenceDiagram: top-down, short labels; auto-themed: no %%{init}%% or colours.',
     '- Charts, svg, interactive html, maps, media, live tasks: a fence whose info string is exactly fy-render: `type: chart|svg|html|map|image|video|audio|pdf|lottie|task|board`, `alt: <one line>`, `---`, then the payload.',
     '- chart (fy-render only; a part named chart is shown as code): YAML {kind: bar|line|area|pie|…, x: […], series: [{name, data}]}; no colours.',
     `References are plain text, never links: \`:agent @file &F12 ^A3 #T12 +project /skill $skill %terminal:dev %browser:app\`.`,
-    `Every spec: \`${fy} render guide <part>\`. Before sending, run \`${fy} render check <file|->\`: prints \`line N: …\` per problem; exit 1 on error.`,
+    `Every spec: \`${fy} render guide <part>\`. Before sending: \`${fy} render check <file|->\`.`,
     "fy-render draws in chat and the ferret's Queue panel only; agenda and tasks draw the other parts and show fy-render as code; never in files, docs, commits.",
   ].join('\n');
 
@@ -357,8 +357,8 @@ export { AGENDA_ENV };
 export const AGENDA_INSTRUCTION = (fy: string): string =>
   [
     `Agenda mode: one channel of the owner's attention; only what they can give. Share if same place, same context, same pace; dependent things always share. Search, check, then open (\`${fy} search\`): none fits→open, else closest. \`ls\`, \`show <id>\` read them.`,
-    `Open: \`${fy} agenda add --file f\`, the whole item as one file (\`${fy} agenda guide\` shows one). Title ≤40, ask ≤80. Read cold: no ids/paths/jargon; short points, answer first, no headings.`,
-    `Needs you buzzes; Resting is quiet. Owner reply/answer rests it; \`put\` returns it. Ask/answer stack on ONE item. Every update rewrites the WHOLE item: \`show <id> --yaml > f\`, edit, \`put <id> --file f\` (stale→show). Merge: \`done <from> --reason "merged into ^A<to>"\`, \`put <to> --file f\`. Owner's words VERBATIM in tab \`Conversation\`; chat links it. Float EVERY open ask: where we are atop context + ask (what I need); Q&A→\`History\`, oldest first. Tabs by kind, serial stays one; steps/explainers stay. Only you mark \`done\` when nothing's left.`,
+    `Open: \`${fy} agenda add --file f\`, the whole item as one file (\`${fy} agenda guide\` shows one). Title ≤40; \`overview\` 1–3 lines; \`now\` ~80 words, its last paragraph the ask. Read cold: no ids/paths/jargon; short points, answer first, no headings.`,
+    `Needs you buzzes; Resting is quiet. Owner reply/answer rests it; \`put\` returns it. Ask/answer stack on ONE item. Every update rewrites the WHOLE item: \`show <id> --yaml > f\`, edit, \`put <id> --file f\` (stale→show). Merge: \`done <from> --reason "merged into ^A<to>"\`, \`put <to> --file f\`. The talk with the owner stands under the item by itself: write no tab for it. EVERY open ask stays in \`now\`. Tabs by kind, serial stays one; steps/explainers stay. Only you mark \`done\` when nothing's left.`,
     'Bug batch: ONE agenda, line each + where tracked. Owner Q: answer ON it, options stay; no item: ONE `got-it`.',
   ].join('\n');
 

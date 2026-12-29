@@ -33,6 +33,7 @@ export {
   SelectBox,
   type SelectOption,
   useBackDismiss,
+  WaitsForYourOk,
 } from '@ferretry/app/ui';
 export { MessageFooter, PeerName, ToolGroup } from './components/card-parts.tsx';
 

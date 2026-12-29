@@ -75,7 +75,7 @@ export * from './renewal-words.ts';
 export * from './budget-words.ts';
 export * from './budget-place.ts';
 export * from './wire.ts';
-export { barsOf, barStarts, firstRead, ultrasNeeded } from './quota-burn.ts';
+export { barsOf, barStarts, firstRead, fullDaysUsed } from './quota-burn.ts';
 export * from './quota-credits.ts';
 export * from './copilot-provider.ts';
 export * from './opencode-provider.ts';
@@ -532,3 +532,4 @@ export const LOGINS_AUDIT = {
 
 export type { EndpointFile, LocalModels, ModelCatalogFile, ModelCatalogRefreshResult };
 export * from './login-way.ts';
+export { ENDED_BLOCKING_URGENCY, ENDED_QUIET_URGENCY } from './ended-urgency.ts';

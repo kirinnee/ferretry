@@ -11,6 +11,7 @@ import type { DeviceCode, PhoneApproval } from '../../../contract/routes/index.t
 import { deviceCodeTitle, phoneFacts, REQUEST_TITLE, requestRank } from '../../lib/sign-in-request.ts';
 import type { AccountsClient } from '../../shell.tsx';
 import { listDeviceCodes, listPhoneApprovals } from '../accounts/accounts-api.ts';
+import { ANSWERED_STAYS_MS } from './answer-taken.tsx';
 import { DeviceCodeHost } from './device-code-host.tsx';
 import { PhoneApprovalHost } from './phone-approval-host.tsx';
 import { RequestHeader } from './request-header.tsx';
@@ -22,11 +23,13 @@ export const pluginIsPaused = (reason: unknown): boolean =>
 const phoneCard = (client: AccountsClient, approval: PhoneApproval): RequestCard => ({
   key: approval.id,
   ask: approval.id,
+  from: approval.sessionId,
   pending: true,
   raisedAsNotice: true,
   rank: requestRank('phone-approval'),
   raisedAt: approval.raisedAt,
   title: REQUEST_TITLE['phone-approval'],
+  leaveAfterMs: ANSWERED_STAYS_MS,
   render: ({ onDone }) => (
     <div className="flex min-w-0 flex-col gap-3" data-request-card="phone-approval">
       <RequestHeader facts={phoneFacts(approval)} />
@@ -38,6 +41,7 @@ const phoneCard = (client: AccountsClient, approval: PhoneApproval): RequestCard
 const codeCard = (client: AccountsClient, request: DeviceCode): RequestCard => ({
   key: request.id,
   ask: request.id,
+  from: request.ferret,
   pending: true,
   raisedAsNotice: true,
   rank: requestRank('device-code'),

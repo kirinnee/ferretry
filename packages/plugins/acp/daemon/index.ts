@@ -80,6 +80,11 @@ export default implementDaemon(manifest, {
           })
           .catch(() => undefined);
       },
+      // Every wish gets its task (docs/board.md): whoever keeps a ferret's work says it, and without them nothing is said and nothing held.
+      rule: {
+        note: async ferret => await uses.ferrets.current()?.workRule?.(ferret, 'prompt'),
+        handOver: async (ferret, acts) => await uses.ferrets.current()?.mayHandOver?.(ferret, acts),
+      },
       harnesses: () => directory,
       spawn: kernel.spawn,
       clock: kernel.clock,
@@ -93,6 +98,14 @@ export default implementDaemon(manifest, {
       // Terminals owns the ferret limits: every agent child is put in its ferret's own slice through its Placement port. Without
       // Terminals (a build that leaves it out) the command runs as it is given.
       place: async (ferret, command) => (await uses.placement.current()?.place(ferret, command)) ?? ok(command),
+      ends: {
+        began: async (ferret, agent) => await uses.placement.current()?.began(ferret, agent),
+        end: async (ferret, endAgent) => {
+          const placement = uses.placement.current();
+          if (placement === undefined) await endAgent();
+          else await placement.end(ferret, endAgent);
+        },
+      },
     });
     // Every agent child leads its own process group, so none dies with the daemon by itself: a stop ends them all, here. A daemon
     // killed outright runs no stop; what it left (each child was written down at spawn) is ended by the first question the boot asks

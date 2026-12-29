@@ -8,15 +8,17 @@
  * AND every task above it, so his untriaged wish holds everything under it.
  *
  * A triage that says tiny, low risk and clear sends the task to work at once ({@link tinyPromotion}), and a Discovery goes to work whatever
- * its size ({@link discoveryPromotion}): it changes nothing. Pure and total: no store, no clock.
+ * its size ({@link discoveryPromotion}): it changes nothing. One that needs a plan stands at its spec from then on ({@link planPromotion}). Pure and total: no store, no clock.
  */
 import {
   clarityBucket,
   formatTaskRef,
+  isPlanOwed,
   isTerminalStage,
   type Task,
   type TaskActor,
   type TaskId,
+  type TriageRecord,
   workLaneOfTask,
 } from '../../../contract/index.ts';
 import { BoardError } from '../board/errors.ts';
@@ -25,6 +27,7 @@ import type { BoardStore } from '../board/ports.ts';
 import { taskAskedBy } from '../board/origin.ts';
 import type { Waiting } from './dependencies.ts';
 import { isUntriaged, type QuickChange } from './quick-path.ts';
+import type { Holds } from './holds.ts';
 import { stagedWork, type TriagedWork } from './stage-rules.ts';
 import { rank, standsAt } from './step-back.ts';
 
@@ -34,6 +37,7 @@ const MAX_CLIMB = 64;
 /** Why the Board moved a triaged task to work with no spec step, as its history says it. */
 const TINY_REASON = 'triaged tiny, low risk and clear: no spec step';
 const DISCOVERY_REASON = 'a Discovery changes nothing: it needs no plan and no yes';
+const PLAN_REASON = 'triaged: its plan comes next';
 
 /** `task` and every task above it, the top task last (a parent that cannot be read ends the chain). */
 export const chainOf = (task: Task, find: (id: TaskId) => Task | undefined): readonly Task[] => {
@@ -55,7 +59,7 @@ const hisUntriaged = (top: Pick<Task, 'ask' | 'askedBy' | 'dropped' | 'work'>): 
   top.dropped === null && top.work.stage === 'triage' && top.work.triage === undefined && isHisAsk(top);
 
 /** Whether somebody triaged `task`, or it was at work before a triage was asked of everything. */
-const isTriaged = (task: Task): boolean =>
+export const isTriaged = (task: Task): boolean =>
   task.dropped === null && (task.work.triage !== undefined || rank(standsAt(task)) >= rank('work'));
 
 /** Whether a task ran its course (it is done, or failed after it had begun): it asks nothing any more, so it holds nothing under it, and nothing new is a part of it. */
@@ -82,7 +86,7 @@ const changesNow = ({ work }: Task): boolean =>
 
 /**
  * The task above that keeps a TRIAGED sub-task from going to work without a yes of its own; `undefined`: nothing above it waits for one. Under a task that waits for its yes, that nobody
- * triaged, or that is a Discovery, it stays in New: else a big wish would be built in tiny steps before anybody said yes to it. One that ran its
+ * triaged, or that is a Discovery, it stays in Triage: else a big wish would be built in tiny steps before anybody said yes to it. One that ran its
  * course is passed by; one that was dropped or replaced holds, or the pieces of what the owner said no to would be built.
  */
 export const heldAbove = (above: readonly Task[]): Task | undefined => {
@@ -97,7 +101,7 @@ export const heldAboveSentence = (task: Pick<Task, 'id'>, above: Task): string =
   const [ref, over] = [formatTaskRef(task), formatTaskRef(above)];
   return isGone(above)
     ? `${over} was ${above.dropped === null ? 'replaced' : 'dropped'}, so what is under it does not begin. Drop ${ref} too: \`fy task drop ${task.id} --reason "<why>"\`. Or, if it is wanted for itself, put it under another task: \`fy task reparent ${task.id} --parent <id>\``
-    : `${ref} is tiny and waits in New: ${over} is not at work yet, and nothing under it changes anything before that. After that: \`fy task stage ${task.id} work\``;
+    : `${ref} is tiny and waits in Triage: ${over} is not at work yet, and nothing under it changes anything before that. After that: \`fy task stage ${task.id} work\``;
 };
 
 /**
@@ -132,7 +136,7 @@ export const triageFirstSentence = (top: Pick<Task, 'id'>): string =>
 const askLeadSentence = (top: Pick<Task, 'id'>): string =>
   `${formatTaskRef(top)} is not triaged yet: ask your lead to triage it. Your own work goes on.`;
 
-/** Why a task is still in New, and what the reader does about it. */
+/** Why a task is still in Triage, and what the reader does about it. */
 export interface NewHold {
   /** `triage`: nobody triaged it, or the owner's ask above it. `waits`: a part a ferret holds that could not start (it waits on another task). `spec`: triaged, but not at work: it needs its spec and a yes. */
   readonly kind: 'triage' | 'waits' | 'spec';
@@ -143,14 +147,17 @@ export interface NewHold {
   readonly his?: boolean;
 }
 
+/** Nothing was begun on it: it stands at Triage, or at its spec with no plan written. */
+const isBeforeItsPlan = (task: Pick<Task, 'work'>): boolean => task.work.stage === 'triage' || isPlanOwed(task);
+
 /**
- * THE ONE ANSWER to "is this task still in New, why, and who does what now". The brief of a start, a start, a claim, a merge notice
+ * THE ONE ANSWER to "is this task still in Triage, why, and who does what now". The brief of a start, a start, a claim, a merge notice
  * and a done notice all read it, and nothing else decides. `chain` is the task and every task above it (top last). It answers for
- * the task's OWN stage `triage` alone: a task in discovery, spec or plans, at work or past it is not in New, whatever is above it.
+ * the task's OWN stage alone, `triage` or a spec nobody has written yet: a task in discovery, with a plan, at work or past it is not held, whatever is above it.
  */
 export const heldInNew = (task: Task, chain: readonly Task[]): NewHold | undefined => {
-  if (task.dropped !== null || task.work.stage !== 'triage') return undefined;
-  const asked = needingTriage(chain);
+  if (task.dropped !== null || !isBeforeItsPlan(task)) return undefined;
+  const asked = task.work.stage === 'triage' ? needingTriage(chain) : undefined;
   if (asked !== undefined)
     return { kind: 'triage', sentence: triageFirstSentence(asked), task: asked.id, his: isHisAsk(asked) };
   if (isUntriaged(task))
@@ -166,7 +173,7 @@ export const heldInNew = (task: Task, chain: readonly Task[]): NewHold | undefin
 
 /** What the holder of a task that could not start reads: why it waits, and how it starts later (nothing retries by itself). */
 export const waitsSentence = (task: Pick<Task, 'id'>, why: string): string =>
-  `${formatTaskRef(task)} stays in New: ${why}. Start it with \`fy new --task ${task.id} …\` once what it waits for is finished.`;
+  `${formatTaskRef(task)} stays in Triage: ${why}. Start it with \`fy new --task ${task.id} …\` once what it waits for is finished.`;
 
 /** Why a start or claim on an UNTRIAGED `task` is held (nobody triaged it, nor a task it is a part of), else `undefined`. */
 export const holdSentence = (task: Task, chain: readonly Task[], helper = false): string | undefined => {
@@ -179,11 +186,13 @@ export const holdSentence = (task: Task, chain: readonly Task[], helper = false)
 const PUT_OFF: readonly string[] = ['parked', 'stalled'];
 
 /**
- * The task as its triage takes it: one that never began and has no record goes back to New first, so the command every refusal names works from there
- * too. One that is held for the owner stays where it is.
+ * The task as its triage takes it: one that never began and has no record goes back to Triage first, so the command every refusal names works from there
+ * too. So does one whose plan nobody has begun to write: until then its triage may still be said better. One that is held for the owner stays where it is.
  */
 export const readyForTriage = (task: Task): Task => {
   const { stage, triage, ownerHold, spec } = task.work;
+  if (task.dropped === null && ownerHold === undefined && isPlanOwed(task))
+    return { ...task, work: { ...task.work, stage: 'triage' } };
   if (task.dropped !== null || triage !== undefined || ownerHold !== undefined || spec !== undefined) return task;
   if (!PUT_OFF.includes(stage) || rank(standsAt(task)) >= rank('work')) return task;
   const { resumeTo: _from, ...work } = task.work;
@@ -192,7 +201,7 @@ export const readyForTriage = (task: Task): Task => {
 
 /** {@link heldInNew} for a task read from the store: its chain by parent. */
 export const heldInNewIn = async (store: Pick<BoardStore, 'many'>, task: Task): Promise<NewHold | undefined> => {
-  if (task.dropped !== null || task.work.stage !== 'triage') return undefined;
+  if (task.dropped !== null || !isBeforeItsPlan(task)) return undefined;
   const chain: Task[] = [task];
   for (let current = task; current.parent !== null && chain.length < MAX_CLIMB; ) {
     const [parent] = await store.many([current.parent.id]);
@@ -204,7 +213,7 @@ export const heldInNewIn = async (store: Pick<BoardStore, 'many'>, task: Task): 
 };
 
 /**
- * The admission of a start or claim on `task` (`admitQuickStart`): `held` when nobody triaged it, so it stays in New; else the triaged task it is a
+ * The admission of a start or claim on `task` (`admitQuickStart`): `held` when nobody triaged it, so it stays in Triage; else the triaged task it is a
  * part of, when it is one. A ferret is REFUSED with the sentence instead of being let by; the owner's own start goes on (a throw there would stop the ferret).
  */
 export const triageFirstHold = (
@@ -242,6 +251,16 @@ const toWork = (
   return { ...moved.value, lane: workLaneOfTask({ work: moved.value.work, assignee: held.assignee }) };
 };
 
+/** Tiny, low risk and clear, with nothing that asks the owner: it takes no plan. */
+const takesNoPlan = (record: TriageRecord): boolean =>
+  record.size === 'tiny' &&
+  record.risk.level === 'low' &&
+  record.risk.tags.length === 0 &&
+  !record.emergency &&
+  record.discovery === null &&
+  !record.assumptions.some(assumption => assumption.blocking) &&
+  clarityBucket(record.clarity) === 'clear';
+
 /**
  * The move the Board makes after a triage that says tiny, low risk and clear, with nothing that asks the owner (no risk tag, no emergency, no blocking
  * assumption): to work, whoever asked for it. `null` otherwise: the task then takes the normal spec.
@@ -255,20 +274,37 @@ export const tinyPromotion = (
   above: readonly Task[],
 ): QuickChange | null => {
   const record = decided.work.triage;
-  if (
-    heldAbove(above) !== undefined ||
-    record === undefined ||
-    decided.route !== 'spec' ||
-    clarityBucket(record.clarity) !== 'clear'
-  )
-    return null;
-  if (record.size !== 'tiny' || record.risk.level !== 'low' || record.risk.tags.length > 0) return null;
-  if (record.emergency || record.discovery !== null || record.assumptions.some(assumption => assumption.blocking))
+  if (heldAbove(above) !== undefined || record === undefined || decided.route !== 'spec' || !takesNoPlan(record))
     return null;
   return toWork(held, decided, TINY_REASON, now, waiting);
 };
 
-/** Whether a task was triaged tiny and clear and only waited in New for the task above it: then it needs no plan of its own. */
+/**
+ * A triage that calls for a plan is over: the task stands at its spec, with no command of its ferret's. `null`: its route is another one, something
+ * holds it at Triage (an emergency's first step, a scoping), it is a Watch, which makes nothing that a plan describes, or it is so small that it takes no
+ * plan and only waits for something else.
+ */
+export const planPromotion = (
+  held: Task,
+  decided: TriagedWork,
+  now: string,
+  waiting: readonly Waiting[],
+  holds: Holds,
+): QuickChange | null => {
+  if (decided.route !== 'spec' || decided.work.kind === 'watch' || decided.work.stage !== 'triage') return null;
+  if (decided.work.triage !== undefined && takesNoPlan(decided.work.triage)) return null;
+  const moved = stagedWork(
+    { ...held, work: decided.work },
+    { stage: 'spec', reason: PLAN_REASON },
+    now,
+    waiting,
+    holds,
+  );
+  if (!moved.ok) return null;
+  return { ...moved.value, lane: workLaneOfTask({ work: moved.value.work, assignee: held.assignee }) };
+};
+
+/** Whether a task was triaged tiny and clear and only waited in Triage for the task above it: then it needs no plan of its own. */
 export const isTinyReady = (task: Task): boolean => {
   const record = task.work.triage;
   return (

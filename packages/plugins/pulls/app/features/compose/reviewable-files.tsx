@@ -6,6 +6,7 @@ import { usePullFiles } from '../diff/use-pull-files.ts';
 import { OutdatedThreads, placeThreads, ThreadCard, threadsAt, useThreads } from '../threads/index.ts';
 import type { DiffRows } from '../threads/index.ts';
 import type { PullAddress, PullsClient } from '../../lib/client.ts';
+import { wordsPressed } from '../../lib/quoted-words.ts';
 import type { ThingPlace } from '../../lib/thing.ts';
 import { commentName } from '../pr-page/place.ts';
 import { useMaybeCompose } from './context.tsx';
@@ -68,15 +69,29 @@ export function ReviewableFiles({
     return known === undefined ? undefined : placeThreads(known.threads, rowsOf(files.answer.files));
   }, [files, threads]);
 
-  const reach = useMemo((): Reach | undefined => {
-    if (at === undefined) return undefined;
-    if (!('comment' in at)) return { path: at.path, side: at.side ?? 'right', line: at.endLine ?? at.line };
+  // Named lines are known at once: the threads that come in later must not open again what the reader has folded meanwhile.
+  const named = useMemo(
+    (): Reach | undefined =>
+      at === undefined || 'comment' in at
+        ? undefined
+        : {
+            path: at.path,
+            side: at.side ?? 'right',
+            from: at.line,
+            line: at.endLine ?? at.line,
+            words: wordsPressed({ owner: address.owner, name: address.name, number: address.number, at }),
+          },
+    [at, address.owner, address.name, address.number],
+  );
+  const commented = useMemo((): Reach | undefined => {
+    if (at === undefined || !('comment' in at)) return undefined;
     for (const threadsOfLine of placement?.onLine.values() ?? [])
       for (const thread of threadsOfLine)
         if (thread.comments.some(comment => commentName(comment.url) === at.comment))
           return { path: thread.path, side: thread.side, line: thread.line };
     return undefined;
   }, [at, placement]);
+  const reach = named ?? commented;
 
   const lineExtras = useCallback<LineExtras>(
     at => {

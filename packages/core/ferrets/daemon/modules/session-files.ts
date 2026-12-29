@@ -89,6 +89,8 @@ export interface SessionFilesDeps {
    */
   readonly seed?: (ferret: SessionId) => Omit<SessionDocumentSeed, 'turn'> | undefined;
   readonly log: Pick<Log, 'warn'>;
+  /** When a model was last picked in Ferretry on this running ferret (`withoutOlderModelReport`). */
+  readonly modelPickedAt?: (ferret: string) => string | undefined;
   /** The bytes a writer could still put on the disk of this absolute folder (the kernel's host fact), or `undefined`. */
   readonly diskFreeBytes?: (folder: string) => Promise<number | undefined>;
 }
@@ -196,7 +198,7 @@ export class SessionFiles {
           };
         });
       },
-      launchFacts: ferret => launchFacts(this.deps.storage, ferret),
+      launchFacts: ferret => launchFacts(this.deps.storage, ferret, this.deps.modelPickedAt),
       prepare: async ferret => await this.prepare(ferret),
       stamp: async request => await this.stampAtStart(request),
       carry: async ferret => await this.carryOnResume(ferret),

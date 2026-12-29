@@ -1,6 +1,7 @@
 import type { GitAccountsApi } from '../contract/port.ts';
 import type { ProjectKeyService } from './features/project-keys/service.ts';
 import type { KeyAgents } from './lib/key-agents.ts';
+import type { MergeConsent } from './features/merge-consent/resolver.ts';
 import type { GitAccountsService } from './lib/service.ts';
 
 /** What the git-accounts plugin lends to the others: the account book's calls, forwarded to the services that own them. */
@@ -8,6 +9,7 @@ export function gitAccountsProvides(
   service: GitAccountsService,
   keyService: ProjectKeyService,
   agents: KeyAgents,
+  consent: Pick<MergeConsent, 'reviewed' | 'mergedByPerson' | 'mergedAtGithub'>,
 ): GitAccountsApi {
   return {
     list: () => service.list(),
@@ -20,5 +22,8 @@ export function gitAccountsProvides(
     recordKeys: (account, keys) => service.recordKeys(account, keys),
     agentSocket: (account, project) => keyService.agentSocket(account, project),
     knownHostsFile: () => agents.knownHostsFile(),
+    mergeReviewed: pull => consent.reviewed(pull),
+    mergedByPerson: merged => consent.mergedByPerson(merged),
+    mergedAtGithub: merged => consent.mergedAtGithub(merged),
   };
 }

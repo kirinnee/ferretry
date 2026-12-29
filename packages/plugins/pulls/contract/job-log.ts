@@ -14,6 +14,8 @@ export const JOB_LOG_NAME_MAX = 500;
 export const CiLogStepSchema = z.strictObject({
   /** GitHub's step number; absent for a section found only by the log's own `##[group]` markers. */
   number: z.number().int().nonnegative().optional(),
+  /** Every step this part belongs to, in the order they ran, when it is more than one: they started in the same instant. */
+  numbers: z.array(z.number().int().nonnegative()).optional(),
   name: z.string().max(JOB_LOG_NAME_MAX),
   status: z.enum(CI_STATUSES).optional(),
   /** The step the job failed in (its own conclusion, else it holds an `##[error]` line when no step says so). */

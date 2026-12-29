@@ -204,6 +204,23 @@ describe('what was spent today in some folders', () => {
       should(only({ atLeast: true, pricingModel: null })).equal(false);
     });
 
+    it('should say so for an older count that stands only for a lost price, name that model, and not for one nobody can read', () => {
+      const older = { countedOldWay: true, keepsOldPrice: true };
+      const lost = { ...older, keptForPrice: 'invented-lost' };
+      should(only(lost)).equal(true);
+      should(only(older)).equal(false);
+      should(only({ countedOldWay: true })).equal(false);
+      should(only({ ...lost, atLeast: true, lacksTokens: true })).equal(false);
+      const row = (id: string, over: Partial<AnalyticsRawSession>) => ({ ...session(id, '/w', 40), ...over });
+      should(ask([row('lost', lost)])).eql({
+        micros: 40,
+        unpriced: 1,
+        noPrice: [{ session: 'lost', model: 'invented-lost' }],
+        onlyPricesMissing: true,
+      });
+      should(ask([row('lost', lost), row('gone', older)])).not.have.property('onlyPricesMissing');
+    });
+
     it('should not when one of them lacks more, also one past the ferrets that are named, and say nothing when all are priced', () => {
       const missing = (id: string, costGap: string) => ({ ...session(id, '/w', null), costGap });
       const many = Array.from({ length: SPENT_TODAY_MAX_NAMED + 1 }, (_, n) =>
@@ -211,6 +228,8 @@ describe('what was spent today in some folders', () => {
       );
       should(ask(many)).have.property('onlyPricesMissing', true);
       should(ask([...many, missing('last', 'no_usage_evidence')])).not.have.property('onlyPricesMissing');
+      // The order says nothing: the one that lacks more may come first.
+      should(ask([missing('first', 'no_usage_evidence'), ...many])).not.have.property('onlyPricesMissing');
       should(ask([session('a', '/w', 1)])).eql({ micros: 1, unpriced: 0 });
     });
   });

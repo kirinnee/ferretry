@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import type { ApplyingAnswer } from '@ferretry/core-asks/contract/v2';
 import should from 'should';
 import type { Task, TaskId } from '../../../contract/index.ts';
-import { type ResultNeeds, resultWiring } from '../../../daemon/job-result-wiring.ts';
+import { ownItems, type ResultNeeds, resultWiring } from '../../../daemon/job-result-wiring.ts';
 import type { NoRoundsWhy } from '../../../daemon/lib/work/review-gate.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
@@ -186,5 +186,33 @@ describe('the result item of a tiny job', () => {
       const [item] = await raised(asked, why);
       should(item?.premise).equal('Finished without a loop.');
     }
+  });
+});
+
+describe('the words of the items a ferret raised itself', () => {
+  it('should hold every line that stands over the tabs, once each', async () => {
+    const overview = ['The shop is fast', 'Built, not committed yet'].map(text => ({ label: 'Now', text }));
+    const read = {
+      agenda: {
+        ...{
+          title: 'The shop',
+          premise: 'The shop is fast',
+          whereWeAre: 'It takes two seconds.',
+          context: 'a plain copy',
+        },
+        links: { tasks: [ID] },
+        rounds: [{ action: { type: 'got-it' }, after: 'x' }],
+      },
+      page: { overview },
+    };
+    const rows = [{ id: 'A2', raiser: 'nova', at: T(2), state: 'open' }];
+    const find = { find: async () => ({ rows, nextCursor: null }), readAgenda: async () => read } as never;
+    const [item] = await ownItems(find)('nova', ID);
+    should(item?.words.split('\n').filter(line => line !== '')).deepEqual([
+      'The shop',
+      'The shop is fast',
+      'It takes two seconds.',
+      'Built, not committed yet',
+    ]);
   });
 });

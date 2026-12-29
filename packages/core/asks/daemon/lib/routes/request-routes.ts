@@ -1,9 +1,11 @@
+import { ferretOf } from '@ferretry/core-gate/contract';
 import {
   type ApiResponse,
   type CallContext,
   NoEffectError,
   decodeParameter,
   jsonResponse,
+  queryValue,
   type RouteHandler,
 } from '@ferretry/kernel/contract';
 import {
@@ -20,7 +22,10 @@ import {
   type Page,
   PromoteSchema,
   isOwner,
+  notYourRequests,
+  MOST_ENDS_ASKED,
 } from '../../../contract/v2/index.ts';
+import type { FerretReach } from './visibility.ts';
 import { z } from 'zod';
 import type { RequestsService } from '../requests/service.ts';
 import { actorId, refusal, requestIdOf } from './ask-routes.ts';
@@ -43,6 +48,8 @@ export interface RequestRows {
   >;
   snooze(ref: never, input: SnoozeInput, meta: RequestMeta): Promise<void>;
   close(ref: never, input: CloseInput, meta: RequestMeta): Promise<void>;
+  /** The button of an act that rests (`hung.ts`), at once. */
+  showButton(ref: never, meta: RequestMeta): Promise<void>;
 }
 
 /** How many ended Requests the page lists after the open ones (the newest). */
@@ -63,7 +70,7 @@ const pathId = (call: Call): string => {
  * and the end of a Request whose cause ended. `service` acts as the `asks` transport; the rules (who may promote, who may close) are the
  * service's and the store's own.
  */
-export function requestRoutes(service: RequestsService, reads?: RequestRows) {
+export function requestRoutes(service: RequestsService, reads?: RequestRows, reach?: FerretReach) {
   const guarded =
     (handle: (call: Call) => Promise<ApiResponse>): RouteHandler =>
     async call => {
@@ -104,6 +111,33 @@ export function requestRoutes(service: RequestsService, reads?: RequestRows) {
         ...(open.next === null ? {} : { moreOpen: true }),
       });
     }),
+    // A ferret's own Requests, for its chat: the owner and a device read any ferret's; a ferret reads its own and those of a ferret it started, and every other id gets the
+    // same one sentence (it says nothing of whether that ferret exists). A reach that cannot answer counts as no.
+    'GET /v1/ferrets/:ferretId/requests': guarded(async call => {
+      const target = decodeParameter(call.params.get('ferretId') ?? '');
+      if (target === undefined || target === '')
+        throw new NoEffectError(400, 'the ferret id in the path is not usable', 'invalid_session_id');
+      const caller = ferretOf(call);
+      if (caller === undefined) actorId(call);
+      else if (reach === undefined || !(await reach.mayTouch(caller, target).catch(() => false)))
+        throw new NoEffectError(404, notYourRequests(target), 'not-found');
+      return jsonResponse(await service.ferretRequests(target));
+    }),
+    // How the Requests a caller names by number stand and ended, the owner's: the list, a chat and an item then say one word (`requestSaid`), also once a Request has left every list.
+    'GET /v1/requests/ends': guarded(async call => {
+      if (!isOwner(actorId(call))) throw new NoEffectError(404, 'not found', 'not-found');
+      const named = (queryValue(call.request, 'ids') ?? '').split(',').filter(each => each !== '');
+      if (named.length === 0 || named.length > MOST_ENDS_ASKED)
+        throw new NoEffectError(
+          400,
+          `name 1 to ${MOST_ENDS_ASKED} Request numbers in ids, separated by commas`,
+          'invalid',
+        );
+      const ids = named.map(each => AskIdSchema.safeParse(each));
+      if (ids.some(each => !each.success))
+        throw new NoEffectError(400, 'ids holds a number that is not an ask id', 'invalid');
+      return jsonResponse(await service.endsOf(ids.map(each => each.data as never)));
+    }),
     'POST /v1/agendas/:id/promote': guarded(async call => {
       const body = await parseBody(call.request, PromoteSchema);
       return jsonResponse(
@@ -139,6 +173,12 @@ export function requestRoutes(service: RequestsService, reads?: RequestRows) {
         );
       await reads.close(id as never, { reason: 'dismissed' }, { requestId: requestIdOf(call), by: actorId(call) });
       return jsonResponse({ putAway: true });
+    }),
+    // An act rests while its ferret reads what the person wrote. The person asks for its button now.
+    'POST /v1/agendas/:id/show-button': guarded(async call => {
+      if (!isOwner(actorId(call)) || reads === undefined) throw new NoEffectError(404, 'not found', 'not-found');
+      await reads.showButton(pathId(call) as never, { requestId: requestIdOf(call), by: actorId(call) });
+      return jsonResponse({ shown: true });
     }),
     'POST /v1/requests/:id/end': guarded(async call => {
       const body = await parseBody(call.request, EndSchema);

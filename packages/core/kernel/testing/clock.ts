@@ -7,6 +7,11 @@ export interface DrivenClock extends Clock {
   advance(by: Duration | number): Promise<void>;
   /** Timers still waiting. */
   pending(): number;
+  /**
+   * What `advance` waits for before each timer and at its end. A leap fires its timers without a pause, so a database that answers on real turns of the loop
+   * cannot answer in between: a world that has one lets it answer here. Absent: no wait.
+   */
+  between?: () => Promise<void>;
 }
 
 interface Timer {
@@ -77,6 +82,7 @@ export function fixedClock(start: string | Instant = '2026-11-06T09:00:00.000Z')
     async advance(by) {
       const until = now + by;
       for (;;) {
+        if (clock.between !== undefined) await clock.between();
         const due = [...timers.values()].filter(t => t.due <= until).sort((a, b) => a.due - b.due || a.id - b.id)[0];
         if (due === undefined) break;
         now = Math.max(now, due.due);

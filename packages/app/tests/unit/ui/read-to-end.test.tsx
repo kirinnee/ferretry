@@ -1,0 +1,158 @@
+import { describe, expect, it } from 'bun:test';
+import { ReadToEnd } from '../../../src/ui/read-to-end.tsx';
+import { interact, mount, must } from '../../support/dom.ts';
+
+const measure = (box: HTMLElement, sizes: { client: number; scroll: number; top: number }): void => {
+  Object.defineProperty(box, 'clientHeight', { configurable: true, value: sizes.client });
+  Object.defineProperty(box, 'scrollHeight', { configurable: true, value: sizes.scroll });
+  Object.defineProperty(box, 'scrollTop', { configurable: true, value: sizes.top });
+};
+
+describe('a text that is allowed only after its end was in sight', () => {
+  it('says nothing is read while the box has no height, and the whole text is in the box', async () => {
+    const heard: boolean[] = [];
+    const view = await mount(<ReadToEnd text={'one\ntwo\nthree'} onRead={isRead => heard.push(isRead)} />);
+    const box = must(view.container.querySelector<HTMLElement>('[data-read-to-end]'), 'the box');
+    expect(box.textContent).toBe('one\ntwo\nthree');
+    expect(heard.at(-1)).toBe(false);
+    await view.unmount();
+  });
+
+  it('is read when the person scrolled to the end, and stays read after it is scrolled back or resized', async () => {
+    const heard: boolean[] = [];
+    const view = await mount(<ReadToEnd text="a very long command" onRead={isRead => heard.push(isRead)} />);
+    const box = must(view.container.querySelector<HTMLElement>('[data-read-to-end]'), 'the box');
+    measure(box, { client: 200, scroll: 1000, top: 0 });
+    await interact(() => box.dispatchEvent(new Event('scroll')));
+    expect(heard.at(-1)).toBe(false);
+    measure(box, { client: 200, scroll: 1000, top: 500 });
+    await interact(() => box.dispatchEvent(new Event('scroll')));
+    expect(heard.at(-1)).toBe(false);
+    measure(box, { client: 200, scroll: 1000, top: 798 });
+    await interact(() => box.dispatchEvent(new Event('scroll')));
+    expect(heard.at(-1)).toBe(true);
+    // Scrolled back to the top: it was read, and nothing takes that back.
+    const heardBefore = heard.length;
+    measure(box, { client: 200, scroll: 1000, top: 0 });
+    await interact(() => box.dispatchEvent(new Event('scroll')));
+    expect(heard.length).toBe(heardBefore);
+    await view.unmount();
+  });
+
+  it('is read at once when everything fits', async () => {
+    const heard: boolean[] = [];
+    const view = await mount(<ReadToEnd text="short" onRead={isRead => heard.push(isRead)} />);
+    const box = must(view.container.querySelector<HTMLElement>('[data-read-to-end]'), 'the box');
+    measure(box, { client: 120, scroll: 120, top: 0 });
+    await interact(() => box.dispatchEvent(new Event('scroll')));
+    expect(heard.at(-1)).toBe(true);
+    await view.unmount();
+  });
+
+  it('a text that fits its own box is not read while its end is below the edge of the part that scrolls, or of the window', async () => {
+    const heard: boolean[] = [];
+    const view = await mount(
+      <div data-around="" style={{ overflowY: 'auto' }}>
+        <ReadToEnd text="short" onRead={isRead => heard.push(isRead)} />
+      </div>,
+    );
+    const box = must(view.container.querySelector<HTMLElement>('[data-read-to-end]'), 'the box');
+    const around = must(view.container.querySelector<HTMLElement>('[data-around]'), 'the part that scrolls');
+    const end = must(view.container.querySelector<HTMLElement>('[data-read-end]'), 'the end');
+    const stands = (element: HTMLElement, top: number, bottom: number): void => {
+      element.getBoundingClientRect = () => new DOMRect(0, top, 300, bottom - top);
+    };
+    measure(box, { client: 120, scroll: 120, top: 0 });
+    stands(around, 100, 400);
+    stands(box, 330, 450);
+    stands(end, 448, 449);
+    const scrolled = async (): Promise<void> => {
+      await interact(() => around.dispatchEvent(new Event('scroll')));
+    };
+    await scrolled();
+    expect(heard.at(-1)).toBe(false);
+    // Inside that part, but the part itself reaches below the window.
+    stands(around, 100, window.innerHeight + 400);
+    stands(end, window.innerHeight + 99, window.innerHeight + 100);
+    await scrolled();
+    expect(heard.at(-1)).toBe(false);
+    stands(box, 200, 320);
+    stands(end, 318, 319);
+    await scrolled();
+    expect(heard.at(-1)).toBe(true);
+    // Seen once, it stays read when it goes out of sight again.
+    stands(end, 900, 901);
+    await scrolled();
+    expect(heard.at(-1)).toBe(true);
+    await view.unmount();
+  });
+
+  it('belongs to one text: another text in the same box is not read until its own end was in sight', async () => {
+    const heard: boolean[] = [];
+    const onRead = (isRead: boolean): void => {
+      heard.push(isRead);
+    };
+    const view = await mount(<ReadToEnd text="first long text" onRead={onRead} />);
+    const box = must(view.container.querySelector<HTMLElement>('[data-read-to-end]'), 'the box');
+    measure(box, { client: 200, scroll: 1000, top: 800 });
+    await interact(() => box.dispatchEvent(new Event('scroll')));
+    expect(heard.at(-1)).toBe(true);
+    // The ferret writes the question again: a new box that begins at its top, not read.
+    await view.render(<ReadToEnd text="second long text" onRead={onRead} />);
+    const next = must(view.container.querySelector<HTMLElement>('[data-read-to-end]'), 'the new box');
+    expect(next).not.toBe(box);
+    expect(next.scrollTop).toBe(0);
+    measure(next, { client: 200, scroll: 1000, top: 0 });
+    await interact(() => next.dispatchEvent(new Event('scroll')));
+    expect(heard.at(-1)).toBe(false);
+    measure(next, { client: 200, scroll: 1000, top: 800 });
+    await interact(() => next.dispatchEvent(new Event('scroll')));
+    expect(heard.at(-1)).toBe(true);
+    // A short text after it: a new box; once it fits, read.
+    await view.render(<ReadToEnd text="short" onRead={onRead} />);
+    expect(heard.at(-1)).toBe(false);
+    const last = must(view.container.querySelector<HTMLElement>('[data-read-to-end]'), 'the last box');
+    measure(last, { client: 200, scroll: 200, top: 0 });
+    await interact(() => last.dispatchEvent(new Event('scroll')));
+    expect(heard.at(-1)).toBe(true);
+    await view.unmount();
+  });
+
+  it('draws its children instead of the plain text, while the text still keys the box', async () => {
+    const view = await mount(
+      <ReadToEnd text="**bold** words" onRead={() => undefined}>
+        <strong data-drawn="">bold</strong> words
+      </ReadToEnd>,
+    );
+    const box = must(view.container.querySelector<HTMLElement>('[data-read-to-end]'), 'the box');
+    expect(box.querySelector('[data-drawn]')?.textContent).toBe('bold');
+    expect(box.textContent).not.toContain('**');
+    await view.unmount();
+  });
+
+  it('is not read any more when the content grows after it was said read (a part that loads late)', async () => {
+    const heard: boolean[] = [];
+    const view = await mount(
+      <ReadToEnd text="loads later" onRead={isRead => heard.push(isRead)}>
+        <span data-part="">short for a moment</span>
+      </ReadToEnd>,
+    );
+    const box = must(view.container.querySelector<HTMLElement>('[data-read-to-end]'), 'the box');
+    // Everything fits: read at once.
+    measure(box, { client: 120, scroll: 120, top: 0 });
+    await interact(() => box.dispatchEvent(new Event('scroll')));
+    expect(heard.at(-1)).toBe(true);
+    // The long text grows in: the box keeps its size, the content is longer, the person is at the top.
+    measure(box, { client: 120, scroll: 2000, top: 0 });
+    await interact(() => {
+      box.appendChild(document.createElement('p'));
+    });
+    await interact(() => box.dispatchEvent(new Event('scroll')));
+    expect(heard.at(-1)).toBe(false);
+    // Read to the new end: read again.
+    measure(box, { client: 120, scroll: 2000, top: 1880 });
+    await interact(() => box.dispatchEvent(new Event('scroll')));
+    expect(heard.at(-1)).toBe(true);
+    await view.unmount();
+  });
+});

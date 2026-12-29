@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { OWN_KILL_ENV, OWN_KILL_LOOK_ENV } from '../../../../contract/index.ts';
+import { OWN_DIRENV_NAME, ownDirenvScript } from '../../../../daemon/lib/own-kill/direnv-script.ts';
 import { ownFyGoneScript, ownFyScript } from '../../../../daemon/lib/own-kill/fy-script.ts';
 import {
   KILL_LOOK_NAME,
@@ -116,6 +117,22 @@ describe('the pkill, killall and fy launch part', () => {
     client = CLIENT;
     await source.parts({} as never);
     expect(p.published.at(-1)?.text).toBe(ownFyScript(CLIENT));
+  });
+
+  it('a direnv of ours is written only where a real one is, asked at every launch, and never over a client of that name', async () => {
+    let real = false;
+    const p = ports({ direnvPresent: async () => real });
+    const source = ownKillLaunchParts(p);
+    await source.parts({} as never);
+    expect(p.published.map(f => f.name)).toEqual([...ownKillNames('fy')]);
+    real = true;
+    await source.parts({} as never);
+    expect(p.published.at(-1)).toEqual({ name: OWN_DIRENV_NAME, text: ownDirenvScript(), mode: 0o755 });
+    await source.parts({} as never);
+    expect(p.published).toHaveLength(7);
+    const named = ports({ direnvPresent: async () => true, clientName: () => OWN_DIRENV_NAME });
+    await ownKillLaunchParts(named).parts({} as never);
+    expect(named.published.at(-1)?.text).toBe(ownFyScript(CLIENT));
   });
 
   it('follows the program: a client that moved is written into fy again, and none found leaves the pair alone with one log line', async () => {

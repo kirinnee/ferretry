@@ -534,7 +534,7 @@ read-only door (an archived ferret stays archived), newest first, a bounded numb
   share it, and a refused or unchanged edit starts none. A price that changes in a model file or in the list Logins gives is seen by the
   next pass, at most 15 minutes later. A row that keeps its older count because a price is missing is not read again while the price
   list is the same, and is due at the first pass after it changed, archived ones too (48 a pass, a pass a minute).
-- **Open:** archived ferrets already counted by the current rules are not priced again after a price edit (the old price stays, as before this change). A ferret that was resumed
+- **Open:** an archived ferret whose cost is known is not priced again after a price edit (the old price stays; one that had no price is, see "A price that comes"). A ferret that was resumed
   after its row was kept says "at least" from the daemon's memory only, so after a restart an archived one shows the kept figure alone.
 - **On the page.** While sessions wait to be counted again (`countedOldWay` less `oldWayKept`), Insights says in one quiet line how many sessions are not counted again yet
   and puts "~" before the sums that hold them (an old number may be too high, so "≥" would be untrue); Home's week says "still being
@@ -546,6 +546,13 @@ read-only door (an archived ferret stays archived), newest first, a bounded numb
 - **A price that leaves the list.** A stored cost is never replaced by less than it says because a price is missing. A row keeps the
   dollars it was counted at (one counted the old way stays whole, tokens and dollars) when a model of it has no price any more, or when the two
   price lists state different prices for it (`results[].keepsOldPrice`, `scope.keepsOldPrice`); a price that is corrected replaces it.
+  Where the missing price ALONE keeps an older count, the row names that model (`results[].keptForPrice`): its conversation was read whole, so a
+  price for the model has it counted again, and the mark goes with that pass. A row kept because its conversation cannot be read, or whose
+  tokens may be missing, never carries it. It lives in the daemon's memory, so after a restart it is there again after the first pass.
+- **A price that comes.** A row with a model that had no price is counted again once the list has one that was in force when the session
+  began or ended, an ARCHIVED ferret's too. Such a ferret is looked at once for each new list, its conversation is read only when the list
+  really has the price, and it stays archived. **GAP:** an archived ferret whose cost IS known keeps it when a price is changed later;
+  only the ferrets still in the live list are priced anew.
 - A re-read that is **refused** (the transcript is gone, or cannot be read to its end) never replaces the old row: it stays as it was,
   marked, never deleted and never 0. Only a read that succeeds replaces it. A row of 0 tokens and no dollars has nothing to keep (a session
   of error answers only, such as a login that failed): the refused read takes its place, so it says "no usage" and carries no mark.

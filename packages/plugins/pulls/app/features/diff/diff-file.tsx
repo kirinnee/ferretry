@@ -2,6 +2,7 @@ import { langFromPath } from '@ferretry/app';
 import { isPicturePath } from '@ferretry/std';
 import {
   Button,
+  type DiffHunk,
   DiffLines,
   type DiffSide,
   diffView,
@@ -13,6 +14,7 @@ import {
 } from '@ferretry/app/ui';
 import { Fragment, useMemo, useState } from 'react';
 import { isMarkdownPath, type PullFile } from '../../../contract/index.ts';
+import { stillThere } from '../../lib/quoted-words.ts';
 import { safeGithubUrl } from '../threads/place.ts';
 import { RenderedFile, RenderedPicture } from './rendered-file.tsx';
 import type { ContentOf } from './use-pull-content.ts';
@@ -21,11 +23,77 @@ import { useWide } from './use-wide.ts';
 /** A diff longer than this many characters waits behind a button, so opening a PR never lays out a huge file by itself. */
 const LARGE_PATCH_CHARS = 120_000;
 
-/** A line of a file that somebody is on their way to. */
+/** The lines of a file that somebody is on their way to: `from` to `line`, or `line` alone. */
 export interface Reach {
   readonly path: string;
   readonly side: DiffSide;
+  readonly from?: number | undefined;
   readonly line: number | undefined;
+  /** What the quote that led here says stands on them. */
+  readonly words?: string | undefined;
+}
+
+/** So many lines down at most stands what is said of the asked lines: they are brought into the middle, and it must be in sight with them. */
+const SAID_AFTER = 8;
+
+/** What this change holds of the asked lines, in its order: nothing, when the change has moved on since. */
+const askedLines = (
+  hunks: readonly DiffHunk[],
+  { side, from, line }: Reach,
+): readonly { readonly number: number; readonly text: string }[] =>
+  line === undefined
+    ? []
+    : hunks.flatMap(hunk =>
+        hunk.lines.flatMap(each => {
+          const number = side === 'left' ? each.oldLine : each.newLine;
+          return number !== undefined && number >= (from ?? line) && number <= line
+            ? [{ number, text: each.text }]
+            : [];
+        }),
+      );
+
+/** Said where the asked lines would stand. A quote keeps its numbers, and a later push moves the lines. `hollow`: the file came without any. */
+function LinesGone({
+  reach,
+  url,
+  hollow = false,
+}: {
+  readonly reach: Reach;
+  readonly url: string | undefined;
+  readonly hollow?: boolean;
+}) {
+  const { from, line = 0, side } = reach;
+  const many = from !== undefined && from < line;
+  const [one, more] = side === 'left' ? ['Old line', 'Old lines'] : ['Line', 'Lines'];
+  const which = many ? `${more} ${String(from)}-${String(line)}` : `${one} ${String(line)}`;
+  return (
+    <p className="m-0 px-3 py-2 text-meta leading-base text-warn" data-diff-gone={reach.path} role="status">
+      {hollow ? (
+        // Why, and the way to GitHub, stand right under it.
+        `${which} cannot be shown here.`
+      ) : (
+        <>
+          {which} {many ? 'are' : 'is'} not in the changes shown here. A newer push may have moved{' '}
+          {many ? 'them' : 'it'}. <GithubLink label="Open the file on GitHub" url={url} />
+        </>
+      )}
+    </p>
+  );
+}
+
+/** Said under the asked lines when they stand in the change with other words than the quote that led here has. */
+function WordsMoved({ path }: { readonly path: string }) {
+  return (
+    // Not a line of the file: words marked over it quote the lines around it.
+    <p
+      className="m-0 px-3 py-2 font-ui text-meta leading-base text-warn"
+      data-compose-extras=""
+      data-diff-moved={path}
+      role="status"
+    >
+      The quoted words are not on these lines. A newer push may have changed or moved them.
+    </p>
+  );
 }
 
 const STATUS_WORD: Readonly<Record<PullFile['status'], string>> = {
@@ -91,14 +159,48 @@ function DiffBody({
 }) {
   const parsed = useMemo(() => parsePatch(patch), [patch]);
   const { wrap } = useDiffView();
+  const asked = useMemo(() => (reach === undefined ? [] : askedLines(parsed.hunks, reach)), [parsed, reach]);
+  // The window is drawn as far as the last of them.
+  const last = asked.at(-1)?.number;
+  const upTo = useMemo(
+    () => (reach === undefined || last === undefined ? undefined : { side: reach.side, line: last }),
+    [reach, last],
+  );
+  const words = reach?.words;
+  const saidAt = useMemo(
+    () =>
+      words === undefined ||
+      asked.length === 0 ||
+      stillThere(
+        asked.map(({ text }) => text),
+        words,
+      )
+        ? undefined
+        : asked[Math.min(asked.length, SAID_AFTER) - 1]?.number,
+    [asked, words],
+  );
+  const side = reach?.side;
+  const under = useMemo<LineExtras | undefined>(
+    () =>
+      saidAt === undefined
+        ? extras
+        : at => (
+            <>
+              {at.side === side && at.line === saidAt ? <WordsMoved path={path} /> : null}
+              {extras?.(at)}
+            </>
+          ),
+    [saidAt, side, extras, path],
+  );
   return (
     <>
+      {reach?.line !== undefined && last === undefined ? <LinesGone reach={reach} url={url} /> : null}
       <DiffLines
-        extras={extras}
+        extras={under}
         hunks={parsed.hunks}
         lang={langFromPath(path)}
         path={path}
-        reach={reach}
+        reach={upTo}
         split={split}
         wrap={wrap}
       />
@@ -223,18 +325,21 @@ export function DiffFile({
       ) : drawn && !asCode && contentOf !== undefined && isMarkdownPath(file.path) ? (
         <RenderedFile contentOf={contentOf} file={file} split={split} />
       ) : file.patch === undefined || file.patch === '' ? (
-        <Hollow
-          file={file}
-          onDrawn={
-            picture
-              ? () => {
-                  diffView.set({ drawn: true });
-                  // Also when Rendered was chosen all along, and only the way to a line had this file show its code.
-                  setAsCode(false);
-                }
-              : undefined
-          }
-        />
+        <>
+          {reach?.line === undefined ? null : <LinesGone hollow reach={reach} url={file.url} />}
+          <Hollow
+            file={file}
+            onDrawn={
+              picture
+                ? () => {
+                    diffView.set({ drawn: true });
+                    // Also when Rendered was chosen all along, and only the way to a line had this file show its code.
+                    setAsCode(false);
+                  }
+                : undefined
+            }
+          />
+        </>
       ) : large && !showLarge ? (
         <p className="m-0 px-3 py-2 text-meta text-muted">
           This is a large diff.{' '}

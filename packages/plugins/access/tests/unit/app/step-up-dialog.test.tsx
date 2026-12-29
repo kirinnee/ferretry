@@ -18,7 +18,7 @@ import {
 } from '../../../app/features/step-up/step-up-dialog.tsx';
 import { machineNamedLine } from '../../../app/lib/name-machines.ts';
 import { type DaemonConnection, daemonConnection } from '../../../app/shell-grants.ts';
-import { stepUpStaysSentence } from '../../../app/lib/security-settings-client.ts';
+import { stepUpMinuteSentence, stepUpStaysSentence } from '../../../app/lib/security-settings-client.ts';
 import { ownerCommandOffer } from '../../../app/lib/step-up-ceremony.ts';
 import { StepUpGate, type StepUpGateDependencies } from '../../../app/lib/step-up-gate.ts';
 import { interact, type Mounted, mount, must } from '../../support/app/dom.ts';
@@ -513,28 +513,58 @@ describe('the passkey prompt bound to a standing rule, once another request join
 });
 
 describe('the passkey prompt for an act that takes its own passkey once (O12 S4)', () => {
-  /** A gate whose machine says its window is 15 minutes, as Settings > Security does by default. */
-  function windowed() {
+  /** A gate whose machine says its window is `minutes` (15 here unless a row says another), as Settings > Security does. */
+  function windowed(minutes = 15) {
     const gate = new StepUpGate({
       ceremony: async () => undefined,
       describe: () => 'unknown',
-      scope: async () => stepUpStaysSentence(15),
+      scope: async () => stepUpStaysSentence(minutes),
+      ridesScope: async () => stepUpMinuteSentence(minutes),
     });
     return gate;
   }
   const IMPORT = 'put a configuration change into effect';
 
-  it('says an import’s passkey confirms that one change, never that it covers 15 minutes of changes', async () => {
-    const gate = windowed();
+  it('point 170: for an ordinary change it says what is true: the minute follows, except what always asks', async () => {
+    const gate = windowed(1);
 
     await withDialog(gate, async ({ container }) => {
       await interact(() => void gate.require(studio, IMPORT, 'explicit', STEP_UP_ACTS.loosenConfig));
       await interact(async () => await Promise.resolve());
 
       const scope = must(container.querySelector('[data-step-up-scope]'), 'the scope note').textContent;
-      expect(scope).toBe(STEP_UP_ONCE_SCOPE_NOTE);
-      expect(scope).not.toContain('15 minutes');
+      expect(scope).toBe('Then nothing else asks for 1 minute, except what always asks.');
+      expect(scope).not.toContain('asks for your passkey again');
       expect(gate.snapshot()?.once).toBe(true);
+      expect(gate.snapshot()?.rides).toBe(true);
+    });
+  });
+
+  it('point 170: with Always ask the one-change sentence stays, for it is true', async () => {
+    const gate = windowed(0);
+
+    await withDialog(gate, async ({ container }) => {
+      await interact(() => void gate.require(studio, IMPORT, 'explicit', STEP_UP_ACTS.loosenConfig));
+      await interact(async () => await Promise.resolve());
+
+      expect(must(container.querySelector('[data-step-up-scope]'), 'the scope note').textContent).toBe(
+        STEP_UP_ONCE_SCOPE_NOTE,
+      );
+    });
+  });
+
+  it('point 170: an act on the always-ask list keeps the one-change sentence even inside a minute of 1', async () => {
+    const gate = windowed(1);
+
+    await withDialog(gate, async ({ container }) => {
+      await interact(() => void gate.require(studio, 'add a device', 'explicit', STEP_UP_ACTS.addDevice));
+      await interact(async () => await Promise.resolve());
+
+      expect(must(container.querySelector('[data-step-up-scope]'), 'the scope note').textContent).toBe(
+        STEP_UP_ONCE_SCOPE_NOTE,
+      );
+      expect(gate.snapshot()?.once).toBe(true);
+      expect(gate.snapshot()?.rides).toBeUndefined();
     });
   });
 

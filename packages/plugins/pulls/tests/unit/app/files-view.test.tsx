@@ -538,3 +538,90 @@ describe('PullFilesView', () => {
     await unmount();
   });
 });
+
+describe('a quote whose lines hold other words now', () => {
+  const told = async (reach: { side: 'left' | 'right'; from?: number; line: number; words?: string }) => {
+    const mounted = await mount(
+      <PullFilesView
+        client={client(answer())}
+        lineExtras={at => (at.line === 2 && at.side === 'right' ? <b data-thread="">a remark</b> : null)}
+        number={7}
+        project={P}
+        reach={{ path: 'src/a.ts', ...reach }}
+        repo={REPO}
+      />,
+    );
+    await settleUntil(
+      () => mounted.container.querySelector('[data-pulls-files="ready"]') !== null,
+      'the files',
+      interact,
+    );
+    const said = [...mounted.container.querySelectorAll('[data-diff-moved]')].map(each => each.textContent);
+    const remarks = mounted.container.querySelectorAll('[data-thread]').length;
+    await mounted.unmount();
+    return { said, remarks };
+  };
+  const SENTENCE = 'The quoted words are not on these lines. A newer push may have changed or moved them.';
+
+  it('says so once under them, and the remarks on lines stay', async () => {
+    expect(await told({ side: 'right', from: 1, line: 3, words: 'return high tide;' })).toEqual({
+      said: [SENTENCE],
+      remarks: 1,
+    });
+    expect((await told({ side: 'left', line: 2, words: 'return high tide;' })).said).toEqual([SENTENCE]);
+  });
+
+  it('says nothing while they hold it, or when nobody knows the words', async () => {
+    expect((await told({ side: 'right', from: 1, line: 3 })).said).toEqual([]);
+    expect((await told({ side: 'right', from: 1, line: 3, words: '}' })).said).toEqual([]);
+    // Lines that are gone altogether are said by the sentence for that, not twice.
+    expect((await told({ side: 'right', line: 90, words: 'return high tide;' })).said).toEqual([]);
+  });
+});
+
+describe('a quote whose lines have moved on', () => {
+  const said = async (reach: { path: string; side: 'left' | 'right'; from?: number; line: number | undefined }) => {
+    const mounted = await mount(
+      <PullFilesView client={client(answer())} number={7} project={P} reach={reach} repo={REPO} />,
+    );
+    await settleUntil(
+      () => mounted.container.querySelector('[data-pulls-files="ready"]') !== null,
+      'the files',
+      interact,
+    );
+    const gone = [...mounted.container.querySelectorAll<HTMLElement>('[data-diff-gone]')].map(each => ({
+      in: each.closest<HTMLElement>('[data-diff-file]')?.dataset.diffFile,
+      says: each.textContent,
+    }));
+    await mounted.unmount();
+    return gone;
+  };
+
+  it('says so in the open file, for one line, for more, and for the old side', async () => {
+    const link = ' Open the file on GitHub';
+    expect(await said({ path: 'src/a.ts', side: 'right', line: 90 })).toEqual([
+      {
+        in: 'src/a.ts',
+        says: `Line 90 is not in the changes shown here. A newer push may have moved it.${link}`,
+      },
+    ]);
+    expect((await said({ path: 'src/a.ts', side: 'left', from: 90, line: 92 }))[0]?.says).toStartWith(
+      'Old lines 90-92 are not in the changes shown here.',
+    );
+    // A file GitHub sends without its lines has none to show either.
+    expect(await said({ path: 'img/logo.png', side: 'right', line: 3 })).toEqual([
+      { in: 'img/logo.png', says: 'Line 3 cannot be shown here.' },
+    ]);
+  });
+
+  it('says so over the files when the file itself is not one of them any more', async () => {
+    expect(await said({ path: 'src/gone.ts', side: 'right', line: 3 })).toEqual([
+      { in: undefined, says: 'src/gone.ts is not one of the files this pull request changes now.' },
+    ]);
+  });
+
+  it('says nothing while any of the lines, or the file that was asked for, is there', async () => {
+    expect(await said({ path: 'src/a.ts', side: 'right', from: 2, line: 40 })).toEqual([]);
+    expect(await said({ path: 'src/a.ts', side: 'right', line: undefined })).toEqual([]);
+  });
+});
