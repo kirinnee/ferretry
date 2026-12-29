@@ -7,6 +7,7 @@ import { type FerretBrowserGuard, pageRoutes } from '../../../daemon/pages/route
 import { BrowserSessionService } from '../../../daemon/pages/service.ts';
 import { protectionWindows } from '../../../daemon/protection/windows.ts';
 import { BrowserTransportError } from '../../../daemon/worker/protocol.ts';
+import { WORKER_REFUSALS } from '../../../daemon/worker/refusals.ts';
 import { callOf, type CallerKind } from '../../support/call.ts';
 import { browserKernel } from '../../support/kernel.ts';
 import { Tabs } from '../../support/tabs.ts';
@@ -87,6 +88,21 @@ describe('a browser act the worker could not do', () => {
       });
       // The screen does not take it for a picture that is still being asked for.
       expect(refusedByBrowser(said)).toBe(false);
+    });
+
+  for (const kind of ['host', 'device', 'agent'] as const)
+    it(`tells a ${kind} why nothing of the page is shown, when that is the reason`, async () => {
+      const refused = new BrowserTransportError(
+        'upstream_failed',
+        `browser action failed: ${PAGE_WORDS}`,
+        502,
+        'frame-unread',
+      );
+
+      const said = await answer(refused, { action: 'reload' }, kind);
+
+      expect(said).toEqual({ status: 502, error: WORKER_REFUSALS['frame-unread'], code: 'upstream_failed' });
+      expect(refusedByBrowser(said)).toBe(true);
     });
 
   it('answers an act for a worker that has gone as not running, and a defect of our own as the bare 500 it is', async () => {

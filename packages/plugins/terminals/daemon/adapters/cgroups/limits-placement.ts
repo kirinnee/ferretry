@@ -8,6 +8,12 @@ export interface LimitsLaunch {
   command(ferret: string, command: readonly string[]): Promise<readonly string[]>;
 }
 
+/** The one ending of a ferret (the window runner's own), for an agent that has no window. */
+export interface AgentEnds {
+  agentBegan(ferret: string, pid: number, command: readonly string[] | undefined): Promise<void>;
+  endWithAgent(ferret: string, endAgent: () => Promise<void>): Promise<void>;
+}
+
 /**
  * Terminals' PLACEMENT port over the ferret limits (docs/ferret-limits.md): the SAME planner that wraps a ferret's tmux pane answers
  * for any other child of that ferret (an ACP agent), so one rule decides where a ferret's processes run: its own memory-capped slice
@@ -17,7 +23,18 @@ export interface LimitsLaunch {
  * returns, as a result: the caller must not start the child.
  */
 export class LimitsPlacement implements PlacementApi {
-  constructor(private readonly limits: LimitsLaunch) {}
+  constructor(
+    private readonly limits: LimitsLaunch,
+    private readonly ends: AgentEnds,
+  ) {}
+
+  async began(ferret: FerretId, agent: { readonly pid: number; readonly command?: readonly string[] }): Promise<void> {
+    await this.ends.agentBegan(ferret, agent.pid, agent.command);
+  }
+
+  async end(ferret: FerretId, endAgent: () => Promise<void>): Promise<void> {
+    await this.ends.endWithAgent(ferret, endAgent);
+  }
 
   async place(ferret: FerretId, command: readonly string[]): Promise<Result<readonly string[], string>> {
     try {

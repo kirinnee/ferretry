@@ -14,6 +14,7 @@ import {
   useNeeds,
   useNeedsAnswers,
   useOptionalRouter,
+  usePasskeyAsk,
 } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
@@ -28,7 +29,13 @@ const HOME_NEEDS_ID = 'asks.home-needs';
 /** Places that wait for what THIS one says (they draw only on a sure 0 of it), so it must not wait for them. */
 const WAITING_FOR_ASKS: readonly string[] = ['ferrets.home-parked'];
 
-export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
+export interface HomeNeedsProps {
+  readonly daemon: string | undefined;
+  /** The app's one passkey prompt; absent where nothing can ask (then the press only reads again). */
+  readonly askPasskey?: ReturnType<typeof usePasskeyAsk>;
+}
+
+export function HomeNeeds({ daemon, askPasskey }: HomeNeedsProps) {
   const agendaOn = useAppHook(daemon, AGENDA_PROVIDES, AGENDA_PLUGIN) !== undefined;
   const read = useRequestCards(daemon ?? '', daemon !== undefined);
   const lines = useMemo(() => (read.status === 'ready' ? homeRequestLines(read.cards) : []), [read]);
@@ -45,14 +52,17 @@ export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
   const standFor = agendaOn
     ? 0
     : others.reduce((sum, [, said]) => sum + (typeof said === 'object' ? (said.asks ?? 0) : 0), 0);
-  const unchecked = read.status === 'ready' ? read.unchecked : 0;
+  const unchecked = read.status === 'reading' ? 0 : read.unchecked;
+  // The machine shows these once the person confirms: nothing failed, so the page says that and asks for the passkey.
+  const toConfirm = read.status === 'reading' ? 0 : read.confirm;
   const stillReadingKinds = read.status === 'ready' ? read.reading : 0;
   // "More things wait" is said only when it is SURE: every kind of card and every other place answered (or failed), and the machine's
   // count is today's. A kind that could not be read leaves the cards unknown, so nothing is subtracted and the note below stands.
   const sure =
     (agendaOn || (asked.status === 'ready' && asked.stale !== true)) &&
     read.status === 'ready' &&
-    unchecked === 0 &&
+    unchecked + toConfirm === 0 &&
+    !read.closed &&
     stillReadingKinds === 0 &&
     !othersPending;
   const known =
@@ -77,21 +87,22 @@ export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
   const unexplained = agendaOn
     ? 0
     : (counted ?? (asked.status === 'ready' ? Math.min(kept, asked.others + asked.oneOffs) : 0));
-  const cannotCheck = read.status === 'failed';
+  const cannotCheck = read.status === 'failed' && toConfirm === 0;
   const waiting = `${daemon === undefined ? '' : daemonHomeHref(daemon)}/asks`;
   const drawn =
     lines.length +
     (questions > 0 ? 1 : 0) +
     (unexplained > 0 ? 1 : 0) +
+    (toConfirm > 0 ? 1 : 0) +
     (unchecked > 0 ? 1 : 0) +
-    (cannotCheck ? 1 : 0);
+    (read.closed ? 1 : 0);
   // A plain number says "this is all, and it is known now". Lines may stand on an older answer; the all-clear may not.
   const notFinal = read.status === 'ready' && (agendaOn || asked.status === 'ready') && (!sure || read.old);
   useNeeds(
     HOME_NEEDS_ID,
     !agendaOn && asked.status === 'failed'
       ? { failed: 'questions', drawn }
-      : read.status === 'failed' || unchecked > 0
+      : read.status === 'failed' || unchecked + toConfirm > 0 || read.closed
         ? // Its own line says so, with the button: the head's note would be a second copy. What stands is not known to be all.
           { reading: true, drawn }
         : read.status === 'reading' || (!agendaOn && asked.status === 'reading')
@@ -100,6 +111,20 @@ export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
             ? { reading: true, drawn }
             : drawn,
   );
+  const confirming = useRef(false);
+  /** The press reads first: a passkey given elsewhere meanwhile counts, and then no second one is asked. */
+  const confirm = async (): Promise<void> => {
+    if (daemon === undefined || confirming.current) return;
+    confirming.current = true;
+    try {
+      if (!(await read.retry())) return;
+      // A prompt that broke confirmed nothing: the line stays, with its button.
+      const confirmed = await askPasskey?.(daemon, { act: 'see your requests' }).catch(() => false);
+      if (confirmed === true) await read.retry();
+    } finally {
+      confirming.current = false;
+    }
+  };
   if (daemon === undefined) return null;
   return (
     <>
@@ -128,6 +153,18 @@ export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
           <Button onClick={() => openRequest({ daemon, ask: line.ask })}>{line.act}</Button>
         </NeedLine>
       ))}
+      {toConfirm === 0 ? null : (
+        <NeedLine
+          icon={<NavIcon name="key-round" />}
+          title="Confirm it’s you to see your requests"
+          tone="accent"
+          why="This computer asks for your passkey first. Something may be waiting for you."
+        >
+          <Button data-need-acts="" onClick={() => void confirm()}>
+            Confirm it’s you
+          </Button>
+        </NeedLine>
+      )}
       {cannotCheck ? (
         <NeedLine
           icon={<NavIcon name="inbox" />}
@@ -135,28 +172,36 @@ export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
           tone="quiet"
           why="Something may be waiting for you. Try again."
         >
-          <Button data-need-acts="" onClick={read.retry}>
+          <Button data-need-acts="" onClick={() => void read.retry()}>
             Try again
           </Button>
         </NeedLine>
       ) : null}
-      {unchecked === 0 ? null : (
+      {unchecked === 0 || cannotCheck ? null : (
         <NeedLine
           icon={<NavIcon name="inbox" />}
           title="Some requests could not be checked"
           tone="quiet"
           why="Others may be waiting for you. Try again."
         >
-          <Button data-need-acts="" onClick={read.status === 'ready' ? read.retry : undefined}>
+          <Button data-need-acts="" onClick={() => void read.retry()}>
             Try again
           </Button>
         </NeedLine>
       )}
+      {read.closed ? (
+        <NeedLine
+          icon={<NavIcon name="inbox" />}
+          title="Some requests cannot be shown"
+          tone="quiet"
+          why="Their part of the app is closed until the app and this computer match. The line at the top of the page does that."
+        />
+      ) : null}
     </>
   );
 }
 
 export const createHomeNeedsPanel = (client: PluginClient) => {
   const daemon = daemonOfClient(client);
-  return (_props: PanelProps) => <HomeNeeds daemon={daemon} />;
+  return (_props: PanelProps) => <HomeNeeds askPasskey={usePasskeyAsk()} daemon={daemon} />;
 };

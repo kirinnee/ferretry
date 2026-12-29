@@ -12,10 +12,12 @@ import {
 } from '@ferretry/app/testing';
 import { PageCoveredProvider } from '@ferretry/app/testing/router';
 import type { EventDef } from '@ferretry/kernel/contract';
-import { useContext } from 'react';
+import { useContext, useState } from 'react';
 import type { DeviceSync, ObjectView } from '@ferretry/app';
 import { ChatScreen } from '../../../../app/chat/chat-screen.tsx';
 import { ConversationClientProvider } from '../../../../app/client.ts';
+import { forgetAttachmentShelves, shelfFor } from '../../../../app/composer/attachment-shelf.ts';
+import { daemonConnection, daemonFerretKey, daemonFerretScope } from '../../../../app/composer/seam.ts';
 import { askWhileGone, GONE_RETRIES_MS } from '../../../../app/chat/use-conversation-log.ts';
 import { FRESH_FERRET_MS } from '../../../../app/chat/use-fresh-ferret.ts';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
@@ -169,6 +171,8 @@ const open = async (client: FakeClient, ferret: string | undefined) => {
 };
 
 const clock = pageClock();
+const LOCKED = ['alpha'];
+const OPEN: readonly string[] = [];
 
 describe('the chat screen', () => {
   test('opens an ended ferret from the log when it has no live window', async () => {
@@ -444,6 +448,99 @@ describe('a ferret the chat cannot read still gets its page (degrade, never blan
     expect(view.container.querySelector('[data-session-opening]')).toBeNull();
     expect(view.container.querySelector('[data-session-error]')?.textContent).toContain('Conversation issue: Session:');
     expect(view.container.querySelector('[data-session-state]')?.getAttribute('data-session-state')).toBe('failed');
+  });
+
+  test('a deleted ferret’s chat says that it was deleted: no word of checking again, and no box', async () => {
+    const client = daemon(() => '');
+    client.on(VIEW, () => {
+      throw new DaemonCallError(410, 'ferret_purged', 'ferret shared was deleted by retention');
+    });
+    // Something that was added and never sent (the words themselves: unsent-words.test.tsx).
+    shelfFor(daemonFerretKey(daemonFerretScope(daemonConnection('alpha'), 'shared'))).add([
+      new File(['a'], 'plan.txt'),
+    ]);
+    const view = await open(client, 'shared');
+    await waitFor(() => view.container.querySelector('[data-session-deleted]') !== null, 'the words');
+    await waitFor(() => view.container.querySelector('[data-unsent-words]') !== null, 'what was started');
+    expect(view.container.querySelector('[data-unsent-words]')?.textContent).toContain('plan.txt');
+    forgetAttachmentShelves();
+
+    expect(view.container.querySelector('[data-session-deleted]')?.textContent).toBe(
+      "This ferret was deleted and cannot be brought back. Ferretry did not touch the agent's own files, where the talk may still be.",
+    );
+    expect(view.container.textContent).not.toContain('keeps checking');
+    expect(view.container.textContent).not.toContain('could not be read');
+    expect(view.container.querySelector('[data-session-error]')?.textContent).toBe('');
+    expect(view.container.querySelector('[data-session-input] [data-placeholder]')).toBeNull();
+  });
+
+  test('a ferret deleted under its open page: the head is drawn anew, and no older messages are offered', async () => {
+    let gone = false;
+    let heads = 0;
+    const Head = () => {
+      const [head] = useState(() => (heads += 1));
+      return <span data-head={head} />;
+    };
+    const client = daemon(
+      () => '',
+      () => true,
+    );
+    client.on(VIEW, call => {
+      if (gone) throw new DaemonCallError(410, 'ferret_purged', 'ferret shared was deleted by retention');
+      return ferretSummary(call.params['ferretId'] ?? '', { state: 'stopped' });
+    });
+    const emit = withEvents(client);
+    const view = await mount(
+      <ConversationClientProvider client={client}>
+        <WithSlotPanels slots={{ 'ferret.toolbar': [{ plugin: 'probe', id: 'head', view: () => <Head /> }] }}>
+          <SyncedChatScreen client={client} params={{ ferret: 'shared' }} />
+        </WithSlotPanels>
+      </ConversationClientProvider>,
+    );
+    views.push(view);
+    const older = () => view.container.querySelector('.fy-transcript-history__button');
+    await waitFor(
+      () => older() !== null,
+      'the offer to try again',
+      () => view.container.textContent ?? '',
+    );
+    expect(view.container.querySelector('[data-head]')?.getAttribute('data-head')).toBe('1');
+
+    gone = true;
+    await runAsync(async () => emit('ferrets.changed', { ferret: 'shared', generation: 2 }));
+    await waitFor(() => view.container.querySelector('[data-session-deleted]') !== null, 'the words');
+    expect(view.container.querySelector('[data-head]')?.getAttribute('data-head')).toBe('2');
+    expect(older()).toBeNull();
+  });
+
+  test('on a locked machine it says so and has the unlock, instead of opening without an end', async () => {
+    const client = daemon(() => '');
+    client.on(VIEW, async () => await new Promise(() => undefined));
+    let unlocks = 0;
+    const sync = {
+      ...synced.get(client)?.sync,
+      unlock: async () => {
+        unlocks += 1;
+        return true;
+      },
+    } as unknown as DeviceSync;
+    const shown = (locked: readonly string[]) => (
+      <ConversationClientProvider client={client}>
+        <WithAppHooks locked={locked} provided={{}} sync={() => sync}>
+          <ChatScreen params={{ ferret: 'shared' }} />
+        </WithAppHooks>
+      </ConversationClientProvider>
+    );
+    const view = await mount(shown(LOCKED));
+    views.push(view);
+    const line = () => view.container.querySelector('[data-session-locked]');
+    expect(line()?.textContent).toContain('This machine is locked. Unlock it to open this ferret’s conversation.');
+    expect(view.container.textContent).not.toContain('Opening…');
+    await runAsync(async () => line()?.querySelector('button')?.click());
+    expect(unlocks).toBe(1);
+    await view.render(shown(OPEN));
+    expect(line()).toBeNull();
+    expect(view.container.querySelector('[data-session-state]')?.getAttribute('data-session-state')).toBe('opening');
   });
 
   test('a log that arrives before the first read of the ferret says it is opening, never that it could not be read', async () => {

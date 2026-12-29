@@ -643,9 +643,6 @@
   margin: 0 3px;
   color: var(--faint);
 }
-.fy-board-seg[data-seg='ref'] {
-  font-family: var(--font-mono);
-}
 .fy-board-seg[data-tone='ok'] {
   color: var(--ok);
 }
@@ -1664,6 +1661,10 @@
 }
 .fy-board-seg[data-seg='kind']::before {
   content: none;
+}
+/* First on the line it stands right under the title. */
+.fy-board-seg[data-seg='kind']:first-child {
+  margin-left: 0;
 }
 /* Badges wrap on a row of their own, so a narrow lane never clips one off the meta line. */
 .fy-board-card__badges {

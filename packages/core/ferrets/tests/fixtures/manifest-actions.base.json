@@ -2137,6 +2137,25 @@
     },
     {
       "audit": {
+        "skip": "a harness hook asks for a sentence about its own ferret, rate-limited per ferret, and records nothing"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "use",
+        "capability": "fleet"
+      },
+      "guard": {
+        "none": "takes one word and answers Ferretry’s own sentence and the titles of the ferret’s own tasks, never a message"
+      },
+      "key": "POST /v1/ferrets/hook-ask",
+      "method": "POST",
+      "minimum": "operator",
+      "naturallyIdempotent": "a read: it changes nothing, and a repeat answers how things stand then",
+      "noStore": true,
+      "path": "/v1/ferrets/hook-ask"
+    },
+    {
+      "audit": {
         "skip": "a restart is recorded in each ferret history, as today"
       },
       "caller": "any",
@@ -2207,6 +2226,81 @@
       "minimum": "operator",
       "noStore": true,
       "path": "/v1/archived-sessions"
+    },
+    {
+      "audit": {
+        "skip": "a read of the archive records nothing"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "use",
+        "capability": "fleet"
+      },
+      "guard": {
+        "none": "name, title, folder and end of archived ferrets"
+      },
+      "key": "GET /v1/archived-ferrets",
+      "method": "GET",
+      "minimum": "operator",
+      "noStore": true,
+      "path": "/v1/archived-ferrets"
+    },
+    {
+      "audit": {
+        "skip": "keeping deletes nothing and changes no setting"
+      },
+      "caller": "person",
+      "capability": {
+        "axis": "use",
+        "capability": "fleet"
+      },
+      "guard": {
+        "none": "the same list as the read"
+      },
+      "key": "POST /v1/archived-ferrets/keep",
+      "method": "POST",
+      "minimum": "operator",
+      "naturallyIdempotent": "keeping a kept ferret writes nothing",
+      "noStore": true,
+      "path": "/v1/archived-ferrets/keep"
+    },
+    {
+      "audit": {
+        "record": "fleet.configured"
+      },
+      "caller": "person",
+      "capability": {
+        "axis": "configure",
+        "capability": "fleet"
+      },
+      "guard": {
+        "none": "the same list as the read"
+      },
+      "key": "POST /v1/archived-ferrets/deleting",
+      "method": "POST",
+      "minimum": "operator",
+      "naturallyIdempotent": "a yes names the item it was given on, so a repeat begins nothing twice; off again is off",
+      "noStore": true,
+      "path": "/v1/archived-ferrets/deleting"
+    },
+    {
+      "audit": {
+        "skip": "it puts a ferret back under the setting; what is deleted is recorded where it is deleted"
+      },
+      "caller": "person",
+      "capability": {
+        "axis": "configure",
+        "capability": "fleet"
+      },
+      "guard": {
+        "none": "the same list as the read"
+      },
+      "key": "POST /v1/archived-ferrets/let-go",
+      "method": "POST",
+      "minimum": "operator",
+      "naturallyIdempotent": "letting go of a ferret that is not kept writes nothing",
+      "noStore": true,
+      "path": "/v1/archived-ferrets/let-go"
     },
     {
       "audit": {

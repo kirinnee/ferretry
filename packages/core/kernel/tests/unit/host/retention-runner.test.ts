@@ -57,16 +57,16 @@ const rules = (kinds: Record<string, { archiveAfter?: string; deleteAfter?: stri
 
 function runner(
   offers: readonly Archivable[],
-  yaml: RetentionYaml | undefined,
-  options: { pacer?: Pacer; now?: () => number } = {},
+  yaml: RetentionYaml | undefined | (() => RetentionYaml),
+  options: { pacer?: Pacer; now?: () => number; log?: Log } = {},
 ) {
   return new RetentionRunner({
     offers: () => offers.map((archivable): RetentionOffer => ({ plugin: 'test', archivable })),
-    rules: () => yaml,
+    rules: () => (typeof yaml === 'function' ? yaml() : yaml),
     nowMs: options.now ?? (() => NOW),
     pacer: options.pacer ?? open,
     yieldToLoop: async () => {},
-    log: silent,
+    log: options.log ?? silent,
   });
 }
 
@@ -88,12 +88,115 @@ describe('the runner archives by the cutoff, never by now', () => {
 
   test('delete never runs by default, only by deleteAfter', async () => {
     const items = [old('gone-soon', 5000, true)];
-    const { archivable, calls } = plugin('ferret', items);
-    await runner([archivable], rules({ ferret: { archiveAfter: '72h' } })).tick();
+    const { archivable, calls } = plugin('task', items);
+    await runner([archivable], rules({ task: { archiveAfter: '72h' } })).tick();
     expect(calls.remove).toEqual([]);
-    await runner([archivable], rules({ ferret: { archiveAfter: '72h', deleteAfter: '30d' } })).tick();
+    await runner([archivable], rules({ task: { archiveAfter: '72h', deleteAfter: '30d' } })).tick();
     expect(calls.remove).toEqual(['gone-soon']);
     expect(items).toEqual([]);
+  });
+
+  test.each(['off', '20d', '60d'])(
+    'deleteAfter changed to %s while a pass deletes: not one more goes',
+    async changed => {
+      let deleteAfter = '30d';
+      const { archivable, calls } = plugin('ferret', [
+        old('a', 5000, true),
+        old('b', 4000, true),
+        old('c', 3000, true),
+      ]);
+      const kind: Archivable = {
+        ...archivable,
+        remove: async id => {
+          deleteAfter = changed;
+          return await archivable.remove(id);
+        },
+      };
+      await runner([kind], () => rules({ ferret: { archiveAfter: '72h', deleteAfter } })).tick();
+      expect(calls.remove).toEqual(['a']);
+    },
+  );
+
+  test('switched off while the brake is asked: nothing goes; a purge by hand goes on whatever the setting', async () => {
+    let deleteAfter = '30d';
+    const { archivable, calls } = plugin('ferret', [old('a', 5000, true), old('b', 4000, true)]);
+    const kind: Archivable = {
+      ...archivable,
+      mayDeleteBySetting: async () => {
+        deleteAfter = 'off';
+        return true;
+      },
+    };
+    const run = runner([kind], () => rules({ ferret: { archiveAfter: '72h', deleteAfter } }));
+    await run.tick();
+    expect(calls.remove).toEqual([]);
+    await run.purge('ferret', 0);
+    expect(calls.remove).toEqual(['a', 'b']);
+  });
+
+  describe('a kind with a brake', () => {
+    const asked: unknown[] = [];
+    const braked = (items: Item[], answer: () => Promise<boolean>) => {
+      asked.length = 0;
+      const { archivable, calls } = plugin('ferret', items);
+      const kind: Archivable = {
+        ...archivable,
+        mayDeleteBySetting: async after => {
+          asked.push(after === undefined ? 'off' : (after as number) / HOUR);
+          return await answer();
+        },
+      };
+      return { kind, calls };
+    };
+    const month = rules({ ferret: { archiveAfter: '72h', deleteAfter: '30d' } });
+
+    test('deletes by the setting only while the brake says yes, and is asked with the age on every pass', async () => {
+      let may = false;
+      const { kind, calls } = braked([old('due-for-long', 5000, true)], async () => may);
+      const run = runner([kind], month);
+      await run.tick();
+      await run.tick();
+      expect(calls.remove).toEqual([]);
+      may = true;
+      await run.tick();
+      expect(calls.remove).toEqual(['due-for-long']);
+      expect(asked).toEqual([720, 720, 720]);
+    });
+
+    test('is told that the setting is off, and a yes then deletes nothing', async () => {
+      const { kind, calls } = braked([old('due-for-long', 5000, true)], async () => true);
+      await runner([kind], rules({ ferret: { archiveAfter: '72h' } })).tick();
+      expect(asked).toEqual(['off']);
+      expect(calls.remove).toEqual([]);
+    });
+
+    test('a brake that cannot answer deletes nothing, says why once until it answered again, and archiving goes on', async () => {
+      let fails = true;
+      const { kind, calls } = braked([old('ended', 100), old('due-for-long', 5000, true)], async () => {
+        if (fails) throw new Error('the agenda does not answer');
+        return false;
+      });
+      const said: string[] = [];
+      const log = { ...silent, warn: (message: string) => said.push(message) } as unknown as Log;
+      const run = runner([kind], month, { log });
+      await run.tick();
+      await run.tick();
+      expect(said).toEqual(['nothing is deleted by the setting: what has to be asked first could not answer']);
+      fails = false;
+      await run.tick();
+      fails = true;
+      await run.tick();
+      expect(said).toHaveLength(2);
+      expect(calls.archive).toEqual(['ended']);
+      expect(calls.remove).toEqual([]);
+    });
+
+    test('a purge by hand never asks it', async () => {
+      const { kind, calls } = braked([old('due-for-long', 5000, true)], async () => false);
+      await runner([kind], month).purge('ferret', 0);
+      expect(asked).toEqual([]);
+      expect(calls.remove).toEqual(['due-for-long']);
+    });
   });
 });
 
@@ -113,8 +216,8 @@ describe('the runner stays under the pacer and never starves', () => {
       inUse: true,
     }));
     items.push(old('free', 4000, true));
-    const { archivable, calls } = plugin('ferret', items);
-    const run = runner([archivable], rules({ ferret: { archiveAfter: '72h', deleteAfter: '30d' } }), {
+    const { archivable, calls } = plugin('task', items);
+    const run = runner([archivable], rules({ task: { archiveAfter: '72h', deleteAfter: '30d' } }), {
       now: () => clock,
     });
     await run.tick();
@@ -216,8 +319,8 @@ describe('fy purge: the dry run lists, --yes deletes archived only', () => {
 describe('cost is the due items, never the history (M6)', () => {
   test('10,000 archived and nothing due: one due call per kind and action, no act', async () => {
     const items = Array.from({ length: 10_000 }, (_, index) => old(`h-${index}`, 1 + (index % 20), true));
-    const { archivable, calls } = plugin('ferret', items);
-    await runner([archivable], rules({ ferret: { archiveAfter: '72h', deleteAfter: '30d' } })).tick();
+    const { archivable, calls } = plugin('task', items);
+    await runner([archivable], rules({ task: { archiveAfter: '72h', deleteAfter: '30d' } })).tick();
     expect(calls.due).toEqual(['archive:100', 'delete:100']);
     expect(calls.archive).toEqual([]);
     expect(calls.remove).toEqual([]);

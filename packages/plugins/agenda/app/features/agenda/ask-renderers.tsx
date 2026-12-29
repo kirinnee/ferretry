@@ -18,6 +18,8 @@
  *   route). The renderer key stays the one; MCP's half dispatches on the raise key it is handed. Its other asks ("Sign in again")
  *   have no card: their own words say what to do, so nothing is claimed for them.
  *
+ * - `ferrets` → `ask:due-ferrets`: the list of what is due to be deleted, with a Keep press each and the item's two buttons (its own doors).
+ *
  * An ask whose raiser draws nothing keeps the page's own words and buttons: nothing extra is drawn.
  */
 
@@ -42,6 +44,7 @@ const RENDERERS: Readonly<Record<string, { readonly key: string; readonly slot: 
   vault: { key: INPUT_RENDERER, slot: 'input' },
   mcp: { key: 'ask:overnight-sign-ins', slot: 'details' },
   loops: { key: 'ask:loops', slot: 'plan' },
+  ferrets: { key: 'ask:due-ferrets', slot: 'plan' },
 };
 
 /** The raise-key prefix of MCP's repository-files approval asks (`mcp.repo-files:<hash>`). */
@@ -52,6 +55,9 @@ const MCP_EVENING_PREFIX = 'mcp.evening:';
 
 /** The raise-key prefix of Accounts' "link a site to a browser identity again" ask (accounts/contract/sign-in-approval-keys.ts `identityRelinkKey`). */
 const ACCOUNTS_RELINK_PREFIX = 'accounts.identity-relink:';
+
+/** The raise-key prefix of Ferrets' notice of which ferrets are due to be deleted (ferrets/contract/due-ferrets.ts `DELETE_WARNING_KEY`). */
+const FERRETS_DUE_PREFIX = 'ferrets.delete-warning:';
 
 /** The raise-key prefixes of Loops' own cards (a watch waiting for approval, a stopped loop): only these get a card, every other Loops key keeps the ordinary buttons. */
 const LOOPS_CARD_PREFIXES = ['loops.watch:', 'loops.held:'] as const;
@@ -64,6 +70,14 @@ export const contextStandsFirst = (
   ask: Pick<AskFull, 'type' | 'raiseKey'> & { readonly raiser?: string | undefined },
 ): boolean => raiserOf(ask) === 'loops' && ask.raiseKey?.startsWith('loops.watch:') === true;
 
+/**
+ * Whether the item stays in front of the owner after their yes: its card then says what the yes has begun, and until when it can still be changed (the
+ * day the first old ferrets go). Any other item an approval closes leaves its page by itself.
+ */
+export const staysAfterYes = (
+  ask: Pick<AskFull, 'type' | 'raiseKey'> & { readonly raiser?: string | undefined },
+): boolean => raiserOf(ask) === 'ferrets' && ask.raiseKey?.startsWith(FERRETS_DUE_PREFIX) === true;
+
 /** Where a raiser's renderer is drawn: its own slot, except that one raiser (MCP) lets the raise key pick it, or none. */
 const slotFor = (
   raiser: string,
@@ -73,6 +87,7 @@ const slotFor = (
   // Accounts' link-again ask is informational: the list says Open, so its page keeps the ordinary Approve, Reject and Not needed beside the card.
   if (raiser === 'accounts' && raiseKey.startsWith(ACCOUNTS_RELINK_PREFIX)) return 'details';
   if (raiser === 'loops') return LOOPS_CARD_PREFIXES.some(prefix => raiseKey.startsWith(prefix)) ? 'plan' : undefined;
+  if (raiser === 'ferrets') return raiseKey.startsWith(FERRETS_DUE_PREFIX) ? slot : undefined;
   if (raiser !== 'mcp') return slot;
   if (raiseKey.startsWith(MCP_REPO_FILES_PREFIX)) return 'plan';
   return raiseKey.startsWith(MCP_EVENING_PREFIX) ? slot : undefined;
@@ -116,6 +131,10 @@ export interface RendererValue {
   readonly ferretName: string;
   readonly projectId?: string;
 }
+
+/** Raisers whose card is drawn on an item that names no ferret: the machine itself asks. */
+const WITHOUT_FERRET: ReadonlySet<string | undefined> = new Set(['mcp', 'loops', 'ferrets']);
+export const drawnWithoutFerret = (raiser: string | undefined): boolean => WITHOUT_FERRET.has(raiser);
 
 /** Which owner draws this ask's own part, and with what; `undefined` for an ask the Agenda answers alone. */
 export const askRendererFor = (

@@ -37,6 +37,7 @@ import { asksArchivable } from './lib/retention/index.ts';
 import { withTopics } from './lib/retention/topics-archivable.ts';
 import { RequestsService } from './lib/requests/service.ts';
 import { decisionOf } from './lib/topics/decision.ts';
+import { itemsToTheirFerrets } from './lib/topics/whose-item.ts';
 import { TopicFieldsService } from './lib/topics/fields.ts';
 import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
 import { ownerAnswerReadsOf, ownerTypedAnswers } from './lib/rules/owner-answers.ts';
@@ -93,7 +94,7 @@ export default implementDaemon(manifest, {
       maxAttempts: OUTBOX_TRIES,
     });
     opening.catch((error: unknown) => kernel.log.error('asks.sqlite could not be opened', { error: String(error) }));
-    const store = new AsksStore(lazyDb(opening));
+    const store = new AsksStore(lazyDb(opening), ask => announceChanged({ ask }));
     // The agenda summary a device follows (Device Sync): reloaded after every change the store announces.
     const summary = new AgendaSummarySource({
       count: async () => await new AsksSummaryDb(store).count(now()),
@@ -162,6 +163,7 @@ export default implementDaemon(manifest, {
           ),
         ),
       isHelper: async ferret => await isSubFerret(context.subFerrets, ferret),
+      isLeadOf: async (lead, ferret) => await isAncestorOf(context.subFerrets, lead, ferret),
       // The lead of a topic the owner closed is told once, quietly: held, so a stopped ferret is not started by it.
       tell: async (ferret, text, sendId) => {
         const masked = await kernel.redaction.read(async scope => scope.text(text));
@@ -249,9 +251,22 @@ export default implementDaemon(manifest, {
       schedule: { every: milliseconds(SNOOZE_WAKE_MS) },
       run: async () => {
         await v2.wake();
+        await v2.sweepActs();
         await requests.expireDue();
       },
     });
+    // An item of the program goes with its task: to its ferret when it has none yet (an older build wrote none), and on when the task changes hands.
+    const whose = {
+      store,
+      publish: { changed: announceChanged },
+      ferretsOf: context.ferretsOf,
+      sessions: context.sessions,
+    };
+    for (const [id, schedule] of [
+      ['asks-whose', { onceAfterStart: true }],
+      ['asks-whose-tick', { every: milliseconds(SNOOZE_WAKE_MS) }],
+    ] as const)
+      kernel.jobs.add({ id, schedule, run: async () => void (await itemsToTheirFerrets(whose)) });
     // Archives a crash stopped before their second activity read (only rows still marked `verify_pending`): once at start, then on
     // the housekeeping lane under the Pacer like the retention work. One indexed read when nothing is marked.
     for (const [id, schedule] of [
@@ -348,12 +363,17 @@ export default implementDaemon(manifest, {
           { now },
         ),
         ...objectRoutes.rest,
-        ...requestRoutes(requests, {
-          find: query => v2.find('asks', query),
-          row: ref => v2.row(ref),
-          snooze: (ref, input, meta) => v2.snooze('asks', ref, input, meta),
-          close: (ref, input, meta) => v2.close('asks', ref, input, meta),
-        }),
+        ...requestRoutes(
+          requests,
+          {
+            find: query => v2.find('asks', query),
+            row: ref => v2.row(ref),
+            snooze: (ref, input, meta) => v2.snooze('asks', ref, input, meta),
+            close: (ref, input, meta) => v2.close('asks', ref, input, meta),
+            showButton: (ref, meta) => v2.showButton('asks', ref, meta),
+          },
+          context.reach,
+        ),
         ...questionRoutes({
           find: (query, raiser = 'asks') => v2.find(raiser, query),
           show: ref => v2.show(ref),
@@ -376,7 +396,7 @@ export default implementDaemon(manifest, {
           get standingTopic() {
             return topicsLive() ? (input: StandingTopicInput) => topics.standingTopic(needer.id, input) : undefined;
           },
-          raiseAgenda: (agenda, meta) => topics.raiseAgenda(needer.id, agenda, meta),
+          raiseAgenda: (agenda, meta, ferret) => topics.raiseAgenda(needer.id, agenda, meta, ferret),
           touchTopic: topic => topics.touch(topic),
           ...(needer.id === 'topics' ? { topicRoutes: objectRoutes.topics } : {}),
           readTopic: topic => topics.readTopic(topic, { existing: false }),

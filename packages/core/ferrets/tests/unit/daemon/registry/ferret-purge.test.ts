@@ -113,6 +113,7 @@ async function world(ids: readonly string[]) {
   const remover = (
     inUse: (id: FerretId) => Promise<string | undefined> = async () => undefined,
     held = (_id: FerretId) => false,
+    kept = (_id: FerretId) => false,
   ) =>
     ferretRemover({
       lineage,
@@ -123,6 +124,7 @@ async function world(ids: readonly string[]) {
       inLane: async (id, work) => await storage.inLane(parseSessionId(id), work),
       held,
       inUse,
+      kept,
       removeFiles: ferretFileRemover({
         state,
         roots: fakeRoots(folders, removedFolders),
@@ -189,6 +191,28 @@ describe('the ferret purge: checks first, tombstone before any file, then the fi
     expect(w.removedFolders).toEqual([]);
   });
 
+  test('a Keep pressed while the last checks run still saves it; once its deletion has begun, Keep no longer holds it', async () => {
+    const w = await world(['aa-1', 'aa-2']);
+    let kept = false;
+    const pressed = w.remover(
+      async () => {
+        kept = true;
+        return undefined;
+      },
+      undefined,
+      () => kept,
+    );
+    expect(await pressed('aa-1')).toMatchObject({
+      done: false,
+      why: 'in_use',
+      sentence: expect.stringContaining('you chose to keep it'),
+    });
+    expect(w.lineage.get(fid('aa-1'))?.purge).toBeUndefined();
+    expect(w.filesOf('aa-1').length).toBeGreaterThan(0);
+    w.lineage.setPurge(fid('aa-2'), 'started');
+    expect(await w.remover(undefined, undefined, () => true)('aa-2')).toEqual({ done: true });
+  });
+
   test('the tombstone is committed BEFORE the first file goes', async () => {
     const w = await world(['aa-1']);
     const order: string[] = [];
@@ -204,6 +228,7 @@ describe('the ferret purge: checks first, tombstone before any file, then the fi
       inLane: async (id, work) => await w.storage.inLane(parseSessionId(id), work),
       held: () => false,
       inUse: async () => undefined,
+      kept: () => false,
       removeFiles: async () => {
         order.push('files');
       },
@@ -224,6 +249,7 @@ describe('the ferret purge: checks first, tombstone before any file, then the fi
       inLane: async (id, work) => await w.storage.inLane(parseSessionId(id), work),
       held: () => false,
       inUse: async () => undefined,
+      kept: () => false,
       removeFiles: async id => {
         if (broken) throw new Error('disk fault');
         await ferretFileRemover({
@@ -243,6 +269,7 @@ describe('the ferret purge: checks first, tombstone before any file, then the fi
       inLane: async (id, work) => await w.storage.inLane(parseSessionId(id), work),
       held: () => false,
       inUse: async () => 'must not be asked',
+      kept: () => true,
       removeFiles: ferretFileRemover({
         state: w.folder.port(ALL_FILES),
         roots: fakeRoots(w.folders, w.removedFolders),
@@ -265,6 +292,7 @@ describe('the ferret purge: checks first, tombstone before any file, then the fi
       inLane: async (id, work) => await w.storage.inLane(parseSessionId(id), work),
       held: () => held,
       inUse: async () => 'must not be asked',
+      kept: () => true,
       removeFiles: async id => void removed.push(id),
       warn: () => undefined,
     });
@@ -293,6 +321,7 @@ describe('N4: a purge whose done-commit fails is not counted as deleted', () => 
       inLane: async (id, work) => await w.storage.inLane(parseSessionId(id), work),
       held: () => false,
       inUse: async () => undefined,
+      kept: () => false,
       removeFiles: ferretFileRemover({
         state: w.folder.port(ALL_FILES),
         roots: fakeRoots(w.folders, w.removedFolders),
@@ -489,6 +518,7 @@ async function raceWorld(options: { wireRetained: boolean; failRemoveAt?: number
     inLane: async (ferret, work) => await storage.inLane(parseSessionId(ferret), work),
     held: ferret => registry.get(ferret) !== undefined,
     inUse: async () => undefined,
+    kept: () => false,
     removeFiles: ferretFileRemover({
       state,
       roots: fakeRoots(folders, removedFolders),
@@ -565,6 +595,7 @@ describe('B2: a crash part way through the files is finished after a reboot, and
       inLane: async (ferret, work) => await w.storage.inLane(parseSessionId(ferret), work),
       held: ferret => registry.get(ferret) !== undefined,
       inUse: async () => 'must not be asked',
+      kept: () => true,
       removeFiles: ferretFileRemover({
         state: w.state,
         roots: fakeRoots(w.folders, w.removedFolders),

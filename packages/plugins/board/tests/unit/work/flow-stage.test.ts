@@ -181,6 +181,6 @@ it('a tiny task that stops an emergency is not begun unasked: it takes its spec,
 
   expect(said.route).toBe('spec');
   expect(said.made).toEqual([]);
-  expect(stored(world, F1).work.stage).toBe('triage');
+  expect(stored(world, F1).work.stage).toBe('spec');
   expect(stored(world, F1).work.triage?.quick).toBeUndefined();
 });

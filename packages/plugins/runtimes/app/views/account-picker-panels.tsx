@@ -51,6 +51,7 @@ export const chosenFerretAccount = (
     kind: account.kind,
     defaultModel: account.defaultModel,
     ...(account.requiresModel === true ? { requiresModel: true as const } : {}),
+    ...(account.ownDefault === true ? { ownDefault: true as const } : {}),
     models: account.models.map(model => ({
       id: model.id,
       available: model.available,

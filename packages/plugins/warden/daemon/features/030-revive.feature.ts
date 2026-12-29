@@ -99,7 +99,8 @@ function register({
       if (host.accounts?.()?.ownerHold?.(id) !== false)
         return 'a person holds it, or the owner-hold check is unavailable';
       const open = await findAll(asks, { in: `ferret:${id}`, state: ['open'], type: [...QUESTION_TYPES] });
-      return open.length === 0 ? undefined : 'it has an open question or proposal';
+      // What a watch or a loop asks about its task only stands in its chat: a ferret that died is started again all the same.
+      return open.every(ask => ask.chat !== undefined) ? undefined : 'it has an open question or proposal';
     },
     // A ferret's third death in a row on one login: the mover PROPOSES another login (its lock, hold read and cap apply).
     moveLogin: reviveMoveLogin({

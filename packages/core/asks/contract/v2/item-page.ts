@@ -1,15 +1,16 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
-import { topicReference } from '../snapshot/ask-reference.ts';
+import { askReference, topicReference } from '../snapshot/ask-reference.ts';
 import { COMMIT_LABEL } from './commit-press.ts';
 import { AskIdSchema } from './ids.ts';
 import { MAX_CONTEXT, MAX_OPTION, MAX_OPTION_DETAIL, MAX_TITLE, MAX_WHY } from './input.ts';
 import { UNSTORABLE_TEXT_MESSAGE, storableText } from './text.ts';
 import {
-  aboutLine,
   MAX_OVERVIEW_LABEL,
   MAX_OVERVIEW_LINES,
+  MAX_OVERVIEW_MORE,
   MAX_OVERVIEW_TEXT,
+  OVERVIEW_TOO_LONG,
   itemWords,
   needOf,
   paragraphs,
@@ -56,12 +57,12 @@ export type ItemType = z.infer<typeof ItemTypeSchema>;
 const SLUG = /^[a-z][a-z0-9-]{0,39}$/u;
 const FIELD_ID = /^[a-z][a-z0-9_]{0,23}$/u;
 
-const oneLine = (max: number) =>
+const oneLine = (max: number, tooLong?: string) =>
   z
     .string()
     .trim()
     .min(1)
-    .max(max)
+    .max(max, tooLong)
     .regex(/^[^\r\n]*$/u, 'one line')
     .refine(storableText, UNSTORABLE_TEXT_MESSAGE);
 
@@ -70,17 +71,22 @@ const prose = (max: number) => z.string().trim().min(1).max(max).refine(storable
 /** The parts an item had before `overview` and `now`: a file that still has one is told where its words go. */
 const GONE_PARTS = ['about', 'context', 'around', 'where', 'need', 'basis', 'idea'] as const;
 const WHERE_THEY_GO =
-  'an item has `overview` and `now` instead: overview is 1 to 3 lines like {label: "You wanted", text: "Open in under 2 seconds"}, now is one text whose last paragraph says what they do (`fy agenda guide`)';
+  'an item has `overview` and `now` instead: overview is up to 3 boxes like {label: "Context", text: "The shop page is slow on phones."}, now is one text whose last paragraph says what they do (`fy agenda guide`)';
 
 const OverviewLineSchema = z.strictObject(
   {
-    label: oneLine(MAX_OVERVIEW_LABEL),
-    text: oneLine(MAX_OVERVIEW_TEXT),
+    label: oneLine(MAX_OVERVIEW_LABEL, OVERVIEW_TOO_LONG),
+    text: oneLine(MAX_OVERVIEW_TEXT, OVERVIEW_TOO_LONG),
+    more: prose(MAX_OVERVIEW_MORE).optional(),
   },
-  { error: 'a line of overview is {label, text}' },
+  { error: 'a box of overview is {label, text}, and `more` for a person’s own words' },
 );
 
 const TabIdSchema = z.string().regex(SLUG, 'a tab id is lowercase letters, digits and - (up to 40)');
+
+/** In place of a Request's number: the one of this ferret that waits. */
+export const REQUEST_WAITING = 'waiting';
+export const ONE_TAB_EACH = 'a Request stands in one tab of an item';
 
 const OwnTabSchema = z.strictObject({
   id: TabIdSchema,
@@ -97,7 +103,16 @@ const WorkTabRefSchema = z.strictObject({
   'from-work': z.enum(ITEM_WORK_SHOWN),
   task: z.string().regex(/^[BFIC][1-9][0-9]{0,8}$/u, 'a task is named like F12'),
 });
-export const ItemTabSchema = z.union([OwnTabSchema, TopicTabRefSchema, WorkTabRefSchema]);
+/**
+ * A Request of the ferret (or of one it started) that waits for the person: a merge, a command, a tool, a held setting. By its number only: what it says,
+ * its buttons and its answer are the machine's own, and it stays what it is everywhere else too. A ferret seldom knows the number: `waiting` is the one
+ * that waits, and the daemon writes its number in its place.
+ */
+const RequestTabRefSchema = z.strictObject({
+  id: TabIdSchema,
+  'from-request': z.union([z.literal(REQUEST_WAITING), AskIdSchema]),
+});
+export const ItemTabSchema = z.union([OwnTabSchema, TopicTabRefSchema, WorkTabRefSchema, RequestTabRefSchema]);
 export type ItemTab = z.infer<typeof ItemTabSchema>;
 
 export const ItemOptionSchema = z.strictObject({
@@ -151,11 +166,15 @@ const ItemShape = {
   newTopic: oneLine(MAX_TITLE).optional(),
   title: oneLine(MAX_TITLE),
   type: ItemTypeSchema,
-  /** The lines over the tabs: what the ferret picks of what they wanted, where it stands, what it is. */
+  /** The boxes over the tabs: what the ferret picks (context, where it stands, a risk, what is needed). Left out: the page picks (`itemWords`). */
   overview: z
-    .array(OverviewLineSchema, { error: `overview is 1 to ${MAX_OVERVIEW_LINES} lines of {label, text}` })
-    .min(1, `overview is empty: write 1 to ${MAX_OVERVIEW_LINES} lines of {label, text}`)
-    .max(MAX_OVERVIEW_LINES, `overview has at most ${MAX_OVERVIEW_LINES} lines: pick the ones that count`),
+    .array(OverviewLineSchema, { error: `overview is 1 to ${MAX_OVERVIEW_LINES} boxes of {label, text}` })
+    .min(1, `overview is empty: write 1 to ${MAX_OVERVIEW_LINES} boxes of {label, text}, or leave it out`)
+    .max(
+      MAX_OVERVIEW_LINES,
+      `overview has at most ${MAX_OVERVIEW_LINES} boxes: pick the ones that count, the rest stands in now or a tab`,
+    )
+    .optional(),
   /** The first tab: one text for somebody who knows nothing of it. Its last paragraph says what they do. */
   now: z
     .string({ error: 'now is missing: write what it is, how it stands, and in the last paragraph what they do' })
@@ -215,8 +234,10 @@ export function itemProblems(item: ItemBase): readonly (readonly [path: string, 
   const problems: (readonly [string, string])[] = [];
   const both = item.topic !== undefined && item.newTopic !== undefined;
   if (both) problems.push(['newTopic', 'name `topic: T12` or `newTopic: "<title>"`, not both']);
-  const labels = item.overview.map(line => line.label.toLowerCase());
-  if (new Set(labels).size !== labels.length) problems.push(['overview', 'each line of overview has its own label']);
+  const names = (item.overview ?? []).map(box => box.label.toLowerCase());
+  if (new Set(names).size !== names.length) problems.push(['overview', 'each box of overview has its own label']);
+  if (item.overview?.some(box => box.text.startsWith('>')) === true)
+    problems.push(['overview', 'a box says it in your words: the words of a person stand in its `more`']);
   // An item that asks says first what it is about, and then, in words of its own, what they do.
   if (item.type !== 'got-it' && !item.options?.some(option => option.label === COMMIT_LABEL)) {
     const parts = paragraphs(item.now);
@@ -273,6 +294,8 @@ export function itemProblems(item: ItemBase): readonly (readonly [path: string, 
   if (typeof item.tabs !== 'string') {
     const ids = item.tabs.map(tab => tab.id);
     if (new Set(ids).size !== ids.length) problems.push(['tabs', 'tab ids must be unique']);
+    const requests = item.tabs.flatMap(tab => ('from-request' in tab ? [tab['from-request']] : []));
+    if (new Set(requests).size !== requests.length) problems.push(['tabs', ONE_TAB_EACH]);
     if (item.newTopic !== undefined && item.tabs.some(tab => 'from-topic' in tab))
       problems.push(['tabs', 'a new topic has no pages yet: `from-topic` needs `topic: T12`']);
     else if (item.topic === undefined && item.tabs.some(tab => 'from-topic' in tab))
@@ -333,6 +356,7 @@ const StoredTabSchema = z.union([
   z.strictObject({ id: TabIdSchema, title: z.string(), body: z.string() }),
   z.strictObject({ id: TabIdSchema, fromTopic: TabIdSchema }),
   z.strictObject({ id: TabIdSchema, fromWork: z.enum(ITEM_WORK_SHOWN), task: z.string() }),
+  z.strictObject({ id: TabIdSchema, fromRequest: AskIdSchema }),
 ]);
 
 export const PageTicksSchema = z.strictObject({
@@ -348,8 +372,8 @@ export type PageTicks = z.infer<typeof PageTicksSchema>;
 export const ItemPageBodySchema = z.strictObject({
   v: z.literal(1),
   type: ItemTypeSchema,
-  /** The lines over the tabs. With them `whereWeAre` holds the whole of `now`; without them the item is one of before (`itemWords` reads both). */
-  overview: z.array(z.strictObject({ label: z.string(), text: z.string() })).optional(),
+  /** The boxes over the tabs; an empty list: the ferret picked none. With it `whereWeAre` holds the whole of `now`; without them the item is one of before (`itemWords` reads both). */
+  overview: z.array(z.strictObject({ label: z.string(), text: z.string(), more: z.string().optional() })).optional(),
   leftOut: z.array(z.enum(LEFT_OUT_PARTS)),
   /** Only on an item stored before: the parts `now` took the place of. */
   need: z.string().optional(),
@@ -438,7 +462,9 @@ export function plainContext(item: ItemDocument, projection: ProjectionContext):
           ? `See the topic ${topicReference(projection.topic)}, page ${projection.tabTitles[tab['from-topic']] ?? tab['from-topic']}`
           : 'from-work' in tab
             ? `See the ${tab['from-work']} of &${tab.task}`
-            : `## ${tab.title}\n\n${tab.body}`,
+            : 'from-request' in tab
+              ? `See ${tab['from-request'] === REQUEST_WAITING ? 'the request that waits' : askReference(tab['from-request'])}`
+              : `## ${tab.title}\n\n${tab.body}`,
       );
   return blocks.join('\n\n');
 }
@@ -504,13 +530,18 @@ const storedTab = (tab: ItemTab): z.infer<typeof StoredTabSchema> =>
     ? { id: tab.id, fromTopic: tab['from-topic'] }
     : 'from-work' in tab
       ? { id: tab.id, fromWork: tab['from-work'], task: tab.task }
-      : tab;
+      : 'from-request' in tab
+        ? // The daemon has put the number in place of `waiting` before it stores anything.
+          { id: tab.id, fromRequest: tab['from-request'] as z.infer<typeof AskIdSchema> }
+        : tab;
 const itemTab = (tab: z.infer<typeof StoredTabSchema>): ItemTab =>
   'fromTopic' in tab
     ? { id: tab.id, 'from-topic': tab.fromTopic }
     : 'fromWork' in tab
       ? { id: tab.id, 'from-work': tab.fromWork, task: tab.task }
-      : tab;
+      : 'fromRequest' in tab
+        ? { id: tab.id, 'from-request': tab.fromRequest }
+        : tab;
 
 const firstLine = (text: string, max: number): string => {
   const line = (text.split('\n', 1)[0] ?? '').trim();
@@ -530,7 +561,7 @@ export function projectItem(item: ItemDocument, projection: ProjectionContext): 
   const steps = item.steps;
   const sections = item.sections;
   return {
-    premise: item.overview[0]?.text ?? item.title,
+    premise: item.overview?.[0]?.text ?? item.title,
     whereWeAre: item.now,
     context: plainContext(item, projection),
     rounds: [{ action: actionOf(item), after: item.after }],
@@ -538,7 +569,7 @@ export function projectItem(item: ItemDocument, projection: ProjectionContext): 
     page: {
       v: 1,
       type: item.type,
-      overview: item.overview,
+      overview: item.overview ?? [],
       leftOut: item.tabs === NOT_NEEDED ? ['tabs'] : [],
       tabs: item.tabs === NOT_NEEDED ? [] : item.tabs.map(tab => storedTab(tab)),
       ...(steps === undefined ? {} : { steps }),
@@ -570,7 +601,8 @@ export function itemOfRead(read: ItemRead): Omit<ItemDocument, 'urgency' | 'newT
     ...(read.topic === read.id ? {} : { topic: read.topic as never }),
     title: agenda.title,
     type: page.type,
-    overview: overview.length === 0 ? [aboutLine(agenda.title)] : [...overview],
+    // The boxes the page picks by itself are not the ferret's: they are not printed as its own.
+    ...(overview.length === 0 || page.overview?.length === 0 ? {} : { overview: [...overview] }),
     now: now === '' ? agenda.title : now,
     tabs: page.leftOut.includes('tabs') ? NOT_NEEDED : page.tabs.map(tab => itemTab(tab)),
     ...(page.type === 'choice' && choice !== undefined

@@ -185,6 +185,9 @@ describe('an item on the ask page', () => {
     };
   };
 
+  /** The cards over the tabs, each as its name and its words. */
+  const cardsOf = (root: HTMLElement): (string | null)[] =>
+    [...root.querySelectorAll('[data-item-card]')].map(each => each.textContent);
   /** The tabs in their row, and the one that stands open. */
   const tabsOf = (root: HTMLElement): (string | null)[] =>
     [...root.querySelectorAll('[role="tab"]')].map(each => each.textContent);
@@ -193,18 +196,22 @@ describe('an item on the ask page', () => {
   const pane = (root: HTMLElement, id: string): HTMLElement =>
     root.querySelector(`[data-item-pane="item:${id}"]`) as HTMLElement;
 
-  it('opens on "Now" in one order: the lines over the tabs, what it is and how it stands, what is needed with its answers, then the folded part', async () => {
+  it('opens on "Now" in one order: up to three cards over the tabs, what else is told, what each answer does, what follows, then the folded part; the answers stand at the bottom', async () => {
     const { root } = await open(saying(choicePage({ around: 'The gate is new.' }), {}));
     expect(tabsOf(root)).toEqual(['Now', 'Notes']);
     expect(openTab(root)).toBe('Now');
-    expect(root.querySelector('[data-item-overview]')?.textContent).toBe('You wantedThe garden needs two chores.');
-    // The ANSWERS stand under the words, in the whole width: never a button inside a card.
-    expect(order(pane(root, 'now'))).toEqual(['What I need from you', 'answers']);
-    const now = pane(root, 'now').querySelector('[data-ask-part="now"]') as HTMLElement;
-    expect(now.textContent?.replace(/\s+/gu, ' ')).toBe('The gate is new. Both are open.');
+    expect(cardsOf(root)).toEqual([
+      'ContextThe garden needs two chores.',
+      'Where we areBoth are open.',
+      'What I need from youPick the gate colour.',
+    ]);
+    // Never a button inside a card, and none in "Now".
+    expect(root.querySelector('[data-item-overview] button, [data-item-pane="item:now"] [data-answer]')).toBeNull();
+    expect(order(pane(root, 'now'))).toEqual(['Background', 'What each answer does', 'After your answer']);
+    expect(root.querySelector('.fy-now-text')?.textContent?.trim()).toBe('The gate is new.');
     const places = [
-      ...['[data-item-overview]', '[role="tablist"]', '[data-ask-part="now"]', '.fy-ask-page__answers'],
-      ...['[data-agenda-after]', '[data-item-below]'],
+      ...['[data-item-overview]', '[role="tablist"]', '[data-now-part="update"]', '[data-now-part="answers"]'],
+      ...['[data-agenda-after]', '[data-item-below]', '[data-dock-place="answers"]'],
     ].map(each => root.querySelector(each) as HTMLElement);
     for (const [at, place] of places.slice(1).entries())
       expect(places[at]?.compareDocumentPosition(place)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -215,35 +222,83 @@ describe('an item on the ask page', () => {
     ]);
     expect(root.querySelector('[data-item-below] [aria-expanded="true"]')).toBeNull();
     await mounted?.unmount();
+    // One without a page has the same cards, and its background in "Now".
     const old = await open(saying(undefined, {}));
-    const parts = order(old.root);
-    expect(parts.indexOf('answers')).toBeGreaterThan(parts.indexOf('Where we are'));
-    expect(parts.indexOf('Context')).toBeLessThan(parts.indexOf('Where we are'));
+    expect(cardsOf(old.root)).toEqual(['ContextThe garden needs two chores.', 'Where we areBoth are open.']);
+    expect(old.root.querySelector('[data-now-part="update"]')?.textContent).toBe('BackgroundOld background.');
   });
 
-  it('says "You wanted" only of a ferret’s own item: a program’s and a Request’s line is what it is about', async () => {
-    const over = (root: HTMLElement) => root.querySelector('[data-item-overview] dt')?.textContent;
-    expect(over((await open(saying(choicePage(), {}))).root)).toBe('You wanted');
+  it('says "You wanted" only of a ferret’s own item: a program’s and a Request’s card is the context', async () => {
+    const page = () => choicePage({ overview: [{ label: 'You wanted', text: 'A calm gate.' }], need: undefined });
+    const over = (root: HTMLElement) => root.querySelector('[data-item-card]')?.getAttribute('data-item-card');
+    expect(over((await open(saying(page(), {}))).root)).toBe('You wanted');
     await mounted?.unmount();
-    expect(over((await open(saying(choicePage(), {}), { raisedBy: 'daemon' })).root)).toBe('About');
+    expect(over((await open(saying(page(), {}), { raisedBy: 'daemon' })).root)).toBe('Context');
     await mounted?.unmount();
-    expect(over((await open({ ...saying(choicePage(), {}), request: { yes: ['red'] } })).root)).toBe('About');
+    expect(over((await open({ ...saying(page(), {}), request: { yes: ['red'] } })).root)).toBe('Context');
   });
 
-  it('on another tab one short line at the foot says what is asked; "Now" says it itself, and what a Got it asks is nothing', async () => {
+  it('the ferret picks the cards: they stand as it wrote them, whole, in its order, and a person’s words only under More', async () => {
+    const long = `The old gate keeps nobody out. ${'It is rusty and it squeaks. '.repeat(7)}`.trim();
+    const overview = [
+      { label: 'Premise', text: long, more: 'make the gate nice' },
+      { label: 'Risk', text: 'Paint cannot be taken off again.' },
+      { label: 'Decided before', text: 'It stays where it is.' },
+    ];
+    const { root } = await open(
+      saying(choicePage({ overview, need: undefined }), {
+        whereWeAre: 'The paint came today.\n\nPick one of the two.',
+      }),
+    );
+    const cards = [...root.querySelectorAll<HTMLElement>('[data-item-card]')];
+    expect(cards.map(card => [card.dataset.itemCard, card.dataset.tone])).toEqual([
+      ['Premise', 'premise'],
+      ['Risk', 'risk'],
+      ['Decided before', 'premise'],
+    ]);
+    expect(cards[0]?.textContent).toBe(`Premise${long}More`);
+    expect(root.textContent).not.toContain('make the gate nice');
+    await click(root, '[data-item-card-more]');
+    expect(root.querySelector('[data-item-card] blockquote')?.textContent).toBe('make the gate nice');
+    await click(root, '[data-item-card-more]');
+    expect(root.querySelector('blockquote')).toBeNull();
+    // Three are the most: what is needed then stands in "Now", between what is new and what each answer does.
+    expect(order(pane(root, 'now')).slice(0, 3)).toEqual([
+      'Latest update',
+      'What I need from you',
+      'What each answer does',
+    ]);
+    expect(root.querySelector('[data-now-part="need"]')?.textContent).toContain('Pick one of the two.');
+    expect(root.textContent?.split('Pick one of the two.')).toHaveLength(2);
+  });
+
+  it('an item whose ferret picked no card gets the good ones: where we are and what is needed', async () => {
+    const page = choicePage({ overview: [], need: undefined });
+    const { root } = await open(saying(page, { whereWeAre: 'The gate is bare.\n\nThe paint is dry.\n\nPick one.' }));
+    expect(cardsOf(root)).toEqual(['Where we areThe gate is bare.', 'What I need from youPick one.']);
+    expect(root.querySelector('.fy-now-text')?.textContent?.trim()).toBe('The paint is dry.');
+  });
+
+  it('on another tab the card says what is asked and the answers stay; where no card says it, one short line at the foot does; what a Got it asks is nothing', async () => {
     const { root } = await open(saying(choicePage(), {}));
-    const line = () => root.querySelector('[data-dock-asked]')?.textContent;
-    expect(line()).toBeUndefined();
     await click(root, '[data-item-tab="notes"]');
-    expect(line()).toBe('Pick the gate colour.Answer →');
     expect(pane(root, 'now').hidden).toBe(true);
-    await click(root, '[data-item-tab="item:now"]');
-    expect(line()).toBeUndefined();
+    expect(root.querySelector('[data-item-card="What I need from you"]')?.textContent).toContain(
+      'Pick the gate colour.',
+    );
+    expect(root.querySelector('[data-dock-asked]')).toBeNull();
+    expect(root.querySelectorAll('.fy-ask-foot [data-answer]')).toHaveLength(2);
     await mounted?.unmount();
-    // The title is what is asked when the item says no more than it.
-    const bare = await open(saying(choicePage({ need: undefined, leftOut: ['need'] }), {}), { title: 'Moss or plum?' });
-    await click(bare.root, '[data-item-tab="notes"]');
-    expect(bare.root.querySelector('[data-dock-asked]')?.textContent).toBe('Moss or plum?Answer →');
+    const three = ['Premise', 'Risk', 'Decided before'].map(label => ({ label, text: `About the ${label}.` }));
+    const full = await open(
+      saying(choicePage({ overview: three, need: undefined }), { whereWeAre: 'It is dry.\n\nPick the gate colour.' }),
+    );
+    const line = () => full.root.querySelector('[data-dock-asked]')?.textContent;
+    expect(line()).toBeUndefined();
+    await click(full.root, '[data-item-tab="notes"]');
+    expect(line()).toStartWith('Pick the gate colour.');
+    await click(full.root, '[data-item-tab="item:now"]');
+    expect(line()).toBeUndefined();
     await mounted?.unmount();
     const note = await open(agendaOf(choicePage({ type: 'got-it', need: 'Look at it.' }), { type: 'got-it' }));
     await click(note.root, '[data-item-tab="notes"]');
@@ -261,14 +316,11 @@ describe('an item on the ask page', () => {
     await click(root, '[data-dock-asked-way]');
     expect(openTab(root)).toBe('Now');
     await mounted?.unmount();
-    // Those of a to-do stand in its own tab, and from there a press leads to the whole of the question.
+    // Those of a to-do stand in its own tab.
     const todo = await open(agendaOf(todoPage({ tabs: [{ id: 'notes', title: 'Notes', body: 'Ten a week.' }] })));
     await click(todo.root, '[data-item-tab="notes"]');
     await click(todo.root, '[data-dock-asked-way]');
     expect(openTab(todo.root)).toBe('To do');
-    expect(way(todo.root)).toBe('Now →');
-    await click(todo.root, '[data-dock-asked-way]');
-    expect(openTab(todo.root)).toBe('Now');
   });
 
   it('a to-do has its steps in the tab "To do"; "Now" says how many are done and leads there', async () => {
@@ -309,32 +361,42 @@ describe('an item on the ask page', () => {
       }),
       { title: 'Pick the gate colour' },
     );
-    expect(root.querySelector('[data-item-overview], [data-ask-part="now"]')).toBeNull();
+    expect(root.querySelector('[data-item-overview], [data-now-part="update"]')).toBeNull();
     // The title says it once: a need that only says the title is no ask, so there is no card for it.
     expect(root.textContent?.toLowerCase().split('pick the gate col').length).toBe(2);
     expect(root.querySelector('.fy-ask-head__title')?.getAttribute('data-whole')).toBe('');
-    // No card for the need: only the answers.
-    expect(order(root)).toEqual(['answers']);
+    expect(order(root)).toEqual(['What each answer does', 'After your answer']);
   });
 
-  it('never loses a long wish: its first line stands over the tabs, and all of it in "Now"', async () => {
+  it('two cards never say the same', async () => {
+    const same = { premise: 'Both are open.', whereWeAre: 'BOTH are open' };
+    const { root } = await open(saying(choicePage(), same));
+    expect(cardsOf(root)).toEqual(['ContextBoth are open.', 'What I need from youPick the gate colour.']);
+  });
+
+  it('keeps the line of a ferret’s own idea though it only repeats the title: nothing else says that nobody asked for it', async () => {
+    const same = { title: 'Pick the gate colour', premise: 'Pick the gate colour.' };
+    const { root } = await open(saying(choicePage({ idea: true, need: 'Moss or plum?' }), same), {
+      title: 'Pick the gate colour',
+    });
+    expect(cardsOf(root)[0]).toBe('My ideaPick the gate colour.');
+  });
+
+  it('never cuts a long wish: too long for a card, it stands whole in "Now"', async () => {
     const more = `Pick the gate colour. ${'The old paint peels and the rust comes through. '.repeat(16)}The last word.`;
     const { root } = await open(saying(choicePage({ need: 'Moss or plum?' }), { premise: more }), {
       title: 'Pick the gate colour',
     });
-    expect(root.querySelector('[data-item-overview]')?.textContent).toMatch(
-      /^You wantedPick the gate colour\. .{20,70}…$/u,
-    );
-    expect(root.querySelector('[data-ask-part="now"]')?.textContent).toContain(more);
+    expect(cardsOf(root)).toEqual(['Where we areBoth are open.', 'What I need from youMoss or plum?']);
+    expect(root.querySelector('.fy-now-text')?.textContent).toContain(more);
+    expect(root.querySelector('[data-item-overview]')?.textContent).not.toContain('…');
     expect(root.querySelector('.fy-ask-head__title')?.getAttribute('data-whole')).toBeNull();
   });
 
-  it('never folds the question away: with no need in words of its own the about part is shown whole', async () => {
+  it('never cuts the question: with no need in words of its own all of it stands in "Now"', async () => {
     const asks = `The party is in May. ${'Forty neighbours come. '.repeat(20)}Where do we go when it rains?`;
     const { root } = await open(saying(undefined, { premise: asks }));
-    // A top card is short: the words are all there, two or three lines of them, and "More" opens the rest.
-    expect(root.querySelector('[data-ask-part="about"]')?.textContent).toContain('Where do we go when it rains?');
-    expect(root.querySelector('[data-ask-more-words]')).not.toBeNull();
+    expect(root.querySelector('.fy-now-text')?.textContent).toContain(asks);
   });
 
   it('never folds what a press allows: a yes with a word to type, a Request with a yes', async () => {
@@ -343,7 +405,7 @@ describe('an item on the ask page', () => {
     for (const request of [{ match: { yes: 'red', text: 'garden' } }, { yes: ['red'] }]) {
       await mounted?.unmount();
       const { root } = await open({ ...page(), request });
-      expect(root.querySelector('[data-ask-part="now"]')?.textContent).toContain('He may sell the bench.');
+      expect(root.querySelector('.fy-now-text')?.textContent).toContain('He may sell the bench.');
       expect(root.querySelector('[data-ask-more-words], [data-brief], [data-now-all]')).toBeNull();
     }
   });
@@ -353,10 +415,10 @@ describe('an item on the ask page', () => {
     for (const request of [undefined, { match: { yes: 'red', text: 'garden' } }, { yes: ['red'] }]) {
       await mounted?.unmount();
       const { root } = await open({ ...page(), ...(request === undefined ? {} : { request }) });
-      const now = root.querySelector('[data-ask-part="now"]') as HTMLElement;
+      const now = root.querySelector('.fy-now-text') as HTMLElement;
       expect(now.textContent).toContain('Based on: The shed was built in May.');
       expect(root.textContent?.split('The shed was built in May.').length).toBe(2);
-      const answers = root.querySelector('.fy-ask-page__answers') as HTMLElement;
+      const answers = root.querySelector('[data-answer]') as HTMLElement;
       expect(answers.compareDocumentPosition(now)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
     }
   });

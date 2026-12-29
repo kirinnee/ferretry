@@ -13,6 +13,7 @@ import { ferretReach } from '@ferretry/plugin-usage/contract';
 import {
   DEFAULT_ROUTING_FILE,
   type FerretPackPatchResult,
+  type FerretPackSwitch,
   type FerretResult,
   PACK_MESSAGES_MEMBERS_MAX,
   PACKS_CONFIG,
@@ -387,6 +388,11 @@ export default implementDaemon(manifest, {
       );
     };
 
+    const readSwitch = async (ferret: string): Promise<FerretPackSwitch | undefined> =>
+      (await ferrets().get(ferret as FerretId)) === undefined
+        ? undefined
+        : { enabled: (await switches.get(ferret)) ?? true };
+
     const setSwitch = async (ferret: string, enabled: boolean): Promise<FerretPackPatchResult | undefined> => {
       const summary = await ferrets().get(ferret as FerretId);
       if (summary === undefined) return undefined;
@@ -422,6 +428,7 @@ export default implementDaemon(manifest, {
           table,
           events,
           messages,
+          readSwitch,
           setSwitch,
         },
         kernel.redaction,

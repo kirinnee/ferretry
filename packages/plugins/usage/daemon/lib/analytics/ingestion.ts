@@ -2,7 +2,7 @@ import type { AnalyticsIndexStatus, AnalyticsModelAliasGroup, AnalyticsRawSessio
 import { type AnalyticsIngestRefusal, gateAnalyticsIngest } from './ingest.ts';
 import { withCostEvidence } from './cost-evidence.ts';
 import { highestCostOf } from './highest-cost.ts';
-import { type AnalyticsPricingRate, analyticsCatalogAliasGroups } from './pricing.ts';
+import { type AnalyticsPricingRate, analyticsCatalogAliasGroups, listClosesGap } from './pricing.ts';
 import { deriveAnalyticsSessionRecord, type FinishedAnalyticsSession } from './session-record.ts';
 import {
   type AnalyticsIndexStore,
@@ -19,6 +19,10 @@ import { type AnalyticsTranscriptFold, foldAnalyticsTurns } from './turn-fold.ts
 /** Whether a stored row holds figures counted by the OLD rules: a proven total whose signature is not of the current rules. */
 const countedTheOldWay = (marker: AnalyticsIngestedMarker | undefined): boolean =>
   marker !== undefined && marker.hasUsage && !isCurrentRulesSignature(marker.signature);
+
+/** Whether an archived row owes nothing: a proven total of the current rules that no missing price keeps short. */
+const isSettled = (marker: AnalyticsIngestedMarker | undefined): boolean =>
+  marker?.hasUsage === true && !countedTheOldWay(marker) && marker.noPrice === undefined;
 
 /**
  * Whether a stored row has figures that a refused read could take away. One of 0 tokens and no dollars has none: a session of error
@@ -306,14 +310,14 @@ const READ_REFUSALS: ReadonlySet<string> = new Set([
  */
 export const SHARED_ROWS_MS = 5_000;
 
-/** A set that says when it really changed: the marks of kept rows are part of the finished rows. */
-class MarkedSet extends Set<string> {
+/** Marks of kept rows, each with the model it says (or none). It says when it really changed: the marks are part of the finished rows. */
+class Marks extends Map<string, string | undefined> {
   constructor(private readonly changed: () => void) {
     super();
   }
-  override add(id: string): this {
-    if (!this.has(id)) this.changed();
-    return super.add(id);
+  override set(id: string, model?: string): this {
+    if (!this.has(id) || this.get(id) !== model) this.changed();
+    return super.set(id, model);
   }
   override delete(id: string): boolean {
     const held = super.delete(id);
@@ -338,11 +342,12 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   private notCounted: number | undefined;
   /**
    * The sessions whose stored figures were kept the last time they were read again, because the read was refused (their conversation
-   * is gone or cannot be read now). Memory only: a daemon that restarts finds them again on its first pass, which is refused again.
+   * is gone or cannot be read now) or a price is missing. Where a missing price ALONE keeps them, the mark says the model.
+   * Memory only: a daemon that restarts finds them again on its first pass.
    */
-  private readonly keptOld = new MarkedSet(this.outdated);
+  private readonly keptOld = new Marks(this.outdated);
   /** Kept rows whose session ended LATER than the stored row says: what it spent after is not in it, so it says "at least". */
-  private readonly keptMoved = new MarkedSet(this.outdated);
+  private readonly keptMoved = new Marks(this.outdated);
   /**
    * An ingest pass asked for and not yet started. A second ask while one is waiting joins it instead
    * of queueing another: the waiting pass will read everything the second would have, and a timer that
@@ -357,8 +362,8 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   /** Floors made at a record that was not whole: how often each was read, and when last. */
   private readonly pausedFloors = new Map<string, { readonly count: number; readonly atMs: number }>();
   /**
-   * When an archived session was last read without a proven row to show for it: see {@link archivedCandidates}. `list`: the read was
-   * whole and its older row stays only because a price is missing, so it is no failure: the price list it was read with.
+   * When an archived session was last read without a proven row to show for it: see {@link archivedCandidates}. `list`: only a price
+   * is missing, so it is no failure: the price list it was looked at with.
    */
   private readonly archivedMisses = new Map<
     string,
@@ -509,7 +514,11 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       .rows()
       .map(row => withCostEvidence(row, this.catalog, now, this.noPrice))
       // A row that keeps its old figures because its conversation cannot be read now says so, never as a current figure.
-      .map(row => (this.keptOld.has(row.id) ? { ...row, keepsOldPrice: true } : row))
+      .map(row => {
+        if (!this.keptOld.has(row.id)) return row;
+        const keptForPrice = this.keptOld.get(row.id);
+        return { ...row, keepsOldPrice: true, ...(keptForPrice === undefined ? {} : { keptForPrice }) };
+      })
       .map(row => (this.keptMoved.has(row.id) ? { ...row, atLeast: true, lacksTokens: true } : row));
     this.timesMade += 1;
     this.finished = { rows, atMs, made: this.timesMade };
@@ -557,30 +566,37 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
    * the next pass soon. A session read without a proven row to show for it (nothing came back, the gate refused it, or its
    * transcript was refused) waits {@link REFUSAL_RETRY_MS} before it is asked again, as a live one does, and a day after
    * {@link ARCHIVED_MISSES_BEFORE_QUIET} such reads in a row. One whose older row stays only because a price is missing is not read
-   * again while the price list is the same, and is due at once when it changes. What the map holds is pruned to the sessions still
-   * archived.
+   * again while the price list is the same, and is due at once when it changes. A row of the current rules with a model that had no price is due when the list has that price.
+   * What the map holds is pruned to the sessions still archived.
    */
   private async archivedCandidates(
     archived: readonly string[],
     stored: ReadonlyMap<string, AnalyticsIngestedMarker>,
     listed: ReadonlySet<string>,
     nowMs: number,
+    catalog: readonly AnalyticsPricingRate[],
     list: string,
   ): Promise<{ readonly found: readonly AnalyticsIngestCandidate[]; readonly left: number }> {
     const read = this.parts.candidates.candidate;
     if (read === undefined) return { found: [], left: 0 };
     const still = new Set(archived);
     for (const id of this.archivedMisses.keys())
-      if (!still.has(id) || (stored.get(id)?.hasUsage === true && !countedTheOldWay(stored.get(id))))
-        this.archivedMisses.delete(id);
+      if (!still.has(id) || isSettled(stored.get(id))) this.archivedMisses.delete(id);
     const fresh: string[] = [];
     const old: string[] = [];
     const retries: string[] = [];
     for (const id of archived) {
       const row = stored.get(id);
-      if ((row?.hasUsage === true && !countedTheOldWay(row)) || listed.has(id)) continue;
+      if (isSettled(row) || listed.has(id)) continue;
       const missed = this.archivedMisses.get(id);
-      if (missed === undefined) (countedTheOldWay(row) ? old : stored.has(id) ? retries : fresh).push(id);
+      const gap = row?.hasUsage === true && !countedTheOldWay(row) ? row.noPrice : undefined;
+      // Only a price can change this row, so each list is asked once whether it has that price. One whose read was refused (no `list`)
+      // waits its time below.
+      if (gap !== undefined && (missed === undefined || missed.list !== undefined)) {
+        if (missed?.list === list) continue;
+        if (listClosesGap(gap, row?.finishedAt, catalog)) old.push(id);
+        else this.archivedMisses.set(id, { atMs: nowMs, count: 0, list });
+      } else if (missed === undefined) (countedTheOldWay(row) ? old : stored.has(id) ? retries : fresh).push(id);
       else if (missed.list !== undefined) {
         if (missed.list !== list) old.push(id);
       } else if (
@@ -599,7 +615,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       const candidate = await read.call(this.parts.candidates, id);
       if (candidate !== undefined) found.push(candidate);
       // Its record cannot be read: an old count cannot be made anew now, so it is kept, it does not wait.
-      else if (countedTheOldWay(stored.get(id))) this.keptOld.add(id);
+      else if (countedTheOldWay(stored.get(id))) this.keptOld.set(id);
     }
     return { found, left: Math.max(0, fresh.length + old.length - ARCHIVED_READS_PER_PASS) };
   }
@@ -632,6 +648,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
             stored,
             new Set(listed.map(each => each.id)),
             passNowMs(),
+            catalog,
             pricingFingerprint,
           );
     const candidates = [...listed, ...brought.found];
@@ -642,7 +659,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       const gate = gateAnalyticsIngest(candidate);
       if (gate.kind === 'refused') {
         gateRefusals[gate.reason] = (gateRefusals[gate.reason] ?? 0) + 1;
-        if (countedTheOldWay(stored.get(candidate.id))) this.keptOld.add(candidate.id);
+        if (countedTheOldWay(stored.get(candidate.id))) this.keptOld.set(candidate.id);
         continue;
       }
       const session = {
@@ -687,7 +704,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     for (const id of kept) {
       live.add(id);
       // Its record cannot be read now, so an old count cannot be made anew: it is kept, it does not wait.
-      if (countedTheOldWay(stored.get(id))) this.keptOld.add(id);
+      if (countedTheOldWay(stored.get(id))) this.keptOld.set(id);
     }
     this.admitted = live;
     if (forgotten.length > 0) {
@@ -711,7 +728,11 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     // ARCHIVED ferret leaves the live list) keeps its mark: its number is still the old one.
     const staleIds = new Set(stale.map(entry => entry.session.id));
     const lookedAt = new Set(admitted.map(entry => entry.session.id));
-    for (const id of this.keptOld)
+    // Already counted with this very list (the daemon has restarted since): it waits for another one.
+    for (const [id, missed] of this.archivedMisses)
+      if (lookedAt.has(id) && !staleIds.has(id))
+        this.archivedMisses.set(id, { ...missed, count: 0, list: pricingFingerprint });
+    for (const id of this.keptOld.keys())
       if (lookedAt.has(id) && !staleIds.has(id)) {
         this.keptOld.delete(id);
         this.keptMoved.delete(id);
@@ -791,16 +812,16 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
           entry !== undefined && (shrank || priceLost || (result.row.usageRefusal !== null && holdsFigures(marker)));
         if (kept) keptProven += 1;
         if (entry !== undefined) {
-          if (kept) this.keptOld.add(entry.session.id);
+          if (kept) this.keptOld.set(entry.session.id, shrank ? undefined : result.lacksPriceOf);
           else this.keptOld.delete(entry.session.id);
           // A ferret's spend never falls, whatever its end time: the larger row stands. When the end time MOVED, the row cannot hold
           // what was spent since, so it says "at least".
-          if (kept && marker?.finishedAt !== result.row.finishedAt) this.keptMoved.add(entry.session.id);
+          if (kept && marker?.finishedAt !== result.row.finishedAt) this.keptMoved.set(entry.session.id);
           else this.keptMoved.delete(entry.session.id);
         }
-        // The read was whole and only the price is missing: an archived one waits for another price list, not for a time.
+        // The read was whole, so only a price can be missing: an archived one waits for another price list, not for a time.
         const missed = this.archivedMisses.get(entry?.session.id ?? '');
-        if (entry !== undefined && missed !== undefined && kept && result.row.usageRefusal === null)
+        if (entry !== undefined && missed !== undefined && result.row.usageRefusal === null)
           this.archivedMisses.set(entry.session.id, { ...missed, count: 0, list: pricingFingerprint });
         if (result.row.usageRefusal !== null && !kept) usageRefused += 1;
         // A read that succeeds replaces the row WHOLE: tokens and dollars are one reading (a carried row's old dollars beside
@@ -864,6 +885,8 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     readonly sourceError: boolean;
     readonly again: boolean;
     readonly unpriced: boolean;
+    /** The model without a price, when every token was read and a price is all that is missing. */
+    readonly lacksPriceOf: string | undefined;
   }> {
     // The catalog's alias groups have to reach the FOLD, not just the pricing step after it: the fold
     // is where two spellings become one identity or a mixed-model refusal, and a refusal decided
@@ -884,10 +907,14 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       },
       catalog,
     );
+    const unpriced = fold.kind === 'usage' && fold.unpriced === true;
+    const wholeTokens = fold.kind === 'usage' && (fold.floor !== true || fold.wholeTokens === true);
     return {
       sourceError: folded === undefined,
       again: fold.kind === 'usage' && fold.again === true,
-      unpriced: fold.kind === 'usage' && fold.unpriced === true,
+      unpriced,
+      lacksPriceOf:
+        unpriced && wholeTokens && derived.pricing?.kind === 'unpriced' ? derived.pricing.identity?.modelId : undefined,
       row: {
         raw: derived.raw,
         finishedAt: entry.session.finishedAt,

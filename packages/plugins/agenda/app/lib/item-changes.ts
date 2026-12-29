@@ -175,7 +175,11 @@ const pageText = (doc: ItemDoc) => {
   const page = itemPageOf(doc);
   if (page === undefined) return undefined;
   return {
-    overview: words(page.overview.map(({ label, text }) => `**${label}** ${text}`).join('\n\n')),
+    overview: words(
+      page.overview
+        .map(({ label, text, more }) => [`**${label}** ${text}`, ...(more === undefined ? [] : [more])].join('\n\n'))
+        .join('\n\n'),
+    ),
     now: words(page.now),
     steps:
       page.steps.length === 0

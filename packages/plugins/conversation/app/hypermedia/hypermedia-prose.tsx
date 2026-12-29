@@ -1,22 +1,32 @@
-import { type ProseProps, type ProseTerm, ReferenceSurfaceProvider, useReferenceSurface } from '@ferretry/app';
-import { DocumentView, type InlineDef } from 'durian-hypermedia/react/strict';
+import {
+  type ProseProps,
+  type ProseTerm,
+  type ReferenceFences,
+  ReferenceSurfaceProvider,
+  useReferenceSurface,
+} from '@ferretry/app';
+import { DocumentView, type InlineDef } from 'durian-markdown/react/strict';
 import { memo, type ReactNode, useCallback, useId, useMemo, useRef, useSyncExternalStore } from 'react';
+import { DIAGRAM_FENCES } from '../render/diagram-door.tsx';
 import { PAGE_FENCES } from '../render/page-fences.ts';
 import { DrawableFyRenderBodies } from './fy-render-host.tsx';
-import { useGlossaryDocument } from './glossary-term.tsx';
 import { LITERAL_CODE_INLINES } from './literal-code.tsx';
 import { readLook, serverLook, subscribeToLook, variantOf } from './look.ts';
 import { PENDING_READING_ATTRIBUTE, PLAIN_TEXT_NOTE, PlainFallback, TOO_LARGE_NOTE } from './plain-fallback.tsx';
 import { HYPERMEDIA_COMPONENT_BLOCKS, HYPERMEDIA_PART_SLOTS, HYPERMEDIA_PARTS } from './parts.tsx';
+import { usePartLinks } from './part-links.ts';
 import { PLUGIN_TEXT_INLINE_DEF, usePluginProse } from './plugin-text.tsx';
+import { proseWords } from './prose-words.ts';
 import { ReferenceChip } from './reference-chip.tsx';
 import { ReferenceProofProvider } from './reference-proof.tsx';
 import { useFileLinks } from './use-file-links.ts';
 import { useDurianReading, useWarmedDurianReader } from './use-durian-reading.ts';
 import { useWideTables } from './use-wide-tables.ts';
 import { fileUrlPolicy, hypermediaUrlPolicy } from './url-policy.ts';
+import { withMergeCards } from './with-merge-cards.ts';
 import { REFERENCE_INLINE } from './with-references.ts';
 import { VoicePieces } from './voice-pieces.tsx';
+import { withIdPrefix } from './with-id-prefix.ts';
 
 /**
  * AN ASSISTANT MESSAGE, READ AS DURIAN HYPERMEDIA: Markdown plus fenced parts (` ```terminal `, tabs, charts…), with
@@ -67,17 +77,27 @@ const INLINES: readonly InlineDef[] = [
 export function ProvidedProse({ postProcessing, illustrations, ...own }: ProseProps) {
   // A Work view is entered: the worker that reads its text is started now, if it is not already (the app also does at idle).
   useWarmedDurianReader();
-  // Asked FIRST: a stranger's text is lent no door, on a page that draws neither. Its `<voice>` is the text it is: nothing is cut out of it as a
-  // spoken line, and no plugin is handed it.
-  if (own.strangers !== undefined) return <HypermediaDocument {...own} />;
+  const fences = illustrations === 'diagrams' ? DIAGRAM_FENCES : illustrations === true ? PAGE_FENCES : undefined;
+  // Asked FIRST: a stranger's text is lent the door for diagrams or none, never a page's. Its `<voice>` is the text it is: nothing is cut out of it as
+  // a spoken line, and no plugin is handed it.
+  if (own.strangers !== undefined)
+    return (
+      <PageDoor fences={fences === DIAGRAM_FENCES ? fences : undefined}>{<HypermediaDocument {...own} />}</PageDoor>
+    );
   const prose = <HypermediaProse {...own} {...(postProcessing === undefined ? {} : { plugins: postProcessing })} />;
-  return illustrations === true ? <PageDoor>{prose}</PageDoor> : prose;
+  return <PageDoor fences={fences}>{prose}</PageDoor>;
 }
 
-/** A page that asked to draw illustrations is lent the narrower page door, on top of the surface it already has (never the chat's door). */
-function PageDoor({ children }: { readonly children: ReactNode }) {
+/** A page that asked to draw illustrations is lent a narrower door, on top of the surface it already has (never the chat's door). */
+function PageDoor({
+  fences,
+  children,
+}: {
+  readonly fences: ReferenceFences | undefined;
+  readonly children: ReactNode;
+}) {
   const surface = useReferenceSurface();
-  const lent = useMemo(() => ({ ...surface, fences: PAGE_FENCES }), [surface]);
+  const lent = useMemo(() => (fences === undefined ? surface : { ...surface, fences }), [surface, fences]);
   return <ReferenceSurfaceProvider surface={lent}>{children}</ReferenceSurfaceProvider>;
 }
 
@@ -90,8 +110,8 @@ export interface HypermediaProseProps {
    */
   readonly arriving?: boolean;
   /**
-   * The glossary of the task this text belongs to: each use of a term in its prose is drawn as a term the reader can ask about
-   * (`glossary-term.tsx`). Absent: none. Equal terms are the same glossary, so a task refresh never redraws them.
+   * The words the reader can ask about: the first use of each in every section is dotted, and a tap shows what it means
+   * (`prose-words.ts`). Absent: none. Equal words are the same list, so a refresh that hands them in a new array redraws nothing.
    */
   readonly terms?: readonly ProseTerm[];
   /** The kind of text (`ferret-message`, `agenda-text`) whose PROSE plugins may change on screen (`plugin-text.tsx`). Absent: never. */
@@ -103,6 +123,8 @@ export interface HypermediaProseProps {
   readonly fileKey?: string;
   /** The text is of strangers (see `ProseProps`): what stands for it until it is read, and when it cannot be. */
   readonly strangers?: ProseProps['strangers'];
+  /** A ferret's own words: `%merge:owner/repo#7` alone in a paragraph is a card (`with-merge-cards.ts`). Not while the text is still arriving. */
+  readonly mergeCards?: boolean;
 }
 
 const HypermediaDocument = memo(function HypermediaDocument({
@@ -113,16 +135,30 @@ const HypermediaDocument = memo(function HypermediaDocument({
   plugins,
   fileKey,
   strangers,
+  mergeCards = false,
 }: HypermediaProseProps) {
   const { mode, shape, header } = useSyncExternalStore(subscribeToLook, readLook, serverLook);
   // The message is read in the Durian worker, never on this thread (`durian-reader.ts`): its plain text is drawn until the
   // document arrives, and stays drawn, with a note, when the parse was too slow or failed.
-  const reading = useDurianReading(text, arriving, fileKey);
+  const words = useMemo(() => proseWords(terms), [terms]);
+  const reading = useDurianReading(text, arriving, fileKey, words);
   // ONE ID PER MESSAGE: the document is kept by text, so its ids carry a prefix made of the text; each message on screen puts its
   // own in place (`useId` is unique per mounted message and stable across its re-renders; keep only what an id may hold).
   const idPrefix = `dh-${useId().replace(/[^\w-]/gu, '')}-`;
-  const { inlines, rich: read } = useGlossaryDocument(reading, idPrefix, terms, INLINES);
-  const { rich, box, line } = usePluginProse(read, plugins, arriving);
+  const read = useMemo(
+    () =>
+      reading.kind === 'rich'
+        ? { drawable: reading.read.drawable, doc: withIdPrefix(reading.read.doc, reading.prefix, idPrefix) }
+        : null,
+    [reading, idPrefix],
+  );
+  // Before any plugin changes a word: no plugin's text makes a card. A token still being written would name another pull request.
+  const cards = mergeCards && !arriving && strangers === undefined && fileKey === undefined;
+  const carded = useMemo(
+    () => (cards && read !== null ? { ...read, doc: withMergeCards(read.doc) } : read),
+    [cards, read],
+  );
+  const { rich, box, line } = usePluginProse(carded, plugins, arriving);
   const message = useRef<HTMLDivElement | null>(null);
   useWideTables(message, rich?.doc);
   // One box, two that need it: the plugins' "seen on screen", and the tables.
@@ -136,9 +172,13 @@ const HypermediaDocument = memo(function HypermediaDocument({
   );
   // The reading of a link inside a file comes only for a file's text, a moment after the file is drawn.
   const fileLinks = useFileLinks(fileKey !== undefined);
+  const onPartLink = usePartLinks();
   return (
     <ReferenceProofProvider text={text} fileBase={fileLinks?.fileKeyPath(fileKey) ?? null} fileLinks={fileLinks}>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: it only hears the clicks of real links inside it */}
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: a link's Enter is a click */}
       <div
+        onClick={onPartLink}
         className={`fy-hm min-w-0 max-w-full ${className ?? ''}`}
         data-fy-hypermedia=""
         {...box}
@@ -152,7 +192,8 @@ const HypermediaDocument = memo(function HypermediaDocument({
               blocks={HYPERMEDIA_COMPONENT_BLOCKS}
               components={HYPERMEDIA_PARTS}
               doc={rich.doc}
-              inlines={inlines}
+              history={false}
+              inlines={INLINES}
               slots={HYPERMEDIA_PART_SLOTS}
               theme={mode}
               urlPolicy={fileKey === undefined ? hypermediaUrlPolicy : fileUrlPolicy}

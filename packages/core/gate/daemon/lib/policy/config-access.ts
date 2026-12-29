@@ -15,10 +15,12 @@ import {
   STEP_UP_REQUIRED_CODE,
   type StepUpRequiredBody,
 } from '../../../contract/index.ts';
-import { ACCOUNT_DEFAULTS_FILE, claimLooseningProof } from './config-judge.ts';
+import { ACCOUNT_DEFAULTS_FILE, claimLooseningProof, NEVER_ON_THE_MINUTE_FILES } from './config-judge.ts';
 
 /** The file whose own capability is `warden`; browser edits additionally ask Browser configure below. */
 const WARDEN_FILE = 'warden.yaml';
+
+export { NEVER_ON_THE_MINUTE_FILES };
 
 const FLEET_USE = { capability: CAPABILITIES.fleet, axis: 'use' } as const;
 
@@ -133,7 +135,11 @@ export function judgeConfigAccess(input: ConfigAccessJudgement): ConfigAccessVer
       ? { allowed: true, mayLoosen: false, claimLoosening: () => claimLooseningProof(standing) }
       : { allowed: true, mayLoosen: true };
   // A discard only tightens (the version in effect stays), so it is the owner's act without a passkey of its own.
-  if (act === 'confirm' && governance.governed && !claimLooseningProof(standing))
+  if (
+    act === 'confirm' &&
+    governance.governed &&
+    !claimLooseningProof(standing, !NEVER_ON_THE_MINUTE_FILES.has(path), !NEVER_ON_THE_MINUTE_FILES.has(path))
+  )
     return refuse(
       stepUpRefusal(`putting this change to ${path} into effect needs a passkey confirmation for it`, capability, true),
     );

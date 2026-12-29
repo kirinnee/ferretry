@@ -1,4 +1,5 @@
 import { createInterface } from 'node:readline';
+import { FERRET_CREDENTIAL_NAMES } from '@ferretry/kernel/contract';
 import { milliseconds, type Duration } from '@ferretry/std';
 import { Writable } from 'node:stream';
 import type { IAccountPrompt } from '../lib/account-ports.ts';
@@ -82,11 +83,9 @@ export function shellTime(ctx: ShellTimeContext): {
 }
 
 /**
- * Whether this pane holds a ferret's credential (today's `paneCredentialValue` over `FY_SESSION_TOKEN` and
- * `FY_SESSION_BOARD_CAPABILITY`), as a MARKER only: the owner-command refusal needs to know one is there, never what it
+ * Whether this pane holds a ferret's credential under any of its names
+ * ({@link FERRET_CREDENTIAL_NAMES}), as a MARKER only: the owner-command refusal needs to know one is there, never what it
  * is, so the value is not read into this process's own variables. TODO(CliContext port): env.
  */
 export const paneCredentialMarker = (): string | undefined =>
-  ['FY_SESSION_TOKEN', 'FY_SESSION_BOARD_CAPABILITY'].some(name => (process.env[name]?.trim() ?? '') !== '')
-    ? 'present'
-    : undefined;
+  FERRET_CREDENTIAL_NAMES.some(name => (process.env[name]?.trim() ?? '') !== '') ? 'present' : undefined;

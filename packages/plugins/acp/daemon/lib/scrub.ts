@@ -1,6 +1,8 @@
 import type { AcpMcpServer } from '@ferretry/core-ferrets/contract';
+import { MAX_SECRET_VALUE_LENGTH } from '@ferretry/core-vault/contract';
 import type { RedactionScope } from '@ferretry/kernel/contract';
 import type { AcpRecord } from '../../contract/index.ts';
+import { type PayloadMask, scrubRecord } from './payload.ts';
 
 /**
  * THE RUNNER'S OWN REDACTION (R5). The values it hands an agent in `session/new` (an MCP server's env and headers) can come
@@ -25,6 +27,7 @@ export interface Scrubber {
   readonly draft: (text: string) => string;
   /** The same over every string in a JSON-like value (the keys too), without changing its shape. */
   readonly deep: (value: unknown) => unknown;
+  /** {@link deep} over a record, and over the value a tool's record still carries (`payload.ts`). */
   readonly record: (record: AcpRecord) => AcpRecord;
 }
 
@@ -59,6 +62,23 @@ export const scopeText =
   (scope: Pick<RedactionScope, 'text' | 'textAsync'>) =>
   async (input: string): Promise<string> =>
     scope.textAsync === undefined ? scope.text(input) : await scope.textAsync(input);
+
+/** The end of a text that is asked for the start of a secret: more than the longest one, and within what the scope takes at once. */
+const HELD_WINDOW = 2 * MAX_SECRET_VALUE_LENGTH;
+
+/**
+ * The masks of one read as the text of a tool's record is finished with them. What an end could hide is asked of the text BEFORE the mask;
+ * where the mask changed that very end, or the scope cannot say, as much is left out as the longest secret has.
+ */
+export const payloadMask = (scope: Pick<RedactionScope, 'text' | 'textAsync' | 'heldBack'>): PayloadMask => ({
+  text: scopeText(scope),
+  held: (input, masked) => {
+    const tail = input.slice(-HELD_WINDOW);
+    const held = scope.heldBack?.(tail);
+    const known = held !== undefined && masked.endsWith(tail.slice(tail.length - held));
+    return masked.slice(0, Math.max(0, masked.length - (known ? held : MAX_SECRET_VALUE_LENGTH)));
+  },
+});
 
 /** {@link maskDeep} through an asynchronous `text`: the same shape, one string at a time. */
 export async function maskDeepAsync(value: unknown, text: (input: string) => Promise<string>): Promise<unknown> {
@@ -95,6 +115,6 @@ export function scrubber(values: readonly string[]): Scrubber {
     text,
     draft,
     deep,
-    record: record => deep(record) as AcpRecord,
+    record: record => scrubRecord(record, whole => deep(whole) as AcpRecord, { text, draft }),
   };
 }

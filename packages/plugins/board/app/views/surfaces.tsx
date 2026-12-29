@@ -34,6 +34,7 @@ import { createFerretTasks } from './ferret-tasks.tsx';
 import { itemWork } from './item-work.tsx';
 import { specGate } from './spec-gate.tsx';
 import { topicTasks, topicHealthLine } from './topic-tasks.tsx';
+import { whoHasIt } from './who-has-it.tsx';
 import { useLocationSearch } from './location.ts';
 import { taskProse } from './prose.tsx';
 import { TaskLine } from './task-line.tsx';
@@ -134,7 +135,12 @@ const taskProgress = (runtime: BoardRuntime): AppComponent<PanelProps> =>
     const parts = writtenProgressParts(state.task.progress);
     if (parts.length === 0) return <p role="status">{formatTaskRef({ id })} has no progress yet.</p>;
     return (
-      <TaskReferences connection={THIS_MACHINE} onNavigate={navigateTo} store={runtime.store}>
+      <TaskReferences
+        connection={THIS_MACHINE}
+        ferret={state.task.assignee ?? state.task.owner ?? undefined}
+        onNavigate={navigateTo}
+        store={runtime.store}
+      >
         <section
           aria-label={`Progress of ${formatTaskRef({ id })}`}
           className="fy-card__status"
@@ -222,6 +228,7 @@ export interface BoardSurfaces {
     readonly 'topic-health': AppComponent<PanelProps>;
     readonly 'decision-action': AppComponent<PanelProps>;
     readonly 'item-work': AppComponent<PanelProps>;
+    readonly 'who-has-it': AppComponent<PanelProps>;
   };
   readonly settings: { readonly board: AppComponent<SettingsProps> };
   readonly renderers: {
@@ -245,6 +252,7 @@ export const createSurfaces = (client: PluginClient): BoardSurfaces => {
         const callsigns = useCallsigns(useFerrets(runtime));
         return useMemo(() => ferretNamer(callsigns), [callsigns]);
       }),
+      'who-has-it': whoHasIt(runtime),
     },
     settings: { board: createBoardSettings(client) },
     renderers: {

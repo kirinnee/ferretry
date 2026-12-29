@@ -48,6 +48,21 @@ export const CONVERSATION_COMPOSER_SLOT = 'conversation.composer' as const;
  */
 export const CONVERSATION_MODES_SLOT = 'conversation.modes' as const;
 
+/**
+ * Beside the line over an item's message box that says its ferret is not running ("Zoe is stopped. What you send starts it again."): what somebody
+ * ought to know before a word starts it. Board says there who has the item's tasks now. Mounted only then, and only for an item about a task, with
+ * the ferret as its `subject` and {@link ConversationRestingProps} as its props; a panel with nothing to say draws nothing.
+ */
+export const CONVERSATION_RESTING_SLOT = 'conversation.resting' as const;
+
+/** What a panel in {@link CONVERSATION_RESTING_SLOT} gets, besides the `subject` (the ferret that is not running). */
+export interface ConversationRestingProps {
+  /** The tasks the item is about, such as `F12`: one or more. */
+  readonly tasks: readonly string[];
+  /** The item is the owner's yes to the plan of its one task and its ferret has ended: the chat then leaves it to the panel to say what starts it again. */
+  readonly yes?: true;
+}
+
 /** Every slot the chat offers, in one list a test can pair against the panels other plugins contribute. */
 export const CONVERSATION_SLOTS = [
   CONVERSATION_ROW_SLOT,
@@ -56,6 +71,7 @@ export const CONVERSATION_SLOTS = [
   CONVERSATION_ABOVE_COMPOSER_SLOT,
   CONVERSATION_COMPOSER_SLOT,
   CONVERSATION_MODES_SLOT,
+  CONVERSATION_RESTING_SLOT,
 ] as const;
 export type ConversationSlot = (typeof CONVERSATION_SLOTS)[number];
 

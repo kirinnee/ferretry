@@ -7,6 +7,7 @@ import manifest from '../manifest.ts';
 import { buildOwnerItems } from './lib/items/wiring.ts';
 import { lazyDb } from './lib/lazy-db.ts';
 import { buildRoundsHalf } from './lib/rounds-half.ts';
+import { loopReferenceProvider } from './lib/reference-menu.ts';
 import { boardAdapter, ferretsAdapter } from './lib/rounds/adapters.ts';
 import { RunStore } from './lib/rounds/run-store.ts';
 import { LoopsStore } from './lib/store.ts';
@@ -50,6 +51,8 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         started: task => kernel.events.publish(TaskWorkStarted, { task }),
         changed: () => kickItems(),
         decisions: () => uses.decisions.current(),
+        runtimes: () => uses.runtimes.current(),
+        pulls: () => uses.pulls.current(),
       });
 
       let half: RoundsHalf | undefined;
@@ -86,6 +89,8 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
           // still in use (Asks reads it before archiving one).
           'board.course': () => [{ id: 'loops', item: { open: watches.active } }],
           'topic.activity:loops': { active: watches.active },
+          // The composer's `~` menu (reference.catalog): the machine's loops; empty while the loops half is off.
+          'reference.catalog:~': loopReferenceProvider(() => half?.api),
         },
         beforeListen: async () => {
           await opening;

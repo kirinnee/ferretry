@@ -1,11 +1,10 @@
 import type { CDPSession } from 'playwright-core';
+import { WorkerRefused } from '../refusals.ts';
 
 /** A cover ends by itself after this, so a page is never left changed by a worker that died. Longer than any picture may take. */
 const COVER_MS = 5_000;
 const WORLD = 'ferretry-capture-cover';
 const CLIP = 'inset(50%)';
-const UNCOVERED =
-  'no picture: a password or code field on this page could not be covered, so it is withheld; try again, or read the page as text';
 
 /**
  * Runs in a world of its own, whose built-ins the page cannot replace. The cover is an animation of the element itself, so it goes wherever
@@ -61,11 +60,11 @@ export class PictureCover {
   static async place(session: CDPSession, nodes: readonly number[]): Promise<PictureCover> {
     if (nodes.length === 0) return new PictureCover(session, undefined);
     const covers = await PictureCover.put(session, nodes).catch(() => undefined);
-    if (covers === undefined) throw new Error(UNCOVERED);
+    if (covers === undefined) throw new WorkerRefused('uncovered');
     const cover = new PictureCover(session, covers);
     if (await cover.holds()) return cover;
     await cover.lift();
-    throw new Error(UNCOVERED);
+    throw new WorkerRefused('uncovered');
   }
 
   private static async put(session: CDPSession, nodes: readonly number[]): Promise<string | undefined> {

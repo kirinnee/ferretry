@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { pacificMoment } from '../../../app/lib/ask-time.ts';
+import { viewerMoment } from '@ferretry/app';
+import { tomorrowNine } from '../../../app/lib/later-times.ts';
 import { rowActs } from '../../../app/lib/row-acts.ts';
 import { rowState } from '../../../app/lib/row-state.ts';
 import { row } from '../../support/app/ask-world.ts';
@@ -12,7 +13,7 @@ describe('where a row stands, in words', () => {
     expect(words({ waiting: 'ferret' }, 'Zoe')).toBe('With Zoe');
     expect(words({ waiting: 'ferret' })).toBe('With the ferret');
     expect(words({ type: 'agenda', waiting: 'ferret' }, 'Zoe')).toBe('New answer');
-    expect(words({ waiting: 'snoozed', snoozedUntil: until })).toBe(`Later, until ${pacificMoment(until)}`);
+    expect(words({ waiting: 'snoozed', snoozedUntil: until })).toBe(`Later, until ${viewerMoment(until)}`);
     expect(words({ waiting: 'snoozed' })).toBe('Later');
     expect(words({ type: 'notice' })).toBe('To read');
     expect(words({ type: 'notice', noticeAs: 'counts' })).toBe('Needs you');
@@ -23,6 +24,14 @@ describe('where a row stands, in words', () => {
     expect(words({ state: 'answered', waiting: 'ferret' })).toBe('Answered');
     expect(words({ state: 'dismissed' })).toBe('Not needed');
     expect(words({ state: 'archived' })).toBe('Archived');
+  });
+});
+
+describe('a Later', () => {
+  it('reads back as it was picked: 9 AM tomorrow is 9 AM on the same clock, wherever the device is', () => {
+    const picked = tomorrowNine(new Date(2026, 11, 29, 20, 0));
+    const words = rowState(row(1, { waiting: 'snoozed', snoozedUntil: picked.toISOString() }), undefined).words;
+    expect(words.replaceAll('\u202f', ' ')).toContain('Dec 30, 9:00 AM');
   });
 });
 
@@ -54,6 +63,24 @@ describe('what a row’s menu may offer', () => {
       notNeeded: true,
       putAway: false,
     });
+  });
+
+  it('is nothing at all on a device that may not answer', () => {
+    const none = { later: false, back: false, notNeeded: false, putAway: false };
+    for (const over of [
+      {},
+      { waiting: 'snoozed' },
+      { type: 'notice', raiser: 'accounts', request: 'own', putAway: true },
+    ] as const)
+      expect(rowActs(row(1, over), false), JSON.stringify(over)).toEqual(none);
+  });
+
+  it('is Later and Bring back for what Loops asks about a task; its card has its own Not needed', () => {
+    const watch = { raiser: 'loops', about: { kind: 'task', ref: 'F12' }, from: undefined } as const;
+    const acts = { later: true, back: false, notNeeded: false, putAway: false };
+    expect(rowActs(row(1, watch))).toEqual(acts);
+    expect(rowActs(row(1, { ...watch, waiting: 'snoozed' }))).toEqual({ ...acts, back: true });
+    expect(rowActs(row(1, { ...watch, from: 'nova' })), 'a ferret’s own').toEqual({ ...acts, later: false });
   });
 
   it('is Later, Bring back and, where the machine says so, Put away for a Request of any kind; never Not needed', () => {

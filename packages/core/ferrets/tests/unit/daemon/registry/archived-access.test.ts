@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { FerretId, FerretRecord } from '../../../../contract/index.ts';
 import { T0 } from '../../../../contract/testing/index.ts';
-import { archivedAccess } from '../../../../daemon/lib/registry/archived-access.ts';
+import { archivedAccess, revivingService } from '../../../../daemon/lib/registry/archived-access.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 
 const id = (value: string): FerretId => value as FerretId;
@@ -67,6 +67,21 @@ describe('how an archived ferret is reached', () => {
     expect(w.registry.get(id('gone-1'))).toBeDefined();
   });
 
+  test('what an open page asks again and again brings nothing back; taking the turns to write does; a deleted one refuses both', async () => {
+    const w = world();
+    const service = revivingService(
+      { prompt: async (ferret: FerretId) => `prompt ${ferret}`, turns: async (ferret: FerretId) => `turns ${ferret}` },
+      w.access.reviveForWrite,
+    );
+    expect(await service.prompt(id('gone-1'))).toBe('prompt gone-1');
+    expect(w.calls).toEqual([]);
+    expect(await service.turns(id('gone-1'))).toBe('turns gone-1');
+    expect(w.calls).toEqual(['retain gone-1', 'revive gone-1']);
+    w.registry.lineage.setPurge(id('gone-1'), 'done');
+    for (const ask of [service.prompt, service.turns])
+      await expect(ask(id('gone-1'))).rejects.toMatchObject({ code: 'ferret_purged' });
+  });
+
   test('a ferret that is held, or was never archived, is left alone by a write', async () => {
     const w = world();
     await w.access.reviveForWrite(id('live-1'), 'POST');
@@ -94,6 +109,22 @@ describe('a purged ferret is gone for every door (CORE-20)', () => {
       });
     }
     expect(w.calls).toEqual([]);
+  });
+
+  test('an address nobody is known by: the id of a deleted ferret says that it was deleted, any other that there is none', () => {
+    const w = world();
+    w.registry.lineage.setPurge(id('gone-1'), 'done');
+    expect(w.access.resolve('gone-1')).toEqual({ kind: 'unknown' });
+    const answer = (reference: string): unknown => {
+      try {
+        return w.access.refuseUnknown(reference);
+      } catch (error) {
+        return error;
+      }
+    };
+    for (const reference of ['gone-1', ':gone-1'])
+      expect(answer(reference)).toMatchObject({ status: 410, code: 'ferret_purged' });
+    expect(answer('ghost')).toMatchObject({ status: 404, code: 'not-found', message: 'no ferret ghost' });
   });
 
   test('a purge that begins while the ferret is being brought back wins: the write answers 410, never half-alive', async () => {

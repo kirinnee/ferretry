@@ -249,7 +249,7 @@ describe('a security save writes only the fields that changed', () => {
       undefined,
       '',
       'warden:\n  remote: false\n',
-      '# mine\nsecurity:\n  unlockOnOpen: true\n  unlockValidityHours: 8\n  stepUpOnActions: false\n  stepUpWindowMinutes: 5\n  deviceKeyRotationDays: 30\n  idleExpiryDays: 30\n',
+      '# mine\nsecurity:\n  unlockOnOpen: true\n  unlockValidityHours: 8\n  stepUpOnActions: false\n  stepUpWindowMinutes: 0\n  deviceKeyRotationDays: 30\n  idleExpiryDays: 30\n',
     ]) {
       const m = await machine(text);
       const before = m.policy()?.security;
@@ -420,7 +420,7 @@ describe('a security block in gate.yaml: a field left out reads as the product v
     unlockOnOpen: true,
     unlockValidityHours: 2,
     stepUpOnActions: false,
-    stepUpWindowMinutes: 15,
+    stepUpWindowMinutes: 1,
     deviceKeyRotationDays: 30,
     idleExpiryDays: 30,
   };
@@ -487,7 +487,7 @@ describe('a security block in gate.yaml: a field left out reads as the product v
     await m.files.reload();
     expect(m.policy()?.security.unlockValidityHours).toBe(2);
     const [held] = m.files.writer().held();
-    expect(held?.sentences.join(' ')).toContain('security unlockValidityHours loosened');
+    expect(held?.sentences.join(' ')).toContain('An unlock with a passkey lasts longer: ');
   });
 
   test('and when it was deleted while the daemon was off; and the whole block deleted', async () => {
@@ -504,7 +504,7 @@ describe('a security block in gate.yaml: a field left out reads as the product v
           .held()
           .map(edit => edit.sentences.join(' '))
           .join(' '),
-      ).toContain('security unlockValidityHours loosened');
+      ).toContain('An unlock with a passkey lasts longer: ');
     }
   });
 
@@ -519,7 +519,7 @@ describe('a security block in gate.yaml: a field left out reads as the product v
     await wider.files.reload();
     expect(wider.policy()?.security.unlockValidityHours).toBe(2);
     const [held] = wider.files.writer().held();
-    expect(held?.sentences.join(' ')).toContain('security unlockValidityHours loosened');
+    expect(held?.sentences.join(' ')).toContain('An unlock with a passkey lasts longer: ');
   });
 
   test('a security save that does not name the member unlock leaves it alone, in the file and in what waits', async () => {

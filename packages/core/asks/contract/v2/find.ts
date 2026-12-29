@@ -78,6 +78,8 @@ export const AskRowSchema = z.strictObject({
   snoozedUntil: z.string().optional(),
   about: AskAboutSchema,
   from: z.string().max(128).optional(),
+  /** The ferret in whose chat an ask of the program ABOUT A TASK stands. It gives no right: who may answer goes by `from`. */
+  chat: z.string().min(1).max(128).optional(),
   raisedBy: RaisedBySchema,
   /**
    * The caller that raised it: a plugin id, or a ferret id (what the store's raiser column holds; the actor a transport
@@ -103,6 +105,8 @@ export const AskRowSchema = z.strictObject({
     .optional(),
   /** Present only on an agenda item whose round is a Got it: `first` on one never answered, `again` on one that came back after an answer. */
   gotIt: z.enum(['first', 'again']).optional(),
+  /** Present only on an item a yes waits on (a spec to approve): how many. They are read and pressed on the item (`hung.ts`), and are no rows of their own. */
+  acts: z.number().int().positive().optional(),
   /** Present (`true`) only on a notice that only tells: nothing to do and nothing to press (`toldFlag`). Absent: an open one waits for a Got it. */
   told: z.literal(true).optional(),
   /** Present only on an open notice: the version of its words, which a look or a press names, so new words are never taken for the old ones. */

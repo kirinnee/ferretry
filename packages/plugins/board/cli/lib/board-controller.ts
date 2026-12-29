@@ -33,6 +33,7 @@ import {
   buildClaimAction,
   buildClarifyAction,
   buildDependAction,
+  buildBringBackAction,
   buildDropAction,
   buildEditAction,
   buildFileAction,
@@ -415,6 +416,10 @@ export class BoardController {
 
   async drop(idText: string, options: BoardCommonOptions & { readonly reason?: string }) {
     await this.perform('drop', requireTaskRef(idText), options, buildDropAction(options.reason));
+  }
+
+  async bringBack(idText: string, options: BoardCommonOptions & { readonly reason?: string }) {
+    await this.perform('bring-back', requireTaskRef(idText), options, buildBringBackAction(options.reason));
   }
 
   async clarify(idText: string, text: readonly string[], options: BoardCommonOptions & { readonly source?: string }) {

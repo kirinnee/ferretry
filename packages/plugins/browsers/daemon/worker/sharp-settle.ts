@@ -37,6 +37,8 @@ export interface SharpSettlePorts<T> {
   readonly scale: () => number;
   /** The time between two native frames the cast is paced to (0 when it is not): a page that moves is quiet between frames, not still. */
   readonly spacing?: () => number;
+  /** Whether every picture is wished at the full pixels, also while the page moves. */
+  readonly crisp?: () => boolean;
   readonly native: (event: T) => Promise<string>;
   /** Both guarded and ordinary sharp shots use the existing capture guard, unchanged. */
   readonly take: () => Promise<string>;
@@ -65,6 +67,8 @@ interface Exposure {
  * never enter this machine. A busy turn keeps only the last event. Compare it AFTER the turn/window, against the preceding processed
  * native event: a screenshot can generate two different redraw JPEGs before returning to the preceding native bytes.
  * Ordinary pages send native motion, sharpen after quiet, then confirm every sent sharp image until one is identical to that shown.
+ * When every viewer wishes it (`crisp`) an ordinary page is shot per change too, through the same guard: a shot that is refused, and a page whose
+ * equal-shot budget is spent, are sent the native picture as before, so a crisp page never stands still while the page moves.
  * Guarded pages take one guarded shot per change and deduplicate its output. EVERY sent shot is confirmed once, at either scale.
  * An equal confirmation also validates up to four native redraw hashes as echoes of this content, including late redraws. A real
  * change or input clears those aliases. They are hashes only; no guarded native pixels enter or leave this machine.
@@ -116,6 +120,10 @@ export class SharpSettle<T> {
   private readonly changes = new Set<string>();
   /** A guarded reconciliation is waiting on its fixed deadline; later changes join it. */
   private due = false;
+  /** The change the crisp shot in flight is of; nothing during any other shot. */
+  private moving: { readonly event: T; readonly hash: string | undefined } | undefined;
+  /** The last crisp shot was refused: its change is sent as Chrome drew it. */
+  private refused = false;
 
   constructor(private readonly ports: SharpSettlePorts<T>) {
     this.since = ports.now();
@@ -184,7 +192,8 @@ export class SharpSettle<T> {
     if (!this.live()) return;
     // A guarded picture owns the pixel turn before the waiting input. Publishing that safe picture keeps typing advancing;
     // the input is held for the next shot. Nothing newer can have been sent while this shot owns the cast.
-    if (this.phase !== 'shot' || !this.ports.guarded()) this.generation += 1;
+    // A crisp picture of a page in motion likewise: somebody who scrolls sends an input for every one of them.
+    if (this.phase !== 'shot' || !(this.ports.guarded() || this.moving !== undefined)) this.generation += 1;
     this.forgetEchoes();
     this.equalShots = 0;
     this.reconciled = 0;
@@ -203,6 +212,12 @@ export class SharpSettle<T> {
     this.pending = { forced: true, echo: false };
     this.force = false;
     this.drain();
+  }
+
+  /** The page itself went to another document: its picture is sent also when it looks the same, for the screens took the last one away. */
+  documentReplaced(): void {
+    this.shown = undefined;
+    this.documentChanged();
   }
 
   /** A new document may render the same JPEG, but its clean scan and native history belong to the preceding document. */
@@ -288,8 +303,19 @@ export class SharpSettle<T> {
     this.cancel();
     if (this.changes.size >= KNOWN_MAX) this.changes.clear();
     if (next.hash !== undefined) this.changes.add(next.hash);
-    if (next.event !== undefined) void this.native(next.event);
-    else if (this.ports.scale() > 1) this.arm(this.settle());
+    if (next.event !== undefined) {
+      if (this.crispNow()) {
+        this.moving = { event: next.event, hash: next.hash };
+        void this.shoot();
+      } else void this.native(next.event);
+    } else if (this.ports.scale() > 1) this.arm(this.settle());
+  }
+
+  /** Whether this change is shot at the full pixels at once. Never twice for one that was refused, nor once shots find nothing new. */
+  private crispNow(): boolean {
+    const refused = this.refused;
+    this.refused = false;
+    return !refused && this.ports.crisp?.() === true && this.ports.scale() > 1 && this.equalShots < EQUAL_SHOT_BUDGET;
   }
 
   /** How long the page must be quiet before it is sharpened: never less than two frames of the pace the cast keeps. */
@@ -408,7 +434,15 @@ export class SharpSettle<T> {
       }
     } catch {
       if (this.live() && this.ports.guarded()) this.ports.withheld();
+      else if (this.moving !== undefined && generation === this.generation) {
+        // A document that came meanwhile has none of these: a change of the one before it is never sent.
+        // A newer change that arrived meanwhile is the page now; without one, or with one taken for a redraw, this one still is.
+        this.refused = true;
+        if (this.pending === undefined || (this.pending.echo && !this.pending.forced))
+          this.pending = { event: this.moving.event, hash: this.moving.hash, forced: true, echo: false };
+      }
     } finally {
+      this.moving = undefined;
       exposure.end = this.ports.now();
       if (this.live()) {
         this.phase = 'echo';

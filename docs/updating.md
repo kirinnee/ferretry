@@ -148,6 +148,10 @@ Every preview is `5.0.0`, so a version says nothing. Each program carries the ti
 - **The press and `fy update`** run one of two scripts that are compiled into `fy`: `scripts/release/update.sh` for the installer's copy in `~/.local/bin`,
   `scripts/release/nix-update.sh` for a Nix entry. Download and checksums (for Nix: the build) first, then stop, a copy of the Ferretry folder (large files and unfinished uploads stay out of it, see [Going back](#going-back-to-an-older-build)), the new programs, start. Ferretry runs when it ends, also when it was off before. Never
   an older build than the one that asks. The script gets only the variables in `PREVIEW_UPDATE_ENVIRONMENT`.
+- **While a new build is being put up** its files take the place of the old ones one after the other, `checksums.txt` last: for a minute or two one is
+  missing or is not the one of its checksum. The installer, `fy update` and "Update now" then wait 20 seconds, and before the third and last try 60, and
+  download **every** file again, the checksums too, each with a time limit. Files that still do not match are never installed: "The new version is still being put up. Try again in a few minutes" (a signed release names the file too). Nothing was
+  stopped or copied by then. A connection that breaks has its own sentence and is not tried again.
 - **An installer that breaks off** half way gets the programs from before put back, and they run. When all the new ones are in and do not run, the last
   line says why, and names the folder the old ones are in (`~/.ferretry-before-<date>.programs`).
 - **The version from before stays** in that folder after a good update too, for [the way back](#going-back-to-an-older-build): a copy of the data alone is none.
@@ -616,7 +620,7 @@ keeps a signature made for this file from meaning anything anywhere else. The up
 
 1. downloads `fy_<os>_<arch>.tar.gz`, `checksums.txt` and `checksums.txt.sig`;
 2. verifies the signature against a key compiled into `fy` (`packages/plugins/updates/contract/keys.ts`);
-3. verifies the archive's SHA-256 against its line in `checksums.txt`;
+3. verifies the archive's SHA-256 against its line in `checksums.txt` (files that do not belong together are all downloaded again, three times at most);
 4. unpacks `fy` and `fyd` next to the current ones as `*.new`, and `fyw` and `fyd-browser-worker` too **when they are already installed beside `fy`**
    (a worker machine; an update never puts a worker where there was none), each verified by the same signature and checksum.
    Every extracted executable's contents are fsynced, then its executable mode is set and fsynced, before any live replacement.
@@ -704,7 +708,7 @@ unset key
 
 - **Mid-turn is not a reason to refuse.** The daemon knows which ferrets are mid-turn
   (`turnState: working`) and the app and `fy` say so in one line, but an update asked for `now` goes
-  ahead: ferrets keep running through the restart (below). **Update when idle** (`when: 'when-idle'`,
+  ahead: most ferrets go on through the restart, and the line says which do not (below). **Update when idle** (`when: 'when-idle'`,
   `--when-idle`) is still there for whoever would rather wait for every turn to end.
   `--when-idle` fails closed: if the daemon is up but how many ferrets are mid-turn cannot be read, `fy daemon
 restart` and `fy update` refuse with one sentence and change nothing (run again, or leave the flag out); a
@@ -723,7 +727,15 @@ restart` and `fy update` refuse with one sentence and change nothing (run again,
 ## Ferrets keep running
 
 **A daemon restart — an update, `fy daemon restart`, or the service manager bringing a crashed daemon
-back — no longer interrupts a ferret mid-turn.** "Update now" goes ahead with one line saying so.
+back — does not interrupt a Claude Code or Codex ferret mid-turn, nor any agent in a terminal window, nor (on Linux) an agent spoken to
+directly: Antigravity, OpenCode, Copilot, dsh, Ferretry Free and Strict.** Each of those runs in a holder of its own, a tmux session that
+outlives the daemon, and the new daemon reads on where the old one stopped. Kiro, every agent spoken to directly on a Mac, and one on a
+disk that cannot give space back (a file with a hole in it) are children of the daemon: they lose the turn they are in, their chat says
+so, and the conversation stays. The daemon's log names such a disk when an agent starts on it. "Update now" goes ahead with one sentence
+saying which is which (`RESTART_AND_FERRETS` in `packages/std`).
+
+**The same holds for `fy daemon stop`:** the ferrets that go on keep working, and spending, with no Ferretry there. To end one, stop the
+ferret first (`fy stop`), then the daemon.
 
 What survives the restart, and why:
 
@@ -869,7 +881,7 @@ around either. The agent hands the person the command instead:
 | ---------------------------------- | -------------------------------------------------------- |
 | `fy daemon status`                 | adds the install method and, when known, the update line |
 | `fy update [--check] [--yes] …`    | check, or apply the update for this install method       |
-| `fy daemon restart [--when-idle]`  | restart now (ferrets keep running), or once all are idle |
+| `fy daemon restart [--when-idle]`  | restart now (most ferrets go on), or once all are idle   |
 | `fy daemon install`                | on a `nix-shell` daemon, offers the nix profile install  |
 | `fy setup [--check] [--json]`      | reports the update and its command; never applies it     |
 | `GET /v1/daemon/update`            | the `DaemonUpdateView`                                   |

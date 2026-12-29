@@ -216,7 +216,8 @@ export default implementCli(manifest, {
           await board.show(first(invocation), { json: json(invocation), yaml: on(invocation, 'yaml') });
         }),
         'task triage': verb(async invocation => {
-          await work.triage(first(invocation), {
+          await work.triage(on(invocation, 'new') === true ? undefined : first(invocation), {
+            ask: text(invocation, 'ask'),
             json: json(invocation),
             file: text(invocation, 'file') ?? text(invocation, 'f'),
             kind: text(invocation, 'kind'),
@@ -341,6 +342,9 @@ export default implementCli(manifest, {
         }),
         'task drop': verb(async invocation => {
           await board.drop(first(invocation), withReason(invocation));
+        }),
+        'task bring-back': verb(async invocation => {
+          await board.bringBack(first(invocation), withReason(invocation));
         }),
         'task clarify': verb(async invocation => {
           await board.clarify(first(invocation), rest(invocation), {

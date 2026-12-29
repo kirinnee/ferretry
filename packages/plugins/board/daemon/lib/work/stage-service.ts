@@ -42,6 +42,7 @@ import {
   formatTaskRef,
   namedOnNote,
   putOnNote,
+  isPlanOwed,
   isTerminalStage,
   kindOfUntil,
   MAX_TASK_NOTE_LENGTH,
@@ -78,6 +79,7 @@ import {
 import {
   chainOf,
   discoveryPromotion,
+  planPromotion,
   holdSentence,
   type PartOf,
   partOf,
@@ -109,6 +111,7 @@ import {
   triageChildOf,
   triagedWork,
   type TriageChild,
+  type TriagedWork,
   type WorkRefusal,
 } from './stage-rules.ts';
 
@@ -210,6 +213,8 @@ export interface PlanQuestion {
   leaving(task: Task, caller: BoardCaller): Promise<() => Promise<void>>;
   /** The task came back to its plan: the owner is asked again when nobody answered, or the yes was used. What the ferret does now, if it has to do something. */
   arrived(id: TaskId, caller: BoardCaller): Promise<string | undefined>;
+  /** The task was dropped and stands again: a design that still waits is asked about once more (`DesignService`). What went wrong, if anything did. */
+  back?(id: TaskId, caller: BoardCaller): Promise<string | undefined>;
 }
 
 /** The request id of one stage on the way to the one that was asked for. */
@@ -387,6 +392,12 @@ export class WorkService {
               ? holder
               : undefined;
           if (promotion !== null) await this.ports.designGo?.(held, 'work', false);
+          // It needs a plan: from this write on it stands at its spec. Where a design has to be agreed first it stays, and its ferret is told by the move.
+          const toPlan =
+            promotion === null && waitsAbove === undefined
+              ? await this.toItsPlan(held, decided.value, now, waiting)
+              : null;
+          const begun = promotion ?? toPlan;
           const work: WorkBlock = triagedBlock;
           const assignee = promotion !== null && claimer !== null ? claimer : held.assignee;
           const lane = workLaneOfTask({ work, assignee });
@@ -399,7 +410,12 @@ export class WorkService {
                     type: 'staged',
                     from: read.work.stage,
                     to: 'triage',
-                    reason: back === undefined ? 'it had no triage: it gets one now' : GREW_REASON,
+                    reason:
+                      back !== undefined
+                        ? GREW_REASON
+                        : read.work.triage === undefined
+                          ? 'it had no triage: it gets one now'
+                          : 'triaged again before its plan was written',
                     lane,
                   },
                   { now, actor },
@@ -442,16 +458,10 @@ export class WorkService {
             );
           // The parent waits for what its route made: a mitigation or a scoping find-out is finished work or the parent is not.
           for (const made of born) written = this.waitingOn(written, made.id, now, actor);
-          if (promotion !== null)
+          if (begun !== null)
             written = withEvent(
-              { ...written, work: promotion.work, laneId: promotion.lane },
-              {
-                type: 'staged',
-                from: promotion.from,
-                to: promotion.to,
-                reason: promotion.reason,
-                lane: promotion.lane,
-              },
+              { ...written, work: begun.work, laneId: begun.lane },
+              { type: 'staged', from: begun.from, to: begun.to, reason: begun.reason, lane: begun.lane },
               { now, actor },
             );
 
@@ -478,6 +488,19 @@ export class WorkService {
     // Whatever the size, the tasks a helper holds under it were waiting for this triage: they are its parts, and start now.
     await this.startHeldUnder(done.task);
     return done.response;
+  }
+
+  /** The move to its spec that a triage makes by itself ({@link planPromotion}), unless a design has to be agreed before. */
+  private async toItsPlan(held: Task, decided: TriagedWork, now: string, waiting: readonly Waiting[]) {
+    const change = planPromotion(held, decided, now, waiting, await this.holdsOn(held));
+    if (change === null) return null;
+    try {
+      await this.ports.designGo?.(held, 'spec', false);
+      return change;
+    } catch {
+      // Not agreed, or the designs cannot be read: the triage stands, and the task waits where it is.
+      return null;
+    }
   }
 
   /** What the owner wrote since the task of a first message was made. It is part of the ask, so words that cannot be read refuse the triage. */
@@ -741,6 +764,11 @@ export class WorkService {
     });
     if ('twin' in checked) return checked.twin;
     const standing = await this.requireTask(id);
+    if (!ferret && standing.dropped !== null)
+      throw new BoardError(
+        'invalid',
+        `${formatTaskRef(standing)} was dropped: bring it back first (fy task bring-back ${id})`,
+      );
     const onHisWord = await this.beforeMove?.(id, request, caller);
     // The owner had taken this very work already, so it is there as their act: nothing is left to move.
     const moved = ferret && standing.work.stage !== request.stage ? await this.ports.store.get(id) : undefined;
@@ -772,6 +800,7 @@ export class WorkService {
     const askAgain = ferret ? await this.planLeft(standing, request, caller) : undefined;
     let queued = false;
     let undone: Task | undefined;
+    let still: WorkMoveResponse | undefined;
     // archived: refuse (default) — a person's or a ferret's stage move on an archived board is turned away, inside this write.
     const write = (inSection: boolean) =>
       this.host.write(
@@ -787,6 +816,19 @@ export class WorkService {
             tinyNow && isTinyReady(begun) && begun.work.triage !== undefined
               ? { ...begun, work: { ...begun.work, triage: { ...begun.work.triage, quick: true as const } } }
               : begun;
+          // Its triage put it there: the owner who says so by hand, or a ferret that read it before that triage, is right, and nothing is written.
+          if (
+            request.stage === 'spec' &&
+            request.discovery === undefined &&
+            held.dropped === null &&
+            isPlanOwed(held)
+          ) {
+            still = await this.responseOf(held, [], {
+              made: [],
+              next: `${formatTaskRef(held)} stands at its spec already: write its plan.`,
+            });
+            return { task: null, result: { task: held, response: still } };
+          }
           const now = this.ports.clock.now();
           const fannedInto = await this.fannedInto(held, request);
           const leave = onHisWord !== undefined && claimedGo(held, request.stage, request.reason) !== undefined;
@@ -845,6 +887,7 @@ export class WorkService {
       await askAgain?.();
       throw error;
     });
+    if (still !== undefined) return still;
     if ((fanning || (admitting && queued)) && !replayed) await this.host.settleAfterWrite();
     if (replayed || next === undefined) return this.repeated((await this.answerOf(stamp))?.answer);
     await onHisWord?.(next.task);
@@ -852,9 +895,12 @@ export class WorkService {
     if (undone !== undefined) await this.tellWaiting(next.task, request.reason);
     // What waited in Triage under it begins with it.
     if (next.task.work.stage === 'work' && standsAt(standing) !== 'work') await this.startHeldUnder(next.task);
+    // The drop took its questions back. Here a ferret takes its own drop back (`stage-correction.ts`); a person brings a task back with the Board's own action.
+    const back = standing.dropped !== null && next.task.dropped === null;
+    const design = back ? await this.plans?.back?.(id, caller) : undefined;
     const asked = ferret && next.task.work.stage === 'spec' ? await this.plans?.arrived(id, caller) : undefined;
-    if (asked === undefined) return next.response;
-    return { ...next.response, next: [next.response.next, asked].filter(Boolean).join(' ') };
+    if (asked === undefined && design === undefined) return next.response;
+    return { ...next.response, next: [next.response.next, design, asked].filter(Boolean).join(' ') };
   }
 
   /**

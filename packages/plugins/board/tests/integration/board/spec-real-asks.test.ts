@@ -19,6 +19,7 @@ import {
   triageDepth,
 } from '../../../contract/index.ts';
 import { AnswerFeed, type FeedOutcome } from '../../../daemon/adapters/answer-feed.ts';
+import { DroppedAsks } from '../../../daemon/adapters/dropped-asks.ts';
 import { entryOfKey } from '../../../daemon/adapters/asks.ts';
 import { isLineEntry } from '../../../daemon/adapters/line-asks.ts';
 import { KeyedSerial } from '../../../daemon/lib/projects/serial.ts';
@@ -97,7 +98,7 @@ const boardView = (tellFails?: { left: number }, topicsOff: () => boolean = () =
       }
       return (await view.tell?.(ferret, text, sendId)) ?? 'known';
     },
-    raiseAgenda: (agenda, requestMeta) => topics.raiseAgenda('board', agenda, requestMeta),
+    raiseAgenda: (agenda, requestMeta, ferret) => topics.raiseAgenda('board', agenda, requestMeta, ferret),
     standingTopic: input => topics.standingTopic('board', input),
     topicFields: topic => fields.topicFields(topic),
     setTopicAutonomy: (topic, autonomy, proof, requestMeta) =>
@@ -136,6 +137,8 @@ const rigged = async (
     ferret?: Extract<LineFacts['lead'], object> | 'running';
     /** The records of the ferrets are not all read yet: nobody is found. */
     loading?: boolean;
+    /** Every task still waits on another one. */
+    waiting?: boolean;
     /** Nobody knows a name for the ferret. */
     nameless?: boolean;
     /** The Topics plugin is off, and the tasks lie on no topic. */
@@ -194,7 +197,8 @@ const rigged = async (
         stands() === 'running' ? [...world.store.cards.values()].map(task => ({ id: task.owner })) : [],
       get: async () => {
         const now = stands();
-        return now === 'running' || now.ended === 'gone' ? undefined : { cause: { kind: now.ended } };
+        if (now === 'running' || now.ended === 'gone') return undefined;
+        return { cause: { kind: now.ended === 'closed' ? 'clean_exit' : now.ended }, stateAt: now.endedAt };
       },
       causes: async () => {
         const now = stands();
@@ -207,6 +211,8 @@ const rigged = async (
     serial: new KeyedSerial(),
     diagnostics: { warn: message => void warned.push(message) },
     note,
+    waits: async () => options.waiting === true,
+    holder: async () => undefined,
   });
   const wiring = specWiring({
     tell: lead.tell,
@@ -248,6 +254,7 @@ const rigged = async (
       hooked.push(outcome);
       return outcome === undefined || outcome === 'applied' ? 'applied' : { refused: outcome.refused };
     },
+    wordsWith: raiseKey => wiring.wordsWith(entryOfKey(raiseKey)),
   });
   // The committed feed: the same answers, read after Asks recorded them, from a durable cursor.
   let log = { format: 1 as const, cursor: null as string | null, answered: {}, retrying: null };
@@ -524,6 +531,31 @@ describe('how the owner’s answer to a spec reads in the topic Log (review 4042
     await drain();
     expect(await wiring.service.arrived(id(36), LEAD)).toContain('write the next version');
     expect(await open('spec:F36:')).toBe(0);
+  });
+
+  test('a dropped task: no press starts it, its question goes with the reason on it, and a task that is back is asked anew', async () => {
+    const { world, wiring, reply, drain, agendaOf, view } = await rigged([{ id: id(37), askedBy: 'person' }]);
+    await wiring.service.write(id(37), { markdown: spec() }, OWNER);
+    const before = world.store.cards.get(id(37))!;
+    const agenda = await agendaOf('board.spec:F37:v1');
+    await world.board.act(id(37), { action: 'drop', reason: 'No, keep them after all.' }, OWNER);
+    // Pressed before the board took the question back: refused, and nothing moves.
+    await expect(reply(agenda, 'approve')).rejects.toThrow('not waiting for a yes any more');
+    await drain();
+    expect(world.store.cards.get(id(37))?.work?.stage).toBe('dropped');
+
+    const asks = new DroppedAsks(view, async task => world.store.cards.get(task), String);
+    await asks.look();
+    expect(await rig.service().show(agenda as never)).toMatchObject({
+      state: 'dismissed',
+      closeReason: 'superseded',
+      closeNote: 'The task was dropped, so nothing is asked any more: No, keep them after all.',
+    });
+
+    world.store.cards.set(id(37), before);
+    const LEAD = { kind: 'ferret', ferret: 'lead' } as const;
+    expect(await wiring.service.arrived(id(37), LEAD)).toContain('The owner is asked about its plan');
+    expect((await boardView().find({ keyPrefix: 'board.spec:F37:', state: ['open'] })).rows).toHaveLength(1);
   });
 
   test('the board hearing the same answer again changes nothing: the first outcome stands', async () => {
@@ -865,6 +897,70 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     ]);
   });
 
+  test('a yes with a word: the item says that it takes words, and yes and words reach the lead in ONE line and stand on the task', async () => {
+    const { world, reply, drain, agenda } = await raised(id(410), 'lead-410');
+    const read = await topics.readAgenda(agenda as never, { existing: false });
+    expect(read?.wordsWith).toEqual(['approve', 'change', 'not-now']);
+    const words = '  Make sure it is embedded.\nNot on the live shop. ';
+    await reply(agenda, 'approve', words, CLICK_1);
+    await drain();
+    await reply(agenda, 'approve', words, CLICK_1).catch(() => undefined);
+    await drain();
+    const told = await toldAbout(id(410));
+    expect(told).toHaveLength(1);
+    expect(told[0]?.text).toStartWith('The owner approved the spec of &F410 (version 1): go on with it.');
+    expect(told[0]?.text).toEndWith(
+      'The yes is to version 1 as they saw it, so where their words ask for more than it holds, write a new version and ask again before you do that part.\n> Make sure it is embedded.\n> Not on the live shop.',
+    );
+    const task = world.store.cards.get(id(410));
+    // Whole on the task, as the owner's: its page, a started ferret's brief and the rounds read them there. The approved text is as it was.
+    expect(task?.clarifications).toEqual([
+      expect.objectContaining({
+        text: 'Make sure it is embedded.\nNot on the live shop.',
+        source: 'written with the yes to spec version 1',
+        by: expect.objectContaining({ kind: 'owner' }),
+      }),
+    ]);
+    expect(task?.work?.spec).toMatchObject({ version: 1, approved: { via: 'owner' } });
+    expect(task?.history.filter(event => event.type === 'clarified')).toHaveLength(1);
+    // Answered: nothing takes words any more.
+    expect((await topics.readAgenda(agenda as never, { existing: false }))?.wordsWith).toBeUndefined();
+  });
+
+  test('a yes with a word where the board starts the work, or nobody can be told: the words stand whole on the task', async () => {
+    const long = `${'keep the lid small. '.repeat(100)}and the hinge.`;
+    for (const [n, owner, options] of [
+      [411, 'lead-411', { dispatching: true }],
+      [412, 'not a ferret!', undefined],
+    ] as const) {
+      const { world, reply, drain, agenda } = await raised(id(n), owner, options);
+      await reply(agenda, 'approve', long);
+      await drain();
+      expect(world.store.cards.get(id(n))?.clarifications.map(each => each.text)).toEqual([long]);
+    }
+  });
+
+  test('a "Not now" with a word: the lead reads both, and the words stand on the task', async () => {
+    const { world, reply, drain, agenda } = await raised(id(413), 'lead-413');
+    await reply(agenda, 'not-now', 'After the fair.');
+    await drain();
+    expect((await toldAbout(id(413))).map(line => line.text)).toEqual([
+      'The owner parked &F413 for now: do not go on with it until the owner asks for it. They wrote with it:\n> After the fair.',
+    ]);
+    expect(world.store.cards.get(id(413))?.clarifications.map(each => each.source)).toEqual([
+      'written with the "Not now" to spec version 1',
+    ]);
+  });
+
+  test('a yes with a word to a version the lead has replaced writes nothing and tells nobody', async () => {
+    const { world, wiring, reply, drain, agenda } = await raised(id(414), 'lead-414');
+    await wiring.service.write(id(414), { markdown: spec().replace('said', 'said more') }, OWNER);
+    await reply(agenda, 'approve', 'Embedded, please.').catch(() => undefined);
+    await drain();
+    expect(await toldAbout(id(414))).toEqual([]);
+    expect(world.store.cards.get(id(414))?.clarifications).toEqual([]);
+  });
+
   test('a replay, a second drain and the same click twice are still ONE line', async () => {
     const { wiring, reply, drain, agenda } = await raised(id(64), 'lead-64');
     await reply(agenda, 'approve', undefined, CLICK_1);
@@ -934,7 +1030,8 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     expect(await toldAbout(id(79))).toHaveLength(1);
   });
 
-  const causes = (actor: object, at = '2026-12-19T16:00:00.000Z') =>
+  /** Stopped before every answer of these rows, unless a row says when. */
+  const causes = (actor: object, at = '2026-10-30T09:00:00.000Z') =>
     ({ kind: 'read', causes: [{ at, act: 'stop', actor, bootId: 'b1' }] }) as never;
   const ENDED = { ended: 'completed', causes: causes({ kind: 'ferret', id: 'lead-ended' }) } as const;
   const BY_OWNER = { ended: 'stopped', causes: causes({ kind: 'owner' }) } as const;
@@ -957,88 +1054,48 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
 
   // Each cell of the rule: who stopped it and what the owner said. `told`: how many lines went out (each starts a ferret that does not run); `items`: how
   // many questions the owner has; `waits`: whether the words go out once it runs again.
+  const TOLD = { board: false, told: 1, items: 0, waits: false } as const;
+  const KEPT = { board: false, told: 0, items: 0, waits: true } as const;
+  const ASKED = { board: false, told: 0, items: 1, waits: true } as const;
+  const UNKNOWN = { ended: 'stopped', causes: { kind: 'unavailable' } } as const;
+  /** The answers of these rows are given at `NOW`; the board writes them on a clock of its own. */
+  const AFTER = '2026-12-19T17:00:01.000Z';
+  const STOPPED_AFTER = { ended: 'stopped', causes: causes({ kind: 'owner' }, AFTER) } as const;
+  const CLOSED_BEFORE = { ended: 'closed', causes: { kind: 'absent' }, endedAt: '2026-10-30T09:00:00.000Z' } as const;
+  const CLOSED_AFTER = { ...CLOSED_BEFORE, endedAt: AFTER } as const;
+  const GONE = { ended: 'gone', causes: { kind: 'absent' } } as const;
+  const BOARD_STARTS = { board: true, told: 0, items: 0, waits: false } as const;
   const CELLS = [
-    { n: 300, name: 'runs, yes', ferret: 'running', choice: 'approve', told: 1, items: 0, waits: false },
+    { n: 300, name: 'runs, yes', ferret: 'running', choice: 'approve', ...TOLD },
+    { n: 301, name: 'ended by itself, yes', ferret: ENDED, choice: 'approve', ...TOLD },
+    { n: 302, name: 'ended by itself, changes', ferret: ENDED, choice: 'change', ...TOLD },
+    { n: 303, name: 'ended by itself, not now', ferret: ENDED, choice: 'not-now', ...KEPT },
+    { n: 304, name: 'ended, the board starts the work', ferret: ENDED, choice: 'approve', ...BOARD_STARTS },
+    { n: 305, name: 'stopped by the owner, yes', ferret: BY_OWNER, choice: 'approve', ...TOLD },
+    { n: 306, name: 'stopped by the owner, changes', ferret: BY_OWNER, choice: 'change', ...TOLD },
+    { n: 307, name: 'stopped by the owner, not now', ferret: BY_OWNER, choice: 'not-now', ...KEPT },
+    { n: 308, name: 'stopped by the Warden, yes', ferret: BY_WARDEN, choice: 'approve', ...ASKED },
+    { n: 309, name: 'nobody can tell who stopped it, yes', ferret: UNKNOWN, choice: 'approve', ...ASKED },
+    { n: 310, name: 'gone for good, yes', ferret: GONE, choice: 'approve', ...ASKED },
     {
-      n: 301,
-      name: 'ended by itself, yes: started, as before',
-      ferret: ENDED,
-      choice: 'approve',
-      told: 1,
-      items: 0,
-      waits: false,
-    },
-    {
-      n: 302,
-      name: 'ended by itself, changes: started, as before',
-      ferret: ENDED,
-      choice: 'change',
-      told: 1,
-      items: 0,
-      waits: false,
-    },
-    { n: 303, name: 'ended by itself, not now', ferret: ENDED, choice: 'not-now', told: 0, items: 0, waits: false },
-    {
-      n: 304,
-      name: 'ended by itself, and the board starts the work',
-      ferret: ENDED,
-      choice: 'approve',
-      board: true,
-      told: 0,
-      items: 0,
-      waits: false,
-    },
-    { n: 305, name: 'stopped by the owner, yes', ferret: BY_OWNER, choice: 'approve', told: 0, items: 1, waits: true },
-    {
-      n: 306,
-      name: 'stopped by the owner, changes',
+      n: 311,
+      name: 'stopped by the owner, the board starts the work',
       ferret: BY_OWNER,
-      choice: 'change',
-      told: 0,
-      items: 1,
-      waits: true,
-    },
-    {
-      n: 307,
-      name: 'stopped by the owner, not now',
-      ferret: BY_OWNER,
-      choice: 'not-now',
-      told: 0,
-      items: 0,
-      waits: false,
-    },
-    {
-      n: 308,
-      name: 'stopped by the Warden, yes',
-      ferret: BY_WARDEN,
       choice: 'approve',
-      told: 0,
-      items: 1,
-      waits: true,
+      ...BOARD_STARTS,
     },
-    {
-      n: 309,
-      name: 'nobody can tell who stopped it, yes',
-      ferret: { ended: 'stopped', causes: { kind: 'unavailable' } },
-      choice: 'approve',
-      told: 0,
-      items: 1,
-      waits: true,
-    },
-    {
-      n: 310,
-      name: 'gone for good, yes',
-      ferret: { ended: 'gone', causes: { kind: 'absent' } },
-      choice: 'approve',
-      told: 0,
-      items: 1,
-      waits: true,
-    },
+    { n: 312, name: 'stopped by the Warden, changes', ferret: BY_WARDEN, choice: 'change', ...ASKED },
+    { n: 313, name: 'stopped by the Warden, not now', ferret: BY_WARDEN, choice: 'not-now', ...KEPT },
+    { n: 314, name: 'runs, not now', ferret: 'running', choice: 'not-now', ...TOLD },
+    { n: 315, name: 'stopped by the owner after the yes', ferret: STOPPED_AFTER, choice: 'approve', ...ASKED },
+    { n: 316, name: 'stopped by the owner after the changes', ferret: STOPPED_AFTER, choice: 'change', ...ASKED },
+    { n: 317, name: 'closed by hand, yes', ferret: CLOSED_BEFORE, choice: 'approve', ...TOLD },
+    { n: 318, name: 'closed by hand after the yes', ferret: CLOSED_AFTER, choice: 'approve', ...ASKED },
   ];
   for (const { n, name, ferret, choice, board, told, items, waits } of CELLS)
     test(`${name}: ${String(told)} line, ${String(items)} question`, async () => {
       const task = id(n);
-      const set = await raised(task, `lead-${String(n)}`, { dispatching: board === true, ferret: ferret as never });
+      const set = await raised(task, `lead-${String(n)}`, { dispatching: board, ferret: ferret as never });
       await set.reply(set.agenda, choice, choice === 'change' ? 'make it smaller' : undefined);
       await set.drain();
       for (let look = 0; look < 3; look += 1) await set.lead.look();
@@ -1053,6 +1110,29 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
       expect(await toldAbout(task)).toHaveLength(waits ? 1 : told);
       expect(await lineItems(set, task)).toEqual([]);
     });
+
+  test('a yes with a word, then a stop: nobody is started, one question comes, and yes and words wait together', async () => {
+    const task = id(319);
+    const set = await raised(task, 'lead-319', { ferret: STOPPED_AFTER as never });
+    // The most words an answer takes, on the most lines.
+    const words = `Keep the lid small.\n${'a\n'.repeat(1_000)}b`;
+    await set.reply(set.agenda, 'approve', words);
+    await set.drain();
+    for (let look = 0; look < 3; look += 1) await set.lead.look();
+    expect(await toldAbout(task)).toEqual([]);
+    expect(await lineItems(set, task)).toHaveLength(1);
+    expect(set.warned).toEqual([]);
+    expect(set.world.store.cards.get(task)?.clarifications.map(each => each.text)).toEqual([words]);
+    set.options.ferret = 'running';
+    for (let look = 0; look < 3; look += 1) await set.lead.look();
+    const told = await toldAbout(task);
+    expect(told).toHaveLength(1);
+    expect(told[0]?.text).toStartWith('The owner approved the spec of &F319 (version 1): go on with it.');
+    expect(told[0]?.text).toContain('\n> Keep the lid small.\n> a\n');
+    expect(told[0]?.text).toEndWith('\n(cut here: all their words stand on the task: fy task show F319)');
+    expect(told[0]?.text.length).toBe(4_000);
+    expect(await lineItems(set, task)).toEqual([]);
+  });
 
   test('with Loops on, the ferret is told to start the rounds and to build nothing itself; with the board starting them it is not', async () => {
     const set = await raised(id(330), 'lead-330', { rounds: true });
@@ -1175,7 +1255,7 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     await set.drain();
     for (let look = 0; look < 3; look += 1) await set.lead.look();
     expect([await lineItems(set, task), await toldAbout(task)]).toEqual([[], []]);
-    set.options.ferret = { ended: 'stopped', causes: causes({ kind: 'owner' }, NOW) };
+    set.options.ferret = { ended: 'stopped', causes: causes({ kind: 'owner' }, '2026-12-19T18:00:00.000Z') };
     await set.lead.look();
     expect(await lineItems(set, task)).toHaveLength(1);
   });
@@ -1266,6 +1346,49 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     other.options.loading = false;
     await other.lead.look();
     expect((await lineItems(other, id(325))).map(each => each.context.includes('the Warden'))).toEqual([true]);
+  });
+
+  test('a yes to a task that waits on another one starts its stopped ferret once, when that is done; a stop after the yes is the newer word', async () => {
+    for (const [n, at, told, items] of [
+      // The board's clock stands at 10:00 on that day: the time of the yes.
+      [345, '2026-10-30T09:00:00.000Z', 1, 0],
+      [347, '2026-10-30T11:00:00.000Z', 0, 1],
+    ] as const) {
+      const [task, other] = [id(n), id(n + 1)];
+      const owner = `lead-${String(n)}`;
+      const set = await rigged(
+        [
+          { id: task, askedBy: 'person', owner, waitsOn: [other] },
+          { id: other, askedBy: 'person' },
+        ],
+        { waiting: true, ferret: BY_OWNER as never },
+      );
+      await set.wiring.service.write(task, { markdown: spec() }, OWNER);
+      await set.reply(await set.agendaOf(`board.spec:${task}:v1`), 'approve');
+      await set.drain();
+      set.options.ferret = { ended: 'stopped', causes: causes({ kind: 'owner' }, at) } as never;
+      for (let look = 0; look < 3; look += 1) await set.lead.look();
+      expect([await toldAbout(task), await lineItems(set, task)]).toEqual([[], []]);
+      set.options.waiting = false;
+      for (let look = 0; look < 3; look += 1) await set.lead.look();
+      const lines = await toldAbout(task);
+      expect(lines).toHaveLength(told);
+      for (const line of lines)
+        expect(line.text).toContain(`The owner approved the spec of &${task} (version 1): go on with it.`);
+      expect(await lineItems(set, task)).toHaveLength(items);
+    }
+  });
+
+  test('an answer given over a restart starts the ferret the owner had stopped before it, once', async () => {
+    const task = id(326);
+    const set = await raised(task, 'lead-326', { ferret: BY_OWNER as never, loading: true });
+    await set.reply(set.agenda, 'approve');
+    await set.drain();
+    expect([await lineItems(set, task), await toldAbout(task)]).toEqual([[], []]);
+    set.options.loading = false;
+    for (let look = 0; look < 3; look += 1) await set.lead.look();
+    expect(await lineItems(set, task)).toEqual([]);
+    expect(await toldAbout(task)).toHaveLength(1);
   });
 
   test('a newer plan makes the old words untrue: they are not told, and their question is closed', async () => {
@@ -1508,6 +1631,20 @@ describe('his answers on the agenda, as Asks stored them', () => {
     // On the other topic the same press is his word for the work there.
     const garden = { ...task, work: { ...task.work, topic: { ferret: 'f1', id: other } } } as Task;
     expect(await new OwnerAnswers(view).to('f1', garden)).toEqual(['Build it without a plan']);
+  });
+
+  test('his Approve on the Board’s own item about a plan is no word of his to the ferret about the task', async () => {
+    const set = await rigged([{ id: id(349), askedBy: 'person', owner: 'lead-349' }]);
+    await set.wiring.service.write(id(349), { markdown: spec() }, OWNER);
+    await set.reply(await set.agendaOf('board.spec:F349:v1'), 'approve');
+    const list = await rig.service().find('agenda', { in: 'ferret:lead-349', state: ['open', 'answered'] });
+    expect(list.rows.map(row => row.raiser)).toEqual(['board']);
+    const task = {
+      ...workTask({ stage: 'spec' }, { owner: 'lead-349' }),
+      id: id(349),
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    expect(await new OwnerAnswers(readingView()).to('lead-349', task as Task)).toEqual([]);
   });
 
   test('the first of the ten wishes: an item as a ferret writes it, his press, and the ferret’s rewrite right after it', async () => {

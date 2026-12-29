@@ -172,5 +172,10 @@ export interface PullsApi {
    * board cannot be read, and the caller treats that as `unknown` too ("not now").
    */
   mergeOrder(repo: { readonly owner: string; readonly name: string }, number: number): Promise<MergeHold>;
+  /**
+   * Additive (Loops' watches that start without a yes): what the person chose, in the GitHub table, for ferrets READING repositories, at this moment: `on` is a
+   * read with no question, `ask` and `off` are not, `unknown` when it cannot be read. Never throws; read fresh each time.
+   */
+  lookSetting?(): Promise<'on' | 'ask' | 'off' | 'unknown'>;
 }
 export const PullsPort = definePort<PullsApi>('pulls');

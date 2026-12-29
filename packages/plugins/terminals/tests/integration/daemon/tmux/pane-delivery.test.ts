@@ -1167,6 +1167,24 @@ describe('tmux pane delivery — the "Switch model?" confirm after a Ferretry-se
     should(server.modal).equal(undefined);
   });
 
+  it('should answer the effort’s own confirm for the level that was asked for, and press nothing for another', async () => {
+    const effort = (
+      await readFile(
+        join(import.meta.dir, '../../../fixtures/startup-dialogs/claude-2.1.353-effort-switch.txt'),
+        'utf8',
+      )
+    ).trimEnd();
+    const asked = async (level: string) => {
+      const server = new FakeTmuxServer();
+      server.modalReplacesComposer = true;
+      server.modal = effort;
+      return [await delivery(server).subject.answerModelSwitch(SESSION, level), keys(server)];
+    };
+
+    should(await asked('low')).deepEqual(['answered', ['Enter']]);
+    should(await asked('max')).deepEqual(['awaiting', []]);
+  });
+
   it('should press nothing, and stop watching, when the screen names ANOTHER model', async () => {
     const server = new FakeTmuxServer();
     server.modalReplacesComposer = true;

@@ -37,6 +37,8 @@ export interface AskDb {
   readonly version: number;
   readonly summary: string;
   readonly wording: string;
+  /** The ferret in whose chat an ask about a task stands (`chats/statements.ts`): no column, so only a read that looks it up has it. */
+  readonly chat?: string | null;
 }
 
 /** The columns a LIST needs: never the body (`why`, `context`, `options`, tabs). */
@@ -105,7 +107,12 @@ export const waitingOf = (
   row.state === 'open' && row.snoozed_until !== null && row.snoozed_until > now ? 'snoozed' : row.waiting;
 
 export function toRow(
-  row: AskListDb & { readonly got_it_rounds?: number | null; readonly said_at?: string | null },
+  row: AskListDb & {
+    readonly got_it_rounds?: number | null;
+    readonly said_at?: string | null;
+    readonly open_acts?: number;
+    readonly chat?: string | null;
+  },
   now: string,
 ): AskRow {
   const waiting = waitingOf(row, now);
@@ -122,6 +129,7 @@ export function toRow(
     ...(waiting === 'snoozed' && row.snoozed_until !== null ? { snoozedUntil: row.snoozed_until } : {}),
     about: aboutOf(row.about_kind, row.about_ref),
     ...(row.from_ferret === null ? {} : { from: row.from_ferret }),
+    ...(row.chat == null ? {} : { chat: row.chat }),
     raisedBy: row.raised_by,
     raiser: row.raiser,
     at: row.raised_at,
@@ -137,14 +145,22 @@ export function toRow(
       raiser: row.raiser,
       raiseKey: row.raise_key,
     }),
-    ...(row.kind !== 'agenda' || row.got_it_rounds == null
+    ...(row.open_acts === undefined || row.open_acts === 0 ? {} : { acts: row.open_acts }),
+    // An item with a yes on it is never closed by a Got it on its row.
+    ...(row.kind !== 'agenda' || row.got_it_rounds == null || (row.open_acts ?? 0) > 0
       ? {}
       : { gotIt: row.got_it_rounds > 1 ? ('again' as const) : ('first' as const) }),
     ...(row.state === 'open' || row.answered_by === null ? {} : { answeredBy: row.answered_by }),
   });
 }
 
-export function toFull(row: AskDb, now: string): AskFull {
+/** What a list says of an item beside its columns: how many rounds a Got it has had, and how many yeses wait on it. */
+export interface ItemFacts {
+  readonly got_it_rounds: number | null;
+  readonly open_acts: number;
+}
+
+export function toFull(row: AskDb & Partial<ItemFacts>, now: string): AskFull {
   const head = toRow(row, now);
   const options = row.options_json === null ? undefined : (JSON.parse(row.options_json) as AskFull['options']);
   return {

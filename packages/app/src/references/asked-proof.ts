@@ -55,7 +55,10 @@ export function createAskedProof<Found>({ read: readOne, changes, feed }: AskedP
       (error: unknown) => {
         const status = (error as { readonly status?: number } | undefined)?.status;
         const before = held.get(id);
-        if ((status === 403 || status === 404) && (before === undefined || before.found !== undefined))
+        if (
+          (status === 403 || status === 404 || status === 410) &&
+          (before === undefined || before.found !== undefined)
+        )
           keep(id, undefined);
         done();
       },

@@ -20,8 +20,16 @@
  *     "Updating…" over it; the shell has no session cache, so the chat opens on "Opening…" until the first read.
  */
 
-import { isCarrierOutage, useChatScrollSlot, useDaemonControls, useDeviceSync, useOptionalRouter } from '@ferretry/app';
-import { cn, StaleMark, useLayoutMode } from '@ferretry/app/ui';
+import {
+  isCarrierOutage,
+  useChatScrollSlot,
+  useDaemonControls,
+  useDeviceSync,
+  useLockedDaemons,
+  useNothingHere,
+  useOptionalRouter,
+} from '@ferretry/app';
+import { Button, cn, StaleMark, useLayoutMode } from '@ferretry/app/ui';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -55,6 +63,7 @@ import { queueWatcher, sendCanceller, sendRetrier, sendSubmitter } from './chat-
 import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
 import { landedIdsShown, machineShownIds } from './waiting-fold.ts';
 import { type LedgerSendRecord, ledgerFeed, markLedgerUnread, parseLedgerSendsResponse } from './send-ledger.ts';
+import { itemBoxKey, useItemBox } from './item-box.ts';
 import { type AskReply, SessionChatPage } from './session-chat-page.tsx';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
 import { startChatCompanions, type ChatCompanionControl } from './chat-companions.ts';
@@ -63,7 +72,7 @@ import { useFreshFerret } from './use-fresh-ferret.ts';
 import { ConversationBodyContext } from './conversation-rest.tsx';
 import type { TranscriptHistoryControl } from './transcript-history-row.tsx';
 
-type ChatState = 'opening' | 'connected' | 'failed';
+type ChatState = 'opening' | 'locked' | 'connected' | 'failed';
 
 /**
  * Said by the two live regions that outlive every loading, error and content swap — so a reader hears the chat
@@ -71,6 +80,7 @@ type ChatState = 'opening' | 'connected' | 'failed';
  */
 const CHAT_STATE_MESSAGE: Readonly<Record<ChatState, string>> = {
   opening: 'Opening this ferret’s conversation…',
+  locked: 'This machine is locked. Unlock it to open this ferret’s conversation.',
   connected: 'This ferret’s conversation is open.',
   failed: 'This ferret’s conversation could not be opened.',
 };
@@ -126,7 +136,8 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   const readingPosition = useChatScrollSlot(daemonFerretKey(scope));
   const [view, setView] = useState<ChatSession | null>(null);
   const ferretStatus = view?.state.status;
-  const log = useConversationLog(useDeviceSync(daemonId), client, ferretId, ferretStatus);
+  const deviceSync = useDeviceSync(daemonId);
+  const log = useConversationLog(deviceSync, client, ferretId, ferretStatus);
   useEffect(() => {
     if (ferretStatus !== 'stopped' && ferretStatus !== 'completed') return;
     if (log.missing) void log.control.replaceKept();
@@ -138,14 +149,21 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   /** The ferret's durable queue — the first ticks of a message, before the ledger has it (`queue/send-queue.ts`). */
   const [queue, setQueue] = useState<readonly QueuedMessage[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [noFerret, setNoFerret] = useState(false);
+  const [deleted, setDeleted] = useState(false);
+  useNothingHere(noFerret && view === null && !embedded);
   const refreshControl = useRef<ChatCompanionControl | null>(null);
   /** Bumped to read the question again (a wake-up, or a refresh after a failed read). */
   const [questionTick, setQuestionTick] = useState(0);
   /** Whether the last question read FAILED: the summary's status cannot say it changed, so a refresh retries it. */
   const questionFailed = useRef(false);
   const history = useMemo<TranscriptHistoryControl>(
-    () => ({ status: log.history, loadOlder: press => void log.control.loadOlder(press) }),
-    [log.history, log.control],
+    () => ({
+      // Older messages of a deleted ferret can not be loaded: nothing is offered, and no failure is said that no try can cure.
+      status: deleted && log.history !== 'start' ? 'unavailable' : log.history,
+      loadOlder: press => void log.control.loadOlder(press),
+    }),
+    [deleted, log.history, log.control],
   );
 
   useEffect(() => {
@@ -181,6 +199,8 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
         if (questionFailed.current) setQuestionTick(tick => tick + 1);
       },
       onError: setError,
+      onNoSuchFerret: () => setNoFerret(true),
+      onDeleted: () => setDeleted(true),
       // A lost carrier is said once by the connection model: the last good view stays, and this says nothing.
       // A device refusal (`4403`) is said out loud (not quiet); the shell wipes what this device held, the outbox stays.
       quiet: isCarrierOutage,
@@ -348,11 +368,15 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   // The pane a pinned composer talks to is this ferret while its chat is on screen. Under an agenda item it is the ITEM's own box:
   // words quoted there must never land in the chat the item covers.
   const itemId = ask?.id;
+  const itemAway = ask?.oneBox?.away === true;
+  const lent = useItemBox(itemBoxKey(daemonId, ferretId));
+  const chatBehind = itemId === undefined && !embedded && lent.item !== undefined && lent.to === 'item';
   useEffect(() => {
+    if (itemAway || chatBehind) return undefined;
     const front = itemId === undefined ? scope : { ...scope, item: itemId };
     setForegroundPinScope(front);
     return () => clearForegroundPinScope(front);
-  }, [scope, itemId]);
+  }, [scope, itemId, itemAway, chatBehind]);
 
   const refresh = useCallback(() => {
     if (questionFailed.current) setQuestionTick(tick => tick + 1);
@@ -369,14 +393,19 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     log.status === 'gone' &&
     log.rows.length === 0 &&
     (ferretStatus === 'starting' || ferretStatus === 'running');
-  const chatState: ChatState = view !== null ? 'connected' : error !== null ? 'failed' : 'opening';
-  const logError =
-    log.error ??
-    (!log.available
-      ? 'Transcript: conversation sync is unavailable.'
-      : log.status === 'gone' && !starting
-        ? 'Transcript: no replies can be read for this ferret right now. This chat keeps checking by itself; the Console tab shows its screen.'
-        : null);
+  // Its reads wait for the unlock and never fail, so nothing else would say why nothing comes.
+  const locked = useLockedDaemons().includes(daemonId) && view === null;
+  const chatState: ChatState =
+    view !== null || deleted ? 'connected' : locked ? 'locked' : error !== null ? 'failed' : 'opening';
+  // A deleted ferret is over and nothing will bring more of it: the page says that in its own words, and no failure of the log beside it.
+  const logError = deleted
+    ? null
+    : (log.error ??
+      (!log.available
+        ? 'Transcript: conversation sync is unavailable.'
+        : log.status === 'gone' && !starting
+          ? 'Transcript: no replies can be read for this ferret right now. This chat keeps checking by itself; the Console tab shows its screen.'
+          : null));
   const issue =
     error === null && logError === null ? null : `Conversation issue: ${[logError, error].filter(Boolean).join(' · ')}`;
   /**
@@ -385,7 +414,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
    * its own route) and the composer, with the issue line naming what failed. Only the very first read is waited on.
    */
   const unread = useMemo(() => unreadChatSession(ferretId), [ferretId]);
-  const drawn = view ?? (issue === null && log.status === 'loading' ? null : unread);
+  const drawn = view ?? (issue === null && !deleted && log.status === 'loading' ? null : unread);
   // What this chat last read of the ferret's turn, for the toolbar's turn word (`toolbar/turn-panel.tsx`): one reading,
   // the refresh's own, so the word follows every turn change the conversation does and never draws an older read.
   const drawnTurn = drawn?.state.turnState;
@@ -405,6 +434,16 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
         <p className="sr-only" data-session-error="" role="alert">
           {issue ?? ''}
         </p>
+        {locked ? (
+          <p className="fy-shell-line fy-shell-line--info" data-session-locked="">
+            {CHAT_STATE_MESSAGE.locked}{' '}
+            {deviceSync === undefined ? null : (
+              <Button onClick={() => void deviceSync.unlock()} size="sm" type="button">
+                Unlock
+              </Button>
+            )}
+          </p>
+        ) : null}
         {log.heldAt === undefined ? null : (
           <StaleMark
             className="px-3 py-1"
@@ -438,7 +477,8 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
                 {...(question === undefined ? {} : { question })}
                 {...(readingPosition === undefined ? {} : { readingPosition })}
                 // The log arrives on its own line, often before the first read of the ferret: until that read answers or fails, nothing failed.
-                opening={view === null && error === null}
+                opening={view === null && error === null && !deleted}
+                deleted={deleted}
                 refreshError={issue}
                 starting={starting}
                 // The machine's sends as the chat draws them: the ledger JOINED with the queue, so a message only the queue holds (a dialog is open,
@@ -448,7 +488,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
               />
             </ChatTurnContext.Provider>
           </QueueActionsContext.Provider>
-        ) : (
+        ) : locked ? null : (
           <p className="fy-shell-line fy-shell-line--info" data-session-opening="">
             Opening…
           </p>

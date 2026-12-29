@@ -26,6 +26,9 @@ export const COVERED: Readonly<Record<string, Covered>> = {
     tests: [`${P}core/asks/tests/integration/daemon/held-config-requests.test.ts`],
     via: 'heldRequestOf',
   },
+  [`${P}core/ferrets/daemon/lib/registry/delete-warning.ts`]: {
+    tests: [`${P}core/ferrets/tests/unit/daemon/registry/delete-warning.test.ts`],
+  },
   [`${P}plugins/agenda/daemon/index.ts`]: {
     tests: [`${P}plugins/agenda/tests/unit/daemon/buzz.test.ts`],
     via: 'stopBuzzWords',

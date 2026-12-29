@@ -7,8 +7,17 @@
  * owner's act (`PUT /v1/web-search/setup`, the whole ordered list): in effect when this device may confirm it,
  * otherwise held, and the screen says so. Reordering is plain buttons, so it works by keyboard and by touch.
  */
-import { SettingGroup, SettingRow, useRead, useAction } from '@ferretry/app';
-import { SecretInput, SelectBox, useSecretField } from '@ferretry/app/ui';
+import { daemonOfClient, SettingGroup, SettingRow, useRead, useAction } from '@ferretry/app';
+import {
+  ActionButton,
+  ConfirmToLookAgain,
+  ConfirmToSee,
+  isStepUpRefusal,
+  SecretInput,
+  SelectBox,
+  useSecretField,
+  WaitsForYourOk,
+} from '@ferretry/app/ui';
 import { waitingChangeWords } from '@ferretry/kernel/contract';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import {
@@ -67,11 +76,36 @@ function KeyLink({ provider }: { readonly provider: SearchProviderId }) {
   );
 }
 
+/** The machine could not be read: why, and a way to try again. Over a list that stands (`stands`), it says that the list may be old. */
+function CouldNotRead({
+  why,
+  stands,
+  onAgain,
+}: {
+  readonly why: string;
+  readonly stands: boolean;
+  readonly onAgain: () => Promise<void>;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-3 pb-4" data-search-unread="">
+      <p role="status" className="m-0 text-cell text-muted">
+        {stands ? 'What you see here may be old. ' : ''}This browser could not read this machine’s web search settings:{' '}
+        {why}
+      </p>
+      <ActionButton className="min-h-[44px] self-start" onAction={onAgain}>
+        Try again
+      </ActionButton>
+    </div>
+  );
+}
+
 interface ProviderRowProps {
   readonly entry: SearchProviderView;
   readonly index: number;
   readonly count: number;
   readonly idle: boolean;
+  /** The list on screen may be older than the machine's: what sends the whole list (Move, Remove) waits. */
+  readonly old: boolean;
   readonly busy: string | null;
   readonly onSaveKey: (provider: SearchProviderId, value: string) => void;
   readonly onMove: (index: number, by: -1 | 1) => void;
@@ -80,7 +114,7 @@ interface ProviderRowProps {
 }
 
 /** One listed provider: its place in the order, its own key to replace, Test and Remove. */
-function ProviderRow({ entry, index, count, idle, busy, onSaveKey, onMove, onTest, onRemove }: ProviderRowProps) {
+function ProviderRow({ entry, index, count, idle, old, busy, onSaveKey, onMove, onTest, onRemove }: ProviderRowProps) {
   const info = SEARCH_PROVIDERS[entry.provider];
   const key = useSecretField(typed => typed.trim().length);
   const [replacing, setReplacing] = useState(false);
@@ -135,7 +169,7 @@ function ProviderRow({ entry, index, count, idle, busy, onSaveKey, onMove, onTes
             className="kt-btn min-w-[44px]"
             title="Move up"
             aria-label={`Move ${info.label} up`}
-            disabled={!idle || index === 0}
+            disabled={!idle || old || index === 0}
             onClick={() => onMove(index, -1)}
           >
             <ArrowUp size={14} aria-hidden="true" />
@@ -145,7 +179,7 @@ function ProviderRow({ entry, index, count, idle, busy, onSaveKey, onMove, onTes
             className="kt-btn min-w-[44px]"
             title="Move down"
             aria-label={`Move ${info.label} down`}
-            disabled={!idle || index === count - 1}
+            disabled={!idle || old || index === count - 1}
             onClick={() => onMove(index, 1)}
           >
             <ArrowDown size={14} aria-hidden="true" />
@@ -163,7 +197,7 @@ function ProviderRow({ entry, index, count, idle, busy, onSaveKey, onMove, onTes
             type="button"
             className="kt-btn"
             aria-label={`Remove ${info.label}`}
-            disabled={!idle}
+            disabled={!idle || old}
             onClick={() => onRemove(entry.provider)}
           >
             <Trash2 size={14} aria-hidden="true" /> Remove
@@ -203,29 +237,45 @@ const ordinal = (n: number): string =>
 
 export function SearchSettings({ client }: { readonly client: Client }) {
   const api = useMemo(() => endpointsClient(SearchEndpoints, client), [client]);
-  const read = useRead(call => api.view({ ...call, quiet: true }), [api]);
+  const read = useRead(call => api.view({ quiet: true, ...call }), [api]);
   const view = read.value ?? null;
-  const failure = read.error === undefined ? null : reason(read.error);
+  /** The machine wants the passkey first: no failure. Either way a list that stands (with a key half typed in it) stays and says that it may be old. */
+  const toConfirm = isStepUpRefusal(read.error);
+  const failure = read.error === undefined || toConfirm ? null : reason(read.error);
   const [picked, setPicked] = useState<SearchProviderId | null>(null);
   const [capDraft, setCapDraft] = useState<string | null>(null);
   /** The work of the press being started: handed over here because the hook keeps its arguments in state, and a key's work holds the key. */
   const starting = useRef<(() => Promise<string | null>) | undefined>(undefined);
   const action = useAction(async (_kind: string) => {
-    const note = (await starting.current?.()) ?? null;
-    await read.refresh();
-    return note;
+    try {
+      return (await starting.current?.()) ?? null;
+    } finally {
+      // After a failure too: a change whose answer got lost may well be saved.
+      await read.refresh();
+    }
   });
   const busy = action.pending?.[0] ?? null;
   const note = action.answer ?? null;
   const error = action.error === undefined ? null : reason(action.error);
   const addKey = useSecretField(typed => typed.trim().length);
 
-  if (failure !== null)
+  /** How many looks run that no press of `act` waits for: until they end, nobody knows whether the list on screen is old. */
+  const [looking, setLooking] = useState(0);
+  const look = (how: () => Promise<void>) => {
+    setLooking(count => count + 1);
+    void how().finally(() => setLooking(count => count - 1));
+  };
+  const confirm = () => look(read.reload);
+  /** Add, Move and Remove send the WHOLE list, and an old one would undo what was saved since: they wait for a good look. */
+  const old = read.error !== undefined || looking > 0;
+  if (toConfirm && view === null)
     return (
-      <p role="status" className="m-0 text-cell text-muted">
-        This browser could not read this machine’s web search settings: {failure}
-      </p>
+      <ConfirmToSee
+        line="This machine wants your passkey before it shows which search keys it holds."
+        onConfirm={confirm}
+      />
     );
+  if (failure !== null && view === null) return <CouldNotRead why={failure} stands={false} onAgain={read.refresh} />;
   if (view === null) return <p className="m-0 text-cell text-muted">Reading this machine’s web search settings…</p>;
 
   const listed = view.providers.map(entry => entry.provider);
@@ -247,7 +297,7 @@ export function SearchSettings({ client }: { readonly client: Client }) {
 
   const add = (event: FormEvent) => {
     event.preventDefault();
-    if (info === null || picked === null || !idle) return;
+    if (info === null || picked === null || !idle || old) return;
     void act('adding', async () => {
       if (addTyped)
         await client.call('POST /v1/secrets', { body: { name: info.secretName, value: addKey.read().trim() } });
@@ -294,6 +344,8 @@ export function SearchSettings({ client }: { readonly client: Client }) {
 
   return (
     <div className="min-w-0" data-testid="search-settings">
+      {toConfirm ? <ConfirmToLookAgain onConfirm={confirm} /> : null}
+      {failure === null ? null : <CouldNotRead why={failure} stands onAgain={read.refresh} />}
       <SettingGroup label="Web search">
         <SettingRow
           name="What web search is"
@@ -334,6 +386,7 @@ export function SearchSettings({ client }: { readonly client: Client }) {
             index={index}
             count={view.providers.length}
             idle={idle}
+            old={old}
             busy={busy}
             onSaveKey={saveKey}
             onMove={move}
@@ -371,7 +424,7 @@ export function SearchSettings({ client }: { readonly client: Client }) {
                   className={INPUT_CLASS}
                   placeholder="paste it here — it is never shown again"
                 />
-                <button type="submit" className="kt-btn" data-variant="primary" disabled={!idle}>
+                <button type="submit" className="kt-btn" data-variant="primary" disabled={!idle || old}>
                   <Plus size={14} aria-hidden="true" />{' '}
                   {busy === 'adding' ? 'Adding…' : addTyped ? 'Add with this key' : 'Add provider'}
                 </button>
@@ -416,6 +469,7 @@ export function SearchSettings({ client }: { readonly client: Client }) {
           Waiting for your approval: {view.held.join('; ')}.
         </p>
       )}
+      <WaitsForYourOk daemon={daemonOfClient(client)} file="search.yaml" onAnswered={() => look(read.refresh)} />
       {note !== null && view.held.length === 0 && (
         <p role="status" className="mt-2 text-cell text-warn">
           {note}

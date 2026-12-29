@@ -27,6 +27,7 @@ export interface StartupDialogAction {
     | 'auto-default-nudge'
     | 'dev-channels'
     | 'model-switch'
+    | 'effort-switch'
     | 'codex-update';
   readonly keys: readonly string[];
   /**
@@ -171,8 +172,6 @@ export function devChannelsAction(pane: string): StartupDialogAction | undefined
   return { kind: 'dev-channels', keys: ['Enter'] };
 }
 
-/** The exact title of Claude Code's confirm after a model change, matched as a whole trimmed line. */
-const MODEL_SWITCH_TITLE = 'Switch model?';
 const MODEL_SWITCH_LEAD = 'Your next response will be slower and use more tokens';
 const MODEL_SWITCH_YES = /^Yes, switch to (\S.*)$/u;
 const MODEL_SWITCH_NO = 'No, go back';
@@ -189,35 +188,56 @@ function modelWord(model: string): string {
     .replace(/[^a-z0-9]/gu, '');
 }
 
+/** The levels `/effort` takes: a request that IS one of these asked for an effort, any other asked for a model. */
+const EFFORT_WORDS: ReadonlySet<string> = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
+
+/** Which of Claude Code's two confirms: they are one dialog with two titles. */
+export type SwitchConfirm = 'model' | 'effort';
+
+/** Each confirm's exact title, matched as a whole trimmed line (2.1.353, both read off a real pane). */
+const SWITCH_TITLES: Readonly<Record<SwitchConfirm, string>> = {
+  model: 'Switch model?',
+  effort: 'Change effort level?',
+};
+
+/** The confirm a request can raise, so a level never answers the model's dialog nor a model the effort's. */
+const confirmFor = (requested: string): SwitchConfirm => (EFFORT_WORDS.has(requested) ? 'effort' : 'model');
+
 /**
- * What tmux itself must still find on screen in the write that answers this confirm: the title and the first row, selected.
- * The model's own spelling is proved by `modelSwitchAction` on the frame just read; the write re-proves the dialog and its
- * selection, so a redraw that replaced it between the frame and the key is answered with nothing.
+ * What tmux itself must still find on screen in the write that answers the confirm `requested` raises: its title and the
+ * first row, selected. The model or level is proved by `modelSwitchAction` on the frame just read; the write re-proves the
+ * dialog and its selection, so a redraw that replaced it between the frame and the key is answered with nothing.
  */
 // tmux's own format cannot carry a comma or a question mark in the text it searches (write-guard.ts), so the title is
 // searched without its "?" and the row as far as its first word.
-export const MODEL_SWITCH_ON_SCREEN: readonly string[] = ['Switch model', '❯ 1. Yes'];
+export const switchOnScreen = (requested: string): readonly string[] => [
+  SWITCH_TITLES[confirmFor(requested)].slice(0, -1),
+  '❯ 1. Yes',
+];
 
 /**
- * Claude Code's "Switch model?" confirm (`1. Yes, switch to <model>` over `2. No, go back`), which it draws after a
- * `/model` on a conversation whose prompt cache would be lost. Answered Yes, with Enter on the highlighted row, ONLY for the
- * model `requested` — the one a Ferretry-sent `/model` asked for — and ONLY when this dialog IS the bottom of the screen:
- * from the title on, every line is the lead sentence and its body, the two rows (selection on row 1 alone), the hint and box
- * edges. A different model on screen, a moved selection, a different second row or anything after the hint answers nothing.
- * The caller decides there WAS a Ferretry-sent switch; this function never answers a screen nobody asked for.
+ * Claude Code's "Switch model?" and "Change effort level?" confirms (`1. Yes, switch to <model or level>` over
+ * `2. No, go back`), which it draws after a `/model` or an `/effort` on a conversation whose prompt cache would be lost.
+ * Answered Yes, with Enter on the highlighted row, ONLY for `requested` — the model or level a Ferretry-sent command asked
+ * for — and ONLY when this dialog IS the bottom of the screen: from the title on, every line is the lead sentence and its
+ * body, the two rows (selection on row 1 alone), the hint and box edges. Another model or level on screen, the other
+ * confirm, a moved selection, a different second row or anything after the hint answers nothing. The caller decides there
+ * WAS a Ferretry-sent switch; this function never answers a screen nobody asked for.
  */
 export function modelSwitchAction(pane: string, requested: string): StartupDialogAction | undefined {
   const wanted = modelWord(requested);
   if (wanted === '') return undefined;
+  const confirm = confirmFor(requested);
   const lines = pane
     .trimEnd()
     .split('\n')
     .map(line => line.replace(BOX_SIDES, ''));
-  const title = lines.findLastIndex(line => line === MODEL_SWITCH_TITLE);
+  const title = lines.findLastIndex(line => line === SWITCH_TITLES[confirm]);
   if (title === -1) return undefined;
   const rest = lines.slice(title + 1).filter(line => line !== '' && !BOX_EDGE.test(line));
   const firstRow = rest.findIndex(line => NUMBERED_ROW.test(line));
-  if (firstRow === -1 || !(rest[0] ?? '').startsWith(MODEL_SWITCH_LEAD)) return undefined;
+  // A narrow pane wraps the lead, so the lines above the rows are compared joined.
+  if (firstRow === -1 || !rest.slice(0, firstRow).join(' ').startsWith(MODEL_SWITCH_LEAD)) return undefined;
   const [yes, no] = rest.slice(firstRow, firstRow + 2).map(line => NUMBERED_ROW.exec(line));
   if (yes === null || yes === undefined || no === null || no === undefined) return undefined;
   const named = MODEL_SWITCH_YES.exec((yes[3] ?? '').trim());
@@ -231,7 +251,7 @@ export function modelSwitchAction(pane: string, requested: string): StartupDialo
   if (!rest.slice(firstRow + 2).every(line => MODEL_SWITCH_FOOTER.test(line))) return undefined;
   // The row exactly as read, selected: the write re-finds THIS line, so a redraw naming another model (or one whose name
   // merely extends this one) between the frame and the key answers nothing.
-  return { kind: 'model-switch', keys: ['Enter'], rows: [`❯ 1. ${(yes[3] ?? '').trim()}`] };
+  return { kind: `${confirm}-switch`, keys: ['Enter'], rows: [`❯ 1. ${(yes[3] ?? '').trim()}`] };
 }
 
 /**
@@ -246,24 +266,25 @@ const MODEL_SWITCH_ACTIVE = new RegExp(
 );
 
 /**
- * Whether the "Switch model?" confirm is the ACTIVE modal, for whatever model: a watch for ITS model ends on another's.
+ * Which of the two confirms is the ACTIVE modal, for whatever model or level: a watch for ITS model ends on another's.
  * The title alone is not proof: a transcript line quoting it above a ready composer is just text. The confirm is up only when
  * it is the live bottom of the pane — everything after the title, wrapped or not, is its own lead, its two rows and the hint —
  * so a composer, a prompt or any other line drawn after the title means the confirm is not the thing the pane waits on.
  */
-export const modelSwitchShown = (pane: string): boolean => {
+export const switchConfirmShown = (pane: string): SwitchConfirm | undefined => {
   const lines = pane
     .trimEnd()
     .split('\n')
     .map(line => line.replace(BOX_SIDES, ''));
-  const title = lines.findLastIndex(line => line === MODEL_SWITCH_TITLE);
-  if (title === -1) return false;
+  const title = lines.findLastIndex(line => line === SWITCH_TITLES.model || line === SWITCH_TITLES.effort);
+  if (title === -1) return undefined;
   const body = lines
     .slice(title + 1)
     .filter(line => line !== '' && !BOX_EDGE.test(line))
     .join(' ')
     .replace(/\s+/gu, ' ');
-  return MODEL_SWITCH_ACTIVE.test(body);
+  if (!MODEL_SWITCH_ACTIVE.test(body)) return undefined;
+  return lines[title] === SWITCH_TITLES.effort ? 'effort' : 'model';
 };
 
 /** `❯ No, keep bypass permissions` — the auto-default nudge draws its rows with no numbers. */

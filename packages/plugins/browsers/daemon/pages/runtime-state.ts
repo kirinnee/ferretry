@@ -25,8 +25,8 @@ export interface Viewer {
   pageId: string;
   readonly frame: (frame: BrowserScreencastFrame) => void;
   readonly terminal: (signal: ViewerTerminalSignal) => void;
-  /** The live picture of this page stopped (`BrowserAutomation.startScreencast`). */
-  readonly pictureStopped: ((pageId: string) => void) | undefined;
+  /** The live picture of this page stopped, or is of another document from here on (`BrowserAutomation.startScreencast`). */
+  readonly pictureStopped: ((pageId: string, document?: number) => void) | undefined;
   /**
    * Where this screen's pointer button went down and was last seen, while it is held. A release that arrives over a picture of
    * another layout than the page has now is not dropped (that would leave the button down): it is sent here, never somewhere else.
@@ -34,6 +34,8 @@ export interface Viewer {
   heldPointer?: { readonly x: number; readonly y: number } | undefined;
   /** The time between pictures this screen wishes its page's cast to keep, once its stream said (`pictureMode`); carried to the next page it moves to. */
   castMs?: number | undefined;
+  /** Whether it wishes crisp pictures while the page moves: said, kept and carried with `castMs`. */
+  crisp?: boolean | undefined;
 }
 
 /** The machine's agent browser while it runs. Pages are in memory: they do not outlive it. */

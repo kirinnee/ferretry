@@ -38,23 +38,26 @@ import {
   DIRECT_REFERENCE_SIGILS,
   type DirectReferenceSigil,
   isReferenceLeftBoundary,
+  type LadderStep,
+  REFERENCE_KINDS,
+  type ReferenceKindName,
+  type ReferenceKindRow,
   type SuggestionKeys,
 } from '@ferretry/app';
 import { fieldScore } from '@ferretry/app/ui';
 import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 
 /**
- * `%` IS ITS OWN TRIGGER RATHER THAN A FIFTH `@` TIER.
+ * `%` IS ITS OWN TRIGGER AND ALSO THE LAST RUNG OF THE `@` LADDER.
  *
- * The `@` run is repetition-as-selection, and the families behind it are all
- * FLEET-WIDE records: files in the ferret tree, agents, the agenda, tasks. A
- * surface is not one of those — it is a live thing inside THIS ferret, and a
- * fifth tier would have been `@@@@@`, five keystrokes for the family a reader
- * reaches for while watching an agent work. It also keeps the tiers stable:
- * renumbering them would have moved every existing family under the reader.
+ * The `@` run is repetition-as-selection. Until 2026-12-26 a surface was deliberately NOT a rung — it is a live thing inside THIS
+ * ferret, not a fleet-wide record, and `@@@@@` would have been five keystrokes for what a reader reaches for while watching an
+ * agent work. The owner then made topics, projects and surfaces official ladder steps ("they are official sigils now"), so
+ * `@@@@@@@` is "Open here" (terminals, pages and phones in one list) and `%` stays the quick way to the same list. Loops stay off
+ * the ladder: their own sign `~` only.
  *
  * The direct sigils come from the reference grammar itself, so this union has
- * exactly one owner for the four of them: adding a fifth family's sigil to
+ * exactly one owner for the seven of them: adding a family's sigil to
  * `references.ts` adds it here, and a picker can never offer a sigil the
  * renderer would not parse.
  */
@@ -69,44 +72,96 @@ export type ComposerAutocompleteKind =
   | 'task'
   | 'attention'
   | 'project'
+  | 'topic'
+  | 'loop'
   | 'surface';
 
+/** The sign that opens a rung's family directly, without the ladder. */
+type ComposerLadderSign = Exclude<ComposerTrigger, '@' | '/' | '$' | '~'>;
+
 export interface ComposerReferenceTierLegendItem {
-  readonly tier: 1 | 2 | 3 | 4;
+  readonly tier: LadderStep;
+  /** `@` repeated `tier` times. */
   readonly trigger: string;
+  /** The word of the many ("Topics"), read from the one table's `many`. */
   readonly label: string;
+  /** Its name in the one icon set: the kind's own, or the open-window one where a rung holds several kinds. */
+  readonly icon: string;
+  /** The kinds of the one table that are on this rung. */
+  readonly kinds: readonly ReferenceKindName[];
   /** The sigil that opens this family directly. Files have none: `@` IS tier 1. */
-  readonly direct?: DirectReferenceSigil;
+  readonly direct?: ComposerLadderSign;
 }
 
 /**
- * Frequency order, not alphabetical order. Files and source locations are typed
- * most; people are next; durable fleet records follow. Kept as data so provider
- * routing, UI teaching and tests cannot drift independently — including the
- * tier-to-direct-sigil mapping, which is the same fact read from the other end.
- *
- * FOUR TIERS, AND TASKS ARE THE FOURTH — the owner's call (2026-10-30), which
- * reverses the 2026-10-16 decision to offer no task menu. `@@@@` and the direct
- * `&` both insert `&FN`, the token the grammar already parses, proves and links.
- *
- * There is no fifth tier. Pins were one; they are a top link strip rather than
- * a reference family (handover #63), and readable composer text rather than a
- * second grammar. Template libraries are not a tier either — no build of this
- * app has ever had one, and this list is the guard that keeps it that way.
+ * The sign that opens each rung's family on its own, by step. The rungs themselves (how many there are, which kinds are on each, their
+ * word and icon) are the one table's `step` and `many` columns: this is the only fact the ladder holds beyond them.
  */
-export const COMPOSER_REFERENCE_TIERS: readonly ComposerReferenceTierLegendItem[] = [
-  { tier: 1, trigger: '@', label: 'Files' },
-  { tier: 2, trigger: '@@', label: 'Agents', direct: ':' },
-  { tier: 3, trigger: '@@@', label: 'Asks', direct: ASK_REFERENCE_SIGIL },
-  { tier: 4, trigger: '@@@@', label: 'Tasks', direct: '&' },
-];
+const DIRECT_SIGN_OF_STEP: Readonly<Record<LadderStep, ComposerLadderSign | undefined>> = {
+  1: undefined,
+  2: ':',
+  3: ASK_REFERENCE_SIGIL,
+  4: '&',
+  5: '#',
+  6: '+',
+  7: '%',
+};
+
+/** A rung that holds several kinds (terminals, pages, phones) is drawn by the open-window icon: no one kind's icon would be right. */
+const SHARED_RUNG_ICON = 'app-window';
+
+/** The ladder, read from a table of kinds: every kind with a `step`, grouped by it, in step order. */
+const ladderTiersOf = (
+  table: Readonly<Record<string, ReferenceKindRow>>,
+): readonly ComposerReferenceTierLegendItem[] => {
+  const byStep = new Map<LadderStep, ReferenceKindName[]>();
+  for (const [kind, row] of Object.entries(table)) {
+    if (row.step === undefined) continue;
+    byStep.set(row.step, [...(byStep.get(row.step) ?? []), kind as ReferenceKindName]);
+  }
+  return [...byStep.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([tier, kinds]) => {
+      const first = table[kinds[0] ?? ''];
+      const direct = DIRECT_SIGN_OF_STEP[tier];
+      return {
+        tier,
+        trigger: '@'.repeat(tier),
+        label: first?.many ?? '',
+        icon: kinds.length === 1 ? (first?.icon ?? SHARED_RUNG_ICON) : SHARED_RUNG_ICON,
+        kinds,
+        ...(direct === undefined ? {} : { direct }),
+      };
+    });
+};
 
 /**
- * The marks that have NO rung on the `@` ladder, taught beside it: `+` opens a project menu in every "Open suggestions with" mode.
- * Kept apart from {@link COMPOSER_REFERENCE_TIERS} on purpose: a tier is reached by repeating `@`, and there is no fifth.
+ * THE `@` LADDER, one @ more for each rung, read from the one table (`REFERENCE_KINDS`' `step` and `many` columns). Kept as data so
+ * provider routing, the icon row, the footer hint and tests cannot drift independently — including the tier-to-direct-sign mapping,
+ * which is the same fact read from the other end.
+ *
+ * SEVEN RUNGS: @ files, @@ ferrets, @@@ agenda, @@@@ tasks, @@@@@ topics, @@@@@@ projects, @@@@@@@ "Open here" (terminals, pages and
+ * phones in one list). Tasks were the fourth by the owner's call of 2026-10-30; topics, projects and surfaces joined by the owner's
+ * decision of 2026-12-26 ("they are official sigils now"). LOOPS ARE NOT ON THE LADDER: they have their own sign `~` only.
+ *
+ * There is no eighth rung, and a run of eight or more `@` is plain text. Pins were a tier once; they are a top link strip rather than a
+ * reference family (handover #63), and readable composer text rather than a second grammar. Template libraries are not a tier
+ * either — no build of this app has ever had one, and this list is the guard that keeps it that way.
+ */
+export const COMPOSER_REFERENCE_TIERS: readonly ComposerReferenceTierLegendItem[] = ladderTiersOf(REFERENCE_KINDS);
+
+/** The highest rung: a run of more `@` than this is not a tier at all. */
+const COMPOSER_MAX_TIER: number = Math.max(0, ...COMPOSER_REFERENCE_TIERS.map(item => item.tier));
+
+/** The direct signs that open in every "Open suggestions with" mode: they stay as they are, rung or none. */
+const OWN_SIGIL_TRIGGERS: ReadonlySet<ComposerTrigger> = new Set<ComposerTrigger>(['+', '#', '~']);
+
+/**
+ * The marks that have NO rung on the `@` ladder, taught beside it: only `~` (loops) now. `+` and `#` have rungs, and `%` is the last one.
+ * Kept apart from {@link COMPOSER_REFERENCE_TIERS} on purpose: a tier is reached by repeating `@`, and loops are not one.
  */
 export const COMPOSER_DIRECT_ONLY_MARKS: readonly { readonly trigger: string; readonly label: string }[] = [
-  { trigger: '+', label: 'Projects' },
+  { trigger: '~', label: 'Loops' },
 ];
 
 /** The reader's choice of keys (`SuggestionKeys`, owned by `lib/controls.ts`), as the switches the providers answer from. */
@@ -139,7 +194,7 @@ export interface ComposerSuggestionSwitches {
    * inserts one.
    */
   readonly mentionSuggestions: boolean;
-  /** The repeated `@@`, `@@@` and `@@@@` tiers. Bare `@` files are `mentionSuggestions`' alone. */
+  /** The repeated `@@` to `@@@@@@@` tiers. Bare `@` files are `mentionSuggestions`' alone. */
   readonly ladderSuggestions: boolean;
   /** The `:`, `&` and `!` direct sigils. */
   readonly directReferenceSuggestions: boolean;
@@ -175,8 +230,9 @@ export function composerSuggestionsAllow(
   if (match.trigger === '@')
     return suggestions.mentionSuggestions && ((match.referenceTier ?? 1) <= 1 || suggestions.ladderSuggestions);
   if (match.trigger === '$') return suggestions.skillSuggestions;
-  // `+` has no `@` rung, so a mode that offers only the ladder would leave nobody a way to find a project: it opens in EVERY mode.
-  if (match.trigger === '/' || match.trigger === '%' || match.trigger === '+') return true;
+  // `+`, `#` and `~` open in EVERY mode, as they did before `#` and `+` got rungs (a mode that offers only symbols still has no way to
+  // the loops, and a menu that came and went with the mode would surprise): the owner's ladder decision did not change that.
+  if (match.trigger === '/' || match.trigger === '%' || OWN_SIGIL_TRIGGERS.has(match.trigger)) return true;
   return suggestions.directReferenceSuggestions;
 }
 
@@ -189,8 +245,7 @@ export interface ComposerTriggerMatch {
   readonly trigger: ComposerTrigger;
   /** Exact sigil bytes at the start of this token (`/`, `@`, `@@`, …). */
   readonly triggerText: string;
-  /** Present for `@` runs. Counts beyond the known five stay detectable so the
-   *  picker can teach the valid tiers instead of silently breaking the token. */
+  /** Present for `@` runs: the number of `@`, 1 to {@link COMPOSER_MAX_TIER}. A longer run is plain text and matches nothing. */
   readonly referenceTier?: number;
   /** Text after the trigger and before the caret. */
   readonly query: string;
@@ -216,6 +271,8 @@ export interface ComposerAutocompleteCandidate {
   readonly rankPriority?: number;
   /** Compact state/action word shown at the row's trailing edge. */
   readonly badge?: string;
+  /** The row's own icon by its name in the one icon set (a terminal, a page and a phone differ); absent: the kind's mark. */
+  readonly icon?: string;
   /**
    * The daemon already matched this row against what was typed (its work search reads text no row carries),
    * so the fuzzy filter keeps it. It ranks after rows the fuzzy filter matched itself.
@@ -314,6 +371,12 @@ export interface ComposerAutocompleteController extends ComposerAutocompleteSnap
   startComposition(): void;
   endComposition(selection?: ComposerSelection): void;
   accept(index: number): void;
+  /**
+   * A press on a rung of the ladder's row of icons: the sign being typed (the `@` run, or a direct sign that has a rung) becomes the
+   * `@` run of that step, and every word typed stays — the query, the text after the caret and the caret's place after the sign.
+   * Nothing happens for a step the ladder has not got, for the step already shown, or where there is no menu to change.
+   */
+  setStep(step: number): void;
   close(): void;
   readonly textareaAria: {
     readonly 'aria-autocomplete'?: 'list';
@@ -414,8 +477,12 @@ function atTrigger(value: string, caret: number): ComposerTriggerMatch | null {
     while (start > 0 && value[start - 1] === '@') start -= 1;
     let runEnd = start;
     while (runEnd < caret && value[runEnd] === '@') runEnd += 1;
+    // The WHOLE run counts, caret or not: eight `@` is plain text (there is no eighth rung), and a caret inside one must not read a
+    // shorter run out of it.
+    let wholeEnd = runEnd;
+    while (wholeEnd < value.length && value[wholeEnd] === '@') wholeEnd += 1;
 
-    if (start === 0 || !WORD_BEFORE_MENTION.test(value[start - 1] ?? '')) {
+    if (wholeEnd - start <= COMPOSER_MAX_TIER && (start === 0 || !WORD_BEFORE_MENTION.test(value[start - 1] ?? ''))) {
       const query = value.slice(runEnd, caret);
       if (!TOKEN_SPACE.test(query)) {
         const triggerText = value.slice(start, runEnd);
@@ -757,6 +824,10 @@ export function useComposerAutocomplete({
 
   const currentLoad: LoadState = load.key === requestKey ? load : { ...IDLE_LOAD, status: open ? 'loading' : 'idle' };
   const candidates = currentLoad.candidates;
+  // A topic or a loop menu is there only while something matches what is typed: `#fff` or `~x` with no match shows nothing at all, not "Nothing matches yet" (lead ruling).
+  const nothingToOffer =
+    (match?.trigger === '#' || match?.trigger === '~') && currentLoad.status === 'ready' && candidates.length === 0;
+  const shown = open && !nothingToOffer;
   // The fallback is where "nothing preselected" would otherwise leak back in:
   // an out-of-range or absent index re-derives the first enabled row, and for a
   // direct sigil that is precisely the Enter theft the -1 above prevented.
@@ -781,6 +852,8 @@ export function useComposerAutocomplete({
       const target = event.target;
       if (!(target instanceof Node)) return;
       if (inputRef.current?.contains(target) || document.getElementById(resolvedListboxId)?.contains(target)) return;
+      // The ladder's row of icons is the menu's own: a press on it changes the step, and must not close the menu it just changed.
+      if (target instanceof Element && target.closest('[data-ac-ladder]') !== null) return;
       close();
     };
     document.addEventListener('click', dismissOutside);
@@ -795,6 +868,26 @@ export function useComposerAutocomplete({
       commit(replaceComposerTrigger(value, match, candidate.replacement, candidate.append ?? 'space'));
     },
     [candidates, commit, match, value],
+  );
+  const setStep = useCallback(
+    (step: number) => {
+      const rung = COMPOSER_REFERENCE_TIERS.find(item => item.tier === step);
+      if (!open || match === null || rung === undefined) return;
+      const typedRung =
+        match.trigger === '@'
+          ? match.referenceTier
+          : COMPOSER_REFERENCE_TIERS.find(item => item.direct === match.trigger)?.tier;
+      // A sign with no rung (`~`, `/`, `$`) has no ladder to move on, and the step already shown has nothing to change.
+      if (typedRung === undefined || typedRung === step) return;
+      const next = `${value.slice(0, match.start)}${rung.trigger}${value.slice(match.start + match.triggerText.length)}`;
+      const caret = match.caret + rung.trigger.length - match.triggerText.length;
+      // Prove the new text reads as the rung asked for before writing it: a sign that opened where `@` may not (the grammar's boundaries
+      // differ a little) would otherwise be rewritten into plain text.
+      const reread = detectComposerTrigger(next, { start: caret, end: caret });
+      if (reread?.trigger !== '@' || reread.referenceTier !== step || reread.start !== match.start) return;
+      commit({ value: next, selection: { start: caret, end: caret } });
+    },
+    [commit, match, open, value],
   );
   const handleKeyDown = useCallback(
     (event: ComposerFieldKeyEvent): boolean => {
@@ -825,7 +918,7 @@ export function useComposerAutocomplete({
   );
   const activeId = boundedActive >= 0 ? `${resolvedListboxId}-option-${boundedActive}` : undefined;
   return {
-    open,
+    open: shown,
     status: currentLoad.status,
     provider,
     match,
@@ -836,7 +929,7 @@ export function useComposerAutocomplete({
     notice: currentLoad.notice,
     error: currentLoad.error,
     listboxId: resolvedListboxId,
-    blocksRefocus: open,
+    blocksRefocus: shown,
     syncSelection: next => setSelection(pendingComposerInputSelection(next)),
     startComposition: () => setComposing(true),
     endComposition: next => {
@@ -845,8 +938,9 @@ export function useComposerAutocomplete({
     },
     handleKeyDown,
     accept,
+    setStep,
     close,
-    textareaAria: open
+    textareaAria: shown
       ? {
           'aria-autocomplete': 'list',
           'aria-controls': resolvedListboxId,

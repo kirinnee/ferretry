@@ -38,6 +38,7 @@ import {
   offerSentWords,
   offersCodesSlot,
   offersPressEnter,
+  pageAsks,
   offerWhyWords,
   offerWords,
   HIDE_OTHER_ACCOUNTS_WORDS,
@@ -118,7 +119,7 @@ const useNow = (fixed: number | undefined): number => {
 /** What the daemon saw at the target, as one short statement; `undefined` while it looks again. */
 function factsOf(
   request: InputRequest,
-): { program: string; verb: string; echo?: string; promptLine?: string } | undefined {
+): { program: string; verb: string; echo?: string; promptLine?: string; inside?: readonly string[] } | undefined {
   const seen = request.observed;
   if (seen === undefined) return undefined;
   if (seen.kind === 'terminal')
@@ -129,13 +130,13 @@ function factsOf(
       ...(seen.promptLine === '' ? {} : { promptLine: seen.promptLine }),
     };
   if (seen.kind === 'page') {
-    let host = seen.origin;
-    try {
-      host = new URL(seen.origin).host.toLowerCase();
-    } catch {
-      // The origin is shown as the daemon wrote it.
-    }
-    return { program: host, verb: 'is asking', echo: seen.secure ? 'https' : 'not https' };
+    const { sites, inside, way } = pageAsks(request, seen);
+    return {
+      program: sites.join(' and '),
+      verb: sites.length > 1 ? 'are asking' : 'is asking',
+      inside,
+      ...(way === undefined ? {} : { echo: way }),
+    };
   }
   if (seen.kind === 'secrets') return { program: 'the secret store', verb: 'takes several secrets' };
   return {
@@ -858,6 +859,8 @@ function OneInputCard({
 
   const agentName = namedAgent ?? 'The ferret';
   const blocked = sendBlock(request, now);
+  // The machine takes the value and tells its list before it answers this very Send: "no longer waiting" would read as if the value came too late.
+  const blockedWords = sending ? undefined : blocked;
   const facts = factsOf(request);
   const title = titleWords(request, agentName);
   // One code and nothing else: the card is the number pad under one line (site, account, ferret, time left).
@@ -943,7 +946,7 @@ function OneInputCard({
         >
           {facts === undefined ? (
             <p className="m-0 text-ui text-warn" data-input-observing="" role="status">
-              {blocked ?? 'Ferretry is looking at the target again'}…
+              {blockedWords ?? 'Ferretry is looking at the target again'}…
             </p>
           ) : (
             <>
@@ -959,6 +962,12 @@ function OneInputCard({
                   </span>
                 )}
               </p>
+              {/* A field in a frame of another site: whose it is stands large above, and the page around it here. */}
+              {(facts.inside ?? []).map(words => (
+                <p className="m-0 min-w-0 break-words text-ui text-fg" data-input-inside="" key={words}>
+                  {words}
+                </p>
+              ))}
               {facts.promptLine === undefined ? null : (
                 <code className="mono block min-w-0 break-words text-cell text-fg" data-input-prompt-line="">
                   {facts.promptLine}
@@ -1025,9 +1034,9 @@ function OneInputCard({
       ) : request.source !== undefined ? (
         // A paste of a secure copy has nothing to type: the owner allows it, and the daemon pastes what the request names.
         <>
-          {blocked !== undefined && facts !== undefined ? (
+          {blockedWords !== undefined && facts !== undefined ? (
             <p className="m-0 text-meta text-warn" data-input-blocked="" role="status">
-              {blocked}
+              {blockedWords}
             </p>
           ) : null}
           <SealedPasteSection
@@ -1052,9 +1061,9 @@ function OneInputCard({
         </>
       ) : (
         <>
-          {blocked !== undefined && (facts !== undefined || codeCard) ? (
+          {blockedWords !== undefined && (facts !== undefined || codeCard) ? (
             <p className="m-0 text-meta text-warn" data-input-blocked="" role="status">
-              {blocked}
+              {blockedWords}
             </p>
           ) : null}
           {asksFormFirst(request) ? <FormAsk client={client} onRefresh={onRefresh} request={request} /> : null}

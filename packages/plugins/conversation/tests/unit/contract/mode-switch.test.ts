@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import {
   AGENDA_SWITCH,
+  plainReading,
+  pressedLine,
+  pressMode,
   ModeSwitchError,
   ModeSwitchService,
   TOPICS_SWITCH,
@@ -170,5 +173,121 @@ describe('Topics on is the owner’s alone', () => {
     const { patch, call, written } = await build();
     expect((await patch(call(true, by))).status).toBe(200);
     expect(written).toEqual([true]);
+  });
+});
+
+describe('one press of the switch in the app', () => {
+  const on = { ferret: 'zoe-1', enabled: true, restartRequired: false, note: 'Work is on, from your next message on.' };
+  const reading = (enabled: boolean) => ({
+    enabled,
+    restartRequired: false,
+    note: `Work is ${enabled ? 'on' : 'off'}.`,
+  });
+  const failed = (status: number, says: string) => Object.assign(new Error(says), { status });
+  /** Presses "on" at a machine that answers the press and the look after it so; counts the looks. */
+  const press = async (write: () => unknown, read: () => unknown = () => reading(false)) => {
+    let looks = 0;
+    const pressed = await pressMode('Work', true, {
+      write: async () => write(),
+      read: async () => {
+        looks += 1;
+        return read();
+      },
+    });
+    return { ...pressed, looks };
+  };
+  const thrown = (reason: unknown) => () => {
+    throw reason;
+  };
+
+  test('a name that is said of several has its own verb, in every sentence', async () => {
+    const many = async (write: () => unknown, read: () => unknown) =>
+      (await pressMode('Passive lessons', true, { are: true, write: async () => write(), read: async () => read() }))
+        .says;
+    expect(await many(thrown(failed(403, 'no')), () => null)).toBe('Passive lessons were not switched: no');
+    expect(
+      await many(
+        () => null,
+        () => plainReading('Passive lessons', false, true),
+      ),
+    ).toBe('Passive lessons were not switched. Try again.');
+    expect(
+      await many(
+        () => null,
+        () => plainReading('Passive lessons', true, true),
+      ),
+    ).toBe('Passive lessons are on.');
+    expect(
+      await many(
+        () => null,
+        () => null,
+      ),
+    ).toBe('It is not sure whether Passive lessons were switched. Look again before you press it.');
+    expect(plainReading('Pack mode', false).note).toBe('Pack mode is off.');
+  });
+
+  test('the line on the page goes on after the ferret’s name', () => {
+    expect(pressedLine({ kind: 'switched', enabled: true, says: 'Work is on.' })).toEqual({
+      kind: 'answer',
+      says: ': Work is on.',
+    });
+    expect(pressedLine({ kind: 'refused', says: 'Work was not switched.' })).toEqual({
+      kind: 'refused',
+      says: '’s Work was not switched.',
+    });
+    expect(pressedLine({ kind: 'unsure', says: 'It is not sure.' })).toEqual({
+      kind: 'refused',
+      says: ': It is not sure.',
+    });
+  });
+
+  test('an answer it can read is said in the daemon’s words, with no second look', async () => {
+    expect(await press(() => on)).toEqual({ kind: 'switched', enabled: true, says: on.note, looks: 0 });
+  });
+
+  test('a refusal says why, and nothing is asked again: it changed nothing', async () => {
+    expect(await press(thrown(failed(403, 'only a person may switch this')))).toEqual({
+      kind: 'refused',
+      says: 'Work was not switched: only a person may switch this',
+      looks: 0,
+    });
+  });
+
+  test.each([
+    ['an answer it cannot read', () => ({ enabled: 'perhaps' })],
+    ['an answer that never came', thrown(new Error('socket closed'))],
+    ['a daemon that failed after it wrote', thrown(failed(500, 'the daemon failed'))],
+    ['a call that got no answer (status 0)', thrown(failed(0, 'HTTP 0'))],
+  ])('after %s it looks again, and a switch that IS on is said to be on', async (_name, write) => {
+    expect(await press(write, () => reading(true))).toEqual({
+      kind: 'switched',
+      enabled: true,
+      says: 'Work is on.',
+      looks: 1,
+    });
+  });
+
+  test('a switch that still stands as before was not switched; the daemon’s own reason is said when it gave one', async () => {
+    expect(await press(() => ({ enabled: 'perhaps' }))).toMatchObject({
+      kind: 'refused',
+      enabled: false,
+      says: 'Work was not switched. Try again.',
+    });
+    expect(await press(thrown(failed(503, 'the disk is full')))).toMatchObject({
+      kind: 'refused',
+      enabled: false,
+      says: 'Work was not switched: the disk is full',
+    });
+  });
+
+  test.each([
+    ['fails', thrown(new Error('socket closed'))],
+    ['cannot be read either', () => ({ mode: 7 })],
+  ])('when the second look %s it says that it is not sure, and claims no state', async (_name, read) => {
+    expect(await press(() => ({ enabled: 'perhaps' }), read)).toEqual({
+      kind: 'unsure',
+      says: 'It is not sure whether Work was switched. Look again before you press it.',
+      looks: 1,
+    });
   });
 });

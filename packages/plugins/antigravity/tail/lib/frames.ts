@@ -1,4 +1,3 @@
-import { MAX_TOOL_PAYLOAD } from '@ferretry/plugin-acp/contract';
 import type { Instant } from '@ferretry/std';
 import { z } from 'zod';
 import type { AgyEvent } from './events.ts';
@@ -120,11 +119,10 @@ const PromptResult = z.looseObject({
     .optional(),
 });
 
-/** A tool's output as one bounded string. */
+/** A tool's output as one text, whole: whoever keeps the record shortens it. */
 function payload(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
-  const text = typeof value === 'string' ? value : (JSON.stringify(value) ?? '');
-  return text.length <= MAX_TOOL_PAYLOAD ? text : `${text.slice(0, MAX_TOOL_PAYLOAD)}…[truncated]`;
+  return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
 /** The message in progress, ended: the event that says so, and the state without it. */
@@ -219,7 +217,12 @@ function endPrompt(state: FrameState, key: string, result: unknown, failed: bool
   // Whatever was still waiting on a person is over with the turn.
   const waiting = finished.state.asks;
   const answered = waiting.map(
-    (raw, index): AgyEvent => ({ t: 'answered', askId: askKey(state.run, raw), open: waiting.length - 1 - index, at }),
+    (raw, index): AgyEvent => ({
+      t: 'answered',
+      askId: askKey(state.run, raw),
+      open: waiting.length - 1 - index,
+      at,
+    }),
   );
   const usage = parsed.success ? parsed.data.usage : undefined;
   return {

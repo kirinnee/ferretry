@@ -8,6 +8,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ensureDom, installManualClock, interact, type ManualClock, type Mounted } from '@ferretry/app/testing';
 import { flushKept, KEPT_STORAGE_KEY, putKept } from '../../../../app/hooks/use-kept.ts';
 import { type FormField, keepForm } from '../../../../app/lib/form-values.ts';
+import type { AgendaRound } from '../../../../app/lib/agenda-round.ts';
+import { pickedReply, pickField } from '../../../../app/lib/pick-form.ts';
+import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { TOO_OLD } from '../../../../app/lib/ask-answers.ts';
 import { click, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
@@ -70,10 +73,28 @@ const choiceRound = (rounds: readonly unknown[] = []) => {
   const read = formRound({ rounds });
   return { ...read, action, agenda: { ...read.agenda, rounds: [...rounds, { action }] } };
 };
+/** Four answers of a ferret's own: one question to pick from. */
+const fourRound = (over: Record<string, unknown> = {}) => {
+  const action = {
+    type: 'choice',
+    options: [
+      { id: 'moss', label: 'Moss', detail: 'it needs shade.' },
+      { id: 'plum', label: 'Plum' },
+      { id: 'reed', label: 'Reed' },
+      { id: 'sand', label: 'Sand' },
+    ],
+    recommended: 'moss',
+    why: 'the wall is dark.',
+  };
+  const read = formRound();
+  return { ...read, action, agenda: { ...read.agenda, rounds: [{ action, after: 'I paint it.' }] }, ...over };
+};
 const EARLIER = { action: { type: 'form', fields: FIELDS } };
 
 const open = async (read: unknown, table = tableOf(askWorld())) => {
   await close();
+  // No press led here a moment ago: the box would take no Send for half a second.
+  answeredNotice.clear();
   table.world.daemon.asks.A1 = full(1, { from: FERRET, type: 'agenda', title: 'The new bed' });
   table.world.daemon.agendas.A1 = read;
   const opened = await openWithBox(table);
@@ -178,6 +199,65 @@ describe('one send takes everything', () => {
     expect(opened.posts().map(each => each.body)).toEqual([
       { etag: 'etag-1', reply: { type: 'form', values: { region: 'South' } } },
     ]);
+  });
+});
+
+describe('more than three answers are a form', () => {
+  it('one question to pick from; nothing is sent by a pick; the arrow sends the picked answer, with the words', async () => {
+    const { root, box, posts, type, send } = await open(fourRound());
+    expect(root.querySelectorAll('[data-answer], [data-form-send], [data-form-hint]')).toHaveLength(0);
+    const field = root.querySelector('[data-form-field="pick"]') as HTMLElement;
+    for (const said of ['Moss', 'it needs shade.', 'Plum', 'Reed', 'Sand']) expect(field.textContent).toContain(said);
+    expect(root.textContent).toContain('the wall is dark.');
+    expect(root.querySelector('[data-now-part="after"]')?.textContent).toContain('I paint it.');
+    expect(box.props.fields).toBe('empty');
+    expect(send).toThrow('Write your answer first.');
+    await pick(root, 'Reed');
+    expect(posts()).toHaveLength(0);
+    expect(box.props.fields).toBe('filled');
+    await type('But only the gate.');
+    await interact(send);
+    await spin();
+    expect(posts().map(each => each.body)).toEqual([
+      { etag: 'etag-1', reply: { type: 'choice', choice: 'reed', text: 'But only the gate.' } },
+    ]);
+    expect(stored()).not.toContain('Reed');
+  });
+
+  it('words alone are words, and without a message box the form has its own Send', async () => {
+    const one = await open(fourRound());
+    await one.type('None of them.');
+    await interact(one.send);
+    await spin();
+    expect(one.posts().map(each => each.body)).toEqual([
+      { etag: 'etag-1', reply: { type: 'words', text: 'None of them.' } },
+    ]);
+    await close();
+    const table = tableOf(askWorld());
+    table.world.daemon.asks.A1 = full(1, { from: FERRET, type: 'agenda' });
+    table.world.daemon.agendas.A1 = fourRound();
+    const opened = await openWithBox(table, false);
+    page = opened;
+    await pick(opened.root, 'Sand');
+    await click(opened.root, '[data-form-send]');
+    expect(opened.posts().map(each => each.body)).toEqual([
+      { etag: 'etag-1', reply: { type: 'choice', choice: 'sand' } },
+    ]);
+  });
+
+  it('three stay buttons; so do four that allow something, have a word to type, or have one name twice', () => {
+    const own = { raisedBy: 'agent' };
+    const read = (over: Record<string, unknown> = {}) => fourRound(over) as unknown as AgendaRound;
+    const cut = (options: readonly unknown[]) => read({ action: { type: 'choice', options } });
+    const { options } = fourRound().action;
+    expect(pickField(own, read())?.options).toHaveLength(4);
+    expect(pickField(own, cut(options.slice(0, 3)))).toBeUndefined();
+    expect(pickField(own, cut([...options, { id: 'moss-2', label: 'Moss' }]))).toBeUndefined();
+    expect(pickField(own, read({ request: { yes: ['moss'] } }))).toBeUndefined();
+    expect(pickField({ raisedBy: 'daemon', raiser: 'board' }, read())).toBeUndefined();
+    expect(pickField(own, undefined)).toBeUndefined();
+    expect(pickedReply(read(), { type: 'form', values: {} })).toBeUndefined();
+    expect(pickedReply(read(), { type: 'got-it' })).toEqual({ type: 'got-it' });
   });
 });
 

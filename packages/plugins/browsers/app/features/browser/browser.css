@@ -347,6 +347,16 @@
   }
 }
 
+/* A cover that is seen only when it stands for more than a moment. Where motion is stilled it is there at once. */
+.fy-remote-browser-late {
+  animation: fy-remote-browser-late 1ms 300ms backwards;
+}
+@keyframes fy-remote-browser-late {
+  from {
+    opacity: 0;
+  }
+}
+
 /* A page the agent opened where the owner was not looking: a dot and two words on the ferret's row. */
 .fy-browser-opened-mark {
   display: inline-flex;

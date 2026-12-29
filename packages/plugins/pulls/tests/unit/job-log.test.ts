@@ -478,9 +478,10 @@ describe('GET …/jobs/:jobId/log', () => {
     status = 403;
     const denied = await host.request('GET', path(55), { as: owner() });
     expect([denied.status, denied.json<{ code?: string }>().code]).toEqual([502, PULLS_CODES.denied]);
-    // Which permission is missing, for which repository, and where it is given.
-    for (const words of ['“repo” permission', 'octo/hello', 'Settings › GitHub accounts'])
+    // Which permission is missing, for which repository, and that signing in again is not the cure.
+    for (const words of ['“repo” permission', 'octo/hello', 'Connecting the account again changes nothing'])
       expect(denied.body).toContain(words);
+    expect(denied.body).not.toContain('Connect the account again');
     status = 500;
     expect((await host.request('GET', path(55), { as: owner() })).status).toBe(502);
   });

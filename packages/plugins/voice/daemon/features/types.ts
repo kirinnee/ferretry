@@ -6,6 +6,7 @@ import type { OutboundProviderAuthorizer } from '../adapters/outbound-provider-a
 import type { VoiceHost } from '../adapters/voice-host-client.ts';
 import type { SpeakerEmbedder } from '../../contract/speaker.ts';
 import type { SpeechEngine } from '../lib/engine/engine.ts';
+import type { Stay } from '../lib/engine/stay.ts';
 import type { SpeakerEmbedding } from '../lib/speaker/embedder.ts';
 import type { NativeParts } from '../lib/native/catalog.ts';
 import type { routeReplyVoice } from '../lib/reply/router.ts';
@@ -37,6 +38,8 @@ interface LateBindings {
   /** The voice host and what it shares with every engine (the `host` feature). */
   host?: VoiceHost;
   proofs?: FileProofs;
+  /** How long an engine stays in memory once nobody uses it (the `host` feature). */
+  stay?: Stay;
   /** The native engines' thread budget, platform and target (the `host` feature). */
   native?: NativeParts;
   /** The speech engine (the `engine` feature). */

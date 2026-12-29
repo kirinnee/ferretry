@@ -256,7 +256,13 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
       const target = event.target as HTMLElement | null;
       // Typing in a field moves a caret, not the scroller.
       if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable === true) return;
-      if (TRANSCRIPT_SCROLL_KEYS.has(event.key)) mark();
+      // Enter on something in the chat is a press like a finger's: where it leads, the reader went.
+      const isPress = event.key === 'Enter' && target !== null && element.contains(target);
+      if (isPress || TRANSCRIPT_SCROLL_KEYS.has(event.key)) mark();
+    };
+    // A screen reader and a voice press by a click alone, with no finger and no key before it: where it leads, the reader went too.
+    const click = (event: Event): void => {
+      if (event.target instanceof Node && element.contains(event.target)) mark();
     };
     const passive = { passive: true } as const;
     const capture = { passive: true, capture: true } as const;
@@ -268,11 +274,13 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
     for (const type of presses) view.addEventListener(type, down, capture);
     for (const type of moves) element.addEventListener(type, mark, passive);
     for (const type of releases) view.addEventListener(type, up, passive);
+    view.addEventListener('click', click, capture);
     view.addEventListener('keydown', key, passive);
     return () => {
       for (const type of presses) view.removeEventListener(type, down, true);
       for (const type of moves) element.removeEventListener(type, mark);
       for (const type of releases) view.removeEventListener(type, up);
+      view.removeEventListener('click', click, true);
       view.removeEventListener('keydown', key);
       if (repinTimer.current !== null) clearTimeout(repinTimer.current);
       repinTimer.current = null;

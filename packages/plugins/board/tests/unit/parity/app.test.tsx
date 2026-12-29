@@ -165,6 +165,7 @@ describe('the app half the shell builds', () => {
       'item-work',
       'topic-health',
       'topic-tasks',
+      'who-has-it',
     ]);
     expect(manifest.ui?.panels?.find(entry => entry.id === 'cards-of-ferret')).toMatchObject({ slot: 'ferret.side' });
     const root = await draw<PanelProps>(
@@ -210,10 +211,7 @@ describe('the app half the shell builds', () => {
       );
       root.querySelector<HTMLElement>('[role="switch"]')?.click();
       await settleUntil(
-        () =>
-          root.textContent?.includes(
-            'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
-          ) === true,
+        () => root.textContent?.includes('Not in effect yet: something in this file waits for your OK.') === true,
         () => `the change is said to be held; drew: ${root.textContent ?? ''}`,
         interact,
       );

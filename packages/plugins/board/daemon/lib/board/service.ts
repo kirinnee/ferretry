@@ -46,6 +46,7 @@ import {
   newTask,
   requireLocalTask,
   requireStanding,
+  withEvent,
 } from './task-actions.ts';
 import { doneSignalled, RecordedDones } from '../work/recorded-done.ts';
 import { doneWithWords } from '../work/answer-rules.ts';
@@ -59,7 +60,7 @@ import { type FollowUps, heldThenFollowed, leftOrRun } from './section-followups
 import { deriveView, gatherDerivation, neighbourhoodOf, type SweepScope } from './derive.ts';
 import { gateAfterReconcile, readMergeGate, type GateReads, type StackReconciler } from './merge-gate.ts';
 import { BoardError, BoardUnavailableError } from './errors.ts';
-import { BoardIndex, taskCategory } from './graph.ts';
+import { BoardIndex, restCategory, taskCategory } from './graph.ts';
 import { ancestorsOf } from './lineage.ts';
 import { requireLicence } from './licence.ts';
 import { decideAskedBy } from './origin.ts';
@@ -142,6 +143,10 @@ export interface BoardServiceDependencies {
   readonly unseen?: (task: Task) => Promise<boolean>;
   /** Told of a Discovery that is done, after every write of it (`AnswerService.judgeAgain`). Never rejects. */
   readonly answered?: (task: Task) => Promise<unknown>;
+  /** Told of a dropped task, after every write of it: what still asks for a yes to it is taken back (`DroppedAsks`). Never rejects. */
+  readonly dropped?: (task: Task) => Promise<unknown>;
+  /** Told of a dropped task a person brought back, once: what waited for a yes is asked again, and its ferret hears it. Never rejects. */
+  readonly broughtBack?: (task: Task) => Promise<unknown>;
   /** Which tasks have a round run now (`round-runs.ts`), so the views read them under Doing. Absent: none is known. */
   readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
   readonly changes: BoardChangeSink;
@@ -423,7 +428,7 @@ export class BoardService {
             }
             await refuseArchived(this.ports.archived, current.projectId);
             const context = await this.context(current, caller);
-            const lead = returnLead(current, taskCategory(current), fresh, this.schedulerOwns());
+            const lead = returnLead(current, restCategory(current), fresh, this.schedulerOwns());
             if (lead !== plan.lead) return { task: null, result: null };
             const task = requireValidTask(returnTask(current, plan.lead, plan.from, context));
             return { task, result: task };
@@ -656,6 +661,35 @@ export class BoardService {
     });
   }
 
+  /**
+   * The ferret that owns the task was seen working on it (`work/work-begins.ts`): it is on it from now. `still` is asked of the task this write holds, so a hand
+   * that was faster wins and nothing is written.
+   */
+  async beginWork(id: TaskId, ferret: string, still: (task: Task) => boolean): Promise<void> {
+    await this.byItself(id, current => {
+      if (!still(current)) return null;
+      const context = { now: this.ports.clock.now(), actor: { kind: 'daemon' } as const };
+      const assigned = withEvent(current, { type: 'assigned', from: current.assignee, to: ferret }, context);
+      return { ...assigned, assignee: ferret };
+    });
+  }
+
+  /** One act of the Board itself on one task: `next` gets the task this write holds; `null` writes nothing. */
+  async byItself(id: TaskId, next: (task: Task) => Task | null): Promise<void> {
+    const written = await this.write<Task | null>(
+      id,
+      async current => {
+        const stepped = current === undefined ? null : next(current);
+        if (stepped === null) return { task: null, result: null };
+        const task = requireValidTask(stepped);
+        return { task, result: task };
+      },
+      undefined,
+      { archived: 'maintain' },
+    );
+    if (written !== null) await this.afterWrite({ kind: 'daemon' }, written, [written.projectId]);
+  }
+
   private async focusOn(task: Task, session: string): Promise<Task> {
     if (!(await this.ports.focus.setFocus(session, { id: task.id }, task.title, { anchor: true }).catch(() => false))) {
       this.ports.diagnostics.warn(`could not focus ${session} on ${formatTaskRef(task)}`);
@@ -731,7 +765,9 @@ export class BoardService {
     // An assign is judged inside the write: a helper that is the task's assignee may hand it down (`decide`).
     // A drop and an assign are judged inside the write (`decide`): a helper that leads a subtree may plan it.
     // A holder-only action is judged in the write against the task's current holder (`decide`).
-    if (!subFerretMay(request) && !holderOnly(request) && request.action !== 'assign' && request.action !== 'drop') {
+    // A bring back is a person's: no lead can do it for a helper either, so the refusal names the owner (`decide`).
+    const judged = request.action === 'assign' || request.action === 'drop' || request.action === 'bring-back';
+    if (!subFerretMay(request) && !holderOnly(request) && !judged) {
       await this.refuseSubFerret(caller, subFerretDoing(request));
     }
     if (request.action === 'focus' && caller.kind !== 'ferret') {
@@ -784,6 +820,7 @@ export class BoardService {
     }
     if (outcome.task !== null) {
       await this.afterWrite(caller, outcome.task, [...new Set([task.projectId, outcome.task.projectId])]);
+      if (request.action === 'bring-back') await this.ports.broughtBack?.(outcome.task);
     }
     return await this.view(id);
   }
@@ -994,7 +1031,8 @@ export class BoardService {
       task,
       caller,
       request.action === 'assign' ? request.assignee : undefined,
-      namedByAction(request),
+      // Its waits may lead through tasks that are over: the whole way is read, or a loop would go unseen.
+      request.action === 'bring-back' ? [task.id] : namedByAction(request),
       readsOpenBoard(request),
     );
     const plans = request.action === 'drop' || (request.action === 'assign' && context.handsDown !== true);
@@ -1034,6 +1072,7 @@ export class BoardService {
         claimedFrom !== undefined &&
         request.action !== 'claim' &&
         request.action !== 'assign' &&
+        request.action !== 'bring-back' &&
         error instanceof BoardError &&
         error.code === 'forbidden'
       ) {
@@ -1279,6 +1318,7 @@ export class BoardService {
     await this.recorded.settled(task);
     // A Discovery that ended (by its answer, a plain done or a move) may say that the tiny task it was made for is not tiny.
     if (task.work.kind === 'find-out' && task.work.stage === 'done') await this.ports.answered?.(task);
+    if (task.dropped !== null) await this.ports.dropped?.(task);
   }
 
   /**

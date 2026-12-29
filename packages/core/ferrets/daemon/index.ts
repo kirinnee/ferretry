@@ -416,7 +416,11 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   sessionStore.onRetained(async ids => {
     for (const id of ids) await revive(id as unknown as FerretId);
   });
-  const { resolve: addressOf, reviveForWrite } = archivedAccess({
+  const {
+    resolve: addressOf,
+    refuseUnknown,
+    reviveForWrite,
+  } = archivedAccess({
     registry,
     archive: { addressed: reference => sessionStore.archivedAddressed(reference) },
     retain: async ferret => await sessionStore.retainSession(ferret as unknown as SessionId),
@@ -532,6 +536,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     storage: sessionStore,
     clock: { now: () => kernel.clock.now() },
     sleep: async delay => await kernel.clock.sleep(delay),
+    modelPickedAt: ferret => late.modelPickedAt?.(ferret),
     // The requested label and parent: lineage uses them only for a ferret with no session document yet.
     fleet: () =>
       registry.list().map(ferret => {
@@ -846,7 +851,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     },
     // A harness's `login-ended` dialog, passed to the kind that holds the login (`LoginKind.hintEnded`): Logins reads its file
     // soon and only that read decides. Nothing awaited, nothing quoted; a kind with no entry ignores it.
-    untyped: fields => log.warn('a first turn did not get into its pane', fields),
+    untyped: fields => log.warn('a turn did not get into the pane opened for it', fields),
     owedFirst: (ferret, outcome) => logOwedFirstTask(log, ferret, outcome),
     loginHint: login => {
       const kind = loginKindOf(login);
@@ -1120,7 +1125,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     }
     if (resolution.kind === 'ambiguous')
       throw new ApiError(409, ambiguousAgentAddressMessage(resolution.name, resolution.candidates), 'ambiguous_name');
-    throw new ApiError(404, `no ferret ${raw}`, 'not-found');
+    return refuseUnknown(raw);
   };
 
   /**

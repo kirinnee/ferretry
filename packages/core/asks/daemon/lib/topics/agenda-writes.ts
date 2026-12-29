@@ -34,19 +34,26 @@ import {
   checkRaiseAuthority,
   digestOf,
   etagOf,
+  hungThingOf,
   isOwner,
   nextThread,
+  notYourRequest,
+  ONE_TAB_EACH,
+  REQUEST_WAITING,
+  requestMark,
   requireOwnerOrRaiser,
   roundProblem,
   type StoredRequest,
   threadProblem,
+  whichRequest,
 } from '../../../contract/v2/index.ts';
+import { planWaitingRequests } from '../hung/statements.ts';
 import { nearItem, nearSentence } from '../near.ts';
 import { askedAgain, changedAnything, stillTrueProblem, unchangedFields } from '../unchanged.ts';
 import { itemTopicRequestId } from './item.ts';
 import { idText } from '../store/rows.ts';
 import { type ObjectDb, type ObjectWrite, planObject, wordingOfObject } from './statements.ts';
-import { numberOf, whoOf, type StoredAgenda } from './service-parts.ts';
+import { type CreateOptions, numberOf, whoOf, type StoredAgenda } from './service-parts.ts';
 import { topicRowOf, fitsOrRefuse, requestOfStored, objectOf, createdOf, replacedOf } from './write-parts.ts';
 import { createTopic, nearOpen, replaceTopic } from './topic-writes.ts';
 import { asksTheOwner, lastAnswered, turnAfter, waitsForThem } from './new-need.ts';
@@ -72,7 +79,13 @@ export async function createAgenda(
   /** Who waits on it, when that is not the writer (a daemon part raising for a ferret). */
   waiter?: string,
   /** `plugin`: the writer is a plugin acting as itself on a topic that is somebody else's (the board asking its question on the topic a task belongs to). */
-  options: { readonly plugin?: boolean; readonly near?: boolean; readonly tabs?: AgendaRaise['tabs'] } = {},
+  options: {
+    readonly plugin?: boolean;
+    readonly near?: boolean;
+    readonly tabs?: AgendaRaise['tabs'];
+    readonly offer?: CreateOptions['offer'];
+    readonly about?: CreateOptions['about'];
+  } = {},
 ): Promise<{ readonly id: AskId; readonly etag: string }> {
   const parsed = AgendaCreateSchema.parse(input);
   const { requestId } = RequestMetaSchema.parse(meta);
@@ -139,6 +152,8 @@ export async function createAgenda(
     {
       wake: topic?.kind === 'topic' ? topic.id : undefined,
       raiseKey,
+      offer: options.offer,
+      about: options.about,
       ...(near
         ? {
             near: {
@@ -176,6 +191,8 @@ export async function raiseAgenda(
   meta: RaiseMeta,
   /** The service's own `createAgenda`: the one door, so a case that wraps it sees this raise too. */
   create: CreateAgenda = (...args) => createAgenda(ctx, ...args),
+  /** The ferret whose work it is about: its chat has it, and its own open item holds it when that shows what it is the yes to. */
+  ferret?: string,
 ): Promise<AskId> {
   const parsed = RaiseMetaSchema.parse(meta);
   const key = parsed.raiseKey;
@@ -187,6 +204,8 @@ export async function raiseAgenda(
   const known = await found();
   if (known !== undefined) return known;
   const { tabs, ...agenda } = AgendaRaiseSchema.parse(input);
+  // Only the yes to a thing can stand on an item: its raise key says to what.
+  const thing = ferret === undefined ? undefined : hungThingOf({ raiser: caller, raiseKey: key });
   try {
     return (
       await create(
@@ -195,7 +214,13 @@ export async function raiseAgenda(
         { requestId: parsed.requestId, ...(parsed.by === undefined ? {} : { by: parsed.by }) },
         key,
         undefined,
-        { plugin: true, tabs },
+        {
+          plugin: true,
+          tabs,
+          about: ferret,
+          offer:
+            thing === undefined || ferret === undefined ? undefined : { ferret, kind: thing.kind, thing: thing.thing },
+        },
       )
     ).id;
   } catch (error) {
@@ -500,12 +525,64 @@ async function pageTitlesOf(ctx: TopicsContext, topic: number): Promise<Readonly
   return Object.fromEntries(tabs.map(tab => [tab.id, tab.title]));
 }
 
+/** The item with the number of the Request that waits wherever its ferret wrote `waiting`. */
+async function withRequestNumbers(ctx: TopicsContext, by: string, item: ItemDocument): Promise<ItemDocument> {
+  if (
+    item.tabs === NOT_NEEDED ||
+    !item.tabs.some(tab => 'from-request' in tab && tab['from-request'] === REQUEST_WAITING)
+  )
+    return item;
+  const waiting = (await ctx.deps.store.rows<{ id: number }>(planWaitingRequests(by))).map(row => idText(row.id));
+  const [only] = waiting;
+  if (only === undefined || waiting.length > 1) throw new AskRefusedError(whichRequest(waiting), 'invalid');
+  return {
+    ...item,
+    tabs: item.tabs.map(tab =>
+      'from-request' in tab && tab['from-request'] === REQUEST_WAITING ? { ...tab, 'from-request': only } : tab,
+    ),
+  };
+}
+
+/**
+ * Whether an item of `by` may show each Request it names: it must BE one (the program says so, `requestMark`), and wait for this ferret or for one it started.
+ * One sentence for all that may not, so nobody learns here whether another ferret's exists. What an item shows already it goes on showing.
+ */
+async function requireShownRequests(
+  ctx: TopicsContext,
+  by: string,
+  item: ItemDocument,
+  shownBefore: readonly string[],
+): Promise<void> {
+  for (const tab of item.tabs === NOT_NEEDED ? [] : item.tabs) {
+    if (!('from-request' in tab) || shownBefore.includes(tab['from-request'])) continue;
+    const ref = tab['from-request'];
+    const row = await ctx.deps.store.ask(numberOf(ref));
+    const mark =
+      row === undefined
+        ? undefined
+        : requestMark({ type: row.kind, raisedBy: row.raised_by, raiser: row.raiser, raiseKey: row.raise_key });
+    const ferret = row?.from_ferret ?? (row?.about_kind === 'ferret' ? row.about_ref : null);
+    const mine =
+      isOwner(by) ||
+      (ferret !== null && ferret !== undefined && (ferret === by || (await ctx.deps.isLeadOf?.(by, ferret)) === true));
+    if (mark === undefined || !mine) throw new AskRefusedError(notYourRequest(ref), 'invalid');
+  }
+}
+
 /** The projection of an item, or the sentence that refuses it: every page of its topic it shows must be one the topic has (an item on none shows none: the shape refuses it), and the plain version must fit. */
 export async function projectedOf(
   ctx: TopicsContext,
-  item: ItemDocument,
+  written: ItemDocument,
   topic: AskId | undefined,
+  by: string,
+  shownBefore: readonly string[] = [],
 ): Promise<Projection> {
+  const item = await withRequestNumbers(ctx, by, written);
+  // Once more behind the numbers: `waiting` and `A12` can be the same one.
+  const shows =
+    item.tabs === NOT_NEEDED ? [] : item.tabs.flatMap(tab => ('from-request' in tab ? [tab['from-request']] : []));
+  if (new Set(shows).size !== shows.length) throw new AskRefusedError(ONE_TAB_EACH, 'invalid');
+  await requireShownRequests(ctx, by, item, shownBefore);
   const titles = topic === undefined ? {} : await pageTitlesOf(ctx, numberOf(topic));
   for (const tab of item.tabs === NOT_NEEDED ? [] : item.tabs)
     if ('from-topic' in tab && titles[tab['from-topic']] === undefined)

@@ -1,5 +1,7 @@
 /** The `shells` Settings tab: nix on this machine, the shells and their build state, and adding one on the owner's yes. */
 
+import { daemonOfClient } from '@ferretry/app';
+import { WaitsForYourOk } from '@ferretry/app/ui';
 import { ConfigChanged } from '@ferretry/kernel/contract';
 import type { PluginClient, SettingsProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -14,6 +16,7 @@ import {
   EMPTY_DRAFT,
   heldAddWords,
   heldRelockWords,
+  makingWords,
   shellLine,
   shellOfPath,
 } from '../lib/shells-model.ts';
@@ -192,6 +195,15 @@ function ShellsTab({
                   </span>
                   {/* The whole line: it wraps, it is never cut by an ellipsis. */}
                   <span className="break-words text-meta leading-tight text-muted">{shellLine(shell)}</span>
+                  {makingWords(shell) === undefined ? null : (
+                    <span
+                      className="break-words text-meta leading-tight text-warn"
+                      data-shell-making={shell.name}
+                      role="status"
+                    >
+                      {makingWords(shell)}
+                    </span>
+                  )}
                   {shell.description === undefined ? null : (
                     <span className="break-words text-meta leading-tight text-muted">{shell.description}</span>
                   )}
@@ -337,6 +349,10 @@ function ShellsTab({
           {note.text}
         </p>
       )}
+      {/* One line per shell whose file the machine holds: it stands whatever the page's own note says, and after a reload. */}
+      {list?.map(shell => (
+        <WaitsForYourOk key={shell.name} daemon={daemonOfClient(live)} file={`shells/${shell.name}.yaml`} />
+      ))}
     </section>
   );
 }

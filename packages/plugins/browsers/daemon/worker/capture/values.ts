@@ -3,6 +3,8 @@ export class CaptureValues {
   private readonly values = new Set<string>();
   private readonly observed = new Set<string>();
   private readonly native = new Map<string, string>();
+  /** The last values of fields whose document went, each once. */
+  private readonly outlived = new Set<string>();
   private readonly durable = new Set<string>();
   private bytes = 0;
   private failed = false;
@@ -19,12 +21,20 @@ export class CaptureValues {
   /** One last nonempty value per native field, never a history of typing prefixes. */
   observe(key: string, value: string): void {
     if (!value || this.native.get(key) === value) return;
-    if (!this.native.has(key) && this.native.size >= 4096) {
+    if (!this.native.has(key) && this.native.size + this.outlived.size >= 4096) {
       this.failed = true;
       throw new Error('browser native capture masks are full; restart this browser');
     }
     this.native.set(key, value);
     this.refresh();
+  }
+
+  /** The document of this field went: its place is free, its last value stays masked. */
+  outlive(key: string): void {
+    const value = this.native.get(key);
+    if (value === undefined) return;
+    this.outlived.add(value);
+    this.native.delete(key);
   }
 
   private variants(value: string): Set<string> {
@@ -51,7 +61,7 @@ export class CaptureValues {
     this.values.clear();
     this.bytes = 0;
     const variants = new Set(this.durable);
-    for (const value of this.native.values())
+    for (const value of [...this.native.values(), ...this.outlived])
       if (value.length >= 6) for (const variant of this.variants(value)) variants.add(variant);
     for (const variant of variants) {
       if (!variant || this.values.has(variant)) continue;

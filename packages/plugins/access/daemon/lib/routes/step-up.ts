@@ -36,14 +36,23 @@ import {
   STEP_UP_ACTS,
   StepUpAssertionSchema,
   StepUpGrantedSchema,
+  type StepUpOptionsRequest,
   StepUpOptionsRequestSchema,
   StepUpOptionsSchema,
   type StepUpRefusal,
+  stepUpKeepsProof,
   stepUpRefusalCode,
+  stepUpSkippableAtMachine,
   UnlockGrantedSchema,
 } from '../wire.ts';
-import { PasskeyFailureReportSchema, type PasskeyFailureReport, servedAddressWords } from '../../../contract/index.ts';
+import {
+  PasskeyFailureReportSchema,
+  type PasskeyFailureReport,
+  servedAddressWords,
+  type StepUpOptions,
+} from '../../../contract/index.ts';
 import type { StepUpCaller, StepUpOutcome, StepUpService } from '../step-up/index.ts';
+import type { SpentProofStepUpAct } from '../step-up/registry.ts';
 
 /** The staged subjects every-caller acts bind to (Gate's stage id schemas). */
 type TwoFactorStageId = `st_${string}`;
@@ -103,6 +112,7 @@ const REFUSALS: Readonly<Record<StepUpRefusal, { readonly status: number; readon
     message: 'only the owner at the machine can re-open a passkey window; run `fy passkey window <device>` there',
   },
   'unknown-device': { status: 404, message: 'no paired device has that id; `fy pair` lists none, so pair it first' },
+  'no-minute': { status: 403, message: 'no passkey of this device stood in the last minute, so the passkey is asked' },
 };
 
 const refusal = (reason: StepUpRefusal): ApiResponse => {
@@ -144,6 +154,7 @@ const EXPECTED_REFUSALS: ReadonlySet<StepUpRefusal> = new Set([
   'registration-closed',
   'rotation-required',
   'not-a-device',
+  'no-minute',
 ]);
 
 /** Whether a refusal is the machine working as designed rather than something to look at. */
@@ -214,6 +225,94 @@ export function stepUpRoutes(
     });
     return refusal(outcome.refusal);
   };
+  const refusedWith = (response: ApiResponse): Staged => ({ kind: 'refused', response });
+  /**
+   * What an act's staged thing is, for THIS device: found once, here, for the options route and the minute's yes alike, so a
+   * challenge and the minute never disagree on what an act is bound to. The act and what it is bound to travel together.
+   */
+  type Staged =
+    | { readonly kind: 'refused'; readonly response: ApiResponse }
+    | { readonly kind: 'bound'; readonly act: SpentProofStepUpAct; readonly bound: string }
+    | {
+        readonly kind: 'stored';
+        readonly act: typeof STEP_UP_ACTS.approveSignInRule;
+        readonly stage: SignInRuleStageId;
+        readonly challenge: Uint8Array;
+      }
+    | {
+        readonly kind: 'plain';
+        readonly act: MachineSkippableStepUpAct | undefined;
+        readonly subject: string | undefined;
+      };
+  const stagedFor = (context: RouteContext, body: StepUpOptionsRequest): Staged => {
+    // Saving a 2FA seed binds its challenge, and so its proof, to the ONE staged save it names (its account and stage):
+    // no proof stamped for the act is ever minted unbound, and only that stage's commit can spend it.
+    if (body.act === STEP_UP_ACTS.addTwoFactorKey) {
+      const bound = body.subject === undefined ? undefined : seeds?.boundSubjectOf(body.subject as TwoFactorStageId);
+      if (bound === undefined)
+        return refusedWith(
+          errorResponse(
+            404,
+            'that 2FA key is not waiting to be saved: it was saved, dropped or timed out; stage it again',
+            STAGE_REFUSALS.twoFactor.code,
+          ),
+        );
+      return { kind: 'bound', act: body.act, bound };
+    }
+    // Making a paste rule, or letting rules use programs in your own profile, binds its challenge, and so its proof,
+    // to the ONE staged change it names, of that kind, waiting for THIS device (secrev-1334 L1): only that stage's
+    // commit can spend it, and another paired device that learns a `prs_` id gets no challenge for it.
+    if (body.act === STEP_UP_ACTS.approvePasteRule || body.act === STEP_UP_ACTS.allowProfileTargets) {
+      const deviceId = sessionDevice(context)?.deviceId;
+      const bound =
+        body.subject === undefined || deviceId === undefined
+          ? undefined
+          : pasteRules?.boundSubjectOf(
+              body.subject as PasteRuleStageId,
+              body.act === STEP_UP_ACTS.approvePasteRule ? 'rule' : 'profile-targets',
+              deviceId,
+            );
+      if (bound === undefined)
+        return refusedWith(errorResponse(404, STAGE_REFUSALS.pasteRule.words, STAGE_REFUSALS.pasteRule.code));
+      return { kind: 'bound', act: body.act, bound };
+    }
+    // Approving a standing sign-in rule issues the challenge DERIVED from its staged body, so the assertion the
+    // daemon keeps commits to those bytes. A stage that is not waiting — or a daemon that stages no rules — gets no
+    // challenge at all, from anyone.
+    if (body.act === STEP_UP_ACTS.approveSignInRule) {
+      const stage = body.subject as SignInRuleStageId | undefined;
+      const deviceId = sessionDevice(context)?.deviceId;
+      const challenge = stage === undefined || deviceId === undefined ? undefined : rules?.challengeOf(stage, deviceId);
+      if (stage === undefined || challenge === undefined)
+        return refusedWith(errorResponse(404, STAGE_REFUSALS.signInRule.words, STAGE_REFUSALS.signInRule.code));
+      return { kind: 'stored', act: body.act, stage, challenge };
+    }
+    if (body.act === STEP_UP_ACTS.revealValue || body.act === STEP_UP_ACTS.exportAccounts) {
+      const device = sessionDevice(context)?.deviceId;
+      const bound =
+        device === undefined || body.subject === undefined
+          ? undefined
+          : ownerValues?.subjectOf(body.subject, device, body.act);
+      if (bound === undefined)
+        return refusedWith(
+          errorResponse(
+            404,
+            body.act === STEP_UP_ACTS.exportAccounts
+              ? 'That export expired or was already used.'
+              : 'That reveal expired or was already used.',
+            'stage_not_found',
+          ),
+        );
+      return { kind: 'bound', act: body.act, bound };
+    }
+    const act = body.act;
+    if (act === undefined || stepUpSkippableAtMachine(act)) return { kind: 'plain', act, subject: body.subject };
+    // EVERY OTHER ACT EVERY CALLER MUST PROVE is bound to the one subject it was shown (approve-plugin, import-accounts, publish-code,
+    // approve-account-default, approve-worker-proxy …); without one there is nothing to bind a proof to, so no challenge and no minute.
+    if (stepUpKeepsProof(act) || body.subject === undefined) return refusedWith(refusal('not-verified'));
+    return { kind: 'bound', act, bound: body.subject };
+  };
+
   return [
     {
       method: 'POST',
@@ -296,83 +395,41 @@ export function stepUpRoutes(
       noStore: true,
       handle: async context => {
         const body = await parseBody(context.request, StepUpOptionsRequestSchema);
-        // Saving a 2FA seed binds its challenge, and so its proof, to the ONE staged save it names (its account and stage):
-        // no proof stamped for the act is ever minted unbound, and only that stage's commit can spend it.
-        if (body.act === STEP_UP_ACTS.addTwoFactorKey) {
-          const bound =
-            body.subject === undefined ? undefined : seeds?.boundSubjectOf(body.subject as TwoFactorStageId);
-          if (bound === undefined)
-            return errorResponse(
-              404,
-              'that 2FA key is not waiting to be saved: it was saved, dropped or timed out; stage it again',
-              STAGE_REFUSALS.twoFactor.code,
+        const staged = stagedFor(context, body);
+        const options = (outcome: Promise<StepUpOutcome<StepUpOptions>>) =>
+          outcome.then(done => answer(context, done, value => StepUpOptionsSchema.parse(value)));
+        switch (staged.kind) {
+          case 'refused':
+            return staged.response;
+          case 'bound':
+            return await options(service.stepUpOptions(caller(context), body.origin, staged.act, staged.bound));
+          case 'stored':
+            return await options(
+              service.stepUpOptions(caller(context), body.origin, staged.act, staged.stage, staged.challenge),
             );
-          return answer(context, await service.stepUpOptions(caller(context), body.origin, body.act, bound), value =>
-            StepUpOptionsSchema.parse(value),
-          );
+          case 'plain':
+            return await options(service.stepUpOptions(caller(context), body.origin, staged.act, staged.subject));
         }
-        // Making a paste rule, or letting rules use programs in your own profile, binds its challenge, and so its proof,
-        // to the ONE staged change it names, of that kind, waiting for THIS device (secrev-1334 L1): only that stage's
-        // commit can spend it, and another paired device that learns a `prs_` id gets no challenge for it.
-        if (body.act === STEP_UP_ACTS.approvePasteRule || body.act === STEP_UP_ACTS.allowProfileTargets) {
-          const deviceId = sessionDevice(context)?.deviceId;
-          const bound =
-            body.subject === undefined || deviceId === undefined
-              ? undefined
-              : pasteRules?.boundSubjectOf(
-                  body.subject as PasteRuleStageId,
-                  body.act === STEP_UP_ACTS.approvePasteRule ? 'rule' : 'profile-targets',
-                  deviceId,
-                );
-          if (bound === undefined)
-            return errorResponse(404, STAGE_REFUSALS.pasteRule.words, STAGE_REFUSALS.pasteRule.code);
-          return answer(context, await service.stepUpOptions(caller(context), body.origin, body.act, bound), value =>
-            StepUpOptionsSchema.parse(value),
-          );
-        }
-        // Approving a standing sign-in rule issues the challenge DERIVED from its staged body, so the assertion the
-        // daemon keeps commits to those bytes. A stage that is not waiting — or a daemon that stages no rules — gets no
-        // challenge at all, from anyone.
-        if (body.act === STEP_UP_ACTS.approveSignInRule) {
-          const stage = body.subject as SignInRuleStageId | undefined;
-          const deviceId = sessionDevice(context)?.deviceId;
-          const challenge =
-            stage === undefined || deviceId === undefined ? undefined : rules?.challengeOf(stage, deviceId);
-          if (stage === undefined || challenge === undefined)
-            return errorResponse(404, STAGE_REFUSALS.signInRule.words, STAGE_REFUSALS.signInRule.code);
-          return answer(
-            context,
-            await service.stepUpOptions(caller(context), body.origin, body.act, stage, challenge),
-            value => StepUpOptionsSchema.parse(value),
-          );
-        }
-        if (body.act === STEP_UP_ACTS.revealValue || body.act === STEP_UP_ACTS.exportAccounts) {
-          const device = sessionDevice(context)?.deviceId;
-          const bound =
-            device === undefined || body.subject === undefined
-              ? undefined
-              : ownerValues?.subjectOf(body.subject, device, body.act);
-          if (bound === undefined)
-            return errorResponse(
-              404,
-              body.act === STEP_UP_ACTS.exportAccounts
-                ? 'That export expired or was already used.'
-                : 'That reveal expired or was already used.',
-              'stage_not_found',
-            );
-          return answer(context, await service.stepUpOptions(caller(context), body.origin, body.act, bound), value =>
-            StepUpOptionsSchema.parse(value),
-          );
-        }
-        return answer(
-          context,
-          await service.stepUpOptions(
-            caller(context),
-            body.origin,
-            body.act as MachineSkippableStepUpAct | undefined,
-            body.subject,
-          ),
-          value => StepUpOptionsSchema.parse(value),
+      },
+    },
+    {
+      // THE MINUTE'S YES (owner order 2026-12-28, point 170): inside the minute of a recent passkey, an act bound to one staged
+      // subject takes a plain yes in place of the passkey. The subject is resolved EXACTLY as the options route resolves it (the
+      // staged thing, for this device), and the proof it buys is bound to it as a passkey's is; only the time and the act's kind
+      // come from the minute. Anything that does not ride it (an always-ask act, a stored-proof act) is refused here.
+      method: 'POST',
+      path: '/v1/step-up/minute',
+      minimum: 'operator',
+      caller: 'person',
+      noStore: true,
+      handle: async context => {
+        const body = await parseBody(context.request, StepUpOptionsRequestSchema);
+        const staged = stagedFor(context, body);
+        if (staged.kind === 'refused') return staged.response;
+        // Only an act bound to a staged subject can take the minute's yes; every other kind is asked with a passkey.
+        if (staged.kind !== 'bound') return await answer(context, { ok: false, refusal: 'no-minute' }, () => undefined);
+        return await answer(context, await service.minuteConfirm(caller(context), staged.act, staged.bound), value =>
+          StepUpGrantedSchema.parse(value),
         );
       },
     },

@@ -330,7 +330,12 @@ function PackPanel({
         </p>
       ) : null}
 
-      <RoutingPromptCard view={view} state={state} {...(daemon === undefined ? {} : { daemon })} />
+      <RoutingPromptCard
+        view={view}
+        state={state}
+        onAnswered={() => void state.refresh?.()}
+        {...(daemon === undefined ? {} : { daemon })}
+      />
     </div>
   );
 }

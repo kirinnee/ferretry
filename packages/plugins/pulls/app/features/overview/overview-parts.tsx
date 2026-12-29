@@ -9,7 +9,7 @@ import { useScreenHref } from '@ferretry/app';
 import { Loading, RouteLink, useNow } from '@ferretry/app/ui';
 import { GitCommitHorizontal, Tag } from 'lucide-react';
 import type { ReactNode } from 'react';
-import type { WatchedPull, WatchedRepo } from '../../../contract/index.ts';
+import type { WatchedPull, WatchedRepo, WatchedUnread } from '../../../contract/index.ts';
 import { NO_COMMITS_WORD, NO_RELEASE_WORD } from '../../../contract/repo-facts.ts';
 import { repoSegment } from '../../../contract/repo-segment.ts';
 import type { PullsClient } from '../../lib/client.ts';
@@ -19,6 +19,7 @@ import { agoLabel, EMPTY_WORDS, emptyReason } from '../list/model.ts';
 import { CI_STATUS } from '../list/pull-row.tsx';
 import { LINK_ACCOUNT_WORDS, LOCAL_ONLY_WORDS, unwatched } from '../list/local-repos.ts';
 import { CUT_BY_BYTES_WORDS, readSoFar } from '../list/read-so-far.ts';
+import { RefusedRepos } from '../list/refused-repos.tsx';
 import { useStoredOverview } from '../list/use-stored-overview.ts';
 import {
   latestOf,
@@ -263,13 +264,16 @@ function LocalRepositories({
   project,
   local,
   why,
+  refused,
   linkAccount,
   onNavigate,
 }: {
   readonly daemon: string;
   readonly project: string;
   readonly local: readonly { readonly key: string; readonly label: string; readonly path: string }[];
-  readonly why: string;
+  readonly why: string | undefined;
+  /** Repositories GitHub would not give a first read of: each stands here by name with why, in place of "not read yet". */
+  readonly refused: readonly WatchedUnread[] | undefined;
   readonly linkAccount: boolean;
   readonly onNavigate: (to: string) => void;
 }) {
@@ -287,23 +291,26 @@ function LocalRepositories({
       id="repositories"
       title="Repositories"
     >
-      <p
-        className="m-0 flex flex-wrap items-center gap-x-sm text-meta text-muted"
-        data-overview-local-why=""
-        role="status"
-      >
-        <span>{why}</span>
-        {linkAccount && (
-          <RouteLink
-            className={QUIET}
-            data-overview-link-account=""
-            onNavigate={onNavigate}
-            to={`${projectPagePath(daemon, project)}?tab=settings&card=account`}
-          >
-            {LINK_ACCOUNT_WORDS}
-          </RouteLink>
-        )}
-      </p>
+      <RefusedRepos refused={refused} scope="overview" />
+      {why !== undefined && (
+        <p
+          className="m-0 flex flex-wrap items-center gap-x-sm text-meta text-muted"
+          data-overview-local-why=""
+          role="status"
+        >
+          <span>{why}</span>
+          {linkAccount && (
+            <RouteLink
+              className={QUIET}
+              data-overview-link-account=""
+              onNavigate={onNavigate}
+              to={`${projectPagePath(daemon, project)}?tab=settings&card=account`}
+            >
+              {LINK_ACCOUNT_WORDS}
+            </RouteLink>
+          )}
+        </p>
+      )}
       <ul className={`m-0 list-none divide-y divide-border-soft p-0 ${BLOCK}`}>
         {shown.map(repo => (
           <li className="grid min-w-0 gap-0.5 px-sm py-xs" data-overview-local={repo.key} key={repo.key}>
@@ -342,12 +349,20 @@ export function OverviewRepositories({ client, daemon, project, layout, onNaviga
             ? LOCAL_ONLY_WORDS.noAccount
             : !read.view.watch
               ? LOCAL_ONLY_WORDS.stopped
-              : LOCAL_ONLY_WORDS.notRead
+              : read.view.unreadable === undefined
+                ? LOCAL_ONLY_WORDS.notRead
+                : undefined
         }
+        refused={read.view.unreadable}
         linkAccount={read.view.needsAccount.length > 0 || (!read.view.watch && read.view.watchedBy === 'default')}
       />
     );
-  if (shape.form === 'none') return null;
+  if (shape.form === 'none')
+    return read.view.unreadable === undefined ? null : (
+      <Part id="repositories" title="Repositories">
+        <RefusedRepos refused={read.view.unreadable} scope="overview" />
+      </Part>
+    );
   const all = models.map(model => model.repo.repo);
   const shown = models.slice(0, shape.shown);
   const first = models[0];
@@ -405,9 +420,10 @@ export function OverviewRepositories({ client, daemon, project, layout, onNaviga
       )}
       {(read.view.waiting !== undefined || read.view.unreadable !== undefined) && (
         <p className="m-0 text-meta text-muted" data-overview-waiting="" role="status">
-          {readSoFar(models.length, read.view.waiting ?? 0, read.view.unreadable ?? 0)}
+          {readSoFar(models.length, read.view.waiting ?? 0, read.view.unreadable?.length ?? 0)}
         </p>
       )}
+      <RefusedRepos refused={read.view.unreadable} scope="overview" />
       {layout === 'wide' && !one ? (
         <ul className="m-0 grid list-none gap-sm p-0 sm:grid-cols-2 lg:grid-cols-3">
           {shown.map(model => (
@@ -494,6 +510,9 @@ export function OverviewOpenPulls({ client, daemon, project, layout, onNavigate,
     );
   }
   const all = openPullsOf(read.view);
+  // A repository GitHub would not let be read is not one with nothing open: the empty line says it is about the ones that were read.
+  const refusedAny =
+    (read.view.unreadable?.length ?? 0) > 0 || read.view.repos.some(repo => repo.problem !== undefined);
   const names = read.view.repos.map(repo => repo.repo);
   const single = read.view.repos.length === 1;
   const shown = all.slice(0, pullsShown(layout));
@@ -515,7 +534,9 @@ export function OverviewOpenPulls({ client, daemon, project, layout, onNavigate,
       title="Open PRs"
     >
       {all.length === 0 ? (
-        <p className="m-0 text-meta text-muted">No open PRs.</p>
+        <p className="m-0 text-meta text-muted" data-overview-open-prs-empty={refusedAny ? 'read' : 'none'}>
+          {refusedAny ? 'No open PRs in the repositories that could be read.' : 'No open PRs.'}
+        </p>
       ) : (
         <ul className={`m-0 list-none divide-y divide-border-soft p-0 ${BLOCK}`}>
           {shown.map(({ repo, pull }) => (

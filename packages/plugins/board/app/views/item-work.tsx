@@ -40,7 +40,7 @@ export interface ItemWorkProps {
   readonly approve?: 'here' | 'host';
   readonly onSpec?: (seen: SpecSeen | null) => void;
   /** Given the empty place at the foot of a spec or a design where the item stands its own answers, and `null` when it goes. */
-  readonly onActions?: (place: HTMLElement | null) => void;
+  readonly answers?: boolean;
 }
 
 /** What a task may have to read, in the order it is written. */
@@ -68,7 +68,7 @@ export const isItemWorkProps = (props: unknown): props is ItemWorkProps => {
     typeof candidate.stamp === 'string' &&
     (candidate.approve === undefined || candidate.approve === 'here' || candidate.approve === 'host') &&
     (candidate.onSpec === undefined || typeof candidate.onSpec === 'function') &&
-    (candidate.onActions === undefined || typeof candidate.onActions === 'function') &&
+    (candidate.answers === undefined || typeof candidate.answers === 'boolean') &&
     (candidate.onDocuments === undefined || typeof candidate.onDocuments === 'function')
   );
 };
@@ -248,7 +248,7 @@ export const itemWork = (runtime: BoardRuntime, useNames: () => FerretNames): Ap
           key={state.task.id}
           machine={THIS_MACHINE}
           none={sentence(id, missing(id, 'design'))}
-          onActions={slot.onActions}
+          answers={slot.answers}
           onDesign={slot.onSpec}
           stamp={stamp}
           store={runtime.store}
@@ -279,7 +279,7 @@ export const itemWork = (runtime: BoardRuntime, useNames: () => FerretNames): Ap
         approve={slot.approve ?? 'here'}
         key={state.task.id}
         machine={THIS_MACHINE}
-        onActions={slot.onActions}
+        answers={slot.answers}
         onSpec={slot.onSpec}
         stamp={stamp}
         store={runtime.store}

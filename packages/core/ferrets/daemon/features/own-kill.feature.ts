@@ -1,4 +1,5 @@
 import { parseDaemonStamp } from '../lib/own-kill/daemon-stamp.ts';
+import { OWN_DIRENV_NAME } from '../lib/own-kill/direnv-script.ts';
 import { ownKillDoctor } from '../lib/own-kill/doctor.ts';
 import { KILL_LOOK_NAME, ownKillLaunchParts } from '../lib/own-kill/parts.ts';
 import type { FerretsFeature } from './types.ts';
@@ -68,6 +69,13 @@ export default {
           return await f.kernel.hostFacts.launchedClient();
         } catch {
           return undefined;
+        }
+      },
+      direnvPresent: async () => {
+        try {
+          return (await f.kernel.paths.which(OWN_DIRENV_NAME)) !== undefined;
+        } catch {
+          return false;
         }
       },
       daemonPath: () => {

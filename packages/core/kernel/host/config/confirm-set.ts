@@ -12,7 +12,7 @@
  *   `browser`), is it one that is only ever confirmed alone. When nothing is left to confirm, no touch is asked and none is spent.
  * - INSIDE THE ACT each file goes through `writer.confirm` as it does alone: its path and its FULL etag, matched in the
  *   writer's own queue. A file that moved after the page was drawn is `changed`, never confirmed. The act closes in a `finally`.
- * - SOME STAY ALONE: `accounts.yaml` (a lasting choice made in the owner's name), a hold that says it cannot be allowed here.
+ * - SOME STAY ALONE: `accounts.yaml` (a lasting choice made in the owner's name), `gate.yaml` (what always asks), a hold that says it cannot be allowed here.
  *   They are answered per file and confirmed by no list.
  * - ONE BAD FILE NEVER STOPS THE OTHERS, and nothing is rolled back: the answer names, per file, what happened. It names
  *   files and outcomes only, never a sentence of what changed and never a value.
@@ -33,8 +33,13 @@ import { cannotBeAllowed } from './held-for-agents.ts';
 /** The most files one list holds. */
 export const CONFIRM_SET_MAX = 12;
 
-/** The file whose lines are a lasting choice in the owner's name: it is confirmed alone, never in a list. */
-export const ALONE_FILE = 'accounts.yaml';
+/**
+ * The files confirmed ALONE, never by a list: `accounts.yaml` (a lasting choice made in the owner's name, and how strong a yes for a
+ * sign-in must be) and `gate.yaml` (who may do what, the devices, the security settings). A list opens ONE act for all of its files,
+ * so a file that always asks its own passkey must never ride one (owner order 2026-12-28, point 170). Gate keeps the same two names as
+ * `NEVER_ON_THE_MINUTE_FILES`, and a row holds them equal.
+ */
+export const ALONE_FILES: ReadonlySet<string> = new Set(['accounts.yaml', 'gate.yaml']);
 
 const ItemSchema = z.strictObject({ path: z.string().min(1), etag: z.string().min(1) });
 /** The body of both set routes: the list the page drew, each file with the etag it drew. */
@@ -102,7 +107,7 @@ function lookAt<T extends { readonly path: string }>(
   const current = held.find(entry => entry.path === item.path);
   if (current === undefined) return { outcome: 'gone' };
   if (current.etag !== item.etag) return { outcome: 'changed' };
-  if (item.path === ALONE_FILE && act === 'confirm') return { outcome: 'alone' };
+  if (ALONE_FILES.has(item.path) && act === 'confirm') return { outcome: 'alone' };
   if (act === 'confirm' && current.sentences.some(cannotBeAllowed)) return { outcome: 'cannot' };
   // The same asks as a confirm, with no passkey of their own (`discard`): may this device change this file at all.
   if (!sources.judge(target, act === 'confirm' ? 'discard' : act).allowed) return { outcome: 'refused' };

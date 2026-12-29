@@ -67,6 +67,9 @@ import {
   answerCursor,
   checkRaiseAuthority,
   digestOf,
+  nothingPressed,
+  PRESS_FIRST,
+  WORDS_FIRST,
   isOwner,
   isOwnerOrLead,
   LEAD_CANNOT_CLOSE,
@@ -85,8 +88,19 @@ import {
   type StepsNote,
 } from '../../contract/v2/index.ts';
 import { AskSearch, FindReader } from '../find/index.ts';
+import { planItemFacts } from '../find/plans.ts';
 import { patchedWords, readDocument } from './document.ts';
 import { decidedLine, finishedOf, finishedWords } from './finished.ts';
+import {
+  planHeldOpen,
+  planOpenActs,
+  planRests,
+  planSpentOffers,
+  planStray,
+  restHung,
+  settleHung,
+  showButton,
+} from './hung/statements.ts';
 import { KeyedQueue } from './keyed-queue.ts';
 import { type NearCandidate, nearItem, nearSentence } from './near.ts';
 import { changedAnything, comparedOfDocument, stillTrueProblem, unchangedFields } from './unchanged.ts';
@@ -103,7 +117,7 @@ import {
   planNearOwn,
   planVersion,
 } from './store/queries.ts';
-import { type AskDb, idNumber, idText, toFull } from './store/rows.ts';
+import { type AskDb, idNumber, idText, type ItemFacts, toFull } from './store/rows.ts';
 import {
   type NewAct,
   insertAct,
@@ -171,6 +185,8 @@ export interface AsksServiceDeps {
   readonly warn?: (message: string) => void;
 }
 
+/** How long an item its ferret never came back to keeps the acts on it, once the person answered the item itself. */
+const ACT_WAITS_MS = 24 * 60 * 60 * 1_000;
 /** A raiser that has not answered `apply` by then is stuck: the ask is freed, the answer stays owed (M6). */
 const APPLY_DEADLINE_MS = 30_000;
 /** How much longer than the apply deadline a round may be answering before an expiry settles it with its raiser itself. */
@@ -333,6 +349,11 @@ export class AsksService {
   /** Waits for this service's index job before shutdown or a fixture starts measuring ready searches. */
   async settled(): Promise<void> {
     await this.#search.settled();
+  }
+
+  /** The answers of a raiser's question that take the owner's words along ({@link AskSourceV2.wordsWith}). */
+  wordsWith(raiser: string, raiseKey: string): readonly string[] {
+    return this.#sources.get(raiser)?.wordsWith?.(raiseKey) ?? [];
   }
 
   /** One caller's view of the machine: the id of the plugin (or transport) the kernel handed the port to. */
@@ -528,13 +549,61 @@ export class AsksService {
       decide: async row =>
         round.kind === 'recorded'
           ? { statements: [] }
-          : await this.#decideAnswer(by, requestId, row, answer, {
-              ref,
-              etag,
-              durable: true,
-              answerId: round.answerId,
-            }),
+          : await this.#saysWhatRests(
+              row,
+              await this.#decideAnswer(by, requestId, row, answer, {
+                ref,
+                etag,
+                durable: true,
+                answerId: round.answerId,
+              }),
+            ),
     });
+  }
+
+  /**
+   * One more line of the owner on a ferret's own item ({@link AgendaMoreSchema}): kept with the item and told to the ferret by the answer's own
+   * outbox, never by a message of the chat, which would arrive before an answer that still waits there. It moves nothing on the item.
+   */
+  async addWords(caller: string, ref: AskRef, words: string, meta: RequestMeta): Promise<void> {
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const by = actorOf(caller, meta.by, 'answer');
+    await this.#act(
+      by,
+      requestId,
+      'more',
+      ref,
+      { words },
+      {
+        authorize: row => {
+          requireOwner(by, 'A line on an answered item');
+          // A topic answers nothing, and a secret is never typed as words.
+          if (row.raised_by !== 'agent' || row.from_ferret === null || row.kind === 'topic' || row.kind === 'input')
+            throw new AskRefusedError('no ferret reads words on this item: they stay yours', 'invalid');
+          // The answer it followed did not count, or the ferret asks anew: a line that goes alone would answer nothing and tell half of it.
+          if (row.state === 'open')
+            throw new AskRefusedError(
+              'This item waits for an answer again, so this line did not go. Send answers it.',
+              'not_answered',
+            );
+        },
+        decide: row => {
+          const at = this.#deps.clock.now();
+          return {
+            statements: [insertMessage(row.id, by, words, at)],
+            changes: [mark(row.id)],
+            outbox: [
+              {
+                effectId: `more:${receiptKey(ref, requestId)}`,
+                kind: 'deliver',
+                // `at`: a stop that came after these words is not undone by them (the drainer compares it), as for a `tell`.
+                payload: JSON.stringify({ ferret: row.from_ferret, text: `^${idText(row.id)} ${words}`, at }),
+              },
+            ],
+          };
+        },
+      },
+    );
   }
 
   /** An agenda's `later` reply: {@link AsksService.snooze} with the same `check` inside the ask's queue as {@link AsksService.answerAgenda}. */
@@ -722,7 +791,9 @@ export class AsksService {
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'snooze');
     await this.#act(by, requestId, 'snooze', ref, snoozing, {
-      authorize: async row => await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'snoozing'),
+      authorize: async row => {
+        await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'snoozing');
+      },
       decide: row => this.#decideSnooze(row, snoozing.until),
     });
   }
@@ -871,7 +942,12 @@ export class AsksService {
     await this.#act(by, requestId, `owner-${parsed.action}`, parsed.ask, parsed, {
       authorize: row => {
         requireOwner(by, 'an owner action');
-        if (row.about_kind !== 'machine') throw new AskForbiddenError('these actions belong to the machine agenda');
+        // An item is the owner's to put off and to bring back, whoever it is about: the page's Undo comes this way. So is what the program asks about a
+        // task while it stands in no ferret's chat.
+        const puts = parsed.action === 'snooze' || parsed.action === 'unsnooze';
+        const programs = puts && row.about_kind === 'task' && row.from_ferret === null;
+        if (row.about_kind !== 'machine' && row.kind !== 'agenda' && !programs)
+          throw new AskForbiddenError('these actions belong to the machine agenda');
       },
       decide: async row => {
         if (parsed.action === 'snooze') return this.#decideSnooze(row, parsed.until);
@@ -1130,15 +1206,19 @@ export class AsksService {
   static readonly ARRIVED_FIXED = ' has your answer now.';
   static readonly LOST_FIXED = ' may not have your answer:';
 
-  /** The ask and the messages of the item that came AFTER this answer (`deliver:<answerId>`); `undefined` for an effect with no act (a `tell`, a notice). */
+  /** The ask and the messages of the item that came AFTER this answer (`deliver:<answerId>`), or after the answer a further line followed (`more:<ask>/…`); `undefined` for an effect with no act (a `tell`, a notice). */
   async #afterAnswer(effectId: string): Promise<{ askId: number; texts: readonly string[] } | undefined> {
-    const prefix = 'deliver:';
-    if (!effectId.startsWith(prefix)) return undefined;
+    const [, kind, of] = /^(deliver|more):([^/]+)/u.exec(effectId) ?? [];
+    if (kind === undefined || of === undefined) return undefined;
     const { store } = this.#deps;
-    const act = await store.one<{ ask_id: number; at: string }>({
-      sql: 'SELECT ask_id, at FROM ask_acts WHERE answer_id = ? LIMIT 1',
-      params: [effectId.slice(prefix.length)],
-    });
+    const act = await store.one<{ ask_id: number; at: string }>(
+      kind === 'deliver'
+        ? { sql: 'SELECT ask_id, at FROM ask_acts WHERE answer_id = ? LIMIT 1', params: [of] }
+        : {
+            sql: 'SELECT ask_id, at FROM ask_acts WHERE ask_id = ? ORDER BY at DESC LIMIT 1',
+            params: [askNumber(of as AskRef)],
+          },
+    );
     if (act === undefined) return undefined;
     const rows = await store.rows<{ who: string; text: string }>({
       sql: 'SELECT who, text FROM ask_messages WHERE ask_id = ? AND at >= ? ORDER BY seq LIMIT 500',
@@ -1375,6 +1455,7 @@ export class AsksService {
     // BOTH answer doors end here: a yes that gives a right is a paired device's alone (right-questions.ts).
     const question = { raiser: row.raiser, raiseKey: row.raise_key };
     requireDeviceForRight(by, question, answer);
+    await this.#actsAllow(row, answer);
     requireVersionForRight(question, answer);
     // What is applied and recorded: this request's own attempt (a reply that arrives while another is out never gets here).
     const given: PendingAnswer = {
@@ -1423,7 +1504,12 @@ export class AsksService {
     }
     if (answer.effect === 'needs-info')
       return {
-        statements: [moveAsk(row.id, row.version, { waiting: 'ferret' }), ...insertAct(act), ...talk],
+        statements: [
+          moveAsk(row.id, row.version, { waiting: 'ferret' }),
+          ...insertAct(act),
+          ...talk,
+          ...(row.kind === 'agenda' ? [restHung(row.id)] : []),
+        ],
         changes: [mark(row.id)],
         outbox: this.#deliver(row, by, act.answerId, answer),
       };
@@ -1540,6 +1626,8 @@ export class AsksService {
         ...insertAct(act),
         ...talk,
         ...(durable ? [clearAnswering(row.id)] : []),
+        // Its ferret reads this first: what else waits on the item rests until it has.
+        ...(row.kind === 'agenda' ? [restHung(row.id)] : []),
       ],
       changes: [mark(row.id)],
       outbox: this.#deliver(row, by, act.answerId, answer, fields, steps, choiceLabel),
@@ -1857,6 +1945,73 @@ export class AsksService {
     );
   }
 
+  /** The ferret hears with the words that they pressed nothing, and what it has to do for the button to be back. */
+  async #saysWhatRests(row: AskDb, decision: Decision): Promise<Decision> {
+    if (row.raised_by !== 'agent' || decision.outbox === undefined || decision.outbox.length === 0) return decision;
+    const waiting = (await this.#deps.store.rows(planHeldOpen(row.id))).length;
+    if (waiting === 0) return decision;
+    return {
+      ...decision,
+      outbox: decision.outbox.map(effect => {
+        const payload = JSON.parse(effect.payload) as { readonly text: string };
+        return {
+          ...effect,
+          payload: JSON.stringify({ ...payload, text: `${payload.text}\n${nothingPressed(waiting)}` }),
+        };
+      }),
+    };
+  }
+
+  /** An act that rests takes no yes until its button is shown again, and an item is not put away with a Got it while an act waits on it. */
+  async #actsAllow(row: AskDb, answer: AnswerInput): Promise<void> {
+    if (row.kind !== 'agenda' || answer.effect === 'reject' || answer.effect === 'dismiss') return;
+    if (row.raised_by === 'agent') {
+      if (answer.effect !== 'done' || answer.text !== undefined) return;
+      if (((await this.#deps.store.one<{ n: number }>(planOpenActs(row.id)))?.n ?? 0) > 0)
+        throw new AskRefusedError(PRESS_FIRST, 'acts_wait');
+    } else if ((await this.#deps.store.one(planRests(row.id))) !== undefined)
+      throw new AskRefusedError(WORDS_FIRST, 'act_rests');
+  }
+
+  /** The person asks for the button of an act that rests: it may be pressed at once, whatever its ferret still reads. */
+  async showButton(caller: string, ref: AskRef, meta: RequestMeta): Promise<void> {
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const by = actorOf(caller, meta.by, 'answer');
+    await this.#act(
+      by,
+      requestId,
+      'show-button',
+      ref,
+      {},
+      {
+        via: 'agenda',
+        authorize: () => requireOwner(by, 'Showing a button'),
+        decide: row => ({ statements: [showButton(row.id)], changes: [mark(row.id)] }),
+      },
+    );
+  }
+
+  /** Every so often: a question whose item is gone, or was answered a day ago with no word of its ferret since, stands alone again. */
+  async sweepActs(): Promise<number> {
+    const { store, clock, publish } = this.#deps;
+    const before = new Date(Date.parse(clock.now()) - ACT_WAITS_MS).toISOString();
+    const strays = await store.rows<{ id: number; overdue: number }>(planStray(before));
+    const spent = await store.rows<{ id: number }>(planSpentOffers);
+    for (const { id, overdue } of [...strays, ...spent.map(row => ({ id: row.id, overdue: 0 }))]) {
+      const freed = (await store.rows<{ id: number }>(planHeldOpen(id))).map(row => row.id);
+      const key = `acts:${randomUUID()}`;
+      unwrap(
+        await store.commit({
+          request: { caller: 'asks', requestId: key, digest: digestOf('acts', id), result: '{}' },
+          statements: overdue === 1 ? settleHung(id, freed, true) : [],
+          changes: [mark(id)],
+        }),
+      );
+      for (const each of [id, ...freed]) publish.changed({ ask: idText(each) });
+    }
+    return strays.length;
+  }
+
   #decideSnooze(row: AskDb, until: string | null): Decision {
     if (row.state !== 'open') return { statements: [] };
     return {
@@ -1940,7 +2095,8 @@ export class AsksService {
     if (!parsed.success) return undefined;
     const row = await this.#deps.store.ask(idNumber(parsed.data));
     if (row === undefined) return undefined;
-    const head = toFull(row, this.#deps.clock.now());
+    const item = row.kind === 'agenda' ? await this.#deps.store.one<ItemFacts>(planItemFacts(row.id)) : undefined;
+    const head = toFull({ ...row, ...item }, this.#deps.clock.now());
     // The words its closer wrote with the reason: a page says them beside "Closed". Warden's own asks keep theirs to themselves.
     const note =
       row.close_reason === null || row.raiser === WARDEN_RAISER

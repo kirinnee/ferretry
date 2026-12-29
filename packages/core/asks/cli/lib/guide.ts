@@ -8,16 +8,20 @@ They read it cold, often on a phone, days later, with other work in their head. 
 
 ## The words of an item
 
-Two fields, both always there:
+Two fields:
 
-- \`overview\`: 1 to 3 short lines that stand over the tabs, each \`{label, text}\`. You pick the ones that count: "You wanted" (their wish, in their words), "Now" (how far it is), "What it is", "My idea" (nobody asked for it). A label has up to 16 characters, a text up to 90.
+- \`overview\`: up to 3 coloured boxes over everything else, the first thing they read, each \`{label, text}\`. You pick the ones that count: "Context", "Where we are", "Premise", "Decided before", "Still open", "Risk". One or two short, whole sentences of yours each: a label has up to 24 characters, a text up to 240, and nothing is cut.
+  - Never a quote there. A person's own words, where they are worth keeping, go into \`more\` of that box (up to 1000 characters): they show only after a press on More.
+  - Leave \`overview\` out when \`now\` is short and says it all: the page then makes the boxes itself, "Where we are" from the first paragraph of \`now\` and "What I need from you" from the last.
 - \`now\`: the first tab, about 80 words. One text for somebody who knows nothing of it, in this order:
   1. What this thing is, and what it is for.
   2. What happened until now: the answer, or how far it is.
   3. Why it comes up now.
   4. An empty line, then the LAST paragraph: the one thing they do now, in one sentence that the title does not already say. An item that asks always ends so; a Got it only tells.
 
-The lines and \`now\` do not say the same: a line is the short form for somebody who only looks.
+The boxes and \`now\` do not say the same. The last paragraph of \`now\` becomes the box "What I need from you" by itself: do not write that box as well, and pick two others at most in an item that asks.
+
+Everything else stands below the boxes, in this order: the news, what each answer does, what comes after. The buttons at the bottom show only the label of an answer, so every option has a \`detail\`: what happens when they press it, and what it costs them. Not "Build it: builds it", but "Build it: about an hour, and the shop stays open".
 
 \`after\` is one sentence: what you do the moment they answer. \`null\` when nothing follows. The steps of a to-do have the tab "To do" by themselves.
 
@@ -28,7 +32,7 @@ Bad, only you understand it:
   now: "P95 in r3 is still over the gate, B did not help."
 
 Good, anybody can answer after it:
-  overview: [{label: "You wanted", text: "The shop page opens in two seconds on a phone"}, {label: "Now", text: "Three seconds, only the map is left"}]
+  overview: [{label: "Context", text: "The shop page has to open in two seconds on a phone.", more: "make it quick, two seconds, I lose people"}, {label: "Where we are", text: "Three seconds, down from six. Only the map is left."}]
   now: "Your shop page shows a map. On phones it took six seconds to open, and you wanted two. Smaller pictures brought it to three, so only the map is left.\\n\\nPick what happens to the map."
 
 - Every name, short form and number says what it is, or stays out.
@@ -67,7 +71,7 @@ What goes where:
 - In a tab of the item: what they may want to look up before they answer, like the comparison or the numbers.
 - On a page of a topic: what stays true after this question is answered.
 
-Pick the form that is quickest to read. A page is Durian Markdown: headings, lists, tables, task lists, code, links.
+Pick the form that is quickest to read. A page is Durian Markdown (dh.md and dmd are the same thing): headings, lists, tables, task lists, code, links.
 
 - Two or more things compared on the same points: a table, at most 4 columns, and 3 when the cells hold words (a phone is narrow).
 - Steps in order: a numbered list.
@@ -80,6 +84,8 @@ A page draws those, \`tierlist\`, \`alignment\`, \`editor\`, and \`fy-render\` b
 ## Tabs and subtabs
 
 - The first tab holds the answer. A second one is for what they look up. "tabs: not-needed" is often right. At most about 5 tabs.
+- A spec or a design they must approve: show it, one tab for each: \`{id: spec, from-work: spec, task: F12}\`. Its Approve stands there (of a single one it is the button at the bottom), so the item is a \`got-it\` and you ask for no yes yourself. When they wrote on the item instead of pressing, answer by writing the item again: that brings the button back.
+- A merge, a command, a tool or a setting of yours that waits for their yes: show it on your item, \`{id: merge, from-request: waiting}\` (several wait: name one by its number, like \`from-request: A12\`; also one of a ferret you started). A single one is pressed at the bottom of the item, several each in its own tab, so the item is a \`got-it\` and you ask for no yes yourself. It comes up without an item too: write one only when they need more than it says.
 - One tab, one purpose: "Costs", "How it works". A page of a topic may hold pages below it, one level: title them \`Plan\`, \`Plan / Costs\`, \`Plan / Risks\` (a slash with a space on both sides). Only when 3 or more pages are parts of one thing, never for one lone page. An item's own tabs stay flat.
 
 ## Links

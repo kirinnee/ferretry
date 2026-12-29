@@ -18,19 +18,22 @@ export function stepUpProvider(current: () => StepUpService | undefined): StepUp
       bound?: string,
       notAfterMs?: number,
       spentAtAdmission?: boolean,
+      minute?: boolean,
     ): boolean => {
       const service = current();
       if (service === undefined) return false;
       return bound === undefined
-        ? service.claimFresh(subject, act, undefined, notAfterMs, spentAtAdmission)
-        : (service.claimFresh as (s: StepUpSubject, a: unknown, b: string, n?: number, p?: boolean) => boolean).call(
-            service,
-            subject,
-            act,
-            bound,
-            notAfterMs,
-            spentAtAdmission,
-          );
+        ? service.claimFresh(subject, act, undefined, notAfterMs, spentAtAdmission, minute)
+        : (
+            service.claimFresh as (
+              s: StepUpSubject,
+              a: unknown,
+              b: string,
+              n?: number,
+              p?: boolean,
+              m?: boolean,
+            ) => boolean
+          ).call(service, subject, act, bound, notAfterMs, spentAtAdmission, minute);
     }) as StepUpWitness['claimFresh'],
     claimStoredProof: <Act extends StoredProofStepUpAct>(
       subject: StepUpSubject,

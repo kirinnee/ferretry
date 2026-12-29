@@ -69,20 +69,24 @@ export class FailClosedStepUps implements StepUpWitness {
     bound?: string,
     notAfterMs?: number,
     spentAtAdmission?: boolean,
+    minute?: boolean,
   ): boolean =>
     // A value-returning act is never covered by a skipped passkey: it asks the real witness for its bound proof.
     (this.skipsPasskey && !(act !== undefined && stepUpReturnsValue(act as never))) ||
     this.#ask(
       witness =>
         (bound === undefined
-          ? witness.claimFresh(subject, act, undefined, notAfterMs, spentAtAdmission)
-          : (witness.claimFresh as (s: StepUpSubject, a: unknown, b: string, n?: number, p?: boolean) => boolean)(
-              subject,
-              act,
-              bound,
-              notAfterMs,
-              spentAtAdmission,
-            )) === true,
+          ? witness.claimFresh(subject, act, undefined, notAfterMs, spentAtAdmission, minute)
+          : (
+              witness.claimFresh as (
+                s: StepUpSubject,
+                a: unknown,
+                b: string,
+                n?: number,
+                p?: boolean,
+                m?: boolean,
+              ) => boolean
+            )(subject, act, bound, notAfterMs, spentAtAdmission, minute)) === true,
       false,
     )) as ClaimFreshWitness;
 

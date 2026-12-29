@@ -190,6 +190,7 @@ export function PeerMessageRow({
 
 export function SystemNoticeRow({ entry, rhythm }: { readonly entry: TranscriptEntry; readonly rhythm: Rhythm }) {
   const framed = stripFraming(entry.text);
+  const surface = useReferenceSurface();
   return (
     <div
       className="fy-message fy-message-system fy-message-chrome"
@@ -200,7 +201,7 @@ export function SystemNoticeRow({ entry, rhythm }: { readonly entry: TranscriptE
       <span className="fy-system-label" data-sender-chip>
         {ferretryChip(framed)}
       </span>
-      <Markdown className="fy-system-text" text={framed.body} />
+      <Markdown className="fy-system-text" text={framed.body} {...surface} />
       <MessageFooter clock={clockOfInstant(entry.at)} side="other" />
     </div>
   );

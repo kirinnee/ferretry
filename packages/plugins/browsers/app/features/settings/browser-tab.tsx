@@ -16,22 +16,18 @@ import type { BrowserMode, BrowserProxySetting, StealthSwitch } from '../../../c
 import { type CallClient, reasonOf } from '../../lib/clients.ts';
 import {
   type BrowsersChange,
+  BROWSERS_FILE,
   type BrowsersDocument,
   readBrowsersConfig,
   writeBrowsersConfig,
 } from '../../lib/browsers-config.ts';
-import {
-  BrowserModeSection,
-  HELD_CHANGE_SENTENCE,
-  type SaveOutcome,
-  UNNAMED_MACHINE,
-} from './browser-mode-section.tsx';
+import { BrowserModeSection, type SaveOutcome, UNNAMED_MACHINE } from './browser-mode-section.tsx';
 import { BrowserIdentitiesSection } from './browser-identities-section.tsx';
 import { BrowserProxySection } from './browser-proxy-section.tsx';
 import { BrowserStealthSection } from './browser-stealth-section.tsx';
 import { BrowserStateLine } from './browser-state-line.tsx';
 import { useViewPlace } from '@ferretry/app';
-import { Loading, SetupNote, SetupSection, useChangeAuthority } from '@ferretry/app/ui';
+import { Loading, SetupNote, SetupSection, useChangeAuthority, WaitsForYourOk } from '@ferretry/app/ui';
 
 /** Honest about the one thing the browser changes about itself. */
 export const BROWSER_USER_AGENT_WORDS =
@@ -51,6 +47,9 @@ export function BrowserTab({ client }: { readonly client: CallClient }) {
   const place = useViewPlace();
   const machineName = place?.machine ?? UNNAMED_MACHINE;
   const [reading, setReading] = useState<Reading>({ kind: 'reading' });
+  /** How often "Confirm it’s you to see this" was pressed: one press reads both parts that wait for the passkey. */
+  const [presses, setPresses] = useState(0);
+  const confirm = useCallback(() => setPresses(count => count + 1), []);
   // What this browser may change on the machine: read once, over the half's own client, for both forms.
   const authority = useChangeAuthority(client);
   const load = useCallback((): (() => void) => {
@@ -82,7 +81,7 @@ export function BrowserTab({ client }: { readonly client: CallClient }) {
       }
       // What is in effect is the daemon's to say, so the file is read again rather than guessed.
       load();
-      return written === 'pending' ? { kind: 'pending', sentence: HELD_CHANGE_SENTENCE } : { kind: 'saved' };
+      return { kind: written === 'pending' ? 'pending' : 'saved' };
     },
     [client, reading, load],
   );
@@ -92,8 +91,12 @@ export function BrowserTab({ client }: { readonly client: CallClient }) {
       <BrowserStateLine
         client={client}
         online={place?.online ?? true}
+        presses={presses}
+        onConfirm={confirm}
         savedProxy={reading.kind === 'shown' && reading.document.config.proxy !== undefined}
       />
+      {/* Every section below saves into this one file, so what waits is said once, here. */}
+      <WaitsForYourOk daemon={place?.daemon} file={BROWSERS_FILE} onAnswered={load} />
       {reading.kind === 'reading' ? (
         <Loading kind="page" label="Checking this machine’s browser settings…" />
       ) : reading.kind === 'unavailable' ? (
@@ -112,10 +115,16 @@ export function BrowserTab({ client }: { readonly client: CallClient }) {
           <BrowserStealthSection
             key={stealthInEffect(reading.document)}
             stealth={stealthInEffect(reading.document)}
-            held={reading.document.stealthHeld}
             save={(stealth: StealthSwitch) => save({ stealth })}
           />
-          <BrowserIdentitiesSection client={client} document={reading.document} authority={authority} save={save} />
+          <BrowserIdentitiesSection
+            client={client}
+            document={reading.document}
+            authority={authority}
+            save={save}
+            presses={presses}
+            onConfirm={confirm}
+          />
           <BrowserProxySection
             client={client}
             machineName={machineName}

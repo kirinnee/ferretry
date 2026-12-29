@@ -101,7 +101,7 @@ async function adopt(call: McpCall, picked: McpPicked): Promise<string> {
       },
     }),
   );
-  if (done.held.length > 0) return `${done.name} waits for you to confirm: ${done.held.join(' ')}`;
+  if (done.held.length > 0) return `${done.name} waits for your OK: ${done.held.join(' ')}`;
   const where = personal
     ? `the ${done.profiles.join(' and ')} profile${done.profiles.length === 1 ? '' : 's'}`
     : 'every ferret';

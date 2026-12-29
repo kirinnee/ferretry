@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { ENGINE_HOSTS } from '../../../contract/index.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import type { EnginePathsPort } from '../../../daemon/lib/engine/ports.ts';
+import { AFTER_CALL_UNLOAD } from '../../../daemon/lib/engine/stay.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts, type NativeTarget } from '../../../daemon/lib/native/catalog.ts';
 import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 import { SPEAKER_MODEL, SPEAKER_NOTICE, SPEAKER_SENTENCES } from '../../../daemon/lib/speaker/catalog.ts';
@@ -184,6 +185,7 @@ const TEXTS: Record<string, string> = {
 const textOf = (file: EngineFile): string => TEXTS[file.role] ?? '';
 
 const SECOND = new Float32Array(16_000);
+const DOWNLOADING = { ok: false, sentence: SPEAKER_SENTENCES.downloading, why: 'downloading' } as const;
 
 // The catalog's model is the pinned one; the tests' tiny model stands in for it everywhere the embedder reads it by value.
 // (The embedder reads `SPEAKER_MODEL`: the rig's files hold bytes that match THAT pin through the real catalog below.)
@@ -244,7 +246,7 @@ describe('the model file', () => {
   test('a machine that installed speech earlier gets the model by itself, in the background, and uses it from then on', async () => {
     const test = rig();
     // First use: the model is not there. Not ok (say so), the fetch starts, and nothing is started or waited on.
-    expect(await test.speaker.available()).toEqual({ ok: false, sentence: SPEAKER_SENTENCES.downloading });
+    expect(await test.speaker.available()).toEqual(DOWNLOADING);
     expect(test.threads).toHaveLength(0);
     await test.speaker.settled();
     expect(test.requested).toEqual([MODEL.url]);
@@ -266,16 +268,20 @@ describe('the model file', () => {
   test('a download that is not the pin is thrown away, said, and not retried until the hold ends', async () => {
     const test = rig();
     test.serve(bytesOf('forged'));
-    expect(await test.speaker.available()).toEqual({ ok: false, sentence: SPEAKER_SENTENCES.downloading });
+    expect(await test.speaker.available()).toEqual(DOWNLOADING);
     await test.speaker.settled();
     expect(test.files.held.has(MODEL.role)).toBe(false);
-    expect(await test.speaker.available()).toEqual({ ok: false, sentence: SPEAKER_SENTENCES.model });
+    expect(await test.speaker.available()).toEqual({
+      ok: false,
+      sentence: SPEAKER_SENTENCES.model,
+      why: 'not_downloaded',
+    });
     expect(test.requested).toHaveLength(1);
     // The hold ends (the clock), the server is right again: the next use fetches and then works.
     // The verdict "could not download" ends with the hold: the retry is "downloading" again, not the old failure.
     test.timers.fire();
     test.serve(bytesOf(MODEL_TEXT));
-    expect(await test.speaker.available()).toEqual({ ok: false, sentence: SPEAKER_SENTENCES.downloading });
+    expect(await test.speaker.available()).toEqual(DOWNLOADING);
     await test.speaker.settled();
     expect(test.requested).toHaveLength(2);
     expect(await test.speaker.available()).toEqual({ ok: true });
@@ -336,6 +342,19 @@ describe('the thread', () => {
     expect(first).toMatchObject({ terminated: true, why: 'idle' });
     await test.speaker.embed(SECOND);
     expect(test.threads).toHaveLength(2);
+  });
+
+  test('told that the last call has ended, it leaves in one minute; one that is not loaded starts no timer', async () => {
+    const test = rig({ model: true });
+    const armed = () => test.timers.pending.filter(timer => timer.live).map(timer => timer.ms);
+    test.speaker.rest(AFTER_CALL_UNLOAD);
+    expect(armed()).toEqual([]);
+    await test.speaker.embed(SECOND);
+    test.speaker.rest(AFTER_CALL_UNLOAD);
+    expect(armed()).toEqual([Number(AFTER_CALL_UNLOAD)]);
+    test.timers.fire();
+    await Bun.sleep(5);
+    expect(test.threads[0]).toMatchObject({ terminated: true, why: 'idle' });
   });
 
   test('a thread that will not release its handles is still ended', async () => {

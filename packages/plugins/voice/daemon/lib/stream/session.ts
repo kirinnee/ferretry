@@ -39,7 +39,7 @@ import { dictationDone, isDictation } from './dictate.ts';
 import { Corrector } from './correct.ts';
 import { KeptOffer } from './kept.ts';
 import { LoneTurns } from './lone-turns.ts';
-import { logStreamEnd } from './end-log.ts';
+import { logCallCounts, logStreamEnd } from './end-log.ts';
 import { CLOSE_FOR, codeOf, sentenceOf } from './refusals.ts';
 import { ReplyOut } from './reply-out.ts';
 import { SHORT_HOLD } from '../speaker/held-short.ts';
@@ -67,6 +67,8 @@ const NO_START_MS = 5_000;
 const OVERLOAD_AFTER = 3;
 /** The most audio ever held: a whole turn plus the most it may be behind; a stuck engine call cannot grow it further. */
 const SAMPLES_CAP = Math.round((TURN_MAX_MS / 1000) * SECOND) + BEHIND;
+/** How long a close waits for the last unit to go out. */
+const LAST_WORD_MS = 1_000;
 
 /**
  * One open voice stream: audio in, snapshots out, and the machine deciding when a turn ends and whether to send it.
@@ -258,6 +260,7 @@ export class VoiceStream implements SocketHandler {
     const start = StreamStartSchema.safeParse(parsed);
     if (!start.success) throw new StreamProtocolError('the start record is not one the stream defines');
     this.start = start.data;
+    this.parts.onStart?.(start.data.purpose);
     this.speaker.begin(start.data);
     this.assembler = new UnitAssembler(uplinkUnitBytesOf(start.data.class));
     this.codec = this.parts.codecs.open(start.data.class);
@@ -357,7 +360,7 @@ export class VoiceStream implements SocketHandler {
       this.sendAhead();
     }
     // The unit just sent was the last one a dictation has to say: its words are all down (or it has none), so it ends itself.
-    if (dictationDone(this.start, this.last, this.words)) this.endWith(STREAM_CLOSES.ended);
+    if (dictationDone(this.start, this.last, this.words)) this.endWith(STREAM_CLOSES.ended, true);
     if (!this.ended && this.phase !== 'loading') void this.step();
   }
 
@@ -393,6 +396,7 @@ export class VoiceStream implements SocketHandler {
       // Muting ends an open utterance; audio buffered before the mute is looked at before it is acknowledged.
       if (this.phase === 'hearing') await this.hear(this.uplink.muted);
       else if (this.phase === 'idle') {
+        this.speaker.join();
         // A mute ends the sentence being skipped, once the sound before it has been looked at (the first words after it are whole).
         if (this.headless && this.uplink.muted && this.samples.length <= this.seenLength) this.headless = false;
         const holdMs = (this.holdSamples / SECOND) * 1000;
@@ -918,14 +922,50 @@ export class VoiceStream implements SocketHandler {
     try {
       this.emit();
     } finally {
-      this.endWith(CLOSE_FOR[code] ?? STREAM_CLOSES.failed);
+      const close = CLOSE_FOR[code] ?? STREAM_CLOSES.failed;
+      // A device that lost its permission is shown nothing more, also not what still waits.
+      this.endWith(close, close !== STREAM_CLOSES.forbidden);
     }
   }
 
-  private endWith(close: { readonly code: number; readonly reason: string }): void {
+  /** Ends the stream; with `lastWord` what was just sent goes out first ({@link closeOnceSent}). */
+  private endWith(close: { readonly code: number; readonly reason: string }, lastWord = false): void {
     if (this.ended) return;
     this.finish(close.code);
-    this.parts.downstream.close(close.code, close.reason);
+    if (lastWord) this.closeOnceSent(close);
+    else this.parts.downstream.close(close.code, close.reason);
+  }
+
+  /**
+   * A close throws away whatever still waits in the socket, and a unit sent in the same moment always waits: the close follows once the
+   * socket is empty, {@link LAST_WORD_MS} at most (a device that does not read any more is not waited for).
+   */
+  private closeOnceSent(close: { readonly code: number; readonly reason: string }): void {
+    const { downstream, clock, log, streamId } = this.parts;
+    let closed = false;
+    const cancels: (() => void)[] = [];
+    const shut = (): void => {
+      if (closed) return;
+      closed = true;
+      for (const cancel of cancels) cancel();
+      try {
+        downstream.close(close.code, close.reason);
+      } catch {
+        // Called by a timer or by the socket: nobody else would catch it.
+        log.info('voice.stream.unclosed', { stream: streamId, code: close.code });
+      }
+    };
+    const look = (): void => {
+      if (closed) return;
+      try {
+        if (downstream.drained === undefined || downstream.bufferedBytes() === 0) shut();
+        else cancels.push(downstream.drained(look));
+      } catch {
+        shut();
+      }
+    };
+    cancels.push(clock.after(milliseconds(LAST_WORD_MS), shut));
+    look();
   }
 
   private finish(code: number): void {
@@ -936,6 +976,7 @@ export class VoiceStream implements SocketHandler {
     this.ended = true;
     const end = { purpose: this.start?.purpose, code, openedAt: this.openedAt };
     logStreamEnd(this.parts, { ...end, unitsIn: this.uplink.unitsIn, linesSpoken: this.replyOut.linesSpoken });
+    logCallCounts(this.parts, this.replyOut.counts(), this.parts.where);
     this.speaker.end();
     this.dropStream();
     this.keywords?.close();

@@ -3,10 +3,10 @@ import type { BrowserScreencastFrame } from '../../../contract/wire/browser.ts';
 import type { FrameClock, FrameTimer } from '../../../daemon/stream/contracts.ts';
 import { allOf, scopeDelivery } from '../../../daemon/stream/delivery.ts';
 import { heldViewerHost } from '../../../daemon/stream/held-host.ts';
-import {
-  type BrowserViewerHost,
-  type ViewerDownstream,
-  type ViewerTerminalSignal,
+import type {
+  BrowserViewerHost,
+  ViewerDownstream,
+  ViewerTerminalSignal,
 } from '../../../daemon/stream/viewer-contracts.ts';
 import { VIEWER_RECHECK_MS, VIEWER_SCOPE_REFUSAL, ViewerScope } from '../../../daemon/stream/viewer-scope.ts';
 import { BrowserViewerStream } from '../../../daemon/stream/viewer-stream.ts';
@@ -319,6 +319,64 @@ describe('a run that locks the page against the ferret acts', () => {
   });
 });
 
+describe('the number of the document a page holds, on its way to a person', () => {
+  it('should go on to the screen, and no frame comes after it that was still waiting for its act', async () => {
+    let deliver: ((frame: BrowserScreencastFrame) => void) | undefined;
+    let say: ((pageId: string, document?: number) => void) | undefined;
+    const host = {
+      attachViewer: async (...args: unknown[]) => {
+        deliver = args[1] as typeof deliver;
+        say = args[4] as typeof say;
+        return { viewerId: 'v1', detach: () => undefined };
+      },
+    };
+    const release: (() => void)[] = [];
+    const kernel = {
+      act: async () => {
+        await new Promise<void>(resolve => release.push(resolve));
+        return { ok: true as const, value: { kind: 'content' as const } };
+      },
+    };
+    const viewer = heldViewerHost(kernel as never, host as never, { caller: 'admin', mayType: true });
+    const heard: unknown[] = [];
+    await viewer.attachViewer(
+      'f1',
+      frame => heard.push(frame.pageId),
+      () => undefined,
+      (pageId, document) => heard.push([pageId, document]),
+    );
+
+    deliver?.(shot);
+    say?.('p1', 7);
+    for (const resolve of release.splice(0)) resolve();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    should(heard).eql([['p1', 7]]);
+    deliver?.(shot);
+    for (const resolve of release) resolve();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    should(heard).eql([['p1', 7], 'p1']);
+
+    // Two frames wait and the newer one's act answers first: the older one is not shown after it.
+    release.length = 0;
+    deliver?.({ ...shot, pageId: 'older' });
+    deliver?.({ ...shot, pageId: 'newer' });
+    release[1]?.();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    release[0]?.();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    should(heard.slice(2)).eql(['newer']);
+  });
+
+  it('should come back with an input that names it', async () => {
+    const dispatched: unknown[] = [];
+    const host = { dispatchHumanInput: async (...args: unknown[]) => void dispatched.push(args) };
+    const viewer = heldViewerHost({} as never, host as never, { caller: 'admin', mayType: true });
+    const input = { kind: 'insertText', text: 'a' } as const;
+    await viewer.dispatchHumanInput('f1', input, 'v1', 'p1', undefined, 7);
+    should(dispatched).eql([['f1', input, { id: 'v1', caller: 'admin' }, 'p1', undefined, 7]]);
+  });
+});
+
 describe("the pace a screen wishes its page's cast to keep", () => {
   it("should go to the host with the id the stream was given and the caller that holds it, and nobody else's", async () => {
     // Arrange
@@ -330,14 +388,14 @@ describe("the pace a screen wishes its page's cast to keep", () => {
     const viewer = heldViewerHost({} as never, host as never, { caller: 'admin', mayType: false });
 
     // Act
-    viewer.pictureMode?.('f1', 'v1', 34);
+    viewer.pictureMode?.('f1', 'v1', 34, true);
 
     // Assert
-    should(told).deepEqual([['f1', { id: 'v1', caller: 'admin' }, 34]]);
+    should(told).deepEqual([['f1', { id: 'v1', caller: 'admin' }, 34, true]]);
   });
 
   it('should be heard by a host that cannot pace a cast as nothing at all', () => {
     const viewer = heldViewerHost({} as never, {} as never, { caller: 'admin', mayType: false });
-    should(() => viewer.pictureMode?.('f1', 'v1', 34)).not.throw();
+    should(() => viewer.pictureMode?.('f1', 'v1', 34, true)).not.throw();
   });
 });

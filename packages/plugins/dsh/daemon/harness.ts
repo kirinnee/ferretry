@@ -14,16 +14,19 @@ import { DSH_NODE_VERSION, DSH_VERSION, HarnessConfigSchema, type HarnessConfig 
 import { acpArgv } from './lib/argv.ts';
 import { DSH_HOME_ENV, isolatedCommand, SETTABLE_NAMES } from './lib/environment.ts';
 import { DSH_FACTS, dshHomes } from './lib/home.ts';
-import { installDsh, installedPaths } from './lib/install.ts';
+import { installDsh, installedPaths, runtimeFolderOf } from './lib/install.ts';
 import { mcpServers } from './lib/mcp.ts';
 import { DSH_EFFORTS, DSH_MODELS } from './lib/models.ts';
 import { transcriptEntries, transcriptUsage } from './lib/transcript.ts';
 import { runsPinnedDsh } from './lib/verify.ts';
+import { SHELL_PLUGIN_TEXT } from './shell-plugin.ts';
 
 /** One sentence for a missing dsh, whether a person asks which runtimes exist or launches directly. */
 const DSH_MISSING = `dsh ${DSH_VERSION} is not installed: install the pinned dsh and its Node 24.23, or set their paths`;
 
 const POLL = milliseconds(1000);
+/** How long a dsh may take to load the shell's plugin after its start has answered, before the log calls it missing. */
+const SECOND_LOOK = milliseconds(10_000);
 
 const scrub = async (value: JsonValue, mask: (text: string) => Promise<string>): Promise<JsonValue> => {
   if (typeof value === 'string') return await mask(value);
@@ -54,7 +57,7 @@ export function dshHarness(
   config: () => HarnessConfig,
   acp: () => AcpApi | undefined,
 ): Harness & TailFileHarness {
-  const homes = dshHomes(kernel);
+  const homes = dshHomes(kernel, SHELL_PLUGIN_TEXT);
   const probe = async () => {
     const configured = HarnessConfigSchema.parse(config());
     const placed = await installedPaths(kernel);
@@ -62,6 +65,18 @@ export function dshHarness(
     const entry = configured.entry ?? placed.entry;
     if (node === undefined || entry === undefined) return undefined;
     return (await runsPinnedDsh(kernel, node, entry)) ? { node, entry, binary: node, version: DSH_VERSION } : undefined;
+  };
+  /** dsh starts without a plugin it cannot load, so a miss is said and never silent; a slow computer gets a second look before it is one. */
+  const sayWhenMute = async (ferret: LaunchSpec['ferret']): Promise<void> => {
+    try {
+      if (await homes.shellSpeaks(ferret)) return;
+      // read-scoped: none — sleeps on the clock; reads no text
+      await kernel.clock.sleep(SECOND_LOOK);
+      if (await homes.shellSpeaks(ferret)) return;
+      kernel.log.warn('dsh did not take the plugin that lets its shell speak: fy refuses in this ferret', { ferret });
+    } catch {
+      // The daemon is stopping, or the home is gone with its ferret: there is nobody to say it of.
+    }
   };
   const launch = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], resume?: string) => {
     if (spec.harness !== 'dsh') throw new LaunchRefusal('This launch is not for dsh');
@@ -77,6 +92,8 @@ export function dshHarness(
     port.trust([installed.node, installed.entry]);
     port.trustEnvironment(SETTABLE_NAMES);
     await homes.prepareHome(spec);
+    // Before the start: an install that tidies up from now on finds the folder this agent runs from.
+    await homes.noteRuntime(spec.ferret, runtimeFolderOf([installed.node, installed.entry]));
     const settings = config();
     const run: RunSpec = {
       ferret: spec.ferret,
@@ -89,11 +106,15 @@ export function dshHarness(
         // dsh restores a session without replaying it; it has no `session/load`.
         resume: 'session/resume',
         permissions: settings.permissionMode === 'skip' ? 'allow-once' : 'ask',
+        // Tried with the real pinned dsh over a restart, a kill and a second build (`agents-go-on.realworld.test.ts`).
+        runsOn: true,
         ...(spec.effort === undefined ? {} : { config: { reasoning_effort: spec.effort } }),
       },
     };
     const running = resume === undefined ? await runner.start(run) : await runner.resume(run, resume);
     if (!running.ok) return running;
+    // The start does not wait for it: whether the shell can speak is no reason to hold a ferret back.
+    void sayWhenMute(spec.ferret);
     const harnessConversation = resume ?? (await port.session(spec.ferret));
     return ok({ running: running.value, ...(harnessConversation === undefined ? {} : { harnessConversation }) });
   };
@@ -136,7 +157,7 @@ export function dshHarness(
       installer: {
         optIn: true,
         command: `about 1.3 GB on disk (measured for dsh and its packages; the private Node 24 comes on top): download Node ${DSH_NODE_VERSION} from nodejs.org (size and SHA-256 are checked first), then npm ci dsh ${DSH_VERSION} from Ferretry's lockfile (every package's sha512 is checked before it is run) with scripts off`,
-        run: async () => await installDsh(kernel),
+        run: async () => await installDsh(kernel, undefined, undefined, homes.runtimeInUse),
       },
       models: async () => DSH_MODELS,
     },

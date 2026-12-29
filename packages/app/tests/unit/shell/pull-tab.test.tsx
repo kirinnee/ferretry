@@ -1,14 +1,15 @@
-/** A PULL REQUEST, A CI RUN OR AN ISSUE PRESSED BESIDE A CHAT is asked of the project's panel by its own name, as a task is of Board's. */
+/** A PULL REQUEST, A CI RUN, AN ISSUE OR A LOOP PRESSED BESIDE A CHAT is asked of its panel by its own name, as a task is of Board's. */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { implementApp, type PanelProps } from '@ferretry/kernel/manifest';
 import { FerretWorkspace } from '../../../src/shell/ferret-workspace.tsx';
-import { showPullHere } from '../../../src/shell/panel-reveal.ts';
+import { showLoopHere, showPullHere } from '../../../src/shell/panel-reveal.ts';
 import { sidePaneOpen } from '../../../src/shell/side-pane-open.ts';
 import { interact, type Mounted } from '../../support/dom.ts';
 import { bootApp, entryOf, manifestOf, settle } from './frame-fixtures.tsx';
 
 const page = manifestOf('ferretpage', { ui: { screens: [{ id: 'page', path: 'page' }] } });
 const pulls = manifestOf('pulls', { ui: { panels: [{ id: 'project-side', slot: 'ferret.side', order: 1 }] } });
+const loops = manifestOf('rounds', { ui: { panels: [{ id: 'loops', slot: 'ferret.side', order: 2 }] } });
 const surfaces = [
   entryOf(
     page,
@@ -26,6 +27,16 @@ const surfaces = [
           'project-side': ({ intent }: PanelProps) => (
             <p data-asked={intent && `${intent.action} ${intent.target}`}>project</p>
           ),
+        },
+      }),
+    } as never),
+  ),
+  entryOf(
+    loops,
+    implementApp(loops, {
+      build: () => ({
+        panels: {
+          loops: ({ intent }: PanelProps) => <p data-loop={intent && `${intent.action} ${intent.target}`}>loops</p>,
         },
       }),
     } as never),
@@ -64,6 +75,17 @@ describe('a pull request pressed beside a chat', () => {
     expect(await press()).toBe(true);
     expect(sidePaneOpen.get()).toBe(true);
     expect(root.querySelector('[data-asked]')?.getAttribute('data-asked')).toBe('show-pull pull:9');
+  });
+
+  test('a loop is asked of the loops’ own panel', async () => {
+    const root = await open(1280);
+    let taken = false;
+    await interact(() => {
+      taken = showLoopHere({ daemon: 'd1', loop: 'L4' });
+    });
+    await settle();
+    expect(taken).toBe(true);
+    expect(root.querySelector('[data-loop]')?.getAttribute('data-loop')).toBe('show-loop L4');
   });
 
   test('is not shown here on a phone or for another machine', async () => {

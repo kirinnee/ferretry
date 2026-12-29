@@ -70,7 +70,8 @@ import {
   type TaskId,
   type TaskResponse,
   type TaskStartResponse,
-  readTask,
+  type TaskStartState,
+  TaskStartStateSchema,
   readWorkSpec,
   type WorkSpecResponse,
   type WorkSpecState,
@@ -151,7 +152,9 @@ export interface BoardPort {
     id: TaskId,
     request: TaskActionRequestInput,
   ): Promise<BoardResult<TaskResponse, BoardWriteError>>;
-  /** Starts a NEW ferret on the task, as the owner (`POST /v1/board/cards/:cardId/start`). */
+  /** Who has the task now, or what a start on it would meet. THROWS when the daemon does not say. */
+  startState(daemon: DaemonConnection, id: TaskId): Promise<TaskStartState>;
+  /** Starts a NEW ferret on the task, as the owner. The caller's `key` names one press: the same one again is the same start. */
   start(daemon: DaemonConnection, id: TaskId, key?: string): Promise<BoardResult<TaskStartResponse, BoardWriteError>>;
   /** Where a Work task's spec yes stands NOW, as the daemon decides it; `null` when it cannot say. */
   specState(daemon: DaemonConnection, id: TaskId): Promise<WorkSpecState | null>;
@@ -378,7 +381,10 @@ const COUNTS = 'GET /v1/board/counts';
 
 export const clientBoardPort = (client: BoardClient): BoardPort => ({
   find: async (_daemon, query, unit, cursor, press) =>
-    FindPageSchema.parse(await held<unknown>(client, FIND, queryRecord(findParams(query, unit, cursor)), press)),
+    readable(
+      FindPageSchema.safeParse(await held<unknown>(client, FIND, queryRecord(findParams(query, unit, cursor)), press)),
+      'a page of tasks',
+    ),
   peekFind: async (_daemon, query, unit, cursor) => {
     // The page this width asks for, else the one the other width kept: a window made wider still draws what the device holds.
     for (const limit of new Set([query.limit, DESKTOP_PAGE, PHONE_PAGE])) {
@@ -391,33 +397,49 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
     return undefined;
   },
   changes: async (_daemon, query, since) =>
-    FindDeltaSchema.parse(
-      await read<unknown>(client, FIND, { query: queryRecord(changesParams(query, since)) }, false),
+    readable(
+      FindDeltaSchema.safeParse(
+        await read<unknown>(client, FIND, { query: queryRecord(changesParams(query, since)) }, false),
+      ),
+      'changed tasks',
     ),
   counts: async (_daemon, query, press) =>
-    BoardCountsResponseSchema.parse(await held<unknown>(client, COUNTS, queryRecord(countsParams(query)), press)),
+    readable(
+      BoardCountsResponseSchema.safeParse(await held<unknown>(client, COUNTS, queryRecord(countsParams(query)), press)),
+      'counts',
+    ),
   peekCounts: async (_daemon, query) => {
     const kept = await peekHeld(client as HeldReadClient, COUNTS, { query: queryRecord(countsParams(query)) });
     const parsed = BoardCountsResponseSchema.safeParse(kept?.body);
     return kept !== undefined && parsed.success ? { body: parsed.data, savedAt: kept.savedAt } : undefined;
   },
   history: async (_daemon, id, before) =>
-    HistoryPageSchema.parse(
-      await read<unknown>(
-        client,
-        'GET /v1/board/tasks/:taskId/history',
-        { params: { taskId: id }, ...(before === undefined ? {} : { query: { before: String(before) } }) },
-        false,
+    readable(
+      HistoryPageSchema.safeParse(
+        await read<unknown>(
+          client,
+          'GET /v1/board/tasks/:taskId/history',
+          { params: { taskId: id }, ...(before === undefined ? {} : { query: { before: String(before) } }) },
+          false,
+        ),
       ),
+      'a history',
     ),
   card: async (_daemon, id) => {
     const answer = await read<unknown>(client, 'GET /v1/board/tasks/:taskId', { params: { taskId: id } }, true);
-    return answer === null ? null : readTask(answer);
+    return answer === null ? null : readable(safeReadTask(answer), 'a task');
   },
-  ids: async () => BoardIdsResponseSchema.parse(await read<unknown>(client, 'GET /v1/board/ids', {}, false)).ids,
+  ids: async () =>
+    readable(
+      BoardIdsResponseSchema.safeParse(await read<unknown>(client, 'GET /v1/board/ids', {}, false)),
+      'a list of tasks',
+    ).ids,
   projects: async (_daemon, press = {}) => {
     try {
-      const { projects } = BoardProjectsResponseSchema.parse(await read<unknown>(client, PROJECTS, press, false));
+      const { projects } = readable(
+        BoardProjectsResponseSchema.safeParse(await read<unknown>(client, PROJECTS, press, false)),
+        'projects',
+      );
       await keepNames(client, projects);
       return projects;
     } catch (failure) {
@@ -462,6 +484,13 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
       'the daemon answered with a task this app cannot read',
     );
   },
+  startState: async (_daemon, id) =>
+    readable(
+      TaskStartStateSchema.safeParse(
+        await read<unknown>(client, 'GET /v1/board/tasks/:taskId/start', { params: { taskId: id } }, false),
+      ),
+      'who has this task in a shape',
+    ),
   start: async (_daemon, id, key = crypto.randomUUID()) =>
     await write(
       client,

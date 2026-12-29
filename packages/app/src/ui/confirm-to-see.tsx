@@ -38,3 +38,15 @@ export function ConfirmToSee({ onConfirm, line }: { readonly onConfirm: () => vo
     </div>
   );
 }
+
+/** Over a list that stands while the next look at it waits for the passkey: what is there may be old. Clear of the list under it. */
+export function ConfirmToLookAgain({ onConfirm }: { readonly onConfirm: () => void }) {
+  return (
+    <div className="pb-4">
+      <ConfirmToSee
+        line="What you see here may be old. This machine wants your passkey before it looks again."
+        onConfirm={onConfirm}
+      />
+    </div>
+  );
+}

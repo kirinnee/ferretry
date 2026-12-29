@@ -4,6 +4,7 @@
  * page is fetched once; a design that cannot be read is a sentence. A task without a design has none of it. Every name is invented.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { viewerMoment } from '@ferretry/app';
 import {
   ensureDom,
   installManualClock,
@@ -15,9 +16,10 @@ import {
   RouterProvider,
   WithViewPlace,
 } from '@ferretry/app/testing';
+import { COMING_DRAWING_ATTRIBUTE } from '@ferretry/app';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
 import type { FunctionComponent } from 'react';
-import type { DesignPart, DesignView, TaskView } from '../../../contract/index.ts';
+import type { DesignPart, DesignView, TaskStartState, TaskView } from '../../../contract/index.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
 import { END_SEEN_MS } from '../../../app/hooks/use-end-seen.ts';
@@ -86,6 +88,8 @@ interface World {
   readonly shows: (task: TaskView) => void;
   broken: Set<string>;
   refuse: boolean;
+  /** What starts the task. */
+  start: TaskStartState;
   readonly versions: Map<number, DesignView>;
 }
 
@@ -107,6 +111,7 @@ const world = (now: World['now'], texts: readonly string[]): World => {
     hold: false,
     broken: new Set(),
     refuse: false,
+    start: { state: 'yes', starts: 'Garden Claude' },
     versions: new Map(),
     release: async () =>
       await interact(async () => {
@@ -116,6 +121,7 @@ const world = (now: World['now'], texts: readonly string[]): World => {
     store: new DaemonBoardStore(
       fakePort({
         card: async () => ({ card }),
+        startState: async () => own.start,
         designOf: async (_daemon, _id, version) => {
           if (version !== undefined) return own.versions.get(version) ?? null;
           if (own.now instanceof Error) throw own.now;
@@ -568,33 +574,35 @@ describe('a task’s design', () => {
     expect(find('.fy-work-doc').dataset.docPage).toBe('b');
   });
 
-  it('offers its host an empty place at its foot while the version waits, and takes it back with itself', async () => {
-    const places: (HTMLElement | null)[] = [];
-    const onActions = (place: HTMLElement | null): void => void places.push(place);
+  it('says over the host’s buttons that the yes starts the stopped lead again, and nothing while a live ferret has the task', async () => {
+    for (const [start, said] of [
+      [{ state: 'yes', wakes: 'Mara' }, 'Your yes starts Mara again.'],
+      [{ state: 'held', ferret: 'f-nova', name: 'Nova' }, undefined],
+    ] as const) {
+      const w = world(design(1, { a: 'a' }), ['a']);
+      w.start = start as TaskStartState;
+      const root = await show(w, { approve: 'host', answers: true });
+      expect(root.querySelector('.fy-work-doc')).not.toBeNull();
+      expect(root.querySelector('[data-yes-starts]')?.textContent).toBe(said as never);
+      await view?.unmount();
+    }
+  });
+
+  it('says what the host’s yes starts under the count of the pages, for as long as the version waits, and keeps no foot of its own', async () => {
     const w = world(design(2, { a: 'a', b: 'b' }), ['a', 'b']);
-    const root = await show(w, { approve: 'host', onActions });
-    expect(places).toHaveLength(1);
-    expect(places[0]?.childNodes).toHaveLength(0);
-    // Under the count and the next page, in the part that stays in sight at every width.
-    expect(places[0]?.closest('.fy-work-doc__yes')?.textContent).toContain('You have read 0 of 2 pages.');
-    expect(find('.fy-work-doc').dataset.foot).toBe('always');
-    // A page more, a read that failed, a newer version: the same place, told once.
-    await press(find('[data-step="Next"]'));
+    const root = await show(w, { approve: 'host', answers: true });
+    const line = () => root.querySelector('[data-yes-starts]');
+    expect(line()?.textContent).toBe('Your yes starts a ferret, with Garden Claude.');
+    expect(line()?.closest('.fy-work-doc__yes')?.textContent).toContain('You have read 0 of 2 pages.');
+    expect(find('.fy-work-doc').dataset.foot).toBeUndefined();
     const good = w.now;
-    w.now = new Error('the machine did not answer');
-    await again(w, { approve: 'host', onActions, stamp: '2' });
-    w.now = design(3, { a: 'a' });
-    await again(w, { approve: 'host', onActions, stamp: '3' });
-    expect(places).toHaveLength(1);
     w.now = { ...(good as DesignView), state: 'approved' };
-    await again(w, { approve: 'host', onActions, stamp: '4' });
-    expect(places.at(-1)).toBeNull();
-    expect(root.querySelector('.fy-work-doc__host')).toBeNull();
-    // Its own yes and its host's never stand side by side.
+    await again(w, { approve: 'host', answers: true, stamp: '2' });
+    expect(line()).toBeNull();
+    // Only read here, in an item that asks for something else: no word of a yes.
     await view?.unmount();
-    places.length = 0;
-    await show(world(design(1, { a: 'a' }), ['a']), { onActions });
-    expect(places).toEqual([]);
+    await show(world(design(1, { a: 'a' }), ['a']), { approve: 'host' });
+    expect(document.querySelector('[data-yes-starts]')).toBeNull();
   });
 
   it('is the panel an item shows for kind “design”, and says when the task has none', async () => {
@@ -682,6 +690,20 @@ describe('what is new for the reader', () => {
   it('is not said of a design nobody read yet', async () => {
     await show(world(design(3, { a: 'a', b: 'b' }), ['a', 'b']));
     expect(marks()).toEqual([]);
+  });
+
+  it('is a page whose diagram is still being made, though its end was in sight', async () => {
+    const text = '# Rain\n\n```mermaid\nflowchart TD\n  a --> b\n```';
+    const w = world(design(3, { a: text }, { reads: [{ page: 'a', sha: sha(OLD), at: AT }] }), [text, OLD]);
+    await show(w);
+    find('[data-page-drawing]').setAttribute(COMING_DRAWING_ATTRIBUTE, '');
+    await eyes.end(true);
+    await eyes.end(true);
+    expect(w.read).toEqual([]);
+    // It is there, or it said that it cannot be drawn.
+    find('[data-page-drawing]').removeAttribute(COMING_DRAWING_ATTRIBUTE);
+    await eyes.end(true);
+    expect(w.read).toEqual([`a:${text}`]);
   });
 
   it('is a page never read, and one read with another text; the mark goes when the page was read and left', async () => {
@@ -787,7 +809,7 @@ describe('what is new for the reader', () => {
     const w = world(design(3, { b: NEW, c: 'c' }, { reads: [{ page: 'b', sha: sha(OLD), at: AT }] }), [OLD, NEW, 'c']);
     await show(w);
     const line = find('[data-changes-line]');
-    expect(line.textContent).toContain('What changed since Aug 1, 2:00 AM');
+    expect(line.textContent).toContain(`What changed since ${viewerMoment(AT)}`);
     await press(line);
     const words = find('.fy-changes__body').textContent ?? '';
     expect(words).toContain('We look up.');
@@ -887,8 +909,40 @@ describe('what is new for the reader', () => {
     await eyes.end(true);
     expect(w.read).toEqual([]);
     expect(eyes.margins().at(-1)).toBe(`0px 0px -${String(window.innerHeight - 700)}px 0px`);
+    // Pushed on, into the strip under a foot that stays in sight: that is no place to read either.
+    find('.fy-work-doc__actions').style.position = 'sticky';
+    at(find('.fy-work-doc__end'), 801, 802);
+    await eyes.end(true);
+    expect(w.read).toEqual([]);
     // Scrolled on: it stands above the foot now.
     at(find('.fy-work-doc__end'), 600, 601);
+    await eyes.end(true);
+    expect(w.read).toEqual(['a:a']);
+  });
+
+  it('does not count a page whose end is in sight while its last line is not, and counts it once that is', async () => {
+    const w = world(design(2, { a: 'a', b: 'b' }), ['a', 'b']);
+    await show(w);
+    const text = must(find('.fy-work-doc__end').previousElementSibling, 'the text before its end');
+    // It has a size, and none of its lines is on the screen.
+    text.getBoundingClientRect = () =>
+      ({ width: 300, height: 900, top: -900, bottom: 0, left: 0, right: 300 }) as DOMRect;
+    await eyes.end(true);
+    expect(w.read).toEqual([]);
+    text.getBoundingClientRect = () => new DOMRect();
+    await interact(() => clock.advance(END_SEEN_MS));
+    await settle();
+    expect(w.read).toEqual(['a:a']);
+  });
+
+  it('reads an end under buttons that stand beside the version: those are no foot', async () => {
+    const w = world(design(2, { a: 'a', b: 'b' }), ['a', 'b']);
+    await show(w);
+    const at = (element: HTMLElement, top: number, bottom: number): void => {
+      element.getBoundingClientRect = () => ({ top, bottom }) as DOMRect;
+    };
+    at(find('.fy-work-doc__actions'), 100, 140);
+    at(find('.fy-work-doc__end'), 500, 501);
     await eyes.end(true);
     expect(w.read).toEqual(['a:a']);
   });

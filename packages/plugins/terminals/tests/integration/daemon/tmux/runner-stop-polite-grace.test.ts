@@ -28,7 +28,8 @@ function world(hasSession: (poll: number) => { code: number; stderr: string }, l
       execute: async args => {
         calls.push(args[0] ?? '');
         if (args[0] === 'display-message') return { code: 0, stdout: `%5|10|0|fy-${OWNER}|1\n`, stderr: '' };
-        if (args[0] === 'list-panes') return { ...listPanes, stderr: listPanes.code === 0 ? '' : 'no server' };
+        if (args[0] === 'list-panes')
+          return { ...listPanes, stderr: listPanes.code === 0 ? '' : 'no server running on /fixture/tmux.sock' };
         if (args[0] === 'has-session') {
           polls += 1;
           return { ...hasSession(polls), stdout: '' };

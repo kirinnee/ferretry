@@ -2,7 +2,6 @@ import { describe, expect, it } from 'bun:test';
 import { interact, mount, must } from '@ferretry/app/testing';
 import { BrowserIdentityPool } from '../../../../app/features/settings/browser-identity-pool.tsx';
 import { type BrowsersChange, editedBrowsersText } from '../../../../app/lib/browsers-config.ts';
-import { recordingClient } from '../../../support/app/client.ts';
 
 const settle = async (): Promise<void> => {
   await interact(async () => {
@@ -15,29 +14,15 @@ const pool = async (
   outcome: 'saved' | 'pending' | 'refused' = 'saved',
 ) => {
   const saved: BrowsersChange[] = [];
-  const { client } = recordingClient(route =>
-    route === 'GET /v1/config/status'
-      ? {
-          pending: [
-            {
-              path: 'browsers.yaml',
-              etag: 'e',
-              changes: ['the work browser identity now rotates through the proxy pool'],
-            },
-          ],
-        }
-      : new Error(route),
-  );
   const view = await mount(
     <BrowserIdentityPool
-      client={client}
       identity="work"
       setting={setting}
       mayChange
       save={async change => {
         saved.push(change);
         return outcome === 'pending'
-          ? { kind: 'pending', sentence: 'held' }
+          ? { kind: 'pending' }
           : outcome === 'refused'
             ? { kind: 'refused', sentence: 'The file changed since it was read.' }
             : { kind: 'saved' };
@@ -70,13 +55,11 @@ describe('Settings › Browser › an identity’s proxy pool', () => {
     await view.unmount();
   });
 
-  it('a change is saved as that identity’s proxyMode, and a held one says what waits and why', async () => {
+  it('a change is saved as that identity’s proxyMode, and one that waits is no refusal: the tab’s one line says it', async () => {
     const { saved, view, pick } = await pool({ proxyMode: 'sticky' }, 'pending');
     await pick('Rotate');
     expect(saved).toEqual([{ identityMode: { key: 'work', mode: 'rotate' } }]);
-    const note = view.container.querySelector('[data-browser-identity-pool-note]')?.textContent ?? '';
-    expect(note).toContain('now rotates through the proxy pool');
-    expect(note).toContain('earlier route stays until you confirm');
+    expect(view.container.querySelector('[data-browser-identity-pool-note]')).toBeNull();
     await view.unmount();
   });
 

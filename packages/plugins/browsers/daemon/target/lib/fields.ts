@@ -21,6 +21,7 @@ import {
   BROWSER_INPUT_TEXT_MAX_CHARS,
 } from './contracts.ts';
 import type { NavigationEvidence } from './navigation-evidence.ts';
+import { isOnTop, type SessionDocument } from './on-top.ts';
 import { PAIRING_SCREEN_UNKNOWN, type PairingScreenState, readPairingScreen } from './pairing-screen.ts';
 import {
   BROWSER_PROBE_TIMEOUT_MS,
@@ -123,6 +124,8 @@ export interface InputablePage {
   title(): Promise<string>;
   mainFrame(): InputFrame;
   frames(): readonly InputFrame[];
+  /** Whether {@link frames} holds every frame the browser shows in the page. */
+  isFrameListWhole(): Promise<boolean>;
   /** Playwright's page events: the dummy probe listens for any request while it runs. */
   on?(event: 'request', listener: () => void): unknown;
   off?(event: 'request', listener: () => void): unknown;
@@ -438,7 +441,9 @@ export async function describeInputDocument(subject: InputSubject): Promise<Brow
   const main = subject.page.mainFrame();
   const frames = subject.page.frames().filter(frame => frame !== main);
   const hosts = frames.map(frameHostOf);
-  const unreadable = frames.length > MAX_FRAMES || hosts.some(each => each === undefined);
+  // While a dialog holds the page nothing can be asked of it, and its id is no real document.
+  const isWhole = (await unlessFrozen(subject, async () => await isFrameListWhole(subject))) ?? true;
+  const unreadable = !isWhole || frames.length > MAX_FRAMES || hosts.some(each => each === undefined);
   const frameHosts = [...new Set(hosts.filter((each): each is string => each !== undefined))];
   const pairing = await lookAtPairingScreen(subject);
   if (pairing.seen >= 0) subject.hint?.keep(pairing);
@@ -456,6 +461,13 @@ export async function describeInputDocument(subject: InputSubject): Promise<Brow
 
 /** How long the daemon waits for a page's text after a sign-in. */
 const TEXT_WAIT_MS = 2_000;
+
+/** A frame that does not answer in time counts as one that is missing. */
+const isFrameListWhole = async (subject: InputSubject): Promise<boolean> =>
+  await Promise.race([
+    subject.page.isFrameListWhole().catch(() => false),
+    subject.wait(TEXT_WAIT_MS).then(() => false),
+  ]);
 
 /**
  * Everything a ferret's read of the page could show, for the daemon's own look for a just-typed value: the main
@@ -484,7 +496,7 @@ export async function readInputText(subject: InputSubject): Promise<string> {
   // the check could not see would read as "not there".
   const main = subject.page.mainFrame();
   const frames = subject.page.frames().filter(frame => frame !== main);
-  if (frames.length > MAX_FRAMES) throw new Error(REFUSALS.noDocument);
+  if (frames.length > MAX_FRAMES || !(await isFrameListWhole(subject))) throw new Error(REFUSALS.noDocument);
   const inner: string[] = [];
   for (const frame of frames) {
     if (frame.locator === undefined || frame.content === undefined) throw new Error(REFUSALS.noDocument);
@@ -501,6 +513,10 @@ export async function readInputText(subject: InputSubject): Promise<string> {
     inner.some(part => part.length > BROWSER_INPUT_TEXT_MAX_CHARS) ||
     inner.join('').length > BROWSER_INPUT_TEXT_MAX_CHARS * 3
   )
+    throw new Error(REFUSALS.noDocument);
+  // A frame that came or went while the others were read was not looked at.
+  const after = new Set(subject.page.frames());
+  if (after.size !== frames.length + 1 || frames.some(frame => !after.has(frame)) || !(await isFrameListWhole(subject)))
     throw new Error(REFUSALS.noDocument);
   // The title and the address too: a page can echo a value into either (`document.title`, `history.replaceState`).
   return [...parts, ...inner, await titleOf(subject), subject.page.url()].join('\n');
@@ -536,6 +552,33 @@ async function sessionOfTarget(
   const page = await subject.cdp.page();
   if ((await targetOf(page)) === targetId) return { session: page, owned: false };
   throw new Error(REFUSALS.unidentified);
+}
+
+/**
+ * The documents around a target's, each with a session of its own while it is looked at, the nearest first. A frame that has none shares the
+ * process of the one around it, and that one's hit test reaches into it.
+ */
+async function* documentsAround(
+  subject: InputSubject,
+  frame: InputFrame,
+  targetId: string,
+): AsyncGenerator<SessionDocument> {
+  const main = subject.page.mainFrame();
+  let isInside = true;
+  for (let at: InputFrame | null = frame; at !== null && at !== main; at = at.parentFrame()) {
+    const session = await subject.cdp.frame(at).catch(() => undefined);
+    if (session === undefined) continue;
+    try {
+      const target = await targetOf(session);
+      if (!isInside) yield { session, target };
+      if (target === targetId) isInside = false;
+    } finally {
+      await session.detach?.().catch(() => undefined);
+    }
+  }
+  const page = await subject.cdp.page();
+  const target = await targetOf(page);
+  if (target !== targetId) yield { session: page, target };
 }
 
 /** The target a session is attached to, or an empty string when it will not say. */
@@ -578,47 +621,20 @@ export async function playwrightNodeOf(handle: unknown): Promise<InputHeldNode> 
   return { node: objectOf(objectOf(await send.call(session, 'DOM.describeNode', { objectId })).node), targetId };
 }
 
-interface Box {
-  readonly x: number;
-  readonly y: number;
-  readonly w: number;
-  readonly h: number;
+/** The number Chrome gives a frame Playwright lists, reached as in {@link playwrightNodeOf}; `undefined` when Playwright does not say. */
+export function playwrightFrameIdOf(frame: unknown): string | undefined {
+  const client = frame as { readonly _connection?: { toImpl?: (object: unknown) => unknown } } | null;
+  const id = (client?._connection?.toImpl?.(frame) as { readonly _id?: unknown } | undefined)?._id;
+  return typeof id === 'string' ? id : undefined;
 }
 
-/** A node's border box as DevTools measures it, in CSS pixels; `undefined` for a node with no box or an answer that is not one. */
-async function measuredBox(session: InputCdpSession, backendNodeId: number): Promise<Box | undefined> {
-  let border: unknown;
-  try {
-    border = objectOf(objectOf(await ask(session, 'DOM.getBoxModel', { backendNodeId })).model).border;
-  } catch {
-    return undefined;
-  }
-  if (!Array.isArray(border) || border.length !== 8) return undefined;
-  const points = border as readonly unknown[];
-  if (!points.every(point => typeof point === 'number' && Number.isFinite(point))) return undefined;
-  const xs = [0, 2, 4, 6].map(index => points[index] as number);
-  const ys = [1, 3, 5, 7].map(index => points[index] as number);
-  const x = Math.min(...xs);
-  const y = Math.min(...ys);
-  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
-}
-
-/**
- * Whether the node is the one on top at the centre of its own box, measured and hit-tested by DevTools in the
- * node's own session (frame-local for a frame of its own). A field that is covered, or off screen, is not:
- * that is a fact for the owner's card (amber), never a reason to refuse — the identity is proved already.
- */
-async function onTop(session: InputCdpSession, backendNodeId: number): Promise<boolean> {
-  const box = await measuredBox(session, backendNodeId);
-  if (box === undefined || box.w <= 0 || box.h <= 0) return false;
-  // The node's UA internals answer as the field itself, so ask for the field and not for its inner editor.
-  const top = await ask(session, 'DOM.getNodeForLocation', {
-    x: Math.floor(box.x + box.w / 2),
-    y: Math.floor(box.y + box.h / 2),
-    includeUserAgentShadowDOM: false,
-    ignorePointerEventsNone: true,
-  }).catch(() => ({}) as Record<string, unknown>);
-  return top.backendNodeId === backendNodeId;
+/** Whether Playwright is attached to the frame with this number, in a process of its own; reached as in {@link playwrightNodeOf}. */
+export function isPlaywrightAttachedTo(page: unknown, frameId: string): boolean {
+  const client = page as { readonly _connection?: { toImpl?: (object: unknown) => unknown } } | null;
+  const server = client?._connection?.toImpl?.(page) as
+    | { readonly delegate?: { readonly _sessions?: { has?(id: string): unknown } } }
+    | undefined;
+  return server?.delegate?._sessions?.has?.(frameId) === true;
 }
 
 /** Looks at one field: its frame, node, attributes and box. `undefined` when the element is not on the page. */
@@ -688,7 +704,7 @@ async function observeLocated(
         ? { x: 0, y: 0, w: 0, h: 0 }
         : { x: measured.x, y: measured.y, w: measured.width, h: measured.height };
     const visible = (await handle.isVisible().catch(() => false)) && box.w > 0 && box.h > 0;
-    const covered = !(await onTop(session, backendNodeId));
+    const covered = !(await isOnTop({ session, target, backendNodeId }, documentsAround(subject, frame, target)));
     subject.sessions.remember(frameId, session, owned);
     const read = await readField(session, backendNodeId);
     return {

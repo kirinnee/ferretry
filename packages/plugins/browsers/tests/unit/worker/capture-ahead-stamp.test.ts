@@ -1,7 +1,11 @@
 import { expect, it } from 'bun:test';
 import type { BrowserContext, CDPSession, Page } from 'playwright-core';
 import { BrowserCapture } from '../../../daemon/worker/capture/index.ts';
+import { PageDocuments } from '../../../daemon/worker/page-documents.ts';
 import { Screencasts } from '../../../daemon/worker/screencasts.ts';
+import { LONE_TARGET, loneBrowser } from '../../support/lone-page.ts';
+
+const alone = loneBrowser();
 
 /**
  * Chrome 156 stamps a screencast frame with the time it PLANS to show it, about 10 ms after it hands the frame over; Chrome 154
@@ -17,6 +21,7 @@ function screen() {
     pages: () => [page],
     on: () => undefined,
     newCDPSession: async () => session,
+    browser: () => alone,
   } as unknown as BrowserContext;
   Object.assign(page, { context: () => context, frames: () => [], isClosed: () => false, on: () => undefined });
   let waited: number[] = [];
@@ -25,6 +30,7 @@ function screen() {
   const session = {
     on: (name: string, heard: (event: unknown) => void) => listeners.set(name, heard),
     send: async (method: string, params: object) => {
+      if (method === 'Target.getTargetInfo') return LONE_TARGET;
       if (method === 'DOM.describeNode') return await describe(params);
       if (method !== 'DOM.performSearch') return {};
       scans.push(now);
@@ -410,6 +416,7 @@ for (const [what, block] of [
     const session = { send: async () => ({}), on: () => undefined, off: () => undefined } as unknown as CDPSession;
     let resizing: () => void = () => undefined;
     const casts = new Screencasts({
+      documents: new PageDocuments(() => 1),
       now: on.now,
       timers: { set: () => 0, clear: () => undefined },
       capture: on.capture,

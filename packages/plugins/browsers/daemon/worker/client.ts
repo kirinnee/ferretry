@@ -181,9 +181,13 @@ export interface WorkerClientOptions {
 /** One JOIN of a viewer, told apart by identity: a screen can leave and come back while its first start is under way. */
 interface CastJoin {
   /** Told that the picture stopped: see `BrowserAutomation.startScreencast`. */
-  readonly stopped: (() => void) | undefined;
+  readonly stopped: ((document?: number) => void) | undefined;
+  /** The document this screen was last told of. */
+  document?: number;
   /** The time between pictures this viewer wishes the cast to keep; nothing until it says (it is counted at the ordinary pace). */
   castMs?: number | undefined;
+  /** Whether it wishes crisp pictures while the page moves. */
+  crisp?: boolean | undefined;
 }
 
 interface PageCast {
@@ -197,6 +201,8 @@ interface PageCast {
   start?: Promise<void>;
   /** A start of this cast has landed: from then until the stop the worker has the page as watched, and asks for a refused picture by itself. */
   landed: boolean;
+  /** The document its pictures are of, once the worker said. */
+  document?: number;
   /** The worker gave up asking, and no picture has come since. */
   stopped: boolean;
 }
@@ -637,11 +643,13 @@ export class BrowserWorkerClient implements BrowserAutomation {
     pageId: string,
     viewport: BrowserViewport,
     listener: (frame: BrowserScreencastFrame) => void,
-    stopped?: () => void,
+    stopped?: (document?: number) => void,
   ): Promise<void> {
     const cast = this.castOf(pageId);
     const join: CastJoin = { stopped };
     cast.listeners.set(listener, join);
+    // Before the first picture this viewer is shown, which may be the next one of a cast that is running.
+    this.tellDocument(join, cast.document);
     const request = async (): Promise<void> => {
       // Everybody left while this start waited its turn, and the stop is already sent: it would start a picture for nobody.
       if (cast.listeners.size === 0) return;
@@ -659,7 +667,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
       await start;
       cast.landed = true;
       // A cast that has just started (or started again) is held to the pace the page already has.
-      if (this.frameIntervalMs === undefined) this.tellWorkerPace(pageId, cast.pace.current());
+      if (this.frameIntervalMs === undefined) this.tellWorkerPace(pageId, cast.pace.current(), cast.pace.crisp());
     } catch (error) {
       // Left meanwhile, or left and came back: this join is over, and a newer one has a start of its own still to come.
       if (cast.listeners.get(listener) !== join) throw error;
@@ -683,30 +691,43 @@ export class BrowserWorkerClient implements BrowserAutomation {
     const cast = this.casts.get(pageId);
     if (cast === undefined || !cast.listeners.delete(listener)) return;
     // A viewer that leaves takes its wish along.
-    cast.pace.want([...cast.listeners.values()].map(join => join.castMs));
+    cast.pace.want([...cast.listeners.values()]);
     await this.leave(pageId, cast);
   }
 
   /** One viewer's wish for the time between pictures: the page's cast follows the quickest of its viewers. A viewer that is not in the cast says nothing to it. */
-  setScreencastPace(pageId: string, listener: (frame: BrowserScreencastFrame) => void, castMs: number): void {
+  setScreencastPace(
+    pageId: string,
+    listener: (frame: BrowserScreencastFrame) => void,
+    castMs: number,
+    crisp: boolean,
+  ): void {
     const cast = this.casts.get(pageId);
     const join = cast?.listeners.get(listener);
     if (cast === undefined || join === undefined) return;
     join.castMs = castMs;
-    cast.pace.want([...cast.listeners.values()].map(each => each.castMs));
+    join.crisp = crisp;
+    cast.pace.want([...cast.listeners.values()]);
   }
 
-  private tellStopped(join: CastJoin): void {
+  /** Tells a screen which document the pictures after this are of, once for each. */
+  private tellDocument(join: CastJoin, document: number | undefined): void {
+    if (document === undefined || join.document === document) return;
+    join.document = document;
+    this.tellStopped(join, document);
+  }
+
+  private tellStopped(join: CastJoin, document?: number): void {
     try {
-      join.stopped?.();
+      join.stopped?.(document);
     } catch {
       // As with a frame: one failing viewer must not stop the reader.
     }
   }
 
   /** Tells the worker the time between pictures this page's cast wants, so Chrome itself is held to it. Best effort: an older worker, or a closed one, answers with nothing that matters. */
-  private tellWorkerPace(pageId: string, castMs: number): void {
-    void this.request('screencastPace', { pageId, castMs }).catch(() => undefined);
+  private tellWorkerPace(pageId: string, castMs: number, crisp: boolean): void {
+    void this.request('screencastPace', { pageId, castMs, crisp }).catch(() => undefined);
   }
 
   /** Ends the page's stream if its last viewer is gone. */
@@ -718,8 +739,8 @@ export class BrowserWorkerClient implements BrowserAutomation {
     await this.request('stopScreencast', { pageId });
   }
 
-  async dispatchInput(pageId: string, input: BrowserInputEvent): Promise<void> {
-    await this.request('dispatchInput', { pageId, input });
+  async dispatchInput(pageId: string, input: BrowserInputEvent, document?: number): Promise<void> {
+    await this.request('dispatchInput', { pageId, input, ...(document === undefined ? {} : { document }) });
   }
 
   /**
@@ -833,6 +854,15 @@ export class BrowserWorkerClient implements BrowserAutomation {
         for (const join of [...cast.listeners.values()]) this.tellStopped(join);
         return;
       }
+      case 'document': {
+        const cast = this.casts.get(event.pageId);
+        if (cast === undefined) return;
+        // A picture that waits for its turn is of the document before.
+        if (cast.document !== event.document) cast.governor.bind(this.newToken(cast));
+        cast.document = event.document;
+        for (const join of [...cast.listeners.values()]) this.tellDocument(join, event.document);
+        return;
+      }
       case 'page-closed':
         for (const listener of this.closedListeners) {
           try {
@@ -858,7 +888,9 @@ export class BrowserWorkerClient implements BrowserAutomation {
       case 'failure':
         this.pending
           .get(event.id)
-          ?.reject(new BrowserTransportError('upstream_failed', `browser action failed: ${event.message}`, 502));
+          ?.reject(
+            new BrowserTransportError('upstream_failed', `browser action failed: ${event.message}`, 502, event.refusal),
+          );
         this.pending.delete(event.id);
         return;
       default:
@@ -915,10 +947,10 @@ export class BrowserWorkerClient implements BrowserAutomation {
         },
       },
     );
-    const pace = new CastPace(this.clock, castMs => {
+    const pace = new CastPace(this.clock, (castMs, crisp) => {
       if (this.frameIntervalMs !== undefined) return;
       governor.setMinInterval(castMs);
-      this.tellWorkerPace(pageId, castMs);
+      this.tellWorkerPace(pageId, castMs, crisp);
     });
     const cast: PageCast = {
       listeners,

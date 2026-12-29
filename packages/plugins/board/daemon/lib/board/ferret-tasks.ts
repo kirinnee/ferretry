@@ -110,6 +110,8 @@ export interface FerretTasksPorts {
   readonly plainAnswer?: (ferret: string) => Promise<boolean>;
   /** Which tasks a round passed: a done at work with no pass is told the one next step (absent: nothing is asked). */
   readonly reviews?: Pick<ReviewMarks, 'standing' | 'unseen'>;
+  /** Why the owner's start may not take the task: a live ferret (not `own`, the one it started) has it, or it waits for his yes. Absent: nobody looks. */
+  readonly takenBefore?: (task: TaskId, own?: string) => Promise<string | undefined>;
   /** Whoever takes part in a task beside its own ferret: a done says what still holds it at work. Absent: nobody. */
   readonly course?: Pick<CourseRead, 'hold'>;
   /** Asks the owner about a task no review can run for, BEFORE the gate is read; `words` when the gate's own sentence would not be true, `ended` when there is nothing left to say: the task ended on an earlier yes to the same work. */
@@ -346,12 +348,13 @@ export class FerretTasks {
   /**
    * `fy start --task <id>`, before the session exists: the existing task the new session takes over, judged with the
    * same authority as `fy new --task`. A ferret's start (`lead`) hands over only a task it may hand down; the owner's
-   * (no lead) needs the task to exist. Either way the task must still be open work: a dropped or closed task is refused
+   * (no lead) needs the task to exist, and takes it from no live ferret and past no yes he owes (`takenBefore`; `own` is the ferret it
+   * started, once there is one). Either way the task must still be open work: a dropped or closed task is refused
    * here, before anything is written, and so is a start that is not an ordinary ferret (a miner, a guide builder or a
    * warden takes no task). `refusal` says why a task cannot be had; the start must not go on. The judgement is early,
    * not final: {@link takeOver} re-judges inside the write that assigns the task.
    */
-  async startOn(lead: string | undefined, id: TaskId, ordinary = true): Promise<DelegationOutcome> {
+  async startOn(lead: string | undefined, id: TaskId, ordinary = true, own?: string): Promise<DelegationOutcome> {
     if (!ordinary) {
       return {
         refusal: `--task is for an ordinary ferret: a worker the daemon starts for itself takes no task`,
@@ -359,7 +362,7 @@ export class FerretTasks {
       };
     }
     try {
-      const outcome = lead === undefined ? await this.ownerStart(id) : await this.existingCard(lead, id);
+      const outcome = lead === undefined ? await this.ownerStart(id, own) : await this.existingCard(lead, id);
       if (outcome.delegation === undefined) return outcome;
       const unavailable = await this.unavailable(id);
       return unavailable === undefined ? outcome : { refusal: unavailable, notes: [] };
@@ -390,10 +393,12 @@ export class FerretTasks {
     }
   }
 
-  private async ownerStart(id: TaskId): Promise<DelegationOutcome> {
+  private async ownerStart(id: TaskId, own?: string): Promise<DelegationOutcome> {
     const { cards: tasks } = await this.ports.board.snapshotOf([id]);
     const task = tasks.find(each => each.id === id);
     if (task === undefined) return { refusal: `there is no task ${formatTaskRef({ id })} on this machine`, notes: [] };
+    const taken = await this.ports.takenBefore?.(id, own);
+    if (taken !== undefined) return { refusal: taken, notes: [] };
     try {
       await this.ports.board.requireHandOver(id); // the one dependency admission, as a ferret's start takes
     } catch (error) {
@@ -639,7 +644,7 @@ export class FerretTasks {
       const to = task.owner === ferret ? ferret : task.owner;
       await this.ports.tell(
         to,
-        `${formatTaskRef(task)} is still in Triage, so ${ferret}'s done moves nothing${held.kind === 'spec' ? '' : ' yet'}. ${held.sentence}${this.doneAgain(held.kind, task, to === ferret)}`,
+        `${formatTaskRef(task)} ${task.work.stage === 'spec' ? 'has no plan yet' : 'is still in Triage'}, so ${ferret}'s done moves nothing${held.kind === 'spec' ? '' : ' yet'}. ${held.sentence}${this.doneAgain(held.kind, task, to === ferret)}`,
         `still-new-${task.id}-${held.kind}`,
         // The ferret that said done has ended its launch by that very done: this notice is what wakes it to triage the task, so it
         // starts an ended ferret again (never one the owner or the Warden stopped: then it is a note on the task).

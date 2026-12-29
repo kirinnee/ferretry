@@ -111,6 +111,9 @@ export {
   useOverlayOwnChat,
   useOverlayRoute,
   useOwnOverlayHead,
+  PageCoveredProvider,
+  useHeadCovered,
+  useNothingHere,
   usePageCovered,
 } from './shell/overlay-layers.tsx';
 export { PageStripPlace, usePageStripPlace } from './shell/page-strip.tsx';
@@ -120,9 +123,37 @@ export {
   useSwallowLiftClick,
   useTabMenuGesture,
 } from './shell/tab-menu-gesture.ts';
+export { openHeldRequest } from './shell/open-held-request.ts';
+export { type HeldFiles, publishHeldFiles } from './shell/held-files.ts';
+export {
+  NOT_HERE_WORDS,
+  REQUEST_WAITS,
+  RequestAnswer,
+  RequestBody,
+  RequestButtons,
+  RequestHere,
+  type RequestHereProps,
+  RequestLine,
+  useGuardedHere,
+  useStillReading,
+  useLiveAfter,
+  useRequestInFront,
+} from './shell/request-card.tsx';
+export { useRequestsMustWait, useRequestsWait } from './shell/request-wait.ts';
+export {
+  forgetStoodPress,
+  noteRequestPress,
+  STOOD_STILL,
+  type StoodStill,
+  useStoodStill,
+} from './shell/use-stood-still.ts';
 export {
   type AskRef,
   openRequest,
+  publishRequestFeed,
+  type RequestFeed,
+  type RequestSurface,
+  useRequestFeed,
   publishRequestCards,
   type RequestCard,
   type RequestCardHooks,
@@ -188,6 +219,18 @@ export { type Action, useAction } from './hooks/use-action.ts';
 export { type Read, type ReadCall, useRead } from './hooks/use-read.ts';
 export { type ReadTickets, readTickets, useReadTickets } from './hooks/read-tickets.ts';
 export { type BackgroundRead, type RereadClient, type RereadSource, useReread, whenEvent } from './hooks/use-reread.ts';
+
+// ─── a call or a dictation that runs, so that nothing opens by itself over it ───────────────────────────────────────
+export { holdDeviceBusy, useDeviceBusy } from './busy/device-busy.ts';
+// ─── "your answer did not count", said wherever the person is (one function writes the words) ──────────────────────
+export {
+  dismissNotCounted,
+  type NotCounted,
+  type NotCountedBy,
+  type NotCountedKind,
+  notCountedWords,
+  tellNotCounted,
+} from './notices/not-counted.tsx';
 
 // ─── layout, slots, theme (§5.2, §5.3) ────────────────────────────────────────────────────────────────────────────
 export type { OwnerLayout } from './layout/daemon-layout.ts';
@@ -258,6 +301,7 @@ export { usePanelIntent } from './shell/panel-intent.ts';
 export {
   announcePanelReveal,
   type PanelRevealEvent,
+  showLoopHere,
   showPullHere,
   showTaskHere,
   showTopicHere,
@@ -419,6 +463,13 @@ export * from './references/reference-proof.ts';
 export * from './references/listed-proof.ts';
 export * from './references/asked-proof.ts';
 export * from './references/reference-demand.ts';
+export { ReferenceLink } from './references/reference-link.tsx';
+export {
+  type LadderStep,
+  REFERENCE_KINDS,
+  type ReferenceKindName,
+  type ReferenceKindRow,
+} from './references/reference-kinds.ts';
 export { TopicMark } from './references/topic-mark.tsx';
 export * from './references/reference-proof-props.ts';
 export { askWhenListening, besideWay, chatAddress, useOpenBeside } from './references/open-beside.ts';
@@ -428,6 +479,7 @@ export {
   useAddressesStay,
   type LinkPlace,
   LinkPlaceProvider,
+  useLinkPlace,
   type OwnPage,
   type OwnPages,
 } from './links/own-pages.tsx';
@@ -446,6 +498,7 @@ export {
 
 // ─── shared browser facilities used by app halves ─────────────────────────────────────────────────────────────
 export { Badge, Button, cn, FullscreenToggle, useDocumentVisible, useFullscreen } from './ui/index.ts';
+export { boxHasRoom, lastLineInSight, leadOn, onceFirstCounts } from './ui/last-line.ts';
 export { readAskBeforeClosing, useAskBeforeClosing, writeAskBeforeClosing } from './ui/ask-before-closing.ts';
 export { type CloseAskRequest, CloseSurfaceAsk, useCloseSurfaceAsk } from './ui/close-surface-ask.tsx';
 export { describeSurfaceOwnership, type SurfaceOwnership, type SurfaceOwnershipLabel } from './references/ownership.ts';
@@ -487,6 +540,7 @@ export {
   TableViewPreferenceStore,
   type TableViewStorage,
 } from './prose/table-view-preference.ts';
+export { MarkdownDiffView, type MarkdownDiffProps, type MarkdownDiffProvision } from './prose/markdown-diff.tsx';
 export { type ProseProps, type ProseTerm, ProseView } from './prose/prose-view.tsx';
 export { type LiveOnPage, ShownWhole } from './prose/shown-whole.tsx';
 export { useProseFocusTarget, WorkProse } from './prose/work-prose.tsx';
@@ -502,6 +556,14 @@ export { ChangesSince } from './prose/changes-since.tsx';
 export { type ChangeReads, changeReads, type DocumentVersions } from './prose/document-versions.ts';
 export { type LiveRead, useLiveRead } from './shared/use-live-read.ts';
 export { PENDING_PROSE_ATTRIBUTE } from './prose/pending-prose.ts';
+export {
+  COMING_DRAWING_ATTRIBUTE,
+  DRAWING_PLACE_ATTRIBUTE,
+  END_LOOKS,
+  END_STAYS_MS,
+  holdsDrawing,
+  whenEndStands,
+} from './prose/still-coming.ts';
 export {
   browserHeightStorage,
   deviceHeights,
@@ -577,13 +639,14 @@ export {
   type ViewerClock,
   viewerHour,
   viewerizeUtcStamps,
+  viewerMoment,
   viewerTime,
   viewerZoneLabel,
   viewerZoneName,
 } from './shared/viewer-time.ts';
 
 // ─── mounting other plugins' views, and addressing screens ────────────────────────────────────────────────────────
-export { RendererView } from './shell/renderer-view.tsx';
+export { RendererView, useRendererDraws } from './shell/renderer-view.tsx';
 // The two pages onboarding's setup flow draws from the shell: name this machine, and this device's appearance.
 export { type NameDecision, NameThisMachine } from './shell/name-machine.tsx';
 export { DeviceAppearance } from './shell/device-appearance.tsx';

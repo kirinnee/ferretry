@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract/v2';
 import { MemoryAgendaOutboxBackend } from '../../../app/features/outbox/agenda-outbox.ts';
 import { forgetKept, peekKept, putKept } from '../../../app/hooks/use-kept.ts';
-import { AgendaAnswers, TOO_OLD } from '../../../app/lib/ask-answers.ts';
+import { AgendaAnswers, TOO_OLD, TOO_OLD_FOR_LATER } from '../../../app/lib/ask-answers.ts';
 import { NOT_SURE } from '../../../app/lib/answer-words.ts';
 import { AGENDA_QUERY } from '../../../app/lib/ask-find.ts';
 import { AskStore } from '../../../app/lib/ask-store.ts';
@@ -106,6 +106,23 @@ describe('a refusal', () => {
       await expect(posted.outcome).rejects.toMatchObject({ status: 400, code: 'invalid_request', message });
     },
   );
+
+  test('says that the computer needs an update when it cannot put a watch’s question off yet; every other no keeps its words', async () => {
+    const older = 'these actions belong to the machine agenda';
+    const until = '2026-12-30T17:00:00.000Z';
+    for (const [body, message, said] of [
+      [{ action: 'snooze', id: 'A1', until }, older, TOO_OLD_FOR_LATER],
+      [{ action: 'snooze', id: 'A1', until }, 'This device may not answer.', 'This device may not answer.'],
+      [{ action: 'dismiss', id: 'A1' }, older, older],
+    ] as const) {
+      const t = await setup();
+      t.world.daemon.answer = { status: 403, code: 'forbidden', message };
+      const posted = await t.answers.post(D, row(1), { route: 'act', body });
+      await expect(posted.outcome).rejects.toMatchObject({ status: 403, message: said });
+      expect(t.answers.outbox.refusals()[0]?.message).toContain(said);
+      expect(t.ids()).toEqual(['A1', 'A2']);
+    }
+  });
 
   test('puts the ask back where it was with the daemon’s own words, and reads the lists again', async () => {
     const t = await setup();

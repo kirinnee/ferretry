@@ -185,7 +185,7 @@ export function cutAtGap(text: string, limit: number): string | undefined {
 
 /**
  * THE ONE WAY A STRANGER'S TEXT FROM GITHUB IS DRAWN, a comment's and a file's: read by the chat's own view (tables, code, parts) under the
- * limits for strangers (`ProseProps.strangers`), each letter nobody sees written out, and drawn by the small inert reader above (`blocks`)
+ * limits for strangers (`ProseProps.strangers`; a diagram and a chart are drawn, as GitHub draws a diagram), each letter nobody sees written out, and drawn by the small inert reader above (`blocks`)
  * until that is there, where it may not draw, and for what it cannot read. No `text`: the small reader alone. `blocks` keep their identity
  * while the text is the same, or it is drawn again.
  */
@@ -209,7 +209,7 @@ export function GithubText({
   return read === undefined ? (
     <AddressesShown>{strangers.standIn}</AddressesShown>
   ) : (
-    <ProseView demoteHeadings={demoteHeadings} strangers={strangers} text={read} />
+    <ProseView demoteHeadings={demoteHeadings} illustrations="diagrams" strangers={strangers} text={read} />
   );
 }
 

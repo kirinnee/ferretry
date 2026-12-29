@@ -3,8 +3,8 @@
  * and a hard limit each — that start from the budget IN EFFECT (never the text on disk) and are saved as that ONE login's
  * entry through Usage's own route (`PATCH /v1/usage/budget`), exactly as `fy login budget` saves it. So the file's rules
  * hold unchanged: adding or lowering a limit applies at once; raising or removing one is HELD, the tighter budget stays in
- * effect (the field goes back to it, and the waiting value stands beside the field), and it is confirmed here — with this
- * device's passkey when the daemon asks for one, which the shell's client raises without this panel seeing it. A change that
+ * effect (the field goes back to it, and the waiting value stands beside the field), and the tab's one line opens the
+ * Request that decides it. A change that
  * waits for ANOTHER login is neither put into effect nor discarded by the save; one that waits for THIS login is replaced
  * by it, which the panel says before the press and the answer says after.
  *
@@ -36,35 +36,22 @@ import {
   REPLACES_WAITING_WORDS,
   waitingLimitWords,
 } from '../../lib/budget-model.ts';
-import {
-  type ConfigFileView,
-  configErrorCode,
-  confirmHeld,
-  readConfigFile,
-  reasonOf,
-} from '../../lib/config-files-client.ts';
+import { type ConfigFileView, configErrorCode, readConfigFile, reasonOf } from '../../lib/config-files-client.ts';
 import { readLoginBudget, readMachineTimeZone } from '../../lib/usage-file.ts';
 import { BudgetMeter } from './budget-meter.tsx';
 
 /** The one file the budgets and their time zone live in (`config/usage.yaml`). */
-const USAGE_FILE = 'usage.yaml';
-
-/** One file a save wrote but the daemon held for the owner. */
-interface HeldEdit {
-  readonly path: string;
-  readonly etag: string;
-  readonly changes: readonly string[];
-}
+export const USAGE_FILE = 'usage.yaml';
 
 /** What the last save came to. `pending` is a raise, a removal or a zone change, waiting for the owner. */
 type SaveState =
   | { readonly status: 'idle' }
   | { readonly status: 'saving' }
   | { readonly status: 'applied' }
-  | { readonly status: 'pending'; readonly held: readonly HeldEdit[] }
-  | { readonly status: 'invalid'; readonly sentence: string; readonly held: readonly HeldEdit[] }
-  | { readonly status: 'conflict'; readonly held: readonly HeldEdit[]; readonly keep?: true }
-  | { readonly status: 'failed'; readonly sentence: string; readonly held: readonly HeldEdit[] };
+  | { readonly status: 'pending' }
+  | { readonly status: 'invalid'; readonly sentence: string }
+  | { readonly status: 'conflict'; readonly keep?: true }
+  | { readonly status: 'failed'; readonly sentence: string };
 
 const IDLE: SaveState = { status: 'idle' };
 
@@ -93,18 +80,12 @@ interface DiskView {
   readonly zone: string | undefined | null;
 }
 
-/**
- * The files a save wrote and the daemon held, whatever came after: a save that wrote the zone (held) and then
- * failed on the login file still has the zone waiting, and it must stay in front of the owner here.
- */
-const heldOf = (save: SaveState): readonly HeldEdit[] => ('held' in save ? save.held : []);
-
 /** A budget write this app could never make well-formed was refused: the daemon says where. */
-const refusedState = (cause: unknown, held: readonly HeldEdit[], keep = false): SaveState => {
+const refusedState = (cause: unknown, keep: boolean): SaveState => {
   const code = configErrorCode(cause);
-  if (code === 'config_invalid') return { status: 'invalid', sentence: reasonOf(cause), held };
-  if (code === 'config_conflict') return { status: 'conflict', held, ...(keep ? { keep: true as const } : {}) };
-  return { status: 'failed', sentence: reasonOf(cause), held };
+  if (code === 'config_invalid') return { status: 'invalid', sentence: reasonOf(cause) };
+  if (code === 'config_conflict') return { status: 'conflict', ...(keep ? { keep: true as const } : {}) };
+  return { status: 'failed', sentence: reasonOf(cause) };
 };
 
 const CONFLICT_WORDS =
@@ -195,9 +176,6 @@ function BudgetPeriodRow({
   );
 }
 
-/** What a Confirm press came to: idle, in flight, or the sentence that says why it did not land. */
-type ConfirmState = 'idle' | 'busy' | { readonly failed: string };
-
 /** The login a budget belongs to, as the editor needs it: its id, a name for it, and where its budget stands. */
 export interface BudgetLogin {
   readonly id: string;
@@ -242,7 +220,6 @@ export function BudgetEditor({
   // The fields the person typed in, by name: every other field is what is IN EFFECT now (it follows a change made elsewhere).
   const [draft, setDraft] = useState<Partial<BudgetDraft> | null>(null);
   const [save, setSave] = useState<SaveState>(IDLE);
-  const [confirming, setConfirming] = useState<ConfirmState>('idle');
   const [notes, setNotes] = useState<SaveNotes | null>(null);
   /** After a 409: whether the read again is done, and whether it failed (then no old value is called current). */
   const [conflictRead, setConflictRead] = useState<{ readonly done: boolean; readonly failed: boolean } | null>(null);
@@ -291,7 +268,7 @@ export function BudgetEditor({
   // The file moved (this panel's own save, another device, `fy`, a confirm, a hand edit): ALWAYS read what is in effect and what waits
   // again. A confirm does not change the text, so its frame carries the SAME etag as a held save of this panel: an etag alone proves
   // nothing. The notes of the last save stay only while what is read still agrees with them (the same etag AND the file is still
-  // pending exactly when they say something waits); otherwise they and the Confirm button go. A draft the person typed stays theirs.
+  // pending exactly when they say something waits); otherwise they go. A draft the person typed stays theirs.
   const notesNow = useRef<SaveNotes | null>(null);
   notesNow.current = notes;
   useConfigFileChanges(client, USAGE_FILE, () => {
@@ -307,14 +284,13 @@ export function BudgetEditor({
       if (agrees) return;
       // "was not saved: reason" (a refusal, a conflict, a zone that did not go through) is kept until the next save starts or a
       // field is typed in: a fresh read of the file, after a 409 above all, does not wipe it. Only what a read can make UNTRUE goes:
-      // the notes of a save that said something waits or was replaced, and a "waiting" state with its Confirm button.
+      // the notes of a save that said something waits or was replaced, and a "waiting" state.
       setNotes(previous =>
         previous?.zoneNotSaved === undefined
           ? null
           : { waiting: [], replaced: [], problem: false, zoneNotSaved: previous.zoneNotSaved },
       );
       setSave(previous => (previous.status === 'applied' || previous.status === 'pending' ? IDLE : previous));
-      setConfirming('idle');
     });
   });
   const inEffectDraft = limitsDraft(inEffect.limits);
@@ -343,13 +319,12 @@ export function BudgetEditor({
   const setField = (key: keyof BudgetDraft, value: string): void => {
     setDraft({ ...draft, [key]: value });
     setSave(IDLE);
-    setConfirming('idle');
   };
 
   /** A 409 means the file moved: read what is in effect again (the typed fields stay), and never send by itself.
    * The fields show what is in effect only after a read that SUCCEEDED: before it, and after a failed one, nothing is said to be current. */
   const refused = async (cause: unknown, keep: boolean): Promise<void> => {
-    setSave(refusedState(cause, [], keep));
+    setSave(refusedState(cause, keep));
     if (configErrorCode(cause) === 'config_conflict') {
       setConflictRead({ done: false, failed: false });
       const read = await onChanged();
@@ -391,11 +366,7 @@ export function BudgetEditor({
     });
     // The field goes back to what is IN EFFECT (it is drawn from the machine's reads again): a held raise waits beside it.
     setDraft(null);
-    const held: HeldEdit[] =
-      answer.outcome === 'pending' || last.outcome === 'pending'
-        ? [{ path: USAGE_FILE, etag: last.etag, changes: last.waiting }]
-        : [];
-    setSave(held.length > 0 ? { status: 'pending', held } : { status: 'applied' });
+    setSave({ status: answer.outcome === 'pending' || last.outcome === 'pending' ? 'pending' : 'applied' });
     await onChanged();
   };
 
@@ -423,46 +394,10 @@ export function BudgetEditor({
       ...(answer.outcome === 'applied' ? { budgetInEffect: true as const } : {}),
     });
     setDraft(null);
-    setSave(
-      answer.outcome === 'pending'
-        ? { status: 'pending', held: [{ path: USAGE_FILE, etag: answer.etag, changes: answer.waiting }] }
-        : { status: 'applied' },
-    );
+    setSave({ status: answer.outcome === 'pending' ? 'pending' : 'applied' });
     await onChanged();
   };
 
-  /** Set the moment Confirm is pressed, so a second press in the same frame (before the screen redraws) confirms nothing twice. */
-  const confirmRunning = useRef(false);
-  const confirmPending = async (): Promise<void> => {
-    const waiting = heldOf(save);
-    if (waiting.length === 0 || confirmRunning.current) return;
-    confirmRunning.current = true;
-    try {
-      await confirmAll(waiting);
-    } finally {
-      confirmRunning.current = false;
-    }
-  };
-  const confirmAll = async (waiting: ReturnType<typeof heldOf>): Promise<void> => {
-    setConfirming('busy');
-    // One confirmation per held file, in the order they were written; the first that fails stops it.
-    for (const edit of waiting) {
-      const sentence = await confirmHeld(client, edit);
-      if (sentence !== null) {
-        setConfirming({ failed: sentence });
-        return;
-      }
-    }
-    setConfirming('idle');
-    setNotes(null);
-    if (save.status === 'pending') {
-      setSave({ status: 'applied' });
-      setDraft(null);
-    } else if ('held' in save) setSave({ ...save, held: [] });
-    await onChanged();
-  };
-
-  const pending = heldOf(save);
   /** The file does not check (read from disk) or the last answer said it has a problem: its last good version stays in effect. */
   const fileProblem = notes?.problem === true || disk?.invalid === true;
   /** What the last save has to say beyond "saved": something beside it still waits, something was replaced, or the zone was not saved. */
@@ -480,8 +415,7 @@ export function BudgetEditor({
         saves="on-save"
         foot={
           <SettingSaveBar
-            // Written but held for the owner (the confirm row above says so): nothing more to save until it is confirmed.
-            dirty={changed && save.status !== 'pending'}
+            dirty={changed}
             saving={saving}
             saved={save.status === 'applied' && !changed}
             blocked={!online || problem !== null}
@@ -495,7 +429,6 @@ export function BudgetEditor({
             onDiscard={() => {
               setDraft(null);
               setSave(IDLE);
-              setConfirming('idle');
             }}
           />
         }
@@ -615,39 +548,9 @@ export function BudgetEditor({
             ) : null}
             {save.status === 'failed' ? (
               <p role="alert" className="m-0 text-cell leading-base text-err" data-budget-save="failed">
-                {save.held.length === 0 ? 'Nothing was saved.' : 'The budget was not saved.'} {save.sentence}
+                Nothing was saved. {save.sentence}
               </p>
             ) : null}
-          </li>
-        ) : null}
-        {pending.length > 0 ? (
-          <li role="status" className="flex min-w-0 flex-col gap-2 bg-warn-bg px-panel py-3" data-budget-save="pending">
-            <span className="text-ui leading-base text-fg">
-              {save.status === 'pending' ? 'Saved' : 'Written'} — waiting for your confirmation:{' '}
-              {pending.flatMap(edit => edit.changes).join('; ')}
-            </span>
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="primary"
-                className="min-h-[44px]"
-                data-budget-confirm=""
-                busy={confirming === 'busy'}
-                busyLabel="Confirming…"
-                onClick={() => void confirmPending()}
-              >
-                Confirm
-              </Button>
-              {typeof confirming === 'object' ? (
-                <span
-                  role="alert"
-                  className="min-w-0 break-words text-cell leading-base text-err"
-                  data-budget-confirm-failed=""
-                >
-                  {confirming.failed}
-                </span>
-              ) : null}
-            </div>
           </li>
         ) : null}
       </SettingGroup>

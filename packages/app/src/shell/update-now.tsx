@@ -1,3 +1,4 @@
+import { RESTART_AND_FERRETS } from '@ferretry/std';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Button } from '../ui/primitives.tsx';
 import { UPDATE_DAEMON_COMMAND } from '../client/sentences.ts';
@@ -58,7 +59,7 @@ export function updateNowWords(view: UpdateDoorView, onStopPage = false): string
         : 'Starting. If this device asks, confirm that it is you.';
     case 'open':
       return view.door?.behind === true
-        ? 'It keeps a copy of your data first. Ferretry stops for about a minute, and your ferrets go on running.'
+        ? `It keeps a copy of your data first. Ferretry stops for about a minute. ${RESTART_AND_FERRETS}`
         : view.door?.behind === false
           ? onStopPage
             ? 'The button shows here in a few minutes.'
@@ -70,19 +71,37 @@ export function updateNowWords(view: UpdateDoorView, onStopPage = false): string
         : view.down
           ? 'Putting the new version in. The computer answers again in about a minute.'
           : view.ours
-            ? 'Downloading the new version. You can close this page: the update goes on.'
+            ? 'Downloading the new version. When it has only just come out, this can take a few minutes. You can close this page: the update goes on.'
             : // A page drawn anew finds the update at some step: words that are true at every one, so the line never goes back.
               'An update is running. The computer may not answer for about a minute. You can close this page: the update goes on.';
     case 'done':
       return 'Updated. A copy of your data from before is kept on the computer.';
     case 'failed':
-      return `The update did not work. Press again, or run ${UPDATE_DAEMON_COMMAND} on the computer: it says what is wrong there.`;
+      return `The update did not work. Wait a few minutes and press again, or run ${UPDATE_DAEMON_COMMAND} on the computer: it says what is wrong there.`;
   }
 }
 
 /** Whether what stands beside the button sends the person to the computer itself: the page then shows the command, ready to copy. */
 export const sendsToTerminal = (view: UpdateDoorView): boolean =>
   view.note !== undefined || view.phase === 'failed' || (view.phase === 'asking' && view.slow);
+
+/** The press itself, where there is something to press; the words stand wherever the caller has room for them. */
+export function UpdateNowButton({ hold }: { readonly hold: UpdateDoorHold }) {
+  const { view, press } = hold;
+  const busy = view.phase === 'asking' || view.phase === 'updating';
+  if (!busy && view.phase !== 'failed' && !(view.phase === 'open' && view.door?.behind === true)) return null;
+  return (
+    <Button variant="primary" disabled={busy} onClick={press}>
+      {view.phase === 'asking'
+        ? 'Starting…'
+        : busy
+          ? 'Updating…'
+          : view.phase === 'failed'
+            ? 'Try again'
+            : 'Update now'}
+    </Button>
+  );
+}
 
 /** THE ONE PRESS: a machine on the preview takes the newest version. Drawn on the page of a machine that is behind and in Settings. */
 export function UpdateNow({
@@ -92,25 +111,14 @@ export function UpdateNow({
   readonly hold: UpdateDoorHold;
   readonly onStopPage?: boolean;
 }) {
-  const { view, press } = hold;
-  const can = (view.phase === 'open' && view.door?.behind === true) || view.phase === 'failed';
+  const { view } = hold;
   const busy = view.phase === 'asking' || view.phase === 'updating';
   return (
     <div className="fy-updatenow" data-update-now={view.phase} aria-busy={busy}>
       <p className="fy-updatenow__words" role="status">
         {updateNowWords(view, onStopPage)}
       </p>
-      {can || busy ? (
-        <Button variant="primary" disabled={busy} onClick={press}>
-          {view.phase === 'asking'
-            ? 'Starting…'
-            : busy
-              ? 'Updating…'
-              : view.phase === 'failed'
-                ? 'Try again'
-                : 'Update now'}
-        </Button>
-      ) : null}
+      <UpdateNowButton hold={hold} />
       {view.note === undefined ? null : (
         <p className="fy-updatenow__note" role="alert">
           {view.note}

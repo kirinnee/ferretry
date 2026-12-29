@@ -259,6 +259,19 @@ function writtenByHarness(record: Json): boolean {
   );
 }
 
+/** What Claude Code answers a command that set a level, in its own words; a wrong word, a mode and a skill are answered in others. */
+const EFFORT_SET = /^<local-command-stdout>(?:Set effort level to|Effort level set to) ([a-z]+)\b/u;
+
+/**
+ * The level `/effort` set in this pane, typed or taken from its list, or nothing. Only from the line Claude Code writes itself for a
+ * command it ran (`rowSource: "local"`): a message with the same words carries another mark. An answer's own `effort` proves nothing:
+ * a skill or a command that names a level writes it there for its one turn (measured on 2.1.353).
+ */
+function effortSet(record: Json, content: unknown): string | undefined {
+  if (record.rowSource !== 'local' || record.isSidechain === true || typeof content !== 'string') return undefined;
+  return EFFORT_SET.exec(content)?.[1];
+}
+
 /**
  * The entries of a transcript window that a reply draft counts a turn and its replies by (`docs/reply-streaming.md`): every
  * entry, but a user record the harness wrote (the summary after a compaction, a meta record, a side chain) is left out, so
@@ -420,6 +433,8 @@ export function parseTail(text: string, partial: boolean): readonly HarnessTailR
     const hasText = typeof content === 'string' || blocks.some(block => block?.type === 'text');
     const harnessWrote = writtenByHarness(record);
     if (record.type === 'user') {
+      const setEffort = effortSet(record, content);
+      if (setEffort !== undefined) records.push({ kind: 'settings', ...when, setEffort });
       if (hasText && !working)
         records.push({
           kind: 'message',

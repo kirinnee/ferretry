@@ -5,6 +5,7 @@ import { insertRequest } from '../requests/statements.ts';
 import type { Plan } from '../store/queries.ts';
 import { MAX_VERSIONS, insertAsk, insertKey, pruneVersions } from '../store/statements.ts';
 import { summaryOf } from '../store/rows.ts';
+import { onItemSql, wakeHung } from '../hung/statements.ts';
 import { keepWords } from './keep-words.ts';
 
 /** What the two objects write: the ask row's own columns, and the document the row has no column for. */
@@ -87,14 +88,14 @@ export const wordingOfObject = (write: ObjectWrite): string =>
 
 const asRaise = (
   write: ObjectWrite,
-  who: { readonly from?: string; readonly raisedBy: 'human' | 'agent' | 'daemon' },
+  who: { readonly from?: string; readonly about?: string; readonly raisedBy: 'human' | 'agent' | 'daemon' },
 ): RaiseParsed => ({
   kind: write.kind,
   title: write.title,
   why: write.premise,
   ...(write.context === '' ? {} : { context: write.context }),
   urgency: write.urgency,
-  about: { kind: 'machine' },
+  about: who.about === undefined ? { kind: 'machine' } : { kind: 'ferret', ref: who.about },
   ...(who.from === undefined ? {} : { from: who.from }),
   raisedBy: who.raisedBy,
 });
@@ -108,6 +109,8 @@ export function insertObject(input: {
   readonly write: ObjectWrite;
   readonly raiser: string;
   readonly from?: string;
+  /** The ferret whose work it is about, where a part of the program raises it: its chat has it. NEVER `from`: that would let its lead answer it. */
+  readonly about?: string;
   readonly raisedBy: 'human' | 'agent' | 'daemon';
   readonly at: string;
   /** The raise key this object is found by (a one-off request's), unique per raiser. */
@@ -208,6 +211,8 @@ export function rewriteObject(input: {
       expectChanges: 1,
     },
     ...versionOf(id, version + 1, at, write, input.by),
+    // Its ferret has read what the person wrote: the buttons of what it still shows are back.
+    ...(write.kind === 'agenda' ? [wakeHung(id)] : []),
   ];
 }
 
@@ -379,7 +384,7 @@ export const planAgendasOf = (
   return {
     sql: `SELECT a.id, a.title, a.state, a.waiting, a.urgency, a.raised_at, a.snoozed_until, a.closed_at, a.close_reason, o.updated_at AS changed_at, o.action
         FROM ask_objects o INDEXED BY ask_objects_topic JOIN asks a ON a.id = o.ask_id
-        WHERE o.topic_id = ?${state === undefined ? '' : closed ? " AND a.state <> 'open'" : ' AND a.state = ?'}${
+        WHERE o.topic_id = ?${state === undefined ? '' : closed ? " AND a.state <> 'open'" : ` AND a.state = ?${state === 'open' ? ` AND NOT ${onItemSql('a.id')}` : ''}`}${
           before === undefined
             ? ''
             : place === undefined

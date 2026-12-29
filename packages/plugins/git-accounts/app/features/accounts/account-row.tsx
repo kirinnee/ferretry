@@ -134,7 +134,7 @@ export function AccountRow({ account, busy, onRemove, client, onChanged, project
                 too.
               </>
             ) : (
-              'To fully revoke the app, open github.com/settings/applications afterwards.'
+              'To fully revoke the app, open github.com/settings/applications afterwards. That signs Ferretry out on EVERY computer you use with this GitHub account, not only this one.'
             )}{' '}
             A backup repository on GitHub is left as it is.
           </p>

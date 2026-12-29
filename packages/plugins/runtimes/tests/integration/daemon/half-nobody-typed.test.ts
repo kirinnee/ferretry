@@ -25,6 +25,18 @@ const ok = async (method: string, route: string, body?: unknown, status = 200) =
   expect(answer.status, `${route} ${answer.text}\n${daemon.logs().slice(-3000)}`).toBe(status);
   return answer.json;
 };
+/**
+ * A login's models are published a moment AFTER the login is saved. Until then a start is refused with "try again in a moment", so this tries
+ * again, as a person would; any other refusal is the row's own red.
+ */
+const startedOn = async (runtime: string): Promise<string> => {
+  const answer = await t.eventually(
+    async () => await daemon.call('POST', '/v1/ferrets', { folder: daemon.project, runtime, mode: 'interactive' }),
+    one => !one.text.includes('its models are not ready yet'),
+  );
+  expect(answer.status, `${answer.text}\n${daemon.logs().slice(-3000)}`).toBe(201);
+  return answer.json.id as string;
+};
 const stateOf = async (id: string): Promise<string> => (await ok('GET', `/v1/ferrets/${id}`)).state;
 const text = async (): Promise<string> => (await t.file(FILE)).json.text;
 /** The wrappers and their list that hand out the key, which they do by its name, by their path under the daemon's home. */
@@ -56,7 +68,7 @@ it('refuses the restart of a running ferret with one sentence and leaves it runn
   const runtime = (await ok('GET', '/v1/runtimes')).runtimes.find(
     (one: { credential: { id: string } }) => one.credential.id === 'ds',
   ).name as string;
-  const { id } = await ok('POST', '/v1/ferrets', { folder: daemon.project, runtime, mode: 'interactive' }, 201);
+  const id = await startedOn(runtime);
   const idle = async (): Promise<string> =>
     await t.eventually(
       () => stateOf(id),

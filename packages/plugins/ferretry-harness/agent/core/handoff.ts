@@ -82,14 +82,25 @@ function picturesIn(text: string, folders: readonly string[]): readonly UserPart
   return found;
 }
 
+type PersonMessage = Extract<ModelMessage, { readonly role: 'user' }>;
+
 /** The message the MODEL is given for this prompt, or `undefined` when that is the prompt as it was typed. */
-export function openHandoff(prompt: string, folders: readonly string[]): ModelMessage | undefined {
+export function openHandoff(prompt: string, folders: readonly string[]): PersonMessage | undefined {
   if (folders.length === 0) return undefined;
   const document = pointed(prompt, folders);
   const text = document ?? prompt;
   const pictures = picturesIn(text, folders);
   if (pictures.length > 0) return { role: 'user', content: [{ type: 'text', text }, ...pictures] };
   return document === undefined ? undefined : { role: 'user', content: document };
+}
+
+/** What the model is given of a prompt with a word for it alone: the opened prompt (or the prompt itself) and the word behind it. */
+export function withNote(prompt: string, opened: PersonMessage | undefined, note: string): PersonMessage | undefined {
+  if (note === '') return opened;
+  const content = opened?.content ?? prompt;
+  return typeof content === 'string'
+    ? { role: 'user', content: `${content}\n\n${note}` }
+    : { role: 'user', content: [...content, { type: 'text', text: note }] };
 }
 
 const NO_PICTURES = '[A picture was attached here. The provider refused the request with it, so it was taken out.]';

@@ -32,7 +32,7 @@ it('writes the height of the head on the box it stands in, each time it changes'
       watched += 1;
     }
     disconnect(): void {
-      watched -= 1;
+      watched = 0;
     }
   } as unknown as typeof ResizeObserver;
   try {
@@ -46,7 +46,9 @@ it('writes the height of the head on the box it stands in, each time it changes'
     high = 96;
     await interact(() => changed?.());
     expect(over()).toBe('96px');
-    expect(watched).toBe(1);
+    // The head and the box: that one grows and shrinks with the answers under it.
+    expect(mounted.container.querySelector('article')?.style.getPropertyValue('--fy-box-h')).toMatch(/^\d+px$/u);
+    expect(watched).toBe(2);
     await mounted.unmount();
     mounted = null;
     expect(watched).toBe(0);

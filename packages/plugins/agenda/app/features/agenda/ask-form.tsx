@@ -270,6 +270,8 @@ export function AskForm({
   const ids = new Set(fields.map(field => field.id));
   const orphans = left.filter(each => !ids.has(each.id));
   const count = answeredCount(fields, draft);
+  /** One question to pick from: nothing to leave empty and nothing to count. */
+  const onlyPick = fields.length === 1 && fields[0]?.type === 'one';
   const reply = formReply(fields, draft, before);
   useTellReply(count.answered === 0 ? undefined : reply, onReply);
   return (
@@ -280,9 +282,12 @@ export function AskForm({
           {left.length > 0 ? ' What you had typed for the others is shown below.' : ''}
         </p>
       ) : null}
-      <p className="fy-ask-form__line" data-form-hint="">
-        Leave empty what you do not want to answer.
-      </p>
+      {/* One question to pick from has nothing to leave empty. */}
+      {onlyPick ? null : (
+        <p className="fy-ask-form__line" data-form-hint="">
+          Leave empty what you do not want to answer.
+        </p>
+      )}
       {fields.map(field => {
         const label = field.label;
         return (
@@ -334,7 +339,7 @@ export function AskForm({
       {undo.line}
       <div className="fy-ask-form__foot">
         <p className="fy-ask-form__count" data-form-count="" role="status">
-          {count.answered} of {count.total} answered
+          {onlyPick && byArrow ? null : `${count.answered} of ${count.total} answered`}
           {count.answered === 0 && typed !== true && !byArrow
             ? typed === undefined
               ? '. Answer one to send.'

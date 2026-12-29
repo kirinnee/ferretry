@@ -7,7 +7,7 @@
 **Built (voice mode units 3 to 7):** the machine can install, load and run the speech models voice mode needs, a
 device can stream its microphone to them (below), a chat has **Voice mode** controls in its composer ([below](voice-mode.md#voice-works-inline-the-talk-controls-there-is-no-overlay)) that
 speaks replies in the machine's reply voice and can be talked over ([Barge-in](voice-mode.md#barge-in-talking-over-a-reply)), and Settings ›
-Voice › **Voice mode** installs, shows the state, removes, and offers **Talk to test**.
+Voice › **Voice mode** installs, shows the state, removes (it asks first, as the reply voice does), and offers **Talk to test**.
 
 - **What runs where.** Owner decision O2: the sherpa-onnx **WebAssembly** runtime first (the same `@sherpaw/asr` the
   app ships), on a worker thread **of the voice host** (`daemon/worker/speech.worker.ts`), never in the daemon. Parakeet TDT 0.6B v3 (int8, multilingual) decodes. **Silero VAD v5** finds the voice, run by
@@ -16,6 +16,9 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   Every file is hashed again **before every load**, in the host's bulk lane (below), unless this machine already proved
   that very file at the identity it has now: a file that changed on disk is hashed again, and one that is not its pin is deleted, never loaded.
   The declared gaps are in `docs/design/voice-modes.md` §2.3.1.
+- **The host starts light.** `fyd --plugin-child` checks the program's name against names the compile wrote into the binary and loads that
+  program alone, never the other plugins: about 62 MiB of private memory before any model is loaded, 302 when it still read the plugin
+  registry for that one name (measured on Linux x64, 2026-12-29).
 - **ONE host process holds every engine** (`daemon/worker/voice-host.ts`, started as `fyd --plugin-child voice-host`): the
   native and WebAssembly speech engines, voice detection, Google's engine and the reply voice each run on a worker thread of it,
   on a **channel** the daemon opens (`host.open`) and closes (`host.close`). The daemon keeps only a thin client
@@ -26,8 +29,8 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   starts a new host. The 3-crash rule is **per engine**: each engine counts its own channel ending, and three stops in a row
   give the native engine up for WebAssembly. A call that misses its deadline fails that call and ends **its channel only** (the engine starts a new one at its next use);
   **three such misses in a row, across engines, restart the whole host** (an answered call in between starts the count
-  again). The host is sealed (environment `{}`), ends when its stdin closes (so it cannot outlive the daemon) and ends by itself after 30 s with
-  no engine open and no bulk work (a use while it is still ending waits for a new host). **The log says each engine that is let go** (`voice.host.let_go`: which one, why, after how many seconds, how many are still open) **and each host that ends** (`voice.host.ended`); a voice call that is still open keeps hearing and the reply voice loaded, however long nobody speaks. **Two hosts never run at once**: however one ends, the next starts only when it has
+  again). The host is sealed (environment `{}`), ends when its stdin closes (so it cannot outlive the daemon) and ends by itself with
+  no engine open and no bulk work (a use while it is still ending waits for a new host): **at once when its last engine left for want of use or after an Install's own proof** (the first call comes right behind it), and with the last download when one was still open then, after 30 s otherwise (another pick loads the next engine right behind the old one). At once, because an engine that leaves gives back only a part of its memory: three loads in one host held 2.1, 2.6 and 3.1 GB (Intel, the native engines and the voice lock). **The log says each engine that is let go** (`voice.host.let_go`: which one, why, after how many seconds, how many are still open) **and each host that ends** (`voice.host.ended`); a voice call that is still open keeps hearing and the reply voice loaded, however long nobody speaks. **Two hosts never run at once**: however one ends, the next starts only when it has
   really exited, because it may still hold its models' memory; what is asked meanwhile waits, 10 s at most. **Google's engine is given up when the host stops while it is being installed**: its files are deleted and the Install goes on with the fast native engine on a new host. **Its library is never closed once opened**: it registers a clean-up function for every thread that touches it, so closing it made the end of that thread crash the host (SIGSEGV after every good probe). **Before its thread ends it is asked to free its transcriber** (`release`, 8 s at most; not when a call is stuck in it): a thread that is only ended left about 1.3 GB per load in the host. The next engine is loaded only after that, so two models are never held at once. **The native engine comes first**: Google's is fetched only when `machineEngine` in `voice.yaml` names it, on a machine with no native build of ours, or where its files already are. **An Install that loses the host once is not a machine
   that cannot run the library**: the probe or the proof is tried once more on a new host (after a call that only missed its deadline: a new channel, on the same host unless it was the third miss in a row); a second stop in that Install, or a library that will
   not load, ends on WebAssembly with the reason (`lib/native/install.ts`). **An engine that worked before that Install is not given up for a stopped host**: only its own library refusing, or a damaged file, does that; and an Install deletes only what it fetched itself. `fyd --check` starts it too. The files are hashed immediately before each load, but a
@@ -58,14 +61,14 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   **TitaNet-small** (192 numbers, L2-normalised, so the cosine of two is their dot product) on the native sherpa-onnx library the speech engine
   installed, so a machine with no native build has no speaker recognition (`available()` says so in one sentence, and voice mode runs without the lock).
   It is a thread of its own beside the speech worker, so a voiceprint is made WHILE Parakeet decodes; one thread of CPU is enough (measured
-  on the dev box, sherpa-onnx 2.0.3: 15 ms per second of audio on 1 thread, about 10 ms on 2). It loads at the first use, ends after the speech
-  engine's ten idle minutes, and lets go of its native handles first (`collectNative`). The daemon's end is `daemon/lib/speaker/embedder.ts`
+  on the dev box, sherpa-onnx 2.0.3: 15 ms per second of audio on 1 thread, about 10 ms on 2). It loads at the first use, ends when the
+  speech engine does, and lets go of its native handles first (`collectNative`). The daemon's end is `daemon/lib/speaker/embedder.ts`
   (`SpeakerEmbedder` of `contract/speaker.ts`); nothing in voice mode reads it until PR B. An embedding is never written anywhere and an
   error carries no audio. **The model file** (`nemo_en_titanet_small.onnx`, 40,257,283 bytes, SHA-256 `ad4a1802…789e`, a commit-pinned Hugging Face address
   byte-identical to the sherpa-onnx release asset) lives in `state/voice/models/speaker-titanet-small/`, apart from the speech files: the speech engine's own
   "is it installed" is untouched by it, so a machine that installed speech earlier is still ready. It is fetched in the background right after a
   speech Install succeeds, and at the first use on a machine that has the native library and not the file (`available()` says "still downloading"
-  until it lands, and a failed download is not retried for ten minutes, after which the next use says "downloading" again, not the old failure). It is not fetched after a cancelled or failed Install. **The Install's size counts it** (`sizeBytes` of the view, and `speaker.sizeBytes` names its part) whenever the native engine is the plan, and **Remove deletes it** with the speech files (`SpeakerEmbedding.remove`, which also ends its thread and any download of it). A disk error while it loads is "unavailable" (the lock reports it once and voice mode runs without it), never a failed turn. It is re-proved against its pin at every load like every model file.
+  until it lands, when a call that waits for it takes it up, and a failed download is not retried for ten minutes, after which the next use says "downloading" again, not the old failure). It is not fetched after a cancelled or failed Install. **The Install's size counts it** (`sizeBytes` of the view, and `speaker.sizeBytes` names its part) whenever the native engine is the plan, and **Remove deletes it** with the speech files (`SpeakerEmbedding.remove`, which also ends its thread and any download of it). A disk error while it loads is "unavailable" (the lock reports it once and voice mode runs without it), never a failed turn. It is re-proved against its pin at every load like every model file.
   **Licence and credit** (the notice is `SPEAKER_NOTICE` in `lib/speaker/catalog.ts`; the speech engine's view carries it as `speaker.notice` and Settings › Voice › Voice mode shows it, whole and with its addresses as links, behind the (i) of the speech row, so it never stands in the middle of an install but stays reachable in the app): TitaNet-small is by NVIDIA,
   covered by the NeMo Toolkit licence (Apache-2.0) per its NGC model page and CC-BY-4.0 per NVIDIA's Hugging Face TitaNet pages; the notice satisfies
   both: creator, both licences with links, the weights' address (https://huggingface.co/csukuangfj/speaker-embedding-models) and the sherpa-onnx ONNX
@@ -78,10 +81,10 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   and the stream's is `daemon/lib/stream/keyword-spotter.ts`. It needs the native sherpa-onnx library (the same addon the speaker program uses), so a
   machine on the WebAssembly engine has no spotter. **The model** (the k2-fsa `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01`: int8 encoder and joiner,
   fp32 decoder, vocabulary and its sample keyword file, 6,038,918 bytes in all, each pinned by size and SHA-256 in `KWS_FILES`) lives in
-  `state/voice/models/kws-zipformer-gigaspeech-3.3m/`, apart from the speech files, is fetched from ModelScope (by commit) in the background right
+  `state/voice/models/kws-zipformer-gigaspeech-3.3m/`, apart from the speech files, is fetched from ModelScope (by commit; it sends the larger files on to `cdn-lfs-cn-1.modelscope.cn`, the one other host allowed, over https only) in the background right
   after a speech Install, or at the first use on a machine that has the native library and not the files, and is re-proved against its pins at every
   load. **The hit rule**: every hit needs the uplink LOUD (RMS ≥ 0.05, read from the keyword's own units and no later audio) where the keyword began (the reply's own echo, after the page's canceller, is far quieter than a voice), and is dropped when the reply's own audio said the word within the echo window (3454's rule, on the daemon as well as on the page, which still decides every cut). A hit that passes lies inside an open or finishing turn that began over the reply (the keyword inside that turn's own audio): it is that turn's interim words at once, and its final words ONLY when the recogniser wrote no message (nothing, punctuation, a backchannel or a fragment) — a person's words are NEVER replaced. With no turn open it is a bare-stop turn of its own. **Never worse than today**: `voice.yaml` › `keywordSpotter` (default `true`) turns it off, and with it
-  off, the model missing, the library absent or the thread failing to load, no port is opened and the stream is byte-for-byte today's.
+  off, the model missing, the library absent or the thread failing to load, no port is opened and the stream is byte-for-byte today's. **A model that is missing is said**: Settings › Voice names it beside the speech engine (not here yet, downloading, or why its download did not end: no answer, no room on the disk, or a source that has moved, which only an update cures) with Download or Try again where a press can help (`POST /v1/voice/engine/stop-words`), and the log says once at each start how it stands (`voice.keywords.status`).
   **Licence and credit** (the notice is `KWS_NOTICE` in `lib/engine/catalog.ts`): the weights are Apache-2.0 (the model’s page, https://www.modelscope.cn/models/pkufool/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01;
   source https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models), which an AGPL-3.0-only product may redistribute with attribution. They were
   trained on GigaSpeech XL, whose AUDIO is gated to "non-commercial research and educational purposes" (https://huggingface.co/datasets/speechcolab/gigaspeech);
@@ -107,7 +110,9 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   their own: while a person spoke, hearing kept most of a 4-processor computer busy between its decodes. sherpa-onnx takes session settings only from a file it is
   named (`provider` = `cpu:<path>`), so the speech and the reply worker write `engine-settings` beside the library at every load
   (`daemon/worker/resting-threads.ts`: `session.intra_op.allow_spinning=0`, the same for `inter_op`) and name it; where it cannot be written the engine runs as it
-  comes, and it is never named without being there (sherpa-onnx ends the process over a settings file it cannot open). And hearing takes **half the processors on
+  comes, and it is never named without being there (sherpa-onnx ends the process over a settings file it cannot open). The same file gives memory back after each
+  decode (`EnableCpuMemArena=0`, measured on the same day through the library alone): hearing holds 0.81 instead of 1.06 GB on Intel and AMD, 0.9 instead of 1.24 GB on ARM, and the last
+  word is written 0.02 to 0.03 s later; the reply voice holds 0.52 instead of 0.70 GB between lines and needs 0.1 GB more at its peak. And hearing takes **half the processors on
   Intel and AMD** (`nativeThreads`: two of them are mostly one core), one fewer than all on ARM, four at most. Before (three threads that spin) and after,
   through the voice host on GitHub's 4-processor computers (`tests/realworld/threads-rest.realworld.test.ts`, medians of three to nine runs a chip); ten seconds of
   speech at the speed of speech, with the interim words every 1.2 s:
@@ -137,8 +142,10 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   1 GB are free; a write that fails leaves no temporary file behind. Grants (owner decision O3): the routes belong to
   their own `voice` capability — a read is `voice.use`, install and remove are a person's `voice.configure` — so
   narrowing `fleet` does not govern them.
-- **Memory.** The models load on the first call and the engine's worker ends **10 idle minutes** after the last one, which
-  returns its memory. There is **no free-memory check**: a load is not refused for a guess about `os.freemem()` (which ignored a cgroup
+- **Memory.** The models load on the first call and the engine's worker ends **one minute after a voice call and ten after anything else** (a dictation, a test in Settings), which
+  returns its memory. **After a call it is one minute** (`daemon/lib/engine/stay.ts`, one rule for hearing, the reply voice, the speaker lock and the stop words, which hold 1.5 to 2 GB
+  together): it begins when the LAST call on any device ends, a call opened inside it keeps all of them, a dictation keeps hearing, and what a call was still loading when
+  it ended leaves too. A call opened later loads again while it opens (about 1.3 s). There is **no free-memory check**: a load is not refused for a guess about `os.freemem()` (which ignored a cgroup
   `MemoryMax` anyway). The host is the limit: if loading runs the machine out of memory, the system ends the HOST before a ferret and before the daemon
   ([Who is ended first](../ferret-limits.md#who-is-ended-first); the daemon's unit says `OOMPolicy=continue`, else systemd would stop the daemon with it), the
   engines say so in a sentence, and the next use starts a new host. The daemon holds **no model**: a WebAssembly load tells the worker each file's path and pin, and

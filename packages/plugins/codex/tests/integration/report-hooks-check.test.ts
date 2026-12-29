@@ -23,7 +23,7 @@ appendFileSync(process.env.HOME + '/../seen.jsonl', JSON.stringify({ pid: proces
 const behaviour = ${JSON.stringify(behaviour)};
 if (behaviour === 'dies') process.exit(1);
 const hooks = Bun.TOML.parse(process.argv.at(-1)).hooks;
-const label = { Stop: 'stop', PermissionRequest: 'permission_request', PreCompact: 'pre_compact', PostCompact: 'post_compact' };
+const label = { Stop: 'stop', PermissionRequest: 'permission_request', PreCompact: 'pre_compact', PostCompact: 'post_compact', UserPromptSubmit: 'user_prompt_submit', PreToolUse: 'pre_tool_use' };
 const listed = Object.entries(label).flatMap(([event, name]) => hooks[event].map((group, at) => {
   const key = '/<session-flags>/config.toml:' + name + ':' + at + ':0';
   const known = behaviour === 'another-hash' ? undefined : hooks.state[key];
@@ -99,7 +99,7 @@ const gone = async (pid: number | undefined): Promise<void> => {
 };
 
 describe('asking a Codex whether it trusts exactly our report hooks', () => {
-  test('is a yes for a Codex that trusts the four places we name and not the stranger', async () => {
+  test('is a yes for a Codex that trusts the six places we name and not the stranger', async () => {
     const w = await world('honest');
     expect(await w.check.trusted(w.binary, '0.174.0')).toBe(true);
     expect(w.warnings).toEqual([]);
@@ -144,6 +144,7 @@ describe('asking a Codex whether it trusts exactly our report hooks', () => {
   for (const behaviour of ['another-hash', 'trusts-all'])
     test(`is a no, said once in the log, for a Codex that ${behaviour === 'trusts-all' ? 'trusts the stranger too' : 'hashes in another way'}`, async () => {
       const w = await world(behaviour);
+      expect(await w.check.trusted(w.binary, '0.999.0')).toBe(false);
       expect(await w.check.trusted(w.binary, '0.999.0')).toBe(false);
       expect(w.warnings).toEqual([
         "Codex 0.999.0 does not read the approval of Ferretry's own hooks as expected; its ferrets start without them",

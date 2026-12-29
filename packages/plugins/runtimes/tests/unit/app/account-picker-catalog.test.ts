@@ -245,6 +245,11 @@ describe('pickerAccount', () => {
     });
     expect(defaulted.defaultModel).toBe('deepseek/deepseek-flash');
     expect(defaulted.requiresModel).toBeUndefined();
+    // a tool that names no default and says its own is used: a blank model is fine, and the page says what it starts on
+    const own = pickerAccount({ ...runtime, discovery: { ...runtime.discovery!, ownDefault: true } });
+    expect(own.requiresModel).toBeUndefined();
+    expect(own.ownDefault).toBe(true);
+    expect(own.defaultModel).toBeNull();
     expect(
       pickerAccount({ ...runtime, launch: { available: false, reason: 'Install OpenCode' } }).unavailableReason,
     ).toBe('Install OpenCode');

@@ -1,11 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { StandInAdmission, ownerStanding } from '@ferretry/core-gate/contract/testing';
 import { fixedClock, owner, testHost } from '@ferretry/kernel/testing';
-import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
+import type { MergeConsentSetting, ProjectInfo } from '@ferretry/plugin-projects/contract';
 import {
   FERRET_PULL_ROUTE,
   FERRET_PULL_WORDS,
   FerretPullSchema,
+  MERGE_CARD_INSTRUCTION,
   PR_FLOW_INSTRUCTION,
   PR_FLOW_PART_ID,
 } from '../../contract/index.ts';
@@ -37,6 +38,7 @@ const exists = (id: string) => id === FAKE_ACCOUNT;
 const projectsOf = (list: readonly ProjectInfo[], common?: string) => ({
   list: async () => list,
   ownershipOfFolder: async () => ({ project: undefined, commonDirectory: common }),
+  mergeConsent: async (): Promise<MergeConsentSetting> => 'never',
 });
 
 describe('scopeOfFolder: which project, repository and account a folder is', () => {
@@ -268,6 +270,24 @@ describe('the push → PR → CI launch part', () => {
     expect(await part.parts(spec('/work/demo/src'))).toEqual([
       { kind: 'instruction', id: PR_FLOW_PART_ID, text: PR_FLOW_INSTRUCTION },
     ]);
+  });
+
+  test('the merge card is taught in one line, and only where the project lets a ferret ask', async () => {
+    const said = async (mergeConsent: () => Promise<MergeConsentSetting>) =>
+      (
+        await prFlowLaunchParts({ projects: { ...projectsOf([info()]), mergeConsent }, accounts }).parts(
+          spec('/work/demo'),
+        )
+      )
+        .map(part => ('text' in part ? part.text : ''))
+        .join('');
+    for (const setting of ['ask', 'always'] as const) {
+      const text = await said(async () => setting);
+      expect(text).toBe(`${PR_FLOW_INSTRUCTION}\n${MERGE_CARD_INSTRUCTION}`);
+      expect(MERGE_CARD_INSTRUCTION).not.toContain('\n');
+    }
+    expect(await said(async () => 'never')).toBe(PR_FLOW_INSTRUCTION);
+    expect(await said(async () => Promise.reject(new Error('unread')))).toBe(PR_FLOW_INSTRUCTION);
   });
 
   test('no project, no linked account, or an account that is gone: nothing new', async () => {

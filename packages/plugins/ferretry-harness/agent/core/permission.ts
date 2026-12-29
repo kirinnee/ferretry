@@ -3,7 +3,7 @@
  * answers by its own launch mode (`allow-once` picks the one-time allow; `ask` shows the person), so the agent asks for every
  * kind that can change something and leaves reading and searching alone.
  */
-import type { ToolKind } from '../../contract/index.ts';
+import { readMeta, RuleMetaSchema, type ToolKind } from '../../contract/index.ts';
 
 const ASKS: ReadonlySet<ToolKind> = new Set<ToolKind>(['edit', 'delete', 'move', 'execute', 'fetch']);
 
@@ -26,6 +26,10 @@ export function allowed(result: unknown): boolean {
   return outcome?.outcome === 'selected' && outcome.optionId === ALLOW_ONCE;
 }
 
+/** The sentence of the rule that refused a call; `undefined`: a person did, or nobody said why. */
+export const refusedByRule = (result: unknown): string | undefined =>
+  readMeta((result as { readonly _meta?: unknown } | null | undefined)?._meta, RuleMetaSchema)?.rule;
+
 /** A short line for a tool row: the tool and the most telling thing about its input (a command, a path), bounded. */
 export function titleOf(name: string, input: unknown): string {
   const record = typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {};
@@ -37,4 +41,16 @@ export function titleOf(name: string, input: unknown): string {
     }
   }
   return name;
+}
+
+/** The longest title a question may carry and still be allowed: the card cuts a longer one, and what is cut can only be denied. */
+const ASK_TITLE_MAX = 120;
+
+/**
+ * The title of a QUESTION: the tool row's own while the card can hold it whole, else the tool's bare name, never a cut one. The card's body
+ * holds the whole input either way. `goes-on.sit.test.ts` holds this length against the real card.
+ */
+export function askTitleOf(name: string, input: unknown): string {
+  const title = titleOf(name, input);
+  return title.length <= ASK_TITLE_MAX ? title : name;
 }

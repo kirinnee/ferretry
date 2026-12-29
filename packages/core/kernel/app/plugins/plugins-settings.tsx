@@ -8,8 +8,9 @@
  * new set. It is never silent: restarting, applied, refused and waiting for a yes are each said in words.
  * A passkey, when the machine asks for one, is raised by the shell around the call: the press is then in effect at once.
  *
- * Only a press made while something ELSE already waits in `plugins.yaml` is held. The page then shows ALL that waits, who made
- * it, and a Confirm. It also FOLLOWS THE FILE (`./lib/file.ts`): what is allowed or refused elsewhere, and what waits for a
+ * Only a press made while something ELSE already waits in `plugins.yaml` is held. The page then draws the one line
+ * "Waiting for your OK" with Decide, which opens the Requests window (the window's Allow is the only yes, and it shows ALL
+ * that waits and who made it). It also FOLLOWS THE FILE (`./lib/file.ts`): what is allowed or refused elsewhere, and what waits for a
  * restart after a reload, is read from the machine, not remembered.
  */
 import {
@@ -25,11 +26,9 @@ import {
   usePluginFacts,
   useViewPlace,
 } from '@ferretry/app';
-import { ActionRow, Loading } from '@ferretry/app/ui';
+import { ActionRow, Loading, WaitsForYourOk } from '@ferretry/app/ui';
+import { RESTART_AND_FERRETS } from '@ferretry/std';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { terminalLine } from '../../contract/terminal-line.ts';
-import { confirmHeld } from '../config-files/api.ts';
-import { ConfirmButton, type ConfirmState, IDLE } from '../config-files/confirm-button.tsx';
 import { useConfigChanges } from '../config-files/use-config-changes.ts';
 import type { KernelClient } from '../lib/client.ts';
 import { reasonOf } from '../lib/client.ts';
@@ -45,8 +44,6 @@ import {
   confirmedBody,
   confirmQuestion,
   type Direction,
-  HELD_HEAD,
-  HELD_REST,
   needsConfirmOf,
   type NeedsConfirm,
   restartRefusal,
@@ -76,10 +73,8 @@ export interface PluginsViewProps {
   readonly restartProblem?: string;
   /** The restart has taken a long time. */
   readonly slow?: boolean;
-  /** Where the Confirm of what waits stands. */
-  readonly confirming?: ConfirmState;
-  /** The person says yes to all that waits in the file. */
-  readonly onConfirmHeld: () => void;
+  /** The line for what waits in the file (`WaitsForYourOk`): it stands only while the machine holds `plugins.yaml`. */
+  readonly waits?: ReactNode;
   readonly onSwitch: (id: string, to: Direction) => void;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
@@ -101,8 +96,7 @@ export function PluginsSettingsView({
   problem,
   restartProblem,
   slow = false,
-  confirming = IDLE,
-  onConfirmHeld,
+  waits,
   onSwitch,
   onConfirm,
   onCancel,
@@ -129,7 +123,7 @@ export function PluginsSettingsView({
         >
           <p className="m-0 text-ui font-semibold text-fg">Restart to apply</p>
           <p className="m-0 text-cell leading-base text-fg">{restartWords(banner, titleOf)}</p>
-          <p className="m-0 text-meta leading-base text-muted">Running ferrets keep running through the restart.</p>
+          <p className="m-0 text-meta leading-base text-muted">{RESTART_AND_FERRETS}</p>
           {restartProblem === undefined ? null : (
             <p role="alert" className="m-0 text-meta font-semibold text-err">
               {restartProblem}
@@ -192,29 +186,7 @@ export function PluginsSettingsView({
         </div>
       )}
       {notice}
-      {state.held === undefined ? null : (
-        <div role="status" data-plugins-held="" className="flex min-w-0 flex-col gap-2 kt-panel p-panel">
-          <p className="m-0 text-ui font-semibold text-fg">{HELD_HEAD}</p>
-          <p className="m-0 text-cell leading-base text-fg">{HELD_REST}</p>
-          <ul className="m-0 flex list-disc flex-col gap-0.5 pl-5">
-            {state.held.changes.map(change => (
-              <li key={change} className="break-words text-cell leading-base text-fg">
-                {terminalLine(change)}
-              </li>
-            ))}
-          </ul>
-          {state.held.madeBy === undefined ? null : (
-            <p className="m-0 break-words text-meta leading-base text-muted" data-plugins-held-author="">
-              {state.held.madeBy}
-            </p>
-          )}
-          {state.held.etag === undefined ? null : (
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <ConfirmButton state={confirming} name={PLUGINS_FILE} onConfirm={onConfirmHeld} />
-            </div>
-          )}
-        </div>
-      )}
+      {waits}
       {problem === undefined ? null : (
         <p role="alert" className="m-0 px-1 text-cell font-semibold text-err">
           {problem}
@@ -304,7 +276,8 @@ function PluginRowView({
     >
       {note.length === 0 ? null : (
         <p
-          className="m-0 pb-3 pl-[calc(var(--pad-panel)+2.5rem)] pr-1 text-meta leading-base text-muted"
+          // A row with no line of its own under the name draws its state words close under it, not a row's height away.
+          className={`m-0 pb-3 pl-[calc(var(--pad-panel)+2.5rem)] pr-1 text-meta leading-base text-muted${row.purpose === undefined ? ' -mt-3' : ''}`}
           data-plugin-note=""
         >
           {note.join(' ')}
@@ -339,7 +312,6 @@ export function PluginsSettings({
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const [restartProblem, setRestartProblem] = useState<string | undefined>(undefined);
   const [slow, setSlow] = useState(false);
-  const [confirming, setConfirming] = useState<ConfirmState>(IDLE);
 
   const read = useCallback(async (): Promise<ReadonlyMap<string, boolean> | undefined> => {
     const next = runningOf(await client.call('GET /v1/plugins'));
@@ -398,7 +370,6 @@ export function PluginsSettings({
       setBusy(id);
       setProblem(undefined);
       setConfirm(undefined);
-      setConfirming(IDLE);
       newest.current += 1;
       try {
         const answer: PluginSwitchAnswer = PluginSwitchAnswerSchema.parse(
@@ -418,16 +389,6 @@ export function PluginsSettings({
     },
     [client, compiled, followQuietly, session],
   );
-
-  /** A yes to exactly what the panel shows (its etag). What then differs from what runs is read from the file. */
-  const confirmWaiting = useCallback(async (): Promise<void> => {
-    const etag = session.get().held?.etag;
-    if (etag === undefined) return;
-    setConfirming({ status: 'busy' });
-    const sentence = await confirmHeld(client, { path: PLUGINS_FILE, etag });
-    setConfirming(sentence === null ? IDLE : { status: 'failed', sentence });
-    followQuietly();
-  }, [client, followQuietly, session]);
 
   const restart = useCallback(async (): Promise<void> => {
     setRestartProblem(undefined);
@@ -473,8 +434,7 @@ export function PluginsSettings({
       more={more}
       state={state}
       slow={slow}
-      confirming={confirming}
-      onConfirmHeld={() => void confirmWaiting()}
+      waits={<WaitsForYourOk daemon={daemon} file={PLUGINS_FILE} onAnswered={followQuietly} />}
       {...(busy === undefined ? {} : { busy })}
       {...(confirm === undefined ? {} : { confirm })}
       {...(problem === undefined ? {} : { problem })}

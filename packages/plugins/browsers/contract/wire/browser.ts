@@ -495,9 +495,17 @@ export type BrowserStreamHello = z.infer<typeof BrowserStreamHelloSchema>;
 /**
  * The other text frame: this page's live picture stopped and is not asked for again by itself. The last picture is old from here on, until
  * the next one arrives (that is the only thing that ends it) — a resize of the page asks for it again. The page and the fact, nothing else.
+ *
+ * With `document` it says why: the page holds ANOTHER DOCUMENT now, and this is its number. Whatever picture stands is of the one before, and
+ * the next one is on its way by itself. It is also the first thing said of a page a screen comes to. Every input made over a later picture
+ * names the number (`document`, beside `pageId`), so each goes to the document it was made for. An app that does
+ * not know the member takes the whole frame for none of its business.
  */
 export const BrowserStreamPictureStoppedSchema = z
-  .object({ pictureStopped: z.string().min(1).max(BROWSER_MAX_PAGE_ID_LENGTH) })
+  .object({
+    pictureStopped: z.string().min(1).max(BROWSER_MAX_PAGE_ID_LENGTH),
+    document: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  })
   .strict();
 export type BrowserStreamPictureStopped = z.infer<typeof BrowserStreamPictureStoppedSchema>;
 
@@ -546,3 +554,6 @@ export type BrowserErrorCode = z.infer<typeof BrowserErrorCodeSchema>;
  * panel can offer the way to get one. An older app does not know it and shows the message as it always did.
  */
 export const BROWSER_NO_CHROME_CODE = 'no_chrome';
+
+/** Why a live display ends (code 1000) when the page it showed closed: the browser runs on, so a new display shows the page that is left. */
+export const BROWSER_PAGE_CLOSED_REASON = 'the page closed';

@@ -24,6 +24,9 @@ export function orderCards(cards: readonly RequestCard[]): readonly RequestCard[
   return cards.filter(card => card.pending).toSorted((a, b) => a.rank - b.rank || raised(b) - raised(a));
 }
 
+/** Whether `name` (what `openRequest` was given) names this card: its ask, or its own key for one that has no ask. */
+export const isNamed = (card: RequestCard, name: string): boolean => card.ask === name || card.key === name;
+
 /** Whether the card was raised longer ago than it says it may stay unobserved (`staleAfterMs`). */
 export function isStale(card: RequestCard, now: number): boolean {
   if (card.staleAfterMs === undefined) return false;
@@ -52,7 +55,7 @@ export function askFromUrl(url: string): string | undefined {
  *   that did not list it, for a tap made while the app runs, or {@link TAP_WAIT}'s deadline), which is what lets the queue order take over.
  * - Otherwise the card on screen stays (so a Send in flight is never swapped out) while it is still listed, or while it
  *   has settled and is saying what happened.
- * - Otherwise the first of {@link orderCards} the owner has not put off.
+ * - Otherwise the first of {@link orderCards} the owner has not put off, and that this device may answer.
  */
 export function chooseCard(input: {
   readonly cards: readonly RequestCard[];
@@ -62,10 +65,10 @@ export function chooseCard(input: {
   readonly pinnedAsk: string | undefined;
 }): string | undefined {
   const { cards, currentKey, settled, dismissed, pinnedAsk } = input;
-  const pinned = pinnedAsk === undefined ? undefined : orderCards(cards).find(card => card.ask === pinnedAsk);
+  const pinned = pinnedAsk === undefined ? undefined : orderCards(cards).find(card => isNamed(card, pinnedAsk));
   if (pinned !== undefined) return pinned.key;
   const keeps = currentKey !== undefined && (settled || cards.some(card => card.key === currentKey));
   if (pinnedAsk !== undefined) return keeps ? currentKey : undefined;
   if (keeps) return currentKey;
-  return orderCards(cards).find(card => !dismissed.has(card.key))?.key;
+  return orderCards(cards).find(card => card.notHere !== true && !dismissed.has(card.key))?.key;
 }

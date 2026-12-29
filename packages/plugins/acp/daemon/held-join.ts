@@ -148,25 +148,34 @@ export class HeldJoins {
     const keeper = new HeldAgentChild(pipe, this.host.events(live), clock, life, run.place);
     live.keeper = keeper;
     live.child = keeper;
-    keeper.steps(
-      line => this.host.stepEnd(live, line),
-      () => live.steps?.gather(true),
-    );
-    this.host.register(live);
-    this.deps.log.info('a held ACP agent was joined', { ferret, life });
-    // A question whose answer was on its way when the daemon went: the card says so, and nothing is sent by itself.
-    live.desk.reopen();
-    // A question of an app call that was open over the restart: the call died with the old daemon, nobody waits for its card.
-    live.desk.extensionEnded();
-    if (run.prompt !== undefined) {
-      const running = this.host.resumePrompt(live, keeper, run.prompt.id).finally(() => {
-        if (live.prompting === running) live.prompting = undefined;
-      });
-      live.prompting = running;
-      clock.after(milliseconds(this.deps.held?.signWaitMs ?? SIGN_WAIT_MS), () => this.host.unsure(live));
-    } else {
-      const next = live.queue.shift();
-      if (next !== undefined) this.host.startPrompt(live, next);
+    // Nothing is read until the join is whole. The end of the open prompt may lie in the output already: read before anybody waits for its
+    // number, it is an answer of an earlier life and dropped, and the ferret would work for ever.
+    keeper.hold();
+    try {
+      keeper.steps(
+        line => this.host.stepEnd(live, line),
+        () => live.steps?.gather(true),
+      );
+      this.host.register(live);
+      await this.deps.ends?.began(ferret, { pid: pipe.pid }).catch(() => undefined);
+      this.deps.log.info('a held ACP agent was joined', { ferret, life });
+      // A question whose answer was on its way when the daemon went: the card says so, and nothing is sent by itself.
+      live.desk.reopen();
+      // A question of an app call that was open over the restart: the call died with the old daemon, nobody waits for its card.
+      live.desk.extensionEnded();
+      if (run.prompt !== undefined) {
+        const running = this.host.resumePrompt(live, keeper, run.prompt.id).finally(() => {
+          if (live.prompting === running) live.prompting = undefined;
+        });
+        live.prompting = running;
+        clock.after(milliseconds(this.deps.held?.signWaitMs ?? SIGN_WAIT_MS), () => this.host.unsure(live));
+      } else {
+        const next = live.queue.shift();
+        if (next !== undefined) this.host.startPrompt(live, next);
+      }
+    } finally {
+      // Also after a throw: the end of the agent is heard behind the same door.
+      keeper.release();
     }
   }
 }

@@ -9,6 +9,7 @@ import { CaptureValues } from './values.ts';
 import { CaptureFrameWindow } from './frame-window.ts';
 import { PictureCover } from './cover.ts';
 import { PictureWatch } from './picture-watch.ts';
+import { WorkerRefused } from '../refusals.ts';
 
 export interface CaptureFrameEvent {
   /** When the worker was handed it (the capture's own clock, ms): it was drawn before that, whatever its stamp says. */
@@ -45,12 +46,6 @@ export const PAGES_SCANNED_AT_ONCE = 4;
 /** How long one page's scan may take, inside the inspection's own 2 s: a page that hangs costs its lane this much and no other page its scan. */
 export const PAGE_SCAN_MS = 1500;
 
-/** Why there is no picture, in words for whoever asked. */
-const CHANGED = 'no picture: the page changed during capture, so it is withheld; try again';
-const FIELD_CHANGED =
-  'no picture: a password or code field on this page moved or changed during capture, so it is withheld; try again, or read the page as text';
-const NOT_SET_BACK =
-  'no picture: this page did not answer when it was set going again after its last picture, so it is withheld; try again';
 /** What a picture stopped in a page or one of its frames, and the command that sets it going again. */
 interface SetBack {
   readonly page: Page;
@@ -64,6 +59,8 @@ const placesOf = (scan: CaptureScan): string => JSON.stringify([scan.rects, scan
 
 /** The one picture a page sends once it has stood still: crisp enough to read small text, and only one. */
 export const SHARP_FRAME_QUALITY = 80;
+/** A page whose look failed (it puts in elements all the time, say) is not looked at again for a scroll this long: the inputs of a screen wait for one another. */
+export const LOOK_AGAIN_MS = 1_000;
 /** Every picture of a page in motion. */
 export const MOVING_FRAME_QUALITY = 50;
 
@@ -72,7 +69,13 @@ export class BrowserCapture {
   private readonly fields = new WeakMap<Page, CaptureFields>();
   private readonly pixels: CapturePixels;
   private readonly pixelTurns = new WeakMap<BrowserContext, Promise<void>>();
+  /** Contexts whose picture in hand is of a frozen page: nothing may move it, not even a scroll. */
+  private readonly stillTurns = new WeakSet<BrowserContext>();
   private readonly writers = new WeakMap<BrowserContext, number>();
+  /** Input on its way that only passes over a page (`passing-input.ts`). */
+  private readonly passers = new WeakMap<BrowserContext, number>();
+  /** When a look for a scroll last failed. */
+  private readonly failedLooks = new WeakMap<Page, number>();
   /** What a picture could not set back in a page that lives. That page alone gives no picture until it is done. */
   private readonly owed = new WeakMap<Page, SetBack[]>();
   private readonly masksByContext = new WeakMap<BrowserContext, CaptureValues>();
@@ -110,13 +113,20 @@ export class BrowserCapture {
     return window;
   }
 
+  private contextChanged(context: BrowserContext): void {
+    this.contextEpochs.set(context, (this.contextEpochs.get(context) ?? 0) + 1);
+    this.frameWindow(context).invalidate();
+  }
+
+  /** What was found clean was the document before. */
+  documentReplaced(page: Page): void {
+    this.frameWindow(page.context()).invalidate();
+  }
+
   private watchContext(context: BrowserContext): void {
     if (this.contextEpochs.has(context)) return;
     this.contextEpochs.set(context, 0);
-    const changed = () => {
-      this.contextEpochs.set(context, (this.contextEpochs.get(context) ?? 0) + 1);
-      this.frameWindow(context).invalidate();
-    };
+    const changed = () => this.contextChanged(context);
     const watch = (page: Page) => {
       page.on('close', changed);
       page.on('crash', changed);
@@ -148,10 +158,17 @@ export class BrowserCapture {
     let fields = this.fields.get(page);
     if (fields === undefined) {
       const context = page.context();
-      fields = new CaptureFields(page, () => this.guardSession(page), this.masks(page), {
-        mark: () => this.protectedContexts.add(context),
-        held: () => this.protectedContexts.has(context),
-      });
+      fields = new CaptureFields(
+        page,
+        () => this.guardSession(page),
+        this.masks(page),
+        {
+          mark: () => this.protectedContexts.add(context),
+          held: () => this.protectedContexts.has(context),
+        },
+        () => this.contextChanged(context),
+        this.wait,
+      );
       this.fields.set(page, fields);
     }
     return fields;
@@ -226,8 +243,7 @@ export class BrowserCapture {
     };
     await Promise.all(Array.from({ length: PAGES_SCANNED_AT_ONCE }, lane));
     if (failures.length > 0) throw failures[0];
-    if (epoch !== this.contextEpochs.get(context))
-      throw new Error('related pages changed during sensitive field inspection');
+    if (epoch !== this.contextEpochs.get(context)) throw new WorkerRefused('page-changed');
     return scans;
   }
 
@@ -242,10 +258,7 @@ export class BrowserCapture {
 
   async binary(page: Page): Promise<void> {
     await this.inspect([page]);
-    if (this.protectedContexts.has(page.context()))
-      throw new Error(
-        "PDF and downloads are withheld because this browser context received a sensitive value; restart this identity's browser to export again",
-      );
+    if (this.protectedContexts.has(page.context())) throw new WorkerRefused('export-held');
   }
   private bounded<T>(work: () => Promise<T>): Promise<T> {
     return this.deadline(work());
@@ -268,19 +281,53 @@ export class BrowserCapture {
     }
   }
 
-  private async pixelTurn<T>(context: BrowserContext, work: () => Promise<T>): Promise<T> {
+  /**
+   * Whether an input may {@link pass} over this page: it was looked at and holds no secret field. One not looked at since its last write or its new
+   * document may hold one, so it is looked at now; when that fails, the input is a write,
+   * and so is every one after it for {@link LOOK_AGAIN_MS}.
+   */
+  async passable(page: Page): Promise<boolean> {
+    const window = this.frameWindow(page.context());
+    if (this.paintsOwnPixels(page)) return false;
+    if (window.known()) return true;
+    const failedAt = this.failedLooks.get(page);
+    if (failedAt !== undefined && this.now() - failedAt < LOOK_AGAIN_MS) return false;
+    await this.cleanFrame(page).catch(() => undefined);
+    if (!window.known()) this.failedLooks.set(page, this.now());
+    return window.known() && !this.paintsOwnPixels(page);
+  }
+
+  /**
+   * Input that only passes over the page, which has no secret field: it ends no clean interval, and it and the picture of a frozen page alone wait
+   * for one another. Any other picture may be of a page that scrolls, as when the page scrolls by itself.
+   */
+  async pass<T>(page: Page, work: () => Promise<T>): Promise<T> {
+    const context = page.context();
+    while (this.stillTurns.has(context)) await this.pixelTurns.get(context);
+    this.passers.set(context, (this.passers.get(context) ?? 0) + 1);
+    try {
+      return await work();
+    } finally {
+      this.passers.set(context, (this.passers.get(context) ?? 1) - 1);
+    }
+  }
+
+  /** `still`: the page is measured and drawn in two steps, so nothing may move it, not even a scroll. */
+  private async pixelTurn<T>(context: BrowserContext, still: boolean, work: () => Promise<T>): Promise<T> {
     while (this.pixelTurns.has(context)) await this.pixelTurns.get(context);
     let release: () => void = () => undefined;
     const turn = new Promise<void>(resolve => {
       release = resolve;
     });
     this.pixelTurns.set(context, turn);
+    if (still) this.stillTurns.add(context);
     try {
-      if ((this.writers.get(context) ?? 0) > 0)
+      if ((this.writers.get(context) ?? 0) > 0 || (still && (this.passers.get(context) ?? 0) > 0))
         throw new Error('a renderer write is in flight; pixels are withheld until it finishes');
       return await work();
     } finally {
       this.pixelTurns.delete(context);
+      this.stillTurns.delete(context);
       release();
     }
   }
@@ -291,7 +338,7 @@ export class BrowserCapture {
     try {
       await cover.drawn();
       const result = await work();
-      if (!(await cover.holds())) throw new Error(FIELD_CHANGED);
+      if (!(await cover.holds())) throw new WorkerRefused('field-changed');
       return result;
     } finally {
       await cover.lift();
@@ -301,7 +348,7 @@ export class BrowserCapture {
   /** The page measured under its cover: nothing sensitive may be there that the cover was not placed on. */
   private async measured(page: Page, covered: CaptureScan): Promise<CaptureScan> {
     const scan = await this.of(page).scan();
-    if (JSON.stringify(scan.hides) !== JSON.stringify(covered.hides)) throw new Error(FIELD_CHANGED);
+    if (JSON.stringify(scan.hides) !== JSON.stringify(covered.hides)) throw new WorkerRefused('field-changed');
     return scan;
   }
 
@@ -313,7 +360,7 @@ export class BrowserCapture {
     const picture = await watch.begin(await this.of(page).captureSessions());
     try {
       const result = await work();
-      if (!(await watch.clean(picture))) throw new Error(FIELD_CHANGED);
+      if (!(await watch.clean(picture))) throw new WorkerRefused('field-changed');
       return result;
     } finally {
       watch.end(picture);
@@ -339,11 +386,11 @@ export class BrowserCapture {
     if (owed === undefined) return;
     this.owed.delete(page);
     await Promise.all(owed.map(async each => await this.setBack(each)));
-    if (this.owed.has(page)) throw new Error(NOT_SET_BACK);
+    if (this.owed.has(page)) throw new WorkerRefused('not-set-back');
   }
 
   private async frozen<T>(page: Page, work: (session: CDPSession, scan: CaptureScan) => Promise<T>): Promise<T> {
-    return await this.pixelTurn(page.context(), async () => {
+    return await this.pixelTurn(page.context(), true, async () => {
       await this.settled(page);
       const session = await this.session(page);
       this.watchContext(page.context());
@@ -372,8 +419,7 @@ export class BrowserCapture {
           }
         });
         result = await this.bounded(async () => {
-          if (epoch !== this.contextEpochs.get(page.context()))
-            throw new Error('related pages changed during capture; pixels withheld');
+          if (epoch !== this.contextEpochs.get(page.context())) throw new WorkerRefused('picture-changed');
           for (const each of await this.of(page).captureSessions()) {
             await each.send('Animation.enable');
             if (!live) throw new Error('capture ended');
@@ -398,8 +444,7 @@ export class BrowserCapture {
             if (scan === undefined) throw new Error('capture page disappeared during inspection');
             return await this.covered(page, scan, async () => await work(session, scan));
           });
-          if (epoch !== this.contextEpochs.get(page.context()))
-            throw new Error('related pages changed during capture; pixels withheld');
+          if (epoch !== this.contextEpochs.get(page.context())) throw new WorkerRefused('picture-changed');
           return answer;
         });
       } finally {
@@ -419,7 +464,8 @@ export class BrowserCapture {
         const awake = await Promise.all(roots.map(async each => await this.setBack(active(each))));
         allSetBack = [...animated, ...awake].every(Boolean);
       }
-      if (!allSetBack) throw new Error(roots.some(each => this.owed.has(each.page)) ? NOT_SET_BACK : CHANGED);
+      if (!allSetBack)
+        throw new WorkerRefused(roots.some(each => this.owed.has(each.page)) ? 'not-set-back' : 'picture-changed');
       return result;
     });
   }
@@ -466,7 +512,7 @@ export class BrowserCapture {
         generation === JSON.stringify(await session.send('Page.getFrameTree')) &&
         placesOf(before) === placesOf(after) &&
         JSON.stringify(metrics) === JSON.stringify(await session.send('Page.getLayoutMetrics'));
-      if (!stable) throw new Error(placesOf(before) === placesOf(after) ? CHANGED : FIELD_CHANGED);
+      if (!stable) throw new WorkerRefused(placesOf(before) === placesOf(after) ? 'picture-changed' : 'field-changed');
       const base64 = await this.pixels.paint(shot.data, format, before.rects, clip);
       if (base64.length > 24 * 1024 * 1024) throw new Error('the masked screenshot exceeds the capture limit');
       return { base64, format };
@@ -485,7 +531,7 @@ export class BrowserCapture {
         generation !== JSON.stringify(await session.send('Page.getFrameTree')) ||
         placesOf(before) !== placesOf(after)
       )
-        throw new Error('the page changed during its field capture');
+        throw new WorkerRefused('picture-changed');
       return { shot: { ...shot, pngBase64: await this.pixels.paint(shot.pngBase64, 'png', before.rects, shot.clip) } };
     });
   }
@@ -521,7 +567,7 @@ export class BrowserCapture {
     shoot?: () => Promise<T>,
   ): Promise<T | undefined> {
     const context = page.context();
-    return await this.pixelTurn(context, async () => {
+    return await this.pixelTurn(context, false, async () => {
       await this.settled(page);
       this.watchContext(context);
       const epoch = this.contextEpochs.get(context);
@@ -627,7 +673,7 @@ export class BrowserCapture {
         generation !== JSON.stringify(await session.send('Page.getFrameTree')) ||
         JSON.stringify(metrics) !== JSON.stringify(await session.send('Page.getLayoutMetrics'))
       )
-        throw new Error(FIELD_CHANGED);
+        throw new WorkerRefused('field-changed');
       return await this.pixels.paint(shot.data, 'jpeg', rects, {
         x: 0,
         y: 0,

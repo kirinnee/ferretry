@@ -25,7 +25,7 @@ import {
 import { STEALTH_LOOSENING } from '../../contract/config-loosens.ts';
 import type { CallClient } from './clients.ts';
 
-const BROWSERS_FILE = 'browsers.yaml';
+export const BROWSERS_FILE = 'browsers.yaml';
 
 const NonEmpty = z.string().min(1);
 
@@ -152,16 +152,6 @@ export async function writeBrowsersConfig(
     }),
   );
   return result.outcome;
-}
-
-/** What the daemon holds in `browsers.yaml` for the owner, in its own sentences (why a held save waits). */
-export async function heldSentences(client: CallClient): Promise<readonly string[]> {
-  try {
-    const status = PendingStatusSchema.parse(await client.call('GET /v1/config/status', {}));
-    return status.pending.find(held => held.path === BROWSERS_FILE)?.changes ?? [];
-  } catch {
-    return [];
-  }
 }
 
 /** The identity's entry with `proxyMode` set. A rotating identity names no pool entry (the schema refuses both), so rotate drops it. */

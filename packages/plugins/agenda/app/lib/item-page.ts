@@ -28,13 +28,14 @@ const TabSchema = z.object({
   body: z.string().optional(),
   fromTopic: z.string().optional(),
   fromWork: z.string().optional(),
+  fromRequest: z.string().optional(),
   task: z.string().optional(),
 });
 
 const PageSchema = z.object({
   type: z.enum(['todo', 'choice', 'form', 'long-form', 'got-it']),
   overview: z
-    .array(z.object({ label: z.string(), text: z.string() }))
+    .array(z.object({ label: z.string(), text: z.string(), more: z.string().optional() }))
     .optional()
     .catch(undefined),
   // The parts of an item stored before: its words are made of them (`itemWords`).
@@ -69,6 +70,8 @@ export type ItemTab =
       /** What the Board calls it, for one the item shows by itself. */
       readonly name?: string;
     }
+  /** A Request that waits for him, by its number: the shell's one card draws it. */
+  | { readonly kind: 'request'; readonly id: string; readonly request: string }
   /** A tab of a kind a newer daemon wrote: the page says so instead of hiding that it exists. */
   | { readonly kind: 'unknown'; readonly id: string; readonly title?: string };
 
@@ -77,8 +80,10 @@ type ItemType = z.infer<typeof PageSchema>['type'];
 /** What the page draws of an item's page. */
 export interface ItemPageView {
   readonly type: ItemType;
-  /** The short lines over the tabs, three at most. */
+  /** The cards over the tabs as its ferret picked them, three at most (`itemTop` says what is drawn). */
   readonly overview: readonly OverviewLine[];
+  /** The ferret wrote `now` itself; else its words come from the parts of an item of before. */
+  readonly written: boolean;
   /** The first tab, whole. */
   readonly now: string;
   /** What is needed: the last paragraph of `now`, which the page draws over the answers. Absent on a Got it, which only tells. */
@@ -104,6 +109,7 @@ const tabOf = (raw: unknown): ItemTab | undefined => {
   }
   const tab = parsed.data;
   if (tab.fromTopic !== undefined) return { kind: 'topic', id: tab.id, topicTab: tab.fromTopic };
+  if (tab.fromRequest !== undefined) return { kind: 'request', id: tab.id, request: tab.fromRequest };
   if (tab.fromWork !== undefined)
     return isWorkShown(tab.fromWork) && tab.task !== undefined
       ? { kind: 'work', id: tab.id, work: tab.fromWork, task: tab.task }
@@ -147,6 +153,7 @@ export const itemPageOf = (read: unknown): ItemPageView | undefined => {
   return {
     type: page.type,
     overview,
+    written: page.overview !== undefined,
     now,
     need: asked,
     told: asked !== undefined && now.endsWith(asked) ? now.slice(0, -asked.length).trimEnd() : now,
@@ -268,16 +275,22 @@ const tasksNamed = (read: Readonly<Record<string, unknown>>, agenda: Readonly<Re
   );
 };
 
+/** THE TASKS AN ITEM IS ABOUT: the one its answer is the yes to, else those it links, else, with no link, those its words name. Each once. */
+export const tasksOfItem = (read: unknown, asked: string | undefined): readonly string[] => {
+  if (asked !== undefined) return [asked];
+  if (!isRecord(read) || !isRecord(read.agenda)) return [];
+  const linked = isRecord(read.agenda.links) ? read.agenda.links.tasks : undefined;
+  const tasks: Iterable<unknown> = Array.isArray(linked) && linked.length > 0 ? linked : tasksNamed(read, read.agenda);
+  return [...new Set(tasks)].filter((task): task is string => typeof task === 'string');
+};
+
 /**
- * THE ONE TASK AN ITEM IS ABOUT, whose documents stand in it: the task its answer is the yes to, else the only one it links, else, with no link, the
- * only one its words name. An item that links or names several shows none by itself, because nothing says which one it asks about.
+ * THE ONE TASK AN ITEM IS ABOUT, whose documents stand in it. An item that links or names several shows none by itself, because nothing says which
+ * one it asks about.
  */
 export const taskOfItem = (read: unknown, asked: string | undefined): string | undefined => {
-  if (asked !== undefined) return asked;
-  if (!isRecord(read) || !isRecord(read.agenda)) return undefined;
-  const linked = isRecord(read.agenda.links) ? read.agenda.links.tasks : undefined;
-  const tasks = Array.isArray(linked) && linked.length > 0 ? linked : [...tasksNamed(read, read.agenda)];
-  return tasks.length === 1 && typeof tasks[0] === 'string' ? tasks[0] : undefined;
+  const tasks = tasksOfItem(read, asked);
+  return tasks.length === 1 ? tasks[0] : undefined;
 };
 
 /** The tabs of a task's documents, without the ones the item shows already: the same document never stands twice. A colon keeps the id its own. */

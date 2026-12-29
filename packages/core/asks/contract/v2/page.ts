@@ -56,13 +56,19 @@ export function fitRow(row: AskRow): AskRow {
 }
 
 /**
- * The ferrets whose board an ask is on: the one that raised it and the one it is about (an ask with neither is on no ferret's
- * board). The one rule of "this ferret's asks" for a list scope and for a reader that groups asks by ferret.
+ * The ferrets whose board an ask is on: the one that raised it, the one it is about, and the one in whose chat it stands (an ask with none is on no
+ * ferret's board). The one rule of "this ferret's asks" for a list scope and for a reader that groups asks by ferret.
  */
-export const ferretsOfAsk = (row: Pick<AskRow, 'from' | 'about'>): readonly string[] => [
-  ...(row.from === undefined ? [] : [row.from]),
-  ...(row.about.kind === 'ferret' && row.about.ref !== row.from ? [row.about.ref] : []),
+export const ferretsOfAsk = ({ from, about, chat }: Pick<AskRow, 'from' | 'about' | 'chat'>): readonly string[] => [
+  ...new Set([from, about.kind === 'ferret' ? about.ref : undefined, chat].filter(ferret => ferret !== undefined)),
 ];
+
+/**
+ * An ITEM a part of the program raised, the yes to a plan say. It is about its ferret, so that ferret's list and chat have it; but it is the owner's, not
+ * the ferret's: it made its own buzz, it stays open when the ferret is stopped or its list is cleared, and what is pressed on it is no word to the ferret.
+ */
+export const isProgramsItem = (row: Pick<AskRow, 'raisedBy' | 'type'>): boolean =>
+  row.raisedBy === 'daemon' && row.type === 'agenda';
 
 const inScope = (row: AskRow, scope: string | undefined): boolean => {
   if (scope === undefined || scope === 'machine') return true;

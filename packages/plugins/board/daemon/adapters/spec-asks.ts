@@ -19,7 +19,8 @@ import {
 import { deriveTaskTitle, NEW_WORK_TITLE } from '../lib/board/task-title.ts';
 import { DONE_BY_MERGE, MERGED_GREEN } from '../lib/work/loop-decisions.ts';
 import { planItemWords } from '../lib/work/plan-item.ts';
-import { boardKeyOf } from './asks.ts';
+import { wholeName } from '../lib/work/whole-words.ts';
+import { boardKeyOf, leadOf } from './asks.ts';
 
 /** The options of the owner's yes to a spec. A reply names an option by its id, and these ids are the one spelling. */
 export { SPEC_APPROVE };
@@ -84,7 +85,7 @@ export class AsksSpecAsks implements SpecAsks {
       pulls: draft.pulls,
     });
     const entry = specEntry(draft.task.id, draft.version);
-    await this.raise(draft.after === undefined ? entry : `${entry}${AFTER}${draft.after}`, {
+    await this.raise(draft.after === undefined ? entry : `${entry}${AFTER}${draft.after}`, leadOf(draft.task), {
       agenda: {
         title: `Approve the spec: ${clipAtWord(name, APPROVAL_TITLE_TASK)}`,
         ...(draft.topic === undefined ? {} : { topic: AskIdSchema.parse(draft.topic.id) }),
@@ -112,7 +113,7 @@ export class AsksSpecAsks implements SpecAsks {
               why: 'Approve only if what will be done is what you want.',
             },
             after: [
-              'If you press Change it, its ferret writes a new spec and asks you again. If its ferret does not go on by itself, write it a line.',
+              'To change it, say what: its ferret writes a new spec and asks you again. If its ferret does not go on by itself, write it a line.',
               ...(rounds ? [ROUNDS_STOPS] : []),
             ].join(' '),
           },
@@ -125,12 +126,13 @@ export class AsksSpecAsks implements SpecAsks {
   }
 
   async autonomy(draft: AutonomyDraft): Promise<void> {
-    await this.raise(autonomyEntry(draft.topic), {
+    const topic = draft.title === undefined ? undefined : wholeName(draft.title, AUTONOMY_TOPIC);
+    await this.raise(autonomyEntry(draft.topic), undefined, {
       agenda: {
         title: 'How should this topic run?',
         topic: AskIdSchema.parse(draft.topic.id),
         premise: [
-          `Work on ${draft.title === undefined ? 'this topic' : `the topic “${clipAtWord(draft.title, AUTONOMY_TOPIC)}”`} needs one answer, once.`,
+          `Work on ${topic === undefined ? 'this topic' : `the topic ${topic}`} needs one answer, once.`,
           'Should its ferrets keep experimenting, running specs and merging on their own, or ask you every time?',
         ].join('\n'),
         context:
@@ -217,10 +219,11 @@ export class AsksSpecAsks implements SpecAsks {
     return [...own.rows, ...later.rows];
   }
 
-  private async raise(entry: string, input: AgendaRaise): Promise<void> {
+  /** `ferret`: whose chat has the question, and whose item it stands on when one shows the spec; the key alone says what the yes is for. */
+  private async raise(entry: string, ferret: string | undefined, input: AgendaRaise): Promise<void> {
     const key = boardKeyOf(entry);
     // Never dropped without a word: the spec still stands, a note on its task says this, and `fy task approve` says the yes.
     if (this.asks.raiseAgenda === undefined) throw new Error('this build has no agenda to raise it on');
-    await this.asks.raiseAgenda(input, { requestId: requestIdOf('spec', key), raiseKey: key });
+    await this.asks.raiseAgenda(input, { requestId: requestIdOf('spec', key), raiseKey: key }, ferret);
   }
 }

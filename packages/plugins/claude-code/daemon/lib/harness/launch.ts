@@ -18,7 +18,8 @@ import {
   rmWaiverApplies,
 } from './fixed-layer.ts';
 import { deepMergeSettings, pinnedOverlay } from './settings.ts';
-import { startupModelArguments } from './startup.ts';
+import { launchReasoningEffort, reasoningLevel } from './launch-effort.ts';
+import { startupEffortArguments, startupModelArguments } from './startup.ts';
 import { ownStatusLine, USAGE_STAMP_FILE, usageStatusLine } from './statusline.ts';
 import { SEND_NOW_KEYBINDINGS } from './send-now.ts';
 
@@ -108,7 +109,8 @@ export function settingsDocument(inputs: Pick<HomeInputs, 'settings' | 'hooks' |
   for (const item of byName(inputs.hooks))
     for (const [event, list] of Object.entries(item.hooks)) hooks[event] = [...(hooks[event] ?? []), ...list];
   if (Object.keys(hooks).length > 0) document.hooks = hooks;
-  // The start request's level is the one the home persists, where `/effort` would write it.
+  // The start request's level is the one the home persists, where `/effort` would write it. Claude reads none from here: what it
+  // runs on is the launch's `--effort` ({@link launchEffort}).
   if (inputs.effort !== undefined) document.effortLevel = inputs.effort;
   return document;
 }
@@ -292,6 +294,19 @@ const pinFlags = (pin: ProjectPin | undefined, home: string): readonly string[] 
           .map(folder => `--add-dir=${folder}`),
       ];
 
+/**
+ * The level a launch puts on Claude's command line: the one that was picked for the ferret, else the `effortLevel` of the
+ * person's own settings items. A settings item that carries its own `--effort` flag keeps it where nothing was picked.
+ */
+export const launchEffort = (
+  picked: string | undefined,
+  settings: ReadonlyMap<string, SettingsItem>,
+): string | undefined => {
+  const flagged = settingsFlags(settings).some(word => word === '--effort' || word.startsWith('--effort='));
+  const own = settingsDocument({ settings, hooks: new Map() }).effortLevel;
+  return launchReasoningEffort(picked, flagged ? undefined : reasoningLevel(own));
+};
+
 export interface CommandInputs {
   readonly binary: string;
   /** The login hands Claude a 1-year token: the child shell runs {@link TOKEN_FD_SCRIPT} ahead of the seed (see {@link HomeInputs.tokenLogin}). */
@@ -302,6 +317,8 @@ export interface CommandInputs {
   readonly home: string;
   readonly permissionMode: HarnessConfig['permissionMode'];
   readonly model?: string | undefined;
+  /** The reasoning level this launch runs on ({@link launchEffort}); absent: the model's own default. */
+  readonly effort?: string | undefined;
   /** Ferretry's message channel is loaded (see {@link HomeInputs.channels}): its flag is on the argv and its marker is in the tools server's environment. */
   readonly channels?: boolean | undefined;
   /** `HarnessConfig.dangerousRmWaiver`: with bypass mode, the one way the full dangerous-rm waiver is set. */
@@ -461,6 +478,7 @@ function claudeCommand(inputs: CommandInputs): readonly string[] {
     inputs.conversation.kind === 'new' ? '--session-id' : '--resume',
     inputs.conversation.id,
     ...readAllowArguments(inputs.readable ?? []),
+    ...(inputs.effort === undefined ? [] : startupEffortArguments(inputs.effort)),
     ...(inputs.model === undefined ? [] : startupModelArguments(inputs.model)),
   ];
 }

@@ -11,6 +11,8 @@ import {
 } from '../../contract/v2/index.ts';
 import { type Plan, searchedId } from '../lib/store/queries.ts';
 import { GOT_IT_ROUNDS, ROW_COLUMNS, SAID_AT } from '../lib/store/rows.ts';
+import { chatOfSql, IN_CHAT_SQL } from '../lib/chats/statements.ts';
+import { HUNG_ROW_SQL, openActsSql } from '../lib/hung/statements.ts';
 
 /**
  * How much of an ask's `why` a read takes (characters), so the reader can mask it and THEN cut the summary from it. The
@@ -52,7 +54,13 @@ export const MESSAGES_PER_READ = rowsWithinCap(MESSAGE_ROW_WORST_BYTES);
 export const VERSIONS_PER_READ = rowsWithinCap(VERSION_ROW_WORST_BYTES);
 
 /** The list columns, whether it is a Got it, and the head of `why` that a masked summary is built from. */
-export const FIND_COLUMNS = `${ROW_COLUMNS}, ${GOT_IT_ROUNDS}, ${SAID_AT}, ${headOf('why')} AS why_head`;
+export const FIND_COLUMNS = `${ROW_COLUMNS}, ${GOT_IT_ROUNDS}, ${SAID_AT}, ${openActsSql('asks.id')} AS open_acts, ${HUNG_ROW_SQL} AS on_item, ${chatOfSql('asks.id')} AS chat, ${headOf('why')} AS why_head`;
+
+/** The same two facts of one item, for `show`. */
+export const planItemFacts = (id: number): Plan => ({
+  sql: `SELECT ${GOT_IT_ROUNDS}, ${openActsSql('asks.id')} AS open_acts FROM asks WHERE id = ? LIMIT 1`,
+  params: [id],
+});
 
 /** Where a walk stands inside one state's range: the last row served. */
 export interface Keyset {
@@ -101,8 +109,8 @@ interface Conditions {
 }
 
 /**
- * The rows whose document names one of these tasks in its links (one parameter: the ids as a JSON list). An agenda's `about` is always the
- * machine, so its tasks stand in `ask_objects.body_json` alone. The database looks into the documents and hands out rows, never a document;
+ * The rows whose document names one of these tasks in its links (one parameter: the ids as a JSON list). An agenda's `about` is the
+ * machine or a ferret, so its tasks stand in `ask_objects.body_json` alone. The database looks into the documents and hands out rows, never a document;
  * `json_each` throws on text that is not JSON, so a broken document counts as one with no links.
  */
 const NAMES_A_TASK = `EXISTS (SELECT 1 FROM ask_objects o, json_each(CASE WHEN json_valid(o.body_json) THEN o.body_json ELSE '{}' END, '$.links.tasks') linked
@@ -117,13 +125,16 @@ const NAMES_A_TASK = `EXISTS (SELECT 1 FROM ask_objects o, json_each(CASE WHEN j
 export const TOLD_SQL = `(NOT CASE WHEN json_valid(o.body_json) AND json_extract(o.body_json, '$.page.type') = 'todo'
     THEN EXISTS (SELECT 1 FROM json_each(o.body_json, '$.page.steps') s
       WHERE NOT EXISTS (SELECT 1 FROM json_each(o.body_json, '$.page.ticks.done') d WHERE d.key = json_extract(s.value, '$.id')))
-    ELSE o.action IS NOT 'got-it' END)`;
+    ELSE o.action IS NOT 'got-it' OR ${openActsSql('o.ask_id')} > 0 END)`;
+
+/** The task whose spec, design or result a tab shows (`{ fromWork, task }`), over `json_each(…) linked`; any other tab names none. */
+const TAB_TASK = "json_extract(CASE WHEN linked.type = 'object' THEN linked.value ELSE '{}' END, '$.task')";
 
 /**
  * Every (open question, task) pair an agent or the program raised, after the pair (`id`, `task`) the caller has read, in that order, `limit` rows: the
  * agendas that name a task in their links (the same `json_each` and guard as {@link NAMES_A_TASK}: a broken document is one with no links)
- * and the asks about a task (`about`), each pair once. Each half takes its own page by the same keyset, so a page costs its size.
- * Only ids and a state come out, never a word of the document. It takes six values: the keyset and the limit, for each half.
+ * , the agendas that show a task's document in a tab, and the asks about a task (`about`), each pair once. Each part takes its own page by the same keyset, so a page costs its size.
+ * Only ids and a state come out, never a word of the document. It takes ten values: the keyset and the limit for each part, and the limit.
  */
 export const OPEN_TASK_LINKS_SQL = `SELECT * FROM (
   SELECT DISTINCT asks.id AS id, asks.from_ferret AS from_ferret, asks.waiting AS waiting, asks.snoozed_until AS snoozed_until, asks.raised_by AS raised_by, (asks.raised_by = 'agent' AND NOT EXISTS (SELECT 1 FROM ask_requests r WHERE r.ask_id = asks.id)) AS may_rest, linked.value AS task, ${TOLD_SQL} AS told
@@ -136,6 +147,12 @@ export const OPEN_TASK_LINKS_SQL = `SELECT * FROM (
     FROM asks LEFT JOIN ask_objects o ON o.ask_id = asks.id
     WHERE asks.state = 'open' AND asks.about_kind = 'task' AND asks.kind <> 'notice' AND asks.raised_by IN ('agent', 'daemon') AND (asks.id, asks.about_ref) > (?, ?)
     ORDER BY asks.id, asks.about_ref LIMIT ?)
+  UNION
+  SELECT * FROM (
+  SELECT DISTINCT asks.id AS id, asks.from_ferret AS from_ferret, asks.waiting AS waiting, asks.snoozed_until AS snoozed_until, asks.raised_by AS raised_by, (asks.raised_by = 'agent' AND NOT EXISTS (SELECT 1 FROM ask_requests r WHERE r.ask_id = asks.id)) AS may_rest, ${TAB_TASK} AS task, ${TOLD_SQL} AS told
+    FROM asks JOIN ask_objects o ON o.ask_id = asks.id, json_each(CASE WHEN json_valid(o.body_json) THEN o.body_json ELSE '{}' END, '$.page.tabs') linked
+    WHERE asks.state = 'open' AND asks.kind = 'agenda' AND asks.raised_by IN ('agent', 'daemon') AND typeof(${TAB_TASK}) = 'text' AND (asks.id, ${TAB_TASK}) > (?, ?)
+    ORDER BY asks.id, task LIMIT ?)
   ORDER BY id, task LIMIT ?`;
 
 /**
@@ -162,11 +179,11 @@ function scopeConditions(query: AskFindParsed, caller: string, now: string, forD
     const kind = scope.slice(0, colon);
     const ref = scope.slice(colon + 1);
     if (kind === 'ferret') {
-      // The ferret's own asks and the asks ABOUT it: two index ranges (asks_ferret, asks_about), never one OR.
+      // The ferret's own asks, the asks ABOUT it and those about a task that stand in its chat: three index ranges, never one OR.
       where.push(
-        "id IN (SELECT id FROM asks WHERE from_ferret = ? UNION SELECT id FROM asks WHERE about_kind = 'ferret' AND about_ref = ?)",
+        `id IN (SELECT id FROM asks WHERE from_ferret = ? UNION SELECT id FROM asks WHERE about_kind = 'ferret' AND about_ref = ? UNION ${IN_CHAT_SQL})`,
       );
-      params.push(ref, ref);
+      params.push(ref, ref, ref, ref);
     } else {
       where.push('about_kind = ? AND about_ref = ?');
       params.push(kind, ref);
@@ -181,9 +198,15 @@ function scopeConditions(query: AskFindParsed, caller: string, now: string, forD
     where.push('id IN (SELECT ask_id FROM raise_keys WHERE raiser = ? AND raise_key >= ? AND raise_key < ?)');
     params.push(caller, query.keyPrefix, `${query.keyPrefix}\u007f`);
   }
+  // An act on an item is no row of its own: the item is. Its raiser finds it by its key; a delta reads it too and says that it left the list.
+  if (!forDelta && !findsByKey(query)) where.push(`NOT ${HUNG_ROW_SQL}`);
   if (query.requests !== undefined) where.push(query.requests === 'only' ? REQUEST_ROW_SQL : `NOT ${REQUEST_ROW_SQL}`);
   return { where, params };
 }
+
+/** A read by a raise key: only the raiser itself can ask it, and it finds its question wherever it stands. */
+export const findsByKey = (query: Pick<AskFindParsed, 'key' | 'keyPrefix'>): boolean =>
+  query.key !== undefined || query.keyPrefix !== undefined;
 
 const isFerretScope = (query: AskFindParsed): boolean => query.in?.startsWith('ferret:') === true;
 

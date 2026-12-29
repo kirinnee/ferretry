@@ -87,7 +87,7 @@ const settle = async (): Promise<void> => {
 
 describe('Agenda’s notification-watch background view', () => {
   it('is contributed to shell.background, so the shell mounts it once per paired daemon', () => {
-    expect(Object.keys(half.shell.background ?? {})).toEqual(['notification-watch', 'outbox-host']);
+    expect(Object.keys(half.shell.background ?? {})).toEqual(['notification-watch', 'outbox-host', 'right-questions']);
   });
 
   it('draws nothing, notifies a ferret that died, and never asks for permission itself', async () => {

@@ -26,6 +26,26 @@ export function shellLine(shell: ShellSummary): string {
   return `${source} · ${pin} · ${used}`;
 }
 
+/**
+ * What the page says while the newer lock of a shell is being made again (`making`): one sentence, the reason in words of ours.
+ * `undefined` when nothing is being made again.
+ */
+export function makingWords(shell: ShellSummary): string | undefined {
+  // The old version is only there for a shell that had a lock: a new shell with a typo never had one, so that sentence is left out.
+  if (shell.gaveUp === true)
+    return `The newer version of this shell could not be built, and nothing tries again by itself.${shell.locked ? ' The old version is used.' : ''} Look at the packages in its file; changing the file tries again.`;
+  switch (shell.making) {
+    case undefined:
+      return undefined;
+    case 'cannot-build':
+      return 'The newer version of this shell could not be built yet. It is being made again.';
+    case 'failed':
+      return 'The newer version of this shell could not be fetched yet. It is being made again.';
+    case 'not-made':
+      return 'The newer version of this shell is being made again.';
+  }
+}
+
 export interface AddDraft {
   readonly name: string;
   readonly kind: 'flake' | 'packages';
@@ -60,10 +80,11 @@ export function addRequestOf(draft: AddDraft): { ok: true; request: ShellAddRequ
 /**
  * What the page says after a save the OWNER still has to confirm. The daemon stores no lock for it, so the shell is not pinned
  * or re-locked yet. The waiting sentences are the kernel's (`waitingChangeWords`: each quoted, separated, made safe for one
- * line, and it names Settings › Files); the way on after the confirmation is the CLI's: resolve it again, then re-lock it.
+ * line, and none sends a person to Settings: the page draws the one Decide line beside them); the way on after the OK is the
+ * CLI's: resolve it again, then re-lock it.
  */
 export const heldRelockWords = (name: string, held: readonly string[], hasLock: boolean): string =>
-  `${name} ${hasLock ? 'still uses its old lock.' : 'is not pinned yet.'} ${waitingChangeWords(held)} Once you have confirmed it, press Resolve again on ${name}, then Re-lock it.`;
+  `${name} ${hasLock ? 'still uses its old lock.' : 'is not pinned yet.'} ${waitingChangeWords(held)} Once it is allowed, press Resolve again on ${name}, then Re-lock it.`;
 
 /** What a held note says once its edit is no longer waiting (the owner decided, here or elsewhere): the frame cannot say which way. */
 export const decidedAddWords = (name: string): string =>
@@ -77,4 +98,4 @@ export const decidedMovedWords = (name: string): string =>
 export const shellOfPath = (path: string): string | undefined => /^shells\/([^/]+)\.yaml$/u.exec(path)?.[1];
 
 export const heldAddWords = (name: string, held: readonly string[]): string =>
-  `${name} is not pinned yet. ${waitingChangeWords(held)} Once you have confirmed it, press Resolve again on ${name}, then Re-lock it.`;
+  `${name} is not pinned yet. ${waitingChangeWords(held)} Once it is allowed, press Resolve again on ${name}, then Re-lock it.`;

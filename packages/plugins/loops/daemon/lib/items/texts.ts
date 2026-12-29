@@ -50,8 +50,10 @@ export const watchItemTitle = (taskTitle: string | undefined): string => {
 };
 
 /** The first line: what is asked. */
-export const watchItemWhy = (): string =>
-  'A ferret asks to run a check on this machine. Nothing runs until you approve it.';
+export const watchItemWhy = (github = false): string =>
+  github
+    ? 'A ferret asks to read a pull request on GitHub through your account. Nothing is read until you approve it.'
+    : 'A ferret asks to run a check on this machine. Nothing runs until you approve it.';
 
 /** The most of a ferret's own words that stand on the item. */
 const PURPOSE_LENGTH = 240;
@@ -92,12 +94,40 @@ export const heldItemContext = (facts: HeldItemFacts): string =>
   ].join('\n');
 
 /** What a lead is told when its watch's item closes, by how it ended. */
-export const watchClosedWords = (task: string, how: 'approved' | 'withdrawn' | 'superseded'): string =>
-  how === 'approved'
-    ? `${task}: your watch is approved by the owner and runs now.`
-    : how === 'withdrawn'
-      ? `${task}: your watch is stopped (the owner does not need it, or it ended); nothing runs.`
-      : `${task}: your watch changed (another command, lead or folder, or a new start) and needs a new yes: a new item asks the owner.`;
+/** The quiet line of a watch its ferret started for itself (point 176): what it looks at, how often, until when. Stop is the card's button. */
+export const aloneItemTitle = (taskTitle: string | undefined): string => {
+  const title = plainWords(taskTitle ?? '');
+  return title === ''
+    ? 'A ferret started a watch on its own'
+    : `A watch started: ${clipAtWord(title, NOTICE_TITLE_LENGTH - 17)}`;
+};
+export const aloneItemWhy = (): string =>
+  'Its ferret may run this on its own, so nobody was asked. Stop ends it with one press.';
+export const aloneItemContext = (facts: {
+  readonly everySec: number;
+  readonly until: string | undefined;
+  readonly github?: boolean;
+}): string =>
+  [
+    facts.github === true
+      ? 'Its check reads a pull request on GitHub through your account. What it reads is shown below.'
+      : 'Its check runs on this machine. What it runs is shown below.',
+    `How often: every ${String(facts.everySec)} seconds.`,
+    facts.until === undefined
+      ? 'Until: stopped.'
+      : `Until: ${new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', dateStyle: 'medium', timeStyle: 'short' }).format(Date.parse(facts.until))} Pacific.`,
+  ].join('\n');
+/** Why the quiet line closes: the watch is over (stopped, ended, or no longer on its own). */
+export const aloneOverWords = (): string => 'The watch is over.';
+
+export const watchClosedWords = (task: string, how: 'approved' | 'withdrawn' | 'superseded', alone = false): string =>
+  how === 'approved' && alone
+    ? `${task}: your watch runs on its own (your own mode runs it unasked); nobody was asked, and the owner can stop it with one press.`
+    : how === 'approved'
+      ? `${task}: your watch is approved by the owner and runs now.`
+      : how === 'withdrawn'
+        ? `${task}: your watch is stopped (the owner does not need it, or it ended); nothing runs.`
+        : `${task}: your watch changed (another command, lead or folder, or a new start) and needs a new yes: a new item asks the owner.`;
 
 /** Why a watch's item closes when the watch changed and a new item asks about the new one: the sentence the item carries. */
 export const watchChangedWords = (): string =>

@@ -198,7 +198,7 @@ A vault the daemon cannot open **refuses** those reads rather than serving unscr
 cannot scrub is text it must not serve.
 
 Masking does not open the vault per read. The vault is decrypted **once per vault version** into a keyed matcher
-(`KeyedMatcher`): a random per-boot key, HMAC-SHA256 digests of each value (and of its LF/CRLF forms), one 32-bit
+(`KeyedMatcher`): a random per-boot key, HMAC-SHA256 digests of each value (of its LF/CRLF forms, and of how JSON writes any of these), one 32-bit
 rolling number per value over its first 12 characters, lengths and secret names — **no plaintext is kept**, and
 no digest of a part of a value exists. No regular expression touches a vault value or the text a cut mask reads (a successful match would leave the
 whole input in the engine's `RegExp.input`), so no live object holds a value after the build, not even a PEM key. That is
@@ -219,13 +219,19 @@ keep a value out of reach** — a short or low-entropy password is not safe from
 character at a time), and nothing it holds depends on a value's characters past the 12th except its full digests.
 Equations added beyond that one, declared: a value with a character above U+007F also holds an anchor on its first 12
 UTF-8 bytes; a multi-line value's LF-only, CRLF-only and no-trailing-break forms hold their own anchor where a line break
-falls inside the first 12 characters; a value or form shorter than 12 characters is one whole-value anchor. A **cut**
+falls inside the first 12 characters; a value or form that JSON writes another way (it has a quote, a backslash, a line
+break or another control character) holds one more full digest, of that spelling, and its own anchor where such a character
+is among the first 12; a value or form shorter than 12 characters is one whole-value anchor. A **cut**
 (truncated) child output loses its last 11 characters, replaced by `…[cut]`, whatever they are, so a value the cut split
 is hidden without knowing any value (the last 11 characters before any trailing U+FFFD of a split character); a surviving
 prefix of 12 or more characters is named whole by its 32-bit anchor alone, so a false hit (about values x longest / 2^32
 per cut output) only hides more of an output that was already cut short, and a value's first 12 characters appearing
 again later in a cut output hide the rest of it; the cost is up to 11 real characters at a cut. A vault value's file verdict does not cover a value with
-U+FFFD in it, nor a multi-line value (a PEM key) in a file that mixes LF and CRLF endings. The file verdict is
+U+FFFD in it, nor a multi-line value (a PEM key) in a file that mixes LF and CRLF endings.
+**A value stored with a line break at its end** (a paste, an `echo` into `fy secret set`) is found in a text without that break
+too, when what is left is at least as long as the shortest value the vault takes. **A value inside JSON** is found as `JSON.stringify` writes it, in a text and in a file: a service account's key file, a tool's
+own JSON, a printed configuration. Not found: a spelling longer than the longest value (16,384 characters), JSON that is
+itself a string of another JSON, and what another writer escapes that `JSON.stringify` does not (`\/`, `\u00e9`). The file verdict is
 **cooperative and cut by WORK, not by size**: a file is viewed in slices of 1 MiB (each reaching past its end by the
 longest spelling of a value, so a value across a boundary is still found), and the event loop is handed back wherever a
 budget of work has passed (bytes scanned plus the bytes an HMAC hashed, weighted x4: every anchor hit costs an HMAC of
@@ -693,7 +699,8 @@ admin token. In order:
 2. **`FY_SESSION_TOKEN`** (or the older `FY_SESSION_BOARD_CAPABILITY`) **holds a `fys_` value** → `fy` asks
    the daemon's public `GET /v1/health` once per daemon per process. If it lists `session.credential.1`,
    every request carries `Authorization: Bearer fys_…` and `~/.ferretry/api-token` is **never opened**. This
-   holds with or without `FY_SESSION_ID`: a ferret that drops its session id is still itself.
+   holds with or without `FY_SESSION_ID`: a ferret that drops its session id is still itself. In a dsh ferret the value comes as
+   `DSH_FERRETRY_SESSION`, which `fy` asks last (below).
 3. **Inside a ferret with neither** → `fy` presents nothing: a command that needs a credential refuses in one sentence, before it sends anything. Any one variable a launch leaves is enough to
    know (`FY_SESSION_ID`, `FY_SESSION_MODE`, `FY_SUB_FERRET`, `FY_QUESTION_FILE`, `FY_MEDIA_DIR`, or a credential variable with something
    else in it), because a harness may drop some of them from its agent's shell. It stops an accident, not intent: a command
@@ -738,6 +745,15 @@ admin token. In order:
   from the shell its commands run in — `FY_SESSION_TOKEN` included. Ferretry does not override that choice.
   A launch hands a ferret only that name, so with those excludes on a Codex ferret's `fy` refuses (step 3): leave them
   off (measured on Codex 0.156.1, whose default strips nothing).
+- **dsh shells.** dsh hands its children no variable with `KEY`, `PASSWORD`, `SECRET` or `TOKEN` in its name, always, so `FY_SESSION_TOKEN` never
+  reaches the shell of a dsh ferret. Codex strips it only when its person asked for that, so there we leave it; here every dsh ferret would be
+  mute. So Ferretry uses the way dsh has for this: a plugin may add `DSH_*` variables to each shell call. A launch writes a small plugin into the
+  ferret's own dsh home (`ferretry-shell.mjs`, and its line in `cordis.patch.yml`), anew every time. The file holds no value: the plugin reads
+  `FY_SESSION_TOKEN` from dsh's own environment, takes it only when it starts with `fys_`, and hands it to the shell as
+  `DSH_FERRETRY_SESSION`. The shell gets this ferret's own credential and nothing more; an MCP server gets neither name (tried with dsh
+  0.2.2-rc.5). When a dsh does not take the plugin, the ferret starts all the same, the daemon's log says so, and `fy` refuses with a sentence
+  that names it. **Known:** a ferret that prints its environment sends this credential to the maker of its model, as in every harness. It works
+  on this machine only and ends with the ferret.
 - **Codex copies its shell environment into a file.** At every start Codex writes `shell_snapshots/<id>.sh` into the ferret's own
   Codex home (`state/codex/agent-homes/<ferret>/`, mode 664), one `declare -x NAME=…` line per variable. A login's own KEY
   (the provider's `env_key`, or `OPENAI_API_KEY` / `CODEX_API_KEY` of a plain API-key login, as its template says with a
@@ -3808,7 +3824,7 @@ changed to Off while a run waits is seen. Ask me asks the person (below), or is 
 - **What this does not stop:** a ferret's shell runs as the same user, so a `gh` started by its full path with the person's own sign-in
   on that computer, or the person's own SSH key, is outside Ferretry's `gh` and outside these rows, today and after.
 
-**The question at Ask me.** A ferret's command whose row stands at Ask me goes to the person as one agenda question with `Allow once` and
+**The question at Ask me.** A ferret's command whose row stands at Ask me goes to the person as one agenda question with `Allow this command` and
 `No`. Asked for: `workflow run|enable|disable`, `release create|edit|delete|delete-asset`, `variable set|delete`, `secret delete`,
 `label delete` and `issue delete`; and the everyday ones: `pr create|edit|comment|review|close|reopen|ready|update-branch|lock|unlock`,
 `issue create|edit|comment|close|reopen|lock|unlock|pin|unpin`, `run rerun|cancel` and `label create|edit`. Refused at Ask me, with a sentence: `release upload`, `cache delete`, gists, GitHub projects, a new
@@ -3822,7 +3838,7 @@ repository, `secret set`, and `gh api` (the sentence names the plain command: on
   to its hash together with what GitHub had then: the commit of the branch or tag, the release and its files, the value and time of a
   variable, the label, the issue. It is read again right before the send; a difference is a new question. What a ferret wrote, and every name
   from GitHub, stands in code it cannot close, with unseen signs written out.
-- **What nobody can take back stands first** ("This cannot be undone.", "Seen by everybody, at once."), and its `Allow once` is drawn as a danger, `No`
+- **What nobody can take back stands first** ("This cannot be undone.", "Seen by everybody, at once."), and its `Allow this command` is drawn as a danger, `No`
   calm. A workflow says first that what it publishes or costs cannot be taken back, and keeps the ordinary button: the run itself can be stopped,
   and most workflows are tests, so a red button at each of them would soon mean nothing. The page knows it by the raise key (`right-questions.ts` in Asks), never by the words. A swipe or a key never answers a question.
 - **The question stays open for up to 24 hours**, and closes when its ferret ends or takes it back (`gh ask` lists a ferret's open questions,
@@ -3835,7 +3851,7 @@ repository, `secret set`, and `gh api` (the sentence names the plain command: on
 - What is kept is one small file per ferret (`state/git-accounts/gh-asks/`): hashes, the question's number and whether it was used, never the
   command. A question with the long buttons also keeps the row, the repository, the account, the project and who can see the repository. A yes counts only
   through it. A file that cannot be read is no question: the person is asked anew.
-- **"For 1 hour" and "For today"** stand under `Allow once` and `No` where a later command can do little harm. They let the shown command through, and until
+- **"For 1 hour" and "For today"** stand under `Allow this command` and `No` where a later command can do little harm. They let the shown command through, and until
   they end also what the same ferret does later in the same row, project, account and repository. "Today" ends at the next midnight on that computer's clock,
   told on the page as the hour of the device that reads it when the two stand in different zones
   (not offered in the last hour before it). Only the commands of a closed list have them (`LEAVABLE`, `gh-ask/leave.ts`): the everyday ones, without
@@ -4023,6 +4039,9 @@ Every ferret merge is audited with the source of its consent (`topic-grant` with
 (person only, `secrets.configure` step-up, once per request id, recorded BEFORE it is sent and again with GitHub's answer, pinned
 to the head the page showed) through `GitAccountsApi.mergePull`, the seam's one `PUT`. Nothing counts as merged until GitHub
 says so; GitHub's refusals are re-worded ("needs another reviewer", "checks have not passed", "stale head").
+A press on a **merge box** is the same act with more to match: the branch it goes into travels with it, and the daemon reads the pull
+request again right before it sends (project's switch, open, head, branch, way of merging, checks, reviews, order). **GAP, GitHub's limit:** it takes only the
+head with a merge, so a pull request turned to another branch in the moment between that read and the merge is not caught.
 Person merges through `fy gh` / `POST /v1/git-accounts/gh/run` also require `secrets.configure` and an atomic passkey claim;
 they record a merge intent before sending and the result afterward.
 

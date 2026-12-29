@@ -3,7 +3,6 @@
  * what each setting is called, what it covers, and the sentences around a save. Pure: no React, no client.
  */
 
-import { HELD_SAVE_WORDS } from '@ferretry/kernel/contract';
 import type { AgentControl } from '../../../../contract/index.ts';
 import { PERMISSION_MODE_TITLES } from '../../../../contract/left-behind.ts';
 
@@ -98,6 +97,3 @@ export const AGENDA_MODE_WORDS: Readonly<Record<'on' | 'off', { readonly title: 
 
 export const KEEP_IN_SYNC_EXPLANATION =
   'Show conversations from this computer’s own Claude Code and Codex in Continue. Read-only; nothing is imported until you continue one.';
-
-/** The sentence for a change the daemon holds until the owner confirms it (it loosens what this machine allows). */
-export const HELD_CHANGE_SENTENCE = HELD_SAVE_WORDS;

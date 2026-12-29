@@ -1,8 +1,8 @@
 import {
   AGENDA_PUSH_KIND,
   type AskFull,
-  agendaAskBuzzTag,
   askBuzzPath,
+  askLineTag,
   type BuzzWords,
   buzzBody,
   buzzTitle,
@@ -14,7 +14,7 @@ import {
 /** An ask as the buzz reads it: the full ask Asks keeps (v2 has no `blocking` flag; see {@link NOTICE_BUZZ_URGENCY}). */
 export type BuzzableAsk = Pick<
   AskFull,
-  'id' | 'type' | 'state' | 'waiting' | 'title' | 'urgency' | 'about' | 'raisedBy' | 'from' | 'raiseKey'
+  'id' | 'type' | 'state' | 'waiting' | 'title' | 'urgency' | 'about' | 'raisedBy' | 'from' | 'raiseKey' | 'raiser'
 > & { readonly decision?: BuzzDecision | undefined };
 
 /** An item in which the owner decides about a task (Asks' `decisionOf`), and where its buttons stand now. */
@@ -65,9 +65,9 @@ const decisionPath = (id: BuzzableAsk['id'], { agendaOn, ferret }: BuzzDecision)
 export function askBuzzWords(ask: BuzzableAsk): BuzzWords {
   const ferret = ferretOf(ask);
   if (isRequestAsk(ask))
-    return requestBuzzWords({ tag: agendaAskBuzzTag(ferret, ask.id), url: askBuzzPath(ferret, ask.id, 'input') });
+    return requestBuzzWords({ tag: askLineTag(ask, ferret), url: askBuzzPath(ferret, ask.id, 'input') });
   return {
-    tag: agendaAskBuzzTag(ferret, ask.id),
+    tag: askLineTag(ask, ferret),
     title: buzzTitle(ask.title),
     body: buzzBody(ask.title),
     kind: AGENDA_PUSH_KIND,

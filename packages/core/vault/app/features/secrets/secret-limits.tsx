@@ -125,7 +125,7 @@ export function SecretLimitsDialog({ name, limits, onClose, onSave }: SecretLimi
         )}
         {(limits?.held ?? []).length > 0 && (
           <p role="status" className="m-0 text-meta leading-base text-warn" data-secret-limits-held="">
-            Waiting for the owner; the tighter limits above are in effect: {(limits?.held ?? []).join('; ')}
+            Waiting for your OK; the tighter limits above are in effect: {(limits?.held ?? []).join('; ')}
           </p>
         )}
       </div>

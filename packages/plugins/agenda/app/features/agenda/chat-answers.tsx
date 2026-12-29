@@ -20,10 +20,13 @@ import { useAsk } from '../../hooks/use-ask.ts';
 import { useFootFull } from '../../hooks/use-foot-room.ts';
 import { useFresh } from '../../hooks/use-fresh.ts';
 import { useGiveAnswer } from '../../hooks/use-give-answer.ts';
+import { useMayAnswer } from '../../hooks/use-may-answer.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { choiceSent, NOT_SURE, refusedLine } from '../../lib/answer-words.ts';
 import { askAnswers } from '../../lib/ask-answer.ts';
 import { plainTitle, recommendedOf } from '../../lib/ask-view.ts';
+import { actsWait, itemActsOf } from '../../lib/item-acts.ts';
+import { toneOf } from '../../lib/item-cards.ts';
 import { itemPageOf } from '../../lib/item-page.ts';
 import { plainAnswers } from '../../lib/plain-answers.ts';
 import { composerQuoteTarget, daemonFerretScope, usePageCovered } from '../../shell.ts';
@@ -157,17 +160,25 @@ function Answers({
           onPress: () => press(() => act(answer.key, answer.body(''), {}, choiceSent(answer.label))),
         }))
       : roundChoices(ready, picked => press(() => reply(ready, picked, {})));
+  const mayAnswer = useMayAnswer();
   const hidden =
+    !mayAnswer ||
     shown === undefined ||
     shown.state !== 'open' ||
     phase.kind === 'sent' ||
     (away && !sending) ||
     (agenda && (ready === undefined || !roundIsOpen(ready))) ||
     !answeredInChat(shown) ||
+    // A spec that waits on the item is read there before its yes: here is neither that yes nor a Got it that would put the item away.
+    actsWait(itemActsOf(ready)) ||
     // Everything written about an answer that is not said here: what it means, the question itself, and what happens after it.
     saysHeavy([
       ...choices.map(choice => choice.detail),
       ready === undefined ? undefined : itemPageOf(ready)?.need,
+      // And what its coloured cards warn of (a risk, a price); what it is about and where it stands tells of the past.
+      ...(ready === undefined ? [] : (itemPageOf(ready)?.overview ?? []))
+        .filter(({ label }, at) => !['context', 'where'].includes(toneOf(label, at)))
+        .map(card => card.text),
       ready?.agenda.rounds.at(-1)?.after,
     ]) ||
     !plainAnswers({

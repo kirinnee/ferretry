@@ -30,8 +30,11 @@ export interface ReferenceAnswers {
   readonly demand: (text: string | readonly ProofToken[]) => () => void;
 }
 
-/** A pull request as its proof names it: the token behind `%pull:`, so its file and lines come along. */
-export const pullKeyOf = (reference: PullReference): string => formatReference(reference).slice('%pull:'.length);
+/** A pull request as its proof names it: the token behind `%pull:` (or `%merge:`, the same thing), so its file and lines come along. */
+export const pullKeyOf = (reference: PullReference): string => {
+  const token = formatReference(reference);
+  return token.slice(token.indexOf(':') + 1);
+};
 
 /** A token as the proofs name it: which proof, and the key as typed. `undefined` for a kind no proof hook carries. */
 export const proofTokenOf = (
@@ -44,6 +47,8 @@ export const proofTokenOf = (
       return { kind: 'attention', key: reference.id };
     case 'topic':
       return { kind: 'topic', key: reference.id };
+    case 'loop':
+      return { kind: 'loop', key: reference.id };
     case 'skill':
       return { kind: 'skill', key: reference.name };
     case 'project':

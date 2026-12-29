@@ -51,6 +51,7 @@ import {
 import type { AccountsClient } from '../../shell.tsx';
 import { listDeviceCodes, listPhoneApprovals, readAccounts, readSeedStage } from '../accounts/accounts-api.ts';
 import { TwoFactorSeedHost } from '../two-factor/two-factor-seed-host.tsx';
+import { ANSWERED_STAYS_MS } from './answer-taken.tsx';
 import { CopySaveHost } from './copy-save-host.tsx';
 import { DeviceCodeHost } from './device-code-host.tsx';
 import { PhoneApprovalHost } from './phone-approval-host.tsx';
@@ -79,6 +80,9 @@ interface Found {
   readonly accounts: AccountList | undefined;
 }
 
+/** The ferret that waits on it: the one that asked, else the one it is about. */
+const ferretOf = (row: RequestRow): string | undefined => row.from ?? row.about?.ref;
+
 /** The header of one card from what the reads found; never more than the daemon said. */
 function factsOf({ row, ref }: Listed, found: Found, stage: { account: string } | undefined): RequestFacts {
   const ferret = ferretLabel(found.names, row.from);
@@ -104,7 +108,7 @@ function draw(
   addKey: AccountsPasskeys['addKey'] | undefined,
 ) {
   const { ref } = listed;
-  const ferret = listed.row.from ?? listed.row.about?.ref ?? '';
+  const ferret = ferretOf(listed.row) ?? '';
   return (
     <div className="flex min-w-0 flex-col gap-3" data-request-card={ref.kind}>
       {/* A device code's own card says who asked, for which account and where. */}
@@ -198,11 +202,15 @@ export function signInRequestKind(client: KindClient, addKey?: AccountsPasskeys[
           return {
             key: each.row.ask,
             ask: each.row.ask,
+            // A code, a key or a value stands on each of these: the chat says "Open the request" and never draws them.
+            ...(ferretOf(each.row) === undefined ? {} : { from: ferretOf(each.row) as string }),
             pending: true,
             ...(each.row.type === 'notice' ? { raisedAsNotice: true as const } : {}),
             rank: requestRank(each.ref.kind),
             raisedAt: each.row.at,
             title: each.ref.kind === 'device-code' ? deviceCodeTitle(codeOf(each.ref)) : REQUEST_TITLE[each.ref.kind],
+            // A refused approval says so in its own words; the window then goes by itself.
+            ...(each.ref.kind === 'phone-approval' ? { leaveAfterMs: ANSWERED_STAYS_MS } : {}),
             render: ({ onDone }) => draw(client, each, facts, { onDone }, addKey),
           };
         }),
@@ -225,20 +233,20 @@ export function SignInRequestSource({ daemon, client }: BackgroundViewProps) {
     [ask, daemon],
   );
   const grants = useMemo(() => signInGrantKind(client, askGrant), [client, askGrant]);
-  useRegisterRequestKind(daemon, 'accounts.sign-in-grant', grants);
+  useRegisterRequestKind(daemon, 'accounts.sign-in-grant', grants, 'POST /v1/sign-in-grants/:ask/answer');
   // A sign-in the machine stopped (W1-17): its own kind, listed by the daemon with the machine's masked picture of the window.
   const stops = useMemo(() => signInStopKind(client), [client]);
-  useRegisterRequestKind(daemon, 'accounts.sign-in-stop', stops);
+  useRegisterRequestKind(daemon, 'accounts.sign-in-stop', stops, 'POST /v1/sign-in-stops/:id/answer');
   // A password change (W4-1b): a ferret's ask, or the owner's, for ONE yes; the daemon lists the open requests.
   const askChange = useMemo(
     () => (ask === undefined ? undefined : bindPasskeys(ask, daemon).passwordChange),
     [ask, daemon],
   );
   const changes = useMemo(() => passwordChangeKind(client, askChange), [client, askChange]);
-  useRegisterRequestKind(daemon, 'accounts.password-change', changes);
+  useRegisterRequestKind(daemon, 'accounts.password-change', changes, 'POST /v1/password-changes/:id/answer');
 
   // A ferret's request to use an SSH key (W3-3b, Ask first): one yes for one server.
   const sshGrants = useMemo(() => sshGrantKind(client), [client]);
-  useRegisterRequestKind(daemon, 'accounts.ssh-grant', sshGrants);
+  useRegisterRequestKind(daemon, 'accounts.ssh-grant', sshGrants, 'POST /v1/ssh-grants/:ask/answer');
   return null;
 }

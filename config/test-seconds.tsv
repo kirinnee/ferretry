@@ -1323,6 +1323,7 @@ unit	0.0	packages/core/gate/tests/unit/daemon/hosts/routes.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/inventory-surfaces.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/launch-roots-caller.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/policy/config-access.test.ts
+unit	0.1	packages/core/gate/tests/unit/daemon/policy/config-access-minute.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/policy/config-judge.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/policy/config-routes-wiring.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/policy/config-write-proof-bound.test.ts
@@ -2137,6 +2138,8 @@ unit	0.1	packages/plugins/access/tests/unit/daemon/runtime.test.ts
 unit	0.0	packages/plugins/access/tests/unit/daemon/step-up/act-proof-isolation.test.ts
 unit	0.0	packages/plugins/access/tests/unit/daemon/step-up/provider.test.ts
 unit	0.0	packages/plugins/access/tests/unit/daemon/step-up/registry.test.ts
+unit	0.1	packages/plugins/access/tests/unit/daemon/step-up/registry-minute.test.ts
+unit	1.0	packages/plugins/access/tests/unit/daemon/routes/step-up-minute.test.ts
 unit	0.0	packages/plugins/access/tests/unit/daemon/step-up/rotation-proof.test.ts
 unit	0.1	packages/plugins/access/tests/unit/daemon/step-up/service.test.ts
 unit	0.0	packages/plugins/access/tests/unit/daemon/workers/rotation.test.ts
@@ -3480,7 +3483,6 @@ unit	0.2	packages/plugins/conversation/tests/unit/app/hypermedia/fy-render-arriv
 unit	0.2	packages/plugins/conversation/tests/unit/app/hypermedia/fy-render-fence-decisions.test.tsx
 unit	0.2	packages/plugins/conversation/tests/unit/app/hypermedia/fy-render-host.test.tsx
 unit	0.1	packages/plugins/conversation/tests/unit/app/hypermedia/fy-render-r1.test.tsx
-unit	0.1	packages/plugins/conversation/tests/unit/app/hypermedia/glossary-term.test.tsx
 unit	0.0	packages/plugins/conversation/tests/unit/app/hypermedia/held-fences.test.tsx
 unit	0.2	packages/plugins/conversation/tests/unit/app/hypermedia/hypermedia-prose.test.tsx
 unit	0.0	packages/plugins/conversation/tests/unit/app/hypermedia/markdown-engine.test.tsx
@@ -3496,7 +3498,6 @@ unit	0.0	packages/plugins/conversation/tests/unit/app/hypermedia/url-policy.test
 unit	0.0	packages/plugins/conversation/tests/unit/app/hypermedia/voice-line-reading.test.tsx
 unit	0.1	packages/plugins/conversation/tests/unit/app/hypermedia/voice-lines.test.tsx
 unit	0.0	packages/plugins/conversation/tests/unit/app/hypermedia/with-references.test.ts
-unit	0.0	packages/plugins/conversation/tests/unit/app/hypermedia/with-terms.test.ts
 unit	0.0	packages/plugins/conversation/tests/unit/app/lazy-piece.test.tsx
 unit	0.7	packages/plugins/conversation/tests/unit/app/links/continue-conversation.test.tsx
 unit	0.0	packages/plugins/conversation/tests/unit/app/links/conversations-api.test.ts
@@ -5524,7 +5525,6 @@ unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/server-commands.test.
 unit	0.1	packages/plugins/terminals/tests/unit/daemon/tmux/server-launch.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/session-name-format-safety.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/session-scrub.test.ts
-unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/session-stop-safety.test.ts
 unit	0.1	packages/plugins/terminals/tests/unit/daemon/tmux/session-tree-end.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/tmux-availability.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/turn-look-status.test.ts
@@ -6785,6 +6785,7 @@ int	0.0	packages/core/ferrets/tests/integration/tail/transcript-files.test.ts
 int	0.9	packages/core/ferrets/tests/integration/transcript-bytes-disk.test.ts
 int	1.1	packages/core/gate/tests/integration/daemon/agent-control-field-save.test.ts
 int	0.0	packages/core/gate/tests/integration/daemon/audit-failures-and-config-writer.test.ts
+int	0.5	packages/core/gate/tests/integration/daemon/step-up-claims-walk.test.ts
 int	0.9	packages/core/gate/tests/integration/daemon/budget-field-save.test.ts
 int	0.0	packages/core/gate/tests/integration/daemon/device-grants-in-turn.test.ts
 int	0.0	packages/core/gate/tests/integration/daemon/devices-gate.test.ts
@@ -7232,7 +7233,7 @@ int	1.2	packages/plugins/browsers/tests/integration/app/browser-show-page.visual
 int	6.0	packages/plugins/browsers/tests/integration/cli/browser-verbs.test.ts
 int	0.0	packages/plugins/browsers/tests/integration/cli/firewall-files.test.ts
 int	0.0	packages/plugins/browsers/tests/integration/cli/picture-file.test.ts
-int	16.7	packages/plugins/browsers/tests/integration/host/favicon-real-chrome.test.ts
+int	7.5	packages/plugins/browsers/tests/integration/host/favicon-real-chrome.test.ts
 int	0.0	packages/plugins/browsers/tests/integration/host/stealth-switch.test.ts
 int	0.0	packages/plugins/browsers/tests/integration/host/worker-program.test.ts
 int	0.0	packages/plugins/browsers/tests/integration/proxy/credentialed-launch.test.ts
@@ -7402,7 +7403,11 @@ int	2.8	packages/plugins/conversation/tests/integration/app/fy-render-fragment.s
 int	1.7	packages/plugins/conversation/tests/integration/app/fy-render-frame.visual.test.ts
 int	4.5	packages/plugins/conversation/tests/integration/app/fy-render-html.security.test.ts
 int	7.5	packages/plugins/conversation/tests/integration/app/fy-render-sandbox.security.test.ts
-int	26.5	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
+int	9.0	packages/plugins/conversation/tests/integration/app/hypermedia-csp-format-1.visual.test.ts
+int	9.0	packages/plugins/conversation/tests/integration/app/hypermedia-csp-format-2.visual.test.ts
+int	9.0	packages/plugins/conversation/tests/integration/app/hypermedia-csp-parts-1.visual.test.ts
+int	9.0	packages/plugins/conversation/tests/integration/app/hypermedia-csp-parts-2.visual.test.ts
+int	12.0	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
 int	6.3	packages/plugins/conversation/tests/integration/app/hypermedia-fy-render.visual.test.ts
 int	1.5	packages/plugins/conversation/tests/integration/app/image-viewer.visual.test.ts
 int	2.1	packages/plugins/conversation/tests/integration/app/large-media.visual.test.ts
@@ -7911,6 +7916,7 @@ int	0.0	packages/plugins/terminals/tests/integration/daemon/tmux/runner-stop-pol
 int	0.0	packages/plugins/terminals/tests/integration/daemon/tmux/runner-stop-scope-record.test.ts
 int	0.0	packages/plugins/terminals/tests/integration/daemon/tmux/server-scoped-tmux-process.test.ts
 int	3.3	packages/plugins/terminals/tests/integration/daemon/tmux/session-control-client.test.ts
+int	0.0	packages/plugins/terminals/tests/integration/daemon/tmux/session-stop-safety.test.ts
 int	6.5	packages/plugins/terminals/tests/integration/daemon/tmux/session-tree-end-real-processes.test.ts
 int	0.2	packages/plugins/terminals/tests/integration/daemon/tmux/start-directory-format.test.ts
 int	0.8	packages/plugins/terminals/tests/integration/daemon/tmux/start-directory-matrix.test.ts

@@ -13,6 +13,11 @@ export interface HarnessRuntimeModels {
   }[];
   /** Valid only when it exactly names a choice. No implicit first-choice default. */
   readonly default?: string;
+  /**
+   * No exact default is named, and none is needed: a start with no model starts on the TOOL'S OWN default (the maker names none we may
+   * rely on). The page then says so instead of asking for a model. Ignored when `default` names a choice.
+   */
+  readonly ownDefault?: true;
 }
 
 /** An opt-in to Runtimes' generic path. It grants no import, settings, MCP, asset or history support. */
@@ -28,6 +33,11 @@ export interface HarnessRuntimeDescriptor {
    * account, a path or a token (a file's NAME only). `unknown` = it cannot say (a keyring). A slow or failing look counts as unknown.
    */
   readonly signedIn?: () => Promise<'yes' | 'no' | 'unknown'>;
+  /**
+   * The harness's own plugin signs in from the app: it fills the `settings` slot with a panel named `sign-in`. A tool that takes keys too
+   * is then offered its sign-in first and a key second, whichever of the two its ferrets spend now.
+   */
+  readonly ownSignIn?: true;
   /** Environment variable names and paths relative to a private runtime home; never credential values. */
   readonly homeEnv: Readonly<Record<string, string>>;
   readonly detect: () => Promise<HarnessInstall | HarnessMissing>;

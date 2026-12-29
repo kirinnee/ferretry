@@ -25,6 +25,11 @@ test('what git-accounts lends forwards every call, with its arguments, to the se
     service as never,
     { agentSocket: said('agentSocket') } as never,
     { knownHostsFile: said('knownHostsFile') } as never,
+    {
+      reviewed: said('mergeReviewed', true),
+      mergedByPerson: said('mergedByPerson'),
+      mergedAtGithub: said('mergedAtGithub'),
+    } as never,
   );
   const call = { path: '/x' } as never;
   expect(await got(provided.list())).toBe('list');
@@ -37,6 +42,9 @@ test('what git-accounts lends forwards every call, with its arguments, to the se
   expect(await got(provided.recordKeys('a' as never, {} as never))).toBe('recordKeys');
   expect(await got(provided.agentSocket('a' as never, 'p'))).toBe('agentSocket');
   expect(await got(provided.knownHostsFile())).toBe('knownHostsFile');
+  expect(await got(provided.mergeReviewed({} as never))).toBe(true);
+  expect(await got(provided.mergedByPerson({} as never))).toBe('mergedByPerson');
+  expect(await got(provided.mergedAtGithub({} as never))).toBe('mergedAtGithub');
   expect(seen.map(entry => entry[0])).toEqual([
     'list',
     'api',
@@ -48,5 +56,21 @@ test('what git-accounts lends forwards every call, with its arguments, to the se
     'recordKeys',
     'agentSocket',
     'knownHostsFile',
+    'mergeReviewed',
+    'mergedByPerson',
+    'mergedAtGithub',
   ]);
+  // The one setting it lends reads the person's choice and holds nothing secret.
+  expect(await provided.lookSetting?.()).toBe('unknown');
+});
+
+test('the setting it lends is what the person chose; a read that fails is not known, never On', async () => {
+  const lent = (looks: () => 'on' | 'ask' | 'off' | 'unknown') =>
+    gitAccountsProvides({} as never, {} as never, {} as never, {} as never, looks);
+  expect(await lent(() => 'on').lookSetting?.()).toBe('on');
+  expect(
+    await lent(() => {
+      throw new Error('settings gone');
+    }).lookSetting?.(),
+  ).toBe('unknown');
 });

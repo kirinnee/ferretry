@@ -37,7 +37,15 @@ export interface GithubReader {
   read(
     target: string,
     signal: AbortSignal,
+    /** The ferret whose project the read goes through. */
+    lead: FerretId,
+    /** A person said yes to this watch: with the setting at "ask" it reads too. A watch its ferret started alone reads only at "on". */
+    asOwner?: boolean,
   ): Promise<Result<{ readonly text: string; readonly value?: number }, string>>;
+  /** A sentence when the target can NEVER be read (not owner/repo#12, no project, another repository): the start is refused with it and nobody is asked. */
+  refusal?(target: string, lead: FerretId): Promise<string | undefined>;
+  /** Whether a watch on this target may begin without a yes: the person's setting lets it read and the repository is the lead's project's own. Absent: never. */
+  own?(target: string, lead: FerretId): Promise<boolean>;
 }
 
 export interface ProbeDeps {
@@ -185,7 +193,7 @@ export class ProbeRunner {
         case 'file':
           return await this.file(approved, probe, signal, finish);
         case 'github':
-          return await this.github(probe, signal, finish);
+          return await this.github(probe, signal, finish, approved.lead, !approved.alone);
       }
     } catch {
       // Whatever went wrong inside the runner (a root that refuses, a spawn that throws) is a failed probe, never a crash.
@@ -214,6 +222,11 @@ export class ProbeRunner {
     const handle = this.deps.spawn.start(program, args, {
       cwd: folder.value,
       sealed: true,
+      // A check the ferret chose alone gets the one harmless mark (its own id, no key): `fy` in it then says the credential is missing and sends nothing,
+      // instead of taking itself for the person at the machine.
+      // And a closed GitHub configuration, as a ferret's own pane has: no login of the person's `gh` can be reached from a check chosen alone (the home stays as in the
+      // pane, so a cache or a tool's own settings work).
+      ...(approved.alone ? { env: { FY_SESSION_ID: lead, GH_CONFIG_DIR: '/dev/null/closed' } } : {}),
       forFerret: lead,
       // The child leads its own group: a kill reaches what it started, so a timed-out probe leaves nothing behind.
       ownGroup: true,
@@ -332,9 +345,11 @@ export class ProbeRunner {
     probe: Probe,
     signal: AbortSignal,
     finish: (status: Observation['status'], rest?: Omit<Observation, 'at' | 'status'>) => ProbeRun,
+    lead: FerretId,
+    asOwner: boolean,
   ): Promise<ProbeRun> {
     if (this.deps.github === undefined) return finish('error');
-    const read = await this.deps.github.read(probe.target, signal);
+    const read = await this.deps.github.read(probe.target, signal, lead, asOwner);
     if (!read.ok) return finish('error');
     return finish(
       'ok',

@@ -295,7 +295,7 @@ describe('a tool that gets no key', () => {
     await unmount?.();
     const waiting = await pasting({ [APPLY]: { outcome: 'held', sentences: ['a new address'] } });
     await until(() => waiting.words('[data-change-refusal]') !== null, 'what waits');
-    expect(waiting.words('[data-change-refusal]')).toContain('Waiting for your confirmation');
+    expect(waiting.words('[data-change-refusal]')).toContain('it waits for your OK');
     expect(waiting.sent(TEST)).toEqual([]);
   });
 

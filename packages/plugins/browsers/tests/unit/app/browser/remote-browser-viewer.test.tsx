@@ -289,6 +289,64 @@ describe('RemoteBrowserViewer', () => {
     expect(sockets).toHaveLength(5);
   });
 
+  it('asks again when the page closed while it was watched, once per close, and when the browser stopped only while it is said to run', async () => {
+    const sockets: FakeSocket[] = [];
+    const socketFactory = () => {
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket;
+    };
+    const makeUrl = () => 'blob:left';
+    const dropUrl = () => undefined;
+    const viewer = (status: BrowserStatus) => (
+      <RemoteBrowserViewer
+        daemon={daemonA}
+        scope={daemonSessionScope(daemonA, 'session-a')}
+        status={status}
+        reconnectAfterMs={1}
+        createObjectUrl={makeUrl}
+        revokeObjectUrl={dropUrl}
+        socketFactory={socketFactory}
+      />
+    );
+    const renderer = render(viewer(running('session-a', 'page-b')));
+    const { sessionId, viewport, viewers, persistentProfile, idleTimeoutSeconds, capacity } = running('session-a');
+    const statusBase = { sessionId, viewport, viewers, persistentProfile, idleTimeoutSeconds, capacity };
+    const end = (reason: string) =>
+      run(() => sockets.at(-1)?.emit('close', new CloseEvent('close', { code: 1000, reason })));
+    const state = () =>
+      renderer.root.findAll(node => node.props['data-display-state'] !== undefined)[0]?.props['data-display-state'];
+    const wait = async () => await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 5)));
+
+    // Page B closes, and the page that is left right after it: one new stream for each, never more.
+    end('the page closed');
+    expect(sockets).toHaveLength(2);
+    end('the page closed');
+    await wait();
+    expect(sockets).toHaveLength(3);
+    // The new stream draws the page that is left as soon as the status names it.
+    const next = must(sockets.at(-1), 'the new stream');
+    run(() => {
+      next.readyState = 1;
+      next.emit('open', new Event('open'));
+      next.emit('message', new MessageEvent('message', { data: frame('page-b') }));
+    });
+    expect(state()).toBe('live');
+
+    // Stopped and up again before the status was read: it says "running" all along, and the picture comes back all the same.
+    end('browser stopped');
+    expect(sockets).toHaveLength(3);
+    await wait();
+    expect(sockets).toHaveLength(4);
+    // Stopped, and the status says so before the pause is over: nothing is asked again.
+    end('browser stopped');
+    run(() => renderer.update(viewer({ ...statusBase, state: 'stopped', pages: [] })));
+    await wait();
+    expect(sockets).toHaveLength(4);
+    expect(state()).toBe('idle');
+    expect(JSON.stringify(renderer.toJSON())).not.toContain('reconnecting');
+  });
+
   it('does not ask a refusal that cannot change again, and says why', async () => {
     const sockets: FakeSocket[] = [];
     const renderer = render(
@@ -2141,9 +2199,7 @@ describe('RemoteBrowserViewer a picture that arrives before the status names its
     run(() => socket.emit('close', new CloseEvent('close', { code: 1000, reason: 'the page closed' })));
     run(() => renderer.update(tree('page-b')));
     expect(created).toEqual([]);
-    expect(renderer.root.findAll(node => node.props['data-display-state'] === 'disconnected').length).toBeGreaterThan(
-      0,
-    );
+    expect(renderer.root.findAll(node => node.props['data-display-state'] === 'connecting').length).toBeGreaterThan(0);
   });
 
   it('a held picture is not shown on a dropped stream (1006), nor after the reconnect', () => {

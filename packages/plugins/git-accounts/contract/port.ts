@@ -1,7 +1,7 @@
 import { definePort, defineEvent } from '@ferretry/kernel/contract';
 import type { PictureRead } from '@ferretry/std';
 import { GitAccountIdSchema, type GitAccount, type GitAccountId, type GitAccountKeys } from './wire.ts';
-import type { GitPullEnqueue, GitPullMerge } from './merge.ts';
+import type { GitPullEnqueue, GitPullMerge, MergedByPerson } from './merge.ts';
 import { z } from 'zod';
 
 /**
@@ -143,6 +143,21 @@ export interface GitAccountsApi {
    */
   enqueuePull(account: GitAccountId, enqueue: GitPullEnqueue): Promise<GitApiAnswer>;
   /**
+   * Whether the rounds passed this head of a pull request (the judge's pass every ferret's merge needs); `undefined`: nobody can say here.
+   * Never rejects.
+   */
+  mergeReviewed(pull: Omit<MergedByPerson, 'ferret'>): Promise<boolean | undefined>;
+  /**
+   * The person merged it by their own press: an open question about the same pull request closes, a ferret that waits on it hears that it is
+   * merged, and so does the ferret that showed the card, each once. A stopped ferret is not started by it. Never rejects.
+   */
+  mergedByPerson(merged: MergedByPerson): Promise<void>;
+  /**
+   * GitHub says it is merged and no press here did it: an open question about it closes as no longer needed (never as the person's yes), and the
+   * ferret that asked hears so, once. After {@link mergedByPerson} it does nothing. Never rejects.
+   */
+  mergedAtGithub(merged: Omit<MergedByPerson, 'ferret'>): Promise<void>;
+  /**
    * Runs `gh` as the account: the daemon puts the token in THAT child's environment (`GH_TOKEN`), sealed from the
    * host's own variables, and returns the child's scrubbed output. The use-never-read seam: there is no getter.
    */
@@ -157,6 +172,12 @@ export interface GitAccountsApi {
   agentSocket(account: GitAccountId, project: string): Promise<string | undefined>;
   /** A `known_hosts` file pinning GitHub's published host keys (`GITHUB_HOST_KEYS`), for `UserKnownHostsFile`. */
   knownHostsFile(): Promise<string>;
+  /**
+   * Additive (Loops' watches that start without a yes): what the person chose, in the GitHub table, for ferrets READING repositories (the row `read`, the one
+   * that also lets `gh pr checks` go) at THIS moment, read from the file in effect and never cached: `on` (no question), `ask`, `off`, or `unknown` when it cannot be
+   * read. Names no repository and holds no value that is secret. Never throws.
+   */
+  lookSetting?(): Promise<'on' | 'ask' | 'off' | 'unknown'>;
 }
 export const GitAccountsPort = definePort<GitAccountsApi>('git-accounts');
 

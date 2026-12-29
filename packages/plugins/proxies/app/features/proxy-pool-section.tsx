@@ -332,14 +332,14 @@ export function ProxyPoolSection({
           </p>
         )}
         <p className="m-0 text-meta leading-base text-muted">
-          A new proxy is held for you to confirm, because it sees every site that goes through it. Its sign-in is stored
-          only once it is in effect, and never over a secret that is already there.
+          A new proxy needs your OK, because it sees every site that goes through it. Its sign-in is stored only once it
+          is in effect, and never over a secret that is already there.
         </p>
       </SettingFieldset>
       {awaiting === null ? null : (
         <SetupNote live tone="warn" name="proxy-add-waiting">
-          The proxy {awaiting.name} waits for your confirmation. Keep this page open to finish its sign-in after
-          approval, or enter fresh input on its approved row later. Nothing is stored if you decline.
+          The proxy {awaiting.name} waits for your OK. Keep this page open to finish its sign-in after that, or enter
+          fresh input on its approved row later. Nothing is stored if you decline.
         </SetupNote>
       )}
       <OutcomeNotes outcome={outcome} name="proxy-add" />

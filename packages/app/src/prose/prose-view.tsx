@@ -32,8 +32,8 @@ export type ProseProps = Pick<MarkdownProps, 'text' | 'className' | 'copyable' |
    */
   readonly postProcessing?: PostProcessingTarget;
   /**
-   * The glossary of the task the text belongs to: each use of a term in its prose is drawn as a term the reader can ask about.
-   * Only Conversation's Durian view draws them (they are Durian host inlines); the shell's own Markdown, which stands in while
+   * The words of the text's place (a task's glossary): the first use of each in every section is dotted, and a tap says what it means.
+   * Only Conversation's Durian view draws them; the shell's own Markdown, which stands in while
    * that view loads or where it may not draw, shows none, and a task's Terms table lists every term either way.
    */
   readonly terms?: readonly ProseTerm[];
@@ -45,7 +45,7 @@ export type ProseProps = Pick<MarkdownProps, 'text' | 'className' | 'copyable' |
   readonly fileKey?: string;
   /**
    * The text is of STRANGERS (a pull request, an issue): whatever stands around it, no reference in it is proved or opened, no block of it is
-   * lent a door that runs anything, no line of it is spoken, and a link says its address beside its words. `standIn` is how the surface draws
+   * lent a door but the one for diagrams (`illustrations: 'diagrams'`), no line of it is spoken, and a link says its address beside its words. `standIn` is how the surface draws
    * the text by itself: it stands there while Conversation's view reads the text, where that view may not draw, and for a text it cannot
    * read. It is required, because the shell's own Markdown is made for a ferret's words. A stable element, or the text is drawn again.
    */
@@ -53,17 +53,27 @@ export type ProseProps = Pick<MarkdownProps, 'text' | 'className' | 'copyable' |
   /**
    * The text is a page (a topic or agenda tab, a task's text) that may DRAW what the chat draws: a diagram, a chart, an inline picture.
    * Conversation lends it a narrower door than the chat's (`render/page-fences.ts`); the shell's own Markdown never draws one. Absent: as before, such a block is code.
+   * `'diagrams'`: a diagram and a chart alone, for a text that anybody may have written (a file, and a text of `strangers`, which is lent nothing more).
    */
-  readonly illustrations?: boolean;
+  readonly illustrations?: boolean | 'diagrams';
+  /**
+   * The text is a ferret's OWN words (its message, its agenda item), so `%merge:owner/repo#7` alone in a paragraph is drawn as a card the person
+   * can merge on. Never set for a text that brings somebody else's words: a file, a page, a comment, an answer. Absent: the token is a link.
+   */
+  readonly mergeCards?: boolean;
 };
 
 /** Nothing proved, nothing openable, no fence lent. */
 const NOTHING_LENT: ReferenceSurface = {};
 
-/** One term of a task's glossary: the words, and what they mean. */
+/** One word a reader can ask about: how it is written, and what it means. */
 export interface ProseTerm {
   readonly term: string;
+  /** Its other spellings. Words are matched as written, so a plural is one of them. */
+  readonly aliases?: readonly string[];
   readonly meaning: string;
+  /** Where the word comes from: a short last line under the meaning. */
+  readonly from?: string;
 }
 
 /** What Conversation provides as `ShellProvides.prose`: a view of {@link ProseProps}, which may suspend while it loads. */

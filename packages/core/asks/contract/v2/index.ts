@@ -83,8 +83,8 @@ export { ownerAsks } from '../owner-asks.ts';
 export {
   AGENDA_PUSH_BODY_LENGTH,
   NOTICE_BUZZ_URGENCY,
-  agendaAskBuzzTag,
   askBuzzPath,
+  askLineTag,
   buzzBody,
   buzzTitle,
   isRequestAsk,
@@ -117,5 +117,39 @@ export { agendaNotificationPath, requestNotificationPath } from '../snapshot/not
 
 // What Ferrets' `agenda.context` taker names (the hook's own file stays in the contract folder A1 keeps).
 export type { AgendaContextSession, AgendaFerretsContext } from '../context.ts';
+export {
+  HUNG_ACTS_READ,
+  HUNG_KINDS,
+  type HungAct,
+  HungActSchema,
+  type HungKind,
+  type HungThing,
+  hungThingOf,
+  nothingPressed,
+  PRESS_FIRST,
+  WORDS_FIRST,
+} from './hung.ts';
+export {
+  FerretRequestSchema,
+  type FerretRequest,
+  FerretRequestsSchema,
+  type FerretRequests,
+  MOST_ENDS_ASKED,
+  MOST_FERRET_REQUESTS,
+  type RequestEnds,
+  RequestEndsSchema,
+  notYourRequest,
+  notYourRequests,
+  REQUEST_SAID,
+  type RequestSaid,
+  requestEnd,
+  requestEndedByPerson,
+  requestSaid,
+  SAID_WORDS,
+  nameTheFerret,
+  type ShownRequest,
+  ShownRequestSchema,
+  whichRequest,
+} from './request-end.ts';
 export { clipLines } from './clip-lines.ts';
 export { ferretSaysOf } from './ferret-says.ts';

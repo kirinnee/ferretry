@@ -503,7 +503,7 @@ describe('what the person sees', () => {
     expect(w.raised.at(-1)?.tabs).toEqual([
       {
         name: 'More about this',
-        body: '- **Allow once** lets only this one command through, within 30 minutes. **No** lets nothing through.\n- Ferret: `willow`\n- Stands at Ask me: Make or change a release',
+        body: '- A yes lets only this one command through, within 30 minutes. **No** lets nothing through.\n- Ferret: `willow`\n- Stands at Ask me: Make or change a release',
       },
     ]);
     expect(w.raised.at(-1)?.options?.map(each => each.label)).toEqual(['Allow once', 'No']);

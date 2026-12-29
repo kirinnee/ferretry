@@ -354,6 +354,25 @@ describe('the item as sections', () => {
     );
   });
 
+  it('the words a line keeps behind More are read out with it, masked, also those of the line that is the question', async () => {
+    // It asks nothing in words, so its first line is the question.
+    const item = wholeItem({ context: 'The page is built:', need: '- it runs\n- it is cheap' });
+    const overview = [
+      { label: 'Context', text: 'The page opens in two seconds.', more: with_('make it quick, I lose people') },
+      { label: 'About', text: 'The shop page.', more: 'the one with the cakes' },
+      { label: 'Idea', text: 'Smaller pictures.' },
+    ];
+    const [first] = await sectionsOf(WholeAgendaSchema.parse({ ...item, page: { ...item.page, overview } }));
+    const lines = (first?.text ?? '').split('\n');
+    should(lines.filter(line => line.includes('The page opens in two seconds.'))).eql([
+      'The question: The page opens in two seconds.',
+    ]);
+    should(lines).containEql(`Context, in their words: ${left('make it quick, I lose people')}`);
+    should(lines).containEql('About: The shop page.');
+    should(lines).containEql('About, in their words: the one with the cakes');
+    should(first?.text).not.containEql('Idea, in their words');
+  });
+
   it('one that asks nothing in words: the first line over its tabs is what the list says', async () => {
     const whole = read({ context: 'The relay is built:', need: '- it runs\n- it is cheap' });
     should(wholeLine(await maskWhole(whole, clean))).equal('Region choice — The relay needs a home.');

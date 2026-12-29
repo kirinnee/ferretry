@@ -19,7 +19,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Button } from '@ferretry/app/ui';
 
-import { type CredentialsPort, type DeadlineSchedule, MACHINE_READ_DEADLINE_MS, withDeadline } from '@ferretry/app';
+import {
+  type CredentialsPort,
+  type DeadlineSchedule,
+  MACHINE_READ_DEADLINE_MS,
+  useRequestsWait,
+  withDeadline,
+} from '@ferretry/app';
 import type { StepHost } from '@ferretry/kernel/contract';
 import type { PasskeysView } from '../../../contract/index.ts';
 import { holdInlinePasskeyOffer } from '../../lib/inline-passkey-offer.ts';
@@ -67,6 +73,7 @@ export function PasskeyStep({
   schedule,
   passkeysSkipped: skippedOverride,
 }: PasskeyStepProps) {
+  useRequestsWait();
   const machineSkips = usePasskeysSkipped(connection?.daemonId);
   const skipped = skippedOverride ?? machineSkips;
   const [offer, setOffer] = useState<Offer | null>(null);

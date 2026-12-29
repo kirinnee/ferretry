@@ -15,6 +15,7 @@ import {
 } from '@ferretry/app';
 import {
   ensureDom,
+  installManualClock,
   interact,
   type Mounted,
   mount,
@@ -27,7 +28,7 @@ import { scriptedSync, summaryOf } from './support-sync.ts';
 import { HomeNeeds } from '../../../app/features/home/home-needs-panel.tsx';
 import { listKind, REUSE_MS } from '../../../app/features/requests/kind-reads.ts';
 import { RequestsHost } from '../../../app/features/requests/requests-host.tsx';
-import { HOME_REQUEST_CAP, homeRequestLines } from '../../../app/features/home/home-requests.ts';
+import { HOME_REQUEST_CAP, homeRequestLines, unexplainedBy } from '../../../app/features/home/home-requests.ts';
 
 ensureDom();
 
@@ -227,16 +228,24 @@ describe('the panel (Agenda off)', () => {
 
 describe('one read of a kind, shared', () => {
   it('is read ONCE when the Requests modal and the first page both open, not once each', async () => {
-    const kind = listing([card('1')]);
-    mounted = await mount(
-      <NeedsBoard>
-        <Register kind={kind} />
-        <RequestsHost client={{} as never} daemon={DAEMON} />
-        <HomeNeeds daemon={DAEMON} />
-      </NeedsBoard>,
-    );
-    await settle();
-    expect(kind.reads()).toBe(1);
+    // The window's own watch and its slow reads stand on a clock nobody moves here: no real time counts.
+    const clock = installManualClock();
+    try {
+      const kind = listing([card('1')]);
+      mounted = await mount(
+        <NeedsBoard>
+          <Register kind={kind} />
+          <RequestsHost client={{} as never} daemon={DAEMON} />
+          <HomeNeeds daemon={DAEMON} />
+        </NeedsBoard>,
+      );
+      await settle();
+      expect(kind.reads()).toBe(1);
+      await mounted.unmount();
+      mounted = null;
+    } finally {
+      clock.restore();
+    }
   });
 
   it('joins a read that is out, reuses a young answer, and reads again for a reader that heard a change', async () => {
@@ -460,6 +469,15 @@ describe('several kinds of request cards', () => {
     expect(view.total()).toBe('2|reading|');
   });
 
+  it('says that some cannot be shown where their part of the app is closed, and offers no try that cannot help', async () => {
+    const closed: RequestKind = { closed: true, list: async () => [] };
+    const view = await draw([listing([]), closed]);
+    expect(view.titles()).toEqual(['Some requests cannot be shown']);
+    // Never the all-clear: something may wait there.
+    expect(view.total()).toBe('1|reading|');
+    expect([...view.root.querySelectorAll('button')].map(each => each.textContent)).not.toContain('Try again');
+  });
+
   it('reads the failed kind again when the person asks, and the line goes when it answers', async () => {
     let answer: 'fail' | 'ok' = 'fail';
     const flaky: RequestKind = {
@@ -579,7 +597,7 @@ describe('what is not final is not an all-clear (round 4)', () => {
     expect([...view.root.querySelectorAll('button')].map(each => each.textContent)).toEqual(['Try again']);
   });
 
-  it('says nothing about requests this device may never see; one it must unlock for, or nobody can say, stays "could not check"', async () => {
+  it('says nothing about requests this device may never see; one that nobody can say stays "could not check"', async () => {
     const refusing = (code: string): RequestKind => ({
       list: () => Promise.reject(Object.assign(new Error('refused'), { status: 403, code })),
     });
@@ -587,7 +605,7 @@ describe('what is not final is not an all-clear (round 4)', () => {
     const limited = await draw([refusing('grant_device_not_granted'), refusing('grant_not_granted')]);
     expect(limited.titles()).toEqual([]);
     expect(limited.total()).toBe('0|read|');
-    for (const code of ['grant_step_up_required', 'grant_undetermined', 'forbidden']) {
+    for (const code of ['grant_undetermined', 'forbidden']) {
       await mounted?.unmount();
       const locked = await draw([refusing('grant_device_not_granted'), refusing(code)]);
       expect(locked.titles(), code).toEqual(['Could not check your requests']);
@@ -782,5 +800,21 @@ describe('"1 more thing waits" while another place reads again', () => {
     await interact(async () => poke());
     await settle();
     expect([view.total(), view.titles()]).toEqual(['1|reading|', ['1 more thing waits for you']]);
+  });
+});
+
+describe('a card with no ask of its own', () => {
+  it('takes no waiting ferret away from the machine’s count: only a card the machine counts explains one', () => {
+    const held: RequestCard = {
+      key: 'config-held:usage.yaml@e3',
+      pending: true,
+      rank: 1,
+      raisedAt: '2026-01-01T00:00:00.000Z',
+      title: 'Allow this change?',
+      render: () => null,
+    };
+    expect(unexplainedBy([held], 1)).toBe(1);
+    expect(unexplainedBy([{ ...held, ask: 'A3' }], 1)).toBe(0);
+    expect(homeRequestLines([held])).toEqual([]);
   });
 });

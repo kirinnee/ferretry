@@ -21,6 +21,28 @@
   /* The scrim is a sibling button that fills this box; the panel sits above it. */
   isolation: isolate;
 }
+/* A window that comes by itself (`modal={false}`): the page behind stays in use, so the box lets every press through
+   and only its panel catches them; it stands low, where a thumb is, and never covers the line being typed on a phone. */
+.fy-dialog[data-modal='false'] {
+  pointer-events: none;
+  align-items: flex-end;
+  padding-bottom: calc(var(--safe-bottom, 0px) + 12px);
+}
+.fy-dialog[data-modal='false'] .fy-dialog__panel {
+  pointer-events: auto;
+}
+/* While it stands there, a page that scrolls as a whole is as much longer as the window reaches up (`use-foot-room.ts`), so a button under it
+   can be scrolled free. A page that fills the frame and scrolls inside (a chat, a list, an item) keeps its height. */
+[data-window-at-foot] .fy-frame:not([data-chat-chrome]) .fy-main:not(:has(.fy-page-fill)),
+[data-window-at-foot] .fy-overlay__body:not(:has(.fy-page-fill)) {
+  scroll-padding-block-end: calc(var(--window-foot, 0px) + 8px);
+}
+[data-window-at-foot] .fy-frame:not([data-chat-chrome]) .fy-main:not(:has(.fy-page-fill))::after,
+[data-window-at-foot] .fy-overlay__body:not(:has(.fy-page-fill))::after {
+  content: '';
+  display: block;
+  height: var(--window-foot, 0px);
+}
 .fy-dialog__scrim {
   position: absolute;
   inset: 0;

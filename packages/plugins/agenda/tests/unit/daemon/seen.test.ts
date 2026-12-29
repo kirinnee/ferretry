@@ -1,24 +1,35 @@
 import { describe, expect, it } from 'bun:test';
+import type { AskId } from '@ferretry/core-asks/contract/v2';
 import { PUSH_SEEN_MAX_TAGS, type SeenFile } from '../../../contract/index.ts';
 import { InstantSchema } from '@ferretry/std';
 import { emptySeen, markSeen, markSeenOnce, type SeenStore, tagsToClear } from '../../../daemon/lib/seen.ts';
 
+const FERRETS = { id: 'A1' as AskId, type: 'agenda', raisedBy: 'agent', about: { kind: 'ferret', ref: 'f1' } } as const;
+
 describe('tagsToClear', () => {
   it('clears the ask’s own buzz, and the ferret’s stop line once nothing else keeps it true', () => {
-    expect(tagsToClear('f1', 'A1', { askBuzzed: true, stopBuzzed: true, othersWaiting: false })).toEqual([
+    expect(tagsToClear('f1', FERRETS, { askBuzzed: true, stopBuzzed: true, othersWaiting: false })).toEqual([
       'agenda-f1:A1',
       'agenda-f1',
     ]);
   });
 
   it('keeps the stop line while another ask still waits, and clears nothing for an ask that never buzzed', () => {
-    expect(tagsToClear('f1', 'A1', { askBuzzed: true, stopBuzzed: true, othersWaiting: true })).toEqual([
+    expect(tagsToClear('f1', FERRETS, { askBuzzed: true, stopBuzzed: true, othersWaiting: true })).toEqual([
       'agenda-f1:A1',
     ]);
-    expect(tagsToClear('f1', 'A1', { askBuzzed: false, stopBuzzed: false, othersWaiting: false })).toEqual([]);
-    expect(tagsToClear('f1', 'A1', { askBuzzed: false, stopBuzzed: true, othersWaiting: false })).toEqual([
+    expect(tagsToClear('f1', FERRETS, { askBuzzed: false, stopBuzzed: false, othersWaiting: false })).toEqual([]);
+    expect(tagsToClear('f1', FERRETS, { askBuzzed: false, stopBuzzed: true, othersWaiting: false })).toEqual([
       'agenda-f1',
     ]);
+  });
+
+  it('names no ferret for an item the program raised: its line is the same before it had its ferret and after its task changed hands', () => {
+    const programs = { ...FERRETS, raisedBy: 'daemon' } as const;
+    for (const ferret of ['f1', 'f2'])
+      expect(tagsToClear(ferret, programs, { askBuzzed: true, stopBuzzed: false, othersWaiting: false })).toEqual([
+        'agenda-:A1',
+      ]);
   });
 
   it('never names more tags than a push may clear', () => {

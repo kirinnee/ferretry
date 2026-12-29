@@ -56,7 +56,7 @@ import type { ProcessTreeRead } from '../../lib/session/processes/ports.ts';
 import { isTmuxServerAbsent } from '../../lib/tmux/server-absent.ts';
 import { scriptLine } from '../../lib/tmux/script.ts';
 import { guardedWriteArguments, GUARD_REFUSED } from '../../lib/tmux/write-guard.ts';
-import { DEV_CHANNELS_ON_SCREEN, MODEL_SWITCH_ON_SCREEN } from '../../lib/tmux/startup.ts';
+import { DEV_CHANNELS_ON_SCREEN, switchOnScreen } from '../../lib/tmux/startup.ts';
 import { TERMINAL_TMUX_PREFIX } from '../../lib/terminal/runtime-policy.ts';
 import { paneBlockingDialog, readDialogFrame } from '../../lib/tmux/harness-dialog.ts';
 import { paneBlockingPermission } from '../../lib/tmux/permission-prompt.ts';
@@ -266,6 +266,14 @@ export function isServerEmpty(stderr: string): boolean {
   return /^no current target\b/imu.test(stderr);
 }
 
+/**
+ * Whether a refusal PROVES that the session asked for by its exact name is not there (measured, tmux 3.7b, while another session runs):
+ * `has-session` and `kill-session` say "can't find session", `list-panes -s`, whose target is a window, "can't find window".
+ */
+export function isSessionAbsent(stderr: string): boolean {
+  return /can't find (?:session|window)/iu.test(stderr) || isServerEmpty(stderr) || isTmuxServerAbsent(stderr);
+}
+
 export function isFerretSession(session: string): boolean {
   return session.startsWith(FERRET_TMUX_PREFIX) && !session.startsWith(TERMINAL_TMUX_PREFIX);
 }
@@ -288,6 +296,8 @@ export interface PaneProcessHost {
   ownedProcess?(pid: number, ferret: string): Promise<ProcessSnapshot | undefined>;
   /** Linux: start, parent and exact cgroup from one pinned proc directory. */
   processOf?(pid: number): Promise<ProcessSnapshot | undefined>;
+  /** Linux: the command line, to tell a browser a program drives from the person's own. Read for that alone: never said, never logged. */
+  commandOf?(pid: number): Promise<string | undefined>;
 }
 
 export interface TmuxRunnerOptions {
@@ -496,9 +506,7 @@ export class TmuxRunner implements Runner {
     // `=` is tmux's exact-name match: without it `fy-abc` would also find a session named `fy-abcdef`.
     const present = await this.options.tmux.execute(['has-session', '-t', `=${session}`]).catch(() => undefined);
     if (present === undefined || present.code === 0) return false;
-    return (
-      /can't find session/iu.test(present.stderr) || isServerEmpty(present.stderr) || isTmuxServerAbsent(present.stderr)
-    );
+    return isSessionAbsent(present.stderr);
   }
 
   /**
@@ -519,12 +527,7 @@ export class TmuxRunner implements Runner {
       .execute(['list-panes', '-s', '-t', `=${session}`, '-F', '#{pane_id}|#{pane_dead}'])
       .catch(() => undefined);
     if (listed === undefined) return undefined;
-    if (listed.code !== 0)
-      return /can't find session/iu.test(listed.stderr) ||
-        isServerEmpty(listed.stderr) ||
-        isTmuxServerAbsent(listed.stderr)
-        ? 'gone'
-        : undefined;
+    if (listed.code !== 0) return isSessionAbsent(listed.stderr) ? 'gone' : undefined;
     const live = listed.stdout
       .split('\n')
       .map(line => line.trim().split('|'))
@@ -851,9 +854,9 @@ export class TmuxRunner implements Runner {
   }
 
   /**
-   * `Runner.answerModelSwitch`: Claude Code's "Switch model?" confirm, answered Yes through the SAME guarded binding the
+   * `Runner.answerModelSwitch`: Claude Code's "Switch model?" or "Change effort level?" confirm, answered Yes through the SAME guarded binding the
    * development-channels answer uses (one key, acted on under `kernel.act(terminal %n, 'keys')`), and only for the model
-   * `requested` — the one a Ferretry-sent `/model` named. No second key-presser exists for it.
+   * `requested` — the model or level a Ferretry-sent command named. No second key-presser exists for it.
    */
   async answerModelSwitch(
     handle: RunnerHandle,
@@ -861,7 +864,7 @@ export class TmuxRunner implements Runner {
     ferret?: FerretId,
   ): Promise<'answered' | 'absent' | 'awaiting'> {
     // The key is written only if tmux still finds the dialog and its selected first row on screen IN the write.
-    const pane = await this.guardedPane(handle, ferret, MODEL_SWITCH_ON_SCREEN);
+    const pane = await this.guardedPane(handle, ferret, switchOnScreen(requested));
     try {
       return await new TmuxPaneDelivery(this.controller(pane.port, handle), pane.sleep).answerModelSwitch(
         pane.session,
@@ -1340,6 +1343,15 @@ export class TmuxRunner implements Runner {
       this.#stopEpoch += 1;
       this.#frames.delete(handle);
     }
+  }
+
+  /** An agent that has no pane of this runner's (it is held over a pipe) runs as `pid`: its end is the same as a pane's ({@link SessionStop}). */
+  async agentBegan(ferret: string, pid: number, command: readonly string[] | undefined): Promise<void> {
+    await this.#stopper.agentBegan(ferret, pid, command);
+  }
+
+  async endWithAgent(ferret: string, endAgent: () => Promise<void>): Promise<void> {
+    await this.#stopper.endWithAgent(ferret, endAgent);
   }
 
   /** The stop proved the session and every helper gone: the launch scope and the pane's state go too. Never fails the stop. */

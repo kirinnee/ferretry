@@ -20,7 +20,7 @@ import { deviceHeights, heightKey, type RenderedHeights, textKey } from './rende
  * context reaches every descendant, a portal included, so a Work text drawn inside the ferret-side drawer would otherwise
  * inherit the chat's. This view therefore sets its OWN surface: what the reader above proved and may open, with the fence
  * capability removed. A page that asks (`illustrations`) is lent a NARROWER door by Conversation's view
- * (`render/page-fences.ts`): a diagram, a chart, an inline picture; no `src:` picture, map, script or task pointer. A page
+ * (`render/page-fences.ts`): a diagram, a chart, an inline picture; no `src:` picture, map, script or task pointer; a FILE (`'diagrams'`) a diagram and a chart alone. A page
  * that does not ask keeps every such fence as code, never a hole.
  *
  * THE BOX HOLDS ITS HEIGHT WHILE THE TEXT IS READ. The text is read in the Durian worker, as the chat's is (no parser on the
@@ -58,6 +58,7 @@ export function WorkProse({
   docKey,
   fileKey,
   illustrations,
+  mergeCards,
   heights = deviceHeights,
   postProcessing,
 }: {
@@ -70,12 +71,15 @@ export function WorkProse({
   /** The text is a FILE's (see `ProseProps.fileKey`): read without the chat's pre-parse limits, and its last drawing kept while a rewrite of the same key is read. */
   readonly fileKey?: string;
   /** The page may draw diagrams, charts and inline pictures through Conversation's narrower page door (`ProseProps.illustrations`). Absent: such a block stays code. */
-  readonly illustrations?: boolean;
+  readonly illustrations?: ProseProps['illustrations'];
+  /** A ferret's own words, which may hold a merge card (`ProseProps.mergeCards`). Absent: none. */
+  readonly mergeCards?: boolean;
   /** Where this device remembers heights. Absent: the browser's own storage. */
   readonly heights?: RenderedHeights;
   /** Plugins that asked to post-process this kind of text may change how it is drawn (never what is stored or copied). Absent: none. */
   readonly postProcessing?: ProseProps['postProcessing'];
 }) {
+  const asks = illustrations !== undefined && illustrations !== false;
   const inherited = useReferenceSurface();
   const daemon = useViewPlace()?.daemon;
   const surface = useMemo<ReferenceSurface>(() => {
@@ -94,7 +98,7 @@ export function WorkProse({
     <div
       className="flow-root min-w-0 max-w-full"
       {...{ [WORK_PROSE_ATTRIBUTE]: '' }}
-      {...(illustrations === true ? { 'data-work-illustrations': '' } : {})}
+      {...(asks ? { 'data-work-illustrations': illustrations === true ? '' : illustrations } : {})}
       ref={box}
       tabIndex={-1}
     >
@@ -105,7 +109,8 @@ export function WorkProse({
             {...(terms === undefined ? {} : { terms })}
             {...(postProcessing === undefined ? {} : { postProcessing })}
             {...(fileKey === undefined ? {} : { fileKey })}
-            {...(illustrations === true ? { illustrations } : {})}
+            {...(asks ? { illustrations } : {})}
+            {...(mergeCards === true ? { mergeCards } : {})}
             text={text}
           />
         </ReferenceSurfaceProvider>

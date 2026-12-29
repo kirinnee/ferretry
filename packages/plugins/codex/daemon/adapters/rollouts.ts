@@ -821,7 +821,7 @@ export class CodexRollouts {
         ? summary
         : await this.kernel.redaction.read(async scope => {
             const fronts: string[] = [];
-            for (const reply of recent) fronts.push(await maskText(scope, reply.slice(0, REPLY_FRONT_CHARS)));
+            for (const reply of recent) fronts.push((await maskText(scope, reply)).slice(0, REPLY_FRONT_CHARS));
             return { ...summary, recent: fronts, newest: summary.newest === undefined ? undefined : fronts.at(-1) };
           });
     this.#turns.remember(ferret, { stamp, turn }, nowMs);

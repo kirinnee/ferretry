@@ -284,6 +284,14 @@ describe('following a ferret with no page', () => {
     }
   });
 
+  test('a ferret that was deleted is said gone too', async () => {
+    const { r, told, wake } = await watching();
+    const deleted = refusal(410, 'ferret_purged', 'ferret F1 was deleted by retention');
+    r.said.once.push(deleted, deleted, deleted);
+    await wake();
+    expect(told.gone).toBe(1);
+  });
+
   test('an unknown route, a lost connection, or a not-found the next read takes back ends nothing', async () => {
     const noRoute = refusal(404, 'unknown_route', 'No route.');
     const down = new Error('network down');

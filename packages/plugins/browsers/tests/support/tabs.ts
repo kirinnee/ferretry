@@ -49,14 +49,17 @@ export class Tabs {
   readonly typed: { readonly pageId: string; readonly text: string }[] = [];
   /** What the browser says a `type` did (a password field, an identifier box on a host). */
   typeAnswer: Pick<BrowserPageActionSnapshot, 'passwordField' | 'identifierHost'> = {};
-  readonly inputs: { readonly pageId: string; readonly input: BrowserInputEvent }[] = [];
+  readonly inputs: { readonly pageId: string; readonly input: BrowserInputEvent; readonly document?: number }[] = [];
   readonly casts = new Map<string, Set<(frame: BrowserScreencastFrame) => void>>();
   /** What each viewer of a page's stream wished its cast to keep (`setScreencastPace`), in order. */
-  readonly paces: { readonly pageId: string; readonly castMs: number }[] = [];
+  readonly paces: { readonly pageId: string; readonly castMs: number; readonly crisp: boolean }[] = [];
   pages: Page[] = [{ id: 'p0', url: 'about:blank', title: '' }];
   castFailure: Error | undefined;
   /** What each stream of a page is told when its picture stops (`emitStopped`). */
-  private readonly stopped = new Map<(frame: BrowserScreencastFrame) => void, (() => void) | undefined>();
+  private readonly stopped = new Map<
+    (frame: BrowserScreencastFrame) => void,
+    ((document?: number) => void) | undefined
+  >();
   /** A dialog the worker reports on the page of every result, as a worker with a dialog open does. */
   dialog: { type: 'alert' | 'confirm' | 'prompt' | 'beforeunload'; message: string } | undefined;
   /** Pages whose navigation evidence the browser does not give (an older or broken worker). */
@@ -160,8 +163,8 @@ export class Tabs {
   }
 
   /** The page’s live picture stopped, for whoever streams it. */
-  emitStopped(pageId: string): void {
-    for (const listener of this.casts.get(pageId) ?? []) this.stopped.get(listener)?.();
+  emitStopped(pageId: string, document?: number): void {
+    for (const listener of this.casts.get(pageId) ?? []) this.stopped.get(listener)?.(document);
   }
 
   private state(pageId?: string): BrowserPageSnapshot {
@@ -313,11 +316,11 @@ export class Tabs {
     stopScreencast: async (pageId, listener) => {
       this.casts.get(pageId)?.delete(listener);
     },
-    setScreencastPace: (pageId, _listener, castMs) => {
-      this.paces.push({ pageId, castMs });
+    setScreencastPace: (pageId, _listener, castMs, crisp) => {
+      this.paces.push({ pageId, castMs, crisp });
     },
-    dispatchInput: async (pageId, input) => {
-      this.inputs.push({ pageId, input });
+    dispatchInput: async (pageId, input, document) => {
+      this.inputs.push({ pageId, input, ...(document === undefined ? {} : { document }) });
     },
     close: async () => {
       this.calls.push('close');

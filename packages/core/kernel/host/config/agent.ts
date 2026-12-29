@@ -305,6 +305,16 @@ export function configStatusView(sources: AgentConfigSources): {
     /** The Request the owner was asked in, and one sentence on who made the edit (a ferret by callsign), when the daemon knows them. */
     readonly ask?: string;
     readonly madeByLine?: string;
+    /** The edit is the person's own save and no ferret's (the Requests window opens at once where they pressed). */
+    readonly ownSave?: boolean;
+    /** The ferret that made it, by callsign (or short id). */
+    readonly ferretName?: string;
+    /** The session id of that ferret, so its chat can draw the card where it asked. */
+    readonly ferret?: string;
+    readonly alsoOwnSave?: boolean;
+    readonly alsoOutside?: boolean;
+    /** The daemon knows nothing else waited in the file when this edit was written (see held-requests.ts): only then is the line about No folded. */
+    readonly alone?: boolean;
     /** The maker whose held files are asked about together with this one: one item, one touch. */
     readonly set?: string;
   }[];

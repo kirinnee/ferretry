@@ -211,7 +211,7 @@ export class PageInputTarget implements InputTargetAdapter {
           where = await port.inputDocument(pageId);
           if (where.host === undefined || where.framesUnreadable === true)
             throw new Error(
-              'Ferretry could not tell which site that page (or a frame in it) belongs to, so it could not protect the paste and nothing was typed.',
+              'Ferretry could not tell which site that page (or a frame in it) belongs to, so it could not protect the paste and nothing was typed. Load the page again and try once more.',
             );
         }
         // A secure paste's copy and takeover check, in THIS turn of the page's queue and the LAST thing awaited before the

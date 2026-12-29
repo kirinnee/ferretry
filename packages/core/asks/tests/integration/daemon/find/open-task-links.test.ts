@@ -64,6 +64,32 @@ test('an agenda item on a topic names its task in its links, and one read gives 
   expect(await of(id)).toEqual([`${id}:F5001:owner`]);
 });
 
+test('an item that shows a task’s document only in a tab names that task too, once, page by page; a tab of its own names none', async () => {
+  const id = await ask([]);
+  const both = await ask(['F5011']);
+  const page = (links: readonly string[], tabs: readonly unknown[]) =>
+    JSON.stringify({ links: { tasks: links }, rounds: [], page: { type: 'choice', tabs } });
+  const spec = { id: 'spec', fromWork: 'spec', task: 'F5011' };
+  const other = { id: 'design', fromWork: 'design', task: 'F5012' };
+  const set = 'UPDATE ask_objects SET body_json = ? WHERE ask_id = ?';
+  await change(
+    set,
+    page(
+      [],
+      [spec, { ...spec, id: 'again' }, other, { id: 'own', title: 'Mine', body: 'F5013' }, 'F5014', { task: 7 }],
+    ),
+    id,
+  );
+  await change(set, page(['F5011'], [spec]), both);
+  const wanted = [`${id}:F5011`, `${id}:F5012`, `${both}:F5011`];
+  for (const size of [1, 200])
+    expect(
+      (await pairs(size)).filter(pair => pair.id === id || pair.id === both).map(pair => `${pair.id}:${pair.task}`),
+    ).toEqual(wanted);
+  await change("UPDATE asks SET state = 'answered' WHERE id = ?", id);
+  expect(await of(id)).toEqual([]);
+});
+
 test('an ask ABOUT a task (the old way) gives its pair too, once, with the same mark', async () => {
   const id = await ask([]);
   await change("UPDATE asks SET about_kind = 'task', about_ref = 'F5701' WHERE id = ?", id);
@@ -244,7 +270,7 @@ test('walks in pages with no silent limit: more than one page gives every pair o
 test('reads by its index and looks into one document a row: no scan of asks or ask_objects', async () => {
   const read = await rig
     .db()
-    .read<{ detail: string }>(`EXPLAIN QUERY PLAN ${OPEN_TASK_LINKS_SQL}`, [0, '', 201, 0, '', 201, 201]);
+    .read<{ detail: string }>(`EXPLAIN QUERY PLAN ${OPEN_TASK_LINKS_SQL}`, [0, '', 201, 0, '', 201, 0, '', 201, 201]);
   if (!read.ok) throw new Error(`explain failed: ${read.error.kind}`);
   const lines = read.value.map(row => row.detail);
   const bad = lines.filter(
