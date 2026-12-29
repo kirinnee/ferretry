@@ -200,7 +200,32 @@ const FILE_TITLES: Readonly<Record<string, string>> = {
   'codex/hooks': 'Codex hook <name>',
   instructions: 'Instructions <name>',
   'model-sets': 'Model set <name>',
+  'loops.yaml': 'Limits for loops',
+  'board.yaml': 'Board settings',
+  'terminals.yaml': 'Limits for terminals',
+  'watch.yaml': 'Limits for watches',
+  'tidy.yaml': 'Tidy settings',
+  'search.yaml': 'Web search settings',
+  'create.yaml': 'Creative tools settings',
+  'writing.yaml': 'Writing settings',
+  'pulls.yaml': 'Pull request notices',
+  'retention.yaml': 'Archive settings',
+  'layout.yaml': 'Layout settings',
+  layouts: 'Layout <name>',
+  themes: 'Theme <name>',
 };
+
+/** What a person has to know of a file before a yes, whatever changes in it: what goes for good, what costs money, who reads it. */
+const FILE_NOTES: Readonly<Record<string, string>> = {
+  'loops.yaml': 'Loops start ferrets by themselves, which spends money. These are their limits.',
+  'tidy.yaml': 'What Tidy clears is gone for good: the scratch files of ferrets that have stopped.',
+  'search.yaml': 'A line with a key turns a paid service on: each search made with it can cost money.',
+  'create.yaml': 'A line with a key turns a paid service on: each picture, voice or video made with it costs money.',
+  'writing.yaml': 'Every ferret is told this text when it starts.',
+  'retention.yaml': 'What is archived leaves the lists and can still be opened. Nothing is deleted by this.',
+};
+export const settingsFileNote = (path: string): string | undefined =>
+  Object.hasOwn(FILE_NOTES, path) ? FILE_NOTES[path] : undefined;
 
 /** The name of a settings file for a person; the path itself when nobody named it. */
 export function settingsFileTitle(path: string): string {
@@ -243,8 +268,64 @@ export const GUARDED_SETTINGS: readonly GuardedSetting[] = [
   { path: 'accounts.yaml', key: [] },
 ];
 
-/** Whether a ferret may ask for this one setting (`value` as it would be; `undefined`: taken away) in a file it may name. */
+const LOOKS = [['id'], ['label'], ['style'], ['palette'], ['light'], ['dark']] as const;
+const PLACES = [['nav'], ['side'], ['top'], ['composer.tools'], ['panels'], ['density'], ['phone']] as const;
+
+/**
+ * ASKED ABOUT, NEVER WRITTEN: the files no ferret may write, of which it may ask for exactly these settings and what is under them (`*`: any one
+ * name). This is a list of what MAY be asked: a file or a setting that nobody put here is never askable, so a new one is decided on purpose
+ * (`packages/cli/tests/unit/setting-asks-table.test.ts` is red until it is sorted). Left out on purpose: whatever names a program, a folder or an address, and whatever says
+ * what may happen without a question. A folder of files stands under its own name.
+ */
+export const ASKABLE_SETTINGS: Readonly<Record<string, readonly (readonly string[])[]>> = {
+  'loops.yaml': [['usdPerDay'], ['runsPerDay'], ['concurrentRuns'], ['startsPerMinute'], ['queueMax']],
+  'board.yaml': [
+    ['github', 'watch'],
+    ['work', 'capacity', 'machine', 'maxRunning'],
+    ['work', 'capacity', 'machine', 'usdPerDay'],
+    ['work', 'capacity', 'defaultProject', 'maxRunning'],
+    ['work', 'capacity', 'projects', '*', 'maxRunning'],
+    ['work', 'capacity', 'projects', '*', 'usdPerDay'],
+    ['work', 'minCostUsd'],
+  ],
+  'terminals.yaml': [['perFerret'], ['global']],
+  'watch.yaml': [['brokenAfter'], ['maxProbes']],
+  'tidy.yaml': [
+    ['scratch', 'enabled'],
+    ['scratch', 'ttlHours'],
+    ['scratch', 'perSweep'],
+  ],
+  'search.yaml': [['providers'], ['dailyCap']],
+  'create.yaml': [['fal', 'key'], ['elevenlabs', 'key'], ['heygen', 'key'], ['limits', 'dailyUsd'], ['timeZone']],
+  'writing.yaml': [['prompt']],
+  'pulls.yaml': [
+    ['projects', '*', 'watch'],
+    ['projects', '*', 'notify', '*'],
+  ],
+  'retention.yaml': [['kinds', '*', 'archiveAfter']],
+  'layout.yaml': [['layout'], ['theme'], ...PLACES.map(place => ['overrides', ...place])],
+  layouts: [['id'], ...PLACES],
+  themes: LOOKS,
+};
+const ONE_OF_A_FOLDER = /^([a-z]+)\/[a-z][a-z0-9-]{0,63}\.yaml$/u;
+
+/** What may be asked for in a file that is only asked about; `undefined`: it is none of those, by its exact path. */
+const askableIn = (path: string): readonly (readonly string[])[] | undefined => {
+  const name = path.endsWith('.yaml') && !path.includes('/') ? path : ONE_OF_A_FOLDER.exec(path)?.[1];
+  return name !== undefined && Object.hasOwn(ASKABLE_SETTINGS, name) ? ASKABLE_SETTINGS[name] : undefined;
+};
+/** Whether this is a file no ferret may write and may ask about. */
+export const isAskedAbout = (path: string): boolean => askableIn(path) !== undefined;
+
+/** The text of these is read whole before a yes, as it is and as it would be: it goes to every ferret. */
+export const READ_WHOLE: readonly string[] = ['writing.yaml'];
+
+/** Whether a ferret may ask for this one setting (`value` as it would be; `undefined`: taken away) in a file it may name or ask about. */
 export const mayAskSetting = (path: string, key: readonly string[], value: unknown): boolean =>
+  (askableIn(path)?.some(
+    may => may.length <= key.length && may.every((part, at) => part === '*' || part === key[at]),
+  ) ??
+    true) &&
   GUARDED_SETTINGS.every(
     guarded =>
       guarded.path !== path ||
@@ -286,6 +367,8 @@ export const FerretAskViewSchema = z.looseObject({
         title: z.string().min(1),
         /** The file is not there yet. */
         isNew: z.boolean(),
+        /** What a person has to know of this file, whatever changes in it. */
+        note: z.string().optional(),
         /** What it loosens, in the program's words; empty: nothing. */
         loosens: z.array(z.string()),
         /**
