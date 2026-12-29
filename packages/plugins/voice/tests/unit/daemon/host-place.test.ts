@@ -20,15 +20,18 @@ const open = (because: string): Answer => ({ ok: true, value: { kind: 'open', be
 
 describe('where the voice host starts', () => {
   test('is the slice Terminals names', async () => {
-    const { place, said } = asked([
-      { ok: true, value: { kind: 'slice', slice: SLICE, memoryMaxBytes: 1, cpus: 1 } },
-    ]);
+    const { place, said } = asked([{ ok: true, value: { kind: 'slice', slice: SLICE, memoryMaxBytes: 1, cpus: 1 } }]);
     expect(await place()).toBe(SLICE);
     expect(said).toEqual([]);
   });
 
   test('is nowhere special without Terminals, and without a fence, and the log says each reason once', async () => {
-    const { place, said } = asked([undefined, open('no user manager'), open('no user manager'), open('limits are switched off')]);
+    const { place, said } = asked([
+      undefined,
+      open('no user manager'),
+      open('no user manager'),
+      open('limits are switched off'),
+    ]);
     for (let start = 0; start < 4; start += 1) expect(await place()).toBeUndefined();
     expect(said).toEqual([
       ['voice.host.unfenced', { because: 'no user manager' }],

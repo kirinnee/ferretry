@@ -38,10 +38,7 @@ async function placement(limits: LimitsConfig) {
     nonce: () => 'n0nce',
   });
   return {
-    subject: new LimitsPlacement(
-      planner,
-      {} as never,
-    ),
+    subject: new LimitsPlacement(planner, {} as never),
     commands,
   };
 }
