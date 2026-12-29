@@ -32,7 +32,7 @@ const lastMove = (task: Task): { readonly to: CardStage; readonly reason: string
  */
 const stageAgain = (task: Task): CardStage => {
   const move = lastMove(task);
-  if (move === undefined) return task.history[0]?.seq === 1 || task.work.spec === undefined ? 'triage' : 'spec';
+  if (move === undefined) return task.work.spec === undefined ? 'triage' : 'spec';
   if (isTerminalStage(move.to)) return 'spec';
   if (move.to !== 'stalled') return move.to;
   return task.work.ownerHold !== undefined || move.reason?.startsWith(SLOT_WAIT_PREFIX) === true ? 'stalled' : 'parked';
