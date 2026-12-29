@@ -7,6 +7,7 @@ import type { AsksApiV2, AskId } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import type { Instant } from '@ferretry/std';
 import type { NoticesState } from '../../../../contract/index.ts';
+import { ENDED_BLOCKING_URGENCY, ENDED_QUIET_URGENCY } from '../../../../contract/ended-urgency.ts';
 import {
   LoginNotices,
   type LoginNoticeRow,
@@ -154,6 +155,24 @@ describe('the ended notice', () => {
     expect(items).toHaveLength(1);
     expect(items[0]?.id).toBe(first?.id as AskId);
     expect(items[0]?.why).toContain('2 ferrets are waiting for it');
+  });
+
+  it('an ended login nobody waits for is QUIET (below the blocking urgency, so no window), and the same item is raised in place the moment a ferret waits', async () => {
+    const w = world([dead({ waiting: 0 })]);
+    await w.notices.reconcile();
+    const [quiet] = await w.items();
+    expect(quiet?.urgency).toBe(ENDED_QUIET_URGENCY);
+    expect(quiet?.urgency).toBeLessThan(ENDED_BLOCKING_URGENCY);
+    w.set([dead({ waiting: 1 })]);
+    await w.notices.reconcile();
+    const items = await w.items();
+    expect(items).toHaveLength(1);
+    expect(items[0]?.id).toBe(quiet?.id as AskId);
+    expect(items[0]?.urgency).toBe(ENDED_BLOCKING_URGENCY);
+    // The login works again: the one Request goes away by itself (nothing is left open, quiet or blocking).
+    w.set([alive()]);
+    await w.notices.reconcile();
+    expect(await w.items()).toHaveLength(0);
   });
 
   it('writes nothing when a pass changes nothing', async () => {
