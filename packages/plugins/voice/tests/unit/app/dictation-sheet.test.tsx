@@ -457,6 +457,73 @@ describe('Parakeet near-live words in the strip', () => {
     expect(splitLiveCaption('the quick', 'fox')).toEqual({ settled: 'the quick', interim: '' });
   });
 
+  it('never says that the sound stays on this device when the computer transcribes it, at any stage', async () => {
+    const on = { engine: 'parakeet-tdt-110m', computer: 'Studio' } as const;
+    const said = (stage: DictationSheetProps['stage'], words = ''): string =>
+      dictationStripStatus(stage, words, undefined, failure, on.engine, true, false, on.computer);
+    expect(said('recording')).toBe('Speak, then press Stop.');
+    expect(said('recording', 'the quick')).toBe('the quick');
+    expect(said('transcribing')).toBe(
+      'Transcribing on Studio and correcting once… You will review the result before it reaches your draft.',
+    );
+    expect(said('transcribing', 'the quick')).toBe('Finishing on Studio and correcting once… Last heard: the quick');
+    expect(said('starting')).toBe('Opening the microphone…');
+
+    const seen = 'No speech engine fits this device. Your voice goes to Studio only, encrypted, and is never stored.';
+    const view = await mount(<DictationSheet {...sheetProps(on)} />);
+    for (const stage of ['asking', 'starting', 'recording', 'transcribing', 'review', 'empty', 'error'] as const) {
+      await view.render(
+        <DictationSheet {...sheetProps({ ...on, stage, livePaused: true, errorCode: 'recognition-failed' })} />,
+      );
+      const text = view.container.textContent ?? '';
+      expect(text).toContain('so your voice goes to Studio only, encrypted end to end, and is never stored.');
+      for (const untrue of ['never leaves', 'on this device', 'vendor', 'Settings › Voice', 'device too slow', 'never sends'])
+        expect([stage, untrue, text.includes(untrue)]).toEqual([stage, untrue, false]);
+      // In sight before the first word and for as long as the microphone is open.
+      const line = view.container.querySelector('[data-sound-goes]')?.textContent ?? null;
+      expect([stage, line]).toEqual([
+        stage,
+        stage === 'asking' || stage === 'starting' || stage === 'recording' ? seen : null,
+      ]);
+    }
+    // Words that arrive do not push the sentence away.
+    await view.render(<DictationSheet {...sheetProps({ ...on, stage: 'recording', liveText: 'the quick' })} />);
+    expect(view.container.querySelector('[data-sound-goes]')?.textContent).toBe(seen);
+    // The same engine on a device it fits: its own promise, and no such line.
+    await view.render(<DictationSheet {...sheetProps({ engine: on.engine, stage: 'recording' })} />);
+    expect(view.container.querySelector('[data-sound-goes]')).toBeNull();
+    expect(view.container.textContent).toContain('audio never leaves it');
+    await view.unmount();
+  });
+
+  it('asks before the first word, with one yes and one no, and Escape is the no', async () => {
+    const pressed: string[] = [];
+    const view = await mount(
+      <DictationSheet
+        {...sheetProps({
+          engine: 'parakeet-tdt-110m',
+          computer: 'Studio',
+          stage: 'asking',
+          elsewhere: true,
+          onAgree: () => void pressed.push('yes'),
+          onCancel: () => void pressed.push('no'),
+          onDismiss: () => void pressed.push('hidden'),
+        })}
+      />,
+    );
+    expect(view.container.querySelector('[data-dictation-for="chat"]')?.textContent).toContain('For the chat');
+    const buttons = [...view.container.querySelectorAll('button')];
+    expect(buttons.map(button => button.textContent)).toEqual(['Not now', 'Dictate on Studio']);
+    for (const button of buttons) await interact(() => button.click());
+    await interact(() =>
+      must(view.container.querySelector('[data-dictation-panel]'), 'the panel').dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      ),
+    );
+    expect(pressed).toEqual(['no', 'yes', 'no']);
+    await view.unmount();
+  });
+
   it('names the pause in the strip’s full text only for Parakeet', () => {
     expect(dictationStripStatus('recording', 'the quick', undefined, failure, 'parakeet-tdt-110m', true)).toBe(
       'the quick · live words paused — device too slow',

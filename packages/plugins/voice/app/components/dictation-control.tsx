@@ -72,14 +72,13 @@ import {
   deviceClassOf,
   effectiveEngine,
 } from '../lib/stt/engine-defaults.ts';
-import { onDeviceModel } from '../lib/stt/model-catalog.ts';
 import { holdTake, stopOtherTake } from '../lib/stt/one-take.ts';
 import type { RemoteEnhancementFetch } from '../lib/stt/remote-enhancement.ts';
-import { isOnDeviceEngine, isRemoteEnhancementProvider, type SttSettings } from '../lib/stt/stt-settings.ts';
+import { isRemoteEnhancementProvider, type SttSettings } from '../lib/stt/stt-settings.ts';
 import { Button } from '../shell-voice.ts';
 import { DictationDebugSheet } from './dictation-debug-sheet.tsx';
 import { DictationInsertedToast } from './dictation-inserted-toast.tsx';
-import { DictationSheet, type DictationStage, dictationStage } from './dictation-sheet.tsx';
+import { DictationSheet, type DictationStage, dictationStage, soundOf } from './dictation-sheet.tsx';
 import type { InputWaveformRuntime } from './input-waveform.tsx';
 
 /** The on-device engine "Use Parakeet and record again" switches to (Parakeet 110M, `engine-defaults.ts`). */
@@ -213,6 +212,8 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
   const [open, setOpen] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [wasCapturing, setWasCapturing] = useState(false);
+  /** The computer would listen and this device was never asked: the panel says so and the microphone stays closed. */
+  const [asking, setAsking] = useState(false);
   const [detailsFor, setDetailsFor] = useState<string | null>(null);
   const [retryOnDefault, setRetryOnParakeet] = useState(false);
   const [autoInserted, setAutoInserted] = useState<DictationAutoInsertion | null>(null);
@@ -240,6 +241,7 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
     setOpen(false);
     setElapsedMs(0);
     setWasCapturing(false);
+    setAsking(false);
   }, []);
 
   useEffect(() => {
@@ -302,7 +304,8 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
     closePanel();
   }, [closePanel, dictation]);
 
-  const beginRecording = useCallback(() => {
+  const startTake = useCallback(() => {
+    setAsking(false);
     setElapsedMs(0);
     setWasCapturing(false);
     setAutoInserted(null);
@@ -310,6 +313,23 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
     dictation.dismissError();
     dictation.start();
   }, [dictation]);
+
+  // Every road to a take begins here (the button, push-to-talk, try again, another engine), so none can open the microphone unasked.
+  const mustAsk = dictation.dictatingOn !== null && !settings.dictateOnComputer;
+  const beginRecording = useCallback(() => {
+    if (mustAsk) setAsking(true);
+    else startTake();
+  }, [mustAsk, startTake]);
+
+  const agree = useCallback(() => {
+    sttStore?.update({ dictateOnComputer: true });
+    startTake();
+  }, [startTake, sttStore]);
+
+  // The question is about the computer: when it would no longer listen (an engine that fits was chosen meanwhile), it goes.
+  useEffect(() => {
+    if (asking && !mustAsk) closePanel();
+  }, [asking, closePanel, mustAsk]);
 
   // The inline engine switch: the store write re-renders with the new engine, and only then does the take restart.
   useEffect(() => {
@@ -348,7 +368,9 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
     setOpen(false);
   }, []);
 
-  const stage = dictationStage({ phase, hasError, wasCapturing });
+  const stage = dictationStage({ phase, hasError, wasCapturing, asking });
+  // The question is about the take to come; everything else in the panel is about the one in hand.
+  const listener = asking ? { engine: dictation.engine, computer: dictation.dictatingOn } : dictation.heardBy;
   const flowActive = !dictationTriggerStartsFresh({ phase, hasError, wasCapturing });
   const enabled = settings.enabled;
   // The page of this box lies under an overlay: the box is out of sight and out of reach, so a flow that goes on is drawn over the overlay,
@@ -391,13 +413,7 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
         flowActive
           ? 'Show the active dictation recorder'
           : dictation.supported
-            ? `Dictate — ${dictationShortcutLabel(settings.shortcut)}. ${
-                dictation.dictatingOn !== null
-                  ? `${dictation.dictatingOn}: no speech engine fits this device, so your voice goes to your machine, encrypted`
-                  : isOnDeviceEngine(dictation.engine)
-                    ? `${onDeviceModel(dictation.engine)?.shortName ?? 'The model'} transcribes on this device`
-                    : 'Your browser’s speech service transcribes it'
-              }; ${
+            ? `Dictate — ${dictationShortcutLabel(settings.shortcut)}. ${soundOf(dictation.engine, dictation.dictatingOn).tip}; ${
                 settings.afterDictation === 'insert'
                   ? 'the text goes into your draft when it is ready, with Undo'
                   : 'you review the text before it reaches your draft'
@@ -427,7 +443,9 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
         liveInterim={dictation.liveInterim}
         livePaused={dictation.livePaused}
         inputMonitor={dictation.inputMonitor}
-        engine={dictation.engine}
+        engine={listener.engine}
+        computer={listener.computer}
+        onAgree={agree}
         {...(props.waveformRuntime ? { waveformRuntime: props.waveformRuntime } : {})}
         {...(visibleError?.code ? { errorCode: visibleError.code } : {})}
         {...(visibleError?.message ? { errorMessage: visibleError.message } : {})}

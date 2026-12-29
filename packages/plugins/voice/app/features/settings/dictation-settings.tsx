@@ -12,15 +12,15 @@
  *      after a one-time, explicit download, pinned and hashed; phone/browser
  *      voice is the browser's own recognition. None is a fallback for another,
  *      and each can be tried before it is chosen.
- *   2. PRIVACY COPY FOLLOWS THE ACTIVE ENGINE. Ferretry never uploads microphone
- *      audio to its daemon. "Audio never leaves this device" is said only while
- *      an on-device engine is active; while browser voice is, the screen says
- *      the browser sends the audio to its vendor.
+ *   2. PRIVACY COPY FOLLOWS WHO LISTENS (`lib/stt/where-sound-goes.ts`). "Audio
+ *      never leaves this device" is said only while an on-device engine runs here;
+ *      while browser voice does, the screen says the browser sends the audio to its
+ *      vendor; and where no engine fits the device, that it goes to the computer.
  *   3. ENHANCEMENT IS SEPARATE. Local word correction stays in this browser;
  *      optional Groq or Cerebras clean-up legitimately sends recognised TEXT
  *      through the paired daemon that owns the live session, which spends the
  *      provider key from its own secret store (Settings › This machine ›
- *      Speed-ups). Audio is never part of that: recognition stays here. Either
+ *      Speed-ups). Audio is never part of that. Either
  *      provider first READS that session's recent messages for vocabulary, so
  *      the local copy discloses that request rather than promising silence.
  *
@@ -38,7 +38,7 @@ import {
   type BrowserRecognitionSupport,
   browserRecognitionProvider,
 } from '../../lib/stt/browser-recognition.ts';
-import { type DeviceClass, type DeviceClassGlobalLike, deviceClassOf } from '../../lib/stt/engine-defaults.ts';
+import { type DeviceClass, type DeviceClassGlobalLike, deviceClassOf, effectiveEngine } from '../../lib/stt/engine-defaults.ts';
 import { userContextVocabulary } from '../../lib/stt/enhancement.ts';
 import type { OnDeviceVoices } from '../../lib/stt/on-device-voices.ts';
 import {
@@ -55,6 +55,9 @@ import {
   type SttSettingsPatch,
   sttDictionary,
 } from '../../lib/stt/stt-settings.ts';
+import { listeningComputer, readDeviceMemoryGb } from '../../lib/stt/machine-voice.ts';
+import { soundSentences } from '../../lib/stt/where-sound-goes.ts';
+import { useMachineVoice } from '../../hooks/use-dictation.ts';
 import { useMachineVoiceEngine } from '../fleet/setup/voice-default.ts';
 import {
   ChoiceCards,
@@ -70,8 +73,9 @@ import { DictationShortcutPicker } from './dictation-shortcut-picker.tsx';
 import { EngineSection, type TrialClock } from './engine-section.tsx';
 import './voice-settings.css';
 
-export const DICTATION_SAFETY_NOTE =
-  'Ferretry never sends microphone audio to your daemon. Stop settles the browser transcript, corrects it once, and inserts it at your current caret. Nothing is ever sent for you.';
+/** The help of Dictation: first where the sound goes, for the one who listens on this device. */
+export const dictationSafetyNote = (computer: string | null): string =>
+  `${soundSentences(computer === null ? { by: 'browser' } : { by: 'computer', name: computer }).help} Stop settles the transcript, corrects it once, and inserts it at your current caret. Nothing is ever sent for you.`;
 
 /** Under "After dictating": the choice is this browser's, and either way nothing is sent for the person. */
 export const AFTER_DICTATION_EXPLANATION =
@@ -206,6 +210,12 @@ export function DictationSettings({
   const device = deviceClass ?? pageDeviceClass;
   // Until it picks one, this device dictates with the machine's default (the same read the microphone makes).
   const machineEngine = useMachineVoiceEngine(settings.engine === null ? daemon : undefined);
+  // Where no engine fits this device the computer dictates for it, by the same rule the microphone follows, and nothing here may say otherwise.
+  const computer = listeningComputer(useMachineVoice(daemon?.daemonName), {
+    chosen: effectiveEngine(settings.engine, machineEngine, device),
+    voices: allVoices?.list() ?? [],
+    deviceMemoryGb: readDeviceMemoryGb(),
+  });
   const dictionary = useMemo(() => sttDictionary(settings), [settings]);
   /**
    * A live echo of what the context field actually yields, so a reader can see
@@ -246,7 +256,7 @@ export function DictationSettings({
               settingId="dictation"
               name="Dictation"
               hint="Talk instead of type on this device"
-              explanation={`${DICTATION_SAFETY_NOTE} ${DICTATION_DISABLED_EXPLANATION}`}
+              explanation={`${dictationSafetyNote(computer)} ${DICTATION_DISABLED_EXPLANATION}`}
               control={labelId => (
                 <SettingSwitch
                   checked={settings.enabled}
@@ -297,6 +307,7 @@ export function DictationSettings({
                 {...(trialClock === undefined ? {} : { clock: trialClock })}
                 deviceClass={device}
                 machineDefault={machineEngine}
+                computer={computer}
               />
 
               <SettingGroup label="Names and jargon">
