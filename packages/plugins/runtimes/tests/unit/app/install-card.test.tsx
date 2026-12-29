@@ -239,6 +239,42 @@ describe('the install card', () => {
     expect(view.container.querySelector('[data-install-run]')).toBeNull();
   });
 
+  it('a machine that asks for the passkey first: the card says so, and its press is the one read that may ask', async () => {
+    const quiets: unknown[] = [];
+    const view = await mount(
+      <InstallHarness
+        client={
+          {
+            call: async (route: string, init?: { quiet?: boolean }) => {
+              if (route === PROGRESS) return IDLE;
+              quiets.push(init?.quiet);
+              if (init?.quiet !== false)
+                throw Object.assign(new Error('needs a passkey confirmation'), {
+                  status: 403,
+                  code: 'grant_step_up_required',
+                });
+              return missing(RUNNABLE);
+            },
+          } as never
+        }
+        harness="antigravity"
+        label="Google Antigravity"
+        progressMs={20}
+        onInstalled={() => undefined}
+      />,
+    );
+    mounted.push(view);
+    await settle();
+    expect(text(view)).toBe(
+      'Confirm it’s you to look at this computerThis computer asks for your passkey before it says which tools it has.Confirm it’s you',
+    );
+    expect(view.container.querySelector('[role="alert"]')).toBeNull();
+    await press(view, '[data-install-look]');
+    await settle();
+    expect(view.container.querySelector('[data-install-run]')).not.toBeNull();
+    expect(quiets).toEqual([true, false]);
+  });
+
   it('says so when the plan could not be read, and Try again reads it again', async () => {
     let reads = 0;
     const seen: (boolean | undefined)[] = [];
