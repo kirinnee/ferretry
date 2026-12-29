@@ -1,0 +1,53 @@
+name: Speech engines side by side, one try
+on:
+  push:
+    branches: ['rig/asr-table-*']
+permissions:
+  contents: read
+jobs:
+  all:
+    name: One machine, every engine
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 98
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: { persist-credentials: false }
+      - name: make
+        shell: bash --noprofile --norc {0}
+        timeout-minutes: 40
+        run: bash packages/plugins/voice/tests/realworld/asr-table/one.sh make
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with: { name: heard-make, path: '${{ runner.temp }}/out', retention-days: 7 }
+      - name: alone
+        shell: bash --noprofile --norc {0}
+        timeout-minutes: 90
+        run: bash packages/plugins/voice/tests/realworld/asr-table/one.sh alone
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with: { name: heard-alone, path: '${{ runner.temp }}/out', retention-days: 7 }
+      - name: chrome
+        shell: bash --noprofile --norc {0}
+        timeout-minutes: 90
+        run: bash packages/plugins/voice/tests/realworld/asr-table/one.sh chrome
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with: { name: heard-chrome, path: '${{ runner.temp }}/out', retention-days: 7 }
+      - name: words
+        shell: bash --noprofile --norc {0}
+        timeout-minutes: 90
+        run: bash packages/plugins/voice/tests/realworld/asr-table/one.sh words
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with: { name: heard-words, path: '${{ runner.temp }}/out', retention-days: 7 }
+      - name: tables
+        shell: bash --noprofile --norc {0}
+        if: always()
+        timeout-minutes: 5
+        run: bash packages/plugins/voice/tests/realworld/asr-table/one.sh tables
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with: { name: heard-tables, path: '${{ runner.temp }}/out', retention-days: 7 }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with: { name: set, path: '${{ runner.temp }}/set', retention-days: 3 }
