@@ -150,6 +150,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   const [queue, setQueue] = useState<readonly QueuedMessage[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [noFerret, setNoFerret] = useState(false);
+  const [deleted, setDeleted] = useState(false);
   useNothingHere(noFerret && view === null && !embedded);
   const refreshControl = useRef<ChatCompanionControl | null>(null);
   /** Bumped to read the question again (a wake-up, or a refresh after a failed read). */
@@ -195,6 +196,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
       },
       onError: setError,
       onNoSuchFerret: () => setNoFerret(true),
+      onDeleted: () => setDeleted(true),
       // A lost carrier is said once by the connection model: the last good view stays, and this says nothing.
       // A device refusal (`4403`) is said out loud (not quiet); the shell wipes what this device held, the outbox stays.
       quiet: isCarrierOutage,
@@ -389,14 +391,17 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     (ferretStatus === 'starting' || ferretStatus === 'running');
   // Its reads wait for the unlock and never fail, so nothing else would say why nothing comes.
   const locked = useLockedDaemons().includes(daemonId) && view === null;
-  const chatState: ChatState = view !== null ? 'connected' : locked ? 'locked' : error !== null ? 'failed' : 'opening';
-  const logError =
-    log.error ??
-    (!log.available
-      ? 'Transcript: conversation sync is unavailable.'
-      : log.status === 'gone' && !starting
-        ? 'Transcript: no replies can be read for this ferret right now. This chat keeps checking by itself; the Console tab shows its screen.'
-        : null);
+  const chatState: ChatState =
+    view !== null || deleted ? 'connected' : locked ? 'locked' : error !== null ? 'failed' : 'opening';
+  // A deleted ferret is over and nothing will bring more of it: the page says that in its own words, and no failure of the log beside it.
+  const logError = deleted
+    ? null
+    : (log.error ??
+      (!log.available
+        ? 'Transcript: conversation sync is unavailable.'
+        : log.status === 'gone' && !starting
+          ? 'Transcript: no replies can be read for this ferret right now. This chat keeps checking by itself; the Console tab shows its screen.'
+          : null));
   const issue =
     error === null && logError === null ? null : `Conversation issue: ${[logError, error].filter(Boolean).join(' · ')}`;
   /**
@@ -405,7 +410,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
    * its own route) and the composer, with the issue line naming what failed. Only the very first read is waited on.
    */
   const unread = useMemo(() => unreadChatSession(ferretId), [ferretId]);
-  const drawn = view ?? (issue === null && log.status === 'loading' ? null : unread);
+  const drawn = view ?? (issue === null && !deleted && log.status === 'loading' ? null : unread);
   // What this chat last read of the ferret's turn, for the toolbar's turn word (`toolbar/turn-panel.tsx`): one reading,
   // the refresh's own, so the word follows every turn change the conversation does and never draws an older read.
   const drawnTurn = drawn?.state.turnState;
@@ -468,7 +473,8 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
                 {...(question === undefined ? {} : { question })}
                 {...(readingPosition === undefined ? {} : { readingPosition })}
                 // The log arrives on its own line, often before the first read of the ferret: until that read answers or fails, nothing failed.
-                opening={view === null && error === null}
+                opening={view === null && error === null && !deleted}
+                deleted={deleted}
                 refreshError={issue}
                 starting={starting}
                 // The machine's sends as the chat draws them: the ledger JOINED with the queue, so a message only the queue holds (a dialog is open,
