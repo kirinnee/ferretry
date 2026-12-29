@@ -34,8 +34,10 @@ import {
   FileText,
   Folder,
   FolderKanban,
+  Layers,
   ListChecks,
   type LucideIcon,
+  Repeat,
   SearchX,
   ShieldAlert,
   Sparkles,
@@ -43,6 +45,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
+import { NavIcon } from '@ferretry/app';
 import { Spinner, useInputModality } from '@ferretry/app/ui';
 import { isTaskMenuLabel } from './composer-autocomplete-providers.ts';
 import {
@@ -51,6 +54,7 @@ import {
   type ComposerAutocompleteController,
   type ComposerAutocompleteKind,
   type ComposerReferenceTierLegendItem,
+  type ComposerTriggerMatch,
 } from './composer-autocomplete.ts';
 
 /**
@@ -71,7 +75,9 @@ export type ComposerAutocompleteSurface = Pick<
   | 'error'
   | 'listboxId'
   | 'accept'
->;
+> &
+  /** The ladder's icons: a surface that cannot change the step draws them and presses nothing. */
+  Partial<Pick<ComposerAutocompleteController, 'setStep'>>;
 
 /** Total by construction: every candidate kind the engine can emit has a mark. */
 const KIND_ICON: Record<ComposerAutocompleteKind, LucideIcon> = {
@@ -83,6 +89,9 @@ const KIND_ICON: Record<ComposerAutocompleteKind, LucideIcon> = {
   task: ListChecks,
   attention: Bell,
   project: FolderKanban,
+  // The icon of a topic and of a loop are the one table's (`REFERENCE_KINDS`: `layers`, `repeat`), drawn as every other row's are.
+  topic: Layers,
+  loop: Repeat,
   // A surface is a live thing in this ferret; the square glyph reads as the pane
   // it lives in, which is what the reader is about to point an agent at.
   surface: SquareTerminal,
@@ -176,6 +185,8 @@ function CandidateRow({
     >
       {candidate.kind === 'agent' ? (
         <span aria-hidden="true" className="fy-ac-dot" data-tone={agentStatusTone(candidate.badge)} />
+      ) : candidate.icon !== undefined ? (
+        <NavIcon className="fy-ac-icon" name={candidate.icon} />
       ) : (
         <Icon aria-hidden="true" className="fy-ac-icon" size={14} />
       )}
@@ -186,57 +197,107 @@ function CandidateRow({
   );
 }
 
+/** What a rung says for a screen reader and as a tooltip: "Topics, 5 times @" (one time for the first). */
+const stepWord = (item: ComposerReferenceTierLegendItem): string =>
+  `${item.label}, ${item.tier} ${item.tier === 1 ? 'time' : 'times'} @`;
+
+/** The marks with no rung, taught as the ladder's tooltip: "~ opens loops on its own". */
+const OWN_MARKS_NOTE = COMPOSER_DIRECT_ONLY_MARKS.map(
+  mark => `${mark.trigger} opens ${mark.label.toLowerCase()} on its own`,
+).join('. ');
+
 /**
- * The `@` ladder, inline in the header: every tier, the one the caret is in marked. It is teaching
- * material rather than navigation — repeating the sigil is what selects a family.
+ * ONE RUNG OF THE LADDER: a real button, the kind's icon over the number of `@` that reaches it. The icon and the number are for the eye
+ * (hidden from a screen reader); the button's own word is what it hears, and what a pointer shows as a tooltip. A press never takes the
+ * caret away from the message box, and a press by keyboard is a click with no pointer; the arrow keys are the list's alone.
  */
-function TierLadder({
-  legend,
-  activeTier,
+function LadderStep({
+  item,
+  active,
+  onStep,
 }: {
-  readonly legend: readonly ComposerReferenceTierLegendItem[] | undefined;
-  readonly activeTier: number | undefined;
+  readonly item: ComposerReferenceTierLegendItem;
+  readonly active: boolean;
+  readonly onStep: (step: number) => void;
 }) {
-  if (legend === undefined) return null;
+  const pointer = useRef<number | null>(null);
+  const word = stepWord(item);
   return (
-    <span className="fy-ac-ladder" title="The ladder: one more @ moves to the next kind. + opens projects on its own.">
-      {legend.map((item, index) => (
-        <span
-          className="fy-ac-tier"
-          data-active={item.trigger.length === activeTier || undefined}
-          data-tier={item.tier}
-          key={item.trigger}
-        >
-          {index === 0 ? null : ' · '}
-          {item.trigger} {item.label.toLowerCase()}
-        </span>
-      ))}
-      {/* Marks with no rung on the ladder are taught here too: they open in every mode and are never reached by repeating @. */}
-      {COMPOSER_DIRECT_ONLY_MARKS.map(mark => (
-        <span className="fy-ac-tier" data-direct-only="" key={mark.trigger}>
-          {' · '}
-          {mark.trigger} {mark.label.toLowerCase()}
-        </span>
-      ))}
-    </span>
+    <button
+      aria-label={word}
+      aria-pressed={active}
+      className="fy-ac-step"
+      data-active={active || undefined}
+      data-step={item.tier}
+      onClick={event => {
+        // A keyboard or assistive click has no pointer id; a pointer's own click is handled on lift.
+        if (event.detail === 0) onStep(item.tier);
+      }}
+      onPointerCancel={() => {
+        pointer.current = null;
+      }}
+      onPointerDown={event => {
+        pointer.current = event.pointerId;
+        event.preventDefault();
+      }}
+      onPointerUp={event => {
+        if (pointer.current === event.pointerId) onStep(item.tier);
+        pointer.current = null;
+      }}
+      title={word}
+      type="button"
+    >
+      <NavIcon className="fy-ac-step-icon" name={item.icon} />
+      <span aria-hidden="true" className="fy-ac-step-n">
+        {item.tier}
+      </span>
+    </button>
   );
 }
 
+/** The `@` ladder as a row of icons at the foot of the menu, the rung being typed marked. A press changes the step and keeps the words. */
+function LadderRow({
+  legend,
+  activeStep,
+  onStep,
+}: {
+  readonly legend: readonly ComposerReferenceTierLegendItem[];
+  readonly activeStep: number | undefined;
+  readonly onStep: (step: number) => void;
+}) {
+  return (
+    <fieldset
+      aria-label="Kinds, by how many @"
+      className="fy-ac-ladder"
+      data-ac-ladder=""
+      title={`One more @ moves to the next kind. ${OWN_MARKS_NOTE}.`}
+    >
+      {legend.map(item => (
+        <LadderStep active={item.tier === activeStep} item={item} key={item.tier} onStep={onStep} />
+      ))}
+    </fieldset>
+  );
+}
+
+/** The rung the open menu is on: the `@` run's count, or the rung of the direct sign that opened it; none for a sign with no rung. */
+const activeRung = (
+  legend: readonly ComposerReferenceTierLegendItem[] | undefined,
+  match: ComposerTriggerMatch | null,
+): number | undefined => {
+  if (legend === undefined || match === null) return undefined;
+  return match.trigger === '@' ? match.referenceTier : legend.find(item => item.direct === match.trigger)?.tier;
+};
+
 /**
- * The footer's one line: the keys, and on the ladder what one more `@` reaches. A touch screen has
- * no arrow keys, Tab or Escape to name, so there it is only the ladder — or nothing at all.
+ * The footer's one line: the keys. What one more `@` reaches is the row of icons above it, so it is not said twice. A touch screen has
+ * no arrow keys, Tab or Escape to name, so there it says nothing.
  */
 export const autocompleteFooterHint = (
-  legend: readonly ComposerReferenceTierLegendItem[] | undefined,
-  activeTier: number | undefined,
   active: ComposerAutocompleteCandidate | undefined,
   touch = false,
 ): string | null => {
-  const next = legend?.find(item => item.tier === (activeTier ?? 0) + 1);
-  const ladder = next === undefined ? null : `type @ again for ${next.label.toLowerCase()}`;
-  if (touch) return ladder;
-  const keys = active === undefined ? '↑↓ choose · esc' : `↵ inserts ${active.replacement} · ⇥ complete · esc`;
-  return ladder === null ? keys : `${keys} · ${ladder}`;
+  if (touch) return null;
+  return active === undefined ? '↑↓ choose · esc' : `↵ inserts ${active.replacement} · ⇥ complete · esc`;
 };
 
 /**
@@ -314,12 +375,8 @@ export function ComposerAutocompletePopover({
       />
     ));
   const ready = status === 'ready' && candidates.length > 0;
-  const footer = autocompleteFooterHint(
-    provider?.legend,
-    match?.referenceTier,
-    ready ? candidates[activeIndex] : undefined,
-    touchAffected,
-  );
+  const rung = activeRung(provider?.legend, match);
+  const footer = autocompleteFooterHint(ready ? candidates[activeIndex] : undefined, touchAffected);
   return (
     <>
       <span aria-atomic="true" aria-live="polite" className="sr-only">
@@ -335,12 +392,8 @@ export function ComposerAutocompletePopover({
         >
           <div className="fy-ac-head">
             <span className="fy-ac-title">{contextLabel ?? provider?.label}</span>
-            {provider?.legend === undefined ? (
-              candidates.length === 0 ? null : (
-                <span className="fy-ac-count">{candidates.length}</span>
-              )
-            ) : (
-              <TierLadder activeTier={match?.referenceTier} legend={provider.legend} />
+            {provider?.legend !== undefined || candidates.length === 0 ? null : (
+              <span className="fy-ac-count">{candidates.length}</span>
             )}
           </div>
           {agentTasks === undefined || !isTaskMenuLabel(contextLabel) ? null : <AgentTasksToggle {...agentTasks} />}
@@ -388,6 +441,9 @@ export function ComposerAutocompletePopover({
             </div>
           )}
           {footer === null ? null : <div className="fy-ac-foot">{footer}</div>}
+          {provider?.legend === undefined || rung === undefined ? null : (
+            <LadderRow activeStep={rung} legend={provider.legend} onStep={step => surface.setStep?.(step)} />
+          )}
         </div>
       ) : null}
     </>
