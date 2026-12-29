@@ -369,3 +369,17 @@ export function browserSpeaker(): SpeakerPort {
     createUtterance: text => new SpeechSynthesisUtterance(text) as unknown as UtteranceLike,
   });
 }
+
+/** The page's one speaker that a tap let in; kept only where there is a voice to let in. */
+let tapped: SpeakerPort | undefined;
+
+/**
+ * Lets this device's own voice begin LATER, by itself: called inside the tap that starts a call, because iOS lets speech start only
+ * from one (`unlock`), and the reply comes long after it. The browser remembers it for the page, whichever speaker says the reply.
+ */
+export function unlockDeviceVoice(): void {
+  const speaker = tapped ?? browserSpeaker();
+  if (!speaker.supported) return;
+  tapped = speaker;
+  speaker.unlock();
+}

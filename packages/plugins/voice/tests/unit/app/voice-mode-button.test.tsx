@@ -6,6 +6,7 @@ import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
 import { forgetVoiceOutput, sharedOutputContext } from '../../../app/lib/stream/media-output.ts';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
 import type { ReadAloudController } from '../../../app/lib/voice-chat/read-aloud.ts';
+import { beginVoiceMode } from '../../../app/components/begin-talk.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 
@@ -105,6 +106,31 @@ describe('the Voice mode button', () => {
     expect(signal?.aborted).toBe(false);
     await interact(() => store.end('ferret-1'));
     expect(signal?.aborted).toBe(true);
+  });
+
+  test('the tap itself lets this device’s own voice begin later, once for the page, before the machine has answered anything', async () => {
+    const said: { text: string; volume: number }[] = [];
+    const had = { synth: globalThis.speechSynthesis, utterance: globalThis.SpeechSynthesisUtterance };
+    Object.assign(globalThis, {
+      speechSynthesis: { getVoices: () => [], speak: (each: { text: string; volume: number }) => void said.push(each) },
+      SpeechSynthesisUtterance: class {
+        volume = 1;
+        constructor(readonly text: string) {}
+      },
+    });
+    try {
+      const store = createVoiceModeStore();
+      // The machine never answers: whatever is said here was said inside the tap (iOS lets speech start nowhere else).
+      const client = { call: () => new Promise<never>(() => undefined) };
+      const createPlayer = (): never => {
+        throw new Error('no audio here');
+      };
+      for (let tap = 0; tap < 2; tap += 1)
+        void beginVoiceMode({ store, ferretId: 'ferret-1', client: client as never, createPlayer });
+      expect(said.map(each => [each.text, each.volume])).toEqual([[' ', 0]]);
+    } finally {
+      Object.assign(globalThis, { speechSynthesis: had.synth, SpeechSynthesisUtterance: had.utterance });
+    }
   });
 
   test('a machine whose speech is ready: one read of its state, then voice mode starts naming the machine', async () => {
