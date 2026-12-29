@@ -189,14 +189,53 @@ describe('the end of a text is its last line, not the place after it', () => {
     Object.defineProperty(find('#box'), 'scrollHeight', { configurable: true, value: 700 });
     words(find('#a'), [112, 128]);
     words(find('#b'), [640, 656]);
-    expect([leadTo(find('#text')), find('#box').scrollTop]).toEqual(['end', 700]);
+    // The last written line stands 24 pixels over the lower edge of the box then.
+    expect([leadTo(find('#text')), find('#box').scrollTop]).toEqual(['end', 656 + 24 - 300]);
     // Its last line is in sight and its first is not: a long text still leads to its end, one that fits to its start.
     Object.defineProperty(find('#box'), 'clientHeight', { configurable: true, value: 290 });
     words(find('#a'), [-300, -284]);
     words(find('#b'), [270, 286]);
-    expect([leadTo(find('#text')), find('#box').scrollTop]).toEqual(['end', 700]);
+    find('#box').scrollTop = 200;
+    expect([leadTo(find('#text')), find('#box').scrollTop]).toEqual(['end', 200 + 286 + 24 - 300]);
     words(find('#a'), [60, 76]);
     expect([leadTo(find('#text')), find('#box').scrollTop]).toEqual(['start', 0]);
+  });
+
+  it('a screen of empty lines after the last written one: the line alone says it, for the mark never stands beside it', () => {
+    draw('<p id="a">one</p><p id="b">two</p>');
+    at(find('#text'), 100, 700);
+    words(find('#a'), [110, 126]);
+    words(find('#b'), [200, 216]);
+    at(find('#mark'), 600, 601);
+    expect(seen(true)).toBe(true);
+    // One pixel less than the 300 there are, with the 48 beside them: the two can stand together, so the mark is asked for.
+    at(find('#mark'), 450, 451);
+    expect(seen(true)).toBe(false);
+    at(find('#mark'), 390, 391);
+    expect(seen(true)).toBe(true);
+    // The text itself is not at its own end.
+    Object.defineProperty(find('#text'), 'clientHeight', { configurable: true, value: 100 });
+    Object.defineProperty(find('#text'), 'scrollHeight', { configurable: true, value: 160 });
+    expect(seen(true)).toBe(false);
+  });
+
+  it('asks once for a piece of words what cuts it off, not for each of its rows', () => {
+    draw('<p id="a">many short rows</p>');
+    at(find('#text'), 100, 390);
+    words(find('#a'), ...Array.from({ length: 200 }, (_, row) => [row, row + 16] as const));
+    const had = globalThis.getComputedStyle;
+    let asked = 0;
+    globalThis.getComputedStyle = (...of) => {
+      asked += 1;
+      return had.apply(globalThis, of);
+    };
+    try {
+      lastLineInSight(find('#text'));
+    } finally {
+      globalThis.getComputedStyle = had;
+    }
+    // The parts around it, once to find the line and once to look at it.
+    expect(asked).toBeLessThan(30);
   });
 
   it('what is written inside a drawing is the drawing: its lower edge counts', () => {
