@@ -27,20 +27,20 @@ export function itemRequestsOf(read: AgendaRound | undefined, acts: Pick<ItemAct
   return { each, bottom: alone ? each[0] : undefined, waits: each.some(one => one.state === 'open') };
 }
 
-/** What he pressed on the item itself: by Request, the version of the item's words at the FIRST press on it; and which of them the machine has taken. */
+/** What he pressed on the item itself: by Request, the version of the item's words at the FIRST press on it; and which of them the machine has taken (`yes`: only if its record says yes). */
 export interface AnsweredHere {
   readonly pressed: ReadonlyMap<string, string>;
-  readonly taken: readonly string[];
+  readonly taken: ReadonlyMap<string, 'yes' | undefined>;
 }
-export const NOTHING_HERE: AnsweredHere = { pressed: new Map(), taken: [] };
+export const NOTHING_HERE: AnsweredHere = { pressed: new Map(), taken: new Map() };
 
 /** The answer to a press can take seconds and the words can change meanwhile, so the press is what is noted; a second press on the same one moves nothing. */
 export const pressedHere = (before: AnsweredHere, etag: string, request: string): AnsweredHere =>
   before.pressed.has(request) ? before : { ...before, pressed: new Map([...before.pressed, [request, etag]]) };
 
-export const answeredHere = (before: AnsweredHere, request: string): AnsweredHere => ({
+export const answeredHere = (before: AnsweredHere, request: string, only?: 'yes'): AnsweredHere => ({
   ...before,
-  taken: [...before.taken, request],
+  taken: new Map([...before.taken, [request, only]]),
 });
 
 /**
@@ -54,7 +54,10 @@ export const readWithRequest = (
 ): boolean => {
   if (read === undefined || waits || each.length === 0) return false;
   const mine = (one: ShownRequest): boolean =>
-    here.taken.includes(one.id) && here.pressed.get(one.id) === read.etag && requestEndedByPerson(one);
+    here.taken.has(one.id) &&
+    here.pressed.get(one.id) === read.etag &&
+    requestEndedByPerson(one) &&
+    (here.taken.get(one.id) === undefined || one.ended?.said === here.taken.get(one.id));
   const last = each.reduce((latest, one) => ((one.ended?.at ?? '') > latest ? (one.ended?.at ?? '') : latest), '');
   return each.every(one => one.ended?.at !== last || mine(one));
 };

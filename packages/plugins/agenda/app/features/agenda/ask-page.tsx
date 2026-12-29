@@ -630,7 +630,8 @@ export function AskPage({
   const requestPressed = (request: string): void => {
     if (round.kind === 'ready') setPressedOn(before => pressedHere(before, round.round.etag, request));
   };
-  const requestAnswered = (request: string): void => setPressedOn(before => answeredHere(before, request));
+  const requestAnswered = (request: string, only?: 'yes'): void =>
+    setPressedOn(before => answeredHere(before, request, only));
   /** The last Request is over: Got it comes to the place where its buttons were, and takes no press of the same double tap. */
   const gotItLive = useLiveAfter(requests.waits ? undefined : id, STOOD_STILL.ms);
   /** The place the pages of a design offer for the answers at their foot; `null` while they offer none. */
