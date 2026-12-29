@@ -65,6 +65,11 @@ export interface HarnessQueueOptions {
    * name the app reads the send back by. One outside the protocol's grammar (`[\w-]{1,128}`) is not used; a fresh id is.
    */
   readonly sendId?: string;
+  /**
+   * Press Enter, not the harness's send-now chord: the message goes to the harness's OWN queue and is read when its turn
+   * ends (or, for Claude Code, at its next step). For a message from one who may not cut the ferret (`send-half.ts`).
+   */
+  readonly plain?: true;
 }
 
 /** How an interrupt is asked: `refuseOverPrompt` presses nothing at a pane showing a blocking prompt (see `RunnerStop`). */
@@ -199,6 +204,8 @@ export interface FerretHarness {
    * when the pane cannot be read: that proves nothing either way.
    */
   heldAt?(text: string): Promise<Result<RunnerHeldAt | undefined, HarnessRefusal>>;
+  /** Additive (send path): the runner held this send and let it go unsent as the agent ended (its `neverSent`). Every doubt is `false`. */
+  neverSent?(sendId: string): Promise<boolean>;
   /**
    * Additive (send path): erases `text` from the composer only when it holds exactly that (the runner's `clearComposer`).
    * Not wrapped in a second act here, for the reason `deliver` is not. Answers as `deliver` does for a refusal.

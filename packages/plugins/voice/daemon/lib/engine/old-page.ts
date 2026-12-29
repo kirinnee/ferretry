@@ -4,23 +4,31 @@
  * a field it does not know, and Talk then says the machine cannot be reached until the page is reloaded. A page that wants the new
  * fields says so (`?detail=1` on every request that answers with a view: read, install, cancel, remove); any other caller gets the
  * answer in exactly the shape it always had. A page that asks of a daemon that does not know the flag simply gets no new field.
- * `stopWords` came later than those and has a flag of its own, because the pages in between already ask for `detail`.
+ * `stopWords`, `waiting` and `tooSlow` came later than those and have flags of their own, because the pages in between already ask for `detail`.
  */
 import type { CallContext } from '@ferretry/kernel/contract';
 import type { ReplyVoiceView, VoiceEngineView, VoiceFailure, VoiceRuntime } from '../../../contract/index.ts';
-import { VOICE_DETAIL_QUERY, VOICE_STOP_WORDS_QUERY } from '../../../contract/index.ts';
+import {
+  VOICE_DETAIL_QUERY,
+  VOICE_PACE_QUERY,
+  VOICE_STOP_WORDS_QUERY,
+  VOICE_WAITING_QUERY,
+} from '../../../contract/index.ts';
 
 /** Whether the caller asked for the fields an older page does not know. */
-const wantsDetail = (call: CallContext): boolean => call.request.query.get(VOICE_DETAIL_QUERY)?.[0] === '1';
+const asksFor = (call: CallContext, field: string): boolean => call.request.query.get(field)?.[0] === '1';
+const wantsDetail = (call: CallContext): boolean => asksFor(call, VOICE_DETAIL_QUERY);
 
 const plainRuntime = ({ detail: _detail, ...rest }: VoiceRuntime): Omit<VoiceRuntime, 'detail'> => rest;
 const plainFailure = ({ detail: _detail, ...rest }: VoiceFailure): Omit<VoiceFailure, 'detail'> => rest;
 
 /** The engine view as it was before the fields the caller did not ask for: nothing in it an older page's strict schema does not know. */
-export function engineAnswer({ stopWords, ...view }: VoiceEngineView, call: CallContext): VoiceEngineView {
-  const known = detailAnswer(view, call);
-  const asked = call.request.query.get(VOICE_STOP_WORDS_QUERY)?.[0] === '1';
-  return stopWords !== undefined && asked ? { ...known, stopWords } : known;
+export function engineAnswer({ stopWords, waiting, ...view }: VoiceEngineView, call: CallContext): VoiceEngineView {
+  return {
+    ...detailAnswer(view, call),
+    ...(stopWords !== undefined && asksFor(call, VOICE_STOP_WORDS_QUERY) ? { stopWords } : {}),
+    ...(waiting === true && asksFor(call, VOICE_WAITING_QUERY) ? { waiting } : {}),
+  };
 }
 
 function detailAnswer(view: VoiceEngineView, call: CallContext): VoiceEngineView {
@@ -36,8 +44,16 @@ function detailAnswer(view: VoiceEngineView, call: CallContext): VoiceEngineView
   };
 }
 
-/** The reply voice view as it was before `detail`. */
-export function replyAnswer(view: ReplyVoiceView, call: CallContext): ReplyVoiceView {
+/** The reply voice view as it was before the fields the caller did not ask for. */
+export function replyAnswer({ tooSlow, waiting, ...view }: ReplyVoiceView, call: CallContext): ReplyVoiceView {
+  return {
+    ...replyDetailAnswer(view, call),
+    ...(tooSlow !== undefined && asksFor(call, VOICE_PACE_QUERY) ? { tooSlow } : {}),
+    ...(waiting === true && asksFor(call, VOICE_WAITING_QUERY) ? { waiting } : {}),
+  };
+}
+
+function replyDetailAnswer(view: ReplyVoiceView, call: CallContext): ReplyVoiceView {
   if (wantsDetail(call)) return view;
   const { runtime, failure, keepsUpTo: _keepsUpTo, ...rest } = view;
   return {

@@ -81,12 +81,11 @@ Voice › **Voice mode** installs, shows the state, removes (it asks first, as t
   and the stream's is `daemon/lib/stream/keyword-spotter.ts`. It needs the native sherpa-onnx library (the same addon the speaker program uses), so a
   machine on the WebAssembly engine has no spotter. **The model** (the k2-fsa `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01`: int8 encoder and joiner,
   fp32 decoder, vocabulary and its sample keyword file, 6,038,918 bytes in all, each pinned by size and SHA-256 in `KWS_FILES`) lives in
-  `state/voice/models/kws-zipformer-gigaspeech-3.3m/`, apart from the speech files, is fetched from ModelScope (by commit; it sends the larger files on to `cdn-lfs-cn-1.modelscope.cn`, the one other host allowed, over https only) in the background right
+  `state/voice/models/kws-zipformer-gigaspeech-3.3m/`, apart from the speech files, is fetched from one release of the project's own litert-torch repository on GitHub (`github.com`, answered by `release-assets.githubusercontent.com`, both already declared for the Install, over https only; a step to any other host is refused) in the background right
   after a speech Install, or at the first use on a machine that has the native library and not the files, and is re-proved against its pins at every
   load. **The hit rule**: every hit needs the uplink LOUD (RMS ≥ 0.05, read from the keyword's own units and no later audio) where the keyword began (the reply's own echo, after the page's canceller, is far quieter than a voice), and is dropped when the reply's own audio said the word within the echo window (3454's rule, on the daemon as well as on the page, which still decides every cut). A hit that passes lies inside an open or finishing turn that began over the reply (the keyword inside that turn's own audio): it is that turn's interim words at once, and its final words ONLY when the recogniser wrote no message (nothing, punctuation, a backchannel or a fragment) — a person's words are NEVER replaced. With no turn open it is a bare-stop turn of its own. **Never worse than today**: `voice.yaml` › `keywordSpotter` (default `true`) turns it off, and with it
   off, the model missing, the library absent or the thread failing to load, no port is opened and the stream is byte-for-byte today's. **A model that is missing is said**: Settings › Voice names it beside the speech engine (not here yet, downloading, or why its download did not end: no answer, no room on the disk, or a source that has moved, which only an update cures) with Download or Try again where a press can help (`POST /v1/voice/engine/stop-words`), and the log says once at each start how it stands (`voice.keywords.status`).
-  **Licence and credit** (the notice is `KWS_NOTICE` in `lib/engine/catalog.ts`): the weights are Apache-2.0 (the model’s page, https://www.modelscope.cn/models/pkufool/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01;
-  source https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models), which an AGPL-3.0-only product may redistribute with attribution. They were
+  **Licence and credit** (the notice is `KWS_NOTICE` in `lib/engine/catalog.ts`): the weights are Apache-2.0 (source https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models; the same files, fetched by Ferretry from https://github.com/kirinnee/litert-torch/releases/tag/sherpa-kws-zipformer-gigaspeech-3.3m-v1), which an AGPL-3.0-only product may redistribute with attribution. They were
   trained on GigaSpeech XL, whose AUDIO is gated to "non-commercial research and educational purposes" (https://huggingface.co/datasets/speechcolab/gigaspeech);
   whether a data term reaches trained weights is unsettled. **The owner ruled the licence fine for Ferretry as it is (2026-12-16); revisit if it is ever sold.**
   **Declared residual**: the spotter's native code runs in the shared voice host beside Opus, so a native abort there ends the host and the Opus channel with it (no isolated worker is built); a feed the host refuses is logged and, after three in a row, ends that stream's spotter.
@@ -102,10 +101,10 @@ Voice › **Voice mode** installs, shows the state, removes (it asks first, as t
   at +10, 0, 2 and 0 at 0; the one run with 9 gaps, 1.4 s in all, did not come back), but where they are NOT (limits off, no user manager, a bare `fy start` whose `systemd-run` fails,
   macOS) a host at +10 against ferret threads at 0 gets about one part in nine of a core beside each busy thread: the reply made 5 seconds of work for
   one second of speech and nothing reached the phone in 240 s (3 runs of 3); with the host level with the ferrets (nice 0) the same computer made 0.82 s of work per second of speech, first sound 2.0 s and gaps of 44 to 89 ms (3 runs of 3). **macOS keeps what it had** (the host lowers itself to +10 at its start): a priority
-  belongs to the process there, one lane cannot be lowered alone, and its own cure waits for a real Mac run. The voice slice
-  `<product>_voice.slice` at weight 200 stays unbuilt: placing the host in it needs `systemd-run` (a kernel `SpawnOptions.slice` or the Terminals
-  cgroup code), which the voice plugin may not spawn (`permissions.spawn: ['$daemon']`): **declared, waits for component-map P-3**
-  (`limits.yaml` components + kernel `SpawnOptions.slice`, another lane). Until then the slice's CPU weight and memory ceiling do not apply to the host.
+  belongs to the process there, one lane cannot be lowered alone, and its own cure waits for a real Mac run. **The slice.** On Linux with a user manager the
+  host starts in `<product>_fleet-voice.slice`, inside the ferrets' budget: a hard memory edge, no swap, a processor cap that is never below the
+  threads hearing uses, and a weight above every ferret's ([ferret-limits.md](../ferret-limits.md#voice)). Terminals makes the slice ready before each
+  start and the kernel starts the child in it; a host whose place is refused does not start, and what waited on it is told the sentence.
 - **Threads that rest (measured 2026-12-28).** onnxruntime's helper threads wait for work by spinning, and Parakeet has three sessions with helpers of
   their own: while a person spoke, hearing kept most of a 4-processor computer busy between its decodes. sherpa-onnx takes session settings only from a file it is
   named (`provider` = `cpu:<path>`), so the speech and the reply worker write `engine-settings` beside the library at every load
@@ -145,13 +144,17 @@ Voice › **Voice mode** installs, shows the state, removes (it asks first, as t
 - **Memory.** The models load on the first call and the engine's worker ends **one minute after a voice call and ten after anything else** (a dictation, a test in Settings), which
   returns its memory. **After a call it is one minute** (`daemon/lib/engine/stay.ts`, one rule for hearing, the reply voice, the speaker lock and the stop words, which hold 1.5 to 2 GB
   together): it begins when the LAST call on any device ends, a call opened inside it keeps all of them, a dictation keeps hearing, and what a call was still loading when
-  it ended leaves too. A call opened later loads again while it opens (about 1.3 s). There is **no free-memory check**: a load is not refused for a guess about `os.freemem()` (which ignored a cgroup
-  `MemoryMax` anyway). The host is the limit: if loading runs the machine out of memory, the system ends the HOST before a ferret and before the daemon
+  it ended leaves too. A call opened later loads again while it opens (about 1.3 s). **Before a load the daemon asks for room** (`daemon/lib/room/room-keeper.ts`, the rule is
+  [ferret-limits.md § Voice](../ferret-limits.md#voice)), never by a guess about `os.freemem()`, which ignored a cgroup
+  `MemoryMax`. If loading runs out of memory all the same, the system ends the HOST before a ferret and before the daemon
   ([Who is ended first](../ferret-limits.md#who-is-ended-first); the daemon's unit says `OOMPolicy=continue`, else systemd would stop the daemon with it), the
   engines say so in a sentence, and the next use starts a new host. The daemon holds **no model**: a WebAssembly load tells the worker each file's path and pin, and
   the worker reads and hashes it itself; an install streams each download to the bulk lane in 64 KiB chunks (a window of 32 unanswered
-  chunks), so the daemon's memory does not move for a 700 MB file (measured: below). One exception, declared: Google's library is taken
-  out of its wheel in the daemon's memory at Install (a 40 MB download, a library of up to 128 MB), once.
+  chunks). **A chunk's memory is given back as soon as the host has answered every part of it**, not when the garbage collector comes: the
+  collector waits the longer the more a program holds, so a daemon that held 530 MiB grew by 354 MiB during a 600 MiB download and kept that for
+  many seconds after its last byte; given back at once it grows by about 40 (`tests/realworld/download-memory/measure.ts`, by hand). A chunk that
+  shares its buffer with another one, or that was not answered, is left to the collector. Google's library goes the same way: it is unpacked out of
+  its wheel while the wheel arrives, and gets its name only when both the wheel and the library are their pins.
 - **Measured (V-1, a loaded 32-core box, `tests/perf/daemon/voice-host-bulk.test.ts`).** While the real host hashes a 700 MB file and writes a 256 MB download, this
   process's loop lag **max is 14–45 ms** and its **longest blocked tick 20–50 ms** (the gate is the max and the longest tick, not p99, because
   one long stall is a single sample that p99 hides), its RSS moves **−2…+41 MB**, and a real-time call on another engine of the same host is

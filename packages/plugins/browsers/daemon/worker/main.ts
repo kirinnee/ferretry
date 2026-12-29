@@ -1309,10 +1309,7 @@ async function act(request: Request): Promise<Record<string, unknown>> {
             : {}),
           ...(params.boxes === true ? { boxes: true } : {}),
         },
-        async text => {
-          await capture.inspect([page]);
-          return capture.masks(page).text(text);
-        },
+        async text => await capture.read(page, text),
       );
       return await acted(page, { text: read });
     }
@@ -1353,10 +1350,7 @@ async function act(request: Request): Promise<Record<string, unknown>> {
             : {}),
         },
         () => crypto.randomUUID(),
-        async text => {
-          await capture.inspect([page]);
-          return capture.masks(page).text(text);
-        },
+        async text => await capture.answered(page, text),
       );
       return await acted(page, { text: ran.text, ...(ran.origin === undefined ? {} : { scriptOrigin: ran.origin }) });
     }

@@ -21,9 +21,6 @@ import { RequestHeader } from './request-header.tsx';
 
 type KindClient = AccountsClient & Partial<Pick<PluginClient, 'subscribe'>>;
 
-/** A ferret waits on it, like a grant: after a code, before a suggestion. */
-const CHANGE_RANK = 0.5;
-
 /** The kind over one machine's client; `askPasskey` is the shell's prompt for the yes, absent where nothing can ask. */
 export function passwordChangeKind(client: KindClient, askPasskey?: () => Promise<boolean>): RequestKind {
   return {
@@ -43,7 +40,6 @@ export function passwordChangeKind(client: KindClient, askPasskey?: () => Promis
           // The account's name, the site and two buttons: the daemon sends no password with it, old or new.
           anywhere: true,
           pending: true,
-          rank: CHANGE_RANK,
           raisedAt: card.raisedAt,
           title: CHANGE_REQUEST_TITLE,
           leaveAfterMs: ANSWERED_STAYS_MS,

@@ -457,6 +457,11 @@ export interface Permissions extends PublicDoorPermission {
    * matches a name; `'*'` or any pattern names no program, for a core piece too. Absent: every detached start is refused.
    */
   readonly detached?: readonly string[];
+  /**
+   * The slices of its own below the ferrets' one that `kernel.spawn.start` may start a child in (`SpawnOptions.slice`), by their last
+   * word (Voice: `voice`, for `<product>_fleet-voice.slice`). Never a ferret's. Absent: every such start is refused.
+   */
+  readonly slices?: readonly string[];
   /** It reads the running build's facts and launches the self-update through `kernel.updateHost` (Updates). */
   readonly updateHost?: true;
   readonly publicWeb?: true;

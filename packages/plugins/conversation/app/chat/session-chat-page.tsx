@@ -113,6 +113,7 @@ import { McpAppMountScope } from '../render/mcp-app-mount.tsx';
 import { useMcpAppScope } from './mcp-app-scope.ts';
 import { AboutAskChip } from './about-ask-chip.tsx';
 import { EndedUnderAsk, type FerretRest } from './ended-under-ask.tsx';
+import { NotSentNotice } from './not-sent-notice.tsx';
 import { NotStartedNotice } from './not-started-notice.tsx';
 import { DockWorkPlace } from './dock-work-place.tsx';
 import { plainUnderAsk } from './plain-under-ask.ts';
@@ -642,7 +643,17 @@ export function SessionChatPage({
         </p>
       ) : null}
       {session.notStarted === undefined || session.movedTo !== undefined ? null : (
-        <NotStartedNotice {...session.notStarted} canResume={canControl} client={client} ferret={ferretId} />
+        <NotStartedNotice why={session.notStarted.why} />
+      )}
+      {deleted || isUnread(session) || session.movedTo !== undefined || askId !== undefined ? null : (
+        <NotSentNotice
+          canControl={canControl}
+          client={client}
+          daemon={daemonId}
+          ferret={ferretId}
+          helper={session.helper === true}
+          moves={`${session.state.status} ${session.state.turnState ?? ''}`}
+        />
       )}
     </>
   );

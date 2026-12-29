@@ -237,9 +237,9 @@ describe('what a refused message says, and who is told', () => {
         'if the owner stopped it, only the owner can start it). Otherwise ask the owner.',
     );
   });
-  test("a person's queued message is told to send it again or resume the ferret", () => {
+  test("a person's queued message is told of the button under it, and no command", () => {
     expect(stoppedRefusal({ sendId: 's', queued: true }, 'session-1', 'fy')).toBe(
-      `${FACT}. To start it, send your message again, or run: fy resume session-1.`,
+      `${FACT}. Press Send again under it in the chat: that starts the ferret.`,
     );
   });
   test('a quiet caller, the Warden and a notice get the plain fact, with no remedy to act on', () => {

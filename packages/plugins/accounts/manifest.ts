@@ -476,6 +476,23 @@ export default definePlugin({
         audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
+      route('GET /v1/accounts/sign-in-ways', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('DELETE /v1/accounts/sign-in-ways', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'forgets the steps of one address; forgetting it again changes nothing',
+      }),
       route('DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity', {
         minimum: 'operator',
         caller: 'person',
@@ -1283,6 +1300,17 @@ export default definePlugin({
       verb('account hint', {
         summary: 'what a ferret is told about signing in to a site: label, method, domains, username; never a value',
         args: [{ name: 'site', help: 'the website the sign-in is for' }],
+        options: [{ flag: '--json', help: 'print the protocol document instead' }],
+      }),
+      verb('account ways ls', {
+        default: true,
+        summary: 'the sites Ferretry knows the steps of, the one that worked last first; never a name or a password',
+        args: [],
+        options: [{ flag: '--json', help: 'print the protocol document instead' }],
+      }),
+      verb('account ways forget', {
+        summary: 'forget the steps of ONE exact address (https://example.com); no account is touched',
+        args: [{ name: 'address', help: 'the exact start address, scheme and host, nothing after it' }],
         options: [{ flag: '--json', help: 'print the protocol document instead' }],
       }),
       verb('account default set', {

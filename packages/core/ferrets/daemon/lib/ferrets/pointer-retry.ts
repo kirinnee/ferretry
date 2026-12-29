@@ -32,7 +32,7 @@ function mayTypeAgain(error: unknown): boolean {
 export async function typePointer(
   runner: Pick<Runner, 'deliver' | 'alive'>,
   handle: RunnerHandle,
-  pointer: Pick<RunnerDelivery, 'text' | 'starting'>,
+  pointer: Pick<RunnerDelivery, 'text' | 'starting' | 'beforeWrite'>,
   still: () => boolean,
   pause: (ms: number) => Promise<void>,
   ferret?: FerretId,

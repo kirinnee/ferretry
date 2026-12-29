@@ -68,13 +68,13 @@ describe('the place an address names', () => {
 describe('A Request is not an agenda item', () => {
   it('is left out of every open read of the items, and has a read of its own; one that is over stands in Done', () => {
     for (const query of [OPEN_QUERY, TOPICS_QUERY]) expect(query.requests).toBe('none');
-    expect(REQUESTS_QUERY.requests).toBe('only');
+    expect([REQUESTS_QUERY.requests, REQUESTS_QUERY.sort]).toEqual(['only', 'at']);
     expect(CLOSED_QUERY.requests).toBeUndefined();
     const over = [row(1, { state: 'answered', request: 'own', requestKey: 'a' })];
     expect(ids(doneOf(over))).toEqual(['A1']);
   });
 
-  it('is what the machine marked, each once: the ones that wait most urgent first and then the oldest, the parked ones by when they come back', () => {
+  it('is what the machine marked, each once: the ones that wait as one queue, the oldest first whatever their urgency, the parked ones by when they come back', () => {
     const at = (hour: number) => `2026-12-09T${String(hour)}:00:00.000Z`;
     const own = { request: 'own' } as const;
     const rows = [
@@ -87,7 +87,7 @@ describe('A Request is not an agenda item', () => {
       row(8, { ...own, state: 'answered' }),
       row(9, { type: 'permission', urgency: 3 }),
     ];
-    expect(ids(requestsOf(rows))).toEqual(['A3', 'A2', 'A1']);
+    expect(ids(requestsOf(rows))).toEqual(['A2', 'A1', 'A3']);
     expect(ids(parkedRequestsOf(rows))).toEqual(['A6', 'A5']);
   });
 

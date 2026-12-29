@@ -17,6 +17,7 @@ const DAY_MS = 86_400_000;
 const ONE_LOOK_MS = 6_000;
 const WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 const AFTER_THE_STOP = 'after-the-stop';
+const CALLED_OFF = 'called-off';
 
 /** A model that only counts: how often each word is in the conversation it was shown, over every run of the harness. */
 class CountingModel extends ScriptedModel {
@@ -60,6 +61,11 @@ class CountingModel extends ScriptedModel {
 
   heard(word: string): boolean {
     return [...this.#heard].some(text => text.includes(word));
+  }
+
+  /** Every message that holds the word, whole: what the ferret read. */
+  holding(word: string): readonly string[] {
+    return this.#runs.flatMap(run => run.shown).filter(text => text.includes(word));
   }
 
   /** How often the word itself reached the model: two copies inside one message are two. */
@@ -109,10 +115,10 @@ export function eachMessageRows({
     let harness: ScriptedHarness;
     let world: OverWorld;
     let ferret = '';
-    let sent = 0;
+    /** The id of every message that was taken. */
+    const sent = new Set<string>();
 
-    const send = async (word: string): Promise<void> => {
-      const sendId = `${name}-${word}`;
+    const send = async (word: string, sendId = `${name}-${word}`): Promise<void> => {
       const answer = await world.daemon.call(
         'POST',
         `/v1/ferrets/${ferret}/send`,
@@ -120,7 +126,7 @@ export function eachMessageRows({
         sendId,
       );
       expect([200, 202], `${word}: ${answer.text}`).toContain(answer.status);
-      sent += 1;
+      sent.add(sendId);
     };
     const why = (): string => world.daemon.logs().slice(-3_000);
     const arrived = async (words: readonly string[]): Promise<void> => {
@@ -144,8 +150,8 @@ export function eachMessageRows({
         sendId: string;
         fate: string;
       }[];
-      const mine = rows.filter(row => row.sendId.startsWith(`${name}-`));
-      expect(mine).toHaveLength(sent);
+      const mine = rows.filter(row => sent.has(row.sendId) || row.sendId.startsWith(`${name}-`));
+      expect(mine).toHaveLength(sent.size);
       open = mine.filter(row => row.fate !== 'delivered');
       return open.length;
     };
@@ -217,6 +223,44 @@ export function eachMessageRows({
       await eachOnce([AFTER_THE_STOP]);
     });
 
+    it('a message that a stop called off, twice over, and that is sent again each time arrives once and with nothing but its own words', async () => {
+      const state = async () => (await world.daemon.call('GET', `/v1/ferrets/${ferret}`)).json?.state;
+      const stop = async () => await world.daemon.call('POST', `/v1/ferrets/${ferret}/stop`, {});
+      await stop();
+      await eventually('stopped', async () => (await state()) === 'stopped', why);
+      // The message, then "Send again" under the id the page works out from the first (`queue/not-sent.ts`). Each starts the ferret and waits
+      // for the first screen; each time the stop comes before its first key.
+      for (const sendId of [`off-${name}`, `off-${name}-again-1`]) {
+        const pressed = world.daemon.call(
+          'POST',
+          `/v1/ferrets/${ferret}/send`,
+          { message: `Note ${CALLED_OFF}.`, sendId },
+          sendId,
+        );
+        let answered = 'the send has not answered';
+        void pressed.then(answer => (answered = `the send answered ${String(answer.status)}: ${answer.text}`));
+        await eventually(
+          'it is starting',
+          async () => (await state()) !== 'stopped',
+          () => `${answered}\n${why()}`,
+        );
+        await stop();
+        const refused = await pressed;
+        expect(refused.status, refused.text).toBeGreaterThanOrEqual(400);
+        expect(refused.text).toContain('nothing was typed; send it again');
+        await eventually('stopped again', async () => (await state()) === 'stopped', why);
+        expect(model.heard(`Note ${CALLED_OFF}.`)).toBe(false);
+      }
+
+      await send(CALLED_OFF, `off-${name}-again-2`);
+      await arrived([CALLED_OFF]);
+      await idle();
+      await eachOnce([CALLED_OFF]);
+      const read = model.holding(`Note ${CALLED_OFF}.`);
+      expect(read).toHaveLength(1);
+      expect(read[0]?.match(/Note [\w-]+\./gu)).toEqual([`Note ${CALLED_OFF}.`]);
+    });
+
     it('an archived ferret is deleted by `fy purge`, which says what stays; a live one is untouched', async () => {
       const kept = await world.ferret('LEAD-2', 'stay');
       // Heard first: a second ferret's words must not hide what reached the one before it.
@@ -235,10 +279,16 @@ export function eachMessageRows({
         240_000,
       );
       // The restart above looked at every message again: none was typed a second time.
-      countedOnce([...WORDS, AFTER_THE_STOP]);
+      countedOnce([...WORDS, AFTER_THE_STOP, CALLED_OFF]);
       const dry = await world.fy('purge', '--kind', 'ferret').done(30_000);
       expect(dry.out).toContain("What was said stays on this computer in the agent's own files.");
-      const purged = await world.fy('purge', '--kind', 'ferret', '--yes').done(60_000);
+      const purge = async () => await world.fy('purge', '--kind', 'ferret', '--yes').done(60_000);
+      let purged = await purge();
+      // On a busy machine it stands back for the live ferrets and says so itself: it is run again, as it asks.
+      for (let again = 0; again < 5 && purged.out.includes('More are still due: run'); again += 1) {
+        expect(purged.out, purged.err).toContain('Deleted 0 ferret items.');
+        purged = await purge();
+      }
       expect(purged.out, purged.err).toContain('Deleted 1 ferret item.');
       expect(purged.out).toContain("What was said stays on this computer in the agent's own files.");
       expect([404, 410]).toContain((await world.daemon.call('GET', `/v1/ferrets/${ferret}`)).status);

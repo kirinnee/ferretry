@@ -45,6 +45,11 @@ interface Script {
   setAnswer?: 'echo' | 'empty' | 'other' | 'error';
   /** Milliseconds the agent takes to answer `session/set_config_option`. */
   setDelayMs?: number;
+  /**
+   * How Ferretry's own agent closes: `session/close` first answers the running prompt `cancelled`, then lives on for this many ms (still
+   * logging whatever it is sent, a prompt too) before it answers the close and exits. Absent: it answers the close and exits at once.
+   */
+  closeLiveMs?: number;
   prompts: Record<string, unknown>[][];
 }
 const script = JSON.parse(readFileSync(join(process.cwd(), 'script.json'), 'utf8')) as Script;
@@ -229,8 +234,15 @@ function handle(message: {
       cancel();
       break;
     case 'session/close':
-      send({ id, result: {} });
-      process.exit(0);
+      if (script.closeLiveMs === undefined) {
+        send({ id, result: {} });
+        process.exit(0);
+      }
+      cancel();
+      setTimeout(() => {
+        send({ id, result: {} });
+        process.exit(0);
+      }, script.closeLiveMs);
       break;
     case '_ferretry/echo':
       send({ id, result: { echo: params } });

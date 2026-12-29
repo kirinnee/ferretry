@@ -45,7 +45,12 @@ function SpeakerLockRow() {
   );
 }
 
-function SpeakerLockPanel({ ferretId, stream, store }: PanelSlotProps & { readonly store: VoiceModeStore }) {
+function SpeakerLockPanel({
+  ferretId,
+  stream,
+  store,
+  deviceReads = false,
+}: PanelSlotProps & { readonly store: VoiceModeStore }) {
   const [speaker, setSpeaker] = useState<SpeakerSnapshot | undefined>(undefined);
   /** The question ids answered on THIS stream (the machine counts its questions up from 0 on each stream). */
   const [answered, setAnswered] = useState<ReadonlySet<number>>(new Set());
@@ -66,7 +71,7 @@ function SpeakerLockPanel({ ferretId, stream, store }: PanelSlotProps & { readon
   const phoneVoice = useRef(false);
   // The phone's own voice reads when the person chose it, or when the machine has no reply voice (never asked, or `absent`).
   phoneVoice.current =
-    !replyMuted && (settings.replyOnPhone || reply.current === undefined || reply.current === 'absent');
+    !replyMuted && (settings.replyOnPhone || deviceReads || reply.current === undefined || reply.current === 'absent');
 
   useEffect(() => {
     setSpeaker(undefined);
@@ -183,7 +188,7 @@ export function registerSpeakerLock(store: VoiceModeStore): () => void {
   const offPanel = voiceModeSlots.banner.register(
     'speaker-lock',
     props => <SpeakerLockPanel {...props} store={store} />,
-    120,
+    90, // before the other lines of the panel: it lies over what stands before it
   );
   return () => {
     offRow();

@@ -19,7 +19,8 @@ const UNSTORED_SEND_COPY =
 /** How a send ended. `ok` is the machine's word (or this device keeping it for later); otherwise `cause` is why not. */
 export type SendEnd =
   | { readonly ok: true; readonly requestId?: string; readonly sendId?: string; readonly disposition?: string }
-  | { readonly ok: false; readonly cause: unknown };
+  /** `kept`: the chat keeps the message as one that was never sent, so its words stand there and are not given back to the box. */
+  | { readonly ok: false; readonly cause: unknown; readonly kept?: true };
 
 export interface SendStart {
   /** The caller's own id (a durable dedup key: the same id is the same message, now and after a reload); the outbox mints one when absent. */
@@ -101,8 +102,9 @@ export const startSend = (
   const end = result.then(
     async ({ outcome, stored }): Promise<SendEnd> => {
       if (outcome.kind === 'refused') {
+        const kept = (await api?.keptNotSent?.(ferretId, entry.id).catch(() => false)) === true;
         await outbox.cancel(entry.id);
-        return { ok: false, cause: outcome.error };
+        return { ok: false, cause: outcome.error, ...(kept ? { kept: true as const } : {}) };
       }
       // Waiting for the connection, and this device could not store it: it would live only in this tab. Emptying the
       // draft — on every device, since it is shared — would leave the words nowhere that survives the tab, so the

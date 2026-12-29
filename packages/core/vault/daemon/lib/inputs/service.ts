@@ -2168,7 +2168,8 @@ export class InputRequestService {
         });
         throw new InputRequestError(
           'unavailable',
-          `Ferretry could not confirm the value was typed cleanly, so it stopped and will not type it again; check the ${surfaceWord(request.target.kind)}`,
+          `The ${surfaceWord(request.target.kind)} may not have taken it, and Ferretry will not type it again by itself. Look at it before you send it again.`,
+          INPUT_ERROR_CODES.arrivalUnknown,
         );
       }
       if (outcome === 'target_changed' && grant !== undefined && !grant.held()) {

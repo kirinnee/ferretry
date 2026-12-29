@@ -10,6 +10,7 @@ import { clipAtWord, clipText, MAX_ITEM_TAB_BODY } from '@ferretry/core-asks/con
 import { everySignSeen } from '@ferretry/std';
 import { quotedWhole, wholeName } from './whole-words.ts';
 import {
+  addedIn,
   type ApprovalReason,
   asWritten,
   longerThanAny,
@@ -235,6 +236,12 @@ const begunLine = (pulls: PlanItemInput['pulls'] = []): readonly string[] => {
   return [`Work on it has begun already and is not merged: ${links.join(', ')}${more}.`];
 };
 
+/** What other plugins added to the plan, one line each, but for its decisions: those are read under "Before you say yes". */
+const addedLines = (markdown: string): readonly string[] => {
+  const lines = addedIn(markdown).filter(line => line.decision !== true);
+  return lines.length === 0 ? [] : [lines.map(line => asWritten(line.text)).join('\n\n')];
+};
+
 export const planItemWords = (input: PlanItemInput): PlanItemWords => {
   const name = wholeName(input.name, NAME_ROOM);
   const tabs = planTabs(input.markdown);
@@ -252,6 +259,7 @@ export const planItemWords = (input: PlanItemInput): PlanItemWords => {
       ...(input.fits === undefined ? [] : [asWritten(input.fits)]),
       whatWillBeDone(input.markdown),
       ...(input.loop === undefined ? [] : [asWritten(input.loop)]),
+      ...addedLines(input.markdown),
       ...beforeYouSayYes(input),
     ].join('\n\n'),
     context: `Say whether this is what you want. The whole spec is in ${where}.`,

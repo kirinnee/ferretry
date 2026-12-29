@@ -343,7 +343,30 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
     );
   });
 
-  it('refuses in a ferret pane before reading anything, in every branch, and restarts nothing', async () => {
+  it('a ferret pane asks: one call to the tool door with its reason, nothing read, written or restarted', async () => {
+    const environment = { FY_SESSION_ID: 'f1', FY_SESSION_TOKEN: 'fys_x' };
+    const answers = { 'POST /v1/agent/tools': [{ status: 200, body: { text: 'Asked the owner to turn Agenda on.' } }] };
+    const pane = world(answers, ['agenda'], { environment });
+    should(await runFy(['plugin', 'on', 'agenda', '--why', 'I keep a list for you'], pane.world)).equal(0);
+    should(pane.io.stdout()).equal('Asked the owner to turn Agenda on.\n');
+    should(pane.transport.sent.map(sent => [sent.method, sent.path, sent.body])).deepEqual([
+      [
+        'POST',
+        '/v1/agent/tools',
+        { tool: 'plugin_ask', input: { ids: ['agenda'], to: 'on', why: 'I keep a list for you' } },
+      ],
+    ]);
+    should(pane.restarts).deepEqual([]);
+    const refused = world(
+      { 'POST /v1/agent/tools': [{ status: 403, body: { error: 'Warden cannot be asked off', code: 'not_askable' } }] },
+      [],
+      { environment },
+    );
+    should(await runFy(['plugin', 'off', 'warden', '--why', 'It wakes me'], refused.world)).equal(1);
+    should(refused.io.stderr()).containEql('Warden cannot be asked off');
+  });
+
+  it('without a reason it says how to ask, in every branch, reads nothing and restarts nothing', async () => {
     const environment = { FY_SESSION_ID: 'f1', FY_SESSION_TOKEN: 'fys_x' };
     for (const [file, off] of [
       ['', ['agenda', 'board']],
@@ -353,13 +376,14 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
       const pane = world({ 'GET /v1/config/file': [FILE(file)], 'PUT /v1/config/file': [APPLIED] }, off, {
         environment,
       });
-      should(await runFy(['plugin', 'on', 'agenda'], pane.world)).equal(1);
-      should(pane.io.stderr()).containEql("this is the owner's command");
+      should(await runFy(['plugin', 'on', 'agenda'], pane.world)).equal(2);
+      should(pane.io.stderr()).containEql('Only the owner turns a plugin on. Ask for it');
+      should(pane.io.stderr()).containEql('fy plugin on agenda --why "<reason>"');
       should(pane.transport.sent).have.length(0);
       should(pane.restarts).deepEqual([]);
     }
     const off = world({ 'GET /v1/config/file': [FILE('')] }, [], { environment });
-    should(await runFy(['plugin', 'off', 'voice'], off.world)).equal(1);
+    should(await runFy(['plugin', 'off', 'voice'], off.world)).equal(2);
     should(off.restarts).deepEqual([]);
   });
 

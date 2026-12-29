@@ -73,6 +73,9 @@ if (!isMainThread) {
 const isProgram = (value: unknown): value is HostProgram => HOST_PROGRAMS.includes(value as HostProgram);
 
 async function host(): Promise<void> {
+  // This child is sealed. The two names by which the kernel reached the user's systemd to start it in its slice end here.
+  delete process.env.XDG_RUNTIME_DIR;
+  delete process.env.DBUS_SESSION_BUS_ADDRESS;
   try {
     if (process.platform !== 'linux') setPriority(MAC_HOST_NICE);
   } catch {

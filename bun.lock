@@ -553,6 +553,19 @@
         "zod": "4.4.3",
       },
     },
+    "packages/plugins/ddd": {
+      "name": "@ferretry/plugin-ddd",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/core-asks": "workspace:*",
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/core-gate": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-board": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "zod": "4.4.3",
+      },
+    },
     "packages/plugins/devices": {
       "name": "@ferretry/plugin-devices",
       "version": "5.0.0",
@@ -1342,6 +1355,7 @@
         "@ferretry/plugin-connections": "workspace:*",
         "@ferretry/plugin-conversation": "workspace:*",
         "@ferretry/plugin-logins": "workspace:*",
+        "@ferretry/plugin-terminals": "workspace:*",
         "@ferretry/std": "workspace:*",
         "@mediapipe/tasks-audio": "1.2.3",
         "@sherpaw/asr": "0.3.0",
@@ -1565,6 +1579,8 @@
     "@ferretry/plugin-copilot": ["@ferretry/plugin-copilot@workspace:packages/plugins/copilot"],
 
     "@ferretry/plugin-create": ["@ferretry/plugin-create@workspace:packages/plugins/create"],
+
+    "@ferretry/plugin-ddd": ["@ferretry/plugin-ddd@workspace:packages/plugins/ddd"],
 
     "@ferretry/plugin-devices": ["@ferretry/plugin-devices@workspace:packages/plugins/devices"],
 
