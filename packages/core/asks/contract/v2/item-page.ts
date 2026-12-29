@@ -9,6 +9,7 @@ import {
   aboutLine,
   MAX_OVERVIEW_LABEL,
   MAX_OVERVIEW_LINES,
+  MAX_OVERVIEW_MORE,
   MAX_OVERVIEW_TEXT,
   itemWords,
   needOf,
@@ -76,6 +77,7 @@ const OverviewLineSchema = z.strictObject(
   {
     label: oneLine(MAX_OVERVIEW_LABEL),
     text: oneLine(MAX_OVERVIEW_TEXT),
+    more: prose(MAX_OVERVIEW_MORE).optional(),
   },
   { error: 'a line of overview is {label, text}' },
 );
@@ -168,7 +170,8 @@ const ItemShape = {
   overview: z
     .array(OverviewLineSchema, { error: `overview is 1 to ${MAX_OVERVIEW_LINES} lines of {label, text}` })
     .min(1, `overview is empty: write 1 to ${MAX_OVERVIEW_LINES} lines of {label, text}`)
-    .max(MAX_OVERVIEW_LINES, `overview has at most ${MAX_OVERVIEW_LINES} lines: pick the ones that count`),
+    .max(MAX_OVERVIEW_LINES, `overview has at most ${MAX_OVERVIEW_LINES} lines: pick the ones that count`)
+    .optional(),
   /** The first tab: one text for somebody who knows nothing of it. Its last paragraph says what they do. */
   now: z
     .string({ error: 'now is missing: write what it is, how it stands, and in the last paragraph what they do' })
@@ -228,7 +231,7 @@ export function itemProblems(item: ItemBase): readonly (readonly [path: string, 
   const problems: (readonly [string, string])[] = [];
   const both = item.topic !== undefined && item.newTopic !== undefined;
   if (both) problems.push(['newTopic', 'name `topic: T12` or `newTopic: "<title>"`, not both']);
-  const labels = item.overview.map(line => line.label.toLowerCase());
+  const labels = (item.overview ?? []).map(line => line.label.toLowerCase());
   if (new Set(labels).size !== labels.length) problems.push(['overview', 'each line of overview has its own label']);
   // An item that asks says first what it is about, and then, in words of its own, what they do.
   if (item.type !== 'got-it' && !item.options?.some(option => option.label === COMMIT_LABEL)) {
@@ -365,7 +368,7 @@ export const ItemPageBodySchema = z.strictObject({
   v: z.literal(1),
   type: ItemTypeSchema,
   /** The lines over the tabs. With them `whereWeAre` holds the whole of `now`; without them the item is one of before (`itemWords` reads both). */
-  overview: z.array(z.strictObject({ label: z.string(), text: z.string() })).optional(),
+  overview: z.array(z.strictObject({ label: z.string(), text: z.string(), more: z.string().optional() })).optional(),
   leftOut: z.array(z.enum(LEFT_OUT_PARTS)),
   /** Only on an item stored before: the parts `now` took the place of. */
   need: z.string().optional(),
@@ -553,7 +556,7 @@ export function projectItem(item: ItemDocument, projection: ProjectionContext): 
   const steps = item.steps;
   const sections = item.sections;
   return {
-    premise: item.overview[0]?.text ?? item.title,
+    premise: item.overview?.[0]?.text ?? item.title,
     whereWeAre: item.now,
     context: plainContext(item, projection),
     rounds: [{ action: actionOf(item), after: item.after }],
@@ -561,7 +564,7 @@ export function projectItem(item: ItemDocument, projection: ProjectionContext): 
     page: {
       v: 1,
       type: item.type,
-      overview: item.overview,
+      overview: item.overview ?? [],
       leftOut: item.tabs === NOT_NEEDED ? ['tabs'] : [],
       tabs: item.tabs === NOT_NEEDED ? [] : item.tabs.map(tab => storedTab(tab)),
       ...(steps === undefined ? {} : { steps }),
