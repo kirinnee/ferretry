@@ -748,7 +748,7 @@ describe('hypermedia teaching', () => {
     // (docs/fy-render.md "Where a block renders"): tasks, the Board, PR text and the standalone All-queues page show the
     // block as code, so the teaching must not promise any of them.
     should(teaching).containEql(
-      'fy-render draws in chat, Queue panel, tabs of items and topics (chart, svg, lottie, still html, image); never in tasks, files, docs, commits.',
+      'fy-render draws in chat, Queue panel, item and topic tabs, tasks (chart, svg, lottie, still html, inline image); never in files, docs, commits.',
     );
     should(teaching).containEql('Queue panel');
     should(teaching).not.containEql('Chat only');
