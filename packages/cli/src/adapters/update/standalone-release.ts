@@ -40,6 +40,8 @@ export interface StandaloneReleaseOptions {
   /** Unpacks the archive; `tar` from `PATH` by default. */
   readonly run: (argv: readonly string[]) => Promise<CommandOutcome>;
   readonly timeoutMs?: number;
+  /** Waits before files that do not match are downloaded again; the clock by default. */
+  readonly pause?: (ms: number) => Promise<void>;
   /** Filesystem rename seam, including journal commits and recovery. */
   readonly rename?: ReleaseRename;
   /** Descriptor sync seam; production syncs both extracted contents and the executable mode. */
@@ -47,6 +49,10 @@ export interface StandaloneReleaseOptions {
 }
 
 const DOWNLOAD_TIMEOUT_MS = 300_000;
+/** While a release is being put up an old file can stand beside a new one: all of them are downloaded again after each of these waits. */
+const TRY_AGAIN_AFTER_MS = [20_000, 60_000];
+
+const UNMATCHED = 'has a signature that does not match its checksums';
 
 const NEW = '.new';
 
@@ -156,23 +162,45 @@ export class StandaloneRelease implements IStandaloneReleasePort {
     if (archive === undefined) {
       return { refused: `no release archive is published for ${this.options.platform}/${this.options.arch}` };
     }
+    for (let tried = 0; ; tried += 1) {
+      const got = await this.#checked(version, archive, instead, observer);
+      if (got instanceof Uint8Array) {
+        observer?.({ phase: 'unpacking' });
+        return await this.#unpack(got, directory);
+      }
+      const pause = TRY_AGAIN_AFTER_MS[tried];
+      if (!got.again || pause === undefined) return { refused: got.refused };
+      await (this.options.pause ?? Bun.sleep)(pause);
+    }
+  }
+
+  /** The archive, downloaded and verified. `again`: the files do not belong together, so ALL of them are worth another download. */
+  async #checked(
+    version: string,
+    archive: string,
+    instead: string,
+    observer: UpdateObserver | undefined,
+  ): Promise<Uint8Array | (StandaloneRefusal & { readonly again: boolean })> {
     const base = releaseDownloadBase(version);
     const downloaded = await this.#download(
       [`${base}/checksums.txt`, `${base}/checksums.txt.sig`, `${base}/${archive}`],
       observer,
     );
-    if ('refused' in downloaded) return downloaded;
+    if ('refused' in downloaded) return { ...downloaded, again: false };
     const [checksums, signature, bytes] = downloaded.files as [Uint8Array, Uint8Array, Uint8Array];
     observer?.({ phase: 'verifying' });
     const trusted = await this.#verifySignature(checksums, new TextDecoder().decode(signature));
-    if (trusted !== undefined) return { refused: `${version} ${trusted}; nothing changed — ${instead}` };
+    if (trusted !== undefined)
+      return { refused: `${version} ${trusted}; nothing changed — ${instead}`, again: trusted === UNMATCHED };
     const expected = checksumFor(new TextDecoder().decode(checksums), archive);
     const actual = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
     if (expected === undefined || expected !== actual) {
-      return { refused: `${archive} does not match its signed checksum; nothing changed` };
+      return {
+        refused: 'The new version is still being put up. Try again in a few minutes; nothing was changed.',
+        again: true,
+      };
     }
-    observer?.({ phase: 'unpacking' });
-    return await this.#unpack(bytes, directory);
+    return bytes;
   }
 
   async swap(staged: StagedRelease, daemon?: StandaloneDaemonState): Promise<void> {
@@ -224,7 +252,7 @@ export class StandaloneRelease implements IStandaloneReleasePort {
         Buffer.from(signature.signature, 'base64url'),
         signedReleaseMessage(checksums),
       );
-      return valid ? undefined : 'has a signature that does not match its checksums';
+      return valid ? undefined : UNMATCHED;
     }
     return 'is signed by a key this fy does not trust';
   }

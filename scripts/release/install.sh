@@ -798,26 +798,60 @@ preflight() {
   fi
 }
 
-# Checks one downloaded file in ${tmp} against its line in checksums.txt, and stops the install when it is not there
-# or does not match.
+# Checks one downloaded file in ${tmp} against its line in checksums.txt: false when it is not there or does not match.
 verify_file() {
   (
     cd "${tmp}"
     expected="$(grep " $1\$" checksums.txt | awk '{print $1}' || true)"
     if [ -z "${expected}" ]; then
-      echo "❌ no checksum entry for $1" >&2
+      echo "ℹ️  checksums.txt has no line for $1."
       exit 1
     fi
     if command -v sha256sum >/dev/null 2>&1; then
-      printf '%s  %s\n' "${expected}" "$1" | sha256sum -c -
+      actual="$(sha256sum "$1" | awk '{print $1}')"
     else
       actual="$(shasum -a 256 "$1" | awk '{print $1}')"
-      if [ "${actual}" != "${expected}" ]; then
-        echo "❌ checksum mismatch" >&2
-        exit 1
-      fi
+    fi
+    if [ "${actual}" != "${expected}" ]; then
+      echo "ℹ️  $1 does not match its checksum."
+      exit 1
     fi
   )
+}
+
+# Downloads one file of the release into ${tmp}. A line that breaks is said as that, and stops the install (curl's own line above it says why).
+# False only for a file of the preview that the server does not have right now (22): a new one takes its place, or never came.
+download_file() {
+  got=0
+  curl -fsSL --connect-timeout 30 --max-time "$2" "${base}/$1" -o "${tmp}/$1" || got=$?
+  [ "${got}" != 0 ] || return 0
+  if [ "${got}" = 22 ] && [ "${VERSION}" = "${PREVIEW_TAG}" ]; then return 1; fi
+  echo "❌ $1 could not be downloaded; nothing was changed. Look at your connection, then run this again." >&2
+  exit 1
+}
+
+# Downloads every file of the release and checks each one. In the minutes in which a new version is put up, an old file can stand beside a new
+# one: so ALL of them are downloaded again, never one alone, three times at most. Files that still do not match are never installed.
+download_release() {
+  tries=1
+  while :; do
+    if download_file "${archive}" 600 && download_file checksums.txt 60 &&
+      { [ "${VERSION}" != "${PREVIEW_TAG}" ] || download_file preview.txt 60; }; then
+      echo "🔐 verifying checksum ..."
+      if verify_file "${archive}" && { [ "${VERSION}" != "${PREVIEW_TAG}" ] || verify_file preview.txt; }; then
+        echo "✅ checksum verified"
+        return 0
+      fi
+    fi
+    if [ "${tries}" -ge 3 ]; then
+      echo "❌ The new version is still being put up. Try again in a few minutes; nothing was changed." >&2
+      exit 1
+    fi
+    tries=$((tries + 1))
+    echo "   A new version may be going up right now. Downloading everything again in ${RETRY_SECONDS} seconds (${tries} of 3) ..."
+    sleep "${RETRY_SECONDS}"
+    RETRY_SECONDS=$((RETRY_SECONDS * 3))
+  done
 }
 
 # True only when the startup file $1 holds OUR exact line. Another person's PATH lines are never read: a second entry on
@@ -1108,6 +1142,9 @@ main() {
 
   # Where the release files come from. Only a test changes this.
   RELEASES_URL="${FY_INSTALL_RELEASES_URL:-https://github.com/${REPO}/releases}"
+  # How long to wait before files that do not match are downloaded again, and three times as long before the last try: putting a
+  # version up takes a minute or two. Only a test changes this.
+  RETRY_SECONDS="${FY_INSTALL_RETRY_SECONDS:-20}"
   # macOS ships /usr/bin/git as a stub that opens a GUI install dialog until the command line tools exist.
   MAC_GIT_SHIM="${FY_INSTALL_MAC_GIT_SHIM:-/usr/bin/git}"
 
@@ -1187,19 +1224,12 @@ main() {
   fi
 
   echo "⬇️  downloading ${archive} ..."
-  curl -fsSL --connect-timeout 30 --max-time 600 "${base}/${archive}" -o "${tmp}/${archive}"
-  curl -fsSL --connect-timeout 30 --max-time 600 "${base}/checksums.txt" -o "${tmp}/checksums.txt"
-
-  echo "🔐 verifying checksum ..."
-  verify_file "${archive}"
-  echo "✅ checksum verified"
+  download_release
 
   # The preview says which commit it is: preview.txt is covered by the same checksums, so the line printed is the one built.
   preview_commit=""
   preview_name="the 5.0 test build"
   if [ "${VERSION}" = "${PREVIEW_TAG}" ]; then
-    curl -fsSL --connect-timeout 30 --max-time 60 "${base}/preview.txt" -o "${tmp}/preview.txt"
-    verify_file preview.txt
     preview_commit="$(awk -F= '$1 == "commit" { print $2 }' "${tmp}/preview.txt" | grep -E '^[0-9a-f]{40}$' || true)"
     if [ -z "${preview_commit}" ]; then
       echo "❌ preview.txt names no commit" >&2
