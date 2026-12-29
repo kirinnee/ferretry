@@ -413,8 +413,9 @@ interface ChannelState {
  *   misses in a row, across engines, restart the whole host. A bulk call's miss ends only that call.
  * - A host that dies (a fault, the system's out-of-memory kill) ends every channel at once, each with the same sentence, and
  *   the next use starts a new host. The daemon is not touched.
- * - A host with nothing open is ended, so an idle machine holds none: AT ONCE when its last engine left because nobody used it, after
- *   {@link HOST_IDLE_MS} otherwise (an Install or another pick loads the next engine right behind the old one). At once, because an engine that
+ * - A host with nothing open is ended, so an idle machine holds none: AT ONCE when its last engine left because nobody used it or because an
+ *   Install's own proof was over (the first call comes right behind it, and would load on top of what the proof left), after
+ *   {@link HOST_IDLE_MS} otherwise (another pick loads the next engine right behind the old one). At once, because an engine that
  *   leaves gives back only a part of its memory: a load into the same host came on top of 1.4 GB that the ones before had left there (measured,
  *   three loads: 2.1, 2.6, 3.1 GB). A use while it is still ending waits for a new one.
  * - WHAT IS LET GO IS SAID, once each: every engine (which one, why, after how many seconds, how many are still open) and every host. A host
@@ -642,7 +643,7 @@ export class VoiceHost {
     });
     // An engine that ended its own channel hears it too (with no reason): it clears what it held for it.
     for (const listener of state.ended) listener(reason);
-    this.maybeIdle(reason === undefined && state.why === 'idle');
+    this.maybeIdle(reason === undefined && (state.why === 'idle' || state.why === 'tested'));
   }
 
   private secondsSince(ms: number): number {

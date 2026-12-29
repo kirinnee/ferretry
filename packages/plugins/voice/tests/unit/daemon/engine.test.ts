@@ -169,6 +169,21 @@ describe('the speech engine: install', () => {
     expect((await engine.view()).loaded).toBe(false);
   });
 
+  test('what is asked while the self-test still runs is answered, and does not fail with its end', async () => {
+    const { engine, threads, hold } = build();
+    hold.gate = new Promise<void>(resolve => {
+      hold.release = resolve;
+    });
+    await engine.install();
+    for (let turns = 0; turns < 200 && threads.length === 0; turns += 1) await Bun.sleep(1);
+    expect(threads).toHaveLength(1);
+    const asked = engine.transcribe(new Float32Array(16_000));
+    hold.release?.();
+    expect((await asked).text).toBe('hello there');
+    await engine.settled();
+    expect((await engine.view()).state).toBe('ready');
+  });
+
   test('too little free disk fails with no_disk and the installer’s own sentence; nothing is downloaded', async () => {
     const { engine, files, threads } = build({ freeDisk: 5_000 });
     await engine.install();
@@ -254,7 +269,7 @@ describe('the speech engine: use', () => {
     last?.fn();
     await Promise.resolve();
     expect(threads[1]?.terminated).toBe(true);
-    expect([threads[0]?.why, threads[1]?.why]).toEqual(['install', 'idle']);
+    expect([threads[0]?.why, threads[1]?.why]).toEqual(['tested', 'idle']);
     expect((await engine.view()).loaded).toBe(false);
     await engine.transcribe(new Float32Array(16_000));
     expect(threads).toHaveLength(3);
