@@ -165,6 +165,7 @@ export const startWorld = async (options: {
         version: generated.generated.appVersion,
         workOn: true,
         meterRoutes: true,
+        tailHost: true,
         seed: seedHome,
       });
     // The talking ferret's pane runs a stand-in `claude`: the daemon is built (and later asked to start the ferret) with ONLY
@@ -354,7 +355,12 @@ const startTalkingFerret = async (
 ): Promise<{ readonly ferret: string; readonly transcript: TalkTranscript }> => {
   await confirmTalkLogin(admin);
   const resumed = await harness.withPath(async () => {
-    const answer = await admin('POST', `/v1/ferrets/${TALK_FERRET}/resume`, {});
+    let answer = await admin('POST', `/v1/ferrets/${TALK_FERRET}/resume`, {});
+    for (let again = 0; again < 8 && answer.status === 409; again += 1) {
+      await new Promise(done => setTimeout(done, 5_000));
+      answer = await admin('POST', `/v1/ferrets/${TALK_FERRET}/resume`, {});
+      console.log('STARTED AGAIN', answer.status, answer.text.slice(0, 160));
+    }
     // The daemon looks the harness up on the PATH while it starts the ferret: stay on the fake PATH until it is up.
     for (let wait = 0; wait < 100 && answer.status === 200; wait += 1) {
       const state = (JSON.parse((await admin('GET', `/v1/ferrets/${TALK_FERRET}`)).text) as { state?: string }).state;

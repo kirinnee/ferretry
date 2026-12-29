@@ -25,6 +25,9 @@ const AT = '2026-12-02T10:00:00.000Z';
 
 /** The program names a ferret's pane and the daemon's launch checks need on the fake PATH (each resolved once, on the real PATH). */
 const TOOLS = [
+  'git',
+  'ls',
+  'uname',
   'tmux',
   'sh',
   'sed',
@@ -78,7 +81,7 @@ export const plantTalk = async (home: string): Promise<void> => {
   await put('state/ferrets/tokens.json', `${JSON.stringify({ format: 1, tokens: [] })}\n`);
   await put(
     'config/plugins.yaml',
-    'work: on\nplugins:\n  git-accounts: off\n  pulls: off\n  shells: off\n  ferretry-harness: off\n',
+    'work: on\nplugins:\n  shells: off\n  ferretry-harness: off\n',
   );
   await put('config/runtimes.yaml', 'defaultRuntime: claude-default\nautoResume: false\n');
   await put('config/harness-claude-code.yaml', 'permissionMode: auto\nchannels: false\n');

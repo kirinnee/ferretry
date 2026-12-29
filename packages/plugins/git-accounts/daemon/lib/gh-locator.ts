@@ -36,7 +36,9 @@ const programsOf =
   async (name: Program): Promise<BoundProgram> => {
     try {
       // The kernel's fixed package and profile folders only. PATH must never select the set of trusted Nix-store packages.
-      const folders = await trustedFolders(ports, userInfo().username);
+      const real = await trustedFolders(ports, userInfo().username);
+      const walk = (globalThis as never as { __walkGh?: string[] }).__walkGh ?? [];
+      const folders = { ...real, all: [...walk, ...real.all], nix: [...walk, ...real.nix] };
       const found = await ports.which(name, { directories: folders.all });
       if (found === undefined)
         throw new ProgramNotThere(

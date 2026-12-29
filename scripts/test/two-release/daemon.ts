@@ -194,7 +194,9 @@ export async function startDaemon(release: Release, options: StartDaemonOptions)
         ...real,
         hosted: hostedAdapters,
         fetch: {
-          request: () => Promise.reject(new Error('the two-release fixture reaches no network')),
+          request: (url: string | URL, init?: RequestInit) =>
+            (globalThis as never as { __walkFetch?: (url: URL, init?: RequestInit) => Promise<Response> }).__walkFetch?.(new URL(String(url)), init) ??
+            Promise.reject(new Error('the two-release fixture reaches no network')),
         },
       },
       contractHash: contractHashOf(running.daemon),
