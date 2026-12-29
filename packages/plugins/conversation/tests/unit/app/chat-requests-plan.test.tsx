@@ -1,9 +1,15 @@
 /** Which Requests a chat draws and after which row; the quiet line of one that is over. */
 import { describe, expect, it } from 'bun:test';
-import { mount } from '@ferretry/app/testing';
+import { isRequestOnScreen, publishRequestFeed, type RequestCard } from '@ferretry/app';
+import { interact, mount } from '@ferretry/app/testing';
 import type { FerretRequest } from '@ferretry/core-asks/contract/v2';
 import { planChatRequests } from '../../../app/chat/chat-requests-plan.ts';
-import { ChatRequestsAfter, ChatRequestsProvider, ChatRequestsTop } from '../../../app/chat/chat-requests-view.tsx';
+import {
+  ChatRequestsAfter,
+  ChatRequestsProvider,
+  ChatRequestsTop,
+  useChatRequests,
+} from '../../../app/chat/chat-requests-view.tsx';
 import type { TranscriptEntry } from '../../../app/chat/transcript-entries.ts';
 
 const START = Date.parse('2026-12-28T10:00:00.000Z');
@@ -70,5 +76,45 @@ describe('a Request that is over, in a chat', () => {
     } finally {
       await view.unmount();
     }
+  });
+});
+
+describe('a Request that has just come to a chat', () => {
+  it('is coming to the chat: the window waits for it, and the chat reads the ferret once when it opens', async () => {
+    const reads: string[] = [];
+    const client = {
+      call: async (route: string) => {
+        reads.push(route);
+        return { requests: [] };
+      },
+    };
+    const card = {
+      key: 'k1',
+      ask: 'A5',
+      from: 'f1',
+      pending: true,
+      rank: 1,
+      raisedAt: '2026-12-28T10:00:00.000Z',
+      title: 'x',
+      render: () => null,
+    } as RequestCard;
+    publishRequestFeed('m', { cards: [card], reading: 0, failed: 0, read: () => undefined });
+    function Probe() {
+      useChatRequests(client as never, 'm', 'f1');
+      return null;
+    }
+    const view = await mount(<Probe />);
+    try {
+      await interact(async () => {
+        for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+      });
+      expect(isRequestOnScreen('m', 'A5')).toBe(true);
+      expect(isRequestOnScreen('m', 'A6')).toBe(false);
+      expect(reads).toEqual(['GET /v1/ferrets/:ferretId/requests']);
+    } finally {
+      await view.unmount();
+      publishRequestFeed('m', undefined);
+    }
+    expect(isRequestOnScreen('m', 'A5')).toBe(false);
   });
 });

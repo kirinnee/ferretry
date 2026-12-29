@@ -5,7 +5,7 @@
  */
 import type { FerretRequest } from '@ferretry/core-asks/contract/v2';
 import { SAID_WORDS } from '@ferretry/core-asks/contract/v2';
-import { RequestHere, RequestLine, useRequestFeed } from '@ferretry/app';
+import { expectRequestOnScreen, RequestHere, RequestLine, useRequestFeed } from '@ferretry/app';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { type ChatRequestRows, readChatRequests } from './chat-requests-read.ts';
@@ -105,6 +105,19 @@ export function useChatRequests(
     .map(card => `${card.key}@${card.version ?? ''}:${String(card.pending)}`)
     .sort()
     .join('|');
+  // The chat is the page in front: a Request of this ferret that just came is coming to it, so the window waits for it a moment instead of standing over the chat.
+  const comingAsks = (feed?.cards ?? [])
+    .filter(card => card.from === ferret && card.pending && card.ask !== undefined)
+    .map(card => card.ask as string)
+    .sort()
+    .join(',');
+  useEffect(() => {
+    if (comingAsks === '') return undefined;
+    const leaves = comingAsks.split(',').map(ask => expectRequestOnScreen(daemon, ask));
+    return () => {
+      for (const leave of leaves) leave();
+    };
+  }, [daemon, comingAsks]);
   const [rows, setRows] = useState<ChatRequestRows | undefined>(undefined);
   const [again, setAgain] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `signature` and `again` are what make a new read.
