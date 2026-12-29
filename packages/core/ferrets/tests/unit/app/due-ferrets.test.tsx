@@ -1,8 +1,8 @@
 /** The list on the notice "N ferrets are due to be deleted": which ones, Keep beside each and for all, and what a refusal says. */
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { ComponentType } from 'react';
-import { createDueFerretsView, createOldFerretsSettings, whenWords } from '../../../app/views/due-ferrets.tsx';
-import type { DueFerretsView, KeepFerrets } from '../../../contract/index.ts';
+import { createDueFerretsView, createOldFerretsSettings, deleteWords, whenWords } from '../../../app/views/due-ferrets.tsx';
+import type { DeletingChoice, DueFerretsView, KeepFerrets } from '../../../contract/index.ts';
 import { type Call, scripted } from './support/client.ts';
 import { interact, type Mounted, mount, must } from './support/dom.ts';
 
@@ -34,10 +34,17 @@ interface Options {
   readonly gone?: number;
   readonly total?: number;
   readonly settings?: boolean;
+  /** The item that asks now, where it is not the one that is open. */
+  readonly asks?: string;
 }
 
 const draw = async (count: number, options: Options = {}) => {
   const kept = new Set<string>();
+  let setting: Pick<DueFerretsView, 'deleteAfterMs' | 'begins' | 'ask'> = {
+    deleteAfterMs: 30 * 86_400_000,
+    begins: 'asks',
+    ask: options.asks ?? 'A7',
+  };
   const calls: Call[] = [];
   const all = Array.from({ length: count }, (_, at) => `mxko2u9z-${(0x1000_0000 + at).toString(16)}`);
   const list = (after = false) => ({
@@ -50,7 +57,8 @@ const draw = async (count: number, options: Options = {}) => {
         kept: kept.has(id),
       })),
     total: options.total ?? count,
-    deleteAfterMs: null,
+    kept: kept.size,
+    ...(options.settings === true ? { deleteAfterMs: null } : setting),
   });
   const press = (keep: boolean) => (call: Call) => {
     if (options.refuse === true) return new Error('This device may not do that.');
@@ -63,6 +71,13 @@ const draw = async (count: number, options: Options = {}) => {
       'GET /v1/archived-ferrets': () => (options.unread === true ? new Error('gone') : list()),
       'POST /v1/archived-ferrets/keep': press(true),
       'POST /v1/archived-ferrets/let-go': press(false),
+      'POST /v1/archived-ferrets/deleting': (call: Call) => {
+        setting =
+          (call.body as DeletingChoice).choice === 'never'
+            ? { deleteAfterMs: null }
+            : { deleteAfterMs: 30 * 86_400_000, begins: '2027-01-04T18:00:00.000Z' as never };
+        return list();
+      },
     },
     calls,
   );
@@ -72,7 +87,7 @@ const draw = async (count: number, options: Options = {}) => {
     options.settings === true ? (
       <Settings />
     ) : (
-      <Notice value={{ raiseKey: options.raiseKey ?? 'ferrets.delete-warning:1', context: CONTEXT }} />
+      <Notice value={{ ask: 'A7', raiseKey: options.raiseKey ?? 'ferrets.delete-warning:1', context: CONTEXT }} />
     ),
   );
   await settle();
@@ -177,10 +192,46 @@ describe('the ferrets that are due to be deleted, on their notice', () => {
     [{}, 'The computer has just started.'],
     [{ deleteAfterMs: 86_400_000 }, 'Each one is deleted 1 day after it stopped, unless you keep it.'],
     [{ deleteAfterMs: 36 * 3_600_000 }, 'deleted 36 hours after'],
-    [{ deleteAfterMs: 30 * 86_400_000, begins: 'unseen' }, 'nothing goes until 7 days after your Got it on it.'],
+    [{ deleteAfterMs: 30 * 86_400_000, begins: 'asks' }, 'nothing goes until 7 days after your yes.'],
     [{ deleteAfterMs: 30 * 86_400_000, begins: '2027-01-04T18:00:00.000Z' }, 'Nothing goes before Jan 4, 2027.'],
   ])('when: %p', (setting, words) => {
-    expect(whenWords({ ferrets: [], total: 0, ...setting } as DueFerretsView)).toContain(words);
+    expect(whenWords({ ferrets: [], total: 0, kept: 0, ...setting } as DueFerretsView)).toContain(words);
+  });
+
+  it('the big button says how many go and when; after it the page says the day', async () => {
+    const { press, calls, said, root } = await draw(3);
+    expect(root.querySelector('[data-deleting="begin"]')?.textContent).toBe('Delete them in 7 days');
+    await press('Keep Willow0');
+    await press('Delete 2 in 7 days');
+    expect(calls.at(-1)).toMatchObject({
+      route: 'POST /v1/archived-ferrets/deleting',
+      body: { choice: 'begin', ask: 'A7' },
+    });
+    expect(root.querySelectorAll('button[data-deleting]')).toHaveLength(0);
+    expect(said()).toContain('The first ones go on Jan 4, 2027.');
+  });
+
+  it('Never delete any switches it off and says so', async () => {
+    const { press, calls, said, root } = await draw(3);
+    await press('Never delete any');
+    expect(calls.at(-1)?.body).toEqual({ choice: 'never' });
+    expect(root.querySelectorAll('button[data-deleting]')).toHaveLength(0);
+    expect(said()).toContain('No ferret is deleted by age now.');
+  });
+
+  it('the two buttons stand on the item that asks alone: not on an older one, not in Settings', async () => {
+    expect((await draw(2, { asks: 'A9' })).root.querySelectorAll('button[data-deleting]')).toHaveLength(0);
+    await mounted?.unmount();
+    expect((await draw(2, { settings: true })).root.querySelectorAll('button[data-deleting]')).toHaveLength(0);
+  });
+
+  it.each([
+    [1, 0, 'Delete it in 7 days'],
+    [12, 0, 'Delete them in 7 days'],
+    [12, 2, 'Delete 10 in 7 days'],
+    [12, 12, 'Keep these, delete later ones'],
+  ])('%d due, %d kept: %s', (total, kept, words) => {
+    expect(deleteWords({ total, kept })).toBe(words);
   });
 
   it('draws nothing for another notice of Ferrets', async () => {

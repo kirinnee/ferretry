@@ -154,8 +154,12 @@ test('with fleet.configure turned off for the whole machine nobody is let in by 
   expect(String(refused.decision.response.body)).not.toContain(LIMITED_DEVICE_WORDS);
 });
 
-/** What can cost a file for good: the purge itself, and letting go of a ferret the owner kept. A Got it is an answer door above. */
-for (const key of ['POST /v1/retention/purge', 'POST /v1/archived-ferrets/let-go'] as const)
+/** What can cost a file for good: the purge itself, the yes that lets the setting delete by age, and letting go of a ferret the owner kept. */
+for (const key of [
+  'POST /v1/retention/purge',
+  'POST /v1/archived-ferrets/deleting',
+  'POST /v1/archived-ferrets/let-go',
+] as const)
   test(`${key}: a --limited device and a ferret are refused, a full device and the host are let in`, async () => {
     const route = await declaredRoute(key);
     expect(route.capability).toMatchObject({ capability: 'fleet', axis: 'configure' });

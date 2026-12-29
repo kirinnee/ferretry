@@ -31,10 +31,21 @@ export const DueFerretsViewSchema = z.strictObject({
   total: z.number().int().nonnegative(),
   /** How long after it stopped a ferret is deleted; `null`: the setting is off; absent: not known yet, for the first minute after a start. */
   deleteAfterMs: z.number().int().positive().nullable().optional(),
-  /** Absent once it runs: `unseen` before the owner's Got it on the notice, then the moment the first one goes. */
-  begins: z.union([z.literal('unseen'), InstantSchema]).optional(),
+  /** Absent once it runs: `asks` before the owner said yes on the item, then the moment the first one goes. */
+  begins: z.union([z.literal('asks'), InstantSchema]).optional(),
+  /** The open item that asks: only there, and only on this one, the two buttons stand. */
+  ask: z.string().min(1).optional(),
+  /** How many of all of them the owner keeps. */
+  kept: z.number().int().nonnegative(),
 });
 export type DueFerretsView = z.infer<typeof DueFerretsViewSchema>;
+
+/** `POST /v1/archived-ferrets/deleting`: the two buttons of the item. `begin` names the item that was read, so a yes to an old one starts nothing. */
+export const DeletingChoiceSchema = z.discriminatedUnion('choice', [
+  z.strictObject({ choice: z.literal('begin'), ask: z.string().min(1).max(64) }),
+  z.strictObject({ choice: z.literal('never') }),
+]);
+export type DeletingChoice = z.infer<typeof DeletingChoiceSchema>;
 
 /**
  * `POST /v1/archived-ferrets/keep` and `…/let-go`: these, or `all` of the scope as it is in the moment of the press (one that comes later is

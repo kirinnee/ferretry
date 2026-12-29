@@ -2247,6 +2247,25 @@
     },
     {
       "audit": {
+        "record": "fleet.configured"
+      },
+      "caller": "person",
+      "capability": {
+        "axis": "configure",
+        "capability": "fleet"
+      },
+      "guard": {
+        "none": "the same list as the read"
+      },
+      "key": "POST /v1/archived-ferrets/deleting",
+      "method": "POST",
+      "minimum": "operator",
+      "naturallyIdempotent": "a yes names the item it was given on, so a repeat begins nothing twice; off again is off",
+      "noStore": true,
+      "path": "/v1/archived-ferrets/deleting"
+    },
+    {
+      "audit": {
         "skip": "it puts a ferret back under the setting; what is deleted is recorded where it is deleted"
       },
       "caller": "person",

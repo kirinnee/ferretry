@@ -427,7 +427,7 @@ const layouts = {
   current: { layout: 'default', theme: 'default' },
 };
 
-// The archived ferrets (Settings › This machine › Old ferrets): one kept, one that only its id is left of, and no Got it yet.
+// The archived ferrets (Settings › This machine › Old ferrets): one kept, one that only its id is left of, and no yes yet.
 const oldFerrets = {
   ferrets: [
     {
@@ -441,8 +441,9 @@ const oldFerrets = {
     { id: 'mxko2u9z-10000001', endedAt: '2026-10-05T18:00:00.000Z', kept: false },
   ],
   total: 2,
+  kept: 1,
   deleteAfterMs: 30 * 86_400_000,
-  begins: 'unseen',
+  begins: 'asks',
 };
 
 // ─── the routes ────────────────────────────────────────────────────────────────────────────────────────────────────

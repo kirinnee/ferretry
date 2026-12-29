@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
 import type { Archivable, RetentionOutcome } from '../../../contract/index.ts';
 import { RetentionRegistry } from '../../../host/retention.ts';
+import { switchDeletingOff } from '../../../host/retention/wire.ts';
 import { FakeRetention } from '../../../testing/index.ts';
 
 const at = (iso: string): Instant => iso as Instant;
@@ -65,6 +66,41 @@ describe('the retention registry records offers and runs nothing', () => {
     registry.portFor('other', () => {}).offer(archivable('ferret'));
     dispose(); // the stale handle must not remove the new owner's offer
     expect(registry.offers().map(offer => offer.plugin)).toEqual(['other']);
+  });
+});
+
+describe('a plugin switches the deleting of its own kind off, and nothing else', () => {
+  test('its own kind; another plugin’s, or one nobody offers, is refused', async () => {
+    const registry = new RetentionRegistry();
+    const off: string[] = [];
+    const port = (plugin: string) =>
+      registry.portFor(
+        plugin,
+        () => {},
+        undefined,
+        async kind => void off.push(kind),
+      );
+    port('ferrets').offer(archivable('ferret'));
+    await port('ferrets').neverDelete('ferret');
+    await expect(port('board').neverDelete('ferret')).rejects.toThrow('board does not offer retention kind ferret');
+    await expect(port('ferrets').neverDelete('task')).rejects.toThrow('ferrets does not offer retention kind task');
+    expect(off).toEqual(['ferret']);
+  });
+
+  test('one key is written and every other one stays; what is not written is said', async () => {
+    const calls: unknown[] = [];
+    const writer = (kind: 'written' | 'conflict') => ({
+      write: async (target: { readonly plugin: string }, edit: unknown) => {
+        calls.push([target.plugin, edit]);
+        return kind === 'written' ? { kind, etag: 'e', loosened: [] } : { kind };
+      },
+    });
+    await switchDeletingOff(writer('written'))('ferret');
+    expect(calls).toEqual([
+      ['kernel', { patch: { kinds: { ferret: { deleteAfter: 'off' } } }, within: ['kinds'], deep: true }],
+    ]);
+    await expect(switchDeletingOff(writer('conflict'))('ferret')).rejects.toThrow('nothing was switched off');
+    await expect(switchDeletingOff(undefined)('ferret')).rejects.toThrow('nothing was switched off');
   });
 });
 

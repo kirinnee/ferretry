@@ -79,7 +79,7 @@ describe('what loosens is deleting', () => {
     const sooner = retentionLoosens(file({ ferret: { deleteAfter: '60d' } }), file({ ferret: { deleteAfter: '30d' } }));
     expect(retentionLoosens(none, file({ ferret: { deleteAfter: '30d' } }))[0]).toEndWith(stays);
     expect(sooner[0]).toEndWith(stays);
-    expect(sooner[0]).toContain('nothing goes until 7 days after you have seen it');
+    expect(sooner[0]).toContain('nothing goes until 7 days after you said yes there');
     expect(retentionLoosens(none, file({ task: { deleteAfter: '30d' } }))[0]).not.toContain('What was said');
   });
   test('turning it off, lengthening it and any archiveAfter edit are not held', () => {
