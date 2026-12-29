@@ -4,7 +4,7 @@
  * says GitHub's own reason whole, as a quote ({@link cardRefusalOf}); no retry: a call that may have reached GitHub answers `unknown`, never "did not merge".
  */
 import type { GitAccountId, GitAccountsApi, MergeMethod } from '@ferretry/plugin-git-accounts/contract';
-import { MERGE_CODES, PULLS_CODES } from '../../../contract/index.ts';
+import { MERGE_CODES, PULLS_CODES, refusedSentence, whyRefused } from '../../../contract/index.ts';
 import type { PostRefusal, Settled } from '../post/send.ts';
 
 export interface Merged {
@@ -31,8 +31,11 @@ export function refusalOf(status: number, body: unknown): Refused {
   const said = messageOf(body);
   switch (status) {
     case 401:
+      return refuse(403, PULLS_CODES.signedOut, refusedSentence(PULLS_CODES.signedOut) ?? '');
     case 403:
-      return refuse(403, PULLS_CODES.denied, 'GitHub did not let this account merge here');
+      return whyRefused(403, body) === 'org-blocked'
+        ? refuse(403, PULLS_CODES.orgBlocked, refusedSentence(PULLS_CODES.orgBlocked) ?? '')
+        : refuse(403, PULLS_CODES.denied, 'GitHub did not let this account merge here');
     case 404:
       return refuse(404, PULLS_CODES.notFound, 'GitHub does not have that, or this account cannot see it');
     case 409:

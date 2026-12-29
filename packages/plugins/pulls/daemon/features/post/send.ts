@@ -5,6 +5,8 @@
 import type { GitAccountId } from '@ferretry/plugin-git-accounts/contract';
 import {
   PULLS_CODES,
+  refusedSentence,
+  whyRefused,
   type PostCommentRequest,
   type PostLineRequest,
   type PostReplyRequest,
@@ -103,8 +105,11 @@ function refusalOf(outcome: Extract<WriteOutcome, { kind: 'answered' }>, what: s
     return refuse(429, PULLS_CODES.paused, outcome.paused.message, outcome.paused.pausedUntilMs);
   switch (outcome.status) {
     case 401:
+      return refuse(403, PULLS_CODES.signedOut, refusedSentence(PULLS_CODES.signedOut) ?? '');
     case 403:
-      return refuse(403, PULLS_CODES.denied, `GitHub did not let this account ${what} here`);
+      return whyRefused(403, outcome.body) === 'org-blocked'
+        ? refuse(403, PULLS_CODES.orgBlocked, refusedSentence(PULLS_CODES.orgBlocked) ?? '')
+        : refuse(403, PULLS_CODES.denied, `GitHub did not let this account ${what} here`);
     case 404:
       return refuse(404, PULLS_CODES.notFound, 'GitHub does not have that, or this account cannot see it');
     case 422:

@@ -26,6 +26,7 @@ export * from './ferret-repo-status.ts';
 export * from './repo-segment.ts';
 export * from './rerun.ts';
 export * from './policy.ts';
+export * from './refused.ts';
 export * from './state-def.ts';
 export * from './watch.ts';
 export * from './wire.ts';
