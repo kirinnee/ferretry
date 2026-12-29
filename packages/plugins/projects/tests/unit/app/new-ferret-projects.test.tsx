@@ -225,6 +225,10 @@ describe('the New ferret Works in panel', () => {
     browse.focus();
     await interact(() => browse.dispatchEvent(clickEvent()));
     expect(surface()?.getAttribute('data-where-surface')).toBe('dialog');
+    // The window's body scrolls inside its own padding: the finder's foot is told how far lower to sit, and to keep 2px of each side clear.
+    const host = surface() as HTMLElement;
+    expect(host.style.getPropertyValue('--explorer-foot-room')).toBe('var(--pad-panel)');
+    expect(host.style.getPropertyValue('--explorer-foot-bleed')).toBe('calc(var(--pad-panel) - 2px)');
     const chips = [...document.body.querySelectorAll<HTMLButtonElement>('[data-where-recent-folder]')];
     expect(chips.map(chip => chip.textContent)).toEqual(['a', 'b']);
     await interact(() => chips[1]?.dispatchEvent(clickEvent()));
