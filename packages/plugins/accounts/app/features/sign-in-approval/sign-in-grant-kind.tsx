@@ -22,6 +22,7 @@ import { RequestHeader } from './request-header.tsx';
 import { GRANT_REQUEST_TITLE, grantFacts } from '../../lib/sign-in-grant-card.ts';
 import type { AccountsClient } from '../../shell.tsx';
 import { answerSignInGrant, listSignInGrants } from './sign-in-grant-api.ts';
+import { ANSWERED_STAYS_MS } from './answer-taken.tsx';
 import { SignInGrantCardView } from './sign-in-grant-card.tsx';
 
 type KindClient = AccountsClient & Partial<Pick<PluginClient, 'subscribe'>>;
@@ -44,10 +45,16 @@ export function signInGrantKind(client: KindClient, askPasskey?: () => Promise<b
         return {
           key: card.ask,
           ask: card.ask,
+          from: card.ferret,
+          // A sign-in page's picture can show a name or a code, so a card with one stands in the window only. Else it is words and two buttons.
+          ...(card.forms.length === 0 ? { anywhere: true as const } : {}),
+          // Another revision is another thing to say yes to: its buttons wait again.
+          version: String(card.revision),
           pending: true,
           rank: GRANT_RANK,
           raisedAt: card.raisedAt,
           title: GRANT_REQUEST_TITLE,
+          leaveAfterMs: ANSWERED_STAYS_MS,
           render: hooks => drawGrant(client, card, ferretName, askPasskey, hooks),
         };
       });

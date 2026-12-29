@@ -427,6 +427,7 @@ describe('I208 the push lasts no longer than the card', () => {
     const refused = await w.service.refuse(OWNER, FERRET, view.id);
 
     should(refused.state).equal('refused');
+    should(w.closed.map(card => card.reason)).eql(['refused']);
     should((await w.service.agentView(FERRET, view.id, 0)).state).equal('refused');
   });
 });

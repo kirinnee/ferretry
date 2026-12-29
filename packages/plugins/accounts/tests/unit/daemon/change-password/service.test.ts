@@ -136,6 +136,7 @@ describe('the owner answers', () => {
     await w.service.ask('ferret-1', 'GitHub work');
     const id = w.service.cards()[0]?.id as never;
     should(await w.service.answer(id, 'no')).eql({ kind: 'answered', choice: 'no' });
+    should(w.closed.map(each => each.reason)).eql(['refused']);
     should(w.calls.change).eql([]);
     should(w.pending).eql([]);
     should(w.told.join(' ')).match(/chose not to change/u);
@@ -150,6 +151,7 @@ describe('the owner answers', () => {
     await w.service.ask('ferret-1', 'GitHub work');
     const id = w.service.cards()[0]?.id as never;
     should(await w.service.answer(id, 'yes')).eql({ kind: 'answered', choice: 'yes' });
+    should(w.closed.map(each => each.reason)).eql(['approved']);
     await settle(() => w.told.length > 0);
     should(w.calls.change).eql([{ url: 'https://github.com/.well-known/change-password' }]);
     should(w.calls.verify).eql([{ url: 'https://github.com/' }]);
