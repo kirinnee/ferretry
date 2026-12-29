@@ -391,11 +391,12 @@ describe('the card of a task\u2019s result', () => {
     expect(part?.textContent).not.toContain('nova says:');
   });
 
-  it('shows the long background of any other item OPEN in its Context card: nothing folds', async () => {
+  it('begins any other item without a page with its words at once: no card, no heading, and nothing folds', async () => {
     mounted = await mountShell(<Rest round={resultRound([])} />);
     const part = mounted.container.querySelector('[data-ask-part="background"]');
-    expect(part?.getAttribute('aria-label')).toBe('Context');
-    expect(part?.querySelector('[aria-expanded]')).toBeNull();
+    expect(part?.closest('[data-seg]')).toBeNull();
+    expect(mounted.container.textContent).not.toContain('Context');
+    expect(mounted.container.querySelector('[aria-expanded]')).toBeNull();
     expect(part?.textContent).toContain('cannot come back');
   });
 });
