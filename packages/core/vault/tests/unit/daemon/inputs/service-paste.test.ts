@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import {
   type InputRaise,
-  InputRequestSchema,
+  InputRiskSchema,
   type InputTarget,
   type InputTargetFacts,
 } from '../../../../contract/index.ts';
@@ -180,7 +180,7 @@ describe('raising a paste', () => {
     should(request.risk?.reason).containEql('pay.example, not to the page github.com around it.');
     should(request.risks?.map(risk => risk.reason)).have.length(1);
     should(request.risks?.[0]?.reason).startWith('The ferret saw this value before it was sealed');
-    should(InputRequestSchema.safeParse(request).success).equal(true);
+    should(InputRiskSchema.array().safeParse([request.risk, ...(request.risks ?? [])]).success).equal(true);
   });
 
   it('should flag a copy the ferret had already seen, whatever else the terminal says', async () => {
