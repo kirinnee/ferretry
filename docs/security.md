@@ -298,6 +298,10 @@ Said plainly, because "zero trust" sounds like more than it is:
   login's short name ("Claude · work") stands in its place; the owner at the computer and a device holding `fleet.configure` are told
   it. This keeps it out of chats and away from the model makers. It is **no lock**: the harness writes the address into its own files,
   and a program running as the same user can read it there.
+- **A folder you allowed in direnv.** In the mode in which nothing asks, a Claude ferret's commands load such a folder by themselves, as your
+  own terminal does: every ferret there runs that file and gets what it sets, keys included. A file it reads can change without a new yes,
+  by a ferret too. Ferretry refuses a ferret's `direnv allow`, but that stops accidents, not intent: a program running as you can say that yes
+  itself ([project tools](project-tools.md)).
 - **Anything inside an unlock.** While a machine is unlocked for a device, that device — and any code
   running in the app on it — has full access there, with no more prompts, until the unlock ends. Closing
   the page does **not** end it. Only adding a device still asks. This is the price of "unlock once".
