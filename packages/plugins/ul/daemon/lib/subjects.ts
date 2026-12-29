@@ -62,12 +62,10 @@ export class WordPlaces {
         ];
       }
       case 'topic': {
-        const first = await this.writable(caller, subject);
+        // Read by every ferret, as fy topic show reads any topic; only a write needs the lineage.
         const ask = await this.world.ask(subject.id);
-        return [
-          first,
-          ...(await this.project(ask === undefined ? undefined : await this.world.projectOfFerret(ask.from))),
-        ];
+        if (ask === undefined || !ask.topic) throw new NotThere('topic');
+        return [{ kind: 'topic', id: subject.id }, ...(await this.project(await this.world.projectOfFerret(ask.from)))];
       }
       case 'task': {
         const task = await this.world.task(subject.id);
