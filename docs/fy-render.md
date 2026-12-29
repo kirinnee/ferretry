@@ -196,9 +196,10 @@ reads (`cardEmbed`). A surface that lends no door leaves every block an ordinary
 | **A pull request's text** — its description, comments and Markdown files   | `GithubText` (`packages/plugins/pulls/app/features/pr-page/safe-prose.tsx`): Durian under the limits for strangers                                                                                                             | The same as a file. The rendered DIFF draws no part at all                                                                                                                                                                                                                                                                                                                 |
 | **Every other `<Markdown>`** — warden reports, skills, the composer, packs | The shell's `Markdown` (`packages/app/src/prose/markdown.tsx`)                                                                                                                                                                 | **Code.** `Markdown` has no way to draw an illustration: the capability, its opt-in and the fence plumbing are gone from it                                                                                                                                                                                                                                                |
 
-Two Durian parts are **held as code** on every surface, before Durian reads them
+Durian's `chart`, `codewalk`, `animation`, `:::tabs` and `:::accordion` are **held as code** on every surface, before Durian reads them
 (`packages/plugins/conversation/app/hypermedia/held-fences.tsx`): a ` ```chart ` fence, because Durian evaluates a
-chart's formulas at parse time and nothing bounds that work, and a ` ```codewalk ` fence, which is not drawn. They are
+chart's formulas at parse time and nothing bounds that work, and the others because they are not drawn yet. A ` ```mermaid ` fence is ours, not Durian's
+(`mermaid-slot.tsx`), and goes through the same door as a `fy-render` block of that type. Durian's chart is
 a different language from the `chart` **type** of a `fy-render` block below, which is our own bounded reader and draws.
 
 **The count is the whole answer to "how does it stay conversation-only".** It is not a rule somebody has to remember:

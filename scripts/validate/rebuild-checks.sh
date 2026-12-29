@@ -11,8 +11,8 @@ root_dir="$(git rev-parse --show-toplevel)"
 cd "${root_dir}"
 
 # The pinned Bun (nix/bun.nix, its one owner) is the only Bun these checks load under: an older one (the 1.3.13
-# a bare shell or profile resolves) cannot import the plugin manifests that map `durian-hypermedia` to its
-# `.d.ts`, and fails manifest-match with "Export named 'check' not found in module .../durian-hypermedia.d.ts". That
+# a bare shell or profile resolves) cannot import the plugin manifests that map `durian-markdown` to its
+# `.d.ts`, and fails manifest-match with "Export named 'check' not found in module .../durian-markdown.d.ts". That
 # error names a dist that is never built here (app/vite-durian.ts), so it sends builders to SKIP; say the real cause.
 pinned_bun="$(sed -n 's/^[[:space:]]*version = "\([^"]*\)";.*/\1/p' nix/bun.nix | head -n 1)"
 actual_bun="$(bun --version)"
