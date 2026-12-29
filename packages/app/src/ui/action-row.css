@@ -106,6 +106,15 @@
   white-space: normal;
 }
 
+/* An answer of a request says all it does (a merge names its repository): long words break inside the button, never over the edge of the screen. */
+[data-request-buttons] .kt-btn {
+  height: auto;
+  min-block-size: 44px;
+  padding-block: 0.4rem;
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 /* THE ANSWERS OF A REQUEST ON A LOW SCREEN (`shell/request-card.tsx`; a phone with its browser's bars, a keyboard open): side by side in equal parts while
    their words fit, so No stays where it is when the yes takes the place of "See the request". One whose words need the whole width has a line of its own. */
 @media (max-height: 699.98px) {
