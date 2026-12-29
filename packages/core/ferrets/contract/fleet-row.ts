@@ -32,6 +32,7 @@ import {
   LoginNameSchema,
   RuntimeNameSchema,
 } from './ids.ts';
+import { FerretTagsSchema } from './tags.ts';
 import { LinkChipSchema } from './tail/link.ts';
 
 /** The most characters of a wait's who or what a row carries. */
@@ -53,6 +54,7 @@ export type ListedFerret = Pick<FerretSummary, 'id' | 'name' | 'state' | 'stateA
       | 'runtime'
       | 'login'
       | 'pinnedAt'
+      | 'tags'
       | 'finishedAt'
       | 'outdated'
       | 'link'
@@ -104,6 +106,7 @@ export const FleetRowSchema = z
     runtime: RuntimeNameSchema.optional(),
     login: LoginNameSchema.optional(),
     pinnedAt: InstantSchema.optional(),
+    tags: FerretTagsSchema.optional(),
     finishedAt: InstantSchema.optional(),
     waiting: WaitingSchema.optional(),
     link: LinkChipSchema.optional(),
@@ -127,7 +130,7 @@ const cut = (text: string): string => {
 export function listedOf(summary: FerretSummary): ListedFerret {
   const { id, name, state, stateAt, folder, machineFolder, title, titleSource, parent, mode, birth, runtime, login } =
     summary;
-  const { pinnedAt, finishedAt, outdated, waiting, link } = summary;
+  const { pinnedAt, tags, finishedAt, outdated, waiting, link } = summary;
   return {
     id,
     name,
@@ -143,6 +146,7 @@ export function listedOf(summary: FerretSummary): ListedFerret {
     ...(runtime === undefined ? {} : { runtime }),
     ...(login === undefined ? {} : { login }),
     ...(pinnedAt === undefined ? {} : { pinnedAt }),
+    ...(tags === undefined ? {} : { tags }),
     ...(finishedAt === undefined ? {} : { finishedAt }),
     ...(outdated === undefined ? {} : { outdated }),
     ...(link === undefined ? {} : { link }),
