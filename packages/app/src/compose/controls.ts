@@ -129,6 +129,8 @@ export interface DeviceControls {
    * phone does not change the laptop; read and set by `features/list/ferret-list.tsx`.
    */
   readonly showStopped: boolean;
+  /** The one tag Ferrets' list is held to on this device ("Only <tag>" in the list's ⋯). null = every ferret. */
+  readonly listTag: string | null;
   /** Chat pane horizontal measure; inert on a phone, which is already narrower. */
   readonly chatWidth: ChatWidthPreference;
   /** Bare Enter on a keyboard (desktop). null = the default, Enter sends. */
@@ -193,6 +195,7 @@ export const DEFAULT_DEVICE_CONTROLS: DeviceControls = Object.freeze({
   density: null,
   groupNeedsYou: true,
   showStopped: false,
+  listTag: null,
   chatWidth: 'full',
   composerEnterKey: null,
   composerPhoneEnterKey: null,
@@ -308,6 +311,7 @@ const readDeviceControls = (value: unknown): DeviceControls => {
       fields.density === 'full' || fields.density === 'compact' || fields.density === 'minimal' ? fields.density : null,
     groupNeedsYou: readFlag(fields.groupNeedsYou, DEFAULT_DEVICE_CONTROLS.groupNeedsYou),
     showStopped: readFlag(fields.showStopped, DEFAULT_DEVICE_CONTROLS.showStopped),
+    listTag: typeof fields.listTag === 'string' && fields.listTag !== '' ? fields.listTag : null,
     chatWidth:
       fields[STORED_WIDTH_KEY] === 'full' ||
       fields[STORED_WIDTH_KEY] === 'balanced' ||

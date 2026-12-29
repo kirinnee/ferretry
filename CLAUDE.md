@@ -337,6 +337,9 @@ Board and Agenda both say what keeps a ferret live; a write or a pin brings one 
 archived.
 The rule, what keeps a session live, the timer and the declared gaps are [docs/session-archive.md](docs/session-archive.md).
 
+**A ferret can carry tags**, short words to find it by and to hold the list to. A tag gives nobody anything, and it remembers who set
+it: [docs/ferret-tags.md](docs/ferret-tags.md).
+
 The **MCP server** (`packages/plugins/connector`, `fy mcp-server`) lets an app like Claude reach a machine's ferrets over
 MCP, behind an OAuth server the daemon runs and a per-sign-in passkey approval. Its OAuth and `/mcp` routes are
 **public-door routes** — served only to a door arrival (its own `127.0.0.1` listener, or the built-in tunnel while no
