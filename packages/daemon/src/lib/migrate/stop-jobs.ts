@@ -182,4 +182,6 @@ export interface AgentJobControl {
   blockingJobs(sessionId: string): Promise<readonly AgentJob[]>;
   /** Stop them, and nothing else under its pane. */
   stopAgentJobs(sessionId: string): Promise<StoppedJobs>;
+  /** Why the conversation could not go with the session to `agent`, or `undefined`. From reads alone. */
+  moveRefusal(sessionId: string, agent: string): Promise<string | undefined>;
 }

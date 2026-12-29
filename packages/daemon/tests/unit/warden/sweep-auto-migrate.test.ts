@@ -28,6 +28,7 @@ function mover(
   return new WardenAutoMigrateService({
     facts: async () => facts(fleet),
     ownerHold: async () => undefined,
+    moveRefusal: async () => undefined,
     blockingJobs: async () => [],
     askToStopJobs: async () => undefined,
     stopJobs: async () => ({ stopped: [], survivors: [] }),

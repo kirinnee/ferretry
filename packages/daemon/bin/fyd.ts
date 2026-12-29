@@ -4643,6 +4643,7 @@ function createWardenSubsystem(parts: WardenParts): WardenSubsystem {
         if (!(error instanceof SessionMigrateError && error.failure === 'no_jobs')) throw error;
       });
     },
+    moveRefusal: async (sessionId, agent) => await parts.migrate.moveRefusal(sessionId, agent),
     stopJobs: async sessionId => {
       const result = await parts.migrate.stopAgentJobs(sessionId);
       return { stopped: await redactedJobs(result.stopped), survivors: await redactedJobs(result.survivors) };
@@ -5996,6 +5997,23 @@ function createSessionMigrateSubsystem(parts: SessionMigrateParts): SessionMigra
     blockingJobs: async reference => {
       const id = existing(reference);
       return parts.preflight.agentJobs(await inspect(id, await subject(id)));
+    },
+    moveRefusal: async (reference, agent) => {
+      const id = existing(reference);
+      const { config } = await subject(id);
+      const { account, executable } = await resolveTarget(agent);
+      const decided = await decideRelaunchConversation(parts, {
+        id,
+        config,
+        harness: account.kind,
+        executable,
+        targetAgent: account.agent,
+        // Only a conversion asks for these two, and this is a plain move.
+        targetModel: '',
+        targetWindow: 0,
+        conversation: 'resume',
+      });
+      return decided.kind === 'unresumable' ? decided.reason : undefined;
     },
     // Serialized with migrations of the same session, so a move never reads the tree while it is being cleared.
     stopAgentJobs: async reference => {
