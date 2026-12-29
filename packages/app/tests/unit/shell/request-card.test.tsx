@@ -18,12 +18,27 @@ import {
   STOOD_STILL,
   useRequestsOnScreen,
 } from '../../../src/index.ts';
-import { ensureDom, interact, type Mounted, mount } from '../../../src/testing/index.ts';
+import {
+  ensureDom,
+  installManualClock,
+  interact,
+  type ManualClock,
+  type Mounted,
+  mount,
+} from '../../../src/testing/index.ts';
 
 ensureDom();
 
 const DAEMON = 'alpha';
-const wait = (ms: number): Promise<void> => interact(() => new Promise<void>(done => setTimeout(done, ms)));
+/** The page's time moves only here. */
+let clock: ManualClock;
+const wait = (ms: number): Promise<void> =>
+  interact(async () => {
+    for (let spent = 0; spent < ms; spent += 1) {
+      clock.advance(1);
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
+  });
 
 let answered: string[] = [];
 let sights: ((share: number) => void)[] = [];
@@ -31,6 +46,7 @@ let mounted: Mounted | undefined;
 const realObserver = globalThis.IntersectionObserver;
 
 beforeEach(() => {
+  clock = installManualClock();
   answered = [];
   sights = [];
   STOOD_STILL.ms = 60;
@@ -59,6 +75,7 @@ afterEach(async () => {
   requestOpens.take(DAEMON);
   globalThis.IntersectionObserver = realObserver;
   STOOD_STILL.ms = 500;
+  clock.restore();
 });
 
 const cardOf = (patch: Partial<RequestCard> = {}): RequestCard => ({
@@ -176,7 +193,7 @@ describe('a press', () => {
       const width = 330 * scale;
       return { left: (330 - width) / 2, top: 22, width, height: 0 } as DOMRect;
     };
-    await wait(130);
+    await wait(200);
     scale = 0.96;
     await page.press('[data-yes]');
     expect(answered).toEqual(['yes 1']);
@@ -230,6 +247,30 @@ describe('a press', () => {
     } finally {
       document.elementFromPoint = real;
     }
+  });
+
+  it('does nothing on a button that was off and comes free under the finger, until it has stood free', async () => {
+    let free = (): void => undefined;
+    const Held = () => {
+      const [off, setOff] = useState(true);
+      free = () => setOff(false);
+      return (
+        <RequestButtons>
+          <button data-yes="" disabled={off} onClick={() => answered.push('merge')} type="button">
+            Merge
+          </button>
+        </RequestButtons>
+      );
+    };
+    list([cardOf({ render: () => <Held /> })]);
+    const page = await here();
+    await wait(300);
+    await interact(() => free());
+    await page.press('[data-yes]');
+    expect(answered).toEqual([]);
+    await wait(90);
+    await page.press('[data-yes]');
+    expect(answered).toEqual(['merge']);
   });
 
   it('answers what was seen: a new version says that it is new and takes no press at first', async () => {

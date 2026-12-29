@@ -61,6 +61,12 @@ export const readWithRequest = (
 const requestEndedByPerson = ({ ended }: ShownRequest): boolean =>
   ended?.said === 'yes' || ended?.said === 'no' || ended?.said === 'answered';
 
+/** In the short row of tabs: `Push 2 commits to main`, for on one ferret's item every title begins with who asks. */
+export const requestTabName = (title: string): string => {
+  const deed = title.replace(/^.{1,60}? wants to /u, '');
+  return deed === title ? title : `${deed.slice(0, 1).toUpperCase()}${deed.slice(1)}`;
+};
+
 /** How a Request ended, for the one quiet line: what, who and when. `undefined` while it waits. */
 export const requestEnd = (
   request: ShownRequest,

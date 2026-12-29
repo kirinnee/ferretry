@@ -143,7 +143,7 @@ import {
   pressedHere,
   readWithRequest,
 } from '../../lib/item-requests.ts';
-import { ReadWithIt, RequestOnItem } from './item/item-requests.tsx';
+import { ReadWithIt, RequestOnItem, useReadWhenOver } from './item/item-requests.tsx';
 import { isPlanCopy, PLAN_YES } from '../../lib/plan-ask.ts';
 import { AskHead } from './ask-head.tsx';
 import { AnswersBelow } from './answers-below.tsx';
@@ -620,6 +620,7 @@ export function AskPage({
         );
   /** The Requests it shows. One alone: its card stands under "Now" and its own buttons at the bottom, only while that tab is open: what is pressed was in front of him. */
   const requests = itemRequestsOf(round.kind === 'ready' ? round.round : undefined, acts);
+  useReadWhenOver(daemon, requests.each, readAgain);
   const [requestPlace, setRequestPlace] = useState<HTMLElement | null>(null);
   const [requestStands, setRequestStands] = useState(false);
   const onNow = itemTab === '' || itemTab === NOW_TAB;
