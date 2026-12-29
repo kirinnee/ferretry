@@ -9,7 +9,7 @@
  *
  * ONE NAME PER KIND, because a hook name has exactly one provider. A kind is declared here when its owner provides it (the
  * app-hooks check refuses an offered name nobody gives, so a kind is added to this record AND gets its provider in one commit):
- * `project` (Projects), `task` (Board), `attention` (Agenda), `skill` (Skills), `terminal` (Terminals), `browser` (Browsers), `phone` (Devices), `pull` (Pulls) and `attachment` (Conversation: the file list it keeps).
+ * `project` (Projects), `task` (Board), `attention` (Agenda), `loop` (Loops), `skill` (Skills), `terminal` (Terminals), `browser` (Browsers), `phone` (Devices), `pull` (Pulls) and `attachment` (Conversation: the file list it keeps).
  */
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
@@ -34,6 +34,8 @@ export const CONVERSATION_REFERENCE_PROOF_ATTENTION_HOOK = 'conversation.referen
 
 /** `conversation.reference-proof.topic`: `#T12`, provided by Topics. */
 export const CONVERSATION_REFERENCE_PROOF_TOPIC_HOOK = 'conversation.reference-proof.topic' as const;
+/** `conversation.reference-proof.loop`: `~L4`, provided by Loops. */
+export const CONVERSATION_REFERENCE_PROOF_LOOP_HOOK = 'conversation.reference-proof.loop' as const;
 
 /** `conversation.reference-proof.skill`: `/name` and `$name`, provided by Skills. */
 export const CONVERSATION_REFERENCE_PROOF_SKILL_HOOK = 'conversation.reference-proof.skill' as const;
@@ -62,6 +64,7 @@ export const CONVERSATION_REFERENCE_PROOF_HOOKS = {
   [CONVERSATION_REFERENCE_PROOF_TASK_HOOK]: isConversationReferenceProof,
   [CONVERSATION_REFERENCE_PROOF_ATTENTION_HOOK]: isConversationReferenceProof,
   [CONVERSATION_REFERENCE_PROOF_TOPIC_HOOK]: isConversationReferenceProof,
+  [CONVERSATION_REFERENCE_PROOF_LOOP_HOOK]: isConversationReferenceProof,
   [CONVERSATION_REFERENCE_PROOF_SKILL_HOOK]: isConversationReferenceProof,
   [CONVERSATION_REFERENCE_PROOF_TERMINAL_HOOK]: isConversationReferenceProof,
   [CONVERSATION_REFERENCE_PROOF_BROWSER_HOOK]: isConversationReferenceProof,

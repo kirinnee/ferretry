@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { WardenReportDialogRequest } from '../../../app/features/warden/warden-report-dialog.tsx';
 import { WardenReportDialog } from '../../../app/features/warden/warden-report-dialog.tsx';
 import { daemonConnection } from '../../../app/lib/machine.ts';
-import { interact, mount } from '@ferretry/app/testing';
+import { interact, mount, ShellContext } from '@ferretry/app/testing';
 
 const connection = daemonConnection({
   daemonId: 'daemon-a',
@@ -50,6 +50,32 @@ describe('WardenReportDialog', () => {
     expect(unreadable.container.textContent).toContain('Report evidence unavailable');
     expect(unreadable.container.textContent).toContain('not being treated as an empty or healthy verdict');
     await unreadable.unmount();
+  });
+});
+
+describe('the signs in a report', () => {
+  it('are read as the words of the ferret the report is about, on its own machine', async () => {
+    const asked: unknown[] = [];
+    const reader = {
+      render: ({ ferret, children }: { readonly ferret?: string; readonly children: unknown }) => {
+        asked.push(ferret);
+        return <div data-signs="">{children as never}</div>;
+      },
+    };
+    const runtime = {
+      subscribe: () => () => undefined,
+      appHook: (daemon: string, name: string) =>
+        daemon === 'daemon-a' && name === 'ferrets.text-reader' ? reader : undefined,
+    };
+    const view = await mount(
+      <ShellContext.Provider value={{ runtime } as never}>
+        <WardenReportDialog request={request} read={async () => 'ask :zelda'} onClose={() => {}} />
+      </ShellContext.Provider>,
+    );
+    await interact(async () => await Promise.resolve());
+    expect(view.container.querySelector('[data-signs]')?.textContent).toContain('ask :zelda');
+    expect(asked.at(-1)).toBe('ferret-a');
+    await view.unmount();
   });
 });
 
