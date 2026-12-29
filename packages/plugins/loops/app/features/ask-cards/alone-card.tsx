@@ -87,7 +87,13 @@ export function AloneCard({
     >
       <p className="fy-ask-card__line" data-alone-line="">
         <VisibleText text={`${name[0]?.toUpperCase() ?? ''}${name.slice(1)}`} /> started on its own: it{' '}
-        {past === undefined ? 'runs' : 'ran'}{' '}
+        {row.spec.probe.kind === 'github'
+          ? past === undefined
+            ? 'reads on GitHub'
+            : 'read on GitHub'
+          : past === undefined
+            ? 'runs'
+            : 'ran'}{' '}
         <code data-watch-target="" style={{ padding: 0 }}>
           <VisibleText text={row.spec.probe.target} />
         </code>{' '}
