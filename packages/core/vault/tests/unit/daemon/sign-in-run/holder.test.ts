@@ -384,6 +384,7 @@ describe('SignInHolder: masks and prints', () => {
         'toString',
         'use',
         'spendAll',
+        'wasTooOld',
       ].toSorted(),
     );
     const everything = members.map(name => {
