@@ -1,3 +1,21 @@
+## [4.298.0](https://github.com/kirinnee/ferretry/compare/v4.297.4...v4.298.0) (2026-12-29)
+
+### Features
+
+* **models:** make Opus 5.6 the default Claude model ([c12b405](https://github.com/kirinnee/ferretry/commit/c12b405cd3eef8ea145c08571584ab7d30494c35))
+
+### Fixes
+
+* **daemon:** let messages through that stood stuck in a ferret's box ([863839a](https://github.com/kirinnee/ferretry/commit/863839a719a567af19caa535a1a20796d6eb55a2))
+* **daemon:** read no start-up words in a session's own name or status line ([33afeee](https://github.com/kirinnee/ferretry/commit/33afeee7e1685862d7ac92afb816b1b5fcb5176a))
+* **models:** keep Claude resellers in one routing family ([3346e50](https://github.com/kirinnee/ferretry/commit/3346e504997f10a0cd9c7b22e01a7a6b62b769dc))
+* **onboarding:** give the Homebrew install line the full cask name, the short one is refused on a new Mac ([65c3638](https://github.com/kirinnee/ferretry/commit/65c36385116d50af16cb353250746b0f0ddd101b))
+* **onboarding:** install tmux first in the Homebrew steps, a new Mac has none and Ferretry needs it ([ac86b6f](https://github.com/kirinnee/ferretry/commit/ac86b6fc39518014ccc8ce68aef3eb1c765ad699))
+* **relay:** carry sixteen client sessions for one daemon ([9c73a3c](https://github.com/kirinnee/ferretry/commit/9c73a3c5afe49c2ddbe984c3e2e92d28cd971771))
+* **relay:** carry sixteen client sessions for one daemon ([713544c](https://github.com/kirinnee/ferretry/commit/713544cd6663a3ab66d026e936dbccaa0f3afc91))
+* **relay:** do not count a dial refused only for the count [skip ci] ([fae57bf](https://github.com/kirinnee/ferretry/commit/fae57bfe8dbb931babc54b177cc8880e0d7fa8e3))
+* **relay:** do not count a dial that was refused only for the count ([2c7b865](https://github.com/kirinnee/ferretry/commit/2c7b8655ee91e7075fdaf50038e282f19a784602))
+
 ## [4.297.4](https://github.com/kirinnee/ferretry/compare/v4.297.3...v4.297.4) (2026-12-20)
 
 ### Fixes

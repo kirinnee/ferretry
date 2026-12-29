@@ -1,3 +1,11 @@
+## [4.298.1](https://github.com/kirinnee/ferretry/compare/v4.298.0...v4.298.1) (2026-12-29)
+
+### Fixes
+
+* **daemon:** look for a copied conversation by the mark Claude writes into it ([a5ed9c1](https://github.com/kirinnee/ferretry/commit/a5ed9c1e1fcd891793863f0a834f0f21a2716c84))
+* **daemon:** refuse a move Claude Code would not go on with ([c4a89c3](https://github.com/kirinnee/ferretry/commit/c4a89c3863b603e67efca5ae8a223bfe8dfd1f3a))
+* **warden:** say why a ferret out of quota was not moved, before its jobs are stopped ([cbc6b92](https://github.com/kirinnee/ferretry/commit/cbc6b922ea3126fe954ad31d6fa07339c8572943))
+
 ## [4.298.0](https://github.com/kirinnee/ferretry/compare/v4.297.4...v4.298.0) (2026-12-29)
 
 ### Features
