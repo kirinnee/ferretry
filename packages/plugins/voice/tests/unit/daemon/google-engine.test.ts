@@ -247,6 +247,8 @@ function rig(
     small?: boolean;
     /** The person's pick, read at each use: a test moves it. */
     pick?: { current: GoogleChoice | undefined };
+    /** Room in memory for each model, as the room keeper answers it. */
+    room?: (model: string) => Promise<() => void>;
     /** Stands in for the engine's clock (by default nothing it waits for ever comes). */
     after?: (wait: unknown, run: () => void) => () => void;
     /** A download whose address contains this answers these bytes instead (the right size or not). */
@@ -308,6 +310,7 @@ function rig(
             return host;
           },
         }),
+    ...(options.room === undefined ? {} : { room: options.room }),
     ...(options.pick === undefined ? {} : { choice: () => options.pick?.current }),
     log: { info: m => void logged.push(m), warn: m => void logged.push(m) },
     catalog: SPEECH,
@@ -324,6 +327,68 @@ const install = async (engine: SpeechEngine) => {
   await engine.settled();
   return VoiceEngineViewSchema.parse(await engine.view());
 };
+
+describe('room in memory for hearing', () => {
+  test('is asked for each model right before it is loaded, and the load is said to be over', async () => {
+    const said: string[] = [];
+    const { engine } = rig({
+      small: true,
+      pick: { current: 'google-small' },
+      room: async model => {
+        said.push(model);
+        return () => void said.push(`${model} over`);
+      },
+    });
+    expect((await install(engine)).state).toBe('ready');
+    expect(said).toEqual(['google-small', 'google-small over']);
+  });
+
+  test('that is refused loads nothing, blames no engine and tries no other one; the next use asks again', async () => {
+    let full = false;
+    const asked: string[] = [];
+    const { engine, hosts, voices, logged } = rig({
+      native: true,
+      nativeRuns: true,
+      room: async model => {
+        asked.push(model);
+        if (full) throw new VoiceEngineError('no_memory', 'Voice needs about 1.1 GB.');
+        return () => undefined;
+      },
+    });
+    await install(engine);
+    const before = [hosts.length, voices.length];
+    asked.length = 0;
+    full = true;
+    await expect(engine.warm()).rejects.toMatchObject({ code: 'no_memory', message: 'Voice needs about 1.1 GB.' });
+    expect(asked).toEqual(['google']);
+    expect([hosts.length, voices.length]).toEqual(before);
+    expect(logged).not.toContain('voice.engine.google_failed');
+    full = false;
+    await engine.warm();
+    expect(asked).toEqual(['google', 'google']);
+    expect((await engine.view()).loaded).toBe(true);
+  });
+
+  test('is given back when the engine was unloaded while it was asked, and when the load fails', async () => {
+    let over = 0;
+    let asking: PromiseWithResolvers<void> | undefined;
+    const { engine } = rig({
+      room: async () => {
+        await asking?.promise;
+        return () => void (over += 1);
+      },
+    });
+    await install(engine);
+    expect(over).toBe(1);
+    asking = Promise.withResolvers<void>();
+    const waiting = engine.warm().catch((error: unknown) => error);
+    await Bun.sleep(5);
+    void engine.unload();
+    asking.resolve();
+    expect(await waiting).toMatchObject({ code: 'not_ready' });
+    expect(over).toBe(2);
+  });
+});
 
 describe('the Google catalog', () => {
   test('pins every platform: a wheel and its library by size and SHA-256, from PyPI; and one model at one commit', () => {

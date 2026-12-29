@@ -33,6 +33,8 @@ import { wordStartsMs, wordsOf } from './word-timings.ts';
 
 /** Why one line was not spoken by the machine, so the device reads it instead. These are codes, not sentences: the browser decides what to say. */
 const LINE_ABSENT = 'reply_voice_absent';
+/** The same, because the voice does not fit in memory now (`room-keeper.ts`): the page says that instead of "stopped". */
+const LINE_NO_ROOM = 'reply_voice_no_room';
 const LINE_FAILED = 'reply_voice_failed';
 const LINE_QUEUE_FULL = 'queue_full';
 /** The reply voice did not finish loading in time: the lines waiting for it are handed back so the device reads them. */
@@ -404,6 +406,9 @@ export class ReplyOut {
     if (this.runs.length > RUNS_KEPT) this.runs.shift();
   }
 
+  /** What a line that finds the voice absent is told. */
+  private absentWhy: typeof LINE_ABSENT | typeof LINE_NO_ROOM = LINE_ABSENT;
+
   /** Lines the machine finished making, for the stream's end log. */
   get linesSpoken(): number {
     return this.made;
@@ -429,6 +434,7 @@ export class ReplyOut {
    */
   private load(reply: ReplySpeakerApi): void {
     this.replyState = 'loading';
+    this.absentWhy = LINE_ABSENT;
     this.loading = true;
     this.mayRetry = true;
     const began = this.host.clock.nowMs();
@@ -489,17 +495,20 @@ export class ReplyOut {
         void this.drain();
       } catch (error) {
         this.loading = false;
-        if (!settle('absent', codeOf(error))) {
+        const code = codeOf(error);
+        // THE ONE PLACE that says why there is no speaking.
+        this.absentWhy = code === 'no_memory' ? LINE_NO_ROOM : LINE_ABSENT;
+        if (!settle('absent', code)) {
           // It was given up on before. A line that came since is waiting for it (see wake): it goes to the device now.
           if (this.replyState === 'loading' && !this.host.ended()) {
             this.stopClocks();
             this.replyState = 'absent';
-            this.failQueued(LINE_ABSENT);
+            this.failQueued(this.absentWhy);
           }
           return;
         }
         this.replyState = 'absent';
-        this.failQueued(LINE_ABSENT);
+        this.failQueued(this.absentWhy);
       }
     })();
   }
@@ -566,7 +575,7 @@ export class ReplyOut {
 
   private refusalFor(): string | undefined {
     return this.replyState === 'absent'
-      ? LINE_ABSENT
+      ? this.absentWhy
       : this.spokenQueue.length >= SPEAK_QUEUE_MAX
         ? LINE_QUEUE_FULL
         : undefined;

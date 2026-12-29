@@ -39,6 +39,8 @@ export interface VoiceStreamDeps {
   /** Writes one audit record (Gate's). */
   readonly audit: (draft: AuditDraft) => Promise<void>;
   readonly registry?: StreamRegistry;
+  /** Somebody pressed voice (`StreamRegistry.isPress`): what was kept off for lack of memory may try again. */
+  readonly pressed?: () => void;
   readonly nonce?: () => string;
   readonly streamId?: () => string;
 }
@@ -130,6 +132,7 @@ export function voiceStreamAccept(deps: VoiceStreamDeps): SocketAccept {
       const slot = registry.admit(device);
       if (!slot.ok) throw new ApiError(429, 'This machine is busy with voice chats.', 'voice_busy');
       let stopWatching: (() => void) | undefined;
+      let closed: (() => void) | undefined;
       const stream = new VoiceStream({
         engine: deps.engine,
         codecs: deps.codecs,
@@ -143,6 +146,9 @@ export function voiceStreamAccept(deps: VoiceStreamDeps): SocketAccept {
         clock: deps.clock,
         downstream,
         streamId,
+        started: start => {
+          if (registry.isPress(start)) deps.pressed?.();
+        },
         nonce: deps.nonce ?? randomNonce,
         send: deps.send(),
         mayChat: () => mayUseFleet(governance, deps.fleetUseGranted),
@@ -160,12 +166,14 @@ export function voiceStreamAccept(deps: VoiceStreamDeps): SocketAccept {
         onEnd: () => {
           try {
             stopWatching?.();
+            closed?.();
           } finally {
             slot.release();
           }
         },
         log: deps.log,
       });
+      closed = registry.opened(stream);
       stopWatching = governance?.watch?.(() => stream.grantsChanged());
       return stream;
     };
