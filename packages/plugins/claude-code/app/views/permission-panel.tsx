@@ -4,7 +4,7 @@
  * and nothing otherwise. The card (`./prompt-cards.tsx`) answers through the existing permission route.
  */
 
-import { useReportHarnessPromptCard } from '@ferretry/app';
+import { SurePresses, useReportHarnessPromptCard } from '@ferretry/app';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
 import type { ClaudeCodeClient } from '../lib/client.ts';
 import { PermissionCard } from './prompt-cards.tsx';
@@ -17,13 +17,15 @@ export const createPanel = (client: ClaudeCodeClient): AppComponent<PanelProps> 
     useReportHarnessPromptCard(subject, 'permission', stoppedOn.permission?.id);
     if (subject === undefined || stoppedOn.permission === undefined) return null;
     return (
-      <PermissionCard
-        agentName={agentName}
-        client={client}
-        ferret={subject}
-        key={stoppedOn.permission.id}
-        onSettled={refresh}
-        request={stoppedOn.permission}
-      />
+      <SurePresses>
+        <PermissionCard
+          agentName={agentName}
+          client={client}
+          ferret={subject}
+          key={stoppedOn.permission.id}
+          onSettled={refresh}
+          request={stoppedOn.permission}
+        />
+      </SurePresses>
     );
   };

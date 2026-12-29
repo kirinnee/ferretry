@@ -25,6 +25,7 @@ import { GoogleTurns, type GoogleThread } from '../google/turns.ts';
 import type { KeywordPort } from '../stream/keyword-spotter.ts';
 import type { DetectorEngine } from './detector-engine.ts';
 import { detailOf } from './detail.ts';
+import { installCodeOf } from './install-code.ts';
 import { FAST_VOICE, slowVoice } from './voice-words.ts';
 import { OfflineTurn } from './offline-turn.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
@@ -185,7 +186,7 @@ const STOPPED_WHILE_SAVING =
 
 /** What Settings says when an Install ends on this error: its own code, or a failed download when it is none of ours. */
 function failureOf(error: unknown): VoiceFailure {
-  const code = error instanceof VoiceEngineError && error.code !== 'not_ready' ? error.code : 'download_failed';
+  const code = installCodeOf(error);
   // A download whose voice process stopped is not the disk's fault.
   if (code === 'write_failed' && wasStopped(error))
     return { code, sentence: madeRoom(error) ? INSTALL_MADE_ROOM : STOPPED_WHILE_SAVING };
@@ -239,8 +240,9 @@ export class SpeechEngine implements VoiceEngineApi {
   private removing: Promise<unknown> | undefined;
   /** Stops the running Install (the person's Cancel): its downloads end, and what it added is deleted. */
   private installAbort: AbortController | undefined;
-  /** While an Install's own test loads: that load may wait for the other one's to end. */
+  /** While an Install's own test loads: that load may wait for the other one's to end, and the view says so. */
   private testing: TestWait | undefined;
+  private waitsForTest = false;
   private doneBytes = 0;
   private failure: VoiceFailure | undefined;
   private selfTest: VoiceEngineSelfTest | undefined;
@@ -630,6 +632,7 @@ export class SpeechEngine implements VoiceEngineApi {
       sizeBytes,
       doneBytes: state === 'installing' ? Math.max(this.doneBytes, present) : present,
       loaded: this.thread !== undefined && this.loading === undefined,
+      ...(state === 'installing' && this.waitsForTest ? { waiting: true } : {}),
       ...(failure !== undefined && state === 'failed' ? { failure } : {}),
       ...(this.selfTest !== undefined && state === 'ready' && this.selfTestKind === kind
         ? { selfTest: this.selfTest }
@@ -1039,7 +1042,12 @@ export class SpeechEngine implements VoiceEngineApi {
       // A native proof starts from nothing loaded: models woken meanwhile (they would be WebAssembly) are not the engine on trial.
       // A turn that is open is never cut off for it: the swap waits for the turn to end.
       if (kind !== 'wasm') await this.unloadWhenFree();
-      this.testing = { signal: this.installAbort?.signal };
+      this.testing = {
+        signal: this.installAbort?.signal,
+        waits: now => {
+          this.waitsForTest = now;
+        },
+      };
       const loadedAt = await this.ensureLoaded(pin).catch((error: unknown) => {
         // The engine beside it was tried inside that load and failed as well: this proof still answers for the one on trial.
         throw own() ?? error;

@@ -209,6 +209,30 @@ const ACTIVE_ELEMENT = `(() => {
   }
   return element;
 })()`;
+/**
+ * Listens on a field for the write that comes next, from the trusted world, and answers a function that says whether it arrived: the field
+ * heard it, or holds something else than before. What it held stays in that world, until it is asked; only the yes or no leaves it.
+ */
+const WATCH_WRITE = `function () {
+  /* watch the write */
+  const proto = this instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : this instanceof HTMLInputElement ? HTMLInputElement.prototype : undefined;
+  const read = proto && Object.getOwnPropertyDescriptor(proto, "value").get;
+  const held = () => (read ? read.call(this) : undefined);
+  let before = held();
+  const names = ["beforeinput", "input"];
+  let heard = false;
+  const hear = () => { heard = true; };
+  for (const name of names) EventTarget.prototype.addEventListener.call(this, name, hear, true);
+  return () => {
+    for (const name of names) EventTarget.prototype.removeEventListener.call(this, name, hear, true);
+    const arrived = heard || held() !== before;
+    before = undefined;
+    return arrived;
+  };
+}`;
+const WRITE_ARRIVED = 'function () { /* did the write arrive */ return this(); }';
+/** The longest the look after a write may take: a page that opened a dialog, or left, does not answer. */
+const WRITE_LOOK_MS = 750;
 /** The longest the page's title may take when it is read for the challenge hint. */
 const TITLE_WAIT_MS = 750;
 
@@ -1122,6 +1146,31 @@ async function proveFocus(
   if (node.backendNodeId !== backendNodeId) throw new Refusal();
 }
 
+/** Starts {@link WATCH_WRITE} on a field; `undefined` when the page gives nothing to ask afterwards. */
+async function watchWrite(session: InputCdpSession, objectId: string): Promise<string | undefined> {
+  const watch = objectOf(
+    (await ask(session, 'Runtime.callFunctionOn', { objectId, functionDeclaration: WATCH_WRITE })).result,
+  );
+  return typeof watch.objectId === 'string' ? watch.objectId : undefined;
+}
+
+/**
+ * Whether the field certainly did NOT get what was just inserted. Only a plain no counts: a page that went on to its next document with the
+ * last figure of a code, or stands behind a dialog, cannot be asked any more, and that is no sign that the write went elsewhere.
+ */
+async function hasMissed(subject: InputSubject, session: InputCdpSession, watch: string | undefined): Promise<boolean> {
+  if (watch === undefined) return false;
+  const arrived = ask(session, 'Runtime.callFunctionOn', {
+    objectId: watch,
+    functionDeclaration: WRITE_ARRIVED,
+    returnByValue: true,
+  }).then(
+    reply => objectOf(reply.result).value,
+    () => undefined,
+  );
+  return (await Promise.race([arrived, subject.wait(WRITE_LOOK_MS)])) === false;
+}
+
 async function pressEnter(session: InputCdpSession): Promise<void> {
   const key = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
   await session.send('Input.dispatchKeyEvent', { type: 'keyDown', ...key, text: '\r' });
@@ -1137,6 +1186,8 @@ async function pressEnter(session: InputCdpSession): Promise<void> {
  * native input and Enter; machine password changes bind the account/document/focus check and insert or form submit
  * into one synchronous isolated-world call.
  *
+ * After an insert the field is asked whether it arrived; when it did not, nothing more is typed and no Enter is pressed.
+ *
  * A failure before the first text is inserted writes nothing (`target_changed`); one at or after it may have
  * written part of the values (`uncertain`). Nothing is retried, and no error leaves this function: the answer
  * is a word, so a value cannot ride out in a message.
@@ -1149,6 +1200,7 @@ export async function typeInputFields(
 ): Promise<BrowserInputOutcome> {
   if (subject.page.isClosed()) return 'target_gone';
   let began = false;
+  let endWatch: (() => Promise<unknown>) | undefined;
   try {
     const worlds = new IsolatedWorlds();
     const known = await checkUnchanged(subject, expected, values, worlds);
@@ -1166,6 +1218,8 @@ export async function typeInputFields(
         functionDeclaration: SELECT_CONTENTS,
         returnByValue: true,
       });
+      const watch = bound === undefined ? await watchWrite(target.session, trusted.objectId) : undefined;
+      endWatch = async () => await hasMissed(subject, target.session, watch);
       // The last read of everything the card was drawn from, with the focus proof and the insert right after it.
       await proveField(target.session, target.field, worlds);
       if (bound !== undefined) {
@@ -1176,6 +1230,8 @@ export async function typeInputFields(
         await proveFocus(subject, expected, target.session, trusted.rootContextId, backendNodeId);
         began = true;
         await target.session.send('Input.insertText', { text: value.text });
+        endWatch = undefined;
+        if (await hasMissed(subject, target.session, watch)) throw new Refusal();
       }
       last = target.session;
       lastField = trusted;
@@ -1187,6 +1243,8 @@ export async function typeInputFields(
     }
     return 'typed';
   } catch {
+    // Refused before the insert: the listeners, and what the field held, do not stay behind on the page.
+    await endWatch?.();
     if (began) return 'uncertain';
     return subject.page.isClosed() ? 'target_gone' : 'target_changed';
   }

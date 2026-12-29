@@ -7,8 +7,8 @@
  * `harnesses`, unchanged.
  *
  * OpenCode is not offered for a login that can never start on it: a maker's preset that has no `opencode:` half gives OpenCode its key under a
- * name it does not read (DeepSeek, MiniMax, Kimi, OpenRouter, Qwen, Mistral). The FACT is the preset's own (no `opencode:` half, and the login
- * holds none); the catalogs below say only which presets are a maker's, so an own address (a gateway) keeps OpenCode, and a maker
+ * name it does not read (Together, DeepInfra, FriendliAI), and a login at another address than its maker's own is given none, because OpenCode
+ * always talks to the maker's own address. The FACT is the preset's own (no `opencode:` half, and the login holds none); the catalogs below say only which presets are a maker's, so an own address (a gateway) keeps OpenCode, and a maker
  * that later ships an `opencode:` half (GLM has one) is offered it without a change here.
  *
  * This is an OFFER, not a check. `harnesses` stays what a runtime is checked against, so a runtime somebody set up another way

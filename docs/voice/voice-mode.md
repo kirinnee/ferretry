@@ -46,10 +46,10 @@ What is still drawn beside the composer, and only when it is needed: **a notice*
 - **Replies are spoken, by the machine's voice when it has one.** Voice mode turns **Auto-read** on for that ferret whatever the
   device's switch says (the switch itself is untouched); a `<voice>` reply is what it reads (unit 1). While voice mode is on, the
   page's read-aloud controller speaks through the machine's reply voice over the same stream (`createMachineSpeaker`,
-  attached with `ReadAloudController.attach`), and the stream is opened with `reply: 'machine'`. A machine with no reply voice
-  (`absent`), or one that fails on the first line before any sound, hands the same words to **the device's own voice** instead;
-  a line that fails after it was heard is never read again by another voice. A reply voice that is still **loading** takes the
-  line and speaks when it is ready (a Kokoro load is seconds; switching voices mid-conversation would be worse). The sound
+  attached with `ReadAloudController.attach`), and the stream is opened with `reply: 'machine'`. A machine that does not
+  speak (`absent`: no reply voice, too slow, not started) leaves the WHOLE call to **the device's own voice**, decided before the
+  first word and said on the page ([one voice, always](reply-voice.md#the-reply-voice-kokoro-on-the-machine)); a voice that fails later is
+  never replaced by another. While a reply voice is still **loading** the first line waits on the page, 10 s at most. The sound
   output is made inside the tap on the Voice mode button and handed to the runner (iOS lets sound start only from a tap).
   **The microphone stays open under the machine's voice** (echo cancellation is on in the capture) **and is muted under the
   device's voice**: a speech-synthesis voice is not part of the page's audio graph, so nothing proves the browser removes it

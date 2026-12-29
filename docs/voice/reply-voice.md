@@ -79,14 +79,37 @@ Without it voice mode still listens, and the device's own voice reads the reply,
   waits as it does while loading; a line that comes while the late load still runs waits for it with its own 20 s. Only a voice that is
   `not_installed` brings no load. A call opened while the fast voice downloads (`installing`) loads the voice that is on the disk: the load
   takes the fast set only when every one of its files is whole.
-- **One voice, always (2026-12-26; owner 2026-12-24: "it always switch between two voices"; lizzette: "the browser's own voice never takes over in the middle; if the good engine is late, wait or stay silent and say so once").**
-  A line the machine could not speak comes back `failed` with a code. The browser's voice (`speechSynthesis`) speaks in voice mode in exactly three cases: the person chose it
-  (Settings), the machine has **no reply voice installed**, or this device cannot decode the machine's sound. That is decided **once, before the first sound of the call**, from
-  `GET /v1/voice/reply-voice` (`state: ready`, or a failed load, counts as installed: the voice exists and is only broken), and kept for the whole call across every stream it opens;
-  nothing moves it afterwards, and it never moves back and forth. `installing` counts as installed too (lori 2026-12-26): a computer that already HAS a voice and is switching to another (the one-press button, also during a call) says `absent` on its stream while it switches, so it stays the machine's voice, every line is tried again, and it speaks as soon as the switch is done. The read has a time limit (`READ_LIMIT_MS`, 2 s): past it the decision is left to the stream's first reply state (`absent`: the phone's, otherwise the machine's), and until it is made the first line WAITS for it (at most that long) instead of being handed to a machine that may have none. A read that fails leaves the decision to the stream's first reply state (`absent`: the phone's, otherwise the machine's). A machine with a reply voice
-  is **never** replaced by the browser's: late sound waits (below); a **broken** voice (the stream says `absent`, a line fails `reply_voice_absent` / `reply_voice_slow`, or `reply_voice_no_room` when it does not fit in memory now) speaks nothing, the words stay in the chat, one plain
+- **One voice, always, also on a computer too slow to speak.**
+  A call is read by ONE voice from its first word to its last. Whose is decided **once, before the first sound**, in one place (`app/lib/voice-mode/session-voice.ts`), by what the
+  machine says on the stream: `reply`, and `replyWhy` beside a state that is not `ready`. It is kept across every stream the call opens, and nothing moves it afterwards.
+  - `ready`: the machine reads. So does a voice that is being `installing`: every line is tried again, and it speaks as soon as it is there.
+  - `absent`: this device reads the whole call. `replyWhy` says why: `not_installed`, `too_slow` (measured, below) `not_started` (a load that failed) or `no_memory` (no room for it).
+  - `loading`: nothing is decided and the first line, or a whole reply, WAITS on the page: `LOAD_LIMIT_MS` (10 s) from that line on at most, then this device reads the call ("took too long to start", never "did not start"; nothing is remembered, and the next call asks again). `loading` with
+    `too_slow` is a machine that is being measured again: no line waits for that, the device has the call as soon as there is one to say.
+  - A device that cannot play the machine's sound at all (no output, no decoder) reads the call; one that stops playing it **after** some was heard says nothing more, and the page says so.
+  - The person's own choice of this device (Settings) stands above all of it.
+
+  **Only a voice that stays on this device** (`localService`) is taken by itself, whatever voice was picked for Read aloud (`chooseLocalVoice`), for a line and for a whole reply, also on a device with no player; a browser that loads its voices late is given a second. With none, nothing is
+  spoken and the replies stay text. The page says once, above the composer, why and who reads (`device-voice-note.tsx`), with **Use <machine>'s voice anyway** where the machine is only too slow: pressed before this device has said a
+  word the same call opens a new stream (`reply: 'machine_anyway'`) and the machine reads; pressed later it counts from the next call. The choice is this device's, per machine by its id (`anywayOn`), until it is taken back in
+  Settings or the machine was measured fast enough. The line goes by itself 15 s after this device's first word (Settings keeps the reason and the choice); with no voice at all it stays. A call this device has asks the next stream for no voice, and what the machine may still say by itself (the lock's question) is not played (`plays`).
+
+  **A tap for iOS.** Speech may begin there only from a tap, and a call may learn only later that this device reads it. A reading that has not begun 3 s after it was handed over (or was refused with `not-allowed`) is kept, and the page
+  offers **Hear the reply**: the press says the same words (`silent-voice.ts`). Until the browser says that it began, nothing sounds (`waits`): the microphone goes to the ferret as when nobody speaks, and the echo check begins only with the sound. Not tried on a real iPhone.
+
+  **A machine's voice that breaks in the middle** (the stream says `absent`, a line fails `reply_voice_absent` / `reply_voice_slow`, or `reply_voice_no_room` when it does not fit in memory any more) speaks nothing: the words stay in the chat, one plain
   sentence says the machine's voice stopped (once), and the next message tries the machine's voice again; the first line it sounds ends the sentence. The end-of-turn reading of a reply the broken voice could not make ends
-  `failed`, not `unavailable`, so Read aloud's own fallback never hands it to the browser's voice (`deviceMayRead` of `createMachineSpeaker`). No contract changed.
+  `failed`, not `unavailable`, so Read aloud's own fallback never hands it to the browser's voice (`deviceMayRead` of `createMachineSpeaker`).
+
+- **Too slow to speak** (`daemon/lib/reply/pace.ts`) is measured, never guessed from the processors: seconds of work for one second of speech **at normal speed** (a person who listens faster is served by `keep-up.ts`, which slows the voice down first).
+  | What is measured | Slow from | Measured again |
+  | --- | --- | --- |
+  | A call: all its work over all its speech, 20 s of speech or more (shorter calls add up to one), without the first piece after a load | 1.0 in one call, or 0.85 in two in a row | at the first call opened an hour later |
+  | A line nobody hears: Install's proof (the better of two; 0.85 to 1.0 counts as one call), or the measure at the opening of a call | 1.0 for Install, more than 0.7 for the measure again | after a day |
+
+  Fast again is **0.7 or less**, by such a line or by a call in the machine's voice taken anyway, so it does not go to and fro from call to call. It is remembered in `state/voice/reply-pace.json` (an engine's name and a few numbers) for one engine with one
+  model and one number of threads; another one begins unmeasured, and **not measured is not slow**. A machine known to be slow loads no voice for a call. ElevenLabs is not measured: it is not made here. The view of `GET /v1/voice/reply-voice` says
+  `tooSlow` to a page that asks (`?pace=1`), for the line in Settings.
   Every way `speechSynthesis` can speak during a call, and its gate: (1) `createDeviceLiveLines` (live lines): only when `wholeVoice()` is `device` (`voiceFor` in `VoiceModeSession`); (2) the end-of-turn reading through the page's
   `ReadAloudController`: the machine speaker is attached for the whole call, and with it the controller hands the browser's speaker nothing unless `deviceMayRead()`; with no machine speaker (no player) or a call decided for the phone, the browser's; (3) the speaker lock's question
   (`speaker-lock.tsx`, once per id) goes through the same live lines, so through the same gate (`voiceFor`): a broken machine voice gets it and says nothing; (4) Hear it and Read aloud outside voice mode: not part of a call. A player that cannot decode is `decoderFailed` at the first look, so the phone has the whole call.
@@ -96,6 +119,7 @@ Without it voice mode still listens, and the device's own voice reads the reply,
   **A reconnect loses nothing**: the session keeps one reading voice across its streams, so a reading or a live line said while no stream is open (or handed to a
   retry that closed before it opened) is said by the next stream, and the line the ears were in goes on from the word after the last one heard. The browser's `createReplySpeaker` (outside voice mode) still reads a failed line with the device's
   voice **only if no sound of it had begun**. `absent` is also what a stream is told when the voice is not installed or did not start.
+
 - **Playing it.** `createReplyPlayer` schedules each 200 ms piece to start where the last one ends (a gapless queue on one
   WebAudio context created inside the tap that starts voice mode, because iOS lets sound start only from a gesture), and a
   piece that arrives late leaves the gap the machine itself left. The speaker is one voice: **`af_heart`** (speaker 3); a
@@ -258,8 +282,8 @@ text never leaves the device.
   refuses the next. Talking over it (V3) is described in [voice-mode.md](voice-mode.md). Where it was cut is told to the ferret (V4).
 - **Hear it** speaks one sentence in that voice inside the tap (a browser allows speech only from one). A device with no voice
   says so instead of staying silent. Which device voice is used is the Read aloud voice picker's.
-- Without the choice, the device's voice is still the **fallback** whenever the machine has no reply voice, fails to start, or
-  its sound cannot be decoded here.
+- Without the choice, the device's voice still has a **whole call** when the machine has no reply voice, is too slow to speak, does not
+  start, or cannot be heard here: decided before the first word ([one voice, always](#the-reply-voice-kokoro-on-the-machine)), never in the middle.
 
 ## Read aloud: hearing a reply
 
@@ -341,7 +365,9 @@ Free voices **built into the device** (`speechSynthesis`): no paid or cloud voic
 - **Chrome stops long speech** after about fifteen seconds, so each sentence is spoken as short pieces, one at a time
   (`speech-chunks.ts`); the captions still move one sentence at a time.
 - **iOS** only lets speech start from a tap. Read aloud starts inside the tap itself, and `SpeakerPort.unlock()` (a silent, zero-volume
-  space, once) is there for the later slices that speak without a fresh tap.
+  space, once) lets it begin later without a fresh tap: the Talk button (and its Retry and Resume) calls it inside the tap
+  (`unlockDeviceVoice`) when this device was chosen to read the replies, so they are heard. Everybody else's tap says nothing: Safari may
+  cut the page's other sound off when speech begins, and the computer's voice is such a sound. Not tried on a real iPhone.
 
 ### Privacy
 

@@ -79,7 +79,7 @@ hearing takes more**, because its model stays mapped and is needed at once. On t
 about 690 is the fast model's file, left in memory by its Install, which the kernel drops when it needs the room. The small one with all of it: 2507 and
 2527, its own part 1246 and 1269. The edge is the highest of these, 3560, divided by 0.85 and rounded up to the next half GiB.
 
-On a small computer the voice lock stays out first (up to about 6 GiB, with Google's larger hearing up to 8), then speaking, and hearing last. A computer with 4 GiB hears, and its replies stay text:
+On a small computer the voice lock stays out first (up to about 6 GiB, with Google's larger hearing up to 8), then speaking, and hearing last. A computer with 4 GiB hears, and this device reads its replies:
 hearing asks for 1.6 GB (Google's larger one 2.3, the small one 1.2), speaking for 0.8. While voice hears there, about 0.5 GiB is left for
 ferrets below the soft edge; when they need more, voice is ended, not they.
 
@@ -109,17 +109,18 @@ nothing fits beside it, the call says so: "Voice is still downloading. Try again
 fence it is voice's own cap, and on Linux what the computer (or the container around the daemon) still has. A model that does not fit is
 not started, and the call ends with one sentence: "Voice needs 1.6 GB, 0.6 GB is free. Nothing was started." and what
 a person can do about it: stop a ferret, change from Google's larger listening to the fast one (or to the small Google where a Google model was picked), or dictate on the device itself. An Install that was on its way when voice made room for the ferrets says that, and
-Install goes on from there. When only the reply voice does not fit, the call goes on as text and one sentence says why. The
+Install goes on from there. When only the reply voice does not fit, this device's own voice reads
+the whole call and one sentence says why; when it stops fitting in the middle, the call goes on as text. The
 device's own voice never takes over in the middle ([One voice, always](voice/reply-voice.md)); `reply-out.ts` is the one place that says why
-there is no speaking (`reply_voice_no_room`). No ferret is ever stopped for voice.
+there is no speaking (`reply_voice_no_room`, and `replyWhy: no_memory` on the stream: a call that begins so is read by this device from its first word). No ferret is ever stopped for voice.
 
 **What a loaded model does not hold yet is taken all the same.** A model that has only just loaded holds little and grows with the first sentence it
 works on, so the models that stand count with what they were let in for, or with what voice holds when that is more. (On 6 GiB speaking was let in
 beside Google's larger hearing in the second it had loaded, and voice then stood at its edge: seen on 2026-12-29.) So there the larger one hears, and
-replies stay text.
+this device reads the replies.
 
 **An Install's own test may wait.** When both installs run at once on a small computer, one test finds no room beside the other. It waits a minute at
-most, as long as another part of voice holds memory, and Cancel ends the wait. A call never waits: it is refused with its sentence.
+most, as long as another part of voice holds memory, Settings says so, and Cancel ends the wait. A call never waits: it is refused with its sentence.
 
 **A download is asked for too.** It loads no model, but it is saved by the voice program, which takes memory like any start of it. After voice ran out of
 memory twice within ten minutes, or while the ferrets stand at their edge, no further file is fetched: Install says why, and goes on from there.

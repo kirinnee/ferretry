@@ -27,6 +27,7 @@ import { wardenMoveApprovalExemption } from './warden-move-approval-exemption.ts
 import { packStartPrinterExemption } from './pack-start-printer-exemption.ts';
 import { queuedLaunchExemption } from './queued-launch-exemption.ts';
 import { usageArchivedExemption } from './usage-archived-exemption.ts';
+import { valueWindowExemption } from './value-window-exemption.ts';
 
 /**
  * THE NARROW TEST-IMPORT EXEMPTIONS of `context-imports`, as a table. Each row is one named, reasoned exception: a test (or one
@@ -467,6 +468,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => mergeGrantStoresExemption(edge), // The merge grant over the real Board, Asks and Loops stores (D18)
   ({ edge }) => secureCopyOriginExemption(edge), // Secure copy's page-host proof over the Vault's real input service (W2-4a2)
   ({ edge }) => modelSwitchOwnerPathExemption(edge), // The owner's model-switch path: control, Claude's switch and the tmux runner together
+  ({ edge }) => valueWindowExemption(edge), // The scene that asks Chrome whether a box and its Send are in sight draws the real Requests window
   ({ edge }) => usageArchivedExemption(edge), // Insights keep an archived ferret: the real Ferrets archive beside the real Usage half
   ({ edge }) => packStartPrinterExemption(edge), // the Pack card reads what the real `fy new` printed
   ({ edge }) => queuedLaunchExemption(edge), // A restored queued start over the real required LaunchGate and Packs admission

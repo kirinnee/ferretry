@@ -13,7 +13,7 @@
 import type { TextCut } from '../../../contract/index.ts';
 import type { SpeakerEvent, SpeakerPort, SpeakerVoice, SpeakRequest, StopReason } from './ports.ts';
 import { readingCapForSeconds, speakableSegments } from './speakable.ts';
-import { chooseVoice, clampSpeechRate, DEFAULT_SPEECH_RATE, voiceNote } from './voice-choice.ts';
+import { chooseLocalVoice, chooseVoice, clampSpeechRate, DEFAULT_SPEECH_RATE, voiceNote } from './voice-choice.ts';
 
 /**
  * `idle`: nothing has been read here. `reading`: the voice is on. `stopped`: the person stopped it.
@@ -84,9 +84,10 @@ export interface ReadAloudController {
   /**
    * Voice mode's own voice (the machine's reply voice): while one is attached, every reading is spoken by it, with no device
    * voice needed. A reading it cannot begin (`unavailable`) is read by the device's own voice instead, exactly as it would
-   * have been without it. A reading under way when this changes is stopped. `null` detaches.
+   * have been without it. A reading under way when this changes is stopped. `null` detaches. `localOnly`, asked as the device takes a
+   * reading over: nobody chose this device, so only a voice that keeps the text on it may read.
    */
-  attach(voice: SpeakerPort | null): void;
+  attach(voice: SpeakerPort | null, localOnly?: () => boolean): void;
   /**
    * Voice mode's "Mute reply voice": while silent, a reading is accepted and finishes at once with no sound from ANY voice
    * (the reply text is in the chat; nothing is spoken, and nothing is read again later). Turning it on stops a reading under way,
@@ -108,6 +109,7 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloudController {
   const { speaker } = deps;
   /** Voice mode's voice, while voice mode is on. */
   let attached: SpeakerPort | null = null;
+  let localOnly: () => boolean = () => false;
   /** The voice a reading is on right now (the machine's, or the device's after a fallback). */
   let voiceOn: SpeakerPort | null = null;
   let silent = false;
@@ -129,7 +131,10 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloudController {
   };
 
   /** The voice a reading would use: the one the person picked, else the best that stays on the device; null for none. */
-  const pickVoice = (voiceId?: string | null): { readonly voice: SpeakerVoice | null; readonly language: string } => {
+  const pickVoice = (
+    voiceId?: string | null,
+    choose = chooseVoice,
+  ): { readonly voice: SpeakerVoice | null; readonly language: string } => {
     let language = 'en-US';
     try {
       language = deps.language?.() ?? language;
@@ -137,7 +142,7 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloudController {
       // No language to ask: English.
     }
     try {
-      return { voice: chooseVoice(speaker.voices(), language, voiceId ?? deps.pickedVoice?.()), language };
+      return { voice: choose(speaker.voices(), language, voiceId ?? deps.pickedVoice?.()), language };
     } catch {
       return { voice: null, language };
     }
@@ -183,7 +188,7 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloudController {
         set({ ...IDLE, status: 'finished', key, segments, truncated: reading.truncated });
         return;
       }
-      const { voice, language } = pickVoice(options.voiceId);
+      const { voice, language } = pickVoice(options.voiceId, localOnly() ? chooseLocalVoice : chooseVoice);
       const machine = attached;
       if (voice === null && machine === null) {
         // No voice that stays on the device and none picked: say so, and never hand the text to the browser's default.
@@ -224,10 +229,11 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloudController {
           case 'error':
             if (viaMachine && event.reason === 'unavailable') {
               // The machine could not begin: the device reads the same words, or says it has no voice for them.
-              if (voice === null) set({ ...IDLE, status: 'unavailable', key, segments, truncated: reading.truncated });
+              const own = localOnly() ? pickVoice(options.voiceId, chooseLocalVoice).voice : voice;
+              if (own === null) set({ ...IDLE, status: 'unavailable', key, segments, truncated: reading.truncated });
               else {
-                set({ ...state, voiceNote: voiceNote(voice) });
-                begin(speaker, handle(false));
+                set({ ...state, voiceNote: voiceNote(own) });
+                begin(speaker, handle(false), { ...request, voice: own });
               }
               return;
             }
@@ -235,7 +241,7 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloudController {
             return;
         }
       };
-      const begin = (port: SpeakerPort, onEvent: (event: SpeakerEvent) => void): void => {
+      const begin = (port: SpeakerPort, onEvent: (event: SpeakerEvent) => void, asked = request): void => {
         voiceOn = port;
         stopWords?.();
         stopWords =
@@ -245,7 +251,7 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloudController {
             if (text !== undefined) deps.onMark?.({ text, charEnd: word.charEnd });
           }) ?? null;
         try {
-          port.speak(request, onEvent);
+          port.speak(asked, onEvent);
         } catch {
           if (live()) set({ ...state, status: 'failed' });
         }
@@ -254,7 +260,8 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloudController {
       if (voiceOn !== null && voiceOn !== (machine ?? speaker)) voiceOn.stop();
       begin(machine ?? speaker, handle(machine !== null));
     },
-    attach: voice => {
+    attach: (voice, onlyLocal) => {
+      localOnly = onlyLocal ?? (() => false);
       if (attached === voice) return;
       const before = attached;
       attached = voice;

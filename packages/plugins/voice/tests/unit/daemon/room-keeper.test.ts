@@ -167,9 +167,10 @@ describe('before a model is loaded', () => {
       w.state.pid = 7;
       w.state.room = hold;
       const abort = new AbortController();
+      const told: boolean[] = [];
       let answer: string | undefined;
       const asked = w.keeper
-        .take('native', false, { signal: abort.signal })
+        .take('native', false, { signal: abort.signal, waits: now => void told.push(now) })
         .then(
           () => 'let in',
           (error: Error) => error.message,
@@ -178,7 +179,7 @@ describe('before a model is loaded', () => {
           answer = words;
         });
       await w.look(1);
-      return { w, over, abort, asked, answer: () => answer };
+      return { w, over, abort, asked, told, answer: () => answer };
     };
     const FULL = { bytes: 1.3 * GB, held: 0.8 * GB };
 
@@ -186,12 +187,14 @@ describe('before a model is loaded', () => {
       const t = await waiting(FULL);
       await t.w.look(20);
       expect(t.answer()).toBeUndefined();
+      expect(t.told).toEqual([true]);
       t.over();
       t.w.state.programs = new Set();
       t.w.state.room = { bytes: 2 * GB, held: 0.1 * GB };
       await t.w.look(1);
       await t.asked;
       expect(t.answer()).toBe('let in');
+      expect(t.told).toEqual([true, false]);
     });
 
     test('waits a minute and no longer; a Cancel ends it within a second', async () => {
@@ -206,11 +209,18 @@ describe('before a model is loaded', () => {
       await stopped.w.look(1);
       await stopped.asked;
       expect(stopped.answer()).toStartWith('Voice needs 1.5 GB');
+      expect([long.told, stopped.told]).toEqual([
+        [true, false],
+        [true, false],
+      ]);
     });
 
     test('is refused at once where nothing of voice will give room back', async () => {
       const w = world({ bytes: 1 * GB });
-      const answer = await w.keeper.take('native', false, { signal: undefined }).catch((error: Error) => error.message);
+      const told: boolean[] = [];
+      const test = { signal: undefined, waits: (now: boolean) => void told.push(now) };
+      const answer = await w.keeper.take('native', false, test).catch((error: Error) => error.message);
+      expect(told).toEqual([]);
       expect(answer).toStartWith('Voice needs 1.6 GB, 1.0 GB is free.');
     });
   });

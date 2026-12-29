@@ -58,6 +58,14 @@ the daemon's facts: the context's last line (after `INPUT_PROMPT_MARKER`, "The a
 for a restarted daemon and an app that cannot draw the form. Only an input that is drawn (the latest version of an
 item still open) takes the prompt out of the context; a closed record and an older version keep it as written.
 
+**Send and the box are in sight together.** In the Requests window, Send and the way out stand in the row of answers at its
+foot, which never scrolls, for every input that takes a value: one value, several fields, a code, a sign-in, several secrets, a
+paste. Send is there from the start and greyed until every field is filled. Everything a person reads first (who asks, where it
+goes, each warning) stands above the box and is never cut to win room; the picture gives way. Enter in a box **is** a press on
+that Send and follows every rule of it: while it takes no press yet, nothing is sent, the words above it say so, and what was
+typed stays. Its half second counts from when it stands there, greyed too: a value pasted and sent at once goes. If the end of the input was never in sight, "See the request" stands in Send's place once the fields are filled.
+What was seen stays seen (a phone's keyboard does not take Send away); a new warning begins anew and keeps what was typed.
+
 The generic agenda answer **refuses** `kind: 'input'` (400 `use_input_form`), so a value can never be
 typed into the agent's pane as `[answer to ^A7] hunter2`. The agent adds `kind: 'input'` items only
 through the input tool; the generic add refuses it.
@@ -276,7 +284,7 @@ treated like a `secret` for everything the ferret can read, and shown only to th
   nothing else: one line on top, **site · account · ferret · time left** (the page's host or `%terminal:key`; the account
   the daemon matched, when it matched one; the ferret; the countdown), then the box, a **Paste code** button, Send and
   Cancel. The facts box and "Goes to" line are not drawn; the daemon's risk lines still are. The page picture is folded
-  behind **Show page** and is read only when it is opened. **Paste code** reads the clipboard once, puts the text
+  behind **Show page**, beside Paste code, and is read only when it is opened. **Paste code** reads the clipboard once, puts the text
   (spaces and line breaks removed) into the box's own node and nowhere else; a clipboard the browser will not hand over
   is said in words. The value rules above are unchanged: the box is uncontrolled, and is cleared on Send, on unmount and
   when the page is hidden.
@@ -663,7 +671,8 @@ What is different is how the daemon looks and types, and what it holds back afte
   as `risk` or in `risks`.
 - **A picture of the fields** is taken at raise, before anything is typed, and kept in RAM for the input
   (`GET /v1/ferrets/:ferretId/input-requests/:requestId/shot`, owner only; `request.pictured` says there is one). The
-  input draws each field's box on it from the browser's facts. It is let go when the request ends.
+  input draws each field's box on it from the browser's facts, as a low strip with the fields in its middle; a press shows all
+  of it, and its room stands while it is read, so nothing under it jumps. It is let go when the request ends.
 - **The first automatic fill of a form asks once, on that picture** (`POST /v1/ferrets/:ferretId/input-requests/:requestId/approve-form`, owner only,
   needs the browser permission as the picture does, takes no body): see
   [the first automatic fill of a form](#the-account-switch).
@@ -697,7 +706,9 @@ the owner ticked it. A failure before the first insert typed nothing; one after 
 request ends, never retried. The select, the focus proof and the insert run through an isolated world of the field's frame, where the page's
 own overrides do not exist, and the insert is the very next call after the proof. What remains is the same
 compare-then-write gap the terminal has: the page's own events (the `select` it is sent, a timer) can run in
-the moment between the proof and the insert. The value crosses the worker pipe in that one request and is in no answer,
+the moment between the proof and the insert. After each insert the field itself is asked, in the same isolated world, whether it arrived (it
+heard the input, or holds something else than before; only that yes or no leaves the page). On a no nothing more is typed, no Enter
+is pressed and the answer is `uncertain`; a page that went on or stands behind a dialog can't be asked and counts as typed. The value crosses the worker pipe in that one request and is in no answer,
 error or log.
 
 ### No hold on a page

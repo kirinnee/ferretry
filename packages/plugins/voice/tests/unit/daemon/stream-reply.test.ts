@@ -626,16 +626,17 @@ describe('the voice stream: the reply voice', () => {
   });
 
   test.each([
-    ['load_failed', 'reply_voice_absent'],
-    [true, 'reply_voice_no_room'],
+    ['load_failed', 'reply_voice_absent', 'not_started'],
+    [true, 'reply_voice_no_room', 'no_memory'],
   ] as const)(
     'lines sent while the voice is still loading are handed back when it turns out to be absent, with why (%s)',
-    async (warmFails, failed) => {
+    async (warmFails, failed, why) => {
       const r = await rig({ fake: { warmFails } });
       r.speak(0, 'First.');
       r.speak(1, 'Second.');
       await r.run(600);
-      expect(r.units().at(-1)?.snapshot.reply).toBe('absent');
+      // The reason goes out beside the state, so a call that begins like this is read by the device from its first word.
+      expect(r.units().at(-1)?.snapshot).toMatchObject({ reply: 'absent', replyWhy: why });
       expect(r.audio().map(unit => unit.snapshot.audio)).toEqual([
         { id: 0, samples: 0, last: true, failed },
         { id: 1, samples: 0, last: true, failed },

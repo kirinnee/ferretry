@@ -132,8 +132,11 @@ export type PauseStyle = z.infer<typeof PauseStyleSchema>;
 export const defaultPauseStyle = (purpose: 'test' | 'chat' | 'dictate'): PauseStyle =>
   purpose === 'chat' ? 'quick' : 'normal';
 
-/** Whether the person wants the machine to speak the reply (its Kokoro voice). Absent: the stream carries no audio down. */
-export const ReplyRequestSchema = z.literal('machine');
+/**
+ * Whether the person wants the machine to speak the reply (its Kokoro voice). Absent: the stream carries no audio down.
+ * `machine_anyway`: also when it was measured too slow to speak without holes (the person's own choice).
+ */
+export const ReplyRequestSchema = z.enum(['machine', 'machine_anyway']);
 
 /** One voice-mode session's name: URL-safe, short enough that `<session>:on` fits a send id. */
 export const VoiceSessionSchema = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/u);
@@ -356,6 +359,14 @@ export const ReplyStateSchema = z.enum(['loading', 'ready', 'absent']);
 export type ReplyState = z.infer<typeof ReplyStateSchema>;
 
 /**
+ * Why the machine's reply voice does not speak, said beside `absent`: none is installed, one is being installed (it speaks as soon as it is
+ * there), it was measured too slow to speak without holes, or it did not start. Beside `loading` it is what is known SO FAR: a voice being
+ * installed, or an old "too slow" that is being measured again right now, so a device with a line to say need not wait for the answer.
+ */
+export const ReplyWhySchema = z.enum(['not_installed', 'installing', 'too_slow', 'not_started', 'no_memory']);
+export type ReplyWhy = z.infer<typeof ReplyWhySchema>;
+
+/**
  * What the audio slot of THIS unit holds: `samples` valid samples of line `id` (the rest of the slot is zeros). `last`
  * ends the line; `failed` (a fixed code) says the line could not be spoken, so the device reads it instead.
  */
@@ -461,6 +472,8 @@ export const StreamSnapshotSchema = z.strictObject({
   scanned: z.number().int().nonnegative().optional(),
   /** Only a stream that asked for the reply voice: where it is. */
   reply: ReplyStateSchema.optional(),
+  /** Beside `reply`: why it does not speak. */
+  replyWhy: ReplyWhySchema.optional(),
   /** Only a stream that asked for the reply voice: what this unit's audio area holds, when it holds any of a line. */
   audio: ReplyAudioSchema.optional(),
   /** The packets of this unit's audio (counted and sized here, in the snapshot slot). Present exactly when the audio area holds any. */

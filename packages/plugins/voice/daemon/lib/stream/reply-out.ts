@@ -12,6 +12,7 @@ import {
   type LineCaption,
   type ReplySpeakerApi,
   type ReplyState,
+  type ReplyWhy,
   type SpeechCut,
   ECHO_TAIL_MS,
   isStopOnly,
@@ -40,6 +41,8 @@ const LINE_FAILED = 'reply_voice_failed';
 const LINE_QUEUE_FULL = 'queue_full';
 /** The reply voice did not finish loading in time: the lines waiting for it are handed back so the device reads them. */
 const LINE_SLOW = 'reply_voice_slow';
+/** This machine was measured too slow to speak without holes: the device's own voice has the whole call. */
+const LINE_TOO_SLOW = 'reply_voice_too_slow';
 /** How long a stream waits for the reply voice to load before it gives up on it. Cold loads measure 1.7 to 3 s; this is about 7 times that. */
 const WARM_DEADLINE_MS = 20_000;
 /**
@@ -178,6 +181,14 @@ export class ReplyOut {
   private loading = false;
   /** Whether a line may start a new load while the voice is absent: not when nothing is installed. */
   private mayRetry = true;
+  /** What a line is told that finds the voice absent. */
+  private absentWhy: typeof LINE_ABSENT | typeof LINE_NO_ROOM | typeof LINE_TOO_SLOW = LINE_ABSENT;
+  /** Nothing is installed that could speak, or it is being installed. */
+  private missing: 'not_installed' | 'installing' | undefined;
+  /** The person wants this machine's voice also when it is too slow. */
+  private anyway = false;
+  /** The load that runs measures a machine again that was too slow until now. */
+  private slowSoFar = false;
   /** Where (capture clock, ms) the keyword spotter's bare stop began: its own turn owes the ferret that stop (`StopAlone`). */
   private spottedAt: number | undefined;
   /** The turn `dropOver` last dropped was the speech detector's own turn on that same stop: it owes the ferret nothing more. */
@@ -236,6 +247,15 @@ export class ReplyOut {
 
   get state(): ReplyState | undefined {
     return this.replyState;
+  }
+
+  /** Why it does not speak (`ReplyWhySchema`), or `undefined` when it does or nothing speaks against it. */
+  get why(): ReplyWhy | undefined {
+    if (this.replyState === 'ready' || this.replyState === undefined) return undefined;
+    if (this.missing !== undefined) return this.missing;
+    if (this.replyState === 'loading') return this.slowSoFar ? 'too_slow' : undefined;
+    if (this.absentWhy === LINE_NO_ROOM) return 'no_memory';
+    return this.absentWhy === LINE_TOO_SLOW ? 'too_slow' : 'not_started';
   }
 
   /**
@@ -412,9 +432,6 @@ export class ReplyOut {
     if (this.runs.length > RUNS_KEPT) this.runs.shift();
   }
 
-  /** What a line that finds the voice absent is told. */
-  private absentWhy: typeof LINE_ABSENT | typeof LINE_NO_ROOM = LINE_ABSENT;
-
   /** The numbers of the reply so far (`call-counts.ts`), for the end of the call. */
   counts(): CallCounts {
     return this.tally.counts();
@@ -426,11 +443,13 @@ export class ReplyOut {
   }
 
   /** A stream that asked for the machine's voice: learn whether there is one, and load it now so the first line is not what waits. */
-  begin(): void {
+  begin(anyway = false): void {
     const reply = this.host.reply;
+    this.anyway = anyway;
     if (reply === undefined) {
       this.replyState = 'absent';
       this.mayRetry = false;
+      this.missing = 'not_installed';
       return;
     }
     // The voice stays in memory for as long as this stream is open (V2): it is not unloaded after 10 idle minutes mid-conversation.
@@ -445,9 +464,11 @@ export class ReplyOut {
    */
   private load(reply: ReplySpeakerApi): void {
     this.replyState = 'loading';
-    this.absentWhy = LINE_ABSENT;
     this.loading = true;
     this.mayRetry = true;
+    this.absentWhy = LINE_ABSENT;
+    this.slowSoFar = false;
+    this.missing = undefined;
     const began = this.host.clock.nowMs();
     let settled = false;
     /** Says what happened to the load, once, whichever way it went. */
@@ -474,8 +495,12 @@ export class ReplyOut {
         // Only a voice that is NOT installed brings no load. One that is installing (the fast voice downloading on a computer that has
         // the slow one: its files are on the disk and work, also for a call opened meanwhile) or that failed goes on: warm() loads
         // what is there and throws when nothing is, and then the next line tries again.
-        if ((await reply.view()).state === 'not_installed') {
+        const { state, tooSlow } = await reply.view();
+        this.slowSoFar = tooSlow === true && !this.anyway;
+        if (state === 'installing') this.missing = 'installing';
+        if (state === 'not_installed') {
           this.mayRetry = false;
+          this.missing = 'not_installed';
           throw new Error('not installed');
         }
         await reply.freed?.();
@@ -487,7 +512,7 @@ export class ReplyOut {
           this.stopStep?.();
           this.stopStep = this.host.clock.after(milliseconds(WARM_DEADLINE_MS), giveUp);
         }
-        await reply.warm();
+        await reply.warm(this.anyway ? { anyway: true } : undefined);
         this.loading = false;
         if (this.host.ended()) return;
         if (settle('ready')) {
@@ -509,6 +534,12 @@ export class ReplyOut {
         const code = codeOf(error);
         // THE ONE PLACE that says why there is no speaking.
         this.absentWhy = code === 'no_memory' ? LINE_NO_ROOM : LINE_ABSENT;
+        if (code === 'too_slow') {
+          // It stays so for this call: no line starts another load, and what was loaded to measure it need not wait for the call's end.
+          this.absentWhy = LINE_TOO_SLOW;
+          this.mayRetry = false;
+          this.letGo();
+        }
         if (!settle('absent', code)) {
           // It was given up on before. A line that came since is waiting for it (see wake): it goes to the device now.
           if (this.replyState === 'loading' && !this.host.ended()) {
@@ -554,6 +585,11 @@ export class ReplyOut {
   /** The stream ended: the voice may be unloaded again after its idle minutes. */
   end(): void {
     this.stopClocks();
+    this.letGo();
+  }
+
+  /** The voice is not kept in memory for this stream any longer. */
+  private letGo(): void {
     this.releaseHold?.();
     this.releaseHold = undefined;
   }

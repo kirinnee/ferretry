@@ -464,8 +464,8 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     await blackAt((await client.screenshot(pageId)).screenshotBase64);
   });
 
-  it('screencast: paints fields before the worker delivers frames', async () => {
-    await fill('autocomplete="one-time-code"');
+  /** The first picture of the live view. */
+  async function livePicture(): Promise<string> {
     let receive!: (base64: string) => void;
     const frame = new Promise<string>(resolve => {
       receive = resolve;
@@ -473,10 +473,37 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     const listener = (value: { dataBase64: string }) => receive(value.dataBase64);
     await client.startScreencast(pageId, { width: 800, height: 600 }, listener);
     try {
-      await blackAt(await frame, 'jpeg');
+      return await frame;
     } finally {
       await client.stopScreencast(pageId, listener);
     }
+  }
+
+  /** What stands in the field can be read in the live view: dark letters on white, neither painted over nor left out. */
+  const seenLive = async (): Promise<void> => {
+    const base64 = await livePicture();
+    const ink = await decoder.evaluate(async base64 => {
+      const image = new Image();
+      image.src = `data:image/jpeg;base64,${base64}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Chromium did not provide a canvas decoder');
+      ctx.drawImage(image, 0, 0);
+      const { data } = ctx.getImageData(36, 48, 220, 26);
+      let dark = 0;
+      for (let at = 0; at < data.length; at += 4) if ((data[at] ?? 255) < 120) dark += 1;
+      return dark / (data.length / 4);
+    }, base64);
+    expect(ink).toBeGreaterThan(0.01);
+    expect(ink).toBeLessThan(0.5);
+  };
+
+  it('screencast: paints fields before the worker delivers frames', async () => {
+    await fill('autocomplete="one-time-code"');
+    await blackAt(await livePicture(), 'jpeg');
   });
 
   it('vault inputType: remembers an arbitrary filled text field before the page can erase it', async () => {
@@ -493,6 +520,28 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     const reply = await client.read(pageId);
     expect(reply.text).toContain(SIGNAL);
     expect(reply.text).not.toContain(VALUE);
+  });
+
+  it('vault inputType: a page that puts the value into its next box shows it to a ferret neither as text nor in a picture', async () => {
+    const { raw, field } = await opened('type="password"');
+    await field.evaluate(node => {
+      const next = document.createElement('input');
+      next.id = 'next';
+      next.style.cssText =
+        'position:absolute;left:30px;top:240px;width:240px;height:40px;color:magenta;background:magenta';
+      document.body.append(next);
+      node.addEventListener('beforeinput', event => {
+        event.preventDefault();
+        next.value = (event as InputEvent).data ?? '';
+        next.focus();
+      });
+    });
+    const observed = await client.inputObserve(pageId, [{ id: 'value', target: FIELD }]);
+    if (!observed.ok) throw new Error('the synthetic field was not observed');
+    await client.inputType(pageId, observed.facts, [{ field: 'value', text: VALUE }], false);
+    expect(await raw.locator('#next').inputValue()).toBe(VALUE);
+    expect(JSON.stringify(await client.read(pageId, { mode: 'snapshot' }))).not.toContain(VALUE);
+    await noMagenta((await client.screenshot(pageId)).screenshotBase64);
   });
 
   it('PDF: refuses binary export while a filled secret is on the page', async () => {
@@ -722,6 +771,59 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     pageId = isolated.actedPageId;
     expect((await client.pdf(pageId)).staged.size).toBeGreaterThan(100);
     expect(raw.isClosed()).toBe(true);
+  });
+
+  it('card field: shown while empty, painted and masked once filled, and the receipt after it still gives its PDF', async () => {
+    const url = `${ORIGIN}/?attributes=${encodeURIComponent('autocomplete="billing cc-number"')}&place=main&case=card`;
+    pageId = (await client.newPage({ url, incognito: true })).actedPageId;
+    await expect(blackAt((await client.screenshot(pageId)).screenshotBase64)).rejects.toThrow();
+    // The field says what it is for, so a number that is none (its last figure is wrong) is hidden all the same.
+    const digits = '4111111111111112';
+    const typed = '4111 1111 1111 1112';
+    await client.type(pageId, FIELD, typed);
+    const read = await client.read(pageId, { mode: 'snapshot' });
+    const sent = await client.evaluate(pageId, {
+      source:
+        '() => { const { value } = document.querySelector("#secret"); return [value.length, value.replaceAll(" ", "")]; }',
+    });
+    expect(read.text).toContain(SIGNAL);
+    expect(sent.text).toContain(String(typed.length));
+    for (const text of [read.text, sent.text]) for (const number of [typed, digits]) expect(text).not.toContain(number);
+    await blackAt((await client.screenshot(pageId)).screenshotBase64);
+    await expect(client.pdf(pageId)).rejects.toThrow(/stands on this page/u);
+    // Whoever pays by hand sees the field in the live view, also when that is drawn by the guard because of a password field.
+    await seenLive();
+    await client.evaluate(pageId, {
+      source:
+        '() => { const field = document.createElement("input"); field.type = "password"; field.style = "position:fixed;left:0;top:auto;bottom:0"; document.body.append(field); }',
+    });
+    await seenLive();
+    await blackAt((await client.screenshot(pageId)).screenshotBase64);
+    await client.navigate(pageId, `${ORIGIN}/clean`);
+    expect((await client.pdf(pageId)).staged.size).toBeGreaterThan(100);
+  });
+
+  it('plain field: an order number and a phone number stay, a number built like a card and a code a person types do not', async () => {
+    for (const [name, value, isHidden] of [
+      ['order_number', '4111 1111 1111 1112', false],
+      ['phone', '+1 415 555 0132', false],
+      ['any', '4111 1111 1111 1111', true],
+      ['any', '4111 1111 1111 111', true],
+      ['product_code', '482913', false],
+      ['verification_code', '482913', true],
+    ] as const) {
+      const url = `${ORIGIN}/?attributes=${encodeURIComponent(`type="text" name="${name}"`)}&place=main&case=plain`;
+      pageId = (await client.newPage({ url, incognito: true })).actedPageId;
+      await client.click(pageId, FIELD);
+      await client.dispatchInput(pageId, { kind: 'insertText', text: value });
+      const { text } = await client.read(pageId, { mode: 'snapshot' });
+      expect([name, text.includes(value)]).toEqual([name, !isHidden]);
+      const shot = blackAt((await client.screenshot(pageId)).screenshotBase64);
+      await (isHidden ? shot : expect(shot).rejects.toThrow());
+      await seenLive();
+      await client.closePage(pageId);
+      pageId = '';
+    }
   });
 
   it('dialog dismissal remains available while a renderer writer is waiting on the dialog', async () => {

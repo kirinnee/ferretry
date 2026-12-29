@@ -71,6 +71,7 @@ describe('the controls are the agenda’s CURRENT round', () => {
     world.agendas = { A2: openAgenda(2, { etag: 'etag-2b', action: { type: 'got-it' } }) };
     await moved(world);
     expect(buttons(root, 'A2')).toEqual(['Later', 'Got it']);
+    await interact(() => pause(600));
     await click(root, { text: 'Got it' });
     expect(world.asked.find(each => each.route === 'POST /v1/agendas/:id/answer')?.init).toMatchObject({
       body: { etag: 'etag-2b', reply: { type: 'got-it' } },
@@ -101,6 +102,33 @@ describe('the controls are the agenda’s CURRENT round', () => {
     expect(world.asked.find(each => each.route === 'POST /v1/agendas/:id/answer')?.init).toMatchObject({
       body: { etag: 'etag-2-round-2', reply: { type: 'choice', choice: 'no' } },
     });
+  });
+
+  it('sends nothing at the first press when the question changed since it was drawn, says so, and then counts', async () => {
+    const world = topicWorld();
+    world.topic = topicRead({ agendas: [summary(2)] });
+    world.agendas = { A2: openAgenda(2) };
+    const root = await draw(world, { tab: 'decisions' });
+    await interact(() => pause(5_000));
+    const next = openAgenda(2, { etag: 'etag-2-round-2' });
+    world.topic = topicRead({ agendas: [summary(2)], updatedAt: LATER });
+    world.agendas = { A2: { ...next, agenda: { ...next.agenda, whereWeAre: 'Something else is asked.' } } };
+    await moved(world);
+    await interact(() => pause(8_000));
+    const sent = () => world.asked.filter(each => each.route === 'POST /v1/agendas/:id/answer').length;
+    await click(root, { text: 'No' });
+    expect([sent(), root.textContent?.includes('This changed while you had it open.')]).toEqual([0, true]);
+    // Written once more after that word: this one is held too.
+    const third = openAgenda(2, { etag: 'etag-2-round-3' });
+    world.topic = topicRead({ agendas: [summary(2)], updatedAt: '2027-01-01T00:00:00.000Z' });
+    world.agendas = { A2: { ...third, agenda: { ...third.agenda, whereWeAre: 'A third thing is asked.' } } };
+    await moved(world);
+    await interact(() => pause(8_000));
+    await click(root, { text: 'No' });
+    expect(sent()).toBe(0);
+    await interact(() => pause(600));
+    await click(root, { text: 'No' });
+    expect(sent()).toBe(1);
   });
 
   it('clears "Sent." and enables the buttons when the agenda is answered and then reopens with a new round', async () => {

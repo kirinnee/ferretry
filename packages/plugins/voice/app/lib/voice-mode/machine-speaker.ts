@@ -110,7 +110,10 @@ export const REPLY_NO_ROOM = 'reply_voice_no_room';
 
 /** A line the machine said it cannot make at all (its voice is gone), as opposed to one it refused or failed to make. */
 export const isVoiceGone = (code: string | undefined): boolean =>
-  code === 'reply_voice_absent' || code === 'reply_voice_slow' || code === REPLY_NO_ROOM;
+  code === 'reply_voice_absent' ||
+  code === 'reply_voice_slow' ||
+  code === 'reply_voice_too_slow' ||
+  code === REPLY_NO_ROOM;
 
 /** The machine refused a line because too many were waiting: it is offered again, never skipped. */
 const QUEUE_FULL = 'queue_full';

@@ -60,6 +60,8 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
   };
 
   const reply = replyResponse(text);
+  const pressOf = `${ask.ferret.id}/${item.id}`;
+  const version = item.askVersion ?? 1;
   return (
     <article
       aria-labelledby={headingId}
@@ -93,7 +95,12 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
         <p className="m-0 min-w-0 whitespace-pre-wrap break-words text-cell leading-base text-muted">{item.why}</p>
       )}
       {control.kind === 'choice' ? (
-        <ul className="m-0 flex min-w-0 list-none flex-col gap-2 p-0" aria-label="Your options">
+        <ul
+          aria-label="Your options"
+          className="m-0 flex min-w-0 list-none flex-col gap-2 p-0"
+          data-press-of={pressOf}
+          data-press-version={version}
+        >
           {control.options.map(option => (
             <li className="min-w-0" key={option.label}>
               <Button
@@ -114,7 +121,7 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
         </ul>
       ) : null}
       {control.kind === 'permission' ? (
-        <div className="flex min-w-0 flex-wrap gap-2">
+        <div className="flex min-w-0 flex-wrap gap-2" data-press-of={pressOf} data-press-version={version}>
           <Button
             busy={busy === 'approve'}
             className="min-h-[44px] min-w-0 flex-1"
@@ -127,6 +134,7 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
           </Button>
           <Button
             busy={busy === 'reject'}
+            data-press-at-once=""
             className="min-h-[44px] min-w-0 flex-1"
             disabled={busy !== null}
             onClick={() => send('reject', permissionResponse('reject'))}
@@ -140,6 +148,8 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
       {control.kind === 'reply' ? (
         <form
           className="flex min-w-0 flex-col gap-2"
+          data-press-of={pressOf}
+          data-press-version={version}
           onSubmit={event => {
             event.preventDefault();
             if (reply !== undefined) send('reply', reply);
@@ -155,6 +165,8 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
           />
           <Button
             busy={busy === 'reply'}
+            // Words typed into THIS card: its Send may be pressed the moment they stand there.
+            data-press-at-once=""
             className="min-h-[44px] w-full"
             disabled={reply === undefined || busy !== null}
             type="submit"
@@ -165,7 +177,7 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
         </form>
       ) : null}
       {control.kind === 'cancel' ? (
-        <div className="flex min-w-0 flex-wrap gap-2">
+        <div className="flex min-w-0 flex-wrap gap-2" data-press-of={pressOf} data-press-version={version}>
           <Button
             busy={busy === 'cancel'}
             className="min-h-[44px]"

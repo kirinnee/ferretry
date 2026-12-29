@@ -59,6 +59,8 @@ const TEST_LOOKS = seconds(1);
 export interface TestWait {
   /** The person's Cancel ends the wait. */
   readonly signal: AbortSignal | undefined;
+  /** Said when the wait begins and when it is over: Settings shows it. */
+  waits(now: boolean): void;
 }
 
 /** How often the room is looked at while a model is loaded, and how many looks in a row must say the same: one high reading is not yet a trend. */
@@ -153,14 +155,21 @@ export class RoomKeeper {
   async take(model: VoiceModel, fastByInstall = false, test?: TestWait): Promise<() => void> {
     if (!hears(model)) await this.afterHearing();
     if (test === undefined) return await this.ask(model, fastByInstall);
-    for (let left = TEST_WAIT / TEST_LOOKS; ; left -= 1)
-      try {
-        return await this.ask(model, fastByInstall);
-      } catch (refusal) {
-        // Only another engine of this voice gives room back by itself; a ferret does not, and a cancelled Install wants none.
-        if (left <= 0 || test.signal?.aborted === true || !this.besides(model)) throw refusal;
-        await new Promise<void>(resolve => void this.parts.clock.after(TEST_LOOKS, resolve));
-      }
+    let said = false;
+    try {
+      for (let left = TEST_WAIT / TEST_LOOKS; ; left -= 1)
+        try {
+          return await this.ask(model, fastByInstall);
+        } catch (refusal) {
+          // Only another engine of this voice gives room back by itself; a ferret does not, and a cancelled Install wants none.
+          if (left <= 0 || test.signal?.aborted === true || !this.besides(model)) throw refusal;
+          if (!said) test.waits(true);
+          said = true;
+          await new Promise<void>(resolve => void this.parts.clock.after(TEST_LOOKS, resolve));
+        }
+    } finally {
+      if (said) test.waits(false);
+    }
   }
 
   private async ask(model: VoiceModel, fastByInstall: boolean): Promise<() => void> {
