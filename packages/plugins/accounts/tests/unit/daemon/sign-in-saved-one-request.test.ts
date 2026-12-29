@@ -379,7 +379,8 @@ describe('the route of the graph does not stop a saved account that never signed
 
   it('should keep the road of today when the run could not be opened and the route IS cleared', async () => {
     const w = world({ fresh: () => ({ status: 'stopped', why: 'The profile is busy.' }) });
-    should((await w.tool.run('f1', { site: 'plain.example.com' })).status).equal('signed-in');
+    should((await w.tool.run('f1', { site: 'plain.example.com' })).status).equal('waiting');
+    should(w.seen.need).equal(1);
   });
 
   it('should stop at the chain, as today, when another account is live at the site in this profile', async () => {
