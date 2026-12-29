@@ -1,0 +1,446 @@
+/**
+ * A SIGN-IN REQUEST ON AN ITEM, for real: a ferret asks to sign in, to use an SSH key and to change a password on the real daemon (its own tools, a real
+ * `sshd` on loopback for the server's key), shows each on an item, and the person answers in real Chrome on a phone and on a wide window.
+ *
+ * - its two answers stand at the item's bottom, only once its card stood in sight, and no window comes up over it;
+ * - the yes to a sign-in asks the passkey: put off, nothing is granted and the card says so; confirmed, it is granted;
+ * - answered on one device it is over on the other, in one line;
+ * - in the window an answered request has nothing left to press, says what came of it, and leaves by itself.
+ *
+ * The app is opened at its hosted address, answered here from the built site, because a passkey belongs to that address. Every word is made up.
+ */
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer, type Server } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Locator, Page, Route } from 'playwright-core';
+import { sharedChromium } from '../support/browser/index.ts';
+import { TALK_FERRET } from './bad-network/talk.ts';
+import { startWorld, type World } from './bad-network/world.ts';
+
+setDefaultTimeout(600_000);
+const HOSTED = 'https://ferretry-v5.pages.dev';
+const shots = process.env.FY_SIGN_IN_REQUESTS_SHOTS_DIR;
+const say = (line: string): void => void process.stderr.write(`##W ${line}\n`);
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+let world: World;
+let phone: Page;
+let desk: Page;
+let sshd: { readonly server: Server; readonly port: number; readonly dir: string };
+
+const call = async (method: string, path: string, body?: unknown, by?: string): Promise<unknown> => {
+  const answer = await world.adminCall(method, path, body, by);
+  if (answer.status < 200 || answer.status > 299)
+    throw new Error(`${method} ${path} answered ${answer.status}: ${answer.text.slice(0, 400)}`);
+  return JSON.parse(answer.text);
+};
+
+// ─── the ferret ───
+const filesUnder = async (dir: string): Promise<string[]> => {
+  const found: string[] = [];
+  for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) found.push(...(await filesUnder(path)));
+    else if (entry.isFile() && path.endsWith('talk-token')) found.push(path);
+  }
+  return found;
+};
+/** The talking ferret's own bearer, which its stand-in pane left in the sandbox home. Never printed. */
+const bearer = async (): Promise<string> => {
+  for (let tries = 0; tries < 60; tries += 1) {
+    for (const path of await filesUnder(world.daemon.home)) {
+      const found = /fys_[A-Za-z0-9_-]{43}/u.exec(await readFile(path, 'utf8').catch(() => ''));
+      if (found !== null) return found[0];
+    }
+    await sleep(500);
+  }
+  throw new Error('the talking ferret left no credential file');
+};
+const asFerret = async (path: string, body: unknown): Promise<Record<string, unknown>> => {
+  const response = await fetch(`${world.daemon.url}${path}`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${await bearer()}`,
+      'content-type': 'application/json',
+      'x-ferretry-client': 'cli',
+      'x-fy-request-id': crypto.randomUUID(),
+    },
+    body: JSON.stringify(body),
+  });
+  const text = await response.text();
+  if (!response.ok) throw new Error(`${path} answered ${response.status}: ${text.slice(0, 400)}`);
+  return JSON.parse(text) as Record<string, unknown>;
+};
+const tool = async (name: string, input: unknown): Promise<string> => {
+  const said = await asFerret('/v1/agent/tools', { tool: name, input });
+  const data = (said.data ?? {}) as { status?: string; request?: string };
+  if (data.request === undefined) throw new Error(`${name} raised nothing: ${JSON.stringify(said).slice(0, 500)}`);
+  return data.request;
+};
+const asksForKey = async (target: string): Promise<string> => {
+  const [user, where] = target.split('@') as [string, string];
+  const [host, port] = where.split(':') as [string, string];
+  const plan = await asFerret('/v1/ssh-plan', { argv: ['-p', port, `${user}@${host}`, 'date'] });
+  const { cards } = (await call('GET', '/v1/ssh-grants')) as { cards: readonly { ask: string; target: string }[] };
+  const card = cards.find(each => each.target === target);
+  if (card === undefined) throw new Error(`no SSH request: ${JSON.stringify(plan).slice(0, 400)}`);
+  return card.ask;
+};
+
+// ─── the browser ───
+const serveHosted = async (route: Route): Promise<void> => {
+  const url = new URL(route.request().url());
+  try {
+    const answer = await fetch(`${world.siteOrigin}${url.pathname}${url.search}`);
+    const headers: Record<string, string> = {};
+    answer.headers.forEach((value, name) => {
+      if (!/^(content-encoding|content-length|transfer-encoding|connection|set-cookie)$/iu.test(name))
+        headers[name] = value;
+    });
+    await route.fulfill({ status: answer.status, headers, body: Buffer.from(await answer.arrayBuffer()) });
+  } catch {
+    await route.abort().catch(() => undefined);
+  }
+};
+/** A paired device with a passkey of its own, past the page that offers it. */
+const paired = async (width: number): Promise<Page> => {
+  const context = await (await sharedChromium()).newContext({
+    viewport: { width, height: 844 },
+    deviceScaleFactor: 2,
+    serviceWorkers: 'block',
+    ...(width < 500 ? { isMobile: true, hasTouch: true } : {}),
+  });
+  await context.route(`${HOSTED}/**`, serveHosted);
+  for (const permission of ['local-network-access', 'loopback-network'])
+    await context.grantPermissions([permission], { origin: HOSTED }).catch(() => undefined);
+  const page = await context.newPage();
+  page.on('console', line => line.type() === 'error' && say(`${width} CONSOLE ${line.text().slice(0, 300)}`));
+  page.on('requestfailed', request => say(`${width} FAILED ${new URL(request.url()).origin}${new URL(request.url()).pathname.slice(0, 60)} ${request.failure()?.errorText}`));
+  if (process.env.WALK_SOCKETS) page.on('websocket', socket => { say(`${width} SOCKET ${new URL(socket.url()).host}`); socket.on('socketerror', error => say(`${width} SOCKET ERROR ${error}`)); });
+  page.on('pageerror', error => say(`${width} PAGE ERROR ${error.message.slice(0, 300)}`));
+  const session = await context.newCDPSession(page);
+  await session.send('WebAuthn.enable', { enableUI: false });
+  await session.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  const target = await world.pairTarget();
+  await page.goto(`${HOSTED}/pair`);
+  await page.evaluate(fragment => {
+    window.location.hash = fragment;
+  }, target.fragment);
+  await sleep(2_000);
+  await page.getByRole('button', { name: 'Connect' }).click({ timeout: 60_000 });
+  {
+    const offer = page.locator('[data-first-passkey-offer]');
+    for (let look = 0; look < 12 && !(await offer.isVisible()); look += 1) {
+      await sleep(5_000);
+      if (look % 3 === 0) say(`${width} ${new URL(page.url()).pathname}: ${(await page.evaluate(() => document.body.innerText)).replace(/\s+/gu, ' ').slice(0, 500)}`);
+    }
+    await offer.waitFor({ timeout: 5_000 }).catch(async (error: unknown) => {
+      await shot(page, 'failed-pairing');
+      throw error;
+    });
+    await page.getByRole('button', { name: 'Add a passkey now' }).click();
+    await offer.waitFor({ state: 'detached', timeout: 60_000 });
+    const unlock = page.locator('[data-passkey-unlock]');
+    const on = page.getByRole('button', { name: 'Continue' });
+    await unlock.or(on).first().waitFor({ timeout: 60_000 });
+    if (await unlock.isVisible()) {
+      await unlock.click();
+      await page.locator('[data-passkey-unlocked]').waitFor({ timeout: 60_000 });
+      say(`${width} unlocked`);
+    }
+    await on.click();
+  }
+  await page.waitForFunction(() => !location.pathname.startsWith('/pair'), null, { timeout: 90_000 }).catch(async (error: unknown) => {
+    say(`${width} STILL ON PAIR: ${(await page.evaluate(() => document.body.innerText)).replace(/\s+/gu, ' ').slice(0, 600)}`);
+    await shot(page, 'failed-leaving');
+    throw error;
+  });
+  say(`${width} paired with a passkey, on ${new URL(page.url()).pathname}`);
+  return page;
+};
+const width = (page: Page): number => page.viewportSize()?.width ?? 0;
+const shot = async (page: Page, name: string): Promise<void> => {
+  if (shots === undefined) return;
+  const notice = page.locator('[data-paired-toast]');
+  if (await notice.isVisible()) await notice.locator('button').first().click({ timeout: 2_000 }).catch(() => undefined);
+  await page.screenshot({ path: `${shots}/${name}-${String(width(page))}.jpg`, type: 'jpeg', quality: 72 });
+};
+/** As a person presses: a button that had just moved says so, and is pressed again. */
+const press = async (page: Page, button: Locator): Promise<void> => {
+  for (let tries = 1; tries <= 4; tries += 1) {
+    await sleep(700);
+    await button.click();
+    await sleep(300);
+    if ((await page.locator('[data-request-too-soon]').count()) === 0) return;
+    say(`press ${tries} came too soon`);
+  }
+  throw new Error('four presses, and the button never stood still');
+};
+/** Answers the passkey sheet when the machine asks for it on this yes; says whether it did. */
+const confirmIfAsked = async (page: Page, what: string): Promise<void> => {
+  const sheet = page.locator('[data-step-up-dialog]');
+  const came = await sheet.waitFor({ timeout: 4_000 }).then(
+    () => true,
+    () => false,
+  );
+  say(`${width(page)} ${what}: ${came ? 'asked the passkey' : 'asked no passkey'}`);
+  if (came) await sheet.locator('[data-step-up-confirm]').click();
+};
+const until = async (what: string, holds: () => Promise<boolean>): Promise<void> => {
+  for (let tries = 0; tries < 80; tries += 1) {
+    if (await holds()) return;
+    await sleep(500);
+  }
+  for (const page of [phone, desk]) await shot(page, 'failed');
+  throw new Error(`never came: ${what}`);
+};
+
+// ─── the item ───
+interface Shown {
+  readonly id: string;
+  readonly state: string;
+  readonly ended?: { readonly said: string };
+}
+let topic = '';
+const show = async (title: string, wanted: string, now: string, ask: string): Promise<string> =>
+  (
+    (await call(
+      'POST',
+      '/v1/agendas',
+      {
+        item: {
+          topic,
+          title,
+          type: 'got-it',
+          overview: [{ label: 'You wanted', text: wanted }],
+          now,
+          after: `Then I go on with it: ${wanted}`,
+          tabs: [{ id: 'ask', 'from-request': ask }],
+        },
+      },
+      TALK_FERRET,
+    )) as { id: string }
+  ).id;
+const shown = async (item: string): Promise<Shown | undefined> =>
+  ((await call('GET', `/v1/agendas/${item}`)) as { requests?: readonly Shown[] }).requests?.[0];
+const itemUrl = (item: string): string =>
+  `${HOSTED}/d/${encodeURIComponent(world.daemonId)}/agenda/${TALK_FERRET}/${item}`;
+
+/** Opens the item on both and waits until its card stands whole with its two answers at the bottom, and no window over it. */
+const stands = async (item: string, ask: string, name: string): Promise<void> => {
+  for (const page of [phone, desk]) {
+    await page.goto(itemUrl(item));
+    const card = page.locator(`[data-item-request="${ask}"]`);
+    await card.locator(`[data-${name}]`).waitFor({ timeout: 90_000 });
+    for (let tries = 0; tries < 5; tries += 1) {
+      expect(await page.locator('[data-requests-modal]').count(), 'no window over the card').toBe(0);
+      await sleep(400);
+    }
+    await card.scrollIntoViewIfNeeded();
+    const yes = page.locator(`[data-dock-request] [data-${name}-yes]`);
+    await yes.and(page.locator(':enabled')).waitFor({ timeout: 60_000 });
+    expect(await page.locator(`[data-dock-request] [data-${name}-no]`).count()).toBe(1);
+    expect(await card.locator('button').count(), 'no button is left in the card').toBe(0);
+    expect(await card.locator('input, textarea, img').count(), 'no field and no picture').toBe(0);
+    const box = await yes.boundingBox();
+    expect((box?.y ?? 9_999) + (box?.height ?? 0), 'the yes is in sight').toBeLessThanOrEqual(844);
+    say(`${width(page)} ${name}: ${(await card.innerText()).replace(/\s+/gu, ' ').slice(0, 420)}`);
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(wide, 'nothing runs out of the page').toBeLessThanOrEqual(0);
+    await shot(page, `${name}-1-stands`);
+  }
+};
+/** On the device that did not answer, the card is one line now. */
+const overThere = async (page: Page, item: string, ask: string, name: string, words: string): Promise<void> => {
+  const line = page.locator(`[data-item-request="${ask}"][data-item-request-state="ended"]`);
+  await line.waitFor({ timeout: 60_000 });
+  expect(await page.locator('[data-dock-request] button').count()).toBe(0);
+  expect(await page.locator(`[data-${name}]`).count(), 'the card itself is gone').toBe(0);
+  say(`${width(page)} ${name} OVER: ${(await line.innerText()).replace(/\s+/gu, ' ')} | said=${(await shown(item))?.ended?.said}`);
+  expect(await line.innerText()).toContain(words);
+  await shot(page, `${name}-3-over`);
+};
+
+const SSHD = '/usr/sbin/sshd';
+const startSshd = async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'fy-walk-sshd-'));
+  const made = spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', join(dir, 'host')]);
+  if (made.status !== 0) throw new Error(`no host key: ${String(made.stderr)}`);
+  await writeFile(join(dir, 'conf'), [`HostKey ${dir}/host`, 'UsePAM no', 'StrictModes no', 'PasswordAuthentication no'].join('\n'));
+  const server = createServer(socket => {
+    const child = spawn(SSHD, ['-i', '-e', '-f', join(dir, 'conf')], { stdio: ['pipe', 'pipe', 'ignore'] });
+    socket.pipe(child.stdin);
+    child.stdout.pipe(socket);
+    socket.on('error', () => child.kill('SIGTERM'));
+    socket.on('close', () => child.kill('SIGTERM'));
+    child.on('error', () => socket.destroy());
+    child.on('exit', () => socket.destroy());
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()));
+  const address = server.address();
+  if (typeof address !== 'object' || address === null) throw new Error('no port');
+  return { server, port: address.port, dir };
+};
+
+beforeAll(async () => {
+  if (shots !== undefined) await mkdir(shots, { recursive: true });
+  sshd = await startSshd();
+  world = await startWorld({ seed: 41, talk: true, board: false });
+  // The strictest setting: a sign-in's yes asks the passkey.
+  const file = (await call('GET', '/v1/config/file?path=accounts.yaml')) as { etag: string };
+  await call('PUT', '/v1/config/file', { path: 'accounts.yaml', text: 'signInApproval: passkey\n', etag: file.etag });
+  await call('PUT', '/v1/accounts/GARDENS', { label: 'Garden club', username: 'gardener@example.com', password: 'made-up-aaaa-1111' });
+  await call('POST', '/v1/accounts/GARDENS/sign-ins', {
+    place: { kind: 'site', domains: ['club.example.com'], match: [] },
+    method: { kind: 'password' },
+  });
+  // The ferret's browser was signed in there once and is not any more: the machine knows the way, so it asks.
+  const { signIns } = (await call('GET', '/v1/accounts')) as { signIns: readonly { id: string; account: string }[] };
+  await writeFile(
+    join(world.daemon.home, 'state/accounts/identity-links.json'),
+    JSON.stringify({
+      format: 1,
+      links: [{ signIn: signIns.find(each => each.account === 'GARDENS')?.id, identity: 'agent', seenAt: '2026-11-01T10:00:00.000Z', how: 'owner', lastSeenSignedOut: '2026-12-01T10:00:00.000Z' }],
+      proposals: [],
+    }),
+    { mode: 0o600 },
+  );
+  await call('PUT', '/v1/accounts/SHED', { label: 'Shed server', kind: 'ssh-key' });
+  await call('POST', '/v1/accounts/SHED/ssh-key', { make: true });
+  for (const user of ['gardener', 'waterer', 'sweeper', 'gardener844', 'gardener760', 'gardener660', 'gardener560', 'gardener420']) {
+    await call('POST', '/v1/accounts/SHED/ssh-servers', { target: `${user}@127.0.0.1:${sshd.port}` });
+    const list = (await call('GET', '/v1/accounts')) as { accounts: readonly { id: string; ssh?: { servers: readonly { id: string; user: string }[] } }[] };
+    const server = list.accounts.find(each => each.id === 'SHED')?.ssh?.servers.find(each => each.user === user)?.id ?? '';
+    const { seen } = (await call('GET', `/v1/accounts/SHED/ssh-servers/${server}/host-key`)) as { seen: readonly { fingerprint: string }[] };
+    await call('PUT', `/v1/accounts/SHED/ssh-servers/${server}/pin`, { fingerprint: seen[0]?.fingerprint });
+  }
+  topic = ((await call('POST', '/v1/topics', { topic: { title: 'Garden page', premise: 'Everybody can read the garden page.', context: '', tabs: [] } }, TALK_FERRET)) as { id: string }).id;
+  phone = await paired(390);
+  desk = await paired(1280);
+});
+afterAll(async () => {
+  await world?.stop().catch(() => undefined);
+  sshd?.server.close();
+  if (sshd !== undefined) await rm(sshd.dir, { recursive: true, force: true });
+});
+
+const windowFacts = (page: Page) => page.evaluate(() => {
+  const modal = document.querySelector('[data-requests-modal]');
+  const of = (node: Element | null | undefined) => { if (!node) return null; const box = node.getBoundingClientRect(); return [Math.round(box.top), Math.round(box.bottom)]; };
+  const end = modal?.querySelector('[data-request-end]');
+  const clips: unknown[] = [];
+  for (let node = end?.parentElement ?? null; node !== null; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    if (/auto|scroll|hidden|clip/u.test(style.overflowY)) clips.push([String(node.className).split(' ')[0], of(node), node.scrollTop, node.clientHeight, node.scrollHeight]);
+  }
+  const under = end ? document.elementFromPoint(end.getBoundingClientRect().left + 5, end.getBoundingClientRect().top)?.className : null;
+  return JSON.stringify({ modal: of(modal), end: of(end), under, clips: clips.slice(0, 3), inert: end?.closest('[inert]') !== null, seen: document.visibilityState, buttons: [...(modal?.closest('.fy-dialog')?.querySelectorAll('button') ?? [])].map(each => (each.getAttribute('aria-label') ?? each.textContent ?? '') + (each.hasAttribute('data-request-at-once') ? '*' : '')) });
+});
+
+/** How many pixels of each button at the foot one really sees: asked point by point down its middle. */
+const inSight = () => phone.evaluate(() =>
+  [...document.querySelectorAll('[data-dock-request] button')].map(button => {
+    const box = button.getBoundingClientRect();
+    const middle = box.left + box.width / 2;
+    let seen = 0;
+    for (let y = box.top + 0.5; y < box.bottom; y += 1) {
+      if (y < 0 || y >= innerHeight) continue;
+      const top = document.elementFromPoint(middle, y);
+      if (top !== null && button.contains(top)) seen += 1;
+    }
+    return { says: (button.textContent ?? '').trim(), of: Math.round(box.height), seen, at: [Math.round(box.left), Math.round(box.top), Math.round(box.right), Math.round(box.bottom)] };
+  }),
+);
+type Seen = Awaited<ReturnType<typeof inSight>>;
+const short = (all: Seen): string => all.length === 0 ? 'no button' : all.map(each => `${each.says} ${each.seen}/${each.of} ${JSON.stringify(each.at)}`).join(' | ');
+
+test('every button at the foot of an item is whole in sight on a phone of any height', async () => {
+  const cut: string[] = [];
+  const ask = await tool('change_password', { account: 'Garden club' });
+  const item = await show('Rosa left, so her password goes', 'Nobody signs in as Rosa any more', 'I want to read what stands there today.\n\nAllow it.', ask);
+  const round = async (name: string): Promise<void> => {
+    for (const height of [844, 760, 700, 699, 660, 600, 560, 420]) {
+      await phone.setViewportSize({ width: 390, height });
+      await phone.goto('about:blank');
+      await phone.goto(itemUrl(item));
+      await phone.locator(`[data-item-request="${ask}"] [data-password-change]`).waitFor({ timeout: 90_000 });
+      await sleep(2_000);
+      const later = phone.locator('[data-requests-later]');
+      for (let put = 0; put < 3 && (await later.isVisible()); put += 1) {
+        await later.click({ timeout: 3_000 }).catch(() => undefined);
+        await sleep(600);
+      }
+      await sleep(800);
+      const headEnds = await phone.evaluate(() => Math.round(document.querySelector('.fy-ask-sheet')?.getBoundingClientRect().top ?? -1));
+      const before = await inSight();
+      say(`FOOT ${name} ${height} first: ${short(before)} (the sheet begins at ${headEnds}, line at the top ${await phone.locator('[data-requests-bar]').count()}, ${JSON.stringify((await phone.locator('body').innerText()).match(/\d+ of \d+/u)?.[0] ?? 'no other item')})`);
+      if ([660, 560, 420].includes(height)) await shot(phone, `foot-${name}-${height}-first`);
+      const look = phone.locator('[data-dock-request] [data-request-look], [data-dock-request] [data-request-back]');
+      if (await look.count()) await look.first().click({ timeout: 6_000 }).catch(error => say(`FOOT ${name} ${height}: See the request NOT PRESSED ${String(error).slice(0, 80)}`));
+      const came = await phone.locator('[data-dock-request] [data-password-change-yes]').waitFor({ timeout: 8_000 }).then(() => true, () => false);
+      await sleep(900);
+      const after = await inSight();
+      const room = await phone.evaluate(async () => {
+        const end = document.querySelector('[data-request-end]');
+        let box: HTMLElement | null = end?.parentElement ?? null;
+        while (box !== null && !/auto|scroll/u.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+        if (box === null || end === null) return 'no scrolling part';
+        const rect = box.getBoundingClientRect();
+        const foot = document.querySelector('[data-dock-request]')?.getBoundingClientRect();
+        const was = box.scrollTop;
+        box.scrollTop = 0; await new Promise(resolve => setTimeout(resolve, 60));
+        const top = document.elementFromPoint(rect.left + 40, rect.top + 6);
+        box.scrollTop = 99_999; await new Promise(resolve => setTimeout(resolve, 60));
+        const mark = end.getBoundingClientRect();
+        const line = `the words have ${Math.round(rect.height)} px (${Math.round(rect.top)} to ${Math.round(rect.bottom)}, the foot begins at ${Math.round(foot?.top ?? -1)}) of ${box.scrollHeight}; scrolled to the end the mark is at ${Math.round(mark.top)}, in sight ${String(mark.bottom <= rect.bottom + 1 && mark.top >= rect.top)}; its top is ${top !== null && box.contains(top) ? 'free' : 'covered'}`;
+        box.scrollTop = was;
+        return line;
+      });
+      say(`ROOM ${name} ${height}: ${room}`);
+      if (!room.includes('in sight true')) cut.push(`${name} ${height}: the end cannot be seen`);
+      say(`FOOT ${name} ${height} answers ${came ? '' : 'NEVER CAME'}: ${short(after)}`);
+      if ([660, 560, 420].includes(height)) await shot(phone, `foot-${name}-${height}-answers`);
+      for (const [when, all] of [['first', before], ['answers', after]] as const)
+        for (const each of all) if (each.seen < each.of - 2 || each.of > 50) cut.push(`${name} ${height} ${when}: ${each.says} ${each.seen} of ${each.of}`);
+      if (!came) cut.push(`${name} ${height}: the answers never came`);
+    }
+  };
+  await round('alone');
+  await asksForKey(`waterer@127.0.0.1:${sshd.port}`);
+  await asksForKey(`sweeper@127.0.0.1:${sshd.port}`);
+  await round('two-wait');
+  const other = await tool('sign_in', { site: 'https://club.example.com/login' });
+  await show('The club page needs a sign-in', 'The list of beds on the page', 'Read the list.\n\nAllow it.', other);
+  await round('two-items');
+  await phone.setViewportSize({ width: 390, height: 844 });
+  // One press on No, the first one, on the everyday phone with the line at the top.
+  await phone.setViewportSize({ width: 390, height: 660 });
+  await phone.goto('about:blank');
+  await phone.goto(itemUrl(item));
+  await phone.locator('[data-item-request="' + ask + '"] [data-password-change]').waitFor({ timeout: 90_000 });
+  await sleep(2_000);
+  const last = phone.locator('[data-requests-later]');
+  for (let put = 0; put < 3 && (await last.isVisible()); put += 1) { await last.click({ timeout: 3_000 }).catch(() => undefined); await sleep(600); }
+  await sleep(1_000);
+  await phone.locator('[data-dock-request] [data-password-change-no]').click({ timeout: 8_000 });
+  const from = Date.now();
+  let had = -1;
+  while (Date.now() - from < 10_000 && had < 0) { if ((await shown(item))?.state === 'ended') had = Date.now() - from; else await sleep(100); }
+  say(`FOOT the first press on No at 660: ${had < 0 ? 'NEVER' : `the machine has it after ${had} ms`}`);
+  if (had < 0) cut.push('the first press on No did not count');
+  await phone.setViewportSize({ width: 390, height: 844 });
+  say(`FOOT CUT ${JSON.stringify(cut)}`);
+  expect(cut).toEqual([]);
+});
