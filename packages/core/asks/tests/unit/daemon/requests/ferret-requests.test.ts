@@ -24,12 +24,14 @@ afterAll(async () => await r.dispose());
 const raise = (ferret: string, title: string, key: string) => {
   seq += 1;
   return r.requests.raise(
-    'warden',
+    'git-accounts',
     {
       title,
       premise: 'wants to run something.',
       round: CHOICE,
       waiting: ferret,
+      // A key the machine's own table calls a Request (a merge's yes): nothing else is one.
+      raiseKey: `merge-press:${key}`,
       request: { expiresAt: r.iso(minutes(10)), default: 'deny', problemKey: key, yes: ['allow'] },
     } as RequestRaiseInput,
     { requestId: `fr-${seq}` },
@@ -108,7 +110,7 @@ describe("a ferret's Requests", () => {
 
 describe('the ends of Requests by their numbers', () => {
   const ends = (who: object, ids: string) =>
-    reached()({ method: 'GET', path: `/v1/requests/ends?ids=${ids}`, headers: who as never });
+    reached()({ method: 'GET', path: '/v1/requests/ends', query: [['ids', ids]], headers: who as never });
 
   test('say open or how each ended (the same word as the one-ferret list), also when it has left every list; a number that is no Request is left out', async () => {
     const waits = await raise('f-ends', 'Allow a read?', 'k-e-wait');
