@@ -70,6 +70,9 @@ function firstTurnEffect(
   };
 }
 
+/** Written when a resume went past a first turn that was never typed: that turn's own effect says whether it was sent since. */
+const firstTurnLeftKey = (id: SessionId): SessionEffectKey => ({ sessionId: id, effectId: 'turn-1-left' });
+
 /** What the ferret's private session files are built from. */
 export interface SessionFilesDeps {
   /** The kernel's roots; `sessions` is the one root these files may sit on. */
@@ -286,6 +289,24 @@ export class SessionFiles {
           first === undefined || first.by !== undefined || turns.length !== 1
             ? undefined
             : promptOfAssignedTask(first.text);
+        if (prompt === undefined) return undefined;
+        const { key, fingerprint } = firstTurnEffect(id, prompt);
+        const standing = await this.effectLedger(id).inspect(key, fingerprint);
+        return { standing, prompt, instruction: turnFileInstruction(this.taskStore(id).file(id)) };
+      },
+      leaveFirstTurn: async (ferret, prompt) => {
+        const id = parseSessionId(ferret);
+        const { fingerprint } = firstTurnEffect(id, prompt);
+        const key = firstTurnLeftKey(id);
+        await this.effectLedger(id).begin(key, fingerprint, this.deps.clock.now());
+        await this.effectLedger(id).settle(key, fingerprint, this.deps.clock.now());
+      },
+      firstTurnLeft: async ferret => {
+        const id = parseSessionId(ferret);
+        // One look for a file that is not there, for every ferret but the few that left one: no turn is read for them.
+        if ((await this.effectLedger(id).inspect(firstTurnLeftKey(id), '')) === 'unclaimed') return undefined;
+        const first = (await this.turnStore(id).list(id, { strict: true })).find(document => document.turn === 1);
+        const prompt = first === undefined || first.by !== undefined ? undefined : promptOfAssignedTask(first.text);
         if (prompt === undefined) return undefined;
         const { key, fingerprint } = firstTurnEffect(id, prompt);
         const standing = await this.effectLedger(id).inspect(key, fingerprint);

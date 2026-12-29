@@ -1866,6 +1866,25 @@
     },
     {
       "audit": {
+        "skip": "words that were never sent are not sent: nothing runs and nothing is reached by it"
+      },
+      "caller": "person",
+      "capability": {
+        "axis": "use",
+        "capability": "fleet"
+      },
+      "guard": {
+        "none": "one yes or no"
+      },
+      "key": "DELETE /v1/ferrets/:ferretId/first-message",
+      "method": "DELETE",
+      "minimum": "operator",
+      "naturallyIdempotent": "a first message that is thrown away or was sent stays so: it answers dropped: false and changes nothing",
+      "noStore": true,
+      "path": "/v1/ferrets/:ferretId/first-message"
+    },
+    {
+      "audit": {
         "skip": "a rename records nothing, as today"
       },
       "caller": "any",

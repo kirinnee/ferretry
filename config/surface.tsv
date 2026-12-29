@@ -2005,6 +2005,7 @@ route	DELETE /v1/copy-rules/:ruleId
 route	DELETE /v1/copy-rules/stages/:stage
 route	DELETE /v1/ferrets/:ferretId/attachments/:attachmentId/unlock
 route	DELETE /v1/ferrets/:ferretId/attachments/uploads/:uploadId
+route	DELETE /v1/ferrets/:ferretId/first-message
 route	DELETE /v1/ferrets/:ferretId/job-attachments/:attachmentId
 route	DELETE /v1/ferrets/:ferretId/queue/:messageId
 route	DELETE /v1/ferrets/:ferretId/terminals/:terminalId
