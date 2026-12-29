@@ -1,0 +1,43 @@
+name: The voice cap, one try
+on:
+  push:
+    branches: ['nixreal/voice-cap*']
+permissions:
+  contents: read
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { gib: 4, on: ubuntu-24.04 }
+          - { gib: 8, on: ubuntu-24.04-arm }
+    name: ${{ matrix.gib }} GiB on ${{ matrix.on }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash --noprofile --norc {0}
+    env:
+      FY_RELAY_DIRECTORY_ORIGIN: 'off'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: A user service manager, no swap, bun
+        run: |
+          sudo swapoff -a; sudo loginctl enable-linger "$USER"; sleep 3
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >>"$GITHUB_ENV"
+          npm i -g bun@1.4.4 2>&1 | tail -1; bun --version
+          HUSKY=0 bun install --frozen-lockfile 2>&1 | tail -2
+          sudo systemctl set-property --runtime "user-$(id -u).slice" MemoryMax=${{ matrix.gib }}G MemorySwapMax=0
+          for p in $(pgrep -f 'Runner|hosted-compute|provisioner'); do sudo choom -n -1000 -p "$p" >/dev/null; done; true
+      - name: Hearing of today, then the walk
+        run: |
+          export XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
+          run() { timeout 1150 systemd-run --user --wait --pipe --quiet --collect --unit="walk-$1" -p WorkingDirectory="$PWD" -E PATH="$PATH" -E HOME="$HOME" -E XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" ${@:2} "$(command -v bun)" walk-voice-cap/walk.ts; }
+          run all 2>&1; echo "rc=$?"
+          systemctl --user stop 'walk-*' 2>/dev/null; sleep 5
+          echo "WALK --- 6. the daemon is killed: no voice host is left"
+          (run orphan -E WALK_PART=orphan >/tmp/orphan.txt 2>&1 &) ; for i in $(seq 1 90); do grep -q 'HOST PID' /tmp/orphan.txt && break; sleep 1; done; cat /tmp/orphan.txt
+          P=$(grep -oP 'HOST PID \K\d+' /tmp/orphan.txt); M=$(systemctl --user show walk-orphan -p MainPID --value); echo "WALK daemon $M host $P"; kill -9 "$M"; for i in 1 2 3 4 5 6; do sleep 1; kill -0 "$P" 2>/dev/null && echo "WALK ${i}s the host still runs" || { echo "WALK ${i}s the host is gone"; break; }; done
