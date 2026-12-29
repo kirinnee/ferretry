@@ -53,10 +53,12 @@ describe('why GitHub refused a read: three different things, three different wor
     expect(refusedWords(PULLS_CODES.notFound, REPO)?.text).toBe(cannotSee);
   });
 
-  test('single sign-on says to allow the sign-in for the organization, with the link, and is never "Ferretry is not allowed"', () => {
+  test('single sign-on says to sign in with it first and then connect again, with the link, and is never "Ferretry is not allowed"', () => {
     const sso = refusedWords(PULLS_CODES.ssoNeeded, REPO);
     expect(sso?.text).toContain('acme asks for single sign-on');
-    expect(sso?.text).toContain('Configure SSO');
+    // An account connected through GitHub has no Configure SSO button: sign in with SSO first, then connect again. A hand-made token does.
+    expect(sso?.text).toContain('Sign in to acme with single sign-on on GitHub, then connect the account again');
+    expect(sso?.text).toContain('For a token you made yourself, press Configure SSO');
     expect(sso?.text).not.toContain('has not allowed Ferretry');
     expect(sso?.text).not.toContain('does not change that');
     expect(sso?.link?.href).toBe('https://github.com/orgs/acme/sso');
