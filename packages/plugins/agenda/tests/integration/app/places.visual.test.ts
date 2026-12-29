@@ -728,7 +728,18 @@ for (const [width, big, item] of [
             ...['.fy-ask-page__answers', '[data-item-below]'],
           ].map(rect);
           const lines = [...document.querySelectorAll<HTMLElement>('.fy-item-overview__line')];
+          // The middle of the first line of the words, wherever their box begins.
+          const middle = (element: Element | null) => {
+            const words = document.createRange();
+            words.selectNodeContents(element ?? document.body);
+            const first = words.getClientRects()[0];
+            return first === undefined ? -999 : first.top + first.height / 2;
+          };
+          const level = lines.map(line =>
+            Math.round(middle(line.querySelector('dd p')) - middle(line.querySelector('dt'))),
+          );
           return {
+            level,
             order: order.every((part, at) => part !== undefined && part.top >= (order[at - 1]?.bottom ?? part.top) - 1),
             // From the top of the page to the first word of the content.
             content: Math.round((rect(now)?.top ?? 9_999) - (rect('[data-ask-page]')?.top ?? 0)),
@@ -766,6 +777,8 @@ for (const [width, big, item] of [
           segments: 0,
           sideways: false,
         });
+        for (const off of seen.level)
+          expect(Math.abs(off), 'a label stands level with its words').toBeLessThanOrEqual(3);
         if (!big) expect(seen.content, 'the content begins near the top').toBeLessThanOrEqual(width < 640 ? 280 : 210);
         if (item === 4) {
           await page.click('[data-item-below-fold="history"] button');
