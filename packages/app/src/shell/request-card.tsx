@@ -104,7 +104,7 @@ export function RequestBody({
   readonly buttonsAt?: HTMLElement | null | undefined;
   /** A press on one of its buttons counted, before anything came of it (the button, so a host can tell an answer from a Details toggle). */
   readonly onPress?: ((button: Element) => void) | undefined;
-  readonly onDone: () => void;
+  readonly onDone: (only?: 'yes') => void;
   readonly onRefresh: () => void;
   readonly onLater?: (() => void) | undefined;
 }) {
@@ -247,8 +247,8 @@ export interface RequestHereProps {
   readonly onPage?: (() => void) | undefined;
   /** A press on this very card counted. Its answer can take seconds (a merge), so what stood around it is noted now and not at `onAnswered`. */
   readonly onPressed?: (() => void) | undefined;
-  /** It was answered HERE, by a press on this very card. */
-  readonly onAnswered?: (() => void) | undefined;
+  /** It was answered HERE, by a press on this very card. `yes`: only if the machine's record says yes. */
+  readonly onAnswered?: ((only?: 'yes') => void) | undefined;
   /** Told whether a card with answers stands here now, so a page knows whether its own buttons may. */
   readonly onStands?: ((stands: boolean) => void) | undefined;
 }
@@ -303,10 +303,13 @@ export function RequestHere({
     () => box.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' }),
     card?.title,
   );
-  // Its buttons stand away from the card: they come only once the card itself was in front of the person, this very version of it.
+  // Its buttons stand away from the card: they come only once the card itself stood in front of the person for a moment, this very version of it. A blink is
+  // not enough: while a page still builds, the card can stand in sight until the words above it come and push it down.
   const [seenFor, setSeenFor] = useState<string | undefined>();
   useEffect(() => {
-    if (front && version !== undefined) setSeenFor(version);
+    if (!front || version === undefined) return undefined;
+    const timer = setTimeout(() => setSeenFor(version), STOOD_STILL.ms);
+    return () => clearTimeout(timer);
   }, [front, version]);
   const seen = seenFor !== undefined && seenFor === version;
   const told = useRef(onStands);
@@ -381,9 +384,9 @@ export function RequestHere({
         key={version}
         {...(left ? { live: false } : {})}
         onPress={onPressed}
-        onDone={() => {
+        onDone={only => {
           setDoneFor(requestVersion(card));
-          onAnswered?.();
+          onAnswered?.(only);
           refresh();
         }}
         onRefresh={refresh}

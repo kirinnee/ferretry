@@ -94,7 +94,7 @@ export function useMergeQuestion(
   daemon: string,
   ask: (Asked & { readonly id: string }) | undefined,
   open: boolean,
-  /** The page draws the box's button with its answers; it is told when a merge that was pressed THERE is through, never of one made elsewhere. */
+  /** The page draws the box's button with its answers; it is told when a merge that was pressed THERE is through, or when the box goes while that merge is on its way; never of one made elsewhere. */
   placed?: { readonly onMerged: () => void } | undefined,
 ): {
   /** Placed: stands while the box holds Yes, held until the box offers something, so "No" never changes its place. */
@@ -123,6 +123,16 @@ export function useMergeQuestion(
   const merged = useRef(placed?.onMerged);
   merged.current = placed?.onMerged;
   const isPlaced = placed !== undefined;
+  // The machine can say that the question is over before the box hears that its own merge is through, and the page then takes the box away: that press was the
+  // answer all the same. Whether it ended with a yes is the machine's record to say, for whoever hears this.
+  useEffect(
+    () => () => {
+      if (of === undefined || pressed.current !== of) return;
+      pressed.current = undefined;
+      merged.current?.();
+    },
+    [of],
+  );
   const bringYes = useCallback(() => setYes(now => (now?.of === of ? now : { of, settled: false })), [of]);
   const value = useMemo(
     () => ({

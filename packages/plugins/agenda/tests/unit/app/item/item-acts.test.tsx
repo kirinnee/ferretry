@@ -525,10 +525,13 @@ describe('a Request on an item', () => {
   let answered: string[] = [];
   /** A test holds the answer back: what a merge does for seconds. */
   let slow: (() => void)[] | undefined;
+  /** The card goes while its yes is on its way. */
+  let only: 'yes' | undefined;
   let daemon = '';
   beforeEach(() => {
     answered = [];
     slow = undefined;
+    only = undefined;
     STOOD_STILL.ms = 0;
     forgetStoodPress();
   });
@@ -553,7 +556,7 @@ describe('a Request on an item', () => {
             data-allow={ask}
             onClick={() => {
               answered.push(ask);
-              if (slow === undefined) onDone();
+              if (slow === undefined) onDone(only);
               else slow.push(onDone);
             }}
             type="button"
@@ -618,6 +621,22 @@ describe('a Request on an item', () => {
     await other.stands([over('A12', 'late')]);
     expect(other.pressed).toEqual([]);
     expect(other.find('[data-answer]')?.textContent).toContain('Got it');
+  });
+
+  it('a merge that was on its way when its card went is his Got it only if the record says yes: with a no, or no end at all, the item stays', async () => {
+    only = 'yes';
+    const page = await show([waits('A12')]);
+    await click(page.root, '[data-dock-request] [data-allow]');
+    await page.stands([waits('A12')]);
+    expect(page.pressed).toEqual([]);
+    await page.stands([over('A12', 'no')]);
+    expect(page.pressed).toEqual([]);
+    expect(page.find('[data-answer]')?.textContent).toContain('Got it');
+    await leave();
+    const merged = await show([waits('A12')]);
+    await click(merged.root, '[data-dock-request] [data-allow]');
+    await merged.stands([over('A12')]);
+    expect(merged.pressed).toHaveLength(1);
   });
 
   it('the ferret wrote the item again before the page read it, or another Request ran out after his press: no Got it goes out by itself', async () => {

@@ -45,7 +45,7 @@ export interface ItemRoundProps {
   /** The Requests it shows (`lib/item-requests.ts`). */
   readonly requests?: ItemRequests | undefined;
   readonly onRequestPressed?: ((request: string) => void) | undefined;
-  readonly onRequestAnswered?: ((request: string) => void) | undefined;
+  readonly onRequestAnswered?: ((request: string, only?: 'yes') => void) | undefined;
   /** The item is the yes to a plan (`use-plan-ask.ts`). */
   readonly plan?: PlanOnPage | undefined;
   /** Given the place at the foot of the design's pages for the item's answers (`ItemPartsProps.onActions`). */

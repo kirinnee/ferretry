@@ -1147,11 +1147,11 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   copied: the Board's panel, asked with `kind: 'documents'`, draws nothing and tells which there are (`onDocuments`), and only an open item asks. A
   document that is not there has no tab; an item with several tasks shows none by itself. The same document never stands twice, and a ferret's own
   tab that is called "Spec" keeps its words while the real one is named "Spec of F12".
-- **An item shows a Request of its ferret** (`from-request`: its number, or `waiting` for the only one of that ferret that waits). It is drawn with the
-  one card every place draws (`RequestHere`, `packages/app/src/shell/request-card.tsx`; a kind says in `RequestCard.anywhere` that its card may stand
+- **An item shows a Request of its ferret** (`from-request`: its number, or `waiting` for the only one of that ferret that waits). It is drawn by the
+  one part every place draws (`RequestHere` of `@ferretry/app`; a kind says in `RequestCard.anywhere` that it may stand
   outside the window, else there is "Open the request": so no password and no code is ever typed on an item). ONE Request and nothing else to
-  answer: the card stands under "Now" and its own buttons ARE the bottom buttons, once the card was in front of the person. SEVERAL, or one beside a document to approve or a question of the item: each has its own tab
-  with its buttons in the card, and "To do" lists them and ticks itself. Unlike a document's question a Request stays a row of its own and keeps
+  answer: it stands under "Now" and its own buttons ARE the bottom buttons, once it was in front of the person. SEVERAL, or one beside a document to approve or a question of the item: each has its own tab
+  with its buttons under it, and "To do" lists them and ticks itself. Unlike a document's question a Request stays a row of its own and keeps
   its window: the item only counts it, takes no "Got it" while one waits, and stays with him until he read it: a press on the item itself is its "Got it" too, one in the window (or a Request that ran out) is not. A ferret can show only its own Requests and its helpers';
   any other number is refused with one sentence that does not say whether it exists. `GET /v1/agendas/:id` gives `requests: [{id, state, ended?: {said, at, by}}]`:
   numbers and how each ended, never its words. `contract/v2/request-end.ts` owns how an end is read from the record.
