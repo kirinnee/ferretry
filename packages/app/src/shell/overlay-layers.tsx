@@ -465,13 +465,13 @@ export function OverlayFrame({
               aria-label="Close"
               className="fy-overlay__scrim"
               onClick={event => {
-                // Over a chat's column only: the side panel's own button (it lies in the chat's head, under this scrim once the panel is closed) takes
-                // the press, and the item stays; everywhere else the press closes, as before.
+                // Over a chat's column only: a button of the chat's head that says it works over an item (`data-over-item`: Stop, Resume, the side
+                // panel's own) takes the press, and the item stays; everywhere else the press closes, as before.
                 if (chatRect !== null) {
                   const under = document.elementsFromPoint(event.clientX, event.clientY);
-                  const toggle = under.find(el => el instanceof HTMLElement && el.matches('[data-side-toggle]'));
-                  if (toggle instanceof HTMLElement) {
-                    toggle.click();
+                  const wanted = under.find(el => el instanceof HTMLElement && el.matches('[data-over-item]'));
+                  if (wanted instanceof HTMLElement) {
+                    wanted.click();
                     return;
                   }
                 }

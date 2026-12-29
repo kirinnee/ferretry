@@ -122,12 +122,15 @@ describe('the name and status panels', () => {
     await settle();
     const root = mounted.container;
     expect(root.querySelector('[data-ferret-stop]')).toBeNull();
+    // Both work while an agenda item lies over the chat: the sheet over the head lets a marked button through.
+    expect(root.querySelector('[data-ferret-start]')?.hasAttribute('data-over-item')).toBe(true);
     await click(root, '[data-ferret-start]');
     expect(h.calls.map(call => call.route)).toContain('POST /v1/ferrets/:ferretId/resume');
     h.ferret = ferretSummary('a1', { state: 'working' });
     h.announce('a1');
     await settle();
     expect(root.querySelector('[data-ferret-start]')).toBeNull();
+    expect(root.querySelector('[data-ferret-stop]')?.hasAttribute('data-over-item')).toBe(true);
     await click(root, '[data-ferret-stop]');
     expect(h.calls.map(call => call.route)).not.toContain('POST /v1/ferrets/:ferretId/stop');
     await click(document, '[data-stop-only]');
