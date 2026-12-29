@@ -1427,6 +1427,15 @@ a saved account signs in to opens no run, as before.
   `problem: 'refused'`, and a password the owner types that works opens today's question (it updates the account). The account is read again
   at each step: removed, no longer signing in there, or a read that fails (its text goes nowhere) stops the reading, lets go of what that
   read took, and asks typed boxes with `problem: 'saved_unusable'`.
+- **No kept way: a way GUESSED.** An account Ferretry has never signed in with has no kept way, and one press per page would be more than one
+  press. When no kept way makes a plan, the account is the one `sign_in` chose and it is usable at the page's own address, the run asks ONCE for
+  the steps a site usually has, all at that address: a username page is followed by its password (and by the code from the app when the
+  account makes one); a login page only by that code, and only if the account makes one (else it is one press already); any other first step
+  guesses nothing. The guess goes through the same plan as a kept way, so the press covers exactly the rows shown and each value is read
+  right before its write, at that address alone: a password page at another address is asked anew. A site that does not follow a guess
+  has not changed, so the request says no `changed`; a code page that never came ends the sign-in `worked` as ever. A guess is never kept:
+  the kept way holds only what was typed. Typing instead of pressing asks the same boxes with one Send. Where the account cannot be used
+  here, or there is none, it is step by step as before.
 - **The end.** A sign-in done with the saved account alone asks nothing. It reports `signedIn` as a save does, and the audit names the
   account and the ferret as a saved delivery does. The owner may still type instead of pressing, which is today's run.
 
@@ -2260,7 +2269,9 @@ as a call error, never ignored), and the answer is one of three, holding names a
   machine then opens its window at the ferret's own address and the Vault offers THAT account on the one request ([A sign-in is one
   request](#a-sign-in-is-one-request)): the answer is `waiting` with `window: machine`, and the owner's one press signs in. A page that shows
   no sign-in step, or a window that could not be opened, leaves the call on today's road below, never a dead end and never two requests at
-  once. Never, Use automatically, strength `passkey` or `off`, a chain through another account and two matching accounts do not change.
+  once. Never, strength `passkey` or `off`, a chain through another account and two matching accounts do not change. Use automatically
+  does not change either, with one addition: an account on Use automatically whose route was never cleared in this profile (it never
+  signed in there) is taken as one request too: one press the first time, and by itself from then on.
   **A page that leads to another host** where a saved account signs in (the Browsers answer carries `savedAt`) makes the call go on ONCE as
   if the ferret had named that host: the pick, the switch, the rival, the chain and the route check all hold for it, and the one request is
   opened at the ferret's OWN address. A second lead in the same call is `stopped`, never a circle, and the whole call counts once for the cap.
