@@ -593,11 +593,12 @@ describe('composer ferret surfaces', () => {
         label: 'build shell',
         replacement: '%terminal:t1',
         detail: '%terminal:t1 · 1 viewer · opened by you',
-        badge: 'terminal',
       },
-      { label: 'Docs', replacement: '%browser:p1', badge: 'browser' },
+      { label: 'Docs', replacement: '%browser:p1' },
     ]);
-    expect(result.notice).toContain('Ownership is what the daemon recorded');
+    // The kind stands once, by its icon: no word at the right, and no yellow box about ownership (the detail says who opened it).
+    expect(result.candidates.some(row => row.badge !== undefined)).toBe(false);
+    expect(result.notice).toBeUndefined();
   });
 
   it('says the ferret has no addressable surface rather than offering an empty list silently', async () => {

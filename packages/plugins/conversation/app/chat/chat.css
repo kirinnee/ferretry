@@ -1359,9 +1359,10 @@ button.fy-receipt {
   font-size: 10px;
   gap: 1px;
   justify-content: center;
-  min-height: 36px;
+  min-height: 40px;
   min-width: 0;
-  padding: 2px 0;
+  /* Air between the marked step's ring and its icon: two pixels at the top and bottom. */
+  padding: 4px 0;
 }
 .fy-ac-step:hover,
 .fy-ac-step:focus-visible {
