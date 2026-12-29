@@ -7,44 +7,16 @@
  * until its own end was in sight. A box out of sight (another tab in front,
  * zero height) says nothing until it is shown. No yes may be pressed before `onRead(true)`; a no never waits.
  *
+ * The end is the LAST LINE itself, whole, and not only the place after it (`last-line.ts`). Nobody had to scroll through a text that fits on the
+ * screen, so its first line has to be in sight beside it: else a card that stands half above the edge would come free with one line of it seen.
+ *
  * The end counts once it has stayed there, with nothing over it, for `staysMs`; a text that is whole in sight comes free by itself after that time.
  */
 import { type ReactNode, useCallback, useLayoutEffect, useRef } from 'react';
-
-/** Pixels: a scroll position is a broken number on some screens, so "at the end" is the last few. */
-const END_NEAR = 4;
+import { EDGE_NEAR, endInSight } from './last-line.ts';
 
 /** A text that waits is looked at this often in the time its end has to stay: what comes to lie over it, or goes, tells nobody. */
 const LOOKS = 5;
-
-/** Whether the element is on the screen now: inside the window and inside every box around it that cuts off what is over its edge, with nothing of another part lying over it. */
-const isInSight = (element: Element, text: Element): boolean => {
-  if (document.visibilityState === 'hidden') return false;
-  const { top, bottom, left, width } = element.getBoundingClientRect();
-  /** The part of the screen all those boxes leave. */
-  let from = 0;
-  let to = window.innerHeight;
-  const isWithin = (low: number, high: number): boolean => {
-    from = Math.max(from, low);
-    to = Math.min(to, high);
-    return top >= low - END_NEAR && bottom <= high + END_NEAR;
-  };
-  for (let around = element.parentElement; around !== null; around = around.parentElement) {
-    if (around === document.body || around === document.documentElement) continue;
-    if (!CUTS.test(getComputedStyle(around).overflowY)) continue;
-    const edge = around.getBoundingClientRect();
-    if (!isWithin(edge.top, edge.bottom)) return false;
-  }
-  if (!isWithin(0, window.innerHeight)) return false;
-  // No size: nothing is laid out (a test), so nothing can lie over it.
-  if (width === 0) return true;
-  // A little over the end, inside the text and never on its edge; where its last few pixels are cut off, at the nearest place that is not.
-  const hit = document.elementFromPoint(left + width / 2, Math.max(from + 1, Math.min(to - 2, top - 2)));
-  if (hit === null) return false;
-  // A part that takes no press yet shows what holds it, and that is no cover; the page itself is what shows where a dialog has switched it off, and that is one.
-  return text.contains(hit) || (hit.contains(text) && hit !== document.body && hit !== document.documentElement);
-};
-const CUTS = /auto|scroll|hidden|clip/u;
 
 export function ReadToEnd(props: {
   readonly text: string;
@@ -98,10 +70,10 @@ function ReadBox({
     (isTick = false): void => {
       const element = box.current;
       if (element === null) return;
-      const grew = wasRead.current && element.scrollHeight > readHeight.current + END_NEAR;
+      const grew = wasRead.current && element.scrollHeight > readHeight.current + EDGE_NEAR;
       if (wasRead.current && !grew) return;
-      const isAtEnd = element.scrollTop + element.clientHeight >= element.scrollHeight - END_NEAR;
-      const isSeen = isAtEnd && element.clientHeight > 0 && end.current !== null && isInSight(end.current, element);
+      const isAtEnd = element.scrollTop + element.clientHeight >= element.scrollHeight - EDGE_NEAR;
+      const isSeen = isAtEnd && element.clientHeight > 0 && end.current !== null && endInSight(end.current, element);
       looks.current = isSeen && !grew ? looks.current + (isTick ? 1 : 0) : 0;
       wasRead.current = isSeen && (staysMs <= 0 || looks.current >= LOOKS);
       readHeight.current = wasRead.current ? element.scrollHeight : 0;

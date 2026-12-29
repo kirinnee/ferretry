@@ -1,0 +1,158 @@
+/**
+ * THE LAST LINE OF A TEXT, AS IT STANDS ON THE SCREEN NOW: where it is, and whether a person has it before the eyes. A mark after the text says too little: under
+ * the last line lie the frame of a command and its padding, so such a mark can be in sight with not one word of the text. Everything here measures at the moment
+ * it is asked and keeps nothing: a text that loads late has another last line.
+ */
+
+/** Pixels: a scroll position is a broken number on some screens, so an edge is met within these few. */
+export const EDGE_NEAR = 4;
+/** Pixels of a line that may be cut off: the room of its letters is a little higher than they are. */
+const LINE_OFF = 2;
+/** What a person reads last may stand under other parts (the last cells of a table), so this many of the outermost parts are looked at. */
+const PARTS = 40;
+/** Of a picture this much of its edge is asked for: the whole of a tall one never fits. */
+const PICTURE_EDGE = 24;
+/** A text fits when this much room is left beside it: the way to the end leaves a gap under it, and nobody may be sent where it can not be read. */
+const ROOM_LEFT = 48;
+
+const PICTURES = 'img, svg, canvas, video, iframe, object';
+/** Words of a control, and what no eye reads. */
+const NOT_READ = 'button, summary, [aria-hidden="true"]';
+const CUTS = /auto|scroll|hidden|clip/u;
+
+/** A stretch of the screen, as `getBoundingClientRect` gives it. */
+type Place = Pick<DOMRect, 'top' | 'bottom' | 'left' | 'right'>;
+
+/** A line where it stands, with the part it is drawn in. */
+interface Line {
+  readonly place: Place;
+  readonly inside: Element;
+}
+
+/** The boxes around a part that can cut something off, from the inside out. */
+const cuttersOf = (
+  inside: Element | null,
+): readonly { readonly box: Element; readonly x: boolean; readonly y: boolean }[] => {
+  const found: { box: Element; x: boolean; y: boolean }[] = [];
+  for (let box = inside; box !== null; box = box.parentElement) {
+    if (box === document.body || box === document.documentElement) continue;
+    const { overflowX, overflowY } = getComputedStyle(box);
+    const x = CUTS.test(overflowX);
+    const y = CUTS.test(overflowY);
+    if (x || y) found.push({ box, x, y });
+  }
+  return found;
+};
+
+/**
+ * Whether that place is on the screen now: inside the window and inside every box around it that cuts off what is over its edge, with nothing of another part
+ * lying over it. `off`: how many pixels of it may be cut off.
+ */
+const isPlaceInSight = (place: Place, inside: Element | null, text: Element, off: number): boolean => {
+  if (document.visibilityState === 'hidden') return false;
+  const { top, bottom, left, right } = place;
+  /** The part of the screen all those boxes leave. */
+  let from = 0;
+  let to = window.innerHeight;
+  let first = 0;
+  let last = window.innerWidth;
+  const isWithin = (low: number, high: number): boolean => {
+    from = Math.max(from, low);
+    to = Math.min(to, high);
+    return top >= low - off && bottom <= high + off;
+  };
+  for (const { box, x, y } of cuttersOf(inside)) {
+    const edge = box.getBoundingClientRect();
+    if (x && edge.width > 0) {
+      first = Math.max(first, edge.left);
+      last = Math.min(last, edge.right);
+    }
+    if (y && !isWithin(edge.top, edge.bottom)) return false;
+  }
+  if (!isWithin(0, window.innerHeight)) return false;
+  // No size: nothing is laid out (a test), so nothing can lie over it.
+  if (right <= left) return true;
+  const start = Math.max(left, first);
+  const stop = Math.min(right, last);
+  // Moved out sideways.
+  if (stop <= start) return false;
+  // Its middle; for a mark of no height a little over it, inside the text and never on its edge.
+  const y = Math.max(from + 1, Math.min(to - 2, bottom - top > EDGE_NEAR ? (top + bottom) / 2 : top - 2));
+  const isClear = (x: number): boolean => {
+    const hit = document.elementFromPoint(x, y);
+    if (hit === null) return false;
+    // A part that takes no press yet shows what holds it, and that is no cover; the page itself is what shows where a dialog has switched it off, and that is one.
+    return text.contains(hit) || (hit.contains(text) && hit !== document.body && hit !== document.documentElement);
+  };
+  return [Math.min(start + 2, stop), (start + stop) / 2, Math.max(stop - 2, start)].every(isClear);
+};
+
+/**
+ * The first or the last line a person reads in this text: the outermost drawn row of its words, or the edge of a picture beyond them. `undefined`: nothing in it
+ * has a size (nothing is laid out, or there is nothing to read).
+ */
+const lineOf = (text: Element, which: 'first' | 'last'): Line | undefined => {
+  let found: Line | undefined;
+  const take = (place: DOMRect, inside: Element): void => {
+    if (place.width <= 1 || place.height <= 1) return;
+    const isFurther =
+      found === undefined || (which === 'last' ? place.bottom > found.place.bottom : place.top < found.place.top);
+    if (isFurther) found = { place, inside };
+  };
+  const parts = document.createTreeWalker(text, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  const next = (): Node | null => (which === 'last' ? parts.previousNode() : parts.nextNode());
+  let at: Node | null = text;
+  if (which === 'last') {
+    while (at.lastChild !== null) at = at.lastChild;
+    parts.currentNode = at;
+  }
+  for (let left = PARTS; at !== null && left > 0; at = next()) {
+    if (at === text) continue;
+    const inside: Element | null = at instanceof Element ? at : at.parentElement;
+    if (inside === null || inside.closest(NOT_READ) !== null) continue;
+    if (at instanceof Element) {
+      if (!at.matches(PICTURES)) continue;
+      const { left: x, top, bottom, width, height } = at.getBoundingClientRect();
+      const edge = Math.min(height, PICTURE_EDGE);
+      take(new DOMRect(x, which === 'last' ? bottom - edge : top, width, edge), at.parentElement ?? text);
+    } else {
+      if ((at.textContent ?? '').trim() === '') continue;
+      // Words for a screen reader alone stand in a box of one pixel.
+      const own = inside.getBoundingClientRect();
+      if (own.width <= 1 || own.height <= 1) continue;
+      const words = document.createRange();
+      words.selectNodeContents(at);
+      for (const row of words.getClientRects()) take(row, inside);
+    }
+    left -= 1;
+  }
+  return found;
+};
+
+const isLineInSight = (line: Line, text: Element): boolean => isPlaceInSight(line.place, line.inside, text, LINE_OFF);
+
+/** Whether the last line of this text stands whole on the screen now, with nothing over it. Where nothing to read is found it is not seen, unless nothing at all is laid out (a test). */
+export const lastLineInSight = (text: Element): boolean => {
+  const line = lineOf(text, 'last');
+  return line === undefined ? text.getBoundingClientRect().width === 0 : isLineInSight(line, text);
+};
+
+/** Whether the whole text, from its first line to its last, can stand on the screen at once. */
+const fitsOnScreen = (first: Line, last: Line): boolean => {
+  const room = cuttersOf(last.inside)
+    // A box that holds all it has cuts nothing off.
+    .filter(({ box, y }) => y && box.scrollHeight > box.clientHeight + EDGE_NEAR)
+    .reduce((least, { box }) => Math.min(least, box.clientHeight), window.innerHeight);
+  return last.place.bottom - first.place.top + ROOM_LEFT <= room;
+};
+
+/**
+ * Whether the end of a text is what a person has before the eyes: the mark after it, its last line, and of a text that fits on the screen its first line as well.
+ */
+export const endInSight = (mark: Element, text: Element): boolean => {
+  if (!isPlaceInSight(mark.getBoundingClientRect(), mark.parentElement, text, EDGE_NEAR) || !lastLineInSight(text))
+    return false;
+  const first = lineOf(text, 'first');
+  const last = lineOf(text, 'last');
+  return first === undefined || last === undefined || !fitsOnScreen(first, last) || isLineInSight(first, text);
+};
