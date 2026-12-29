@@ -363,7 +363,7 @@ export type ReplyState = z.infer<typeof ReplyStateSchema>;
  * there), it was measured too slow to speak without holes, or it did not start. Beside `loading` it is what is known SO FAR: a voice being
  * installed, or an old "too slow" that is being measured again right now, so a device with a line to say need not wait for the answer.
  */
-export const ReplyWhySchema = z.enum(['not_installed', 'installing', 'too_slow', 'not_started']);
+export const ReplyWhySchema = z.enum(['not_installed', 'installing', 'too_slow', 'not_started', 'no_memory']);
 export type ReplyWhy = z.infer<typeof ReplyWhySchema>;
 
 /**

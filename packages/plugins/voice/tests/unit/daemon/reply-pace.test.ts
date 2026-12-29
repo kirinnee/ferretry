@@ -68,9 +68,21 @@ describe('too slow to speak', () => {
     expect(await r.pace.of(VOICE)).toBe('fast');
     await r.call(3, 15);
     expect(await r.pace.of(VOICE)).toBe('fast');
-    // What a short call showed is not carried into the next one.
-    await r.call(3, 15);
-    expect(await r.pace.of(VOICE)).toBe('fast');
+  });
+
+  test('short calls add up to one: whoever makes only those is found too, and a computer that keeps up is not', async () => {
+    const slow = rig();
+    await slow.call(1.2, 15);
+    expect(await slow.pace.of(VOICE)).toBe('fast');
+    await slow.call(1.2, 15);
+    expect(await slow.pace.of(VOICE)).toBe('slow');
+    // Judged once: the same speech does not count again.
+    expect(slow.logged).toHaveLength(1);
+
+    const mixed = rig();
+    await mixed.call(1.2, 5);
+    await mixed.call(0.3, 15);
+    expect(await mixed.pace.of(VOICE)).toBe('fast');
   });
 
   test('a piece with no time or no sound says nothing', async () => {

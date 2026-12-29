@@ -7,6 +7,7 @@
  *   - `absent`: this device's own voice, with the reason (none installed, too slow to speak without gaps, did not start);
  *   - still `loading`: nothing is decided, and the first line waits. It does not wait for long: a computer known to be slow that is being
  *     measured again has the call at once only if it is through ({@link SessionVoice.lineWaits}), any other within {@link LOAD_LIMIT_MS}.
+ *     Past that the reason is `late`, never `not_started`: nothing failed, nothing is remembered, and the next call asks again.
  * A device that cannot play the computer's sound at all reads the call too, as long as none of it was heard.
  *
  * AFTER THE DECISION NOTHING MOVES IT. A computer's voice that breaks speaks nothing: the text stays in the chat, `onBroken` says so once,
@@ -26,7 +27,7 @@ import { isVoiceGone } from './machine-speaker.ts';
 export const LOAD_LIMIT_MS = 10_000;
 
 /** Why this device's own voice reads the call. */
-type DeviceReason = Exclude<ReplyWhy, 'installing'> | 'no_decoder';
+type DeviceReason = Exclude<ReplyWhy, 'installing'> | 'late' | 'no_decoder';
 
 /** This device has the call. `mute`: it has no voice that keeps the text here, so the replies stay text. */
 export interface DeviceCall {
@@ -110,7 +111,7 @@ export function createSessionVoice(deps: SessionVoiceDeps): SessionVoice {
       if (why === 'too_slow') toDevice('too_slow');
       else
         stopLimit ??= deps.after(() => {
-          if (locked === undefined && !choosing) toDevice('not_started');
+          if (locked === undefined && !choosing) toDevice('late');
         }, LOAD_LIMIT_MS);
     }
   };
@@ -193,6 +194,9 @@ export function deviceCallSentence(machine: string, { why, mute }: DeviceCall): 
     not_installed: `${machine} has no reply voice installed.`,
     too_slow: `${machine} is too slow to read aloud without gaps.`,
     not_started: `${machine}'s voice did not start.`,
+    no_memory: `There is not enough free memory on ${machine} for its voice.`,
+    // Nothing failed: it is still loading, and the next call finds it there.
+    late: `${machine}'s voice took too long to start.`,
     no_decoder: `This device cannot play ${machine}'s voice.`,
   }[why];
   return mute

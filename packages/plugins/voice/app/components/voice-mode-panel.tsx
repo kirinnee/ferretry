@@ -95,6 +95,7 @@ import { createDeviceLiveLines, deviceLineOptions } from '../lib/voice-mode/devi
 import { type DraftState, draftOnSnapshot, draftOnWords, type LiveDraft, NO_DRAFTS } from '../lib/voice-mode/draft.ts';
 import { createLiveLines } from '../lib/voice-mode/live-lines.ts';
 import { readingMark } from '../lib/voice-chat/reading-mark.ts';
+import { silentVoice } from '../lib/voice-chat/silent-voice.ts';
 import type { SpeakerPort } from '../lib/voice-chat/ports.ts';
 import { statusSentence } from '../lib/voice-mode/status-sentence.ts';
 import './kept-words.tsx'; // fills the `notices` slot (V-5)
@@ -352,6 +353,8 @@ export function VoiceModeSession({
   const [deviceLines, setDeviceLines] = useState(false);
   /** The phone's own voice is speaking: the microphone is heard by this page only (zeros go upstream) until talking over it fires (V3). */
   const deviceVoice = (reading && !machineVoice) || deviceLines;
+  /** The same, from the moment the browser says it began: words it only holds, or that wait for a tap, are not heard by anybody. */
+  const deviceSounds = !useSyncExternalStore(silentVoice.subscribe, silentVoice.waits, () => false) && deviceVoice;
   const muted = userMuted || micPaused;
   // Muted: nothing is heard, so no bubble. The store's list is what the page draws above the composer.
   useEffect(() => {
@@ -773,7 +776,7 @@ export function VoiceModeSession({
           // told after the encode): a turn said before the first sound must not cut the reply with its late words.
           const sounding = heardAtCapture ?? replyHeard(player);
           barge.unit(samples, live.current.machineVoice, workNow.current.working, sounding, echo, raw, place, lateMs());
-          if (phoneBarge.push(heard, live.current.deviceVoice && !live.current.machineVoice)) cutPhone.current?.(true);
+          if (phoneBarge.push(heard, live.current.deviceVoice && !silentVoice.waits() && !live.current.machineVoice)) cutPhone.current?.(true);
         },
       },
     );
@@ -852,13 +855,13 @@ export function VoiceModeSession({
   }, [deviceVoice, sessionVoice]);
 
   // Under the phone's own voice the microphone is heard here only; zeros go upstream until talking over it fires.
-  useEffect(() => stream?.setLocalOnly(deviceVoice), [stream, deviceVoice]);
+  useEffect(() => stream?.setLocalOnly(deviceSounds), [stream, deviceSounds]);
 
   const working = turn?.live === true && turn.state === 'working' && !muted;
   workNow.current = { working };
   // After Unmute "Muted" stays until real sound leaves the page, a moment later.
   const shown: StreamState = muted || hearing === 'muted' ? 'muted' : state;
-  const speaking = reading || machineVoice || deviceLines;
+  const speaking = machineVoice || deviceSounds;
   const status = statusSentence({
     machine,
     reconnecting,
@@ -934,6 +937,7 @@ export function VoiceModeSession({
       <DeviceVoiceNote
         device={ownCall}
         machine={machine}
+        reading={deviceSounds}
         takeAnyway={() => {
           anyway.take();
           if (!sessionVoice.again()) return 'next';
