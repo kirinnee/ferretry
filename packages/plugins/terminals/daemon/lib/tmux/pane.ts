@@ -467,13 +467,13 @@ export function paneShowsStartupWait(pane: string): boolean {
 
 /**
  * The rows a start-up modal's words are read from: the live region, for above a proven composer the same words are the conversation (an
- * agent writing "sign in" or "log in" held its idle pane "not ready" for hours in v4). Beside Claude's composer only what TOUCHES it from
- * above: the rule carries the session's name, the box what was typed, the status line under it a folder or a title, all of them
+ * agent writing "sign in" or "log in" held its idle pane "not ready" for hours in v4). Beside Claude's box, a rule above it and one
+ * below, only what TOUCHES it from above: the rule carries the session's name, the box what was typed, the status line under it a folder or a title, all of them
  * somebody's own words.
  */
 function startupRows(lines: readonly string[]): string {
   const top = composerTop(lines);
-  const claude = top > 0 && CLAUDE_PROMPT_ROW.test(lines[top + 1] as string);
+  const claude = CLAUDE_PROMPT_ROW.test(lines[top + 1] ?? '') && lines.slice(top + 2).some(row => FLUSH_RULE.test(row));
   return lines.slice(liveRegionStart(lines), claude ? top : undefined).join('\n');
 }
 

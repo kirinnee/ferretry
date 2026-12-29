@@ -693,6 +693,8 @@ describe('the words of a busy or blocked screen, read only where the harness dra
   it('should read the whole screen when the row above the prompt only ends like a rule, with none under the box', () => {
     // Act / Assert
     should(idlePromptShown(['Sign in', '', ' a row that ends so ─', '❯ ', '', '  Continue'].join('\n'))).be.false();
+    // A rule above alone proves the box as before, but what stands under it is still read.
+    should(idlePromptShown(['─'.repeat(40), '❯ ', '', '  press enter to continue'].join('\n'))).be.false();
   });
 
   it('should still read the one-shot auto-mode dialog as not ready: its `❯ Yes` row proves no composer', () => {
