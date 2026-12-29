@@ -1,10 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  availableMemory,
-  droppable,
-  held,
-  voiceRoom,
-} from '../../../../daemon/lib/cgroups/index.ts';
+import { availableMemory, droppable, held, voiceRoom } from '../../../../daemon/lib/cgroups/index.ts';
 import { GIBIBYTE, voiceLimits } from '../../../../daemon/lib/protocol/limits.ts';
 
 const LIMITS = voiceLimits({ cpus: 4, memoryCeilingBytes: 8 * GIBIBYTE });
