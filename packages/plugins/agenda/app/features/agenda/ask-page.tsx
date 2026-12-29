@@ -31,7 +31,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { useRequestComing, useRequestHeld, useRequestOnScreenTitle } from '@ferretry/app';
+import { useRequestComing, useRequestHeld, useRequestInFront, useRequestOnScreenTitle } from '@ferretry/app';
 import { useNow } from '@ferretry/app/ui';
 import { flushSync } from 'react-dom';
 import {
@@ -184,6 +184,7 @@ import { wordsOf as sectionWords } from './item/item-sections.tsx';
 import { bringForward, setAside, useWordsBack } from '../../hooks/use-words-back.ts';
 import { useFresh } from '../../hooks/use-fresh.ts';
 import { openedByItself } from '../../lib/first-item.ts';
+import { MAY_NOT_ANSWER, useMayAnswer } from '../../hooks/use-may-answer.ts';
 import { useOlderForm } from '../../hooks/use-older-form.ts';
 import { useSeenPage } from '../../hooks/use-seen-notices.ts';
 
@@ -364,15 +365,23 @@ export function AskPage({
   useSeenPage(runtime, shown);
   const subject = shown ?? row;
   /** A waiting `gh pr merge`: Merge is pressed on its card, and a Yes beside it would be asked twice. */
-  const mergeQuestion = useMergeQuestion(daemon, shown, subject?.state === 'open');
+  const mayAnswer = useMayAnswer();
+  const mergeQuestion = useMergeQuestion(daemon, shown, subject?.state === 'open' && mayAnswer);
   // An item the program closed for a new one (a watch whose command changed) offers a press to the new item.
   const successor = useSuccessor(runtime, subject);
   // THE ONE CARD: when the ask's own card stands on this page (Vault's host holds the ask on screen), its words are the title and
   // the list's fixed sentences around it ("A secure entry is waiting…", "What it is for…", "Answer it in its input form") are not drawn.
   const onPage = useRequestHeld(daemon, id);
-  // From its first frame the page knows (by its address) which ask it will draw: until it learns the item is no input, it says its card is
-  // coming, so the Requests window never stands over it for a frame while the card reads. It ends by itself (see `useRequestComing`).
-  useRequestComing(daemon, id, (shown ?? row)?.type === undefined || (shown ?? row)?.type === 'input');
+  /** A question whose yes lets something through that cannot be taken back: its whole text is seen first, as on the card of the request. */
+  const isRight =
+    shown?.state === 'open' && isRightQuestionRow({ type: shown.type, raiser: shown.raiser, raiseKey: shown.raiseKey });
+  // From its first frame the page knows (by its address) which ask it will draw: until it learns the item is neither an input nor such a question, it says
+  // its card is coming, so the Requests window never stands over it for a frame while the card reads. It ends by itself (see `useRequestComing`).
+  const mayCome = shown === undefined ? row === undefined || row.request !== undefined : isRight;
+  useRequestComing(daemon, id, mayCome || (shown ?? row)?.type === undefined || (shown ?? row)?.type === 'input');
+  // Such a question has no card here: the page itself is the card, and the window would only show the same buttons over it.
+  const sheet = useRef<HTMLElement | null>(null);
+  useRequestInFront(daemon, isRight ? id : undefined, sheet);
   const cardTitle = useRequestOnScreenTitle(daemon, id);
   const cardHere = onPage && shown?.type === 'input';
   const topicAt = onTopic !== undefined && !topicsOff && subject?.type === 'topic' ? subject : undefined;
@@ -385,9 +394,6 @@ export function AskPage({
   const onAnswering = useMemo(() => (request === undefined ? goOn : () => request.leave), [request, goOn]);
   const closeLabel = request?.label ?? listLabel;
   const tabs = useAskTabs(runtime, id, shown === undefined || shown.type === 'input' ? undefined : shown.version);
-  /** A question whose yes lets something through that cannot be taken back: its whole text is seen first, as on the card of the request. */
-  const isRight =
-    shown?.state === 'open' && isRightQuestionRow({ type: shown.type, raiser: shown.raiser, raiseKey: shown.raiseKey });
   /** What more there is to know stands folded in its own part of the page. */
   const allowedTabs = useMemo(() => (isRight ? tabs.tabs.filter(tab => !isMoreTab(tab)) : []), [isRight, tabs.tabs]);
   const allowed = useAllowedText(
@@ -964,7 +970,12 @@ export function AskPage({
   if (open) sawItOpen.current = true;
   // Facts still on their way hold the answers back: a rewritten ask is never approved beside what the last version said.
   const sendable =
-    !away && phase.kind !== 'sending' && phase.kind !== 'sent' && tabs.state !== 'reading' && later?.busy !== true;
+    mayAnswer &&
+    !away &&
+    phase.kind !== 'sending' &&
+    phase.kind !== 'sent' &&
+    tabs.state !== 'reading' &&
+    later?.busy !== true;
   const who = ferretLabel(names, ferret);
   /** Typed words went and the page stays: where they are. A refusal and a doubt say it in their own words. */
   const stayedSays =
@@ -1072,37 +1083,39 @@ export function AskPage({
   const besideCard = mergeQuestion.tells ? mergeWordsBeside(subject.title, shown?.why, mergeQuestion.stand) : undefined;
   const choices: readonly AskChoice[] = heldChange
     ? [{ key: 'open-held', label: OPEN_HELD_LABEL, onPress: () => openRequest({ daemon, ask: subject.id }) }]
-    : readyRound !== undefined && open
-      ? itemAnswers || actFirst
-        ? []
-        : roundChoices(readyRound, reply => {
-            // In a deck a round's own Later carries a time too (the deck's default), never the daemon's 14 days.
-            if (reply.type === 'choice' && asksForWords(subject, reply.choice)) openChange();
-            else if (reply.type === 'choice' && reply.choice === match?.yes) {
-              // The button is off until the word is right; the word goes with this one pick and nowhere else.
-              if (confirmTyped.trim() === match.text) void choose(readyRound, { ...reply, match: match.text });
-            } else if (reply.type !== 'later') void choose(readyRound, reply);
-            else void choose(readyRound, { type: 'later', until: usualLater(new Date()).toISOString() });
-          }).map(choice =>
-            (planOn?.canApprove === false && choice.key === PLAN_YES) || (requests.each.length > 0 && !gotItLive)
-              ? { ...choice, held: true }
-              : choice,
-          )
-      : inWords !== undefined && !ownBox
-        ? []
-        : answers
-            .filter(answer => !mergeQuestion.holdsYes || answer.label !== 'Yes')
-            .map(answer => ({
-              key: answer.key,
-              label: yesSays(shown ?? {}, answer.label, besideCard?.yes),
-              detail: details.get(answer.label),
-              recommended: answer.label === recommended.label,
-              // Merge on the card is the main button; No beside it is never the bright one.
-              tone: mergeQuestion.holdsYes ? 'calm' : answerTone(right, answer.label),
-              held: isHeldBack(answer.label),
-              half: lasting && details.get(answer.label) === undefined,
-              onPress: () => press(answer),
-            }));
+    : !mayAnswer
+      ? []
+      : readyRound !== undefined && open
+        ? itemAnswers || actFirst
+          ? []
+          : roundChoices(readyRound, reply => {
+              // In a deck a round's own Later carries a time too (the deck's default), never the daemon's 14 days.
+              if (reply.type === 'choice' && asksForWords(subject, reply.choice)) openChange();
+              else if (reply.type === 'choice' && reply.choice === match?.yes) {
+                // The button is off until the word is right; the word goes with this one pick and nowhere else.
+                if (confirmTyped.trim() === match.text) void choose(readyRound, { ...reply, match: match.text });
+              } else if (reply.type !== 'later') void choose(readyRound, reply);
+              else void choose(readyRound, { type: 'later', until: usualLater(new Date()).toISOString() });
+            }).map(choice =>
+              (planOn?.canApprove === false && choice.key === PLAN_YES) || (requests.each.length > 0 && !gotItLive)
+                ? { ...choice, held: true }
+                : choice,
+            )
+        : inWords !== undefined && !ownBox
+          ? []
+          : answers
+              .filter(answer => !mergeQuestion.holdsYes || answer.label !== 'Yes')
+              .map(answer => ({
+                key: answer.key,
+                label: yesSays(shown ?? {}, answer.label, besideCard?.yes),
+                detail: details.get(answer.label),
+                recommended: answer.label === recommended.label,
+                // Merge on the card is the main button; No beside it is never the bright one.
+                tone: mergeQuestion.holdsYes ? 'calm' : answerTone(right, answer.label),
+                held: isHeldBack(answer.label),
+                half: lasting && details.get(answer.label) === undefined,
+                onPress: () => press(answer),
+              }));
   const need = shown === undefined ? undefined : needOf(shown);
   const contextFirst = open && owned && shown !== undefined && contextStandsFirst(shown);
   const background =
@@ -1375,6 +1388,11 @@ export function AskPage({
     readyRound.action.options.some(option => asksForWords(subject, option.id));
   const note = (
     <>
+      {open && !mayAnswer && !heldChange ? (
+        <p className="fy-ask-page__line" data-ask-may-not="" role="status">
+          {MAY_NOT_ANSWER}
+        </p>
+      ) : null}
       {/* Directly above the box, next to the buttons that were pressed: below it the question would sit under the edge of a phone. */}
       {changeHeld === null ||
       !open ||
@@ -1451,7 +1469,12 @@ export function AskPage({
         />
       ) : null}
       {/* The box is one draft on all their devices and may hold an old half sentence, so it is said BEFORE the press that these words go too. */}
-      {open && readyRound?.wordsWith !== undefined && heldPick === null && !changeOpen && heard.trim() !== '' ? (
+      {open &&
+      mayAnswer &&
+      readyRound?.wordsWith !== undefined &&
+      heldPick === null &&
+      !changeOpen &&
+      heard.trim() !== '' ? (
         <p className="fy-ask-page__line" data-ask-words-go={leftHere === readyRound.etag ? 'stay' : 'go'} role="status">
           {leftHere === readyRound.etag ? 'Your words stay in the message box.' : 'Your words go with your answer.'}{' '}
           <Button
@@ -1613,6 +1636,7 @@ export function AskPage({
                         );
                       if (tabs.state === 'reading')
                         throw new Error('Still reading the ferret’s notes. Try again in a moment.');
+                      if (!mayAnswer) throw new Error(MAY_NOT_ANSWER);
                       if (giving.current || !sendable) throw new Error('Your answer is on its way.');
                       const held = heldBack();
                       if (held !== undefined) throw new Error(held);
@@ -1941,7 +1965,7 @@ export function AskPage({
     >
       <ReadWithIt read={readWithIt} when={readHere} />
       {/* Flat, from edge to edge, and the same in Sort quickly. */}
-      <article className="fy-ask-sheet" data-lasting={lasting ? '' : undefined}>
+      <article className="fy-ask-sheet" data-lasting={lasting ? '' : undefined} ref={sheet}>
         <AskHead
           closeLabel={closeLabel}
           number={number}

@@ -44,17 +44,19 @@ function ActRestsOrEnded({ act, acts }: { readonly act: ItemAct; readonly acts: 
         <p className="fy-act__line" role="status">
           {RESTS}
         </p>
-        <Button
-          busy={acts.stateOf(act).pressing === 'show'}
-          data-act-show=""
-          disabled={acts.busy}
-          onClick={() => acts.press(act, 'show')}
-          size="sm"
-          type="button"
-          variant="quiet"
-        >
-          Show the button now
-        </Button>
+        {acts.may ? (
+          <Button
+            busy={acts.stateOf(act).pressing === 'show'}
+            data-act-show=""
+            disabled={acts.busy}
+            onClick={() => acts.press(act, 'show')}
+            size="sm"
+            type="button"
+            variant="quiet"
+          >
+            Show the button now
+          </Button>
+        ) : null}
       </div>
     );
   return (
@@ -166,7 +168,7 @@ export function ActFoot({ act, acts }: { readonly act: ItemAct; readonly acts: A
   return (
     <div className="fy-item__foot fy-act" data-act={act.thing} data-act-state={act.state}>
       <ActLine act={act} acts={acts} />
-      {act.state === 'open' ? (
+      {act.state === 'open' && !acts.may ? null : act.state === 'open' ? (
         <div className="fy-act__buttons">
           <Button
             busy={pressing === 'approve'}
@@ -266,18 +268,21 @@ export function bottomAct(
   );
   if (act.state !== 'open') return { choices: [], pressed: null, line };
   const later: AskChoice = { key: 'act:no', label: 'Not now', tone: 'calm', onPress: () => acts.press(act, 'not-now') };
+  const read: AskChoice = { key: 'act:read', label: `Read the ${actNoun(act)}`, onPress: () => onOpen(act) };
+  const yesHere = stands === 'press' || stands === 'no' || stands === 'end' || (stands !== 'read' && isOpen(act));
+  if (!acts.may) return { choices: yesHere ? [] : [read], pressed: null, line };
   return {
     line,
     pressed: pressing === undefined ? null : pressing === 'not-now' ? 'act:no' : 'act:yes',
     choices: [
-      stands === 'press' || stands === 'no' || stands === 'end' || (stands !== 'read' && isOpen(act))
+      yesHere
         ? {
             key: 'act:yes',
             label: yesWords(act, stands, `Approve the ${actNoun(act)}`),
             held: !ready,
             onPress: () => acts.press(act, 'approve'),
           }
-        : { key: 'act:read', label: `Read the ${actNoun(act)}`, onPress: () => onOpen(act) },
+        : read,
       later,
     ],
   };
