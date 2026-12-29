@@ -121,6 +121,7 @@ export default implementDaemon(manifest, {
           // PJ-7: the timing of every check on a head, for Warden's CI-wait watch.
           ...ciRunsPort({ github, projects: needs.projects, nowMs: () => kernel.clock.nowMs() }),
           poke: async request => await watch.service.poke(request),
+          lookSetting: async () => (await needs.gitAccounts.lookSetting?.().catch(() => undefined)) ?? 'unknown',
           // What the board's merge gate holds a PR for (task waits and the repo order): a ferret's `gh pr merge` asks it before any
           // merge goes out and again right before it runs (rejects when Board cannot be read).
           mergeOrder: async (repo, number) => await readMergeHold(uses.board.current(), repo, number),

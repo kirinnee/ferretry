@@ -449,6 +449,7 @@ describe('listing, removing and the port', () => {
       'jobLog',
       'knownHostsFile',
       'list',
+      'lookSetting',
       'mergePull',
       'mergeReviewed',
       'mergedAtGithub',
