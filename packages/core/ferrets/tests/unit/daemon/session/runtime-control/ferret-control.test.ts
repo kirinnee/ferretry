@@ -172,6 +172,8 @@ const world = (
     /** What the ferret's runtime serves: a catalog, nothing, or a runtime that cannot be read. */
     readonly served?: RuntimeModelCatalog | 'fails';
     readonly claude?: boolean;
+    /** Where a changed level is written; none: a host that keeps no such record. */
+    readonly recorded?: unknown[];
   } = {},
 ): World => {
   const state: World = {
@@ -240,6 +242,9 @@ const world = (
     clock: { now: () => NOW },
     sleeper: { sleep: async () => undefined },
     clientName: 'fy',
+    ...(options.recorded === undefined
+      ? {}
+      : { recordChoice: async (ferret, change) => void options.recorded?.push([ferret, change]) }),
   };
   state.control = new FerretRuntimeControl(deps);
   return state;
@@ -256,6 +261,28 @@ async function refusal(call: Promise<unknown>): Promise<unknown> {
 }
 
 const MODEL: RuntimeControlRequest = { action: 'model' };
+
+it('records a level it changed in a pane, where a restart reads it, and records nothing for a refused one or another change', async () => {
+  const recorded: unknown[] = [];
+  const typed = { plan: { kind: 'inject', command: '/effort low', claimsOutcome: true } } as const;
+  const w = world({ switchOptions: typed, recorded });
+  await w.control.control(undefined, 's1', { action: 'effort', effort: 'low' }, 'r-1');
+  expect(w.typed).toEqual(['/effort low']);
+  expect(recorded).toEqual([[FERRET, { effort: 'low' }]]);
+
+  const no = world({ switchOptions: { plan: { kind: 'refused', reason: 'no such level' } }, recorded });
+  await refusal(no.control.control(undefined, 's1', { action: 'effort', effort: 'max' }, 'r-1'));
+  const fast = world({
+    switchOptions: { plan: { kind: 'inject', command: '/fast on', claimsOutcome: true } },
+    recorded,
+  });
+  await fast.control.control(undefined, 's1', { action: 'fast', fast: true }, 'r-1');
+  expect(recorded).toHaveLength(1);
+  // A host that keeps no such record changes the level all the same.
+  const plain = world({ switchOptions: typed });
+  await plain.control.control(undefined, 's1', { action: 'effort', effort: 'low' }, 'r-1');
+  expect(plain.typed).toEqual(['/effort low']);
+});
 
 it('refuses a pinned request for another launch under the lifecycle lock, before any ledger entry or key', async () => {
   const stale = world();
