@@ -223,6 +223,9 @@ const pluginPrograms =
         undefined,
         workers.map(path => `${basename(path).replace(/\.[cm]?[jt]sx?$/u, '')}.js`),
       );
+// The names a `fyd --plugin-child` may run, so that the child does not load every plugin to look one up (`host/plugin-child.ts`).
+if (registry !== undefined)
+  options.define.__FY_PLUGIN_PROGRAMS__ = JSON.stringify(pluginPrograms.map(program => program.file));
 const result = await Bun.build({
   entrypoints: [entry, ...workers, ...pluginPrograms.map(program => program.source)],
   // Bun 1.4 may otherwise retain the project path for extra entries even when their spelling agrees.
