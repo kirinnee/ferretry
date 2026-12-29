@@ -428,7 +428,8 @@ export class SharpSettle<T> {
       }
     } catch {
       if (this.live() && this.ports.guarded()) this.ports.withheld();
-      else if (this.moving !== undefined) {
+      else if (this.moving !== undefined && generation === this.generation) {
+        // A document that came meanwhile has none of these: a change of the one before it is never sent.
         // A newer change that arrived meanwhile is the page now; without one, or with one taken for a redraw, this one still is.
         this.refused = true;
         if (this.pending === undefined || (this.pending.echo && !this.pending.forced))

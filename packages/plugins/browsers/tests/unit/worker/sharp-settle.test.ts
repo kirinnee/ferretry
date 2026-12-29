@@ -1466,6 +1466,19 @@ describe('crisp pictures while the page moves', () => {
     expect(r.sends).toHaveLength(0);
   });
 
+  it('never show the document before: a refused shot that crosses a new one sends nothing, and the next change is shot again', async () => {
+    const r = rig(false, 2, 0, { on: true });
+    r.clock.now += 20;
+    r.subject.arrived('A', 'A');
+    r.subject.documentChanged();
+    r.shots.at(-1)?.reject(new Error('the page went away'));
+    await r.flush();
+    r.advance(SHARP_ECHO_MS);
+    expect([r.natives.length, r.sends.length, r.withheld.length]).toEqual([0, 0, 0]);
+    await moved(r, 'B', 'crisp-B');
+    expect(r.sends.map(each => each.pixels)).toEqual(['crisp-B']);
+  });
+
   it('give way to the picture Chrome drew when a shot is refused, once, and are tried again with the next change', async () => {
     const r = rig(false, 2, 0, { on: true });
     r.clock.now += 20;
