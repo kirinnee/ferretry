@@ -503,6 +503,50 @@ describe('one act: the bottom button', () => {
     await tellAll();
     expect(says()).toBe('Approve the spec');
   });
+  it('the last line counts from any one look, for the end under a tall view may never stand on the screen beside it', async () => {
+    far = true;
+    const page = await open(['F1'], [act('F1')], {
+      text: (
+        <div className="fy-work-doc__text">
+          <p data-words="">One short line.</p>
+        </div>
+      ),
+    });
+    await click(page.root, '[data-answer="act:read"]');
+    await page.ripen();
+    const says = () => page.find('[data-answer="act:yes"]')?.textContent;
+    const words = page.root.querySelector('[data-words]');
+    if (words === null) throw new Error('no words');
+    const goesBy = (height: number): void => {
+      words.getBoundingClientRect = () =>
+        ({ width: 300, height, top: -900, bottom: 0, left: 0, right: 300 }) as DOMRect;
+    };
+    // Two looks go by with the line in sight, and the end is still far below.
+    await interact(async () => await new Promise(resolve => setTimeout(resolve, 2.5 * (END_STAYS_MS / END_LOOKS))));
+    expect(says()).toBe('Read to the end first');
+    // Text that came after that look was not seen.
+    goesBy(40);
+    const tellAll = async () => {
+      await interact(() => {
+        far = false;
+        for (const tell of [...watched]) tell();
+      });
+      await page.ripen();
+    };
+    await tellAll();
+    expect(says()).toBe('Read to the end first');
+    // The line comes into sight once, goes behind the head again, and then the end is reached.
+    words.getBoundingClientRect = () => ({ width: 0, height: 40, top: 0, bottom: 40, left: 0, right: 0 }) as DOMRect;
+    far = true;
+    await interact(() => {
+      for (const tell of [...watched]) tell();
+    });
+    await interact(async () => await new Promise(resolve => setTimeout(resolve, 2.5 * (END_STAYS_MS / END_LOOKS))));
+    goesBy(40);
+    expect(says()).toBe('Read to the end first');
+    await tellAll();
+    expect(says()).toBe('Approve the spec');
+  });
   it('a text read to its end before asks for no second reading, and the first reading is told to the board', async () => {
     far = true;
     const before = await open(['F1'], [act('F1')], { says: { read: true } });

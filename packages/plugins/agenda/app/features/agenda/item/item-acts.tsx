@@ -164,9 +164,22 @@ export function ActTextEnd({
     /** The tab: the document and this mark. */
     const tab = node.parentElement;
     let drop = (): void => undefined;
-    /** The mark is in sight, and the last line of what stands before it may still lie behind the head of the item: it is asked until it does not. */
+    /**
+     * The words whose last line was in sight, and how tall they were. The mark stands under the whole view, and beside a short page the list of pages makes that tall:
+     * the line and the mark are never on the screen together then, so the line counts from any one look. Words that grew, or others, begin anew.
+     */
+    let had: { readonly words: Element; readonly height: number } | undefined;
+    const hadLine = (): boolean => {
+      const words = wordsBefore(node);
+      const { height } = words.getBoundingClientRect();
+      if (had?.words !== words || height > had.height + 1) had = undefined;
+      if (had === undefined && lastLineInSight(words)) had = { words, height };
+      return had !== undefined;
+    };
+    const looks = setInterval(hadLine, END_STAYS_MS / END_LOOKS);
+    /** The mark is in sight; the last line may not have been yet, then it is asked until it was. */
     const read = (): void => {
-      if (lastLineInSight(wordsBefore(node))) {
+      if (hadLine()) {
         onEnd(now.current);
         return;
       }
@@ -189,6 +202,7 @@ export function ActTextEnd({
     );
     sight.observe(node);
     return () => {
+      clearInterval(looks);
       drop();
       sight.disconnect();
     };
