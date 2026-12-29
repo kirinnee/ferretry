@@ -184,7 +184,8 @@ export function eachMessageRows({
       await eachOnce(WORDS);
     });
 
-    it('a stopped ferret is started again by the message, which arrives once', async () => {
+    it('a stopped ferret is started again by the message, which arrives once, though its first screen is still moving', async () => {
+      harness.restless?.(true);
       expect((await world.daemon.call('POST', `/v1/ferrets/${ferret}/stop`, {})).status).toBeLessThan(300);
       await eventually(
         'stopped',
@@ -192,6 +193,7 @@ export function eachMessageRows({
         why,
       );
       await send(AFTER_THE_STOP);
+      harness.restless?.(false);
       await arrived([AFTER_THE_STOP]);
       await idle();
       await eachOnce([AFTER_THE_STOP]);
