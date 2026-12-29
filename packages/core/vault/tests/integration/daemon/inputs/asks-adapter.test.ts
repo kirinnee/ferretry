@@ -136,6 +136,29 @@ describe('producer-driven one-off reconciliation with real Vault and Asks SQLite
     }
   });
 
+  test('only the last card of a request says that the value was given: one that gave way to it was taken back', async () => {
+    const f = await fixture();
+    try {
+      const { adapter, asks, records } = f.connect();
+      const first = successful(await adapter.raise('f1', card()));
+      await f.persist(records, first);
+      const second = successful(await adapter.raise('f1', card({ generation: 1 })));
+      await f.persist(records, second, 'delivered');
+      const reasons = async () => [
+        (await asks.show(first as never))?.closeReason,
+        (await asks.show(second as never))?.closeReason,
+      ];
+      await adapter.close('f1', second, 'Sent.');
+      expect(await reasons()).toEqual(['withdrawn', 'approved']);
+      // The first one still open beside it (its close was lost): the next pass takes it back too, never as given.
+      await f.reopen(first);
+      await adapter.sweep();
+      expect(await reasons()).toEqual(['withdrawn', 'approved']);
+    } finally {
+      await f.rig.dispose();
+    }
+  });
+
   test('an ended unpublished producer intent stays ended when its Asks projection cannot be read', async () => {
     const f = await fixture();
     try {
