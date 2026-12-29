@@ -113,6 +113,7 @@ import { NotStartedNotice } from './not-started-notice.tsx';
 import { DockWorkPlace } from './dock-work-place.tsx';
 import { plainUnderAsk } from './plain-under-ask.ts';
 import { LazyNoticeHost } from '../lazy-notice-host.tsx';
+import { useChatRequests } from './chat-requests-view.tsx';
 
 /**
  * The ask this conversation is drawn under (Agenda's `agenda.conversation` slot): what the owner types here is a reply
@@ -308,6 +309,7 @@ export function SessionChatPage({
   // or the navigator — never with a status tick, which would re-parse every rendered block.
   // `:agent` is proved from this daemon's fleet; `@file` only where Ferrets offers an opener AND a workspace shows Files.
   const fleet = useChatFleet(client);
+  const chatRequests = useChatRequests(client, daemonId, ferretId);
   const fileOpenHook = useAppHook(daemonId, FERRETS_FILE_OPEN_HOOK, FERRETS_PLUGIN);
   const fileOpen = !embedded && isFerretsFileOpen(fileOpenHook) ? fileOpenHook : undefined;
   const showFiles = useRef<(() => void) | undefined>(undefined);
@@ -641,6 +643,7 @@ export function SessionChatPage({
                   pinSignal={pinSignal}
                   {...(readingPosition === undefined ? {} : { readingPosition })}
                   {...(history === undefined ? {} : { history })}
+                  requests={chatRequests}
                   sessionId={ferretId}
                 />
               </QuestionPickContext.Provider>
