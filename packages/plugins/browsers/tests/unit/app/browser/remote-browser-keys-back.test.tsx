@@ -65,6 +65,7 @@ const writing = async () => {
   const wires: Wire[] = [];
   let at = 1_000;
   let pictures = 0;
+  let keyboards = 0;
   const drawn = (now: BrowserStatus | null, daemon: BrowserDaemon = daemonA): ReactElement => (
     <div>
       <RemoteBrowserViewer
@@ -83,6 +84,9 @@ const writing = async () => {
         }}
         revokeObjectUrl={() => undefined}
         now={() => at}
+        onTouchInputFocus={() => {
+          keyboards += 1;
+        }}
       />
       <p id="beside">words beside the page</p>
       <input id="other" />
@@ -100,6 +104,7 @@ const writing = async () => {
     field,
     say,
     show: (now: BrowserStatus | null, daemon?: BrowserDaemon) => page.render(drawn(now, daemon)),
+    keyboards: () => keyboards,
     sent: () => must(wires.at(-1), 'the wire').sent,
     later: (ms: number) => {
       at += ms;
@@ -209,5 +214,51 @@ describe('who was writing into the remote page goes on writing when its picture 
     await say(STOPPED());
     await say(picture());
     expect([field() !== null, hasKeys()]).toEqual([true, false]);
+  });
+});
+
+describe('a press over a picture that has come and is not painted yet', () => {
+  const kinds = (sent: readonly string[]) => sent.map(line => (JSON.parse(line) as { type: string }).type);
+  /** What a browser does with a press nobody took away: the thing under it gets the focus. */
+  const press = (container: HTMLElement, pointerType: 'mouse' | 'touch') =>
+    interact(() => {
+      const surface = must(container.querySelector('canvas'), 'the picture');
+      surface.setPointerCapture = () => undefined;
+      surface.hasPointerCapture = () => false;
+      const event = (type: string) =>
+        new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType });
+      if (surface.dispatchEvent(event('pointerdown'))) surface.focus();
+      surface.dispatchEvent(event('pointerup'));
+    });
+  const paints = (container: HTMLElement) =>
+    interact(() => must(container.querySelector('img'), 'the picture').dispatchEvent(new Event('load')));
+
+  it('goes nowhere and takes no focus, also when it is painted afterwards; the next one arrives and brings the focus', async () => {
+    const { field, sent, container, hasKeys } = await writing();
+    await interact(() => must(field(), 'the field').blur());
+    await press(container, 'mouse');
+    expect([kinds(sent()), hasKeys()]).toEqual([[], false]);
+    await paints(container);
+    expect([kinds(sent()), hasKeys()]).toEqual([[], false]);
+    await press(container, 'mouse');
+    expect([kinds(sent()), hasKeys()]).toEqual([['mousePressed', 'mouseReleased'], true]);
+  });
+
+  it('a finger opens no keyboard with it either', async () => {
+    const { field, sent, container, hasKeys, keyboards } = await writing();
+    await interact(() => must(field(), 'the field').blur());
+    await press(container, 'touch');
+    expect([kinds(sent()), hasKeys(), keyboards()]).toEqual([[], false, 0]);
+    await paints(container);
+    await press(container, 'touch');
+    expect([kinds(sent()), keyboards()]).toEqual([['mousePressed', 'mouseReleased'], 1]);
+  });
+
+  it('leaves the keys to who was writing already: the field they write into is still the chosen one', async () => {
+    const { say, sent, container, hasKeys } = await writing();
+    await say(STOPPED());
+    await say(picture());
+    await press(container, 'mouse');
+    expect([kinds(sent()), hasKeys()]).toEqual([[], true]);
   });
 });
