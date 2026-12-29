@@ -8,6 +8,7 @@ import type { SendMessage } from './send-now.ts';
 import type { KeptEntry } from './kept.ts';
 import type { KeywordPort } from './keyword-spotter.ts';
 import type { ShortWordsPart } from './lone-turns.ts';
+import type { CallWhere } from './end-log.ts';
 import type { CodecPort } from './opus.ts';
 
 /** What the stream needs from the rest of the daemon. Everything outside the audio is a port, so each is faked in tests. */
@@ -51,6 +52,8 @@ export interface StreamParts extends ContextPart {
   readonly spotter?: () => Promise<KeywordPort | undefined>;
   /** What a turn that is only a noise is judged by; absent in a suite, where every turn is sent. */
   readonly shortWords?: ShortWordsPart | undefined;
+  /** Where the call runs, for the line of counts at its end (`end-log.ts`): the way it arrived and the machine's processors. */
+  readonly where?: CallWhere | undefined;
   /** Called once when the stream is over, whatever ended it. */
   readonly onEnd: () => void;
   readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };
