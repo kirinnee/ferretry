@@ -98,6 +98,8 @@ export function HeldSetCard({
     markOf(file) !== undefined && !looked.has(`${file.path}@${file.etag}`);
   const ticked = files.filter(file => !cannot(file) && !blocked(file) && !unticked.has(file.path));
   const busy = doing.status === 'busy';
+  /** A file may hold more than the card names, and a refuse drops all of it: then it waits for the end of the card as the yes does. */
+  const refuseAtOnce = files.every(file => file.alone === true);
   const maker = makerName(files.find(file => file.madeByLine !== undefined)?.madeByLine);
   const onTop = files.filter(file => !fileIsKnownHarmless(file.changes, file.removal));
   const rest = files.filter(file => fileIsKnownHarmless(file.changes, file.removal));
@@ -224,7 +226,23 @@ export function HeldSetCard({
       {group('Can cost money or give a right', onTop, true)}
       {group(onTop.length === 0 ? undefined : 'Also needs your yes', rest, false)}
       {warnings.length === 0 ? null : <ConfigIssueList issues={warnings} />}
-      <RequestButtons>
+      <RequestButtons
+        says={
+          doing.status === 'left' ? (
+            <ul className="m-0 flex list-disc flex-col gap-0.5 pl-6" role="alert" data-held-set-left="">
+              {doing.lines.map(line => (
+                <li key={line} className="break-words text-cell leading-base text-err">
+                  {line}
+                </li>
+              ))}
+            </ul>
+          ) : doing.status === 'failed' ? (
+            <span role="alert" className="min-w-0 break-words text-cell leading-base text-err" data-held-set-failed="">
+              {doing.sentence}
+            </span>
+          ) : null
+        }
+      >
         {look => (
           <span className="flex min-w-0 flex-wrap items-center gap-2">
             {look ?? (
@@ -241,16 +259,18 @@ export function HeldSetCard({
                   : `Approve ${String(ticked.length)} ${ticked.length === 1 ? 'change' : 'changes'}`}
               </Button>
             )}
-            <Button
-              type="button"
-              className="min-h-[44px]"
-              data-held-set-refuse=""
-              data-request-at-once=""
-              disabled={busy || ticked.length === 0}
-              onClick={() => run('refuse')}
-            >
-              {doing.status === 'busy' && doing.act === 'refuse' ? 'Refusing…' : `Refuse ${String(ticked.length)}`}
-            </Button>
+            {look && !refuseAtOnce ? null : (
+              <Button
+                type="button"
+                className="min-h-[44px]"
+                data-held-set-refuse=""
+                data-request-at-once={refuseAtOnce ? '' : undefined}
+                disabled={busy || ticked.length === 0}
+                onClick={() => run('refuse')}
+              >
+                {doing.status === 'busy' && doing.act === 'refuse' ? 'Refusing…' : `Refuse ${String(ticked.length)}`}
+              </Button>
+            )}
           </span>
         )}
       </RequestButtons>
@@ -276,20 +296,6 @@ export function HeldSetCard({
           </>
         )}
       </p>
-      {doing.status === 'left' ? (
-        <ul className="m-0 flex list-disc flex-col gap-0.5 pl-6" role="alert" data-held-set-left="">
-          {doing.lines.map(line => (
-            <li key={line} className="break-words text-cell leading-base text-err">
-              {line}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {doing.status === 'failed' ? (
-        <span role="alert" className="min-w-0 break-words text-cell leading-base text-err" data-held-set-failed="">
-          {doing.sentence}
-        </span>
-      ) : null}
     </section>
   );
 }

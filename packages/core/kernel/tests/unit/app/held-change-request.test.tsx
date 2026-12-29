@@ -24,6 +24,7 @@ import {
   UNKNOWN_AUTHOR,
 } from '../../../app/config-files/held-change-request.tsx';
 import type { ConfigPending } from '../../../app/config-files/api.ts';
+import { CANNOT_ALLOW_WORDS } from '../../../app/config-files/cannot-allow.ts';
 import type { KernelClient } from '../../../app/lib/client.ts';
 import { recordingClient, Refusal } from '../../support/app-client.ts';
 
@@ -114,9 +115,17 @@ describe('the card of one held change', () => {
   });
 
   it('is not allowed unseen: at the foot of the window only No stands until the end of the card was in sight', async () => {
-    const w = card(route => (route === 'GET /v1/config/status' ? status([pending]) : {}));
-    const [listed] = await heldChangeKind(w.client, 'seen-m').list();
-    expect(await unseenFoot(must(listed, 'a card'))).toEqual({ look: true, atOnce: ['No'], other: [] });
+    const foot = async (change: ConfigPending) => {
+      const w = card(route => (route === 'GET /v1/config/status' ? status([change]) : {}));
+      const [listed] = await heldChangeKind(w.client, 'seen-m').list();
+      return await unseenFoot(must(listed, 'a card'));
+    };
+    expect(await foot({ ...pending, alone: true })).toEqual({ look: true, atOnce: ['No'], other: [] });
+    // A No that may drop more than the card names waits for the end too, also where nothing can be allowed.
+    expect(await foot(pending)).toEqual({ look: true, atOnce: [], other: [] });
+    const refused = { ...pending, changes: [`a change: ${CANNOT_ALLOW_WORDS}`] };
+    expect(await foot(refused)).toEqual({ look: true, atOnce: [], other: [] });
+    expect(await foot({ ...refused, alone: true })).toEqual({ look: false, atOnce: ['No'], other: [] });
   });
 
   it('the Requests list hands each held file only its own warnings', async () => {

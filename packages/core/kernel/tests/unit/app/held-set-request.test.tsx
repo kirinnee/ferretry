@@ -87,7 +87,10 @@ describe('the card of a list of held changes', () => {
     expect(named.anywhere).toBeUndefined();
     expect(heldSetCard(base).from).toBeUndefined();
     // Nothing of the list is allowed unseen: only the refusal stands at the foot of the window until its end was in sight.
-    expect(await unseenFoot(named)).toEqual({ look: true, atOnce: ['Refuse 3'], other: [] });
+    const alone = heldSetCard({ ...base, files: FILES.map(each => ({ ...each, alone: true })) });
+    expect(await unseenFoot(alone)).toEqual({ look: true, atOnce: ['Refuse 3'], other: [] });
+    // A refusal that may drop more than the card names waits for the end too.
+    expect(await unseenFoot(named)).toEqual({ look: true, atOnce: [], other: [] });
   });
 
   it('puts every file on top under Can cost money or give a right today (no sentence is known harmless yet) and hides nothing', async () => {

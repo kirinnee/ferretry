@@ -410,7 +410,11 @@ export function RequestHere({
   const reading = card === undefined && (feed === undefined || feed.reading > 0);
   const readTooLong = useTooLong(reading && over === undefined, REQUEST_WAITS.read);
   const box = useRef<HTMLElement>(null);
-  const front = useInFront(box, stands);
+  // Its answers at the foot of a page are the card too: a page whose top line comes and goes must not call the window over a request that is open here.
+  const foot = useMemo(() => ({ current: buttonsAt ?? null }), [buttonsAt]);
+  const cardInFront = useInFront(box, stands);
+  const footInFront = useInFront(foot, stands);
+  const front = cardInFront || footInFront;
   useRequestOnScreen(
     daemon,
     stands && front ? ask : undefined,
