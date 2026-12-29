@@ -38,7 +38,7 @@ export const SPEAKER_NOTICE =
 export const SPEAKER_SENTENCES = {
   native: 'Speaker recognition needs the fast native speech engine, which is not installed on this machine.',
   platform: 'Speaker recognition is not available on this kind of machine.',
-  downloading: 'Speaker recognition is still downloading its model. It is used from the next call.',
+  downloading: 'Speaker recognition is still downloading its model. It is used as soon as it is here.',
   model: 'Speaker recognition could not download its model. It tries again later.',
   refused: 'The saved speaker recognition model is not the one this version expects, so it was deleted.',
   load: 'Speaker recognition could not start on this machine.',
