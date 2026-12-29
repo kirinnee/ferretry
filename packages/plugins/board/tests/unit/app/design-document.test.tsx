@@ -4,6 +4,7 @@
  * page is fetched once; a design that cannot be read is a sentence. A task without a design has none of it. Every name is invented.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { viewerMoment } from '@ferretry/app';
 import {
   ensureDom,
   installManualClock,
@@ -793,7 +794,7 @@ describe('what is new for the reader', () => {
     const w = world(design(3, { b: NEW, c: 'c' }, { reads: [{ page: 'b', sha: sha(OLD), at: AT }] }), [OLD, NEW, 'c']);
     await show(w);
     const line = find('[data-changes-line]');
-    expect(line.textContent).toContain('What changed since Aug 1, 2:00 AM');
+    expect(line.textContent).toContain(`What changed since ${viewerMoment(AT)}`);
     await press(line);
     const words = find('.fy-changes__body').textContent ?? '';
     expect(words).toContain('We look up.');

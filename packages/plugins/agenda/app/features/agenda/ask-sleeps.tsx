@@ -56,14 +56,16 @@ export function AskSleeps({
       <p className="fy-ask-page__meta">snoozed until {viewerMoment(until)}</p>
       {rowActs(item, mayAnswer).back ? (
         <Button
+          busy={busy}
+          busyLabel="Sending…"
           data-ask-bring-back=""
-          disabled={disabled || busy}
+          disabled={disabled}
           onClick={() => void back()}
           size="sm"
           type="button"
           variant="secondary"
         >
-          {busy ? 'Sending…' : 'Bring back now'}
+          Bring back now
         </Button>
       ) : null}
       {note === null ? null : (
