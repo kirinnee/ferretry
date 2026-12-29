@@ -1,5 +1,11 @@
 import { type PhoneKey, type PhoneKind, keyAbility } from '@ferretry/plugin-remotes/contract';
-import type { ViewerInput } from '../../contract/index.ts';
+import type { PhoneView, ViewerInput } from '../../contract/index.ts';
+
+/** The shell's name for the panel of the phones; its tabs are `<panel>:<phone>`. */
+export const PHONES_PANEL = 'devices.phones';
+
+/** A phone's own tab in that panel. */
+export const phoneTab = (phone: Pick<PhoneView, 'worker' | 'id'>): string => `${phone.worker}/${phone.id}`;
 
 /**
  * One button of the tab's top row. `key` is what the phone is sent; the order is the row's order. A button the phone's driver

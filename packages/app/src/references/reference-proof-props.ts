@@ -71,6 +71,9 @@ export interface ReferenceProofPropsInput {
   readonly beside?: ((ask: () => void) => void) | undefined;
 }
 
+/** The kinds that are proved for one ferret and open beside its chat. */
+const SURFACE_PROOFS = ['terminal', 'browser', 'phone', 'attachment'] as const satisfies readonly ReferenceProofKind[];
+
 /** Whether an answer is a thing a reader may link: there, or there and archived. A closed one is never a link. */
 const linkable = (state: 'open' | 'archived' | 'closed' | undefined): boolean =>
   state === 'open' || state === 'archived';
@@ -139,7 +142,7 @@ export function referenceProofProps(input: ReferenceProofPropsInput): ReferenceP
     props.skillReferenceResolver = name => provedBy('skill', name) !== undefined;
     props.onSkillOpen = (name, opener) => open('skill', name, opener);
   }
-  if (proofs.terminal !== undefined || proofs.browser !== undefined || proofs.attachment !== undefined) {
+  if (SURFACE_PROOFS.some(kind => proofs[kind] !== undefined)) {
     props.surfaceReferenceResolver = lookup => {
       const proof = proofs[lookup.surface];
       const answer = proof?.prove(lookup.key, scope);
@@ -178,7 +181,7 @@ export interface ReferenceProofs {
 const providedProof = (value: unknown): ReferenceProof | undefined => (isReferenceProof(value) ? value : undefined);
 
 /**
- * The proofs `daemon` provides for task, ask, topic, skill, project, terminal and page tokens, as one stable surface fragment for `ferret`.
+ * The proofs `daemon` provides for task, ask, topic, skill, project, terminal, page and phone tokens, as one stable surface fragment for `ferret`.
  * Nothing is read here: a provider's read starts when a text holding its kind is on screen (`useReferenceAnswers`). A kind nobody
  * provides on that machine (not installed, paused, two providers) has no props, so its tokens stay text.
  */
@@ -195,6 +198,7 @@ export function useReferenceProofs(
   const project = providedProof(useAppHook(daemon, referenceProofHookName('project')));
   const terminal = providedProof(useAppHook(daemon, referenceProofHookName('terminal')));
   const browser = providedProof(useAppHook(daemon, referenceProofHookName('browser')));
+  const phone = providedProof(useAppHook(daemon, referenceProofHookName('phone')));
   const attachment = providedProof(useAppHook(daemon, referenceProofHookName('attachment')));
   const pull = providedProof(useAppHook(daemon, referenceProofHookName('pull')));
   return useMemo(() => {
@@ -206,6 +210,7 @@ export function useReferenceProofs(
       ...(project === undefined ? {} : { project }),
       ...(terminal === undefined ? {} : { terminal }),
       ...(browser === undefined ? {} : { browser }),
+      ...(phone === undefined ? {} : { phone }),
       ...(attachment === undefined ? {} : { attachment }),
       ...(pull === undefined ? {} : { pull }),
     };
@@ -213,5 +218,20 @@ export function useReferenceProofs(
       props: referenceProofProps({ daemonId: daemon ?? '', ferret, proofs, onNavigate, beside }),
       answers: createReferenceAnswers(proofs, ferret),
     };
-  }, [daemon, ferret, onNavigate, beside, task, attention, topic, skill, project, terminal, browser, attachment, pull]);
+  }, [
+    daemon,
+    ferret,
+    onNavigate,
+    beside,
+    task,
+    attention,
+    topic,
+    skill,
+    project,
+    terminal,
+    browser,
+    phone,
+    attachment,
+    pull,
+  ]);
 }

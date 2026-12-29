@@ -223,7 +223,7 @@ describe('Markdown references', () => {
     );
     const [link] = anchorsOf(tree.root);
     should(link?.props.href).equal('/d/d1/ferrets/zoe/chat?topic=A12');
-    should(link?.findAll(each => each.props['data-topic-mark'] !== undefined).length).be.above(0);
+    should(link?.findAll(each => each.props['data-reference-mark'] === 'topic').length).be.above(0);
     link?.props.onClick(primaryClick());
     should(opened).deepEqual(['A12']);
     // Not a topic here, or topics are off (nobody proves it): the words stay words.
