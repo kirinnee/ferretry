@@ -104,6 +104,9 @@ describe('a task dropped while its plan waits for the yes', () => {
     });
 
     expect(answer.status).toBe(400);
+    expect(answer.body).toContain(
+      who === 'owner' ? 'does not move any more' : 'It does not come back: make a new task',
+    );
     expect((await w.store.get(id as never))?.work?.stage).toBe('dropped');
     expect(w.asked(id)).toEqual([GONE]);
   });
