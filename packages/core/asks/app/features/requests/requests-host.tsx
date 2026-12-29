@@ -717,7 +717,6 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
                   // Only a real button can be an answer on its way: a Details summary, a link, a tick box or a menu is not.
                   if (button.tagName !== 'BUTTON') return;
                   if (button.hasAttribute('aria-expanded') || button.hasAttribute('aria-haspopup')) return;
-                  if (button.hasAttribute('data-request-look')) return;
                   live.current.pressedKey = card.key;
                 }}
                 onDone={() => settle(card.key)}

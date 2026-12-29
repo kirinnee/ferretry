@@ -13,7 +13,7 @@
  * - ONE REFUSAL NEVER STOPS THE OTHERS: the answer says per file what became of it; what is left stays on the page.
  * The page belongs to the set, not to one file's item: a file that joins changes this list, never the key of the card.
  */
-import { NavIcon, type RequestCard, useOptionalRouter } from '@ferretry/app';
+import { NavIcon, RequestButtons, type RequestCard, useOptionalRouter } from '@ferretry/app';
 import { Button, RouteLink } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { KernelClient } from '../lib/client.ts';
@@ -224,29 +224,36 @@ export function HeldSetCard({
       {group('Can cost money or give a right', onTop, true)}
       {group(onTop.length === 0 ? undefined : 'Also needs your yes', rest, false)}
       {warnings.length === 0 ? null : <ConfigIssueList issues={warnings} />}
-      <span className="flex min-w-0 flex-wrap items-center gap-2">
-        <Button
-          type="button"
-          variant="primary"
-          className="min-h-[44px]"
-          data-held-set-allow=""
-          disabled={busy || ticked.length === 0}
-          onClick={() => run('allow')}
-        >
-          {doing.status === 'busy' && doing.act === 'allow'
-            ? 'Allowing…'
-            : `Approve ${String(ticked.length)} ${ticked.length === 1 ? 'change' : 'changes'}`}
-        </Button>
-        <Button
-          type="button"
-          className="min-h-[44px]"
-          data-held-set-refuse=""
-          disabled={busy || ticked.length === 0}
-          onClick={() => run('refuse')}
-        >
-          {doing.status === 'busy' && doing.act === 'refuse' ? 'Refusing…' : `Refuse ${String(ticked.length)}`}
-        </Button>
-      </span>
+      <RequestButtons>
+        {look => (
+          <span className="flex min-w-0 flex-wrap items-center gap-2">
+            {look ?? (
+              <Button
+                type="button"
+                variant="primary"
+                className="min-h-[44px]"
+                data-held-set-allow=""
+                disabled={busy || ticked.length === 0}
+                onClick={() => run('allow')}
+              >
+                {doing.status === 'busy' && doing.act === 'allow'
+                  ? 'Allowing…'
+                  : `Approve ${String(ticked.length)} ${ticked.length === 1 ? 'change' : 'changes'}`}
+              </Button>
+            )}
+            <Button
+              type="button"
+              className="min-h-[44px]"
+              data-held-set-refuse=""
+              data-request-at-once=""
+              disabled={busy || ticked.length === 0}
+              onClick={() => run('refuse')}
+            >
+              {doing.status === 'busy' && doing.act === 'refuse' ? 'Refusing…' : `Refuse ${String(ticked.length)}`}
+            </Button>
+          </span>
+        )}
+      </RequestButtons>
       <p className="m-0 break-words text-cell leading-snug text-fg-muted">
         One touch approves what is ticked. The rest keeps waiting.
         {reviewTo === undefined ? null : (

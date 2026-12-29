@@ -3,7 +3,7 @@
  * file that moved or joined is marked and not ticked, one refusal never stops the others.
  */
 import { describe, expect, it } from 'bun:test';
-import { interact, mount, must } from '@ferretry/app/testing';
+import { interact, mount, must, unseenFoot } from '@ferretry/app/testing';
 import type { ConfigPending } from '../../../app/config-files/api.ts';
 import {
   type AskSetPasskey,
@@ -72,7 +72,7 @@ function card(
 }
 
 describe('the card of a list of held changes', () => {
-  it('names the asking ferret by its session id but is never drawn whole outside the window (it has tick boxes)', () => {
+  it('names the asking ferret by its session id but is never drawn whole outside the window (it has tick boxes)', async () => {
     const client = recordingClient(() => ({})).client;
     const base = {
       client,
@@ -86,6 +86,8 @@ describe('the card of a list of held changes', () => {
     expect(named.from).toBe('f-wren');
     expect(named.anywhere).toBeUndefined();
     expect(heldSetCard(base).from).toBeUndefined();
+    // Nothing of the list is allowed unseen: only the refusal stands at the foot of the window until its end was in sight.
+    expect(await unseenFoot(named)).toEqual({ look: true, atOnce: ['Refuse 3'], other: [] });
   });
 
   it('puts every file on top under Can cost money or give a right today (no sentence is known harmless yet) and hides nothing', async () => {

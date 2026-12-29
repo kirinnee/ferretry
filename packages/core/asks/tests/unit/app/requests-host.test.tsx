@@ -219,16 +219,26 @@ describe('the Requests modal', () => {
         <>
           <p data-long-words="">Many words.</p>
           <RequestButtons>
-            <button
-              data-the-no=""
-              onClick={() => {
-                pressed += 1;
-                onDone();
-              }}
-              type="button"
-            >
-              No
-            </button>
+            {look => (
+              <>
+                {look ?? (
+                  <button data-the-yes="" type="button">
+                    Allow
+                  </button>
+                )}
+                <button
+                  data-the-no=""
+                  data-request-at-once=""
+                  onClick={() => {
+                    pressed += 1;
+                    onDone();
+                  }}
+                  type="button"
+                >
+                  No
+                </button>
+              </>
+            )}
           </RequestButtons>
         </>
       ),
@@ -242,6 +252,9 @@ describe('the Requests modal', () => {
       const no = document.body.querySelector('[data-the-no]');
       expect(body?.querySelector('[data-long-words]')).not.toBeNull();
       expect([body?.contains(no), no?.closest('[data-requests-answers]') !== null]).toEqual([false, true]);
+      // The end of the card was not in sight: the way to it stands where the yes will stand.
+      expect(document.body.querySelector('[data-requests-answers] [data-request-look]')).not.toBeNull();
+      expect(document.body.querySelector('[data-the-yes]')).toBeNull();
       await click(no);
       expect(pressed).toBe(1);
       expect(document.body.querySelector('[data-requests-next]')).not.toBeNull();

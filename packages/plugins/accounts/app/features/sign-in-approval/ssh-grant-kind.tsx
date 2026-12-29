@@ -112,33 +112,38 @@ export function SshGrantCard({ card, ferretName, onAnswer, onDone, onRefresh }: 
       </p>
       {taken === null ? (
         <RequestButtons says={notice === null ? null : <AnswerNotice words={notice} />}>
-          <ActionRow
-            secondary={
-              <Button
-                busy={sending === 'no'}
-                busyLabel="Sending…"
-                data-ssh-grant-no=""
-                disabled={sending === 'yes'}
-                onClick={() => void answer(false)}
-                type="button"
-              >
-                {SSH_NO}
-              </Button>
-            }
-            primary={
-              <Button
-                busy={sending === 'yes'}
-                busyLabel="Sending…"
-                data-ssh-grant-yes=""
-                disabled={sending === 'no'}
-                onClick={() => void answer(true)}
-                type="button"
-                variant="primary"
-              >
-                {SSH_YES}
-              </Button>
-            }
-          />
+          {look => (
+            <ActionRow
+              secondary={
+                <Button
+                  busy={sending === 'no'}
+                  busyLabel="Sending…"
+                  data-ssh-grant-no=""
+                  data-request-at-once=""
+                  disabled={sending === 'yes'}
+                  onClick={() => void answer(false)}
+                  type="button"
+                >
+                  {SSH_NO}
+                </Button>
+              }
+              primary={
+                look ?? (
+                  <Button
+                    busy={sending === 'yes'}
+                    busyLabel="Sending…"
+                    data-ssh-grant-yes=""
+                    disabled={sending === 'no'}
+                    onClick={() => void answer(true)}
+                    type="button"
+                    variant="primary"
+                  >
+                    {SSH_YES}
+                  </Button>
+                )
+              }
+            />
+          )}
         </RequestButtons>
       ) : (
         <AnswerTaken words={taken} />

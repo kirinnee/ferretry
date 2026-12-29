@@ -59,35 +59,40 @@ export function PasswordChangeCardView({ card, askerName, askPasskey, onAnswer, 
       </p>
       {taken === null ? (
         <RequestButtons says={notice === null ? null : <AnswerNotice words={notice} />}>
-          <ActionRow
-            secondary={
-              <Button
-                busy={sending === 'no'}
-                busyLabel="Declining…"
-                className="min-h-[44px]"
-                data-password-change-no=""
-                disabled={sending === 'yes'}
-                onClick={() => void answer('no')}
-                type="button"
-              >
-                {CHANGE_NO}
-              </Button>
-            }
-            primary={
-              <Button
-                busy={sending === 'yes'}
-                busyLabel="Starting…"
-                className="min-h-[44px]"
-                data-password-change-yes=""
-                disabled={sending === 'no'}
-                onClick={() => void answer('yes')}
-                type="button"
-                variant="primary"
-              >
-                {CHANGE_YES}
-              </Button>
-            }
-          />
+          {look => (
+            <ActionRow
+              secondary={
+                <Button
+                  busy={sending === 'no'}
+                  busyLabel="Declining…"
+                  className="min-h-[44px]"
+                  data-password-change-no=""
+                  data-request-at-once=""
+                  disabled={sending === 'yes'}
+                  onClick={() => void answer('no')}
+                  type="button"
+                >
+                  {CHANGE_NO}
+                </Button>
+              }
+              primary={
+                look ?? (
+                  <Button
+                    busy={sending === 'yes'}
+                    busyLabel="Starting…"
+                    className="min-h-[44px]"
+                    data-password-change-yes=""
+                    disabled={sending === 'no'}
+                    onClick={() => void answer('yes')}
+                    type="button"
+                    variant="primary"
+                  >
+                    {CHANGE_YES}
+                  </Button>
+                )
+              }
+            />
+          )}
         </RequestButtons>
       ) : (
         <AnswerTaken words={taken} />

@@ -229,33 +229,38 @@ export function HeldChangeCard({
       ) : null}
       {/* Sticky: on a short screen (a phone with its keyboard open) the buttons stay in sight while the text scrolls under them. */}
       <RequestButtons>
-        <span
-          className="sticky bottom-0 z-10 flex min-w-0 flex-wrap items-center gap-2 border-t border-border-soft bg-surface py-2"
-          data-held-change-actions=""
-        >
-          {noAllow ? null : (
+        {look => (
+          <span
+            className="sticky bottom-0 z-10 flex min-w-0 flex-wrap items-center gap-2 border-t border-border-soft bg-surface py-2"
+            data-held-change-actions=""
+          >
+            {noAllow
+              ? null
+              : (look ?? (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    className="min-h-[44px]"
+                    data-held-change-allow=""
+                    disabled={busy || !mayDecide}
+                    onClick={() => decide('allow')}
+                  >
+                    {doing.status === 'busy' && doing.act === 'allow' ? 'Allowing…' : 'Allow this change'}
+                  </Button>
+                ))}
             <Button
               type="button"
-              variant="primary"
+              {...(noAllow ? { variant: 'primary' as const } : {})}
               className="min-h-[44px]"
-              data-held-change-allow=""
+              data-held-change-refuse=""
+              data-request-at-once=""
               disabled={busy || !mayDecide}
-              onClick={() => decide('allow')}
+              onClick={() => decide('refuse')}
             >
-              {doing.status === 'busy' && doing.act === 'allow' ? 'Allowing…' : 'Allow this change'}
+              {doing.status === 'busy' && doing.act === 'refuse' ? 'Saying no…' : 'No'}
             </Button>
-          )}
-          <Button
-            type="button"
-            {...(noAllow ? { variant: 'primary' as const } : {})}
-            className="min-h-[44px]"
-            data-held-change-refuse=""
-            disabled={busy || !mayDecide}
-            onClick={() => decide('refuse')}
-          >
-            {doing.status === 'busy' && doing.act === 'refuse' ? 'Saying no…' : 'No'}
-          </Button>
-        </span>
+          </span>
+        )}
       </RequestButtons>
     </section>
   );

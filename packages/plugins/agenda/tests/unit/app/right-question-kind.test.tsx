@@ -5,13 +5,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { RequestCard } from '@ferretry/app';
-import { installManualClock, interact, mount, type Mounted, ShellContext } from '@ferretry/app/testing';
+import { installManualClock, interact, mount, type Mounted, ShellContext, unseenFoot } from '@ferretry/app/testing';
 import {
   MOST_CARDS,
   RightQuestionCard,
   rightQuestionKind,
 } from '../../../app/features/requests/right-question-kind.tsx';
-import { unfenced } from '../../../app/features/requests/allowed-text.tsx';
+import { READ_FIRST_WORDS, ReadFirstLine, unfenced } from '../../../app/features/requests/allowed-text.tsx';
 import { DaemonResponseError } from '../../../app/lib/agenda-call.ts';
 import { yesSays } from '../../../app/lib/yes-says.ts';
 import { fleetIn } from '../../../app/lib/agenda-fleet.ts';
@@ -400,6 +400,14 @@ describe('a question that cannot be read whole', () => {
     throw new Error('the machine did not answer');
   };
 
+  it('none is allowed unseen: at the foot of the window only No stands until the end of the card was in sight', async () => {
+    const cards = await rightQuestionKind('made-up', world([MERGE, GH, TOOL], {}).client as never, fleetIn({})).list();
+    const feet = await Promise.all(cards.map(async card => [card.key, await unseenFoot(card)] as const));
+    expect(feet.map(([key]) => key).sort()).toEqual(['A3', 'A4', 'A8']);
+    for (const [key, foot] of feet) expect([key, foot.look, foot.other]).toEqual([key, true, []]);
+    expect(feet.map(([, foot]) => foot.atOnce)).toContainEqual(['No']);
+  });
+
   it('one of three never reads: three cards, two whole and one small from its row; a fourth that comes is the fourth card', async () => {
     const rows = [MERGE, GH, TOOL];
     const wholes = { A4: broken };
@@ -763,6 +771,33 @@ describe('a merge in the window', () => {
     await interact(() => clock?.advance(CARD_WAIT_MS));
     expect(reads.at(-1)).toBe(false);
   });
+});
+
+it('the line at the foot of a page leads to the end, then gives its room to how many answers stand below', async () => {
+  let led = 0;
+  const lead = () => {
+    led += 1;
+  };
+  mounted = await mount(
+    <ReadFirstLine done={false} lead={lead}>
+      <i data-below="" />
+    </ReadFirstLine>,
+  );
+  const line = mounted.container.querySelector<HTMLButtonElement>('[data-read-first]');
+  await interact(() => line?.click());
+  expect([led, line?.textContent, mounted.container.querySelector('[data-below]')]).toEqual([
+    1,
+    READ_FIRST_WORDS,
+    null,
+  ]);
+  await mounted.unmount();
+  mounted = await mount(
+    <ReadFirstLine done lead={lead}>
+      <i data-below="" />
+    </ReadFirstLine>,
+  );
+  expect(mounted.container.querySelector('[data-below]')).not.toBeNull();
+  expect(mounted.container.querySelector('[data-read-first]')).toBeNull();
 });
 
 describe('the plain yes says what it allows', () => {

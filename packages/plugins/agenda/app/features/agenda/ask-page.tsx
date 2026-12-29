@@ -1784,17 +1784,15 @@ export function AskPage({
         </button>
       </div>
     );
-  /** Why the yes is off, wherever it stands. Over the message box the line keeps its room once the end was seen, so no answer moves under a finger. */
-  const readFirst =
-    waitsForEnd && (onBox || !allowed.allowed) ? (
-      <ReadFirstLine
-        again={tabs.state === 'failed' ? tabs.again : undefined}
-        done={allowed.allowed}
-        lead={allowed.lead}
-      />
-    ) : null;
-  const belowLine =
-    readFirst ?? (answersBelow === undefined || askedLine !== null ? null : <AnswersBelow below={answersBelow} />);
+  const answersLine = answersBelow === undefined || askedLine !== null ? null : <AnswersBelow below={answersBelow} />;
+  /** Why the yes is off, wherever it stands. It keeps its room once the end was seen, so no answer moves under a finger. */
+  const belowLine = waitsForEnd ? (
+    <ReadFirstLine again={tabs.state === 'failed' ? tabs.again : undefined} done={allowed.allowed} lead={allowed.lead}>
+      {answersLine}
+    </ReadFirstLine>
+  ) : (
+    answersLine
+  );
   const footAnswers =
     atFoot === null
       ? null

@@ -136,33 +136,38 @@ export function SignInGrantCardView({
       ) : null}
       {taken === null ? (
         <RequestButtons says={notice === null ? null : <AnswerNotice words={notice} />}>
-          <ActionRow
-            secondary={
-              <Button
-                busy={sending === 'no'}
-                busyLabel="Sending…"
-                data-sign-in-grant-no=""
-                disabled={sending === 'yes'}
-                onClick={() => void answer(false)}
-                type="button"
-              >
-                {GRANT_NO}
-              </Button>
-            }
-            primary={
-              <Button
-                busy={sending === 'yes'}
-                busyLabel={passkey ? 'Confirming…' : 'Sending…'}
-                data-sign-in-grant-yes=""
-                disabled={cannotAsk || sending === 'no'}
-                onClick={() => void answer(true)}
-                type="button"
-                variant="primary"
-              >
-                {GRANT_YES}
-              </Button>
-            }
-          />
+          {look => (
+            <ActionRow
+              secondary={
+                <Button
+                  busy={sending === 'no'}
+                  busyLabel="Sending…"
+                  data-sign-in-grant-no=""
+                  data-request-at-once=""
+                  disabled={sending === 'yes'}
+                  onClick={() => void answer(false)}
+                  type="button"
+                >
+                  {GRANT_NO}
+                </Button>
+              }
+              primary={
+                look ?? (
+                  <Button
+                    busy={sending === 'yes'}
+                    busyLabel={passkey ? 'Confirming…' : 'Sending…'}
+                    data-sign-in-grant-yes=""
+                    disabled={cannotAsk || sending === 'no'}
+                    onClick={() => void answer(true)}
+                    type="button"
+                    variant="primary"
+                  >
+                    {GRANT_YES}
+                  </Button>
+                )
+              }
+            />
+          )}
         </RequestButtons>
       ) : (
         <AnswerTaken words={taken} />

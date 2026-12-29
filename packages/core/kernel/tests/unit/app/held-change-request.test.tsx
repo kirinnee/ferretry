@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'bun:test';
 import { type RequestKind, requestOpens, useRequestKinds } from '@ferretry/app';
 import { WaitsForYourOk } from '@ferretry/app/ui';
-import { interact, mount, must, ShellContext } from '@ferretry/app/testing';
+import { interact, mount, must, ShellContext, unseenFoot } from '@ferretry/app/testing';
 import type { ComponentProps, ReactNode } from 'react';
 import { ConfigChanged } from '../../../contract/index.ts';
 import {
@@ -107,6 +107,12 @@ describe('the card of one held change', () => {
     const bare = await mount(card(() => ({})).element);
     expect(bare.container.querySelector('[data-config-issues]')).toBeNull();
     await bare.unmount();
+  });
+
+  it('is not allowed unseen: at the foot of the window only No stands until the end of the card was in sight', async () => {
+    const w = card(route => (route === 'GET /v1/config/status' ? status([pending]) : {}));
+    const [listed] = await heldChangeKind(w.client, 'seen-m').list();
+    expect(await unseenFoot(must(listed, 'a card'))).toEqual({ look: true, atOnce: ['No'], other: [] });
   });
 
   it('the Requests list hands each held file only its own warnings', async () => {
