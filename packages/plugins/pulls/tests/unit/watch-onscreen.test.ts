@@ -147,11 +147,19 @@ describe('the project on a screen is looked at first', () => {
       await host.clock.advance(5_000);
     }
     const answer = (await host.request('GET', '/v1/pulls/watch', { query: { passive: '1', project: B } })).json() as {
-      projects: { project: string; repos: unknown[]; waiting?: number; unreadable?: number }[];
+      projects: {
+        project: string;
+        repos: unknown[];
+        waiting?: number;
+        unreadable?: { repo: { owner: string; name: string }; code: string }[];
+      }[];
     };
     const bravo = answer.projects.find(each => each.project === B);
     expect(bravo?.repos).toHaveLength(8);
-    expect(bravo?.unreadable).toBe(4);
+    // Each is named, with why: a count alone could not say which repository or what to do.
+    expect(bravo?.unreadable).toHaveLength(4);
+    expect(new Set(bravo?.unreadable?.map(each => each.code))).toEqual(new Set(['pulls_not_found']));
+    expect(bravo?.unreadable?.every(each => each.repo.owner !== '' && each.repo.name !== '')).toBe(true);
     expect(bravo?.waiting).toBeUndefined();
   });
 });
