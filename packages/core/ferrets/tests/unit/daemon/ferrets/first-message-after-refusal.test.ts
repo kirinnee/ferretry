@@ -121,6 +121,46 @@ describe('a refused start gets its first message once, when it finally starts', 
     expect(await readFile(turnFile(w, ID, 2), 'utf8')).toContain('Also check the readme.');
   });
 
+  test('a stop pressed while the first task still waits for a screen lets it be typed first: no word of it is lost', async () => {
+    const w = await world();
+    const looking = Promise.withResolvers<void>();
+    const screen = Promise.withResolvers<void>();
+    const deliver = w.runner.deliver.bind(w.runner);
+    w.runner.deliver = async (...delivery) => {
+      looking.resolve();
+      await screen.promise;
+      return await deliver(...delivery);
+    };
+    const started = w.service.start({ folder: '/work', by: 'owner', prompt: TASK }, PERSON_ORIGIN);
+    await looking.promise;
+    const stopped = w.service.stop(ID, 'now');
+    screen.resolve();
+    expect((await started).ok).toBe(true);
+    await stopped;
+    expect(typed(w)).toEqual([first(w)]);
+    expect(w.registry.get(ID)?.state).toBe('stopped');
+    expect(w.registry.get(ID)?.cause?.kind).toBe('stopped');
+  });
+
+  test('a stop pressed while the task is typed: the message behind it is not typed, and its sender is told', async () => {
+    const w = await world();
+    refusing(w, 1);
+    await startRefused(w);
+    const deliver = w.runner.deliver.bind(w.runner);
+    let stopped: Promise<void> | undefined;
+    w.runner.deliver = async (handle, delivery, ferret) => {
+      const outcome = await deliver(handle, delivery, ferret);
+      stopped = w.service.stop(ID, 'now');
+      return outcome;
+    };
+    const resumed = await resume(w, 'Also check the readme.');
+    await stopped;
+    expect(typed(w)).toEqual([first(w)]);
+    expect(queued(w)).toEqual([]);
+    expect(resumed.ok ? '' : resumed.error.reason).toContain('send it again');
+    expect(w.registry.get(ID)?.state).toBe('stopped');
+  });
+
   test('5 refused twice, then approved: a refused resume writes no turn, and the task still arrives once', async () => {
     const w = await world();
     refusing(w, 2);
