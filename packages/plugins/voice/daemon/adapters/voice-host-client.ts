@@ -149,7 +149,7 @@ export interface VoiceHostParts {
   readonly place?: () => Promise<string | undefined>;
   /** The system ended the host, and memory is the usual reason: counted by `room-keeper.ts`. Told before any engine is. */
   readonly ranOut?: () => void;
-  /** Asked before a download starts or uses the host; a rejection is the one sentence why not (`room-keeper.ts`). */
+  /** Asked before a download starts or uses the host, and before a hash starts it; a rejection is the one sentence why not (`room-keeper.ts`). */
   readonly mayDownload?: () => Promise<void>;
   /** How long an unused host lives (a test shortens it). */
   readonly idleMs?: number;
@@ -604,6 +604,8 @@ export class VoiceHost {
     return {
       may: async () => await this.parts.mayDownload?.(),
       hash: async file => {
+        // A file with no proof is hashed before a load asks for its memory, and that alone would start a host. A refusal rejects: the file is not bad.
+        if (this.process === undefined) await this.parts.mayDownload?.();
         const reply = await this.bulkCall<{ matches: boolean; identity?: BulkIdentity }>({
           kind: 'bulk.hash',
           ...file,

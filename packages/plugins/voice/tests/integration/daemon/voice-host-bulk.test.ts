@@ -71,6 +71,8 @@ describe('the bulk lane of the real host', () => {
     });
     const files = new StateEngineFiles({} as StatePort, { diskFreeBytes: async () => 1 }, host.bulk, {} as FileProofs);
     await expect(files.mayFetch()).rejects.toThrow('Memory is short.');
+    // Nor for the hash before a load: it is refused, which is not "this file is bad" (a bad one is deleted).
+    await expect(host.bulk.hash({ dir: root, name: 'speech/model', bytes: 1, sha256: '' })).rejects.toThrow('short');
     refuses = false;
     expect(await files.mayFetch()).toBeUndefined();
     expect(host.pid).toBeUndefined();
