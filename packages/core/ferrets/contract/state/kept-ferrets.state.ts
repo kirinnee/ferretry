@@ -13,6 +13,7 @@ export const KeptFerretsFile = defineState({
   path: 'kept-ferrets.json',
   store: 'json',
   format: 1,
+  maxBytes: 4 * 1024 * 1024, // some 70,000 ferrets at ~60 bytes each; a Keep past it is refused, and what was kept stays kept
   schema: z.strictObject({
     kept: z.record(FerretIdSchema, InstantSchema),
     letGo: z.record(FerretIdSchema, InstantSchema),

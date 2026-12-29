@@ -31,4 +31,5 @@ export const DeleteWarningFile = defineState({
   store: 'json',
   format: 1,
   schema: DeleteWarningSchema,
+  maxBytes: 4 * 1024, // one record, at most ~300 bytes
 });
