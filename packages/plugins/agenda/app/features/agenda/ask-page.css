@@ -942,9 +942,14 @@
 }
 /* A tab of a program's question holds what was too long for the card: a line that ran out to the side would be a part nobody saw. */
 .fy-ask-need__facts :is(pre, code),
+.fy-ask-need__facts .md pre code,
 .fy-ask-part[data-ask-part='tab'][data-program] :is(pre, code) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.fy-ask-need__facts .md-table-scroll,
+.fy-ask-part[data-ask-part='tab'][data-program] .md-table-scroll {
+  max-width: 100%;
 }
 /* "Your answer": the first card of a closed item, in the accent (natalie's drawing, 2026-12-26). */
 .fy-your-answer {
@@ -987,7 +992,8 @@
   font-size: 14px;
   overflow-wrap: anywhere;
 }
-.fy-your-answer__facts :is(pre, code) {
+.fy-your-answer__facts :is(pre, code),
+.fy-your-answer__facts .md pre code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
