@@ -45,15 +45,11 @@ import type { BunPlugin } from 'bun';
  *      until the word is in `contract/durian-fences.ts` (shown as code, as before) or the part is drawn on purpose.
  */
 
-/**
- * The reviewed release. UNTIL 0.13.4 IS TAGGED this is the repaired commit `aeb8886` (Durian PR #34), whose `package.json` still says 0.13.2: the
- * pin is the commit, the guard compares the installed version, and the tag object is the one of v0.13.2 it was made from. When 0.13.4 is out only
- * these three lines, `package.json` and `bun.lock` move.
- */
+/** The reviewed release: tag `v0.13.4` (signed), the tag object and the commit it points at. MIT. */
 const DURIAN_PIN = {
-  tag: 'v0.13.2',
-  tagObject: '64953ff820357046f5628b9aea660d268d49c172',
-  commit: 'aeb8886abfc68d8637e9609d6c02eaf0dd71a316',
+  tag: 'v0.13.4',
+  tagObject: '9b0f601407de63658c5b242385255b42f1057ab4',
+  commit: '08077117cb0046adf68d6e8663f9e9b657e9ebd9',
 } as const;
 
 const PACKAGE = 'durian-markdown';
