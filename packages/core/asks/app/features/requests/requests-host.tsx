@@ -446,6 +446,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   // The window went (a press, Later, or by itself): the page under it takes no tap for half a second, so a second tap meant for Allow never
   // lands on a button of the page.
   const wasOpen = useRef(false);
+  /** Where the answers of the card stand: at the foot of the window, once it is drawn. */
+  const [answersAt, setAnswersAt] = useState<HTMLElement | null>(null);
   useEffect(() => {
     if (wasOpen.current && !open) quietThePage();
     wasOpen.current = open;
@@ -648,21 +650,30 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
         closeLabel="Later"
         footer={
           card === undefined ? undefined : (
-            <div className="flex w-full items-center justify-between gap-3">
-              <p className="m-0 text-meta text-muted" data-requests-more="">
-                {live.current.passed + waiting.length === 0
-                  ? ''
-                  : `${live.current.passed + 1} of ${live.current.passed + waiting.length + 1}`}
-              </p>
-              {settled ? (
-                <button className="kt-btn" data-requests-next="" data-variant="primary" onClick={next} type="button">
-                  {waiting.length === 0 ? 'Close' : 'Next'}
-                </button>
-              ) : (
-                <button className="kt-btn" data-requests-later="" onClick={later} type="button">
-                  Later
-                </button>
-              )}
+            <div className="flex w-full min-w-0 flex-col gap-3">
+              {/* The card's own row of answers (`RequestButtons`), under the part that scrolls: No is in reach however long the request is. */}
+              <div
+                className="max-h-[40dvh] min-w-0 overflow-y-auto empty:hidden"
+                data-requests-answers=""
+                inert={answeredElsewhere}
+                ref={setAnswersAt}
+              />
+              <div className="flex w-full items-center justify-between gap-3">
+                <p className="m-0 text-meta text-muted" data-requests-more="">
+                  {live.current.passed + waiting.length === 0
+                    ? ''
+                    : `${live.current.passed + 1} of ${live.current.passed + waiting.length + 1}`}
+                </p>
+                {settled ? (
+                  <button className="kt-btn" data-requests-next="" data-variant="primary" onClick={next} type="button">
+                    {waiting.length === 0 ? 'Close' : 'Next'}
+                  </button>
+                ) : (
+                  <button className="kt-btn" data-requests-later="" onClick={later} type="button">
+                    Later
+                  </button>
+                )}
+              </div>
             </div>
           )
         }
@@ -697,6 +708,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
           {card === undefined ? null : (
             <div data-requests-card-box="" inert={answeredElsewhere}>
               <RequestBody
+                buttonsAt={answersAt}
                 card={card}
                 key={card.key}
                 live={cardLive}

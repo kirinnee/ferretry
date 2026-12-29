@@ -13,6 +13,7 @@ import {
   forgetStoodPress,
   holdRequestOnScreen,
   openRequest,
+  RequestButtons,
   settleRequestComing,
   type RequestCard,
   type RequestKind,
@@ -205,6 +206,45 @@ describe('the Requests modal', () => {
       await settle();
       expect(document.body.querySelector('[data-requests-modal]')).toBeNull();
       expect(document.documentElement.hasAttribute(REQUESTS_MODAL_ATTRIBUTE)).toBe(false);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('the row of answers stands at the foot of the window, outside the part that scrolls, and a press there is a press on the card', async () => {
+    setSystemTime(new Date(NOW));
+    let pressed = 0;
+    const long = card('a', {
+      render: ({ onDone }) => (
+        <>
+          <p data-long-words="">Many words.</p>
+          <RequestButtons>
+            <button
+              data-the-no=""
+              onClick={() => {
+                pressed += 1;
+                onDone();
+              }}
+              type="button"
+            >
+              No
+            </button>
+          </RequestButtons>
+        </>
+      ),
+    });
+    const world = rig([long]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      await openBar();
+      const body = document.body.querySelector('[data-dialog-body]');
+      const no = document.body.querySelector('[data-the-no]');
+      expect(body?.querySelector('[data-long-words]')).not.toBeNull();
+      expect([body?.contains(no), no?.closest('[data-requests-answers]') !== null]).toEqual([false, true]);
+      await click(no);
+      expect(pressed).toBe(1);
+      expect(document.body.querySelector('[data-requests-next]')).not.toBeNull();
     } finally {
       await mounted.unmount();
     }
