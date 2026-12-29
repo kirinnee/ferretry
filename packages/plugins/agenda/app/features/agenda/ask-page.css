@@ -607,6 +607,11 @@
 .fy-overlay--over-chat .fy-ask-reply {
   padding: 0;
 }
+/* The message box under it is the chat's own, so a phone with its browser's bars leaves less than a page's least height: the words give way and scroll, the
+   answers at the foot never do. */
+.fy-overlay--over-chat .fy-overlay__body .fy-page-fill.fy-ask-page {
+  min-height: 0;
+}
 /* A phone's keyboard makes the sheet take the whole screen: the box keeps its edges then too. */
 @media (max-width: 767.98px) {
   .fy-overlay__body .fy-ask-reply.fy-ask-reply {

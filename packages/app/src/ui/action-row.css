@@ -105,3 +105,26 @@
   padding-block: 0.75rem;
   white-space: normal;
 }
+
+/* THE ANSWERS OF A REQUEST ON A LOW SCREEN (`shell/request-card.tsx`; a phone with its browser's bars, a keyboard open): side by side in equal parts while
+   their words fit, so No stays where it is when the yes takes the place of "See the request". One whose words need the whole width has a line of its own. */
+@media (max-height: 699.98px) {
+  [data-request-buttons] ul {
+    flex-flow: row wrap;
+  }
+  [data-request-buttons] li {
+    flex: 1 1 0;
+    min-inline-size: fit-content;
+  }
+}
+@media (max-height: 699.98px) and (max-width: 639.98px) {
+  [data-request-buttons] .fy-action-row {
+    flex-flow: row wrap;
+    gap: 8px;
+  }
+  [data-request-buttons] .fy-action-row > .kt-btn {
+    flex: 1 1 0;
+    inline-size: auto;
+    min-inline-size: fit-content;
+  }
+}
