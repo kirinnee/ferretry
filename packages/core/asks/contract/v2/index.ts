@@ -146,6 +146,7 @@ export {
   requestEndedByPerson,
   requestSaid,
   SAID_WORDS,
+  nameTheFerret,
   type ShownRequest,
   ShownRequestSchema,
   whichRequest,

@@ -351,9 +351,11 @@ function overviewOf(item: MaskedWhole, who: WholeContext): string {
     `Waiting since: ${who.waitingSince} (${ago(who.now, who.waitingSince)}).`,
     ...(item.answeredInChat ? [] : ['Only the Ferretry app can answer this one.']),
     ...field('The question', question),
-    ...item.overview
-      .filter(line => line.text !== question)
-      .flatMap(line => [...field(line.label, line.text), ...field(`${line.label}, in their words`, line.more)]),
+    // The line that IS the question is not said twice; the words behind it are said all the same.
+    ...item.overview.flatMap(line => [
+      ...(line.text === question ? [] : field(line.label, line.text)),
+      ...field(`${line.label}, in their words`, line.more),
+    ]),
     ...(item.options.length === 0 ? [] : ['Options:']),
     ...item.options.map(option => `- ${option.label}${option.detail === undefined ? '' : ` — ${option.detail}`}`),
     ...(item.recommended === undefined

@@ -2,7 +2,7 @@
  * WHAT A YES LETS THROUGH IS SEEN FIRST, to its last line: the question's own words and every tab that holds what is allowed. One part for the card of a
  * request and for the question's own page, so both hold the same yes for the same reason.
  */
-import { leadTo, Markdown, ShownWhole, STOOD_STILL } from '@ferretry/app';
+import { boxHasRoom, leadOn, Markdown, ShownWhole, STOOD_STILL } from '@ferretry/app';
 import { ReadToEnd } from '@ferretry/app/ui';
 import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import type { AskFull } from '../../../contract/index.ts';
@@ -59,7 +59,12 @@ function Words({
   readonly box: RefObject<HTMLDivElement | null>;
 }) {
   return (
-    <div className="flex min-w-0 scroll-mt-32 scroll-mb-6 flex-col gap-2" data-right-question-text="" ref={box}>
+    <div
+      // On a page the way to it leaves room for the head and under the last line; a box of its own is shown whole.
+      className={`flex min-w-0 flex-col gap-2 ${page ? '[&>[data-read-to-end]]:scroll-mt-32 [&>[data-read-to-end]]:scroll-mb-6' : '[&>[data-read-to-end]]:scroll-my-2'}`}
+      data-right-question-text=""
+      ref={box}
+    >
       {/* One box per text: a new text is a new box, so it is read again. */}
       <ReadToEnd
         key={text}
@@ -94,6 +99,20 @@ function Words({
           <pre className="m-0 mt-1 min-w-0 whitespace-pre-wrap break-words text-cell text-fg-soft">{tab.body}</pre>
         </details>
       ))}
+    </div>
+  );
+}
+
+/** On a device that may not answer: what the others can choose there, as words and never as buttons. One name alone (Got it) says nothing. */
+export function OfferedNames({ names }: { readonly names: readonly string[] }) {
+  return names.length < 2 ? null : (
+    <div className="min-w-0 text-ui text-muted" data-offered-names="">
+      <p className="m-0">The answers there:</p>
+      <ul className="m-0 min-w-0 list-disc break-words pl-5">
+        {[...new Set(names)].map(name => (
+          <li key={name}>{name}</li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -161,11 +180,24 @@ export function useAllowedText(
   const seen = readText === text;
   const ready = ask !== undefined && tabsRead && seen && whole;
   const [stays, setStays] = useState(false);
+  /** The same without waiting for a drawing: a press looks first, and what that look said counts for this very press. */
+  const staysNow = useRef(false);
   const box = useRef<HTMLDivElement>(null);
   const lead = useCallback((): void => {
-    const read = box.current?.querySelector('[data-read-to-end]') ?? null;
-    if (read !== null) box.current?.scrollIntoView?.({ block: leadTo(read), behavior: 'smooth' });
-  }, []);
+    const read = box.current?.querySelector<HTMLElement>('[data-read-to-end]') ?? null;
+    // The end is in sight and only has to stay there: a press moves nothing, else a quick second one would lead away from it again.
+    if (read === null || staysNow.current) return;
+    // In a box of its own the keyboard goes with it: the line that was pressed goes away.
+    if (!page) read.focus({ preventScroll: true });
+    // A box that has room on the screen is shown whole, and stays where it is when it is: nothing moves under the finger then.
+    // In one step there: a chat takes the slow last pixels of a smooth way near its end for a reader who came back, and goes to its end again.
+    leadOn(read, (side, isTry) => {
+      read.scrollIntoView?.({
+        block: !page && boxHasRoom(read) ? 'nearest' : side,
+        behavior: page && !isTry ? 'smooth' : 'instant',
+      });
+    });
+  }, [page]);
   return {
     seen,
     stays,
@@ -178,7 +210,10 @@ export function useAllowedText(
           box={box}
           key={String(ask.version)}
           onRead={isRead => setReadText(before => (isRead ? text : before === text ? null : before))}
-          onStays={setStays}
+          onStays={isStaying => {
+            staysNow.current = isStaying;
+            setStays(isStaying);
+          }}
           onShown={setWhole}
           page={page}
           tabs={tabs}

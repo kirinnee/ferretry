@@ -231,7 +231,7 @@ test('one Request: its card under the words, its own buttons at the bottom; a pr
   for (const page of [phone, desk]) {
     await page.locator(`[data-item-request="${asked}"][data-item-request-state="ended"]`).waitFor({ timeout: 60_000 });
     expect(await page.locator(`[data-item-request="${asked}"]`).innerText()).toMatch(
-      /^Allowed · you · \d+:\d\d [AP]M$/u,
+      /^Allowed · you · \d+:\d\d [AP]M \S+$/u,
     );
     expect(await page.locator('[data-dock-request] button').count()).toBe(0);
     await shot(page, '2-answered');
@@ -335,7 +335,8 @@ test('a long command under long words, on a phone: the bottom leads to the card 
     box.scrollTop = box.scrollHeight;
   });
   await yes.and(phone.locator(':enabled')).waitFor({ timeout: 30_000 });
-  await sleep(700);
+  // For five seconds a page that nobody touched may still push a text away that was read; after them it stays read, also in a lower window.
+  await sleep(5_700);
   for (const height of [660, 560])
     expect([height, await bottomAt(phone, height)]).toEqual([height, ['Allow this command: whole', 'No: whole']]);
   await phone.setViewportSize({ width: 390, height: 844 });

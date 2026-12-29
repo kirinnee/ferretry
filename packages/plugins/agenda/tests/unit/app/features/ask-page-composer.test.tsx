@@ -458,12 +458,16 @@ describe('the composer under an open ask', () => {
       expect(button(root, 'choice-1')?.disabled).toBe(false);
       expect(line(root)?.textContent).toBe('Read to the end first');
       expect(line(root)?.dataset.noteLine).toBe('');
-      // The line leads to the end of the text.
+      // The line leads to the end of the text itself, whatever stands under it.
       const led: unknown[] = [];
-      const words = text.closest<HTMLElement>('[data-right-question-text]') as HTMLElement;
-      words.scrollIntoView = where => void led.push(where);
+      text.scrollIntoView = where => void led.push(where);
       await click(root, '[data-read-first]');
-      expect(led).toEqual([{ block: 'end', behavior: 'smooth' }]);
+      // Nothing moves here, so both sides are tried at once first; then it goes to the end, which is what is missing.
+      expect(led).toEqual([
+        { block: 'end', behavior: 'instant' },
+        { block: 'start', behavior: 'instant' },
+        { block: 'end', behavior: 'smooth' },
+      ]);
       await interact(() => {
         text.scrollTop = 500;
         text.dispatchEvent(new Event('scroll'));
@@ -471,6 +475,35 @@ describe('the composer under an open ask', () => {
       await waitFor(() => button(root, 'choice-0')?.disabled === false, 'the yes');
       // The line keeps its room, so no button moves under a finger.
       expect(line(root)?.dataset.noteLine).toBe('in-sight');
+    });
+
+    it('while the end is in sight and only has to stay there, a press on the line moves nothing; out of sight again, it leads there', async () => {
+      // No time goes by here: the end is seen and never long enough.
+      STOOD_STILL.ms = still;
+      restoreSizes = boxSizes(600);
+      const { root } = await open(COMMAND, TABS);
+      const text = root.querySelector<HTMLElement>('.fy-ask-need__facts [data-read-to-end]') as HTMLElement;
+      const led: unknown[] = [];
+      text.scrollIntoView = where => void led.push(where);
+      const stands = (top: number) =>
+        interact(() => {
+          text.scrollTop = top;
+          text.dispatchEvent(new Event('scroll'));
+        });
+      await stands(500);
+      expect(button(root, 'choice-0')?.disabled).toBe(true);
+      await click(root, '[data-read-first]');
+      await click(root, '[data-read-first]');
+      expect(led).toEqual([]);
+      expect(text.scrollTop).toBe(500);
+      // The end came in sight and nothing was drawn since: the press itself looks first.
+      await stands(0);
+      text.scrollTop = 500;
+      await click(root, '[data-read-first]');
+      expect(led).toEqual([]);
+      await stands(0);
+      await click(root, '[data-read-first]');
+      expect(led.at(-1)).toEqual({ block: 'end', behavior: 'smooth' });
     });
 
     it('stays off while the whole text could not be read, and the line reads it again', async () => {
@@ -1225,6 +1258,8 @@ describe('the composer under an open ask', () => {
       expect(limited.root.textContent).toContain('The old disk is full.');
       expect(limited.root.querySelector('[data-ask-may-not]')?.textContent).toBe(MAY_NOT_ANSWER);
       expect(limited.root.querySelector('[data-answer]')).toBeNull();
+      const names = [...limited.root.querySelectorAll('[data-offered-names] li')].map(each => each.textContent);
+      expect(names.length).toBeGreaterThan(1);
       // No yes will come here, so nothing asks to be read first.
       expect(limited.root.querySelector('[data-read-first]')).toBeNull();
       await limited.type('Cloud');
@@ -1239,6 +1274,10 @@ describe('the composer under an open ask', () => {
         place: placeOf({ kind: 'locked' }),
       });
       expect(full.root.querySelector('[data-ask-may-not]')).toBeNull();
+      expect(full.root.querySelector('[data-offered-names]')).toBeNull();
+      // The same names as on the buttons of a device that may.
+      const buttons = [...full.root.querySelectorAll('[data-answer]')].map(each => each.textContent ?? '');
+      expect(names.map(name => buttons.some(says => says.startsWith(name ?? '?')))).toEqual(names.map(() => true));
       expect(full.root.querySelectorAll('[data-answer]').length).toBeGreaterThan(0);
       expect(full.root.querySelector('[data-read-first]') !== null).toBe(waits === true);
       await mounted?.unmount();
