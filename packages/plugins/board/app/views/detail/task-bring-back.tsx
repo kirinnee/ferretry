@@ -51,7 +51,7 @@ export function TaskBringBack({ store, machine, task }: TaskBringBackProps): Rea
       >
         <Undo2 aria-hidden="true" size={16} /> {going ? 'Bringing it back…' : 'Bring back'}
       </button>
-      <p className="fy-board-start__with">{control.note ?? 'It goes on where it was.'}</p>
+      <p className="fy-board-start__with">{control.note ?? 'It stands again where it was.'}</p>
       {refused === null ? null : (
         <div className="fy-board-start__refused">
           <p role="alert">{refused}</p>
