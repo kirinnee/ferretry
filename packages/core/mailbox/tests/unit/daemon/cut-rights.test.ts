@@ -49,6 +49,36 @@ describe('what a joined delivery may do to the busy ferret it goes to', () => {
     should(turn.chord).be.true();
   });
 
+  it('should press the owner’s stop key though a helper asked for --now in the same turn', async () => {
+    const turn = await cutRights(
+      {
+        now: true,
+        parts: [
+          { senderReference: 'helper', interrupt: true },
+          { senderReference: OWNER, interrupt: true },
+        ],
+      },
+      leads,
+    );
+
+    should(turn.stop).be.true();
+  });
+
+  it('should NOT press the stop key when only a helper and a peer asked', async () => {
+    const turn = await cutRights(
+      {
+        now: true,
+        parts: [
+          { senderReference: 'helper', interrupt: true },
+          { senderReference: 'peer', interrupt: true },
+        ],
+      },
+      leads,
+    );
+
+    should(turn.stop).be.false();
+  });
+
   it('should send a turn of a peer and a helper alone without the chord', async () => {
     const turn = await cutRights({ parts: [{ senderReference: 'peer' }, { senderReference: 'helper' }] }, leads);
 
