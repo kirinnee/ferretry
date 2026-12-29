@@ -144,7 +144,7 @@ Voice › **Voice mode** installs, shows the state, removes (it asks first, as t
 - **Memory.** The models load on the first call and the engine's worker ends **one minute after a voice call and ten after anything else** (a dictation, a test in Settings), which
   returns its memory. **After a call it is one minute** (`daemon/lib/engine/stay.ts`, one rule for hearing, the reply voice, the speaker lock and the stop words, which hold 1.5 to 2 GB
   together): it begins when the LAST call on any device ends, a call opened inside it keeps all of them, a dictation keeps hearing, and what a call was still loading when
-  it ended leaves too. A call opened later loads again while it opens (about 1.3 s). **Before a load the daemon asks for room** (`daemon/lib/room/room-keeper.ts`, the rule is
+  it ended leaves too. The stop words also leave with hearing (an Install, another pick), unless a stream still listens through them. A call opened later loads again while it opens (about 1.3 s). **Before a load the daemon asks for room** (`daemon/lib/room/room-keeper.ts`, the rule is
   [ferret-limits.md § Voice](../ferret-limits.md#voice)), never by a guess about `os.freemem()`, which ignored a cgroup
   `MemoryMax`. If loading runs out of memory all the same, the system ends the HOST before a ferret and before the daemon
   ([Who is ended first](../ferret-limits.md#who-is-ended-first); the daemon's unit says `OOMPolicy=continue`, else systemd would stop the daemon with it), the

@@ -100,6 +100,7 @@ export interface EngineParts {
     open(): Promise<KeywordPort | undefined>;
     lacking(): Promise<VoiceStopWords | undefined>;
     fetchAgain(): void;
+    leaveWithHearing(why?: LetGo): Promise<void>;
   };
   /** The native engine's voice detector on a speech thread of its own (`detector-engine.ts`): absent or failing, the engine's own thread detects as before. */
   readonly detector?: Pick<DetectorEngine, 'detect' | 'unload'>;
@@ -1290,7 +1291,12 @@ export class SpeechEngine implements VoiceEngineApi {
     if (ask && (google !== undefined || native)) this.retire(ending);
     // A load that is still under way cannot be ended here: it frees and ends itself when it lands, and the next one waits for that too.
     if (landing !== undefined) this.retire(this.atMost(landing));
-    await Promise.all([ending, ask ? before : undefined, this.parts.detector?.unload(why)]);
+    await Promise.all([
+      ending,
+      ask ? before : undefined,
+      this.parts.detector?.unload(why),
+      this.parts.keywords?.leaveWithHearing(why),
+    ]);
   }
 
   /** Holds the next load (and Remove) back until `ending` is through: a free or a landing, {@link RELEASE_WAIT} at most, and the end of its thread. */
