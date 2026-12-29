@@ -78,6 +78,37 @@ describe('the loops panel', () => {
     await see('Count the boats');
   });
 
+  it('reads on past the first page: what runs stands first, then the newest, and a loop that waits is no end', async () => {
+    const many = Array.from({ length: 120 }, (_each, at) =>
+      loopRow({ id: `L${at + 1}` as never, title: `Loop ${at + 1}`, state: at === 119 || at === 2 ? 'on' : 'off' }),
+    );
+    const { scene, world: held } = world(many);
+    // The whole first page waits for a yes, but one.
+    for (const { id } of many.slice(0, 100)) if (id !== 'L3') held.waiting.add(id);
+    mounted = await mount(scene(undefined));
+    await see('Loop 120');
+    const rows = [...root().querySelectorAll('.fy-loops button')].map(
+      row => row.querySelector('.fy-item-number')?.textContent,
+    );
+    expect(rows.slice(0, 4)).toEqual(['~L120', '~L3', '~L119', '~L118']);
+    expect(rows).toHaveLength(21);
+    expect(root().textContent).not.toContain('Show more');
+  });
+
+  it('says when there are more than it read, never that there are none, and reads more on a press', async () => {
+    const many = Array.from({ length: 620 }, (_each, at) =>
+      loopRow({ id: `L${at + 1}` as never, title: `Loop ${at + 1}` }),
+    );
+    const { scene, world: held } = world(many);
+    for (const { id } of many.slice(0, 500)) held.waiting.add(id);
+    mounted = await mount(scene(undefined));
+    await see('There are more loops than are shown here.');
+    expect(root().textContent).not.toContain('This machine has no loops yet.');
+    await interact(() => root().querySelector<HTMLButtonElement>('.fy-loops__line button')?.click());
+    await see('Loop 620');
+    expect(root().textContent).not.toContain('Show more');
+  });
+
   it('says that all loops are stopped, when they are', async () => {
     const { scene, world: held } = world();
     held.halted = { at: 1, by: 'owner' };

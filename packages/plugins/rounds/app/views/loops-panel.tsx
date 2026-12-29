@@ -17,15 +17,25 @@ import {
 } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { endpointsClient, type PanelProps, type PluginClient } from '@ferretry/kernel/manifest';
-import { formatLoopRef, type LoopId, LoopIdSchema } from '@ferretry/plugin-loops/contract';
+import {
+  formatLoopRef,
+  type LoopId,
+  LoopIdSchema,
+  type LoopListAnswer,
+  type LoopRow,
+} from '@ferretry/plugin-loops/contract';
 import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { LoopsEndpoints } from '../../contract/index.ts';
-import { loopState } from '../lib/loop-view.ts';
+import { loopOrder, loopState } from '../lib/loop-view.ts';
 import { createLoopPage } from './loop-screen.tsx';
 
 /** The shell's name for this panel, and so the first part of every tab it owns. */
 const PANEL = 'rounds.loops';
 const LIST_EVERY_MS = 30_000;
+/** The most loops the daemon gives in one page. */
+const LIST_PAGE = '100';
+/** The pages one look at the list reads: the daemon gives them oldest first, so the last page is the one that holds the newest loop. */
+const PAGES_AT_ONCE = 5;
 
 interface OpenLoop {
   readonly id: LoopId;
@@ -41,7 +51,29 @@ export const createLoopsPanel = (client: PluginClient) => {
   const LoopPage = createLoopPage(client);
 
   function LoopList({ hidden }: { readonly hidden: boolean }): ReactNode {
-    const list = useRead(call => api.listLoops({ ...call }), [api], { every: hidden ? undefined : LIST_EVERY_MS });
+    const [pages, setPages] = useState(PAGES_AT_ONCE);
+    const list = useRead(
+      async call => {
+        const rows: LoopRow[] = [];
+        let cursor: string | null = null;
+        for (let page = 1; ; page += 1) {
+          const answer: LoopListAnswer = await api.listLoops({
+            query: { limit: LIST_PAGE, ...(cursor === null ? {} : { cursor }) },
+            ...call,
+          });
+          rows.push(...answer.rows);
+          cursor = answer.nextCursor;
+          if (cursor === null || page >= pages)
+            return { rows: loopOrder(rows), halted: answer.halted, more: cursor !== null };
+        }
+      },
+      [api],
+      { every: hidden ? undefined : LIST_EVERY_MS },
+    );
+    const { refresh } = list;
+    useEffect(() => {
+      if (pages > PAGES_AT_ONCE) void refresh();
+    }, [pages, refresh]);
     const { navigate } = useRouter();
     const hrefOf = useScreenHref();
     const open = (loop: LoopId): void => {
@@ -62,8 +94,8 @@ export const createLoopsPanel = (client: PluginClient) => {
           </Button>
         </p>
       );
-    const { rows, halted } = list.value;
-    if (rows.length === 0) return <p className="fy-loops__line">This machine has no loops yet.</p>;
+    const { rows, halted, more } = list.value;
+    if (rows.length === 0 && !more) return <p className="fy-loops__line">This machine has no loops yet.</p>;
     return (
       <>
         {halted === null ? null : <p className="fy-loops__line">All loops are stopped right now.</p>}
@@ -83,6 +115,14 @@ export const createLoopsPanel = (client: PluginClient) => {
             );
           })}
         </ul>
+        {more ? (
+          <p className="fy-loops__line">
+            There are more loops than are shown here.{' '}
+            <Button onClick={() => setPages(now => now + PAGES_AT_ONCE)} size="sm" type="button" variant="quiet">
+              Show more
+            </Button>
+          </p>
+        ) : null}
       </>
     );
   }

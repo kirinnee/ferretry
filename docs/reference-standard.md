@@ -216,7 +216,8 @@ boundary characters as every other kind, so `cd ~/L12` and `a~L12` stay prose.
 - **Machine-wide**, like `&task`: a loop id is minted by one counter on its machine, so no session or daemon travels in the
   envelope. A run is `L12:r7`; it is an id, not a reference form, and is cited as `~L12`.
 - **Proved by Loops** (`packages/plugins/rounds`, which starts off): one read of the loop by its id. Where Loops is off nobody proves it,
-  so the token is plain text.
+  so the token is plain text. A loop that still waits for the person's yes is not there either: its token becomes a link when the text is
+  drawn again after the yes, not at the moment of it.
 - **No picker.** `~` is not in `DIRECT_REFERENCE_SIGILS` yet; the composer offers it when the Loops screens exist.
 - `^A` is an agenda item, **machine-wide** like `&task`: an ask's id is minted by one counter on its machine (`core/asks/contract/v2/ids.ts`), so `^A702` in a sub-ferret's chat names the lead's ask whoever raised it. Never another MACHINE's.
 

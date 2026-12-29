@@ -59,15 +59,28 @@ export const loopClient = (loops: readonly LoopRow[], runs: readonly RunRow[] = 
     failing: undefined as number | undefined,
     reads: [] as string[],
     halted: null as { at: number; by: string } | null,
+    waiting: new Set<string>(),
   };
   const refuse = (status: number): never => {
     throw Object.assign(new Error('refused'), { status });
   };
+  /** A page as the daemon gives it: oldest first, and the loops that wait for the owner's yes are left out of it. */
+  const page = ({ limit = '25', cursor = '0' }: Record<string, string> = {}) => {
+    const from = Number(cursor);
+    const to = from + Number(limit);
+    return {
+      rows: world.loops.slice(from, to).filter(loop => !world.waiting.has(loop.id)),
+      nextCursor: to > world.loops.length ? null : String(to),
+      halted: world.halted,
+    };
+  };
   const client = {
-    call: async (route: string, init?: { readonly params?: Record<string, string> }) => {
+    call: async (
+      route: string,
+      init?: { readonly params?: Record<string, string>; readonly query?: Record<string, string> },
+    ) => {
       const id = init?.params?.loopId ?? '';
-      if (route === 'GET /v1/loops' && world.failing === undefined)
-        return { rows: world.loops, nextCursor: null, halted: world.halted };
+      if (route === 'GET /v1/loops' && world.failing === undefined) return page(init?.query);
       world.reads.push(`${route.split('/').at(-1) === 'runs' ? 'runs' : 'loop'} ${id}`);
       if (world.failing !== undefined) return refuse(world.failing);
       if (route === 'GET /v1/loops/:loopId/runs') return { rows: world.runs, nextCursor: null };

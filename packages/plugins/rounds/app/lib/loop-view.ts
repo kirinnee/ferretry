@@ -27,6 +27,12 @@ const REASON: Record<ReasonClass, string> = {
   error: 'something went wrong',
 };
 
+/** How the list stands: what is on or stopped by itself first, then the newest first. The daemon gives them oldest first. */
+export const loopOrder = <Row extends Pick<LoopRow, 'id' | 'state'>>(rows: readonly Row[]): readonly Row[] => {
+  const calls = ({ state }: Row): number => (state === 'on' || state === 'halted' ? 0 : 1);
+  return [...rows].sort((a, b) => calls(a) - calls(b) || Number(b.id.slice(1)) - Number(a.id.slice(1)));
+};
+
 /** Why a loop stopped by itself; nothing for one that did not. */
 export const haltedWhy = (loop: Pick<LoopRow, 'state' | 'failClass' | 'failStreak'>): string | undefined =>
   loop.state !== 'halted' || loop.failClass === null
