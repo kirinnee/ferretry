@@ -5,6 +5,7 @@ import {
   AnswerInputSchema,
   type AsksApiV2,
   isOwner,
+  isProgramsItem,
 } from '@ferretry/core-asks/contract/v2';
 import type { Task } from '../../contract/index.ts';
 import { isOnNamedTopic, putOnTopicAt } from '../lib/work/threads.ts';
@@ -98,7 +99,8 @@ export class OwnerAnswers {
           }),
       ),
     );
-    const ids = new Set(pages.flatMap(page => page.rows.map(row => row.id)));
+    // A press on the program's own item (the yes to a plan) answers the Board: it is no word to this ferret.
+    const ids = new Set(pages.flatMap(page => page.rows.filter(row => !isProgramsItem(row)).map(row => row.id)));
     const found: string[] = [];
     for (const id of ids) found.push(...(await this.wordsOn(id, task, from)));
     return found;

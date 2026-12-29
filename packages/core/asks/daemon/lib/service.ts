@@ -936,7 +936,9 @@ export class AsksService {
     await this.#act(by, requestId, `owner-${parsed.action}`, parsed.ask, parsed, {
       authorize: row => {
         requireOwner(by, 'an owner action');
-        if (row.about_kind !== 'machine') throw new AskForbiddenError('these actions belong to the machine agenda');
+        // An item is the owner's to put off and to bring back, whoever it is about: the page's Undo comes this way.
+        if (row.about_kind !== 'machine' && row.kind !== 'agenda')
+          throw new AskForbiddenError('these actions belong to the machine agenda');
       },
       decide: async row => {
         if (parsed.action === 'snooze') return this.#decideSnooze(row, parsed.until);

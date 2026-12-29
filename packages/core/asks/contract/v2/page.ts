@@ -64,6 +64,13 @@ export const ferretsOfAsk = (row: Pick<AskRow, 'from' | 'about'>): readonly stri
   ...(row.about.kind === 'ferret' && row.about.ref !== row.from ? [row.about.ref] : []),
 ];
 
+/**
+ * An ITEM a part of the program raised, the yes to a plan say. It is about its ferret, so that ferret's list and chat have it; but it is the owner's, not
+ * the ferret's: it made its own buzz, it stays open when the ferret is stopped or its list is cleared, and what is pressed on it is no word to the ferret.
+ */
+export const isProgramsItem = (row: Pick<AskRow, 'raisedBy' | 'type'>): boolean =>
+  row.raisedBy === 'daemon' && row.type === 'agenda';
+
 const inScope = (row: AskRow, scope: string | undefined): boolean => {
   if (scope === undefined || scope === 'machine') return true;
   if (scope === 'machine-own') return row.about.kind === 'machine' && row.from === undefined;

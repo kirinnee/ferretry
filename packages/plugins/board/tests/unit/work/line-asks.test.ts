@@ -11,6 +11,7 @@ import { boardTask } from '../../support/board.ts';
 const task = boardTask({
   id: 'F12' as never,
   title: 'A very long title of a task that says everything there is to say about the badge',
+  owner: 'f-nova' as never,
 });
 const WHY = [
   { code: 'your-stop', why: 'you stopped its ferret' },
@@ -29,8 +30,10 @@ const words = async (
   const view = withAgendas(new StubAsksV2Store().view('board'));
   const raised: AgendaCreate['agenda'][] = [];
   const asks = new LineAsks({
-    raiseAgenda: async (input, meta) => {
+    raiseAgenda: async (input, meta, whose) => {
       raised.push(input.agenda as AgendaCreate['agenda']);
+      // It stands in the chat of the ferret that stopped; nobody opens the chat of one that is gone.
+      should(whose).equal(stop.code === 'gone' ? undefined : 'f-nova');
       return (await view.raiseAgenda?.(input, meta)) as never;
     },
     find: query => view.find(query),

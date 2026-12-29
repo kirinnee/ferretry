@@ -148,6 +148,7 @@ async function insertObjectOf(
       write: writeAs(placed, id),
       raiser: request.caller,
       ...who,
+      ...(options.about === undefined ? {} : { about: options.about }),
       at,
       ...(options.raiseKey === undefined ? {} : { raiseKey: options.raiseKey }),
     }),
