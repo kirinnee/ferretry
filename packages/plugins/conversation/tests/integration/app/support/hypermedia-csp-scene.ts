@@ -39,7 +39,7 @@ const durianRoot = dirname(
 );
 
 /**
- * How many tests the fixtures (91 when this was measured, 184 now) are dealt into, each `it.concurrent` (a fixture goes to part `index % PARTS`). Measured on a
+ * How many parts the fixtures (91 when this was measured, 184 now) are dealt into, drawn at the same time inside ONE test (a fixture goes to part `index % PARTS`). Measured on a
  * test server (32 cores, load 30-150, file alone, three runs per row): 4 parts 32.6 / 35.1 s, 8 parts 24.7 / 24.3 s (12 parts
  * 22.2 / 27.5 s: no clearer gain than 8). The work per fixture is CPU (opening a page) plus a fixed 250 / 500 ms look that
  * stays as it was, so more parts let one part's wait be another's work.
@@ -375,30 +375,42 @@ export function defineCspSuite(slice: CspSlice): void {
         expect(FIXTURES.length).toBe(HALF_SIZE);
       });
 
-      // The fixtures are split into PARTS tests (every PARTS-th fixture each); a fixture has its own context and page. The tests are
-      // `it.concurrent`, so they overlap and the file takes the time of one part, and a failure names its fixtures. No fixture is dropped:
-      // every fixture is in exactly one part, each is still drawn in its own real Chromium page and judged by the same `expectClean`.
-      for (const part of Array.from({ length: PARTS }, (_, index) => index))
-        it.concurrent(`draws its part ${part + 1} of ${PARTS} of the fixtures with 0 CSP violations, 0 Trusted Types errors, 0 off-origin requests and no live author node`, async () => {
-          const failures: string[] = [];
-          const plain: string[] = [];
-          for (const { name } of FIXTURES.filter((_, index) => index % PARTS === part)) {
-            const visit = await open(`fixture=${encodeURIComponent(name)}`);
-            try {
-              await exercise(visit.page);
-              await expectClean(visit, name);
-              if (await visit.page.evaluate(() => document.querySelector('[data-fy-plain-note]') !== null))
-                plain.push(name);
-            } catch (error) {
-              failures.push(`${name}: ${error instanceof Error ? error.message.slice(0, 400) : String(error)}`);
-            } finally {
-              await visit.close();
+      // The fixtures are split into PARTS parts (every PARTS-th fixture each) that are drawn AT THE SAME TIME inside ONE test. WHY ONE TEST:
+      // the 30-second file gate adds up the seconds of the tests of a file, and eight `it.concurrent` tests that overlap in time were
+      // counted eightfold (8 x 15 s read as 120 s for a file that takes 12 to 18 s). One test shows the seconds the file really takes; the
+      // work, the pages and the checks are the same. A fixture has its own context and page and is judged by the same `expectClean`; no
+      // fixture is dropped (every one is in exactly one part). A part never ends the others: opening a page is inside the try, every
+      // failure is collected with its fixture's name, and the test judges all of them together after every part has finished. The fixtures
+      // really DRAWN are counted at the end, so a part that did nothing is red.
+      it(`draws its fixtures in ${PARTS} parts at the same time with 0 CSP violations, 0 Trusted Types errors, 0 off-origin requests and no live author node`, async () => {
+        const parts = await Promise.all(
+          Array.from({ length: PARTS }, async (_, part) => {
+            const failures: string[] = [];
+            const plain: string[] = [];
+            let drawn = 0;
+            for (const { name } of FIXTURES.filter((_fixture, index) => index % PARTS === part)) {
+              let visit: Visit | undefined;
+              try {
+                visit = await open(`fixture=${encodeURIComponent(name)}`);
+                await exercise(visit.page);
+                await expectClean(visit, name);
+                drawn += 1;
+                if (await visit.page.evaluate(() => document.querySelector('[data-fy-plain-note]') !== null))
+                  plain.push(name);
+              } catch (error) {
+                failures.push(`${name}: ${error instanceof Error ? error.message.slice(0, 400) : String(error)}`);
+              } finally {
+                await visit?.close().catch(() => undefined);
+              }
             }
-          }
-          expect(failures).toEqual([]);
-          // Only a hostile fixture may be over a pre-parse limit: no fixture of the format is shown as plain text.
-          expect(plain.filter(name => !/^hostile\/|\/hostile-/u.test(name))).toEqual([]);
-        }, 300_000);
+            return { failures, plain, drawn };
+          }),
+        );
+        expect(parts.flatMap(part => part.failures)).toEqual([]);
+        expect(parts.reduce((total, part) => total + part.drawn, 0)).toBe(FIXTURES.length);
+        // Only a hostile fixture may be over a pre-parse limit: no fixture of the format is shown as plain text.
+        expect(parts.flatMap(part => part.plain).filter(name => !/^hostile\/|\/hostile-/u.test(name))).toEqual([]);
+      }, 300_000);
     });
 
   if (slice === 'claims') {
