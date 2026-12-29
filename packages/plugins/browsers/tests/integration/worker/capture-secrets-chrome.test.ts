@@ -479,10 +479,26 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     }
   }
 
-  /** The place of the field is not black in the live view. */
+  /** What stands in the field can be read in the live view: dark letters on white, neither painted over nor left out. */
   const seenLive = async (): Promise<void> => {
-    const picture = await livePicture();
-    await expect(blackAt(picture, 'jpeg', 250, 75, false)).rejects.toThrow();
+    const base64 = await livePicture();
+    const ink = await decoder.evaluate(async base64 => {
+      const image = new Image();
+      image.src = `data:image/jpeg;base64,${base64}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Chromium did not provide a canvas decoder');
+      ctx.drawImage(image, 0, 0);
+      const { data } = ctx.getImageData(36, 48, 220, 26);
+      let dark = 0;
+      for (let at = 0; at < data.length; at += 4) if ((data[at] ?? 255) < 120) dark += 1;
+      return dark / (data.length / 4);
+    }, base64);
+    expect(ink).toBeGreaterThan(0.01);
+    expect(ink).toBeLessThan(0.5);
   };
 
   it('screencast: paints fields before the worker delivers frames', async () => {
@@ -739,8 +755,9 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     const url = `${ORIGIN}/?attributes=${encodeURIComponent('autocomplete="billing cc-number"')}&place=main&case=card`;
     pageId = (await client.newPage({ url, incognito: true })).actedPageId;
     await expect(blackAt((await client.screenshot(pageId)).screenshotBase64)).rejects.toThrow();
-    const digits = '4111111111111111';
-    const typed = '4111 1111 1111 1111';
+    // The field says what it is for, so a number that is none (its last figure is wrong) is hidden all the same.
+    const digits = '4111111111111112';
+    const typed = '4111 1111 1111 1112';
     await client.type(pageId, FIELD, typed);
     const read = await client.read(pageId, { mode: 'snapshot' });
     const sent = await client.evaluate(pageId, {
@@ -756,7 +773,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     await seenLive();
     await client.evaluate(pageId, {
       source:
-        '() => { const field = document.createElement("input"); field.type = "password"; field.style = "position:fixed;left:0;bottom:0"; document.body.append(field); }',
+        '() => { const field = document.createElement("input"); field.type = "password"; field.style = "position:fixed;left:0;top:auto;bottom:0"; document.body.append(field); }',
     });
     await seenLive();
     await blackAt((await client.screenshot(pageId)).screenshotBase64);

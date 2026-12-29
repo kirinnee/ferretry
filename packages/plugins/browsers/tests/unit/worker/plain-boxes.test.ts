@@ -142,6 +142,18 @@ describe('what a page calls a box', () => {
     expect([label(7), label(8)]).toEqual(['Aria 000 T First Hint', '']);
   });
 
+  it('is not what a label for nothing says', () => {
+    const loose = page(
+      ['BODY', -1],
+      ['LABEL', 0, { for: '' }],
+      ['#text', 1, {}, 'Security code'],
+      ['INPUT', 0],
+      ['INPUT', 0, { id: '' }],
+    );
+    const label = pageLabels(loose);
+    expect([label(3), label(4)]).toEqual(['', '']);
+  });
+
   it('is gathered in one walk, however many boxes there are and however deep the page is', () => {
     const rows = Array.from({ length: 300 }, (_, row) => row * 3 + 1);
     const table = page(

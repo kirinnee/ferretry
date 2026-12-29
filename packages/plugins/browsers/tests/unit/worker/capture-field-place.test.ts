@@ -164,13 +164,14 @@ describe('a field of a page', () => {
 
 describe('a card field', () => {
   const CARD = { document: 'A', type: 'text', autocomplete: 'billing CC-Number' } as const;
-  const NUMBER_TYPED = '4111 1111 1111 1111';
+  /** None by its last figure: the field says what it is for. */
+  const NUMBER_TYPED = '4111 1111 1111 1112';
 
   it('is covered and masked while it is filled, however the number is written, and shown while it is empty', async () => {
     const t = tab();
     expect(await t.hides({ ...CARD, value: '' })).toEqual([]);
     expect(await t.hides({ ...CARD, value: NUMBER_TYPED })).toEqual([NUMBER]);
-    expect(t.values.text(`${NUMBER_TYPED} 4111111111111111 1111`)).toBe('[redacted] [redacted] 1111');
+    expect(t.values.text(`${NUMBER_TYPED} 4111111111111112 1111`)).toBe('[redacted] [redacted] 1111');
     // Also when it says it is something else by then.
     expect(await t.hides({ ...CARD, autocomplete: 'off', value: NUMBER_TYPED })).toEqual([NUMBER]);
   });

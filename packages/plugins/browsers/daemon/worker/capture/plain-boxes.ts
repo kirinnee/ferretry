@@ -126,7 +126,8 @@ export function pageLabels(page: PageElements): (box: number) => string {
       words.set(at, []);
       if (above !== undefined) outer.set(at, above);
       const target = isLabel ? attributes.get('for') : undefined;
-      if (target !== undefined) byFor.set(target, at);
+      // An empty one names no box, else every box without an id would have this label.
+      if (target) byFor.set(target, at);
       if (id !== undefined) byId.set(id, at);
       nearest.push(at);
     } else nearest.push(above);
