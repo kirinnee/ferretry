@@ -26,6 +26,7 @@ import {
 import type { AccountPorts } from './account-ports.ts';
 import {
   renderAccountHint,
+  renderSignInWays,
   renderAccountLine,
   renderAccountList,
   renderDefaults,
