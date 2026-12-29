@@ -150,8 +150,11 @@ Voice › **Voice mode** installs, shows the state, removes (it asks first, as t
   ([Who is ended first](../ferret-limits.md#who-is-ended-first); the daemon's unit says `OOMPolicy=continue`, else systemd would stop the daemon with it), the
   engines say so in a sentence, and the next use starts a new host. The daemon holds **no model**: a WebAssembly load tells the worker each file's path and pin, and
   the worker reads and hashes it itself; an install streams each download to the bulk lane in 64 KiB chunks (a window of 32 unanswered
-  chunks), so the daemon's memory does not move for a 700 MB file (measured: below). One exception, declared: Google's library is taken
-  out of its wheel in the daemon's memory at Install (a 40 MB download, a library of up to 128 MB), once.
+  chunks). **A chunk's memory is given back as soon as the host has answered every part of it**, not when the garbage collector comes: the
+  collector waits the longer the more a program holds, so a daemon that held 530 MiB grew by 354 MiB during a 600 MiB download and kept that for
+  many seconds after its last byte; given back at once it grows by about 40 (`tests/realworld/download-memory/measure.ts`, by hand). A chunk that
+  shares its buffer with another one, or that was not answered, is left to the collector. Google's library goes the same way: it is unpacked out of
+  its wheel while the wheel arrives, and gets its name only when both the wheel and the library are their pins.
 - **Measured (V-1, a loaded 32-core box, `tests/perf/daemon/voice-host-bulk.test.ts`).** While the real host hashes a 700 MB file and writes a 256 MB download, this
   process's loop lag **max is 14–45 ms** and its **longest blocked tick 20–50 ms** (the gate is the max and the longest tick, not p99, because
   one long stall is a single sample that p99 hides), its RSS moves **−2…+41 MB**, and a real-time call on another engine of the same host is

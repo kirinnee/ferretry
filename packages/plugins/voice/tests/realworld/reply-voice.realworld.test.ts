@@ -4,7 +4,7 @@ import { turnsOver } from '../support/daemon/turns.ts';
 import { nativeHost, putOnDisk, verifyOnDisk } from './disk-files.ts';
 import type { EngineFile } from '../../daemon/lib/engine/catalog.ts';
 import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, stat, unlink } from 'node:fs/promises';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
@@ -62,10 +62,6 @@ class DiskFiles implements EnginePathsPort {
   }
   async put(file: EngineFile, chunks: AsyncIterable<Uint8Array>) {
     await putOnDisk(this.dir, file, chunks);
-  }
-  async write(file: { role: string }, bytes: Uint8Array) {
-    await mkdir(this.dir, { recursive: true });
-    await writeFile(this.pathOf(file), bytes);
   }
   async remove(file: { role: string }) {
     await unlink(this.pathOf(file)).catch(() => undefined);

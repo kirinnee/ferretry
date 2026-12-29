@@ -52,9 +52,6 @@ class Files implements EnginePathsPort {
     if (this.sizeError !== undefined) throw this.sizeError;
     return this.held.get(file.role)?.byteLength;
   }
-  async write(file: { role: string }, bytes: Uint8Array) {
-    this.held.set(file.role, bytes);
-  }
   async verify(wanted: readonly EngineFile[]) {
     return verifyHeld(this.held, wanted);
   }
