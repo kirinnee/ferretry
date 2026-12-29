@@ -133,6 +133,8 @@ export interface AskNeedProps {
   readonly after?: string | undefined;
   /** It deletes, costs money or goes public (`saysHeavy`): what follows the answer is not read past. */
   readonly heavy?: boolean;
+  /** A press ALLOWS something (a permission, a Request's yes): what follows it is read before the button too. */
+  readonly allows?: boolean;
   /** The "What I need from you" heading (for a screen reader): false where the item page draws that heading itself (it is said once). */
   readonly titled?: boolean;
   /** A risky yes: the option `key` counts only with `text` typed in full, in a field right above its button. */
@@ -206,6 +208,7 @@ export function AskNeed({
   owned,
   after,
   heavy = false,
+  allows = false,
   confirm,
   note,
   titled = true,
@@ -356,6 +359,9 @@ export function AskNeed({
         ) : null}
       </>
     );
+  /** What follows the answer. Buttons that stand in the item (a word to type, a permission, four choices) come AFTER it when it warns: nobody presses before reading it. */
+  const follows = after === undefined ? null : <AfterPart heavy={heavy} words={after} />;
+  const warns = !asWords && (heavy || allows);
   /** The answers, under the last top card, in the whole width. */
   if (part === 'answers')
     return (
@@ -367,10 +373,11 @@ export function AskNeed({
         id={answersId}
       >
         {know}
+        {warns ? follows : null}
         {children}
         {does}
         {answersBody}
-        {after === undefined ? null : <AfterPart heavy={heavy} words={after} />}
+        {warns ? null : follows}
       </section>
     );
   return (
