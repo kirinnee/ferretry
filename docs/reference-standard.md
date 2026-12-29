@@ -89,7 +89,7 @@ alone says what such a link stands for (`ReferenceSurface.pageLink`): it opens t
 | `&ID`                           | A task                  | `&F12`, `&B7`, `&I3`, `&C1`    | Case-insensitive prefix, up to 9 digits; machine-wide                                                                                                        |
 | `^AN`                           | An agenda item          | `^A3`                          | Always `A` + a positive number; machine-wide (an ask's id is unique on its machine)                                                                          |
 | `#TN`                           | A topic                 | `#T12`                         | Always `T` + a positive number; machine-wide; the number is the one it is kept under (`#T12` is `A12`)                                                       |
-| `~LN`                           | A loop                  | `~L12`                         | Always `L` + a positive number; machine-wide; inert until Loops proves it                                                                                    |
+| `~LN`                           | A loop                  | `~L12`                         | Always `L` + a positive number; machine-wide; plain text where Loops is off                                                                                  |
 | `+handle`                       | A project               | `+ferretry`                    | Lower-case `a-z0-9-`, starts with a letter, ≤64; case-insensitive to read, lower-case when written; machine-wide; a renamed project's old handle still reads |
 | `/name` or `$name`              | A skill                 | `/summary`, `$summary`         | **Lowercase only**; both sigils mean the same skill                                                                                                          |
 | `%terminal:<key>`               | A live terminal         | `%terminal:dev`                | The terminal's name, or the daemon's id; session-scoped                                                                                                      |
@@ -215,9 +215,8 @@ boundary characters as every other kind, so `cd ~/L12` and `a~L12` stay prose.
 
 - **Machine-wide**, like `&task`: a loop id is minted by one counter on its machine, so no session or daemon travels in the
   envelope. A run is `L12:r7`; it is an id, not a reference form, and is cited as `~L12`.
-- **Inert until proved.** The grammar parses `~L12` and gives it an envelope, identity and title, but `ReferenceResolvers.loop`
-  is supplied by nobody until the Loops plugin lands, so every surface renders the token as plain text. A proved loop has no
-  opener yet either (§8 step 4): the Loops screens add `onLoopOpen`.
+- **Proved by Loops** (`packages/plugins/rounds`, which starts off): one read of the loop by its id. Where Loops is off nobody proves it,
+  so the token is plain text.
 - **No picker.** `~` is not in `DIRECT_REFERENCE_SIGILS` yet; the composer offers it when the Loops screens exist.
 - `^A` is an agenda item, **machine-wide** like `&task`: an ask's id is minted by one counter on its machine (`core/asks/contract/v2/ids.ts`), so `^A702` in a sub-ferret's chat names the lead's ask whoever raised it. Never another MACHINE's.
 
@@ -288,7 +287,7 @@ What a press opens:
 | `&task`      | That task as a tab beside the chat; on a phone, or with no chat on screen, its own page (`/d/<daemon>/task/<id>`) |
 | `^attention` | That item's own page under a ferret's conversation, whatever its state (`/d/<daemon>/agenda/<ferret>/<ask>`)      |
 | `#topic`     | That topic in the Topics tab beside the chat; with no such chat, the chat of its own ferret with that topic open  |
-| `~loop`      | Nothing yet: a proved loop has no opener until the Loops screens add one                                          |
+| `~loop`      | That loop as a tab beside the chat; on a phone, or with no chat on screen, its own page (`/d/<daemon>/loop/<id>`) |
 | `%pull:`     | That pull request in a tab beside the chat, at the file and lines it names; with no such chat, its whole page     |
 | `+project`   | That project's page **on the machine it was proved on** (`/d/<daemon>/projects/<id>`), archived or not            |
 | `/skill`     | The Skills tab of this ferret's workspace (the catalog is read again first; a skill that went away opens nothing) |
@@ -448,7 +447,7 @@ What "proved" means per kind:
 | `file`       | The session filesystem answers with a canonical, readable path                                                                                                                                                                                            |
 | `task`       | Any task on this machine's board, whatever its project, or the old id of one of this session's imported tasks (see below)                                                                                                                                 |
 | `attention`  | The ask exists on THIS machine and the caller may read it (one read of that ask by id), open or resolved, whoever raised it                                                                                                                               |
-| `loop`       | The Loops plugin knows the id (no resolver exists yet, so a `~L` token stays prose)                                                                                                                                                                       |
+| `loop`       | The loop exists on THIS machine (one read of that loop by id); where Loops is off a `~L` token stays prose                                                                                                                                                |
 | `project`    | The handle (or an old one) is in **this machine's** project list, read once per machine and shared by every surface; archived links and says so; a deleted or unknown handle stays text; a device that may not read projects learns nothing and sees text |
 | `skill`      | The name is in THIS ferret's own skills catalog (never another ferret's)                                                                                                                                                                                  |
 | `surface`    | THIS ferret's terminal listing (Terminals) or browser status (Browsers) holds that shell or page right now; a settled list that lacks it proves it gone                                                                                                   |

@@ -1,0 +1,79 @@
+/** The words of a loop's page: every state, trigger and end of a run is said in words a person reads. */
+import { describe, expect, it } from 'bun:test';
+import { haltedWhy, loopState, loopTrigger, runTone, runWords } from '../../../../rounds/app/lib/loop-view.ts';
+import { LOOP_STATES, REASON_CLASSES, RUN_OUTCOMES, RUN_STATES } from '../../../contract/index.ts';
+
+const how = (state: (typeof RUN_STATES)[number], outcome: (typeof RUN_OUTCOMES)[number] | null = null) => ({
+  state,
+  outcome,
+  reasonClass: null,
+});
+
+describe('the words of a loop', () => {
+  it('says each state in its own word', () => {
+    expect(LOOP_STATES.map(state => loopState(state).word)).toEqual([
+      'Off',
+      'On',
+      'Paused',
+      'Stopped by itself',
+      'Done',
+    ]);
+  });
+
+  it('says why it stopped by itself, and only then', () => {
+    expect(haltedWhy({ state: 'halted', failClass: 'timeout', failStreak: 3 })).toBe(
+      'The last 3 runs failed: it took too long.',
+    );
+    expect(haltedWhy({ state: 'halted', failClass: 'budget', failStreak: 1 })).toBe(
+      'The last run failed: the budget was used up.',
+    );
+    expect(haltedWhy({ state: 'halted', failClass: null, failStreak: 0 })).toBeUndefined();
+    expect(haltedWhy({ state: 'on', failClass: 'timeout', failStreak: 1 })).toBeUndefined();
+  });
+
+  it('says when it runs', () => {
+    expect(loopTrigger({ on: { every: '0 9 * * *' }, tz: 'America/Los_Angeles' })).toBe(
+      'By the clock (0 9 * * *, America/Los_Angeles)',
+    );
+    expect(loopTrigger({ on: { every: '0 9 * * *' } })).toBe('By the clock (0 9 * * *)');
+    expect(loopTrigger({ on: { event: 'pr.opened' } as never })).toBe('When pr.opened happens');
+    expect(loopTrigger({ on: { after: '30m' } as never })).toBe('30m after the run before');
+    expect(loopTrigger({ on: { manual: true } as never })).toBe('When somebody starts it');
+  });
+});
+
+describe('the words of a run', () => {
+  it('says how it stands or ended', () => {
+    expect(RUN_STATES.filter(state => state !== 'done').map(state => runWords(how(state)))).toEqual([
+      'Waiting',
+      'Starting',
+      'Running',
+      'Failed',
+      'Skipped',
+      'Stopped',
+    ]);
+    expect(RUN_OUTCOMES.map(outcome => runWords(how('done', outcome)))).toEqual([
+      'Changed something',
+      'Nothing to do',
+      'Blocked',
+      'Needs you',
+      'Reached the goal',
+      'No report',
+    ]);
+    expect(runWords(how('done'))).toBe('Finished');
+  });
+
+  it('adds the reason, one of its own for each', () => {
+    const said = REASON_CLASSES.map(reasonClass => runWords({ state: 'failed', outcome: null, reasonClass }));
+    expect(new Set(said).size).toBe(REASON_CLASSES.length);
+    expect(said[0]).toBe('Failed: it took too long');
+  });
+
+  it('colours a failure, a wait and a good end apart, and leaves the rest without a colour', () => {
+    expect(runTone(how('failed'))).toBe('err');
+    expect(runTone(how('done', 'blocked'))).toBe('warn');
+    expect(runTone(how('done', 'needs-owner'))).toBe('warn');
+    expect(runTone(how('done', 'changed'))).toBe('ok');
+    expect(runTone(how('running'))).toBeUndefined();
+  });
+});
