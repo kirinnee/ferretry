@@ -36,6 +36,9 @@ import {
   type InputShot,
   type InputTarget,
   type InputTargetFacts,
+  fieldPlaces,
+  placeWarnings,
+  goalWords,
   strongestSensitivity,
   pageHostOf,
 } from '../../../contract/index.ts';
@@ -513,7 +516,7 @@ export class InputRequestService {
         .raise(sessionId, {
           requestId,
           title,
-          ask: copy === undefined ? askOf(shown, fields) : pasteAskOf(copy, shown),
+          ask: copy === undefined ? askOf(shown, fields) : pasteAskOf(copy, shown, fields),
           prompt: raise.prompt,
           blocking: raise.blocking ?? sensitivity === 'secret',
           expiresAt,
@@ -546,7 +549,7 @@ export class InputRequestService {
         ...(raise.chain === undefined ? {} : { chain: raise.chain }),
         ...(step === undefined ? {} : { step }),
         observed: shown,
-        risk: pasteRisk(worstRisk(fields.map(field => field.risk)), copy),
+        ...risksOf(shown, fields, copy),
         observedDigest: digestFacts(seen.facts),
         ...(shot === undefined ? {} : { pictured: true as const }),
         state: 'pending',
@@ -1560,7 +1563,7 @@ export class InputRequestService {
         })
         .finally(() => this.raising.delete(id));
       if (!card.ok) return await tell(cannot, 'rejected');
-      const { outcome: _outcome, ...rest } = request;
+      const { outcome: _outcome, risks: _risks, ...rest } = request;
       const matchKey = this.matchKeyOf(seen);
       const fresh: Held = {
         request: {
@@ -1573,7 +1576,7 @@ export class InputRequestService {
           fields,
           sensitivity: strongestSensitivity(fields),
           observed: shown,
-          risk: worstRisk(fields.map(field => field.risk)),
+          ...risksOf(shown, fields),
           observedDigest: digestFacts(seen.facts),
           ...(shot === undefined ? {} : { pictured: true as const }),
         },
@@ -2767,15 +2770,17 @@ export class InputRequestService {
     else held.shot = shot;
     const copy =
       request.source === undefined ? undefined : this.deps.sealed?.describe(request.sessionId, request.source.name);
-    const { pictured: _pictured, ...rest } = request;
+    const { pictured: _pictured, risks: _risks, ...rest } = request;
     held.request = {
       ...rest,
       state: 'pending',
       fields,
       sensitivity: strongestSensitivity(fields),
       observed: await this.project(request.sessionId, seen.facts),
-      risk: pasteRisk(worstRisk(fields.map(field => field.risk)), copy),
-      risks: [...flags, ...classified.flatMap(field => (field.risk === undefined ? [] : [field.risk]))],
+      ...risksOf(seen.facts, fields, copy, [
+        ...flags,
+        ...classified.flatMap(field => (field.risk === undefined ? [] : [field.risk])),
+      ]),
       observedDigest: digestFacts(seen.facts),
       ...(shot === undefined ? {} : { pictured: true as const }),
     };
@@ -3425,7 +3430,8 @@ const PAGE_PRIVATE_FLAG = 'This value will show on the page, and the ferret can 
 /**
  * A page field's flag, worst first: the field the agent named is missing or hidden, covered or off screen, the page is not secure (http
  * crosses the network in the clear), the field sits in a frame from another site, or a secret is going into a
- * field that is not a password field (it will show on the page). Fixed sentences only, like the terminal's.
+ * field that is not a password field (it will show on the page). Fixed sentences only, like the terminal's; the one of a
+ * frame names the two hosts the browser reported, and the card says it whichever of these comes first ({@link risksOf}).
  */
 function pageRiskOf(
   field: Pick<InputRequestField, 'id' | 'sensitivity'>,
@@ -3446,8 +3452,8 @@ function pageRiskOf(
     };
   if (!facts.secure)
     return { level: 'amber', reason: 'The page is not https, so the value crosses the network unencrypted.' };
-  if (found.frameOrigin !== facts.origin)
-    return { level: 'amber', reason: 'This field is inside a frame from another site, not the page itself.' };
+  const elsewhere = placeWarnings(facts, [field.id])[0];
+  if (elsewhere !== undefined) return elsewhere;
   if (field.sensitivity === 'private') return { level: 'amber', reason: PAGE_PRIVATE_FLAG };
   // Where a code lands still counts (the checks above): a code typed into the wrong place is the one way to abuse it.
   // A page the ferret steered is one its own script could read, so the card promises nothing there.
@@ -3521,7 +3527,13 @@ function askOf(facts: InputTargetFacts, fields: readonly InputRequestField[]): s
     ? CODE_UNPROVED_ASK
     : INPUT_CODE_HIDDEN_NOTICE;
   const it = fields.length === 1 ? 'it' : 'them';
-  const where = facts.kind === 'terminal' ? 'Type it into the terminal' : `Type ${it} into the page`;
+  const places = facts.kind === 'page' ? fieldPlaces(facts, idsOf(fields)) : [];
+  const where =
+    facts.kind === 'terminal'
+      ? 'Type it into the terminal'
+      : places.every(place => place.inside === undefined)
+        ? `Type ${it} into the page`
+        : `Type ${it} into ${goalWords(places)}`;
   if (fields.some(field => field.sensitivity === 'plain')) return `${where}. ${PLAIN_FLAG}`;
   return fields.some(field => field.sensitivity === 'code') ? `${where}. ${codeAsk}` : where;
 }
@@ -3546,7 +3558,7 @@ function scopeWords(facts: Extract<InputTargetFacts, { readonly kind: 'secret' }
 }
 
 /** A paste's ask: what is pasted and where it came from, in the daemon's words. There is nothing to type. */
-function pasteAskOf(copy: CopyMeta, facts: InputTargetFacts): string {
+function pasteAskOf(copy: CopyMeta, facts: InputTargetFacts, fields: readonly InputRequestField[]): string {
   if (facts.kind === 'secrets') return '';
   const from = copy.from.origin ?? copy.from.path ?? copy.from.program ?? copy.from.kind;
   const into =
@@ -3554,7 +3566,7 @@ function pasteAskOf(copy: CopyMeta, facts: InputTargetFacts): string {
       ? 'the terminal'
       : facts.kind === 'secret'
         ? `the secret ${facts.name}${scopeWords(facts)}${facts.exists ? ', replacing its value' : ''}`
-        : `a field on ${hostOf(facts.origin)}`;
+        : goalWords(fieldPlaces(facts, idsOf(fields)));
   return `Paste the secure copy ${copy.name} into ${into}. It is ${copy.handle}, ${String(copy.length)} characters, from ${from}. You type nothing.`;
 }
 
@@ -3604,6 +3616,32 @@ function ruleMayPaste(copy: CopyMeta, facts: InputTargetFacts, fields: readonly 
   if (facts.kind === 'page')
     return facts.challenge === undefined && fields.every(field => pageRiskOf(field, facts).level === 'green');
   return true;
+}
+
+const idsOf = (fields: readonly InputRequestField[]): readonly string[] => fields.map(field => field.id);
+
+/**
+ * What a card warns of: the strongest flag of its fields, and beside it all that must be said whatever that one is. A field
+ * in a frame of another site is always said, also when it is covered, when the page is not https or when the value is not
+ * secret: each of those alone would hide whose field it is.
+ */
+function risksOf(
+  facts: InputTargetFacts,
+  fields: readonly InputRequestField[],
+  copy?: CopyMeta,
+  others: readonly InputRisk[] = [],
+): Pick<InputRequest, 'risk' | 'risks'> {
+  const worst = worstRisk(fields.map(field => field.risk));
+  const elsewhere = facts.kind === 'page' ? placeWarnings(facts, idsOf(fields)) : [];
+  // Two hosts fill a sentence: what is known of the copy is then a line of its own, not the end of this one.
+  const isElsewhere = elsewhere.some(each => each.reason === worst?.reason);
+  const risk = isElsewhere ? worst : pasteRisk(worst, copy);
+  const ofCopy = isElsewhere ? pasteRisk(undefined, copy) : undefined;
+  const beside = [...others, ...elsewhere, ...(ofCopy === undefined ? [] : [ofCopy])];
+  const risks = beside.filter(
+    (each, at) => each.reason !== risk?.reason && beside.findIndex(other => other.reason === each.reason) === at,
+  );
+  return { ...(risk === undefined ? {} : { risk }), ...(risks.length === 0 ? {} : { risks }) };
 }
 
 /** A target that does not show what is typed: a terminal with echo off, or a page whose fields are all password fields. */
