@@ -1,6 +1,14 @@
-import { HUNG_ACTS_READ, type AnswerInput, type AskId, type HungAct, hungThingOf } from '../../../contract/v2/index.ts';
+import {
+  HUNG_ACTS_READ,
+  type AnswerInput,
+  type AskId,
+  type HungAct,
+  hungThingOf,
+  requestSaid,
+  type ShownRequest,
+} from '../../../contract/v2/index.ts';
 import { idText } from '../store/rows.ts';
-import type { HeldDb } from './statements.ts';
+import type { HeldDb, ShownDb } from './statements.ts';
 
 /** What each yes and no is called where it is pressed. Everything else that was said is `other`: the ferret goes on with it. */
 const YES: ReadonlySet<string> = new Set(['approve']);
@@ -30,6 +38,34 @@ function actOf(row: HeldDb): HungAct | undefined {
       at: (row.closed_at ?? '') as never,
       ...(answer === undefined || row.answered_by === null ? {} : { by: row.answered_by }),
     },
+  };
+}
+
+/** The Requests an item shows: numbers and how they stand, so a reader of the item learns no word of one it may not read. */
+export function shownRead(shown: readonly ShownDb[]): { readonly requests?: readonly ShownRequest[] } {
+  if (shown.length === 0) return {};
+  return {
+    requests: shown.map((row): ShownRequest => {
+      if (row.state === 'open') return { id: idText(row.id), state: 'open' };
+      const answer = row.answer_json === null ? undefined : (JSON.parse(row.answer_json) as AnswerInput);
+      return {
+        id: idText(row.id),
+        state: 'ended',
+        ended: {
+          said: requestSaid({
+            raiser: row.raiser,
+            raiseKey: row.raise_key,
+            closeReason: row.close_reason,
+            yes: row.yes === null ? undefined : (JSON.parse(row.yes) as readonly string[]),
+            answer: answer as
+              | { readonly effect?: string; readonly choice?: string; readonly text?: string }
+              | undefined,
+          }),
+          at: (row.closed_at ?? '') as never,
+          ...(answer === undefined || row.answered_by === null ? {} : { by: row.answered_by }),
+        },
+      };
+    }),
   };
 }
 

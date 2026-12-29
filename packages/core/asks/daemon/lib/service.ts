@@ -92,6 +92,7 @@ import { patchedWords, readDocument } from './document.ts';
 import { decidedLine, finishedOf, finishedWords } from './finished.ts';
 import {
   planHeldOpen,
+  planOpenActs,
   planRests,
   planSpentOffers,
   planStray,
@@ -1906,7 +1907,7 @@ export class AsksService {
     if (row.kind !== 'agenda' || answer.effect === 'reject' || answer.effect === 'dismiss') return;
     if (row.raised_by === 'agent') {
       if (answer.effect !== 'done' || answer.text !== undefined) return;
-      if ((await this.#deps.store.rows(planHeldOpen(row.id))).length > 0)
+      if (((await this.#deps.store.one<{ n: number }>(planOpenActs(row.id)))?.n ?? 0) > 0)
         throw new AskRefusedError(PRESS_FIRST, 'acts_wait');
     } else if ((await this.#deps.store.one(planRests(row.id))) !== undefined)
       throw new AskRefusedError(WORDS_FIRST, 'act_rests');

@@ -12,10 +12,20 @@
  */
 import { type ReactNode, useEffect, useRef, useSyncExternalStore } from 'react';
 
+/** Where a card is drawn: the Requests window, the chat of the ferret that asks, an item of the agenda, a list. */
+export type RequestSurface = 'window' | 'chat' | 'item' | 'list';
+
 /** What a card hands its own drawing: it is finished (sent, refused or cancelled), or wants the list read again. */
 export interface RequestCardHooks {
   readonly onDone: () => void;
   readonly onRefresh: () => void;
+  /**
+   * Puts the WHOLE batch off as the window's own "Later" does, so a card that sends the person to a page (Open) leaves that page in
+   * sight: the window goes, the bar keeps the line of what still waits, and nothing is answered. Only the window gives it.
+   */
+  readonly later?: () => void;
+  /** Where it is drawn now; absent: the window. Every place draws the same card, so a kind asks this only for what cannot fit there. */
+  readonly surface?: RequestSurface;
 }
 
 /** One waiting card, as the host orders and shows it. */
@@ -24,6 +34,14 @@ export interface RequestCard {
   readonly key: string;
   /** The ask (agenda item) this card was raised as, `A3`: the id a notification tap names. */
   readonly ask?: string;
+  /** The ferret that asks (its session id): its chat draws the card at the place where it asked. Absent: no ferret asks. */
+  readonly from?: string;
+  /**
+   * The card holds no field to type in and shows no value, no password and no code, so it may be drawn WHOLE outside the window too: in a chat,
+   * on an item, in a list. A kind must SAY so: left out, every place but the window draws only "Open the request", so a new kind can never show a
+   * code in a chat because somebody forgot a line.
+   */
+  readonly anywhere?: true;
   /**
    * Whether the card still waits for an answer. A card past it (sent, delivering, refused) stays on screen while it is the
    * one shown, so it can say what happened, but is never offered next.
@@ -128,6 +146,41 @@ export function useRequestCardAsks(daemon: string): ReadonlySet<string> {
     },
     () => carded.get(daemon) ?? NO_ASKS,
     () => NO_ASKS,
+  );
+}
+
+// ─── the one list every place draws from ─────────────────────────────────────────────────────────────────────────
+
+/** What the Requests window has read on one machine, handed to every other place that draws a card: one reader, one list. */
+export interface RequestFeed {
+  /** Every card the kinds list, also one that is drawn on a page right now. */
+  readonly cards: readonly RequestCard[];
+  /** Kinds that have not answered yet, and kinds that could not be read: while there is one, a card that is not here may still wait. */
+  readonly reading: number;
+  readonly failed: number;
+  /** Reads every kind again. */
+  readonly read: () => void;
+}
+
+const feeds = new Map<string, RequestFeed>();
+const feedListeners = new Set<() => void>();
+
+/** For the Requests window only, which reads every kind anyway. `undefined` when it goes. */
+export function publishRequestFeed(daemon: string, feed: RequestFeed | undefined): void {
+  if (feed === undefined) feeds.delete(daemon);
+  else feeds.set(daemon, feed);
+  for (const listener of [...feedListeners]) listener();
+}
+
+/** The cards of `daemon`, as the window read them; `undefined` until it has mounted. */
+export function useRequestFeed(daemon: string): RequestFeed | undefined {
+  return useSyncExternalStore(
+    listener => {
+      feedListeners.add(listener);
+      return () => feedListeners.delete(listener);
+    },
+    () => feeds.get(daemon),
+    () => undefined,
   );
 }
 
