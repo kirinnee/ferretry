@@ -27,7 +27,14 @@ import {
   SysfsDiskScheduler,
   unmeasuredHostFacts,
 } from './adapters/cgroups/index.ts';
-import { hostNamedEnvironment, hostPid, hostPlatform, hostUid, raiseEndNumber } from './adapters/host/fs.ts';
+import {
+  hostNamedEnvironment,
+  hostPid,
+  hostPlatform,
+  hostRuntimeDirectory,
+  hostUid,
+  raiseEndNumber,
+} from './adapters/host/fs.ts';
 import { TmuxPaneObserver } from './adapters/session/attach/index.ts';
 import {
   HarnessProcessProvenance,
@@ -317,10 +324,7 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       })
       .catch(() => undefined);
     const reaper = new SliceReaper({
-      slices: new HostLeftoverSlices(
-        host,
-        hostNamedEnvironment(['XDG_RUNTIME_DIR']).XDG_RUNTIME_DIR ?? `/run/user/${hostUid}`,
-      ),
+      slices: new HostLeftoverSlices(host, hostRuntimeDirectory()),
       commands,
       ended: async () =>
         new Set((await deps.ferrets.list()).filter(ferret => ferret.state === 'stopped').map(ferret => ferret.id)),

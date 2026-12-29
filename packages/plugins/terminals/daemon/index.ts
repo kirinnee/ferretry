@@ -58,7 +58,16 @@ import {
 import manifest, { HeldPipeFolders, JobAttachments, JobFiles } from '../manifest.ts';
 import { WorktreeGuard } from './lib/terminal/worktree-guard.ts';
 import { maskedInk, maskedText } from './lib/terminal/redacted-capture.ts';
-import { hostPlatform, hostUserId, readText, realpath, signalProcess, stat } from './adapters/host/fs.ts';
+import {
+  hostPlatform,
+  hostRuntimeDirectory,
+  hostUserId,
+  readText,
+  realpath,
+  signalProcess,
+  stat,
+} from './adapters/host/fs.ts';
+import { KEPT_TOOLS_EVERY_MS, KeptTools } from './adapters/terminal/kept-tools.ts';
 import { ExecutableCodePrograms } from './adapters/system/executable-code-programs.ts';
 import { KernelProgramProof } from './adapters/system/kernel-program-proof.ts';
 import {
@@ -963,6 +972,14 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     },
   });
 
+  // What a project's own tools left in memory goes with its ferret (docs/project-tools.md).
+  const keptTools = new KeptTools(hostRuntimeDirectory, async ferret => await ferrets.get(ferret as FerretId));
+  kernel.jobs.add({
+    id: 'terminals-kept-tools',
+    schedule: { every: milliseconds(KEPT_TOOLS_EVERY_MS) },
+    run: async () => await keptTools.sweep(),
+  });
+
   // ─── the tmux release ─────────────────────────────────────────────────────────────────────────────────────────────
   // Read-only questions on a one-shot client: `tmux -V` and `display-message` on this daemon's own socket, asked fresh
   // for each doctor report as today's doctor did, each child killed at its bound. Neither starts a server.
@@ -1134,6 +1151,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       // A ferret that stopped or went away: its pane leaves terminals.json, its ring is compacted or (gone) dropped (CORE-1c).
       'ferrets.changed': async (change: { readonly ferret: string; readonly state?: string; readonly gone?: true }) => {
         if (change.gone === true || change.state === 'stopped') callMeter?.ended(change.ferret, change.gone === true);
+        await keptTools.changed(change);
         try {
           await endedFerretOf(panes, async ferret => await ferrets.get(ferret as FerretId))(change);
         } catch (error) {

@@ -16,7 +16,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { OWN_KILL_ENV } from '@ferretry/core-ferrets/contract';
+import { KEPT_TOOLS_FILE, KEPT_TOOLS_PREFIX, OWN_KILL_ENV } from '@ferretry/core-ferrets/contract';
 import { isConnectionVariableName } from '@ferretry/std';
 import { TOKEN_LAUNCH_SETTINGS_ENV } from '../../../daemon/lib/harness/launch.ts';
 import {
@@ -508,9 +508,11 @@ for (const shell of shells)
         const lantern = project(w, 'lantern', 'export LAMP=lit-by-hand');
         run(w, 'true', lantern);
         expect(allText(w.session)).not.toContain('lit-by-hand');
-        const kept = join(w.runtime, 'ferretry-tools-ferret-1');
+        const kept = join(w.runtime, `${KEPT_TOOLS_PREFIX}ferret-1`);
         expect(statSync(kept).mode & 0o777).toBe(0o700);
         expect(readdirSync(kept).map(name => statSync(join(kept, name)).mode & 0o777)).toEqual([0o600]);
+        // Terminals takes these away when the ferret ends: only a name it knows by the shared pattern goes.
+        expect(readdirSync(kept).filter(name => !KEPT_TOOLS_FILE.test(name))).toEqual([]);
         start(w);
         expect(readdirSync(kept)).toEqual([]);
         forgetRuntime(w);
@@ -562,7 +564,7 @@ for (const shell of shells)
       test('what a write of the kept result left behind goes at the next start and when the mode changes', () => {
         const w = ready();
         const lantern = project(w, 'lantern');
-        const kept = join(w.runtime, 'ferretry-tools-ferret-1');
+        const kept = join(w.runtime, `${KEPT_TOOLS_PREFIX}ferret-1`);
         for (const clean of [() => start(w), () => mode(w, 'default')]) {
           mode(w, 'bypassPermissions');
           run(w, 'true', lantern);

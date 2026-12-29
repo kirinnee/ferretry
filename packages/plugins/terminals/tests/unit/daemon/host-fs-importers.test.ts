@@ -59,6 +59,8 @@ describe('the Terminals host-fs seam', () => {
         'daemon/adapters/system/profile-program.ts',
         'daemon/adapters/system/replaceable-file.ts',
         'daemon/adapters/terminal/system-login-shell.ts',
+        // Lists the login's runtime folder and empties the one folder a stopped ferret's kept project tools stand in.
+        'daemon/adapters/terminal/kept-tools.ts',
         // Canonicalizes current pane cwds and proves remembered pane processes exited before trusting an absent socket.
         'daemon/adapters/terminal/tmux-terminal-runtime.ts',
         'daemon/adapters/tmux/harness-launch-guard.ts',
