@@ -362,7 +362,6 @@ function ferretAskCard(client: KernelClient, ask: FerretAskView, askPasskey?: As
     anywhere: true,
     from: ask.ferret,
     version: ask.etag,
-    rank: 1,
     raisedAt: ask.raisedAt,
     title: ferretAskTitle(ask),
     leaveAfterMs: ask.phase === 'gone' ? REASON_STAYS_MS : DECIDED_STAYS_MS,

@@ -4,7 +4,7 @@
  * the tap and the dialog (`@ferretry/core-asks` app, `features/requests`). The two meet only in the shell's request seam.
  *
  * - THE LIST is the machine's own (`GET /v1/input-requests`, a quiet read), and a change is an ask changing.
- * - A CODE shows first (rank 0): it expires in seconds. Everything else is rank 1; the host puts the newest first.
+ * - A CODE says when it runs out: it waits its turn like every card, and the window says how long it has left.
  * - A STALE CARD (raised over a minute ago) is observed by the daemon the moment it opens (`observe`).
  * - NOTHING SECRET is read or kept here: a card is facts and prompts, and the value is typed into `InputCard`, which
  *   sends it and forgets it.
@@ -54,7 +54,8 @@ export function inputCard(client: VaultClient, request: InputRequest, agentName?
     // A warning or a place that was not there when the card was read makes it another version: its answers wait again. What was typed stays, for the
     // machine redraws a request only while it is the same field.
     ...(request.signIn === undefined ? { version: `${placeSeen(request)}\n${warnings(request)}` } : {}),
-    rank: asksCode(request) ? 0 : 1,
+    // A code is worth nothing a moment later: its card says so while it waits behind an older one.
+    ...(asksCode(request) ? { runsOutAt: request.expiresAt } : {}),
     raisedAt: request.raisedAt,
     title: titleWords(request, agentName ?? 'The ferret'),
     staleAfterMs: STALE_CARD_MS,

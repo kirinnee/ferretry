@@ -13,7 +13,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 import type { OpenQuestion } from '../../../contract/v2/index.ts';
 import { AskCard } from './ask-card.tsx';
 import { UNFIT_ANSWER } from './asks-api.ts';
-import { type WaitingAsk, controlOf, headingOf, newestFirst } from './asks-model.ts';
+import { type WaitingAsk, controlOf, headingOf, oldestFirst } from './asks-model.ts';
 import { QuestionCard } from './question-card.tsx';
 import type { AsksView } from './use-asks.ts';
 import type { QuestionsView } from './use-questions.ts';
@@ -315,7 +315,7 @@ export function RequestRows({ asks, questions, requests, cards, daemon, ferretLi
         card: <QuestionCard answer={questions.answer} question={question} />,
       }),
     ),
-    ...(a.status === 'ready' ? newestFirst(a.asks) : []).map((ask): Entry => {
+    ...(a.status === 'ready' ? oldestFirst(a.asks) : []).map((ask): Entry => {
       const control = controlOf(ask.item);
       return {
         key: `a/${ask.ferret.id}/${ask.item.id}`,
@@ -328,7 +328,7 @@ export function RequestRows({ asks, questions, requests, cards, daemon, ferretLi
         onCard: onCard(ask.item.id),
       };
     }),
-  ].sort((left, right) => Date.parse(right.at) - Date.parse(left.at));
+  ].sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
   return (
     <Page count={entries.length}>
       {confirmRest}

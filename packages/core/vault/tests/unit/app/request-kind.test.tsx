@@ -1,5 +1,5 @@
 /**
- * Vault's request kind: how this machine's input cards join the Requests modal Asks owns. A code is rank 0, a card past
+ * Vault's request kind: how this machine's input cards join the Requests modal Asks owns. A code says when it runs out, a card past
  * pending is not offered, a card raised over a minute ago is observed when it opens, the draw is the input form, and a
  * card carries facts and prompts only. The queue itself (order, seat, tap, dialog) is Asks' and is proved there.
  */
@@ -52,22 +52,21 @@ function rig(open: readonly unknown[], ferrets: unknown = {}) {
 }
 
 describe('Vault’s request kind', () => {
-  it('turns a request into a card: its ask, rank, instant, title, staleness and pending state', () => {
+  it('turns a request into a card: its ask, instant, title, staleness and pending state', () => {
     const { client } = rig([]);
     const secret = inputCard(client, secretCard());
     expect(secret).toMatchObject({
       key: id('a'),
       ask: 'A7',
       pending: true,
-      rank: 1,
       raisedAt: '2026-11-10T00:00:00.000Z',
       staleAfterMs: STALE_CARD_MS,
     });
     expect(secret.title.length).toBeGreaterThan(0);
     // A value is typed into it: the chat of the ferret that asked names it, and only the window draws it.
     expect([secret.from, secret.anywhere]).toEqual([secretCard().sessionId, undefined]);
-    // A code comes first: it expires in seconds.
-    expect(inputCard(client, codeCard()).rank).toBe(0);
+    // Only a code says when it runs out.
+    expect([secret.runsOutAt, inputCard(client, codeCard()).runsOutAt]).toEqual([undefined, codeCard().expiresAt]);
     // A card past pending stays listed (it says what happened) but is not offered.
     expect(inputCard(client, secretCard({ state: 'delivered' })).pending).toBe(false);
   });

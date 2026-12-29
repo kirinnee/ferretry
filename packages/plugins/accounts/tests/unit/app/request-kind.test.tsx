@@ -1,6 +1,6 @@
 /**
  * Accounts' request kind: how the approve-on-phone, recipe-suggestion and 2FA-key asks join the Requests modal Asks owns.
- * Only Accounts' own asks and only those three cards are listed; a phone approval comes first; every card opens with one
+ * Only Accounts' own asks and only those three cards are listed; a phone approval says when it runs out; every card opens with one
  * line naming which ferret wants which account, on which site (built from daemon facts, never the ask's text, and a part
  * nothing names is left out); a read the machine refuses leaves its parts out. The ask page keeps the daemon's words and
  * a button that opens the modal. The queue itself (order, seat, tap, dialog) is Asks' and is proved there.
@@ -209,7 +209,7 @@ describe('Accounts’ request kind', () => {
   it('draws a copy save as a request that can wait, headed by the ferret, with its own card inside', async () => {
     const world = rig([row('A1')], { A1: keys.save });
     const [card] = await signInRequestKind(world.client).list();
-    expect([card?.rank, card?.title]).toEqual([1, 'Save a copy on an account']);
+    expect([card?.runsOutAt, card?.title]).toEqual([undefined, 'Save a copy on an account']);
     const view = await mount(<>{card?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
     try {
       expect(view.container.querySelector('[data-request-card="copy-save"] [data-request-header]')?.textContent).toBe(
@@ -220,7 +220,7 @@ describe('Accounts’ request kind', () => {
     }
   });
 
-  it('lists only Accounts’ phone, recipe and key asks, quietly, a phone approval first, each with its header line', async () => {
+  it('lists only Accounts’ phone, recipe and key asks, quietly, a phone approval with the time it runs out, each with its header line', async () => {
     const world = rig([row('A1'), row('A2'), row('A3'), row('A5', { raiser: 'vault' }), row('A6')], {
       A1: keys.recipe,
       A2: keys.phone,
@@ -228,10 +228,10 @@ describe('Accounts’ request kind', () => {
       A5: keys.phone,
     });
     const cards = await signInRequestKind(world.client).list();
-    expect(cards.map(each => [each.ask, each.rank, each.title])).toEqual([
-      ['A1', 1, 'Sign-in recipe suggestion'],
-      ['A2', 0, 'Approve on your phone'],
-      ['A3', 1, 'Save a 2FA key'],
+    expect(cards.map(each => [each.ask, each.runsOutAt, each.title])).toEqual([
+      ['A1', undefined, 'Sign-in recipe suggestion'],
+      ['A2', approval.expiresAt, 'Approve on your phone'],
+      ['A3', undefined, 'Save a 2FA key'],
     ]);
     expect(cards.every(each => each.pending && each.key === each.ask && each.raisedAt === AT)).toBe(true);
     expect(world.calls.every(each => each.route === 'GET /v1/agenda/asks/:ask' || each.quiet)).toBe(true);
@@ -272,7 +272,11 @@ describe('Accounts’ request kind', () => {
     const listed = async (codes: readonly unknown[], refuse: readonly string[] = []) =>
       await signInRequestKind(rig([row('A1')], { A1: keys.code }, refuse, codes).client).list();
     const [card] = await listed([code()]);
-    expect([card?.ask, card?.rank, card?.title]).toEqual(['A1', 0, 'Code for GitHub sign-in']);
+    expect([card?.ask, card?.runsOutAt, card?.title]).toEqual([
+      'A1',
+      '2099-10-31T14:04:00.000Z',
+      'Code for GitHub sign-in',
+    ]);
     const mounted = await mount(<>{card?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
     try {
       await settle();
