@@ -34,6 +34,7 @@ import {
   startFerret,
 } from './new-ferret-draft.ts';
 import { MoreOptions } from './more-options.tsx';
+import { startsOnWords } from './starts-on-words.ts';
 import { openForm, useKeptForm } from './use-kept-form.ts';
 import { type FolderRead, LOADING_FOLDERS, readRecentFolders } from './recent-folders.ts';
 import { type AccountSlotProps, ShellAccountSlot } from './shell-account-slot.tsx';
@@ -139,7 +140,7 @@ const catalogModelNote = (account: ChosenFerretAccount, model: string): string =
     ? 'Only for this ferret.'
     : account.requiresModel
       ? 'This runtime has no default model.'
-      : 'Used unless you pick another.';
+      : startsOnWords(account);
 
 /** The two modes as the Mode picker lists them: the word the whole product uses, and what it means to the person starting one. */
 const MODES = [
@@ -402,9 +403,11 @@ export function NewFerretPage({
       ? undefined
       : chosen?.requiresModel === true
         ? 'This runtime has no default model.'
-        : chosen === null || chosen.defaultModel === null
+        : chosen === null
           ? 'Leave it empty for the default.'
-          : undefined;
+          : chosen.defaultModel === null && chosen.ownDefault !== true
+            ? 'Leave it empty for the default.'
+            : startsOnWords(chosen);
   const typedRuntime = (
     <input
       className="kt-input w-full font-mono"
