@@ -12,10 +12,15 @@
  * is filled and what is wrong with it, reads the values once on Send, and never puts them in a draft store, storage, a
  * query cache, a URL or a log; every field is cleared on Send, when the card unmounts and when the page is hidden.
  *
+ * SEND STANDS IN THE ROW OF ANSWERS (`RequestButtons`): in the Requests window that row is the foot, which never scrolls, so the box and its Send are
+ * in sight together. Send is drawn there from the start, greyed until every field is filled. If the end of the card was not in sight by then, the way to
+ * it takes Send's place. Cancel gives nothing, so it can be pressed at once.
+ *
  * ENTER (I51): the tick starts on for an owner default and for a terminal secret, off for a browser page; the
  * agent presses it itself when it said so, and then there is no tick at all.
  */
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { RequestButtons } from '@ferretry/app';
 import { Button, SegmentedChoice } from '@ferretry/app/ui';
 import { cancelInput, deliverInput } from '../../lib/input-api.ts';
 import {
@@ -74,6 +79,7 @@ import {
   typedBody,
   typedReady,
 } from '../../lib/input-card.ts';
+import { pressSend } from '../../lib/press-send.ts';
 import type { InputRequest, InputSavedOffer } from '../../../contract/index.ts';
 import { Eye, EyeOff, ShieldAlert, type VaultClient } from '../../shell.tsx';
 import { CodeButtons, CodesSlot } from './code-offers.tsx';
@@ -146,6 +152,27 @@ function factsOf(
   };
 }
 
+/** What the card warns of, each sentence once. */
+const risksOf = (request: InputRequest) => [
+  ...new Map(
+    [request.risk, ...(request.risks ?? [])].filter(risk => risk !== undefined).map(risk => [risk.reason, risk]),
+  ).values(),
+];
+
+/** The keyboard of a phone takes half the screen: the box one types into is brought back into sight each time the room for it changes. */
+function useTypedBoxInView(card: RefObject<HTMLElement | null>): void {
+  useEffect(() => {
+    const show = (): void => {
+      const active = document.activeElement;
+      if (active instanceof HTMLInputElement && active.type !== 'checkbox' && card.current?.contains(active) === true)
+        active.scrollIntoView?.({ block: 'nearest' });
+    };
+    const room = window.visualViewport ?? window;
+    room.addEventListener('resize', show);
+    return () => room.removeEventListener('resize', show);
+  }, [card]);
+}
+
 type Nodes = Map<string, HTMLInputElement>;
 
 interface FieldInputProps {
@@ -157,6 +184,8 @@ interface FieldInputProps {
   /** The code card's one box: large, centred digits (the phone's number pad comes from `inputMode`). */
   readonly pad?: boolean;
   readonly problem: string | undefined;
+  /** What the card says already, above: the same sentence is not said a second time at the field. */
+  readonly said: readonly string[];
   readonly onChange: (value: string) => void;
   readonly onReveal: () => void;
   readonly onEnter: () => void;
@@ -170,6 +199,7 @@ function FieldInput({
   many,
   pad = false,
   problem,
+  said,
   onChange,
   onReveal,
   onEnter,
@@ -233,7 +263,7 @@ function FieldInput({
           {problem}
         </p>
       )}
-      {field.sensitivity !== 'plain' ? null : (
+      {field.sensitivity !== 'plain' || said.includes(plainFlagWords(field)) ? null : (
         <p className="m-0 flex items-start gap-2 text-meta text-err" data-input-plain-flag="">
           <ShieldAlert aria-hidden="true" className="mt-0.5 shrink-0" size={14} />
           {plainFlagWords(field)}
@@ -256,6 +286,8 @@ interface FormProps {
   readonly onRefresh?: (() => void) | undefined;
   /** What an installed plugin draws under the saved accounts while the card asks a code (the codes slot), if anything. */
   readonly codesSlot?: ReactNode;
+  /** Beside "Paste code", so that nothing folded stands below the box and holds up its Send. */
+  readonly beside?: ReactNode;
 }
 
 interface OfferButtonProps {
@@ -307,6 +339,7 @@ function InputForm({
   onSending,
   onRefresh,
   codesSlot,
+  beside,
 }: FormProps) {
   const nodes = useRef<Nodes>(new Map());
   // Whether each field is filled and what is wrong with it: never the value, which stays in the field's own node.
@@ -323,6 +356,9 @@ function InputForm({
   const choices = savedChoices(request);
   const [showOther, setShowOther] = useState(false);
   const codeCard = isCodeCard(request);
+  const formId = useId();
+  const answers = useRef<HTMLDivElement>(null);
+  const said = risksOf(request).map(risk => risk.reason);
 
   /** Empties what the card knows of the fields AND the DOM nodes: a typed value is not kept one moment past where it is needed. */
   const clear = useCallback((): void => {
@@ -510,6 +546,7 @@ function InputForm({
       <form
         className="flex min-w-0 flex-col gap-3"
         data-input-form=""
+        id={formId}
         onSubmit={event => {
           event.preventDefault();
           if (ready) void send();
@@ -524,27 +561,29 @@ function InputForm({
             nodes={nodes.current}
             pad={codeCard}
             onChange={value => setStates(current => ({ ...current, [field.key]: fieldStateOf(field, value) }))}
-            onEnter={() => {
-              // Enter inside a field sends only when every field is typed.
-              if (ready) void send();
-            }}
+            // Send is greyed until every field is typed, so Enter in the first of two does nothing.
+            onEnter={() => pressSend(answers.current)}
             onReveal={() => setRevealed(current => ({ ...current, [field.key]: !current[field.key] }))}
             problem={many ? states[field.key]?.problem : undefined}
+            said={said}
             revealed={revealed[field.key] === true}
           />
         ))}
         {!codeCard ? null : (
-          <Button
-            busy={pasting}
-            busyLabel="Pasting…"
-            className="min-h-[44px] justify-center"
-            data-input-paste-code=""
-            disabled={off}
-            onClick={() => void paste()}
-            type="button"
-          >
-            Paste code
-          </Button>
+          <div className="flex min-w-0 flex-wrap gap-2">
+            <Button
+              busy={pasting}
+              busyLabel="Pasting…"
+              className="min-h-[44px] flex-1 justify-center"
+              data-input-paste-code=""
+              disabled={off}
+              onClick={() => void paste()}
+              type="button"
+            >
+              Paste code
+            </Button>
+            {beside}
+          </div>
         )}
         {!offersPressEnter(request) ? null : (
           <label className="flex min-h-[44px] items-center gap-2 text-cell text-fg">
@@ -557,26 +596,38 @@ function InputForm({
             Press Enter for me
           </label>
         )}
-        {failure === null ? null : (
-          <p className="m-0 text-meta text-err" data-input-failure="" role="alert">
-            {failure}
-          </p>
-        )}
-        <div className="flex flex-wrap items-center justify-end gap-2" data-input-actions="">
-          {cancel}
-          <Button
-            busy={sending}
-            busyLabel="Sending…"
-            className="min-h-[44px] justify-center"
-            data-input-send=""
-            disabled={off || !ready}
-            type="submit"
-            variant="primary"
-          >
-            Send
-          </Button>
-        </div>
       </form>
+      <RequestButtons
+        says={
+          failure === null ? null : (
+            <p className="m-0 text-meta text-err" data-input-failure="" role="alert">
+              {failure}
+            </p>
+          )
+        }
+      >
+        {look => (
+          <div className="flex flex-wrap items-center justify-end gap-2" data-input-actions="" ref={answers}>
+            {cancel}
+            {ready && look !== undefined ? (
+              look
+            ) : (
+              <Button
+                busy={sending}
+                busyLabel="Sending…"
+                className="min-h-[44px] justify-center"
+                data-input-send=""
+                disabled={off || !ready}
+                form={formId}
+                type="submit"
+                variant="primary"
+              >
+                Send
+              </Button>
+            )}
+          </div>
+        )}
+      </RequestButtons>
     </div>
   );
 }
@@ -779,33 +830,47 @@ function SealedPasteSection({
       <p className="m-0 text-meta text-faint">
         You type nothing: Ferretry pastes the sealed value, which the ferret never sees.
       </p>
-      {failure === null ? null : (
+      {ended && failure !== null ? (
         <p className="m-0 text-ui text-err" data-input-failure="" role="alert">
           {failure}
         </p>
-      )}
+      ) : null}
       {ended ? (
         <p className="m-0 text-ui font-semibold text-fg" data-input-ended="" role="status">
           This paste has ended. Nothing was pasted.
         </p>
       ) : null}
-      <div className="flex flex-wrap items-center justify-end gap-2" data-input-actions="">
-        {ended ? null : cancel}
-        {ended ? null : (
-          <Button
-            busy={sending}
-            busyLabel={replacing ? 'Replacing…' : 'Pasting…'}
-            className="min-h-[44px]"
-            data-input-allow=""
-            disabled={off2}
-            onClick={() => void allow()}
-            type="button"
-            variant={replacing ? 'danger' : 'primary'}
-          >
-            {edit === undefined ? allowWords(request) : 'Save secret'}
-          </Button>
-        )}
-      </div>
+      {ended ? null : (
+        <RequestButtons
+          says={
+            failure === null ? null : (
+              <p className="m-0 text-ui text-err" data-input-failure="" role="alert">
+                {failure}
+              </p>
+            )
+          }
+        >
+          {look => (
+            <div className="flex flex-wrap items-center justify-end gap-2" data-input-actions="">
+              {cancel}
+              {look ?? (
+                <Button
+                  busy={sending}
+                  busyLabel={replacing ? 'Replacing…' : 'Pasting…'}
+                  className="min-h-[44px]"
+                  data-input-allow=""
+                  disabled={off2}
+                  onClick={() => void allow()}
+                  type="button"
+                  variant={replacing ? 'danger' : 'primary'}
+                >
+                  {edit === undefined ? allowWords(request) : 'Save secret'}
+                </Button>
+              )}
+            </div>
+          )}
+        </RequestButtons>
+      )}
     </div>
   );
 }
@@ -830,6 +895,8 @@ function OneInputCard({
   embedded = false,
 }: InputCardProps) {
   const headingId = useId();
+  const box = useRef<HTMLElement>(null);
+  useTypedBoxInView(box);
   const now = useNow(fixedNow);
   const fields = fieldsOf(request);
   const [settled, setSettled] = useState<string | null>(null);
@@ -886,6 +953,7 @@ function OneInputCard({
       busyLabel="Cancelling…"
       className="min-h-[44px]"
       data-input-cancel=""
+      data-request-at-once=""
       onClick={() => void cancel()}
       type="button"
     >
@@ -900,6 +968,7 @@ function OneInputCard({
       data-input-embedded={embedded ? '' : undefined}
       data-input-request={request.id}
       data-input-state={settled === null ? request.state : 'settled'}
+      ref={box}
     >
       {/* In the window the ferret's name stands large and alone: the person sees WHO asks before anything else, and two
           requests from two ferrets cannot be taken for each other. A page names the ferret in its own heading. */}
@@ -983,14 +1052,9 @@ function OneInputCard({
         </div>
       )}
 
-      {[
-        ...new Map(
-          [request.risk, ...(request.risks ?? [])].filter(risk => risk !== undefined).map(risk => [risk.reason, risk]),
-        ).values(),
-      ].map(risk =>
-        risk === undefined ||
+      {risksOf(request).map(risk =>
         // A paste card says "you type nothing" once, below: the generic green hidden-typing line is not repeated on it.
-        (request.source !== undefined && risk.level === 'green') ? null : replacesSecret(request) ? (
+        request.source !== undefined && risk.level === 'green' ? null : replacesSecret(request) ? (
           // Overwriting a secret cannot be undone: said loudly, in its own box, and the approval below is a destructive one.
           <div
             className="flex gap-2 rounded-panel border border-err bg-surface-2 p-panel text-ui font-semibold text-err"
@@ -1068,9 +1132,15 @@ function OneInputCard({
           ) : null}
           {asksFormFirst(request) ? <FormAsk client={client} onRefresh={onRefresh} request={request} /> : null}
           {request.pictured === true && request.target.kind === 'page' && !codeCard ? (
-            <FieldShot client={client} fields={fields} request={request} />
+            // A form that asks for its first yes is approved by its picture: all of it.
+            <FieldShot client={client} fields={fields} request={request} whole={asksFormFirst(request)} />
           ) : null}
           <InputForm
+            beside={
+              request.pictured === true && request.target.kind === 'page' && codeCard ? (
+                <FoldedFieldShot client={client} fields={fields} request={request} />
+              ) : null
+            }
             blocked={blocked}
             busy={cancelling}
             cancel={cancelButton}
@@ -1100,9 +1170,6 @@ function OneInputCard({
                 }
               : {})}
           />
-          {request.pictured === true && request.target.kind === 'page' && codeCard ? (
-            <FoldedFieldShot client={client} fields={fields} request={request} />
-          ) : null}
           {problem === null ? null : (
             <p className="m-0 text-meta text-err" data-input-cancel-failure="" role="alert">
               {problem}
