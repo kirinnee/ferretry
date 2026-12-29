@@ -95,7 +95,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         });
       },
       // Why a ferret in the start line has not started: the line's own sentence, or nothing (it is not waiting there, or it
-      // runs). For one whose start failed: whether its first message and its files are still kept, never the message. A read of the one ferret,
+      // runs). For one that never ran: whether its first message and its files are still kept and why it was not sent, never the message. A read of the one ferret,
       // so whoever may read it may read this.
       'GET /v1/ferrets/:ferretId/start-wait': async call => {
         const id = await pathFerret(call);

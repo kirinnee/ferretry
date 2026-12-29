@@ -59,6 +59,7 @@ import {
 import { SessionSendError } from './lib/delivery/mounts/session-send.ts';
 import { sendRefusal } from './lib/send-refusals.ts';
 import {
+  carriesNotes,
   keepForNext,
   liveLeadTarget,
   passiveBlock,
@@ -67,7 +68,16 @@ import {
   stoppedRefusal,
   stoppedSenders,
 } from './lib/passive-lead.ts';
-import { answerOf, heldForTyping, TypingHeld, typingSenderOf } from '../contract/index.ts';
+import { ALL_CUT_RIGHTS, type CutRights, cutRights } from './lib/cut-rights.ts';
+import {
+  answerOf,
+  carriedNote,
+  CUT_NOTES,
+  heldForTyping,
+  TypingHeld,
+  typingSenderOf,
+  withoutCarriedNotes,
+} from '../contract/index.ts';
 import { QueueRefused, type SessionQueue, type SessionQueueStore } from '../contract/index.ts';
 import {
   type HarnessGate,
@@ -359,6 +369,10 @@ export function buildSendHalf(deps: SendHalfDeps) {
       const records = await ledger.list(id);
       const own = records.find(row => row.sendId === sendId);
       return await lookAtPane.heldAt(id, own?.matchText ?? own?.message ?? text);
+    },
+    neverSent: async (id: SessionId, sendId: string) => {
+      await withPane(id);
+      return await lookAtPane.neverSent(id, sendId);
     },
   };
   /**
@@ -664,7 +678,11 @@ export function buildSendHalf(deps: SendHalfDeps) {
         // A sender that can no longer be found is still named by the reference it sent under.
         const from = { id: (senders[at]?.id ?? part.senderReference) as SessionId, teammate: senders[at]?.name };
         const kind = peerMessageKind(recipient, from.id, part.replyExpected);
-        return { sender: peerSender(from, kind, bannerLabel(part.label)), body: payloadOf(part.text) };
+        // A ferret's own words are cleaned of the carried-note sentences, as a single message's are (`typedText`).
+        return {
+          sender: peerSender(from, kind, bannerLabel(part.label)),
+          body: withoutCarriedNotes(payloadOf(part.text)),
+        };
       }),
       defaultSessionSendSettings.clientName,
     );
@@ -674,8 +692,11 @@ export function buildSendHalf(deps: SendHalfDeps) {
   const typedText = async (ferret: SessionId, request: TypedTextRequest): Promise<RenderedWords> => {
     if (request.retryOf !== undefined) return await retryWords(ledger, ferret, request);
     if (request.parts !== undefined && request.parts.length > 1) return await combinedText(ferret, request.parts);
-    const message = payloadOf(request.message);
     const senderId = request.senderSessionId;
+    // A ferret's own words are cleaned of the carried-note sentences before the daemon puts its own under them: one a ferret WROTE would be
+    // hidden by the chat as if Ferretry had said it.
+    const message =
+      senderId === undefined ? payloadOf(request.message) : withoutCarriedNotes(payloadOf(request.message));
     if (senderId === undefined || senderId === ferret) return { text: message };
     const parsed = tryParseSessionId(senderId);
     const [from, recipient] = await Promise.all([
@@ -700,6 +721,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     text: string,
     sendId: string,
     onQueue: () => Promise<string | undefined>,
+    plain = false,
   ): Promise<QueueOutcome | undefined> => {
     try {
       await bound.deliver(text);
@@ -710,7 +732,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
       // `undefined` types nothing: a file that could not be written leaves the busy refusal standing.
       const queued = await onQueue();
       if (queued === undefined) throw error.answer;
-      const outcome = await bound.queue(queued, sendId);
+      const outcome = await bound.queue(queued, sendId, plain);
       if (outcome === undefined) throw error.answer;
       return outcome;
     }
@@ -727,15 +749,46 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * (one question or a tabbed form of several) and from the transcript's open `request_user_input` call for a Codex one.
    * The pane read here remains the second guard for a form the watch has not yet stored (it looks every 2 s).
    */
-  const stopForNow = async (ferret: SessionId, bound: Awaited<ReturnType<typeof terminal.bind>>): Promise<void> => {
+  const stopForNow = async (
+    ferret: SessionId,
+    bound: Awaited<ReturnType<typeof terminal.bind>>,
+    mayCut: boolean,
+  ): Promise<boolean> => {
     const pane = await lookAtPane.observe(ferret);
     // Pending, as the route and the port answer a launch still in flight (503 `session_launching`).
     if (pane.startupParked === true) throw new SessionSendError('pending', startupParkedPending(ferret).message);
-    if (!pane.activeWork || pane.blockingPrompt !== undefined) return;
+    if (!mayCut || !pane.activeWork || pane.blockingPrompt !== undefined) return false;
     // A send-now is a person (or a ferret) choosing to stop the turn: what it rewinds is never finished for them.
     stops.stopped(ferret, Date.parse(clock.now()), undefined);
     await bound.stopActive();
+    return true;
   };
+  /** What the ferret is told under the words after its step was cut: who did it (a ferret, the owner or Ferretry itself), as a carried note. */
+  const cutWords = (request: TypedSend): string => {
+    if (request.senderSessionId !== undefined) return carriedNote(CUT_NOTES.ferret);
+    const daemon = request.warden ?? request.agenda ?? request.loops ?? request.board ?? request.notice;
+    return carriedNote(daemon === undefined ? CUT_NOTES.owner : CUT_NOTES.ferretry);
+  };
+  /**
+   * WHO MAY CUT WHOM, only DOWNWARDS: the owner (and the daemon's own callers) may cut any ferret; a ferret only a ferret below it, at any
+   * depth, that is, one its lead chain leads to it. A helper does not cut its lead, and a ferret does not cut a peer: that message goes
+   * the ordinary urgent way, no key is pressed, and its sender is told so (`SendResult.notCut`). Absent: the cut is allowed.
+   */
+  const leadsFerret = async (lead: string, below: SessionId): Promise<boolean> => {
+    let at: string | undefined = (await ferrets.get(below))?.parent;
+    for (let depth = 0; at !== undefined && depth < 32; depth += 1) {
+      if (at === lead) return true;
+      at = (await ferrets.get(at as SessionId))?.parent;
+    }
+    return false;
+  };
+  const NOT_CUT_WORDS =
+    'your message was sent the ordinary urgent way and the step was not cut: only the owner or a lead may cut a ferret, and only one below it.';
+  /** What the sender(s) may do to this ferret's working turn (`cutRights`: the stop key of a `--now`, the send-now chord of a message to a busy pane). */
+  const rightsOf = async (request: TypedSend, ferret: SessionId): Promise<CutRights> =>
+    await cutRights(request, async sender => await leadsFerret(sender, ferret));
+  const cutRefusal = async (request: TypedSend, ferret: SessionId): Promise<string | undefined> =>
+    request.now !== true || (await rightsOf(request, ferret)).stop ? undefined : NOT_CUT_WORDS;
   /**
    * TODAY'S `authorizeSend` REFUSAL, for every send (plain or now): a ferret holding an unanswered structured question
    * is showing a form, not a composer, and typing prose into it selects whichever option the keys land on. Nothing is
@@ -1020,16 +1073,34 @@ export function buildSendHalf(deps: SendHalfDeps) {
     // owner's answer to an ask included, is never typed between two keys of a stop or onto a pane a resume is replacing.
     // The order is always lane, then queue (the revive above takes only the queue, inside its resume), so it cannot deadlock.
     // Ferrets offering no queue (a unit fixture) leaves the lane as the only guard, as before.
-    const typed = async (): Promise<SendResult> =>
-      await typeOnPane(
+    const typed = async (): Promise<SendResult> => {
+      const rights = await rightsOf(request, ferret);
+      const notCut = request.now === true && !rights.stop ? NOT_CUT_WORDS : undefined;
+      const sent = await typeOnPane(
         ferret,
         request,
         await liveLeadTarget(request, first, async () => await readTarget(ferret)),
         resume,
+        rights,
       );
-    return ferrets.exclusive === undefined
-      ? await typed()
-      : await ferrets.exclusive(ferret, timing.waited(ferret, request.sendId, 'mutationWaitMs', typed));
+      return notCut === undefined ? sent : { ...sent, notCut };
+    };
+    if (ferrets.exclusive === undefined) return await typed();
+    // It may have waited here behind a stop, so the ferret is read again: what it was before the wait says nothing now. A
+    // stopped one is refused before any record, in the words of every message that finds it stopped.
+    const answered = await ferrets.exclusive(
+      ferret,
+      timing.waited(ferret, request.sendId, 'mutationWaitMs', async () =>
+        request.liveLead !== true && TERMINAL_SEND_STATUSES.has((await readTarget(ferret)).status)
+          ? ('stopped' as const)
+          : await typed(),
+      ),
+    );
+    if (answered !== 'stopped') return answered;
+    if (resume !== undefined)
+      return { ferret, disposition: 'queued', sendId: request.sendId, fate: 'accepted', waitReason: 'stopped' };
+    await tellStopped(ferret, request);
+    throw await neverRevives(ferret, request);
   };
   /** Types one message into a live ferret's pane (a ferret that was running when {@link typeLocked} read it). */
   const typeOnPane = async (
@@ -1037,6 +1108,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
     request: TypedSend,
     first: SendTarget,
     resume?: MailboxResume,
+    /** What the sender(s) may do to this ferret: the stop key of a `--now`, and the send-now chord of a message to a busy pane. */
+    rights: CutRights = ALL_CUT_RIGHTS,
   ): Promise<SendResult> => {
     // Opened BEFORE the record: an unknown ferret or a seam that is off types nothing and keeps nothing. No caller goes
     // to Ferrets: a send has no target rule (the path names where it goes, as for every caller); a ferret is a SENDER.
@@ -1047,11 +1120,15 @@ export function buildSendHalf(deps: SendHalfDeps) {
     const words = resume?.words ?? (await typedText(ferret, request));
     // Pending passive notices follow the sender's own words as one daemon-authored block; the row keeps its words apart.
     const carry = resume?.carry ?? passiveBlock(await ledger.list(ferret), words.text);
-    const text = words.text + carry.block;
     const { fromName } = words;
     // SEND-NOW: the turn is stopped FIRST and BEFORE the record exists: a stop that is refused (a hold, a gone pane, a
     // runner that cannot stop) types nothing and keeps nothing, so the id starts over. The pane is READ before any key.
-    if (request.now === true) await stopForNow(ferret, bound);
+    const cutHere = request.now === true && (await stopForNow(ferret, bound, rights.stop));
+    // The ferret is told who cut its step UNDER the words, as a carried note the chat takes off again (the first line of a message is how the chat
+    // knows a ferret's words from the owner's). NOT under a slash or shell command (`carriesNotes`, as for passive notices): it would make it talk.
+    // A send typed again later from the ledger (the row's message plus its block) goes without it.
+    const cut = cutHere && carriesNotes(payloadOf(request.message)) ? cutWords(request) : '';
+    const text = `${words.text}${carry.block}${cut}`;
     // A repeat of a send that already has a live row types nothing and writes no document: no orphan for the owner's words.
     const repeated = resume === undefined ? await keptSend(ferret, request.sendId, request.queued === true) : undefined;
     if (repeated !== undefined) return repeated;
@@ -1144,12 +1221,18 @@ export function buildSendHalf(deps: SendHalfDeps) {
       ...(sent.turn === undefined ? {} : { turn: sent.turn }),
     });
     try {
-      queued = await deliverOrQueue(bound, sent.typed, request.sendId, async () => {
-        viaQueue = true;
-        const going = await queuedText(ferret, request.sendId, text, sent);
-        if (going !== undefined) busyPath = { path: going.path, busyTyped: true };
-        return going?.typed;
-      });
+      queued = await deliverOrQueue(
+        bound,
+        sent.typed,
+        request.sendId,
+        async () => {
+          viaQueue = true;
+          const going = await queuedText(ferret, request.sendId, text, sent);
+          if (going !== undefined) busyPath = { path: going.path, busyTyped: true };
+          return going?.typed;
+        },
+        !rights.chord,
+      );
       // Still in the composer after the submit and queue keys: the TUI will not send it at the turn's end by itself.
       if (queued === 'typed') throw new Unconfirmed(true);
     } catch (error) {
@@ -1450,7 +1533,13 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * written to the queue, answered as the queue and the ledger say it stands (the same words a repeat of its id gets), and
    * typed by the deliverer on its turn. A daemon notice to an interactive chat keeps the direct path (R3).
    */
+  /** The answer of a send, saying — when it asked `--now` and may not cut this ferret — that the step was not cut (the queue's own answer cannot know). */
   const submit = async (ferret: SessionId, request: TypedSend): Promise<SendResult> => {
+    const notCut = await cutRefusal(request, ferret);
+    const answer = await submitMessage(ferret, request);
+    return notCut === undefined || answer.notCut !== undefined ? answer : { ...answer, notCut };
+  };
+  const submitMessage = async (ferret: SessionId, request: TypedSend): Promise<SendResult> => {
     if (request.liveLead === true || request.withNext === true) return await typeMessage(ferret, request);
     // Only the Tail host reaches a ferret on a linked computer. With it off nothing here ever could, so nothing is kept or queued.
     if (deps.tail === undefined && (await ferrets.get(ferret))?.machine !== undefined)

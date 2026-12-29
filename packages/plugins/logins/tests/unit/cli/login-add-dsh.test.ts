@@ -45,11 +45,11 @@ describe('login add for DeepSeek (the key dsh spends), on a clean home', () => {
     should(text).containEql('"ANTHROPIC_AUTH_TOKEN":"${secret:DEEPSEEK_API_KEY}"');
   });
 
-  it('should offer dsh on the DeepSeek preset beside Claude Code and Codex, and on no other preset', () => {
+  it('should offer dsh on the DeepSeek preset beside Claude Code, Codex and OpenCode, and on no other preset', () => {
     const halves = (id: string) =>
       REAL_PROVIDER_PRESET_CATALOG.presets.find(preset => preset.id === id)?.halves.map(half => half.harness);
 
-    should(halves('deepseek')).eql(['claude-code', 'codex', 'dsh']);
+    should(halves('deepseek')).eql(['claude-code', 'codex', 'dsh', 'opencode']);
     should(
       REAL_PROVIDER_PRESET_CATALOG.presets
         .filter(preset => preset.halves.some(half => half.harness === 'dsh'))

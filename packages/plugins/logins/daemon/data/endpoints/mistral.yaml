@@ -18,6 +18,11 @@ codexProvider:
   baseUrl: https://api.mistral.ai/v1
   keyVariable: MISTRAL_API_KEY
   model: mistral-large-4
+opencode:
+  docs: https://opencode.ai/docs/providers/
+  env:
+    MISTRAL_API_KEY:
+      secretName: MISTRAL_API_KEY
 test:
   kind: request
   url: https://api.mistral.ai/v1/models

@@ -54,9 +54,9 @@ describe('the sign-in cards with Agenda off', () => {
       },
       off,
     ).list();
-    expect(cards.map(card => [card.ask, card.title, card.rank, card.raisedAsNotice, card.pending])).toEqual([
-      [approval('1').id, 'Approve on your phone', 0, true, true],
-      [code.id, 'Code for GitHub sign-in', 0, true, true],
+    expect(cards.map(card => [card.ask, card.title, card.runsOutAt, card.raisedAsNotice, card.pending])).toEqual([
+      [approval('1').id, 'Approve on your phone', LATER, true, true],
+      [code.id, 'Code for GitHub sign-in', LATER, true, true],
     ]);
   });
 

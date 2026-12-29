@@ -959,9 +959,10 @@ describe('ruling #45: the queue is told WHICH send it carries, so a message that
     await passed(clock);
 
     const rowIds = (await api().sends(F1)).sends.map(row => row.sendId);
-    expect(ferrets.queueOptions).toEqual(rowIds.map(sendId => ({ sendId })));
-    expect(ferrets.queueOptions[0]).toEqual({ sendId: 'req-7' });
     expect(rowIds).toHaveLength(2);
+    expect(rowIds[0]).toBe('req-7');
+    // The second is a ferret's: it may not cut into the turn, so its words go in plainly.
+    expect(ferrets.queueOptions).toEqual([{ sendId: 'req-7' }, { sendId: rowIds[1] ?? '', plain: true }]);
     await host.stop();
   });
 

@@ -18,7 +18,8 @@ interface Stood {
   /** Its CENTRE: a look that draws a pressed button a little smaller moves its edges, never its middle. */
   readonly x: number;
   readonly y: number;
-  /** What it says, whose question it answers, and whether it was off: "No" that becomes "Merge" in the same place is another button, and so is a "Merge" that comes free under the finger. */
+  /** What it says, whose question it answers, and whether it was off: "No" that becomes "Merge" in the same place is another button, and so is a "Merge" that comes free under the finger. A button that
+   * waits only for the person's own typing (`data-waits-for-typing`) is the same one before and after: who pastes a password and presses Enter meant it. */
   readonly words: string;
   readonly since: number;
 }
@@ -71,7 +72,9 @@ export function useStoodStill(
       const x = left + width / 2;
       const y = top + height / 2;
       const version = button.closest('[data-press-version]')?.getAttribute('data-press-version') ?? '';
-      const words = `${button.matches(':disabled, [aria-disabled="true"]') ? 'off ' : ''}${button.textContent ?? ''}\n${version}`;
+      const isOff =
+        button.matches(':disabled, [aria-disabled="true"]') && !button.hasAttribute('data-waits-for-typing');
+      const words = `${isOff ? 'off ' : ''}${button.textContent ?? ''}\n${version}`;
       const was = stood.current.get(button);
       // No size: nothing is laid out (a test), so nothing can lie over it.
       if (width > 0 && height > 0 && !onTop(button, x, y)) continue;

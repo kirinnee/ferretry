@@ -190,6 +190,7 @@
         "packages/plugins/browsers/tests/integration/worker/capture-frame-time-chrome.test.ts",
         "packages/plugins/browsers/tests/integration/worker/capture-secrets-chrome.test.ts",
         "packages/plugins/browsers/tests/integration/worker/device-scale-chrome.test.ts",
+        "packages/plugins/browsers/tests/integration/worker/device-scale-guarded-chrome.test.ts",
         "packages/plugins/browsers/tests/integration/worker/first-frame-chrome.test.ts",
         "packages/plugins/browsers/tests/integration/worker/frozen-flip-leak-chrome.test.ts",
         "packages/plugins/browsers/tests/integration/worker/input-locator-chrome.test.ts",

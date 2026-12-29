@@ -63,7 +63,7 @@ foot, which never scrolls, for every input that takes a value: one value, severa
 paste. Send is there from the start and greyed until every field is filled. Everything a person reads first (who asks, where it
 goes, each warning) stands above the box and is never cut to win room; the picture gives way. Enter in a box **is** a press on
 that Send and follows every rule of it: while it takes no press yet, nothing is sent, the words above it say so, and what was
-typed stays. If the end of the input was never in sight, "See the request" stands in Send's place once the fields are filled.
+typed stays. Its half second counts from when it stands there, greyed too: a value pasted and sent at once goes. If the end of the input was never in sight, "See the request" stands in Send's place once the fields are filled.
 What was seen stays seen (a phone's keyboard does not take Send away); a new warning begins anew and keeps what was typed.
 
 The generic agenda answer **refuses** `kind: 'input'` (400 `use_input_form`), so a value can never be
@@ -79,9 +79,11 @@ An input is the first **Request** the app shows in the one **Requests modal**, a
 - **Vault gives it Requests; it does not host it.** Vault's app half mounts a background view that registers Vault's
   _request kind_ with the shell's request seam (`useRegisterRequestKind`, `@ferretry/app`). A kind reads this machine's
   waiting Requests (`GET /v1/input-requests`, quiet) and says when they changed (an ask changing); each carries its
-  `ask` (`A7`), a `rank`, when it was raised, a heading and how to draw itself. Asks never reads inside one, and Vault
+  `ask` (`A7`), when it was raised, for a code when it runs out (`runsOutAt`), a heading and how to draw itself. Asks never reads inside one, and Vault
   never reads the queue.
-- **Order.** The lowest rank first (a code is rank 0: it expires in seconds), the newest first inside a rank. A Request past
+- **Order.** One queue, the oldest first and a new Request always at the end, whatever it is about. The open one is never
+  replaced or moved by a new one. A code keeps its place too: while it waits behind another request, the window says how long it
+  has left ("Also waiting: …, 4 min left") and **Open** beside it opens it at once. A Request past
   `pending` (delivering, delivered, refused, expired, cancelled) stays on screen while it is the one shown, so it can say
   what happened, and is never offered next.
 - **One modal at a time, app-wide.** Every open dialog makes the page inert, so two machines' modals would lock each other
@@ -405,7 +407,8 @@ raise naming `code`, and the agent is told so.
   value and, when the owner wants Enter pressed, the `\r` in the same command (on by default for a
   terminal secret, off for a browser). If that command fails or throws, the outcome is _uncertain_: the
   value may or may not have been typed. That is a `cancelled` outcome with the reason `outcome_unknown`. It is never
-  retried, whatever `deliveryId` the next Send carries.
+  retried, whatever `deliveryId` the next Send carries. The Send is answered with the code `arrival_unknown`, and the app then says to the person that it is not
+  sure, in a line under the top bar that stays on every page until they close it (the request itself is gone by then; a reload forgets the line).
 - **How a request ends, and what a restart finds.** The daemon writes the final outcome to the journal **before** anyone
   is told it: the request still reads `delivering` (to `input_wait`, polled or waited on, and in the journal) until the
   write lands, and only then does the ferret's wait wake as `delivered` (or `refused`, `expired`, `cancelled`). A
@@ -706,7 +709,9 @@ the owner ticked it. A failure before the first insert typed nothing; one after 
 request ends, never retried. The select, the focus proof and the insert run through an isolated world of the field's frame, where the page's
 own overrides do not exist, and the insert is the very next call after the proof. What remains is the same
 compare-then-write gap the terminal has: the page's own events (the `select` it is sent, a timer) can run in
-the moment between the proof and the insert. The value crosses the worker pipe in that one request and is in no answer,
+the moment between the proof and the insert. After each insert the field itself is asked, in the same isolated world, whether it arrived (it
+heard the input, or holds something else than before; only that yes or no leaves the page). On a no nothing more is typed, no Enter
+is pressed and the answer is `uncertain`; a page that went on or stands behind a dialog can't be asked and counts as typed. The value crosses the worker pipe in that one request and is in no answer,
 error or log.
 
 ### No hold on a page
@@ -2655,10 +2660,19 @@ The saved-account request ("all fields", "Use automatically") is not this one.
 
 `state/accounts/sign-in-ways.json` (mode `0600`, `format: 1`, read through the kernel's state store like Accounts' other files) holds **one
 way per exact start origin**: the steps as origins and kinds (and where a code came from), with `learnedAt` and `workedAt`. The kinds of a step are a closed list: a new kind needs a new `format` and its step in the reader, because an older release refuses a kind it does not know. At most 200;
-the one that worked longest ago goes out. It holds no path, query, username or page text, and no ferret tool or route reads or writes it
-(the Vault's `way`, `keepWay` and `forgetWay` on `input.saved` do). A file that cannot be read means **no ways**, never a
-refused sign-in, and it is **never written over**: `keepWay` and `forgetWay` raise and the Vault drops the lesson, as for the other
-Accounts files. `account_hint` does not say that a way exists.
+the one that worked longest ago goes out. It holds no path, query, username or page text, and **no ferret tool or route reads or writes it** (the Vault's `way`, `keepWay`
+and `forgetWay` on `input.saved` do). A file that cannot be read means **no ways**, never a refused sign-in, and it is **never
+written over**: `keepWay` and `forgetWay` raise and the Vault drops the lesson, as for the other Accounts files.
+`account_hint` does not say that a way exists.
+
+**The owner can see and forget them.** `GET /v1/accounts/sign-in-ways` (`secrets` use) answers `{ v: 1, ways }`, the one that worked
+last first, each `{ start, steps, workedAt }`; `DELETE /v1/accounts/sign-in-ways?start=<address>` (`secrets` configure) forgets the
+steps of that ONE exact address (never a path, a pattern or a sibling subdomain or port) and answers `{ start, forgotten }`, where
+`forgotten: false` is no error. Both are persons only: a ferret is refused. A file that cannot be read makes the read AND the forget
+say so in one sentence (`500 sign_in_ways_unreadable`), never "none", and the forget changes nothing. Forgetting takes the steps and
+nothing else: no account and no saved login. Settings › Accounts draws it as "Sites Ferretry knows the steps of" (nothing is drawn
+while there are none), and `fy account ways [--json]` and `fy account ways forget <address>` do the same at a terminal. An address
+is shown as it is stored, which is already its `xn--` form when the name has foreign letters.
 
 ### Terminals keep today's requests
 

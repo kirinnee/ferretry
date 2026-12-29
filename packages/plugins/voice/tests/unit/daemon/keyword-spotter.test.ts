@@ -638,7 +638,7 @@ describe('opening', () => {
 });
 
 describe('the model files and their licence note', () => {
-  test('are pinned by size and SHA-256, at one commit, on a host Install declares', () => {
+  test('are pinned by size and SHA-256, in one release of our own copy, on a host Install declares', () => {
     expect(KWS_FILES.map(file => file.role)).toEqual([
       'kws-encoder',
       'kws-decoder',
@@ -651,7 +651,9 @@ describe('the model files and their licence note', () => {
       expect(file.sha256).toMatch(/^[0-9a-f]{64}$/u);
       const url = new URL(file.url);
       expect(ENGINE_HOSTS as readonly string[]).toContain(url.hostname);
-      expect(url.pathname).toMatch(/\/resolve\/[0-9a-f]{40}\//u);
+      expect(url.pathname).toBe(
+        `/kirinnee/litert-torch/releases/download/sherpa-kws-zipformer-gigaspeech-3.3m-v1/${file.url.split('/').at(-1)}`,
+      );
     }
   });
 

@@ -315,6 +315,13 @@ describe('the first thing the owner said, in full (r11 S11 CI coverage)', () => 
       firstSpokenBrief([assistant('Hi'), user('[Request interrupted by user]'), user('Fix\r\nthe cart')], 100),
     ).equal('Fix\nthe cart');
     should(firstSpokenBrief([user('Fix the cart please')], 7)).equal('Fix the');
+    // A note of Ferretry's own is nobody's first words, also where it is handed over together with a person's.
+    const note = '[ferretry] The owner allowed your ask: Loops is turned on.';
+    should(firstSpokenBrief([user(note), user('Fix the cart')], 100)).equal('Fix the cart');
+    should(firstSpokenBrief([user(`${note}\n\nFix the cart\n\nThen the shed`)], 100)).equal(
+      'Fix the cart\n\nThen the shed',
+    );
+    should(firstSpokenBrief([user(note)], 100)).be.undefined();
   });
 
   it('should be nothing when no message said anything', () => {

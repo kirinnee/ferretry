@@ -55,6 +55,9 @@ import {
   GeneratePasswordRequestSchema,
   ForgottenIdentityLinkSchema,
   type IdentityLinksView,
+  type SignInWaysView,
+  SignInWaysViewSchema,
+  ForgottenSignInWaySchema,
   IdentityLinksViewSchema,
   LinkedAgainIdentitySchema,
   type AddTwoFactorKeyRequest,
@@ -214,6 +217,16 @@ export async function readIdentityLinks(client: AccountsClient, read: ReadMode =
 /** The sign-in tree of each browser profile (W1-7): Google → GitHub → another site. Ids, names, places and times only. */
 export async function readSignInTrees(client: AccountsClient, read: ReadMode = {}): Promise<SignInTreesView> {
   return await ask(client, 'GET /v1/accounts/sign-in-trees', SignInTreesViewSchema, quietInit(read));
+}
+
+/** The steps kept for each site, the one that worked last first. Addresses, kinds and dates: no name, no password. */
+export async function readSignInWays(client: AccountsClient, read: ReadMode = {}): Promise<SignInWaysView> {
+  return await ask(client, 'GET /v1/accounts/sign-in-ways', SignInWaysViewSchema, quietInit(read));
+}
+
+/** Forgets the steps of ONE exact address and nothing else: no account, no saved login. */
+export async function forgetSignInWay(client: AccountsClient, start: string): Promise<void> {
+  await ask(client, 'DELETE /v1/accounts/sign-in-ways', ForgottenSignInWaySchema, { query: { start } });
 }
 
 /** "Forget this link": the graph's edge only. The account, its sign-in and the login in the browser all stay. */

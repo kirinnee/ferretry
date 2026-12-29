@@ -87,6 +87,7 @@ const rig = (call?: (route: string, init?: unknown) => Promise<unknown>) => {
   const reader = {
     supported: true,
     setSilent: (on: boolean) => void silences.push(on),
+    attach: () => undefined,
     stop: () => undefined,
     onCut: () => () => undefined,
     getState: () => reading,
@@ -362,7 +363,8 @@ describe('voice mode in front of the composer', () => {
       await start(r);
       await interact(() => r.listeners().onClose(code === 4429 ? STREAM_CLOSES.busy.reason : 'closed', code));
       expect(r.store.get('ferret-1')).toMatchObject({ active: true, notice: null });
-      expect(r.store.get('ferret-1').status.sentence).toBe('Reconnecting…');
+      // This made-up device has neither a player nor a voice, and the page says that too.
+      expect(r.store.get('ferret-1').status.sentence).toStartWith('Reconnecting…');
     },
   );
 

@@ -2,7 +2,7 @@
  * ACCOUNTS' SSH KEY REQUEST KIND (W3-3b): how a ferret's request to use an SSH key (Ask first) joins the one Requests modal that
  * Asks owns, beside the sign-in grant. The list is the daemon's own (`GET /v1/ssh-grants`: each open card with the revision of
  * it), never the ask's text; the yes sends the ask and the revision this card SHOWED, so a card that moved answers `changed` and
- * grants nothing. It comes after a code and with the other grants (rank 0.5): a ferret is held up by it.
+ * grants nothing.
  */
 import { ActionRow, Button } from '@ferretry/app/ui';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
@@ -27,8 +27,6 @@ import { RequestHeader } from './request-header.tsx';
 
 type KindClient = AccountsClient & Partial<Pick<PluginClient, 'subscribe'>>;
 
-const SSH_RANK = 0.5;
-
 export function sshGrantKind(client: KindClient): RequestKind {
   return {
     list: async () => {
@@ -47,7 +45,6 @@ export function sshGrantKind(client: KindClient): RequestKind {
           anywhere: true,
           version: String(card.revision),
           pending: true,
-          rank: SSH_RANK,
           raisedAt: card.raisedAt,
           title: SSH_REQUEST_TITLE,
           leaveAfterMs: ANSWERED_STAYS_MS,

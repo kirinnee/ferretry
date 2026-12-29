@@ -4,16 +4,16 @@ import type { EngineFile } from '../engine/catalog.ts';
  * The reply voice's threads. A reply is made while nobody is usually speaking, and how fast it is made is what the person waits for
  * (measured 2026-12-25 on Intel and on a real ARM computer, `docs/voice/reply-voice.md`, "First sound"): on a 4-processor ARM computer
  * two threads make a sentence only just as fast as it is spoken (real-time factor 0.91), three make it in 0.64 of that and four in 0.56.
- * So: three threads from four processors, four from eight, and from sixteen a quarter of the machine as before, never more than
- * eight. Two or three processors keep two (one on two): the daemon and hearing keep their cores. Speech keeps its own budget.
+ * So: three threads from four processors and four from eight, however large the computer is: voice has four processors at most
+ * (`voiceLimits`, docs/ferret-limits.md § Voice), and on 32 of them eight threads were only 0.06 to 0.08 s earlier (measured 2026-12-29).
+ * Two or three processors keep two (one on two): the daemon and hearing keep their cores. Speech keeps its own budget.
  * ON INTEL AND AMD (`x64`) TWO THREADS from four to seven processors, by the rule of hearing (`nativeThreads`): two of them are mostly one core, and there two
  * threads were the faster ones (0.39 to 0.77 s for six words, 0.45 to 0.90 with three). Where each processor is a core after all it is about 0.15 s more.
  */
 export function replyNativeThreads(cores: number, arch: string): number {
   const available = Math.max(1, Math.floor(cores));
-  const quarter = Math.max(2, Math.floor(available / 4));
-  const wanted = available >= 8 ? Math.max(4, quarter) : available >= 4 && arch !== 'x64' ? 3 : quarter;
-  return Math.max(1, Math.min(8, available - 1, wanted));
+  const wanted = available >= 8 ? 4 : available >= 4 && arch !== 'x64' ? 3 : 2;
+  return Math.max(1, Math.min(available - 1, wanted));
 }
 
 /**

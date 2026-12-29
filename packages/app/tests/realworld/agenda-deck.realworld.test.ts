@@ -604,6 +604,8 @@ test('Review on a repository approval (raised as the mcp plugin) opens its page;
   // No button on its row: it has more than one answer, so a press on the row opens it.
   expect(await row.locator('[data-row-answer]').count()).toBe(0);
   await row.click();
+  // A request with a card is answered where it stands: the press brings the card's own window, and its button opens the item's page.
+  await page.getByRole('button', { name: 'Review the files' }).click();
   await page.locator('[data-ask-page]').first().waitFor({ timeout: 30_000 });
   await sleep(1_500);
   if (shots !== undefined) await page.screenshot({ path: shots + '/review-page-390.jpg', type: 'jpeg', quality: 80 });
@@ -623,9 +625,13 @@ test('A held change offers only Decide, and a press on that answers nothing', as
     'config-held:' + hex(16),
   );
   const row = await inboxRow(title);
-  // No button on its row: it has more than one answer, so a press on the row opens it.
+  // No button on its row: it has more than one answer.
   expect(await row.locator('[data-row-answer]').count()).toBe(0);
-  await row.click();
+  // A request with a card is answered where it stands (a press on its row brings the card's window), and this made-up one has no record of a real held
+  // change behind it, so no window comes: the item's page is read at its own address.
+  const num = /\^(A\d+)/u.exec(await row.innerText())?.[1];
+  expect(num, 'the row says its number').toBeDefined();
+  await page.goto(agendaUrl() + '/kernel/' + num);
   await page.locator('[data-ask-page]').first().waitFor({ timeout: 30_000 });
   await sleep(1_000);
   if (shots !== undefined) await page.screenshot({ path: shots + '/held-change-390.jpg', type: 'jpeg', quality: 80 });
@@ -826,7 +832,8 @@ const answerOf = (value: unknown): string | undefined => {
 
 const expectEmptyFormOff = async (): Promise<void> => {
   expect(await page.locator(ARROW).first().isDisabled(), 'the arrow sleeps over an empty form').toBe(true);
-  expect((await page.locator('[data-form-count]').innerText()).trim()).toBe('0 of 4 answered');
+  // The count, then the page's own hint ("Answer at least one, or write something."): the row asks for the count only.
+  expect((await page.locator('[data-form-count]').innerText()).trim()).toMatch(/^0 of 4 answered(\.|$)/u);
 };
 
 const showOlder = async (key: string): Promise<void> => {

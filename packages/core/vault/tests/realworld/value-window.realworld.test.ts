@@ -125,6 +125,17 @@ describe('a card that takes a value, in the window', () => {
       expect(await sent(page)).toBe(1);
     }));
 
+  it('a word that is pasted and sent with Enter at once goes at the first press', () =>
+    scene.open({ width: 1280, height: 900, scheme: 'light' }, async (page, run) => {
+      await opened(page, run, 'window=password');
+      await page.waitForTimeout(600);
+      await page.locator(BOX).click();
+      await page.keyboard.insertText('roses');
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(400);
+      expect(await sent(page)).toBe(1);
+    }));
+
   it('the picture is a low strip at the field, and whole on a press', () =>
     scene.open({ width: 390, height: 844, scheme: 'light' }, async (page, run) => {
       await opened(page, run, 'window=four');

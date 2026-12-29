@@ -283,6 +283,7 @@ test('decision 18: the seam offers deliver, queue (U3), interrupt, transcript an
     'form',
     'heldAt',
     'interrupt',
+    'neverSent',
     'observe',
     'processIdentity',
     'queue',
@@ -497,6 +498,28 @@ describe('send path: the seam reaches the pane look and the composer acts throug
     expect(await f.seam.heldAt!('x')).toEqual({ ok: false, error: { refused: 'plugin_unavailable' } });
   });
 
+  test('send path neverSent is the runner’s own word, by the ferret; a runner that cannot say says no', async () => {
+    const f = await running();
+    f.runner.unsent.add('let-go');
+    expect(await f.seam.neverSent!('let-go')).toBe(true);
+    expect(await f.seam.neverSent!('another')).toBe(false);
+    (f.runner as { neverSent?: unknown }).neverSent = undefined;
+    expect(await f.seam.neverSent!('let-go')).toBe(false);
+  });
+
+  test('a queue tells the runner which send it is given, and nothing when the caller names none', async () => {
+    const f = await running();
+    const given: unknown[] = [];
+    f.runner.queue = async (_handle, _text, _ferret, ...options: unknown[]) => {
+      given.push(...options);
+      return 'held';
+    };
+    await f.seam.queue('go on', { sendId: 'one' });
+    expect(given).toEqual([{ sendId: 'one' }]);
+    await f.seam.queue('go on');
+    expect(given).toHaveLength(1);
+  });
+
   test('send path clearComposer and submitComposer answer the runner’s outcome, and its closed failures as refusals typed nothing', async () => {
     const f = await running();
     f.runner.clearOutcome = 'foreign';
@@ -701,6 +724,16 @@ describe('codex-protocol-send: a harness that can be handed a message types noth
     });
     expect(f.handedText).toEqual([]);
     expect(f.told).toEqual([]);
+    nothingTyped(f);
+  });
+
+  test('deliver answers BUSY also while the harness takes nothing into its queue: a second try never types a second copy', async () => {
+    // Codex holds its queue after a cut-off turn and keeps what lies in it: only a first hand-over may then be typed.
+    const f = await injecting('unavailable');
+    expect(await f.seam.deliver({ text: 'hello again' })).toEqual({
+      ok: false,
+      error: { refused: 'not_ready', why: 'busy' },
+    });
     nothingTyped(f);
   });
 

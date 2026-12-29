@@ -5,7 +5,7 @@ import {
   REQUESTS_BADGE_REFRESH_MIN_MS,
   requestsBadgeOf,
 } from '../../../app/features/requests/requests-badge.ts';
-import { KINDS, requestRow } from './request-fixtures.ts';
+import { KINDS, type requestRow } from './request-fixtures.ts';
 
 type Stand = { state: 'allowed' } | { state: 'blocked'; reason: string };
 

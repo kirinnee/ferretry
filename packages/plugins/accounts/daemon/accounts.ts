@@ -265,6 +265,7 @@ export function buildAccounts(
     defaults,
     choice,
     links,
+    ways,
     ...(seeds === undefined ? {} : { seeds }),
   });
 

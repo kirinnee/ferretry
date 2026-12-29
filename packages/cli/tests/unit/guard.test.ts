@@ -73,7 +73,7 @@ describe('judgePlugin (the client guard, §9.6)', () => {
     should(pausedSentence({ ok: false, reason: 'daemon-newer' }, 'Board', 'board', 'fy')).containEql('update fy');
   });
 
-  it('should never tell a ferret in its pane to restart the owner’s daemon or turn a plugin on, whatever the block', () => {
+  it('should never tell a ferret in its pane to restart the owner’s daemon or turn a plugin on itself, whatever the block', () => {
     const blocks = [
       { ok: false, reason: 'daemon-older' },
       { ok: false, reason: 'daemon-newer' },
@@ -87,9 +87,13 @@ describe('judgePlugin (the client guard, §9.6)', () => {
     for (const block of blocks)
       for (const id of ['board', 'mail']) {
         const said = (pausedSentence as (...args: unknown[]) => string)(block, 'Board', id, 'fy', true);
-        should(said).containEql('Tell your lead or the owner');
         should(said).not.containEql('daemon restart');
-        should(said).not.containEql('plugin on');
+        // What it may ask the owner for, it is told how to ask for; else it tells somebody.
+        const ask = block.reason === 'off' && id === 'board';
+        should(said).containEql(
+          ask ? 'Ask the owner for it with `fy plugin on board --why' : 'Tell your lead or the owner',
+        );
+        if (!ask) should(said).not.containEql('plugin on');
       }
   });
 });

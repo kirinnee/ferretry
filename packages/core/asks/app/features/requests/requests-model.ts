@@ -14,14 +14,33 @@ import { AgendaIdSchema } from '../../../contract/v2/index.ts';
  */
 export const TAP_WAIT = { ms: 5_000, boot: 10_000 };
 
-const raised = (card: RequestCard): number => {
-  const at = Date.parse(card.raisedAt);
-  return Number.isFinite(at) ? at : 0;
+const instant = (at: string | undefined): number => {
+  const read = Date.parse(at ?? '');
+  return Number.isFinite(read) ? read : Number.POSITIVE_INFINITY;
 };
 
-/** The pending cards in the order the modal shows them: lowest rank first (a code is 0: it expires in seconds), newest first inside a rank. */
+/** Orders two instants, an unreadable one last (two of them are equal: `Infinity - Infinity` is no number). */
+const sooner = (a: number, b: number): number => (a === b ? 0 : a - b);
+
+/** The pending cards as ONE QUEUE: the oldest first and a new one at the end, whatever it is about. */
 export function orderCards(cards: readonly RequestCard[]): readonly RequestCard[] {
-  return cards.filter(card => card.pending).toSorted((a, b) => a.rank - b.rank || raised(b) - raised(a));
+  return cards
+    .filter(card => card.pending)
+    .toSorted((a, b) => sooner(instant(a.raisedAt), instant(b.raisedAt)) || a.key.localeCompare(b.key));
+}
+
+/** Of the cards that wait behind the one on screen, the one that runs out first: it keeps its place, and the window says how long it has left. */
+export const runsOutNext = (waiting: readonly RequestCard[], now: number): RequestCard | undefined =>
+  waiting
+    .filter(card => card.runsOutAt !== undefined && instant(card.runsOutAt) > now)
+    .toSorted((a, b) => sooner(instant(a.runsOutAt), instant(b.runsOutAt)))[0];
+
+/** "4 min", "50 s": how long is left; nothing once it is over or when the instant cannot be read. */
+export function leftWords(runsOutAt: string | undefined, now: number): string | undefined {
+  const left = instant(runsOutAt) - now;
+  if (!Number.isFinite(left) || left <= 0) return undefined;
+  const seconds = Math.ceil(left / 1_000);
+  return seconds < 60 ? `${String(seconds)} s` : `${String(Math.floor(seconds / 60))} min`;
 }
 
 /** Whether `name` (what `openRequest` was given) names this card: its ask, or its own key for one that has no ask. */
@@ -55,7 +74,8 @@ export function askFromUrl(url: string): string | undefined {
  *   that did not list it, for a tap made while the app runs, or {@link TAP_WAIT}'s deadline), which is what lets the queue order take over.
  * - Otherwise the card on screen stays (so a Send in flight is never swapped out) while it is still listed, or while it
  *   has settled and is saying what happened.
- * - Otherwise the first of {@link orderCards} the owner has not put off, and that this device may answer.
+ * - Otherwise the first of {@link orderCards} the owner has not put off, that this device may answer, and that opens here: a change the person made on
+ *   ANOTHER device (`elsewhere`) opens no window on this one, so it must not stand in front of what does.
  */
 export function chooseCard(input: {
   readonly cards: readonly RequestCard[];
@@ -63,12 +83,15 @@ export function chooseCard(input: {
   readonly settled: boolean;
   readonly dismissed: ReadonlySet<string>;
   readonly pinnedAsk: string | undefined;
+  readonly elsewhere?: ReadonlySet<string>;
 }): string | undefined {
-  const { cards, currentKey, settled, dismissed, pinnedAsk } = input;
+  const { cards, currentKey, settled, dismissed, pinnedAsk, elsewhere } = input;
   const pinned = pinnedAsk === undefined ? undefined : orderCards(cards).find(card => isNamed(card, pinnedAsk));
   if (pinned !== undefined) return pinned.key;
   const keeps = currentKey !== undefined && (settled || cards.some(card => card.key === currentKey));
   if (pinnedAsk !== undefined) return keeps ? currentKey : undefined;
   if (keeps) return currentKey;
-  return orderCards(cards).find(card => card.notHere !== true && !dismissed.has(card.key))?.key;
+  return orderCards(cards).find(
+    card => card.notHere !== true && !dismissed.has(card.key) && elsewhere?.has(card.key) !== true,
+  )?.key;
 }

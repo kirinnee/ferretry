@@ -23,6 +23,7 @@ const NO_RESTART = {
   flag: '--no-restart',
   help: 'only write config/plugins.yaml; the daemon picks it up at its next restart',
 } as const;
+const WHY = { flag: '--why <reason>', help: 'inside a ferret: why it asks the owner for this' } as const;
 
 /**
  * The words that name an installable tool, read from what this `fy` was built with: Runtimes' own harnesses (by the
@@ -43,13 +44,13 @@ const shellVerbLines = (registry: CommandRegistry): readonly ShellVerbLine[] => 
     verb: 'plugin on',
     summary: 'turn a plugin on',
     args: [PLUGIN_ID],
-    options: [{ flag: '--with-needs', help: 'also turn on the plugins it needs that are off' }, NO_RESTART],
+    options: [{ flag: '--with-needs', help: 'also turn on the plugins it needs that are off' }, NO_RESTART, WHY],
   },
   {
     verb: 'plugin off',
     summary: 'turn a plugin off (names what depends on it first)',
     args: [PLUGIN_ID],
-    options: [{ flag: '--with-dependents', help: 'also turn off the running plugins that need it' }, NO_RESTART],
+    options: [{ flag: '--with-dependents', help: 'also turn off the running plugins that need it' }, NO_RESTART, WHY],
   },
   {
     verb: 'plugin add',

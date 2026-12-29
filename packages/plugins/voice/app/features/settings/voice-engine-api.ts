@@ -7,7 +7,9 @@ import {
   ReplyVoiceViewSchema,
   type VoiceEngineView,
   VOICE_DETAIL_QUERY,
+  VOICE_PACE_QUERY,
   VOICE_STOP_WORDS_QUERY,
+  VOICE_WAITING_QUERY,
   VoiceEngineViewSchema,
 } from '../../../contract/index.ts';
 import type { IFyApiClient } from '../../shell-voice.ts';
@@ -15,10 +17,10 @@ import type { IFyApiClient } from '../../shell-voice.ts';
 export type VoiceEngineClient = Pick<IFyApiClient, 'request' | 'onFileChanged'>;
 
 /**
- * Every call here says it understands the newer fields (`detail`, `measured`): a machine that does not know the flag answers
+ * Every call here says it understands the newer fields (`detail`, `measured`, `waiting`): a machine that does not know the flag answers
  * without them (they are optional), and one that does would otherwise answer a page opened before the update in the old shape.
  */
-const ASK = `?${VOICE_DETAIL_QUERY}=1`;
+const ASK = `?${VOICE_DETAIL_QUERY}=1&${VOICE_WAITING_QUERY}=1`;
 /** The engine's answers also name the stop words' model when the machine lacks it. */
 const ASK_ENGINE = `${ASK}&${VOICE_STOP_WORDS_QUERY}=1`;
 const ENGINE_PATH = '/v1/voice/engine';
@@ -40,16 +42,17 @@ export const fetchStopWords = async (client: VoiceEngineClient): Promise<VoiceEn
   await client.request(`${ENGINE_PATH}/stop-words${ASK_ENGINE}`, VoiceEngineViewSchema, { method: 'POST' });
 
 const REPLY_PATH = '/v1/voice/reply-voice';
+const ASK_REPLY = `${ASK}&${VOICE_PACE_QUERY}=1`;
 
 /** The reply voice (Kokoro) on the machine: the same three calls as the engine, on its own route. */
 export const readReplyVoice = async (client: VoiceEngineClient): Promise<ReplyVoiceView> =>
-  await client.request(`${REPLY_PATH}${ASK}`, ReplyVoiceViewSchema, { quiet: true });
+  await client.request(`${REPLY_PATH}${ASK_REPLY}`, ReplyVoiceViewSchema, { quiet: true });
 
 export const installReplyVoice = async (client: VoiceEngineClient): Promise<ReplyVoiceView> =>
-  await client.request(`${REPLY_PATH}/install${ASK}`, ReplyVoiceViewSchema, { method: 'POST' });
+  await client.request(`${REPLY_PATH}/install${ASK_REPLY}`, ReplyVoiceViewSchema, { method: 'POST' });
 
 export const cancelReplyVoice = async (client: VoiceEngineClient): Promise<ReplyVoiceView> =>
-  await client.request(`${REPLY_PATH}/cancel${ASK}`, ReplyVoiceViewSchema, { method: 'POST' });
+  await client.request(`${REPLY_PATH}/cancel${ASK_REPLY}`, ReplyVoiceViewSchema, { method: 'POST' });
 
 export const removeReplyVoice = async (client: VoiceEngineClient): Promise<ReplyVoiceView> =>
-  await client.request(`${REPLY_PATH}${ASK}`, ReplyVoiceViewSchema, { method: 'DELETE' });
+  await client.request(`${REPLY_PATH}${ASK_REPLY}`, ReplyVoiceViewSchema, { method: 'DELETE' });

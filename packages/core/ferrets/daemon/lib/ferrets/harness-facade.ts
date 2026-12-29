@@ -393,10 +393,17 @@ export async function openHarness(
         typed = queuedMessageInstruction(file);
       }
       // As `deliver`: the runner acts on this pane for each write it makes, so it is NOT wrapped in a second act here.
-      // A harness that names a send-now chord is sent to with it, once, in place of Enter; one that names none gets no options.
-      const sendNow = chord();
+      // A harness that names a send-now chord is sent to with it, once, in place of Enter. A runner is told which send it is given.
+      // A message from one who may not cut the ferret (`plain`) goes with Enter, to the harness's own queue.
+      const sendNow = options?.plain === true ? undefined : chord();
+      const sendId = options?.sendId;
       const queued = await written(async () =>
-        sendNow === undefined ? await queue(handle, typed, ferret) : await queue(handle, typed, ferret, { sendNow }),
+        sendNow === undefined && sendId === undefined
+          ? await queue(handle, typed, ferret)
+          : await queue(handle, typed, ferret, {
+              ...(sendNow === undefined ? {} : { sendNow }),
+              ...(sendId === undefined ? {} : { sendId }),
+            }),
       );
       if (queued.ok) ports.delivered?.(ferret, text);
       return queued;
@@ -452,6 +459,9 @@ export async function openHarness(
       // A pane that cannot be read REJECTS (it is not "not held"): the caller decides what an unread pane allows.
       return ok(await heldAt(handle, text, ferret));
     },
+    // No pane is looked for: it is asked when the agent has ended.
+    neverSent: async (sendId: string): Promise<boolean> =>
+      (await ports.runner(ferret)?.neverSent?.(ferret, sendId)) === true,
     clearComposer: async (text: string): Promise<Result<RunnerComposerCleared, HarnessDeliveryFailure>> => {
       const found = pane();
       if (!found.ok) return found;

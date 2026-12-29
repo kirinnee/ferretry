@@ -9,6 +9,7 @@ import {
   ENGINE_HOSTS,
   MODELS_STATE,
   REPLY_SPEND_STATE,
+  REPLY_PACE_STATE,
   SPEEDUP_TESTS_STATE,
   VERIFIED_STATE,
   VOICE_CONFIG,
@@ -18,6 +19,7 @@ import {
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
 import { LoginsPort } from '@ferretry/plugin-logins/contract';
+import { PlacementPort } from '@ferretry/plugin-terminals/contract';
 import actions, { ui } from './manifest/generated/actions.ts';
 
 /**
@@ -52,7 +54,8 @@ export default definePlugin({
   needs: { vault: VaultPort, gate: GatePort, ferrets: FerretsPort },
   // Conversation is optional: Read aloud is drawn in its transcript, and with Conversation off there is no transcript.
   // Connections is optional: voice mode reads its read-only link mode (a slow link keeps speech on the phone); without it, normal.
-  uses: { logins: LoginsPort, conversation: ConversationPort, connections: ConnectionsPort },
+  // Terminals is optional: it makes the voice host's slice below the ferrets' one ready; without it the host starts as any child.
+  uses: { logins: LoginsPort, conversation: ConversationPort, connections: ConnectionsPort, placement: PlacementPort },
   provides: { voice: VoicePort },
 
   actions: { ...actions },
@@ -60,7 +63,7 @@ export default definePlugin({
   ui: { ...ui },
 
   data: {
-    state: [SPEEDUP_TESTS_STATE, MODELS_STATE, REPLY_SPEND_STATE, VERIFIED_STATE],
+    state: [SPEEDUP_TESTS_STATE, MODELS_STATE, REPLY_SPEND_STATE, REPLY_PACE_STATE, VERIFIED_STATE],
     config: [VOICE_CONFIG],
     readModels: [...VOICE_READ_MODELS],
   },
@@ -90,6 +93,8 @@ export default definePlugin({
     // Every speech engine runs in ONE child process of the daemon's own executable (`voice-host`), so a fault in a native
     // library, or running out of memory, ends that child and not the daemon (docs/voice/host.md).
     spawn: ['$daemon'],
+    // That child starts in `<product>_fleet-voice.slice`, so its memory is counted, and ends, there (docs/ferret-limits.md § Voice).
+    slices: ['voice'],
     // Keys ride only on requests the Vault's outbound holder builds; the hosts are the provider table's.
     network: [
       CLEANUP_PROVIDERS.groq.host,

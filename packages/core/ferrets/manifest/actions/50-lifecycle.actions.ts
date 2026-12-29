@@ -25,6 +25,17 @@ export default fragment({
       audit: { skip: 'a resume is recorded in the ferret history, as today' },
       guard: { none: 'answers the ferret id only' },
     }),
+    // The person throws away a first message that was never sent: nothing types it any more and no page shows it.
+    route('DELETE /v1/ferrets/:ferretId/first-message', {
+      naturallyIdempotent:
+        'a first message that is thrown away or was sent stays so: it answers dropped: false and changes nothing',
+      minimum: 'operator',
+      caller: 'person',
+      capability: FLEET_USE,
+      noStore: true,
+      audit: { skip: 'words that were never sent are not sent: nothing runs and nothing is reached by it' },
+      guard: { none: 'one yes or no' },
+    }),
     // R-0362
     route('POST /v1/ferrets/:ferretId/rename', {
       naturallyIdempotent: 'a rename sets the same name again',
