@@ -151,7 +151,7 @@ export class GitAccountsService {
   }
 
   #newEpoch(id: GitAccountId): void {
-    this.#epochs.set(id, this.#epochOf(id) + 1);
+    this.#epochs.set(id, this.signInEpoch(id) + 1);
   }
 
   /**
@@ -299,15 +299,16 @@ export class GitAccountsService {
     return { status: response.status, body: response.body, headers: response.headers };
   }
 
-  /** The key after a 401 on `refused`: the one a renewal gave (or another caller's renewal already stored), or nothing when there is none to give. */
+  /**
+   * The key after a 401 on `refused`, when it is another one. This asks for no renewal itself: the 401 has already started the second look
+   * ({@link #noteStatus}), which asks GitHub about the key as it is and renews only when that is refused too. This waits for THAT look and reads the stored key.
+   */
   async #renewedAfter401(id: GitAccountId, refused: string): Promise<string | undefined> {
     if (this.renewal === undefined) return undefined;
     try {
+      await this.#confirming.get(id);
       const credential = await this.book.credential(id);
-      if (credential === undefined || credential.refresh === undefined) return undefined;
-      if (credential.access !== refused) return credential.access;
-      const renewed = await this.renewal.renew(id, providerOfId(id), credential.refresh);
-      return renewed.kind === 'renewed' ? renewed.access : undefined;
+      return credential !== undefined && credential.access !== refused ? credential.access : undefined;
     } catch {
       return undefined;
     }

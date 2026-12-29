@@ -447,6 +447,21 @@ describe('the service with a key that ends', () => {
     expect(heard).not.toContain(true);
   });
 
+  test('a 401 that is no word about the key (/user accepts it) renews nothing; a path that always says 401, called three times, renews nothing', async () => {
+    const it = Object.assign(rig(), { apiStatus: 401 });
+    await it.seed(ending(it.now.ms, 100 * SECOND));
+    it.setUserStatus(200);
+    const { built, heard, sent } = service(it);
+    for (let i = 0; i < 3; i += 1) {
+      const answer = await built.api(ID, { method: 'GET', path: '/user/repos' });
+      expect(answer.status).toBe(401);
+    }
+    await built.settled();
+    expect(it.tokensRequests()).toHaveLength(0);
+    expect(new Set(sent)).toEqual(new Set(['ghu_old']));
+    expect(heard).not.toContain(true);
+  });
+
   test('a key that is refused and cannot be renewed answers the 401 as before', async () => {
     const it = Object.assign(rig(), { apiStatus: 401 });
     await it.seed(ending(it.now.ms, 100 * SECOND));
