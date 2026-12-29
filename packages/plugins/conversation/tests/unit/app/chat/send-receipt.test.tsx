@@ -397,10 +397,12 @@ describe('a message the durable queue holds', () => {
     const receipt = sendReceipt(queued('failed', { failure: 'the pane never came back' }, { fate: 'timed_out' }));
     expect(receipt).toEqual({
       kind: 'failed',
-      name: 'Failed',
+      name: 'Not sent',
       detail: 'the pane never came back',
-      chip: 'failed',
+      chip: 'not sent',
     });
+    // A teammate's is not the reader's to send again: it says what it said.
+    expect(sendReceipt(queued('failed', {}, { fate: 'timed_out', from: 'f2' }))).toMatchObject({ name: 'Failed', chip: 'failed' });
     expect(sendReceipt(queued('failed', {}, { fate: 'timed_out' })).detail).toBe('it could not be delivered');
   });
 
@@ -426,7 +428,8 @@ describe('a message the durable queue holds', () => {
     });
     expect(sendBadge(row)).toMatchObject({ label: 'not sure it arrived', detail: maybe });
     expect(sendBadge(queued('failed', {}, { fate: 'unaccounted' })).detail).toBe(maybe);
-    expect(sendBadge(queued('failed', {}, { fate: 'timed_out' })).label).toBe('failed');
+    expect(sendBadge(queued('failed', {}, { fate: 'timed_out' })).label).toBe('not sent');
+    expect(sendBadge(queued('failed', {}, { fate: 'timed_out', from: 'f2' })).label).toBe('failed');
   });
 
   test('cancelled before it was typed says the agent never saw it', () => {

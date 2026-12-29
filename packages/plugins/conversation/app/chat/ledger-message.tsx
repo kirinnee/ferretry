@@ -20,6 +20,8 @@
  *   * RETRY, and every retry re-sends under the ORIGINAL id, so the daemon's ledger can never turn it
  *     into a second copy the agent reads without the reader being told:
  *       - NOT DELIVERED — the daemon proved it never arrived. Retry is one tap, because it cannot duplicate.
+ *       - NEVER SENT — the queue gave it back and nothing was typed. It stands whole with one "Send again" under it
+ *         (`not-sent-panel.tsx`), a new message under an id worked out from this one.
  *       - UNCONFIRMED — it could be proven neither way and may well have landed. "Send again" opens a
  *         warning that says what a second copy costs; nothing is sent until its own button is pressed.
  *       - SENDING / QUEUED — it may already be on its way. "Send again" opens the same warning first.
@@ -43,6 +45,8 @@ import { clockOfInstant } from '@ferretry/app';
 import { chipFromSender, ferretryChip, stripFraming } from './message-framing.ts';
 import { peerFrom } from './peer-message.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
+import { NotSentPanel } from './not-sent-panel.tsx';
+import { isNotSent } from '../queue/not-sent.ts';
 import { effectiveQueueState } from '../queue/send-queue.ts';
 import { ContextMenu, type ContextMenuItem, type MenuAnchor } from '@ferretry/app/ui';
 import { Textarea } from '@ferretry/app/ui';
@@ -560,6 +564,9 @@ function useLedgerActions({
 
   const panels = !enabled ? null : (
     <>
+      {onRetry !== undefined && isNotSent(record) ? (
+        <NotSentPanel onSendAgain={async () => await onRetry(record, false)} record={record} />
+      ) : null}
       {resendable && confirming ? (
         <div
           className="mx-panel mb-2 rounded-control border border-warn-border bg-warn-bg px-2 py-1.5 text-[11px] text-warn"
