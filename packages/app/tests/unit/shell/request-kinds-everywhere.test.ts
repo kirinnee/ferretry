@@ -133,7 +133,7 @@ describe('every kind of request card: what may stand outside the window', () => 
 
   it('no kind that may be drawn whole anywhere shows something to type in, a password or a code', () => {
     const faults = discover().flatMap(faultsOf);
-    expect(faults).toEqual([]);
+    expect(faults, faults.join('\n')).toEqual([]);
   });
 
   it('is red for a kind that breaks it (a kind that says anywhere: true and draws an input), and quiet for the same drawing without the word', () => {
