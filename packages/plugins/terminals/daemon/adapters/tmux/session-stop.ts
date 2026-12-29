@@ -9,6 +9,7 @@ import {
   StillRunningError,
   withoutTwins,
 } from './session-tree-end.ts';
+import { agentScopeInCommand } from '../../lib/cgroups/scope.ts';
 import { scopeBelongsTo } from './pane-process-host.ts';
 import {
   ferretTmuxSession,
@@ -25,6 +26,8 @@ export class SessionStop {
   /** What the last stop of a session could not end. */
   readonly #left = new Map<string, readonly DoomedProcess[]>();
   readonly #spared = new Map<string, number>();
+  /** The agents that have no pane (held over a pipe), by number and start. */
+  readonly #agents = new Map<string, DoomedProcess>();
   constructor(
     private readonly options: TmuxRunnerOptions,
     private readonly readFacts: (handle: RunnerHandle) => Promise<PaneFacts | undefined>,
@@ -45,6 +48,41 @@ export class SessionStop {
 
   rememberPane(ferret: string, handle: RunnerHandle): void {
     this.#byHandle.set(handle, ferret);
+  }
+
+  /**
+   * An agent without a pane began as `pid`. Its start is kept, so a number given out anew is never taken for it, and the group its command
+   * names; without a command (a new daemon joined the agent again) the group on record stays. A read or a write that fails costs only
+   * this record: the agent is not to fail for it, and what stands on no record is not ended.
+   */
+  async agentBegan(ferret: string, pid: number, command: readonly string[] | undefined): Promise<void> {
+    const session = ferretTmuxSession(ferret);
+    this.#agents.delete(session);
+    try {
+      const start = await this.options.processes?.startOf(pid);
+      if (start !== undefined) this.#agents.set(session, { pid, start });
+      if (command !== undefined) await this.recordScope(ferret, agentScopeInCommand(command));
+    } catch (error) {
+      this.options.log?.warn('could not keep what is needed to end all of a ferret', {
+        ferret,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /**
+   * Ends a ferret whose agent has no pane: names what stands below the agent and in the ferret's group, lets `endAgent` end the agent, names
+   * once more (what it started on its way out), and ends all of it as after a pane's kill. A naming that fails throws before anything ended.
+   */
+  async endWithAgent(ferret: string, endAgent: () => Promise<void>): Promise<void> {
+    const session = ferretTmuxSession(ferret);
+    const agent = this.#agents.get(session);
+    const name = async () => await this.nameBelow(session, ferret, agent === undefined ? [] : [agent]);
+    const before = await name();
+    await endAgent();
+    await this.endProcesses(session, withoutTwins([...before, ...(await name())]), ferret);
+    this.#agents.delete(session);
+    await this.recordScope(ferret, undefined).catch(() => undefined);
   }
 
   async stop(handle: RunnerHandle, how: 'polite' | 'now', ferret?: string): Promise<void> {
@@ -201,8 +239,19 @@ export class SessionStop {
             .map(line => Number(line.trim()))
             .filter(pid => Number.isSafeInteger(pid) && pid > 1)),
     ];
+    return await this.nameBelow(session, ferret, [...new Set(roots)]);
+  }
+
+  /** What stands below `roots` and in the group recorded for this ferret, named now. */
+  private async nameBelow(
+    session: string,
+    ferret: string | undefined,
+    roots: readonly (number | DoomedProcess)[],
+  ): Promise<readonly DoomedProcess[]> {
+    const host = this.options.processes;
+    if (host === undefined) return [];
     const scope = await this.scopeToSweep(session, ferret);
-    return await nameDoomed(host, [...new Set(roots)], scope, ferret, pid => this.leftRunning(session, pid));
+    return await nameDoomed(host, roots, scope, ferret, pid => this.leftRunning(session, pid));
   }
 
   /** One line for the person, once for each program: its number, never its command line (addresses and keys can stand in there). */

@@ -1344,6 +1344,15 @@ export class TmuxRunner implements Runner {
     }
   }
 
+  /** An agent that has no pane of this runner's (it is held over a pipe) runs as `pid`: its end is the same as a pane's ({@link SessionStop}). */
+  async agentBegan(ferret: string, pid: number, command: readonly string[] | undefined): Promise<void> {
+    await this.#stopper.agentBegan(ferret, pid, command);
+  }
+
+  async endWithAgent(ferret: string, endAgent: () => Promise<void>): Promise<void> {
+    await this.#stopper.endWithAgent(ferret, endAgent);
+  }
+
   /** The stop proved the session and every helper gone: the launch scope and the pane's state go too. Never fails the stop. */
   async #forgetEnded(ferret: string): Promise<void> {
     try {

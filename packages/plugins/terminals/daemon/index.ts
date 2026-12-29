@@ -986,7 +986,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   };
 
   /** The ferret limits as a port (docs/ferret-limits.md): the ACP runner puts its children in the ferret's own slice through it. */
-  const placement = new LimitsPlacement(processes.limits);
+  const placement = new LimitsPlacement(processes.limits, runner);
 
   // Held pipes: a child in a pane of its own on a pipe it holds, for a plugin whose agent must outlive this daemon (the ACP runner).
   const heldPipes = new HeldPipes({

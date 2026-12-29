@@ -253,7 +253,7 @@ export class HeldAgentChild implements AgentPeer {
     );
   }
 
-  /** The holder ended the group at the agent's end already; the rest of the slice is left to the ferret's limits. */
+  /** The holder ended the group at the agent's end already; what left that group is ended by the runner's stop (`ends`). */
   sweepGroup(): void {
     // nothing: see above
   }

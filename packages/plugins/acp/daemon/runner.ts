@@ -134,6 +134,17 @@ export interface AcpDeps {
    */
   readonly place?: (ferret: FerretId, command: readonly string[]) => Promise<Result<readonly string[], string>>;
   /**
+   * The end of all an agent started (Terminals' Placement port, one rule with a ferret in a window). Absent, a stop ends the agent and
+   * its process group alone.
+   */
+  readonly ends?: {
+    readonly began: (
+      ferret: FerretId,
+      agent: { readonly pid: number; readonly command?: readonly string[] },
+    ) => Promise<void>;
+    readonly end: (ferret: FerretId, endAgent: () => Promise<void>) => Promise<void>;
+  };
+  /**
    * Holds each agent in a holder of its own that outlives the daemon (Terminals' held pipes) and the journals of their runs. Absent,
    * or where this host cannot hold pipes, an agent is a child of the daemon as it always was.
    */
@@ -596,6 +607,7 @@ export class AcpRunner implements Runner, AcpApi {
     live.child = live.keeper ?? new AgentChild(handle as ChildHandle, this.#events(live), clock);
     const child = live.child;
     await this.deps.children.record(spec.ferret, child.pid);
+    await this.deps.ends?.began(spec.ferret, { pid: child.pid, command: placedCommand }).catch(() => undefined);
     const deadline = milliseconds(STARTUP_DEADLINE_MS);
     const initialized = await child.call(
       'initialize',
@@ -1418,14 +1430,42 @@ export class AcpRunner implements Runner, AcpApi {
       (ferret === undefined || ferret === stuck)
     ) {
       // Exactly this agent, proved by the holder; only then is it let go.
-      if ((await endExact(this.deps.held?.pipes(), stuck)) !== 'stuck') {
+      await this.#endAll(stuck, async () => {
+        if ((await endExact(this.deps.held?.pipes(), stuck)) === 'stuck')
+          throw new Error('the agent could not be proved ended, so it was not stopped; it may still be running');
         await this.deps.held?.journals.forget(stuck).catch(() => undefined);
         this.#held.stuck.delete(stuck);
-      }
+      });
       return;
     }
     const child = live?.child;
-    if (live === undefined || child === undefined || (ferret !== undefined && live.ferret !== ferret)) return;
+    if (live === undefined) {
+      // The agent went while no daemon looked: nothing of it is left to end but what it started, in the group on record.
+      const gone = ferretOfHandle(handle);
+      if (
+        gone !== undefined &&
+        (ferret === undefined || ferret === gone) &&
+        ![...this.#owned].some(one => one.ferret === gone)
+      )
+        await this.#endAll(gone, async () => undefined);
+      return;
+    }
+    if (child === undefined || (ferret !== undefined && live.ferret !== ferret)) return;
+    await this.#endAll(live.ferret, async () => await this.#endAgent(live, child, how));
+    // A held agent that is still there was not proved ended: it stays named, and a second Stop tries again.
+    if (live.keeper !== undefined && live.view.phase !== 'exited') return;
+    this.#byHandle.delete(handle);
+    if (this.#byFerret.get(live.ferret) === live) this.#byFerret.delete(live.ferret);
+  }
+
+  /** Ends the agent, and with it all it started. It throws when something still runs: the agent then stays named, for the next Stop. */
+  async #endAll(ferret: FerretId, endAgent: () => Promise<void>): Promise<void> {
+    if (this.deps.ends === undefined) await endAgent();
+    else await this.deps.ends.end(ferret, endAgent);
+  }
+
+  /** The agent alone, politely or at once. */
+  async #endAgent(live: Live, child: AgentPeer, how: 'polite' | 'now'): Promise<void> {
     const { clock } = this.deps;
     const exited = (): boolean => live.view.phase === 'exited';
     if (how === 'polite' && !exited()) {
@@ -1447,10 +1487,6 @@ export class AcpRunner implements Runner, AcpApi {
     }
     // A stop is done when the agent's last records are in its file: whoever stopped it (a route switch) reads the file next.
     await bounded(live.ended, clock, SETTLE_WRITES_MS);
-    // A held agent that is still there was not proved ended: it stays named, and a second Stop tries again.
-    if (live.keeper !== undefined && !exited()) return;
-    this.#byHandle.delete(handle);
-    if (this.#byFerret.get(live.ferret) === live) this.#byFerret.delete(live.ferret);
   }
 
   async attach(
