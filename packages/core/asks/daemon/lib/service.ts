@@ -2103,7 +2103,8 @@ export class AsksService {
         ? undefined
         : (await this.closeNotes([row.id])).get(row.id);
     const full = note === undefined ? head : { ...head, closeNote: clipText(note, 2_048) };
-    if (row.state !== 'answered') return full;
+    // Archived by its age, the answer may still wait: the item goes on saying what it said.
+    if (row.state !== 'answered' && row.state !== 'archived') return full;
     const delivery = await this.#deliveryLine(row.id);
     return delivery === undefined ? full : { ...full, delivery };
   }
