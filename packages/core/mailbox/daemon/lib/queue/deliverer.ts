@@ -130,6 +130,13 @@ const UNREADABLE_TEXT = 'The text of this message is missing or damaged, so it w
 /** Waits a look cannot clear sooner: the screen is unreadable (its own backoff) or the session is stopped (a state change frees it). */
 const SLOW_GATES: ReadonlySet<QueueWaitReason> = new Set(['unreadable', 'stopped']);
 
+/**
+ * Why a message failed, as its sender reads it. A person's whose send was proven never typed (its ferret was stopped while
+ * it waited for the screen, or every try found it absent) is told what to do: the words are kept, and may go again.
+ */
+const forPerson = (message: QueuedMessage, fate: SendFate | undefined, failure: string | undefined) =>
+  failure !== undefined && fate === 'timed_out' && message.sender === 'human' ? `${failure}; send it again` : failure;
+
 export class QueueDeliverer {
   /** Sessions with something open, the only ones a state change makes this look at. */
   private readonly open = new Set<SessionId>();
@@ -292,7 +299,8 @@ export class QueueDeliverer {
       if (message.state !== 'typing' && message.state !== 'delivered' && message.state !== 'unconfirmed') continue;
       // A member of a combined turn is proven by the ONE ledger record the turn was sent under.
       const fate = await this.ports.transport.fate(id, message.deliveredAs ?? message.id);
-      for (const move of movesFrom(message, fate)) await this.move(id, message.id, move.state, move.failure);
+      for (const move of movesFrom(message, fate))
+        await this.move(id, message.id, move.state, forPerson(message, fate, move.failure));
       if (
         message.state === 'typing' &&
         fate === 'accepted' &&
