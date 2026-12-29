@@ -36,22 +36,20 @@ const MERGE_ANYWAY = 'Merge anyway';
 /** The title Git accounts writes (`askOf`): who asks stands before these words. */
 const WHO_ASKS = /^(\S.{0,79}?) wants to merge /u;
 
-/** What the page says beside a card that shows the pull request: one line, and under Details Git accounts' own list, whole (its first line says no more than the list). */
+/** What the page says beside a card that shows the pull request: one line over Git accounts' own words. */
 export function mergeWordsBeside(
   title: string | undefined,
   why: string | undefined,
   stand?: string | undefined,
-): { readonly line: string; readonly details: string; readonly yes?: string } | undefined {
+): { readonly line: string; readonly yes?: string } | undefined {
   const who = WHO_ASKS.exec(title ?? '')?.[1];
-  const list = why?.indexOf('\n- ') ?? -1;
   const does = YES_AND_CHECKS.get(stand ?? '');
-  return who === undefined || why === undefined || list < 0
+  return who === undefined || why?.includes('\n- ') !== true
     ? undefined
     : {
         line: [`${who} wants to merge this. Your yes lets only this one merge through.`, does]
           .filter(Boolean)
           .join(' '),
-        details: why.slice(list + 1),
         ...(does === undefined ? {} : { yes: MERGE_ANYWAY }),
       };
 }
@@ -104,6 +102,8 @@ export function useMergeQuestion(
   readonly holdsYes: boolean;
   /** Yes has only just come up. */
   readonly yesWaits: boolean;
+  /** The card has not said yet what it offers, and Yes does not stand yet. */
+  readonly reads: boolean;
   /** The card shows the pull request, read from GitHub: the page does not say it all again. */
   readonly tells: boolean;
   /** What the card says of the merge (`checks-running`, …). */
@@ -173,7 +173,7 @@ export function useMergeQuestion(
     const settled = setTimeout(() => setYes({ of, settled: true }), YES_SETTLE_MS);
     return () => clearTimeout(settled);
   }, [yesWaits, of]);
-  if (!drawn) return { holdsYes: false, yesWaits: false, tells: false };
+  if (!drawn) return { holdsYes: false, yesWaits: false, reads: false, tells: false };
   const offer = given?.of === of ? given?.act : undefined;
   // "Show the new version" stands also beside a Yes: without it nobody could look.
   const act: MergeAct | undefined =
@@ -192,6 +192,7 @@ export function useMergeQuestion(
     card: <RendererView daemon={daemon} key={of} rendererKey={CARD_RENDERER} value={value} />,
     holdsYes: !stands,
     yesWaits,
+    reads: waiting,
     tells: told !== undefined && told.of === of,
     stand: told?.of === of ? told?.stand : undefined,
   };

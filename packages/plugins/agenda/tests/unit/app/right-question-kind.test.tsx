@@ -5,18 +5,19 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { RequestCard } from '@ferretry/app';
-import { installManualClock, interact, mount, type Mounted, ShellContext } from '@ferretry/app/testing';
+import { installManualClock, interact, mount, type Mounted, ShellContext, unseenFoot } from '@ferretry/app/testing';
 import {
   MOST_CARDS,
   RightQuestionCard,
   rightQuestionKind,
-  unfenced,
 } from '../../../app/features/requests/right-question-kind.tsx';
+import { unfenced } from '../../../app/features/requests/allowed-text.tsx';
 import { DaemonResponseError } from '../../../app/lib/agenda-call.ts';
 import { yesSays } from '../../../app/lib/yes-says.ts';
 import { fleetIn } from '../../../app/lib/agenda-fleet.ts';
-import { CARD_WAIT_MS, YES_SETTLE_MS } from '../../../app/features/agenda/merge-question.tsx';
+import { CARD_WAIT_MS, useMergeQuestion, YES_SETTLE_MS } from '../../../app/features/agenda/merge-question.tsx';
 import type { AskFull } from '../../../contract/index.ts';
+import { boxSizes } from '../../support/app/box-sizes.ts';
 import { type Drawn, MERGE_KEY, MERGE_WHY, shellWithCard } from '../../support/app/merge-box.tsx';
 
 let mounted: Mounted | undefined;
@@ -257,28 +258,6 @@ describe('the card', () => {
   });
 });
 
-/**
- * Gives the text box of the card a size (the page has no layout of its own here): a box of `scroll` pixels in 100 shows a text longer than
- * itself, and one of 100 in 100 fits, so its end is in sight at once. Returns what puts the old sizes back.
- */
-function boxSizes(scroll: number): () => void {
-  const proto = HTMLElement.prototype;
-  const had = ['scrollHeight', 'clientHeight'].map(name => Object.getOwnPropertyDescriptor(proto, name));
-  const size = (own: number) =>
-    function (this: HTMLElement) {
-      return this.hasAttribute('data-read-to-end') ? own : 0;
-    };
-  Object.defineProperty(proto, 'scrollHeight', { configurable: true, get: size(scroll) });
-  Object.defineProperty(proto, 'clientHeight', { configurable: true, get: size(100) });
-  return () => {
-    ['scrollHeight', 'clientHeight'].forEach((name, index) => {
-      const old = had[index];
-      if (old === undefined) Reflect.deleteProperty(proto, name);
-      else Object.defineProperty(proto, name, old);
-    });
-  };
-}
-
 async function withBoxSizes<T>(scroll: number, run: () => Promise<T>): Promise<T> {
   const restore = boxSizes(scroll);
   try {
@@ -420,6 +399,16 @@ describe('a question that cannot be read whole', () => {
   const broken = () => {
     throw new Error('the machine did not answer');
   };
+
+  it('none is allowed unseen: at the foot of the window only No stands until the end of the card was in sight', async () => {
+    const cards = await rightQuestionKind('made-up', world([MERGE, GH, TOOL], {}).client as never, fleetIn({})).list();
+    const feet: (readonly [string, Awaited<ReturnType<typeof unseenFoot>>])[] = [];
+    // One after the other: React draws one test page at a time.
+    for (const card of cards) feet.push([card.key, await unseenFoot(card)]);
+    expect(feet.map(([key]) => key).sort()).toEqual(['A3', 'A4', 'A8']);
+    for (const [key, foot] of feet) expect([key, foot.look, foot.other]).toEqual([key, true, []]);
+    expect(feet.map(([, foot]) => foot.atOnce)).toContainEqual(['No']);
+  });
 
   it('one of three never reads: three cards, two whole and one small from its row; a fourth that comes is the fourth card', async () => {
     const rows = [MERGE, GH, TOOL];
@@ -749,8 +738,13 @@ describe('a merge in the window', () => {
   it('a box that never says a word leaves Yes and No, as a push and a machine without Pull requests have them', async () => {
     clock = installManualClock();
     const silent = await draw(shellWithCard([]));
+    // GitHub never answers: "No" is live from the first moment, and the wait for the box ends by itself.
+    expect(silent.labels()).toEqual(['No']);
+    const no = () => mounted?.container.querySelector<HTMLButtonElement>('[data-right-question-answer="No"]');
+    expect(no()?.disabled).toBe(false);
     await interact(() => clock?.advance(CARD_WAIT_MS));
     expect(silent.labels()).toEqual(['Yes', 'No']);
+    expect(no()?.disabled).toBe(false);
     await mounted?.unmount();
     const drawn: Drawn[] = [];
     const push = await draw(shellWithCard(drawn), { why: 'Push to main of octo/demo.\n- Branch: main' });
@@ -758,6 +752,26 @@ describe('a merge in the window', () => {
     await mounted?.unmount();
     expect((await draw(shellWithCard(drawn, true))).labels()).toEqual(['Yes', 'No']);
     expect(drawn).toEqual([]);
+  });
+
+  it('a merge question reads only until its box spoke or its time is over: a card on an item is never held for good', async () => {
+    clock = installManualClock();
+    const reads: boolean[] = [];
+    const Probe = () => {
+      reads.push(
+        useMergeQuestion('made-up', { id: 'A1', raiser: 'git-accounts', raiseKey: MERGE_KEY, why: MERGE_WHY }, true)
+          .reads,
+      );
+      return null;
+    };
+    mounted = await mount(
+      <ShellContext.Provider value={shellWithCard([])}>
+        <Probe />
+      </ShellContext.Provider>,
+    );
+    expect(reads.at(-1)).toBe(true);
+    await interact(() => clock?.advance(CARD_WAIT_MS));
+    expect(reads.at(-1)).toBe(false);
   });
 });
 

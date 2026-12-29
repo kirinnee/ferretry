@@ -25,7 +25,11 @@ test('what git-accounts lends forwards every call, with its arguments, to the se
     service as never,
     { agentSocket: said('agentSocket') } as never,
     { knownHostsFile: said('knownHostsFile') } as never,
-    { reviewed: said('mergeReviewed', true), mergedByPerson: said('mergedByPerson') } as never,
+    {
+      reviewed: said('mergeReviewed', true),
+      mergedByPerson: said('mergedByPerson'),
+      mergedAtGithub: said('mergedAtGithub'),
+    } as never,
   );
   const call = { path: '/x' } as never;
   expect(await got(provided.list())).toBe('list');
@@ -40,6 +44,7 @@ test('what git-accounts lends forwards every call, with its arguments, to the se
   expect(await got(provided.knownHostsFile())).toBe('knownHostsFile');
   expect(await got(provided.mergeReviewed({} as never))).toBe(true);
   expect(await got(provided.mergedByPerson({} as never))).toBe('mergedByPerson');
+  expect(await got(provided.mergedAtGithub({} as never))).toBe('mergedAtGithub');
   expect(seen.map(entry => entry[0])).toEqual([
     'list',
     'api',
@@ -53,5 +58,6 @@ test('what git-accounts lends forwards every call, with its arguments, to the se
     'knownHostsFile',
     'mergeReviewed',
     'mergedByPerson',
+    'mergedAtGithub',
   ]);
 });

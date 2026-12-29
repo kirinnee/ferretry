@@ -309,6 +309,8 @@ export function configStatusView(sources: AgentConfigSources): {
     readonly ownSave?: boolean;
     /** The ferret that made it, by callsign (or short id). */
     readonly ferretName?: string;
+    /** The session id of that ferret, so its chat can draw the card where it asked. */
+    readonly ferret?: string;
     readonly alsoOwnSave?: boolean;
     readonly alsoOutside?: boolean;
     /** The daemon knows nothing else waited in the file when this edit was written (see held-requests.ts): only then is the line about No folded. */

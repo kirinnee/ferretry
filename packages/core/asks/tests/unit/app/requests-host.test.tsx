@@ -13,10 +13,12 @@ import {
   forgetStoodPress,
   holdRequestOnScreen,
   openRequest,
+  RequestButtons,
   settleRequestComing,
   type RequestCard,
   type RequestKind,
   useRegisterRequestKind,
+  useRequestsWait,
 } from '@ferretry/app';
 import {
   ensureDom,
@@ -205,6 +207,58 @@ describe('the Requests modal', () => {
       await settle();
       expect(document.body.querySelector('[data-requests-modal]')).toBeNull();
       expect(document.documentElement.hasAttribute(REQUESTS_MODAL_ATTRIBUTE)).toBe(false);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('the row of answers stands at the foot of the window, outside the part that scrolls, and a press there is a press on the card', async () => {
+    setSystemTime(new Date(NOW));
+    let pressed = 0;
+    const long = card('a', {
+      render: ({ onDone }) => (
+        <>
+          <p data-long-words="">Many words.</p>
+          <RequestButtons>
+            {look => (
+              <>
+                {look ?? (
+                  <button data-the-yes="" type="button">
+                    Allow
+                  </button>
+                )}
+                <button
+                  data-the-no=""
+                  data-request-at-once=""
+                  onClick={() => {
+                    pressed += 1;
+                    onDone();
+                  }}
+                  type="button"
+                >
+                  No
+                </button>
+              </>
+            )}
+          </RequestButtons>
+        </>
+      ),
+    });
+    const world = rig([long]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      await openBar();
+      const body = document.body.querySelector('[data-dialog-body]');
+      const no = document.body.querySelector('[data-the-no]');
+      expect(body?.querySelector('[data-long-words]')).not.toBeNull();
+      expect([body?.contains(no), no?.closest('[data-requests-answers]') !== null]).toEqual([false, true]);
+      // The end of the card was not in sight: the way to it stands where the yes will stand.
+      expect(document.body.querySelector('[data-requests-answers] [data-request-look]')).not.toBeNull();
+      expect(document.body.querySelector('[data-the-yes]')).toBeNull();
+      await click(no);
+      expect(pressed).toBe(1);
+      expect(document.body.querySelector('[data-requests-next]')).not.toBeNull();
     } finally {
       await mounted.unmount();
     }
@@ -2360,6 +2414,41 @@ describe('the window that comes by itself', () => {
       expect(shown()).toBe('a');
     } finally {
       await mounted.unmount();
+    }
+  });
+
+  it('never comes by itself over a page that must be finished first; a tap opens it there, and it comes when the page is left', async () => {
+    POPUP.pauseMs = 0;
+    function FirstPasskey() {
+      useRequestsWait();
+      return <p>Add a passkey</p>;
+    }
+    const world = rig([card('a')]);
+    const page = (pairing: boolean) => (
+      <>
+        <Machine daemon="m" kind={world.kind} />
+        {pairing ? <FirstPasskey /> : null}
+      </>
+    );
+    const mounted = await mount(page(true));
+    try {
+      await settle();
+      expect(shown()).toBeNull();
+      expect(bar()).not.toBeNull();
+      await mounted.render(page(false));
+      await settle();
+      expect(shown()).toBe('a');
+    } finally {
+      await mounted.unmount();
+    }
+    const tapped = await mount(page(true));
+    try {
+      await settle();
+      await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+      await settle();
+      expect(shown()).toBe('a');
+    } finally {
+      await tapped.unmount();
     }
   });
 
