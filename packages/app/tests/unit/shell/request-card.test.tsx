@@ -706,6 +706,11 @@ describe('the row of answers', () => {
     const card = cardOf();
     list([{ ...card, render: props => <Named>{card.render(props)}</Named> }]);
     const page = await docked();
+    const brought: (string | null)[] = [];
+    for (const each of page.root.querySelectorAll('[data-request-end]'))
+      each.scrollIntoView = () => brought.push(each.getAttribute('data-request-end'));
+    await page.press('footer [data-request-look]');
+    expect(brought).toEqual(['kind']);
     await interact(() => sees(1, 'named'));
     await wait(90);
     expect(page.find('footer [data-yes]')).not.toBeNull();
