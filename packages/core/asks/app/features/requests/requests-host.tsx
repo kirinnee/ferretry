@@ -64,9 +64,12 @@ import { listKind } from './kind-reads.ts';
 import { chooseCard, isNamed, isStale, orderCards, TAP_WAIT } from './requests-model.ts';
 import { readClosed, writeClosed } from './requests-closed.ts';
 import { POPUP, pressedHere, useLiveAfter, useTypingPause } from './popup-guards.ts';
+import { quietThePage, takesText } from './page-tap-guard.ts';
 import { holdModalSignal, modalSeat, takeColdAsk, tappedAsks } from './requests-seat.ts';
 
 const POLL_MS = 3_000;
+/** How long a card that left the list, with no press of this person behind it, stays before it gives way (it was answered elsewhere). */
+const ANSWERED_ELSEWHERE_MS = 1_500;
 
 /** The bar's words for one request: its title without the ask's number ("^A237 · "), which a person does not need to read. */
 const barWords = (title: string | undefined): string =>
@@ -150,6 +153,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     // The card on screen that left the list before its own answer (the daemon tells the list BEFORE it answers a Send): the window
     // keeps it, as last read, until its answer comes or the owner closes it, and no other card takes its place.
     leftKey: undefined as string | undefined,
+    // The card a button of which was pressed in this window (not a Details toggle): only its answer can be on its way from HERE.
+    pressedKey: undefined as string | undefined,
     // Set by Next: the card chosen next is the owner's pick.
     ownerStep: false,
     // The person's own changes that were made HERE (they pressed on this device just before): only these open at once; on their other
@@ -438,6 +443,13 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   useEffect(() => {
     live.current.shownKey = open ? currentKey : undefined;
   }, [open, currentKey]);
+  // The window went (a press, Later, or by itself): the page under it takes no tap for half a second, so a second tap meant for Allow never
+  // lands on a button of the page.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !open) quietThePage();
+    wasOpen.current = open;
+  }, [open]);
 
   // The one plain signal that a modal is up (read by the parts of the app that must not move the screen under it).
   useEffect(() => (open ? holdModalSignal() : undefined), [open]);
@@ -527,6 +539,38 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       document.removeEventListener('pointermove', onMove, true);
     };
   }, [leaveKey, leaveAfter]);
+  // A card that left the list while NOBODY pressed in this window was answered elsewhere (an answer from here has a press behind it): after a
+  // moment it gives way, the next card comes by the usual rules (with its own half second), or the window closes when none waits.
+  const goneKey =
+    open && card !== undefined && settledKey !== card.key && !cards.some(each => each.key === card.key)
+      ? card.key
+      : undefined;
+  // No answer was pressed HERE for it: nothing can come for it any more, so its buttons go dead at once and the window says so; it goes a
+  // moment later unless half-written words stand in it or another dialog (the passkey's) is open over it. A card an answer was pressed on
+  // here keeps its place as last read until that answer comes, however long it takes.
+  const answeredElsewhere = goneKey !== undefined && live.current.pressedKey !== goneKey;
+  useEffect(() => {
+    if (goneKey === undefined) return;
+    const fire = (): void => {
+      const now = live.current;
+      if (now.currentKey !== goneKey || now.settledKey === goneKey) return;
+      if (now.pressedKey === goneKey) return;
+      const modal = document.querySelector('[data-requests-modal]');
+      // Only a field that takes text holds words (a tick box always has a value).
+      const words = [
+        ...(modal?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea') ?? []),
+      ].some(field => takesText(field) && field.value.trim() !== '');
+      const another = document.querySelectorAll('[role="dialog"]').length > 1;
+      if (words || another) {
+        timer = setTimeout(fire, ANSWERED_ELSEWHERE_MS);
+        return;
+      }
+      now.leftKey = undefined;
+      leave.current();
+    };
+    let timer = setTimeout(fire, ANSWERED_ELSEWHERE_MS);
+    return () => clearTimeout(timer);
+  }, [goneKey]);
   const later = (): void => {
     const now = live.current;
     for (const each of now.cards) now.dismissed.add(each.key);
@@ -641,17 +685,39 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
               this machine’s page.
             </p>
           ) : null}
+          {answeredElsewhere ? (
+            <p
+              className="m-0 mb-3 text-ui font-semibold leading-base text-muted"
+              data-requests-elsewhere=""
+              role="status"
+            >
+              Answered or closed elsewhere.
+            </p>
+          ) : null}
           {card === undefined ? null : (
-            <RequestBody
-              card={card}
-              key={card.key}
-              live={cardLive}
-              stillMs={POPUP.liveAfterMs}
-              onDone={() => settle(card.key)}
-              onLater={later}
-              onRefresh={relist}
-              surface="window"
-            />
+            <div data-requests-card-box="" inert={answeredElsewhere}>
+              <RequestBody
+                card={card}
+                key={card.key}
+                live={cardLive}
+                stillMs={POPUP.liveAfterMs}
+                onPress={button => {
+                  // Only a real button can be an answer on its way: a Details summary, a link, a tick box or a menu is not.
+                  if (button.tagName !== 'BUTTON') return;
+                  if (button.hasAttribute('aria-expanded') || button.hasAttribute('aria-haspopup')) return;
+                  if (button.hasAttribute('data-request-look')) return;
+                  live.current.pressedKey = card.key;
+                }}
+                onDone={() => settle(card.key)}
+                onLater={later}
+                onRefresh={() => {
+                  // The card came back from a press that did not go through (refused, or the passkey was dismissed): nothing is on its way.
+                  if (live.current.pressedKey === card.key) live.current.pressedKey = undefined;
+                  relist();
+                }}
+                surface="window"
+              />
+            </div>
           )}
         </div>
       </Dialog>

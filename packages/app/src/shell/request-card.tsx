@@ -102,8 +102,8 @@ export function RequestBody({
   readonly live?: boolean;
   readonly stillMs?: number;
   readonly buttonsAt?: HTMLElement | null | undefined;
-  /** A press on one of its buttons counted, before anything came of it. */
-  readonly onPress?: (() => void) | undefined;
+  /** A press on one of its buttons counted, before anything came of it (the button, so a host can tell an answer from a Details toggle). */
+  readonly onPress?: ((button: Element) => void) | undefined;
   readonly onDone: (only?: 'yes') => void;
   readonly onRefresh: () => void;
   readonly onLater?: (() => void) | undefined;
@@ -145,7 +145,7 @@ export function RequestBody({
       if (may) {
         setSoon(0);
         stood.pressed();
-        counts.current?.();
+        counts.current?.(button);
         return;
       }
       event.preventDefault();
