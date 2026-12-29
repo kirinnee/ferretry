@@ -56,13 +56,13 @@ describe('the notice reader', () => {
     expect((await reader.rows())[0]).toMatchObject({ waiting: 0, waiters: [] });
   });
 
-  it('reads no ferrets as none waiting without naming any (not known is not none), and never throws', async () => {
+  it('reads no ferrets as NOT COUNTED (the count is left out, so the item is raised loud) without naming any, and never throws', async () => {
     const off = loginNoticeReader({
       list: async () => ({ logins: [view({ ended })] }),
       tokenIssuedAt: () => undefined,
       ferrets: () => undefined,
     });
-    expect((await off.rows())[0]?.waiting).toBe(0);
+    expect((await off.rows())[0]).not.toHaveProperty('waiting');
     expect((await off.rows())[0]).not.toHaveProperty('waiters');
     const broken = loginNoticeReader({
       list: async () => ({ logins: [view({ ended })] }),
@@ -73,7 +73,7 @@ describe('the notice reader', () => {
         },
       }),
     });
-    expect((await broken.rows())[0]?.waiting).toBe(0);
+    expect((await broken.rows())[0]).not.toHaveProperty('waiting');
     expect((await broken.rows())[0]).not.toHaveProperty('waiters');
   });
 });

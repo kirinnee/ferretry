@@ -8,6 +8,7 @@ import { type AsksApiV2, oneOffKey } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store, withOneOff } from '@ferretry/core-asks/contract/v2/testing';
 import type { Instant } from '@ferretry/std';
 import type { NoticesState } from '../../../../contract/index.ts';
+import { ENDED_BLOCKING_URGENCY } from '../../../../contract/ended-urgency.ts';
 import { type LoginNoticeRow, LoginNotices, endedEntry } from '../../../../daemon/lib/notices/index.ts';
 import type { LoginNotices as NoticesService } from '../../../../daemon/lib/notices/service.ts';
 
@@ -78,7 +79,10 @@ describe('the "needs signing in again" request is a one-off request', () => {
     await w.notices.reconcile();
     await w.notices.reconcile();
     const key = endedEntry('claude-4', 3);
-    expect(await w.open(key)).toMatchObject({ title: expect.stringContaining('claude-4'), urgency: 2 });
+    expect(await w.open(key)).toMatchObject({
+      title: expect.stringContaining('claude-4'),
+      urgency: ENDED_BLOCKING_URGENCY,
+    });
     expect((await w.asks.find({ state: ['open'], limit: 50 })).rows).toHaveLength(1);
   });
 
