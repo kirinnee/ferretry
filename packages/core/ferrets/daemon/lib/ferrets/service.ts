@@ -3263,19 +3263,22 @@ export class FerretsService
   ): Promise<Result<FerretId, StartFailure>> {
     const handle = this.registry.get(ferret)?.handle as RunnerHandle | undefined;
     if (handle === undefined) return failed('failed', AFTER_FIRST_NOT_HANDED);
+    const told = () => tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
+    // The line may lie in the box: whoever carries the message watches for exactly it, and nobody is to send it again blindly.
+    const left = () => {
+      told();
+      return failed('failed', AFTER_FIRST_TYPED);
+    };
     // Only a `not_ready` refusal proves that nothing was typed; `unconfirmed`, or a failure of no known kind, may have typed it.
     const said = (error: unknown) => {
       const kind = runnerDeliveryFailure(error)?.kind;
-      return failed(
-        'failed',
-        kind === undefined || kind === 'unconfirmed' ? AFTER_FIRST_TYPED : AFTER_FIRST_NOT_HANDED,
-      );
+      return kind === undefined || kind === 'unconfirmed' ? left() : failed('failed', AFTER_FIRST_NOT_HANDED);
     };
     if (runner.queue !== undefined) {
       try {
         const outcome = await runner.queue(handle, turn.instruction, ferret);
-        if (outcome === 'typed') return failed('failed', AFTER_FIRST_TYPED);
-        tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
+        if (outcome === 'typed') return left();
+        told();
         return ok(ferret);
       } catch (error) {
         if (runnerDeliveryFailure(error)?.kind !== 'not_ready') return said(error);
@@ -3293,7 +3296,7 @@ export class FerretsService
     } catch (error) {
       return said(error);
     }
-    tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
+    told();
     return ok(ferret);
   }
 
