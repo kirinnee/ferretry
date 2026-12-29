@@ -121,7 +121,9 @@ export type EmptyReason =
   | 'no-results'
   | 'no-repos'
   | 'no-account'
+  | 'refused'
   | 'none-open'
+  | 'none-open-read'
   | 'filtered';
 
 export function emptyReason(
@@ -136,9 +138,12 @@ export function emptyReason(
   if (groups.some(group => group.pulls.length > 0)) return undefined;
   // The watch sends no repository both for "a repository is linked but not read yet" and for "there is none": only the
   // project's own record can tell them apart, so without it the honest words are "no results yet".
-  if (view.repos.length === 0) return view.needsAccount.length > 0 ? 'no-account' : noRepo ? 'no-repos' : 'no-results';
+  const refusedFirst = (view.unreadable?.length ?? 0) > 0;
+  if (view.repos.length === 0)
+    return view.needsAccount.length > 0 ? 'no-account' : refusedFirst ? 'refused' : noRepo ? 'no-repos' : 'no-results';
   if (groups.some(group => group.open > 0) && filter !== 'all') return 'filtered';
-  return 'none-open';
+  // A repository that GitHub would not let be read is not a repository with nothing open: "none" is said only of the ones that were read.
+  return refusedFirst || groups.some(group => group.problem !== undefined) ? 'none-open-read' : 'none-open';
 }
 
 export const EMPTY_WORDS: Readonly<Record<EmptyReason, string>> = {
@@ -148,7 +153,9 @@ export const EMPTY_WORDS: Readonly<Record<EmptyReason, string>> = {
   'no-repos': 'No GitHub repository was found inside this project’s folder.',
   'no-account':
     'None of this project’s repositories has a connected GitHub account to read it with. Connect an account to this project.',
+  refused: 'No pull requests could be read for this project.',
   'none-open': 'No open pull requests.',
+  'none-open-read': 'No open pull requests in the repositories that could be read.',
   filtered: 'No open pull request matches this filter. Choose All to see the rest.',
 };
 
