@@ -727,7 +727,11 @@ back — does not interrupt a Claude Code or Codex ferret mid-turn, nor any agen
 directly: Antigravity, OpenCode, Copilot, dsh, Ferretry Free and Strict.** Each of those runs in a holder of its own, a tmux session that
 outlives the daemon, and the new daemon reads on where the old one stopped. Kiro, every agent spoken to directly on a Mac, and one on a
 disk that cannot give space back (a file with a hole in it) are children of the daemon: they lose the turn they are in, their chat says
-so, and the conversation stays. "Update now" goes ahead with one sentence saying which is which (`RESTART_AND_FERRETS` in `packages/std`).
+so, and the conversation stays. The daemon's log names such a disk when an agent starts on it. "Update now" goes ahead with one sentence
+saying which is which (`RESTART_AND_FERRETS` in `packages/std`).
+
+**The same holds for `fy daemon stop`:** the ferrets that go on keep working, and spending, with no Ferretry there. To end one, stop the
+ferret first (`fy stop`), then the daemon.
 
 What survives the restart, and why:
 
