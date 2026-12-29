@@ -63,9 +63,12 @@ describe('what a ferret is told about the tools of its folder', () => {
     expect(await textsAt('/work/meadows/harbour/src', true)).toEqual([]);
   });
 
-  test('a linked worktree is told that direnv needs the person’s yes, and never to allow it itself', async () => {
+  test('a linked worktree is told to run direnv allow there, when it passes, and to ask the person when it is refused', async () => {
     expect(await textsAt('/work/lantern-wt', true)).toEqual([WORKTREE_DIRENV_WORDS]);
-    expect(WORKTREE_DIRENV_WORDS).toContain('do not run direnv allow yourself');
+    expect(WORKTREE_DIRENV_WORDS).toContain(
+      'it passes when the file is the one the person allowed in the main checkout',
+    );
+    expect(WORKTREE_DIRENV_WORDS).toContain('If that is refused, ask the person');
   });
 
   test('without direnv on this computer nothing says direnv: a project folder speaks only of the folder, a worktree says nothing', async () => {
