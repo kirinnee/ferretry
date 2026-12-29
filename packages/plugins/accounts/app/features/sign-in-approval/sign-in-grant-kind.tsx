@@ -22,6 +22,7 @@ import { RequestHeader } from './request-header.tsx';
 import { GRANT_REQUEST_TITLE, grantFacts } from '../../lib/sign-in-grant-card.ts';
 import type { AccountsClient } from '../../shell.tsx';
 import { answerSignInGrant, listSignInGrants } from './sign-in-grant-api.ts';
+import { ANSWERED_STAYS_MS } from './answer-taken.tsx';
 import { SignInGrantCardView } from './sign-in-grant-card.tsx';
 
 type KindClient = AccountsClient & Partial<Pick<PluginClient, 'subscribe'>>;
@@ -53,6 +54,7 @@ export function signInGrantKind(client: KindClient, askPasskey?: () => Promise<b
           rank: GRANT_RANK,
           raisedAt: card.raisedAt,
           title: GRANT_REQUEST_TITLE,
+          leaveAfterMs: ANSWERED_STAYS_MS,
           render: hooks => drawGrant(client, card, ferretName, askPasskey, hooks),
         };
       });

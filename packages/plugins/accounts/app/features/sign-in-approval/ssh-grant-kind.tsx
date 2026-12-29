@@ -22,6 +22,7 @@ import {
 } from '../../lib/ssh-grant-card.ts';
 import type { AccountsClient } from '../../shell.tsx';
 import { answerSshGrant, listSshGrants } from '../accounts/accounts-api.ts';
+import { ANSWERED_STAYS_MS, AnswerTaken } from './answer-taken.tsx';
 import { RequestHeader } from './request-header.tsx';
 
 type KindClient = AccountsClient & Partial<Pick<PluginClient, 'subscribe'>>;
@@ -49,6 +50,7 @@ export function sshGrantKind(client: KindClient): RequestKind {
           rank: SSH_RANK,
           raisedAt: card.raisedAt,
           title: SSH_REQUEST_TITLE,
+          leaveAfterMs: ANSWERED_STAYS_MS,
           render: hooks => (
             <div className="flex min-w-0 flex-col gap-3" data-request-card="ssh-grant">
               <RequestHeader facts={sshFacts(card, ferretName)} />
@@ -79,14 +81,18 @@ interface CardProps {
 export function SshGrantCard({ card, ferretName, onAnswer, onDone, onRefresh }: CardProps) {
   const [sending, setSending] = useState<'yes' | 'no' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** What came of the answer that was taken: from then on the card has nothing to press. */
+  const [taken, setTaken] = useState<string | null>(null);
   const answer = async (yes: boolean): Promise<void> => {
-    if (sending !== null) return;
+    if (sending !== null || taken !== null) return;
     setSending(yes ? 'yes' : 'no');
     setNotice(null);
     try {
       const outcome = sshAnswerOutcome(await onAnswer(yes));
-      if (outcome.done) onDone();
-      else {
+      if (outcome.done) {
+        setTaken(outcome.words);
+        onDone();
+      } else {
         setNotice(outcome.words);
         onRefresh();
       }
@@ -109,35 +115,39 @@ export function SshGrantCard({ card, ferretName, onAnswer, onDone, onRefresh }: 
           {notice}
         </p>
       )}
-      <RequestButtons>
-        <ActionRow
-          secondary={
-            <Button
-              busy={sending === 'no'}
-              busyLabel="Sending…"
-              data-ssh-grant-no=""
-              disabled={sending === 'yes'}
-              onClick={() => void answer(false)}
-              type="button"
-            >
-              {SSH_NO}
-            </Button>
-          }
-          primary={
-            <Button
-              busy={sending === 'yes'}
-              busyLabel="Sending…"
-              data-ssh-grant-yes=""
-              disabled={sending === 'no'}
-              onClick={() => void answer(true)}
-              type="button"
-              variant="primary"
-            >
-              {SSH_YES}
-            </Button>
-          }
-        />
-      </RequestButtons>
+      {taken === null ? (
+        <RequestButtons>
+          <ActionRow
+            secondary={
+              <Button
+                busy={sending === 'no'}
+                busyLabel="Sending…"
+                data-ssh-grant-no=""
+                disabled={sending === 'yes'}
+                onClick={() => void answer(false)}
+                type="button"
+              >
+                {SSH_NO}
+              </Button>
+            }
+            primary={
+              <Button
+                busy={sending === 'yes'}
+                busyLabel="Sending…"
+                data-ssh-grant-yes=""
+                disabled={sending === 'no'}
+                onClick={() => void answer(true)}
+                type="button"
+                variant="primary"
+              >
+                {SSH_YES}
+              </Button>
+            }
+          />
+        </RequestButtons>
+      ) : (
+        <AnswerTaken words={taken} />
+      )}
     </div>
   );
 }

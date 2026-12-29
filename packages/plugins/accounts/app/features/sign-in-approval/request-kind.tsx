@@ -51,6 +51,7 @@ import {
 import type { AccountsClient } from '../../shell.tsx';
 import { listDeviceCodes, listPhoneApprovals, readAccounts, readSeedStage } from '../accounts/accounts-api.ts';
 import { TwoFactorSeedHost } from '../two-factor/two-factor-seed-host.tsx';
+import { ANSWERED_STAYS_MS } from './answer-taken.tsx';
 import { CopySaveHost } from './copy-save-host.tsx';
 import { DeviceCodeHost } from './device-code-host.tsx';
 import { PhoneApprovalHost } from './phone-approval-host.tsx';
@@ -208,6 +209,8 @@ export function signInRequestKind(client: KindClient, addKey?: AccountsPasskeys[
             rank: requestRank(each.ref.kind),
             raisedAt: each.row.at,
             title: each.ref.kind === 'device-code' ? deviceCodeTitle(codeOf(each.ref)) : REQUEST_TITLE[each.ref.kind],
+            // A refused approval says so in its own words; the window then goes by itself.
+            ...(each.ref.kind === 'phone-approval' ? { leaveAfterMs: ANSWERED_STAYS_MS } : {}),
             render: ({ onDone }) => draw(client, each, facts, { onDone }, addKey),
           };
         }),

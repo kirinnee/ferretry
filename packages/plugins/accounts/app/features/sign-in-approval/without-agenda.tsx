@@ -11,6 +11,7 @@ import type { DeviceCode, PhoneApproval } from '../../../contract/routes/index.t
 import { deviceCodeTitle, phoneFacts, REQUEST_TITLE, requestRank } from '../../lib/sign-in-request.ts';
 import type { AccountsClient } from '../../shell.tsx';
 import { listDeviceCodes, listPhoneApprovals } from '../accounts/accounts-api.ts';
+import { ANSWERED_STAYS_MS } from './answer-taken.tsx';
 import { DeviceCodeHost } from './device-code-host.tsx';
 import { PhoneApprovalHost } from './phone-approval-host.tsx';
 import { RequestHeader } from './request-header.tsx';
@@ -28,6 +29,7 @@ const phoneCard = (client: AccountsClient, approval: PhoneApproval): RequestCard
   rank: requestRank('phone-approval'),
   raisedAt: approval.raisedAt,
   title: REQUEST_TITLE['phone-approval'],
+  leaveAfterMs: ANSWERED_STAYS_MS,
   render: ({ onDone }) => (
     <div className="flex min-w-0 flex-col gap-3" data-request-card="phone-approval">
       <RequestHeader facts={phoneFacts(approval)} />

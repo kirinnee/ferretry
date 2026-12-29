@@ -14,6 +14,7 @@ import type { PasswordChangeCard } from '../../../contract/routes/index.ts';
 import { CHANGE_REQUEST_TITLE, changeFacts } from '../../lib/password-change-card.ts';
 import { FERRETS_ROUTE, ferretLabel, ferretNames } from '../../lib/sign-in-request.ts';
 import type { AccountsClient } from '../../shell.tsx';
+import { ANSWERED_STAYS_MS } from './answer-taken.tsx';
 import { answerPasswordChange, listPasswordChanges } from './password-change-api.ts';
 import { PasswordChangeCardView } from './password-change-card.tsx';
 import { RequestHeader } from './request-header.tsx';
@@ -45,6 +46,7 @@ export function passwordChangeKind(client: KindClient, askPasskey?: () => Promis
           rank: CHANGE_RANK,
           raisedAt: card.raisedAt,
           title: CHANGE_REQUEST_TITLE,
+          leaveAfterMs: ANSWERED_STAYS_MS,
           render: hooks => drawChange(client, card, asker, askPasskey, hooks),
         };
       });

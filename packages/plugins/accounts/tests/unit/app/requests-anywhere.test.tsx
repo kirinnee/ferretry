@@ -13,7 +13,7 @@ import { signInStopKind } from '../../../app/features/sign-in-approval/sign-in-s
 import { sshGrantKind } from '../../../app/features/sign-in-approval/ssh-grant-kind.tsx';
 import { signInApprovalKey } from '../../../contract/index.ts';
 import { type Mounted, mount, must } from '../../support/app/dom.ts';
-import { settle } from '../../support/app/dom-form.ts';
+import { click, settle } from '../../support/app/dom-form.ts';
 
 const AT = '2026-12-28T10:00:00.000Z';
 const FERRET = 'mina-id';
@@ -56,6 +56,20 @@ const changes = (card: unknown) =>
   only(passwordChangeKind(machine('GET /v1/password-changes', { cards: [card], running: [] })));
 const sshes = (card: unknown) => only(sshGrantKind(machine('GET /v1/ssh-grants', { cards: [card] })));
 
+/** A machine that lists one card of a kind and takes its answer. */
+const answers = (route: string, list: unknown, answer: unknown) =>
+  ({
+    call: async (asked: string) =>
+      asked === route ? list : asked === 'GET /v1/ferrets' ? [] : asked.startsWith('POST') ? answer : {},
+  }) as never;
+const answered = {
+  'sign-in-grant': (answer: unknown) =>
+    only(signInGrantKind(answers('GET /v1/sign-in-grants', { cards: [grant] }, answer))),
+  'ssh-grant': (answer: unknown) => only(sshGrantKind(answers('GET /v1/ssh-grants', { cards: [ssh] }, answer))),
+  'password-change': (answer: unknown) =>
+    only(passwordChangeKind(answers('GET /v1/password-changes', { cards: [change], running: [] }, answer))),
+};
+
 /** The card with a page that gives its answers another place, as an item does. */
 function Page({ card }: { readonly card: RequestCard }) {
   const [place, setPlace] = useState<HTMLElement | null>(null);
@@ -94,6 +108,31 @@ describe('Accounts’ requests outside the window', () => {
       expect(container.querySelector(`footer [${name}-yes]`)).not.toBeNull();
       // No press, no field and no picture is left in the card itself.
       expect(container.querySelectorAll('main :is(button, input, textarea, select, img)')).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    ['a sign-in grant', 'sign-in-grant', { kind: 'granted', expiresAt: AT }, 'Yes. The ferret can sign in.'],
+    ['the use of an SSH key', 'ssh-grant', { kind: 'granted' }, 'Yes. The ferret can ssh there.'],
+    [
+      'a password change',
+      'password-change',
+      { kind: 'answered', choice: 'yes' },
+      'Changing it now. The account shows the result.',
+    ],
+    ['a grant that had ended', 'sign-in-grant', { kind: 'no-card' }, 'This request has ended.'],
+  ] as const)(
+    '%s: once answered nothing is left to press, the card says what came of it, and the window goes by itself',
+    async (_, name, answer, words) => {
+      const card = await answered[name](answer);
+      let done = 0;
+      mounted = await mount(<>{card.render({ onDone: () => (done += 1), onRefresh: () => undefined })}</>);
+      await settle();
+      await click(must(mounted.container.querySelector(`[data-${name}-yes]`), 'the yes'));
+      await settle();
+      expect([done, mounted.container.querySelectorAll('button').length]).toEqual([1, 0]);
+      expect(mounted.container.querySelector('[role="status"]')?.textContent).toBe(words);
+      expect(card.leaveAfterMs).toBe(3_000);
     },
   );
 
@@ -158,5 +197,7 @@ describe('Accounts’ requests outside the window', () => {
     expect(cards.map(card => [card.ask, card.anywhere, card.from])).toEqual(
       Object.keys(raised).map(ask => [ask, undefined, FERRET]),
     );
+    // The approval’s own card says that it was refused; then the window goes.
+    expect(cards.filter(card => card.leaveAfterMs !== undefined).map(card => card.ask)).toEqual(['A1']);
   });
 });
