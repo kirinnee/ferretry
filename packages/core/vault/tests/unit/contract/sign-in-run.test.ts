@@ -158,21 +158,42 @@ describe('the boxes of a known way, all asked at once', () => {
       ]);
     });
 
-  test("a person's step has no box and does not stop the others", () => {
-    expect(
-      askedAtOnce([
-        { origin: START, kind: 'username' },
-        { origin: START, kind: 'person' },
-        { origin: START, kind: 'password' },
-      ])?.length,
-    ).toBe(2);
-  });
+  for (const kind of ['person', 'phone'] as const)
+    test(`nothing after a step done by hand (${kind}) is asked at once: what is held is let go there`, () => {
+      const byHand = { origin: START, kind };
+      const username = { origin: START, kind: 'username' } as const;
+      const password = { origin: START, kind: 'password' } as const;
+      const code = { origin: START, kind: 'code', codeFrom: 'app' } as const;
+      expect(askedAtOnce([username, byHand, password])).toBeUndefined();
+      expect(askedAtOnce([username, password, byHand, code])?.map(each => each.role)).toEqual(['username', 'password']);
+      expect(askedAtOnce([username, password, byHand, password])).toBeUndefined();
+    });
 
   test('a value asked for twice, and a single box, are asked step by step', () => {
     const password = { origin: START, kind: 'password' } as const;
     expect(askedAtOnce([{ origin: START, kind: 'login' }, password])).toBeUndefined();
     expect(askedAtOnce([password])).toBeUndefined();
     expect(askedAtOnce([])).toBeUndefined();
+  });
+});
+
+describe('what a request says when a save or a saved account did not work', () => {
+  const step = { origin: START, kind: 'login', state: 'now' };
+  test('a save that failed is said on the open request, and only as true', () => {
+    const save = {
+      uses: [{ role: 'password', origin: START }],
+      name: 'Example',
+      askCodeFrom: false,
+      until: '2026-12-29T00:00:00.000Z',
+    };
+    expect(SignInSaveOfferSchema.safeParse({ ...save, failed: true }).success).toBe(true);
+    expect(SignInSaveOfferSchema.safeParse({ ...save, failed: false }).success).toBe(false);
+  });
+  test('a step says why it is typed by hand after a press on a saved account', () => {
+    const card = (problem: string) => ({ start: START, mode: 'steps', phase: 'ask', steps: [{ ...step, problem }] });
+    for (const problem of ['refused', 'too_old', 'saved_unusable'])
+      expect(SignInCardSchema.safeParse(card(problem)).success).toBe(true);
+    expect(SignInCardSchema.safeParse(card('other')).success).toBe(false);
   });
 });
 

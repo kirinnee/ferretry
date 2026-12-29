@@ -337,7 +337,17 @@ export type BrowserMachineSignInAnswer =
   /** The owner has this request to answer (their input card); the window stays until it settles, then closes. */
   | { readonly status: 'waiting'; readonly request: string }
   /** Why it stopped, in a fixed sentence a ferret can act on. */
-  | { readonly status: 'stopped'; readonly why: string };
+  | {
+      readonly status: 'stopped';
+      readonly why: string;
+      /** The page showed no sign-in step, so nothing was asked and nothing was typed. */
+      readonly noStep?: true;
+      /**
+       * The page the address led to belongs to a saved account: the host of its sign-in step (`auth.example.com`), never an address.
+       * Nothing was asked and nothing was typed: Accounts chooses the account for THAT host and goes on by its switch.
+       */
+      readonly savedAt?: string;
+    };
 
 /** What the owner cleared for a machine sign-in, by id only: the sign-in to run and the sign-ins (it and its providers) it may raise. */
 export interface BrowserClearedSignIn {
