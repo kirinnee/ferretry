@@ -108,6 +108,22 @@ describe('the accept step (everything said as a status before the protocol switc
     expect(again).toBeDefined();
   });
 
+  test('an opened stream is a press, and voice that needs its memory ends every open one, not one that is over', async () => {
+    const registry = new StreamRegistry();
+    let presses = 0;
+    const accept = voiceStreamAccept({ ...deps('ready', registry), pressed: () => void (presses += 1) });
+    const closes: string[] = [];
+    const heard = (name: string): SocketDownstream => ({ ...downstream, close: code => void closes.push(`${name} ${code}`) });
+    const first = await (await accept(callOf('phone')))(heard('phone'));
+    await (await accept(callOf('laptop')))(heard('laptop'));
+    expect(presses).toBe(2);
+    first.close();
+    registry.makeRoom('Voice stopped.');
+    expect(closes.filter(line => line.endsWith('4413'))).toEqual(['laptop 4413']);
+    registry.makeRoom('Voice stopped.');
+    expect(closes.filter(line => line.endsWith('4413'))).toHaveLength(1);
+  });
+
   test('speech not installed is 409 voice_not_ready, naming the machine', async () => {
     const accept = voiceStreamAccept(deps('not_installed'));
     const refusal = await accept(callOf('phone')).catch(error => error as ApiError);

@@ -15,6 +15,7 @@ export type Admission =
 export class StreamRegistry {
   private readonly devices = new Set<string>();
   private readonly ferrets = new Set<string>();
+  private readonly live = new Set<{ madeRoom(sentence: string): void }>();
   /** Words kept because a device went silent at a send, one entry per (device, ferret), for 10 minutes (V-5). */
   readonly kept = new KeptStore();
   /** The speaker print of a stream that ended, kept for its voice-mode session's next stream (in memory, 10 minutes). */
@@ -33,6 +34,17 @@ export class StreamRegistry {
     if (verdict !== 'ok') return { ok: false, code: verdict };
     this.devices.add(device);
     return { ok: true, release: () => void this.devices.delete(device) };
+  }
+
+  /** A stream that is open until the answer is called. */
+  opened(stream: { madeRoom(sentence: string): void }): () => void {
+    this.live.add(stream);
+    return () => void this.live.delete(stream);
+  }
+
+  /** Every open stream says this sentence and ends: voice gives its memory back. */
+  makeRoom(sentence: string): void {
+    for (const stream of [...this.live]) stream.madeRoom(sentence);
   }
 
   /**

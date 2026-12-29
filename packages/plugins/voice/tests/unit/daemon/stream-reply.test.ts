@@ -40,7 +40,8 @@ const sound = (text: string, perChar = 1_600): Float32Array => new Float32Array(
 
 interface Fake {
   state: 'ready' | 'not_installed';
-  warmFails: boolean;
+  /** The load fails: for want of memory, or with the code named. */
+  warmFails: boolean | 'load_failed';
   /** The voice never finishes loading. */
   warmHangs?: boolean;
   /** While set, the load waits for it. */
@@ -110,7 +111,8 @@ async function rig(
             fake.warmed = true;
             await fake.warmGate;
             if (fake.warmHangs === true) await new Promise<never>(() => undefined);
-            if (fake.warmFails) throw new VoiceEngineError('no_memory', 'no memory');
+            if (fake.warmFails !== false)
+              throw new VoiceEngineError(fake.warmFails === true ? 'no_memory' : fake.warmFails, 'no voice');
           },
           hold: () => {
             fake.held += 1;
@@ -623,15 +625,18 @@ describe('the voice stream: the reply voice', () => {
     expect(r.fake.spoken).toEqual([]);
   });
 
-  test('lines sent while the voice is still loading are handed back when it turns out to be absent', async () => {
-    const r = await rig({ fake: { warmFails: true } });
+  test.each([
+    ['load_failed', 'reply_voice_absent'],
+    [true, 'reply_voice_no_room'],
+  ] as const)('lines sent while the voice is still loading are handed back when it turns out to be absent, with why (%s)', async (warmFails, failed) => {
+    const r = await rig({ fake: { warmFails } });
     r.speak(0, 'First.');
     r.speak(1, 'Second.');
     await r.run(600);
     expect(r.units().at(-1)?.snapshot.reply).toBe('absent');
     expect(r.audio().map(unit => unit.snapshot.audio)).toEqual([
-      { id: 0, samples: 0, last: true, failed: 'reply_voice_absent' },
-      { id: 1, samples: 0, last: true, failed: 'reply_voice_absent' },
+      { id: 0, samples: 0, last: true, failed },
+      { id: 1, samples: 0, last: true, failed },
     ]);
   });
 

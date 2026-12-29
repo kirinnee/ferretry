@@ -1,0 +1,183 @@
+import { describe, expect, test } from 'bun:test';
+import { minutes, seconds } from '@ferretry/std';
+import type { VoiceRoom } from '@ferretry/plugin-terminals/contract';
+import { fixedClock } from '@ferretry/kernel/testing';
+import {
+  doesNotFit,
+  MADE_ROOM,
+  MODEL_NEEDS,
+  RoomKeeper,
+  STAYS_OFF,
+  type VoiceModel,
+} from '../../../daemon/lib/room/room-keeper.ts';
+
+const GB = 1e9;
+const HOST = 0.1 * GB;
+
+function world(first: Partial<VoiceRoom> | undefined) {
+  const clock = fixedClock();
+  const state = {
+    room: first,
+    pid: undefined as number | undefined,
+    asked: [] as (number | undefined)[],
+    ended: [] as string[],
+    fails: false,
+  };
+  const keeper = new RoomKeeper({
+    clock,
+    hostPid: () => state.pid,
+    room: async pid => {
+      state.asked.push(pid);
+      if (state.fails) throw new Error('unreadable');
+      return state.room === undefined ? undefined : { bytes: 0, cores: 1, hard: true, ...state.room };
+    },
+    end: sentence => {
+      state.ended.push(sentence);
+      state.pid = undefined;
+    },
+    log: { info: () => undefined },
+  });
+  const refusal = async (model: VoiceModel): Promise<string> =>
+    await keeper.take(model).then(
+      () => 'let in',
+      (error: Error & { code?: string }) => `${error.code}: ${error.message}`,
+    );
+  /** One look a second. */
+  const look = async (times: number) => {
+    for (let one = 0; one < times; one += 1) {
+      await clock.advance(seconds(1));
+      await Bun.sleep(0);
+    }
+  };
+  return { clock, state, keeper, refusal, look };
+}
+
+describe('before a model is loaded', () => {
+  test('it fits with the first program it needs, to the byte, and one byte less is refused in one sentence', async () => {
+    const needs = MODEL_NEEDS.google + HOST;
+    const w = world({ bytes: needs });
+    expect(await w.refusal('google')).toBe('let in');
+    const tight = world({ bytes: needs - 1 });
+    expect(await tight.refusal('google')).toBe(`no_memory: ${doesNotFit('google', needs, needs - 1)}`);
+    expect(doesNotFit('google', 1.7 * GB, 0.6 * GB)).toBe(
+      'Voice needs about 1.7 GB and 0.6 GB is free for it. Nothing was started. Stop a ferret you do not need and try again, or choose the smaller listening (“Google, small”, English only) in Settings, Voice, Voice mode. It also stays on this computer.',
+    );
+    // The smaller one would not fit either: it is not named.
+    expect(doesNotFit('google', 1.2 * GB, 0.4 * GB)).toEndWith('Stop a ferret you do not need and try again.');
+    // Nothing smaller to choose: only what helps is said.
+    expect(doesNotFit('google-small', 0.5 * GB, 0.2 * GB)).toEndWith('Stop a ferret you do not need and try again.');
+  });
+
+  test('two asked at once are never both given the same room, whether the first is loaded already or not', async () => {
+    const w = world({ bytes: 1.5 * GB });
+    const [hearing, speaking] = await Promise.all([w.refusal('google'), w.refusal('reply-native')]);
+    expect(hearing).toBe('let in');
+    expect(speaking).toStartWith('no_memory: Voice needs about 0.8 GB and 0.3 GB is free');
+
+    // Room for both: what the first has already taken of its share is not counted a second time.
+    const wide = world({ bytes: 2.1 * GB });
+    await wide.keeper.take('google');
+    wide.state.pid = 7;
+    wide.state.room = { bytes: 1.2 * GB };
+    expect(await wide.refusal('reply-native')).toBe('let in');
+  });
+
+  test('a load that is over gives its promise back, and then only the reading counts', async () => {
+    const w = world({ bytes: 1.5 * GB });
+    const over = await w.keeper.take('google');
+    w.state.pid = 7;
+    over();
+    w.state.room = { bytes: 0.8 * GB };
+    expect(await w.refusal('reply-native')).toBe('let in');
+  });
+
+  test('at the soft edge nothing starts, and without Terminals nothing is held back', async () => {
+    const full = world({ bytes: 9 * GB, over: 'ferrets' });
+    expect(await full.refusal('google-small')).toStartWith('no_memory: ');
+    expect(await world(undefined).refusal('google')).toBe('let in');
+  });
+
+  test('a reading that fails refuses that load, and the next one is asked again', async () => {
+    const w = world({ bytes: 9 * GB });
+    w.state.fails = true;
+    await expect(w.keeper.take('google')).rejects.toThrow('unreadable');
+    w.state.fails = false;
+    expect(await w.refusal('google')).toBe('let in');
+  });
+});
+
+describe('while a model is loaded', () => {
+  const running = async () => {
+    const w = world({ bytes: 9 * GB });
+    const over = await w.keeper.take('google');
+    w.state.pid = 7;
+    over();
+    return w;
+  };
+
+  test('voice ends in order once two looks in a row stand at the edge, and one high reading ends nothing', async () => {
+    const w = await running();
+    w.state.room = { over: 'ferrets' };
+    await w.look(1);
+    w.state.room = {};
+    await w.look(1);
+    w.state.room = { over: 'ferrets' };
+    await w.look(1);
+    expect(w.state.ended).toEqual([]);
+    await w.look(1);
+    expect(w.state.ended).toEqual([MADE_ROOM]);
+    expect(w.state.asked.slice(1)).toEqual([7, 7, 7, 7]);
+  });
+
+  test('a reading that fails neither ends voice nor ends the looking', async () => {
+    const w = await running();
+    w.state.fails = true;
+    await w.look(3);
+    w.state.fails = false;
+    w.state.room = { over: 'voice' };
+    await w.look(2);
+    expect(w.state.ended).toEqual([MADE_ROOM]);
+  });
+
+  test('nobody looks when no voice host runs, and the next load looks again', async () => {
+    const w = await running();
+    w.state.pid = undefined;
+    await w.look(1);
+    expect(w.clock.pending()).toBe(0);
+    await w.keeper.take('google');
+    expect(w.clock.pending()).toBe(1);
+    w.keeper.stop();
+    expect(w.clock.pending()).toBe(0);
+  });
+
+  test('a load that is still on its way is looked after too', async () => {
+    const w = world({ bytes: 9 * GB });
+    await w.keeper.take('google');
+    await w.look(2);
+    expect(w.clock.pending()).toBe(1);
+  });
+});
+
+describe('after two endings within ten minutes', () => {
+  test('voice stays off and says so, until somebody presses it', async () => {
+    const w = world({ bytes: 9 * GB });
+    w.keeper.endedForMemory();
+    expect(await w.refusal('google')).toBe('let in');
+    await w.clock.advance(minutes(9));
+    w.keeper.endedForMemory();
+    expect(await w.refusal('google')).toBe(`no_memory: ${STAYS_OFF}`);
+    w.keeper.pressed();
+    expect(await w.refusal('google')).toBe('let in');
+    // The press forgot the two: one more ending does not turn it off again.
+    w.keeper.endedForMemory();
+    expect(await w.refusal('reply-native')).toBe('let in');
+  });
+
+  test('two that lie further apart do not', async () => {
+    const w = world({ bytes: 9 * GB });
+    w.keeper.endedForMemory();
+    await w.clock.advance(minutes(10));
+    w.keeper.endedForMemory();
+    expect(await w.refusal('google')).toBe('let in');
+  });
+});
