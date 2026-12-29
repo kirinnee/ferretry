@@ -166,13 +166,16 @@ describe('a known way through the input service: an account that is there alread
   ];
 
   it('should never change it by the mark alone: the question opens, and the owner decides', async () => {
-    const t = build({ hook: {}, accounts, signIns });
-    t.keptWays.push({
-      start: ORIGIN,
-      steps: [
-        { origin: ORIGIN, kind: 'username' },
-        { origin: accountsAt, kind: 'password' },
-      ],
+    const t = build({
+      accounts,
+      signIns,
+      way: {
+        start: ORIGIN,
+        steps: [
+          { origin: ORIGIN, kind: 'username' },
+          { origin: accountsAt, kind: 'password' },
+        ],
+      },
     });
     const run = await open(t);
     const first = run.step(step('username'));
@@ -195,5 +198,147 @@ describe('a known way through the input service: an account that is there alread
       saved: true,
       sentence: 'The password of Work was changed.',
     });
+  });
+});
+
+describe('a known way through the input service: the mark and the accounts of the machine', () => {
+  const accountsAt = 'https://accounts.example.com';
+  const there = [
+    { id: 'WORK_SAM', label: 'Work', username: NAME, fields: { username: true, password: true }, factors: [] },
+  ];
+  const signInsAt = (domain: string) => [
+    { id: 'si_1', account: 'WORK_SAM', place: { kind: 'site', domains: [domain], match: [] } },
+  ];
+  const THROUGH = {
+    start: ORIGIN,
+    steps: [
+      { origin: ORIGIN, kind: 'login' },
+      { origin: ORIGIN, kind: 'code', codeFrom: 'app' },
+    ],
+  };
+  const full = { username: NAME, password: SECRET, code: ONE_TIME };
+
+  /** The first press (with the mark) and the code step; ends as worked. Returns the request id. */
+  const marked = async (t: Built): Promise<string> => {
+    const run = await open(t);
+    const pending = run.step(step('login'));
+    await flush();
+    const [request] = await t.service.list(HOST, FERRET);
+    await t.service.deliver(
+      FERRET,
+      request?.id as string,
+      body(request?.observedDigest as string, { keepIfWorked: true }, full),
+      HOST,
+    );
+    await pending;
+    t.world.facts = pageFacts(['code']);
+    await run.step(step('code'));
+    await run.end('worked', {});
+    return request?.id as string;
+  };
+
+  it('should make a NEW account or nothing: one that came in since the check is never changed, and the sentence says so', async () => {
+    const t = build({
+      way: THROUGH,
+      accountsFrom: { call: 3, accounts: there, signIns: signInsAt('login.example.com') },
+    });
+    await marked(t);
+
+    should(t.saves).eql([]);
+    should(t.audits.length).equal(0);
+  });
+
+  it('should read a list that cannot be read as an account that is there: the question opens', async () => {
+    const t = build({ way: THROUGH, listingFailsFrom: 2 });
+    const id = await marked(t);
+
+    should(t.saves).eql([]);
+    should(await t.service.saveSignIn(FERRET, id, { choice: 'not_now' }, HOST)).eql({
+      saved: false,
+      sentence: 'Nothing was saved.',
+    });
+  });
+
+  const nameless = {
+    start: ORIGIN,
+    steps: [
+      { origin: ORIGIN, kind: 'code', codeFrom: 'app' },
+      { origin: accountsAt, kind: 'password' },
+    ],
+  };
+  const namelessRun = async (t: Built): Promise<string> => {
+    t.world.facts = pageFacts(['code']);
+    const opened = await t.service.signIns.open(FERRET, { page: 'page-1', start: ORIGIN, first: step('code') });
+    if (!opened.ok) throw new Error(opened.error);
+    const run = opened.value;
+    const pending = run.step(step('code'));
+    await flush();
+    const [request] = await t.service.list(HOST, FERRET);
+    await t.service.deliver(
+      FERRET,
+      request?.id as string,
+      body(request?.observedDigest as string, { keepIfWorked: true }, { code: ONE_TIME, password: SECRET }),
+      HOST,
+    );
+    await pending;
+    t.world.facts = pageFacts(['password'], 'page-1', accountsAt);
+    await run.step(step('password', accountsAt));
+    await run.end('worked', {});
+    return request?.id as string;
+  };
+
+  it('should open the question when no username was typed and ANY account signs in at the address', async () => {
+    const t = build({ way: nameless, accounts: there, signIns: signInsAt('accounts.example.com') });
+    await namelessRun(t);
+
+    should(t.saves).eql([]);
+  });
+
+  it('should save without a name at an address no account signs in at', async () => {
+    const t = build({ way: nameless });
+    await namelessRun(t);
+
+    should(t.saves.map(save => save.fields)).eql([{ password: SECRET }]);
+  });
+
+  it('should write the save down in the name of whoever ticked, not of whoever pressed the email code', async () => {
+    const DEVICE = { kind: 'owner', actor: { kind: 'device', deviceId: 'd2' }, carrier: 'direct' } as const;
+    const t = build({
+      way: {
+        start: ORIGIN,
+        steps: [
+          { origin: ORIGIN, kind: 'login' },
+          { origin: ORIGIN, kind: 'code' },
+        ],
+      },
+    });
+    const run = await open(t);
+    const first = run.step(step('login'));
+    await flush();
+    const [request] = await t.service.list(HOST, FERRET);
+    await t.service.deliver(
+      FERRET,
+      request?.id as string,
+      body(request?.observedDigest as string, { keepIfWorked: true }, { username: NAME, password: SECRET }),
+      HOST,
+    );
+    await first;
+    t.world.facts = pageFacts(['code']);
+    const second = run.step(step('code'));
+    await flush();
+    const [asking] = await t.service.list(HOST, FERRET);
+    await t.service.deliver(
+      FERRET,
+      request?.id as string,
+      body(asking?.observedDigest as string, {}, { code: ONE_TIME }),
+      DEVICE,
+    );
+    await second;
+    await run.end('worked', {});
+
+    should(t.saves.length).equal(1);
+    const actors = t.audits.map(entry => (entry[0] as { actor?: { kind: string } }).actor?.kind);
+    should(actors.length).be.aboveOrEqual(2);
+    should(actors.every(kind => kind === 'host')).equal(true);
   });
 });

@@ -74,6 +74,12 @@ export function build(
      * proves the way reaches Accounts' provider and not a stand-in. `way`: what the provider answers when asked for a way.
      */
     hook?: { way?: 'kept' | 'broken' | 'none' | 'other'; keepWay?: boolean };
+    /** The way Accounts says it kept for the start (on the plain provider, which answers no listing schema). */
+    way?: unknown;
+    /** From this call of `listing` on the store cannot be read (the first call is the open's own). */
+    listingFailsFrom?: number;
+    /** From this call of `listing` on these accounts and sign-ins are there (one came in between). */
+    accountsFrom?: { call: number; accounts: unknown[]; signIns: unknown[] };
     /** The first `save` of one Save answer throws (the store is not there). */
     failFirstSave?: boolean;
     /** The second `save` of one Save answer throws (the username's own address cannot be added). */
@@ -113,6 +119,7 @@ export function build(
   const signed: { account: string; page: string; lifetime: string; host: string; at: string }[] = [];
   let card = 1;
   let id = 1;
+  let listingCalls = 0;
   const deps: InputRequestServiceDependencies = {
     target: {
       observe: async (_session, target) =>
@@ -197,7 +204,20 @@ export function build(
       ? {}
       : {
           logins: {
-            listing: async () => ({ accounts: options.accounts ?? [], signIns: options.signIns ?? [] }),
+            listing: async () => {
+              listingCalls += 1;
+              if (options.listingFailsFrom !== undefined && listingCalls >= options.listingFailsFrom)
+                throw new Error('the store cannot be read');
+              const later =
+                options.accountsFrom !== undefined && listingCalls >= options.accountsFrom.call
+                  ? options.accountsFrom
+                  : undefined;
+              return {
+                accounts: later?.accounts ?? options.accounts ?? [],
+                signIns: later?.signIns ?? options.signIns ?? [],
+              };
+            },
+            ...(options.way === undefined ? {} : { way: async () => options.way }),
             ...(options.noSignedIn === true
               ? {}
               : {

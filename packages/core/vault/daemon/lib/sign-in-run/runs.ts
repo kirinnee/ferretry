@@ -65,6 +65,7 @@ const SAVE_SENTENCES = {
   nothing: 'Nothing was saved.',
   saved: 'Saved. Ferretry will ask you before it signs in with it.',
   failed: 'Ferretry could not save it, so nothing was saved.',
+  thereNow: 'An account of this name is there now, so nothing was saved.',
   noQuestion: 'There is no question about saving open now.',
 } as const;
 
@@ -86,6 +87,8 @@ interface Active {
   yours: string | undefined;
   /** Who pressed Send last, for the outcome the ferret reads. */
   by: InputActor | undefined;
+  /** Who ticked "Save for next time, if the sign-in works": the save is written down in this name. Set once, by the first card. */
+  ticked?: InputActor;
   /** The ferret was already told it worked (the Save question is still open), so the end does not tell it again. */
   told: boolean;
   scheduled: boolean;
@@ -273,10 +276,11 @@ export class SignInRuns {
       },
       // The save the mark asks for is the Save answer's own `#keep`, run by the holder with the values.
       keeper: {
-        exists: async (username, origin) =>
-          this.#accountAt(await deps.logins?.listing(), new URL(origin).host, username) !== undefined,
+        taken: async (username, origin) =>
+          this.#signsInAt(await deps.logins?.listing().catch(() => undefined), new URL(origin).host, username),
+        // Written down in the name of whoever ticked, not of whoever pressed last (an email code may come from another device).
         save: async account => {
-          await this.#keep(active, account, { choice: 'save' }, active.by ?? { kind: 'host' });
+          await this.#keep(active, account, { choice: 'save' }, active.ticked ?? active.by ?? { kind: 'host' }, true);
         },
       },
       // The way of a site is Accounts' (`input.saved`): none kept, or a provider without it, is simply no way.
@@ -364,6 +368,7 @@ export class SignInRuns {
     if (taken === 'wrong_length')
       throw new InputRequestError('bad_request', `The site asks for ${String(active.run.codeLength)} digits.`);
     active.by = by;
+    if (body.keepIfWorked === true) active.ticked ??= by;
     this.#scheduleEnd(active);
     await active.run.shown();
     return { id: held.request.id, deliveryId: body.deliveryId, state: 'pending', submitted: false };
@@ -404,6 +409,16 @@ export class SignInRuns {
     return result;
   }
 
+  /**
+   * Whether an account already signs in at `here`: one of this username, or ANY when no username was typed (a site that knows the
+   * name asks the password alone, and a nameless save would sit beside it). A listing that cannot be read counts as one there.
+   */
+  #signsInAt(listing: SavedListing | undefined, here: string, username: string | undefined): boolean {
+    if (listing === undefined) return true;
+    if (username !== undefined) return this.#accountAt(listing, here, username) !== undefined;
+    return listing.signIns.some(each => matchedSignIns(here as PlaceKey, [each]).length > 0);
+  }
+
   /** The account of this username that already signs in at `here` (a host), if any: what the Save answer would update. */
   #accountAt(listing: SavedListing | undefined, here: string, username: string | undefined) {
     if (listing === undefined || username === undefined) return undefined;
@@ -421,7 +436,13 @@ export class SignInRuns {
    * password's address, so no second place is added. The store matches by host and port; the scheme is not part of what it
    * keeps (https, or http on this machine only).
    */
-  async #keep(active: Active, account: KeptAccount, body: SignInSaveBody, by: InputActor): Promise<SignInSaveResult> {
+  async #keep(
+    active: Active,
+    account: KeptAccount,
+    body: SignInSaveBody,
+    by: InputActor,
+    onlyNew = false,
+  ): Promise<SignInSaveResult> {
     const { deps } = this.host;
     const failed: SignInSaveResult = { saved: false, sentence: SAVE_SENTENCES.failed };
     const logins = deps.logins;
@@ -431,6 +452,8 @@ export class SignInRuns {
     const here = new URL(account.password.origin).host;
     const username = account.username?.value;
     const existing = this.#accountAt(listing, here, username);
+    // The mark makes a NEW account or nothing: one that came in since the question was skipped is never changed.
+    if (onlyNew && existing !== undefined) return { saved: false, sentence: SAVE_SENTENCES.thereNow };
     const id = existing?.id ?? suggestedNewAccount(here, username, new Set(listing.accounts.map(each => each.id))).id;
     const label = existing?.label ?? body.name ?? suggestedNewAccount(here, username, new Set()).label;
     const mode = existing === undefined ? 'new' : 'update';

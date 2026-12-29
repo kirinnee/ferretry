@@ -99,7 +99,7 @@ const THREE = way(
 function build(
   known: SignInWay | undefined,
   gate?: Promise<void>,
-  keep: { exists?: boolean; saveThrows?: boolean; existsGate?: Promise<void> } | undefined = {},
+  keep: { taken?: boolean; takenThrows?: boolean; saveThrows?: boolean } | null = {},
 ) {
   const clock = { ms: 1_000_000 };
   const values = new EphemeralValues({ now: () => clock.ms });
@@ -118,6 +118,8 @@ function build(
   const kept: unknown[] = [];
   const yoursNotes: (string | undefined)[] = [];
   /** What the save was handed (test only: the holder runs it, once, with the addresses). */
+  /** What the keeper was asked: whose account, at which address. */
+  const asked: { username: string | undefined; origin: string }[] = [];
   const saved: { username?: string; usernameAt?: string; password: string; passwordAt: string }[] = [];
   const run = new VaultSignInRun({
     timers: { after: async () => await new Promise<void>(() => undefined) },
@@ -144,13 +146,14 @@ function build(
       yours: why => void yoursNotes.push(why),
     },
     tab: { close: () => undefined, freeze: () => undefined, open: () => undefined },
-    ...(keep === undefined
+    ...(keep === null
       ? {}
       : {
           keeper: {
-            exists: async () => {
-              if (keep.existsGate !== undefined) await keep.existsGate;
-              return keep.exists === true;
+            taken: async (username, origin) => {
+              asked.push({ username, origin });
+              if (keep.takenThrows === true) throw new Error('the list cannot be read');
+              return keep.taken === true;
             },
             save: async account => {
               if (keep.saveThrows === true) throw new Error('the store broke off');
@@ -172,7 +175,7 @@ function build(
       keep: async next => void kept.push(next),
     },
   });
-  return { run, holder, world, typed, shown, settled, kept, clock, values, yoursNotes, saved };
+  return { run, holder, world, typed, shown, settled, kept, clock, values, yoursNotes, saved, asked };
 }
 type T = ReturnType<typeof build>;
 
@@ -784,7 +787,7 @@ describe('a known way: "Save for next time, if the sign-in works"', () => {
   });
 
   it('should leave an account that is there already alone: the question opens', async () => {
-    const t = build(THREE, undefined, { exists: true });
+    const t = build(THREE, undefined, { taken: true });
     await followed(t, true);
     await t.run.end('worked', {});
 
@@ -793,7 +796,7 @@ describe('a known way: "Save for next time, if the sign-in works"', () => {
   });
 
   it('should open the question when no keeper can be asked', async () => {
-    const t = build(THREE, undefined, undefined);
+    const t = build(THREE, undefined, null);
     await followed(t, true);
     await t.run.end('worked', {});
 
@@ -819,22 +822,61 @@ describe('a known way: "Save for next time, if the sign-in works"', () => {
       should(t.holder.has('password')).equal(false);
     });
 
-  it('should save nothing and ask nothing when a stop comes while the mark is looked at', async () => {
-    let open = (): void => undefined;
-    const t = build(THREE, undefined, {
-      existsGate: new Promise<void>(resolve => {
-        open = resolve;
-      }),
-    });
-    await followed(t, true);
-    const ending = t.run.end('worked', {});
+  it('should keep the tick for a later press: an email code after the first card still saves', async () => {
+    const t = build(way({ origin: A, kind: 'login' }, { origin: B, kind: 'code' }));
+    t.world.facts = page(['username', 'password']);
+    const first = t.run.step(stepOf('login'));
     await flush();
-    await t.run.abort('owner');
-    open();
-    await ending;
+    press(t, { username: NAME, password: SECRET }, true);
+    await first;
+    t.world.facts = page(['code'], B);
+    const second = t.run.step(stepOf('code', B));
+    await flush();
+    should(press(t, { code: ONE_TIME })).equal('taken');
+    await second;
+    await t.run.end('worked', {});
+
+    should(t.saved.map(each => each.password)).eql([SECRET]);
+    should(t.run.saving).equal(false);
+  });
+
+  it('should read an unreadable list as an account that is there: the question opens', async () => {
+    const t = build(THREE, undefined, { takenThrows: true });
+    await followed(t, true);
+    await t.run.end('worked', {});
 
     should(t.saved).eql([]);
-    should(t.run.saving).equal(false);
+    should(t.run.saving).equal(true);
+  });
+
+  it('should ask for any account at the address when no username was typed, and save at an address with none', async () => {
+    const nameless = way({ origin: A, kind: 'code', codeFrom: 'app' }, { origin: B, kind: 'password' });
+    const there = build(nameless, undefined, { taken: true });
+    there.world.facts = page(['code']);
+    const pending = there.run.step(stepOf('code'));
+    await flush();
+    press(there, { code: ONE_TIME, password: SECRET }, true);
+    await pending;
+    there.world.facts = page(['password'], B);
+    await there.run.step(stepOf('password', B));
+    await there.run.end('worked', {});
+
+    should(there.asked).eql([{ username: undefined, origin: B }]);
+    should(there.saved).eql([]);
+    should(there.run.saving).equal(true);
+
+    const none = build(nameless);
+    none.world.facts = page(['code']);
+    const again = none.run.step(stepOf('code'));
+    await flush();
+    press(none, { code: ONE_TIME, password: SECRET }, true);
+    await again;
+    none.world.facts = page(['password'], B);
+    await none.run.step(stepOf('password', B));
+    await none.run.end('worked', {});
+
+    should(none.saved.map(each => each.username)).eql([undefined]);
+    should(none.run.saving).equal(false);
   });
 
   it('should end the request without a question when the save throws, and keep nothing', async () => {

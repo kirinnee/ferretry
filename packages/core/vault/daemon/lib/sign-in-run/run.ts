@@ -93,11 +93,12 @@ interface RunWays {
 }
 
 /**
- * What the Save answer does, for `keepIfWorked`: whether an account of this username already signs in at the password's address (the
- * mark never changes one: the question opens instead), and the daemon's own save. The run hands it the values through the holder only.
+ * What the Save answer does, for `keepIfWorked`: whether an account already signs in at the password's address (the
+ * mark never changes one: the question opens instead), and the daemon's own save, which makes a NEW account or nothing. The run hands it the values through the holder only.
  */
 interface RunKeeper {
-  exists(username: string | undefined, origin: string): Promise<boolean>;
+  /** An account that signs in at `origin` is there already: one of this username, or ANY when no username was typed. Unread: yes. */
+  taken(username: string | undefined, origin: string): Promise<boolean>;
   save(account: KeptAccount): Promise<void>;
 }
 
@@ -471,7 +472,8 @@ export class VaultSignInRun implements SignInRun {
       if (role === 'username') this.#usernameShown = text;
     }
     if (plan !== undefined) plan.pressed = true;
-    this.#keepMark = keepIfWorked;
+    // Only the first card sets the mark: a later press, on any device, neither sets nor loses it.
+    if (asking.all) this.#keepMark = keepIfWorked;
     this.#asking = undefined;
     // The press is taken: the card says `typing` at once, so the owner never sees an empty box again while a slow site writes
     // (a second press finds no question). If the look then says `moved`, the next step asks or types as it always did.
@@ -815,13 +817,7 @@ export class VaultSignInRun implements SignInRun {
     }
     const pressed = detail?.pressed;
     const landed = detail?.landed;
-    // Still the run's own work for a stop: one that comes while the mark is looked at settles the request, and nothing is kept.
-    this.#working = true;
-    const keepNow = await this.#markKeeps(origins, pressed, landed).finally(() => {
-      this.#working = false;
-    });
-    // The owner's mark is not taken once the run is over (a stop while the mark was looked at).
-    if (this.#aborted) return;
+    const place = this.#markPlace(origins, pressed, landed);
     this.#phase = 'save';
     this.#saveOffer = {
       uses: origins,
@@ -834,33 +830,36 @@ export class VaultSignInRun implements SignInRun {
     };
     // The ferret reads `delivered` now; the Save question is the owner's alone.
     await this.#deps.board.settle({ how: 'worked' }, false);
-    // The mark "Save for next time, if the sign-in works" answers the question before it is asked: the same save, once.
+    // The mark "Save for next time, if the sign-in works" answers the question before it is asked: the same save, once, and only for
+    // an account that is not there yet. A list that cannot be read counts as one there; a stop meanwhile has settled the request.
     const keeper = this.#deps.keeper;
-    if (keepNow && keeper !== undefined) {
+    if (
+      place !== undefined &&
+      keeper !== undefined &&
+      !(await keeper.taken(this.#typedName(), place).catch(() => true))
+    ) {
       await this.keepAccount(async account => await keeper.save(account));
       return;
     }
-    await this.#show();
+    if (this.saving) await this.#show();
   }
 
   /**
-   * Whether the mark saves the account now. Only when the mark was pressed on the request that asked every box at once and nothing
-   * since made the end less sure: the way was never left, the site refused nothing, a ferret pressed nothing and the sign-in
-   * landed where it began. An account that is there already (same username, same place) is never changed by the mark alone.
+   * The address the mark would save for, when it saves at all: the mark was pressed on the request that asked every box at once
+   * and nothing since made the end less sure (the way was never left, the site refused nothing, no ferret pressed a button, the
+   * sign-in landed where it began), and a username the owner typed on it was taken by a step. Whether an account is there already is
+   * asked right before the save, never here.
    */
-  async #markKeeps(
+  #markPlace(
     origins: NonNullable<SignInCard['save']>['uses'],
     pressed: SignInEndDetail['pressed'],
     landed: SignInEndDetail['landed'],
-  ): Promise<boolean> {
-    const keeper = this.#deps.keeper;
-    if (!this.#keepMark || keeper === undefined) return false;
-    if (this.#changed || this.#refusals > 0 || pressed !== undefined || landed !== undefined) return false;
-    const place = origins.find(use => use.role === 'password')?.origin;
-    if (place === undefined) return false;
-    // A username the owner typed on the card that no step ever took is not the account's: it would be saved without its name.
-    if (this.#usernameShown !== undefined && this.#typedName() === undefined) return false;
-    return !(await keeper.exists(this.#typedName(), place).catch(() => true));
+  ): string | undefined {
+    if (!this.#keepMark || this.#deps.keeper === undefined) return undefined;
+    if (this.#changed || this.#refusals > 0 || pressed !== undefined || landed !== undefined) return undefined;
+    // A username typed on the card that no step ever took is not the account's: it would be saved without its name.
+    if (this.#usernameShown !== undefined && this.#typedName() === undefined) return undefined;
+    return origins.find(use => use.role === 'password')?.origin;
   }
 
   async #keepWay(): Promise<void> {
