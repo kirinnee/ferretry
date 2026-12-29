@@ -1,0 +1,50 @@
+name: Speech engines side by side, one try
+on:
+  push:
+    branches: ['rig/asr-table-*']
+permissions:
+  contents: read
+jobs:
+  set:
+    runs-on: ubuntu-24.04-arm
+    defaults: { run: { shell: "bash --noprofile --norc {0}" } }
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: { persist-credentials: false }
+      - name: Make the set
+        run: |
+          set -o pipefail; (sudo apt-get update && sudo apt-get install -y ffmpeg) >/dev/null 2>&1; npm i -g bun@1.4.4 2>&1 | tail -1
+          HUSKY=0 bun install --frozen-lockfile 2>&1 | tail -2
+          cd packages/plugins/voice/tests/realworld/asr-table; bun count.ts && bun set.ts "$RUNNER_TEMP/set" 2>&1 | tail -60
+          tar czf "$RUNNER_TEMP/set.tar.gz" -C "$RUNNER_TEMP" set; ls -l "$RUNNER_TEMP/set.tar.gz"; sha256sum "$RUNNER_TEMP/set/set.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: set, path: '${{ runner.temp }}/set.tar.gz', retention-days: 3, compression-level: 0 }
+  tinyasr:
+    needs: set
+    runs-on: ubuntu-24.04-arm
+    defaults: { run: { shell: "bash --noprofile --norc {0}" } }
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: set, path: '${{ runner.temp }}' }
+      - name: Build it ourselves, then hear the set
+        run: |
+          cd "$RUNNER_TEMP"; tar xzf set.tar.gz; npm i -g bun@1.4.4 2>&1 | tail -1
+          git init -q tiny; cd tiny; git remote add origin https://github.com/dkaraush/tinyasr.git; git fetch -q --depth 1 --filter=blob:none origin c2e03f26442ab2e4b9e14c3919a85eede2f86d84; git sparse-checkout set --no-cone '/*' '!/checkpoints' '!/models/*' '/models/en-ru-uk.tzf.gz' '/models/en-es-it-pt.tzf.gz' '/models/fr-de.tzf.gz' '/models/silero_vad.onnx.gz' '/models/tinylid.bin.gz'; git checkout -q FETCH_HEAD; git rev-parse HEAD; sha256sum models/*.gz web/*.wasm
+          rustup target add wasm32-unknown-unknown 2>&1 | tail -1; rustc --version
+          (cd web/wasm && for f in simd128 simd128,+relaxed-simd; do RUSTFLAGS="-C target-feature=+$f" cargo build --release --target wasm32-unknown-unknown --target-dir "$RUNNER_TEMP/t-${f##*+}" 2>&1 | tail -2; sha256sum "$RUNNER_TEMP/t-${f##*+}/wasm32-unknown-unknown/release/tinyasr_web.wasm"; ls -l "$RUNNER_TEMP/t-${f##*+}/wasm32-unknown-unknown/release/tinyasr_web.wasm"; done)
+          W="$RUNNER_TEMP/t-simd128/wasm32-unknown-unknown/release/tinyasr_web.wasm"; R="$RUNNER_TEMP/t-relaxed-simd/wasm32-unknown-unknown/release/tinyasr_web.wasm"
+          cd "$GITHUB_WORKSPACE/packages/plugins/voice/tests/realworld/asr-table"; O="$RUNNER_TEMP/out"; mkdir -p "$O"; M="$RUNNER_TEMP/tiny/models"; SET="$RUNNER_TEMP/set"
+          EN=clean,fleurs,accents,far,noisy,room,commands,short,nothing
+          go() { bun run-tinyasr.ts "$SET" "$M" "$1" "$O/$2.json" "$3" "$4" "$5" 2>&1 | grep -aE "DONE|rror" | cut -c1-300; }
+          go "$W" plain-try en-ru-uk whole4 commands; go "$R" relaxed-try en-ru-uk whole4 commands; bun table.ts "$SET" "$O/plain-try.json" "$O/relaxed-try.json" | grep -A3 -E "commands|costs"
+          (go "$W" ru-whole4 en-ru-uk whole4 $EN; go "$W" ru-whole1 en-ru-uk whole1 $EN; go "$W" es-told en-es-it-pt whole4 spanish) &
+          (go "$W" es-whole4 en-es-it-pt whole4 $EN; go "$W" ru-hints en-ru-uk hints commands,clean; go "$W" de-told fr-de whole4 german; go "$W" found x found clean,accents,short,commands,german,spanish,mixed) &
+          (go "$W" ru-live en-ru-uk live $EN; go "$W" es-live en-es-it-pt live $EN) &
+          wait; echo "=== THE TABLE"; bun table.ts "$SET" "$O"/ru-whole4.json "$O"/ru-whole1.json "$O"/ru-live.json "$O"/es-whole4.json "$O"/es-live.json "$O"/ru-hints.json "$O"/de-told.json "$O"/es-told.json "$O"/found.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with: { name: heard-tinyasr, path: '${{ runner.temp }}/out', retention-days: 7 }
