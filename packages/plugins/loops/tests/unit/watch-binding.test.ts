@@ -21,6 +21,8 @@ async function rig(options: { lead?: () => string } = {}) {
     github: undefined,
     resolveFerret: async () => ({ kind: 'ferret', id: (options.lead?.() ?? 'fy-lead') as never }),
     folderOf: r.folderOf,
+    leadMode: async () => 'ask' as const,
+    taskIsOwnedBy: async () => true,
     abort: () => undefined,
     started: () => undefined,
   });
