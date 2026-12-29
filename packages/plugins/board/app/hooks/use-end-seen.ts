@@ -3,7 +3,7 @@
  * end passes by the top of the screen first, and a page that is only leafed through was not read. A diagram that is still being made pushes the end down
  * when it comes, so the end counts only when nothing around it is on its way. A browser that cannot tell says nothing.
  */
-import { END_STAYS_MS, holdsDrawing, whenEndStands } from '@ferretry/app';
+import { END_STAYS_MS, holdsDrawing, lastLineInSight, whenEndStands } from '@ferretry/app';
 import { type RefObject, useEffect, useRef } from 'react';
 
 /** How long the end stands in sight before the text counts as read. */
@@ -51,6 +51,11 @@ export const useEndSeen = (
       }
       // It was pushed out in this very moment: the observer says so next.
       if (mark.getBoundingClientRect().top >= window.innerHeight) return;
+      // The mark is in sight, and the last line right before it may lie behind what stands at the top of the page: asked again after the same time.
+      if (!lastLineInSight(mark.previousElementSibling ?? mark)) {
+        look();
+        return;
+      }
       stop();
       tell.current?.();
     };
