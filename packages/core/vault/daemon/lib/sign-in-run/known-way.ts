@@ -78,7 +78,9 @@ export function guessedWay(
  * else it is (another address, another kind, an earlier step, a step the way does not have).
  */
 export function nextStepOf(plan: KnownPlan, at: { readonly origin: string; readonly kind: SignInStepKind }): number {
-  for (let index = plan.pos + 1; index < plan.steps.length; index += 1) {
+  // A guessed way skips nothing: a code page right after the name page is not the guess's password, and not the app's code either.
+  const end = plan.guessed === true ? Math.min(plan.pos + 2, plan.steps.length) : plan.steps.length;
+  for (let index = plan.pos + 1; index < end; index += 1) {
     const step = plan.steps[index] as SignInWayStep;
     if (step.origin === at.origin && step.kind === at.kind) return index;
   }

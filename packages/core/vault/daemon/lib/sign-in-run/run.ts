@@ -751,8 +751,10 @@ export class VaultSignInRun implements SignInRun {
     const saved = this.#deps.saved;
     const guess =
       plan === undefined && saved !== undefined ? guessedWay(this.#deps.start, at, saved.offer.makesCode) : undefined;
-    if (guess !== undefined && (await this.#savedOffered(at.origin, ROLES_OF[at.kind]))) {
-      if (this.#ended || epoch !== this.#epoch) return false;
+    const offered = guess !== undefined && (await this.#savedOffered(at.origin, ROLES_OF[at.kind]));
+    // After the wait, whatever it answered: an older call never writes over the plan of a newer one.
+    if (this.#ended || epoch !== this.#epoch) return false;
+    if (guess !== undefined && offered) {
       const guessed = planOf(guess, this.#deps.start, at);
       if (guessed !== undefined) plan = { ...guessed, guessed: true };
     }
@@ -782,6 +784,8 @@ export class VaultSignInRun implements SignInRun {
     const { guessed } = this.#plan ?? {};
     if (this.#plan === undefined) return;
     this.#deps.holder.letGoUnused();
+    // The guess is left: the press no longer covers the rows it made up.
+    if (this.#plan.guessed === true) this.#covered = [];
     this.#plan = undefined;
     // A site that does not follow a GUESSED way has not changed: nothing was known of it.
     if (changed && guessed !== true) this.#changed = true;

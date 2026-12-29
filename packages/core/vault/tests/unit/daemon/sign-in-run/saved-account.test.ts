@@ -87,7 +87,11 @@ describe('a saved account: what is offered and when the run opens', () => {
     const request = await current(t);
 
     should(request.signIn?.saved).eql({ entry: 'WORK_SAM', label: 'Work', username: NAME, makesCode: true });
-    should(request.signIn?.steps).eql([{ origin: ORIGIN, kind: 'login', state: 'now' }]);
+    // No way is kept, so the next page is guessed for an account that makes codes: the code from the app, at the same address.
+    should(request.signIn?.steps).eql([
+      { origin: ORIGIN, kind: 'login', state: 'now' },
+      { origin: ORIGIN, kind: 'code', state: 'next' },
+    ]);
     should(JSON.stringify(request).includes(SECRET)).equal(false);
     should(t.fillLog).eql([]);
     await t.service.signIns.abort(request.id, 'owner');
@@ -180,25 +184,26 @@ describe('a saved account: one press', () => {
     should(t.saves).eql([]);
   });
 
-  it('should ask again for a step the press did not cover, offer the account for it, and type nothing by itself', async () => {
-    const t = build({ accounts: [withCode], signIns: [signIn()], fills });
+  it('should ask again for a step the press did not cover (one at another address), offer the account for it, and type nothing by itself', async () => {
+    const both = signIn({ place: { kind: 'site', domains: ['login.example.com', 'accounts.example.net'], match: [] } });
+    const t = build({ accounts: [account()], signIns: [both], fills });
     const run = await started(t);
     const first = run.step(step('login'));
     await flush();
     await pressSaved(t);
     await first;
-    t.world.facts = pageFacts(['code']);
-    const second = run.step(step('code'));
+    t.world.facts = pageFacts(['password'], 'page-1', OTHER);
+    const second = run.step(step('password', OTHER));
     await flush();
     const request = await current(t);
 
     should(request.signIn?.phase).equal('ask');
     should(request.signIn?.saved?.entry).equal('WORK_SAM');
-    should(request.fields.map(field => field.id)).eql(['code']);
+    should(request.fields.map(field => field.id)).eql(['password']);
     should(t.fillLog).eql(['username', 'password']);
     await pressSaved(t);
     should(await second).equal('typed');
-    should(t.fillLog).eql(['username', 'password', 'totp']);
+    should(t.fillLog).eql(['username', 'password', 'password']);
   });
 
   it('should ask a code the account cannot make as a box at its step, and offer the account for it only when it makes codes', async () => {

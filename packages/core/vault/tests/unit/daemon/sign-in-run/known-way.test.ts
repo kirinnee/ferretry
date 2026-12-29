@@ -101,7 +101,7 @@ function build(
   gate?: Promise<void>,
   keep: { taken?: boolean; takenThrows?: boolean; saveThrows?: boolean } | null = {},
   /** A saved account the owner may press: `usable: false` is one that cannot be used at any address, `makesCode` one that makes codes. */
-  account?: { usable?: boolean; makesCode?: boolean },
+  account?: { usable?: boolean; makesCode?: boolean; usableAt?: (call: number) => Promise<boolean> },
 ) {
   const clock = { ms: 1_000_000 };
   const values = new EphemeralValues({ now: () => clock.ms });
@@ -122,6 +122,9 @@ function build(
   /** What the save was handed (test only: the holder runs it, once, with the addresses). */
   /** What the keeper was asked: whose account, at which address. */
   const asked: { username: string | undefined; origin: string }[] = [];
+  let usableCalls = 0;
+  /** The roles the saved account was read for, in order (never the values). */
+  const filled: string[] = [];
   const saved: { username?: string; usernameAt?: string; password: string; passwordAt: string }[] = [];
   const run = new VaultSignInRun({
     timers: { after: async () => await new Promise<void>(() => undefined) },
@@ -183,15 +186,20 @@ function build(
           saved: {
             offer: { entry: 'ACC', label: 'Work', username: NAME, makesCode: account.makesCode === true },
             signIn: 'si_1',
-            usable: async (origin: string) => account.usable !== false && origin === A,
-            fill: async (role: string) => ({
-              text: role === 'username' ? NAME : role === 'password' ? SECRET : ONE_TIME,
-            }),
+            usable: async (origin: string) => {
+              usableCalls += 1;
+              const answer = account.usableAt === undefined ? true : await account.usableAt(usableCalls);
+              return answer && account.usable !== false && origin === A;
+            },
+            fill: async (role: string) => {
+              filled.push(role);
+              return { text: role === 'username' ? NAME : role === 'password' ? SECRET : ONE_TIME };
+            },
             signedIn: async () => undefined,
           },
         }),
   });
-  return { run, holder, world, typed, shown, settled, kept, clock, values, yoursNotes, saved, asked };
+  return { run, holder, world, typed, shown, settled, kept, clock, values, yoursNotes, saved, asked, filled };
 }
 type T = ReturnType<typeof build>;
 
@@ -1097,10 +1105,45 @@ describe('a saved account with no kept way: a way guessed, one press', () => {
     const second = arrive(t, ['code'], 'code');
     await flush();
 
+    // A code page right after the name page is not the guess's password and not the app's code: nothing typed, nothing read, asked anew.
     should(texts(t)).eql([NAME]);
+    should(t.filled).eql(['username']);
+    should(last(t).card.phase).equal('ask');
     should(last(t).card.changed).equal(undefined);
+    should(last(t).fields.map(field => field.id)).eql(['code']);
     await t.run.abort('owner');
     await second;
+  });
+
+  it('should ask the code, type nothing and not say changed, when a code page comes after the guessed name and password', async () => {
+    const t = build(undefined, undefined, {}, {});
+    const first = arrive(t, ['username'], 'username');
+    await flush();
+    t.run.pressSaved('ACC');
+    await first;
+    await arrive(t, ['password'], 'password');
+    const code = arrive(t, ['code'], 'code');
+    await flush();
+
+    should(texts(t)).eql([NAME, SECRET]);
+    should(t.filled).eql(['username', 'password']);
+    should(last(t).card.phase).equal('ask');
+    should(last(t).card.changed).equal(undefined);
+    should(last(t).fields.map(field => field.id)).eql(['code']);
+    await t.run.abort('owner');
+    await code;
+  });
+
+  it('should note a person’s step after the guessed name and password, and not say changed', async () => {
+    const t = build(undefined, undefined, {}, {});
+    const first = arrive(t, ['username'], 'username');
+    await flush();
+    t.run.pressSaved('ACC');
+    await first;
+    await arrive(t, ['password'], 'password');
+
+    should(await t.run.person({ kind: 'phone', origin: A, number: '42' })).equal('noted');
+    should(last(t).card.changed).equal(undefined);
   });
 
   it('should ask both boxes with one Send when the owner types instead of pressing the saved account', async () => {
@@ -1129,5 +1172,38 @@ describe('a saved account with no kept way: a way guessed, one press', () => {
       await t.run.abort('owner');
       await pending;
     }
+  });
+
+  it('should never let an older read of the account write over the plan of a newer call, whatever the older one answered', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const t = build(
+      undefined,
+      undefined,
+      {},
+      {
+        makesCode: true,
+        usableAt: async call => {
+          if (call === 1) {
+            await gate;
+            return false;
+          }
+          return true;
+        },
+      },
+    );
+    const older = arrive(t, ['username'], 'username');
+    await flush();
+    const newer = arrive(t, ['username'], 'username');
+    await flush();
+    release();
+    await flush();
+
+    should(await older).equal('moved');
+    should(last(t).card.mode).equal('all');
+    await t.run.abort('owner');
+    await newer;
   });
 });

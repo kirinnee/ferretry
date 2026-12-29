@@ -111,6 +111,7 @@ function world(
         const current = pages[Math.min(at, pages.length - 1)] as BrowserLoginFacts;
         const after = await guard?.({
           document: async () => String(at),
+          origin: async () => 'https://site.example',
           host: async () => current.host,
           login: async () => current,
         });
@@ -1356,6 +1357,23 @@ describe('a session that ran out: the whole sign-in as the Vault’s one request
       { ...asked, cleared: { signIn: 'si_1', nodes: ['si_1'], hosts: { si_1: ['https://site.example'] } } },
       w.control,
     );
+
+    should(asks).eql([]);
+    should(w.raised).have.length(1);
+  });
+
+  it('should not ask for a run when the page is at another address than the one the ferret opened, and raise the card', async () => {
+    const w = world([form('other.example'), facts('site.example')], [WHOLE, { do: 'none' }]);
+    const asks: unknown[] = [];
+    const recovery = new LoginRecovery({
+      ...w.ports(async () => 'refused'),
+      whole: async ask => {
+        asks.push(ask);
+        return opened(Promise.resolve('answered'));
+      },
+    });
+
+    await recovery.recover(asked, w.control);
 
     should(asks).eql([]);
     should(w.raised).have.length(1);
