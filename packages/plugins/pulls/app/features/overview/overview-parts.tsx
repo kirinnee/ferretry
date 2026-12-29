@@ -357,7 +357,12 @@ export function OverviewRepositories({ client, daemon, project, layout, onNaviga
         linkAccount={read.view.needsAccount.length > 0 || (!read.view.watch && read.view.watchedBy === 'default')}
       />
     );
-  if (shape.form === 'none') return null;
+  if (shape.form === 'none')
+    return read.view.unreadable === undefined ? null : (
+      <Part id="repositories" title="Repositories">
+        <RefusedRepos refused={read.view.unreadable} scope="overview" />
+      </Part>
+    );
   const all = models.map(model => model.repo.repo);
   const shown = models.slice(0, shape.shown);
   const first = models[0];

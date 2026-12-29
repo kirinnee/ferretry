@@ -77,7 +77,7 @@ const unread = (
   refs: readonly WatchedRepoRef[],
   snapshot: WatchSnapshot | undefined,
   failedFirst: ReadonlyMap<string, string>,
-): { readonly waiting: number; readonly unreadable: readonly WatchedUnread[] } => {
+): { readonly waiting: number; readonly unreadable: WatchedUnread[] } => {
   if (!watching) return { waiting: 0, unreadable: [] };
   const open = refs.filter(
     ref =>

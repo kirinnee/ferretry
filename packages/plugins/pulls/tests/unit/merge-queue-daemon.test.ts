@@ -349,7 +349,8 @@ describe('POST …/enqueue', () => {
   });
 
   test.each([
-    [401, 403, 'pulls_denied'],
+    [401, 403, 'pulls_signed_out'],
+    [403, 403, 'pulls_denied'],
     [404, 404, 'pulls_not_found'],
     [429, 429, 'pulls_paused'],
     [500, 502, 'pulls_github_error'],
@@ -358,6 +359,16 @@ describe('POST …/enqueue', () => {
     const answer = await w.send();
     expect(answer.status).toBe(expected);
     expect(answer.json()).toMatchObject({ code });
+  });
+
+  test('a 403 that names the organization\u2019s own rule says the organization has not allowed Ferretry', async () => {
+    const w = await boot({
+      enqueue: async () =>
+        answered(403, { message: 'The org has enabled OAuth App access restrictions, meaning that data access to third-parties is limited.' }),
+    });
+    const answer = await w.send();
+    expect(answer.status).toBe(403);
+    expect(answer.json()).toMatchObject({ code: 'pulls_org_blocked' });
   });
 
   test('an answer that says neither yes nor no is "unknown" (202), never "not queued"', async () => {
