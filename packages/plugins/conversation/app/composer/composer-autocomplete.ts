@@ -763,6 +763,10 @@ export function useComposerAutocomplete({
 
   const currentLoad: LoadState = load.key === requestKey ? load : { ...IDLE_LOAD, status: open ? 'loading' : 'idle' };
   const candidates = currentLoad.candidates;
+  // A topic or a loop menu is there only while something matches what is typed: `#fff` or `~x` with no match shows nothing at all, not "Nothing matches yet" (lead ruling).
+  const nothingToOffer =
+    (match?.trigger === '#' || match?.trigger === '~') && currentLoad.status === 'ready' && candidates.length === 0;
+  const shown = open && !nothingToOffer;
   // The fallback is where "nothing preselected" would otherwise leak back in:
   // an out-of-range or absent index re-derives the first enabled row, and for a
   // direct sigil that is precisely the Enter theft the -1 above prevented.
@@ -831,7 +835,7 @@ export function useComposerAutocomplete({
   );
   const activeId = boundedActive >= 0 ? `${resolvedListboxId}-option-${boundedActive}` : undefined;
   return {
-    open,
+    open: shown,
     status: currentLoad.status,
     provider,
     match,
@@ -842,7 +846,7 @@ export function useComposerAutocomplete({
     notice: currentLoad.notice,
     error: currentLoad.error,
     listboxId: resolvedListboxId,
-    blocksRefocus: open,
+    blocksRefocus: shown,
     syncSelection: next => setSelection(pendingComposerInputSelection(next)),
     startComposition: () => setComposing(true),
     endComposition: next => {
@@ -852,7 +856,7 @@ export function useComposerAutocomplete({
     handleKeyDown,
     accept,
     close,
-    textareaAria: open
+    textareaAria: shown
       ? {
           'aria-autocomplete': 'list',
           'aria-controls': resolvedListboxId,
