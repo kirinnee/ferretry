@@ -77,6 +77,17 @@ describe.each([
   });
 });
 
+describe('a start that does not come up', () => {
+  test('ends what the agent had started already, and is a failed start and nothing more', async () => {
+    const { w, said, state } = await open(false);
+    expect(await w.runner.start(await w.spec({ newError: true }))).toEqual({ ok: false, error: 'failed' });
+    expect(said).toEqual([`began ${FERRET} pid env`, `end ${FERRET}`, 'all ended']);
+    state.fails = true;
+    expect(await w.runner.start(await w.spec({ newError: true }))).toEqual({ ok: false, error: 'failed' });
+    expect(w.logLines()).toContain('not all that an ACP agent started was ended with it');
+  });
+});
+
 describe('after a restart of the daemon', () => {
   test('a held agent that is joined again is named again, with the group on record, and its stop ends all', async () => {
     const { w, said } = await open(true);

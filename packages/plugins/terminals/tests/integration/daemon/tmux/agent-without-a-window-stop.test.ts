@@ -36,6 +36,8 @@ function machine(rows: readonly Row[]) {
   const signals: string[] = [];
   const said: string[] = [];
   const kept = new Map<string, string>();
+  const noWindow = { code: 1, stdout: '', stderr: "can't find session: fy-own" };
+  const window = { answer: noWindow };
   const below = (root: number): Row[] =>
     [...live.values()].filter(one => one.ppid === root).flatMap(one => [one, ...below(one.pid)]);
   const gone = (pid: number): void => {
@@ -60,6 +62,7 @@ function machine(rows: readonly Row[]) {
     new SessionStop(
       {
         processes: host,
+        tmux: { execute: async () => window.answer },
         scopes: {
           scopeOf: async (session: string) => kept.get(session),
           recordScope: async (session: string, scope: string | undefined) =>
@@ -70,7 +73,7 @@ function machine(rows: readonly Row[]) {
       } as never,
       async () => undefined,
     );
-  return { live, signals, said, kept, host, gone, daemon, stop: daemon() };
+  return { live, signals, said, kept, window, host, gone, daemon, stop: daemon() };
 }
 const ended = (w: ReturnType<typeof machine>) =>
   w.signals.map(one => Number(one.split(':')[1])).toSorted((a, b) => a - b);
@@ -165,6 +168,29 @@ describe('the stop of a ferret without a window', () => {
     expect(ended(w)).toEqual([11]);
   });
 
+  it('should leave the group alone when the ferret was moved to a window: a late stop of the old agent touches nothing of the new one', async () => {
+    const w = machine([row(10), row(11, 10), row(40), row(41)]);
+    await w.stop.agentBegan('own', 10, launch('ferretry-agent-own-0.scope'));
+    // The move: the window's launch wrote its own group on the ferret's one record.
+    await w.stop.recordScope('own', OWN);
+    w.window.answer = { code: 0, stdout: '0\n', stderr: '' };
+    for (const stop of [w.stop, w.daemon()]) await stop.endWithAgent('own', async () => w.gone(10));
+    expect(ended(w)).toEqual([11]);
+    expect([...w.live.keys()]).toEqual([40, 41]);
+    expect(w.kept.get('fy-own')).toBe(OWN);
+  });
+
+  it('should take a window whose program ended for no window, and end nothing when tmux gives no answer', async () => {
+    const w = machine([row(10), row(12)]);
+    await w.stop.agentBegan('own', 10, launch(OWN));
+    w.window.answer = { code: 1, stdout: '', stderr: '' };
+    await expect(w.stop.endWithAgent('own', async () => w.gone(10))).rejects.toThrow('tmux exited 1');
+    expect([...w.live.keys()]).toEqual([10, 12]);
+    w.window.answer = { code: 0, stdout: '1\n', stderr: '' };
+    await w.stop.endWithAgent('own', async () => w.gone(10));
+    expect(ended(w)).toEqual([12]);
+  });
+
   it('should only end the agent where no program can be read', async () => {
     const stop = new SessionStop({ tmux: {} } as never, async () => undefined);
     const asked: number[] = [];
@@ -221,6 +247,7 @@ describe('the stop of a ferret without a window, with real programs', () => {
       const b = await scene(other, limits);
       const stop = new SessionStop(
         {
+          tmux: { execute: async () => ({ code: 1, stdout: '', stderr: "can't find session" }) },
           processes: paneProcessHost(bunSpawn(environment)),
           sleep: async (ms: number) => await Bun.sleep(ms),
         } as never,

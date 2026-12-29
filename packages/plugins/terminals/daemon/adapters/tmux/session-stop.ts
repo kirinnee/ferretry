@@ -73,16 +73,30 @@ export class SessionStop {
   /**
    * Ends a ferret whose agent has no pane: names what stands below the agent and in the ferret's group, lets `endAgent` end the agent, names
    * once more (what it started on its way out), and ends all of it as after a pane's kill. A naming that fails throws before anything ended.
+   * A ferret that was moved to a window since has its group there: a late stop of the old agent leaves that group, and its record, alone.
    */
   async endWithAgent(ferret: string, endAgent: () => Promise<void>): Promise<void> {
     const session = ferretTmuxSession(ferret);
     const agent = this.#agents.get(session);
-    const name = async () => await this.nameBelow(session, ferret, agent === undefined ? [] : [agent]);
+    const inWindow = await this.hasLiveWindow(session);
+    const name = async () => await this.nameBelow(session, ferret, agent === undefined ? [] : [agent], !inWindow);
     const before = await name();
     await endAgent();
     await this.endProcesses(session, withoutTwins([...before, ...(await name())]), ferret);
     this.#agents.delete(session);
-    await this.recordScope(ferret, undefined).catch(() => undefined);
+    if (!inWindow) await this.recordScope(ferret, undefined).catch(() => undefined);
+  }
+
+  /** Whether this ferret runs in a terminal window now. An answer that is neither yes nor no is thrown: nothing may be ended on a guess. */
+  private async hasLiveWindow(session: string): Promise<boolean> {
+    if (this.options.processes === undefined) return false;
+    const panes = await this.options.tmux.execute(['list-panes', '-s', '-t', `=${session}`, '-F', '#{pane_dead}']);
+    if (panes.code === 0) return panes.stdout.split('\n').some(line => line.trim() === '0');
+    if (/can't find session/iu.test(panes.stderr) || isServerEmpty(panes.stderr) || isTmuxServerAbsent(panes.stderr))
+      return false;
+    throw new Error(
+      `could not read whether ${session} runs in a window (${panes.stderr.trim() || `tmux exited ${String(panes.code)}`}), so it was not stopped`,
+    );
   }
 
   async stop(handle: RunnerHandle, how: 'polite' | 'now', ferret?: string): Promise<void> {
@@ -247,10 +261,11 @@ export class SessionStop {
     session: string,
     ferret: string | undefined,
     roots: readonly (number | DoomedProcess)[],
+    sweep = true,
   ): Promise<readonly DoomedProcess[]> {
     const host = this.options.processes;
     if (host === undefined) return [];
-    const scope = await this.scopeToSweep(session, ferret);
+    const scope = sweep ? await this.scopeToSweep(session, ferret) : undefined;
     return await nameDoomed(host, roots, scope, ferret, pid => this.leftRunning(session, pid));
   }
 

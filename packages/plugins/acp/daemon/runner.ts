@@ -707,12 +707,15 @@ export class AcpRunner implements Runner, AcpApi {
     }
   }
 
-  /** A start that did not come up: the child is ended and the reason is the method and an error CODE, never the agent's words. */
-  #failed(
+  /**
+   * A start that did not come up: the child is ended with all it started already, and the reason is the method and an error CODE, never the
+   * agent's words.
+   */
+  async #failed(
     live: Live,
     method: string,
     failure: { readonly kind: string; readonly code?: number },
-  ): Result<RunningFerret, StartRefusal> {
+  ): Promise<Result<RunningFerret, StartRefusal>> {
     this.deps.log.warn('an ACP agent did not come up', {
       ferret: live.ferret,
       method,
@@ -720,7 +723,11 @@ export class AcpRunner implements Runner, AcpApi {
       // An agent picks its own numbers: only a code the protocol defines is named, so none can carry a value Ferretry handed it.
       ...(failure.code === undefined ? {} : { code: codeLabel(failure.code) }),
     });
-    live.child?.kill('SIGKILL');
+    const { child } = live;
+    await this.#endAll(live.ferret, async () => child?.kill('SIGKILL')).catch(() => {
+      this.deps.log.warn('not all that an ACP agent started was ended with it', { ferret: live.ferret });
+      child?.kill('SIGKILL');
+    });
     return err('failed');
   }
 
