@@ -180,7 +180,10 @@ function RunsOut({
                 <span className="sr-only md:not-sr-only">Also waiting: </span>
                 {barWords(card.title)}
               </span>
-              <span className="shrink-0">{`, ${left}`}</span>
+              <span className="shrink-0">
+                {`, ${left}`}
+                <span className="sr-only md:not-sr-only"> left</span>
+              </span>
             </>
           )}
         </p>

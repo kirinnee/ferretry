@@ -35,12 +35,12 @@ export const runsOutNext = (waiting: readonly RequestCard[], now: number): Reque
     .filter(card => card.runsOutAt !== undefined && instant(card.runsOutAt) > now)
     .toSorted((a, b) => sooner(instant(a.runsOutAt), instant(b.runsOutAt)))[0];
 
-/** "4 min left", "50 s left"; nothing once it is over or when the instant cannot be read. */
+/** "4 min", "50 s": how long is left; nothing once it is over or when the instant cannot be read. */
 export function leftWords(runsOutAt: string | undefined, now: number): string | undefined {
   const left = instant(runsOutAt) - now;
   if (!Number.isFinite(left) || left <= 0) return undefined;
   const seconds = Math.ceil(left / 1_000);
-  return seconds < 60 ? `${String(seconds)} s left` : `${String(Math.floor(seconds / 60))} min left`;
+  return seconds < 60 ? `${String(seconds)} s` : `${String(Math.floor(seconds / 60))} min`;
 }
 
 /** Whether `name` (what `openRequest` was given) names this card: its ask, or its own key for one that has no ask. */

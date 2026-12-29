@@ -1760,8 +1760,8 @@ describe('the modal’s rules', () => {
     expect(runsOutNext([card('a')], NOW)).toBeUndefined();
     expect(list.map(each => leftWords(each.runsOutAt, NOW))).toEqual([
       undefined,
-      '4 min left',
-      '50 s left',
+      '4 min',
+      '50 s',
       undefined,
       undefined,
     ]);
