@@ -140,6 +140,7 @@ import { JobService, JobServiceError } from './adapters/jobs/job-service.ts';
 import { executableIdentityOf, trustedExecutables } from './adapters/jobs/executable-identity.ts';
 import { harnessAncestor } from './adapters/jobs/harness-ancestry.ts';
 import type { JobKeeperSource } from '@ferretry/core-ferrets/contract';
+import { forgetDeletedFerrets } from './adapters/terminal/deleted-ferrets.ts';
 import { HeldFiles } from './adapters/held-pipes/files.ts';
 import { HostProcessProof } from './adapters/held-pipes/process-proof.ts';
 import { processIncarnationFor } from './adapters/session/processes/process-incarnation.ts';
@@ -161,6 +162,8 @@ const TERMINAL_IDLE_TIMEOUT_MS = 60 * 60_000;
 const CLOSE_FINISHED_EVERY_MS = 5 * 60_000;
 /** How often finished jobs past the retention window are deleted. */
 const JOB_RETENTION_EVERY_MS = 10 * 60_000;
+/** How often what is kept of deleted ferrets is looked for. */
+const DELETED_FERRETS_EVERY_MS = 10 * 60_000;
 /** How often attachments whose harness died are asked to detach. */
 const JOB_ORPHAN_EVERY_MS = 15_000;
 /** How long after a job ended its attachment is left to report it before the backstop treats it as unattended. */
@@ -1006,14 +1009,46 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   const placement = new LimitsPlacement(processes.limits, runner);
 
   // Held pipes: a child in a pane of its own on a pipe it holds, for a plugin whose agent must outlive this daemon (the ACP runner).
+  const heldFiles = new HeldFiles(kernel.state, HeldPipeFolders, kernel.spawn);
   const heldPipes = new HeldPipes({
     clock: kernel.clock,
     tmux,
     launcher,
-    files: new HeldFiles(kernel.state, HeldPipeFolders, kernel.spawn),
+    files: heldFiles,
     proof: new HostProcessProof(),
     supported: hostPlatform === 'linux',
     which: async name => await kernel.paths.which(name),
+  });
+
+  // What is still kept here of a DELETED ferret goes: the closed lines of its agent, its control history and its launch scope (docs/retention.md).
+  const forgetDeleted = async (signal: AbortSignal): Promise<void> => {
+    const count = await forgetDeletedFerrets({
+      places: [
+        {
+          ferrets: async () => await heldFiles.ferrets(),
+          forget: async ferret => await heldPipes.forget(ferret as FerretId),
+        },
+        {
+          ferrets: async () => await panes.withoutPane(ferretTmuxSession),
+          forget: async ferret => {
+            await panes.forget(ferret, { scope: ferretTmuxSession(ferret), ring: 'drop' });
+            return true;
+          },
+        },
+      ],
+      deleted: async ferret => await ferrets.purgeDone?.(ferret as FerretId),
+      pause: async () => await kernel.clock.sleep(milliseconds(0)),
+      signal,
+      failed: count =>
+        log.warn('not everything kept of deleted ferrets could be removed; the next pass tries again', { count }),
+    });
+    if (count > 0) log.info('removed what was kept of deleted ferrets', { count });
+  };
+  kernel.jobs.add({ id: 'terminals-deleted-ferrets-start', schedule: { onceAfterStart: true }, run: forgetDeleted });
+  kernel.jobs.add({
+    id: 'terminals-deleted-ferrets',
+    schedule: { every: milliseconds(DELETED_FERRETS_EVERY_MS) },
+    run: forgetDeleted,
   });
 
   const routes = terminalRouteHandlers(subsystem);
