@@ -177,6 +177,26 @@ describe('the boxes of a known way, all asked at once', () => {
   });
 });
 
+describe('what a request says when a save or a saved account did not work', () => {
+  const step = { origin: START, kind: 'login', state: 'now' };
+  test('a save that failed is said on the open request, and only as true', () => {
+    const save = {
+      uses: [{ role: 'password', origin: START }],
+      name: 'Example',
+      askCodeFrom: false,
+      until: '2026-12-29T00:00:00.000Z',
+    };
+    expect(SignInSaveOfferSchema.safeParse({ ...save, failed: true }).success).toBe(true);
+    expect(SignInSaveOfferSchema.safeParse({ ...save, failed: false }).success).toBe(false);
+  });
+  test('a step says why it is typed by hand after a press on a saved account', () => {
+    const card = (problem: string) => ({ start: START, mode: 'steps', phase: 'ask', steps: [{ ...step, problem }] });
+    for (const problem of ['refused', 'too_old', 'saved_unusable'])
+      expect(SignInCardSchema.safeParse(card(problem)).success).toBe(true);
+    expect(SignInCardSchema.safeParse(card('other')).success).toBe(false);
+  });
+});
+
 describe('a saved account on the request', () => {
   const card = { start: START, mode: 'all', phase: 'ask', steps: [{ origin: START, kind: 'login', state: 'now' }] };
   const saved = { entry: 'EXAMPLE', label: 'Example', username: 'sam@example.com', makesCode: false };

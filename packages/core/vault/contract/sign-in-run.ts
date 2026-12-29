@@ -232,8 +232,11 @@ export const SignInCardStepSchema = z.strictObject({
   origin: SignInOriginSchema,
   kind: SignInStepKindSchema,
   state: z.enum(['done', 'now', 'next']),
-  /** Why it is asked again: the site did not take the value, or the code waited too long for its page. */
-  problem: z.enum(['refused', 'too_old']).optional(),
+  /**
+   * Why it is asked again: the site did not take the value, the code waited too long for its page, or the saved account the owner
+   * pressed could not be used here any more (removed, or not to be read): then the boxes are typed.
+   */
+  problem: z.enum(['refused', 'too_old', 'saved_unusable']).optional(),
 });
 
 /**
@@ -249,6 +252,11 @@ export const SignInSaveOfferSchema = z.strictObject({
   /** The name the account would get, which the owner can change. */
   name: z.string().trim().min(1).max(120),
   username: z.string().min(1).max(320).optional(),
+  /**
+   * The owner ticked "Save for next time" and the save did not work: the values are gone, so this is no question any more. The
+   * request stays only so the owner reads it, and `not_now` (or its time) closes it.
+   */
+  failed: z.literal(true).optional(),
   /** A code was typed by hand and nobody said yet where it comes from. */
   askCodeFrom: z.boolean(),
   /** "A ferret pressed '...' after your password": the button's words, one line, cut; `true` when it has none. */
