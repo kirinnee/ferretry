@@ -108,10 +108,11 @@ describe('its file tools', () => {
       createFence({
         cwd,
         home,
+        readableRoots: [],
         note: () => undefined,
         signal: AbortSignal.timeout(60_000),
         writableRoots: writableIn(await ownScratch(home, base)),
-      } as Parameters<typeof createFence>[0]);
+      });
     const fence = await fenceOf();
     expect((await fence.resolveWrite(join(home, 'tmp', 'a'))).real).toBe(join(home, 'tmp', 'a'));
     rmSync(join(home, 'tmp'), { recursive: true });
