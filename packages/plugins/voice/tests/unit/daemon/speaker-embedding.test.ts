@@ -134,7 +134,15 @@ class ThreadFake implements SpeakerThread {
   }
 }
 
-function rig(options: { native?: NativeParts | undefined; engine?: boolean; model?: boolean; script?: Script } = {}) {
+function rig(
+  options: {
+    native?: NativeParts | undefined;
+    engine?: boolean;
+    model?: boolean;
+    script?: Script;
+    room?: () => Promise<() => void>;
+  } = {},
+) {
   const engineFiles = new Files('parakeet');
   const files = new Files('speaker');
   if (options.engine !== false) for (const file of TARGET.files) engineFiles.held.set(file.role, bytesOf(textOf(file)));
@@ -156,6 +164,7 @@ function rig(options: { native?: NativeParts | undefined; engine?: boolean; mode
     files,
     native: 'native' in options ? options.native : NATIVE,
     model: MODEL,
+    ...(options.room === undefined ? {} : { room: options.room }),
     start: () => {
       const thread = new ThreadFake(options.script ?? {});
       threads.push(thread);
@@ -186,6 +195,52 @@ const textOf = (file: EngineFile): string => TEXTS[file.role] ?? '';
 
 const SECOND = new Float32Array(16_000);
 const DOWNLOADING = { ok: false, sentence: SPEAKER_SENTENCES.downloading, why: 'downloading' } as const;
+
+describe('the room it needs', () => {
+  test('is asked right before the load and given back when that is over; without room nothing starts, and the next call asks again', async () => {
+    let free = false;
+    const said: string[] = [];
+    const r = rig({
+      model: true,
+      room: async () => {
+        said.push('asked');
+        if (!free) throw new Error('Voice needs about 0.3 GB');
+        return () => void said.push(`over, ${r.threads.length} started`);
+      },
+    });
+    expect(await r.speaker.available()).toEqual({ ok: false, sentence: SPEAKER_SENTENCES.room });
+    expect(r.threads).toHaveLength(0);
+    free = true;
+    expect(await r.speaker.available()).toEqual({ ok: true });
+    // Loaded: nobody asks a second time.
+    await r.speaker.embed(SECOND);
+    expect(said).toEqual(['asked', 'asked', 'over, 1 started']);
+  });
+
+  test('is given back when the load fails, and when the engine was let go of while it was asked', async () => {
+    let over = 0;
+    const failing = rig({ model: true, script: { loadFails: true }, room: async () => () => void (over += 1) });
+    expect((await failing.speaker.available()).ok).toBe(false);
+    expect(over).toBe(1);
+    const asking = Promise.withResolvers<void>();
+    const asked = Promise.withResolvers<void>();
+    const late = rig({
+      model: true,
+      room: async () => {
+        asked.resolve();
+        await asking.promise;
+        return () => void (over += 1);
+      },
+    });
+    const waiting = late.speaker.available();
+    await asked.promise;
+    const gone = late.speaker.unload('idle');
+    asking.resolve();
+    await gone;
+    expect((await waiting).ok).toBe(false);
+    expect([over, late.threads.length]).toEqual([2, 0]);
+  });
+});
 
 // The catalog's model is the pinned one; the tests' tiny model stands in for it everywhere the embedder reads it by value.
 // (The embedder reads `SPEAKER_MODEL`: the rig's files hold bytes that match THAT pin through the real catalog below.)

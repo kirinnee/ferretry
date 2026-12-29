@@ -40,7 +40,7 @@ import { Corrector } from './correct.ts';
 import { KeptOffer } from './kept.ts';
 import { LoneTurns } from './lone-turns.ts';
 import { logCallCounts, logStreamEnd } from './end-log.ts';
-import { CLOSE_FOR, codeOf, sentenceOf } from './refusals.ts';
+import { CLOSE_FOR, codeOf, ownWords, sentenceOf } from './refusals.ts';
 import { ReplyOut } from './reply-out.ts';
 import { SHORT_HOLD } from '../speaker/held-short.ts';
 import { SpeakerGate } from './speaker-gate.ts';
@@ -67,6 +67,8 @@ const NO_START_MS = 5_000;
 const OVERLOAD_AFTER = 3;
 /** The most audio ever held: a whole turn plus the most it may be behind; a stuck engine call cannot grow it further. */
 const SAMPLES_CAP = Math.round((TURN_MAX_MS / 1000) * SECOND) + BEHIND;
+/** How long a close waits for the last unit to go out. */
+const LAST_WORD_MS = 1_000;
 
 /**
  * One open voice stream: audio in, snapshots out, and the machine deciding when a turn ends and whether to send it.
@@ -201,7 +203,7 @@ export class VoiceStream implements SocketHandler {
     const now = this.parts.clock.nowMs();
     this.openedAt = now;
     this.lastUnitAt = now;
-    this.cancels.push(this.parts.clock.every(milliseconds(TICK_MS), () => this.tick()));
+    this.cancels.push(this.parts.clock.every(milliseconds(TICK_MS), () => this.guarded(() => this.tick())));
     this.cancels.push(this.parts.clock.after(milliseconds(STREAM_MAX_MS), () => this.endWith(STREAM_CLOSES.ended)));
     // The start record decides the downlink unit size; nothing is sent before it arrives.
   }
@@ -258,7 +260,8 @@ export class VoiceStream implements SocketHandler {
     const start = StreamStartSchema.safeParse(parsed);
     if (!start.success) throw new StreamProtocolError('the start record is not one the stream defines');
     this.start = start.data;
-    this.parts.onStart?.(start.data.purpose);
+    // Before anything loads: a press lets voice try again that was kept off for lack of memory.
+    this.parts.onStart?.(start.data);
     this.speaker.begin(start.data);
     this.assembler = new UnitAssembler(uplinkUnitBytesOf(start.data.class));
     this.codec = this.parts.codecs.open(start.data.class);
@@ -277,7 +280,8 @@ export class VoiceStream implements SocketHandler {
         this.refuse('fleet_not_granted');
         return;
       }
-      void this.beginChat(start.data.ferretId, start.data.session);
+      const { ferretId, session } = start.data;
+      this.guarded(async () => await this.beginChat(ferretId, session));
       return;
     }
     this.begin(start.data.purpose);
@@ -306,7 +310,7 @@ export class VoiceStream implements SocketHandler {
   private begin(purpose: string): void {
     const { log, streamId } = this.parts;
     log.info('voice.stream.start', { purpose, class: this.start?.class ?? 'unknown', stream: streamId });
-    void this.warmUp();
+    this.guarded(async () => await this.warmUp());
   }
 
   private onBytes(frame: Exclude<SocketFrame, string>): void {
@@ -358,8 +362,8 @@ export class VoiceStream implements SocketHandler {
       this.sendAhead();
     }
     // The unit just sent was the last one a dictation has to say: its words are all down (or it has none), so it ends itself.
-    if (dictationDone(this.start, this.last, this.words)) this.endWith(STREAM_CLOSES.ended);
-    if (!this.ended && this.phase !== 'loading') void this.step();
+    if (dictationDone(this.start, this.last, this.words)) this.endWith(STREAM_CLOSES.ended, true);
+    if (!this.ended && this.phase !== 'loading') this.guarded(async () => await this.step());
   }
 
   private async warmUp(): Promise<void> {
@@ -369,7 +373,8 @@ export class VoiceStream implements SocketHandler {
       if (this.ended) return;
       this.phase = 'idle';
     } catch (error) {
-      this.refuse(codeOf(error));
+      this.refuse(codeOf(error), ownWords(error));
+      return;
     }
     this.keywords = await openKeywords(this.parts.spotter, {
       ...this.parts,
@@ -413,7 +418,7 @@ export class VoiceStream implements SocketHandler {
           this.settle({ turn: this.turn, outcome: 'dropped', code: 'no_words' });
       }
     } catch (error) {
-      this.failTurn(codeOf(error));
+      this.failTurn(codeOf(error), { words: ownWords(error) });
     } finally {
       this.stepping = false;
     }
@@ -809,11 +814,14 @@ export class VoiceStream implements SocketHandler {
    * it is passed over until a pause (default: only a turn that was being heard). A FINAL decode that failed (phase `working`) was a turn that
    * had ended: the sound after it is a new sentence and stays.
    */
-  private failTurn(code: string, options: { readonly through?: number; readonly skip?: boolean } = {}): void {
+  private failTurn(
+    code: string,
+    options: { readonly through?: number; readonly skip?: boolean; readonly words?: string | undefined } = {},
+  ): void {
     if (this.ended) return;
     // A engine that cannot load or has no memory ends the stream: every turn would fail the same way.
     if (code === 'voice_no_memory' || code === 'voice_not_ready' || code === 'engine_failed')
-      return void this.refuse(code);
+      return void this.refuse(code, options.words);
     // The discarded audio is over too. Not in `working`: the turn had ended at its cut (`finishTurn` told the spotter), and the sound
     // after it is kept for a new sentence, so its end is not this turn's.
     if (this.phase !== 'working')
@@ -883,7 +891,8 @@ export class VoiceStream implements SocketHandler {
   /** One unit: always parseable alone, always carrying a fresh nonce, with the next piece of the words that fits (`() => undefined`: no reply sound, a unit between ticks). */
   private emit(nextSound = () => this.replyOut.nextSound()): void {
     if (this.ended) return;
-    if (this.parts.downstream.bufferedBytes() > MAX_BUFFERED) {
+    // Not the last word: a full socket would swallow the one sentence that says why the call ends.
+    if (this.fatal === undefined && this.parts.downstream.bufferedBytes() > MAX_BUFFERED) {
       this.endWith(STREAM_CLOSES.overloaded);
       return;
     }
@@ -911,23 +920,122 @@ export class VoiceStream implements SocketHandler {
     );
   }
 
-  // ─── ending ────────────────────────────────────────────────────────────────────────────────────────────────────
-
-  /** A fatal refusal: said once in a unit, then the stream closes. */
-  private refuse(code: string): void {
-    if (this.ended) return;
-    this.fatal = { code, message: sentenceOf(code) };
+  /**
+   * What nobody waits for: an error out of it would be an unhandled one and end the whole daemon, with every ferret's stream. It ends this
+   * stream alone, with a sentence.
+   */
+  private guarded(work: () => void | Promise<void>): void {
+    const failed = (error: unknown): void => {
+      this.parts.log.info('voice.stream.failed', {
+        stream: this.parts.streamId,
+        reason: (error as Error)?.name ?? 'unknown',
+      });
+      this.refuse('engine_failed');
+    };
     try {
-      this.emit();
-    } finally {
-      this.endWith(CLOSE_FOR[code] ?? STREAM_CLOSES.failed);
+      void work()?.catch(failed);
+    } catch (error) {
+      failed(error);
     }
   }
 
-  private endWith(close: { readonly code: number; readonly reason: string }): void {
+  // ─── ending ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * A fatal refusal: said once in a unit, then the stream closes. IT NEVER THROWS: nobody waits for it, so an error out of here would be an
+   * unhandled one and end the whole daemon. A sentence that cannot be sent (longer than a unit takes) is said alone, then as its code's own
+   * short one, and the close goes out whatever happens.
+   */
+  private refuse(code: string, words: string = sentenceOf(code)): void {
     if (this.ended) return;
-    this.finish(close.code);
-    this.parts.downstream.close(close.code, close.reason);
+    const said = (message: string, send: () => void): boolean => {
+      this.fatal = { code, message };
+      try {
+        send();
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    if (
+      !said(words, () => this.emit()) &&
+      !said(words, () => this.sendAlone()) &&
+      !said(sentenceOf(code), () => this.sendAlone())
+    )
+      this.parts.log.info('voice.stream.unsaid', { stream: this.parts.streamId, code });
+    try {
+      const close = CLOSE_FOR[code] ?? STREAM_CLOSES.failed;
+      // A device that lost its permission is shown nothing more, also not what still waits.
+      this.endWith(close, close !== STREAM_CLOSES.forbidden);
+    } catch (error) {
+      this.parts.log.info('voice.stream.unclosed', {
+        stream: this.parts.streamId,
+        code,
+        reason: (error as Error).name,
+      });
+    }
+  }
+
+  /** The refusal with nothing beside it. */
+  private sendAlone(): void {
+    const base = snapshotOf({
+      state: stateOf(this.phase, this.uplink.muted),
+      nonce: this.parts.nonce(),
+      turn: this.turn,
+      began: undefined,
+      timeline: undefined,
+      behind: false,
+      last: undefined,
+      scanned: this.unitsScanned,
+      speaker: {},
+      fatal: this.fatal,
+    });
+    this.parts.downstream.send(
+      packUnit({ linkClass: this.start?.class ?? 'clean', base, words: undefined, reply: undefined }),
+    );
+  }
+
+  /** Voice gives its memory back to the ferrets: this stream says so and ends. */
+  madeRoom(sentence: string): void {
+    this.refuse('voice_no_memory', sentence);
+  }
+
+  /** Ends the stream; with `lastWord` what was just sent goes out first ({@link closeOnceSent}). */
+  private endWith(close: { readonly code: number; readonly reason: string }, lastWord = false): void {
+    if (this.ended) return;
+    try {
+      this.finish(close.code);
+    } finally {
+      if (lastWord) this.closeOnceSent(close);
+      else this.parts.downstream.close(close.code, close.reason);
+    }
+  }
+
+  /**
+   * A close throws away whatever still waits in the socket, and a unit sent in the same moment always waits: the close follows once the
+   * socket is empty, {@link LAST_WORD_MS} at most (a device that does not read any more is not waited for).
+   */
+  private closeOnceSent(close: { readonly code: number; readonly reason: string }): void {
+    const { downstream, clock } = this.parts;
+    let closed = false;
+    const cancels: (() => void)[] = [];
+    const shut = (): void => {
+      if (closed) return;
+      closed = true;
+      for (const cancel of cancels) cancel();
+      downstream.close(close.code, close.reason);
+    };
+    const look = (): void => {
+      if (closed) return;
+      try {
+        if (downstream.drained === undefined || downstream.bufferedBytes() === 0) shut();
+        else cancels.push(downstream.drained(look));
+      } catch {
+        shut();
+      }
+    };
+    cancels.push(clock.after(milliseconds(LAST_WORD_MS), shut));
+    look();
   }
 
   private finish(code: number): void {
@@ -936,19 +1044,23 @@ export class VoiceStream implements SocketHandler {
     const held = this.held.take();
     if (held !== undefined && !held.short) this.deliverer.keep(held.text, held.turn); // a short turn the lock never judged, or a noise, is not offered back
     this.ended = true;
-    const end = { purpose: this.start?.purpose, code, openedAt: this.openedAt };
-    logStreamEnd(this.parts, { ...end, unitsIn: this.uplink.unitsIn, linesSpoken: this.replyOut.linesSpoken });
-    logCallCounts(this.parts, this.replyOut.counts(), this.parts.where);
-    this.speaker.end();
-    this.dropStream();
-    this.keywords?.close();
-    for (const cancel of this.cancels.splice(0)) cancel();
-    this.nonces.release();
-    this.releaseFerret?.();
-    this.releaseFerret = undefined;
-    this.codec?.close();
-    this.codec = undefined;
-    this.replyOut.end();
-    this.parts.onEnd();
+    try {
+      const end = { purpose: this.start?.purpose, code, openedAt: this.openedAt };
+      logStreamEnd(this.parts, { ...end, unitsIn: this.uplink.unitsIn, linesSpoken: this.replyOut.linesSpoken });
+      logCallCounts(this.parts, this.replyOut.counts(), this.parts.where);
+      this.speaker.end();
+      this.dropStream();
+      this.keywords?.close();
+      for (const cancel of this.cancels.splice(0)) cancel();
+      this.nonces.release();
+      this.codec?.close();
+      this.codec = undefined;
+      this.replyOut.end();
+    } finally {
+      // Whatever fails above: a ferret that stays claimed would say "busy" to every call until a restart.
+      this.releaseFerret?.();
+      this.releaseFerret = undefined;
+      this.parts.onEnd();
+    }
   }
 }
