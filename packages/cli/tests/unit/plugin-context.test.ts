@@ -339,6 +339,7 @@ describe('the context every plugin cli half is handed', () => {
       FY_SESSION_TOKEN: 'SENTINEL-session',
       FY_TOKEN: 'SENTINEL-admin',
       FY_SESSION_BOARD_CAPABILITY: 'SENTINEL-board',
+      DSH_FERRETRY_SESSION: 'SENTINEL-dsh',
       FY_HOME: 'SENTINEL-home',
       'bad-name': 'SENTINEL-bad',
       '1BAD': 'SENTINEL-digit',

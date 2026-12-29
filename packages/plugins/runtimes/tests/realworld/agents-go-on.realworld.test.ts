@@ -87,8 +87,6 @@ if (FY_DSH_NODE !== undefined && FY_DSH_ENTRY !== undefined)
     name: 'dsh',
     // By dsh's own rules a command that stays in the project asks nobody.
     asks: false,
-    // dsh hands its shell no variable with KEY, PASSWORD, SECRET or TOKEN in its name, so FY_SESSION_TOKEN is not there.
-    speaks: false,
     // A DeepSeek login has no half of dsh's own: dsh is handed the key of the Claude half.
     login: () => keyed(undefined, {}, 'deepseek', 'https://api.deepseek.com/anthropic'),
     settings: async place => {
