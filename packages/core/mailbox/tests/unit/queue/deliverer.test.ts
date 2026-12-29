@@ -319,6 +319,32 @@ describe('handing over a queue', () => {
     should(world.state('a')?.state).equal('delivered');
   });
 
+  it('should let the message after a stop past one that was never proved, and still settle that one when its proof comes', async () => {
+    const world = new World(message('notice', 'daemon'));
+    world.answers.push({ kind: 'unproven' });
+    await world.deliverer.enqueued(ID);
+    world.fates.set('notice', 'accepted');
+    world.log.push({
+      v: 1,
+      kind: 'enqueued',
+      at: new Date(T0).toISOString() as Instant,
+      message: message('owner', 'human', 1),
+    });
+    await world.deliverer.enqueued(ID);
+    should(world.handed).eql(['notice']);
+
+    world.target = { ...world.target, status: 'stopped' };
+    await world.deliverer.changed(ID);
+    should(world.handed).eql(['notice', 'owner']);
+    should(world.state('notice')?.state).equal('typing');
+
+    world.target = { ...world.target, status: 'running' };
+    world.fates.set('notice', 'delivered');
+    await world.deliverer.changed(ID);
+    should(world.handed).eql(['notice', 'owner']);
+    should(world.state('notice')?.state).equal('read');
+  });
+
   it('should put a refused message back with the reason, and never fail it', async () => {
     const world = new World(message('a', 'human'));
     world.answers.push({ kind: 'refused', reason: 'unreadable' });

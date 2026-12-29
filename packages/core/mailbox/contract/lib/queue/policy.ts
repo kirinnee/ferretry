@@ -177,7 +177,8 @@ function flurryPlan(
  * WHAT TO DELIVER NEXT, and whether to deliver yet — the one decision for a session's queue. Pure: the
  * clock and the receiver's live state come in as arguments.
  *
- *  1. A message `typing` stops everything: one is in flight at a time.
+ *  1. A message `typing` stops everything: one is in flight at a time. Not in a stopped session: its terminal is gone, so
+ *     nothing can come between its keys, and one that was never proved would hold the owner's next message for minutes.
  *  1b. A FLURRY to a busy pane sent to with a send-now chord (`flurryPlan`): the owner's and ferrets' messages wait a
  *     short window and go as ONE turn in the order they arrived, so the running turn is cut once, not N times; every
  *     bubble still gets its own tick (`deliveredAs`). Anything else falls to the rules below.
@@ -198,7 +199,7 @@ export function planDelivery(
   now: string,
   settings: QueueCoalesceSettings,
 ): DeliveryPlan | undefined {
-  if (messages.some(message => message.state === 'typing')) return undefined;
+  if (!isStopped(view.target) && messages.some(message => message.state === 'typing')) return undefined;
   const waiting = deliveryOrder(messages, view.target.mode);
   const [first] = waiting;
   if (first === undefined) return undefined;

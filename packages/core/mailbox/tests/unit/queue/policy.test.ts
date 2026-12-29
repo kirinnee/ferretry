@@ -201,6 +201,13 @@ describe('what to deliver next, and when', () => {
     should(ids(plan([message('warden', 'daemon', 20)], 700, stopped))).eql(['warden']);
   });
 
+  it('should start a stopped session for the owner past a message that was handed over and never proved', () => {
+    const queue = [message('notice', 'daemon', 0, 'typing'), message('owner', 'human', 1)];
+    should(ids(plan(queue, 700, { status: 'stopped' }))).eql(['owner']);
+    should(plan([message('notice', 'daemon', 0, 'typing')], 700, { status: 'stopped' })).equal(undefined);
+    should(plan(queue, 700, { status: 'idle' })).equal(undefined);
+  });
+
   it('should still start a stopped session for the owner', () => {
     const queue = [ferret('f', 0, 'fyi'), message('owner', 'human', 5)];
 
