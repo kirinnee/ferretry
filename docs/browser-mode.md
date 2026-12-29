@@ -565,6 +565,9 @@ daemon is never sent it, an older screen ignores the frame.
 - **A page's cast follows its quickest viewer** (`stream/cast-pace.ts`): the time between pictures is the smallest of what its viewers
   wish (a viewer that asked for nothing counts at the ordinary 15 a second and is held to it), changed at most once a second. A
   viewer that leaves, or moves to another page, takes its wish along.
+- **A page that is scrolled keeps moving on the screen.** A wheel, and a move with no button down, hold back no picture
+  (`worker/passing-input.ts`). A press, a drag and every key do, until the page was looked at again, and on a page with a secret field, or one
+  that could not be looked at first, a scroll does too.
 - **Every choice ends with one crisp picture** (JPEG quality 80, against 50 while the page moves) after the page stood still for
   150 ms. A page with a masked secret field is drawn as before.
 - Not measured on a small computer.
