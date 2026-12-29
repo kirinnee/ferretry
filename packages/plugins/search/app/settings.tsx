@@ -9,6 +9,7 @@
  */
 import { daemonOfClient, SettingGroup, SettingRow, useRead, useAction } from '@ferretry/app';
 import {
+  ActionButton,
   ConfirmToLookAgain,
   ConfirmToSee,
   isStepUpRefusal,
@@ -72,6 +73,29 @@ function KeyLink({ provider }: { readonly provider: SearchProviderId }) {
       </a>
       . Saved as <code>{info.secretName}</code>.
     </>
+  );
+}
+
+/** The machine could not be read: why, and a way to try again. Over a list that stands (`stands`), it says that the list may be old. */
+function CouldNotRead({
+  why,
+  stands,
+  onAgain,
+}: {
+  readonly why: string;
+  readonly stands: boolean;
+  readonly onAgain: () => Promise<void>;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-3 pb-4" data-search-unread="">
+      <p role="status" className="m-0 text-cell text-muted">
+        {stands ? 'What you see here may be old. ' : ''}This browser could not read this machine’s web search settings:{' '}
+        {why}
+      </p>
+      <ActionButton className="min-h-[44px] self-start" onAction={onAgain}>
+        Try again
+      </ActionButton>
+    </div>
   );
 }
 
@@ -213,7 +237,7 @@ export function SearchSettings({ client }: { readonly client: Client }) {
   const api = useMemo(() => endpointsClient(SearchEndpoints, client), [client]);
   const read = useRead(call => api.view({ quiet: true, ...call }), [api]);
   const view = read.value ?? null;
-  /** The machine wants the passkey first: no failure, and a list that stands (with a key half typed in it) stays and says that it may be old. */
+  /** The machine wants the passkey first: no failure. Either way a list that stands (with a key half typed in it) stays and says that it may be old. */
   const toConfirm = isStepUpRefusal(read.error);
   const failure = read.error === undefined || toConfirm ? null : reason(read.error);
   const [picked, setPicked] = useState<SearchProviderId | null>(null);
@@ -238,12 +262,7 @@ export function SearchSettings({ client }: { readonly client: Client }) {
         onConfirm={confirm}
       />
     );
-  if (failure !== null)
-    return (
-      <p role="status" className="m-0 text-cell text-muted">
-        This browser could not read this machine’s web search settings: {failure}
-      </p>
-    );
+  if (failure !== null && view === null) return <CouldNotRead why={failure} stands={false} onAgain={read.refresh} />;
   if (view === null) return <p className="m-0 text-cell text-muted">Reading this machine’s web search settings…</p>;
 
   const listed = view.providers.map(entry => entry.provider);
@@ -313,6 +332,7 @@ export function SearchSettings({ client }: { readonly client: Client }) {
   return (
     <div className="min-w-0" data-testid="search-settings">
       {toConfirm ? <ConfirmToLookAgain onConfirm={confirm} /> : null}
+      {failure === null ? null : <CouldNotRead why={failure} stands onAgain={read.refresh} />}
       <SettingGroup label="Web search">
         <SettingRow
           name="What web search is"
