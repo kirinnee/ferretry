@@ -298,6 +298,40 @@ const allowing = (container: Element) =>
   );
 
 describe('what is allowed is shown whole before it can be allowed', () => {
+  it('the line beside the buttons is a way to the end: it takes the box there and the keyboard with it, and answers nothing', async () => {
+    await withBoxSizes(600, async () => {
+      const given: unknown[] = [];
+      mounted = await mount(
+        <RightQuestionCard
+          daemon="made-up"
+          ask={WHOLE.A4 as AskFull}
+          give={async (_ask, body) => given.push(body)}
+          onDone={never}
+          onRefresh={never}
+          tabs={[long]}
+        />,
+      );
+      const box = mounted.container.querySelector<HTMLElement>('[data-read-to-end]') as HTMLElement;
+      const led: unknown[] = [];
+      box.scrollIntoView = how => led.push(how);
+      // Where nothing is laid out no line has a place: these words get one, so there is an end to go to.
+      const rects = Range.prototype.getClientRects;
+      Range.prototype.getClientRects = () => [new DOMRect(8, 900, 200, 16)] as unknown as DOMRectList;
+      const line = mounted.container.querySelector<HTMLButtonElement>('button[data-right-question-gate]');
+      await interact(() => line?.click());
+      Range.prototype.getClientRects = rects;
+      // The box has room on the screen, so it is shown whole and not pushed to an edge.
+      expect(led).toEqual([{ block: 'nearest', behavior: 'smooth' }]);
+      expect(document.activeElement).toBe(box);
+      // Below the last word stands the box's own padding: it goes to the very end, where the yes may come free, and gives none itself.
+      expect(box.scrollTop + box.clientHeight).toBeGreaterThanOrEqual(box.scrollHeight);
+      await interact(() => box.dispatchEvent(new Event('scroll')));
+      expect(allowing(mounted.container).every(button => !button.disabled)).toBe(true);
+      expect(mounted.container.querySelector('[data-right-question-gate]')).toBeNull();
+      expect(given).toEqual([]);
+    });
+  });
+
   const long = { name: 'Exact command', body: Array.from({ length: 60 }, (_, n) => `gh api line ${n}`).join('\n') };
 
   it('in the window too the end has to stay in sight; while it only has to stay, nothing says to scroll', async () => {
@@ -986,6 +1020,11 @@ describe('a device whose access is limited', () => {
     expect(said).toContain('In acme/web, as @made-up.');
     expect(said).toContain(NOT_HERE_WORDS);
     expect(mounted.container.querySelector('button')).toBeNull();
+    // What the others can choose stands there as words, with the names of their buttons.
+    const names = [...mounted.container.querySelectorAll('[data-offered-names] li')].map(each => each.textContent);
+    expect(names).toHaveLength(3);
+    expect(names).toContain('No');
+    expect(names).not.toContain('Allow once');
     await mounted.unmount();
     // A merge: no box of Pull requests with a Merge of its own either, and its words stand.
     mounted = await mount(<>{cards.find(card => card.ask === 'A3')?.render({ onDone: never, onRefresh: never })}</>);
@@ -1000,6 +1039,7 @@ describe('a device whose access is limited', () => {
       mounted = await mount(<>{cards.find(card => card.ask === 'A4')?.render({ onDone: never, onRefresh: never })}</>);
       expect(mounted.container.querySelectorAll('[data-right-question-answer]')).toHaveLength(3);
       expect(mounted.container.textContent).not.toContain(NOT_HERE_WORDS);
+      expect(mounted.container.querySelector('[data-offered-names]')).toBeNull();
       await mounted.unmount();
     }
   });

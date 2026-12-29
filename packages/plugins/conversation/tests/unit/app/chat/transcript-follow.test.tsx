@@ -337,6 +337,18 @@ describe('Transcript follow', () => {
     }
   });
 
+  test('Enter on something in the chat that leads up lets it go, as a finger does: what comes after does not pull it back', async () => {
+    const first = rows(4);
+    const { view, element } = await open(first);
+    const row = must(element.querySelector('p'), 'a row');
+    await interact(() => row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    await scrollTo(element, 900);
+    expect(pill(view)).not.toBeNull();
+    metrics.scrollHeight = 2_300;
+    await view.render(<Transcript daemonId="d" entries={[...first, ...rows(1, 'later')]} sessionId="s" />);
+    expect(element.scrollTop).toBe(900);
+  });
+
   test('a resize re-pins a following reader and only re-measures a detached one', async () => {
     const original = globalThis.ResizeObserver;
     const callbacks: (() => void)[] = [];

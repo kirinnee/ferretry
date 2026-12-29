@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
-import { endInSight, firstLineInSight, lastLineInSight, leadTo } from '../../../src/ui/last-line.ts';
+import { boxHasRoom, endInSight, firstLineInSight, lastLineInSight, leadTo } from '../../../src/ui/last-line.ts';
 import '../../support/dom.ts';
 
 /** This page has no layout of its own: every part stands where a row puts it, and the words of a part in the rows it is given. */
@@ -198,6 +198,23 @@ describe('the end of a text is its last line, not the place after it', () => {
     expect([leadTo(find('#text')), find('#box').scrollTop]).toEqual(['end', 700]);
     words(find('#a'), [60, 76]);
     expect([leadTo(find('#text')), find('#box').scrollTop]).toEqual(['start', 0]);
+    // Its first line was seen before: only the end is left.
+    find('#text').setAttribute('data-read-began', '');
+    expect([leadTo(find('#text')), find('#box').scrollTop]).toEqual(['end', 700]);
+  });
+
+  it('a box has room where it fits with 48 pixels to spare in what scrolls around it, not only in the window', () => {
+    draw('<p id="a">one</p>');
+    at(find('#text'), 0, 252);
+    expect(boxHasRoom(find('#text'))).toBe(true);
+    at(find('#text'), 0, 253);
+    expect(boxHasRoom(find('#text'))).toBe(false);
+    // What hides and does not scroll, and holds more than the window: there the window decides.
+    Object.defineProperty(find('#around'), 'clientHeight', { configurable: true, value: 9_000 });
+    at(find('#text'), 0, window.innerHeight - 48);
+    expect(boxHasRoom(find('#text'))).toBe(true);
+    at(find('#text'), 0, window.innerHeight - 47);
+    expect(boxHasRoom(find('#text'))).toBe(false);
   });
 
   it('what is written inside a drawing is the drawing: its lower edge counts', () => {

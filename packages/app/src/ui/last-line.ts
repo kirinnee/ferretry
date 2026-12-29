@@ -113,12 +113,12 @@ const isPlaceInSight = (place: Place, inside: Element | null, text: Element, off
  */
 const lineOf = (text: Element, which: 'first' | 'last'): Line | undefined => {
   let found: Line | undefined;
-  const take = (place: DOMRect, inside: Element): void => {
+  const take = (place: DOMRect, inside: Element, isDrawn: () => boolean): void => {
     if (place.width <= 1 || place.height <= 1) return;
     const isFurther =
       found === undefined || (which === 'last' ? place.bottom > found.place.bottom : place.top < found.place.top);
     // What only a screen reader is given (words, or a table beside a chart) stands in a box of one pixel.
-    if (isFurther && !cuttersOf(inside).some(({ box }) => isTiny(box))) found = { place, inside };
+    if (isFurther && isDrawn()) found = { place, inside };
   };
   const parts = document.createTreeWalker(text, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   const next = (): Node | null => (which === 'last' ? parts.previousNode() : parts.nextNode());
@@ -135,11 +135,17 @@ const lineOf = (text: Element, which: 'first' | 'last'): Line | undefined => {
       continue;
     // Folded away, or hidden: it has a size and is not drawn.
     if (inside.checkVisibility?.({ visibilityProperty: true }) === false) continue;
+    /** Asked once for each piece of words, however many rows it has. */
+    let drawn: boolean | undefined;
+    const isDrawn = (): boolean => {
+      drawn ??= !cuttersOf(inside).some(({ box }) => isTiny(box));
+      return drawn;
+    };
     if (at instanceof Element) {
       if (!at.matches(PICTURES)) continue;
       const { left: x, top, bottom, width } = leftOf(at, text);
       const edge = Math.min(bottom - top, PICTURE_EDGE);
-      take(new DOMRect(x, which === 'last' ? bottom - edge : top, width, edge), at.parentElement ?? text);
+      take(new DOMRect(x, which === 'last' ? bottom - edge : top, width, edge), at.parentElement ?? text, isDrawn);
     } else {
       const written = at.textContent ?? '';
       if (written.trim() === '') continue;
@@ -148,7 +154,7 @@ const lineOf = (text: Element, which: 'first' | 'last'): Line | undefined => {
       const stop = written.trimEnd().length;
       words.setStart(at, which === 'last' ? Math.max(begin, stop - SIGNS) : begin);
       words.setEnd(at, which === 'last' ? stop : Math.min(stop, begin + SIGNS));
-      for (const row of words.getClientRects()) take(row, inside);
+      for (const row of words.getClientRects()) take(row, inside, isDrawn);
     }
     left -= 1;
   }
@@ -175,6 +181,13 @@ const fitsOnScreen = (first: Line, last: Line): boolean => {
   return last.place.bottom - first.place.top + ROOM_LEFT <= room;
 };
 
+/** Whether the box this text stands in has room as a whole in all that scrolls around it: with the keyboard open a chat is much lower than the window. */
+export const boxHasRoom = (text: Element): boolean =>
+  cuttersOf(text.parentElement)
+    .filter(({ y }) => y)
+    .every(({ box }) => text.getBoundingClientRect().height + ROOM_LEFT <= box.clientHeight) &&
+  text.getBoundingClientRect().height + ROOM_LEFT <= window.innerHeight;
+
 /** Whether the first line stands whole on the screen now. */
 export const firstLineInSight = (text: Element): boolean => {
   const first = lineOf(text, 'first');
@@ -195,6 +208,9 @@ export const endInSight = (mark: Element, text: Element, began: boolean): boolea
   return first === undefined || !fitsOnScreen(first, last);
 };
 
+/** Stands on the text as long as its first line counts as seen. */
+export const BEGAN_MARK = 'data-read-began';
+
 /**
  * Where the way to the end leads: to the last line; in a text that fits, for one who has that before the eyes already, to the first line, which is what is still missing then.
  * What scrolls inside the text is brought there at once; the text itself is moved by who asks.
@@ -203,6 +219,7 @@ export const leadTo = (text: Element): 'start' | 'end' => {
   const last = lineOf(text, 'last');
   const first = lineOf(text, 'first');
   const isFirstMissing =
+    !text.hasAttribute(BEGAN_MARK) &&
     first !== undefined &&
     last !== undefined &&
     fitsOnScreen(first, last) &&
