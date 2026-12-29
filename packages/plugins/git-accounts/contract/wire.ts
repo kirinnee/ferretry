@@ -99,6 +99,8 @@ export const GitAccountSchema = z.strictObject({
   connectedBy: GitConnectedBySchema.optional(),
   /** GitHub no longer accepts the credential (a 401): the person adds a new token or signs in again. Never stored; read live. */
   needsReconnect: z.literal(true).optional(),
+  /** What may be said about the end of its key, read live from the sealed entry and never stored: `renews` Ferretry renews it by itself, `never` it has no end date. Absent when that is not known. */
+  keyEnds: z.enum(['renews', 'never']).optional(),
   /** Since when GitHub has refused it, and whether the person was told. Cleared by a new sign-in or a good answer. */
   signedOut: z.strictObject({ at: z.iso.datetime(), told: z.boolean() }).optional(),
   createdAt: z.iso.datetime(),

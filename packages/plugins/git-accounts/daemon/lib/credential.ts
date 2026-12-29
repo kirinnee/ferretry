@@ -14,6 +14,8 @@ export interface Credential {
   readonly accessEndsAt?: number;
   readonly lifeMs?: number;
   readonly refreshEndsAt?: number;
+  /** Set by a sign-in whose answer carried neither an end nor a renewal key: the key has no end date, and that is KNOWN (a bare key stored before this was recorded is not known to have none). */
+  readonly noEnd?: true;
 }
 
 const Sealed = z.strictObject({
@@ -23,11 +25,12 @@ const Sealed = z.strictObject({
   accessEndsAt: z.number().int().positive().optional(),
   lifeMs: z.number().int().positive().optional(),
   refreshEndsAt: z.number().int().positive().optional(),
+  noEnd: z.literal(true).optional(),
 });
 
 /** The text to seal: the bare key when there is nothing but the key (as every entry was before), else the one JSON entry. */
 export const sealCredential = (credential: Credential): string =>
-  credential.refresh === undefined && credential.accessEndsAt === undefined
+  credential.refresh === undefined && credential.accessEndsAt === undefined && credential.noEnd === undefined
     ? credential.access
     : JSON.stringify({ v: 1, ...credential });
 

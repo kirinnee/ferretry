@@ -111,6 +111,11 @@ describe('the credential sealed under an account', () => {
     expect(sealCredential({ access: 'ghu_plain' })).toBe('ghu_plain');
   });
 
+  test('a key known to have no end is sealed as the entry (never as a bare key) and comes back with its mark', () => {
+    expect(sealCredential({ access: 'a', noEnd: true })).toBe('{"v":1,"access":"a","noEnd":true}');
+    expect(openCredential(sealCredential({ access: 'a', noEnd: true }))).toEqual({ access: 'a', noEnd: true });
+  });
+
   test('both halves and both ends come back whole from the one entry', () => {
     const whole = { access: 'a', refresh: 'r', accessEndsAt: 5, lifeMs: 4, refreshEndsAt: 9 };
     expect(openCredential(sealCredential(whole))).toEqual(whole);
@@ -619,5 +624,67 @@ describe('a gh command that ran while its key was renewed', () => {
     expect(result.stderr).not.toContain('Bad credentials');
     expect(heard).not.toContain(true);
     expect(built.isMarked(ID)).toBe(false);
+  });
+});
+
+describe('what an account row may say about its key’s end', () => {
+  test('a renewal key that is held and not refused or ended: renews', async () => {
+    const it = rig();
+    await it.seed(ending(it.now.ms, 100 * SECOND));
+    expect(await it.renewal.keyEnds(ID)).toBe('renews');
+  });
+
+  test('a renewal key whose own end has come says nothing', async () => {
+    const it = rig();
+    await it.seed({ ...ending(it.now.ms, 100 * SECOND), refreshEndsAt: it.now.ms - 1 });
+    expect(await it.renewal.keyEnds(ID)).toBeUndefined();
+  });
+
+  test('a renewal key GitHub refused says nothing', async () => {
+    const it = rig();
+    await it.seed(ending(it.now.ms, 1 * SECOND));
+    it.answers.push({ status: 200, body: { error: 'bad_refresh_token' }, headers: {} });
+    expect(await it.renewal.renew(ID, 'github')).toEqual({ kind: 'refused' });
+    expect(await it.renewal.keyEnds(ID)).toBeUndefined();
+  });
+
+  test('a sign-in with no end and no renewal key: never; a bare key (typed by hand or stored before the mark) and an account with no entry say nothing', async () => {
+    const it = rig();
+    await it.seed({ access: 'ghu_endless', noEnd: true });
+    expect(await it.renewal.keyEnds(ID)).toBe('never');
+    await it.seed({ access: 'ghp_typed' });
+    expect(await it.renewal.keyEnds(ID)).toBeUndefined();
+    expect(await it.renewal.keyEnds('github-999' as GitAccountId)).toBeUndefined();
+  });
+
+  test('the account list carries it, live: renews and never; nothing without a renewal, nothing beside a refusal', async () => {
+    const it = rig();
+    await it.seed(ending(it.now.ms, 100 * SECOND));
+    const make = (renewal: TokenRenewal | undefined) =>
+      new GitAccountsService(
+        it.book,
+        { request: async () => ({ status: 200, body: {}, headers: {} }) } as never,
+        {} as never,
+        {} as never,
+        () => undefined,
+        async () => [],
+        async () => ({}) as never,
+        (_id, work) => work(),
+        () => START_RULES,
+        undefined,
+        undefined,
+        renewal,
+      );
+    expect((await make(it.renewal).list())[0]?.keyEnds).toBe('renews');
+    expect((await make(undefined).list())[0]?.keyEnds).toBeUndefined();
+    await it.seed({ access: 'ghu_endless', noEnd: true });
+    expect((await make(it.renewal).list())[0]?.keyEnds).toBe('never');
+    // GitHub refuses the key: the row says to sign in again, and says nothing about its end
+    it.setUserStatus(401);
+    const refused = make(it.renewal);
+    await refused.api(ID, { method: 'GET', path: '/user' }).catch(() => undefined);
+    const [row] = await refused.list();
+    expect(row?.needsReconnect).toBe(true);
+    expect(row?.keyEnds).toBeUndefined();
   });
 });

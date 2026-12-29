@@ -113,6 +113,9 @@ export type GitTokenConnected = z.infer<typeof GitTokenConnectedSchema>;
  */
 export const TOKEN_DISCONNECT_WORDS =
   'Ferretry forgot the token on this machine. GitHub still has it: delete the token there too.';
+/** The quiet line on an account's row about its key's end (only where it is known). */
+export const KEY_RENEWS_WORDS = 'Stays connected: Ferretry renews the key by itself.';
+export const KEY_NO_END_WORDS = 'This key has no end date.';
 export const TOKEN_REJECTED_WORDS = 'Token expired or revoked. Add a new one.';
 export const SIGN_IN_REJECTED_WORDS = 'GitHub no longer accepts this sign-in. Connect the account again.';
 

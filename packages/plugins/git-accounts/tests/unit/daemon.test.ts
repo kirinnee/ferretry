@@ -1133,6 +1133,19 @@ describe('device codes are dropped as soon as a flow ends (review MED 3)', () =>
       refreshEndsAt: 1_005_000 + 15_897_600_000,
     });
   });
+
+  test('a sign-in whose answer carries neither an end nor a renewal key records that the key has no end', async () => {
+    const { flows, http, advance, book } = world();
+    http.answers = [{ access_token: FAKE_TOKEN, scope: 'read:user' }];
+    const started = await flows.start('github');
+    advance(5_000);
+    const done = await flows.poll(started.flowId);
+    expect(done.status).toBe('done');
+    expect(await book.credential((done as { accountId: GitAccountId }).accountId)).toEqual({
+      access: FAKE_TOKEN,
+      noEnd: true,
+    });
+  });
 });
 
 describe('a token with no record (review MED 4)', () => {

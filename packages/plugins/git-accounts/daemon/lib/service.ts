@@ -101,10 +101,13 @@ export class GitAccountsService {
   }
 
   async list(): Promise<readonly GitAccount[]> {
-    return (await this.book.list()).map(account =>
-      this.#refused.has(account.id) || account.signedOut !== undefined
-        ? { ...account, needsReconnect: true as const }
-        : account,
+    return await Promise.all(
+      (await this.book.list()).map(async account => {
+        if (this.#refused.has(account.id) || account.signedOut !== undefined)
+          return { ...account, needsReconnect: true as const };
+        const ends = await this.renewal?.keyEnds(account.id);
+        return ends === undefined ? account : { ...account, keyEnds: ends };
+      }),
     );
   }
 

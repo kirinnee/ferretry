@@ -48,6 +48,9 @@ export interface TokenRenewalDeps {
 export const renewBefore = (lifeMs: number | undefined): number =>
   lifeMs === undefined ? TEN_MINUTES_MS : Math.min(TEN_MINUTES_MS, Math.floor(lifeMs / 10));
 
+/** What a person may be told about the end of an account's key, from the sealed entry alone: Ferretry renews it, or it has no end date. Nothing else is told. */
+export type KeyEnds = 'renews' | 'never';
+
 export class TokenRenewal {
   readonly #flights = new Map<GitAccountId, Promise<Renewed>>();
   /** The refresh key GitHub refused for each account: not asked with again until the pair changes. */
@@ -69,6 +72,22 @@ export class TokenRenewal {
     });
     await Promise.race([Promise.allSettled(running).then(() => undefined), late]);
     cancel();
+  }
+
+  /**
+   * What the sealed entry says about the key's end, asking nobody (a read of the vault, nothing sent to GitHub). `renews`: a renewal key is held that GitHub
+   * has not refused and has not ended. `never`: the sign-in's answer carried no end and no renewal key. Anything else (a token typed by hand, a key stored
+   * before this was recorded, a refused or ended renewal key, no entry) is not known, so nothing is said.
+   */
+  async keyEnds(id: GitAccountId): Promise<KeyEnds | undefined> {
+    const credential = await this.deps.book.credential(id).catch(() => undefined);
+    if (credential === undefined) return undefined;
+    if (credential.refresh !== undefined) {
+      if (this.#dead.get(id) === credential.refresh) return undefined;
+      if (credential.refreshEndsAt !== undefined && credential.refreshEndsAt <= this.deps.nowMs()) return undefined;
+      return 'renews';
+    }
+    return credential.noEnd === true ? 'never' : undefined;
   }
 
   /** Told after each renewal that was written: the token this account is on has moved. */
