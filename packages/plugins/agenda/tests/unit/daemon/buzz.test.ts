@@ -153,6 +153,9 @@ describe('buzz policy', () => {
       raisedBy: 'daemon',
     } as AskRow;
     expect(waitingOnOwner([...items, cardAsk]).map(ask => ask.title)).toEqual(['older']);
+    // The yes to a ferret's plan, which the program raised about that ferret: it had its buzz when it was raised.
+    const plan = { ...cardAsk, id: 'A11', type: 'agenda', about: { kind: 'ferret', ref: 'f1' } } as AskRow;
+    expect(worthABuzz([...items, plan]).map(ask => ask.title)).toEqual(['older']);
     // M2: a ferret's OWN ask that names a task is the ferret's, so it still waits for the stop.
     const agentOnTask = { ...cardAsk, id: 'A10', raisedBy: 'agent' } as AskRow;
     expect(waitingOnOwner([...items, agentOnTask]).map(ask => ask.title)).toEqual(['older', 'older']);

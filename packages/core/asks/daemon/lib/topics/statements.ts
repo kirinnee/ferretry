@@ -88,14 +88,14 @@ export const wordingOfObject = (write: ObjectWrite): string =>
 
 const asRaise = (
   write: ObjectWrite,
-  who: { readonly from?: string; readonly raisedBy: 'human' | 'agent' | 'daemon' },
+  who: { readonly from?: string; readonly about?: string; readonly raisedBy: 'human' | 'agent' | 'daemon' },
 ): RaiseParsed => ({
   kind: write.kind,
   title: write.title,
   why: write.premise,
   ...(write.context === '' ? {} : { context: write.context }),
   urgency: write.urgency,
-  about: { kind: 'machine' },
+  about: who.about === undefined ? { kind: 'machine' } : { kind: 'ferret', ref: who.about },
   ...(who.from === undefined ? {} : { from: who.from }),
   raisedBy: who.raisedBy,
 });
@@ -109,6 +109,8 @@ export function insertObject(input: {
   readonly write: ObjectWrite;
   readonly raiser: string;
   readonly from?: string;
+  /** The ferret whose work it is about, where a part of the program raises it: its chat has it. NEVER `from`: that would let its lead answer it. */
+  readonly about?: string;
   readonly raisedBy: 'human' | 'agent' | 'daemon';
   readonly at: string;
   /** The raise key this object is found by (a one-off request's), unique per raiser. */

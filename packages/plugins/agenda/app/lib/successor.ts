@@ -1,5 +1,8 @@
 import type { AskRow } from '../../contract/index.ts';
 
+const sameThing = (one: AskRow['about'], other: AskRow['about']): boolean =>
+  one.kind === other.kind && ('ref' in one ? one.ref : undefined) === ('ref' in other ? other.ref : undefined);
+
 /** The open item that took the place of a `superseded` one: raised after it, the same raiser, about the same thing, the newest. `undefined` when there is none. */
 export const successorOf = (
   rows: readonly AskRow[],
@@ -23,8 +26,9 @@ export const successorOf = (
         // Raised after the closed one: an older open question of the same raiser about the same task is not what took its place.
         row.at > closed.at &&
         row.raiser === closed.raiser &&
-        row.about.kind === about.kind &&
-        ('ref' in row.about ? row.about.ref : undefined) === ('ref' in about ? about.ref : undefined),
+        (sameThing(row.about, about) ||
+          // An older build wrote the program's items about the machine: the one that took such an item's place names its ferret.
+          (about.kind === 'machine' && row.raisedBy === 'daemon' && row.type === 'agenda')),
     )
     .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))[0];
 };

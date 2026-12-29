@@ -1,6 +1,8 @@
 import { type AgendaId, AGENDA_PUSH_TITLE_LENGTH, isMachineAgendaId } from '../snapshot/agenda.ts';
 import { clipAtWord } from '../snapshot/agenda-task.ts';
 import { agendaNotificationPath, ASK_LINK_PARAMETER, requestNotificationPath } from '../snapshot/notification-paths.ts';
+import type { AskRow } from './find.ts';
+import { isProgramsItem } from './page.ts';
 import { isRightQuestionRow } from './request-rows.ts';
 /** The most a buzz's body says: a lock screen shows a line, not a paragraph. */
 export const AGENDA_PUSH_BODY_LENGTH = 120;
@@ -127,8 +129,12 @@ export interface BuzzWords {
 /** The urgency from which a notice asks for the phone (`fy notify --buzz` raises it at this line): 2 is "soon", 3 "now". Asks raises it, Access reads it. */
 export const NOTICE_BUZZ_URGENCY = 2;
 
-/** The tag an ask's buzz goes out under: its own, so opening the ask can take down exactly that line on every device. */
-export const agendaAskBuzzTag = (ferret: string, ask: string): string => `agenda-${ferret}:${ask}`;
+/**
+ * The tag an ask's buzz goes out under: its own, so opening the ask can take down exactly that line on every device. An item the program raised names NO ferret in it: it may get its ferret, or another one, after it has buzzed, and
+ * its line must still be found when it is read or answered.
+ */
+export const askLineTag = (ask: Pick<AskRow, 'id' | 'raisedBy' | 'type'>, ferret: string): string =>
+  `agenda-${isProgramsItem(ask) ? '' : ferret}:${ask.id}`;
 
 /**
  * Where a buzz about an ask opens, RELATIVE TO THE MACHINE'S OWN PAGES. A ferret's ask opens that ferret's chat AT the ask

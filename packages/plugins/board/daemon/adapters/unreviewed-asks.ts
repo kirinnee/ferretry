@@ -8,7 +8,7 @@ import {
 } from '@ferretry/core-asks/contract/v2';
 import type { Task } from '../../contract/index.ts';
 import { ACCEPT, type ItemState, LEAVE_OPEN, type OpenItem, REVIEW_IT } from '../lib/work/no-review-service.ts';
-import { allRows, boardKeyOf, entryOfKey } from './asks.ts';
+import { allRows, boardKeyOf, entryOfKey, leadOf } from './asks.ts';
 
 /** One press of the item, and what it does in a few words. */
 interface Press {
@@ -19,7 +19,7 @@ interface Press {
 
 /** An item about work nobody else has looked at: what it says, and its presses (with one alone it is a plain Got it). */
 export interface UnreviewedItem {
-  readonly task: Pick<Task, 'id' | 'title'>;
+  readonly task: Pick<Task, 'id' | 'title' | 'owner'>;
   /** The topic it is raised on (an ask id); none while topics are off. */
   readonly topic: string | undefined;
   /** What the item is about, before the task's own title: "Small change done". */
@@ -69,6 +69,7 @@ export class UnreviewedAsks {
         urgency: 1,
       },
       { requestId: `board.unreviewed.${createHash('sha256').update(key).digest('hex').slice(0, 40)}`, raiseKey: key },
+      leadOf(item.task),
     );
   }
 

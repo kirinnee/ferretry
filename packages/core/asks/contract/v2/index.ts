@@ -83,8 +83,8 @@ export { ownerAsks } from '../owner-asks.ts';
 export {
   AGENDA_PUSH_BODY_LENGTH,
   NOTICE_BUZZ_URGENCY,
-  agendaAskBuzzTag,
   askBuzzPath,
+  askLineTag,
   buzzBody,
   buzzTitle,
   isRequestAsk,
