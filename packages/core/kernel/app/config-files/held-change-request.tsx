@@ -40,7 +40,7 @@ import type { KernelClient } from '../lib/client.ts';
 import { type ConfigIssue, type ConfigPending, discardHeld, readConfigStatus, tryConfirmHeld } from './api.ts';
 import { cannotBeAllowedHere } from './cannot-allow.ts';
 import { ConfigIssueList } from './config-issue-list.tsx';
-import { askedBy, questionOf, titleSaysIt } from './held-change-words.ts';
+import { allowWords, askedBy, questionOf, titleSaysIt } from './held-change-words.ts';
 import { type AskSetPasskey, heldSetCard, type Mark } from './held-set-request.tsx';
 
 /** What the card did last. */
@@ -258,7 +258,7 @@ export function HeldChangeCard({
                     disabled={busy || !mayDecide}
                     onClick={() => decide('allow')}
                   >
-                    {doing.status === 'busy' && doing.act === 'allow' ? 'Allowing…' : 'Allow this change'}
+                    {doing.status === 'busy' && doing.act === 'allow' ? 'Allowing…' : allowWords(pending)}
                   </Button>
                 ))}
             {look && !noAtOnce ? null : (
