@@ -289,20 +289,15 @@ const activeRung = (
 };
 
 /**
- * The footer's one line: the keys, and on the ladder what one more `@` reaches. A touch screen has
- * no arrow keys, Tab or Escape to name, so there it is only the ladder — or nothing at all.
+ * The footer's one line: the keys. What one more `@` reaches is the row of icons above it, so it is not said twice. A touch screen has
+ * no arrow keys, Tab or Escape to name, so there it says nothing.
  */
 export const autocompleteFooterHint = (
-  legend: readonly ComposerReferenceTierLegendItem[] | undefined,
-  activeTier: number | undefined,
   active: ComposerAutocompleteCandidate | undefined,
   touch = false,
 ): string | null => {
-  const next = legend?.find(item => item.tier === (activeTier ?? 0) + 1);
-  const ladder = next === undefined ? null : `type @ again for ${next.label.toLowerCase()}`;
-  if (touch) return ladder;
-  const keys = active === undefined ? '↑↓ choose · esc' : `↵ inserts ${active.replacement} · ⇥ complete · esc`;
-  return ladder === null ? keys : `${keys} · ${ladder}`;
+  if (touch) return null;
+  return active === undefined ? '↑↓ choose · esc' : `↵ inserts ${active.replacement} · ⇥ complete · esc`;
 };
 
 /**
@@ -381,13 +376,7 @@ export function ComposerAutocompletePopover({
     ));
   const ready = status === 'ready' && candidates.length > 0;
   const rung = activeRung(provider?.legend, match);
-  const footer = autocompleteFooterHint(
-    // "type @ again" is only true while an @ run is being typed: a direct sign has no run to add an @ to.
-    match?.trigger === '@' ? provider?.legend : undefined,
-    match?.referenceTier,
-    ready ? candidates[activeIndex] : undefined,
-    touchAffected,
-  );
+  const footer = autocompleteFooterHint(ready ? candidates[activeIndex] : undefined, touchAffected);
   return (
     <>
       <span aria-atomic="true" aria-live="polite" className="sr-only">

@@ -211,16 +211,9 @@ describe('steps 5, 6 and 7 open at their @ count, and 8 or more @ is plain text'
     }
   });
 
-  test('the footer hint stays true: 4 → topics, 5 → projects, 6 → open here, 7 → nothing', () => {
-    expect(autocompleteFooterHint(COMPOSER_REFERENCE_TIERS, 4, undefined)).toBe(
-      '↑↓ choose · esc · type @ again for topics',
-    );
-    expect(autocompleteFooterHint(COMPOSER_REFERENCE_TIERS, 5, undefined)).toBe(
-      '↑↓ choose · esc · type @ again for projects',
-    );
-    expect(autocompleteFooterHint(COMPOSER_REFERENCE_TIERS, 6, undefined, true)).toBe('type @ again for open here');
-    expect(autocompleteFooterHint(COMPOSER_REFERENCE_TIERS, 7, undefined)).toBe('↑↓ choose · esc');
-    expect(autocompleteFooterHint(COMPOSER_REFERENCE_TIERS, 7, undefined, true)).toBeNull();
+  test('the footer names the keys only: the row of icons says what one more @ reaches', () => {
+    expect(autocompleteFooterHint(undefined)).toBe('↑↓ choose · esc');
+    expect(autocompleteFooterHint(undefined, true)).toBeNull();
   });
 });
 
