@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { FakeRedaction } from '@ferretry/core-vault/contract/testing';
 import type { Redaction } from '@ferretry/kernel/contract';
-import { type AcpRecord, ACP_TRANSCRIPTS, MAX_TOOL_PAYLOAD, type SessionUpdate } from '../../contract/index.ts';
+import { type AcpRecord, AcpRecordSchema, MAX_TOOL_PAYLOAD, type SessionUpdate } from '../../contract/index.ts';
 import { TranscriptFiles } from '../../daemon/adapters/transcripts.ts';
 import { PAYLOAD_BUDGET } from '../../daemon/lib/payload.ts';
 import { type Scrubber, scrubber } from '../../daemon/lib/scrub.ts';
@@ -31,8 +31,9 @@ async function written(
   const records = updates.flatMap(update => reduce(FRESH_VIEW, { t: 'update', at: AT, update }).records);
   await files.append('a', records.map(scrub.record));
   // Whatever it holds, the file takes it.
-  for (const line of lines) expect(ACP_TRANSCRIPTS.schema.safeParse(line).success).toBe(true);
-  const [call, update] = lines as [{ input?: string }, { output?: string }];
+  for (const line of lines) expect(AcpRecordSchema.safeParse(line).success).toBe(true);
+  const [call, update] = lines;
+  if (call?.kind !== 'tool' || update?.kind !== 'tool-update') throw new Error('not the two records of a tool');
   return { input: call.input, output: update.output, lines };
 }
 
@@ -113,7 +114,7 @@ describe("a tool's text as the chat's file holds it", () => {
   test('a value with a quote, a backslash or a line break in it', async () => {
     const value = 'first "line"\\ of it\nsecond line of it';
     const { input } = await written({ command: `use ${value} now` }, vault(value));
-    expect(input).toBe('{"command":"use [secret:NAME_0] now"}');
+    expect(input).toBe('{"command":"use [redacted:NAME_0] now"}');
   });
 
   test('two names in one object that read alike afterwards both stay', async () => {

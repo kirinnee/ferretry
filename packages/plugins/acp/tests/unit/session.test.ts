@@ -230,7 +230,8 @@ describe('every other event the fold records', () => {
       tool({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed', rawOutput: 'done' }),
       tool({ sessionUpdate: 'usage_update', used: 10, size: 100 }),
     ]);
-    expect(records).toEqual([
+    // As a file would hold them: a tool's record carries its value beside the text until it is written.
+    expect(JSON.parse(JSON.stringify(records))).toEqual([
       { v: 1, at: AT, kind: 'tool', id: 't1', title: 'Run ls', tool: 'execute', status: 'pending', input: '{"a":1}' },
       { v: 1, at: AT, kind: 'tool-update', id: 't1', status: 'completed', output: 'done' },
       { v: 1, at: AT, kind: 'usage', used: 10, size: 100 },

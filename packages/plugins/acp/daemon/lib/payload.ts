@@ -158,13 +158,11 @@ const rawJson = (payload: Payload): string => {
 const rawText = (payload: Payload): string => (payload.kind === 'text' ? payload.text : rawJson(payload));
 
 /** The part of a tool's record that `value` is: nothing, or its text (not finished) with the value beside it. */
-export function unfinished<Field extends 'input' | 'output'>(
-  field: Field,
-  value: unknown,
-): { readonly [name in Field]?: string } {
+export function unfinished(field: 'input' | 'output', value: unknown): Partial<Record<'input' | 'output', string>> {
   const payload = payloadOf(value);
   if (payload === undefined) return {};
-  return { [field]: rawText(payload), [CARRIED]: { payload, scrubs: [] } } as { readonly [name in Field]?: string };
+  const carried: Carried = { payload, scrubs: [] };
+  return Object.assign({ [field]: rawText(payload) }, { [CARRIED]: carried });
 }
 
 /** `change` over a record, and `scrub` over the value it carries. */
@@ -172,7 +170,7 @@ export function scrubRecord(record: AcpRecord, change: (record: AcpRecord) => Ac
   const carried = (record as Unfinished)[CARRIED];
   if (carried === undefined) return change(record);
   const next: Carried = { payload: scrubbed(carried.payload, scrub), scrubs: [...carried.scrubs, scrub] };
-  return { ...change(record), [CARRIED]: next } as AcpRecord;
+  return Object.assign({}, change(record), { [CARRIED]: next });
 }
 
 /** The record as a file holds it: its text finished, the value beside it gone. One that carries none is itself. */
