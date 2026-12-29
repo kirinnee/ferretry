@@ -232,7 +232,6 @@ export function HeldChangeCard({
           )}
         </div>
       </details>
-      {/* Sticky: on a short screen (a phone with its keyboard open) the buttons stay in sight while the text scrolls under them. */}
       <RequestButtons
         says={
           doing.status === 'failed' ? (
@@ -247,10 +246,7 @@ export function HeldChangeCard({
         }
       >
         {look => (
-          <span
-            className="sticky bottom-0 z-10 flex min-w-0 flex-wrap items-center gap-2 border-t border-border-soft bg-surface py-2"
-            data-held-change-actions=""
-          >
+          <span className="flex min-w-0 flex-wrap items-center gap-2" data-held-change-actions="">
             {noAllow && !(look && !noAtOnce)
               ? null
               : (look ?? (

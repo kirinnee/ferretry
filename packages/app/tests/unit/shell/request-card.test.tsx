@@ -194,9 +194,10 @@ describe('a press', () => {
   it('counts only after the card has stood for half a second, and one press holds the next', async () => {
     list([cardOf()]);
     const page = await here();
-    expect(page.find('[data-kind]')?.closest('[inert]')).not.toBeNull();
     await page.press('[data-yes]');
     expect(answered).toEqual([]);
+    // It looks alive, so a press that did nothing says so.
+    expect(page.find('[data-request-too-soon]')).not.toBeNull();
     await wait(90);
     expect(page.find('[data-kind]')?.closest('[inert]')).toBeNull();
     await page.press('[data-yes]');
@@ -214,11 +215,60 @@ describe('a press', () => {
     top = 40;
     await page.press('[data-yes]');
     expect(answered).toEqual([]);
-    expect(page.find('[data-request-too-soon]')?.textContent).toContain('nothing was sent');
+    expect(page.find('[data-request-too-soon]')?.textContent).toBe('That press came too soon. Press again.');
     await wait(90);
     await page.press('[data-yes]');
     expect(answered).toEqual(['yes 1']);
     expect(page.find('[data-request-too-soon]')).toBeNull();
+  });
+
+  it('says it in a line that stood there before, right above the buttons: the words push nothing', async () => {
+    list([cardOf()]);
+    for (const foot of [false, true]) {
+      const page = await here({}, card =>
+        foot ? (
+          <Dock>{place => <RequestHere ask="A12" buttonsAt={place} daemon={DAEMON} surface="item" />}</Dock>
+        ) : (
+          card
+        ),
+      );
+      if (foot) await interact(() => sees(1));
+      await wait(150);
+      const shape = (): string[] =>
+        [...page.root.querySelectorAll('[data-request-note], button')].map(each =>
+          each.matches('button') ? (each.textContent ?? '') : 'the line',
+        );
+      expect(shape()).toEqual(['the line', 'Allow', 'No']);
+      const line = page.find('[data-request-note]') as HTMLElement;
+      expect([line.textContent, line.className.includes('min-h-[1.5em]')]).toEqual(['', true]);
+      const yes = page.find('[data-yes]') as HTMLElement;
+      yes.getBoundingClientRect = () => ({ left: 0, top: 40, width: 330, height: 0 }) as DOMRect;
+      await page.press('[data-yes]');
+      expect([shape(), page.find('[data-request-note]') === line, line.textContent !== '']).toEqual([
+        ['the line', 'Allow', 'No'],
+        true,
+        true,
+      ]);
+      await mounted?.unmount();
+    }
+  });
+
+  it('gives that line to what a button waits for as well, and a press that came too soon goes before it', async () => {
+    list([
+      cardOf({
+        render: () => (
+          <RequestButtons note="Read to the end first">
+            <button data-yes="" type="button">
+              Allow
+            </button>
+          </RequestButtons>
+        ),
+      }),
+    ]);
+    const page = await here();
+    expect(page.find('[data-request-note]')?.textContent).toBe('Read to the end first');
+    await page.press('[data-yes]');
+    expect(page.find('[data-request-note]')?.textContent).toBe('That press came too soon. Press again.');
   });
 
   it('counts on a button that a press draws smaller: its middle stays where it was', async () => {
@@ -423,7 +473,7 @@ describe('the row of answers', () => {
     const at = { top: 40 };
     yes.getBoundingClientRect = () => ({ left: 0, top: at.top, width: 330, height: 0 }) as DOMRect;
     await page.press('footer [data-yes]');
-    expect(page.find('footer [data-request-says] [data-request-too-soon]')).not.toBeNull();
+    expect(page.find('footer [data-request-note] [data-request-too-soon]')).not.toBeNull();
     expect(page.root.querySelectorAll('[data-request-too-soon]')).toHaveLength(1);
   });
 
@@ -550,6 +600,14 @@ describe('the row of answers', () => {
     await mounted?.unmount();
     const bare = await inWindow(cardOf({ render: () => <button data-send="" type="button" /> }));
     expect([bare.find('[data-send]') !== null, bare.find('footer button')]).toEqual([true, null]);
+    // A form keeps its buttons in the card, whose end may lie below the edge: its line stands at the foot.
+    await wait(150);
+    (bare.find('[data-send]') as HTMLElement).getBoundingClientRect = () =>
+      ({ left: 0, top: 40, width: 330, height: 0 }) as DOMRect;
+    await bare.press('[data-send]');
+    expect(bare.find('footer [data-request-too-soon]')).not.toBeNull();
+    expect(bare.root.querySelectorAll('[data-request-note]')).toHaveLength(1);
+    await mounted?.unmount();
     expect(await unseenFoot(twoAnswers())).toEqual({ look: true, atOnce: ['No'], other: [] });
     expect((await unseenFoot(twoAnswers(true))).other).toEqual(['Allow']);
   });
