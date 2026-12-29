@@ -43,29 +43,29 @@ nothing the pane or a caller's environment holds can point it at a stale bus, an
 Without them `systemd-run` printed "Failed to connect to bus: No medium found" and every limited pane exited 1
 before its harness ran, while the daemon's own scope probe passed.
 
-| Where           | Setting         | Default                                        |
-| --------------- | --------------- | ---------------------------------------------- |
-| the fleet slice | `CPUWeight`     | 50 (daemon: its unit)                          |
-|                 | `MemoryHigh`    | budget − 4 GiB (slows)                         |
-|                 | `MemoryMax`     | budget − 2 GiB (kills inside)                  |
-|                 | `MemorySwapMax` | 10 % of the budget                             |
-|                 | `TasksMax`      | 16384                                          |
-| each ferret     | `MemoryHigh`    | 25 % of the budget                             |
-|                 | `MemoryMax`     | 30 % of the budget                             |
-|                 | `TasksMax`      | 4096                                           |
-|                 | `CPUWeight`     | 100 (200 if a person started it)               |
-| voice | `MemoryMax` | 35 % of the budget, 4.5 GiB most |
-|                 | `MemorySwapMax` | 0                                              |
-|                 | `CPUQuota`      | all processors but one, 4 most                 |
-|                 | `CPUWeight`     | 2000 (among the ferrets)                       |
-|                 | `TasksMax`      | 512                                            |
+| Where           | Setting         | Default                          |
+| --------------- | --------------- | -------------------------------- |
+| the fleet slice | `CPUWeight`     | 50 (daemon: its unit)            |
+|                 | `MemoryHigh`    | budget − 4 GiB (slows)           |
+|                 | `MemoryMax`     | budget − 2 GiB (kills inside)    |
+|                 | `MemorySwapMax` | 10 % of the budget               |
+|                 | `TasksMax`      | 16384                            |
+| each ferret     | `MemoryHigh`    | 25 % of the budget               |
+|                 | `MemoryMax`     | 30 % of the budget               |
+|                 | `TasksMax`      | 4096                             |
+|                 | `CPUWeight`     | 100 (200 if a person started it) |
+| voice           | `MemoryMax`     | 35 % of the budget, 4.5 GiB most |
+|                 | `MemorySwapMax` | 0                                |
+|                 | `CPUQuota`      | all processors but one, 4 most   |
+|                 | `CPUWeight`     | 2000 (among the ferrets)         |
+|                 | `TasksMax`      | 512                              |
 
 | Computer | Ferrets and voice, soft / hard | Of that, voice at most | Left at the hard edge |
 | -------- | ------------------------------ | ---------------------- | --------------------- |
-| 4 GiB | 2 / 3 GiB | 1.4 GiB | 1 GiB |
-| 6 GiB | 3 / 4.5 GiB | 2.1 GiB | 1.5 GiB |
-| 8 GiB | 4 / 6 GiB | 2.8 GiB | 2 GiB |
-| 16 GiB | 12 / 14 GiB | 4.5 GiB | 2 GiB |
+| 4 GiB    | 2 / 3 GiB                      | 1.4 GiB                | 1 GiB                 |
+| 6 GiB    | 3 / 4.5 GiB                    | 2.1 GiB                | 1.5 GiB               |
+| 8 GiB    | 4 / 6 GiB                      | 2.8 GiB                | 2 GiB                 |
+| 16 GiB   | 12 / 14 GiB                    | 4.5 GiB                | 2 GiB                 |
 
 The ferrets' edges are what they were before voice moved in, on every computer, with voice or without it: only voice has an edge it did not have.
 
@@ -75,8 +75,8 @@ highest): hearing alone 1176 MiB on ARM and 999 on Intel; with speaking and the 
 hearing takes far more**: on 2026-12-22 the voice program held 3.3 to 3.5 GB with it and speaking, without the lock (resident, the mapped model file of 615 MB
 counted; the native one beside it 1.6 to 1.8 GB). That is why the edge goes up to 4.5 GiB, and why it does not fit on 8 GiB.
 
-A computer with 4 GiB hears, and has no room to speak beside it. While voice hears there, about 0.85 GiB is left for ferrets below the soft
-edge.
+On a small computer the voice lock stays out first (up to about 6 GiB), then speaking, and hearing last. A computer with 4 GiB hears, and its replies stay text: hearing asks for 1.3 GB, speaking for 0.8. While voice hears there, about 0.85 GiB is left for
+ferrets below the soft edge; when they need more, voice is ended, not they.
 
 **An edge is never lowered under use.** When a person lowers `memoryMax` below what the ferrets hold now, the old hard edge stays: writing it would end
 ferrets at once. The soft edge is written at once and brings the use down; the next ferret or voice host that starts asks again. When the slice is there and
@@ -94,6 +94,29 @@ daemon once, `docs/design/voice-modes.md` D3 b; changed on 2026-12-28.)
 - **Where there is no fence** (a Mac, a container without a user manager, `enabled: false`) voice starts as any child, and the daemon log
   says why. It is still ended first when memory runs out ([Who is ended first](#who-is-ended-first)), but it has no hard edge there.
 - With `enabled: true` written by the owner on a computer that cannot keep limits, voice does not start and says that sentence, as a ferret does.
+
+**Before each model is loaded** the daemon asks how much room voice has (`PlacementApi.voiceRoom`): the smaller of what is left below voice's own
+edge and below the ferrets' **soft** edge, never the computer's free memory. Old files and file names the kernel can drop count as free, files
+that running programs have mapped do not. A voice program that is still ending is waited for first, and one that is only kept by a
+download after an Install proved itself in it (10 s at most): what it holds is about to be free, and nothing new is
+opened in it meanwhile, not even a sound codec. When a longer download keeps it and
+nothing fits beside it, the call says so: "Voice is still downloading. Try again when the download is done." Without a
+fence it is voice's own cap, and on Linux what the computer (or the container around the daemon) still has. A model that does not fit is
+not started, and the call ends with one sentence: "Voice needs about 1.3 GB and 0.6 GB is free for it. Nothing was started." and what
+a person can do about it: stop a ferret, change from Google's larger listening to the fast one (or to the small Google where a Google model was picked), or dictate on the device itself. An Install that was on its way when voice made room for the ferrets says that, and
+Install goes on from there. When only the reply voice does not fit, the call goes on as text and one sentence says why. The
+device's own voice never takes over in the middle ([One voice, always](voice/reply-voice.md)); `reply-out.ts` is the one place that says why
+there is no speaking (`reply_voice_no_room`). No ferret is ever stopped for voice.
+
+**While a model is loaded** the daemon looks once a second. It ends voice in order when two looks in a row say that ferrets and voice stand at
+97 % of their soft edge, or, without a fence, that voice holds more than its cap: every open call is told "Voice stopped so that your ferrets can
+go on." and how to start it again. When memory runs out faster than that, the kernel ends voice alone, and the call says
+"Voice ran out of memory and was ended." Either way the page does not open the call again by itself (close code 4413). **The rule is the daemon's, not
+the page's:** after two endings within ten minutes nothing is loaded until somebody presses voice, and a page that opens the same call again
+is no press.
+
+- **GAP:** on a Mac the computer's free memory is not read, so there only the cap holds voice back.
+- **GAP:** what each model needs is a measured number in the code (`voice/daemon/lib/room/room-keeper.ts`), not learned on this computer.
 
 **No CPU quota by default** — a hard quota idles cores the machine has. A weight only matters when the
 machine is busy, which is exactly when it should. An operator can still set one (`cpuPercent`).

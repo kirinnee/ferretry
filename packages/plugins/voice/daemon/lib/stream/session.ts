@@ -40,7 +40,7 @@ import { Corrector } from './correct.ts';
 import { KeptOffer } from './kept.ts';
 import { LoneTurns } from './lone-turns.ts';
 import { logCallCounts, logStreamEnd } from './end-log.ts';
-import { CLOSE_FOR, codeOf, sentenceOf } from './refusals.ts';
+import { CLOSE_FOR, codeOf, ownWords, sentenceOf } from './refusals.ts';
 import { ReplyOut } from './reply-out.ts';
 import { SHORT_HOLD } from '../speaker/held-short.ts';
 import { SpeakerGate } from './speaker-gate.ts';
@@ -258,7 +258,8 @@ export class VoiceStream implements SocketHandler {
     const start = StreamStartSchema.safeParse(parsed);
     if (!start.success) throw new StreamProtocolError('the start record is not one the stream defines');
     this.start = start.data;
-    this.parts.onStart?.(start.data.purpose);
+    // Before anything loads: a press lets voice try again that was kept off for lack of memory.
+    this.parts.onStart?.(start.data);
     this.speaker.begin(start.data);
     this.assembler = new UnitAssembler(uplinkUnitBytesOf(start.data.class));
     this.codec = this.parts.codecs.open(start.data.class);
@@ -369,7 +370,7 @@ export class VoiceStream implements SocketHandler {
       if (this.ended) return;
       this.phase = 'idle';
     } catch (error) {
-      this.refuse(codeOf(error));
+      this.refuse(codeOf(error), ownWords(error));
     }
     this.keywords = await openKeywords(this.parts.spotter, {
       ...this.parts,
@@ -413,7 +414,7 @@ export class VoiceStream implements SocketHandler {
           this.settle({ turn: this.turn, outcome: 'dropped', code: 'no_words' });
       }
     } catch (error) {
-      this.failTurn(codeOf(error));
+      this.failTurn(codeOf(error), { words: ownWords(error) });
     } finally {
       this.stepping = false;
     }
@@ -809,11 +810,14 @@ export class VoiceStream implements SocketHandler {
    * it is passed over until a pause (default: only a turn that was being heard). A FINAL decode that failed (phase `working`) was a turn that
    * had ended: the sound after it is a new sentence and stays.
    */
-  private failTurn(code: string, options: { readonly through?: number; readonly skip?: boolean } = {}): void {
+  private failTurn(
+    code: string,
+    options: { readonly through?: number; readonly skip?: boolean; readonly words?: string | undefined } = {},
+  ): void {
     if (this.ended) return;
     // A engine that cannot load or has no memory ends the stream: every turn would fail the same way.
     if (code === 'voice_no_memory' || code === 'voice_not_ready' || code === 'engine_failed')
-      return void this.refuse(code);
+      return void this.refuse(code, options.words);
     // The discarded audio is over too. Not in `working`: the turn had ended at its cut (`finishTurn` told the spotter), and the sound
     // after it is kept for a new sentence, so its end is not this turn's.
     if (this.phase !== 'working')
@@ -914,14 +918,19 @@ export class VoiceStream implements SocketHandler {
   // ─── ending ────────────────────────────────────────────────────────────────────────────────────────────────────
 
   /** A fatal refusal: said once in a unit, then the stream closes. */
-  private refuse(code: string): void {
+  private refuse(code: string, words: string = sentenceOf(code)): void {
     if (this.ended) return;
-    this.fatal = { code, message: sentenceOf(code) };
+    this.fatal = { code, message: words };
     try {
       this.emit();
     } finally {
       this.endWith(CLOSE_FOR[code] ?? STREAM_CLOSES.failed);
     }
+  }
+
+  /** Voice gives its memory back to the ferrets: this stream says so and ends. */
+  madeRoom(sentence: string): void {
+    this.refuse('voice_no_memory', sentence);
   }
 
   private endWith(close: { readonly code: number; readonly reason: string }): void {
