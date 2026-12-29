@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { type Browser, chromium, type Page } from 'playwright-core';
 import type { BrowserScreencastFrame } from '../../../contract/wire/browser.ts';
 import type { BrowserViewerHost } from '../../../daemon/stream/viewer-contracts.ts';
+import { KernelFrameClock } from '../../../daemon/stream/frame-clock.ts';
 import { BrowserViewerStream } from '../../../daemon/stream/viewer-stream.ts';
 import { BrowserWorkerClient } from '../../../daemon/worker/client.ts';
 import { REAL_WORKER } from '../../support/process-workers.ts';
@@ -128,7 +129,7 @@ async function picturesOf(name: string, way: (typeof WAYS)[number]): Promise<rea
       dispatchHumanInput: async (_session, input) => await client.dispatchInput(pageId, input),
     };
     const downstream = { send: () => undefined, close: () => undefined };
-    const viewer = await BrowserViewerStream.connect(host, 'session', downstream, wallClock());
+    const viewer = await BrowserViewerStream.connect(host, 'session', downstream, new KernelFrameClock(wallClock()));
     await Bun.sleep(700);
     const pointer = name.startsWith('the pointer');
     for (let n = 0; n < (way.finger ? 240 : 120); n += 1) {
