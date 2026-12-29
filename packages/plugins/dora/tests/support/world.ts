@@ -7,7 +7,7 @@ import type { HelperRow, TimeBetween, TimeBetweenRequest } from '@ferretry/plugi
 import { WishReader } from '../../daemon/lib/wish.ts';
 
 export const HOUR = 3_600_000;
-const T0 = Date.parse('2026-11-02T08:00:00.000Z');
+export const T0 = Date.parse('2026-11-02T08:00:00.000Z');
 /** The instant `hours` after the start of the story. */
 export const at = (hours: number): string => new Date(T0 + hours * HOUR).toISOString();
 export const ms = (hours: number): number => T0 + hours * HOUR;
