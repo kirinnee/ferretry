@@ -1179,6 +1179,7 @@ describe('the composer under an open ask', () => {
     });
     const items = [
       { over: CHOICE },
+      { over: { type: 'permission', raiser: 'tools' } as never, waits: true },
       {
         over: { type: 'agenda' } as never,
         before: (table: ReturnType<typeof tableOf>) => {
@@ -1198,7 +1199,7 @@ describe('the composer under an open ask', () => {
         },
       },
     ];
-    for (const { over, before } of items) {
+    for (const { over, before, waits } of items) {
       const limited = await open(over, undefined, {
         ...(before === undefined ? {} : { before }),
         place: placeOf({ kind: 'refused', refusal: 'device-not-granted' }),
@@ -1206,6 +1207,8 @@ describe('the composer under an open ask', () => {
       expect(limited.root.textContent).toContain('The old disk is full.');
       expect(limited.root.querySelector('[data-ask-may-not]')?.textContent).toBe(MAY_NOT_ANSWER);
       expect(limited.root.querySelector('[data-answer]')).toBeNull();
+      // No yes will come here, so nothing asks to be read first.
+      expect(limited.root.querySelector('[data-read-first]')).toBeNull();
       await limited.type('Cloud');
       // Where Send would answer, it says why it does not. The words beside a plain choice are an ordinary message, not this page's.
       const { answerForm } = limited.box.props as { readonly answerForm?: () => unknown };
@@ -1219,6 +1222,7 @@ describe('the composer under an open ask', () => {
       });
       expect(full.root.querySelector('[data-ask-may-not]')).toBeNull();
       expect(full.root.querySelectorAll('[data-answer]').length).toBeGreaterThan(0);
+      expect(full.root.querySelector('[data-read-first]') !== null).toBe(waits === true);
       await mounted?.unmount();
       release?.();
     }
