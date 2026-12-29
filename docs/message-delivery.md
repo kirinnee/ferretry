@@ -74,6 +74,9 @@ this page, which is still how a message reaches the pane.
   being typed, and the stop waits (up to `drainMs`, 15 s) for that hand-over rather than cutting it in half. Both harnesses follow one rule: Claude Code's own queue shows a
   message typed mid-turn, so its hand-over is proven at once; Codex steers it into the running turn and
   shows nothing, so it stays `typing` — holding the next message — until Codex's transcript proves it.
+  Once the ferret has really stopped it is marked `unconfirmed` and holds nobody: its terminal is gone, the
+  ledger row stays the tracker's, and a proof that comes later still makes it `read`. (A stop nobody confirmed
+  marks nothing. A restart so quick that no look falls between its stop and its start marks nothing either.)
   A `typing` message whose ledger row is still `accepted` after `recheckMs` (60 s) is put to the send
   tracker (`QueueTransport.recheck` → `SendTracker.check`), at most once per `recheckMs` per session, so a
   hand-over nothing else is watching cannot hold the queue ([below](#b153-a-send-that-gave-up-before-its-first-key)).
