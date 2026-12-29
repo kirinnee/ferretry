@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { InputCard } from '../../../app/features/input/input-card.tsx';
 import { InputShotSchema } from '../../../contract/index.ts';
-import { settle } from '../../support/app/dom-form.ts';
+import { click, settle } from '../../support/app/dom-form.ts';
 import { mount, must } from '../../support/app/dom.ts';
 import { pageRequest, REQUEST_ID, recordingClient, terminalRequest } from '../../support/app/input-fixtures.ts';
 
@@ -41,6 +41,21 @@ describe('the page-field picture on the input card', () => {
     expect(q<HTMLImageElement>(figure, 'img').getAttribute('src')).toBe(`data:image/png;base64,${PNG}`);
     expect(figure.querySelectorAll('[data-input-shot-box]')).toHaveLength(1);
     expect(q<HTMLElement>(figure, '[data-input-shot-box="value"]').style.width).toBe('10%');
+  });
+
+  it('comes as a low strip with the field in its middle, and whole on a press', async () => {
+    const { mounted } = await card(pageRequest({ pictured: true }));
+    const frame = q<HTMLElement>(mounted.container, '[data-input-shot-size="strip"]');
+    expect(q<HTMLElement>(frame, '[data-input-shot]').getAttribute('style')).toContain('translateY');
+    const button = q<HTMLButtonElement>(frame, 'button');
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    await click(button);
+    expect(q(mounted.container, '[data-input-shot-size]').getAttribute('data-input-shot-size')).toBe('whole');
+    expect(q<HTMLElement>(mounted.container, '[data-input-shot]').getAttribute('style') ?? '').not.toContain(
+      'translateY',
+    );
+    await click(q(mounted.container, '[data-input-shot-size] button'));
+    expect(q(mounted.container, '[data-input-shot-size]').getAttribute('data-input-shot-size')).toBe('strip');
   });
 
   it('does not take the picture again when the same request is refreshed', async () => {

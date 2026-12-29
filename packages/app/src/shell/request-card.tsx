@@ -107,6 +107,20 @@ export function useStillReading(reads: boolean): void {
   }, [reads, tell]);
 }
 
+const EndPlace = createContext<((at: HTMLSpanElement | null) => void) | undefined>(undefined);
+
+/**
+ * Where what must be read ends, for a kind that has more below it which allows nothing (a tick box that is off, a folded picture): placed right after the last
+ * thing a person has to see before they answer, in a box that is `relative`: it lies on that box's lower edge and takes no room. A card without one is read to
+ * its own end.
+ */
+export function RequestEnd() {
+  const place = useContext(EndPlace);
+  return place === undefined ? null : (
+    <span aria-hidden="true" className="absolute inset-x-0 bottom-0 block h-px" data-request-end="kind" ref={place} />
+  );
+}
+
 /**
  * The one line right above the buttons, for what a person needs to know to press them. IT KEEPS ITS ROOM while it is empty, so words that come and go move no
  * button and take nothing from the text. Above, for that is in sight when a button was pressed; what stands under it may lie below the edge.
@@ -228,7 +242,7 @@ export function RequestBody({
   const isWindow = surface === 'window';
   /** The page's word that the machine lists it no more; the window's `live` is only its count. */
   const isOver = given === false && !isWindow;
-  const { end, seen, counting, tell } = useEndSeen(body, isAway && !isOver, what, isWindow);
+  const { end, setKindEnd, seen, counting, tell } = useEndSeen(body, isAway && !isOver, what, isWindow);
   const look = useCallback((): void => end.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' }), [end]);
   const waits = useRef(false);
   waits.current = isAway && !seen;
@@ -311,9 +325,11 @@ export function RequestBody({
     >
       <div inert={isOver || (isWindow && !live)} ref={body}>
         <Reading.Provider value={tell}>
-          <RowPlace.Provider value={place}>
-            {card.render({ onDone, onRefresh, surface, ...(onLater === undefined ? {} : { later: onLater }) })}
-          </RowPlace.Provider>
+          <EndPlace.Provider value={isAway ? setKindEnd : undefined}>
+            <RowPlace.Provider value={place}>
+              {card.render({ onDone, onRefresh, surface, ...(onLater === undefined ? {} : { later: onLater }) })}
+            </RowPlace.Provider>
+          </EndPlace.Provider>
         </Reading.Provider>
         {isAway ? <span aria-hidden="true" className="block h-px scroll-mb-4" data-request-end="" ref={end} /> : null}
       </div>
@@ -380,7 +396,9 @@ function useInFront(box: RefObject<HTMLElement | null>, wanted: boolean, inWindo
  */
 function useEndSeen(card: RefObject<HTMLElement | null>, wanted: boolean, version: string, inWindow: boolean) {
   const end = useRef<HTMLSpanElement>(null);
-  const inFront = useInFront(end, wanted, inWindow);
+  const [kindEnd, setKindEnd] = useState<HTMLSpanElement | null>(null);
+  const read = useMemo(() => (kindEnd === null ? end : { current: kindEnd }), [kindEnd]);
+  const inFront = useInFront(read, wanted, inWindow);
   const [seenFor, setSeenFor] = useState<string | undefined>();
   const [readers, setReaders] = useState(0);
   const tell = useCallback((by: 1 | -1): void => setReaders(now => now + by), []);
@@ -413,7 +431,7 @@ function useEndSeen(card: RefObject<HTMLElement | null>, wanted: boolean, versio
     };
   }, [inFront, version]);
   const seen = seenFor === version;
-  return { end, seen, counting: !seen && countingFor === version, tell };
+  return { end, setKindEnd, seen, counting: !seen && countingFor === version, tell };
 }
 
 /**
