@@ -660,5 +660,7 @@ export const STREAM_CLOSES = {
   forbidden: { code: 4403, reason: 'voice chat needs the fleet permission as well' },
   tooFast: { code: 1008, reason: 'audio arrived faster than real time' },
   overloaded: { code: 4450, reason: 'the machine could not keep up' },
+  /** Not enough memory: the page says the sentence and does NOT open the stream again by itself. */
+  noRoom: { code: 4413, reason: 'not enough memory for voice' },
   failed: { code: 1011, reason: 'speech failed on the machine' },
 } as const;

@@ -50,6 +50,7 @@ export default {
       files,
       keywords,
       detector,
+      room: async model => await built(f.late.room, 'room keeper').take(model),
       clock: kernel.clock,
       machine: () => kernel.identity.daemonName,
       native: built(f.late.native, 'native parts'),
