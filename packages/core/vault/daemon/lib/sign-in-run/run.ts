@@ -23,7 +23,7 @@ import { FIELD_LABELS, barredFromLoginPassword, pageFieldKind, passwordSignalled
 import type { InputFieldValue, InputTimers, TypeResult } from '../inputs/ports.ts';
 import type { InputFieldElement } from '../inputs/wire.ts';
 import type { HeldRole, KeepOutcome, KeptAccount, SignInHolder } from './holder.ts';
-import { codeFromOf, nextStepOf, originOf, planOf, rowsAhead, type KnownPlan } from './known-way.ts';
+import { codeFromOf, guessedWay, nextStepOf, originOf, planOf, rowsAhead, type KnownPlan } from './known-way.ts';
 
 /**
  * ONE SIGN-IN UNDER WAY, from the Vault's side (docs/input-requests.md, "A sign-in is one request"): the part of
@@ -259,8 +259,6 @@ export class VaultSignInRun implements SignInRun {
   #changed = false;
   /** The owner pressed Send on the request that asks every box at once with "Save for next time, if the sign-in works" on. */
   #keepMark = false;
-  /** The address of the password page guessed behind the username page while the saved account is offered (a row ahead only). */
-  #guess: string | undefined;
   /** The saved account is offered with the question that stands now (it is still usable at this address). */
   #offerNow = false;
   /** The saved account is not offered any more: a value of it was refused, or it could not be used. */
@@ -468,14 +466,7 @@ export class VaultSignInRun implements SignInRun {
       start: this.#deps.start,
       mode: this.#plan === undefined ? 'steps' : 'all',
       phase: this.#phase,
-      steps: [
-        ...this.#rows.map(row => ({ ...row })),
-        ...(this.#plan === undefined ? [] : rowsAhead(this.#plan)),
-        // The password page after a username page no way is kept for: a row only, while the saved account is offered.
-        ...(this.#guess !== undefined && this.#offerNow && this.#phase === 'ask'
-          ? [{ origin: this.#guess, kind: 'password' as const, state: 'next' as const }]
-          : []),
-      ],
+      steps: [...this.#rows.map(row => ({ ...row })), ...(this.#plan === undefined ? [] : rowsAhead(this.#plan))],
       ...(this.#changed ? { changed: true as const } : {}),
       ...(this.#number === undefined ? {} : { number: this.#number }),
       ...(this.#saveOffer === undefined ? {} : { save: this.#saveOffer }),
@@ -524,8 +515,6 @@ export class VaultSignInRun implements SignInRun {
       if (role === 'username') this.#usernameShown = text;
     }
     if (plan !== undefined) plan.pressed = true;
-    // A press with typed values is one step at a time: the password page guessed behind this one is dropped.
-    this.#guess = undefined;
     // Only the first card sets the mark: a later press, on any device, neither sets nor loses it.
     if (asking.all) this.#keepMark = keepIfWorked;
     this.#asking = undefined;
@@ -620,7 +609,6 @@ export class VaultSignInRun implements SignInRun {
       .card.steps.filter(step => step.state !== 'done')
       .map(step => ({ origin: step.origin, kind: step.kind }));
     if (this.#plan !== undefined) this.#plan.pressed = true;
-    this.#guess = undefined;
     this.#keepMark = false;
     this.#asking = undefined;
     this.#phase = 'typing';
@@ -758,16 +746,17 @@ export class VaultSignInRun implements SignInRun {
     if (this.#planRead || this.#rows.length > 0) return true;
     const way = await this.#deps.ways.get(this.#deps.start).catch(() => undefined);
     if (this.#ended || epoch !== this.#epoch) return false;
-    const plan = planOf(way, this.#deps.start, at);
-    // No kept way that makes a plan: a saved account is offered for the password page too, when this is the username page at the address
-    // the sign-in began at. Only a row ahead: nothing more is asked at once, and typing drops it.
+    let plan = planOf(way, this.#deps.start, at);
+    // No kept way that makes a plan: a saved account that can be used at this address is asked ONCE, for the steps a site usually has.
+    const saved = this.#deps.saved;
     const guess =
-      plan === undefined && this.#deps.saved !== undefined && at.kind === 'username' && at.origin === this.#deps.start
-        ? await this.#savedOffered(at.origin, ROLES_OF.username)
-        : false;
-    if (this.#ended || epoch !== this.#epoch) return false;
+      plan === undefined && saved !== undefined ? guessedWay(this.#deps.start, at, saved.offer.makesCode) : undefined;
+    if (guess !== undefined && (await this.#savedOffered(at.origin, ROLES_OF[at.kind]))) {
+      if (this.#ended || epoch !== this.#epoch) return false;
+      const guessed = planOf(guess, this.#deps.start, at);
+      if (guessed !== undefined) plan = { ...guessed, guessed: true };
+    }
     this.#planRead = true;
-    this.#guess = guess ? at.origin : undefined;
     this.#plan = plan;
     return true;
   }
@@ -790,10 +779,12 @@ export class VaultSignInRun implements SignInRun {
 
   /** The kept way is not followed any more: every value not typed yet is let go and it is asked step by step from here. */
   #endPlan(changed: boolean): void {
+    const { guessed } = this.#plan ?? {};
     if (this.#plan === undefined) return;
     this.#deps.holder.letGoUnused();
     this.#plan = undefined;
-    if (changed) this.#changed = true;
+    // A site that does not follow a GUESSED way has not changed: nothing was known of it.
+    if (changed && guessed !== true) this.#changed = true;
   }
 
   #takeTurn(): number {
