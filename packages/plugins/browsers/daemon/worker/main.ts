@@ -105,6 +105,7 @@ import { inspectedAround } from './capture/around.ts';
 import { BrowserCapture, withheldPageStatus } from './capture/index.ts';
 import { castMsParam } from './ack-pacer.ts';
 import { PassingRuns, passesOver } from './passing-input.ts';
+import { PageDocuments } from './page-documents.ts';
 import { Screencasts } from './screencasts.ts';
 import { browserPageId } from '../pages/page-id.ts';
 
@@ -223,7 +224,9 @@ const capture = new BrowserCapture(
   page => viewports.get(pageId(page))?.scale ?? 1,
 );
 
+const documents = new PageDocuments(Date.now);
 const casts = new Screencasts({
+  documents,
   now: Date.now,
   timers: { set: setTimeout, clear: clearTimeout },
   capture,
@@ -507,6 +510,15 @@ function registerPage(page: Page): void {
       if (id !== '') pagesByTarget.set(id, page);
     })
     .catch(() => undefined);
+  // Chrome says this for a new document alone, never for a step inside the same one.
+  void pageSession(page)
+    .then(async session => {
+      session.on('Page.frameNavigated', ({ frame }) => {
+        if (frame.parentId === undefined) casts.documentReplaced(page);
+      });
+      await session.send('Page.enable');
+    })
+    .catch(() => undefined);
   // The WebSockets the page holds open: the dummy probe will not type where a socket may carry each keystroke.
   const sockets = new Set<WebSocket>();
   openSockets.set(page, sockets);
@@ -594,6 +606,7 @@ function registerPage(page: Page): void {
     for (const [target, known] of pagesByTarget) if (known === page) pagesByTarget.delete(target);
     viewports.delete(id);
     void casts.stop(id);
+    documents.forget(id);
     pointers.delete(id);
     passing.forget(id);
     dialogs.drop(id);
@@ -1046,11 +1059,18 @@ async function applyViewport(page: Page, viewport: Viewport): Promise<void> {
 
 /** One input event, to exactly the page it names — never to "whatever is active". A bare press first moves
  * the pointer to where it presses (`pointerSequence`), as a real pointer would have. */
-async function input(page: Page, value: unknown): Promise<void> {
+async function input(page: Page, value: unknown, named: number | undefined): Promise<void> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('browser input is required');
   const session = await pageSession(page);
   const id = pageId(page);
-  const received = value as BrowserInputEvent;
+  let received = value as BrowserInputEvent;
+  const isWatched = casts.watched(id);
+  const verdict = documents.verdict(id, received, isWatched, named);
+  if (verdict === 'drop') return;
+  const at = pointers.get(id);
+  if (verdict === 'release' && received.kind === 'mouse' && at !== undefined) received = { ...received, ...at };
+  // This may wait for a picture to be taken, so it is asked again right before it goes.
+  const meant = documents.number(id);
   const passes = passesOver(received) && casts.watched(id) && (await capture.passable(page));
   // A run of these is one input to the cast; everything else is one each.
   const told = !passes || passing.begins(id, Date.now());
@@ -1061,6 +1081,8 @@ async function input(page: Page, value: unknown): Promise<void> {
   // Every event is SENT before any reply is awaited: input is never queued, so awaiting the arrival first
   // would let the next event — this press's own release — reach Chrome ahead of the press.
   const send = async () => {
+    if (documents.number(id) !== meant && documents.verdict(id, received, isWatched, meant) === 'drop') return;
+    documents.sent(id, received);
     await Promise.all(pointerSequence(last, received).map(event => dispatch(session, event)));
   };
   await (passes ? capture.pass(page, send) : capture.write(page, send));
@@ -1423,7 +1445,11 @@ async function act(request: Request): Promise<Record<string, unknown>> {
       return {};
     }
     case 'dispatchInput':
-      await input(targetPage(params.pageId), params.input);
+      await input(
+        targetPage(params.pageId),
+        params.input,
+        typeof params.document === 'number' ? params.document : undefined,
+      );
       return {};
     case 'close':
       await casts.close();
