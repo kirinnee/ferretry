@@ -136,6 +136,8 @@ export interface DesignTold {
   readonly task: Task;
   readonly version: number;
   readonly words?: string;
+  /** What the owner wrote with the yes. It stands on the task as well (`owner-note.ts`). */
+  readonly note?: string;
   /** What the owner wrote on its pages and sends with this. */
   readonly comments?: readonly DesignComment[];
   /** How many comments were sent before and have no answer yet. */
@@ -145,6 +147,8 @@ export interface DesignTold {
   /** The task is past its spec: it did not move, and the spec is looked at again. */
   readonly later?: true;
   readonly requestId?: string;
+  /** When the owner answered, where that is known. */
+  readonly answeredAt?: string;
 }
 
 /** `waits`: its ferret does not run and is told when it does. `noted`: nobody could be told, the task's story says so. */

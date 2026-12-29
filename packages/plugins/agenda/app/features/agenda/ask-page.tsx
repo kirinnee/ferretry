@@ -50,7 +50,13 @@ import type { Onward } from '../../hooks/use-next-item.ts';
 import { forgetKept, peekKept, useKept } from '../../hooks/use-kept.ts';
 import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
 import { afterLine } from '../../lib/after-line.ts';
-import { type AgendaRound, type AgendaRoundReply, roundMatch, takesWords } from '../../lib/agenda-round.ts';
+import {
+  type AgendaRound,
+  type AgendaRoundReply,
+  goesWithWords,
+  roundMatch,
+  takesWords,
+} from '../../lib/agenda-round.ts';
 import { asksForWords, CHANGE_HELD, changeOpenKey, changeWordsKey } from '../../lib/change-words.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
@@ -177,6 +183,7 @@ import type { FormReply } from '../../lib/form-values.ts';
 import { wordsOf as sectionWords } from './item/item-sections.tsx';
 import { bringForward, setAside, useWordsBack } from '../../hooks/use-words-back.ts';
 import { useFresh } from '../../hooks/use-fresh.ts';
+import { openedByItself } from '../../lib/first-item.ts';
 import { useOlderForm } from '../../hooks/use-older-form.ts';
 import { useSeenPage } from '../../hooks/use-seen-notices.ts';
 
@@ -307,7 +314,8 @@ export function AskPage({
   }, [runtime]);
   /** The words typed where no composer can take them (see the header). */
   // On the device too (a reload keeps what he typed): it is emptied below when the machine has taken the answer.
-  const [fresh] = useFresh(() => deck === undefined && ledHere());
+  // An item that opened by itself comes under a thumb that was on its way to something else.
+  const [fresh] = useFresh(() => deck === undefined && (ledHere() || openedByItself(id)));
   const wordsKey = answerWordsKey(runtime.connection.daemonId, id);
   /** The place "3 questions below" jumps to: the answers, under the last top card. */
   const answersId = useId();
@@ -521,6 +529,8 @@ export function AskPage({
   const [typedWords, setTypedWords] = useState(false);
   /** The words in the box, as it last said them. */
   const [heard, setHeard] = useState('');
+  /** He said to leave the words here: the version of the item he said it on. */
+  const [leftHere, setLeftHere] = useState<string>();
   /** What stands in the item's own fields or ticks now: the arrow of the message box sends it, with the words and the files. */
   const [filled, setFilled] = useState<Extract<AgendaRoundReply, { readonly type: 'form' | 'got-it' }> | undefined>(
     undefined,
@@ -757,7 +767,7 @@ export function AskPage({
   };
   /**
    * ONE SEND TAKES EVERYTHING (Kirin, 2026-12-26): what a ferret asked is answered with the pick or the fields AND the typed words AND the files,
-   * whichever of them he pressed. `without`: he said to leave the words. What a part of the program asks takes the press alone, as before.
+   * whichever of them he pressed. `without`: he said to leave the words. What a part of the program asks takes the press alone, but for the answers it says take words.
    * `byArrow`: Send of the message box, not a button: with words in it the page stays, for the next line belongs to this item too.
    */
   const choose = async (
@@ -776,7 +786,8 @@ export function AskPage({
       setHint(stays);
       return;
     }
-    const along = !without && takesWords(subject?.raisedBy, held) ? words() : '';
+    const goes = goesWithWords(held, picked) && leftHere !== held.etag;
+    const along = !without && (takesWords(subject?.raisedBy, held) || goes) ? words() : '';
     if (along.length > FORM_ANSWER_LIMIT) {
       working(false);
       setHint(tooLongBy(along));
@@ -795,7 +806,7 @@ export function AskPage({
       return;
     }
     const said = reply.type === 'words' ? reply.text : along !== '' && reply !== picked ? along : undefined;
-    if (words() !== '' && !without && said === undefined) {
+    if (words() !== '' && !without && said === undefined && leftHere !== held.etag) {
       setHint(null);
       setHeldPick({ etag: held.etag, reply });
       return;
@@ -1435,6 +1446,20 @@ export function AskPage({
           value={text}
         />
       ) : null}
+      {/* The box is one draft on all their devices and may hold an old half sentence, so it is said BEFORE the press that these words go too. */}
+      {open && readyRound?.wordsWith !== undefined && heldPick === null && !changeOpen && heard.trim() !== '' ? (
+        <p className="fy-ask-page__line" data-ask-words-go={leftHere === readyRound.etag ? 'stay' : 'go'} role="status">
+          {leftHere === readyRound.etag ? 'Your words stay in the message box.' : 'Your words go with your answer.'}{' '}
+          <Button
+            onClick={() => setLeftHere(leftHere === readyRound.etag ? undefined : readyRound.etag)}
+            size="sm"
+            type="button"
+            variant="quiet"
+          >
+            {leftHere === readyRound.etag ? 'Take them along' : 'Leave them here'}
+          </Button>
+        </p>
+      ) : null}
       {heldPick === null || !open || readyRound?.etag !== heldPick.etag ? null : (
         <p className="fy-ask-page__line" data-ask-held="" role="status">
           This pick cannot carry the words in the message box. Send them first, or{' '}
@@ -1770,7 +1795,7 @@ export function AskPage({
         need={null}
         disabled={phase.kind === 'sending' || phase.kind === 'sent' || !roundIsOpen(readyRound)}
         sendDisabled={!sendable || !roundIsOpen(readyRound)}
-        onAnswer={(held, reply) => void choose(held, reply, !wordsAnswer)}
+        onAnswer={(held, reply) => void choose(held, reply, !wordsAnswer && !goesWithWords(held, reply))}
         byArrow={byArrow ? { typed: heard.trim() !== '' || composer()?.holdsMore?.() === true } : undefined}
         onReply={tellFilled}
         after={itemAnswers ? after : undefined}

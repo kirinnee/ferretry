@@ -16,6 +16,8 @@ export interface StoppedLead {
    */
   readonly ended: 'stopped' | 'completed' | 'crashed' | 'closed' | 'signed-out' | 'unknown' | 'gone';
   readonly causes: CausesRead;
+  /** When it ended, as its own record says: a terminal closed by hand has no row among the causes. */
+  readonly endedAt?: string;
 }
 
 /** Who stopped it, for the rule and for the question: a word that never changes, and when it was stopped, since a second stop is another trouble. */
@@ -23,6 +25,8 @@ export interface LeadStop {
   readonly code: string;
   readonly why: string;
   readonly at?: string;
+  /** When a terminal was closed: `at` is then the start before it, which names the trouble. */
+  readonly closedAt?: string;
 }
 
 /**
@@ -55,7 +59,7 @@ export const endedAs = (cause: FerretEndCause['kind'] | undefined): StoppedLead[
 const CLOSED = 'its ferret was closed in its own terminal, maybe by you';
 const UNKNOWN = 'its ferret was stopped and it is not known by whom';
 
-export const stopOf = ({ ended, causes }: StoppedLead): LeadStop | undefined => {
+export const stopOf = ({ ended, causes, endedAt }: StoppedLead): LeadStop | undefined => {
   if (causes.kind !== 'read' && causes.kind !== 'absent') return { code: 'unknown-stop', why: UNKNOWN };
   const rows = causes.kind === 'read' ? causes.causes : [];
   // The owner's stop holds whatever came after it, until the owner starts it: Ferrets' own rule.
@@ -64,7 +68,8 @@ export const stopOf = ({ ended, causes }: StoppedLead): LeadStop | undefined => 
   const since = last === undefined ? {} : { at: last.at };
   // The record holds no stop after its last start: an end nobody chose, or its own `signal done`, is told by Ferrets itself.
   if (last?.act !== 'stop') {
-    if (ended === 'closed') return { code: 'closed', why: CLOSED, ...since };
+    if (ended === 'closed')
+      return { code: 'closed', why: CLOSED, ...since, ...(endedAt === undefined ? {} : { closedAt: endedAt }) };
     return ended === 'stopped' || ended === 'unknown' ? { code: 'unknown-stop', why: UNKNOWN, ...since } : undefined;
   }
   const { actor } = last;

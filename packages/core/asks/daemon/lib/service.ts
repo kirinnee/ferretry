@@ -350,6 +350,11 @@ export class AsksService {
     await this.#search.settled();
   }
 
+  /** The answers of a raiser's question that take the owner's words along ({@link AskSourceV2.wordsWith}). */
+  wordsWith(raiser: string, raiseKey: string): readonly string[] {
+    return this.#sources.get(raiser)?.wordsWith?.(raiseKey) ?? [];
+  }
+
   /** One caller's view of the machine: the id of the plugin (or transport) the kernel handed the port to. */
   view(caller: string): AsksApiV2 {
     const api: AsksApiV2 = {

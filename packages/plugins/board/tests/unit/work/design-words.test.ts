@@ -124,6 +124,11 @@ describe('the line its ferret gets', () => {
   ] as const)('%p', (over, words) => {
     expect(told(over as Partial<DesignTold>)).toContain(words);
   });
+  test('what the owner wrote with the yes stands whole at its end, after the rule that the yes is to what was shown', () => {
+    expect(told({ note: 'Embedded.\nNot live.' })).toEndWith(
+      'The yes is to version 3 as they saw it, so where their words ask for more than it holds, write a new version and ask again before you do that part.\n> Embedded.\n> Not live.',
+    );
+  });
 });
 
 describe('the rules', () => {
