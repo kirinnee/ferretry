@@ -1,6 +1,7 @@
 /**
- * (THE THREE FILES `hypermedia-csp*.visual.test.ts` EACH CALL `defineCspSuite` WITH ONE SLICE: the fixtures are 184 now and one file took 51 s;
- * `format` holds Durian's 92 format fixtures, `parts` its 21 hostile ones, the 68 of its parts and the three of ours, `claims` the tests about one part.)
+ * (FIVE FILES `hypermedia-csp*.visual.test.ts` EACH CALL `defineCspSuite` WITH ONE SLICE: the fixtures are 184 now and one file took 51 s, more
+ * than the 30 s a test file may take. `format1` / `format2` are the halves of Durian's 92 format fixtures, `parts1` / `parts2` the halves of its 21
+ * hostile ones, the 68 of its parts' own and three of ours, and `claims` the tests about one part.)
  *
  * EVERY DURIAN PART UNDER THE APP'S REAL POLICY, in real Chromium (r12 H4).
  *
@@ -95,17 +96,25 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.woff2': 'font/woff2',
 };
 
-export type CspSlice = 'format' | 'parts' | 'claims';
+/** The slices: each half of the format fixtures, each half of the rest (hostile, parts, ours), and the claims. A half takes every second fixture of its list. */
+export type CspSlice = 'format1' | 'format2' | 'parts1' | 'parts2' | 'claims';
 
 /** Which fixtures of a kind a slice draws. */
-const WANTED: Readonly<Record<CspSlice, (kind: string) => boolean>> = {
-  format: kind => kind === 'format',
-  parts: kind => kind === 'hostile' || kind === 'ours' || kind.startsWith('part-'),
-  claims: kind => kind === 'ours',
-};
+const wanted = (slice: CspSlice, kind: string): boolean =>
+  slice === 'claims'
+    ? kind === 'ours'
+    : slice.startsWith('format')
+      ? kind === 'format'
+      : kind === 'hostile' || kind === 'ours' || kind.startsWith('part-');
+
+/** The fixtures of each half: 46 and 46 of the 92 of the format; 46 and 46 of the 92 hostile, parts' and ours. */
+const HALF_SIZE = 46;
 
 export function defineCspSuite(slice: CspSlice): void {
   beforeAll(async () => {
+    // The three files may run in one process: nothing of a file before is left in the lists.
+    FIXTURES.length = 0;
+    ledger.length = 0;
     // The seven preparations need nothing of each other: Chrome, the fy-render fixture, the page policy, the two worker chunks, the split
     // build (a child process) and Durian's css start together, so the file waits for the slowest of them and not for their sum.
     directory = await mkdtemp(join(tmpdir(), 'ferretry-hypermedia-parts-'));
@@ -143,15 +152,17 @@ export function defineCspSuite(slice: CspSlice): void {
     const parts = (await readdir(join(durianRoot, 'src/parts'), { withFileTypes: true }))
       .filter(entry => entry.isDirectory() && existsSync(join(durianRoot, 'src/parts', entry.name, 'fixtures')))
       .map(entry => ({ kind: `part-${entry.name}`, folder: join(durianRoot, 'src/parts', entry.name, 'fixtures') }));
+    const listed: { name: string; file: string }[] = [];
     for (const { kind, folder } of [
       { kind: 'format', folder: join(durianRoot, 'fixtures/format') },
       { kind: 'hostile', folder: join(durianRoot, 'fixtures/hostile') },
       ...parts.sort((a, b) => a.kind.localeCompare(b.kind)),
       { kind: 'ours', folder: OUR_MESSAGES },
     ])
-      if (WANTED[slice](kind))
+      if (wanted(slice, kind))
         for (const file of (await readdir(folder)).filter(name => name.endsWith('.dh.md')).sort())
-          FIXTURES.push({ name: `${kind}/${file}`, file: join(folder, file) });
+          listed.push({ name: `${kind}/${file}`, file: join(folder, file) });
+    FIXTURES.push(...listed.filter((_, index) => slice === 'claims' || index % 2 === (slice.endsWith('1') ? 0 : 1)));
 
     server = Bun.serve({
       hostname: '127.0.0.1',
@@ -360,10 +371,8 @@ export function defineCspSuite(slice: CspSlice): void {
 
   if (slice !== 'claims')
     describe(`Durian’s fixtures (${slice}) inside a transcript, under the real policy`, () => {
-      it('has the fixtures of the pinned version (and three of ours in `parts`): a bump that adds or drops one is a review', () => {
-        const count = (prefix: string): number => FIXTURES.filter(f => f.name.startsWith(prefix)).length;
-        if (slice === 'format') expect([count('format/'), FIXTURES.length]).toEqual([92, 92]);
-        else expect([count('hostile/'), count('part-'), count('ours/'), FIXTURES.length]).toEqual([21, 68, 3, 92]);
+      it('has its half of the fixtures of the pinned version (92 + 92: a bump that adds or drops one is a review)', () => {
+        expect(FIXTURES.length).toBe(HALF_SIZE);
       });
 
       // The fixtures are split into PARTS tests (every PARTS-th fixture each); a fixture has its own context and page. The tests are

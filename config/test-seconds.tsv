@@ -7403,8 +7403,10 @@ int	2.8	packages/plugins/conversation/tests/integration/app/fy-render-fragment.s
 int	1.7	packages/plugins/conversation/tests/integration/app/fy-render-frame.visual.test.ts
 int	4.5	packages/plugins/conversation/tests/integration/app/fy-render-html.security.test.ts
 int	7.5	packages/plugins/conversation/tests/integration/app/fy-render-sandbox.security.test.ts
-int	13.0	packages/plugins/conversation/tests/integration/app/hypermedia-csp-format.visual.test.ts
-int	13.0	packages/plugins/conversation/tests/integration/app/hypermedia-csp-parts.visual.test.ts
+int	9.0	packages/plugins/conversation/tests/integration/app/hypermedia-csp-format-1.visual.test.ts
+int	9.0	packages/plugins/conversation/tests/integration/app/hypermedia-csp-format-2.visual.test.ts
+int	9.0	packages/plugins/conversation/tests/integration/app/hypermedia-csp-parts-1.visual.test.ts
+int	9.0	packages/plugins/conversation/tests/integration/app/hypermedia-csp-parts-2.visual.test.ts
 int	12.0	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
 int	6.3	packages/plugins/conversation/tests/integration/app/hypermedia-fy-render.visual.test.ts
 int	1.5	packages/plugins/conversation/tests/integration/app/image-viewer.visual.test.ts
