@@ -16,16 +16,13 @@ import type { RuntimesClient } from './client.ts';
 import { alreadySaid, noSuchFile, readConfigFile, writeConfigFile } from './config-files.ts';
 
 /** `off`: the Ferretry agents are switched off here. `broken`: the file cannot be read as a choice. */
-export type FerretryAskView =
-  | 'off'
-  | 'broken'
-  | { readonly asks: FerretryAsks /** The file on disk waits for the owner. */; readonly held: boolean };
+export type FerretryAskView = 'off' | 'broken' | { readonly asks: FerretryAsks };
 
 export async function readFerretryAsks(client: RuntimesClient): Promise<FerretryAskView> {
   try {
     const file = await readConfigFile(client, FERRETRY_ASK_FILE);
     const asks = ferretryAsksOf(file.text);
-    return asks === null ? 'broken' : { asks, held: file.state === 'pending' };
+    return asks === null ? 'broken' : { asks };
   } catch (error) {
     if (noSuchFile(error)) return 'off';
     throw error;

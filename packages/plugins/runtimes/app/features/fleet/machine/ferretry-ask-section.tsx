@@ -4,7 +4,8 @@
  * next question, so a running ferret follows without a restart.
  */
 
-import { Segmented, SettingRow } from '@ferretry/app';
+import { daemonOfClient, Segmented, SettingRow } from '@ferretry/app';
+import { WaitsForYourOk } from '@ferretry/app/ui';
 import { useCallback, useEffect, useState } from 'react';
 import {
   FERRETRY_AGENTS,
@@ -18,14 +19,12 @@ import { useConfigFileChanges } from '../../../hooks/use-config-file-changes.ts'
 import type { LiveRuntimesClient } from '../../../lib/client.ts';
 import { reasonOf } from '../../../lib/config-files.ts';
 import { type FerretryAskView, readFerretryAsks, saveFerretryAsk } from '../../../lib/ferretry-ask-file.ts';
-import { cn } from '../../../ui.ts';
 import { Block, FleetGroup } from '../shell/fleet-group.tsx';
 import {
   FERRETRY_AGENT_NAMES,
   FERRETRY_ASK_EXPLANATION,
   FERRETRY_ASK_HINT,
   FERRETRY_ASK_WORDS,
-  HELD_CHANGE_SENTENCE,
 } from './agents-words.ts';
 
 const BROKEN = `${FERRETRY_ASK_FILE} has a problem; fix it in the Files panel first.`;
@@ -57,11 +56,7 @@ export function FerretryAskSection({ client }: { readonly client: LiveRuntimesCl
       result => {
         setBusy(false);
         if (result === 'broken') return setRefusal(BROKEN);
-        setView(now =>
-          now === null || typeof now === 'string'
-            ? now
-            : { asks: { ...now.asks, [agent]: way }, held: result === 'held' },
-        );
+        setView(now => (now === null || typeof now === 'string' ? now : { asks: { ...now.asks, [agent]: way } }));
       },
       (failure: unknown) => {
         setBusy(false);
@@ -72,7 +67,6 @@ export function FerretryAskSection({ client }: { readonly client: LiveRuntimesCl
 
   if (view === null || view === 'off') return null;
   const problem = view === 'broken' ? BROKEN : refusal;
-  const held = view !== 'broken' && view.held;
   return (
     <FleetGroup label="Ferretry Free and Ferretry Strict" name="ferretry-permissions">
       {view === 'broken'
@@ -97,18 +91,15 @@ export function FerretryAskSection({ client }: { readonly client: LiveRuntimesCl
           ))}
       <Block>
         {problem === null ? (
-          <p
-            {...(held ? { role: 'status' } : {})}
-            className={cn('m-0 text-meta leading-base', held ? 'text-warn' : 'text-muted')}
-            data-ferretry-ask-note={held ? 'held' : ''}
-          >
-            {held ? HELD_CHANGE_SENTENCE : FERRETRY_ASK_HINT}
+          <p className="m-0 text-meta leading-base text-muted" data-ferretry-ask-note="">
+            {FERRETRY_ASK_HINT}
           </p>
         ) : (
           <p role="alert" className="m-0 text-meta leading-base text-err" data-ferretry-ask-note="problem">
             {problem}
           </p>
         )}
+        <WaitsForYourOk daemon={daemonOfClient(client)} file={FERRETRY_ASK_FILE} onAnswered={() => void read()} />
       </Block>
     </FleetGroup>
   );
