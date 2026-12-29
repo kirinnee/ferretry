@@ -150,7 +150,7 @@ describe('one wish on one clock', () => {
       lane: 'spec',
       work: { kind: 'make', stage: 'spec' },
       assignee: REVIEWER,
-      parent: { machineId: 'box', projectId: '00000000-0000-4000-8000-000000000001', id: 'F1' },
+      parent: { machineId: 'box', id: 'F1' },
       createdAt: at(1),
       history: story([
         { h: 1, type: 'created', laneId: 'new' },

@@ -179,7 +179,7 @@ export class WishReader {
     whole: Range,
   ): Promise<{ readonly holds: readonly Hold[]; readonly cut: boolean }> {
     const known = new Set(family.map(({ id }) => id));
-    const read = await this.deps.board.tasksOf?.(ferrets as readonly FerretId[]);
+    const read = await this.deps.board.tasksOf?.(ferrets as unknown as readonly FerretId[]);
     const rest = (read?.tasks ?? []).filter(({ id }) => !known.has(id));
     return { holds: this.#holds(rest, whole), cut: read?.cut === true };
   }
@@ -218,7 +218,7 @@ export class WishReader {
     }
     const free = helpers.filter(({ task }) => task === undefined).map(({ id }) => id);
     const theirs =
-      free.length === 0 ? [] : ((await this.deps.board.tasksOf?.(free as readonly FerretId[]))?.tasks ?? []);
+      free.length === 0 ? [] : ((await this.deps.board.tasksOf?.(free as unknown as readonly FerretId[]))?.tasks ?? []);
     const known = new Set<string>(family.map(({ id }) => id));
     const elsewhere = new Set(
       theirs

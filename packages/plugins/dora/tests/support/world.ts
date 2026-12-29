@@ -2,7 +2,7 @@
 import type { AskRow } from '@ferretry/core-asks/contract/v2';
 import type { FerretSummary } from '@ferretry/core-ferrets/contract';
 import { ferretSummary } from '@ferretry/core-ferrets/contract/testing';
-import { CardViewSchema, type CardView, type TaskId } from '@ferretry/plugin-board/contract';
+import { CardViewSchema, type TaskView, type TaskId } from '@ferretry/plugin-board/contract';
 import type { HelperRow, TimeBetween, TimeBetweenRequest } from '@ferretry/plugin-usage/contract';
 import { WishReader } from '../../daemon/lib/wish.ts';
 
@@ -40,8 +40,10 @@ export const moved = (
   ...extra,
 });
 
-export const task = (id: string, extra: Record<string, unknown> = {}): CardView =>
-  CardViewSchema.parse({
+/** `facts` is the store's own field: a page of the board does not carry it. */
+export const task = (id: string, { facts, ...extra }: Record<string, unknown> = {}): TaskView => ({
+  ...(facts === undefined ? {} : { facts }),
+  ...CardViewSchema.parse({
     format: 1,
     id,
     machineId: 'box',
@@ -86,10 +88,11 @@ export const task = (id: string, extra: Record<string, unknown> = {}): CardView 
     shippedIn: null,
     askedBy: 'person',
     ...extra,
-  });
+  }),
+});
 
 /** Asked at 0, given to the builder at 1, built at 5, done at 8. */
-export const builtTask = (id: string, extra: Record<string, unknown> = {}): CardView =>
+export const builtTask = (id: string, extra: Record<string, unknown> = {}): TaskView =>
   task(id, {
     laneId: 'done',
     lane: 'done',
@@ -126,7 +129,7 @@ export interface Did {
 }
 
 export interface World {
-  readonly tasks: readonly CardView[];
+  readonly tasks: readonly TaskView[];
   /** The ones below the first task; the rest are other tasks. */
   readonly below?: readonly string[];
   readonly ferrets?: readonly FerretSummary[];
@@ -161,7 +164,7 @@ export const reader = (world: World): { readonly wishes: WishReader; readonly as
     },
     ferrets: { get: async id => (world.ferrets ?? []).find(each => each.id === id) },
     asks: {
-      find: async ({ in: scope }) => ({
+      find: async ({ in: scope }: { readonly in: string }) => ({
         rows: (world.asks ?? []).flatMap(({ row }) =>
           scope === `ferret:${row.from ?? ''}` || (row.about.kind === 'task' && scope === `task:${row.about.ref}`)
             ? [row]
@@ -170,7 +173,7 @@ export const reader = (world: World): { readonly wishes: WishReader; readonly as
         next: null,
         counts: {},
       }),
-      show: async id => (world.asks ?? []).find(({ row }) => row.id === id)?.full,
+      show: async (id: string) => (world.asks ?? []).find(({ row }) => row.id === id)?.full,
       readAgenda: async (id: string) => (world.asks ?? []).find(({ row }) => row.id === id)?.agenda,
     } as never,
     usage: () =>

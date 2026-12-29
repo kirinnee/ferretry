@@ -1,6 +1,6 @@
 import { ApiError } from '@ferretry/kernel/contract';
 import { implementDaemon, serveEndpoints } from '@ferretry/kernel/manifest';
-import { TaskIdSchema } from '@ferretry/plugin-board/contract';
+import { CardIdSchema } from '@ferretry/plugin-board/contract';
 import { DoraEndpoints } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { WishReader } from './lib/wish.ts';
@@ -18,7 +18,7 @@ export default implementDaemon(manifest, {
     return {
       routes: serveEndpoints(DoraEndpoints, {
         wish: async ({ params }) => {
-          const id = TaskIdSchema.safeParse(params.taskId);
+          const id = CardIdSchema.safeParse(params.taskId);
           if (!id.success) throw new ApiError(400, 'a task id is needed, such as F12', 'invalid_task_id');
           return await wishes.read(id.data);
         },

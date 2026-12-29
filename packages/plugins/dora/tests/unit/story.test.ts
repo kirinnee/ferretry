@@ -123,7 +123,7 @@ describe('what the task itself waited for', () => {
   });
 
   test('another task: until it was freed, until it was taken off, or still', () => {
-    const on = (id: string) => ({ machineId: 'box', projectId: '00000000-0000-4000-8000-000000000001', id });
+    const on = (id: string) => ({ machineId: 'box', id });
     const history = story([
       { h: 0, type: 'created', laneId: 'new' },
       { h: 1, type: 'depended', task: on('F2'), until: 'done' },

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { ShellContext } from '@ferretry/app';
-import { ensureDom, interact, mount, type Mounted, WithViewPlace } from '@ferretry/app/testing';
+import { ensureDom, interact, mount, type Mounted, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import { forgetFoldStores, revealFold } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { AskRowSchema } from '@ferretry/core-asks/contract/v2';

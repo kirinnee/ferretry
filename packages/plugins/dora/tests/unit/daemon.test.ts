@@ -60,5 +60,5 @@ test('it is on by itself, needs no Usage to stand, stores nothing and runs nothi
   expect(Object.keys(manifest.needs)).toEqual(['board', 'ferrets', 'asks']);
   expect(Object.keys(manifest.uses)).toEqual(['usage']);
   expect(manifest.actions.routes.map(({ key }) => key)).toEqual(['GET /v1/dora/tasks/:taskId']);
-  expect(manifest.actions.jobs).toEqual([]);
+  expect(Object.keys(manifest.actions)).toEqual(['routes']);
 });
