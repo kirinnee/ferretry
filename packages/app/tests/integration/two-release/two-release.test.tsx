@@ -177,9 +177,10 @@ async function refusal(promise: Promise<unknown>): Promise<DaemonCallError> {
 
 /** The sentences a blocked package shows (`sentences.ts`), per release direction. */
 const OLDER_LINES = {
-  alpha: 'Alpha is closed until this computer is updated: see Update at the top of its pages.',
-  beta: 'Beta needs Alpha, which is closed until this computer is updated: see Update at the top of its pages.',
-  gamma: 'Gamma needs Alpha, which is closed until this computer is updated: see Update at the top of its pages.',
+  alpha: 'Alpha is closed until this computer is updated: see Update at the top of its pages, once it is unlocked.',
+  beta: 'Beta needs Alpha, which is closed until this computer is updated: see Update at the top of its pages, once it is unlocked.',
+  gamma:
+    'Gamma needs Alpha, which is closed until this computer is updated: see Update at the top of its pages, once it is unlocked.',
 };
 const NEWER_LINES = {
   alpha: 'Reload the app to use Alpha.',

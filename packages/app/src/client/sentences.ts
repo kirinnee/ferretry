@@ -107,7 +107,7 @@ export const DEVICE_NOT_ACCEPTED_SENTENCE =
   'This machine no longer accepts this browser — it was removed, or went unused for too long. Pair it again to keep using it.';
 
 /** Where the way out is: every page of a computer with a closed part has it (`shell/behind-bar.tsx`), and this is said on pages of other computers too. */
-const UPDATE_AT_THE_TOP = 'see Update at the top of its pages.';
+const UPDATE_AT_THE_TOP = 'see Update at the top of its pages, once it is unlocked.';
 
 /** The one line for a blocked package, or `undefined` when it is allowed. */
 export function blockedLine(
