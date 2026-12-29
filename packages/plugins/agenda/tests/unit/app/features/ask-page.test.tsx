@@ -181,6 +181,69 @@ describe('reading an ask', () => {
     expect(root.querySelector('.fy-ask-page__meta')?.textContent).toBe(`snoozed until ${pacificMoment(until)}`);
   });
 
+  describe('one that sleeps can be brought back on its page, as from the menu of its row', () => {
+    const sleeping = (over: Record<string, unknown> = {}) => {
+      const world = askWorld();
+      world.daemon.asks.A1 = full(1, {
+        from: undefined,
+        waiting: 'snoozed',
+        snoozedUntil: '2026-12-09T23:42:00.000Z',
+        ...over,
+      } as never);
+      return tableOf(world);
+    };
+    const reads = (table: ReturnType<typeof tableOf>) =>
+      table.world.daemon.asked.filter(each => each.route === 'GET /v1/agenda/asks/:ask').length;
+
+    it('sends it once and reads the item again', async () => {
+      const table = sleeping();
+      const root = await open(table);
+      const before = reads(table);
+      await click(root, '[data-ask-bring-back]');
+      await spin();
+      expect(posts(table).map(each => each.body)).toEqual([{ action: 'unsnooze', id: 'A1' }]);
+      expect(reads(table)).toBeGreaterThan(before);
+    });
+
+    it('sends an item of the agenda by the machine’s own road', async () => {
+      const table = sleeping({ type: 'agenda', from: 'ferret-1' });
+      const root = await open(table);
+      await click(root, '[data-ask-bring-back]');
+      await spin();
+      expect(posts(table).map(each => each.route)).toEqual(['POST /v1/machine/agenda']);
+    });
+
+    it('takes a Request back by its own door', async () => {
+      const table = sleeping({ type: 'permission', raiser: 'accounts', request: 'own' });
+      table.world.daemon.routes = { 'POST /v1/requests/:id/later': () => ({}) };
+      const root = await open(table);
+      await click(root, '[data-ask-bring-back]');
+      await spin();
+      expect(posts(table).map(each => [each.route, each.body])).toEqual([
+        ['POST /v1/requests/:id/later', { until: null }],
+      ]);
+    });
+
+    it('says why when the machine refuses, and when nobody knows whether it arrived', async () => {
+      const table = sleeping();
+      const root = await open(table);
+      table.world.daemon.answer = { status: 403, code: 'forbidden', message: 'This device may not answer.' };
+      await click(root, '[data-ask-bring-back]');
+      await spin();
+      expect(root.querySelector('[data-ask-sleeps]')?.textContent).toContain('This device may not answer.');
+      table.world.daemon.answer = { status: 409, code: 'outcome_unknown', message: 'maybe' };
+      await click(root, '[data-ask-bring-back]');
+      await spin();
+      expect(root.querySelector('[data-ask-sleeps]')?.textContent).toContain('Not sure this arrived.');
+    });
+
+    it('has no such button where the row has none: a card its own plugin answers', async () => {
+      const root = await open(sleeping({ type: 'permission', raiser: 'accounts' }));
+      expect(root.querySelector('[data-ask-sleeps]')?.textContent).toContain('snoozed until');
+      expect(root.querySelector('[data-ask-bring-back]')).toBeNull();
+    });
+  });
+
   it('draws a closed ask with its state and nothing to answer', async () => {
     const world = askWorld();
     world.daemon.asks.A1 = full(1, { state: 'answered' });

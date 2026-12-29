@@ -76,7 +76,6 @@ import {
   isMachineAsk,
   notNeededBody,
 } from '../../lib/ask-answer.ts';
-import { pacificMoment } from '../../lib/ask-time.ts';
 import { openNumberFacts } from '../../lib/number-facts.ts';
 import { answerEnd, answerTone, askReference, saysHeavy, topicReference } from '@ferretry/core-asks/contract/v2';
 import { isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
@@ -177,6 +176,7 @@ import { answeredByLead, answeredLead } from './answered-by.ts';
 import { YourAnswer } from './your-answer.tsx';
 import { PlanNewer, PlanUnseen } from './plan-newer.tsx';
 import { UnsentWords } from './unsent-words.tsx';
+import { AskSleeps } from './ask-sleeps.tsx';
 import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
 import { AskForm } from './ask-form.tsx';
 import type { FormReply } from '../../lib/form-values.ts';
@@ -1977,7 +1977,13 @@ export function AskPage({
             </p>
           ) : null}
           {open && later === null && subject.waiting === 'snoozed' && subject.snoozedUntil !== undefined ? (
-            <p className="fy-ask-page__meta">snoozed until {pacificMoment(subject.snoozedUntil)}</p>
+            <AskSleeps
+              disabled={!sendable}
+              item={subject}
+              onBack={readAgain}
+              runtime={runtime}
+              until={subject.snoozedUntil}
+            />
           ) : null}
         </div>
         <AskReferences ferret={subject.from} runtime={runtime}>
