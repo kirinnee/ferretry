@@ -2625,7 +2625,7 @@ All end in the same drive; **the ferret never decides that a page is a sign-in**
    is closed to you until it ends. The run's end is the recovery's answer: `worked` is `answered` (the page is read again and ends as
    today on the observer's fresh proof, which the Vault's signed-in report gives); every other end (Stop, the time, the ferret, a page
    that moved) is `refused` and ends the recovery. A run that ended before any value was typed is not offered again on the same
-   document. Not opened (a refusal, no Vault, a script ran, a secure ferret, another profile): the card is raised exactly as before, and
+   document. Not opened (a refusal, no Vault, a script ran, a secure ferret, another profile): the request is raised exactly as before, and
    there are never two requests. Use automatically, Never, the passkey or off strength, a provider leg and a live grant stay as they were.
 
 While a run holds a tab, a ferret's call on it is refused at once with "The owner is signing in on this tab (…); it is closed to you until
