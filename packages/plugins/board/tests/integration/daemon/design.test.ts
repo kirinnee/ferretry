@@ -165,13 +165,21 @@ describe('a design over the wire', () => {
     expect(item(world, id, 1).id).toBe(ask.id);
   });
 
-  test('a dropped task takes its question back; the owner brings the task back and is asked anew, and that yes counts', async () => {
+  test('a dropped task takes its question back; its ferret brings the task back, the owner is asked anew, and that yes counts', async () => {
     const world = await boot({ through });
     const id = await inDiscovery(world);
     await hand(world, id, { start: START });
     const first = item(world, id, 1);
+    await world.host.request('PUT', '/v1/board/projects/unfiled/switch', { body: { on: true }, ...owner });
+    await world.store.write(id as never, async current => ({
+      task: { ...(current as object), owner: 'f1' } as never,
+      result: undefined,
+    }));
     const act = async (path: string, body: object) => {
-      const answer = await world.host.request('POST', `/v1/board/tasks/${id}${path}`, { body, ...owner });
+      const answer = await world.host.request('POST', `/v1/board/tasks/${id}${path}`, {
+        body,
+        headers: as('ferret:f1'),
+      });
       expect(answer.status === 200 ? 'ok' : answer.body).toBe('ok');
     };
     const asked = () => world.openAsks().filter(ask => ask.raiseKey?.startsWith(`board.design:${id}:`) === true);

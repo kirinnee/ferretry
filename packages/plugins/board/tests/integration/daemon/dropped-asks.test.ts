@@ -75,18 +75,38 @@ describe('a task dropped while its plan waits for the yes', () => {
     expect(w.asked(stays)).toEqual([OPEN]);
   });
 
-  test.each(['owner', `ferret:${LEAD}`])(
-    'back at its plan, by %s who dropped it: the owner is asked again, once',
-    async who => {
-      const w = await world();
-      const id = await w.waiting();
-      await w.drop(id, who);
+  test('its ferret, which dropped it, brings it back to its plan: the owner is asked again, once', async () => {
+    const w = await world();
+    const id = await w.waiting();
+    await w.drop(id, `ferret:${LEAD}`);
 
-      await w.post(`/v1/board/tasks/${id}/stage`, { stage: 'spec', reason: 'the owner wants it after all' }, who);
+    await w.post(
+      `/v1/board/tasks/${id}/stage`,
+      { stage: 'spec', reason: 'the owner wants it after all' },
+      `ferret:${LEAD}`,
+    );
 
-      expect(w.asked(id).map(each => each.state)).toEqual(['dismissed', 'open']);
-    },
-  );
+    expect(w.asked(id).map(each => each.state)).toEqual(['dismissed', 'open']);
+  });
+
+  test.each([
+    ['owner', 'owner'],
+    ['owner', `ferret:${LEAD}`],
+    [`ferret:${LEAD}`, 'owner'],
+  ])('dropped by %s, no route brings it back for %s, so nothing is left unasked', async (dropper, who) => {
+    const w = await world();
+    const id = await w.waiting();
+    await w.drop(id, dropper);
+
+    const answer = await w.host.request('POST', `/v1/board/tasks/${id}/stage`, {
+      body: { stage: 'spec', reason: 'after all' },
+      headers: as(who),
+    });
+
+    expect(answer.status).toBe(400);
+    expect((await w.store.get(id as never))?.work?.stage).toBe('dropped');
+    expect(w.asked(id)).toEqual([GONE]);
+  });
 
   test('a question that outlived its task goes after the next start, and one of a task that stands is left', async () => {
     const w = await world();

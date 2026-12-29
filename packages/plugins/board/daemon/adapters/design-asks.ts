@@ -18,7 +18,8 @@ const AFTER = ':after-';
 const TITLE_TASK = 30;
 
 /** The owner's yes to one version of a design, as ONE agenda item for each version (raise key `board.design:<task>:v<version>`), like a spec's.
- * One that was closed while the version still waits (its task was dropped, and is back) gets a new item in its place: a raise key is used once.
+ * One that a drop of its task took back (`superseded`, `DroppedAsks`) gets a new item in its place when the task is back: a raise key is used once.
+ * After any other end the same version is not asked about again, so a command sent twice asks nothing.
  */
 export class AsksDesignAsks implements DesignAsks {
   constructor(private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision'>) {}
@@ -28,6 +29,7 @@ export class AsksDesignAsks implements DesignAsks {
     const rows = await this.rows(item.task.id, item.version, ['open', 'answered', 'dismissed', 'archived']);
     if (rows.some(row => row.state === 'open')) return;
     const last = rows.toSorted((one, other) => Number(other.id.slice(1)) - Number(one.id.slice(1)))[0];
+    if (last !== undefined && (await this.asks.show(last.id))?.closeReason !== 'superseded') return;
     const entry = designEntry(item.task.id, item.version);
     const key = boardKeyOf(last === undefined ? entry : `${entry}${AFTER}${last.id}`);
     const { premise, context, whereWeAre, tabs } = designItemWords(item);
