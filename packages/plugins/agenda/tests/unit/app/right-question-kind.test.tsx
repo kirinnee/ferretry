@@ -905,14 +905,14 @@ describe('a device whose access is limited', () => {
       ['A4', true],
     ]);
     const command = cards.find(card => card.ask === 'A4');
-    mounted = await mount(command?.render({ onDone: never, onRefresh: never }));
+    mounted = await mount(<>{command?.render({ onDone: never, onRefresh: never })}</>);
     const said = mounted.container.textContent ?? '';
     expect(said).toContain('In acme/web, as @made-up.');
     expect(said).toContain(NOT_HERE_WORDS);
     expect(mounted.container.querySelector('button')).toBeNull();
     await mounted.unmount();
     // A merge: no box of Pull requests with a Merge of its own either, and its words stand.
-    mounted = await mount(cards.find(card => card.ask === 'A3')?.render({ onDone: never, onRefresh: never }));
+    mounted = await mount(<>{cards.find(card => card.ask === 'A3')?.render({ onDone: never, onRefresh: never })}</>);
     expect(mounted.container.textContent).toContain('Merge pull request 12 into main.');
     expect(mounted.container.querySelector('button, [data-right-question-merge]')).toBeNull();
   });
@@ -921,7 +921,7 @@ describe('a device whose access is limited', () => {
     for (const authority of [{ kind: 'open' }, { kind: 'locked' }]) {
       const cards = await listed(authority);
       expect(cards.map(card => card.notHere)).toEqual([undefined, undefined]);
-      mounted = await mount(cards.find(card => card.ask === 'A4')?.render({ onDone: never, onRefresh: never }));
+      mounted = await mount(<>{cards.find(card => card.ask === 'A4')?.render({ onDone: never, onRefresh: never })}</>);
       expect(mounted.container.querySelectorAll('[data-right-question-answer]')).toHaveLength(3);
       expect(mounted.container.textContent).not.toContain(NOT_HERE_WORDS);
       await mounted.unmount();
