@@ -147,7 +147,7 @@ export async function keepForNext(
 }
 
 /** A slash or shell command is read by the harness itself: words under it would break it, so what waits goes on waiting. */
-const carriesNotes = (words: string): boolean => !/^\s*[/!]/u.test(words);
+export const carriesNotes = (words: string): boolean => !/^\s*[/!]/u.test(words);
 
 /**
  * The lead the passive route may write to, read again INSIDE Ferrets' lifecycle lock: a stop or a mode change while the
