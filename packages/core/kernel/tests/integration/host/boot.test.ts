@@ -570,12 +570,18 @@ describe('config/plugins.yaml (§3.6)', () => {
     expect(PluginsConfig.loosens({ plugins: { voice: 'off' } }, { plugins: { voice: 'on' } })).toEqual([
       'turns voice on',
     ]);
-    expect(PluginsConfig.loosens({ plugins: { voice: 'off' } }, { plugins: {} })).toEqual([
-      'turns voice on (its off line was removed)',
-    ]);
+    expect(PluginsConfig.loosens({ plugins: { voice: 'off' } }, { plugins: {} })).toEqual(['turns voice on']);
     expect(PluginsConfig.loosens({ plugins: {} }, { plugins: { voice: 'off' } })).toEqual([]);
     // Loops come on by their own line alone, and that line waits for the owner; a line of the watches moves nothing where they are on.
     const place = { names: () => [], startsOff: (id: string) => id === 'rounds' };
+    // The name a person reads, where the machine knows one; the id stays for a plugin nobody knows.
+    const named = { ...place, titleOf: (id: string) => (id === 'pulls' ? 'PRs & CI' : undefined) };
+    const both = { plugins: { pulls: 'off' as const, odd: 'off' as const } };
+    expect(PluginsConfig.loosens(both, { plugins: { pulls: 'on', odd: 'on' } }, named)).toEqual([
+      'turns PRs & CI on',
+      'turns odd on',
+    ]);
+    expect(PluginsConfig.loosens(both, { plugins: {} }, named)).toEqual(['turns PRs & CI on', 'turns odd on']);
     const before = { work: 'on' as const, plugins: {} };
     expect(PluginsConfig.loosens(before, { work: 'on', plugins: { rounds: 'on' } }, place)).toEqual(['turns Loops on']);
     expect(PluginsConfig.loosens(before, { work: 'on', plugins: { loops: 'on' } }, place)).toEqual([]);

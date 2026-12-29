@@ -13,7 +13,7 @@ interface Sent {
 }
 
 const WRITE = { id: 'L1', slug: 'rounds', outcome: 'applied', sentences: [] };
-const HELD = { id: 'L1', slug: 'rounds', outcome: 'held', sentences: ['brief changed'] };
+const HELD = { id: 'L1', slug: 'rounds', outcome: 'held', sentences: ['what the ferret is told to do changes'] };
 
 function rig(answer: unknown = WRITE) {
   const sent: Sent[] = [];
