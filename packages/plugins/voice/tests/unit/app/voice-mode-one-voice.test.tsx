@@ -138,14 +138,18 @@ const until = async (condition: () => boolean, what: string): Promise<void> => {
 
 const said = (r: ReturnType<typeof rig>) => r.store.get('ferret-1').status;
 
-async function begin(r: ReturnType<typeof rig>, settings = new LiveVoiceSettingsStore(null)): Promise<void> {
+async function begin(
+  r: ReturnType<typeof rig>,
+  settings = new LiveVoiceSettingsStore(null),
+  createPlayer: () => ReplyPlayer = () => r.player,
+): Promise<void> {
   mounted = await mount(
     <LiveVoiceSettingsProvider store={settings}>
       <ReadAloudProvider controller={r.reader}>
         <VoiceModeSlot
           client={r.client as never}
           createMic={() => mic}
-          createPlayer={() => r.player}
+          createPlayer={createPlayer}
           deviceSpeaker={() => r.device}
           fallback={<textarea data-composer="" />}
           ferretId="ferret-1"
@@ -455,9 +459,12 @@ describe('the call decides before its first sound', () => {
     expect(r.lineFrames()).toEqual([]);
   });
 
-  test('a load that does not end is not waited for longer than the limit; a voice that comes later changes nothing', async () => {
+  test('a load that does not end is not waited for longer than the limit; a voice that comes later changes nothing in this call, and has the next', async () => {
     const r = rig({ first: { reply: 'loading' } });
-    await begin(r);
+    noteClientDaemon(r.client, 'machine-1');
+    const settings = new LiveVoiceSettingsStore(null);
+    const before = settings.get();
+    await begin(r, settings);
     expect(say(r, 'One.')).toBe(true);
     await wait(LOAD_LIMIT_MS - 200);
     expect(r.deviceSaid).toEqual([]);
@@ -467,7 +474,18 @@ describe('the call decides before its first sound', () => {
     await r.deviceDone();
     expect(say(r, 'Two.')).toBe(true);
     expect(r.lineFrames()).toEqual([]);
-    expect(note()?.textContent).toContain("desk's voice did not start.");
+    expect(note()?.textContent).toContain("desk's voice took too long to start.");
+    expect(mounted?.container.querySelector('[data-voice-mode-anyway]')).toBeNull();
+    // Nothing is kept against the computer: the next call asks for its voice as ever, and has it.
+    expect(settings.get()).toEqual(before);
+    await mounted?.unmount();
+    const again = rig();
+    noteClientDaemon(again.client, 'machine-1');
+    await begin(again, settings);
+    expect(again.starts().map(start => start.reply)).toEqual(['machine']);
+    expect(say(again, 'Three.')).toBe(true);
+    expect(machineSaid(again)).toEqual(['Three.']);
+    expect(note()).toBeNull();
   }, 30_000);
 
   test('a computer that is being measured again never keeps a line waiting', async () => {
@@ -535,6 +553,30 @@ describe('the call decides before its first sound', () => {
     expect(broke.deviceSaid).toEqual([]);
     expect(note()).toBeNull();
     expect(said(broke).sentence).toContain("This device can no longer play desk's voice.");
+  });
+
+  test('a device with no player at all: a whole reply too is read only by a voice that keeps the text here, and the page says so', async () => {
+    const silent = (): ReplyPlayer => {
+      throw new Error('no sound output');
+    };
+    for (const voices of [[AWAY, OWN], [AWAY]]) {
+      const r = rig({ voices: () => voices });
+      await begin(r, undefined, silent);
+      await until(() => note() !== null, 'the line');
+      // The person once picked the voice that sends the text away, for Read aloud.
+      await interact(() => r.reader.read('k', REPLY, { voiceId: AWAY.id }));
+      const own = voices.includes(OWN);
+      expect(r.deviceSaid.map(each => each.voice?.id)).toEqual(own ? [OWN.id] : []);
+      expect(note()?.textContent).toContain(
+        own ? "This device's own voice reads this call." : 'the replies stay text.',
+      );
+      expect(r.starts().map(start => start.reply)).toEqual([undefined]);
+      await mounted?.unmount();
+      mounted = null;
+      // The call is over: what was picked for Read aloud is its own again.
+      await interact(() => r.reader.read('k2', REPLY, { voiceId: AWAY.id }));
+      expect(r.deviceSaid.at(-1)?.voice?.id).toBe(AWAY.id);
+    }
   });
 
   test('[Use desk’s voice anyway] before a word was said: the same call, a new stream that asks for it, and the machine reads', async () => {

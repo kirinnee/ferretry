@@ -196,6 +196,7 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
     generation += 1;
     endEstimate();
     endWatch();
+    deps.silent?.ends(deps);
     heard?.({ type: 'stopped' });
   };
 
@@ -254,6 +255,7 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
           generation += 1;
           endEstimate();
           endWatch();
+          deps.silent?.ends(deps);
         }
         heard(event);
       };
@@ -353,6 +355,7 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
             if (mine === generation && reading.ended === at && (event.name === undefined || event.name === 'word')) {
               reading.charIndex = event.charIndex;
               boundaryHeard = true;
+              deps.silent?.speaks(deps, true); // an engine that never says it began says at least this
               wordAt(wordEndAt(piece.text, event.charIndex));
             }
           };
@@ -380,6 +383,7 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
                 : { type: 'error', reason: 'failed' },
             );
           };
+          deps.silent?.handed(deps);
           synth.speak(utterance);
           endWatch();
           if (deps.silent?.watched() === true) {
