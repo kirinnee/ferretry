@@ -1308,8 +1308,8 @@ export function AskPage({
     (itemPage !== undefined ||
       owned ||
       choices.length > 0 ||
-      // What it would let through is read on every device, also on one that may not answer.
-      waitsForEnd ||
+      // What the question HAS counts, not what this device gets of it: one that may not answer reads it all the same.
+      (!mayAnswer && (answers.length > 0 || (open && readyRound?.action.type === 'choice'))) ||
       pick !== undefined ||
       need !== undefined ||
       // The title is the need of an older item answered in words (`once.need` knows only once the item is read whole).
