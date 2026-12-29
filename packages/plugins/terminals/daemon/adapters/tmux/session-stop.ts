@@ -93,7 +93,9 @@ export class SessionStop {
     await endAgent();
     await this.endProcesses(session, withoutTwins([...before, ...(await name())]), ferret, group);
     this.#agents.delete(session);
-    if (!inWindow) await this.recordScope(ferret, undefined).catch(() => undefined);
+    // Only the record this stop went by is dropped: the one a new start wrote meanwhile is that start's.
+    const recorded = await this.scopeToSweep(session, ferret).catch(() => undefined);
+    if (!inWindow && recorded === scope) await this.recordScope(ferret, undefined).catch(() => undefined);
   }
 
   /** Whether this ferret runs in a terminal window now. An answer that is neither yes nor no is thrown: nothing may be ended on a guess. */

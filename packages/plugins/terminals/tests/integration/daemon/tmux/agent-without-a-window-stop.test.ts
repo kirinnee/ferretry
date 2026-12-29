@@ -184,6 +184,20 @@ describe('the stop of a ferret without a window', () => {
     expect(w.kept.get('fy-own')).toBe(OWN);
   });
 
+  it('should leave alone the group of a new start that came while the stop was on', async () => {
+    const old = 'ferretry-agent-own-0.scope';
+    const w = machine([row(10, 1, at(old)), row(12, 1, at(old))]);
+    await w.stop.agentBegan('own', 10, launch(old));
+    await w.stop.endWithAgent('own', async () => {
+      w.gone(10);
+      w.live.set(40, row(40));
+      await w.stop.recordScope('own', OWN);
+    });
+    expect(ended(w)).toEqual([12]);
+    expect([...w.live.keys()]).toEqual([40]);
+    expect(w.kept.get('fy-own')).toBe(OWN);
+  });
+
   it('should take a window whose program ended for no window, and end nothing when tmux gives no answer', async () => {
     const w = machine([row(10), row(12)]);
     await w.stop.agentBegan('own', 10, launch(OWN));
