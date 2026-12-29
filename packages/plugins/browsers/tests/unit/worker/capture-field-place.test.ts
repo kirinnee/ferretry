@@ -21,6 +21,8 @@ function tab() {
   let shown: Shown = { type: 'text', value: '' };
   /** What the frame is said to show after the snapshot, when that is something else. */
   let later: string | undefined;
+  /** Whether the frame is only there after the snapshot. */
+  let isNew = false;
   let trees = 0;
   const send = async (method: string): Promise<unknown> => {
     if (method === 'Target.getTargetInfo') return LONE_TARGET;
@@ -28,6 +30,7 @@ function tab() {
     if (method === 'Page.getFrameTree') {
       trees += 1;
       const loaderId = trees % 2 === 0 ? (later ?? shown.document) : shown.document;
+      if (isNew && trees % 2 === 1) return { frameTree: { frame: { id: 'above', loaderId: 'A' } } };
       return { frameTree: { frame: { id: 'main', ...(loaderId === undefined ? {} : { loaderId }) } } };
     }
     return {
@@ -63,6 +66,9 @@ function tab() {
     fields,
     changesDuringTheLook: (document: string) => {
       later = document;
+    },
+    comesDuringTheLook: () => {
+      isNew = true;
     },
     /** The elements a cover is laid over once the page shows this. */
     hides: async (next: Shown) => {
@@ -119,6 +125,12 @@ describe('a field of a page', () => {
     const unnamed = tab();
     await unnamed.hides({ type: 'password', value: TYPED });
     expect(await unnamed.hides({ type: 'text', value: '' })).toEqual([NUMBER]);
+  });
+
+  it('gives no answer about a frame that came during the look', async () => {
+    const t = tab();
+    t.comesDuringTheLook();
+    await expect(t.hides({ document: 'A', type: 'password', value: TYPED })).rejects.toThrow('related pages changed');
   });
 
   it('gives no answer about a page that went to another document during the look', async () => {

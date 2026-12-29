@@ -183,7 +183,8 @@ export class CaptureFields {
         session.send('Page.getFrameTree'),
       ]);
       const documents = documentsIn(before.frameTree);
-      for (const [frame, document] of documentsIn(after.frameTree)) {
+      const later = documentsIn(after.frameTree);
+      for (const [frame, document] of later) {
         if (documents.has(frame) && documents.get(frame) !== document) throw new Error(CHANGED);
         present.add(`${frame}:${document ?? ''}`);
       }
@@ -201,6 +202,8 @@ export class CaptureFields {
         count += nodes.backendNodeId?.length ?? 0;
         if (count > MAX_NODES) throw new Error('this page is too large to check for sensitive fields');
         const frameId = word(document.frameId);
+        // A frame that came during the look.
+        if (!documents.has(frameId) && later.has(frameId)) throw new Error(CHANGED);
         read.add(frameId);
         const shown = new Set(nodes.contentDocumentIndex?.index ?? []);
         const inputs = new Map<number, string>();
