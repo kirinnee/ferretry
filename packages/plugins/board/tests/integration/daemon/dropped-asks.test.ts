@@ -26,6 +26,10 @@ afterEach(() => {
   for (const each of quiet.splice(0)) each.mockRestore();
 });
 
+interface Asked {
+  readonly state: string;
+  readonly reason: string | undefined;
+}
 const world = async () => {
   const base = await boot({ store: new StubAsksV2Store(), through: withAgendas });
   await base.host.request('PUT', '/v1/board/projects/unfiled/switch', { body: { on: true }, headers: as('owner') });
@@ -51,17 +55,17 @@ const world = async () => {
     expect(sent.status === 200 ? 'ok' : sent.body).toBe('ok');
     return id;
   };
-  const asked = (id: string, kind = 'spec') =>
+  const asked = (id: string): Asked[] =>
     base
       .everyAsk()
-      .filter(ask => ask.raiseKey?.startsWith(`board.${kind}:${id}:`) === true)
+      .filter(ask => ask.raiseKey?.startsWith(`board.spec:${id}:`) === true)
       .map(ask => ({ state: ask.state, reason: ask.closeReason }));
   const drop = async (id: string, who = 'owner') =>
     await post(`/v1/board/tasks/${id}`, { action: 'drop', reason: WHY }, who);
   return { ...base, post, waiting, asked, drop };
 };
-const OPEN = { state: 'open', reason: undefined };
-const GONE = { state: 'dismissed', reason: 'superseded' };
+const OPEN: Asked = { state: 'open', reason: undefined };
+const GONE: Asked = { state: 'dismissed', reason: 'superseded' };
 
 describe('a task dropped while its plan waits for the yes', () => {
   test.each(['owner', `ferret:${LEAD}`])('its question goes, dropped by %s; another task’s stays', async who => {
