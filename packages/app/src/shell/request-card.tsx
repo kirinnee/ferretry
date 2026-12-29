@@ -19,6 +19,7 @@
 import {
   createContext,
   type MouseEvent,
+  type PointerEvent,
   type ReactNode,
   type RefObject,
   useCallback,
@@ -42,7 +43,7 @@ import {
   useRequestFeed,
   useRequestOnScreen,
 } from './request-kinds.ts';
-import { STOOD_STILL, useStoodStill } from './use-stood-still.ts';
+import { STOOD_STILL, useSlippedPress, useStoodStill } from './use-stood-still.ts';
 
 /** False for `afterMs` after `key` appears (a card and its version), true after: the card takes no press until then. */
 export function useLiveAfter(key: string | undefined, afterMs: number): boolean {
@@ -227,6 +228,7 @@ export function RequestBody({
     const timer = setTimeout(() => setSoon(0), TOO_SOON_MS);
     return () => clearTimeout(timer);
   }, [soon]);
+  const slipped = useSlippedPress(() => setSoon(last => last + 1));
   /** Nothing can be pressed on it (it has just come, or the machine lists it no more): also no press by a program or a key that passes `inert`. The window keeps its own count. */
   const alive = useRef(live);
   alive.current = live;
@@ -234,6 +236,14 @@ export function RequestBody({
   over.current = isOver;
   const counts = useRef(onPress);
   counts.current = onPress;
+  const touch = useCallback(
+    (event: PointerEvent): void => {
+      const button = event.target instanceof Element ? event.target.closest('button, [role="button"]') : null;
+      if (button === null || button.matches(':disabled, [data-request-look]') || over.current) return;
+      if (body.current?.contains(button) || row.current?.contains(button)) slipped.down(button);
+    },
+    [slipped],
+  );
   // A press in the row of answers comes by here too, wherever that row is drawn: it is the card's own child.
   const guard = useCallback(
     (event: MouseEvent): void => {
@@ -242,6 +252,7 @@ export function RequestBody({
       const isMine = (each: Element | null): each is Element =>
         each !== null && (body.current?.contains(each) === true || row.current?.contains(each) === true);
       if (!isMine(pressed) || pressed.hasAttribute('data-request-look')) return;
+      slipped.clicked();
       const button = pressed.closest('button, [role="button"]');
       const isDead = !alive.current && surface !== 'window';
       if (!isMine(button) && !isDead) return;
@@ -263,7 +274,7 @@ export function RequestBody({
       event.stopPropagation();
       setSoon(last => last + 1);
     },
-    [stood, surface],
+    [stood, surface, slipped],
   );
   const at = isOver && isAway && !seen ? null : buttonsAt;
   const place = useMemo<Row>(
@@ -271,7 +282,12 @@ export function RequestBody({
     [at, isOver, soon, leads, look, enter],
   );
   return (
-    <div data-request-body={card.key} data-request-surface={surface} onClickCapture={guard}>
+    <div
+      data-request-body={card.key}
+      data-request-surface={surface}
+      onClickCapture={guard}
+      onPointerDownCapture={touch}
+    >
       <div inert={isOver || (isWindow && !live)} ref={body}>
         <Reading.Provider value={tell}>
           <RowPlace.Provider value={place}>

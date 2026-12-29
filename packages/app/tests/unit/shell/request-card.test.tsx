@@ -222,6 +222,41 @@ describe('a press', () => {
     expect(page.find('[data-request-too-soon]')).toBeNull();
   });
 
+  it('says it too when the card moved the button away under the finger, for then no button gets the click', async () => {
+    list([cardOf()]);
+    const page = await here();
+    await wait(150);
+    const button = page.find('[data-yes]') as HTMLElement;
+    let top = 100;
+    button.getBoundingClientRect = () => ({ left: 0, top, width: 330, height: 44 }) as DOMRect;
+    const finger = (what: string, where: Element = button) =>
+      interact(() => where.dispatchEvent(new Event(what, { bubbles: true })));
+    // Down, the card grows, up: the browser hands the click to what holds both places.
+    const press = async (grows: number, last = 'pointerup') => {
+      await finger('pointerdown');
+      top += grows;
+      await finger(last, document.body);
+      if (last === 'pointerup') await interact(() => page.root.click());
+      await wait(130);
+      return page.find('[data-request-too-soon]') !== null;
+    };
+    // A finger that slides off on purpose, and one that scrolls the page, pressed nothing.
+    expect([await press(0), await press(40, 'pointercancel')]).toEqual([false, false]);
+    expect([await press(40), answered]).toEqual([true, []]);
+  });
+
+  it('leaves a press that did reach its button alone', async () => {
+    list([cardOf()]);
+    const page = await here();
+    await wait(150);
+    const button = page.find('[data-yes]') as HTMLElement;
+    await interact(() => button.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+    await interact(() => document.body.dispatchEvent(new Event('pointerup', { bubbles: true })));
+    await page.press('[data-yes]');
+    await wait(130);
+    expect([answered, page.find('[data-request-too-soon]')]).toEqual([['yes 1'], null]);
+  });
+
   it('sends nothing when another version comes under the finger or the focus, and says so', async () => {
     list([cardOf()]);
     const page = await here();
