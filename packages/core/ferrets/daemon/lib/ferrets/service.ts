@@ -135,6 +135,7 @@ import type { CompactAt } from '../../../contract/view/compact-at.ts';
 import { claimStartName, displayAgentName, type SessionNameClaims } from '../names/session-names.ts';
 import { formatSessionTitle, normalizeCallsign } from '../names/policy.ts';
 import { type RenameRefusal, RENAME_HTTP, RENAME_REFUSALS } from './rename-refusals.ts';
+import { StopFirst } from './stop-first.ts';
 import { StopListeners } from './stop-listeners.ts';
 
 export { RENAME_HTTP, type RenameRefusal };
@@ -830,6 +831,7 @@ export class FerretsService
   private readonly launchEpoch = new Map<FerretId, number>();
   /** Who hears a pane being let go, and why (a feature subscribes; see `stop-listeners.ts`). */
   readonly stopListeners = new StopListeners();
+  private readonly stopFirst = new StopFirst();
   async withWorktreeMove<T>(folder: string, move: () => Promise<T>): Promise<T> {
     return await this.worktreeFolders.move(folder, move);
   }
@@ -1729,7 +1731,9 @@ export class FerretsService
     cause: FerretEndCause = { kind: 'stopped' },
     by: CauseActor = DAEMON_ACTOR,
   ): Promise<void> {
-    return await this.serial.run(ferret, () => this.stopHeld(ferret, how, reason, cause, by));
+    return await this.stopFirst.stop(ferret, () =>
+      this.serial.run(ferret, () => this.stopHeld(ferret, how, reason, cause, by)),
+    );
   }
 
   /**
@@ -2548,6 +2552,7 @@ export class FerretsService
     return await openHarness(
       {
         ...this.core,
+        stopFirst: this.stopFirst,
         keyGuard: {
           exclusive: (id, work) => this.exclusive(id, work),
           withinDeadline: (answer, late) => this.withinDeadline(answer, late, 2_000),
@@ -3288,7 +3293,7 @@ export class FerretsService
     }
     try {
       await typePointer(
-        runner,
+        this.stopFirst.over(runner, ferret),
         handle,
         { text: turn.instruction },
         () => this.registry.get(ferret)?.handle === handle,
@@ -3319,7 +3324,7 @@ export class FerretsService
     try {
       if (handle === undefined) throw new Error('no pane');
       await typePointer(
-        runner,
+        this.stopFirst.over(runner, ferret),
         handle,
         // The pane was opened for this very turn and may still be drawing its first screen, as at a first start.
         { text: turn.instruction, starting: true },
@@ -3437,7 +3442,8 @@ export class FerretsService
     if (handle === undefined) return notTyped;
     let admission: SessionEffectAdmission | undefined;
     try {
-      await runner.deliver(
+      await this.stopFirst.deliver(
+        runner,
         handle,
         {
           text: turn.instruction,
