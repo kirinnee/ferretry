@@ -215,9 +215,8 @@ describe('one to three answers stand on the message box', () => {
     expect(root.querySelector('.fy-ask-sheet [data-ask-recommend]')?.textContent).toContain('Home server');
   });
 
-  it('NEVER there: a permission, four answers, an answer that needs words, an item without its message box', async () => {
+  it('NEVER there: four plain answers, an answer that needs words, an item without its message box', async () => {
     const cases: Record<string, Parameters<typeof full>[1]> = {
-      permission: { type: 'permission', title: 'Install the photo tool' },
       four: { ...CHOICE, options: ['One', 'Two', 'Three', 'Four'].map(label => ({ label })) },
       review: { type: 'review', title: 'Is the album right' },
     };
@@ -341,23 +340,27 @@ describe('the composer under an open ask', () => {
       const ends = [from, Date.now()].map(
         at => `Until ${viewerClock(at + 3_600_000).replace(/ \S+$/u, '')}. Also what comes later.`,
       );
-      const buttons = [...root.querySelectorAll<HTMLElement>('[data-answer]')];
-      const said = buttons.map(each => each.textContent ?? '');
-      const halves = buttons.filter(each => each.hasAttribute('data-half')).map(each => each.textContent);
+      const buttons = [...root.querySelectorAll<HTMLElement>('[data-dock-place="answers"] [data-answer]')];
+      const names = buttons.map(each => each.textContent ?? '');
+      const said = [...root.querySelectorAll('[data-ask-said] li')].map(each => each.textContent?.trim() ?? '');
       release?.();
       await mounted?.unmount();
       mounted = null;
-      return { ends, said, halves };
+      return { ends, said, names };
     };
-    const { ends, said, halves } = await drawn('gh-ask:leave:1');
-    expect(said).toHaveLength(4);
-    // The plain yes and the no share one line, so that all four are seen at once on a phone.
-    expect(halves).toEqual(['Allow this command', 'No']);
-    expect(ends.some(end => said[2]?.includes(end))).toBe(true);
-    expect(said[3]).toBe('For todayThe same, until midnight.');
-    const short = await drawn('gh-ask:1');
-    expect(short.said[2]).toBe('For 1 hourAlso what comes later.');
-    expect(short.halves).toEqual([]);
+    const { ends, said, names } = await drawn('gh-ask:leave:1');
+    // All four stand at the bottom with their names; the two that have more to say say it in the item.
+    expect(names).toEqual(['Allow this command', 'No', 'For 1 hour', 'For today']);
+    expect(said).toHaveLength(2);
+    expect(ends.some(end => said[0] === `For 1 hour: ${end}`)).toBe(true);
+    expect(said[1]).toBe('For today: The same, until midnight.');
+    expect((await drawn('gh-ask:1')).said[0]).toBe('For 1 hour: Also what comes later.');
+    // With no message box they stand in the item, and the two short ones share one line.
+    const { root } = await open({ ...ask, raiseKey: 'gh-ask:leave:1' } as never, undefined, { usable: false });
+    expect([...root.querySelectorAll('[data-half]')].map(each => each.textContent)).toEqual([
+      'Allow this command',
+      'No',
+    ]);
   });
 
   it('tells the end on the clock of the device that reads it, in whatever zone the machine stands, and names no zone', async () => {
@@ -380,8 +383,8 @@ describe('the composer under an open ask', () => {
           raiseKey: 'gh-ask:leave:1',
         } as never);
         const there = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone });
-        const ends = [from, Date.now()].map(at => `For 1 hourUntil ${there.format(at + 3_600_000)}. And later.`);
-        expect(ends).toContain(root.querySelectorAll<HTMLElement>('[data-answer]')[2]?.textContent ?? '');
+        const ends = [from, Date.now()].map(at => `For 1 hour: Until ${there.format(at + 3_600_000)}. And later.`);
+        expect(ends).toContain(root.querySelector('[data-ask-said] li')?.textContent?.trim() ?? '');
         release?.();
         await mounted?.unmount();
         mounted = null;
@@ -501,6 +504,84 @@ describe('the composer under an open ask', () => {
       );
       expect(under.isConnected).toBe(false);
       expect(button(root, 'choice-0')?.disabled).toBe(true);
+    });
+
+    it('the same words asked anew are another question: what was seen of the one before does not count', async () => {
+      restoreSizes = boxSizes(100);
+      const { root, world } = await open(COMMAND, TABS);
+      await waitFor(() => button(root, 'choice-0')?.disabled === false, 'the yes');
+      restoreSizes();
+      restoreSizes = boxSizes(600);
+      world.daemon.asks.A1 = full(1, { from: FERRET, ...(COMMAND as object), version: 2 });
+      await interact(() => world.changed());
+      await waitFor(() => button(root, 'choice-0')?.disabled === true, 'the yes waits again');
+    });
+
+    it('a yes that can last has four answers at the bottom, two and two; the three that allow wait, the no does not; each is said in "Now"', async () => {
+      restoreSizes = boxSizes(600);
+      const last = { label: 'For 1 hour', description: 'Also what comes later in acme/app.' };
+      const { root } = await open(
+        {
+          ...(COMMAND as object),
+          options: [{ label: 'Allow once' }, { label: 'No' }, last, { label: 'For today', description: 'The same.' }],
+        } as never,
+        TABS,
+      );
+      const dock = root.querySelector<HTMLElement>('[data-dock-place="answers"]') as HTMLElement;
+      expect(dock.dataset.pairs).toBe('');
+      const all = [...dock.querySelectorAll<HTMLButtonElement>('[data-answer]')];
+      expect(all.map(each => [each.textContent, each.disabled])).toEqual([
+        ['Allow this command', true],
+        ['No', false],
+        ['For 1 hour', true],
+        ['For today', true],
+      ]);
+      expect(root.querySelectorAll('.fy-ask-sheet [data-answer]')).toHaveLength(0);
+      expect(root.querySelector('[data-ask-said]')?.textContent).toContain('Also what comes later in acme/app.');
+      expect(line(root)?.textContent).toBe('Read to the end first');
+      const text = root.querySelector<HTMLElement>('.fy-ask-need__facts [data-read-to-end]') as HTMLElement;
+      await interact(() => {
+        text.scrollTop = 500;
+        text.dispatchEvent(new Event('scroll'));
+      });
+      await waitFor(() => all.every(each => !each.disabled), 'every answer');
+    });
+
+    it('a permission stands at the bottom too, and its Approve waits as every yes that allows', async () => {
+      restoreSizes = boxSizes(600);
+      const ask = {
+        type: 'permission',
+        title: 'Install the photo tool',
+        why: 'It may read the folder photos.',
+      } as const;
+      const { root } = await open(ask);
+      const at = (label: string) =>
+        [...root.querySelectorAll<HTMLButtonElement>('[data-dock-place="answers"] [data-answer]')].find(
+          each => each.textContent === label,
+        );
+      expect([at('Approve')?.disabled, at('Reject')?.disabled]).toEqual([true, false]);
+      const text = root.querySelector<HTMLElement>('.fy-ask-need__facts [data-read-to-end]') as HTMLElement;
+      expect(text.textContent).toContain('It may read the folder photos.');
+      await interact(() => {
+        text.scrollTop = 500;
+        text.dispatchEvent(new Event('scroll'));
+      });
+      await waitFor(() => at('Approve')?.disabled === false, 'the yes');
+    });
+
+    it('a yes that comes free under the finger is no press: nothing is sent, the line says so, and the next press counts', async () => {
+      restoreSizes = boxSizes(100);
+      const { root, posts } = await open(COMMAND, TABS);
+      await waitFor(() => button(root, 'choice-0')?.disabled === false, 'the yes');
+      STOOD_STILL.ms = 60_000;
+      await click(root, '[data-answer="choice-0"]');
+      expect(posts()).toHaveLength(0);
+      expect(line(root)?.textContent).toBe('Too soon, not sent. Press again.');
+      expect(line(root)?.dataset.noteLine).toBe('');
+      STOOD_STILL.ms = 0;
+      await click(root, '[data-answer="choice-0"]');
+      expect(posts()).toHaveLength(1);
+      expect(JSON.stringify(posts()[0]?.body)).toContain('Allow once');
     });
 
     it('asks nothing of a question that gives no right', async () => {
