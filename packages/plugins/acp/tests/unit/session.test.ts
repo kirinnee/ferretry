@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { type AcpRecord, MAX_RECORD_TEXT, RESTART_CUT_OFF, type SessionUpdate } from '../../contract/index.ts';
+import { PAYLOAD_BUDGET } from '../../daemon/lib/payload.ts';
 import { holdRequest } from '../../daemon/lib/permission.ts';
 import {
   FRESH_VIEW,
   interruptedIn,
   lookOf,
   observationOf,
-  payload,
   reduce,
   type SessionEvent,
   type SessionView,
@@ -141,9 +141,9 @@ describe('the session fold', () => {
     ]);
     const [call, update] = records;
     expect(call).toMatchObject({ kind: 'tool', id: 't', title: 'Run', tool: 'execute' });
-    expect((call as { input: string }).input.endsWith('…[truncated]')).toBe(true);
-    expect((update as { output: string }).output.length).toBeLessThan(16 * 1024 + 20);
-    expect(payload(undefined)).toBeUndefined();
+    // What the fold keeps is bounded; the text a file holds is made by its writer (payload.test.ts).
+    expect((call as { input: string }).input.length).toBeLessThan(PAYLOAD_BUDGET + 20);
+    expect((update as { output: string }).output).toHaveLength(PAYLOAD_BUDGET);
   });
 });
 
@@ -298,10 +298,6 @@ describe('every other event the fold records', () => {
     // Nothing is merging any more: the next words are a message of their own.
     const next = reduce(view, chunk('and more'));
     expect(next.records).toEqual([]);
-  });
-
-  test('a payload over the cap is cut and says so', () => {
-    expect(payload('x'.repeat(20_000))?.endsWith('…[truncated]')).toBe(true);
   });
 });
 

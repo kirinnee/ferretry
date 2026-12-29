@@ -1,15 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { RunnerLook, RunnerPaneObservation } from '@ferretry/core-ferrets/contract';
-import {
-  type AcpRecord,
-  type AppRef,
-  MAX_TOOL_PAYLOAD,
-  RESTART_CUT_OFF,
-  type SessionUpdate,
-} from '../../contract/index.ts';
+import { type AcpRecord, type AppRef, RESTART_CUT_OFF, type SessionUpdate } from '../../contract/index.ts';
 import type { CompactionMeta } from './meta.ts';
 import type { HeldRequest } from './permission.ts';
 import { counted } from './count.ts';
+import { unfinished } from './payload.ts';
 
 /**
  * ONE ACP SESSION'S STATE, AS A PURE FOLD. Every fact the turn watch, the live readout and the send path read off a
@@ -65,13 +60,6 @@ export type SessionEvent =
   /** A line of the agent that makes no record of its own (a request that was refused, cancelled or only joined a line) still ends the message being merged. */
   | { readonly t: 'closed'; readonly at: string }
   | { readonly t: 'error'; readonly at: string; readonly message: string };
-
-/** A tool's input or output as one bounded string. */
-export function payload(value: unknown): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  const text = typeof value === 'string' ? value : (JSON.stringify(value) ?? '');
-  return text.length <= MAX_TOOL_PAYLOAD ? text : `${text.slice(0, MAX_TOOL_PAYLOAD)}…[truncated]`;
-}
 
 /** The `seq` member of a record, absent when the agent numbered nothing (so such a record is byte-for-byte what it always was). */
 const stamp = (seq: number | undefined): { seq?: number } => (seq === undefined ? {} : { seq });
@@ -143,7 +131,8 @@ export function reduce(view: SessionView, event: SessionEvent): { view: SessionV
               ...(update.title === undefined ? {} : { title: update.title }),
               ...(update.kind === undefined ? {} : { tool: update.kind }),
               ...(update.status === undefined ? {} : { status: update.status }),
-              ...(payload(update.rawInput) === undefined ? {} : { input: payload(update.rawInput) as string }),
+              // Not its last text yet: the writer masks it whole and shortens it then, as it does a long message.
+              ...unfinished('input', update.rawInput),
             },
             ...appRecords(event, update.toolCallId),
           ],
@@ -160,7 +149,7 @@ export function reduce(view: SessionView, event: SessionEvent): { view: SessionV
               ...stamp(event.seq),
               id: update.toolCallId,
               ...(update.status === undefined ? {} : { status: update.status }),
-              ...(payload(update.rawOutput) === undefined ? {} : { output: payload(update.rawOutput) as string }),
+              ...unfinished('output', update.rawOutput),
             },
             ...appRecords(event, update.toolCallId),
           ],
