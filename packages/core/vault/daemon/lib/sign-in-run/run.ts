@@ -108,6 +108,8 @@ export interface RunSaved {
   fill(role: HeldRole, origin: string): Promise<{ readonly text: string } | 'none' | 'gone'>;
   /** Only the saved account signed in: Accounts learns the page is signed in at these hosts. */
   signedIn(hosts: readonly string[]): Promise<void>;
+  /** The run worked: the forms it typed into are kept in this sign-in's history as shown (the next run need not ask for their picture). */
+  shown?(forms: readonly PageFacts[]): Promise<void>;
 }
 
 /**
@@ -230,6 +232,8 @@ export class VaultSignInRun implements SignInRun {
     readonly roles: readonly HeldRole[];
     readonly rowIndex: number;
     readonly wayIndex: number;
+    /** The page as the daemon looked right before the write (boxes and their kinds, never a value): what the sign-in's history keeps if the run works. */
+    readonly facts: PageFacts;
   }[] = [];
   /** A write that has begun: a later call waits for it to be written down. */
   #writing: Promise<void> | undefined;
@@ -539,6 +543,11 @@ export class VaultSignInRun implements SignInRun {
   /** How many characters the code boxes on this step take, when the page shows one box for each. */
   get codeLength(): number | undefined {
     return this.#codeLength;
+  }
+
+  /** The forms this run typed into, as looked at right before each write (a code-only form is left out: the rule joins it by itself). */
+  typedForms(): readonly PageFacts[] {
+    return this.#typed.filter(each => each.kind !== 'code').map(each => each.facts);
   }
 
   /** Whether a Save question is open and not yet answered, and its card. */
@@ -934,6 +943,7 @@ export class VaultSignInRun implements SignInRun {
         roles,
         rowIndex: this.#rows.length - 1,
         wayIndex: this.#way.length - 1,
+        facts,
       });
     }
     begun();
@@ -977,6 +987,7 @@ export class VaultSignInRun implements SignInRun {
       // Done with the saved account alone: nothing new to keep and nothing to ask. Accounts learns the page is signed in.
       holder.drop();
       await saved.signedIn([...this.#savedHosts]).catch(() => undefined);
+      await saved.shown?.(this.typedForms()).catch(() => undefined);
       await this.#deps.board.settle({ how: 'worked', saved: { entry: saved.offer.entry, signIn: saved.signIn } }, true);
       return;
     }

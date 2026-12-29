@@ -366,6 +366,23 @@ describe('the route of the graph does not stop a saved account that never signed
     should(w.seen.need).equal(0);
   });
 
+  it('should say the words of the run itself, never those of the route, when no run could be opened and the route is not cleared', async () => {
+    const BUSY = 'The profile is busy with another turn, so no sign-in was opened.';
+    const w = world({ fresh: () => ({ status: 'stopped', why: BUSY }), links: [] });
+    const answer = await w.tool.run('f1', { site: 'plain.example.com' });
+
+    should(answer).match({ status: 'stopped', step: 'run' });
+    should(JSON.stringify(answer)).containEql(BUSY);
+    should(JSON.stringify(answer).includes('different account')).equal(false);
+    should(w.seen.need).equal(0);
+  });
+
+  it('should keep the road of today when the run could not be opened and the route IS cleared', async () => {
+    const w = world({ fresh: () => ({ status: 'stopped', why: 'The profile is busy.' }) });
+    should((await w.tool.run('f1', { site: 'plain.example.com' })).status).equal('waiting');
+    should(w.seen.need).equal(1);
+  });
+
   it('should stop at the chain, as today, when another account is live at the site in this profile', async () => {
     const w = world({
       switches: { [OTHER]: 'never' },
