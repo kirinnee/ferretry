@@ -457,6 +457,33 @@ describe('Parakeet near-live words in the strip', () => {
     expect(splitLiveCaption('the quick', 'fox')).toEqual({ settled: 'the quick', interim: '' });
   });
 
+  it('never says that the sound stays on this device when the computer transcribes it, at any stage', async () => {
+    const on = { engine: 'parakeet-tdt-110m', dictatingOn: 'Dictating on Studio' } as const;
+    const said = (stage: 'recording' | 'transcribing' | 'starting', words = ''): string =>
+      dictationStripStatus(stage, words, undefined, failure, on.engine, true, false, on.dictatingOn);
+    expect(said('recording')).toBe(
+      'Speak, then press Stop. Dictating on Studio: your voice goes there, encrypted, and is not stored.',
+    );
+    expect(said('recording', 'the quick')).toBe('the quick');
+    expect(said('transcribing')).toBe(
+      'Transcribing on your computer… You will review the result before it reaches your draft.',
+    );
+    expect(said('transcribing', 'the quick')).toBe('Transcribing on your computer… Last heard: the quick');
+    expect(said('starting')).toBe('Opening the microphone…');
+
+    const view = await mount(<DictationSheet {...sheetProps(on)} />);
+    for (const stage of ['starting', 'recording', 'transcribing', 'review', 'empty', 'error'] as const) {
+      await view.render(
+        <DictationSheet {...sheetProps({ ...on, stage, livePaused: true, errorCode: 'recognition-failed' })} />,
+      );
+      const text = view.container.textContent ?? '';
+      expect(text).toContain('Dictating on Studio: your voice goes there, encrypted, and is not stored.');
+      for (const false_ of ['never leaves it', 'on this device:', 'on this device;', 'vendor', 'Settings › Voice', 'device too slow'])
+        expect([stage, text.includes(false_)]).toEqual([stage, false]);
+    }
+    await view.unmount();
+  });
+
   it('names the pause in the strip’s full text only for Parakeet', () => {
     expect(dictationStripStatus('recording', 'the quick', undefined, failure, 'parakeet-tdt-110m', true)).toBe(
       'the quick · live words paused — device too slow',

@@ -428,6 +428,7 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
         livePaused={dictation.livePaused}
         inputMonitor={dictation.inputMonitor}
         engine={dictation.engine}
+        dictatingOn={dictation.dictatingOn}
         {...(props.waveformRuntime ? { waveformRuntime: props.waveformRuntime } : {})}
         {...(visibleError?.code ? { errorCode: visibleError.code } : {})}
         {...(visibleError?.message ? { errorMessage: visibleError.message } : {})}

@@ -207,6 +207,8 @@ export interface DictationSheetProps {
   onSwitchEngine?(): void;
   /** The box the take was begun in lies under an overlay (an agenda item): the strip stands over that, and says whom the words are for. */
   readonly elsewhere?: boolean;
+  /** "Dictating on <machine>": this take is transcribed by the machine, whatever `engine` this device would use; `null`, by the device or its browser. */
+  readonly dictatingOn?: string | null;
 }
 
 /** Every strip action is a 44px square: this panel is used one-handed. */
@@ -224,6 +226,10 @@ function LiveDot() {
     </span>
   );
 }
+
+/** Where the sound goes when no speech engine fits this device and the machine transcribes: never the sentence of an engine that runs here. */
+const onMachineCopy = (dictatingOn: string): string =>
+  `${dictatingOn}: your voice goes there, encrypted, and is not stored.`;
 
 /**
  * The one line of prose in the strip. Pure, so its wording has a test.
@@ -244,20 +250,24 @@ export function dictationStripStatus(
   engine: StripEngine = 'browser',
   livePaused = false,
   insertsDirectly = false,
+  dictatingOn: string | null = null,
 ): string {
   const preview = liveText.trim();
   const afterwards = insertsDirectly
     ? 'The result goes into your draft when it is ready.'
     : 'You will review the result before it reaches your draft.';
   const onDevice = isOnDeviceEngine(engine);
-  const paused = onDevice && livePaused;
+  const paused = onDevice && dictatingOn === null && livePaused;
   switch (stage) {
     case 'recording':
       if (preview) return paused ? `${preview} · ${NEAR_LIVE_PAUSED_COPY}` : preview;
+      if (dictatingOn !== null) return `Speak, then press Stop. ${onMachineCopy(dictatingOn)}`;
       return onDevice
         ? `Speak, then press Stop. ${modelName(engine)} transcribes on this device; audio never leaves it.`
         : 'Speak, then press Stop. Your browser sends this audio to its vendor’s servers; Ferretry only shows you the text.';
     case 'transcribing':
+      if (dictatingOn !== null)
+        return `Transcribing on your computer… ${preview ? `Last heard: ${preview}` : afterwards}`;
       if (onDevice)
         return preview
           ? `Finishing on this device and correcting once… Last heard: ${preview}`
@@ -272,7 +282,7 @@ export function dictationStripStatus(
         .filter(Boolean)
         .join(' ');
     case 'starting':
-      return onDevice ? 'Opening the microphone…' : 'Opening browser speech recognition…';
+      return onDevice || dictatingOn !== null ? 'Opening the microphone…' : 'Opening browser speech recognition…';
   }
 }
 
@@ -333,18 +343,25 @@ export function DictationSheet({
   onRetry,
   onSwitchEngine,
   elsewhere = false,
+  dictatingOn = null,
 }: DictationSheetProps) {
   const baseId = useId();
   const titleId = `${baseId}-title`;
   const safetyId = `${baseId}-safety`;
 
-  const onDevice = isOnDeviceEngine(engine);
-  const failure = dictationFailureCopy(errorCode, engine);
+  const onDevice = dictatingOn === null && isOnDeviceEngine(engine);
+  // The advice for an engine on this device (remove it, install it again) would send a person to one that did not run.
+  const failure =
+    dictatingOn !== null && errorCode === 'recognition-failed'
+      ? { title: 'Transcription failed' }
+      : dictationFailureCopy(errorCode, engine);
   const title =
     stage === 'transcribing'
-      ? onDevice
-        ? 'Transcribing on this device'
-        : 'Finishing in browser'
+      ? dictatingOn !== null
+        ? 'Transcribing on your computer'
+        : onDevice
+          ? 'Transcribing on this device'
+          : 'Finishing in browser'
       : stage === 'recording'
         ? 'Recording'
         : stage === 'review'
@@ -354,7 +371,7 @@ export function DictationSheet({
             : stage === 'empty'
               ? "Didn't catch that"
               : 'Opening microphone';
-  const status = dictationStripStatus(stage, liveText, errorMessage, failure, engine, livePaused, insertsDirectly);
+  const status = dictationStripStatus(stage, liveText, errorMessage, failure, engine, livePaused, insertsDirectly, dictatingOn);
   const caption = splitLiveCaption(liveText, liveInterim);
   const showCaption = stage === 'recording' && caption.settled + caption.interim !== '';
 
@@ -517,9 +534,7 @@ export function DictationSheet({
         {stage === 'recording'
           ? 'Recording'
           : stage === 'transcribing'
-            ? onDevice
-              ? 'Transcribing on this device; you will review it before it reaches your draft'
-              : 'Finishing transcription in your browser; you will review it before it reaches your draft'
+            ? `${dictatingOn !== null ? 'Transcribing on your computer' : onDevice ? 'Transcribing on this device' : 'Finishing transcription in your browser'}; you will review it before it reaches your draft`
             : stage === 'review'
               ? 'Transcript ready. Review it, then insert or discard it'
               : stage === 'empty'
@@ -529,9 +544,11 @@ export function DictationSheet({
                   : 'Starting'}
       </span>
       <span id={safetyId} className="sr-only">
-        {onDevice
-          ? `${modelName(engine)} transcribes on this device: audio never leaves it, and Ferretry never sends it to your daemon.`
-          : 'Ferretry never sends microphone audio to your daemon, but your browser sends it to its vendor’s servers to transcribe it.'}{' '}
+        {dictatingOn !== null
+          ? `No speech engine fits this device. ${onMachineCopy(dictatingOn)}`
+          : onDevice
+            ? `${modelName(engine)} transcribes on this device: audio never leaves it, and Ferretry never sends it to your daemon.`
+            : 'Ferretry never sends microphone audio to your daemon, but your browser sends it to its vendor’s servers to transcribe it.'}{' '}
         {insertsDirectly
           ? 'A finished take goes into your draft at the caret; dictation is never sent automatically.'
           : 'Nothing reaches your draft until you press Insert, and dictation is never sent automatically.'}
