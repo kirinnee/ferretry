@@ -20,7 +20,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-/* Two classes: the margin of prose is written with one, and may be loaded after this. */
-.fy-item-overview .fy-item-overview__line dd p {
+/* Three classes: the margin of prose is written with two, and a build for older browsers writes that rule once more as strong as three. */
+.fy-item-overview .fy-item-overview__line .fy-work-prose p {
   margin: 0;
 }
