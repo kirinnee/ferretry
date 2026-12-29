@@ -1,0 +1,22 @@
+{
+ "name": "Files",
+ "on": {
+  "push": {
+   "branches": [
+    "nixreal/build108"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read",
+  "actions": "read"
+ },
+ "jobs": {
+  "w": {
+   "uses": "./.github/workflows/walk-files.yaml",
+   "with": {
+    "sha": "a97987ee1851923fb1a277cd5635a0c560323c32"
+   }
+  }
+ }
+}
