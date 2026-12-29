@@ -98,17 +98,17 @@ export const projectUsdPerDay = (work: WorkConfig, project: string): number | un
 const money = (usd: number): string => `$${usd.toFixed(2)}`;
 
 /** A count that went up is a loosening. */
-const raised = (path: string, was: number, now: number): readonly string[] =>
-  now > was ? [`${path} goes up from ${String(was)} to ${String(now)}`] : [];
+const raised = (what: string, was: number, now: number): readonly string[] =>
+  now > was ? [`${what} goes up from ${String(was)} to ${String(now)}`] : [];
 
 /**
  * A spend limit that was set and is now higher or gone is a loosening; one that was absent and is now set, or is lower,
  * only tightens.
  */
-const spendLoosened = (path: string, was: number | undefined, now: number | undefined): readonly string[] => {
+const spendLoosened = (what: string, was: number | undefined, now: number | undefined): readonly string[] => {
   if (was === undefined) return [];
-  if (now === undefined) return [`${path} (${money(was)}) is removed: there would be no limit`];
-  return now > was ? [`${path} goes up from ${money(was)} to ${money(now)}`] : [];
+  if (now === undefined) return [`${what} (${money(was)}) is removed: there would be no limit`];
+  return now > was ? [`${what} goes up from ${money(was)} to ${money(now)}`] : [];
 };
 
 /**
@@ -120,30 +120,38 @@ export const workLoosenings = (before: WorkConfig | undefined, after: WorkConfig
   const was = before ?? DEFAULT_WORK_CONFIG;
   const ids = [...new Set([...Object.keys(was.capacity.projects), ...Object.keys(after.capacity.projects)])].sort();
   return [
-    ...raised('work.capacity.machine.maxRunning', was.capacity.machine.maxRunning, after.capacity.machine.maxRunning),
+    ...raised(
+      'the limit of ferrets the board runs at once on this machine',
+      was.capacity.machine.maxRunning,
+      after.capacity.machine.maxRunning,
+    ),
     ...spendLoosened(
-      'work.capacity.machine.usdPerDay',
+      'the daily spending limit of the board on this machine',
       was.capacity.machine.usdPerDay,
       after.capacity.machine.usdPerDay,
     ),
     ...raised(
-      'work.capacity.defaultProject.maxRunning',
+      'the limit of ferrets the board runs at once in one project',
       was.capacity.defaultProject.maxRunning,
       after.capacity.defaultProject.maxRunning,
     ),
     ...ids.flatMap(id => [
-      ...raised(`work.capacity.projects.${id}.maxRunning`, projectMaxRunning(was, id), projectMaxRunning(after, id)),
+      ...raised(
+        `the limit of ferrets the board runs at once in the project ${id}`,
+        projectMaxRunning(was, id),
+        projectMaxRunning(after, id),
+      ),
       ...spendLoosened(
-        `work.capacity.projects.${id}.usdPerDay`,
+        `the daily spending limit of the board in the project ${id}`,
         projectUsdPerDay(was, id),
         projectUsdPerDay(after, id),
       ),
     ]),
     ...(after.dispatch === 'on' && was.dispatch !== 'on'
-      ? ['work.dispatch goes from off to on: the board will start and stop ferrets on its own']
+      ? ['the board starts and stops ferrets on its own from now on']
       : []),
     ...(after.minCostUsd < was.minCostUsd
-      ? [`work.minCostUsd goes down from ${money(was.minCostUsd)} to ${money(after.minCostUsd)}`]
+      ? [`the money set aside for each task goes down from ${money(was.minCostUsd)} to ${money(after.minCostUsd)}`]
       : []),
   ];
 };
