@@ -51,7 +51,9 @@ async function sha256sum(path: string): Promise<string> {
 }
 
 /** `size` bytes of chunks the way a download arrives, never held: views of ONE repeating block (the rig must not allocate a chunk per yield: that garbage is its own RSS, not the lane's), and the digest it adds up to. */
-function stream(size: number, block = new Uint8Array(BULK_CHUNK_BYTES * 4).map((_, at) => (at * 31) % 251)) {
+function stream(size: number) {
+  // One byte more than is ever yielded: a chunk that is the whole of its buffer is let go by the lane, and this one is used again.
+  const block = new Uint8Array(BULK_CHUNK_BYTES * 4 + 1).map((_, at) => (at * 31) % 251).subarray(1);
   const hash = createHash('sha256');
   for (let sent = 0; sent < size; sent += block.byteLength)
     hash.update(block.subarray(0, Math.min(block.byteLength, size - sent)));

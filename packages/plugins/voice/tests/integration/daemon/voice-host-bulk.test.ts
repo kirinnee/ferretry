@@ -70,6 +70,41 @@ describe('the bulk lane of the real host', () => {
     await host.terminate();
   }, 60_000);
 
+  test('a chunk gives its memory back as soon as the host has it, not when the collector comes; one that shares its buffer is left alone', async () => {
+    const host = realHost();
+    const size = 8 * MIB;
+    const { sha256, chunks } = stream(size);
+    const seen: Uint8Array[] = [];
+    const heldAtOnce: number[] = [];
+    const shared = new Uint8Array(100);
+    await host.bulk.put(
+      { dir: root, name: 'speech/model', bytes: size, sha256 },
+      (async function* () {
+        for await (const chunk of chunks) {
+          heldAtOnce.push(seen.reduce((sum, each) => sum + each.byteLength, 0));
+          seen.push(chunk);
+          yield chunk;
+        }
+      })(),
+    );
+    expect((await stat(join(root, 'speech/model'))).size).toBe(size);
+    expect(seen).toHaveLength(size / (4 * BULK_CHUNK_BYTES));
+    expect(seen.map(chunk => chunk.byteLength)).toEqual(seen.map(() => 0));
+    // While it runs, never more than the window and the chunk that is being cut.
+    expect(Math.max(...heldAtOnce)).toBeLessThanOrEqual((PUT_WINDOW_CHUNKS + 4) * BULK_CHUNK_BYTES);
+
+    const part = shared.subarray(0, 60);
+    const digest = createHash('sha256').update(part).digest('hex');
+    await host.bulk.put(
+      { dir: root, name: 'speech/small', bytes: 60, sha256: digest },
+      (async function* () {
+        yield part;
+      })(),
+    );
+    expect([part.byteLength, shared.byteLength]).toEqual([60, 100]);
+    await host.terminate();
+  }, 60_000);
+
   test('a download that is not the pin is refused and nothing is kept, and a stream that throws part way aborts the part', async () => {
     const host = realHost();
     const size = MIB;
@@ -217,7 +252,7 @@ describe('a download is sent with a bounded window (backpressure)', () => {
     const chunks = (async function* () {
       for (let at = 0; at < chunkCount; at += 1) {
         pulled += 1;
-        yield block;
+        yield block.slice();
       }
     })();
     await host.bulk.put({ dir: root, name: 'speech/model', bytes: chunkCount * BULK_CHUNK_BYTES, sha256: 'x' }, chunks);

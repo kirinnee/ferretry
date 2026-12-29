@@ -43,7 +43,8 @@ const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).di
 const text = (value: string): Uint8Array => new TextEncoder().encode(value);
 const chunksOf = (...parts: Uint8Array[]): AsyncIterable<Uint8Array> =>
   (async function* () {
-    for (const part of parts) yield part;
+    // A copy each: a yielded chunk is the lane's, and these tests use their bytes again.
+    for (const part of parts) yield part.slice();
   })();
 
 const BODY = text('the pinned bytes of a model, long enough to be a file');
