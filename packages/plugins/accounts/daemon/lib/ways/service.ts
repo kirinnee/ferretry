@@ -4,8 +4,8 @@ import type { SignInWaysStore } from './store.ts';
 
 /**
  * THE WAYS OF THE SITES THE OWNER SIGNS IN TO, one per exact start address, as the daemon saw each one work. It answers the
- * Vault's `way`, `keepWay` and `forgetWay` and nothing else: no route, no ferret tool, and no function here returns a value
- * or says anything but addresses and kinds.
+ * Vault's `way`, `keepWay` and `forgetWay`, and the owner's own list and forget (two person routes): no ferret tool reads it, and
+ * no function here returns a value or says anything but addresses and kinds.
  *
  * A file that cannot be used means NO WAYS, never a refused sign-in: `way` answers nothing and the sign-in is asked step by
  * step. It is also never written over, because what is in it may be the owner's: `keepWay` and `forgetWay` raise, as the

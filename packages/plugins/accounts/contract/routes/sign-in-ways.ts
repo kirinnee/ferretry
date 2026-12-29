@@ -7,7 +7,7 @@ import { InstantSchema } from './foreign.ts';
  * exact start address: where the sign-in began, its steps as addresses and kinds, and when a sign-in along them last worked.
  * It holds no name and no password, because the way itself holds none.
  */
-export const SignInWayRowSchema = z.strictObject({
+const SignInWayRowSchema = z.strictObject({
   start: SignInOriginSchema,
   steps: z.array(SignInWayStepSchema).min(1),
   workedAt: InstantSchema,
@@ -30,7 +30,7 @@ export const ForgottenSignInWaySchema = z.strictObject({
 export type ForgottenSignInWay = z.infer<typeof ForgottenSignInWaySchema>;
 
 /** One step in words a person says: "Username", "Code from an app". Names only, whatever the kind. */
-export function signInStepWords(step: z.infer<typeof SignInWayStepSchema>): string {
+function signInStepWords(step: z.infer<typeof SignInWayStepSchema>): string {
   switch (step.kind) {
     case 'username':
       return 'Username';
