@@ -138,7 +138,8 @@ const list = (words: readonly string[]): string =>
   words.length < 2 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
 
 /** Whether the owner's value for this row went to the site: it was sent (done), or sent and refused (asked again). */
-const typedRow = (row: Step): boolean => row.state === 'done' || row.problem !== undefined;
+const typedRow = (row: Step): boolean =>
+  row.state === 'done' || (row.problem !== undefined && row.problem !== 'saved_unusable');
 
 /** "Stopped. Your username was typed there; the password was not." What Stop says, from the rows the card shows. Never a value. */
 export function stoppedWords(card: Pick<SignInCard, 'steps'>): string {
@@ -168,6 +169,7 @@ export function wrongWords(card: Pick<SignInCard, 'steps' | 'changed'>): string 
   if (card.changed === true) return 'The site has changed. Ferretry asks step by step now. Nothing more was typed.';
   const row = card.steps.find(each => each.state === 'now' && each.problem !== undefined);
   if (row === undefined) return undefined;
+  if (row.problem === 'saved_unusable') return 'The saved account could not be used here. Type it yourself.';
   return row.problem === 'too_old'
     ? 'This code was too old. Type a new one.'
     : `The site did not take the ${NAME_OF[row.kind]}. Type it again.`;
@@ -276,6 +278,8 @@ export const CODE_FROM_CHOICES = [
   ['email', 'Email'],
   ['sms', 'SMS'],
 ] as const;
+/** The owner ticked "Save for next time", the sign-in worked and the save did not. */
+export const SAVE_FAILED_WORDS = 'You are signed in, but Ferretry could not save the account. Nothing was saved.';
 export const TOO_LATE_WORDS = 'Too late: nothing was saved.';
 
 /** "A ferret pressed "Not now" after your password." The button's own words as plain text, or "a button" when it had none. */

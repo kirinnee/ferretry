@@ -558,6 +558,28 @@ const saving = (save: Record<string, unknown>, steps?: Step[]) =>
     ['password'],
   );
 
+describe('the sign-in card: what did not work is said', () => {
+  it('should say that the save failed and offer only Close, which keeps nothing', async () => {
+    const { root, calls } = await card(saving({ failed: true }));
+    expect(text(root, '[data-sign-in-save-failed]')).toContain(
+      'You are signed in, but Ferretry could not save the account. Nothing was saved.',
+    );
+    expect(has(root, '[data-sign-in-save-button]')).toBe(false);
+    expect(has(root, '[data-sign-in-save-name]')).toBe(false);
+    expect(q(root, '[data-sign-in-not-now]').textContent).toBe('Close');
+    await click(q(root, '[data-sign-in-not-now]'));
+    await settle();
+    expect(calls.find(call => call.route === SAVE_ROUTE)?.init?.body).toEqual({ choice: 'not_now' });
+  });
+
+  it('should say why the boxes stand there when the saved account could not be used', async () => {
+    const step: Step = { origin: START, kind: 'password', state: 'now', problem: 'saved_unusable' };
+    const { root } = await card(signIn({ steps: [step] }, ['password']));
+    expect(text(root, '[data-sign-in-wrong]')).toBe('The saved account could not be used here. Type it yourself.');
+    expect(has(root, 'input[data-input-field="password"]')).toBe(true);
+  });
+});
+
 describe('the sign-in card: the Save question', () => {
   it('should sit on the same card, ask the question, and name each address in full with its check mark', async () => {
     const { root } = await card(saving({}));

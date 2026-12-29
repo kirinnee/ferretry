@@ -11,7 +11,7 @@ import {
 } from '../../../app/lib/sign-in-card.ts';
 
 const A = 'https://login.example.com';
-const row = (kind: string, state: 'done' | 'now' | 'next', problem?: 'refused' | 'too_old') =>
+const row = (kind: string, state: 'done' | 'now' | 'next', problem?: 'refused' | 'too_old' | 'saved_unusable') =>
   ({ origin: A, kind, state, ...(problem === undefined ? {} : { problem }) }) as never;
 
 describe('the address, as the card draws it', () => {
@@ -63,6 +63,10 @@ describe('what Stop says', () => {
     expect(stoppedWords({ steps: [row('password', 'now', 'refused')] })).toBe(
       'Stopped. Your password was typed there.',
     );
+  });
+
+  it('should not count a step as typed when the saved account could not be used', () => {
+    expect(stoppedWords({ steps: [row('password', 'now', 'saved_unusable')] })).toBe('Stopped. Nothing was typed.');
   });
 });
 

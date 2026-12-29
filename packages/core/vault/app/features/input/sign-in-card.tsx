@@ -40,6 +40,7 @@ import {
   PHONE_TITLE,
   pressedWords,
   SAVE_QUIET_WORDS,
+  SAVE_FAILED_WORDS,
   SAVE_TITLE,
   SAVE_USES_WORDS,
   SAVED_CODE_ASKED,
@@ -708,7 +709,29 @@ export function SignInCard({
       ) : null}
       {failure === null || !(over || (save === undefined && card.phase === 'save')) ? null : refused}
 
-      {save !== undefined ? (
+      {save?.failed === true ? (
+        <div className="flex min-w-0 flex-col gap-3" data-sign-in-save-failed="">
+          <p className="m-0 text-ui text-fg" role="alert">
+            {SAVE_FAILED_WORDS}
+          </p>
+          <RequestButtons says={refused}>
+            {() => (
+              <div className={ACTIONS} ref={actionsRef}>
+                <Button
+                  className="min-h-[44px] w-full sm:w-auto"
+                  data-request-at-once=""
+                  data-sign-in-not-now=""
+                  disabled={sending}
+                  onClick={() => void answerSave('not_now')}
+                  type="button"
+                >
+                  Close
+                </Button>
+              </div>
+            )}
+          </RequestButtons>
+        </div>
+      ) : save !== undefined ? (
         <div className="flex min-w-0 flex-col gap-3" data-sign-in-save="">
           <p className="m-0 text-ui font-semibold text-fg">{SAVE_TITLE}</p>
           <label className="flex min-w-0 flex-col gap-1 text-meta text-muted">
