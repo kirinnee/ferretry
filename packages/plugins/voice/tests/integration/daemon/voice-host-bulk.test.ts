@@ -294,6 +294,26 @@ describe('an open download keeps the host alive (M3)', () => {
 });
 
 describe('a download is sent with a bounded window (backpressure)', () => {
+  test('a chunk the host has not answered yet still has its bytes, and once it has it has none', async () => {
+    const slowHost = fileURLToPath(new URL('../../support/daemon/slow-bulk-host.ts', import.meta.url));
+    const host = new VoiceHost({
+      spawn: spawns,
+      clock: fixedClock(),
+      command: { program: process.execPath, args: [slowHost, '1000', join(root, 'most-unanswered')] },
+    });
+    const first = new Uint8Array(BULK_CHUNK_BYTES);
+    let unanswered = 0;
+    const chunks = (async function* () {
+      yield first;
+      await Bun.sleep(50);
+      unanswered = first.byteLength;
+      yield new Uint8Array(BULK_CHUNK_BYTES);
+    })();
+    await host.bulk.put({ dir: root, name: 'speech/model', bytes: 2 * BULK_CHUNK_BYTES, sha256: 'x' }, chunks);
+    expect([unanswered, first.byteLength]).toEqual([BULK_CHUNK_BYTES, 0]);
+    await host.terminate();
+  }, 60_000);
+
   test('a slow host is never given more than PUT_WINDOW_CHUNKS unanswered chunks, and the sender waits for its answers', async () => {
     const report = join(root, 'most-unanswered');
     const slowHost = fileURLToPath(new URL('../../support/daemon/slow-bulk-host.ts', import.meta.url));
