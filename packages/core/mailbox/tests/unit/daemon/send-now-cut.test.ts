@@ -16,7 +16,7 @@ const PEER = parseSessionId('peer-1');
 const PARENT: Record<string, string | undefined> = { 'worker-1': 'lead-1', 'lead-1': 'top-1' };
 
 /** The REAL send half over a worker whose pane shows a running turn; records every stop key and every typed text. */
-function world(options: { readonly activeWork?: boolean } = {}) {
+function world(options: { readonly activeWork?: boolean; readonly draft?: string } = {}) {
   /** One queue per ferret, as the real store keeps it: the deliverer walks every ferret and must find only its own. */
   const logs = new Map<string, QueueEvent[]>();
   const logOf = (id: string): QueueEvent[] => logs.get(id) ?? logs.set(id, []).get(id)!;
@@ -55,6 +55,7 @@ function world(options: { readonly activeWork?: boolean } = {}) {
           dead: false,
           promptReady: !(options.activeWork ?? true),
           activeWork: options.activeWork ?? true,
+          ...(options.draft === undefined ? {} : { draft: options.draft }),
         },
       }),
       stopActive: async () => {
@@ -162,6 +163,23 @@ describe('--now cuts a step only downwards, and the receiver is told who cut it'
       senderSessionId: PEER,
     });
 
+    should((answer as { notCut?: string }).notCut).be.a.String();
+  });
+
+  it('should tell the sender of a refused cut when its message WAITS (a draft stands on the receiver’s screen): the answer is the queue’s', async () => {
+    const { send, stops, typed } = world({ draft: 'half typed words' });
+
+    const answer = await send.submit(LEAD, {
+      sendId: 'm',
+      message: 'look',
+      origin: AGENT,
+      now: true,
+      senderSessionId: WORKER,
+    });
+
+    should(typed.length).equal(0);
+    should(stops.length).equal(0);
+    should(answer.disposition).equal('queued');
     should((answer as { notCut?: string }).notCut).be.a.String();
   });
 
