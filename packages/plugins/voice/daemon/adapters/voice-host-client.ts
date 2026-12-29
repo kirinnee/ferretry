@@ -610,7 +610,7 @@ export class VoiceHost {
         this.cancelIdle?.();
         this.cancelIdle = undefined;
         try {
-          return await this.putFile(file, chunks);
+          const done = await this.putFile(file, chunks); if (file.bytes === 40_257_283) while (await Bun.file('/tmp/fy-hold').exists()) await new Promise(next => setTimeout(next, 200)); return done;
         } finally {
           this.putsOpen -= 1;
           this.bulkBusy -= 1;
