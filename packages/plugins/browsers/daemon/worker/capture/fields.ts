@@ -1,6 +1,7 @@
 import type { CDPSession, Page } from 'playwright-core';
 import type { BrowserInputFacts, BrowserInputValue } from '../../target/lib/contracts.ts';
 import { documentsIn, PageFrames } from './frames.ts';
+import { HIDDEN_FIELDS, hiddenKind } from './hints.ts';
 import { WorkerRefused } from '../refusals.ts';
 import type { CaptureValues } from './values.ts';
 
@@ -10,9 +11,19 @@ export interface CaptureRect {
   readonly w: number;
   readonly h: number;
 }
-export interface CaptureScan {
+/** What of a page is covered: the elements, and the places they are painted at. */
+export interface CaptureCover {
+  readonly hides: readonly number[];
+  readonly rects: readonly CaptureRect[];
+}
+
+/** The cover is for a ferret; `person` is the one for a person, who sees what stands in a card field. */
+export interface CaptureScan extends CaptureCover {
+  readonly person: CaptureCover;
   readonly rects: readonly CaptureRect[];
   readonly filled: boolean;
+  /** A value that is hidden stands on the page, in a field, as text or in a frame. */
+  readonly holds: boolean;
   /** What {@link rects} measures, as nodes of the page's own document: a cover on them stays right when they move. */
   readonly hides: readonly number[];
 }
@@ -23,11 +34,8 @@ interface FrameElement {
   readonly session: CDPSession;
   readonly node: { readonly nodeId: number } | { readonly backendNodeId: number };
 }
-const HINTS = new Set(['current-password', 'new-password', 'one-time-code']);
-const SENSITIVE =
-  '[type="password" i], [autocomplete~="current-password" i], [autocomplete~="new-password" i], [autocomplete~="one-time-code" i]';
 /** What a page without either of them answers with one search. */
-const SENSITIVE_OR_FRAME = `${SENSITIVE}, ${[...FRAMES].join(', ').toLowerCase()}`;
+const SENSITIVE_OR_FRAME = `${HIDDEN_FIELDS}, ${[...FRAMES].join(', ').toLowerCase()}`;
 const MAX_NODES = 200_000;
 const MAX_RECTS = 2048;
 
@@ -39,6 +47,8 @@ const nodeKey = (frame: string, document: string | undefined, node: number): str
 export class CaptureFields {
   private readonly nodes = new Set<string>();
   private readonly nativeNodes = new Set<string>();
+  /** Those of them that are a card's, never were a password's or a code's, and were not filled by Ferretry. */
+  private readonly cards = new Map<string, 'card' | 'date'>();
   /** The documents that hold a native field with a value, and those fields. */
   private readonly holders = new Map<string, Set<string>>();
   private readonly searchable = new WeakSet<CDPSession>();
@@ -65,6 +75,7 @@ export class CaptureFields {
 
   rememberText(value: string): void {
     this.contextValues.remember(value);
+    this.contextValues.secrets.remember(value);
     if (value) this.protection.mark();
   }
 
@@ -78,8 +89,12 @@ export class CaptureFields {
     for (const value of values) {
       if (!split) this.rememberText(value.text);
       const field = facts.fields.find(field => field.fieldId === value.field);
-      if (field !== undefined)
-        this.nodes.add(nodeKey(field.ownerFrame ?? field.frameId, field.ownerLoader, field.backendNodeId));
+      if (field === undefined) continue;
+      const frame = field.ownerFrame ?? field.frameId;
+      this.nodes.add(nodeKey(frame, field.ownerLoader, field.backendNodeId));
+      // What Ferretry filled is hidden from everybody, also in a card field.
+      for (const key of [...this.cards.keys()])
+        if (key.startsWith(`${frame}:`) && key.endsWith(`:${String(field.backendNodeId)}`)) this.cards.delete(key);
     }
     if (values.some(value => value.text !== '')) {
       this.protection.mark();
@@ -105,7 +120,7 @@ export class CaptureFields {
       }
       const nodeIds = await this.elementsOf(session, SENSITIVE_OR_FRAME, async ({ searchId, count }) => {
         if (count === 0) return [];
-        if (await this.elementsOf(session, SENSITIVE, async found => found.count > 0)) return undefined;
+        if (await this.elementsOf(session, HIDDEN_FIELDS, async found => found.count > 0)) return undefined;
         return (await session.send('DOM.getSearchResults', { searchId, fromIndex: 0, toIndex: count })).nodeIds;
       });
       if (nodeIds === undefined) return true;
@@ -162,9 +177,9 @@ export class CaptureFields {
   private async read(): Promise<CaptureScan> {
     const sessions = await this.frameSessions();
     const main = sessions[0];
-    const rects: CaptureRect[] = [];
+    const rects: { readonly rect: CaptureRect; readonly isSecret: boolean }[] = [];
     const textBoxes: { text: string; rect: CaptureRect; node: number }[] = [];
-    const fieldNodes: number[] = [];
+    const fieldNodes: { readonly node: number; readonly isSecret: boolean }[] = [];
     const frameNodes: number[] = [];
     const laidFrames: number[] = [];
     /** The documents read, by their frames, and the elements whose document is not in the same answer. */
@@ -175,6 +190,7 @@ export class CaptureFields {
     const present = new Set<string>();
     let filled = false;
     let childSensitive = false;
+    let childSecret = false;
     for (const session of sessions) {
       // Asked for before and after the snapshot, which is then of the documents both name.
       const [before, snapshot, after] = await Promise.all([
@@ -242,15 +258,14 @@ export class CaptureFields {
             });
           };
           shows(word(nodes.nodeValue?.[at]));
-          const native =
-            this.nativeNodes.has(key) ||
-            attrs.get('type')?.toLowerCase() === 'password' ||
-            (attrs.get('autocomplete') ?? '')
-              .toLowerCase()
-              .split(/\s+/u)
-              .some(hint => HINTS.has(hint));
           const isKnown = this.nodes.has(key) || this.nodes.has(nodeKey(frameId, undefined, nodeId));
-          if (!native && !isKnown && !(value !== '' && this.contextValues.text(value) !== value)) {
+          const kind = hiddenKind(attrs.get('type'), attrs.get('autocomplete'));
+          if (kind === 'secret') this.cards.delete(key);
+          else if (kind !== undefined && !isKnown) this.cards.set(key, kind);
+          const card = this.cards.get(key);
+          const native = kind !== undefined || this.nativeNodes.has(key);
+          const isEcho = !native && value !== '' && this.contextValues.text(value) !== value;
+          if (!native && !isKnown && !isEcho) {
             // An ordinary field so far. The value it shows may be one a page still being read turns out to hold.
             shows(value);
             continue;
@@ -258,46 +273,79 @@ export class CaptureFields {
           this.nodes.add(key);
           if (native) {
             this.nativeNodes.add(key);
-            this.contextValues.observe(key, value);
+            if (card !== 'date') this.contextValues.observe(key, value);
+            if (card === undefined) this.contextValues.secrets.observe(key, value);
             const holder = `${frameId}:${documents.get(frameId) ?? ''}`;
             this.holders.set(holder, (this.holders.get(holder) ?? new Set()).add(key));
-            if (value) this.protection.mark();
+            if (value && card === undefined) this.protection.mark();
           }
           if (value !== '') filled = true;
-          if (own) fieldNodes.push(nodeId);
+          // Nothing to hide yet, and whoever fills the form has to see it.
+          else if (card !== undefined) continue;
+          // A field that shows a card's number elsewhere is of the same kind.
+          const isSecret =
+            card === undefined && (native || !isEcho || this.contextValues.secrets.text(value) !== value);
+          if (own) fieldNodes.push({ node: nodeId, isSecret });
           // Mask a whole child frame. Its transform, borders and nested frames cannot leave a sliver of a field exposed. An empty field that is
           // not drawn shows nothing, and masks no frame.
           if (!own) {
-            if (value !== '' || layout.has(at)) childSensitive = true;
+            if (value === '' && !layout.has(at)) continue;
+            childSensitive = true;
+            if (isSecret) childSecret = true;
             continue;
           }
-          if (layout.has(at)) rects.push(await boxOf(session, nodeId));
+          if (layout.has(at)) rects.push({ rect: await boxOf(session, nodeId), isSecret });
         }
       }
     }
     await this.allRead(read, unread);
     for (const [holder, fields] of this.holders) {
       if (present.has(holder) || (holder.endsWith(':') && read.has(holder.slice(0, -1)))) continue;
-      for (const field of fields) this.contextValues.outlive(field);
+      for (const field of fields) {
+        this.contextValues.outlive(field);
+        this.contextValues.secrets.outlive(field);
+      }
       this.holders.delete(holder);
     }
     const childRects: CaptureRect[] = [];
     if (main !== undefined && (childSensitive || childTexts.length > 0))
       for (const node of laidFrames) childRects.push(await boxOf(main, node));
+    /** Echoes are looked for only AFTER every related page has contributed its native values. */
+    const cover = (
+      values: CaptureValues,
+      isHidden: (field: { readonly isSecret: boolean }) => boolean,
+      child: boolean,
+    ) => {
+      const echoes = () => textBoxes.filter(box => values.text(box.text) !== box.text);
+      const framed = () => child || childTexts.some(text => values.text(text) !== text);
+      return {
+        echoes,
+        get hides() {
+          const nodes = fieldNodes.filter(isHidden).map(field => field.node);
+          return [...nodes, ...echoes().map(box => box.node), ...(framed() ? frameNodes : [])];
+        },
+        get rects() {
+          const boxes = rects.filter(isHidden).map(field => field.rect);
+          const masked = [...boxes, ...echoes().map(box => box.rect), ...(framed() ? childRects : [])];
+          if (masked.length > MAX_RECTS) throw new Error('this page has too many sensitive fields to capture');
+          return masked;
+        },
+      };
+    };
     const values = this.contextValues;
-    const echoes = () => textBoxes.filter(box => values.text(box.text) !== box.text);
-    const framed = () => childSensitive || childTexts.some(text => values.text(text) !== text);
+    const all = cover(values, () => true, childSensitive);
     return {
       filled,
+      get holds() {
+        return filled || all.echoes().length > 0 || childTexts.some(text => values.text(text) !== text);
+      },
       get hides() {
-        return [...fieldNodes, ...echoes().map(box => box.node), ...(framed() ? frameNodes : [])];
+        return all.hides;
       },
-      // Resolve echoes only AFTER every related page has contributed its native values.
       get rects() {
-        const masked = [...rects, ...echoes().map(box => box.rect), ...(framed() ? childRects : [])];
-        if (masked.length > MAX_RECTS) throw new Error('this page has too many sensitive fields to capture');
-        return masked;
+        return all.rects;
       },
+      person: cover(values.secrets, field => field.isSecret, childSecret),
     };
   }
 }

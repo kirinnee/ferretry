@@ -2,6 +2,7 @@
 import { expect, it } from 'bun:test';
 import type { BrowserContext, CDPSession, Page } from 'playwright-core';
 import { BrowserCapture, MOVING_FRAME_QUALITY, SHARP_FRAME_QUALITY } from '../../../daemon/worker/capture/index.ts';
+import { scanOf } from '../../support/capture-scan.ts';
 
 /** A page whose fake Chrome notes what each screenshot asked for; `inspected` is whether the field guard looked at it first. */
 async function fakePage(inspected: boolean) {
@@ -37,9 +38,9 @@ async function fakePage(inspected: boolean) {
   const fields = capture.of(page);
   fields.captureSessions = async () => [];
   fields.hasKnownNodes = () => true;
-  fields.scan = async () => ({ rects: [], filled: false, hides: [] });
+  fields.scan = async () => scanOf();
   if (inspected) await capture.inspect([page]);
-  return { capture, page, asked };
+  return { capture, page, asked, fields };
 }
 
 it('takes the still page at quality 80 and a moving one at 50', async () => {
@@ -55,4 +56,22 @@ it('takes the still page at quality 80 also when the page was not looked at by t
   await capture.sharpFrame(page).catch(() => undefined);
   expect(asked.length, 'a picture was asked for').toBeGreaterThan(0);
   expect(asked.map(each => each.quality).every(quality => quality === 80)).toBe(true);
+});
+
+it('says a picture of a guarded page is for persons alone unless nothing on it is hidden from ferrets', async () => {
+  const { capture, page, fields } = await fakePage(true);
+  expect(await capture.frame(page, 'native')).toBe('a-picture');
+  expect(capture.isForPersons(page, 'a-picture')).toBe(false);
+  // Never drawn here: not known, so not for a ferret.
+  expect(capture.isForPersons(page, 'another-picture')).toBe(true);
+  const other = await fakePage(true);
+  const card = { ...scanOf([{ x: 1, y: 1, w: 9, h: 9 }]), hides: [], person: scanOf().person };
+  other.fields.scan = async () => ({ ...card, person: { hides: [7], rects: [] } });
+  expect(await other.capture.sharpFrame(other.page).catch(() => 'none')).toBeDefined();
+  expect(other.capture.isForPersons(other.page, 'a-picture')).toBe(true);
+  // A page whose fields can not be read gives nobody a picture.
+  fields.scan = async () => {
+    throw new Error('not read');
+  };
+  await expect(capture.frame(page, 'native')).rejects.toThrow('not read');
 });

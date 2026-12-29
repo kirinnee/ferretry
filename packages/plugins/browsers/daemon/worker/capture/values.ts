@@ -1,5 +1,6 @@
 /** Worker-private masks. No getter: a value can only be remembered or scrubbed out of an answer. */
 export class CaptureValues {
+  private others: CaptureValues | undefined;
   private readonly values = new Set<string>();
   private readonly observed = new Set<string>();
   private readonly native = new Map<string, string>();
@@ -10,6 +11,12 @@ export class CaptureValues {
   private failed = false;
   private matcher: RegExp | undefined;
   private marker = '[redacted]';
+
+  /** The same without what stands in card fields: what is hidden from a person too. */
+  get secrets(): CaptureValues {
+    this.others ??= new CaptureValues();
+    return this.others;
+  }
 
   remember(value: string): void {
     if (!value || this.observed.has(value)) return;
@@ -39,6 +46,8 @@ export class CaptureValues {
 
   private variants(value: string): Set<string> {
     const bases = [value, value.replace(/\r\n?/gu, '\n'), value.replace(/[\r\n]/gu, '')];
+    // A card number is typed in groups and sent without them.
+    if (/^\d[\d -]{11,22}$/u.test(value)) bases.push(value.replace(/\D/gu, ''));
     const variants = new Set(
       bases.flatMap(text => [
         text,

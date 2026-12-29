@@ -96,7 +96,7 @@ export async function numberGoesTheWholeWay(
     act: async (_page: unknown, _kind: unknown, run: () => Promise<unknown>) => ({ ok: true, value: await run() }),
   };
   const stream = await BrowserViewerStream.connect(
-    heldViewerHost(permitted as never, service, { caller: 'admin', mayType: true }),
+    heldViewerHost(permitted as never, service, { caller: 'admin', mayType: true, isPerson: true }),
     ferret,
     { send: arrives, close: () => undefined },
     new KernelFrameClock(wallClock()),

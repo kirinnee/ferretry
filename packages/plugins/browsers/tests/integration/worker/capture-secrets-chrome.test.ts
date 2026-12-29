@@ -724,6 +724,58 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     expect(raw.isClosed()).toBe(true);
   });
 
+  it('card field: shown while empty, painted and masked once filled, and the receipt after it still gives its PDF', async () => {
+    const url = `${ORIGIN}/?attributes=${encodeURIComponent('autocomplete="billing cc-number"')}&place=main&case=card`;
+    pageId = (await client.newPage({ url, incognito: true })).actedPageId;
+    await expect(blackAt((await client.screenshot(pageId)).screenshotBase64)).rejects.toThrow();
+    const digits = '4111111111111111';
+    const typed = '4111 1111 1111 1111';
+    await client.type(pageId, FIELD, typed);
+    const read = await client.read(pageId, { mode: 'snapshot' });
+    const sent = await client.evaluate(pageId, {
+      source:
+        '() => { const { value } = document.querySelector("#secret"); return [value.length, value.replaceAll(" ", "")]; }',
+    });
+    expect(read.text).toContain(SIGNAL);
+    expect(sent.text).toContain(String(typed.length));
+    for (const text of [read.text, sent.text]) for (const number of [typed, digits]) expect(text).not.toContain(number);
+    await blackAt((await client.screenshot(pageId)).screenshotBase64);
+    await expect(client.pdf(pageId)).rejects.toThrow(/stands on this page/u);
+    // Whoever pays by hand sees the field in the live view, and no such picture is one for a ferret.
+    let heard: { readonly pixels: string; readonly forPersons: boolean }[] = [];
+    let isAwaited: (forPersons: boolean) => void = () => undefined;
+    const listener = (frame: { dataBase64: string; forPersons?: boolean | undefined }) => {
+      heard.push({ pixels: frame.dataBase64, forPersons: frame.forPersons === true });
+      isAwaited(frame.forPersons === true);
+    };
+    const next = async (wanted: boolean) =>
+      await new Promise<void>(resolve => {
+        isAwaited = forPersons => {
+          if (forPersons === wanted) resolve();
+        };
+      });
+    const filled = next(true);
+    await client.startScreencast(pageId, { width: 800, height: 600 }, listener);
+    try {
+      await filled;
+      expect(heard.map(each => each.forPersons)).not.toContain(false);
+      await expect(blackAt(heard.at(-1)?.pixels ?? '', 'jpeg')).rejects.toThrow();
+      const emptied = next(false);
+      heard = [];
+      await client.type(pageId, FIELD, '');
+      await emptied;
+      const again = next(true);
+      await client.type(pageId, FIELD, typed);
+      heard = [];
+      await again;
+      expect(heard.map(each => each.forPersons)).not.toContain(false);
+    } finally {
+      await client.stopScreencast(pageId, listener);
+    }
+    await client.navigate(pageId, `${ORIGIN}/clean`);
+    expect((await client.pdf(pageId)).staged.size).toBeGreaterThan(100);
+  });
+
   it('dialog dismissal remains available while a renderer writer is waiting on the dialog', async () => {
     const { raw } = await opened();
     const seen = raw.waitForEvent('dialog');

@@ -1,14 +1,10 @@
 import type { CDPSession } from 'playwright-core';
+import { hiddenKind } from './hints.ts';
 
-const SECRET_HINTS = ['current-password', 'new-password', 'one-time-code'];
-/** The same fields the scan's selector finds: an attribute that makes any element a password or code field. */
+/** The same fields the scan's selector finds: an attribute that makes any element a password, code or card field. */
 export const secretAttribute = (name: string, value: string): boolean =>
-  (name.toLowerCase() === 'type' && value.toLowerCase() === 'password') ||
-  (name.toLowerCase() === 'autocomplete' &&
-    value
-      .toLowerCase()
-      .split(/\s+/u)
-      .some(hint => SECRET_HINTS.includes(hint)));
+  (name.toLowerCase() === 'type' && hiddenKind(value, undefined) !== undefined) ||
+  (name.toLowerCase() === 'autocomplete' && hiddenKind(undefined, value) !== undefined);
 
 export interface InsertedNode {
   readonly nodeType?: number;

@@ -53,6 +53,7 @@ describe('revocation while kernel.act is pending', () => {
     const viewer = heldViewerHost(kernel as never, host as never, {
       caller: 'ferret:f1',
       mayType: false,
+      isPerson: false,
       delivery: allOf([scopeDelivery(scope, 'f1')]),
     });
     const frames: unknown[] = [];
@@ -280,7 +281,12 @@ describe('a run that locks the page against the ferret acts', () => {
         return { viewerId: 'v1', detach: () => undefined };
       },
     };
-    const viewer = heldViewerHost(refusing as never, host as never, { caller: 'admin', mayType: false, delivery });
+    const viewer = heldViewerHost(refusing as never, host as never, {
+      caller: 'admin',
+      mayType: false,
+      isPerson: true,
+      delivery,
+    });
     const frames: unknown[] = [];
     return {
       frames,
@@ -337,7 +343,7 @@ describe('the number of the document a page holds, on its way to a person', () =
         return { ok: true as const, value: { kind: 'content' as const } };
       },
     };
-    const viewer = heldViewerHost(kernel as never, host as never, { caller: 'admin', mayType: true });
+    const viewer = heldViewerHost(kernel as never, host as never, { caller: 'admin', mayType: true, isPerson: true });
     const heard: unknown[] = [];
     await viewer.attachViewer(
       'f1',
@@ -370,10 +376,99 @@ describe('the number of the document a page holds, on its way to a person', () =
   it('should come back with an input that names it', async () => {
     const dispatched: unknown[] = [];
     const host = { dispatchHumanInput: async (...args: unknown[]) => void dispatched.push(args) };
-    const viewer = heldViewerHost({} as never, host as never, { caller: 'admin', mayType: true });
+    const viewer = heldViewerHost({} as never, host as never, { caller: 'admin', mayType: true, isPerson: true });
     const input = { kind: 'insertText', text: 'a' } as const;
     await viewer.dispatchHumanInput('f1', input, 'v1', 'p1', undefined, 7);
     should(dispatched).eql([['f1', input, { id: 'v1', caller: 'admin' }, 'p1', undefined, 7]]);
+  });
+});
+
+describe('a picture that is for persons alone', () => {
+  const WAITS = 'The live picture waits while a card field on this page is filled.';
+  async function watching(isPerson: boolean, isGuarded: boolean) {
+    let deliver: ((frame: BrowserScreencastFrame) => void) | undefined;
+    let say: ((pageId: string, document?: number) => void) | undefined;
+    const host = {
+      attachViewer: async (...args: unknown[]) => {
+        deliver = args[1] as typeof deliver;
+        say = args[4] as typeof say;
+        return { viewerId: 'v1', detach: () => undefined };
+      },
+    };
+    const waiting: (() => void)[] = [];
+    const kernel = {
+      act: async () => {
+        await new Promise<void>(resolve => waiting.push(resolve));
+        return { ok: true as const, value: { kind: 'content' as const } };
+      },
+    };
+    const { scope } = scoped();
+    const viewer = heldViewerHost(kernel as never, host as never, {
+      caller: 'someone',
+      mayType: isPerson,
+      isPerson,
+      delivery: isGuarded ? scopeDelivery(scope, 'f1') : undefined,
+    });
+    const heard: unknown[] = [];
+    await viewer.attachViewer(
+      'f1',
+      frame => heard.push(frame.dataBase64),
+      () => heard.push('ended'),
+      (_pageId, document, why) => heard.push(why ?? document),
+    );
+    const turns = async () => {
+      for (let n = 0; n < 20; n += 1) await Promise.resolve();
+    };
+    return {
+      heard,
+      scope,
+      say: (document: number) => say?.('p1', document),
+      send: async (dataBase64: string, forPersons?: true) => {
+        deliver?.({ ...shot, dataBase64, ...(forPersons === undefined ? {} : { forPersons }) });
+        await turns();
+      },
+      answer: async () => {
+        for (const resolve of waiting.splice(0)) resolve();
+        await turns();
+      },
+    };
+  }
+
+  for (const isGuarded of [true, false])
+    it(`should not reach a ferret, which is told why once and keeps the picture from before (${isGuarded ? 'its own page' : 'no page of its own'})`, async () => {
+      const w = await watching(false, isGuarded);
+      await w.send('before');
+      await w.answer();
+      // This one is still on its way when the field is filled: it is dropped with the rest.
+      await w.send('late');
+      await w.send('card', true);
+      await w.send('card again', true);
+      await w.answer();
+      should(w.heard).eql(['before', WAITS]);
+      await w.send('after');
+      await w.answer();
+      await w.send('card', true);
+      should(w.heard).eql(['before', WAITS, 'after', WAITS]);
+      // Another document came, with a filled field too.
+      w.say(8);
+      await w.send('card', true);
+      should(w.heard.slice(4)).eql([8, WAITS]);
+    });
+
+  it('should say nothing of the field to a ferret whose page a person holds', async () => {
+    const w = await watching(false, true);
+    await w.send('before');
+    await w.answer();
+    w.scope.revoke('f1', 'p1');
+    await w.send('card', true);
+    should(w.heard).eql(['before', 'ended']);
+  });
+
+  it('should reach a person as every other', async () => {
+    const w = await watching(true, false);
+    await w.send('card', true);
+    await w.answer();
+    should(w.heard).eql(['card']);
   });
 });
 
@@ -385,7 +480,7 @@ describe("the pace a screen wishes its page's cast to keep", () => {
       attachViewer: async () => ({ viewerId: 'v1', detach: () => undefined }),
       setViewerPace: (...args: unknown[]) => told.push(args),
     };
-    const viewer = heldViewerHost({} as never, host as never, { caller: 'admin', mayType: false });
+    const viewer = heldViewerHost({} as never, host as never, { caller: 'admin', mayType: false, isPerson: true });
 
     // Act
     viewer.pictureMode?.('f1', 'v1', 34, true);
@@ -395,7 +490,7 @@ describe("the pace a screen wishes its page's cast to keep", () => {
   });
 
   it('should be heard by a host that cannot pace a cast as nothing at all', () => {
-    const viewer = heldViewerHost({} as never, {} as never, { caller: 'admin', mayType: false });
+    const viewer = heldViewerHost({} as never, {} as never, { caller: 'admin', mayType: false, isPerson: true });
     should(() => viewer.pictureMode?.('f1', 'v1', 34, true)).not.throw();
   });
 });

@@ -13,6 +13,7 @@ const NUMBER = 7;
 interface Shown {
   readonly document?: string;
   readonly type: 'password' | 'text';
+  readonly autocomplete?: string;
   readonly value: string;
 }
 
@@ -24,6 +25,7 @@ function tab() {
   /** Whether the frame is only there after the snapshot. */
   let isNew = false;
   let trees = 0;
+  let marks = 0;
   const send = async (method: string): Promise<unknown> => {
     if (method === 'Target.getTargetInfo') return LONE_TARGET;
     if (method === 'DOM.getBoxModel') return { model: { border: [1, 2, 11, 2, 11, 7, 1, 7] } };
@@ -34,13 +36,13 @@ function tab() {
       return { frameTree: { frame: { id: 'main', ...(loaderId === undefined ? {} : { loaderId }) } } };
     }
     return {
-      strings: ['main', 'type', shown.type, shown.value, 'INPUT'],
+      strings: ['main', 'type', shown.type, shown.value, 'INPUT', 'autocomplete', shown.autocomplete ?? ''],
       documents: [
         {
           frameId: 0,
           nodes: {
             backendNodeId: [NUMBER],
-            attributes: [[1, 2]],
+            attributes: [[1, 2, 5, 6]],
             nodeName: [4],
             nodeValue: [-1],
             inputValue: { index: [0], value: [3] },
@@ -57,7 +59,12 @@ function tab() {
     page as unknown as Page,
     async () => ({ send, on: () => undefined }) as unknown as CDPSession,
     values,
-    { mark: () => undefined, held: () => false },
+    {
+      mark: () => {
+        marks += 1;
+      },
+      held: () => marks > 0,
+    },
     () => undefined,
     async () => undefined,
   );
@@ -69,6 +76,10 @@ function tab() {
     },
     comesDuringTheLook: () => {
       isNew = true;
+    },
+    scan: (next: Shown) => {
+      shown = next;
+      return fields.scan();
     },
     /** The elements a cover is laid over once the page shows this. */
     hides: async (next: Shown) => {
@@ -137,5 +148,69 @@ describe('a field of a page', () => {
     const t = tab();
     t.changesDuringTheLook('B');
     await expect(t.hides({ document: 'A', type: 'text', value: '' })).rejects.toThrow('related pages changed');
+  });
+});
+
+describe('a card field', () => {
+  const CARD = { document: 'A', type: 'text', autocomplete: 'billing CC-Number' } as const;
+  const NUMBER_TYPED = '4111 1111 1111 1111';
+
+  it('is covered and masked while it is filled, however the number is written, and shown while it is empty', async () => {
+    const t = tab();
+    expect(await t.hides({ ...CARD, value: '' })).toEqual([]);
+    expect(await t.hides({ ...CARD, value: NUMBER_TYPED })).toEqual([NUMBER]);
+    expect(t.values.text(`${NUMBER_TYPED} 4111111111111111 1111`)).toBe('[redacted] [redacted] 1111');
+    // Also when it says it is something else by then.
+    expect(await t.hides({ ...CARD, autocomplete: 'off', value: NUMBER_TYPED })).toEqual([NUMBER]);
+  });
+
+  it('leaves the files of the browser alone, and only says that the page holds something while it does', async () => {
+    const t = tab();
+    expect((await t.scan({ ...CARD, value: NUMBER_TYPED })).holds).toBe(true);
+    expect((await t.scan({ ...CARD, autocomplete: 'off', value: NUMBER_TYPED })).holds).toBe(true);
+    expect((await t.scan({ ...CARD, value: '' })).holds).toBe(false);
+    expect((await t.scan({ document: 'B', type: 'text', value: 'a receipt' })).holds).toBe(false);
+    expect(t.fields.protectedInput()).toBe(false);
+    // The next page writes the number out.
+    expect((await t.scan({ document: 'B', type: 'text', value: NUMBER_TYPED })).holds).toBe(true);
+    expect(t.fields.protectedInput()).toBe(false);
+  });
+
+  it('is covered for ferrets alone: a person goes on seeing it, and what shows the same number', async () => {
+    const t = tab();
+    const filled = await t.scan({ ...CARD, value: NUMBER_TYPED });
+    expect([filled.hides, filled.person.hides, filled.person.rects]).toEqual([[NUMBER], [], []]);
+    expect(filled.rects).toHaveLength(1);
+    const shownAgain = await t.scan({ document: 'B', type: 'text', value: NUMBER_TYPED });
+    expect([shownAgain.hides, shownAgain.person.hides]).toEqual([[NUMBER], []]);
+    const secret = await t.scan({ document: 'C', type: 'password', value: TYPED });
+    expect([secret.hides, secret.person.hides]).toEqual([[NUMBER], [NUMBER]]);
+  });
+
+  it('is hidden from everybody when Ferretry filled it, also when it was seen empty before', async () => {
+    for (const ownerLoader of ['A', undefined]) {
+      const t = tab();
+      await t.scan({ ...CARD, value: '' });
+      const field = { fieldId: 'f', frameId: 'main', ownerFrame: 'main', ownerLoader, backendNodeId: NUMBER };
+      t.fields.remember({ fields: [field] } as unknown as BrowserInputFacts, [{ field: 'f', text: NUMBER_TYPED }]);
+      expect((await t.scan({ ...CARD, value: NUMBER_TYPED })).person.hides).toEqual([NUMBER]);
+    }
+  });
+
+  it('paints its date, which stays in every other text', async () => {
+    const t = tab();
+    const scan = await t.scan({ ...CARD, autocomplete: 'cc-exp', value: '12 / 2028' });
+    expect([scan.hides, scan.person.hides, scan.holds]).toEqual([[NUMBER], [], true]);
+    expect(t.values.text('due 12 / 2028')).toBe('due 12 / 2028');
+    expect(await t.hides({ document: 'B', type: 'text', value: '12 / 2028' })).toEqual([]);
+  });
+
+  it('is a password as soon as it says so, and stays one', async () => {
+    const t = tab();
+    await t.scan({ ...CARD, value: '' });
+    await t.scan({ ...CARD, type: 'password', value: '' });
+    expect(await t.hides({ ...CARD, value: '' })).toEqual([NUMBER]);
+    await t.scan({ ...CARD, value: NUMBER_TYPED });
+    expect(t.fields.protectedInput()).toBe(true);
   });
 });

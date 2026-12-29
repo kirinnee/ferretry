@@ -57,6 +57,7 @@ function rig(options: { refuseStart?: boolean; refuseLastFrameOption?: boolean; 
       return crisp;
     },
     paintsOwnPixels: () => tab.guarded,
+    isForPersons: (_page: Page, pixels: string) => pixels === 'for-persons',
     framesEnded: (page: Page) => void ended.push(page),
     documentReplaced: (page: Page) => void replaced.push(page),
   } as unknown as BrowserCapture;
@@ -278,6 +279,19 @@ describe('Screencasts — a picture of another size than the page has', () => {
     expect(r.pictures()).toEqual(['crisp']);
     expect(r.events.filter(event => event.type === 'screencast-frame')).toMatchObject([{ width: 390, height: 700 }]);
     expect(r.pending()).not.toContain(250);
+  });
+
+  it('carries with it that it is for persons alone', async () => {
+    const r = rig();
+    r.tab.shown = true;
+    await r.watch();
+    await r.picture('ordinary', 1, 1);
+    await r.picture('for-persons', 2, 2);
+    const flags = r.events.filter(event => event.type === 'screencast-frame').map(event => 'forPersons' in event);
+    expect([r.pictures(), flags]).toEqual([
+      ['ordinary', 'for-persons'],
+      [false, true],
+    ]);
   });
 
   it("is sent as the page's own when Chrome only rounded it", async () => {

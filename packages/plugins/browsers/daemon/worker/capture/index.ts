@@ -1,14 +1,16 @@
+import { createHash } from 'node:crypto';
 import type { BrowserContext, CDPSession, Page } from 'playwright-core';
 import type { BrowserElementTarget } from '../../../contract/wire/target.ts';
 import type { BrowserPageSummary } from '../../../contract/wire/browser.ts';
 import { browserElementOf, type BrowserScreenshotOptions } from '../../pages/page-acts.ts';
 import { BrowserInputFactsSchema } from '../../target/lib/contracts.ts';
-import { CaptureFields, type CaptureRect, type CaptureScan } from './fields.ts';
+import { CaptureFields, type CaptureRect, type CaptureCover, type CaptureScan } from './fields.ts';
 import { CapturePixels } from './pixels.ts';
 import { CaptureValues } from './values.ts';
 import { CaptureFrameWindow } from './frame-window.ts';
 import { PictureCover } from './cover.ts';
 import { PictureWatch } from './picture-watch.ts';
+import { hiddenKind } from './hints.ts';
 import { WorkerRefused } from '../refusals.ts';
 
 export interface CaptureFrameEvent {
@@ -64,6 +66,10 @@ export const LOOK_AGAIN_MS = 1_000;
 /** Every picture of a page in motion. */
 export const MOVING_FRAME_QUALITY = 50;
 
+const hashOf = (pixels: string): string => createHash('sha256').update(pixels).digest('hex');
+/** Far more than the pictures of a page that wait to be sent at one time. */
+const MAX_FOR_ALL = 64;
+
 /** One capture boundary for the worker's tools, live stream and recording stream. */
 export class BrowserCapture {
   private readonly fields = new WeakMap<Page, CaptureFields>();
@@ -80,6 +86,8 @@ export class BrowserCapture {
   private readonly owed = new WeakMap<Page, SetBack[]>();
   private readonly masksByContext = new WeakMap<BrowserContext, CaptureValues>();
   private readonly protectedContexts = new WeakSet<BrowserContext>();
+  /** The newest pictures drawn of a guarded page that show nothing hidden from ferrets, by their hashes. */
+  private readonly forAll = new WeakMap<Page, readonly string[]>();
   private readonly contextEpochs = new WeakMap<BrowserContext, number>();
   private readonly sensitiveContexts = new WeakSet<BrowserContext>();
   private readonly frameWindows = new WeakMap<BrowserContext, CaptureFrameWindow>();
@@ -198,13 +206,7 @@ export class BrowserCapture {
     const element = await browserElementOf(page, target);
     const type = await element.getAttribute('type', { timeout: 2000 });
     const autocomplete = await element.getAttribute('autocomplete', { timeout: 2000 });
-    if (
-      type?.toLowerCase() === 'password' ||
-      (autocomplete ?? '')
-        .split(/\s+/u)
-        .some(hint => ['current-password', 'new-password', 'one-time-code'].includes(hint.toLowerCase()))
-    )
-      this.of(page).rememberText(text);
+    if (hiddenKind(type, autocomplete) === 'secret') this.of(page).rememberText(text);
   }
 
   async inspect(pages: readonly Page[]): Promise<void> {
@@ -257,8 +259,10 @@ export class BrowserCapture {
   }
 
   async binary(page: Page): Promise<void> {
-    await this.inspect([page]);
-    if (this.protectedContexts.has(page.context())) throw new WorkerRefused('export-held');
+    const context = page.context();
+    const scans = await this.bounded(async () => await this.inspectContext(context));
+    if (this.protectedContexts.has(context)) throw new WorkerRefused('export-held');
+    if (scans.get(page)?.holds !== false) throw new WorkerRefused('page-export-held');
   }
   private bounded<T>(work: () => Promise<T>): Promise<T> {
     return this.deadline(work());
@@ -333,7 +337,7 @@ export class BrowserCapture {
   }
 
   /** COVER FIRST, THEN THE PICTURE: from here to the end of `work` the cover is on the fields themselves, whatever the page does meanwhile. */
-  private async covered<T>(page: Page, scan: CaptureScan, work: () => Promise<T>): Promise<T> {
+  private async covered<T>(page: Page, scan: CaptureCover, work: () => Promise<T>): Promise<T> {
     const cover = await PictureCover.place(await this.guardSession(page), scan.hides);
     try {
       await cover.drawn();
@@ -389,7 +393,12 @@ export class BrowserCapture {
     if (this.owed.has(page)) throw new WorkerRefused('not-set-back');
   }
 
-  private async frozen<T>(page: Page, work: (session: CDPSession, scan: CaptureScan) => Promise<T>): Promise<T> {
+  /** `coverOf`: what of the page is covered while it is drawn, for whoever is to see it. */
+  private async frozen<T>(
+    page: Page,
+    work: (session: CDPSession, scan: CaptureScan) => Promise<T>,
+    coverOf: (scan: CaptureScan) => CaptureCover = scan => scan,
+  ): Promise<T> {
     return await this.pixelTurn(page.context(), true, async () => {
       await this.settled(page);
       const session = await this.session(page);
@@ -442,7 +451,7 @@ export class BrowserCapture {
           const answer = await this.watched(page, async () => {
             const scan = (await this.inspectContext(page.context())).get(page);
             if (scan === undefined) throw new Error('capture page disappeared during inspection');
-            return await this.covered(page, scan, async () => await work(session, scan));
+            return await this.covered(page, coverOf(scan), async () => await work(session, scan));
           });
           if (epoch !== this.contextEpochs.get(page.context())) throw new WorkerRefused('picture-changed');
           return answer;
@@ -628,6 +637,7 @@ export class BrowserCapture {
       });
     });
     if (shot === undefined) throw new Error('the sharp frame was not taken');
+    this.keepForAll(page, shot.data);
     return shot.data;
   }
 
@@ -641,6 +651,17 @@ export class BrowserCapture {
     if (ahead > 0 && ahead <= STAMP_AHEAD_MAX_MS) await this.wait(ahead);
   }
 
+  /** Whether this live picture may show what is hidden from ferrets. Of a guarded page that is every one not known to show nothing of it. */
+  isForPersons(page: Page, pixels: string): boolean {
+    return this.paintsOwnPixels(page) && this.forAll.get(page)?.includes(hashOf(pixels)) !== true;
+  }
+
+  private keepForAll(page: Page, pixels: string): void {
+    const others = (this.forAll.get(page) ?? []).filter(each => each !== hashOf(pixels));
+    this.forAll.set(page, [hashOf(pixels), ...others].slice(0, MAX_FOR_ALL));
+  }
+
+  /** A picture for the live view. One that shows more than a ferret may see {@link isForPersons}. */
   async frame(
     page: Page,
     nativePixels: string,
@@ -653,33 +674,40 @@ export class BrowserCapture {
       // A stamp ahead of the moment the frame was handed over is at least that much later than its drawing.
       const ahead = typeof renderedAt === 'number' ? renderedAt * 1000 - receivedAt : 0;
       await this.cleanFrame(page, { renderedAt, lead: Math.max(STAMP_LEAD_MS, ahead) });
+      this.keepForAll(page, nativePixels);
       return nativePixels;
     }
     // Native pixels have old geometry. A protected frame owns one frozen context scan and a fresh image.
-    return await this.frozen(page, async (session, covered) => {
-      const scan = await this.measured(page, covered);
-      const [rects, places] = [scan.rects, placesOf(scan)];
-      const generation = JSON.stringify(await session.send('Page.getFrameTree'));
-      const metrics = await session.send('Page.getLayoutMetrics');
-      const viewport = metrics.cssVisualViewport;
-      const shot = await session.send('Page.captureScreenshot', { format: 'jpeg', quality, fromSurface: true });
-      // The masks were measured BEFORE the screenshot, and a page can still run between the two: a field that turned into
-      // a filled password field, moved, or appeared in that gap would be painted with no mask. Measure again and withhold
-      // the frame unless the picture of sensitive fields is unchanged; the cast re-arm asks for another.
-      const after = (await this.inspectContext(page.context())).get(page);
-      if (
-        after === undefined ||
-        placesOf(after) !== places ||
-        generation !== JSON.stringify(await session.send('Page.getFrameTree')) ||
-        JSON.stringify(metrics) !== JSON.stringify(await session.send('Page.getLayoutMetrics'))
-      )
-        throw new WorkerRefused('field-changed');
-      return await this.pixels.paint(shot.data, 'jpeg', rects, {
-        x: 0,
-        y: 0,
-        w: viewport.clientWidth,
-        h: viewport.clientHeight,
-      });
-    });
+    return await this.frozen(
+      page,
+      async (session, covered) => {
+        const scan = await this.measured(page, covered);
+        const [rects, places] = [scan.person.rects, placesOf(scan)];
+        const generation = JSON.stringify(await session.send('Page.getFrameTree'));
+        const metrics = await session.send('Page.getLayoutMetrics');
+        const viewport = metrics.cssVisualViewport;
+        const shot = await session.send('Page.captureScreenshot', { format: 'jpeg', quality, fromSurface: true });
+        // The masks were measured BEFORE the screenshot, and a page can still run between the two: a field that turned into
+        // a filled password field, moved, or appeared in that gap would be painted with no mask. Measure again and withhold
+        // the frame unless the picture of sensitive fields is unchanged; the cast re-arm asks for another.
+        const after = (await this.inspectContext(page.context())).get(page);
+        if (
+          after === undefined ||
+          placesOf(after) !== places ||
+          generation !== JSON.stringify(await session.send('Page.getFrameTree')) ||
+          JSON.stringify(metrics) !== JSON.stringify(await session.send('Page.getLayoutMetrics'))
+        )
+          throw new WorkerRefused('field-changed');
+        const drawn = await this.pixels.paint(shot.data, 'jpeg', rects, {
+          x: 0,
+          y: 0,
+          w: viewport.clientWidth,
+          h: viewport.clientHeight,
+        });
+        if (JSON.stringify(scan.hides) === JSON.stringify(scan.person.hides)) this.keepForAll(page, drawn);
+        return drawn;
+      },
+      scan => scan.person,
+    );
   }
 }

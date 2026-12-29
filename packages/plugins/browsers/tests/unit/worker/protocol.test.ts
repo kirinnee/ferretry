@@ -428,6 +428,15 @@ describe('browser worker lines', () => {
     should(absent.kind === 'frame' && absent.ackId).be.undefined();
   });
 
+  it('should say that a picture is for persons alone, and nothing of it otherwise', () => {
+    const base = { type: 'screencast-frame', dataBase64: 'AAAA', width: 10, height: 10, pageId: 'p1' };
+    const read = (more: object) => {
+      const event = parseWorkerLine(JSON.stringify({ ...base, ...more }));
+      return event.kind === 'frame' ? event.frame.forPersons : 'no frame';
+    };
+    should([read({ forPersons: true }), read({}), read({ forPersons: false })]).deepEqual([true, undefined, undefined]);
+  });
+
   it('should ignore frames that are unattributable, empty, oversized, or unmeasured', () => {
     // Arrange
     const base = { type: 'screencast-frame', dataBase64: 'AAAA', width: 10, height: 10, pageId: 'p1' };

@@ -294,8 +294,10 @@ provider whose scope has no `textAsync` answers `text` unbounded (the Vault alwa
 A one-time code the owner types into an input request (`code`) is masked here and in terminal reads exactly like a `secret`: typed for the ferret, never shown to it ([input requests](input-requests.md#one-time-codes-code)).
 
 The browser worker keeps a private exact-value mask for values delivered through an input request or a vault fill,
-and for values of at least six characters observed in password inputs or fields with `current-password`, `new-password` or `one-time-code`
-autocomplete. It applies these masks to text reads, snapshots, accessibility trees, DOM/eval results, console logs,
+and for values of at least six characters observed in password inputs or fields with `current-password`, `new-password`, `one-time-code`,
+`cc-number` or `cc-csc` autocomplete (a card number also as it is sent, without its spaces). A card field, `cc-exp` too, is painted over in a
+ferret's pictures while it is filled. The person's live view goes on showing it, and a ferret that watches the same view gets no picture until the
+field is empty or gone; it is told so once. Such a page gives no PDF and no file, and unlike after a password the rest of the browser still does. It applies these masks to text reads, snapshots, accessibility trees, DOM/eval results, console logs,
 network bodies and headers, page titles, addresses, dialogs and download metadata before returning them. A field
 remains sensitive after page JavaScript changes its type or autocomplete. Masks are scoped to the identity's browser
 context; they are not returned, logged or written to disk. Input-request/vault masks last for that context's life.
