@@ -133,6 +133,7 @@ import {
 } from './agenda-round.tsx';
 import { usePlanAsk } from '../../hooks/use-plan-ask.ts';
 import { useItemActs } from '../../hooks/use-item-acts.ts';
+import { useWordsStood } from '../../hooks/use-words-stood.ts';
 import { actsWait, itemActTab } from '../../lib/item-acts.ts';
 import { bottomAct } from './item/item-acts.tsx';
 import {
@@ -627,8 +628,10 @@ export function AskPage({
   const onNow = itemTab === '' || itemTab === NOW_TAB;
   /** A Request was answered on this very item, so its words were in front of him: when nothing waits here any more, the item is read as well (one press, not two). */
   const [pressedOn, setPressedOn] = useState<AnsweredHere>(NOTHING_HERE);
+  const wordsStood = useWordsStood(id, round.kind === 'ready' ? round.round.etag : undefined);
   const requestPressed = (request: string): void => {
-    if (round.kind === 'ready') setPressedOn(before => pressedHere(before, round.round.etag, request));
+    // Words that have only just come under his finger are not read: nothing is noted, so the item's Got it stays his own press, unless he presses again later.
+    if (round.kind === 'ready' && wordsStood()) setPressedOn(before => pressedHere(before, round.round.etag, request));
   };
   const requestAnswered = (request: string, only?: 'yes'): void =>
     setPressedOn(before => answeredHere(before, request, only));
