@@ -98,7 +98,7 @@ describe('the loosening engine over lists', () => {
   test('a list compares by its contents, so only a changed list is a change', () => {
     const rules = { lower: [] };
     expect(loosenings({ a: [1, 2] }, { a: [1, 2] }, rules)).toEqual([]);
-    expect(loosenings({ a: [1, 2] }, { a: [1, 3] }, rules)).toEqual(['a changed']);
+    expect(loosenings({ a: [1, 2] }, { a: [1, 3] }, rules)).toEqual(['a changes']);
   });
 });
 

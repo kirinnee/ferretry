@@ -9,6 +9,7 @@ import {
   MachineLoopCeilingSchema,
   ProjectLoopSettingsSchema,
 } from '../../contract/index.ts';
+import { LOOP_FILE_RULES, loosenings, MACHINE_CEILING_RULES, PROJECT_SETTINGS_RULES } from '../../contract/loosens.ts';
 
 const loop = (extra: Record<string, unknown> = {}) =>
   LoopFileSchema.parse({
@@ -27,6 +28,27 @@ const loop = (extra: Record<string, unknown> = {}) =>
 
 const judge = (before: ReturnType<typeof loop> | undefined, after: ReturnType<typeof loop> | undefined) =>
   LOOPS_CONFIG.loosens(before, after);
+
+describe('what a change is called', () => {
+  // A field's own name ("budget.usdPerRun", "queueMax") says nothing to the person who answers.
+  test('every limit has words of a person, and never the name of its field', () => {
+    for (const rules of [LOOP_FILE_RULES, PROJECT_SETTINGS_RULES, MACHINE_CEILING_RULES])
+      for (const path of [...rules.lower, ...(rules.earlier ?? [])]) {
+        const keys = path.split('.').reverse();
+        const file = (value: unknown) => keys.reduce<unknown>((inner, key) => ({ [key]: inner }), value);
+        const [said] = loosenings(file(2), file(9), rules);
+        expect(said).toMatch(/^(?:the|its|when) /u);
+        expect(said).not.toContain(path);
+      }
+  });
+
+  test('a field nobody gave words is still said, by its own name', () => {
+    expect(loosenings({}, { constructor: 1, odd: 2 }, LOOP_FILE_RULES)).toEqual([
+      'constructor is set now',
+      'odd is set now',
+    ]);
+  });
+});
 
 describe('a loop file: default-deny loosening', () => {
   test('an unchanged file loosens nothing', () => {
@@ -56,17 +78,23 @@ describe('a loop file: default-deny loosening', () => {
 
   test('a bigger number is held and a smaller one applies', () => {
     expect(judge(loop(), loop({ budget: { minutes: 45, runsPerDay: 8 } }))).toEqual([
-      'budget.minutes goes up from 30 to 45',
+      'the limit of one run in minutes goes up from 30 to 45',
     ]);
     expect(judge(loop(), loop({ budget: { minutes: 10, runsPerDay: 2 } }))).toEqual([]);
     expect(judge(loop(), loop({ stop: { maxRuns: 3, haltAfter: 1 } }))).toEqual([]);
-    expect(judge(loop(), loop({ stop: { maxRuns: 6, haltAfter: 2 } }))).toEqual(['stop.maxRuns goes up from 5 to 6']);
+    expect(judge(loop(), loop({ stop: { maxRuns: 6, haltAfter: 2 } }))).toEqual([
+      'the number of runs after which it stops goes up from 5 to 6',
+    ]);
   });
 
   test('a cap that was absent may be added; a cap that is dropped is held', () => {
     expect(judge(loop(), loop({ budget: { minutes: 30, runsPerDay: 8, usdPerDay: 2 } }))).toEqual([]);
-    expect(judge(loop(), loop({ budget: { minutes: 30 } }))).toEqual(['budget.runsPerDay was dropped']);
-    expect(judge(loop(), loop({ stop: { maxRuns: 5 } }))).toEqual(['stop.haltAfter was dropped']);
+    expect(judge(loop(), loop({ budget: { minutes: 30 } }))).toEqual([
+      'its daily limit of runs is no longer set (it was 8)',
+    ]);
+    expect(judge(loop(), loop({ stop: { maxRuns: 5 } }))).toEqual([
+      'the number of equal failures in a row after which it stops is no longer set (it was 2)',
+    ]);
   });
 
   test('`until` may appear or move earlier, and nothing else about it', () => {
@@ -74,7 +102,7 @@ describe('a loop file: default-deny loosening', () => {
     expect(judge(loop(), dated('2027-01-01T00:00:00Z'))).toEqual([]);
     expect(judge(dated('2027-01-01T00:00:00Z'), dated('2026-12-20T00:00:00Z'))).toEqual([]);
     expect(judge(dated('2026-12-20T00:00:00Z'), dated('2027-01-01T00:00:00Z'))).toHaveLength(1);
-    expect(judge(dated('2027-01-01T00:00:00Z'), loop())).toEqual(['stop.until was dropped']);
+    expect(judge(dated('2027-01-01T00:00:00Z'), loop())).toEqual(['when it ends is no longer set']);
     expect(
       judge(dated('2027-01-01T00:00:00Z'), loop({ stop: { maxRuns: 5, haltAfter: 2, until: 'card.shipped' } })),
     ).toHaveLength(1);
@@ -82,12 +110,12 @@ describe('a loop file: default-deny loosening', () => {
 
   test("`enabled: false` is a tightening; `true` is the owner's switch", () => {
     expect(judge(loop(), loop({ enabled: false }))).toEqual([]);
-    expect(judge(loop({ enabled: false }), loop({ enabled: true }))).toEqual(['enabled changed']);
+    expect(judge(loop({ enabled: false }), loop({ enabled: true }))).toEqual(['it is switched on']);
   });
 
   test("a change names the path, never the value (a brief is a person's text)", () => {
     const sentence = judge(loop(), loop({ brief: 'SECRET PLAN' }))[0] ?? '';
-    expect(sentence).toBe('brief changed');
+    expect(sentence).toBe('what the ferret is told to do changes');
     expect(sentence).not.toContain('SECRET');
   });
 });
@@ -100,9 +128,11 @@ describe("a project's loop settings: raising is held, lowering applies", () => {
   ) => LOOP_PROJECTS_CONFIG.loosens(before, after);
 
   test('a raise at any depth is held', () => {
-    expect(judgeProject(settings(), settings({ concurrentRuns: 8 }))).toEqual(['concurrentRuns goes up from 4 to 8']);
+    expect(judgeProject(settings(), settings({ concurrentRuns: 8 }))).toEqual([
+      'the limit of runs at once goes up from 4 to 8',
+    ]);
     expect(judgeProject(settings({ run: { minutes: 30 } }), settings({ run: { minutes: 60 } }))).toEqual([
-      'run.minutes goes up from 30 to 60',
+      'the limit of one run in minutes goes up from 30 to 60',
     ]);
     // nothing was named: a number written now is a tightening for the rounds (a role keeps its own clock under it), but a repeating loop
     // reads none as 30, so a number above 30 gives it more time and is held
@@ -110,13 +140,13 @@ describe("a project's loop settings: raising is held, lowering applies", () => {
     expect(judgeProject(settings(), settings({ run: { minutes: 15 } }))).toEqual([]);
     for (const minutes of [31, 60, 600])
       expect(judgeProject(settings(), settings({ run: { minutes } }))).toEqual([
-        `run.minutes: a repeating loop may then run ${String(minutes)} minutes, not 30`,
+        `a repeating loop may then run ${String(minutes)} minutes, not 30`,
       ]);
     expect(judgeProject(undefined, settings({ run: { minutes: 60 } }))).toEqual([
-      'run.minutes: a repeating loop may then run 60 minutes, not 30',
+      'a repeating loop may then run 60 minutes, not 30',
     ]);
     expect(judgeProject(settings(), settings({ perLoop: { usdPerDay: 50 } }))).toEqual([
-      'perLoop.usdPerDay goes up from 5 to 50',
+      'the daily spending limit of one loop goes up from $5 to $50',
     ]);
   });
 
@@ -127,15 +157,21 @@ describe("a project's loop settings: raising is held, lowering applies", () => {
   test('a whole-project cap may be added, and is held when dropped or raised', () => {
     expect(judgeProject(settings(), settings({ usdPerDay: 20 }))).toEqual([]);
     expect(judgeProject(settings({ usdPerDay: 20 }), settings({ usdPerDay: 30 }))).toEqual([
-      'usdPerDay goes up from 20 to 30',
+      'the daily spending limit of all loops together goes up from $20 to $30',
     ]);
-    expect(judgeProject(settings({ usdPerDay: 20 }), settings())).toEqual(['usdPerDay was dropped']);
+    expect(judgeProject(settings({ usdPerDay: 20 }), settings())).toEqual([
+      'the daily spending limit of all loops together is no longer set (it was $20)',
+    ]);
   });
 
   test('a first file is judged against the defaults a missing file means, and so is a deletion', () => {
     expect(judgeProject(undefined, settings({ concurrentRuns: 2 }))).toEqual([]);
-    expect(judgeProject(undefined, settings({ concurrentRuns: 9 }))).toEqual(['concurrentRuns goes up from 4 to 9']);
-    expect(judgeProject(settings({ concurrentRuns: 1 }), undefined)).toEqual(['concurrentRuns goes up from 1 to 4']);
+    expect(judgeProject(undefined, settings({ concurrentRuns: 9 }))).toEqual([
+      'the limit of runs at once goes up from 4 to 9',
+    ]);
+    expect(judgeProject(settings({ concurrentRuns: 1 }), undefined)).toEqual([
+      'the limit of runs at once goes up from 1 to 4',
+    ]);
     expect(judgeProject(settings(), undefined)).toEqual([]);
     expect(DEFAULT_PROJECT_LOOP_SETTINGS.concurrentRuns).toBe(4);
   });
@@ -149,10 +185,12 @@ describe('the machine ceiling: the same rule', () => {
   ) => LOOP_CEILING_CONFIG.loosens(before, after);
 
   test('a raise is held, a lower applies, deleting the file is judged against the defaults', () => {
-    expect(judgeMachine(ceiling(), ceiling({ usdPerDay: 80 }))).toEqual(['usdPerDay goes up from 40 to 80']);
+    expect(judgeMachine(ceiling(), ceiling({ usdPerDay: 80 }))).toEqual([
+      'the daily spending limit of all loops together goes up from $40 to $80',
+    ]);
     expect(judgeMachine(ceiling(), ceiling({ usdPerDay: 10, queueMax: 5 }))).toEqual([]);
     expect(judgeMachine(ceiling({ runsPerDay: 20 }), undefined)).toEqual([
-      `runsPerDay goes up from 20 to ${String(DEFAULT_MACHINE_LOOP_CEILING.runsPerDay)}`,
+      `the daily limit of runs of all loops together goes up from 20 to ${String(DEFAULT_MACHINE_LOOP_CEILING.runsPerDay)}`,
     ]);
   });
 });
