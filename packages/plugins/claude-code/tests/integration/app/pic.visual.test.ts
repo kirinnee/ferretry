@@ -9,5 +9,5 @@ for (const width of [390, 1280])
           await run.goto(`/?theme=paint-${scheme}&view=${view}`);
           await page.waitForSelector('[data-permission-option="2"]');
           await settled(page);
-          await run.shot(page, `${width}-${scheme}-${view}`, { fullPage: true });
+          await page.screenshot({ path: `/home/kirin/runs/fermin-second-yes-3/${width}-${scheme}.png`, type: 'jpeg', quality: 55, clip: { x: 0, y: 0, width, height: width === 390 ? 560 : 400 } });
         }), 120_000);
