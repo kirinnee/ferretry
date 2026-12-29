@@ -166,6 +166,7 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
   };
 
   const viewOfEntry = (entry: UndoEntry): FerretUndoView => ({
+    etag: etagOf(entry),
     kind: autoFiles(entry).length > 0 ? 'return' : 'undo',
     leftMs: Math.max(0, entry.untilMs - sources.nowMs()),
     passkey: needsPasskey(entry),
