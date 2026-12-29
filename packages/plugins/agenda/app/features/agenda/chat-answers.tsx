@@ -20,6 +20,7 @@ import { useAsk } from '../../hooks/use-ask.ts';
 import { useFootFull } from '../../hooks/use-foot-room.ts';
 import { useFresh } from '../../hooks/use-fresh.ts';
 import { useGiveAnswer } from '../../hooks/use-give-answer.ts';
+import { useMayAnswer } from '../../hooks/use-may-answer.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { choiceSent, NOT_SURE, refusedLine } from '../../lib/answer-words.ts';
 import { askAnswers } from '../../lib/ask-answer.ts';
@@ -159,7 +160,9 @@ function Answers({
           onPress: () => press(() => act(answer.key, answer.body(''), {}, choiceSent(answer.label))),
         }))
       : roundChoices(ready, picked => press(() => reply(ready, picked, {})));
+  const mayAnswer = useMayAnswer();
   const hidden =
+    !mayAnswer ||
     shown === undefined ||
     shown.state !== 'open' ||
     phase.kind === 'sent' ||

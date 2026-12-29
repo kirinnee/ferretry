@@ -135,6 +135,7 @@ export {
   useGuardedHere,
   useStillReading,
   useLiveAfter,
+  useRequestInFront,
 } from './shell/request-card.tsx';
 export { useRequestsMustWait, useRequestsWait } from './shell/request-wait.ts';
 export {
