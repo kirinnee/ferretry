@@ -3,7 +3,7 @@ import {
   AFTER_DICTATION_EXPLANATION,
   CEREBRAS_ENHANCEMENT_EXPLANATION,
   DICTATION_DISABLED_EXPLANATION,
-  DICTATION_SAFETY_NOTE,
+  dictationSafetyNote,
   CLEANUP_PROMPTS_POINTER,
   DictationSettings,
   type DictationSettingsProps,
@@ -27,6 +27,17 @@ import {
 } from '../../../../../app/lib/stt/stt-settings.ts';
 import { AVAILABLE_RECOGNITION, UNSUPPORTED_RECOGNITION } from '../../../../support/app/browser-recognition.ts';
 import { interact, mount, must } from '../../../../support/app/dom.ts';
+import { VoiceClientProvider, type VoicePluginClient } from '../../../../../app/shell-voice.ts';
+import type { OnDeviceVoice } from '../../../../../app/lib/stt/on-device-voice.ts';
+import { OnDeviceVoices } from '../../../../../app/lib/stt/on-device-voices.ts';
+
+/** What the engine cards read of a voice that is not installed. */
+const fakeVoice = {
+  subscribe: () => () => undefined,
+  getSnapshot: () => ABSENT,
+  refresh: () => Promise.resolve(),
+};
+const ABSENT = { phase: 'absent' } as const;
 
 const settingsProps = (overrides: Partial<DictationSettingsProps> = {}): DictationSettingsProps => ({
   settings: DEFAULT_STT_SETTINGS,
@@ -199,11 +210,46 @@ describe('<DictationSettings>', () => {
    * different again now that recognition is the browser's own, but the rule is
    * the same, so each one is checked against the real render.
    */
+  it('says in the help and under the engine that the sound goes to the computer, where no engine fits this device', async () => {
+    const client = { call: () => Promise.reject(new Error('not asked')), socket: () => ({ send() {}, close() {} }) };
+    const page = (available: boolean) => (
+      <VoiceClientProvider client={client as unknown as VoicePluginClient}>
+        <DictationSettings
+          {...settingsProps({
+            settings: { ...DEFAULT_STT_SETTINGS, engine: 'parakeet-tdt-110m' },
+            voices: new OnDeviceVoices(
+              ON_DEVICE_MODELS.map(
+                model =>
+                  ({
+                    ...fakeVoice,
+                    model,
+                    support: { available, reason: 'no WebAssembly' },
+                  }) as unknown as OnDeviceVoice,
+              ),
+            ),
+          })}
+        />
+      </VoiceClientProvider>
+    );
+    const view = await mount(page(false));
+    await reveal(view.container);
+    const text = (): string => view.container.textContent ?? '';
+    expect(text()).toContain('Dictation here goes to your computer only, encrypted, and is never stored.');
+    expect(text()).toContain(dictationSafetyNote('your computer'));
+    expect(text()).not.toContain('never sends microphone audio');
+    expect(text()).not.toContain('never leaves this device');
+    await view.render(page(true));
+    expect(text()).toContain(dictationSafetyNote(null));
+    expect(text()).toContain('audio never leaves this device');
+    expect(text()).not.toContain('goes to your computer');
+    await view.unmount();
+  });
+
   it('renders every disclosure it declares, with none left as an unused constant', async () => {
     const view = await mount(<DictationSettings {...settingsProps()} />);
     await reveal(view.container);
     for (const copy of [
-      DICTATION_SAFETY_NOTE,
+      dictationSafetyNote(null),
       DICTATION_DISABLED_EXPLANATION,
       ENHANCEMENT_TOGGLE_EXPLANATION,
       ENHANCEMENT_EXPLANATION,
