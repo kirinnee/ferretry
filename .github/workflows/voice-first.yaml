@@ -1,0 +1,41 @@
+name: The first call under the voice cap, one try
+on:
+  push:
+    branches: ['nixreal/voice-ends*']
+permissions:
+  contents: read
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: ubuntu-24.04, target: linux-x64-baseline }
+          - { on: ubuntu-24.04-arm, target: linux-arm64 }
+    name: 8 GiB on ${{ matrix.on }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 28
+    defaults:
+      run:
+        shell: bash --noprofile --norc {0}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Build, then three first calls
+        run: |
+          sudo swapoff -a; sudo loginctl enable-linger "$USER"; sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
+          export XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
+          (sudo apt-get update && sudo apt-get install -y tmux) >/dev/null 2>&1; npm i -g bun@1.4.4 2>&1 | tail -1
+          HUSKY=0 COMPILE_TARGETS=${{ matrix.target }} COMPILE_OUTDIR=dist/bin timeout 400 bash scripts/release/compile.sh 2>&1 | tail -2
+          if ! command -v google-chrome; then (cd /tmp && timeout 240 npx -y playwright@1.62.1 install --with-deps chromium 2>&1 | tail -4); sudo ln -sf "$(ls -d ~/.cache/ms-playwright/chromium-*/chrome-linux*/chrome | head -1)" /usr/local/bin/chromium; chromium --version; fi
+          sudo systemctl set-property --runtime "user-$(id -u).slice" MemoryMax=8G MemorySwapMax=0
+          for p in $(pgrep -f 'Runner|hosted-compute|provisioner'); do sudo choom -n -1000 -p "$p" >/dev/null; done
+          bash walk-first/watch.sh & W=$!
+          one() { label=$1; shift; echo "=== $label $(date +%T)"; timeout 600 systemd-run --user --wait --pipe --quiet --collect --unit="first-$label" -p WorkingDirectory="$PWD" -E PATH="$PATH" -E HOME="$HOME" -E XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" -E RIG_LABEL="$label" -E FY_WALK_LIMITS=on -E RIG_BOTH=1 -E RIG_WAIT_REPLY=1 -E RIG_SHORT=1 -E RIG_IDLE_FILE=/tmp/fy-idle "$@" -E FY_VOICE_E2E_FYD="$PWD/dist/bin/fyd-${{ matrix.target }}" "$(command -v bun)" test --config=bunfig.realworld.toml --timeout 590000 packages/app/tests/realworld/zz-voice-first2.realworld.test.ts 2>&1 | grep -aE '^FIRST\||\(pass\)|\(fail\)|rror: |Cannot|not found' | cut -c1-200000; echo "rc=${PIPESTATUS[0]}"; }
+          one ends -E RIG_ENDS=1
+          touch /tmp/fy-hold; one order -E RIG_ORDER=1
+          touch /tmp/fy-hold; one long -E RIG_ORDER=1 -E RIG_LONG=1
+          touch /tmp/fy-hold; one longb -E RIG_ORDER=1 -E RIG_LONG=1
+          rm -f /tmp/fy-hold; one press -E RIG_PRESS=1
+          kill $W; true

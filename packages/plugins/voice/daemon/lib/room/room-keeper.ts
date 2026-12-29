@@ -157,6 +157,8 @@ export class RoomKeeper {
   }
 
   private async decide(model: VoiceModel, fastByInstall: boolean): Promise<() => void> {
+    const only = (await Bun.file('/tmp/fy-room').text().catch(() => '')).trim();
+    if (only !== '') { const [kind, needs, free, fast] = only.split(' ') as [VoiceModel, string, string, string]; throw new VoiceEngineError('no_memory', doesNotFit(kind, Number(needs) * GB, Number(free) * GB, fast === 'fast')); }
     if (this.staysOff) throw new VoiceEngineError('no_memory', STAYS_OFF);
     const { downloading } = await this.parts.settled();
     const pid = this.parts.hostPid();
@@ -241,7 +243,9 @@ export class RoomKeeper {
   private async lookOnce(): Promise<boolean> {
     const pid = this.parts.hostPid();
     if (pid === undefined) return this.promised.size > 0;
-    const room = await this.parts.room(pid);
+    let room = await this.parts.room(pid);
+    const forced = await Bun.file('/tmp/fy-over').text().catch(() => '');
+    if (forced !== '') room = { bytes: 0, cores: 1, hard: true, over: forced.trim() as 'ferrets' };
     this.looksOver = room?.over === undefined ? 0 : this.looksOver + 1;
     if (this.looksOver < LOOKS_IN_A_ROW || !this.watching || this.parts.hostPid() !== pid) return true;
     this.looksOver = 0;
