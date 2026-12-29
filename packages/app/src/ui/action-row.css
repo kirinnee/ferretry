@@ -89,10 +89,12 @@
   height: 44px;
   transform: translate(-50%, -50%);
 }
-/* Right above other buttons the finger's room goes up only: it never lies over the answer below. */
+/* Between a text and its answers the finger's room is the line and the gap over it (12px), a little less: never over the answer below, and never over
+   the text, whose end counts as covered under anything that lies on it. */
 :root .fy-inline-action[data-reach='up']::after {
   top: auto;
   bottom: 0;
+  height: calc(100% + 10px);
   transform: translateX(-50%);
 }
 
