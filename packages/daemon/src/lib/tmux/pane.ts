@@ -118,6 +118,56 @@ const PROMPT = /^\s*[│|]?\s*[>›❯»](?:[\s ].*)?$/u;
 /** A numbered selector row (`❯ 1. Yes`) is a dialog's, never a composer's. */
 const SELECTOR_ROW = /^\s*[│|]?\s*[>›❯»]\s*\d+[.)]/u;
 
+/** A rule as Claude draws it above and below its composer; the one above may carry the session's name (`──── [name] ─`). */
+const RULE = /^[─━]{3,}/u;
+const TITLED_RULE = /[─━]\s*$/u;
+/** Claude's prompt row, and Codex's: the glyph in the first column. */
+const CLAUDE_PROMPT_ROW = /^❯(?:[\s ].*)?$/u;
+const CODEX_PROMPT_ROW = /^›(?:[\s ].*)?$/u;
+/** A later row of a draft: indented under the glyph. */
+const DRAFT_ROW = /^\s{2,}\S/u;
+/** How far up from the bottom of the frame a live composer may sit, as {@link idlePromptShown} reads it. */
+const COMPOSER_WINDOW_LINES = 30;
+
+/**
+ * The rows a start-up screen's words are read from. The WHOLE frame when no composer is proven at its live bottom, so a modal or a
+ * sign-in screen, which has none, is read as it always was.
+ *
+ * Above a composer the same words are the conversation: an agent that wrote "sign in" in its last answer held its own idle pane "not
+ * ready", and every message to it waited for hours. Proven is only what the harness alone draws: Claude's `❯` row flush left
+ * between two rules, or Codex's `›` row flush left. A dialog's `❯ Yes` has no rule around it and proves nothing.
+ *
+ * Beside a proven Claude composer only the rows TOUCHING it from above count. The rule itself carries the session's name, the box what
+ * was typed, and the status line under it a folder or a title: all of them somebody's own words. Codex's `›` alone proves less, so
+ * its own row and all under it count too.
+ */
+function startupRows(pane: string): string {
+  const lines = pane.replaceAll('\r\n', '\n').trimEnd().split('\n');
+  const composer = provenComposer(lines);
+  if (composer === undefined) return lines.join('\n');
+  let top = composer.top;
+  // A modal's question sits right on its choices; the conversation is set off from the composer by a blank row.
+  while (top > 0 && (lines[top - 1] as string).trim() !== '') top -= 1;
+  return lines.slice(top, composer.harness === 'claude' ? composer.top : undefined).join('\n');
+}
+
+/** The composer at the live bottom and the row it opens with: the rule above Claude's, Codex's own prompt row. */
+function provenComposer(
+  lines: readonly string[],
+): { readonly harness: 'claude' | 'codex'; readonly top: number } | undefined {
+  let rule = -1;
+  for (let row = lines.length - 1; row >= Math.max(1, lines.length - COMPOSER_WINDOW_LINES); row -= 1) {
+    const line = lines[row] as string;
+    if (SELECTOR_ROW.test(line)) return undefined;
+    if (CODEX_PROMPT_ROW.test(line)) return { harness: 'codex', top: row };
+    if (CLAUDE_PROMPT_ROW.test(line))
+      return rule > row && TITLED_RULE.test(lines[row - 1] as string) ? { harness: 'claude', top: row - 1 } : undefined;
+    if (RULE.test(line)) rule = row;
+    else if (rule > row && line.trim() !== '' && !DRAFT_ROW.test(line)) return undefined;
+  }
+  return undefined;
+}
+
 export function parsePaneMetadata(value: string): PaneMetadata {
   const [dead, exitCode, cursorX, cursorY, height, width] = value.trimEnd().split('|');
   const number = (field: string | undefined): number | undefined => {
@@ -285,8 +335,9 @@ export function paneShowsStartupWait(pane: string): boolean {
 }
 
 /** Whether the pane is working, parked, or on a modal: it shows no idle composer however it is drawn. */
-function paneIsBusyOrBlocked(pane: string, lower: string): boolean {
-  if (STARTUP_BLOCKERS.some(marker => lower.includes(marker)) || paneShowsActiveWork(pane)) return true;
+function paneIsBusyOrBlocked(pane: string): boolean {
+  const startup = startupRows(pane).toLowerCase();
+  if (STARTUP_BLOCKERS.some(marker => startup.includes(marker)) || paneShowsActiveWork(pane)) return true;
   // A parked submission is drawn in the composer, and the composer is not idle until Codex sends it.
   if (paneShowsStartupWait(pane)) return true;
   // A permission prompt's cursor row reads as a prompt line, and a message typed into it picks a row.
@@ -303,7 +354,7 @@ function paneIsBusyOrBlocked(pane: string, lower: string): boolean {
  */
 export function idlePromptShown(pane: string): boolean {
   const lower = pane.toLowerCase();
-  if (paneIsBusyOrBlocked(pane, lower)) return false;
+  if (paneIsBusyOrBlocked(pane)) return false;
   if (lower.includes(INTERRUPTED_BANNER)) return true;
   return pane
     .split('\n')
@@ -313,7 +364,7 @@ export function idlePromptShown(pane: string): boolean {
 
 export function promptIsReady(pane: string, cursorY?: number, cursorX?: number): boolean {
   const lower = pane.toLowerCase();
-  if (paneIsBusyOrBlocked(pane, lower)) return false;
+  if (paneIsBusyOrBlocked(pane)) return false;
   if (lower.includes(INTERRUPTED_BANNER)) return true;
   const lines = pane.split('\n');
   if (cursorY !== undefined && cursorY >= 0 && cursorY < lines.length) {

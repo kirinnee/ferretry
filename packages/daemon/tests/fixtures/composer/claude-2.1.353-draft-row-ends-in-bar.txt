@@ -1,0 +1,17 @@
+  start, and I check the first beds.
+
+✻ Sautéed for 20s · done 1:38 AM
+
+ [2 messages from ferrets, oldest first — not from the owner] [1/2 · message … ─
+❯ [message · action from ferret rosa (session m0000000-00000001) — not from the
+  owner] To reply: fy send rosa "<reply>"
+  https://example.com/garden/pull/57 |
+  d5feca47aa14b1c190b0aaaf47253a501c2f54a2 | READY | beans T/P/F
+  | row | beans | peas |
+  438/438/0; 12 red rows | mark DRAFT, combined run waits for 193.
+────────────────────────────────────────────────────────────────────────────────
+  👤 someone │ 🤖 Opus 5.6 │ 📂 garden
+  📊 65% (258k/1M) │ 💰 $3.91
+  ⏳ 5h 1% │ 📅 wk 88%
+  ⏵⏵ bypass permissions on · 3 shells · ↓ to manage
+
