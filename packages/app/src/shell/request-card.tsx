@@ -60,6 +60,8 @@ interface Row {
   readonly at: HTMLElement | null | undefined;
   readonly live: boolean;
   readonly box: RefObject<HTMLDivElement | null>;
+  /** The last press came too soon, so nothing was sent: said beside the buttons when they stand away from the card. */
+  readonly soon: boolean;
 }
 const RowPlace = createContext<Row | undefined>(undefined);
 
@@ -79,15 +81,41 @@ export function useStillReading(reads: boolean): void {
   }, [reads, tell]);
 }
 
-/** A kind's row of answers: in the card, or where the page that draws the card asked for it. Every press that answers belongs in here. */
-export function RequestButtons({ children }: { readonly children: ReactNode }) {
+function TooSoon() {
+  return (
+    <p className="m-0 mt-2 text-cell text-warn" data-request-too-soon="" role="status">
+      {TOO_SOON_WORDS}
+    </p>
+  );
+}
+
+/**
+ * A kind's row of answers: in the card, or where the page that draws the card asked for it. Every press that answers belongs in here. `says` is what
+ * came of a press that did not go through. It stands where the finger was: under the buttons in the card (nothing moves), over them at the foot of a
+ * page (that row stands on its lower edge), for the end of the card may be out of sight there.
+ */
+export function RequestButtons({ children, says }: { readonly children: ReactNode; readonly says?: ReactNode }) {
   const row = useContext(RowPlace);
-  if (row?.at === undefined) return children;
-  if (row.at === null) return null;
+  if (row?.at === undefined || row.at === null)
+    return (
+      <>
+        {row?.at === null ? null : children}
+        {says}
+      </>
+    );
   return createPortal(
-    <div data-request-buttons="" inert={!row.live} ref={row.box}>
-      {children}
-    </div>,
+    <>
+      {/* Not in the row itself: words in a row that takes no press just now are not read out. */}
+      {says || row.soon ? (
+        <div className="mb-2" data-request-says="">
+          {says}
+          {row.soon ? <TooSoon /> : null}
+        </div>
+      ) : null}
+      <div data-request-buttons="" inert={!row.live} ref={row.box}>
+        {children}
+      </div>
+    </>,
     row.at,
   );
 }
@@ -167,7 +195,7 @@ export function RequestBody({
     },
     [stood, surface],
   );
-  const place = useMemo<Row>(() => ({ at: buttonsAt, live, box: row }), [buttonsAt, live]);
+  const place = useMemo<Row>(() => ({ at: buttonsAt, live, box: row, soon: soon !== 0 }), [buttonsAt, live, soon]);
   return (
     <div data-request-body={card.key} data-request-surface={surface} onClickCapture={guard}>
       <div inert={!live} ref={body}>
@@ -175,11 +203,7 @@ export function RequestBody({
           {card.render({ onDone, onRefresh, surface, ...(onLater === undefined ? {} : { later: onLater }) })}
         </RowPlace.Provider>
       </div>
-      {soon === 0 ? null : (
-        <p className="m-0 mt-2 text-cell text-warn" data-request-too-soon="" role="status">
-          {TOO_SOON_WORDS}
-        </p>
-      )}
+      {soon === 0 || buttonsAt ? null : <TooSoon />}
     </div>
   );
 }
