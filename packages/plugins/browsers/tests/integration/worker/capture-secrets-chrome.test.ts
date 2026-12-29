@@ -522,6 +522,28 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     expect(reply.text).not.toContain(VALUE);
   });
 
+  it('vault inputType: a page that puts the value into its next box shows it to a ferret neither as text nor in a picture', async () => {
+    const { raw, field } = await opened('type="password"');
+    await field.evaluate(node => {
+      const next = document.createElement('input');
+      next.id = 'next';
+      next.style.cssText =
+        'position:absolute;left:30px;top:240px;width:240px;height:40px;color:magenta;background:magenta';
+      document.body.append(next);
+      node.addEventListener('beforeinput', event => {
+        event.preventDefault();
+        next.value = (event as InputEvent).data ?? '';
+        next.focus();
+      });
+    });
+    const observed = await client.inputObserve(pageId, [{ id: 'value', target: FIELD }]);
+    if (!observed.ok) throw new Error('the synthetic field was not observed');
+    await client.inputType(pageId, observed.facts, [{ field: 'value', text: VALUE }], false);
+    expect(await raw.locator('#next').inputValue()).toBe(VALUE);
+    expect(JSON.stringify(await client.read(pageId, { mode: 'snapshot' }))).not.toContain(VALUE);
+    await noMagenta((await client.screenshot(pageId)).screenshotBase64);
+  });
+
   it('PDF: refuses binary export while a filled secret is on the page', async () => {
     await fill();
     await expect(client.pdf(pageId)).rejects.toThrow(/secret|private|sensitive/iu);

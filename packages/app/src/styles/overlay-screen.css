@@ -18,7 +18,7 @@
 }
 /* OVER A CHAT (version 4's look, and the owner's order of 2026-12-26: "the overlay should only overlay the chat segment, not the side panel too"): the
    sheet covers only the chat's COLUMN (its messages and box, below the chat's head and tabs; the item of ANOTHER ferret and the list too, wide only).
-   The scrim is the chat column's too, head and tabs with it, so a press there closes the item; the side panel beside it is under no scrim and the frame
+   The scrim is the chat column's too, head and tabs with it, so a press there closes the item, save on a button marked data-over-item (Stop, Resume), which takes it; the side panel beside it is under no scrim and the frame
    itself takes no press, so it is used while the item is open. */
 .fy-overlay--over-chat {
   pointer-events: none;

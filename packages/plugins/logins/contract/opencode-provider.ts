@@ -13,7 +13,7 @@
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { keyReferenceIssue } from './copilot-provider.ts';
 import { plainValuesOf } from './maker-address.ts';
-import { atMakerHost, hasMaker, holdsAddress, makerName } from './maker-hosts.ts';
+import { atOpencodeHost, hasMaker, holdsAddress, makerName } from './maker-hosts.ts';
 
 /** The half's key in a login file and in a sentence. */
 export const OPENCODE_HALF_KEY = 'opencode';
@@ -79,6 +79,11 @@ const PRESET_NATIVE_KEY: Readonly<Record<string, NativeKeyRow>> = {
     variable: 'SYNTHETIC_API_KEY',
     from: ['ANTHROPIC_AUTH_TOKEN', 'SYNTHETIC_API_KEY'],
   },
+  deepseek: { variable: 'DEEPSEEK_API_KEY', from: ['ANTHROPIC_AUTH_TOKEN'] },
+  minimax: { variable: 'MINIMAX_API_KEY', from: ['ANTHROPIC_API_KEY'] },
+  kimi: { variable: 'MOONSHOT_API_KEY', from: ['ANTHROPIC_AUTH_TOKEN', 'KIMI_API_KEY'] },
+  openrouter: { variable: 'OPENROUTER_API_KEY', from: ['ANTHROPIC_AUTH_TOKEN'] },
+  mistral: { variable: 'MISTRAL_API_KEY', from: [] },
 };
 
 /** The fields of a login this module reads (a login file, or the template Runtimes and OpenCode read). */
@@ -105,7 +110,8 @@ export interface OpencodeLoginShape {
 /**
  * Whether a login made from a maker in the table stands at its maker's OWN address: EVERY plain address the login holds — each address
  * variable of its env, Claude, Codex and Copilot halves, and the base address of its Codex provider (inside the Codex half and at the top
- * of a login made for Codex alone) — is absent, empty, or at one of the maker's own hosts over https. Each address is asked by itself: an
+ * of a login made for Codex alone) — is absent, empty, or at one of the hosts OpenCode talks to for the maker (`atOpencodeHost`: a maker's
+ * China side is not one, though the tools' halves take it) over https. Each address is asked by itself: an
  * empty one never hides another. A `{NAME}` in it is filled from the login's own plain variables first; one that cannot be read is another
  * address. A login of a preset outside the table makes no such claim (`true`). Pure.
  */
@@ -120,7 +126,7 @@ export function standsAtPresetAddress(login: OpencodeLoginShape): boolean {
     login.codex?.codexProvider?.baseUrl ?? '',
     login.codexProvider?.baseUrl ?? '',
   ];
-  return addresses.every(address => address.length === 0 || atMakerHost(login.preset, address, plain));
+  return addresses.every(address => address.length === 0 || atOpencodeHost(login.preset, address, plain));
 }
 
 /** Every secret NAME the login sends to its own address(es): the references of its env, Claude, Codex and Copilot halves. */

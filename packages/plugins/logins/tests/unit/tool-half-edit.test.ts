@@ -335,7 +335,7 @@ describe('a login made before the opencode half existed', () => {
         claude: { env: { ANTHROPIC_AUTH_TOKEN: 'sk-live-0123456789abcdef0123456789abcdef' } },
       }),
     ).toBeUndefined();
-    expect(opencodeNativeEnv(legacy({ preset: 'deepseek' }))).toBeUndefined();
+    expect(opencodeNativeEnv(legacy({ preset: 'litellm' }))).toBeUndefined();
     expect(opencodeNativeEnv(legacy({ preset: undefined }))).toBeUndefined();
     expect(opencodeNativeEnv(legacy({ opencode: { env: { ZHIPU_API_KEY: OTHER_KEY } } }))).toEqual({
       ZHIPU_API_KEY: OTHER_KEY,

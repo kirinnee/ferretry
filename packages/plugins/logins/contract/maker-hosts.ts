@@ -14,6 +14,15 @@ interface MakerRow {
   readonly hosts: readonly string[];
   /** The first words of the maker's own variables, beside the tools' ({@link TOOL_WORDS}): what an address of ITS name begins with. */
   readonly words: readonly string[];
+  /**
+   * The hosts OpenCode's shop for this maker really talks to, when that is fewer than `hosts` (models-dev.json names them: the shop's
+   * `api`). OpenCode always talks to ITS host and reads its key from the same variable whatever address a login holds, so for OpenCode
+   * "the maker's own address" is only these; the tools' halves and the pages keep every host of `hosts`. A maker with two hosts needs this
+   * fact (that "one key opens both" is not verified, and a China side has accounts and keys of its own); a unit row holds that EVERY maker
+   * with an OpenCode half has exactly ONE host here or in `hosts`, and the one models-dev.json names for its shop when it holds the shop.
+   * Absent: `hosts` is the one host.
+   */
+  readonly opencodeHosts?: readonly string[];
 }
 
 const MAKERS: Readonly<Record<string, MakerRow>> = {
@@ -37,11 +46,31 @@ const MAKERS: Readonly<Record<string, MakerRow>> = {
   'azure-openai': { maker: 'Azure OpenAI', hosts: ['*.openai.azure.com'], words: ['AZURE'] },
   'openai-api-key': { maker: 'OpenAI', hosts: ['api.openai.com'], words: [] },
   deepseek: { maker: 'DeepSeek', hosts: ['api.deepseek.com'], words: ['DEEPSEEK'] },
-  kimi: { maker: 'Kimi', hosts: ['api.moonshot.ai', 'api.moonshot.cn'], words: ['KIMI', 'MOONSHOT'] },
-  minimax: { maker: 'MiniMax', hosts: ['api.minimax.io', 'api.minimaxi.com'], words: ['MINIMAX'] },
+  // The .cn and the .com host are the makers' China sides, with accounts and keys of their own: OpenCode's shops (moonshotai,
+  // minimax-coding-plan) talk to the .ai and the .io host only.
+  kimi: {
+    maker: 'Kimi',
+    hosts: ['api.moonshot.ai', 'api.moonshot.cn'],
+    opencodeHosts: ['api.moonshot.ai'],
+    words: ['KIMI', 'MOONSHOT'],
+  },
+  minimax: {
+    maker: 'MiniMax',
+    hosts: ['api.minimax.io', 'api.minimaxi.com'],
+    opencodeHosts: ['api.minimax.io'],
+    words: ['MINIMAX'],
+  },
   mistral: { maker: 'Mistral', hosts: ['api.mistral.ai'], words: ['MISTRAL'] },
   openrouter: { maker: 'OpenRouter', hosts: ['openrouter.ai'], words: ['OPENROUTER'] },
-  baseten: { maker: 'Baseten', hosts: ['inference.baseten.co', 'api.baseten.co'], words: ['BASETEN'] },
+  // models.dev names `inference.baseten.co` for OpenCode's shop (read on 2026-12-28); that one key opens the api host as well is not verified.
+  baseten: {
+    maker: 'Baseten',
+    hosts: ['inference.baseten.co', 'api.baseten.co'],
+    opencodeHosts: ['inference.baseten.co'],
+    words: ['BASETEN'],
+  },
+  // One host each; the checked-in models-dev.json holds none of these four shops, the public models.dev names (read on 2026-12-28):
+  // fireworks-ai `api.fireworks.ai`, novita-ai `api.novita.ai`, synthetic `api.synthetic.new`, and for Mistral no `api` (its own SDK's host).
   fireworks: { maker: 'Fireworks', hosts: ['api.fireworks.ai'], words: ['FIREWORKS'] },
   novita: { maker: 'Novita', hosts: ['api.novita.ai'], words: ['NOVITA'] },
   synthetic: { maker: 'Synthetic', hosts: ['api.synthetic.new'], words: ['SYNTHETIC'] },
@@ -123,6 +152,16 @@ const isHost = (host: string, own: string): boolean => {
   return labels.length === wanted.length && wanted.every((label, at) => label === '*' || label === labels[at]);
 };
 
+/** Whether `address` is at one of `hosts`, over https. */
+const atOneOf = (
+  hosts: readonly string[] | undefined,
+  address: string,
+  plain: Readonly<Record<string, string>>,
+): boolean => {
+  const host = hostOfAddress(address, plain);
+  return host !== undefined && /^\s*https:/iu.test(address) && (hosts?.some(own => isHost(host, own)) ?? false);
+};
+
 /**
  * Whether `address` is at one of the maker's own hosts, over https at the usual port. A `{NAME}` in it is filled from the login's own
  * plain values first; an address that cannot be read (a `${secret:…}`, a name and password in it, text) is another address.
@@ -132,8 +171,18 @@ export function atMakerHost(
   address: string,
   plain: Readonly<Record<string, string>>,
 ): boolean {
-  const host = hostOfAddress(address, plain);
-  return (
-    host !== undefined && /^\s*https:/iu.test(address) && (rowOf(preset)?.hosts.some(own => isHost(host, own)) ?? false)
-  );
+  return atOneOf(rowOf(preset)?.hosts, address, plain);
+}
+
+/**
+ * The same question for OpenCode: whether `address` is at a host OpenCode really talks to for this maker. OpenCode's half carries no
+ * address, so a login at a maker's other host (a China side) must not hand it the key.
+ */
+export function atOpencodeHost(
+  preset: string | undefined,
+  address: string,
+  plain: Readonly<Record<string, string>>,
+): boolean {
+  const row = rowOf(preset);
+  return atOneOf(row?.opencodeHosts ?? row?.hosts, address, plain);
 }
