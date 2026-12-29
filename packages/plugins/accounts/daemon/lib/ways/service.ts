@@ -57,10 +57,28 @@ export class SignInWays {
 
   /** Drops the way of this start. A site with none is not an error and writes nothing. */
   async forget(start: string): Promise<void> {
+    await this.remove(start);
+  }
+
+  /**
+   * EVERY WAY, the one that worked last first, for the owner to see. Unlike `way`, a file that cannot be used RAISES: "no
+   * steps kept" and "cannot say" must never look the same on the owner's screen.
+   */
+  async list(): Promise<readonly StoredSignInWay[]> {
+    await this.queue;
+    const { ways } = await this.deps.store.read();
+    return [...ways].sort((a, b) => Date.parse(b.workedAt) - Date.parse(a.workedAt));
+  }
+
+  /** Drops the way of this exact start and says whether there was one. Nothing else is touched, no account included. */
+  async remove(start: string): Promise<boolean> {
     if (!isSignInOrigin(start)) throw new Error('A way is kept for an exact web address only.');
-    await this.change(ways =>
-      ways.some(each => each.start === start) ? ways.filter(each => each.start !== start) : undefined,
-    );
+    let found = false;
+    await this.change(ways => {
+      found = ways.some(each => each.start === start);
+      return found ? ways.filter(each => each.start !== start) : undefined;
+    });
+    return found;
   }
 
   /** One read-change-write under the queue. `undefined` from `change` means nothing to write. */

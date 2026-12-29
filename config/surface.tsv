@@ -85,6 +85,8 @@ flag	account site recipe set --file
 flag	account site recipe show --json
 flag	account site rm --yes
 flag	account site rm -y
+flag	account ways forget --json
+flag	account ways ls --json
 flag	agenda --after
 flag	agenda --ferret
 flag	agenda --json
@@ -1996,6 +1998,7 @@ route	DELETE /v1/accounts/:id/factors/seed/:stage
 route	DELETE /v1/accounts/:id/ssh-servers/:server
 route	DELETE /v1/accounts/:id/switch/codes
 route	DELETE /v1/accounts/imports/:id
+route	DELETE /v1/accounts/sign-in-ways
 route	DELETE /v1/accounts/sign-ins/:signIn
 route	DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity
 route	DELETE /v1/antigravity/sign-in
@@ -2083,6 +2086,7 @@ route	GET /v1/accounts/imports
 route	GET /v1/accounts/look-alike
 route	GET /v1/accounts/seed-stages/:stage
 route	GET /v1/accounts/sign-in-trees
+route	GET /v1/accounts/sign-in-ways
 route	GET /v1/accounts/switches
 route	GET /v1/agenda/asks
 route	GET /v1/agenda/asks/:ask
@@ -2999,6 +3003,8 @@ verb	account site recipe decline
 verb	account site recipe set
 verb	account site recipe show
 verb	account site rm
+verb	account ways forget
+verb	account ways ls
 verb	agenda
 verb	agenda add
 verb	agenda all
