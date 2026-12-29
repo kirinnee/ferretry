@@ -213,6 +213,8 @@ export interface PlanQuestion {
   leaving(task: Task, caller: BoardCaller): Promise<() => Promise<void>>;
   /** The task came back to its plan: the owner is asked again when nobody answered, or the yes was used. What the ferret does now, if it has to do something. */
   arrived(id: TaskId, caller: BoardCaller): Promise<string | undefined>;
+  /** The task was dropped and stands again: a design that still waits is asked about once more (`DesignService`). What went wrong, if anything did. */
+  back?(id: TaskId, caller: BoardCaller): Promise<string | undefined>;
 }
 
 /** The request id of one stage on the way to the one that was asked for. */
@@ -888,9 +890,12 @@ export class WorkService {
     if (undone !== undefined) await this.tellWaiting(next.task, request.reason);
     // What waited in Triage under it begins with it.
     if (next.task.work.stage === 'work' && standsAt(standing) !== 'work') await this.startHeldUnder(next.task);
+    // The drop took its questions back. Only a ferret brings a task back, and only one that a ferret dropped (`stage-correction.ts`).
+    const back = standing.dropped !== null && next.task.dropped === null;
+    const design = back ? await this.plans?.back?.(id, caller) : undefined;
     const asked = ferret && next.task.work.stage === 'spec' ? await this.plans?.arrived(id, caller) : undefined;
-    if (asked === undefined) return next.response;
-    return { ...next.response, next: [next.response.next, asked].filter(Boolean).join(' ') };
+    if (asked === undefined && design === undefined) return next.response;
+    return { ...next.response, next: [next.response.next, design, asked].filter(Boolean).join(' ') };
   }
 
   /**
