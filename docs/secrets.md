@@ -294,8 +294,14 @@ provider whose scope has no `textAsync` answers `text` unbounded (the Vault alwa
 A one-time code the owner types into an input request (`code`) is masked here and in terminal reads exactly like a `secret`: typed for the ferret, never shown to it ([input requests](input-requests.md#one-time-codes-code)).
 
 The browser worker keeps a private exact-value mask for values delivered through an input request or a vault fill,
-and for values of at least six characters observed in password inputs or fields with `current-password`, `new-password` or `one-time-code`
-autocomplete. It applies these masks to text reads, snapshots, accessibility trees, DOM/eval results, console logs,
+and for values of at least six characters observed in password inputs or fields with `current-password`, `new-password`, `one-time-code`,
+`cc-number` or `cc-csc` autocomplete (such a payment number also as it is sent, without its spaces; masked elsewhere once it was seen in its field, which a
+ferret's call or a status does and typing alone does not). A payment field, `cc-exp` too, is painted over in a
+ferret's pictures while it is filled, and such a page gives no PDF and no file; unlike after a password the rest of the browser still does. The live view,
+which persons alone watch, shows the field as it is. A field that does not say what it is for counts as a payment field while its whole value is built like a
+payment number (known first figures, their length, the last figure right). Once a person typed figures into that page the last two may be missing, and
+three to eight figures in a box whose name or label says code are painted over too, for as long as they stand there. What is shorter than six
+characters, the three figures of a `cc-csc` field too, is painted over and still stands in what the ferret reads as text. It applies these masks to text reads, snapshots, accessibility trees, DOM/eval results, console logs,
 network bodies and headers, page titles, addresses, dialogs and download metadata before returning them. A field
 remains sensitive after page JavaScript changes its type or autocomplete. Masks are scoped to the identity's browser
 context; they are not returned, logged or written to disk. Input-request/vault masks last for that context's life.
