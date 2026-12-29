@@ -78,6 +78,7 @@ import {
 import { buzzPayload, clearPayload, HighPushCap, PairedPushDevices, PushService } from './lib/push/index.ts';
 import type { PushHealth } from './lib/push/health.ts';
 import { stateRedirectWriter } from './adapters/pairing/redirect-writer.ts';
+import { PairAsks, type PairAskDeps } from './lib/pair-asks/service.ts';
 import { pairingRoutes } from './lib/routes/pairing.ts';
 import { pairingRedirectRoutes } from './lib/routes/pairing-redirect.ts';
 import { pushRoutes } from './lib/routes/push.ts';
@@ -114,6 +115,8 @@ export interface AccessRuntimeDeps {
   readonly host: AccessHost;
   /** The plugin that staged an act's subject (`step-up.stages:<act>`), or nothing when no plugin provides it. */
   readonly stages?: (act: StagedStepUpAct) => StagedStepUp | undefined;
+  /** Asks' view for this plugin, where a ferret's ask for a pairing is raised as a request; none while it cannot be reached. */
+  readonly asks?: PairAskDeps['asks'];
 }
 
 interface Wired {
@@ -144,6 +147,8 @@ export class AccessRuntime {
   readonly #stepUpRegistry: StepUpRegistry;
   readonly #connections: LiveDeviceConnections;
   readonly #verifier: PasskeyVerifier;
+  /** What ferrets ask for a pairing: no code in it (docs/pairing.md). */
+  readonly pairAsks: PairAsks;
   /** The hourly cap on high-priority pushes: RAM, owned by this runtime, read through the kernel's clock. */
   readonly #highPushes: HighPushCap;
   #wired: Promise<Wired> | undefined;
@@ -164,6 +169,12 @@ export class AccessRuntime {
     this.#highPushes = new HighPushCap({ nowMs: () => deps.kernel.clock.nowMs() });
     this.#connections = new LiveDeviceConnections(this.#stepUpRegistry);
     this.#verifier = passkeyVerifier(new WebCryptoPasskeyCrypto()) as unknown as PasskeyVerifier;
+    this.pairAsks = new PairAsks({
+      asks: () => deps.asks?.(),
+      nowMs: () => deps.kernel.clock.nowMs(),
+      ids: () => crypto.randomUUID().replaceAll('-', '').slice(0, 16),
+      warn: message => deps.kernel.log.warn(message),
+    });
   }
 
   /** The security settings in force: Gate's last good `gate.yaml`, or the shipped defaults (unlock on) when unknown. */
@@ -346,7 +357,7 @@ export class AccessRuntime {
     const guard = gateGuard(gate, clientName);
     const routes = new Map<string, RouteHandler>();
     for (const route of [
-      ...pairingRoutes(pairing, deviceGrants, deviceUnlocks),
+      ...pairingRoutes(pairing, deviceGrants, deviceUnlocks, this.pairAsks),
       ...pairingRedirectRoutes(
         stateRedirectWriter(kernel.state, {
           nowMs: () => clock.nowMs(),

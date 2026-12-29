@@ -1,6 +1,6 @@
 import { OwnerValueDisclosed } from '@ferretry/core-gate/contract';
 import { SessionModes } from '@ferretry/kernel/contract';
-import { definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
+import { definePlugin, panel, route, screen, settingsTab, tool, verb } from '@ferretry/kernel/manifest';
 import { AsksChangedV2, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { Credentials, GatePort, HostsPort, StepUp } from '@ferretry/core-gate/contract';
 import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
@@ -8,6 +8,8 @@ import {
   ACCESS_WORDS,
   AccessPort,
   PairingWindowPort,
+  PAIR_ASK_TOOL,
+  PairAskInputSchema,
   AskBuzzesFile,
   AUDIT,
   DevicesChanged,
@@ -68,6 +70,24 @@ export default definePlugin({
         capability: USE.pairing,
         noStore: true,
         audit: { record: AUDIT.pairingCodeRevoked },
+        guard: GUARD_NONE,
+      }),
+      // The asks of ferrets that wait for a device to be added (names and words only: there is no code until the person makes one).
+      route('GET /v1/pair/asks', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.pairing,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      // The person's no. The yes is the mint that names the ask.
+      route('POST /v1/pair/asks/answer', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.pairing,
+        noStore: true,
+        audit: { record: AUDIT.pairAskAnswered },
         guard: GUARD_NONE,
       }),
       route('GET /v1/pair/code/:pairingId', {
@@ -243,6 +263,20 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_UNRECORDED,
         guard: GUARD_NONE,
+      }),
+    ],
+    // A ferret asks, a person decides (docs/pairing.md, "A ferret asks for a pairing"): the call raises one request and returns a phase.
+    agentTools: [
+      tool(PAIR_ASK_TOOL.name, {
+        minimum: 'authenticated',
+        caller: 'any',
+        privilegedOnly: true,
+        audit: { record: AUDIT.pairAsked },
+        guard: {
+          none: "the ask and what became of it, never a code, a link or a picture of one: there is none in a ferret's reach",
+        },
+        input: PairAskInputSchema,
+        summary: PAIR_ASK_TOOL.summary,
       }),
     ],
     cli: [

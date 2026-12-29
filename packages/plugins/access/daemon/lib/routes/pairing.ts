@@ -43,6 +43,8 @@
  * code, or lists, revokes and re-grants devices.
  */
 
+import { PairAskAnswerBodySchema, PairAsksViewSchema } from '../../../contract/pair-ask.ts';
+import type { PairAsks } from '../pair-asks/service.ts';
 import { type PairingMintBlock, mintBlockSentence } from '../pairing/mint-block.ts';
 import {
   type CapabilityGrants,
@@ -90,6 +92,8 @@ import {
   type RouteContext,
 } from '../wire.ts';
 import { type DeviceGrantOutcome, type DeviceUnlockOutcome, GrantError, isGovernedCaller } from '../grants/index.ts';
+
+const PAIR_ASK_CLOSED = 'that ask is not open any more: it was answered, it ran out, or its ferret is gone';
 
 export interface PairingSubsystem {
   /** This daemon's id: the fingerprint its pairing QR carries. */
@@ -256,6 +260,7 @@ export function pairingRoutes(
   subsystem: PairingSubsystem,
   grants: DeviceGrantSubsystem,
   unlocks: DeviceUnlockSubsystem,
+  pairAsks: Pick<PairAsks, 'list' | 'isOpen' | 'itemOf' | 'take' | 'made' | 'decline'>,
 ): readonly ApiRoute[] {
   return [
     {
@@ -272,6 +277,10 @@ export function pairingRoutes(
         // code), so the person making the code is the only one who can be told why none would work.
         const block = await subsystem.mintBlock();
         if (block !== undefined) return errorResponse(409, mintBlockSentence(block), 'pairing_not_possible');
+        // A code made FOR A FERRET'S ASK: the ask must still be open on this machine, checked here and spent below (docs/pairing.md).
+        const askId = body?.ask;
+        if (askId !== undefined && !(await pairAsks.isOpen(askId)))
+          return errorResponse(409, PAIR_ASK_CLOSED, 'pair_ask_closed');
         // A WORKER CODE IS MINTED FROM THE APP, AND ONLY THERE: by a paired device, behind a passkey proved for THIS act
         // (`register-worker`, never the `add-device` proof — one confirmation cannot buy the other kind). The machine's
         // own admin token is refused outright with the way forward, because the owner's passkey once is the whole
@@ -303,7 +312,37 @@ export function pairingRoutes(
             'adding a device to this machine needs a passkey confirmation for it, from this device',
             STEP_UP_ACTS.addDevice,
           );
-        return jsonResponse(PairingCodeMintResponseSchema.parse(subsystem.mint(grantSet, form)), 201);
+        // ONE YES, ONE CODE: spent right before the code is made, in one synchronous step, so two devices at once make one code.
+        const item = askId === undefined ? undefined : pairAsks.itemOf(askId);
+        if (askId !== undefined && !pairAsks.take(askId)) return errorResponse(409, PAIR_ASK_CLOSED, 'pair_ask_closed');
+        const minted = PairingCodeMintResponseSchema.parse(subsystem.mint(grantSet, form));
+        if (askId !== undefined) await pairAsks.made(item);
+        return jsonResponse(minted, 201);
+      },
+    },
+    {
+      // The asks of ferrets that wait for a device to be added: names and words only, never a code (there is none yet).
+      method: 'GET',
+      path: '/v1/pair/asks',
+      minimum: 'operator',
+      caller: 'person',
+      capability: PAIRING_DEMAND,
+      noStore: true,
+      handle: async () => jsonResponse(PairAsksViewSchema.parse({ asks: await pairAsks.list() })),
+    },
+    {
+      // The person's no. The yes is the mint that names the ask.
+      method: 'POST',
+      path: '/v1/pair/asks/answer',
+      minimum: 'operator',
+      caller: 'person',
+      capability: PAIRING_DEMAND,
+      noStore: true,
+      handle: async context => {
+        const body = await parseBody(context.request, PairAskAnswerBodySchema);
+        return (await pairAsks.decline(body.id))
+          ? jsonResponse({ ok: true })
+          : errorResponse(404, PAIR_ASK_CLOSED, 'pair_ask_closed');
       },
     },
     {

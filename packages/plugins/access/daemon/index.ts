@@ -7,6 +7,7 @@ import manifest from '../manifest.ts';
 import { type AccessHost, AccessRuntime } from './runtime.ts';
 import { pairingRedirectBoot } from './adapters/pairing/boot-redirect-sweep.ts';
 import { StateAskBuzzLedger } from './adapters/push/state-ask-buzz-ledger.ts';
+import { pairAskToolHandler } from './lib/pair-asks/tool.ts';
 import { AskBuzzer } from './lib/push/ask-buzz.ts';
 import { raisedSince } from './lib/push/ask-buzz-moment.ts';
 import { notificationsDoctor } from './lib/push/health.ts';
@@ -44,12 +45,18 @@ export default implementDaemon(manifest, {
       },
       connections: () => ctx.uses.connections.current(),
       host: pendingHost,
+      asks: () => ctx.needs.asks,
       stages: act => {
         const provided = ctx.hooks.provider(StepUpStages, act);
         return provided === 'unavailable' ? undefined : provided;
       },
     });
     const route = (key: string) => access.handler(key);
+    // An answer made on the ask's item anywhere else changes nothing: the yes is the person's own code on their own screen.
+    ctx.needs.asks.registerSource({
+      apply: async () => ({ refused: 'Open the request to allow or refuse this: an answer here changes nothing.' }),
+    });
+    void access.pairAsks.sweep();
     const askBuzzer = new AskBuzzer({
       ledger: new StateAskBuzzLedger(ctx.kernel.state),
       buzz: async (words, cancelled) => await access.buzzUnlessCancelled(words, cancelled),
@@ -71,6 +78,8 @@ export default implementDaemon(manifest, {
         'POST /v1/pair/code': route('POST /v1/pair/code'),
         'DELETE /v1/pair/code/:pairingId': route('DELETE /v1/pair/code/:pairingId'),
         'GET /v1/pair/code/:pairingId': route('GET /v1/pair/code/:pairingId'),
+        'GET /v1/pair/asks': route('GET /v1/pair/asks'),
+        'POST /v1/pair/asks/answer': route('POST /v1/pair/asks/answer'),
         'GET /v1/pair/devices': route('GET /v1/pair/devices'),
         'DELETE /v1/pair/devices/:deviceId': route('DELETE /v1/pair/devices/:deviceId'),
         'PATCH /v1/pair/devices/:deviceId/grants': route('PATCH /v1/pair/devices/:deviceId/grants'),
@@ -93,6 +102,7 @@ export default implementDaemon(manifest, {
         'POST /v1/unlock': route('POST /v1/unlock'),
         'POST /v1/unlock/options': route('POST /v1/unlock/options'),
       },
+      tools: { pair_ask: pairAskToolHandler(access.pairAsks) },
       subscribers: {
         'gate.owner-value-disclosed': async event => await ownerValueAlert(access.port, event),
         // A raise, a close or a change: an ask that is a buzzing moment (a card's ask, a decision about a task, a notice that asked for the phone)

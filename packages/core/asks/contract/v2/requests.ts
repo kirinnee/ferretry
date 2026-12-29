@@ -229,6 +229,8 @@ export const REQUEST_RAISERS: ReadonlySet<string> = new Set([
   // Each is named: no plugin gets this by a pattern, so a plugin from outside can never open the window.
   'git-accounts',
   'tools',
+  // A ferret's ask for a device to be added: the person's own press opens their Add a device screen (docs/pairing.md).
+  'access',
 ]);
 
 /** Why a ferret, the owner or an unknown plugin may not raise a Request, or `undefined`. A ferret's raise lands in the Inbox. */

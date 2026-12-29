@@ -27,7 +27,12 @@ import { QrCode, X } from 'lucide-react';
 import { useId, useRef } from 'react';
 import type { GrantsView } from '../../../contract/index.ts';
 import { BottomSheet, type DaemonConnection, useDialogFocus } from '../../shell-pairing.ts';
-import { AddDeviceSurface, type PairingClientFactory, type PairingClock } from './add-device-settings.tsx';
+import {
+  AddDeviceSurface,
+  type PairAskHeld,
+  type PairingClientFactory,
+  type PairingClock,
+} from './add-device-settings.tsx';
 
 /** The act, worded so it cannot be mistaken for "Add a machine" sitting beside it. */
 export const pairPhoneLabel = (machineName: string): string => `Pair a phone with ${machineName}`;
@@ -61,6 +66,8 @@ export interface PairPhoneSheetProps {
   /** The harness and tests hand in a pairing client; the app uses the carrier-routed one. */
   readonly createClient?: PairingClientFactory;
   readonly now?: PairingClock;
+  /** A ferret's ask this sheet was opened for (the request card's Allow): the surface names it when it makes the code. */
+  readonly ask?: PairAskHeld | undefined;
 }
 
 function Heading({ id, machineName }: { readonly id: string; readonly machineName: string }) {
@@ -74,10 +81,20 @@ function Heading({ id, machineName }: { readonly id: string; readonly machineNam
   );
 }
 
-function Body({ connection, createClient, now }: Pick<PairPhoneSheetProps, 'connection' | 'createClient' | 'now'>) {
+function Body({
+  connection,
+  createClient,
+  now,
+  ask,
+}: Pick<PairPhoneSheetProps, 'connection' | 'createClient' | 'now' | 'ask'>) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto scroll-thin px-panel pb-4 pt-3" data-pair-phone-body="">
-      <AddDeviceSurface connection={connection} {...(createClient ? { createClient } : {})} {...(now ? { now } : {})} />
+      <AddDeviceSurface
+        connection={connection}
+        {...(createClient ? { createClient } : {})}
+        {...(now ? { now } : {})}
+        {...(ask ? { ask } : {})}
+      />
     </div>
   );
 }
@@ -126,7 +143,7 @@ function PairPhoneDialog(props: PairPhoneSheetProps) {
             <X aria-hidden="true" size={16} />
           </button>
         </header>
-        <Body connection={props.connection} createClient={props.createClient} now={props.now} />
+        <Body connection={props.connection} createClient={props.createClient} now={props.now} ask={props.ask} />
       </div>
     </div>
   );
@@ -154,7 +171,9 @@ function PairPhoneBottomSheet(props: PairPhoneSheetProps) {
         <Heading id={titleId} machineName={machineName} />
         <p className="mb-0 mt-1 text-ui leading-base text-muted">{PAIR_PHONE_DESCRIPTION}</p>
       </div>
-      {open ? <Body connection={props.connection} createClient={props.createClient} now={props.now} /> : null}
+      {open ? (
+        <Body connection={props.connection} createClient={props.createClient} now={props.now} ask={props.ask} />
+      ) : null}
     </BottomSheet>
   );
 }
