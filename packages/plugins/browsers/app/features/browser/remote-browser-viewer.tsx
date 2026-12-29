@@ -868,7 +868,9 @@ export function RemoteBrowserViewer({
   });
 
   const beginPointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (layoutOnItsWay()) {
+    // A press over a picture that is not painted yet goes nowhere, so it takes no focus either: the edge would promise what did not happen, and the
+    // letters after it would reach a page in which nothing was chosen.
+    if (paintedPageRef.current === undefined || layoutOnItsWay()) {
       droppedPointersRef.current.add(event.pointerId);
       event.preventDefault();
       return;
