@@ -13,8 +13,11 @@
  *
  * The end counts once it has stayed there, with nothing over it, for `staysMs`; a text that is whole in sight comes free by itself after that time.
  */
-import { type ReactNode, useCallback, useLayoutEffect, useRef } from 'react';
+import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { BEGAN_MARK, EDGE_NEAR, endInSight, firstLineInSight } from './last-line.ts';
+
+/** Pixels, two lines and a little: a text that lacks no more than this in its box gets that room, for nobody sees that so little is hidden. The taller box is 16rem and this. */
+const LITTLE = 48;
 
 /** A text that waits is looked at this often in the time its end has to stay: what comes to lie over it, or goes, tells nobody. */
 const LOOKS = 5;
@@ -78,10 +81,14 @@ function ReadBox({
   const isTouched = useRef(false);
   /** Where the end stood at the clock's look before (at first: when it was drawn): while it still moves, the time has not begun. */
   const stood = useRef(Number.NaN);
+  const [roomier, setRoomier] = useState(false);
   const look = useCallback(
     (isTick = false): void => {
       const element = box.current;
       if (element === null) return;
+      const lacks = element.scrollHeight - element.clientHeight;
+      // Room only: whether the end is in sight is measured again after it, by the same rule.
+      if (!page && element.clientHeight > 0 && lacks > 0 && lacks <= LITTLE) setRoomier(true);
       const grew = wasRead.current && element.scrollHeight > readHeight.current + EDGE_NEAR;
       const isSettled = staysMs <= 0 || isTouched.current || looks.current >= LOOKS + LOOKS_AFTER;
       if (wasRead.current && !grew && isSettled) return;
@@ -110,7 +117,7 @@ function ReadBox({
       hears.current.onStays?.(isSeen && !wasRead.current);
       hears.current.onRead(wasRead.current);
     },
-    [staysMs],
+    [staysMs, page],
   );
   useLayoutEffect(() => {
     look();
@@ -165,7 +172,7 @@ function ReadBox({
       className={
         page
           ? 'm-0 min-w-0 whitespace-pre-wrap break-words'
-          : 'm-0 max-h-64 min-w-0 overflow-auto whitespace-pre-wrap break-words rounded-control border border-border bg-surface-2 p-2 font-mono text-cell leading-base text-fg'
+          : `m-0 ${roomier ? 'max-h-[calc(16rem+48px)]' : 'max-h-64'} min-w-0 overflow-auto whitespace-pre-wrap break-words rounded-control border border-border bg-surface-2 p-2 font-mono text-cell leading-base text-fg`
       }
       data-read-to-end=""
       ref={box}
