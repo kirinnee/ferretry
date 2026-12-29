@@ -15,8 +15,6 @@ export const CONTEXT_WORD_LIMITS = {
   namespace: 200,
   meaning: 600,
   aliasesPerWord: 8,
-  /** Folders looked at on the way up from the working folder to the root. */
-  depth: 8,
 } as const;
 
 /** A word as the door draws it: the shape is the door's, not this reader's. */

@@ -1,3 +1,10 @@
-## Words of a project
+## Words of the project (UL)
 
-A word every item and chat of this project uses goes in `UL.yaml` in the repository: ordinary work there, edited and committed like any file. `fy ul show A12` prints the words an item holds, whichever place they come from.
+Words the whole project uses stand in `UL.yaml` in the repository, ordinary work there:
+
+```yaml
+language:
+  seedling:
+    desc: A young plant not yet in the bed.
+    aliases: [start]
+```

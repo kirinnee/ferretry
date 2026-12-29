@@ -9,6 +9,11 @@ export interface WordStore {
   update(space: WordSpace, change: (words: readonly Word[]) => readonly Word[]): Promise<readonly Word[]>;
 }
 
+/** The words a project's own repository explains (its `UL.yaml` files). Never throws: a project that cannot be read has no words. */
+export interface ProjectWordSource {
+  read(project: string): Promise<readonly Word[]>;
+}
+
 /** The namespace would hold more words than it may: nothing was written. */
 export class TooManyWordsError extends Error {
   override readonly name = 'TooManyWordsError';
@@ -19,10 +24,14 @@ export class TooManyWordsError extends Error {
 
 const keyOf = (name: string): string => name.trim().toLowerCase();
 
-/** The words after a change: a word keeps its place when its meaning changes, and a new one goes last. */
+/** The words after a change: a word goes by any of its names, keeps its place when its meaning changes, and a new one goes last. */
 export function changed(words: readonly Word[], { set, remove }: WordsChange): readonly Word[] {
   const gone = new Set(remove.map(keyOf));
-  const next = new Map(words.filter(word => !gone.has(keyOf(word.term))).map(word => [keyOf(word.term), word]));
+  const next = new Map(
+    words
+      .filter(word => ![word.term, ...(word.aliases ?? [])].some(name => gone.has(keyOf(name))))
+      .map(word => [keyOf(word.term), word]),
+  );
   for (const word of set) next.set(keyOf(word.term), word);
   if (next.size > MAX_SPACE_WORDS) throw new TooManyWordsError();
   return [...next.values()];
@@ -52,7 +61,10 @@ function withPlurals(words: readonly ShownWord[]): ShownWord[] {
   const taken = new Set(words.flatMap(word => [word.term, ...(word.aliases ?? [])].map(keyOf)));
   return words.map(({ term, aliases = [], meaning, from }) => {
     const seen = new Set([keyOf(term)]);
-    const plurals = [term, ...aliases].map(pluralOf).filter(name => name !== undefined && !taken.has(keyOf(name)));
+    const plurals = [term, ...aliases].flatMap(name => {
+      const plural = pluralOf(name);
+      return plural === undefined || taken.has(keyOf(plural)) ? [] : [plural];
+    });
     // The name as it was written stands before a plural made here.
     const others = [...aliases, ...plurals]
       .filter(name => !seen.has(keyOf(name)) && seen.add(keyOf(name)) !== undefined)
@@ -62,12 +74,16 @@ function withPlurals(words: readonly ShownWord[]): ShownWord[] {
 }
 
 /** What the book says when a farther place could not be read, so a damaged file is found without any text turning wrong. */
-export type WordWarn = (what: string, detail: Readonly<Record<string, unknown>>) => void;
+export type WordWarn = (
+  what: string,
+  detail: Readonly<Record<string, string | number | boolean | null | undefined>>,
+) => void;
 
 /** The words that are explained in a namespace, read and written. */
 export class WordBook {
   constructor(
     private readonly store: WordStore,
+    private readonly projects: ProjectWordSource,
     private readonly warn: WordWarn = () => {},
   ) {}
 
@@ -77,12 +93,12 @@ export class WordBook {
    * that cannot be read throws, as it does alone: damaged words are never answered as none. A FARTHER place that cannot be read
    * is left out and said in the log, so one damaged file takes only its own words away.
    */
-  async words(...places: readonly [WordSpace, ...WordSpace[]]): Promise<ShownWord[]> {
+  async words(places: readonly WordSpace[]): Promise<ShownWord[]> {
     const layers = await Promise.all(
       places.map(async (space, index) => {
         let read: readonly Word[];
         try {
-          read = await this.store.read(space);
+          read = space.kind === 'project' ? await this.projects.read(space.id) : await this.store.read(space);
         } catch (error) {
           if (index === 0) throw error;
           this.warn('the words of a farther place could not be read and are left out', {
@@ -102,12 +118,6 @@ export class WordBook {
       }),
     );
     return withPlurals(mergeWordLayers(layers) as ShownWord[]);
-  }
-
-  /** The words an item is raised with. One this plugin would refuse (a name too long to draw) is left out, never the others with it. */
-  async keep(item: string, words: readonly { readonly term: string; readonly meaning: string }[]): Promise<void> {
-    const set = words.flatMap(word => WordSchema.safeParse(word).data ?? []);
-    if (set.length > 0) await this.change({ kind: 'item', id: item }, { set, remove: [] });
   }
 
   async change(space: WordSpace, change: WordsChange): Promise<ShownWord[]> {

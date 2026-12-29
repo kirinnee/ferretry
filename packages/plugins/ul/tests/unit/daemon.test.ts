@@ -1,10 +1,18 @@
 import { describe, expect, test } from 'bun:test';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
 import daemon from '../../daemon/index.ts';
 import { as, gateStanding } from '../support/callers.ts';
 import type { ShownWord } from '../../contract/index.ts';
+
+/** The ferrets of these tests: three that touch nobody but themselves. */
+const ferrets = (): FakeFerrets => {
+  const fake = new FakeFerrets();
+  for (const id of ['f-own', 'f-other', 'f-lead']) fake.add({ id: id as never });
+  return fake;
+};
 
 /** A host with one item of the ferret `f-own`; `item` is its id. */
 const world = async () => {
@@ -22,7 +30,7 @@ const world = async () => {
     },
     { requestId: 'raise-1' },
   );
-  const host = await testHost({ plugins: [daemon], gate: gateStanding, fakes: { asks } });
+  const host = await testHost({ plugins: [daemon], gate: gateStanding, fakes: { asks, ferrets: ferrets() } });
   const at = `/v1/ul/words/item/${item}`;
   return { host, item, at };
 };
@@ -61,8 +69,11 @@ describe('the words of an item through the real host', () => {
     expect(await status('item/A999')).toBe(404);
     expect(await status(`topic/${item}`)).toBe(404);
     expect(await status('shelf/A1')).toBe(400);
-    expect(await status('project/garden', 'ferret/f-own')).toBe(403);
-    expect(await status('project/garden')).toBe(200);
+    // A project's words are the repository's own UL.yaml: nothing is written for them.
+    expect(await status('project/garden', 'ferret/f-own')).toBe(404);
+    expect(await status('project/garden')).toBe(404);
+    expect(await status('task/T1')).toBe(404);
+    expect(words(await host.request('GET', '/v1/ul/words/project/garden', as('ferret/f-own')))).toEqual([]);
     await host.stop();
   });
 
@@ -107,7 +118,7 @@ describe('an item’s words with its topic’s', () => {
         return typeof value === 'function' ? value.bind(target) : value;
       },
     });
-    const host = await testHost({ plugins: [daemon], gate: gateStanding, fakes: { asks } });
+    const host = await testHost({ plugins: [daemon], gate: gateStanding, fakes: { asks, ferrets: ferrets() } });
     return { host, item, topic };
   };
 
@@ -136,12 +147,12 @@ describe('an item’s words with its topic’s', () => {
     await host.stop();
   });
 
-  test('a ferret that did not raise the topic gets the item’s words only; the owner gets both', async () => {
+  test('a ferret reads the topic’s words with its item’s whoever leads the topic, as fy topic show reads any topic', async () => {
     const { host, item, topic } = await withTopic('f-lead');
     await host.request('PUT', `/v1/ul/words/topic/${topic}`, { body: { set: [{ term: 'heap', meaning: 'Scraps' }] } });
     await host.request('PUT', `/v1/ul/words/item/${item}`, { body: { set: [BED] } });
     const ferret = words(await host.request('GET', `/v1/ul/words/item/${item}`, as('ferret/f-own')));
-    expect(ferret.map(word => word.term)).toEqual(['bed']);
+    expect(ferret.map(word => word.term)).toEqual(['bed', 'heap']);
     const owner = words(await host.request('GET', `/v1/ul/words/item/${item}`));
     expect(owner.map(word => word.term)).toEqual(['bed', 'heap']);
     await host.stop();
