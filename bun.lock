@@ -1327,6 +1327,7 @@
         "@ferretry/plugin-connections": "workspace:*",
         "@ferretry/plugin-conversation": "workspace:*",
         "@ferretry/plugin-logins": "workspace:*",
+        "@ferretry/plugin-terminals": "workspace:*",
         "@ferretry/std": "workspace:*",
         "@mediapipe/tasks-audio": "1.2.3",
         "@sherpaw/asr": "0.3.0",

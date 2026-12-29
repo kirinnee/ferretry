@@ -102,6 +102,14 @@ describe('Settings: the one row', () => {
     );
     expect(text()).toContain('Downloading the fast voice: 164 MB of 863 MB.');
     expect(q('[data-fast-voice-progress]')?.getAttribute('aria-valuenow')).toBe('19');
+    await mounted.render(
+      row(
+        engineOf({ state: 'installing', waiting: true, runtime: undefined }),
+        replyOf({ state: 'installing', runtime: undefined }),
+        calls,
+      ),
+    );
+    expect(text()).toContain('The test waits for memory another part of voice is using.');
     expect(q('[data-fast-voice-switch]')).toBeNull();
     await mounted.render(
       row(

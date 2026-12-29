@@ -9,7 +9,7 @@ const MAX_REDIRECTS = 5;
 export const CANCELLED_SENTENCE = 'You cancelled the install. Nothing half-downloaded was kept.';
 
 /** The refusal an Install ends on when it was cancelled: its own code, so it is never read as a fault. */
-const cancelledError = (): VoiceEngineError => new VoiceEngineError('cancelled', CANCELLED_SENTENCE);
+export const cancelledError = (): VoiceEngineError => new VoiceEngineError('cancelled', CANCELLED_SENTENCE);
 
 /** Ends the step it is called from when the Install was cancelled (a step boundary is where a cancel is seen). */
 export function throwIfCancelled(signal: AbortSignal | undefined): void {
@@ -258,6 +258,7 @@ export async function installFiles(
   await ensureRoom(files, missing);
   for (const file of missing) {
     throwIfCancelled(signal);
+    await files.mayFetch?.();
     await files.put(file, await chunksOf(http, file, onBytes, signal));
   }
 }

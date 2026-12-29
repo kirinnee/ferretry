@@ -8,6 +8,7 @@ import {
   type LineCaption,
   type ReplyAudio,
   type ReplyState,
+  type ReplyWhy,
   type StreamSnapshot,
   UNIT_MS,
   WORDS_MAX_CHARS,
@@ -212,6 +213,8 @@ export interface UnitParts {
   readonly reply:
     | {
         readonly state: ReplyState | undefined;
+        /** Why it does not speak, beside a state that is not `ready`. */
+        readonly why?: ReplyWhy | undefined;
         /** The audio of this unit: its description and its Opus packets (one per 40 ms frame). */
         readonly sound:
           | { readonly audio: ReplyAudio; readonly packets: readonly Uint8Array[]; readonly line?: LineCaption }
@@ -232,7 +235,7 @@ function withKept(linkClass: LinkClass, snapshot: StreamSnapshot, kept: UnitPart
 
 /** One unit: always parseable alone, always carrying a fresh nonce, with the next piece of the words that fits. */
 export function packUnit(parts: UnitParts): Uint8Array {
-  const { state, sound } = parts.reply ?? { state: undefined, sound: undefined };
+  const { state, why, sound } = parts.reply ?? { state: undefined, why: undefined, sound: undefined };
   const snapshot = withKept(
     parts.linkClass,
     withWords(
@@ -240,6 +243,7 @@ export function packUnit(parts: UnitParts): Uint8Array {
       {
         ...parts.base,
         ...(state === undefined ? {} : { reply: state }),
+        ...(why === undefined ? {} : { replyWhy: why }),
         ...(sound === undefined ? {} : { audio: sound.audio }),
         ...(sound?.line === undefined ? {} : { line: sound.line }),
         // The packets' own description rides the same slot, so the words are sized with it in.

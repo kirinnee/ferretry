@@ -32,12 +32,8 @@ export function speechMemory(view: VoiceEngineView): SpeechMemory {
   if (runs === undefined && (view.state === 'installing' || view.state === 'failed' || view.choice === undefined))
     return { of: 'unknown', words: 'uses memory' };
   return view.choice?.selected === 'google-small'
-    ? {
-        of: 'small',
-        words:
-          'its transcriber measured about 440 MiB of memory (voice detection runs beside it and is not in that figure)',
-      }
-    : { of: 'default', words: 'uses up to about 1.8 GB of memory' };
+    ? { of: 'small', words: 'uses about 1 GB of memory' }
+    : { of: 'default', words: 'uses about 2 GB of memory' };
 }
 
 /** The reply voice: what its last test measured, else the estimate the voice was sized by. */

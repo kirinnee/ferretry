@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { ReplyVoiceViewSchema, VoiceEngineError, VoiceEngineViewSchema } from '../../../contract/index.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
+import type { TestWait } from '../../../daemon/lib/room/room-keeper.ts';
 import type { EnginePathsPort, ReplyThread, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
 import { LOAD_ROLES, type SpeechCall } from '../../../daemon/lib/engine/protocol.ts';
 import {
@@ -17,8 +18,9 @@ import {
 } from '../../../daemon/lib/native/catalog.ts';
 import { REPLY_FILES, REPLY_NATIVE_MODEL, REPLY_ROLES, type ReplyFile } from '../../../daemon/lib/reply/catalog.ts';
 import { ReplyVoiceEngine } from '../../../daemon/lib/reply/engine.ts';
+import { ReplyPace } from '../../../daemon/lib/reply/pace.ts';
 import type { ReplyCall } from '../../../daemon/lib/reply/protocol.ts';
-import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
+import { ChildStopped, startedOr } from '../../../daemon/lib/native/stopped.ts';
 import { putHeld, verifyHeld } from '../../support/daemon/engine-files.ts';
 
 /**
@@ -213,6 +215,9 @@ function replyEngine(
     free?: number;
     files?: Files;
     limits?: (() => void)[];
+    /** Room in memory for the voice, as the room keeper answers it. */
+    room?: (model: string, test?: TestWait) => Promise<() => void>;
+    pace?: ReplyPace;
   } = {},
 ) {
   const files = options.files ?? new Files();
@@ -226,10 +231,12 @@ function replyEngine(
     machine: () => 'Studio Mac',
     clock: clockOf(options.limits),
     start: () => new ReplyThreadFake(requests, options.script ?? {}),
+    ...(options.room === undefined ? {} : { room: options.room }),
     log: { info: m => void logged.push(m), warn: m => void logged.push(m) },
     catalog: REPLY_CATALOG,
     nativeModel: REPLY_FP32,
     native: nativeParts('target' in options ? options.target : TARGET, options.threads),
+    ...(options.pace === undefined ? {} : { pace: options.pace }),
   });
   return { engine, files, requested: net.requested, requests, logged };
 }
@@ -274,7 +281,151 @@ describe('the native catalog', () => {
   });
 });
 
+describe('room in memory for the reply voice', () => {
+  test('is asked before the load, given back after it, and a refusal loads nothing and tries nothing slower', async () => {
+    let full = false;
+    const said: string[] = [];
+    const { engine, requests, logged } = replyEngine({
+      room: async model => {
+        if (full) throw new VoiceEngineError('no_memory', 'Voice needs about 0.8 GB.');
+        said.push(model);
+        return () => void said.push('over');
+      },
+    });
+    await engine.install();
+    await engine.settled();
+    expect(said).toEqual(['reply-native', 'over']);
+    requests.length = 0;
+    full = true;
+    await expect(engine.speak('hello')).rejects.toMatchObject({ code: 'no_memory' });
+    // Still an installed voice: a call opened now is the machine's, never the device's (`One voice, always`).
+    expect((await engine.view()).state).toBe('ready');
+    expect(requests).toEqual([]);
+    expect(logged).not.toContain('voice.reply.native_failed');
+    full = false;
+    await engine.speak('hello');
+    expect(said).toEqual(['reply-native', 'over', 'reply-native', 'over']);
+  });
+
+  test("an Install's test may wait for it and the view says so meanwhile, a second press starts nothing, and a use never waits", async () => {
+    const tests: (TestWait | undefined)[] = [];
+    const room = Promise.withResolvers<void>();
+    const { engine, requests } = replyEngine({
+      room: async (_model, test) => {
+        tests.push(test);
+        test?.waits(true);
+        await room.promise;
+        test?.waits(false);
+        return () => undefined;
+      },
+    });
+    await engine.install();
+    while (tests.length === 0) await Bun.sleep(1);
+    expect(await engine.view()).toMatchObject({ state: 'installing', waiting: true });
+    expect(await engine.install()).toMatchObject({ state: 'installing', waiting: true });
+    expect([tests.length, tests[0]?.signal?.aborted]).toEqual([1, false]);
+    room.resolve();
+    await engine.settled();
+    const done = await engine.view();
+    expect([done.state, done.waiting]).toEqual(['ready', undefined]);
+    expect(requests.filter(request => request.kind === 'load')).toHaveLength(1);
+    await engine.speak('hello');
+    expect(tests[1]).toBeUndefined();
+  });
+
+  test('an Install whose test finds no room ends with the sentence that has the numbers', async () => {
+    const sentence =
+      'Voice needs 0.8 GB, 0.4 GB is free. Nothing was started. Stop a ferret you do not need and try again.';
+    const { engine } = replyEngine({
+      room: async () => {
+        throw new VoiceEngineError('no_memory', sentence);
+      },
+    });
+    await engine.install();
+    await engine.settled();
+    expect(await engine.view()).toMatchObject({ state: 'failed', failure: { code: 'no_memory', sentence } });
+  });
+
+  test('a Cancel while the test waits is a Cancel, not a lack of memory', async () => {
+    const waits = Promise.withResolvers<TestWait | undefined>();
+    const { engine } = replyEngine({
+      room: async (_model, test) => {
+        waits.resolve(test);
+        while (test?.signal?.aborted === false) await Bun.sleep(1);
+        throw new VoiceEngineError('no_memory', 'Voice needs 0.8 GB.');
+      },
+    });
+    await engine.install();
+    await waits.promise;
+    expect(await engine.cancelInstall()).toMatchObject({ state: 'failed', failure: { code: 'cancelled' } });
+  });
+
+  test('is given back when the voice was unloaded while it was asked', async () => {
+    let over = 0;
+    let asking: PromiseWithResolvers<void> | undefined;
+    const { engine, requests } = replyEngine({
+      target: undefined,
+      room: async () => {
+        await asking?.promise;
+        return () => {
+          over += 1;
+        };
+      },
+    });
+    await engine.install();
+    await engine.settled();
+    requests.length = 0;
+    asking = Promise.withResolvers<void>();
+    const waiting = engine.speak('hello').catch((error: unknown) => error);
+    await Bun.sleep(5);
+    void engine.unload();
+    asking.resolve();
+    expect(await waiting).toMatchObject({ code: 'not_ready' });
+    expect(over).toBe(2);
+    expect(requests).toEqual([]);
+  });
+});
+
+test('a thread whose start throws gives back the room it was given, and one that starts keeps it', () => {
+  let back = 0;
+  const giveBack = (): void => {
+    back += 1;
+  };
+  expect(startedOr(giveBack, () => 'a thread')).toBe('a thread');
+  expect(back).toBe(0);
+  const fails = (): never => {
+    throw new Error('no thread');
+  };
+  expect(() => startedOr(giveBack, fails)).toThrow('no thread');
+  expect(back).toBe(1);
+  expect(() => startedOr(undefined, fails)).toThrow('no thread');
+});
+
 describe('the reply voice, native first', () => {
+  test('too slow is remembered of this engine, this model and this number of threads: with another one it is not measured yet', async () => {
+    const first = replyEngine();
+    await first.engine.install();
+    await first.engine.settled();
+    const slow = (voice: string, threads: number) =>
+      replyEngine({
+        files: first.files,
+        threads,
+        pace: new ReplyPace(
+          { read: async () => ({ voice, slow: { at: 0, by: 'line' } }), write: async () => undefined },
+          () => 1,
+          { info: () => undefined },
+        ),
+      }).engine.view();
+    const model = REPLY_FP32.sha256.slice(0, 12);
+    expect((await slow(`native/${model}/4`, 4)).tooSlow).toBe(true);
+    for (const [voice, threads] of [
+      [`native/${model}/4`, 2],
+      ['native/another-model/4', 4],
+      [`wasm/${model}/1`, 4],
+    ] as const)
+      expect(await slow(voice, threads)).not.toHaveProperty('tooSlow');
+  });
+
   test('installs the library, proves it loads, then the fp32 model; never fetches the WebAssembly files', async () => {
     const { engine, files, requested, requests } = replyEngine();
     expect((await engine.view()).sizeBytes).toBe(
@@ -289,7 +440,7 @@ describe('the reply voice, native first', () => {
     // The library comes first and is tried before the 326 MB model is downloaded.
     expect(requested.slice(0, 3)).toEqual(TARGET.files.map(file => file.url));
     // The proof is not a use: the voice is unloaded at once, and a native one is asked to free its models before its thread ends.
-    expect(requests.map(r => r.kind)).toEqual(['probe', 'load', 'speak', 'release']);
+    expect(requests.map(r => r.kind)).toEqual(['probe', 'load', 'speak', 'speak', 'release']);
     expect(requested).not.toContain(REPLY_CATALOG.find(f => f.role === 'model')?.url);
     expect(requested).not.toContain(REPLY_CATALOG.find(f => f.role === 'runtime')?.url);
     expect(files.has('model')).toBe(false);
@@ -370,6 +521,7 @@ describe('the reply voice, native first', () => {
       'probe',
       'load:native',
       'load:wasm',
+      'speak',
       'speak',
     ]);
   });

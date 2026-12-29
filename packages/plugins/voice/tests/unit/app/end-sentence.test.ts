@@ -44,6 +44,13 @@ describe('what to say when a voice stream ends without a sentence', () => {
     expect(refusalSentence(4450, 'desk')).toBe('desk could not keep up.');
     expect(refusalSentence(4401, 'desk')).toBe('This device may no longer use voice on this machine.');
     expect(refusalSentence(4403, 'desk')).toContain('permission');
+    // Never "lost", never a number: the machine is there, it has no room.
+    for (const said of [
+      refusalSentence(4413, 'desk', 'voice mode'),
+      closeSentence(STREAM_CLOSES.noRoom, 'desk', 'voice mode'),
+      closedBeforeSpeaking(STREAM_CLOSES.noRoom, 'desk'),
+    ])
+      expect(said).toBe('There is not enough free memory for voice on desk right now.');
     expect(refusalSentence(1006, 'desk')).toBe('Lost desk (closed 1006).');
   });
 

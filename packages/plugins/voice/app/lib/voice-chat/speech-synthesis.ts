@@ -28,6 +28,7 @@ import type { SpeakerEvent, SpeakerPort, SpeakerVoice, SpeakRequest, SpokenWord,
 import { LIVE_VOICE_SETTINGS_KEY, parseLiveVoiceSettings } from './live-settings.ts';
 import { chunkForSpeech } from './speech-chunks.ts';
 import { chooseVoice, clampSpeechRate } from './voice-choice.ts';
+import { type SilentVoice, silentVoice } from './silent-voice.ts';
 import { estimateCharEnd, wordEndAt } from './word-clock.ts';
 
 /** The slice of `SpeechSynthesisUtterance` this adapter sets and listens to. */
@@ -67,6 +68,8 @@ export interface SpeechSynthesisDeps {
   readonly every?: (tick: () => void, ms: number) => () => void;
   /** Milliseconds now, for the same estimate. */
   readonly now?: () => number;
+  /** Where a reading waits that this device did not begin (`silent-voice.ts`). Absent: nobody offers the button, and none waits. */
+  readonly silent?: SilentVoice;
 }
 
 /** How often the estimate of where a voice with no word boundary has got to is renewed. */
@@ -76,6 +79,9 @@ const setIntervalClock = (tick: () => void, ms: number): (() => void) => {
   const timer = setInterval(tick, ms);
   return () => clearInterval(timer);
 };
+
+/** How long a reading may take to begin before it is taken for one that needs a tap. A slow engine begins later: the button goes when it does. */
+const SILENT_AFTER_MS = 3_000;
 
 const CANCELLED = new Set(['interrupted', 'canceled', 'cancelled']);
 
@@ -171,6 +177,13 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
   const endEstimate = (): void => {
     stopEstimate?.();
     stopEstimate = null;
+    deps.silent?.speaks(deps, false);
+  };
+  /** Stops waiting for the piece handed over to begin, and takes its button away. */
+  let stopWatch: (() => void) | null = null;
+  const endWatch = (): void => {
+    stopWatch?.();
+    stopWatch = null;
   };
   const tellWord = (word: SpokenWord): void => {
     for (const heard of [...wordListeners]) heard(word);
@@ -182,6 +195,8 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
     progress = null;
     generation += 1;
     endEstimate();
+    endWatch();
+    deps.silent?.ends(deps);
     heard?.({ type: 'stopped' });
   };
 
@@ -239,6 +254,8 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
           progress = null;
           generation += 1;
           endEstimate();
+          endWatch();
+          deps.silent?.ends(deps);
         }
         heard(event);
       };
@@ -275,6 +292,28 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
         tell({ type: 'segment', index: segment });
       };
 
+      /** Bumped by every piece handed over: a piece said again in a tap hears nothing more of its first try. */
+      let tries = 0;
+      const offer = (at: number): void => {
+        const { silent } = deps;
+        if (silent === undefined) return;
+        const again = (): void => {
+          if (mine !== generation) return;
+          tries += 1;
+          try {
+            synth.cancel();
+          } catch {
+            // Nothing of it was going.
+          }
+          say(at);
+        };
+        endWatch();
+        silent.set(again);
+        stopWatch = () => {
+          if (silent.get() === again) silent.set(null);
+        };
+      };
+
       const say = (at: number): void => {
         if (mine !== generation) return;
         const piece = pieces[at];
@@ -283,6 +322,8 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
           return;
         }
         let utterance: UtteranceLike;
+        tries += 1;
+        const mineToo = tries;
         try {
           utterance = deps.createUtterance(piece.text);
           utterance.rate = rate;
@@ -294,11 +335,14 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
             if (mine === generation) tellWord({ segment: piece.segment, charEnd: piece.offset + charEnd });
           };
           utterance.onstart = () => {
+            if (mineToo !== tries) return;
             if (mine === generation) {
+              endWatch();
               reading.ended = at;
               reading.started = true;
               reading.charIndex = undefined;
               endEstimate();
+              deps.silent?.speaks(deps, true);
               const began = now();
               wordAt(wordEndAt(piece.text, 0));
               stopEstimate = every(() => {
@@ -311,11 +355,16 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
             if (mine === generation && reading.ended === at && (event.name === undefined || event.name === 'word')) {
               reading.charIndex = event.charIndex;
               boundaryHeard = true;
+              deps.silent?.speaks(deps, true); // an engine that never says it began says at least this
               wordAt(wordEndAt(piece.text, event.charIndex));
             }
           };
           utterance.onend = () => {
+            if (mineToo !== tries) return;
             if (mine === generation) {
+              endWatch();
+              // An engine that said nothing until now was heard all the same: the next piece goes on with it.
+              if (!reading.started) deps.silent?.speaks(deps, true);
               reading.ended = at + 1;
               reading.started = false;
               reading.charIndex = undefined;
@@ -326,6 +375,8 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
             say(at + 1);
           };
           utterance.onerror = event => {
+            if (mineToo !== tries) return;
+            if (event.error === 'not-allowed' && deps.silent?.watched() === true) return offer(at);
             // A cancellation of a stale reading never gets here (`tell` ignores it); one of the live reading
             // means the shared engine was cancelled from outside, so the reading is over.
             tell(
@@ -334,7 +385,15 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
                 : { type: 'error', reason: 'failed' },
             );
           };
+          deps.silent?.handed(deps);
           synth.speak(utterance);
+          endWatch();
+          if (deps.silent?.watched() === true) {
+            // Behind another reading of this page it waits its turn, not for a tap: looked at again as long after.
+            stopWatch = every(() => {
+              if (deps.silent?.busy() !== true) offer(at);
+            }, SILENT_AFTER_MS);
+          }
         } catch {
           tell({ type: 'error', reason: 'failed' });
         }
@@ -369,6 +428,7 @@ export function browserSpeaker(): SpeakerPort {
   return createSpeechSynthesisSpeaker({
     synth,
     createUtterance: text => new SpeechSynthesisUtterance(text) as unknown as UtteranceLike,
+    silent: silentVoice,
   });
 }
 

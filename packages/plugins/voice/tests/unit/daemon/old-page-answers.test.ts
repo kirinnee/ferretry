@@ -4,7 +4,9 @@ import {
   type ReplyVoiceView,
   ReplyVoiceViewSchema,
   VOICE_DETAIL_QUERY,
+  VOICE_PACE_QUERY,
   VOICE_STOP_WORDS_QUERY,
+  VOICE_WAITING_QUERY,
   type VoiceEngineView,
   VoiceEngineViewSchema,
 } from '../../../contract/index.ts';
@@ -28,6 +30,8 @@ const call = (asked: boolean): CallContext =>
           ? [
               [VOICE_DETAIL_QUERY, ['1']],
               [VOICE_STOP_WORDS_QUERY, ['1']],
+              [VOICE_PACE_QUERY, ['1']],
+              [VOICE_WAITING_QUERY, ['1']],
             ]
           : [],
       ),
@@ -57,6 +61,7 @@ const base = { machine: 'Studio Mac', label: 'Parakeet', sizeBytes: 100, doneByt
 const ENGINE_VIEWS: readonly [string, unknown][] = [
   ['ready, without its stop words', { ...base, state: 'ready', stopWords: { state: 'failed', sizeBytes: 6_000_000 } }],
   ['not installed, with the choice', { ...base, state: 'not_installed', doneBytes: 0, choice: CHOICE }],
+  ['installing, its test waits', { ...base, state: 'installing', waiting: true }],
   ['installing, with the choice', { ...base, state: 'installing', doneBytes: 40, choice: CHOICE }],
   [
     'ready on a fallback, with its reason',
@@ -83,6 +88,8 @@ const ENGINE_VIEWS: readonly [string, unknown][] = [
 ];
 const REPLY_VIEWS: readonly [string, unknown][] = [
   ['ready, and held to the speed it keeps up with', { ...base, state: 'ready', keepsUpTo: 2.1 }],
+  ['ready, and too slow to speak', { ...base, state: 'ready', tooSlow: true }],
+  ['installing, its test waits', { ...base, state: 'installing', waiting: true }],
   [
     'ready on a fallback, with its reason',
     {
@@ -131,7 +138,7 @@ describe('an engine answer for a page that did not ask for the newer fields', ()
         expect(JSON.stringify(old)).not.toContain('measured');
         const asked = JSON.parse((await handler(call(true))).body);
         expect(VoiceEngineViewSchema.parse(asked)).toEqual(view);
-        const { stopWords: _stopWords, ...known } = view;
+        const { stopWords: _stopWords, waiting: _waiting, ...known } = view;
         expect(JSON.parse((await handler(between)).body)).toEqual(known);
       });
     }
@@ -158,6 +165,8 @@ describe('a reply voice answer for a page that did not ask for the newer fields'
         expect(JSON.stringify(old)).not.toContain(RAW);
         const asked = JSON.parse((await handler(call(true))).body);
         expect(ReplyVoiceViewSchema.parse(asked)).toEqual(view);
+        const { waiting: _waiting, ...known } = view;
+        expect(JSON.parse((await handler(between)).body)).toEqual(known);
       });
     }
   }
@@ -186,4 +195,15 @@ describe('the reasons kept for the (i)', () => {
   test('nothing found is no detail at all', () => {
     expect(detailOf([undefined, ''])).toEqual({});
   });
+});
+
+test('a page from between the two, which knows `detail` and refuses `tooSlow`, is not sent it', async () => {
+  const view = ReplyVoiceViewSchema.parse({ ...base, state: 'ready', keepsUpTo: 2.1, tooSlow: true });
+  const routes = replyVoiceRoutes(
+    { view: async () => view, install: async () => view, cancelInstall: async () => view, remove: async () => view },
+    { status: async () => ({}) as never, voices: async () => ({}) as never },
+  );
+  const { tooSlow, ...known } = view;
+  expect(tooSlow).toBe(true);
+  expect(JSON.parse((await routes['GET /v1/voice/reply-voice'](between)).body)).toEqual(known);
 });

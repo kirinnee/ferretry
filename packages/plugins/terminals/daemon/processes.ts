@@ -10,6 +10,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
+import type { VoicePlace, VoiceRoom } from '../contract/index.ts';
 import { targetRef } from '@ferretry/core-vault/contract';
 import type { FerretId, KernelPorts, RedactionScope } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
@@ -25,6 +26,7 @@ import {
   ProcPaneProcesses,
   SpawnCgroupCommands,
   SysfsDiskScheduler,
+  VoiceRoomReader,
   unmeasuredHostFacts,
 } from './adapters/cgroups/index.ts';
 import {
@@ -165,6 +167,10 @@ interface LaunchLimits {
   browserCommand(command: readonly string[]): Promise<readonly string[]>;
   /** The shell of a terminal a person opened: as it is, after the ferrets in the end order. */
   personCommand(command: readonly string[]): Promise<readonly string[]>;
+  /** Makes the voice host's slice ready and says it. */
+  voice(): Promise<VoicePlace>;
+  /** The room voice has now, beside the ferrets. */
+  voiceRoom(hostPid?: number): Promise<VoiceRoom>;
 }
 
 export interface Processes {
@@ -267,6 +273,9 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
   const built = measured.then(host => {
     const enforcement = new EnforcementRuntime(async () => await probeEnforcement(host, commands), nowMs);
     const locks = new FerretLocks();
+    const fleet = new CgroupFleetMemory(host, undefined, undefined, undefined, async () =>
+      (await deps.ferrets.list()).filter(ferret => ferret.state !== 'stopped').map(ferret => ferret.id),
+    );
     const planner = new CgroupLaunchPlanner({
       locks,
       now: nowMs,
@@ -276,6 +285,7 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       sessions: spawnFacts,
       enforcement,
       nonce,
+      fleetUse: async () => await fleet.use(),
       endOrder: new EndOrder({ platform: host.platform, commands, now: nowMs }),
       managerEnvironment: () => hostNamedEnvironment(MANAGER_ENVIRONMENT_NAMES),
       // A ferret that had to start unconfined says so in the daemon log, not only in the status.
@@ -290,9 +300,7 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       observer,
     );
     const watcher = new FleetMemoryWatcher({
-      fleet: new CgroupFleetMemory(host, undefined, undefined, undefined, async () =>
-        (await deps.ferrets.list()).filter(ferret => ferret.state !== 'stopped').map(ferret => ferret.id),
-      ),
+      fleet,
       memory: new PaneSessionMemory(ledger, tree),
       notes: {
         // A ferret slowed or killed for memory is said in the daemon log (its journal is Ferrets').
@@ -333,7 +341,14 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       now: nowMs,
       warn: message => log.warn(message),
     });
-    return { host, planner, watcher, service, reaper, enforcement, ledger };
+    const room = new VoiceRoomReader({
+      host,
+      enforcement,
+      limited: async () => (await limitsInEffect()).enabled ?? true,
+      tree,
+      daemonPid: hostPid,
+    });
+    return { host, planner, watcher, service, reaper, enforcement, ledger, room };
   });
   // The kernel's own counters are read on THIS timer only — never per request.
   kernel.jobs.add({
@@ -528,6 +543,8 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       command: async (ferret, command, kind) => await (await built).planner.command(ferret, command, kind),
       browserCommand: async command => await (await built).planner.browserCommand(command),
       personCommand: async command => await (await built).planner.personCommand(command),
+      voice: async () => await (await built).planner.voice(),
+      voiceRoom: async voicePid => await (await built).room.read(voicePid),
     },
     look,
   };

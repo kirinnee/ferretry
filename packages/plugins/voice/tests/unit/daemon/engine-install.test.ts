@@ -268,6 +268,27 @@ describe('installFiles', () => {
     expect(files.held.has('tokens')).toBe(true);
   });
 
+  test('is asked before EACH file whether there is memory to save it: a refusal fetches nothing more and keeps what is saved', async () => {
+    let asked = 0;
+    let fetched = 0;
+    const saved = new Files();
+    const files = Object.assign(saved, {
+      mayFetch: async () => {
+        asked += 1;
+        if (asked === 2) throw new VoiceEngineError('no_memory', 'Memory is short.');
+      },
+    });
+    const http: HttpPort = {
+      request: async () => {
+        fetched += 1;
+        return stream(GOOD);
+      },
+    };
+    const install = installFiles(http, files, () => undefined, [pin('encoder', GOOD), pin('tokens', GOOD)]);
+    await expect(install).rejects.toMatchObject({ code: 'no_memory', message: 'Memory is short.' });
+    expect([fetched, ...saved.held.keys()]).toEqual([1, 'encoder']);
+  });
+
   test('a machine that cannot say how much is free is not blocked', async () => {
     const files = new Files();
     files.free = undefined;

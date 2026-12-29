@@ -53,6 +53,7 @@
 import { closeSentence, gaveUpSentence, refusalSentence, tooManyConnections } from '../lib/stream/end-sentence.ts';
 import { Mic } from 'lucide-react';
 import './voice-mode.css';
+import { DeviceVoiceNote } from './device-voice-note.tsx';
 import { RetryNote, type RetryWait } from './retry-note.tsx';
 import { TalkNotices } from './talk-notices.tsx';
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -64,7 +65,8 @@ import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { FastVoiceNotice } from '../features/settings/fast-voice.tsx';
 import { useSessionSpeaker } from '../hooks/use-session-speaker.ts';
 import { useSessionVoice } from '../hooks/use-session-voice.ts';
-import { READ_LIMIT_MS } from '../lib/voice-mode/session-voice.ts';
+import { useAnywayVoice } from '../hooks/use-anyway-voice.ts';
+import { deviceCallSentence } from '../lib/voice-mode/session-voice.ts';
 import { echoSession } from '../lib/stream/echo-reference.ts';
 import { type PausableReplyPlayer, replyHeard } from '../lib/stream/pausable-player.ts';
 import {
@@ -93,6 +95,7 @@ import { createDeviceLiveLines, deviceLineOptions } from '../lib/voice-mode/devi
 import { type DraftState, draftOnSnapshot, draftOnWords, type LiveDraft, NO_DRAFTS } from '../lib/voice-mode/draft.ts';
 import { createLiveLines } from '../lib/voice-mode/live-lines.ts';
 import { readingMark } from '../lib/voice-chat/reading-mark.ts';
+import { silentVoice } from '../lib/voice-chat/silent-voice.ts';
 import type { SpeakerPort } from '../lib/voice-chat/ports.ts';
 import { statusSentence } from '../lib/voice-mode/status-sentence.ts';
 import './kept-words.tsx'; // fills the `notices` slot (V-5)
@@ -107,7 +110,7 @@ import {
   turnInFlight,
   withRestartNote,
 } from '../lib/voice-mode/turn-loss.ts';
-import { readReplyVoice, readVoiceEngine } from '../features/settings/voice-engine-api.ts';
+import { readVoiceEngine } from '../features/settings/voice-engine-api.ts';
 import { afterStopped, createWorkStop, useInterruptTurn } from '../lib/voice-mode/interrupt-turn.ts';
 import { displayLevel, unitRms } from '../lib/voice-mode/mic-level.ts';
 import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
@@ -350,6 +353,8 @@ export function VoiceModeSession({
   const [deviceLines, setDeviceLines] = useState(false);
   /** The phone's own voice is speaking: the microphone is heard by this page only (zeros go upstream) until talking over it fires (V3). */
   const deviceVoice = (reading && !machineVoice) || deviceLines;
+  /** The same, from the moment the browser says it began: words it only holds, or that wait for a tap, are not heard by anybody. */
+  const deviceSounds = !useSyncExternalStore(silentVoice.subscribe, silentVoice.waits, () => false) && deviceVoice;
   const muted = userMuted || micPaused;
   // Muted: nothing is heard, so no bubble. The store's list is what the page draws above the composer.
   useEffect(() => {
@@ -383,45 +388,19 @@ export function VoiceModeSession({
   useEffect(() => () => player?.close(), [player]);
   const replyState = useRef<ReplyState | undefined>(undefined);
   // One voice for the whole session, kept across every stream it opens (see `use-session-voice.ts`).
-  const { voice: sessionVoice, waiting, catchingUp, carry, goneSentence } = useSessionVoice(machine);
-  // ONE VOICE FOR THE WHOLE CALL, decided here, once, before the first sound: does the machine have a reply voice installed? A machine
-  // that has one is never replaced by the phone's voice (late: wait; broken: say so); one that has none, or a person who chose the
-  // phone's voice, is. A read that fails leaves it to the first word of the stream on its reply voice (`session-voice.ts`).
-  const askedClient = useRef(client);
-  askedClient.current = client;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `session` is the call; a new client object is not a new one.
-  useEffect(() => {
-    if (askedClient.current.call === undefined) {
-      sessionVoice.settle(undefined);
-      return undefined;
-    }
-    let live = true;
-    // The read has a time limit: past it the stream's first reply state decides (and a line that waited for the read goes on).
-    const limit = setTimeout(() => sessionVoice.settle(undefined), READ_LIMIT_MS);
-    readReplyVoice(apiClientOver(askedClient.current as VoicePluginClient)).then(
-      view => {
-        clearTimeout(limit);
-        if (!live) return;
-        // `installing` is a computer that may already HAVE a voice while it switches to another (the one-press button, also during a call), and
-        // while it switches its stream says `absent`: so it is the machine's voice (every line is tried again and speaks as soon as the switch
-        // is done), never the phone's. Only no voice at all (`not_installed`, or a failure that is not a failed load) is the phone's.
-        sessionVoice.settle(
-          view.state === 'ready' ||
-            view.state === 'installing' ||
-            (view.state === 'failed' && view.failure?.code === 'load_failed'),
-          view.state === 'installing',
-        );
-      },
-      () => {
-        clearTimeout(limit);
-        if (live) sessionVoice.settle(undefined);
-      },
-    );
-    return () => {
-      live = false;
-      clearTimeout(limit);
-    };
-  }, [session, sessionVoice]);
+  /** This device's own voice, which says the live lines when it has the call (V1). */
+  const [device] = useState(deviceSpeaker);
+  const {
+    voice: sessionVoice,
+    deviceCall,
+    waiting,
+    catchingUp,
+    carry,
+    goneSentence,
+  } = useSessionVoice(machine, device);
+  // ONE VOICE FOR THE WHOLE CALL, decided once, before the first sound, by what the stream says of the machine's voice (`session-voice.ts`).
+  /** The person takes this machine's voice also where it is too slow to speak without gaps (remembered on this device, per machine). */
+  const anyway = useAnywayVoice(client, session);
   // This device's own voice reads the replies when the person chose it (Settings › Voice mode › Reply voice source): the machine's
   // voice is then never asked, exactly as for a device that cannot play it, and nothing is said about a failure.
   const voiceSettings = useLiveVoiceSettings(useDeviceVoiceSettingsStore()).settings;
@@ -430,8 +409,6 @@ export function VoiceModeSession({
   phoneVoice.current = replyOnPhone;
   const voicePicks = useRef(voiceSettings);
   voicePicks.current = voiceSettings;
-  /** This device's own voice, which says the live lines when the reply voice is the phone's (V1). */
-  const [device] = useState(deviceSpeaker);
   // ONE reading voice for the whole session, not one per stream: a reading waits through a reconnect and goes on in the next stream.
   const {
     stream: sharedStream,
@@ -463,8 +440,8 @@ export function VoiceModeSession({
     ferretWorking: turn?.live === true && turn.state === 'working',
   });
   /** What the stream effect last ran for: its cleanup tells a class switch (same session, new class) from the person leaving. */
-  const place = useRef({ session, streamClass });
-  place.current = { session, streamClass };
+  const place = useRef({ session, streamClass, anyway: false });
+  place.current = { ...place.current, session, streamClass };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `reopens` only re-runs the effect, to open the next stream after a lost one.
   useEffect(() => {
@@ -472,6 +449,7 @@ export function VoiceModeSession({
       store.end(ferretId, 'This browser cannot open a voice stream to the machine.');
       return undefined;
     }
+    place.current.anyway = false;
     let disposed = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let turnNumber = 0;
@@ -502,8 +480,8 @@ export function VoiceModeSession({
     };
     /** Whether the machine had a turn open and unanswered at its last snapshot: what a restart takes with it. */
     let turnOpen = false;
-    // A line said before the call has decided whose voice reads it (the read of "is a reply voice installed" is still open) waits here for it, at
-    // most `READ_LIMIT_MS`, instead of being handed to a machine that may have none and failing.
+    // A line said before the call has decided whose voice reads it (the machine's voice is still loading) waits here for that
+    // (`session-voice.ts` says how long), instead of being handed to a machine that may not speak in this call.
     const held = new Set<{ readonly cancel: () => void; readonly ended: (outcome: LineOutcome) => void }>();
     const dropHeld = (outcome: LineOutcome): void => {
       const now = [...held];
@@ -580,26 +558,36 @@ export function VoiceModeSession({
       speaker: device,
       onMark: readingMark.set,
       options: () =>
-        deviceLineOptions(device, voicePicks.current, typeof navigator === 'undefined' ? 'en-US' : navigator.language),
+        deviceLineOptions(
+          device,
+          voicePicks.current,
+          typeof navigator === 'undefined' ? 'en-US' : navigator.language,
+          !phoneVoice.current,
+        ),
       onActive: active => {
+        // From its first word on this device has the call: the machine's voice can be taken only from the next one.
+        if (active) sessionVoice.deviceBegan();
         if (!disposed) setDeviceLines(active);
       },
     });
     const voiceFor = () => (lines === undefined || wholeVoice() === 'device' ? deviceLive : lines);
+    /** This device has the call and no voice to read it with: the words stay text. */
+    const isMute = (): boolean => !phoneVoice.current && sessionVoice.device()?.mute === true;
     // A muted reply voice refuses the line at the door: nothing is queued, and the end-of-turn reading (silent too) says it was read.
     store.attachLive(ferretId, {
       say: (line, ended) => {
         if (replyMutedNow.current) return false;
-        if (wholeVoice() === 'device' || sessionVoice.decided()) return voiceFor().say(line, ended);
+        if (wholeVoice() === 'device' || sessionVoice.decided()) return !isMute() && voiceFor().say(line, ended);
         const entry = {
           ended,
           cancel: sessionVoice.whenDecided(() => {
             held.delete(entry);
             if (disposed) ended('unplayed');
-            else if (replyMutedNow.current || !voiceFor().say(line, ended)) ended('dropped');
+            else if (replyMutedNow.current || isMute() || !voiceFor().say(line, ended)) ended('dropped');
           }),
         };
         held.add(entry);
+        sessionVoice.lineWaits();
         return true;
       },
       outdate: ids => {
@@ -637,13 +625,19 @@ export function VoiceModeSession({
         session,
         style: voicePicks.current.pauseStyle,
         ...speakerStart(voicePicks.current),
-        ...(player === undefined ? {} : { reply: 'machine' as const }),
+        // A call this device has already got asks the machine for no voice: it would load one for nobody, or speak beside this one.
+        ...(player === undefined || sessionVoice.device() !== undefined
+          ? {}
+          : {
+              // A call that is the machine's stays the machine's: what was measured of its first half never stops the second.
+              reply: anyway.current() || sessionVoice.decided() ? ('machine_anyway' as const) : ('machine' as const),
+            }),
       },
       mic,
       {
-        onReply: state => {
+        onReply: (state, why) => {
           replyState.current = state;
-          sessionVoice.onReply(state);
+          sessionVoice.onReply(state, why);
         },
         onSpeech: line => {
           sessionVoice.onSpeech(line);
@@ -770,6 +764,7 @@ export function VoiceModeSession({
       {
         muted: userMutedNow.current,
         ...(player === undefined ? {} : { player }),
+        plays: () => wholeVoice() === 'machine' && sessionVoice.decided(),
         // Talking over the machine's voice stops it. Under the phone's own voice the page hears the real sound (`local`) while
         // zeros go upstream; the same 300 ms of speech stops it once the echo check has passed.
         onMicUnit: (samples, local, heardAtCapture, echo, raw, place) => {
@@ -781,7 +776,8 @@ export function VoiceModeSession({
           // told after the encode): a turn said before the first sound must not cut the reply with its late words.
           const sounding = heardAtCapture ?? replyHeard(player);
           barge.unit(samples, live.current.machineVoice, workNow.current.working, sounding, echo, raw, place, lateMs());
-          if (phoneBarge.push(heard, live.current.deviceVoice && !live.current.machineVoice)) cutPhone.current?.(true);
+          if (phoneBarge.push(heard, live.current.deviceVoice && !silentVoice.waits() && !live.current.machineVoice))
+            cutPhone.current?.(true);
         },
       },
     );
@@ -828,7 +824,9 @@ export function VoiceModeSession({
       setMachineVoice(voices.current.reading);
       setDeviceLines(false);
       // A class switch reopens the SAME voice mode: it is not the person stopping, so the ferret is not told it is off.
-      if (place.current.session === session && place.current.streamClass !== streamClass) opened.reopen();
+      // So does a call that takes the machine's voice anyway.
+      if (place.current.session === session && (place.current.streamClass !== streamClass || place.current.anyway))
+        opened.reopen();
       else opened.stop();
     };
   }, [client, createMic, device, ferretId, machine, player, reader, reconnectMs, reopens, session, store, streamClass]);
@@ -852,14 +850,19 @@ export function VoiceModeSession({
     handle.current?.setMuted(muted);
   }, [muted]);
 
+  // The same for a whole reply this device reads.
+  useEffect(() => {
+    if (deviceVoice) sessionVoice.deviceBegan();
+  }, [deviceVoice, sessionVoice]);
+
   // Under the phone's own voice the microphone is heard here only; zeros go upstream until talking over it fires.
-  useEffect(() => stream?.setLocalOnly(deviceVoice), [stream, deviceVoice]);
+  useEffect(() => stream?.setLocalOnly(deviceSounds), [stream, deviceSounds]);
 
   const working = turn?.live === true && turn.state === 'working' && !muted;
   workNow.current = { working };
   // After Unmute "Muted" stays until real sound leaves the page, a moment later.
   const shown: StreamState = muted || hearing === 'muted' ? 'muted' : state;
-  const speaking = reading || machineVoice || deviceLines;
+  const speaking = machineVoice || deviceSounds;
   const status = statusSentence({
     machine,
     reconnecting,
@@ -876,10 +879,14 @@ export function VoiceModeSession({
     state,
     shown,
   });
+  /** This device has the call by the call's own decision: the person who chose this device needs no reason for it. */
+  const ownCall = replyOnPhone ? null : deviceCall;
   const playerNote =
-    player?.failed?.() === true && !replyOnPhone
-      ? ` This device cannot play ${machine}'s voice, so its own voice reads the replies.`
-      : '';
+    ownCall !== null
+      ? ` ${deviceCallSentence(machine, ownCall)}`
+      : player?.failed?.() === true && !replyOnPhone
+        ? ` This device can no longer play ${machine}'s voice. Nothing is spoken; the words stay in the chat.`
+        : '';
   const catchingNote = catchingUp && !reconnecting ? ' Catching up…' : '';
   const sentence = `${status}${catchingNote}${outcome === null ? '' : ` ${outcome}`}${micNote === null ? '' : ` ${micNote}.`}${steppedDown ? ` ${SLOW_LINK_NOTE}` : ''}${playerNote}${goneSentence}`;
   const voice = speaking ? (machineVoice ? 'machine' : 'device') : 'none';
@@ -919,6 +926,7 @@ export function VoiceModeSession({
     machine,
     state: working ? ('working' as const) : shown,
     stream,
+    deviceReads: ownCall !== null,
     end,
     store,
     ...(canCall(client) ? { client } : {}),
@@ -927,6 +935,18 @@ export function VoiceModeSession({
   return (
     <>
       {reconnecting && retryWait !== null ? <RetryNote machine={machine} wait={retryWait} /> : null}
+      <DeviceVoiceNote
+        device={ownCall}
+        machine={machine}
+        reading={deviceSounds}
+        takeAnyway={() => {
+          anyway.take();
+          if (!sessionVoice.again()) return 'next';
+          place.current.anyway = true;
+          setReopens(count => count + 1);
+          return 'now';
+        }}
+      />
       {needsResume ? (
         <p className="fy-voice-mode-notice" data-voice-mode-resume-notice="" role="status">
           <span>{status}</span>

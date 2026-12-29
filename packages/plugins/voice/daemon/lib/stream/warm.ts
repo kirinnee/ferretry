@@ -9,6 +9,8 @@ export interface WarmDeps {
   readonly engine: Pick<VoiceEngineApi, 'view' | 'warm'>;
   readonly reply: Pick<ReplySpeakerApi, 'view' | 'warm'>;
   readonly log: VoiceStreamDeps['log'];
+  /** Somebody pressed: voice that was kept off for lack of memory may try again. */
+  readonly pressed?: () => void;
   /** Told that a call begins to open. */
   readonly stay?: Pick<Stay, 'opening'>;
 }
@@ -20,7 +22,7 @@ export interface WarmDeps {
  * is installing or removing it lets no load in (the engines ask at the moment a load would begin), and a press that comes while a load is
  * running asks for no second one.
  */
-export function warmRoutes({ engine, reply, log, stay }: WarmDeps) {
+export function warmRoutes({ engine, reply, log, pressed, stay }: WarmDeps) {
   const load = async (what: 'speech' | 'reply', run: () => Promise<unknown>): Promise<void> => {
     try {
       await run();
@@ -31,6 +33,7 @@ export function warmRoutes({ engine, reply, log, stay }: WarmDeps) {
   let running = false;
   return {
     'POST /v1/voice/warm': async () => {
+      pressed?.();
       const loading = (await engine.view()).state === 'ready';
       if (loading && !running) {
         running = true;

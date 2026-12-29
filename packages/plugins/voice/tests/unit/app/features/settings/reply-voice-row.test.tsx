@@ -8,7 +8,8 @@ import { ReplyVoiceRow, type ReplyVoiceState } from '../../../../../app/features
 import { VoiceModeSettings } from '../../../../../app/features/settings/voice-mode-settings.tsx';
 import { LiveVoiceSettingsProvider } from '../../../../../app/hooks/use-live-voice-settings.ts';
 import { LiveVoiceSettingsStore } from '../../../../../app/lib/voice-chat/live-settings.ts';
-import { daemonConnection } from '../../../../../app/shell-voice.ts';
+import { noteClientDaemon } from '@ferretry/app/testing';
+import { daemonConnection, VoiceClientProvider } from '../../../../../app/shell-voice.ts';
 import { interact, mount, must } from '../../../../support/app/dom.ts';
 
 const view = (overrides: Partial<ReplyVoiceView> = {}): ReplyVoiceView => ({
@@ -80,6 +81,43 @@ describe('<ReplyVoiceRow>', () => {
     expect(words).toContain('You can install it again (164 MB).');
     expect(words).not.toContain('own voice');
     await mounted.unmount();
+  });
+
+  it('a machine too slow to speak: says who reads the calls, and the person can take its voice anyway and give it back', async () => {
+    const client = { call: async () => undefined, socket: () => undefined };
+    noteClientDaemon(client, 'machine-1');
+    const store = new LiveVoiceSettingsStore(null);
+    const row = (provider?: 'elevenlabs') => (
+      <LiveVoiceSettingsProvider store={store}>
+        <VoiceClientProvider client={client as never}>
+          <ReplyVoiceRow
+            provider={provider}
+            speechReady={false}
+            state={stateOf(
+              view({ state: 'ready', tooSlow: true, runtime: { kind: 'native', threads: 1, sentence: 'Fast voice.' } }),
+            )}
+          />
+        </VoiceClientProvider>
+      </LiveVoiceSettingsProvider>
+    );
+    const mounted = await mount(row());
+    const words = () => mounted.container.querySelector('[data-voice-reply-too-slow]')?.textContent;
+    const button = () =>
+      must(mounted.container.querySelector<HTMLButtonElement>('[data-voice-reply-anyway]'), 'the choice');
+    expect(words()).toContain("so this device's own voice reads your calls");
+    // Never "too slow" and "Fast voice." under each other.
+    expect(mounted.container.textContent).not.toContain('Fast voice');
+    expect(button().textContent).toBe("Use workbox's voice anyway");
+    await interact(() => button().click());
+    expect(store.get().anywayOn).toEqual(['machine-1']);
+    expect(words()).toContain('You chose its voice anyway.');
+    await interact(() => button().click());
+    expect(store.get().anywayOn).toEqual([]);
+    await mounted.unmount();
+    // ElevenLabs is not made on this machine: how fast the machine speaks says nothing about it.
+    const other = await mount(row('elevenlabs'));
+    expect(other.container.querySelector('[data-voice-reply-too-slow]')).toBeNull();
+    await other.unmount();
   });
 
   it('draws nothing before the machine has answered', async () => {
