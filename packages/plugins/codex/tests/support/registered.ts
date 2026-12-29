@@ -195,6 +195,10 @@ export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelP
         if (stateWriteBreaks && def.name !== 'rollouts') throw new Error('the state cannot be written');
         state.set(stateKey(def, name), structuredClone(value));
       },
+      version: async (def: { name: string }, name?: string) => {
+        const held = state.get(stateKey(def, name));
+        return held === undefined ? undefined : { size: JSON.stringify(held).length };
+      },
     },
     config: {
       file: () => ({ permissionMode, searchPaths: [] }),
@@ -272,7 +276,11 @@ export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelP
           current: () => ({ get: async () => ({ state: live ? 'working' : 'stopped', login: ferretLogin }) }),
         },
         runtimes: {
-          current: () => ({ catalog: async () => [{ id: 'runtime', channel: { resolved: launchChannel } }] }),
+          current: () => ({
+            catalog: async () => [
+              { id: 'runtime', name: 'runtime', credential: { id: 'account' }, channel: { resolved: launchChannel } },
+            ],
+          }),
         },
       },
     } as never);
