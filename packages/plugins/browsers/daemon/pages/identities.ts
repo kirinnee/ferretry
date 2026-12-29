@@ -101,7 +101,7 @@ export class IdentityBrowsers implements BrowserSubsystem {
     onFrame: (frame: BrowserScreencastFrame) => void,
     onTerminal: (signal: ViewerTerminalSignal) => void,
     caller: string,
-    onPictureStopped?: (pageId: string) => void,
+    onPictureStopped?: (pageId: string, document?: number) => void,
   ): Promise<ViewerAttachment> {
     const identity = this.homeOf(sessionId);
     const attached = await this.serviceOf(identity).attachViewer(
@@ -152,6 +152,7 @@ export class IdentityBrowsers implements BrowserSubsystem {
     viewer: ViewerRef,
     page?: string,
     layout?: PictureLayout,
+    document?: number,
   ): Promise<void> {
     const identity = this.screenOf(viewer) ?? DEFAULT_BROWSER_IDENTITY;
     await this.serviceOf(identity).dispatchHumanInput(
@@ -160,6 +161,7 @@ export class IdentityBrowsers implements BrowserSubsystem {
       this.viewerIn(identity, viewer) ?? viewer,
       page,
       layout,
+      document,
     );
   }
 
@@ -514,7 +516,7 @@ interface Screen {
   attached: ViewerAttachment;
   readonly onFrame: (frame: BrowserScreencastFrame) => void;
   readonly onTerminal: (signal: ViewerTerminalSignal) => void;
-  readonly onPictureStopped: ((pageId: string) => void) | undefined;
+  readonly onPictureStopped: ((pageId: string, document?: number) => void) | undefined;
   readonly caller: string;
   /** The time between pictures the screen wishes its page's cast to keep: kept here too, so a screen that moves to another identity's Chrome brings it. */
   castMs?: number | undefined;

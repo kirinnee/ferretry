@@ -487,12 +487,12 @@ describe('identity browsers — one Chrome per identity behind the one surface',
     await pages.act('s1', { action: 'activate-page', pageId: work.id }, { viewer });
     await pages.dispatchHumanInput('s1', key, viewer, home.id);
     const reachedWorkEarly = tabsOf('work').inputs.length;
-    await pages.dispatchHumanInput('s1', key, viewer, work.id);
+    await pages.dispatchHumanInput('s1', key, viewer, work.id, undefined, 7);
 
     // Assert — the first never reached either Chrome; the second reached the work page only
     should(reachedWorkEarly).equal(0);
     should(tabsOf('agent').inputs).have.length(0);
-    should(tabsOf('work').inputs).have.length(1);
+    should(tabsOf('work').inputs).deepEqual([{ pageId: work.id, input: key, document: 7 }]);
     attachment.detach();
   });
 

@@ -279,7 +279,7 @@ export interface BrowserSubsystem {
     onFrame: (frame: BrowserScreencastFrame) => void,
     onTerminal: (signal: ViewerTerminalSignal) => void,
     caller: string,
-    onPictureStopped?: (pageId: string) => void,
+    onPictureStopped?: (pageId: string, document?: number) => void,
   ): Promise<ViewerAttachment>;
   /** The time between pictures one live display wishes its page's cast to keep; nobody but the caller that holds the display may say it. */
   setViewerPace?(sessionId: string, viewer: ViewerRef, castMs: number, crisp: boolean): void;
@@ -290,6 +290,7 @@ export interface BrowserSubsystem {
     viewer: ViewerRef,
     page?: string,
     layout?: PictureLayout,
+    document?: number,
   ): Promise<void>;
   /** A person's toolbar: everything acts on the page this session's person is viewing. */
   /**
@@ -786,7 +787,7 @@ export class BrowserSessionService implements BrowserSubsystem {
     frame: (frame: BrowserScreencastFrame) => void,
     terminal: (signal: ViewerTerminalSignal) => void,
     caller: string,
-    pictureStopped?: (pageId: string) => void,
+    pictureStopped?: (pageId: string, document?: number) => void,
   ): Promise<ViewerAttachment> {
     await this.requireSession(sessionId);
     const run = this.requireRunning();
@@ -839,6 +840,7 @@ export class BrowserSessionService implements BrowserSubsystem {
     viewer: ViewerRef,
     page?: string,
     layout?: PictureLayout,
+    document?: number,
   ): Promise<void> {
     const run = this.requireRunning();
     const screen = this.requireScreen(run, sessionId, viewer);
@@ -857,7 +859,7 @@ export class BrowserSessionService implements BrowserSubsystem {
         const held = screen.heldPointer;
         if (input.type === 'mouseReleased' && held !== undefined) {
           screen.heldPointer = undefined;
-          await run.driver.dispatchInput(pageId, { ...input, x: held.x, y: held.y });
+          await run.driver.dispatchInput(pageId, { ...input, x: held.x, y: held.y }, document);
         }
         return;
       }
@@ -874,7 +876,8 @@ export class BrowserSessionService implements BrowserSubsystem {
       this.signIns?.forget(sessionId);
       this.signIns?.ownerActed?.(sessionId, pageId);
     }
-    await run.driver.dispatchInput(pageId, input);
+    // Which document the page shows is the worker's to say, where its change and each input meet.
+    await run.driver.dispatchInput(pageId, input, document);
   }
 
   /** The machine browser as a whole: whether it runs, since when, and the proxy it started with. */
@@ -1156,8 +1159,11 @@ export class BrowserSessionService implements BrowserSubsystem {
 
   private async cast(run: Running, viewer: Viewer): Promise<void> {
     const { pageId } = viewer;
-    await run.driver.startScreencast(pageId, run.viewports.get(pageId) ?? DEFAULT_BROWSER_VIEWPORT, viewer.frame, () =>
-      viewer.pictureStopped?.(pageId),
+    await run.driver.startScreencast(
+      pageId,
+      run.viewports.get(pageId) ?? DEFAULT_BROWSER_VIEWPORT,
+      viewer.frame,
+      document => viewer.pictureStopped?.(pageId, document),
     );
     // A screen that moved here brings its wish.
     if (viewer.castMs !== undefined)

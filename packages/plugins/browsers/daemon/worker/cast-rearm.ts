@@ -113,6 +113,11 @@ export class CastRearm {
     return asks;
   }
 
+  /** The page shows another document, which stayed: that the asks for the one before were used up says nothing about it. */
+  renew(id: string): void {
+    if (this.asks.get(id)?.told === true) this.settled(id);
+  }
+
   /** A frame of this page went out, or its viewer left: the pending ask is cancelled and the count starts again. */
   settled(id: string): void {
     const asks = this.asks.get(id);
