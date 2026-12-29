@@ -725,7 +725,7 @@ describe('hypermedia teaching', () => {
     // Charts, pictures, media, maps and live tasks are one fence kind, every type named (a diagram is the mermaid part).
     should(teaching).containEql('fy-render');
     should(teaching).containEql('`type: chart|svg|html|map|image|video|audio|pdf|lottie|task|board`');
-    should(teaching).containEql('a part named chart is shown as code');
+    should(teaching).containEql('chart (fy-render only)');
     // The spec is one command away, and so is the check; both are named with the binary.
     should(teaching).containEql('`zz render guide <part>`');
     should(teaching).containEql('`zz render check <file|->`');
@@ -744,11 +744,11 @@ describe('hypermedia teaching', () => {
     should(teaching).containEql(
       'Explainers are ADHD-friendly: answer first, one idea per line, plain words, bold only the key point, an example per point.',
     );
-    // fy-render draws in the chat and in that ferret's Queue panel (docs/fy-render.md "Where a block renders"): the
-    // agenda, tasks, the Board, PR text and the standalone All-queues page show the block as code, so the teaching
-    // names the Queue panel and must not promise any of the others.
+    // fy-render draws in the chat, in that ferret's Queue panel and, a few kinds, in a tab of an item or a topic
+    // (docs/fy-render.md "Where a block renders"): tasks, the Board, PR text and the standalone All-queues page show the
+    // block as code, so the teaching must not promise any of them.
     should(teaching).containEql(
-      "fy-render draws in chat and the ferret's Queue panel only; agenda and tasks draw the other parts and show fy-render as code; never in files, docs, commits.",
+      'fy-render draws in chat, the Queue panel and tabs of items and topics (chart, svg, lottie, still html, image); never in tasks, files, docs, commits.',
     );
     should(teaching).containEql('Queue panel');
     should(teaching).not.containEql('Chat only');
@@ -766,7 +766,9 @@ describe('hypermedia teaching', () => {
     // In every prompt, so it is capped: 1,209 before r12 H6; the sigils and the check took it to 1,362 with one part, and teaching every part that draws (with Mermaid's own `%% @step`) to 1,542, under the integration cap of 1,550.
     should(teaching.length).be.below(1_550);
     // The parts have a name, and a file that holds one has an ending of its own; names other programs read are kept.
-    should(teaching).containEql('Write Durian Markdown.');
+    should(teaching).containEql(
+      'Write Durian Markdown (= dh.md = dmd) everywhere: chat, agenda, topics, tasks, files.',
+    );
     should(teaching).containEql('A new file with a part is `<name>.dh.md`, else `.md`; README, AGENTS.md stay.');
     // Mermaid's step marker is a comment line; a bare `@step` inside a mermaid fence is one frame, not a step.
     should(teaching).containEql('mermaid: `%% @step <caption>`');
