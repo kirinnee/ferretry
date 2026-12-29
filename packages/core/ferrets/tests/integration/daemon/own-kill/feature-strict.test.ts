@@ -18,7 +18,10 @@ afterEach(async () => {
   for (const path of cleanup.splice(0)) await rm(path, { recursive: true, force: true });
 });
 
-async function folderAfterBoot(declared: boolean): Promise<string[]> {
+async function folderAfterBoot(
+  declared: boolean,
+  which?: (name: string) => Promise<string | undefined>,
+): Promise<string[]> {
   const parent = await realpath(await mkdtemp(`${tmpdir()}/fy-own-feature-`));
   cleanup.push(parent);
   const home = `${parent}/home`;
@@ -45,7 +48,12 @@ async function folderAfterBoot(declared: boolean): Promise<string[]> {
   const said: string[] = [];
   const late: Record<string, { refresh(): Promise<void> }> = {};
   const f = {
-    kernel: { roots, hostFacts, identity: { binaries: { client: 'fz' } } },
+    kernel: {
+      roots,
+      hostFacts,
+      ...(which === undefined ? {} : { paths: { which } }),
+      identity: { binaries: { client: 'fz' } },
+    },
     log: { warn: (message: string, fields: unknown) => said.push(`${message} ${JSON.stringify(fields)}`) },
     late,
     service: { effectiveLimits: async () => ({ enabled: false }) },
@@ -80,6 +88,16 @@ describe('the own-kill feature under the real kernel gates (Ferrets’ own manif
 
   it("a compiled daemon with its client beside it: the folder holds the pair and the client's file", async () => {
     expect(await folderAfterBoot(true)).toEqual([...ownKillNames('fz')].sort());
+  });
+
+  it('where a real direnv is, the folder also holds ours; a look that fails counts as none', async () => {
+    const found = async (name: string) => (name === 'direnv' ? '/opt/direnv/bin/direnv' : undefined);
+    expect(await folderAfterBoot(true, found)).toEqual([...ownKillNames('fz'), 'direnv'].sort());
+    expect(await folderAfterBoot(true, async () => undefined)).toEqual([...ownKillNames('fz')].sort());
+    const broken = async (): Promise<string | undefined> => {
+      throw new Error('no look');
+    };
+    expect(await folderAfterBoot(true, broken)).toEqual([...ownKillNames('fz')].sort());
   });
 
   it('a plugin that declared no host facts is refused them: the pair only, and no failed start', async () => {
