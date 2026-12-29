@@ -4,9 +4,9 @@
  * from the machine's own record, once it is over. A press here is the same press as in the window; the window never opens over a card that stands in sight.
  */
 import type { FerretRequest } from '@ferretry/core-asks/contract/v2';
-import { SAID_WORDS } from '@ferretry/core-asks/contract/v2';
+import { requestEnd } from '@ferretry/core-asks/contract/v2';
 import { expectRequestOnScreen, RequestHere, RequestLine, useRequestFeed } from '@ferretry/app';
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { type ChatRequestRows, readChatRequests } from './chat-requests-read.ts';
 import type { ChatRequestPlan } from './chat-requests-plan.ts';
@@ -36,20 +36,18 @@ export function ChatRequestsProvider({
 }
 
 /** The person's own clock, short. */
-const clockOf = (at: string): string | undefined => {
+const clockOf = (at: string): string => {
   const time = new Date(at);
-  return Number.isNaN(time.getTime())
-    ? undefined
-    : time.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return Number.isNaN(time.getTime()) ? '' : time.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 };
 
 function ChatRequest({ request }: { readonly request: FerretRequest }) {
   const place = useContext(ChatRequestsContext);
   if (place === null) return null;
-  const { ended } = request;
+  const end = request.state === 'open' ? undefined : requestEnd(request, clockOf);
   const over =
-    request.state === 'open' || ended === undefined ? undefined : (
-      <RequestLine title={request.title} words={SAID_WORDS[ended.said]} who={ended.by} when={clockOf(ended.at)} />
+    end === undefined ? undefined : (
+      <RequestLine title={request.title} words={end.words} who={end.who} when={end.when} />
     );
   return (
     <div className="fy-chat-request" data-chat-request={request.id}>
@@ -98,6 +96,8 @@ export function useChatRequests(
   client: Pick<PluginClient, 'call'>,
   daemon: string,
   ferret: string,
+  /** Whether this chat draws its own messages (not the box under an item): only then a Request is coming to it. */
+  draws = true,
 ): { readonly rows: ChatRequestRows | undefined; readonly refresh: () => void } {
   const feed = useRequestFeed(daemon);
   const signature = (feed?.cards ?? [])
@@ -107,17 +107,28 @@ export function useChatRequests(
     .join('|');
   // The chat is the page in front: a Request of this ferret that just came is coming to it, so the window waits for it a moment instead of standing over the chat.
   const comingAsks = (feed?.cards ?? [])
-    .filter(card => card.from === ferret && card.pending && card.ask !== undefined)
+    .filter(card => card.from === ferret && card.pending && card.anywhere === true && card.ask !== undefined)
     .map(card => card.ask as string)
     .sort()
     .join(',');
+  // Said once for each Request that is NEW to this chat, never again when another one comes: the window may be open on the first, with a word half typed.
+  const announced = useRef(new Set<string>());
+  const leaves = useRef<(() => void)[]>([]);
   useEffect(() => {
-    if (comingAsks === '') return undefined;
-    const leaves = comingAsks.split(',').map(ask => expectRequestOnScreen(daemon, ask));
-    return () => {
-      for (const leave of leaves) leave();
-    };
-  }, [daemon, comingAsks]);
+    if (!draws || comingAsks === '') return;
+    for (const ask of comingAsks.split(',')) {
+      if (announced.current.has(ask)) continue;
+      announced.current.add(ask);
+      leaves.current.push(expectRequestOnScreen(daemon, ask));
+    }
+  }, [daemon, draws, comingAsks]);
+  useEffect(
+    () => () => {
+      for (const leave of leaves.current) leave();
+      leaves.current = [];
+    },
+    [],
+  );
   const [rows, setRows] = useState<ChatRequestRows | undefined>(undefined);
   const [again, setAgain] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `signature` and `again` are what make a new read.

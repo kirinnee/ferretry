@@ -46,11 +46,9 @@ test('a Request that is over lies after the message that was last there when it 
   expect(lines[0]?.textContent).toContain('Ask 1');
   expect(lines[0]?.textContent).toContain('Not allowed');
   expect(lines[0]?.querySelector('button')).toBeNull();
-  const texts = [...view.container.querySelectorAll('[data-transcript-piece], [data-chat-request]')].map(
-    node => node.textContent ?? '',
-  );
-  const at = texts.findIndex(text => text.includes('Ask 1'));
-  expect(texts[at - 1]).toContain('Invented b');
+  // The row right above it is the message that was last there when it was raised.
+  expect(lines[0]?.previousElementSibling?.textContent).toContain('Invented b');
+  expect(lines[0]?.nextElementSibling?.textContent ?? '').not.toContain('Invented');
 });
 
 test('with no read yet, or none to draw, the chat is as it was', async () => {

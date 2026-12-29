@@ -142,6 +142,8 @@ export {
   notYourRequests,
   REQUEST_SAID,
   type RequestSaid,
+  requestEnd,
+  requestEndedByPerson,
   requestSaid,
   SAID_WORDS,
   type ShownRequest,

@@ -5,6 +5,7 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { AskIdSchema } from './ids.ts';
+import { isOwner } from './authority.ts';
 import { rightNo } from './right-questions.ts';
 
 export const REQUEST_SAID = ['yes', 'no', 'answered', 'late', 'other'] as const;
@@ -60,6 +61,28 @@ export function requestSaid(ended: {
   if (no !== undefined) return no.includes(answer.choice) ? 'no' : 'yes';
   return PLAIN_NO.has(answer.choice.toLowerCase()) ? 'no' : 'answered';
 }
+
+/** Whether the end of a Request was somebody's answer (a yes, a no, or another answer), and not something that ended by itself. */
+export const requestEndedByPerson = ({ ended }: Pick<ShownRequest, 'ended'>): boolean =>
+  ended?.said === 'yes' || ended?.said === 'no' || ended?.said === 'answered';
+
+/**
+ * How a Request ended, for the one quiet line every place draws (the chat, an item): what, who and when. `undefined` while it waits. Who is said only of an answer,
+ * and only as "you" (the machine's own name, `host` or `device:…`, never leaves) or "another ferret".
+ */
+export const requestEnd = (
+  request: Pick<ShownRequest, 'ended'>,
+  clock: (at: string) => string,
+): { readonly words: string; readonly who?: string; readonly when?: string } | undefined => {
+  if (request.ended === undefined) return undefined;
+  const { said, at, by } = request.ended;
+  const pressed = requestEndedByPerson(request);
+  return {
+    words: SAID_WORDS[said],
+    ...(pressed && by !== undefined ? { who: isOwner(by) ? 'you' : 'another ferret' } : {}),
+    ...(at === '' ? {} : { when: clock(at) }),
+  };
+};
 
 /** What a ferret is told that wrote `waiting` where not exactly one of its Requests waits. */
 export const whichRequest = (waiting: readonly string[]): string =>

@@ -309,7 +309,7 @@ export function SessionChatPage({
   // or the navigator — never with a status tick, which would re-parse every rendered block.
   // `:agent` is proved from this daemon's fleet; `@file` only where Ferrets offers an opener AND a workspace shows Files.
   const fleet = useChatFleet(client);
-  const chatRequests = useChatRequests(client, daemonId, ferretId);
+  const chatRequests = useChatRequests(client, daemonId, ferretId, !embedded);
   const fileOpenHook = useAppHook(daemonId, FERRETS_FILE_OPEN_HOOK, FERRETS_PLUGIN);
   const fileOpen = !embedded && isFerretsFileOpen(fileOpenHook) ? fileOpenHook : undefined;
   const showFiles = useRef<(() => void) | undefined>(undefined);

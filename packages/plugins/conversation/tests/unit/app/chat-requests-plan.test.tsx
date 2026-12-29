@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'bun:test';
 import { isRequestOnScreen, publishRequestFeed, type RequestCard } from '@ferretry/app';
 import { interact, mount } from '@ferretry/app/testing';
-import type { FerretRequest } from '@ferretry/core-asks/contract/v2';
+import { type FerretRequest, requestEnd } from '@ferretry/core-asks/contract/v2';
 import { planChatRequests } from '../../../app/chat/chat-requests-plan.ts';
 import {
   ChatRequestsAfter,
@@ -92,6 +92,7 @@ describe('a Request that has just come to a chat', () => {
       key: 'k1',
       ask: 'A5',
       from: 'f1',
+      anywhere: true,
       pending: true,
       rank: 1,
       raisedAt: '2026-12-28T10:00:00.000Z',
@@ -116,5 +117,72 @@ describe('a Request that has just come to a chat', () => {
       publishRequestFeed('m', undefined);
     }
     expect(isRequestOnScreen('m', 'A5')).toBe(false);
+  });
+
+  it('is announced once for each Request that is new to the chat, only for a card that may be drawn whole there, and never under an item', async () => {
+    const reads: string[] = [];
+    const client = {
+      call: async (route: string) => {
+        reads.push(route);
+        return { requests: [] };
+      },
+    };
+    const make = (key: string, ask: string, anywhere: boolean): RequestCard =>
+      ({
+        key,
+        ask,
+        from: 'f1',
+        pending: true,
+        rank: 1,
+        raisedAt: '2026-12-28T10:00:00.000Z',
+        title: 'x',
+        render: () => null,
+        ...(anywhere ? { anywhere: true as const } : {}),
+      }) as RequestCard;
+    const feed = (cards: RequestCard[]) => ({ cards, reading: 0, failed: 0, read: () => undefined });
+    function Probe({ draws }: { readonly draws: boolean }) {
+      useChatRequests(client as never, 'm', 'f1', draws);
+      return null;
+    }
+    // A password (no anywhere) never waits; under an item (draws false) nothing waits.
+    publishRequestFeed('m', feed([make('k1', 'A5', true), make('k2', 'A6', false)]));
+    const view = await mount(<Probe draws />);
+    const under = await mount(<Probe draws={false} />);
+    try {
+      await interact(async () => {
+        for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+      });
+      expect(isRequestOnScreen('m', 'A5')).toBe(true);
+      expect(isRequestOnScreen('m', 'A6')).toBe(false);
+      // The first one is held by its card, then a second Request comes: the first is not announced again.
+      publishRequestFeed('m', feed([make('k1', 'A5', true), make('k3', 'A7', true)]));
+      await interact(async () => {
+        for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+      });
+      expect(isRequestOnScreen('m', 'A7')).toBe(true);
+    } finally {
+      await under.unmount();
+      await view.unmount();
+      publishRequestFeed('m', undefined);
+    }
+  });
+});
+
+describe('how a Request that is over is told in a chat', () => {
+  const clock = (at: string): string => `at ${at}`;
+  it('names who only for an answer, as you or another ferret, never the machine’s own name; nobody for one that ended by itself', () => {
+    const ended = (said: 'yes' | 'no' | 'answered' | 'late' | 'other', by?: string) => ({
+      ended: { said, at: '2026-12-28T10:00:00.000Z' as FerretRequest['at'], ...(by === undefined ? {} : { by }) },
+    });
+    expect(requestEnd(ended('yes', 'device:8f2c'), clock)).toEqual({
+      words: 'Allowed',
+      who: 'you',
+      when: 'at 2026-12-28T10:00:00.000Z',
+    });
+    expect(requestEnd(ended('no', 'host'), clock)?.who).toBe('you');
+    expect(requestEnd(ended('answered', 'f-wren'), clock)?.who).toBe('another ferret');
+    expect(requestEnd(ended('late', 'host'), clock)?.who).toBeUndefined();
+    expect(requestEnd(ended('other'), clock)?.words).toBe('It does not wait any more');
+    expect(requestEnd({}, clock)).toBeUndefined();
   });
 });

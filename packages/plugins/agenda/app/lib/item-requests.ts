@@ -3,7 +3,7 @@
  * directly"). The machine says which and how each stands (`AgendaRead.requests`): numbers, never words. The card itself is the one every place draws
  * (`RequestHere` in the shell), found by its number. PURE.
  */
-import { isOwner, SAID_WORDS, type ShownRequest } from '@ferretry/core-asks/contract/v2';
+import { requestEndedByPerson, type ShownRequest } from '@ferretry/core-asks/contract/v2';
 import type { AgendaRound } from './agenda-round.ts';
 import type { ItemActs } from './item-acts.ts';
 
@@ -17,6 +17,8 @@ export interface ItemRequests {
   readonly bottom: ShownRequest | undefined;
   readonly waits: boolean;
 }
+
+export { requestEnd } from '@ferretry/core-asks/contract/v2';
 
 const NONE: ItemRequests = { each: [], bottom: undefined, waits: false };
 
@@ -61,9 +63,6 @@ export const readWithRequest = (
   const last = each.reduce((latest, one) => ((one.ended?.at ?? '') > latest ? (one.ended?.at ?? '') : latest), '');
   return each.every(one => one.ended?.at !== last || mine(one));
 };
-const requestEndedByPerson = ({ ended }: ShownRequest): boolean =>
-  ended?.said === 'yes' || ended?.said === 'no' || ended?.said === 'answered';
-
 /** In the short row of tabs: `Push 2 commits to main`, for on one ferret's item every title begins with who asks. */
 export const requestTabName = (title: string): string => {
   const deed = title.replace(/^.{1,60}? wants to /u, '');
