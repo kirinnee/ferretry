@@ -48,6 +48,7 @@ import { useSendOutbox } from '../composer/send-outbox-wiring.ts';
 import { QueueActionsContext } from '../queue/queue-actions-context.tsx';
 import { joinOutbox, joinQueue, queueActions } from '../queue/send-queue.ts';
 import { takenBackIds } from '../queue/taken-back.ts';
+import { isNotSent, sendNotSentAgain, withoutSentAgain } from '../queue/not-sent.ts';
 import { useSendView } from '../queue/use-send-view.ts';
 import { pendingQuestionOf, type PendingQuestion } from '../questions/question-form.tsx';
 import { conversationSearchOf, type ChatSearchPort } from '../search/chat-search.tsx';
@@ -306,7 +307,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   // What the machine's rows alone would show: this device's row stays, under the send id, until then.
   const machineShown = useMemo(() => machineShownIds(entries, machineSends, Date.now()), [entries, machineSends]);
   const joinedSends = useMemo(
-    () => joinOutbox(machineSends, outboxEntries, machineShown),
+    () => withoutSentAgain(joinOutbox(machineSends, outboxEntries, machineShown)),
     [machineSends, outboxEntries, machineShown],
   );
   useEffect(() => {
@@ -345,10 +346,13 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   /** Asks for fresh evidence at once. Stable, so what is built over it is not rebuilt for nothing. */
   const refreshSends = useCallback(() => void refreshControl.current?.refresh(true), []);
   /** A row's Retry, under the send's ORIGINAL id — see `sendRetrier`. */
-  const retrySend = useMemo<SendRetry>(
-    () => sendRetrier(client, ferretId, refreshSends),
-    [client, ferretId, refreshSends],
-  );
+  const retrySend = useMemo<SendRetry>(() => {
+    const retry = sendRetrier(client, ferretId, refreshSends);
+    return async (record, force) => {
+      if (!isNotSent(record)) return await retry(record, force);
+      return await sendNotSentAgain({ outbox, daemonId, ferretId }, record).finally(refreshSends);
+    };
+  }, [client, daemonId, ferretId, outbox, refreshSends]);
   /** A row's Cancel — takes the send back; the daemon says what that did on the agent's screen. */
   const cancelSend = useMemo<SendCancel>(
     () => sendCanceller(client, ferretId, refreshSends),

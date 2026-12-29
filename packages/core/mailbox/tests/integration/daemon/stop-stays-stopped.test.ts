@@ -36,6 +36,9 @@ function world() {
   /** Why Ferrets refuses a relaunch now (its login has ended), or `undefined`: it goes. */
   let refusesRelaunch: string | undefined;
   let leavesLine = false;
+  /** Its pane can be typed into: a message goes on to the ferret's own queue, where a stop may be before it. */
+  let ready = false;
+  let ahead: Promise<void> | undefined;
   const settled: { sendId: string; patch: Record<string, unknown> }[] = [];
   const withdrawn: string[] = [];
   let seconds = 0;
@@ -73,13 +76,17 @@ function world() {
       if (leavesLine) return { ok: false, error: { code: 'failed', reason: 'could not be typed' } };
       return { ok: true, value: id };
     },
+    exclusive: async <T>(_id: string, work: () => Promise<T>): Promise<T> => {
+      await ahead;
+      return await work();
+    },
     harness: async (id: string) => ({
       observe: async () => ({
         ok: true,
         value:
-          id === TARGET && state === 'working'
+          id === TARGET && state === 'working' && !ready
             ? { alive: true, dead: false, promptReady: false, activeWork: false, blockingPrompt: 'Allow this?' }
-            : id === TARGET
+            : id === TARGET && state === 'stopped'
               ? { alive: false, dead: true, promptReady: false, activeWork: false }
               : { alive: true, dead: false, promptReady: true, activeWork: false },
       }),
@@ -142,6 +149,18 @@ function world() {
       refusesRelaunch = undefined;
     },
     stopped: (): boolean => state === 'stopped',
+    /** The pane can be typed into, and a stop is under way on the ferret's own queue until `done`. */
+    beginStop: (): { readonly done: () => void } => {
+      ready = true;
+      const stopping = Promise.withResolvers<void>();
+      ahead = stopping.promise;
+      return {
+        done: () => {
+          state = 'stopped';
+          stopping.resolve();
+        },
+      };
+    },
   };
 }
 
@@ -170,6 +189,29 @@ describe('stop stays stopped', () => {
         .map(entry => entry.state),
     ).deepEqual(['failed', 'failed', 'failed']);
     for (const from of SENDERS) should((typed.get(from) ?? []).join('\n')).containEql('stopped');
+  });
+
+  it('should give back a message that waited behind the stop itself, type nothing, and tell the ferret that sent it once', async () => {
+    const { send, queued, resumed, typed, beginStop } = world();
+    const stopping = beginStop();
+    const sending = send.submit(TARGET, {
+      sendId: 'behind',
+      message: 'behind',
+      label: 'action',
+      origin: agent(SENDERS[0]!),
+      senderSessionId: SENDERS[0],
+    });
+    await Bun.sleep(20);
+    stopping.done();
+    await sending.catch(() => undefined);
+    await send.deliverer.changed(TARGET);
+
+    should(resumed).deepEqual([]);
+    should(typed.get(TARGET) ?? []).deepEqual([]);
+    should(queued()[0]).containEql({ id: 'behind', state: 'failed' });
+    should(queued()[0]?.failure).match(/the ferret is stopped/u);
+    should(typed.get(SENDERS[0]!) ?? []).have.length(1);
+    should(typed.get(SENDERS[0]!)?.[0]).match(/target is stopped, and a message never starts it/u);
   });
 
   it('should return a NEW message from a ferret to an already stopped ferret, and not wake it', async () => {
