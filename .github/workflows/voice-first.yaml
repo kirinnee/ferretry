@@ -1,0 +1,43 @@
+name: The first call under the voice cap, one try
+on:
+  push:
+    branches: ['nixreal/voice-four-*']
+permissions:
+  contents: read
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: ubuntu-24.04-arm, target: linux-arm64 }
+    name: 4 GiB on ${{ matrix.on }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 27
+    defaults:
+      run:
+        shell: bash --noprofile --norc {0}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Build, then runs on 4 and 6 GB
+        run: |
+          sudo swapoff -a; sudo loginctl enable-linger "$USER"; sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
+          export XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
+          (sudo apt-get update && sudo apt-get install -y tmux libegl1 libgles2) >/dev/null 2>&1; L=$(ldconfig -p | grep -cE 'libEGL.so.1|libGLESv2.so.2'); echo "GOOGLE LIBRARIES $L of 2"; [ "$L" -ge 2 ] || exit 1; npm i -g bun@1.4.4 2>&1 | tail -1
+          HUSKY=0 COMPILE_TARGETS=${{ matrix.target }} COMPILE_OUTDIR=dist/bin timeout 400 bash scripts/release/compile.sh 2>&1 | tail -2
+          if ! command -v google-chrome; then (cd /tmp && timeout 240 npx -y playwright@1.62.1 install --with-deps chromium 2>&1 | tail -4); sudo ln -sf "$(ls -d ~/.cache/ms-playwright/chromium-*/chrome-linux*/chrome | head -1)" /usr/local/bin/chromium; chromium --version; fi
+          sudo systemctl set-property --runtime "user-$(id -u).slice" MemoryMax=4G MemorySwapMax=0
+          for p in $(pgrep -f 'Runner|hosted-compute|provisioner'); do sudo choom -n -1000 -p "$p" >/dev/null; done
+          export BIN="$PWD/dist/bin/fyd-${{ matrix.target }}" BUN="$(command -v bun)"; echo "THE USER MAY USE $(cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/memory.max) of $(free -b | awk '/Mem:/{print $2}'), swap $(free -b | awk '/Swap:/{print $2}')"
+          rm -f /tmp/outside-stop; bun walk-first/outside.ts "$BIN" "$(id -u)" 2>&1 & W=$!
+          only() { grep -aE '^FIRST\||\(pass\)|\(fail\)|rror: |Cannot|not found' | cut -c1-3000; }
+          T="test --config=bunfig.realworld.toml --timeout 590000 packages/app/tests/realworld/zz-voice-first2.realworld.test.ts"
+          within() { label=$1; shift; echo "=== $label, ALL WITHIN THE 4 GB, $(date +%T)"; timeout 420 systemd-run --user --wait --pipe --quiet --collect --unit="first-$label" -p OOMPolicy=continue -p WorkingDirectory="$PWD" -E PATH="$PATH" -E HOME="$HOME" -E XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" -E RIG_LABEL="$label" -E FY_WALK_LIMITS=on -E RIG_BOTH=1 -E RIG_IDLE_FILE=/tmp/fy-idle "$@" -E FY_VOICE_E2E_FYD="$BIN" "$BUN" $T 2>&1 | only; echo "rc=${PIPESTATUS[0]}"; systemctl --user show "first-$label" -p Result -p OOMPolicy 2>/dev/null | tr '\n' ' '; sleep 5; }
+          apart() { label=$1; shift; echo "=== $label, ONLY FERRETRY WITHIN THE 4 GB, $(date +%T)"; timeout 420 env RIG_LABEL="$label" RIG_DAEMON_UNIT="walk-$label" FY_WALK_LIMITS=on RIG_BOTH=1 RIG_IDLE_FILE=/tmp/fy-idle "$@" FY_VOICE_E2E_FYD="$BIN" "$BUN" $T 2>&1 | only; echo "rc=${PIPESTATUS[0]}"; systemctl --user stop "walk-$label-daemon-1" "walk-$label-daemon-2" 2>/dev/null; sleep 5; }
+          for n in 1 2; do apart "last$n" RIG_FOUR=1 RIG_REST=60 RIG_DEVICE=1 RIG_CHUNK=1500 RIG_PICKS="google-small"; done
+          sudo systemctl set-property --runtime "user-$(id -u).slice" MemoryMax=6G MemorySwapMax=0; sleep 2; echo "THE USER MAY USE 6G"
+          apart lastsix RIG_FOUR=1 RIG_DEVICE=1 RIG_CHUNK=1500 RIG_PICKS="google"
+          touch /tmp/outside-stop; wait $W; echo "=== THE KERNEL, ALL OF IT"; sudo dmesg | grep -aE "oom-kill:|Killed process|Out of memory" | cut -c1-400; echo "=== THE USER'S SYSTEMD"; journalctl --user --no-pager -o short-precise 2>/dev/null | grep -aiE "oom|killed|Failed with result" | cut -c1-240 | tail -40; true
