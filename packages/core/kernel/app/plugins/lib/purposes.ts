@@ -21,6 +21,7 @@ export const PLUGIN_PURPOSES: Readonly<Record<string, string>> = {
   copilot: 'Runs ferrets on GitHub Copilot.',
   create: 'Lets ferrets make images, voice and video.',
   ddd: 'Keeps each task inside its part of a project. Next: ask a ferret to set the parts up.',
+  dora: 'How long a task took from your words to your yes, where the time went and what it cost.',
   dsh: 'Runs ferrets on DeepSeek dsh.',
   feed: 'Reads the signed list of new models and settings.',
   'ferretry-harness': 'Runs ferrets on Ferretry’s own agent.',

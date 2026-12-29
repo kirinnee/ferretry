@@ -8,13 +8,12 @@
  * no merge moves that one, so it is open.
  */
 import { describe, expect, test } from 'bun:test';
-import { isPlanOwed, type Task, type TaskEvent } from '@ferretry/plugin-board/contract';
+import { assignedSpans, isPlanOwed, replayLanes, type Task, type TaskEvent } from '@ferretry/plugin-board/contract';
 import { AGENT_ASK, boardTask, OTHER_PROJECT, PROJECT } from '../../../board/tests/support/board.ts';
 import { triage } from '../../../board/tests/unit/work/fixtures.ts';
 import { handBackWrite, resumeWrite, stallWrite } from '../../../board/daemon/lib/work/plan-writes.ts';
 import { workWorld } from '../../../board/tests/support/work.ts';
 import { type Facts, buildView, endOf } from '../../../rounds/app/features/ask-to-merged/model.ts';
-import { assignedSpans, replayLanes } from '../../../rounds/app/features/ask-to-merged/lanes.ts';
 
 const T0 = Date.parse('2026-12-20T09:00:00Z');
 const ID = 'F1' as never;
