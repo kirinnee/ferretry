@@ -22,6 +22,8 @@ const AFTER_THE_STOP = 'after-the-stop';
 class CountingModel extends ScriptedModel {
   /** Each run of the harness: the messages it was shown (`sent`), and what arrived with them (`shown`). */
   readonly #runs: { sent: readonly string[]; shown: readonly string[] }[] = [];
+  /** Every message any ferret ever showed: whether it was heard at all, also where its list is left out of the count. */
+  readonly #heard = new Set<string>();
   /** How long an answer takes: a message sent meanwhile meets a busy pane. */
   thinkMs = 200;
 
@@ -38,6 +40,7 @@ class CountingModel extends ScriptedModel {
       const read = file === undefined ? undefined : await readFile(file, 'utf8').catch(() => undefined);
       shown.push(read ?? message);
     }
+    for (const text of shown) this.#heard.add(text);
     const run = this.#runOf(messages);
     if (run !== undefined) Object.assign(run, { sent: messages, shown });
     else if (this.#runs.length === 0 || this.forgets) this.#runs.push({ sent: messages, shown });
@@ -53,6 +56,10 @@ class CountingModel extends ScriptedModel {
     if (this.forgets) return this.#runs.findLast(run => run.sent.every((message, at) => message === messages[at]));
     const newest = this.#runs.at(-1);
     return newest !== undefined && messages.length >= newest.sent.length ? newest : undefined;
+  }
+
+  heard(word: string): boolean {
+    return [...this.#heard].some(text => text.includes(word));
   }
 
   /** How often the word itself reached the model: two copies inside one message are two. */
@@ -213,7 +220,7 @@ export function eachMessageRows({
     it('an archived ferret is deleted by `fy purge`, which says what stays; a live one is untouched', async () => {
       const kept = await world.ferret('LEAD-2', 'stay');
       // Heard first: a second ferret's words must not hide what reached the one before it.
-      await eventually('the other ferret is heard', () => model.times('LEAD-2-GO') > 0, why);
+      await eventually('the other ferret is heard', () => model.heard('LEAD-2-GO'), why);
       await world.daemon.call('POST', `/v1/ferrets/${ferret}/stop`, {});
       await eventually(
         'stopped',
