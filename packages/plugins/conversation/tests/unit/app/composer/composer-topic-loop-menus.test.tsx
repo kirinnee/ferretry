@@ -206,7 +206,7 @@ describe('every composer carries both menus, after +', () => {
 
   test('the ladder has a rung for topics (five @) and none for loops', () => {
     expect(COMPOSER_REFERENCE_TIERS.map(tier => tier.trigger).slice(0, 5)).toEqual(['@', '@@', '@@@', '@@@@', '@@@@@']);
-    expect(COMPOSER_REFERENCE_TIERS.some(tier => tier.direct === '~')).toBe(false);
+    expect(COMPOSER_REFERENCE_TIERS.flatMap(tier => tier.kinds)).not.toContain('loop');
   });
 });
 

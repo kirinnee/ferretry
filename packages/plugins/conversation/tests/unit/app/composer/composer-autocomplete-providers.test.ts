@@ -611,10 +611,11 @@ describe('composer ferret surfaces', () => {
     const provider = createSurfacesProvider(options);
     await provider.candidates(context('%', ''));
     await provider.candidates(context('%', 'sh'));
-    expect(options.calls).toHaveLength(2);
+    // One read per `%` catalog the contract lists: terminals, pages and phones.
+    expect(options.calls).toHaveLength(3);
     provider.reset?.();
     await provider.candidates(context('%', ''));
-    expect(options.calls).toHaveLength(4);
+    expect(options.calls).toHaveLength(6);
   });
 
   it('surfaces a failure to the caller when no surface could be read', async () => {

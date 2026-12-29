@@ -278,11 +278,11 @@ describe('the menus of steps 5 and 6 are the menus of # and +, from the same rea
 });
 
 describe('step 7 is "Open here": every kind of the surfaces catalogs in one list', () => {
+  // The phone catalog's prefix is listed by the daemon's contract; its provider arrives with the phones' own piece, and the list
+  // takes it up with no change here (nothing below names the phone but the table's own kind).
   const merged = () => {
     const client = clientOver();
-    const prefixes = ['%terminal', '%browser', '%phone'] as unknown as ReferenceCatalogPrefix[];
-    const options = { daemon, scope, client, surfacePrefixes: prefixes };
-    return { client, options };
+    return { client, options: { daemon, scope, client } };
   };
 
   test('terminals, pages and a made-up phone kind are merged, each with its own sign and icon', async () => {
@@ -304,11 +304,11 @@ describe('step 7 is "Open here": every kind of the surfaces catalogs in one list
     expect(percent.contextLabel).toBe('Open here');
   });
 
-  test('without a phone catalog nothing breaks: the daemon is asked only for the catalogs it lists', async () => {
-    const client = clientOver();
+  test('a phone catalog nobody provides yet leaves terminals and pages as they are, and is read like the others', async () => {
+    const client = clientOver({ ...CATALOGS, '%phone': undefined });
     const result = await createReferencesProvider({ daemon, scope, client }).candidates(referenceAsked(7, ''));
     expect(replacements(result)).toEqual(['%terminal:dev', '%browser:shop']);
-    expect(client.calls.map(call => call.query.prefix).sort()).toEqual(['%browser', '%terminal']);
+    expect(client.calls.map(call => call.query.prefix).sort()).toEqual(['%browser', '%phone', '%terminal']);
   });
 
   test('a catalog that cannot be read leaves the others on the list', async () => {
@@ -322,10 +322,7 @@ describe('step 7 is "Open here": every kind of the surfaces catalogs in one list
         entries: CATALOGS[prefix] ?? [],
       };
     });
-    const prefixes = ['%terminal', '%browser', '%phone'] as unknown as ReferenceCatalogPrefix[];
-    const result = await createReferencesProvider({ daemon, scope, client, surfacePrefixes: prefixes }).candidates(
-      referenceAsked(7, ''),
-    );
+    const result = await createReferencesProvider({ daemon, scope, client }).candidates(referenceAsked(7, ''));
     expect(replacements(result)).toEqual(['%terminal:dev', '%browser:shop']);
   });
 });

@@ -137,12 +137,6 @@ export interface ComposerAutocompleteProvidersOptions {
   readonly getWorkSearch?: () => WorkSearchPort | undefined;
   /** Project id to name for the tasks that search finds. */
   readonly getProjectNames?: () => ReadonlyMap<string, string> | undefined;
-  /**
-   * The catalogs of the "Open here" list (`@@@@@@@` and `%`). Absent: every `%` kind the one table puts on that step
-   * (`REFERENCE_KINDS`) whose catalog the daemon's contract lists, so a phone catalog appears in the list the day the contract
-   * lists it, with no change here. A host whose daemon answers more may name them.
-   */
-  readonly surfacePrefixes?: readonly ReferenceCatalogPrefix[];
 }
 
 const assertProviderScope = (daemon: DaemonConnection, scope: DaemonFerretScope): void => {
@@ -946,7 +940,7 @@ const snapshotTracker = (scopeKey: string) => {
 type ReferenceFamily = ':' | typeof ASK_REFERENCE_SIGIL | '&' | '+' | typeof TOPIC_REFERENCE_SIGIL | '~';
 
 /** The word of a rung's many, from the one table (`REFERENCE_KINDS`): "Topics", "Agenda". A kind with no rung has none. */
-const manyOf = (kind: ReferenceKindName): string => REFERENCE_KINDS[kind].many ?? kindHeading(kind);
+const manyOf = (kind: ReferenceKindName): string => REFERENCE_KINDS[kind].many ?? REFERENCE_KINDS[kind].word;
 
 const FAMILY_LABELS: Readonly<Record<ReferenceFamily, { readonly ladder: string; readonly direct: string }>> = {
   ':': { ladder: manyOf('agent'), direct: ': fleet agents' },
@@ -1220,10 +1214,7 @@ const openHereAnswers =
   (options: ComposerAutocompleteProvidersOptions, source: RegistrySource) =>
   async (query: string, signal: AbortSignal): Promise<ComposerProviderResult> => {
     const { scope } = options;
-    const prefixes =
-      options.surfacePrefixes === undefined
-        ? openHerePrefixes()
-        : options.surfacePrefixes.map(prefix => [prefix, prefix.slice(1) as SurfaceKind] as const);
+    const prefixes = openHerePrefixes();
     const answers = await Promise.allSettled(
       prefixes.map(async ([prefix, surface]) => surfaceCandidates(scope, surface, await source.read(prefix, signal))),
     );
