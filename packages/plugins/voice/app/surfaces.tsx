@@ -6,6 +6,7 @@
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useState } from 'react';
 import { daemonOfClient, MachineOfflineLine, useMachineBack } from '@ferretry/app';
+import { WaitsForYourOk } from '@ferretry/app/ui';
 import type {
   ConversationAboveComposerProps,
   ConversationComposerProps,
@@ -14,6 +15,7 @@ import type {
 } from '@ferretry/plugin-conversation/contract';
 import { type CallBoard, createCallBoard } from './features/call/call-board.ts';
 import { ReadingPanel } from './features/call/reading-panel.tsx';
+import { VOICE_FILE } from './features/fleet/setup/voice-default.ts';
 import { VoiceMarkerBody } from './components/voice-markers.tsx';
 import { VoiceModeButton } from './components/voice-mode-button.tsx';
 import { registerReplySpeed } from './features/reply-speed/reply-speed-control.tsx';
@@ -117,8 +119,12 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     );
   }
 
+  /** Every one of these pages saves into `voice.yaml`: what waits in it is said once per page, with its one Decide. */
+  const HeldVoiceFile = () => <WaitsForYourOk daemon={call.daemon} file={VOICE_FILE} />;
+
   const VoiceTab = () => (
     <Boundary>
+      <HeldVoiceFile />
       <DictationSettingsBody part="input" daemon={THIS_DAEMON} />
     </Boundary>
   );
@@ -126,6 +132,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
   /** Settings › Audio › Read aloud: whether and how replies are spoken. */
   const VoiceReplyTab = () => (
     <Boundary>
+      <HeldVoiceFile />
       <DictationSettingsBody part="reply" daemon={THIS_DAEMON} />
     </Boundary>
   );
@@ -137,6 +144,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
       <Boundary>
         <div className="fy-vs">
           <MachineOfflineLine daemon={call.daemon} away={away} />
+          <HeldVoiceFile />
           <VoiceModeSettings connection={THIS_DAEMON} away={away} backSignal={back} />
         </div>
       </Boundary>
@@ -155,6 +163,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
   const VoiceCleanupTab = () => (
     <Boundary>
       <div className="fy-vs">
+        <HeldVoiceFile />
         <VoiceCleanupSettings daemon={THIS_DAEMON} />
       </div>
     </Boundary>
@@ -175,6 +184,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
   );
   const MachineVoiceStepPanel = (props: PanelProps) => (
     <Boundary>
+      <HeldVoiceFile />
       <MachineVoiceStepContainer step={props.step} daemon={THIS_DAEMON} />
     </Boundary>
   );

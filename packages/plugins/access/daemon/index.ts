@@ -88,6 +88,7 @@ export default implementDaemon(manifest, {
         'GET /v1/push/vapid': route('GET /v1/push/vapid'),
         'POST /v1/step-up': route('POST /v1/step-up'),
         [WORKER_KEY_ROTATION_ROUTE]: route(WORKER_KEY_ROTATION_ROUTE),
+        'POST /v1/step-up/minute': route('POST /v1/step-up/minute'),
         'POST /v1/step-up/options': route('POST /v1/step-up/options'),
         'POST /v1/unlock': route('POST /v1/unlock'),
         'POST /v1/unlock/options': route('POST /v1/unlock/options'),

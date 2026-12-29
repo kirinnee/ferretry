@@ -17,6 +17,8 @@ The detailed contracts live elsewhere. This page links to them and does not repl
   middle can't read it.
 - **You unlock each machine once with your passkey** (Face ID, Touch ID or a PIN). Until you do, the
   machine refuses everything. After it, you have full access for **8 hours** by default.
+- **One passkey covers the next minute.** After you use your passkey, nothing else asks for it for the next minute on this device (you can make it 0, 5 or 15). Each new passkey starts the minute again.
+- **Some things always ask**: adding a device or giving it more, a secret shown or copied, a passkey added or removed, making the minute longer or the unlock off, a standing sign-in rule, and the two files that say who may do what and how strong a yes must be (`gate.yaml`, `accounts.yaml`).
 - **Adding a device always asks for your passkey again**, even while unlocked.
 - **A public registry can be read by anyone.** Making it public always asks for a fresh passkey — from a device that just proved it; the host's own admin token and a ferret are refused, so it is done from the app. Guests read only that registry, code plugins stay members only, and turning it off ends live guest sessions. Copies already taken stay.
 - **Loosening any security setting only works at the machine**, with the `fy` command.
@@ -310,6 +312,9 @@ Said plainly, because "zero trust" sounds like more than it is:
   A deploy that ships a new service worker can replace the checker; this is only sometimes detected.
 - **Chatting with agents.** An agent that is allowed to use tools will run commands when asked. Access
   settings don't change what an agent will do.
+- **Auto is a help and no lock.** On Auto, the local work and code of a Ferretry Free or Strict ferret run without a question, also scripts it
+  writes. It asks before deleting files that cannot be brought back, and before publishing, sending or changing something outside this computer; writing over a file and tools of MCP servers run without a question. That is read from the command, in the ferret's own process: a
+  script may do anything ([details](ferretry-harness.md#which-questions-reach-a-person)). Choose "Ask every time" where you want to see each step.
 - **An added plugin you approve.** Approving a plugin trusts its author with your user's rights: Ferretry checks what it can see before it runs, but that check is best-effort, not a jail. A real boundary needs OS limits or a jail, and neither is built yet.
   The same sentence is on the approval screen. A plugin with no red flag means no run-time loading was _detected_, not that none can
   happen. [Details](code-plugins.md#the-principle-everything-here-holds-to).

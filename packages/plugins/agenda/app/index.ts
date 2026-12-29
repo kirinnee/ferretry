@@ -146,11 +146,26 @@ const outboxHostView = lazyComponent<BackgroundViewProps>(
     ) as AppComponent<BackgroundViewProps>,
 ) as NonNullable<ShellProvides['background']>[string];
 
+/**
+ * The kind that draws a question whose yes is a right (a merge, a push, a GitHub command, a tool): mounted once per paired daemon, it
+ * registers itself with the Requests window and draws nothing (`features/requests/right-question-kind.tsx`).
+ */
+const rightQuestionView = lazyComponent<BackgroundViewProps>(
+  async () =>
+    (await import('./features/requests/right-question-kind.tsx')).rightQuestionHost(
+      fleet,
+    ) as AppComponent<BackgroundViewProps>,
+) as NonNullable<ShellProvides['background']>[string];
+
 export default provideToShell(half, {
   commands: agendaCommands,
   fragments: [{ form: 'keyed', key: 'agenda' }],
   device: { 'deep-link': deepLinkView, 'notification-filter': filterBootView },
-  background: { 'notification-watch': notificationWatchView, 'outbox-host': outboxHostView },
+  background: {
+    'notification-watch': notificationWatchView,
+    'outbox-host': outboxHostView,
+    'right-questions': rightQuestionView,
+  },
   // The person's own unpair: the answers still queued for that machine are not theirs to send any more (O2: never on a
   // closed session, which a relay can forge). The roll-up this device holds of that machine is the shell's to wipe (the
   // device's sealed held store goes on an unpair and on a `4403`), so nothing of it is dropped here; the answer outbox

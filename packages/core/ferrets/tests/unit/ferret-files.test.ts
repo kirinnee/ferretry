@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'bun:test';
 import type { StateFileDef } from '@ferretry/kernel/contract';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
+import { widenRequest } from '../../contract/state/ferret-state.upgrade.ts';
 import { StateAgentPinRepository } from '../../daemon/adapters/agent-pins/index.ts';
 import { StatePinRepository } from '../../daemon/adapters/pins/file-pin-repository.ts';
 import { parseSessionId } from '../../daemon/lib/session-id.ts';
@@ -37,9 +39,31 @@ const FILES = [
 const keysOf = (schema: { readonly shape: Record<string, unknown> }): string[] => Object.keys(schema.shape).sort();
 
 describe('the per-ferret file definitions', () => {
-  test.each(FILES)('%s is format 1 and a json file', (_name, file) => {
-    expect(file.format).toBe(1);
+  test.each(FILES)('%s is a json file at its own format', (name, file) => {
+    // `state` moved when its open question might be longer (`ferret-state.upgrade.ts`).
+    expect<number>(file.format).toBe(name === 'state' ? 2 : 1);
     expect(file.store).toBe('json');
+  });
+
+  test('a state the release before wrote (tests/fixtures/upgrade/state.v1.json) opens whole, and then takes a long question', async () => {
+    const { storage, folder } = await memoryStorage();
+    const old = readFileSync(new URL('../fixtures/upgrade/state.v1.json', import.meta.url), 'utf8');
+    folder.plant(FerretStateFile, old, ID);
+    const read = await storage.readState(ID);
+    const { format, ...body } = JSON.parse(old) as Record<string, unknown>;
+    expect(format).toBe(1);
+    expect(read as unknown).toEqual(body);
+    const long = 'a'.repeat(16_000);
+    const asked = { ...body, permissionRequest: { ...(body.permissionRequest as object), what: long } };
+    await storage.writeState(ID, asked as never);
+    const written = JSON.parse(folder.raw(FerretStateFile, ID) ?? '{}');
+    expect(written.format).toBe(2);
+    expect(written.permissionRequest.what).toBe(long);
+    expect((await storage.readState(ID)) as unknown).toEqual(asked);
+  });
+
+  test('the step refuses a body that names no ferret', () => {
+    expect(() => widenRequest({ status: 'running' })).toThrow();
   });
 
   test.each(FILES)(
@@ -51,7 +75,7 @@ describe('the per-ferret file definitions', () => {
       const name = def.path.includes('*') ? 'f1' : undefined;
       folder.plant(def, JSON.stringify({ pins: [] }), name);
       expect((await port.read(def, name)).ok).toBe(false);
-      folder.plant(def, JSON.stringify({ format: 2, pins: [] }), name);
+      folder.plant(def, JSON.stringify({ format: file.format + 1, pins: [] }), name);
       expect((await port.read(def, name)).ok).toBe(false);
     },
   );

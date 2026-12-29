@@ -47,6 +47,7 @@ export const AUDIT_EVENT_WORDS: Readonly<Record<AuditEvent, string>> = {
   // thing had been tried.
   'step-up.succeeded': 'Passkey confirmation passed',
   'step-up.failed': 'Passkey confirmation failed',
+  'step-up.minute': 'Confirmed within the minute of a passkey',
   'step-up.skipped': 'A test build skipped the passkey',
   'passkey.registered': 'A passkey was added',
   'terminal.opened': 'A terminal was opened',

@@ -1,15 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 import type { Log } from '@ferretry/kernel/contract';
-import type { PermissionParams } from '../../contract/index.ts';
+import type { AskMode, AutoSays, PermissionParams } from '../../contract/index.ts';
 import type { SavedAsk } from '../../contract/run.ts';
 import {
   AnswerNotWritten,
   AskDesk,
+  AUTO_CANNOT_SAY,
   type AskDeskPorts,
   NOT_SURE_ARRIVED,
   WENT_ON_WITHOUT_YES,
 } from '../../daemon/lib/ask-desk.ts';
 import type { AskLine } from '../../daemon/lib/ask-line.ts';
+import { EXTENSION_ASK_PREFIX } from '../../daemon/lib/extension.ts';
 import { holdRequest } from '../../daemon/lib/permission.ts';
 import type { SessionEvent } from '../../daemon/lib/session.ts';
 
@@ -40,10 +42,14 @@ interface Rig {
     starting: boolean;
     exited: boolean;
     sessionId: string | undefined;
-    permissions: 'ask' | 'allow-once';
+    permissions: AskMode;
     extensionsInFlight: number;
   };
   readonly fail: { step: boolean; hold: boolean };
+  /** What the work rule says to a call now; `undefined`: it looks at none. */
+  readonly rule: { says: ((asked: PermissionParams) => Promise<string | undefined> | undefined) | undefined };
+  /** What Auto says of the next call, and which calls it was asked about. */
+  readonly auto: { says: () => AutoSays | Promise<AutoSays>; readonly asked: string[] };
   /** How many times the step port was CALLED (before it waits for anything). */
   readonly calls: { step: number };
   /** While `on` is false the port writes nothing (a detach is letting go) and says so. */
@@ -64,6 +70,8 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
     extensionsInFlight: 0,
   };
   const fail = { step: false, hold: false };
+  const rule: Rig['rule'] = { says: undefined };
+  const auto: Rig['auto'] = { says: () => ({ goes: true }), asked: [] };
   const calls = { step: 0 };
   const written = { on: true };
   const gate: Rig['gate'] = { step: undefined, hold: undefined };
@@ -95,16 +103,29 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
       log.push(`${written.on ? 'error' : 'unwritten error'} ${rpcId} ${code}`);
       return written.on;
     },
-    hold: async (rpcId, asked) => {
+    rule: asked => rule.says?.(asked),
+    auto: toolCall => {
+      auto.asked.push(toolCall.toolCallId);
+      return auto.says();
+    },
+    hold: async (rpcId, asked, because) => {
       await gate.hold;
       if (fail.hold) throw new Error('masker');
-      return holdRequest(rpcId, `card-${rpcId}`, asked, 'fake-acp', text => text, `key-${asked.toolCall.toolCallId}`);
+      return holdRequest(
+        rpcId,
+        `card-${rpcId}`,
+        asked,
+        'fake-acp',
+        text => text,
+        `key-${asked.toolCall.toolCallId}`,
+        because,
+      );
     },
     now: () => ({ at: '2026-12-26T00:00:00.000Z', ...state }),
     audit: detail => void audits.push(detail.requestId),
     log: sink,
   };
-  return { desk: new AskDesk(ports, saved), ports, log, steps, audits, state, fail, calls, written, gate };
+  return { desk: new AskDesk(ports, saved), ports, log, steps, audits, state, fail, rule, auto, calls, written, gate };
 };
 
 const settle = async (desk: AskDesk): Promise<void> => {
@@ -141,6 +162,92 @@ const hold = (r: Rig, what: 'step' | 'hold'): { release: () => void; fail: () =>
 const tick = async (): Promise<void> => {
   await Bun.sleep(5);
 };
+
+describe('the work rule is asked before anybody else', () => {
+  const NO = 'Triage the wish first.';
+  const refused = (outcome: string): string => `{"outcome":${outcome},"_meta":{"ferretry.dev":{"rule":"${NO}"}}}`;
+
+  test.each(['ask', 'allow-once'] as const)(
+    'a call it refuses gets the agent’s own no with our sentence (%s): no card, no yes',
+    async mode => {
+      const r = rig();
+      r.state.permissions = mode;
+      r.rule.says = async () => NO;
+      await ask(r, 1);
+      expect(r.log).toEqual([`respond 1 ${refused('{"outcome":"selected","optionId":"no"}')}`, 'step chose ']);
+      expect(r.steps[0]).toMatchObject({ event: { t: 'chose', tool: 'Run t1', label: 'Deny', auto: true }, own: true });
+      expect(r.desk.head).toBeUndefined();
+    },
+  );
+
+  test('an agent that offers no refusal hears a cancel with the same sentence', async () => {
+    const r = rig();
+    r.rule.says = async () => NO;
+    await ask(r, 1, 't1', { options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }] } as never);
+    expect(r.log[0]).toBe(`respond 1 ${refused('{"outcome":"cancelled"}')}`);
+  });
+
+  test('with nothing to say the call goes its old way; one it does not look at is allowed in the same instant', async () => {
+    const r = rig();
+    r.state.permissions = 'allow-once';
+    r.rule.says = async () => undefined;
+    await ask(r, 1);
+    expect(r.log[0]).toBe(`respond 1 ${selected}`);
+    r.rule.says = () => undefined;
+    void r.desk.request(2, 'session/request_permission', params('t2'));
+    expect(r.log.at(-1)).toBe(`respond 2 ${selected}`);
+  });
+
+  test('the mode counts as it is AFTER the rule was read: an owner who asked to be asked meanwhile is asked', async () => {
+    const r = rig();
+    r.state.permissions = 'allow-once';
+    r.rule.says = async () => {
+      r.state.permissions = 'ask';
+      return undefined;
+    };
+    await ask(r, 1);
+    expect(r.desk.head?.requestId).toBe('card-1');
+  });
+
+  test('a Stop while it is read lets nothing out but a cancel, and an agent that ended hears nothing', async () => {
+    for (const word of [NO, undefined]) {
+      const r = rig();
+      r.state.permissions = 'allow-once';
+      let say = (_: string | undefined): void => undefined;
+      r.rule.says = () => new Promise(resolve => (say = resolve));
+      void r.desk.request(1, 'session/request_permission', params('t1'));
+      r.desk.cancelAll();
+      say(word);
+      await settle(r.desk);
+      expect(r.log).toEqual([`respond 1 ${cancelled}`, 'step closed ']);
+    }
+    const gone = rig();
+    gone.rule.says = async () => {
+      gone.state.exited = true;
+      return NO;
+    };
+    await ask(gone, 1);
+    expect(gone.log).toEqual([]);
+  });
+
+  test('a no that was not written is not recorded: the line is read again after the join', async () => {
+    const r = rig();
+    r.rule.says = async () => NO;
+    r.written.on = false;
+    await expect(r.desk.request(1, 'session/request_permission', params('t1'))).rejects.toBeInstanceOf(
+      AnswerNotWritten,
+    );
+    expect(r.steps).toEqual([]);
+  });
+
+  test('a call an MCP App makes is a person’s own, and never asked about', async () => {
+    const r = rig();
+    r.state.extensionsInFlight = 1;
+    r.rule.says = async () => NO;
+    await ask(r, 1, `${EXTENSION_ASK_PREFIX}1`);
+    expect(r.desk.head?.requestId).toBe('card-1');
+  });
+});
 
 describe('a question comes in', () => {
   test('it becomes a card, and the step that records it carries the line', async () => {
@@ -263,6 +370,129 @@ describe('a question comes in', () => {
       ],
     } as Partial<PermissionParams>);
     expect(r.desk.head?.requestId).toBe('card-1');
+  });
+});
+
+describe('under Auto', () => {
+  const YES = 'respond 1 {"outcome":{"outcome":"selected","optionId":"yes"}}';
+  const onAuto = (says: Rig['auto']['says']): Rig => {
+    const r = rig();
+    r.state.permissions = 'auto';
+    r.auto.says = says;
+    return r;
+  };
+
+  test('what goes is answered at once, in the same breath as the question, and written down', async () => {
+    const r = onAuto(() => ({ goes: true }));
+    const asked = r.desk.request(1, 'session/request_permission', params('t1'));
+    expect(r.log[0]).toBe(YES);
+    await asked;
+    expect(r.steps[0]?.event).toMatchObject({ t: 'chose', auto: true, label: 'Allow' });
+    expect(r.desk.head).toBeUndefined();
+  });
+
+  test('what asks is a card that says why; a look that fails asks too', async () => {
+    const why = 'It ends a program.';
+    for (const [says, words] of [
+      [() => ({ asks: why }), why],
+      [async () => ({ asks: why }), why],
+      [
+        () => {
+          throw new Error('x');
+        },
+        AUTO_CANNOT_SAY,
+      ],
+      [() => Promise.reject(new Error('x')), AUTO_CANNOT_SAY],
+    ] as const) {
+      const r = onAuto(says);
+      await ask(r, 1);
+      expect(r.desk.head?.view).toHaveProperty('detail', `\n\n${words}`);
+      expect(r.log).toEqual(['step asked card-1']);
+    }
+  });
+
+  test('what is sent back is a no at once with its sentence: no card, and no record that somebody chose', async () => {
+    const why = 'Run this as two commands.';
+    const no = `respond 1 {"outcome":{"outcome":"selected","optionId":"no"},"_meta":{"ferretry.dev":{"refused":"${why}"}}}`;
+    for (const says of [() => ({ refuses: why }), async () => ({ refuses: why })]) {
+      const r = onAuto(says);
+      await ask(r, 1);
+      expect(r.log).toEqual([no, 'step closed ']);
+      expect(r.desk.head).toBeUndefined();
+    }
+    const stopped = onAuto(async () => ({ refuses: why }));
+    const first = stopped.desk.request(1, 'session/request_permission', params('t1'));
+    stopped.desk.cancelAll();
+    await first;
+    expect(stopped.log).toEqual([`respond 1 ${cancelled}`, 'step closed ']);
+    // An agent that offers no such answer: a person reads the sentence.
+    const only = onAuto(() => ({ refuses: why }));
+    await ask(only, 1, 't1', {
+      options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }],
+    } as Partial<PermissionParams>);
+    expect(only.desk.head?.view).toHaveProperty('detail', `\n\n${why}`);
+  });
+
+  test('a yes that took its time is not said after a Stop, nor to an agent that is gone', async () => {
+    const slow = onAuto(async () => ({ goes: true }));
+    await ask(slow, 1);
+    expect(slow.log).toEqual([YES, 'step chose ']);
+    const stopped = onAuto(async () => ({ goes: true }));
+    const first = stopped.desk.request(1, 'session/request_permission', params('t1'));
+    stopped.desk.cancelAll();
+    await first;
+    expect(stopped.log).toEqual([`respond 1 ${cancelled}`, 'step closed ']);
+    const gone = onAuto(async () => ({ goes: true }));
+    const second = gone.desk.request(1, 'session/request_permission', params('t1'));
+    gone.state.exited = true;
+    await second;
+    expect(gone.log).toEqual([]);
+  });
+
+  test('an app call is never answered by it, and with no one-time allow offered a person is asked', async () => {
+    const r = onAuto(() => ({ goes: true }));
+    r.state.extensionsInFlight = 1;
+    await ask(r, 1, 'app_call_1');
+    expect(r.auto.asked).toEqual([]);
+    expect(r.desk.head?.requestId).toBe('card-1');
+    const always = onAuto(() => ({ goes: true }));
+    await ask(always, 1, 't1', {
+      options: [
+        { optionId: 'a', name: 'Always', kind: 'allow_always' },
+        { optionId: 'no', name: 'Deny', kind: 'reject_once' },
+      ],
+    } as Partial<PermissionParams>);
+    expect(always.desk.head?.requestId).toBe('card-1');
+  });
+
+  test('what it would let go meets the work rule first; past that rule it is Auto that decides, by the setting of then', async () => {
+    const no = onAuto(() => ({ goes: true }));
+    no.rule.says = async () => 'triage first';
+    await ask(no, 1);
+    expect(no.log[0]).toContain('triage first');
+    expect(no.auto.asked).toEqual([]);
+    const past = onAuto(() => ({ asks: 'It ends a program.' }));
+    past.rule.says = async () => undefined;
+    await ask(past, 1);
+    expect(past.auto.asked).toEqual(['t1']);
+    expect(past.desk.head?.view).toHaveProperty('detail', '\n\nIt ends a program.');
+    const changed = onAuto(() => ({ goes: true }));
+    changed.rule.says = async () => {
+      changed.state.permissions = 'ask';
+      return undefined;
+    };
+    await ask(changed, 1);
+    expect(changed.auto.asked).toEqual([]);
+    expect(changed.desk.head?.requestId).toBe('card-1');
+  });
+
+  test('the other two ways never ask it', async () => {
+    for (const permissions of ['ask', 'allow-once'] as const) {
+      const r = rig();
+      r.state.permissions = permissions;
+      await ask(r, 1);
+      expect(r.auto.asked).toEqual([]);
+    }
   });
 });
 

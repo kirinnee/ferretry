@@ -115,7 +115,7 @@ const written = (page: Pick<Page, 'file'>, lines: string): string =>
   `# yaml-language-server: $schema=.schema/${page.file.replace('.yaml', '.json')}\n\n${lines}`;
 
 async function machine(page: Pick<Page, 'plugin' | 'file'> & Partial<Page>, seed: string) {
-  const access = fixture({ nowMs: NOW_MS, settings: {}, unlockOn: () => false });
+  const access = fixture({ window: { minutes: 0 }, nowMs: NOW_MS, settings: {}, unlockOn: () => false });
   const subject = { deviceId: phone.deviceId, appSession: `session-${phone.deviceId}` };
   access.registry.open(subject);
   const ceremony = await passkeyStepUp(access, subject);

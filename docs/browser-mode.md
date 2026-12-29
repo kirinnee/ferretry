@@ -245,8 +245,8 @@ app sends the edited text with the digest it read, so a file changed meanwhile i
 profile folders: the daemon creates an identity's folder on its first launch, and a name is checked against the key grammar
 (lowercase letters, digits and dashes, starting with a letter, up to 32) and against the names already taken before anything is
 sent. An identity with a proxy of its own is a loosening — it sees every site that identity visits — so the daemon **holds it for
-the owner**: the row shows "Waits for you" (read back from the file, so it outlasts a reload) and the identity is not in effect, and
-not listed as running or openable, until it is confirmed. An identity with no proxy applies at once. The form takes a proxy
+the owner**: the tab says "Waiting for your OK" once, with **Decide**, which opens the Request; the row reads "Not in use yet" (from the
+file, so it outlasts a reload), and the identity is not listed as running or openable until it is allowed. An identity with no proxy applies at once. The form takes a proxy
 **address** only; a credential is a `${secret:NAME}` reference added to the file, and a credentialed proxy still refuses to launch
 (see [browser-proxy.md](browser-proxy.md)). No identity's profile folder is ever deleted by this view: a name that leaves the
 file stops being openable, and its folder stays on disk.

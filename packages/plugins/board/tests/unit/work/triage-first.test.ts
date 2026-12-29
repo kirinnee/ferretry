@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { PrLinkSchema, type PrLink, type Task, type TaskId } from '../../../contract/index.ts';
+import { PrLinkSchema, type PrLink, type Task, type TaskId, workSpecOf } from '../../../contract/index.ts';
 import { type BoardCaller, BoardIndex } from '../../../daemon/lib/board/index.ts';
 import { githubMoved } from '../../../daemon/lib/work/github-moves.ts';
 import { drawTopic } from '../../../daemon/lib/work/topic-tree.ts';
@@ -87,7 +87,7 @@ describe('his own ask is triaged before a helper starts on it', () => {
 
       await world.work.triage(F1, { triage: triage() }, LEAD);
 
-      expect(stored(world, F1).work).toMatchObject({ stage: 'triage', triage: { size: 'small' } });
+      expect(stored(world, F1).work).toMatchObject({ stage: 'spec', triage: { size: 'small' } });
       expect(stored(world, F1).work.resumeTo).toBeUndefined();
     },
   );
@@ -217,20 +217,39 @@ describe('his ask, triaged tiny, low risk and clear, goes to work at once', () =
   });
 
   it.each([
-    ['a small size', tiny({ size: 'small' })],
-    ['a medium risk', tiny({ risk: { level: 'medium', tags: [] } })],
-    ['a data tag', tiny({ risk: { level: 'low', tags: ['data'] } })],
-    ['a contract tag', tiny({ risk: { level: 'low', tags: ['contract'] } })],
-    ['a clarity question answered no', tiny({ clarity: clarity({ placeKnown: false }) })],
-    ['an inquiry for discovery', tiny({ discovery: ['survey'] })],
-    ['an emergency', tiny({ emergency: true })],
-  ])('should keep %s for the spec and his yes', async (_name, record) => {
+    ['a small size', 'spec', tiny({ size: 'small' })],
+    ['a medium risk', 'spec', tiny({ risk: { level: 'medium', tags: [] } })],
+    ['a data tag', 'spec', tiny({ risk: { level: 'low', tags: ['data'] } })],
+    ['a contract tag', 'spec', tiny({ risk: { level: 'low', tags: ['contract'] } })],
+    ['a clarity question answered no', 'spec', tiny({ clarity: clarity({ placeKnown: false }) })],
+    ['an inquiry for discovery', 'triage', tiny({ discovery: ['survey'] })],
+    ['an emergency', 'triage', tiny({ emergency: true })],
+  ] as const)('should keep %s for the spec and his yes: it stands at %s', async (_name, stage, record) => {
     const world = workWorld([his()]);
 
     await world.work.triage(F1, { triage: record }, OWNER).catch(() => undefined);
 
-    expect(stored(world, F1).work.stage).toBe('triage');
+    expect(stored(world, F1).work.stage).toBe(stage);
     expect(stored(world, F1).work.triage?.quick).not.toBe(true);
+  });
+
+  it('should go to its spec with the triage itself, and be triaged again only until a word of the plan is written', async () => {
+    const world = workWorld([his({ assignee: 'lead' })]);
+    await world.work.triage(F1, { triage: tiny({ size: 'medium' }) }, OWNER);
+    const at = stored(world, F1);
+    expect([at.work.stage, at.laneId]).toEqual(['spec', 'spec']);
+    expect(at.history.slice(-2).map(event => event.type)).toEqual(['triaged', 'staged']);
+
+    await world.work.triage(F1, { triage: tiny({ size: 'small' }) }, OWNER);
+    expect(stored(world, F1).work).toMatchObject({ stage: 'spec', triage: { size: 'small' } });
+    await world.work.triage(F1, { triage: tiny() }, OWNER);
+    expect(stored(world, F1).work).toMatchObject({ stage: 'work', triage: { quick: true } });
+  });
+
+  it('should leave a Watch in Triage: it makes nothing that a plan describes', async () => {
+    const world = workWorld([his()]);
+    await world.work.triage(F1, { triage: tiny({ kind: 'watch', size: 'small' }) }, OWNER);
+    expect(stored(world, F1).work.stage).toBe('triage');
   });
 
   it('should send a ferret’s own task to work the same way: whoever asked', async () => {
@@ -382,9 +401,12 @@ describe('the one answer: is this task still in Triage, why, who does what', () 
     expect(answer(child, [ask()])).toMatchObject({ kind: 'triage', sentence: expect.stringContaining('&F1') });
   });
 
-  it('should say nothing for a task in discovery, spec or plans, even under his ask: it is not in Triage', () => {
-    for (const stage of ['discovery', 'spec', 'plans'] as const)
+  it('should say nothing for a task in discovery, plans or with a plan written, even under his ask: it is not in Triage', () => {
+    for (const stage of ['discovery', 'plans'] as const)
       expect(answer(ask({ work: { kind: 'make', stage, triage: triage({ size: 'small' }) } }))).toBeUndefined();
+    const spec = { kind: 'make', stage: 'spec', triage: triage({ size: 'small' }) } as const;
+    expect(answer(ask({ work: { ...spec, spec: workSpecOf({ version: 1, markdown: '# A plan' }) } }))).toBeUndefined();
+    expect(answer(ask({ work: spec }))).toMatchObject({ kind: 'spec' });
   });
 
   it('should say "needs its spec" for his ask triaged small and still in Triage', () => {

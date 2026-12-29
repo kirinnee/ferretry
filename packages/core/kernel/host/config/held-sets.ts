@@ -17,7 +17,7 @@
  * the item is raised once the maker has been quiet that long, or {@link SET_MAX_WAIT_MS} after its first file, whichever is first.
  */
 import type { HeldConfig as HeldConfigEdit } from '../../contract/ports.ts';
-import { ALONE_FILE } from './confirm-set.ts';
+import { ALONE_FILES } from './confirm-set.ts';
 
 /** Every held-set Request's key starts with this (a held single edit's starts with `config-held:`). */
 export const SET_KEY_PREFIX = 'config-held-set:';
@@ -40,7 +40,7 @@ export interface MakerFacts {
 
 /** The ferret that made this edit and nobody else, or `undefined`: this edit goes into no set. */
 export function makerOf(edit: HeldConfigEdit, author: MakerFacts): string | undefined {
-  if (edit.path === ALONE_FILE) return undefined;
+  if (ALONE_FILES.has(edit.path)) return undefined;
   if (edit.sentences.length === 0) return undefined;
   if (author.ferret === undefined) return undefined;
   if (author.withOwnSave === true || author.laterUnclaimed === true || author.earlierUnknown === true) return undefined;

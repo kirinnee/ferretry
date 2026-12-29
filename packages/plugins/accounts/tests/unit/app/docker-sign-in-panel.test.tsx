@@ -4,6 +4,8 @@
  * so, a refused change leaves the switch where it was, and nothing is written until the switch is tapped.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
+import { publishHeldFiles, requestOpens } from '@ferretry/app';
+import { interact, noteClientDaemon } from '@ferretry/app/testing';
 import { DOCKER_SIGN_IN_WORDS } from '../../../contract/docker-sign-in.ts';
 import { DockerSignInPanel, dockerSignInFailure } from '../../../app/features/accounts/docker-sign-in-panel.tsx';
 import { type Mounted, mount, must } from '../../support/app/dom.ts';
@@ -46,6 +48,7 @@ const draw = async (
       );
     throw new Error(`no answer for ${call.route}`);
   });
+  noteClientDaemon(fake.client, 'docker-machine');
   const view = await mount(<DockerSignInPanel client={fake.client} />);
   mounted.push(view);
   await settle();
@@ -53,7 +56,7 @@ const draw = async (
     must(view.container.querySelector<HTMLButtonElement>('[data-accounts-docker-sign-in-switch]'), 'the switch');
   const text = (selector: string): string | null => view.container.querySelector(selector)?.textContent ?? null;
   const classes = (selector: string): string => view.container.querySelector(selector)?.className ?? '';
-  return { view, fake, box, text, classes, puts: () => fake.calls.filter(call => call.method === 'PUT') };
+  return { view, fake, read, box, text, classes, puts: () => fake.calls.filter(call => call.method === 'PUT') };
 };
 
 describe('the docker sign-in switch', () => {
@@ -120,6 +123,17 @@ describe('the docker sign-in switch', () => {
     expect(shown.puts().map(call => call.body)).toEqual([{ enabled: true }]);
     expect(shown.box().getAttribute('aria-checked')).toBe('false');
     expect(shown.text('[data-accounts-docker-sign-in-note]')).toBe(DOCKER_SIGN_IN_WORDS.waiting);
+    // One Decide opens its Request; once it is allowed the note goes and the switch is read again.
+    await interact(() => publishHeldFiles('docker-machine', new Map([['accounts.yaml', 'A3']])));
+    expect(shown.view.container.querySelectorAll('[data-held-decide]')).toHaveLength(1);
+    await click(must(shown.view.container.querySelector<HTMLButtonElement>('[data-held-decide-button]'), 'Decide'));
+    expect(requestOpens.take('docker-machine')).toBe('A3');
+    shown.read.enabled = true;
+    await interact(() => publishHeldFiles('docker-machine', new Map()));
+    await settle();
+    expect(shown.text('[data-accounts-docker-sign-in-note]')).toBeNull();
+    expect(shown.box().getAttribute('aria-checked')).toBe('true');
+    await interact(() => publishHeldFiles('docker-machine', undefined));
   });
   it('a device that may not change it keeps what it saw and says so in fixed words, never an echo', async () => {
     const shown = await draw({ enabled: false, supported: true }, () => {

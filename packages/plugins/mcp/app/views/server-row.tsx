@@ -8,7 +8,8 @@
  * component's name, or a project server's `<name>..<project key>` — and hands the flow to the same `McpSignInSheet`, which
  * owns the provider page, the callback hand-over and the paste way.
  */
-import { Button, cn, type PlainFailure, plainFailure } from '@ferretry/app/ui';
+import { daemonOfClient } from '@ferretry/app';
+import { Button, cn, type PlainFailure, plainFailure, WaitsForYourOk } from '@ferretry/app/ui';
 import { harnessWord } from '@ferretry/plugin-runtimes/contract';
 import { type ReactNode, useCallback, useRef, useState } from 'react';
 import type { McpApprovePreview, McpInventoryServer, McpOAuthFlow } from '../../contract/index.ts';
@@ -64,6 +65,8 @@ export type McpApproveState =
 export interface McpServerActions {
   /** Whether a row may offer Approve: only where a ferret is known (the project folder is derived from it). */
   readonly canApprove: boolean;
+  /** The machine the rows are about, for the one Decide line (`WaitsForYourOk`); `undefined` without a client. */
+  readonly daemon?: string | undefined;
   readonly approvals: ReadonlyMap<string, McpApproveState>;
   /** Look at what the server runs, before anything is approved. */
   readonly askApprove: (server: McpInventoryServer) => Promise<void>;
@@ -273,6 +276,7 @@ export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn
     refusals,
     sheet,
     canApprove: client !== undefined && ferretId !== undefined,
+    daemon: client === undefined ? undefined : daemonOfClient(client),
     canSwitch: client !== undefined && ferretId !== undefined,
     switchRow,
     switching,
@@ -542,17 +546,18 @@ export function McpServerRow({
         {rowSlot}
       </div>
       {approving === undefined ? null : approving.kind === 'org-held' ? (
-        <p
+        <div
           className="m-0 flex flex-wrap items-center gap-xs text-meta text-warn"
           data-mcp-approve-org-held=""
           role="status"
         >
-          Waiting for you: adding {approving.org} to your trusted organizations needs your confirm at the machine.
-          Nothing runs on this approval until then.
+          Adding {approving.org} to your trusted organizations waits for your OK. Nothing runs on this approval until
+          then.
+          <WaitsForYourOk daemon={actions.daemon} file="mcp-trust.yaml" />
           <Button type="button" size="sm" onClick={() => actions.cancelApprove(server)} data-mcp-approve-dismiss="">
             Got it
           </Button>
-        </p>
+        </div>
       ) : (
         <ApproveConfirm
           preview={approving.kind === 'looking' ? undefined : approving.preview}

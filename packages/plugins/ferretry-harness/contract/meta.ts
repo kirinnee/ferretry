@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { META_NS } from './ids.ts';
+import type { AutoMeta } from './auto.ts';
 import { AppRefSchema } from './mcp.ts';
 import {
   AppCallResponseSchema,
@@ -39,6 +40,12 @@ export type UpdateMeta = z.infer<typeof UpdateMetaSchema>;
 export const ResumeMetaSchema = z.strictObject({ lastSeq: z.number().int().min(0) });
 export type ResumeMeta = z.infer<typeof ResumeMetaSchema>;
 
+/** On the answer to `session/request_permission` (runner → agent): a rule of Ferretry refused it, not a person, and this is why. */
+export const RuleMetaSchema = z.looseObject({ rule: z.string().trim().min(1).max(4_000) });
+
+/** On the answer to `session/request_permission` (runner → agent): why a request could only be denied. */
+export const RefusedMetaSchema = z.strictObject({ refused: z.string().min(1).max(300) });
+
 /** The `sessionUpdate` value an agent sends for a compaction (a kind the runner reads from `_meta`, never by guessing). */
 export const COMPACTION_UPDATE = 'ferretry_compaction';
 
@@ -65,6 +72,6 @@ export function readMeta<T>(meta: unknown, schema: z.ZodType<T>): T | undefined 
 }
 
 /** Wraps a Ferretry extension as an ACP `_meta`. */
-export const metaOf = (value: UpdateMeta | ResumeMeta): { readonly [META_NS]: UpdateMeta | ResumeMeta } => ({
+export const metaOf = <T extends UpdateMeta | ResumeMeta | AutoMeta>(value: T): { readonly [META_NS]: T } => ({
   [META_NS]: value,
 });

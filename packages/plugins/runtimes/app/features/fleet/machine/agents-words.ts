@@ -3,8 +3,7 @@
  * what each setting is called, what it covers, and the sentences around a save. Pure: no React, no client.
  */
 
-import { HELD_SAVE_WORDS } from '@ferretry/kernel/contract';
-import type { AgentControl } from '../../../../contract/index.ts';
+import type { AgentControl, FerretryAgent, FerretryAsk } from '../../../../contract/index.ts';
 import { PERMISSION_MODE_TITLES } from '../../../../contract/left-behind.ts';
 
 /** The two modes `permissionMode` takes in a harness file. */
@@ -35,6 +34,26 @@ const plural = (count: number, one: string): string => `${count} ${count === 1 ?
 /** What happens to sessions already running when the mode changes. */
 export const runningSessionsSentence = (running: number, old: AgentPermissions): string =>
   `${plural(running, 'running session')} ${running === 1 ? 'keeps' : 'keep'} the old mode (${AGENT_PERMISSION_WORDS[old]}) until restarted.`;
+
+export const FERRETRY_AGENT_NAMES: Readonly<Record<FerretryAgent, string>> = {
+  free: 'Ferretry Free',
+  strict: 'Ferretry Strict',
+};
+
+/** How the questions of Ferretry's own two agents are met: each segment, and the line under the name while it is chosen. */
+export const FERRETRY_ASK_WORDS: Readonly<Record<FerretryAsk, { readonly title: string; readonly line: string }>> = {
+  ask: { title: 'Ask every time', line: 'Asks you before each change and each command.' },
+  auto: {
+    title: 'Auto',
+    line: 'Runs local work and code; asks before deleting files that cannot be brought back, and before publishing.',
+  },
+  'allow-once': { title: 'Never ask', line: 'No prompts; can change any file and run any command.' },
+};
+
+export const FERRETRY_ASK_EXPLANATION =
+  'Auto runs local work and code without a question, also scripts a ferret writes. It asks before deleting files that cannot be brought back, and before publishing, sending or changing something outside this computer: work git has not kept, files outside the project, a release or a push to a main branch, a change in a cloud, keys and data sent out. Writing over a file, a push of its own branch and tools of MCP servers run without a question. It is a help and no lock: a script a ferret writes and runs may do anything.';
+
+export const FERRETRY_ASK_HINT = 'Applies at the next question.';
 
 /** "What agents may control": each switch's label and what it covers. */
 export const AGENT_CONTROL_WORDS: Readonly<
@@ -98,6 +117,3 @@ export const AGENDA_MODE_WORDS: Readonly<Record<'on' | 'off', { readonly title: 
 
 export const KEEP_IN_SYNC_EXPLANATION =
   'Show conversations from this computer’s own Claude Code and Codex in Continue. Read-only; nothing is imported until you continue one.';
-
-/** The sentence for a change the daemon holds until the owner confirms it (it loosens what this machine allows). */
-export const HELD_CHANGE_SENTENCE = HELD_SAVE_WORDS;

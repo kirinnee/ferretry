@@ -150,12 +150,16 @@ export function world(options: {
   readonly tools: ToolHost;
   readonly driver?: ModeDriver;
   readonly limits?: AgentDeps['limits'];
+  /** Auto's look at the calls. */
+  readonly autoFor?: AgentDeps['autoFor'];
   /** The ferret's own hand-off folders. */
   readonly handoffs?: readonly string[];
   /** Replaces the default tool opening (a test that needs the `note` it is handed). */
   readonly openTools?: AgentDeps['openTools'];
   /** Which option to pick when the agent asks; default allow. */
   readonly permission?: (frame: Frame) => 'allow_once' | 'reject_once' | 'hold';
+  /** The `_meta` the runner's answer to an ask carries (a rule refused it, or why it could only be denied). */
+  readonly answerMeta?: unknown;
 }): World {
   const home = options.home ?? mkdtempSync(join(tmpdir(), 'fyh-core-'));
   const pipe = new Pipe();
@@ -176,6 +180,7 @@ export function world(options: {
       facts: async () => ({ skills: [], readableRoots: [home] }),
       instructions: async () => [],
       openTools: options.openTools ?? (async () => ({ host: options.tools, dispose: async () => undefined })),
+      ...(options.autoFor === undefined ? {} : { autoFor: options.autoFor }),
       limits: options.limits ?? { maxSteps: 20 },
       now: () => new Date(Date.UTC(2026, 11, 8, 12, 0, n++)),
       newId: () => 'sess-1',
@@ -190,7 +195,13 @@ export function world(options: {
       const choice = options.permission?.(frame) ?? 'allow_once';
       if (choice !== 'hold')
         queueMicrotask(() =>
-          pipe.feed({ id: frame.id, result: { outcome: { outcome: 'selected', optionId: choice } } }),
+          pipe.feed({
+            id: frame.id,
+            result: {
+              outcome: { outcome: 'selected', optionId: choice },
+              ...(options.answerMeta === undefined ? {} : { _meta: options.answerMeta }),
+            },
+          }),
         );
     } else if (frame.id !== undefined && frame.method === undefined) waiting.get(frame.id)?.(frame);
   };

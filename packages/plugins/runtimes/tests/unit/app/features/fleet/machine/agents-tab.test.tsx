@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { useState } from 'react';
-import { UnsavedChangesGuard, useAskBeforeLeaving } from '@ferretry/app';
+import { publishHeldFiles, requestOpens, UnsavedChangesGuard, useAskBeforeLeaving } from '@ferretry/app';
+import { noteClientDaemon } from '@ferretry/app/testing';
 import { AgentsTab } from '../../../../../../app/features/fleet/machine/agents-tab.tsx';
 import type { MachineView } from '../../../../../../contract/index.ts';
 import { interact, type Mounted, mount as mountView, must } from '../../../../support/dom.ts';
@@ -121,6 +122,7 @@ const open = async (options: Options = {}) => {
             return () => undefined;
           },
         };
+  noteClientDaemon(liveClient, 'agents-machine');
   function Shell() {
     const [now, setNow] = useState(shown);
     return (
@@ -194,13 +196,20 @@ const flip = async (container: ParentNode, row: string): Promise<void> =>
   click(container, `[data-setting-row="${row}"] [role="switch"]`);
 
 describe('the Agents tab', () => {
-  it('draws the five agent settings in v4’s order, in v4’s words', async () => {
+  it('draws the agent settings in v4’s order, in v4’s words', async () => {
     const view = await open();
 
     const order = [...view.container.querySelectorAll('[data-setup-section]')].map(el =>
       el.getAttribute('data-setup-section'),
     );
-    expect(order).toEqual(['agent-permissions', 'agent-control', 'auto-resume', 'agenda-mode', 'conversations']);
+    expect(order).toEqual([
+      'agent-permissions',
+      'ferretry-permissions',
+      'agent-control',
+      'auto-resume',
+      'agenda-mode',
+      'conversations',
+    ]);
     expect(
       [...section(view.container, 'agent-permissions').querySelectorAll('[role="radiogroup"] label')].map(
         el => el.textContent,
@@ -287,19 +296,20 @@ describe('the Agents tab', () => {
         }),
       },
     });
-    const radios = view.container.querySelectorAll<HTMLInputElement>('[role="radiogroup"] input');
+    const radios = section(view.container, 'agent-permissions').querySelectorAll<HTMLInputElement>(
+      '[role="radiogroup"] input',
+    );
+    expect(radios.length).toBeGreaterThan(0);
     expect([...radios].some(radio => radio.checked)).toBe(false);
     expect([...radios].every(radio => radio.disabled)).toBe(true);
   });
 
-  it('says so when the daemon holds the change, and writes nothing to a file it cannot edit', async () => {
+  it('a change the daemon holds is no failure and gets no words of its own, and nothing is written to a file it cannot edit', async () => {
     const held = await open({
       routes: { [WRITE]: { path: 'harness-claude-code.yaml', etag: 'e', outcome: 'pending' } },
     });
     await click(held.container, '[role="radiogroup"] input[value="auto"]');
-    expect(must(held.container.querySelector('[data-agent-permissions-note]'), 'note').textContent).toBe(
-      'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
-    );
+    expect(held.container.querySelector('[data-agent-permissions-note]')).toBeNull();
     const calls: Call[] = [];
     const broken = await open({
       calls,
@@ -387,9 +397,6 @@ describe('the Agents tab', () => {
         [SAVE]: saved({ waiting: [waitingSentence] }, { browsers: false }),
       },
     });
-    const waiting =
-      must(view.container.querySelector('[data-agent-control-waiting]'), 'waiting note').textContent ?? '';
-    expect(waiting).toContain('Look at it in Settings › Files');
     // The waiting value stands BESIDE the switch in effect, on its own row.
     expect(must(view.container.querySelector('[data-setting-row="Ferretry settings"]'), 'row').textContent).toContain(
       'Waiting for you: on',
@@ -408,7 +415,7 @@ describe('the Agents tab', () => {
     const note = must(view.container.querySelector('[data-agent-control-note]'), 'note').textContent ?? '';
     expect(note).toContain('Saved, and in effect.');
     expect(note).toContain(waitingSentence);
-    expect(note).toContain('Look at it in Settings › Files');
+    expect(note).not.toContain('Settings › Files');
     expect(row('Browsers').getAttribute('aria-checked')).toBe('false');
     expect(row('Ferretry settings').getAttribute('aria-checked')).toBe('false');
   });
@@ -776,6 +783,42 @@ describe('the Agents tab', () => {
     );
   });
 
+  it('each file of the page that waits is one line with one Decide in its own section, and nothing sends to a settings page', async () => {
+    const view = await open();
+    const files = [
+      ['harness-claude-code.yaml', 'A1', 'agent-permissions'],
+      ['harness-codex.yaml', 'A2', 'agent-permissions'],
+      [LIMITS, 'A3', 'agent-control'],
+      [AGENDA, 'A4', 'agenda-mode'],
+      ['conversation.yaml', 'A5', 'conversations'],
+      ['harness-ferretry.yaml', 'A6', 'ferretry-permissions'],
+    ] as const;
+    expect(view.container.querySelector('[data-held-decide]')).toBeNull();
+    for (const [file, ask, group] of files) {
+      await interact(() => publishHeldFiles('agents-machine', new Map([[file, ask]])));
+      expect(view.container.querySelectorAll('[data-held-decide]')).toHaveLength(1);
+      expect(view.container.textContent).not.toMatch(/confirm|in Settings › Files/iu);
+      await click(section(view.container, group), '[data-held-decide-button]');
+      expect(requestOpens.take('agents-machine')).toBe(ask);
+    }
+    await interact(() => publishHeldFiles('agents-machine', undefined));
+  });
+
+  it('reads its file again once what waited is answered, also when no word of a changed file came', async () => {
+    const calls: Call[] = [];
+    await open({ calls });
+    const readsOf = (file: string): number =>
+      calls.filter(call => call.route === FILE && JSON.stringify(call).includes(file)).length;
+    for (const file of ['harness-claude-code.yaml', LIMITS, AGENDA, 'conversation.yaml', 'harness-ferretry.yaml']) {
+      await interact(() => publishHeldFiles('agents-machine', new Map([[file, 'A1']])));
+      const before = readsOf(file);
+      await interact(() => publishHeldFiles('agents-machine', new Map()));
+      await settle();
+      expect(readsOf(file)).toBeGreaterThan(before);
+    }
+    await interact(() => publishHeldFiles('agents-machine', undefined));
+  });
+
   it('says so when the daemon holds the widening for the owner, and shows a refusal as it is', async () => {
     // A held save leaves the file WAITING, with the etag the answer carried.
     const waitingFile = (call: Call) => ({
@@ -786,10 +829,9 @@ describe('the Agents tab', () => {
     const held = await open({ routes: { [FILE]: waitingFile, [SAVE]: saved({ outcome: 'pending' }) } });
     await flip(held.container, 'Ferretry settings');
     await click(held.container, '[data-change-submit]');
-    expect(must(held.container.querySelector('[data-agent-control-note]'), 'note').textContent).toBe(
-      'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
-    );
-    // The daemon says WHAT waits: the sentences come before the way out, and the switch stays off in effect.
+    expect(held.container.querySelector('[data-agent-control-note]')).toBeNull();
+    expect(held.container.querySelector('[data-agent-control-not-saved]')).toBeNull();
+    // The daemon says WHAT waits: so does the page, and the switch stays off in effect.
     const named = await open({
       routes: {
         [FILE]: waitingFile,
@@ -799,7 +841,7 @@ describe('the Agents tab', () => {
     await flip(named.container, 'Page scripts');
     await click(named.container, '[data-change-submit]');
     expect(must(named.container.querySelector('[data-agent-control-note]'), 'note').textContent).toContain(
-      'A change is waiting: “agents may now control page scripts”.',
+      'A change is waiting for your OK: “agents may now control page scripts”.',
     );
 
     const refused = await open({ routes: { [SAVE]: new Error('Not allowed.') } });
@@ -981,12 +1023,10 @@ describe('Conversations › Keep in sync', () => {
     expect(body?.text).toContain('keepInSync: false');
   });
 
-  it('says so when the daemon holds the edit, and when it refuses it', async () => {
+  it('an edit the daemon holds is no failure; one it refuses says why', async () => {
     const held = await open({ routes: { [WRITE]: { path: 'conversation.yaml', etag: 'e', outcome: 'pending' } } });
     await flip(held.container, 'Keep in sync');
-    expect(must(held.container.querySelector('[data-keep-in-sync-note]'), 'note').textContent).toBe(
-      'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
-    );
+    expect(held.container.querySelector('[data-keep-in-sync-note]')).toBeNull();
     const refused = await open({ routes: { [WRITE]: new Error('Not allowed.') } });
     await flip(refused.container, 'Keep in sync');
     const note = refused.container.querySelectorAll('[data-keep-in-sync-note]');
@@ -1063,4 +1103,91 @@ describe('Agents › unsaved switches are never lost silently', () => {
       expect(left).toEqual(['left']);
     });
   }
+});
+
+describe('how the questions of Ferretry Free and Ferretry Strict are met', () => {
+  const YAML = 'harness-ferretry.yaml';
+  const chosen = (container: ParentNode): (string | undefined)[] =>
+    ['Free', 'Strict'].map(
+      name =>
+        must(container.querySelector(`[data-setting-row="Ferretry ${name}"]`), name).querySelector<HTMLInputElement>(
+          'input:checked',
+        )?.value,
+    );
+  const pick = async (container: ParentNode, name: string, way: string): Promise<void> =>
+    await click(container, `[data-setting-row="Ferretry ${name}"] input[value="${way}"]`);
+  const note = (container: ParentNode): string =>
+    must(container.querySelector('[data-ferretry-ask-note]'), 'note').textContent ?? '';
+
+  it('starts with Never ask for Free and Auto for Strict, and says when a choice counts', async () => {
+    const view = await open();
+    expect(chosen(view.container)).toEqual(['allow-once', 'auto']);
+    expect(
+      [...section(view.container, 'ferretry-permissions').querySelectorAll('[role="radiogroup"] label')].map(
+        el => el.textContent,
+      ),
+    ).toEqual(['Ask every time', 'Auto', 'Never ask', 'Ask every time', 'Auto', 'Never ask']);
+    expect(note(view.container)).toBe('Applies at the next question.');
+  });
+
+  it('writes the word for the one that was picked and leaves the other as it was', async () => {
+    const calls: Call[] = [];
+    const view = await open({ calls, routes: { [FILE]: harnessFiles({ [YAML]: '# mine\npermissions: ask\n' }) } });
+    expect(chosen(view.container)).toEqual(['ask', 'ask']);
+    await pick(view.container, 'Strict', 'auto');
+    expect(fileWrites(calls)).toEqual([
+      { path: YAML, text: '# mine\npermissions:\n  free: ask\n  strict: auto\n', etag: `e-${YAML}` },
+    ]);
+    expect(chosen(view.container)).toEqual(['ask', 'auto']);
+  });
+
+  it('a change the daemon holds gets no words of its own (the one line with Decide says it), and a file with a problem is said', async () => {
+    const held = await open({ routes: { [WRITE]: { path: YAML, etag: 'e', outcome: 'pending' } } });
+    await pick(held.container, 'Strict', 'allow-once');
+    expect(note(held.container)).toBe('Applies at the next question.');
+    const calls: Call[] = [];
+    const broken = await open({ calls, routes: { [FILE]: harnessFiles({ [YAML]: 'permissions: yolo\n' }) } });
+    expect(note(broken.container)).toBe('harness-ferretry.yaml has a problem; fix it in the Files panel first.');
+    expect(broken.container.querySelector('[data-setting-row="Ferretry Free"]')).toBeNull();
+    expect(fileWrites(calls)).toEqual([]);
+  });
+
+  it('says why a save failed and keeps what was chosen', async () => {
+    const view = await open({
+      routes: {
+        [WRITE]: () => {
+          throw new Error('That file moved since.');
+        },
+      },
+    });
+    await pick(view.container, 'Free', 'auto');
+    expect(note(view.container)).toBe('That file moved since.');
+    expect(chosen(view.container)).toEqual(['allow-once', 'auto']);
+  });
+
+  it('is not there either while the file could not be read', async () => {
+    const view = await open({
+      routes: {
+        [FILE]: (call: Call) => {
+          if (call.query?.path !== YAML) return harnessFiles({})(call);
+          throw Object.assign(new Error('The computer is not reachable.'), { status: 503, code: 'unavailable' });
+        },
+      },
+    });
+    expect(view.container.querySelector('[data-setup-section="ferretry-permissions"]')).toBeNull();
+    expect(view.container.querySelector('[data-setup-section="agent-permissions"]')).not.toBeNull();
+  });
+
+  it('is not there where the Ferretry agents are switched off', async () => {
+    const view = await open({
+      routes: {
+        [FILE]: (call: Call) => {
+          if (call.query?.path !== YAML) return harnessFiles({})(call);
+          throw Object.assign(new Error('no such file'), { status: 400, code: 'bad_request' });
+        },
+      },
+    });
+    expect(view.container.querySelector('[data-setup-section="ferretry-permissions"]')).toBeNull();
+    expect(view.container.querySelector('[data-setup-section="agent-permissions"]')).not.toBeNull();
+  });
 });

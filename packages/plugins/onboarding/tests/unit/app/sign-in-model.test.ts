@@ -317,3 +317,48 @@ describe('the built-in Ferretry row', () => {
     expect(row?.loginId).toBe('k');
   });
 });
+
+describe('a tool whose own plugin signs in and that takes a key too (Kiro)', () => {
+  const kiro: HarnessView = {
+    key: 'kiro',
+    label: 'Kiro',
+    install: { found: true, version: '3.11.1' },
+    accepts: ['api-key'],
+    ownSignIn: true,
+  };
+  const spends: HarnessView = { ...kiro, signIn: 'machine', accepts: [] };
+  const rowFor = (tool: HarnessView, logins = list()) => {
+    const [row] = rowsOf([tool], { agentsOn: 'kiro' }, logins);
+    if (row === undefined) throw new Error('no row');
+    return row;
+  };
+  it('offers its sign-in AND a key, whichever its ferrets spend now, and holds Next like Claude Code', () => {
+    for (const tool of [
+      kiro,
+      spends,
+      { ...spends, signedIn: 'no' as const },
+      { ...spends, signedIn: 'unknown' as const },
+    ]) {
+      const row = rowFor(tool);
+      expect(row).toMatchObject({ ownSignIn: true, state: { kind: 'needs-sign-in' } });
+      expect(row.keysOnly).toBeUndefined();
+      expect(offersSignIn(row)).toBe(true);
+      expect(offersKey(row)).toBe(true);
+      expect(nextIsDark([row])).toBe(true);
+    }
+  });
+  it('is Ready when its program says yes, or when a key login of it works; that lights Next', () => {
+    const signedIn = rowFor({ ...spends, signedIn: 'yes' });
+    expect(signedIn.state).toEqual({ kind: 'ready', words: 'Signed in on this computer' });
+    const key = rowFor(kiro, list(login('k', 'codex', { harnesses: ['kiro'], status: status('ready') })));
+    expect(key.state.kind).toBe('ready');
+    for (const row of [signedIn, key]) {
+      expect(nextIsDark([row])).toBe(false);
+      expect(nothingToAsk([row])).toBe(true);
+    }
+  });
+  it('is asked for once it is here: before that its card installs it', () => {
+    const missing = rowFor({ ...kiro, install: { found: false, reason: 'no' } });
+    expect(missing.state.kind).toBe('missing');
+  });
+});

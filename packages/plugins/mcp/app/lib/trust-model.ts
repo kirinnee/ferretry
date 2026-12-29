@@ -83,7 +83,7 @@ export function trustItemRides(item: McpTrustItem): string {
 
 /** Whether an organization approval is doing anything yet. */
 export function trustItemState(item: McpTrustItem): string | undefined {
-  if (item.org === 'waiting') return 'Waiting for your confirm at the machine. Nothing runs on it yet.';
+  if (item.org === 'waiting') return 'Waiting for your OK. Nothing runs on it yet.';
   if (item.org === 'absent') return 'Not on your trusted organizations list, so it covers nothing.';
   return undefined;
 }

@@ -40,7 +40,7 @@ asks:rules/*.json	json	1	0	0723b5b2ccc35b356459292fd4aa82dae3daa2973fdf20717e0ef
 board:answers.json	json	1	0	95663b64bb5c6957b9ed0ee3723ed38b5cf93f5f611d874a68afa68d17b59e23	initial
 board:board.sqlite	sqlite	1	41	dcbc3b33036ed0ec01056e350ce843ab91948d0f4321264bca782a3071ed68ca	initial
 board:board.sqlite#card_events.data	column	1	0	f42a8db8424b92de4ab689c1c7cf2be9783186498187786921763e4adfef3fa6	initial
-board:board.sqlite#tasks.body	column	1	0	943ca8cf98c4cf3ad1a0808548a0d829790b03821ea6b2213e6b2964fe8690a0	wider
+board:board.sqlite#tasks.body	column	1	0	f04e6d981a8c8dbfa3630e8d86d6a290adb002f8e5c12689a74500542ab2502b	wider
 board:boards/*.json	json	1	0	952a604846e12c040cf871b2f08e7d14b52da38000eae29756344dc6aad0f07c	initial
 board:default-on.json	json	1	0	b86fafd3dee6829ef64fd435c980975564429f87430d51b344c936133fc38362	initial
 board:designs.sqlite	sqlite	1	6	f507496bf6d756322b153dc9b68d1588350ea461edecd76294b67e1df69451ea	initial
@@ -105,7 +105,7 @@ ferrets:*/over-asked.json	json	1	0	cc50a191ffa0d96c5e93c86d3e6ac6a38a523c1bbe3ab
 ferrets:*/owner-stop.json	json	1	0	e9eca9889b3f88b8442c616edd9740478fed48ca3a85c6651f29c56cdbdadc70	initial
 ferrets:*/pins.json	json	1	0	6f86fe1f2f41c6f6f1fc2dd752e43e343cba79e020506ae5ff75424b3738f6bd	initial
 ferrets:*/start-queue.json	json	1	0	251c9062e1a1f1741709052c8da01dcfb03fb688f31cd23aff88d4bc28b6de1d	initial
-ferrets:*/state.json	json	1	0	5de4c255a0ddd2a9ac015bb506e577a3a485cb420eeca1f62e018a40b297039c	initial
+ferrets:*/state.json	json	2	0	c9262359a541999ed8ecb784793870e4f8e533fb557752229e2db0309ec00acc	step 1→2
 ferrets:*/waiting.json	json	1	0	db7e5fb6264c889521a94fd7fa2a7b54f8cebc2c663c1ce0da6b7202d6993c88	initial
 ferrets:agent-pins.json	json	1	0	59e3fd5f17bd31119f379345c981c1c88a900812510200ee3f98bd03b6315ca8	initial
 ferrets:auto-resume-summary.json	json	1	0	7c54c4e24361d97c51df4a359fde7513d0950f517094923e46fbfdd14963fa35	initial
@@ -145,6 +145,7 @@ kernel:fence-departed.json	json	1	0	b787ddedb8316498c0c18d7e7c340fc750b40c68f304
 kernel:held-makers.json	json	1	0	c2040344c06455adf4a34dfed476708b7f508a6f2475eff7cb8a8f8a0f55d99e	initial
 kernel:plugins-accepted.json	json	1	0	e552ce1fd64c5e85c3a11e5f28831ba03e3f6cf820de89e789d44f6327373b7a	initial
 kernel:receipts.db	sqlite	1	0	fcc08f2ae18c03f6eb9b169372c78d05cf0322bc442c6eaf16eb6f229c7d4e2e	initial
+kiro:sign-in-pressed.json	json	1	0	aad59a488ec3f10ad2943a94fa9b8ca22a3776cf1f976aa1b5e646b3464d3a6f	initial
 launch-ledger:launches.sqlite	sqlite	0	4	52d2766922ba18a61bf702f0e251434b1b9447441113954214ec9d3d941857b6	initial
 lessons:digests/*.json	json	1	0	ab731968378014a0a72551788ad600fe92ba2ea8ec70fe66077fbbbe500e9e34	initial
 lessons:dismissed.json	json	1	0	f1cf21e2836bda21176b311936eed2efa9a26c45fc7cc41324a5c2d4206e528c	initial

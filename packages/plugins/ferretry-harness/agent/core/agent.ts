@@ -5,9 +5,10 @@
  */
 import { join } from 'node:path';
 import { z } from 'zod';
+import type { AutoLook } from '../auto/index.ts';
 import { summarizeWith } from './summarize.ts';
 import { handleAppCall } from './app-call.ts';
-import { openHandoff } from './handoff.ts';
+import { openHandoff, withNote } from './handoff.ts';
 import { Conversation } from './conversation.ts';
 import { JournalWriter, readJournal } from './journal.ts';
 import type { JournalEvent } from './events.ts';
@@ -90,6 +91,8 @@ export interface AgentDeps {
     /** A short note for the journal; never a secret. */
     readonly note: (text: string) => void;
   }) => Promise<ToolSession>;
+  /** Auto's look at the calls of one session, for its folder. */
+  readonly autoFor?: (session: { readonly id: string; readonly cwd: string }) => AutoLook;
   readonly limits: TurnLimits;
   readonly now: () => Date;
   readonly newId: () => string;
@@ -105,6 +108,8 @@ interface Live {
   readonly tools: ToolSession;
   readonly facts: WorkFacts;
   readonly lifetime: AbortController;
+  /** One look for as long as the session is open: it keeps what this ferret made, and where its folder lay at the start. */
+  readonly auto?: AutoLook;
   model: string;
   effort: string | undefined;
   /** The driver and the env it was made for; made again when the model or the effort changes. */
@@ -131,6 +136,19 @@ const ConfigParams = z.looseObject({
   configId: z.string(),
   value: z.unknown(),
 });
+
+type PromptBlock = z.infer<typeof PromptParams>['prompt'][number];
+
+/** A block the runner puts beside a person's words for the model alone (ACP's `annotations.audience`): never part of what they said. */
+const isForAgentOnly = ({ annotations }: PromptBlock): boolean => {
+  const audience = (annotations as { readonly audience?: unknown } | null | undefined)?.audience;
+  return Array.isArray(audience) && audience.length === 1 && audience[0] === 'assistant';
+};
+const textOf = (blocks: readonly PromptBlock[]): string =>
+  blocks
+    .map(block => (block.type === 'text' && typeof block.text === 'string' ? block.text : ''))
+    .filter(part => part !== '')
+    .join('\n\n');
 
 export class AcpAgent implements RpcHandlers {
   readonly #sessions = new Map<string, Live>();
@@ -293,6 +311,7 @@ export class AcpAgent implements RpcHandlers {
       tools,
       facts,
       lifetime,
+      ...(this.deps.autoFor === undefined ? {} : { auto: this.deps.autoFor({ id, cwd }) }),
       model: this.deps.defaultModel,
       effort: undefined,
       driver: undefined,
@@ -309,10 +328,8 @@ export class AcpAgent implements RpcHandlers {
   async #prompt(params: z.infer<typeof PromptParams>): Promise<unknown> {
     const live = this.#live(params.sessionId);
     if (live.running !== undefined) throw new RpcError(BUSY, 'a turn is already running in this session');
-    const text = params.prompt
-      .map(block => (block.type === 'text' && typeof block.text === 'string' ? block.text : ''))
-      .filter(part => part !== '')
-      .join('\n\n');
+    const text = textOf(params.prompt.filter(block => !isForAgentOnly(block)));
+    const note = textOf(params.prompt.filter(isForAgentOnly));
     if (text === '') throw new RpcError(INVALID_PARAMS, 'the prompt has no text');
     const abort = new AbortController();
     const done = (async () => {
@@ -326,6 +343,7 @@ export class AcpAgent implements RpcHandlers {
           provider: this.deps.provider,
           tools,
           limits: this.deps.limits,
+          ...(live.auto === undefined ? {} : { auto: live.auto }),
           ...(this.deps.flushMs === undefined ? {} : { flushMs: this.deps.flushMs }),
           now: () => this.deps.now().getTime(),
           ask: (toolCall, signal) =>
@@ -337,7 +355,7 @@ export class AcpAgent implements RpcHandlers {
         },
         text,
         abort.signal,
-        openHandoff(text, this.deps.handoffs ?? []),
+        withNote(text, openHandoff(text, this.deps.handoffs ?? []), note),
       );
     })();
     live.running = { abort, done };

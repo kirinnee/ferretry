@@ -1,5 +1,6 @@
 import type { JsonValue } from '@ferretry/std';
-import { hasHidden, type RunnerRequestAnswer } from '@ferretry/core-ferrets/contract';
+import { hasHidden, REQUEST_SHOWN_LIMIT, type RunnerRequestAnswer } from '@ferretry/core-ferrets/contract';
+import { refusedMeta } from './meta.ts';
 import type { PermissionParams } from '../../contract/index.ts';
 
 /**
@@ -10,7 +11,7 @@ import type { PermissionParams } from '../../contract/index.ts';
  * `reject_once`, or — when it offered none — a cancel of the request. Nothing here answers for a person.
  *
  * WHOLE OR ONLY DENY. A person may allow only what the card shows whole, exactly as it will run: the card's `what` is the whole input
- * (up to its 500 characters, after masking), or there is NO allow row at all. Never "…" with Allow. A mask that hides a part (a
+ * (up to `REQUEST_SHOWN_LIMIT` characters, after masking), or there is NO allow row at all. Never "…" with Allow. A mask that hides a part (a
  * secret) is no cut: it is said by the mask itself and Allow stays. An ACP ferret has no terminal, so a request that cannot be shown
  * whole is only denied, with a sentence that says why and names no terminal (the runner writes it: it knows it has none).
  *
@@ -51,7 +52,7 @@ const ACTIONS: Readonly<Record<string, 'run' | 'read' | 'edit' | 'fetch' | 'use'
 
 const bounded = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 
-const WHAT_MAX = 500;
+const WHAT_MAX = REQUEST_SHOWN_LIMIT;
 const DETAIL_MAX = 300;
 const TITLE_MAX = 120;
 /** A field of an edit this short is SHOWN (`mode: replace`); a longer one is only named, with its length. */
@@ -59,7 +60,7 @@ const SHORT_FIELD = 80;
 
 /** The two reasons a request cannot be shown whole, each with the sentence the card says (no terminal named). */
 const WHY = {
-  long: 'The whole request does not fit here, so it can only be denied. Ask the ferret to do it in smaller steps.',
+  long: 'The whole request is too long to show here, so it can only be denied. Ask the ferret to put it into a file, or to do it in smaller steps.',
   hidden:
     'The request holds a character that cannot be seen here, so it can only be denied. Ask the ferret to do it in plain text.',
   unsaid: 'The program did not say what it wants to do, so it can only be denied.',
@@ -139,6 +140,27 @@ const MASKED_PART = 'a part is hidden because it looks like a secret';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** What the agent says about its own command, and how long it may take: no part of what runs. */
+const isRemark = (key: string, value: unknown): boolean =>
+  (key === 'description' && typeof value === 'string') ||
+  (/^timeout(?:S|Ms)?$/u.test(key) && typeof value === 'number');
+
+/**
+ * A run's input that is a command and plain fields: the command bare, exactly as it runs, and each other field by its name beside it
+ * (`workdir: /work`). Any other shape (no `command`, a field of several lines or with more fields in it, more than there is `room` for)
+ * stays the whole input.
+ */
+function commandOf(input: unknown, room: number): { readonly command: string; readonly beside?: string } | undefined {
+  if (!isRecord(input)) return undefined;
+  const { command, ...rest } = input;
+  if (typeof command !== 'string' || command.trim() === '') return undefined;
+  const fields = Object.entries(rest).filter(([key, value]) => !isRemark(key, value));
+  if (fields.some(([, value]) => value !== null && typeof value === 'object')) return undefined;
+  const beside = fields.map(([key, value]) => `${escapedBreaks(key)}: ${fieldText(value).text}`).join(', ');
+  if (beside.length > room || /[\r\n]/u.test(beside)) return undefined;
+  return { command, ...(beside === '' ? {} : { beside }) };
+}
 
 /** The paths a request names OUTSIDE its raw input: ACP lets a program send them as `locations`, or as the path of a diff in `content`. */
 function toolPaths(toolCall: Readonly<Record<string, unknown>>): string[] {
@@ -278,18 +300,33 @@ function otherShown(
   also: string | undefined,
   mask: (text: string) => string,
 ): Shown {
+  const bare = run ? commandOf(input, DETAIL_MAX - (also?.length ?? 0) - 4) : undefined;
+  const beside = [bare?.beside, also].filter(part => part !== undefined).join('; ');
   // A run's detail is the pane's shape: what the agent said, an empty line, what the harness says. The runner has said nothing as the
   // agent, so its line stands in the SECOND slot (an empty first paragraph): the card draws it plain, by where it stands, not by its words.
   const detail = run
-    ? also === undefined
+    ? beside === ''
       ? ''
-      : `\n\n${also}`
+      : `\n\n${beside}`
     : [tool === undefined ? undefined : `Tool: ${tool}`, also].filter(part => part !== undefined).join('; ');
+  const said = bare?.command ?? input;
   const text =
-    input === undefined || input === null ? '' : typeof input === 'string' ? input : (JSON.stringify(input) ?? '');
+    said === undefined || said === null ? '' : typeof said === 'string' ? said : (JSON.stringify(said) ?? '');
   const masked = mask(text);
   const shown = judgedShown(masked.trim() === '' ? undefined : masked, detail === '' ? undefined : mask(detail));
   return shown.what === undefined && shown.why === undefined ? { ...shown, why: 'unsaid' } : shown;
+}
+
+/**
+ * The sentence that says why Auto asks, before what else is said beside the request. A run's stands where the harness speaks (the second slot, see
+ * `otherShown`). What the program sent is never cut for it: with no room for both, that stays and the sentence goes.
+ */
+function withReason(because: string | undefined, detail: string, run: boolean): string {
+  if (because === undefined) return detail;
+  const lead = run ? `\n\n${because}` : because;
+  const rest = detail.trim();
+  const both = rest === '' ? lead : `${lead} ${rest}`;
+  return both.length <= DETAIL_MAX ? both : detail;
 }
 
 export function holdRequest(
@@ -301,6 +338,8 @@ export function holdRequest(
   mask: (text: string) => string,
   /** The ferret's opaque id of this request's tool call: the runner's `correlateTool` of the agent's id. */
   toolKey: string,
+  /** Why Auto asks for this one: a fixed sentence of the harness, said first beside the request. */
+  because?: string,
 ): HeldRequest {
   const { toolCall, options } = params;
   const offered = options.filter(option => option.kind === 'allow_once' || option.kind === 'reject_once');
@@ -328,7 +367,8 @@ export function holdRequest(
   const why: Why | undefined =
     shown.why === 'hidden' || hasHidden(maskedTitle) || labelHidden
       ? 'hidden'
-      : shown.why === 'long' || rawTitle.length > TITLE_MAX
+      : // A run's title is not on the card: its command is. Any other kind is known by its title, so one that was cut is not whole.
+        shown.why === 'long' || (rawTitle.length > TITLE_MAX && readAs !== 'run')
         ? 'long'
         : shown.why;
   const denyOnly = why !== undefined;
@@ -345,6 +385,8 @@ export function holdRequest(
     choices.push({ kind: 'cancel', label: 'Deny', mapped: 'deny' });
   if (choices.length < 2) choices.push({ kind: 'cancel', label: 'Cancel', mapped: 'deny' });
   const tool = denyOnly ? escaped(flatTitle) : flatTitle;
+  const own = shown.detail === undefined ? '' : denyOnly ? bounded(escaped(shown.detail), DETAIL_MAX) : shown.detail;
+  const detail = withReason(because, own, readAs === 'run' && !denyOnly);
   const view: JsonValue = {
     id: requestId,
     harness,
@@ -354,9 +396,7 @@ export function holdRequest(
     action: denyOnly ? 'other' : readAs,
     ...(shown.what === undefined ? {} : { what: shown.what }),
     // On a deny-only card the detail stays: the reason for a refusal may stand there (escaped, like everything else shown).
-    ...(shown.detail === undefined
-      ? {}
-      : { detail: denyOnly ? bounded(escaped(shown.detail), DETAIL_MAX) : shown.detail }),
+    ...(detail === '' ? {} : { detail }),
     question: why === undefined ? bounded(`Allow ${flatTitle}?`, 300) : WHY[why],
     options: choices.map((choice, index) => ({
       number: index + 1,
@@ -385,6 +425,23 @@ export const outcomeOf = (choice: Choice): JsonValue =>
   choice.kind === 'option'
     ? { outcome: { outcome: 'selected', optionId: choice.optionId } }
     : { outcome: { outcome: 'cancelled' } };
+
+/** The same for the question it answers: where the card could only be denied, the no says why, in the words the person read. */
+export function answerTo(held: HeldRequest, choice: Choice): JsonValue {
+  const answer = outcomeOf(choice) as { readonly outcome: JsonValue };
+  const said = (held.view as { readonly question?: JsonValue } | null)?.question;
+  return held.denyOnly && typeof said === 'string' ? { ...answer, ...refusedMeta(said) } : answer;
+}
+
+/** The agent's one-time no. `undefined` when it offered none. */
+export const rejectOnce = (params: PermissionParams): string | undefined =>
+  params.options.find(option => option.kind === 'reject_once')?.optionId;
+
+/** The no that nobody was asked for, with the sentence the ferret reads. */
+export const refusal = (optionId: string, why: string): JsonValue => ({
+  outcome: { outcome: 'selected', optionId },
+  ...refusedMeta(why),
+});
 
 /** The agent's one-time allow, for a launch that took `allow-once`: never an `always`. `undefined` when it offered none. */
 export const allowOnce = (params: PermissionParams): string | undefined =>

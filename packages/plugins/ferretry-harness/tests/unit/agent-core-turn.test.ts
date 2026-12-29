@@ -2,6 +2,7 @@ import { afterEach, describe, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import should from 'should';
+import { AUTO_RULES } from '../../contract/index.ts';
 import type { ModelMessage, ToolHost } from '../../contract/index.ts';
 import {
   callTool,
@@ -103,6 +104,130 @@ describe('prompt → tool → answer', () => {
         .filter(update => update.sessionUpdate === 'tool_call_update')
         .at(-1);
       should(last?.status).equal(choice === 'allow_once' ? 'completed' : 'failed');
+    }
+  });
+
+  it('tells the model why a rule of Ferretry refused a call, and only that a person did when nothing usable is said', async () => {
+    const refused = async (answerMeta: unknown): Promise<string> => {
+      const tools = fakeTools([spec('bash', 'execute')], async () => ({ ok: true, text: 'done' }));
+      const model = fakeModel([callTool('bash', { command: 'git commit' }), say('ok')]);
+      // Auto had something to say as well: where a rule refused, its sentence stands alone.
+      const autoFor = () => async () => ({ asks: 'keys' as const });
+      const w = open(world({ model, tools, permission: () => 'reject_once', answerMeta, autoFor }));
+      await prompt(w, await start(w), 'commit it');
+      should(tools.calls).eql([]);
+      return JSON.stringify(model.requests[1]?.messages.at(-1));
+    };
+    const why = 'Triage the wish first: fy task triage --new';
+    const told = await refused({ 'ferretry.dev': { rule: why } });
+    should(told).containEql(why);
+    should(told).not.containEql('the person did not allow');
+    should(told).not.containEql('a sign-in');
+    for (const meta of [undefined, {}, { 'ferretry.dev': { rule: ' ' } }, { 'ferretry.dev': 'x' }])
+      should(await refused(meta)).containEql('the person did not allow this tool call');
+  });
+
+  it('asks before a tool that says of itself it asks, whatever its kind', async () => {
+    const tools = fakeTools(
+      [{ ...spec('notes__add', 'other'), asks: true }, spec('notes__list', 'other')],
+      async () => ({
+        ok: true,
+        text: 'done',
+      }),
+    );
+    const w = open(
+      world({
+        model: fakeModel([callTool('notes__list', {}), callTool('notes__add', { text: 'milk' }), say('ok')]),
+        tools,
+        permission: () => 'reject_once',
+      }),
+    );
+    await prompt(w, await start(w), 'note it');
+    const asked = w.pipe.frames.filter(frame => frame.method === 'session/request_permission');
+    should(asked.map(frame => frame.params.toolCall)).match([{ kind: 'other', rawInput: { text: 'milk' } }]);
+    should(tools.calls).eql(['notes__list']);
+  });
+
+  it('says beside its question what Auto found, asks for a call Auto would ask for, and reads the reason after a no', async () => {
+    const looked: unknown[] = [];
+    const tools = fakeTools([spec('bash', 'execute'), spec('read', 'read')], async () => ({ ok: true, text: 'done' }));
+    const w = open(
+      world({
+        model: fakeModel([
+          callTool('bash', { command: 'ls' }),
+          callTool('read', { filePath: 'a' }),
+          callTool('read', { filePath: '.env' }),
+          callTool('bash', { command: 'fail' }),
+          say('ok'),
+        ]),
+        tools,
+        permission: frame => (frame.params.toolCall.kind === 'read' ? 'reject_once' : 'allow_once'),
+        autoFor: session => async call => {
+          looked.push([session.id, session.cwd, call.name, call.kind]);
+          const { command, filePath } = call.input as Record<string, string>;
+          if (command === 'fail') throw new Error('no disk');
+          return filePath === '.env' ? { asks: 'keys' } : { goes: true, folders: ['/work-2'] };
+        },
+      }),
+    );
+    const sid = await start(w);
+    await prompt(w, sid, 'go');
+    const said = w.pipe.frames
+      .filter(frame => frame.method === 'session/request_permission')
+      .map(frame => frame.params.toolCall._meta['ferretry.dev'].auto);
+    should(said).eql([{ goes: true, folders: ['/work-2'] }, { asks: 'keys' }, { asks: 'unread' }]);
+    should(looked[0]).eql([sid, '/work', 'bash', 'execute']);
+    should(tools.calls).eql(['bash', 'read', 'bash']);
+    should(w.updates().find(update => update.status === 'failed')?.rawOutput).containEql(
+      'did not allow this tool call. It may show a key or a sign-in.',
+    );
+  });
+
+  it('keeps one look for all turns of a session, from the moment it opens', async () => {
+    const opened: string[] = [];
+    const w = open(
+      world({
+        model: fakeModel([
+          callTool('read', { filePath: 'a' }),
+          say('one'),
+          callTool('read', { filePath: 'b' }),
+          say('two'),
+        ]),
+        tools: fakeTools([spec('read', 'read')], async () => ({ ok: true, text: 'done' })),
+        autoFor: session => {
+          opened.push(session.cwd);
+          return async () => ({ goes: true, folders: [] });
+        },
+      }),
+    );
+    const sid = await start(w);
+    should(opened).eql(['/work']);
+    await prompt(w, sid, 'one');
+    await prompt(w, sid, 'two');
+    should(opened).eql(['/work']);
+  });
+
+  it('tells the model why, where the request could only be denied, and only the no otherwise', async () => {
+    const no = 'the person did not allow this tool call';
+    const cases: readonly (readonly [unknown, string])[] = [
+      [undefined, no],
+      [{ 'ferretry.dev': { refused: 'It is too long to show.' } }, `${no}. It is too long to show.`],
+      [{ 'ferretry.dev': { refused: 7 } }, no],
+      // Sent back by Auto: no person said no.
+      [{ 'ferretry.dev': { refused: AUTO_RULES.steps } }, `not run. ${AUTO_RULES.steps}`],
+    ];
+    for (const [answerMeta, told] of cases) {
+      const w = open(
+        world({
+          model: fakeModel([callTool('bash', { command: 'ls' }), say('ok')]),
+          tools: fakeTools([spec('bash', 'execute')], async () => ({ ok: true, text: 'done' })),
+          permission: () => 'reject_once',
+          answerMeta,
+        }),
+      );
+      const sid = await start(w);
+      await prompt(w, sid, 'list');
+      should(w.updates().find(update => update.status === 'failed')?.rawOutput).equal(told);
     }
   });
 

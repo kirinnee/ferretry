@@ -261,6 +261,24 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     should(due.tell.map(message => message.sessionId)).eql(['lead']);
   });
 
+  it('should give a triaged task nobody has begun the time of one in Triage, not the two hours of Spec', () => {
+    // Arrange
+    const work = { kind: 'make', stage: 'spec', triage: { size: 'small' } } as never;
+    const owed = (assignee: string | null) =>
+      taskView(
+        { owner: 'worker', assignee, work, id: 'F3' as never },
+        { activity: 'stale', lane: 'spec', lastTouchedAt: at(0) as never },
+      );
+    const memory = memoryOf({ 'task:F3': { since: at(0) } });
+    const told = (minutes: number, assignee: string | null) =>
+      plan({ minutes, tasks: [owed(assignee)], memory }).tell.map(message => message.sessionId);
+
+    // Assert
+    should(told(2 * PERIOD, 'worker')).eql(['lead']);
+    should(told(2 * PERIOD, null)).eql([]);
+    should(told(2 * 3 * 24 * 60, null)).eql(['lead']);
+  });
+
   it('should send a resting agenda item up on the same steps, one item period apart', () => {
     // Arrange
     const items: RestingItem[] = [{ id: 'a1', ref: '^A1', title: 'Which port?', ferret: 'worker' }];

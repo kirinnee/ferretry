@@ -128,7 +128,7 @@ const FILES = {
       status: 'modified',
       additions: 1,
       deletions: 1,
-      patch: '@@ -1,1 +1,1 @@\n-# The beds\n+# The beds and their hours',
+      patch: '@@ -1,1 +1,1 @@\n-# The old beds\n+# The beds and their hours',
     },
   ],
   truncated: false,
@@ -285,6 +285,12 @@ const BEDS = [
   '```',
 ].join('\n');
 
+/** The same page BEFORE the pull request: an older heading, and a link that led to another address behind the same words (a change a picture cannot show). */
+const BEDS_BEFORE = BEDS.replace('# The beds and their hours', '# The old beds').replace(
+  'https://example.com/pump-book',
+  'https://example.com/old-pump-book',
+);
+
 const REPO_AT = `/v1/pulls/${PROJECT}/octo-fake~garden`;
 const ANSWERS: Readonly<Record<string, unknown>> = {
   '/v1/pulls/for-ferret/zoe/project': {
@@ -322,7 +328,36 @@ const linked = (words: string): string => `${words} ${LINKS.pull}`;
 export const githubAnswer = (request: TransportRequest): TransportAnswer | undefined => {
   if (request.method === 'GET') {
     if (request.path.split('?')[0] === `${REPO_AT}/42/content`)
-      return json({ kind: 'text', text: BEDS, sha: 'c'.repeat(40) });
+      return json({
+        kind: 'text',
+        text: request.query?.side === 'base' ? BEDS_BEFORE : BEDS,
+        sha: 'c'.repeat(40),
+      });
+    // The ferret's own change (Changes, Files): one Markdown file, its old text at `rev=head`, its new text in the folder.
+    if (request.path.split('?')[0] === '/v1/ferrets/zoe/fs/changes')
+      return json({
+        repo: true,
+        branch: 'main',
+        changes: [{ path: 'docs/beds.md', status: ' M', additions: 1, deletions: 1 }],
+      });
+    if (request.path.split('?')[0] === '/v1/ferrets/zoe/fs/file' && request.query?.path === 'docs/beds.md') {
+      const text = request.query.rev === 'head' ? BEDS_BEFORE : BEDS;
+      return json({ path: 'docs/beds.md', size: text.length, content: text });
+    }
+    if (request.path.split('?')[0] === '/v1/ferrets/zoe/fs/diff')
+      return {
+        status: 200,
+        body: [
+          'diff --git a/docs/beds.md b/docs/beds.md',
+          '--- a/docs/beds.md',
+          '+++ b/docs/beds.md',
+          '@@ -1,1 +1,1 @@',
+          '-# The old beds',
+          '+# The beds and their hours',
+          '',
+        ].join('\n'),
+        headers: { 'content-type': 'text/plain' },
+      };
     const answer = ANSWERS[request.path];
     if (answer !== undefined) return json(answer);
     const under = base(request);

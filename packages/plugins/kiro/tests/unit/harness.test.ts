@@ -484,7 +484,7 @@ describe('Kiro’s start decision: a Kiro API-key login, or one plain sentence',
     const answer = await f.probe.decide(ask(undefined));
     expect(answer.allow).toBe(false);
     expect(answer.reason).toBe(
-      'Kiro needs a sign-in: choose a Kiro API-key login for it, or sign in once on this machine with `kiro-cli login` and set `signIn: host` in harness-kiro.yaml',
+      'Kiro is not signed in on this computer. Press "Sign in to Kiro" in Settings, Logins, Add login, then start again',
     );
     expect(f.runner.starts).toBe(0);
     await f.host.stop();
@@ -872,7 +872,7 @@ describe('Kiro on this machine’s own sign-in (a Google or other browser login 
     expect(refused).toEqual({
       allow: false,
       reason:
-        'Kiro is not signed in on this machine: sign in once with `kiro-cli login` in a terminal (Ferretry never drives that sign-in), then start again',
+        'Kiro is not signed in on this computer. Press "Sign in to Kiro" in Settings, Logins, Add login, then start again',
     });
     for (const world of [f, out]) await world.host.stop();
   });
@@ -881,7 +881,8 @@ describe('Kiro on this machine’s own sign-in (a Google or other browser login 
     const f = await fixture({ signIn: 'host' });
     expect(await f.probe.decide(ask('key'))).toEqual({
       allow: false,
-      reason: 'Kiro uses this machine’s own sign-in; start it from its runtime, not a login',
+      reason:
+        'Kiro uses this computer’s sign-in now. Start it from its own runtime, or press "Use a key instead" in Settings, Logins, Add login',
     });
     expect(await f.probe.decide(ask(undefined, true))).toMatchObject({ allow: false, code: 'unservable_model' });
     const throws = await fixture({ signIn: 'host', whoami: 'throws' });
@@ -923,7 +924,7 @@ describe('Kiro on this machine’s own sign-in (a Google or other browser login 
   test('a launch is refused before anything starts when the machine is not signed in', async () => {
     const f = await fixture({ signIn: 'host', whoami: 'signed-out' });
     await expect(f.harness.start(f.spec, f.runner, emptyChildEnvironment())).rejects.toThrow(
-      'not signed in on this machine',
+      'not signed in on this computer',
     );
     expect(f.runner.starts).toBe(0);
     await f.host.stop();
@@ -1207,7 +1208,7 @@ describe('the machine sign-in keeps both gates and both routes', () => {
     expect(whoami(f)).toHaveLength(1);
     const out = await fixture({ signIn: 'host', route: 'acp', whoami: 'signed-out' });
     await expect(out.harness.start(out.spec, out.runner, emptyChildEnvironment())).rejects.toThrow(
-      'not signed in on this machine',
+      'not signed in on this computer',
     );
     expect(out.runner.starts).toBe(0);
     await f.host.stop();

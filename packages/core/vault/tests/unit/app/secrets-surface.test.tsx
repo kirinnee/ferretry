@@ -3,7 +3,8 @@
  * changed. Driven through the real surface over a recording client; the only values are obvious fakes.
  */
 import { describe, expect, it } from 'bun:test';
-import { UnsavedChangesGuard } from '@ferretry/app';
+import { publishHeldFiles, requestOpens, UnsavedChangesGuard } from '@ferretry/app';
+import { noteClientDaemon } from '@ferretry/app/testing';
 import { SecretsSurface } from '../../../app/features/secrets/secrets-surface.tsx';
 import { click, press, settle, typeInto } from '../../support/app/dom-form.ts';
 import { interact, mount, must } from '../../support/app/dom.ts';
@@ -685,8 +686,9 @@ describe('the Secrets page: per-secret limits', () => {
     }
   });
 
-  it('W2-3 says a widening waits for the owner while the tighter limits stay on screen', async () => {
+  it('W2-3 says a widening waits while the tighter limits stay on screen, and one Decide opens its Request', async () => {
     const { client } = limited();
+    noteClientDaemon(client, 'vault-machine');
     const mounted = await mount(<SecretsSurface client={client} />);
     await settle();
     try {
@@ -700,6 +702,11 @@ describe('the Secrets page: per-secret limits', () => {
       expect(q(document.body, '[data-secret-limits-held]').textContent).toContain('evil.example');
       expect(q(mounted.container, '[data-secret-limits-summary]').textContent).toContain('only to api.anthropic.com');
       expect(q(mounted.container, '[data-secret-limits-summary]').textContent).toContain('waits for the owner');
+      await interact(() => publishHeldFiles('vault-machine', new Map([['vault-limits/ANTHROPIC_KEY.yaml', 'A3']])));
+      expect(mounted.container.querySelectorAll('[data-held-decide]')).toHaveLength(1);
+      await click(q(mounted.container, '[data-held-decide-button]'));
+      expect(requestOpens.take('vault-machine')).toBe('A3');
+      await interact(() => publishHeldFiles('vault-machine', undefined));
     } finally {
       await mounted.unmount();
     }

@@ -124,8 +124,11 @@ that is not there). Three rules, in order:
    keeps the whole write held (a PATCH of a file with an edit held is made to both versions, rule 3, so the caller's
    one field never puts that held edit into effect; a WHOLE text saved over a held edit that still loosens is held whole, see below). An agent's session credential, a job and a member call keep the hold. Deleting a file is an edit to its defaults and is judged the same way. The owner confirms
    a held edit by its etag — at the machine with `fy config confirm <file>`, or in the app with a passkey
-   proved for that act (`loosen-config`), from Settings › Files or the Requests screen — so a confirmation can never
-   put into effect an edit nobody saw. No agenda answer confirms one in 5.0 ([agenda.md](agenda.md#confirming-a-configuration-change)).
+   proved for that act (`loosen-config`), from Settings › Files or the Requests window — so a confirmation can never
+   put into effect an edit nobody saw. **A settings page never asks for that yes itself and never sends anybody to Settings › Files
+   for it:** it draws one line for its own file, "Waiting for your OK", with one button, **Decide**, which opens the Request
+   (`<WaitsForYourOk>` in `@ferretry/app/ui`; a folder such as `logins/` is one line per Request, naming its files). A device that may
+   not decide reads "Waiting for an OK" and has no button. The page reads its values again once the answer came. No agenda answer confirms one in 5.0 ([agenda.md](agenda.md#confirming-a-configuration-change)).
    The owner DISCARDS a held edit (the file goes back to the version in effect, or is removed when it never was in
    effect) with `fy config discard <file>`, the **Discard** button beside Confirm in Settings › Files, or
    `POST /v1/config/discard`: a person's only (an agent credential is refused), and it asks no passkey of its own,
@@ -249,8 +252,7 @@ that is not there). Three rules, in order:
    - Over a file with a problem, `fy login budget`, `fy daemon simple` and `fy plugin on|off` (and the app's plugin switch) may still say "already" when the file's text says so.
    - The held answer does not yet name the key paths that differ (`pending.keys`).
    - Packs, Proxies, browser identities, the raw editor and the item forms say "saved, but not in effect" without saying that the person's own change waits too.
-   - After a reload, Agent permissions shows the WAITING state without a word that it is waiting.
-   - **Voice files (`machine-engine-choice.tsx`, `elevenlabs-voice.tsx`, `use-machine-voice-cleanup.ts`): GAP.** A waiting Voice change can be confirmed only in Settings › Files or with `fy config confirm`; the Voice forms have no confirm of their own. The reply voice and the clean-up form say what waits (the shared words, and "Your change waits with it" when something else already waited), read the file's `pending` state also after a reload and on a `kernel.config-changed` frame, and judge a save by the PUT alone; the Speech model form shows what the machine RUNS (the engine answer), says "Your change waits with it" after a held pick, and reads the engine again on the frame; its held line goes only when voice.yaml was READ and no longer waits (its own save's frame, which can come before the save's answer, never wipes it, and no other error is cleared). What a Voice form shows while the file waits is what is SAVED, not what is in effect, and the page says so; the daemon's ElevenLabs status does not yet carry the provider that is in effect.
+   - **Voice files (`machine-engine-choice.tsx`, `elevenlabs-voice.tsx`, `use-machine-voice-cleanup.ts`):** the reply voice and the clean-up form say what waits (the shared words, and "Your change waits with it" when something else already waited), read the file's `pending` state also after a reload and on a `kernel.config-changed` frame, and judge a save by the PUT alone; the Speech model form shows what the machine RUNS (the engine answer), says "Your change waits with it" after a held pick, and reads the engine again on the frame; its held line goes only when voice.yaml was READ and no longer waits (its own save's frame, which can come before the save's answer, never wipes it, and no other error is cleared). What a Voice form shows while the file waits is what is SAVED, not what is in effect, and the page says so; the daemon's ElevenLabs status does not yet carry the provider that is in effect.
 
    The lessons settings and the default-account lines (`accounts.yaml`) go through `writeAsOwner`, with only
    the changed keys, or lines, beside a held edit.
@@ -340,8 +342,8 @@ the runtimes that name it. The one thing a login still withholds is a variable o
 secret: the login then keeps no variables for a home (names only, never a value), a change that would write a home with a
 stand-in is refused naming `config/logins/<id>.yaml`, and no wrapper, home or manifest is ever written with a stand-in. Settings ›
 Runtimes says it for both states in the same words, comparing the file with the logins the page has loaded (each of those has a
-version in effect): `config/logins/<id>.yaml waits for your yes. Allow it from its request in Settings › Files, or run fy config
-confirm. Until then the version before it is used.` or `has a mistake in line N. Correct it in Settings › Files. Until then the last
+version in effect): `config/logins/<id>.yaml waits for your OK. Until then the version before it is used.` (with the one line whose Decide opens
+its Request) or `has a mistake in line N. Correct it in Settings › Files. Until then the last
 good version is used.`; for a login that is not in that list (its first file waits or is broken, or the record of what was in
 effect was lost) a broken file says `No version of it is in effect, so no ferret can start on this login until then.` and a waiting
 one `Until then this file is not used, so no ferret can start on this login.` (the request stays in Settings › Files whether or not a
@@ -1312,6 +1314,10 @@ with the key removed (which reads as `skip`), is held; no value turned into `aut
 Neither file has a question-tool setting (owner !A527, again 2026-11-17): no ferret has the harness's question tool,
 so none stops on a form only the pane shows and each asks through the agenda. A file that names `questionTool` is a
 broken file (unknown key), so its last good version stays in effect.
+
+`harness-ferretry.yaml` takes `permissions`: `ask`, `auto` or `allow-once`, one word for both of Ferretry's own agents or a word for each
+(`{ free: allow-once, strict: auto }`, which is also what nothing said means). It is read at every question. Any change that makes one of the
+two ask less, counted by what the file means, is a loosening ([ferretry-harness.md](ferretry-harness.md#which-questions-reach-a-person)).
 
 `harness-claude-code.yaml` also takes `channels` (unset by default): whether a Claude ferret gets Ferretry's message
 channel (the tools server loaded as a development channel). Unset, it follows each ferret's login (**on** for a `claude_max`

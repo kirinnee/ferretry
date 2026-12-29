@@ -5,9 +5,9 @@
  * owner their draft: it stays in the editor, the text stored now is shown beside it, and they retry or take it. A save
  * that is HELD says the old prompt is still in effect. Running ferrets are told a saved prompt; new ones read it at launch.
  */
-import { SettingGroup, UnsavedHint, useRead, useAction } from '@ferretry/app';
+import { daemonOfClient, SettingGroup, UnsavedHint, useRead, useAction } from '@ferretry/app';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
-import { Button, Textarea } from '@ferretry/app/ui';
+import { Button, Textarea, WaitsForYourOk } from '@ferretry/app/ui';
 import { RotateCcw, Save } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { type WritingDocument, WritingEndpoints } from '../contract/index.ts';
@@ -146,10 +146,19 @@ export function WritingSettings({ connection }: { readonly connection: WritingCo
           )}
           {document !== null && document.held.length > 0 && (
             <p role="status" className="m-0 text-meta text-warn">
-              An edit of writing.yaml is held until you confirm it in the Files panel: {sentenceOf(document.held)}
+              An edit of writing.yaml is held: {sentenceOf(document.held)}
               {held !== null ? ' Your save is that edit, so the old prompt is still in effect.' : ''}
             </p>
           )}
+          <WaitsForYourOk
+            daemon={daemonOfClient(connection.client)}
+            file="writing.yaml"
+            onAnswered={() => {
+              // Allowed, refused or taken back, here or on another device: read what is in effect; the draft stays.
+              setHeld(null);
+              void read.refresh();
+            }}
+          />
           {stored !== null && (
             <div className="flex min-w-0 flex-col gap-2" data-writing-stored="">
               <p className="m-0 text-meta text-muted">Stored now (your draft above is kept):</p>

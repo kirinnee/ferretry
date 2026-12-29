@@ -202,83 +202,92 @@ export const prUrlParts = (url: string): { readonly repo: string; readonly numbe
   return match?.[1] === undefined ? null : { repo: match[1], number: Number(match[2]) };
 };
 
+/** What the watcher keeps of a pull request, without its rules. */
+const cachedPull = z.object({
+  url: z.string().max(MAX_BOARD_LINK_LENGTH).regex(PR_URL, 'a GitHub pull request URL'),
+  number: PositiveIntegerSchema,
+  repo: z.string().min(1).max(MAX_BOARD_LINK_LENGTH),
+  state: PrStateSchema,
+  draft: z.boolean(),
+  checks: PrChecksSchema,
+  mergedAt: InstantSchema.nullable(),
+  mergeSha: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/u)
+    .nullable(),
+  releasedIn: ReleasedInSchema.nullable(),
+  polledAt: InstantSchema.nullable(),
+  /** When the PR was opened on GitHub; absent on a link cached before the watcher read it. */
+  createdAt: InstantSchema.nullable().optional(),
+  /** What the PR changed (docs and tests only, or code); absent when its files were not read: an older link. */
+  changes: PrChangeKindSchema.optional(),
+  /** The branch the PR was opened from (the watcher reads it): how a task whose own branch nobody linked is found as the base of a stack. Absent on a link cached before it was kept. */
+  headRefName: z.string().min(1).max(MAX_BOARD_LINK_LENGTH).optional(),
+  /** The branch the PR merges into, as GitHub last said (a retarget moves it): where a stacked PR goes once the one below merged. Absent on a link cached before it was kept. */
+  baseRefName: z.string().min(1).max(MAX_BOARD_LINK_LENGTH).optional(),
+  /**
+   * The commit `changes` was read at: the head while the PR is open, the merge commit once merged. A kind is kept
+   * across polls only for that SAME commit; absent on a link cached before it was kept, whose kind then goes unless a
+   * poll reads the files again.
+   */
+  changesRevision: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/u)
+    .optional(),
+  /**
+   * The commit `checks` was read for: set only when GitHub's rollup was of the PR's HEAD commit. A green that cannot name
+   * the head it belongs to (an older link, a rollup of another commit) is not evidence the head passed.
+   */
+  checksRevision: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/u)
+    .optional(),
+  /**
+   * The version of the task's spec this PR was linked under: the build and the checks it holds cover THAT version only, so a
+   * superseding spec is never built by an older version's PR. Absent on a link made before it was kept (read as version 1) or on
+   * a task with no spec.
+   */
+  specVersion: PositiveIntegerSchema.optional(),
+  /**
+   * When this row was linked AGAIN for the spec version that stands (a retained branch's open PR carried over a revised spec). The
+   * boundary of its evidence: a merge timestamped at or before it, and any check read before it, is the older version's and never
+   * builds, checks or proves this one. Absent on a PR linked fresh under its version.
+   */
+  reassociatedAt: InstantSchema.optional(),
+});
+const cachedPullRules = (value: z.infer<typeof cachedPull>, context: z.RefinementCtx): void => {
+  const parts = prUrlParts(value.url);
+  if (parts !== null && (parts.repo !== value.repo || parts.number !== value.number)) {
+    context.addIssue({ code: 'custom', message: 'repo and number must be the ones the URL names', path: ['url'] });
+  }
+  if (value.polledAt === null && value.state !== 'unknown') {
+    context.addIssue({ code: 'custom', message: 'a PR never polled has an unknown state', path: ['state'] });
+  }
+  const merged = value.state === 'merged';
+  if (merged !== (value.mergedAt !== null) || merged !== (value.mergeSha !== null)) {
+    context.addIssue({
+      code: 'custom',
+      message: 'mergedAt and mergeSha are set exactly when merged',
+      path: ['state'],
+    });
+  }
+  if (value.releasedIn !== null && !merged) {
+    context.addIssue({ code: 'custom', message: 'only a merged PR is in a release', path: ['releasedIn'] });
+  }
+};
+/** As `github.json` holds it: its form does not move with the link a task keeps. */
+const FiledPullSchema = cachedPull.superRefine(cachedPullRules);
+
 /**
  * A linked pull request: the URL somebody linked, plus the watcher's cache of what GitHub says about it.
  * The cache is a labelled projection (`polledAt`), never edited by hand; GitHub owns the facts.
  */
-export const PrLinkSchema = z
-  .object({
-    url: z.string().max(MAX_BOARD_LINK_LENGTH).regex(PR_URL, 'a GitHub pull request URL'),
-    number: PositiveIntegerSchema,
-    repo: z.string().min(1).max(MAX_BOARD_LINK_LENGTH),
-    state: PrStateSchema,
-    draft: z.boolean(),
-    checks: PrChecksSchema,
-    mergedAt: InstantSchema.nullable(),
-    mergeSha: z
-      .string()
-      .regex(/^[0-9a-f]{40}$/u)
-      .nullable(),
-    releasedIn: ReleasedInSchema.nullable(),
-    polledAt: InstantSchema.nullable(),
-    /** When the PR was opened on GitHub; absent on a link cached before the watcher read it. */
-    createdAt: InstantSchema.nullable().optional(),
-    /** What the PR changed (docs and tests only, or code); absent when its files were not read: an older link. */
-    changes: PrChangeKindSchema.optional(),
-    /** The branch the PR was opened from (the watcher reads it): how a task whose own branch nobody linked is found as the base of a stack. Absent on a link cached before it was kept. */
-    headRefName: z.string().min(1).max(MAX_BOARD_LINK_LENGTH).optional(),
-    /** The branch the PR merges into, as GitHub last said (a retarget moves it): where a stacked PR goes once the one below merged. Absent on a link cached before it was kept. */
-    baseRefName: z.string().min(1).max(MAX_BOARD_LINK_LENGTH).optional(),
-    /**
-     * The commit `changes` was read at: the head while the PR is open, the merge commit once merged. A kind is kept
-     * across polls only for that SAME commit; absent on a link cached before it was kept, whose kind then goes unless a
-     * poll reads the files again.
-     */
-    changesRevision: z
-      .string()
-      .regex(/^[0-9a-f]{40}$/u)
-      .optional(),
-    /**
-     * The commit `checks` was read for: set only when GitHub's rollup was of the PR's HEAD commit. A green that cannot name
-     * the head it belongs to (an older link, a rollup of another commit) is not evidence the head passed.
-     */
-    checksRevision: z
-      .string()
-      .regex(/^[0-9a-f]{40}$/u)
-      .optional(),
-    /**
-     * The version of the task's spec this PR was linked under: the build and the checks it holds cover THAT version only, so a
-     * superseding spec is never built by an older version's PR. Absent on a link made before it was kept (read as version 1) or on
-     * a task with no spec.
-     */
-    specVersion: PositiveIntegerSchema.optional(),
-    /**
-     * When this row was linked AGAIN for the spec version that stands (a retained branch's open PR carried over a revised spec). The
-     * boundary of its evidence: a merge timestamped at or before it, and any check read before it, is the older version's and never
-     * builds, checks or proves this one. Absent on a PR linked fresh under its version.
-     */
-    reassociatedAt: InstantSchema.optional(),
+export const PrLinkSchema = cachedPull
+  .extend({
+    /** Whether `baseRefName` is the repository's default branch, as GitHub said in the same answer. Absent on a link cached before it was kept. */
+    intoDefault: z.boolean().optional(),
   })
-  .superRefine((value, context) => {
-    const parts = prUrlParts(value.url);
-    if (parts !== null && (parts.repo !== value.repo || parts.number !== value.number)) {
-      context.addIssue({ code: 'custom', message: 'repo and number must be the ones the URL names', path: ['url'] });
-    }
-    if (value.polledAt === null && value.state !== 'unknown') {
-      context.addIssue({ code: 'custom', message: 'a PR never polled has an unknown state', path: ['state'] });
-    }
-    const merged = value.state === 'merged';
-    if (merged !== (value.mergedAt !== null) || merged !== (value.mergeSha !== null)) {
-      context.addIssue({
-        code: 'custom',
-        message: 'mergedAt and mergeSha are set exactly when merged',
-        path: ['state'],
-      });
-    }
-    if (value.releasedIn !== null && !merged) {
-      context.addIssue({ code: 'custom', message: 'only a merged PR is in a release', path: ['releasedIn'] });
-    }
-  });
+  .superRefine(cachedPullRules);
 export type PrLink = z.infer<typeof PrLinkSchema>;
 
 const linkValue = z.string().trim().min(1).max(MAX_BOARD_LINK_LENGTH);
@@ -1151,7 +1160,7 @@ export type SweepFile = z.infer<typeof SweepFileSchema>;
 
 export const GithubFileSchema = z.strictObject({
   format: z.literal(1),
-  prs: z.record(z.string(), PrLinkSchema),
+  prs: z.record(z.string(), FiledPullSchema),
 });
 
 /** `config/board.yaml`: the GitHub watch, and the Work limits (`work-config.ts`: raising one is held for the owner). */
