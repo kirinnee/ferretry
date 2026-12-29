@@ -1,0 +1,322 @@
+import { describe, it } from 'bun:test';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import should from 'should';
+import { type AccountList, AccountListSchema, type Place } from '../../../contract/routes/index.ts';
+import { SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS } from '../../../contract/sign-in-tool.ts';
+import type { AccountSwitch } from '../../../contract/wire.ts';
+import { JustInTimeLedger } from '../../../daemon/lib/just-in-time/ledger.ts';
+import { JustInTimeGrants } from '../../../daemon/lib/just-in-time/service.ts';
+import { JustInTimeGrantAsksAdapter, SignInApprovalAsks } from '../../../daemon/lib/sign-in-approval/asks.ts';
+import { CallCap } from '../../../daemon/lib/sign-in-tool/cap.ts';
+import { type MachineSignInAnswer, SignInTool } from '../../../daemon/lib/sign-in-tool/service.ts';
+
+/**
+ * `sign_in` for a SAVED account as one request: the page is read first, and an Ask first password account is offered on the one
+ * request the owner answers with one press. Every case where the new road does not hold is today's road, not one line different.
+ * Made-up sites only.
+ */
+
+const AT = '2026-12-29T09:00:00.000Z';
+const SI = (n: number): string => `si_${n.toString(16).padStart(16, '0')}`;
+const site = (...domains: string[]): Place => ({ kind: 'site', domains, match: domains });
+const account = (id: string, label: string, signIns: string[]) => ({
+  kind: 'login',
+  id,
+  label,
+  username: 'made.up@example.com',
+  fields: { password: true },
+  factors: [],
+  signIns,
+  createdAt: AT,
+  updatedAt: AT,
+});
+const signIn = (n: number, accountId: string, place: Place, via?: string) => ({
+  id: SI(n),
+  account: accountId,
+  place,
+  method: via === undefined ? { kind: 'password' } : { kind: 'github', via },
+  ...(via === undefined ? {} : { via: { account: { id: via, label: via }, signIn: SI(1) } }),
+  createdAt: AT,
+  updatedAt: AT,
+});
+
+const AUTH = 'AUTH_ONE';
+const OTHER = 'AUTH_TWO';
+const SOCIAL = 'SOCIAL';
+const listing = (extra: { accounts?: unknown[]; signIns?: unknown[] } = {}): AccountList =>
+  AccountListSchema.parse({
+    v: 1,
+    health: 'ready',
+    accounts: [account(AUTH, 'Auth one', [SI(1)]), account('PLAIN', 'Plain', [SI(5)]), ...(extra.accounts ?? [])],
+    signIns: [
+      signIn(1, AUTH, site('auth.example.com')),
+      signIn(5, 'PLAIN', site('plain.example.com')),
+      ...(extra.signIns ?? []),
+    ],
+  });
+
+interface Options {
+  readonly listing?: AccountList;
+  readonly switches?: Record<string, AccountSwitch>;
+  readonly strength?: 'app' | 'off' | 'passkey';
+  readonly fresh?: (ask: { ferret: string; profile: string; url: string; signIn?: string }) => MachineSignInAnswer;
+  readonly covered?: boolean;
+  readonly noGate?: boolean;
+  readonly cap?: number;
+}
+
+function world(options: Options = {}) {
+  const store = new StubAsksV2Store();
+  const view = store.view('accounts');
+  const switches = options.switches ?? {};
+  const grants = new JustInTimeGrants({
+    ledger: new JustInTimeLedger(),
+    asks: new JustInTimeGrantAsksAdapter(new SignInApprovalAsks(view), view),
+    strength: () => options.strength ?? 'app',
+    switchOf: handle => switches[handle] ?? 'ask-first',
+    nowMs: () => 1_000_000,
+  });
+  const seen = {
+    fresh: [] as { ferret: string; profile: string; url: string; signIn?: string }[],
+    machine: [] as { host: string }[],
+    need: 0,
+  };
+  const tool = new SignInTool({
+    accounts: { listing: async () => options.listing ?? listing() },
+    links: { links: async () => [] },
+    choice: { of: async () => ({ defaults: {} }) as never },
+    switchOf: handle => switches[handle] ?? 'ask-first',
+    profileOf: async () => 'agent',
+    need: async (ferret, chain) => {
+      seen.need += 1;
+      return await grants.need(ferret, chain);
+    },
+    cap: new CallCap(options.cap ?? SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS, () => 1_000_000),
+    machine: async ask => {
+      seen.machine.push({ host: ask.host });
+      return { status: 'signed-in' };
+    },
+    fresh: async ask => {
+      seen.fresh.push(ask);
+      return (options.fresh ?? (() => ({ status: 'waiting', request: 'req_one' })))(ask);
+    },
+    ...(options.noGate === true
+      ? {}
+      : {
+          strength: () => options.strength ?? 'app',
+          covered: (ferret, chain) => options.covered ?? grants.covers(ferret, chain),
+        }),
+  });
+  const open = () => [...store.asks.values()].filter(ask => ask.full.state === 'open');
+  return { tool, seen, open, grants };
+}
+
+const ONE = { status: 'waiting', request: 'req_one', window: 'machine' };
+const NO_STEP: MachineSignInAnswer = { status: 'stopped', why: 'No sign-in step here.', noStep: true };
+const savedAt = (host: string): MachineSignInAnswer => ({ status: 'stopped', why: 'saved here', savedAt: host });
+
+describe('a saved account on the one request', () => {
+  it('should open the one request with that account when it is Ask first, strength app, and nothing covers it', async () => {
+    const w = world();
+    should(await w.tool.run('f1', { site: 'https://plain.example.com/login?next=1' })).eql(ONE);
+    should(w.seen.fresh).eql([
+      { ferret: 'f1', profile: 'agent', url: 'https://plain.example.com/login?next=1', signIn: SI(5) },
+    ]);
+    // No grant request was raised: the owner sees one request at most.
+    should(w.seen.need).equal(0);
+    should(w.open()).have.length(0);
+  });
+
+  it("should go on with today's road when the page shows no sign-in step, and ask once, never twice", async () => {
+    const w = world({ fresh: () => NO_STEP });
+    const answer = await w.tool.run('f1', { site: 'plain.example.com' });
+    should(answer.status).equal('waiting');
+    should((answer as { window?: string }).window).equal(undefined);
+    should(w.seen.fresh).have.length(1);
+    should(w.seen.need).equal(1);
+    should(w.open()).have.length(1);
+  });
+
+  it("should go on with today's road when no window could be opened or the call failed", async () => {
+    const stopped = world({ fresh: () => ({ status: 'stopped', why: 'no window' }) });
+    should((await stopped.tool.run('f1', { site: 'plain.example.com' })).status).equal('waiting');
+    should(stopped.seen.need).equal(1);
+    const failed = new SignInTool({
+      accounts: { listing: async () => listing() },
+      links: { links: async () => [] },
+      choice: { of: async () => ({ defaults: {} }) as never },
+      switchOf: () => 'ask-first',
+      profileOf: async () => 'agent',
+      need: async () => ({ kind: 'unavailable', message: 'later' }),
+      cap: new CallCap(10, 1000, () => 0),
+      machine: async () => ({ status: 'stopped', why: 'x' }),
+      fresh: async () => {
+        throw new Error('down');
+      },
+      strength: () => 'app',
+      covered: () => false,
+    });
+    should(await failed.run('f1', { site: 'plain.example.com' })).match({ status: 'stopped', step: 'request' });
+  });
+
+  it("should take today's road, not one line different, for Use automatically, Never, strength passkey or off, and a covering grant", async () => {
+    const auto = world({ switches: { PLAIN: 'auto' } });
+    should((await auto.tool.run('f1', { site: 'plain.example.com' })).status).equal('signed-in');
+    should(auto.seen.fresh).eql([]);
+    should(auto.seen.machine).eql([{ host: 'plain.example.com' }]);
+
+    const never = world({ switches: { PLAIN: 'never' } });
+    should(await never.tool.run('f1', { site: 'plain.example.com' })).match({ status: 'stopped', step: 'switch' });
+    should(never.seen.fresh).eql([]);
+
+    for (const strength of ['passkey', 'off'] as const) {
+      const w = world({ strength });
+      await w.tool.run('f1', { site: 'plain.example.com' });
+      should(w.seen.fresh).eql([]);
+    }
+
+    const covered = world({ covered: true });
+    await covered.tool.run('f1', { site: 'plain.example.com' });
+    should(covered.seen.fresh).eql([]);
+    should(covered.seen.need).equal(1);
+  });
+
+  it('should not open the new road for two matching accounts, an SSO chain, or a Browsers with no such window', async () => {
+    const two = world({
+      listing: listing({
+        accounts: [account(OTHER, 'Auth two', [SI(2)])],
+        signIns: [signIn(2, OTHER, site('plain.example.com'))],
+      }),
+    });
+    should(await two.tool.run('f1', { site: 'plain.example.com' })).match({ status: 'stopped', step: 'account' });
+    should(two.seen.fresh).eql([]);
+
+    const sso = world({
+      listing: listing({
+        accounts: [account(SOCIAL, 'Social', [SI(3)])],
+        signIns: [signIn(3, SOCIAL, site('social.example.com'), AUTH)],
+      }),
+    });
+    await sso.tool.run('f1', { site: 'social.example.com' });
+    should(sso.seen.fresh).eql([]);
+
+    const bare = world({ noGate: true });
+    should((await bare.tool.run('f1', { site: 'plain.example.com' })).status).equal('waiting');
+    should(bare.seen.fresh).eql([]);
+    should(bare.seen.need).equal(1);
+  });
+
+  it("should not open it for an address that is not https, and keep today's road", async () => {
+    const w = world();
+    should((await w.tool.run('f1', { site: 'http://plain.example.com/login' })).status).equal('waiting');
+    should(w.seen.fresh).eql([]);
+    should(w.seen.need).equal(1);
+  });
+});
+
+describe('a page that leads to the host where the account is saved', () => {
+  const lead =
+    (to: string) =>
+    (ask: { url: string; signIn?: string }): MachineSignInAnswer =>
+      ask.signIn === undefined && ask.url.startsWith('https://app.example.com')
+        ? savedAt(to)
+        : { status: 'waiting', request: 'req_one' };
+
+  it("should run the call again as if the ferret named that host, and keep the ferret's own address for the one request", async () => {
+    const w = world({ fresh: lead('auth.example.com') });
+    should(await w.tool.run('f1', { site: 'https://app.example.com/start?x=1' })).eql(ONE);
+    should(w.seen.fresh).eql([
+      { ferret: 'f1', profile: 'agent', url: 'https://app.example.com/start?x=1' },
+      { ferret: 'f1', profile: 'agent', url: 'https://app.example.com/start?x=1', signIn: SI(1) },
+    ]);
+    should(w.seen.need).equal(0);
+  });
+
+  it('should count as ONE call for the cap', async () => {
+    const w = world({ fresh: lead('auth.example.com'), cap: 1 });
+    should((await w.tool.run('f1', { site: 'https://app.example.com/start' })).status).equal('waiting');
+    should(await w.tool.run('f1', { site: 'https://app.example.com/start' })).match({
+      status: 'stopped',
+      step: 'limit',
+    });
+  });
+
+  it('should do exactly what sign_in on that host does for Use automatically, Never and two accounts', async () => {
+    const auto = world({ fresh: lead('auth.example.com'), switches: { [AUTH]: 'auto' } });
+    should((await auto.tool.run('f1', { site: 'https://app.example.com/' })).status).equal('signed-in');
+    should(auto.seen.machine).eql([{ host: 'auth.example.com' }]);
+    should(auto.seen.fresh).have.length(1);
+
+    const never = world({ fresh: lead('auth.example.com'), switches: { [AUTH]: 'never' } });
+    should(await never.tool.run('f1', { site: 'https://app.example.com/' })).match({
+      status: 'stopped',
+      step: 'switch',
+    });
+    should(never.seen.fresh).have.length(1);
+
+    const two = world({
+      fresh: lead('auth.example.com'),
+      listing: listing({
+        accounts: [account(OTHER, 'Auth two', [SI(2)])],
+        signIns: [signIn(2, OTHER, site('auth.example.com'))],
+      }),
+    });
+    should(await two.tool.run('f1', { site: 'https://app.example.com/' })).match({
+      status: 'stopped',
+      step: 'account',
+    });
+    should(two.seen.fresh).have.length(1);
+  });
+
+  it('should stop at a second lead in the same call, never a circle', async () => {
+    const w = world({ fresh: () => savedAt('auth.example.com') });
+    const answer = await w.tool.run('f1', { site: 'https://app.example.com/start' });
+    should(answer).match({ status: 'stopped', step: 'run' });
+    // The first call to app, the second at the saved host\'s own account on the ferret\'s address: no third.
+    should(w.seen.fresh).have.length(2);
+  });
+
+  it('should stop at a second lead when the first host has no saved account and the second does not either', async () => {
+    const w = world({ fresh: () => savedAt('nowhere.example.com') });
+    should(await w.tool.run('f1', { site: 'https://app.example.com/' })).match({ status: 'stopped', step: 'run' });
+    should(w.seen.fresh).have.length(2);
+  });
+
+  it('should treat a start that IS the saved host as before: the new road at once', async () => {
+    const w = world();
+    should(await w.tool.run('f1', { site: 'https://auth.example.com/login' })).eql(ONE);
+    should(w.seen.fresh).eql([
+      { ferret: 'f1', profile: 'agent', url: 'https://auth.example.com/login', signIn: SI(1) },
+    ]);
+  });
+
+  it('should follow a lead from a call host whose own account is Ask first, once', async () => {
+    const w = world({
+      fresh: ask =>
+        ask.signIn === SI(5) && ask.url.startsWith('https://plain.example.com')
+          ? savedAt('auth.example.com')
+          : { status: 'waiting', request: 'req_one' },
+    });
+    should(await w.tool.run('f1', { site: 'https://plain.example.com/x' })).eql(ONE);
+    should(w.seen.fresh.map(each => each.signIn)).eql([SI(5), SI(1)]);
+    should(w.seen.fresh.map(each => each.url)).eql(['https://plain.example.com/x', 'https://plain.example.com/x']);
+  });
+});
+
+describe('a live grant', () => {
+  it('should be seen by the read that the new road asks, without raising or spending anything', async () => {
+    const w = world();
+    const chain = {
+      profile: 'agent',
+      root: SI(5),
+      target: SI(5),
+      nodes: [
+        { signIn: SI(5), account: { id: 'PLAIN', label: 'Plain' }, place: site('plain.example.com'), signedIn: false },
+      ],
+      needs: [SI(5)],
+    } as never;
+    should(w.grants.covers('f1', chain)).equal(false);
+    // Asking once, then the owner's yes, would cover it: here the read alone changes nothing.
+    should(w.open()).have.length(0);
+  });
+});

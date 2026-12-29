@@ -1,4 +1,4 @@
-import type { VaultApi } from '@ferretry/core-vault/contract';
+import { SIGN_IN_SAVED_HERE, type VaultApi } from '@ferretry/core-vault/contract';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { BrowserIdentityGuide, BrowserMachineSignInAnswer } from '../../contract/port.ts';
 import type { MachineWindowPorts } from './machine-window.ts';
@@ -290,11 +290,17 @@ export class SignInDoors {
   /**
    * Door 2. The machine's own window at `url` (https; a URL keeps its path), the drive in it, and the answer for the ferret:
    * `waiting` on the one request, or `stopped` with a sentence. Never a value.
+   *
+   * `signIn` is the ONE saved, Ask first sign-in Accounts chose for this call: it goes to the Vault as it is, and the owner's one
+   * press on the request signs in with it. Only this door ever sets it, and only on Accounts' word: a ferret can never name one.
+   * Two fixed facts let Accounts tell why nothing was opened, never the words: `noStep` (the page shows no sign-in step) and
+   * `savedAt` (the Vault refused because a saved account signs in at the page the address led to: the host of that page).
    */
   async fresh(ask: {
     readonly ferret: string;
     readonly profile: string;
     readonly url: string;
+    readonly signIn?: string;
   }): Promise<BrowserMachineSignInAnswer> {
     const stopped = (why: string): BrowserMachineSignInAnswer => ({ status: 'stopped', why });
     let url: URL;
@@ -322,7 +328,7 @@ export class SignInDoors {
       const steady = await this.steady(ferret, pageId, profile);
       if (steady === undefined) {
         await close();
-        return stopped(FRESH_NO_STEP);
+        return { status: 'stopped', why: FRESH_NO_STEP, noStep: true };
       }
       const { first, read } = steady;
       const lease = await guide.beginSignIn({ ferret, page: pageId }).catch(() => undefined);
@@ -331,11 +337,19 @@ export class SignInDoors {
         return stopped(lease === undefined ? FRESH_OFF : lease.refused || FRESH_BUSY);
       }
       const opened = await vault
-        .openSignIn(ferret as FerretId, { page: pageId, start: read.origin, first: read.step })
+        .openSignIn(ferret as FerretId, {
+          page: pageId,
+          start: read.origin,
+          first: read.step,
+          ...(ask.signIn === undefined ? {} : { signIn: ask.signIn }),
+        })
         .catch(() => undefined);
       if (opened === undefined || !opened.ok) {
         lease.release();
         await close();
+        // A saved account signs in at the page the address led to: nothing was asked, nothing typed. Accounts goes on with that host.
+        if (opened !== undefined && !opened.ok && opened.error === SIGN_IN_SAVED_HERE)
+          return { status: 'stopped', why: opened.error, savedAt: new URL(read.origin).host };
         return stopped(opened === undefined ? FRESH_OFF : opened.error);
       }
       void this.drive({
