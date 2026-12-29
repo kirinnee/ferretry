@@ -5,6 +5,7 @@ import {
   STEP_UP_TTL_SECONDS,
   type StepUpAct,
   stepUpKeepsProof,
+  stepUpRidesMinute,
   stepUpSkippableAtMachine,
   type StoredProofStepUpAct,
   type StoredStepUpProof,
@@ -124,6 +125,13 @@ export class StepUpRegistry {
    */
   readonly #bound = new Map<string, BoundProof>();
   readonly #spans = new Map<string, AppSessionSpan>();
+  /**
+   * THE MINUTE (owner order 2026-12-28, point 170): when each copy of the app last proved a TRUE passkey here (an unlock, a step-up, a
+   * proof bound to an act), by this daemon's clock, taken when the daemon verified it. Nothing else sets it: an act that rode the
+   * minute never extends it, and a passkey that was refused or cut off never reaches it. How long it covers is the window in force at
+   * the question. It ends with the copy's span, a revoke, a lock and a restart.
+   */
+  readonly #minute = new Map<string, number>();
 
   constructor(
     private readonly clock: { readonly nowMs: () => number },
@@ -336,11 +344,39 @@ export class StepUpRegistry {
     this.#fresh.delete(key(subject));
   }
 
+  /** A true passkey was verified for this copy now: the minute starts again from here. */
+  touchMinute(subject: StepUpSubject, nowMs: number): void {
+    this.#minute.set(key(subject), nowMs);
+  }
+
+  /**
+   * Whether the passkey of the last X minutes stands in for the proof of `act`: this copy proved one less than the window ago (a
+   * daemon that slept longer than the window, or a clock that stepped back, is over), the copy is alive, the window is not 0, and
+   * the act is not one that always asks.
+   */
+  minuteCovers(subject: StepUpSubject, nowMs: number, act?: StepUpAct, notAfterMs?: number): boolean {
+    if (act !== undefined && !stepUpRidesMinute(act)) return false;
+    const minutes = this.window();
+    const id = key(subject);
+    const at = this.#minute.get(id);
+    if (minutes === 0 || at === undefined || this.#liveSpan(id, nowMs) === undefined) return false;
+    // A passkey given AFTER the call was admitted never covers it (as `claimFresh`'s `notAfterMs`).
+    if (notAfterMs !== undefined && at > notAfterMs) return false;
+    const elapsed = nowMs - at;
+    return elapsed >= 0 && elapsed < minutes * 60_000;
+  }
+
+  /** A device was locked: its minute ends at once, on every copy of the app on it. */
+  forgetMinute(deviceId: string): void {
+    for (const id of [...this.#minute.keys()]) if (id.startsWith(`${deviceId}\u0000`)) this.#minute.delete(id);
+  }
+
   /** Revoking a device ends every step-up any copy of the app on it holds. */
   forgetDevice(deviceId: string): void {
     for (const id of [...this.#held.keys()]) if (id.startsWith(`${deviceId}\u0000`)) this.#held.delete(id);
     for (const id of [...this.#fresh.keys()]) if (id.startsWith(`${deviceId}\u0000`)) this.#fresh.delete(id);
     for (const id of [...this.#bound.keys()]) if (id.startsWith(`${deviceId}\u0000`)) this.#bound.delete(id);
+    this.forgetMinute(deviceId);
   }
 
   /** When a held step-up lapses under the window in force now. A single-use one lasts a challenge's life. */
@@ -358,6 +394,7 @@ export class StepUpRegistry {
     this.#held.delete(id);
     this.#fresh.delete(id);
     this.#bound.delete(id);
+    this.#minute.delete(id);
     return undefined;
   }
 
@@ -366,6 +403,7 @@ export class StepUpRegistry {
     this.#held.delete(id);
     this.#fresh.delete(id);
     this.#bound.delete(id);
+    this.#minute.delete(id);
     const span: AppSessionSpan = { open: 0, closedAtMs: undefined };
     this.#spans.set(id, span);
     return span;

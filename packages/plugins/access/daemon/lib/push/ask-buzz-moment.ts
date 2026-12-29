@@ -14,7 +14,7 @@ import {
 /** An ask as the buzz reads it: the full ask Asks keeps (v2 has no `blocking` flag; see {@link NOTICE_BUZZ_URGENCY}). */
 export type BuzzableAsk = Pick<
   AskFull,
-  'id' | 'type' | 'state' | 'waiting' | 'title' | 'urgency' | 'about' | 'raisedBy' | 'from' | 'raiseKey'
+  'id' | 'type' | 'state' | 'waiting' | 'title' | 'urgency' | 'about' | 'raisedBy' | 'from' | 'raiseKey' | 'raiser'
 > & { readonly decision?: BuzzDecision | undefined };
 
 /** An item in which the owner decides about a task (Asks' `decisionOf`), and where its buttons stand now. */

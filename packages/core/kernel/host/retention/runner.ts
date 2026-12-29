@@ -7,7 +7,7 @@ import type {
   RetentionCandidate,
   RetentionOutcome,
 } from '../../contract/index.ts';
-import { ageHours, retentionRule, type RetentionYaml } from '../../contract/index.ts';
+import { ageHours, deleteAfterAsleep, retentionRule, type RetentionYaml } from '../../contract/index.ts';
 import type { RetentionOffer } from '../retention.ts';
 
 /**
@@ -71,6 +71,8 @@ export interface RetentionRunnerDeps {
 export class RetentionRunner {
   private busy = false;
   private readonly deferred = new Map<string, number>();
+  /** Kinds whose sleeping `deleteAfter` was said in the log since this start. */
+  private readonly saidAsleep = new Set<string>();
 
   constructor(private readonly deps: RetentionRunnerDeps) {}
 
@@ -86,7 +88,14 @@ export class RetentionRunner {
     try {
       for (const offer of this.deps.offers()) {
         if (aborted(signal)) return;
-        const rule = retentionRule(this.deps.rules(), offer.archivable.kind);
+        const { kind } = offer.archivable;
+        const rule = retentionRule(this.deps.rules(), kind);
+        if (deleteAfterAsleep(this.deps.rules(), kind) && !this.saidAsleep.has(kind)) {
+          this.saidAsleep.add(kind);
+          this.deps.log.warn('deleteAfter is set but deletes nothing of this kind yet; it is deleted only by hand', {
+            kind,
+          });
+        }
         if (
           rule.archiveAfter !== undefined &&
           !(await this.pass(offer.archivable, 'archive', rule.archiveAfter as number, signal))

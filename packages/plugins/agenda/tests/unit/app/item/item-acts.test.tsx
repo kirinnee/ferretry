@@ -12,6 +12,7 @@ import {
   ShellContext,
   WithViewPlace,
 } from '@ferretry/app/testing';
+import { forgetStoodPress, publishRequestFeed, RequestButtons, type RequestCard, STOOD_STILL } from '@ferretry/app';
 import { useEffect } from 'react';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { isAgendaItemWorkSlotProps, type SpecSeen } from '../../../../contract/slots.ts';
@@ -65,8 +66,10 @@ beforeEach(() => {
   far = false;
   globalThis.IntersectionObserver = class {
     private readonly tell: () => void;
-    constructor(hear: (seen: readonly { readonly isIntersecting: boolean }[]) => void) {
-      this.tell = () => hear([{ isIntersecting: !far }]);
+    constructor(hear: (seen: readonly object[]) => void) {
+      const box = { height: 100 };
+      this.tell = () =>
+        hear([{ isIntersecting: !far, intersectionRatio: far ? 0 : 1, intersectionRect: box, rootBounds: box }]);
     }
     observe(): void {
       watched.add(this.tell);
@@ -113,8 +116,14 @@ const open = async (
   options: {
     readonly says?: Partial<SpecSeen>;
     readonly action?: object;
-    readonly note?: 'fails';
+    /** What the question of an act says to look at first; `fails`: it cannot be read. */
+    readonly note?: string;
     readonly over?: object;
+    /** What the ferret says on the first tab. */
+    readonly now?: string;
+    /** Conversation's view draws the words. */
+    readonly boxes?: boolean;
+    readonly talk?: object;
     readonly onItem?: (row: { readonly id: string }) => void;
   } = {},
 ) => {
@@ -130,7 +139,7 @@ const open = async (
       title: 'The shop page is slow',
       premise: 'The page is slow.',
       context: '',
-      whereWeAre: 'The cause is found.\n\nRead each spec.',
+      whereWeAre: options.now ?? 'The cause is found.\n\nRead each spec.',
       links: { tasks: [], artifacts: [] },
       rounds: [{ action, after: 'I build it.' }],
     },
@@ -155,7 +164,7 @@ const open = async (
       title: 'Approve the spec',
       premise: '',
       context: '',
-      whereWeAre: 'Look first: a grey box stands there.',
+      whereWeAre: options.note ?? 'Look first: a grey box stands there.',
       links: { tasks: [], artifacts: [] },
       rounds: [{ action: CHOICE, after: 'Work starts.' }],
     },
@@ -172,6 +181,7 @@ const open = async (
   world.daemon.routes = {
     'POST /v1/agendas/:id/answer': hear('answer'),
     'POST /v1/agendas/:id/show-button': hear('show'),
+    ...(options.talk === undefined ? {} : { 'GET /v1/agendas/:id/talk': () => options.talk }),
   };
   const table = tableOf(world);
   const Panel = (props: Record<string, unknown>) => {
@@ -191,9 +201,15 @@ const open = async (
     }, []);
     return slot?.kind === 'documents' ? null : <div data-board-view="">The spec of {slot?.task}</div>;
   };
+  /** Conversation's view, as far as this file asks: the words, and whether a merge box may stand in them. */
+  const Prose = ({ text, mergeCards }: { readonly text: string; readonly mergeCards?: boolean }) => (
+    <div data-probe-boxes={mergeCards === true ? 'may' : 'never'}>{text}</div>
+  );
   const shell = {
     runtime: {
-      surfaces: [],
+      surfaces: [{ id: 'conversation', manifest: { ui: {} }, app: { shell: { prose: Prose } } }],
+      standing: () => ({ state: options.boxes === true ? 'allowed' : 'blocked' }),
+      uiHidden: () => false,
       appHook: () => undefined,
       subscribe: () => () => undefined,
       version: () => 0,
@@ -202,6 +218,7 @@ const open = async (
       pluginOff: () => false,
       waiting: () => false,
       connection: () => ({ kind: 'connected' }),
+      lockedDaemons: () => NONE_LOCKED,
       reach: () => ({}),
       place: () => null,
       half: () => ({ kind: 'ready', panels: { 'item-work': Panel } }),
@@ -228,6 +245,7 @@ const open = async (
   const find = (what: string) => root.querySelector<HTMLButtonElement>(what);
   return {
     root,
+    daemon: table.runtime.connection.daemonId as string,
     pressed,
     find,
     /** The half second in which a button that has just become the yes stays off. */
@@ -250,14 +268,47 @@ const open = async (
     refuseWith: (error: Error | undefined) => {
       refuse = error;
     },
+    /** The same, and nobody told this page. */
+    quietly: (acts: readonly unknown[], over: object = {}) => {
+      world.daemon.agendas.A9 = { ...item(acts), ...over };
+    },
     /** The machine says the acts stand otherwise now. */
-    becomes: async (acts: readonly unknown[]) => {
-      world.daemon.agendas.A9 = item(acts);
+    becomes: async (acts: readonly unknown[], over: object = {}) => {
+      world.daemon.agendas.A9 = { ...item(acts), ...over };
       await interact(() => world.changed());
       await settle();
     },
   };
 };
+
+describe('a merge box on an item with an act', () => {
+  it('may stand in what the ferret says under "Now", and never in the note over the yes to a document, nor in History', async () => {
+    const token = '%merge:octo-fake/garden#7';
+    const page = await open(['F1'], [act('F1')], {
+      boxes: true,
+      note: token,
+      now: token,
+      over: { talk: 1 },
+      talk: {
+        entries: [{ kind: 'answer', round: 0, by: 'ferret-1', at: '2026-12-09T10:00:00.000Z', words: token }],
+        left: 0,
+        older: false,
+      },
+    });
+    const now = page.find('[data-ask-part="now"] [data-probe-boxes]');
+    expect([now?.textContent, now?.dataset.probeBoxes]).toEqual([token, 'may']);
+    // The item waits, and what stands on its page can be pressed.
+    expect(now?.closest('[inert]')).toBeNull();
+    await click(page.root, '[data-item-below-fold="history"] button');
+    await settle();
+    const said = page.find('[data-item-talk-ferret] [data-probe-boxes]');
+    expect([said?.textContent, said?.dataset.probeBoxes]).toEqual([token, 'never']);
+    await click(page.root, '[data-answer="act:read"]');
+    await settle();
+    const note = page.find('[data-act-note="F1"] [data-probe-boxes]');
+    expect([note?.textContent, note?.dataset.probeBoxes]).toEqual([token, 'never']);
+  });
+});
 
 describe('one act: the bottom button', () => {
   it('is the way to the spec first, then the yes, sent once with the version that was read', async () => {
@@ -461,4 +512,215 @@ it('an item without an act is drawn as it was', async () => {
   const page = await open([], []);
   expect(page.find('[data-dock-act]')).toBeNull();
   expect(page.find('[data-answer="got-it"]')).not.toBeNull();
+});
+
+const NONE_LOCKED: readonly string[] = [];
+/** The page is closed, and the next one opens as anew. */
+const leave = async (): Promise<void> => {
+  await mounted?.unmount();
+  mounted = null;
+};
+
+describe('a Request on an item', () => {
+  let answered: string[] = [];
+  /** A test holds the answer back: what a merge does for seconds. */
+  let slow: (() => void)[] | undefined;
+  /** The card goes while its yes is on its way. */
+  let only: 'yes' | undefined;
+  let daemon = '';
+  beforeEach(() => {
+    answered = [];
+    slow = undefined;
+    only = undefined;
+    STOOD_STILL.ms = 0;
+    forgetStoodPress();
+  });
+  afterEach(() => {
+    STOOD_STILL.ms = 500;
+    publishRequestFeed(daemon, undefined);
+  });
+  const card = (ask: string): RequestCard => ({
+    key: ask,
+    ask,
+    pending: true,
+    anywhere: true,
+    rank: 1,
+    raisedAt: '2026-12-09T10:00:00.000Z',
+    version: '1',
+    title: `Tal wants to push ${ask}`,
+    render: ({ onDone }) => (
+      <>
+        <p data-card-words="">What goes out with {ask}.</p>
+        <RequestButtons>
+          <button
+            data-allow={ask}
+            onClick={() => {
+              answered.push(ask);
+              if (slow === undefined) onDone(only);
+              else slow.push(onDone);
+            }}
+            type="button"
+          >
+            Allow once
+          </button>
+        </RequestButtons>
+      </>
+    ),
+  });
+  const waits = (id: string) => ({ id, state: 'open' });
+
+  const over = (id: string, said = 'yes') => ({
+    id,
+    state: 'ended',
+    ended: { said, at: '2026-12-09T23:14:00.000Z', by: 'device:phone' },
+  });
+  const requestItem = (requests: readonly { readonly id: string }[]) => ({
+    page: {
+      v: 1,
+      type: 'got-it',
+      overview: [{ label: 'You wanted', text: 'A quick page' }],
+      leftOut: [],
+      tabs: requests.map(each => ({ id: each.id.toLowerCase(), fromRequest: each.id })),
+      ticks: { round: 1, done: {} },
+    },
+    requests,
+  });
+  const show = async (
+    requests: readonly { readonly id: string }[],
+    hung: readonly unknown[] = [],
+    more: Parameters<typeof open>[2] = {},
+  ) => {
+    const page = await open([], hung, { over: requestItem(requests), ...more });
+    daemon = page.daemon;
+    const list = async (cards: readonly RequestCard[]) => {
+      await interact(() => publishRequestFeed(daemon, { cards, reading: 0, failed: 0, read: () => undefined }));
+      await settle();
+    };
+    await list(requests.map(each => card(each.id)));
+    return {
+      ...page,
+      list,
+      /** The record says so, and nobody told this page. */
+      silently: (now: readonly { readonly id: string }[]) => page.quietly([], requestItem(now)),
+      /** The machine's record says so now. */
+      stands: async (now: readonly { readonly id: string }[], over: object = {}) =>
+        await page.becomes([], { ...requestItem(now), ...over }),
+    };
+  };
+
+  it('answered on the item itself: the one press is for the item too, once the record has it; in the window: its Got it waits for him', async () => {
+    const page = await show([waits('A12')]);
+    await click(page.root, '[data-dock-request] [data-allow]');
+    expect(page.pressed).toEqual([]);
+    await page.stands([over('A12')]);
+    expect(page.pressed.map(each => [each.id, (each.body as { reply: object }).reply])).toEqual([
+      ['A9', { type: 'got-it' }],
+    ]);
+    await leave();
+    const other = await show([waits('A12')]);
+    await other.stands([over('A12', 'late')]);
+    expect(other.pressed).toEqual([]);
+    expect(other.find('[data-answer]')?.textContent).toContain('Got it');
+  });
+
+  it('a merge that was on its way when its card went is his Got it only if the record says yes: with a no, or no end at all, the item stays', async () => {
+    only = 'yes';
+    const page = await show([waits('A12')]);
+    await click(page.root, '[data-dock-request] [data-allow]');
+    await page.stands([waits('A12')]);
+    expect(page.pressed).toEqual([]);
+    await page.stands([over('A12', 'no')]);
+    expect(page.pressed).toEqual([]);
+    expect(page.find('[data-answer]')?.textContent).toContain('Got it');
+    await leave();
+    const merged = await show([waits('A12')]);
+    await click(merged.root, '[data-dock-request] [data-allow]');
+    await merged.stands([over('A12')]);
+    expect(merged.pressed).toHaveLength(1);
+  });
+
+  it('the ferret wrote the item again before the page read it, or another Request ran out after his press: no Got it goes out by itself', async () => {
+    const page = await show([waits('A12')]);
+    await click(page.root, '[data-dock-request] [data-allow]');
+    await page.stands([over('A12')], { etag: 'A9.v2' });
+    expect(page.pressed).toEqual([]);
+    expect(page.find('[data-answer]')?.textContent).toContain('Got it');
+    await leave();
+    // The same with an answer that takes its time: the words at the PRESS count, not the ones that stand there when it is done.
+    slow = [];
+    const merge = await show([waits('A12')]);
+    await click(merge.root, '[data-dock-request] [data-allow]');
+    await merge.stands([waits('A12')], { etag: 'A9.v2' });
+    await interact(() => slow?.at(-1)?.());
+    await merge.stands([over('A12')], { etag: 'A9.v2' });
+    expect(merge.pressed).toEqual([]);
+    slow = undefined;
+    await leave();
+    const two = await show([waits('A12'), waits('A13')]);
+    await two.tab('To do');
+    await click(two.root, '[data-request-line="A12"] button');
+    await settle();
+    await click(two.root, '[data-item-request="A12"] [data-allow="A12"]');
+    await two.stands([over('A12'), waits('A13')]);
+    const later = over('A13', 'late');
+    await two.stands([over('A12'), { ...later, ended: { ...later.ended, at: '2026-12-10T01:00:00.000Z' } }]);
+    expect([answered, two.pressed]).toEqual([['A12', 'A12', 'A12'], []]);
+  });
+
+  it('one alone: its card stands under "Now", its own buttons at the bottom, no Got it beside them, no tab of its own', async () => {
+    const page = await show([waits('A12')]);
+    expect(page.find('[data-item-request="A12"] [data-card-words]')).not.toBeNull();
+    expect(page.find('[data-item-request="A12"] [data-allow]')).toBeNull();
+    expect(page.root.querySelectorAll('[data-dock-request] [data-allow]')).toHaveLength(1);
+    expect(page.find('[data-answer="got-it"]')).toBeNull();
+    expect(page.root.textContent).not.toContain('Got it');
+    expect(page.root.querySelectorAll('[data-item-tab]')).toHaveLength(0);
+    await click(page.root, '[data-dock-request] [data-allow]');
+    expect([answered, page.pressed]).toEqual([['A12'], []]);
+  });
+
+  it('a card that was not in front of him yet gives the bottom no answer, only the way to it', async () => {
+    far = true;
+    const page = await show([waits('A12')]);
+    expect(page.find('[data-dock-request] [data-allow]')).toBeNull();
+    expect(page.find('[data-dock-request] button')?.textContent).toBe('See the request');
+  });
+
+  it('answered elsewhere while nobody told this page: the Request left the list, so the item reads itself again and says how it ended', async () => {
+    const page = await show([waits('A12')]);
+    page.silently([over('A12', 'no')]);
+    await page.list([]);
+    await settle();
+    expect(page.find('[data-item-request="A12"]')?.textContent).toBe('Not allowed · you · 3:14 PM');
+  });
+
+  it('over: one line from the record in place of the card, and no button', async () => {
+    const page = await show([over('A12')]);
+    expect(page.find('[data-item-request="A12"]')?.textContent).toBe('Allowed · you · 3:14 PM');
+    expect(page.find('[data-allow]')).toBeNull();
+    expect(page.find('[data-dock-request] button')).toBeNull();
+  });
+
+  it('two: each in its own tab with its buttons in the card, none at the bottom, and a list that ticks itself', async () => {
+    const page = await show([waits('A12'), over('A13', 'no')]);
+    expect(page.find('[data-dock-request]')).toBeNull();
+    expect(page.find('[data-allow]')).toBeNull();
+    expect(page.find('[data-item-tab="a12"]')?.textContent).toBe('Push A12');
+    await page.tab('To do 1');
+    expect(page.find('[data-request-line="A12"]')?.textContent).toContain('Read and answer');
+    expect(page.find('[data-request-line="A13"]')?.textContent).toContain('Not allowed');
+    await click(page.root, '[data-request-line="A12"] button');
+    await settle();
+    expect(page.root.querySelectorAll('[data-item-request="A12"] [data-allow="A12"]')).toHaveLength(1);
+    expect(page.root.textContent).not.toContain('Got it');
+  });
+
+  it('beside a spec to approve, or a question of the item itself, it never has the bottom', async () => {
+    for (const more of [{ hung: [act('F1')] }, { hung: [], action: CHOICE }]) {
+      const page = await show([waits('A12')], more.hung, 'action' in more ? { action: more.action } : {});
+      expect(page.find('[data-dock-request]')).toBeNull();
+      expect(page.find('[data-item-tab="a12"]')).not.toBeNull();
+      await leave();
+    }
+  });
 });

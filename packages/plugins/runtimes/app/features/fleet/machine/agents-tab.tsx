@@ -11,7 +11,7 @@
  * `conversation.yaml`, "What agents may control" is `limits.yaml` and "Agenda mode" is `agenda.yaml`.
  */
 
-import { Loading } from '@ferretry/app/ui';
+import { Loading, WaitsForYourOk } from '@ferretry/app/ui';
 import {
   FILE_PROBLEM_WORDS,
   replacedWaitingWords,
@@ -19,7 +19,7 @@ import {
   waitingChangeWords,
   waitingValueWords,
 } from '@ferretry/kernel/contract';
-import { ChoiceCards, SettingRow, SettingSwitch, UnsavedHint } from '@ferretry/app';
+import { ChoiceCards, daemonOfClient, SettingRow, SettingSwitch, UnsavedHint } from '@ferretry/app';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { ShieldCheck, ShieldOff } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -54,7 +54,6 @@ import {
   agentPermissionDetail,
   AUTO_RESUME_WORDS,
   autoResumeSentence,
-  HELD_CHANGE_SENTENCE,
   KEEP_IN_SYNC_EXPLANATION,
   runningSessionsSentence,
 } from './agents-words.ts';
@@ -154,7 +153,6 @@ function AgentPermissionsSection({
           return setNote({ tone: 'err', text: 'A harness file has a problem; fix it in the Files panel first.' });
         setMode(next);
         setChangedFrom(before);
-        if (result === 'held') setNote({ tone: 'warn', text: HELD_CHANGE_SENTENCE });
       },
       (failure: unknown) => {
         setBusy(false);
@@ -200,6 +198,14 @@ function AgentPermissionsSection({
             {note.text}
           </p>
         )}
+        {PERMISSION_FILES.map(each => (
+          <WaitsForYourOk
+            key={each.file}
+            daemon={daemonOfClient(client)}
+            file={each.file}
+            onAnswered={() => void read()}
+          />
+        ))}
       </Block>
     </FleetGroup>
   );
@@ -254,13 +260,10 @@ function AgentControlSection({
   const stopRead = useRef<() => void>(() => undefined);
   const savedRef = useRef<AgentControl>(machine.agentControl);
   /** The switches whose waiting value differs from the one in effect: only a file that really WAITS has any. */
-  const waiting = {
-    kinds:
-      file.onDisk === null || !file.waiting
-        ? []
-        : AGENT_CONTROL_KINDS.filter(kind => file.onDisk?.[kind] !== saved[kind]),
-    any: file.waiting,
-  };
+  const waitingKinds =
+    file.onDisk === null || !file.waiting
+      ? []
+      : AGENT_CONTROL_KINDS.filter(kind => file.onDisk?.[kind] !== saved[kind]);
 
   const read = useCallback((): (() => void) => {
     stopRead.current();
@@ -292,15 +295,11 @@ function AgentControlSection({
     // "X was not saved: reason" is NOT dropped here: it is about a save that did not happen, not about what the file says now.
     // It goes when a save starts or when one of ITS switches is flipped.
   }, [file]);
-  useConfigFileChanges(
-    client,
-    LIMITS_FILE,
-    () => {
-      void read();
-      onRefresh();
-    },
-    LIMITS_PLUGIN,
-  );
+  const moved = (): void => {
+    void read();
+    onRefresh();
+  };
+  useConfigFileChanges(client, LIMITS_FILE, moved, LIMITS_PLUGIN);
   // The machine's answer moved (a refresh): an edit in progress is the person's, an untouched switch follows it.
   useEffect(() => {
     const before = savedRef.current;
@@ -396,7 +395,7 @@ function AgentControlSection({
           checked={draft[kind]}
           disabled={busy}
           label={AGENT_CONTROL_WORDS[kind].title}
-          {...(waiting.kinds.includes(kind)
+          {...(waitingKinds.includes(kind)
             ? {
                 // Both: the row's own hint may be a safety sentence, and it must not vanish just when something waits.
                 hint: (
@@ -419,7 +418,7 @@ function AgentControlSection({
             setNotSaved(now => (now?.kinds.includes(kind) === true ? null : now));
           }}
         >
-          {waiting.kinds.includes(kind) && !saved[kind] ? (
+          {waitingKinds.includes(kind) && !saved[kind] ? (
             <div className="px-panel pb-3">
               <Button type="button" data-agent-control-keep-off={kind} disabled={busy} onClick={() => keepOff(kind)}>
                 Keep it off
@@ -447,19 +446,12 @@ function AgentControlSection({
             {replacedWaitingWords(replaced)}
           </p>
         ) : null}
-        {left !== null ? (
+        {left !== null && left.sentences.length > 0 ? (
           <p role="status" className="m-0 text-meta leading-base text-warn" data-agent-control-note="">
-            {left.held
-              ? left.sentences.length > 0
-                ? waitingChangeWords(left.sentences)
-                : HELD_CHANGE_SENTENCE
-              : savedBesideWaitingWords(left.sentences)}
-          </p>
-        ) : waiting.any ? (
-          <p role="status" className="m-0 text-meta leading-base text-warn" data-agent-control-waiting="">
-            {HELD_CHANGE_SENTENCE}
+            {left.held ? waitingChangeWords(left.sentences) : savedBesideWaitingWords(left.sentences)}
           </p>
         ) : null}
+        <WaitsForYourOk daemon={daemonOfClient(client)} file={LIMITS_FILE} onAnswered={moved} />
         {pending ? (
           <ChangeApplyPanel
             machineName={machineName}
@@ -658,6 +650,9 @@ function AgendaModeSection({
           </p>
         </Block>
       )}
+      <li className="px-panel py-3 empty:hidden">
+        <WaitsForYourOk daemon={daemonOfClient(client)} file={AGENDA_FILE} onAnswered={() => void read()} />
+      </li>
     </FleetGroup>
   );
 }
@@ -693,7 +688,6 @@ function ConversationsSection({ client }: { readonly client: LiveRuntimesClient 
         if (result === 'broken')
           return setNote({ tone: 'err', text: 'conversation.yaml has a problem; fix it in the Files panel first.' });
         setOn(next);
-        if (result === 'held') setNote({ tone: 'warn', text: HELD_CHANGE_SENTENCE });
       },
       (failure: unknown) => {
         setBusy(false);
@@ -722,6 +716,9 @@ function ConversationsSection({ client }: { readonly client: LiveRuntimesClient 
           </p>
         </Block>
       )}
+      <li className="px-panel py-3 empty:hidden">
+        <WaitsForYourOk daemon={daemonOfClient(client)} file={CONVERSATION_FILE} onAnswered={() => void read()} />
+      </li>
     </FleetGroup>
   );
 }

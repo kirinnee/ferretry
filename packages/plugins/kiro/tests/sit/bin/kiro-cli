@@ -11,6 +11,57 @@ if [[ ${1:-} == whoami ]]; then
   if signed_in_on_host; then echo "Logged in as synthetic@example.test"; exit 0; fi
   echo "Not logged in" >&2; exit 1
 fi
+# `kiro-cli login --use-device-flow` under a terminal, the screens of 3.11.1 (the marks, the colours and the redraws too), with made-up
+# values. A test speaks to it by files in <XDG_DATA_HOME>/stand-in, for its environment is the daemon's fixed list and nothing else:
+#   menu                 other menu lines          approve            the person confirmed the code
+#   approve-when-ended   the sign-in is written in the very moment Kiro is told to end
+# and reads there what it saw: env-names, pressed, picked.
+if [[ ${1:-} == login ]]; then
+  [[ ${2:-} == --use-device-flow && $# == 2 ]] || { echo "error: unexpected argument" >&2; exit 2; }
+  [[ -t 0 && -t 1 ]] || { echo "error: no terminal" >&2; exit 2; }
+  talk=$XDG_DATA_HOME/stand-in
+  mkdir -p "$talk" "$XDG_DATA_HOME/kiro-cli"
+  compgen -e | sort >"$talk/env-names"
+  sign_in() { : >"$XDG_DATA_HOME/kiro-cli/signed-in"; }
+  if [[ -f $talk/approve-when-ended ]]; then trap 'sign_in; exit 143' TERM HUP; fi
+  items=("Use with Builder ID" "Use with Google" "Use with GitHub" "Use with Your Organization")
+  if [[ -f $talk/menu ]]; then mapfile -t items <"$talk/menu"; fi
+  at=0
+  draw() {
+    local i
+    for i in "${!items[@]}"; do
+      if ((i == at)); then printf '\e[32m❯\e[0m \e[36m%s\e[0m\r\n' "${items[i]}"; else printf '  %s\r\n' "${items[i]}"; fi
+    done
+  }
+  stty -echo
+  printf '\e[?25l \e[1mSelect login method\e[0m\r\n'
+  draw
+  while IFS= read -rsn1 key; do
+    [[ -z $key ]] && break
+    read -rsn2 -t 1 rest || rest=""
+    printf '%s\n' "$rest" >>"$talk/pressed"
+    case $rest in "[B") at=$(((at + 1) % 4)) ;; "[A") at=$(((at + 3) % 4)) ;; esac
+    printf '\e[4A'
+    draw
+  done
+  printf '%s\n' "${items[at]}" >"$talk/picked"
+  printf '\e[4A\e[0J\e[32m✔\e[0m \e[1mSelect login method\e[0m · %s\r\n\r\n' "${items[at]}"
+  case $at in
+  0) printf 'Confirm the following code in the browser\r\nCode: \e[1mABCD-EFGH\e[0m\r\n\r\nOpen this URL: https://view.awsapps.com/start/#/device?user_code=ABCD-EFGH' ;;
+  1 | 2)
+    who=${items[at]#Use with }
+    printf 'To sign in with %s, visit:\r\n  https://app.kiro.dev/account/device?user_code=ABCD-EFGH&login_provider=%s\r\nAnd confirm the code: \e[1mABCD-EFGH\e[0m\r\n\r\n' "$who" "${who,,}"
+    ;;
+  *) printf ' Enter your work email or start URL'; sleep 600; exit 1 ;;
+  esac
+  while [[ ! -f $talk/approve ]]; do
+    printf '\r▰▱▱▱▱▱▱ Waiting for authorization...'
+    sleep 0.1
+  done
+  sign_in
+  printf '\r\nLogged in successfully\r\n'
+  exit 0
+fi
 [[ ${1:-} == chat ]] || { echo "error: unknown command" >&2; exit 2; }
 shift
 resume="" model="" effort="" trust_all=no trust_ws=no

@@ -131,6 +131,16 @@ export type MergeGrantsAnswer = z.infer<typeof MergeGrantsAnswerSchema>;
  */
 export const MAX_MERGE_CONSENT_REPOS = 50;
 
+/** A merge the person made by their own press on a card, told to the ferrets it concerns. */
+export interface MergedByPerson {
+  /** `owner/name`. */
+  readonly repo: string;
+  readonly number: number;
+  readonly headSha: string;
+  /** The ferret whose words held the card. */
+  readonly ferret?: string;
+}
+
 /** What the project page shows for one repository: the standing consent in force (null: a ferret asks each time). */
 export const MergeConsentRepoSchema = z.strictObject({
   repo: z.string().min(3).max(200),

@@ -30,9 +30,9 @@ agenda:seen.json	json	1	0	16f320c853bb853835f02703df91f6b41b8a186f044edc3ffd64e7
 asks:asks.sqlite	sqlite	1	39	f3f25a8419af4bd0f4be18c79f12085cbcad5bf24b3bcb2fbb35cd6d432db713	initial
 asks:asks.sqlite#ask_acts.answer_json	column	1	0	fd9baa8c6eaa1254fc250e2194241f33c82574bf22ad46c9b5cc87e7b7186b30	wider
 asks:asks.sqlite#ask_objects.answering	uncovered	0	0	-	an interface only (PendingAnswer): no schema on either side
-asks:asks.sqlite#ask_objects.body_json	column	1	0	444e3e285b0ce7a05aa724a61bdfee5a73daa09d4e699de07353d380b9041588	wider
+asks:asks.sqlite#ask_objects.body_json	column	1	0	c38b7bcc4affb9b126f0e2595ab5d905bad1e56b433eee0962fe28be5bec48c2	wider
 asks:asks.sqlite#ask_requests.request_json	column	1	0	f9961bf0dd1c8bb0cee57325e974a059a2303b16dd04d83b7864ebafed45c0b4	initial
-asks:asks.sqlite#ask_versions.content_json	column	1	0	cefa5536a08ed1db51f2ce9986aa74096630344183481abacb7f46f5b2056635	wider
+asks:asks.sqlite#ask_versions.content_json	column	1	0	35d049e325e90db19dcc885c922d8e7efa1bb6af53d77ba9479f128a19fcd4a7	wider
 asks:asks.sqlite#asks.answer_json	column	1	0	fd9baa8c6eaa1254fc250e2194241f33c82574bf22ad46c9b5cc87e7b7186b30	wider
 asks:asks.sqlite#asks.fields_json	column	1	0	1578e3d702ab84501093f066dc172b59ea468bd1c3214301394c673e29b31ff4	initial
 asks:asks.sqlite#asks.options_json	column	1	0	6fae93d1b891211698c7b87990e22c89a49b0c87d7bb0f426de87374f5026563	initial
@@ -145,6 +145,7 @@ kernel:fence-departed.json	json	1	0	b787ddedb8316498c0c18d7e7c340fc750b40c68f304
 kernel:held-makers.json	json	1	0	c2040344c06455adf4a34dfed476708b7f508a6f2475eff7cb8a8f8a0f55d99e	initial
 kernel:plugins-accepted.json	json	1	0	e552ce1fd64c5e85c3a11e5f28831ba03e3f6cf820de89e789d44f6327373b7a	initial
 kernel:receipts.db	sqlite	1	0	fcc08f2ae18c03f6eb9b169372c78d05cf0322bc442c6eaf16eb6f229c7d4e2e	initial
+kiro:sign-in-pressed.json	json	1	0	aad59a488ec3f10ad2943a94fa9b8ca22a3776cf1f976aa1b5e646b3464d3a6f	initial
 launch-ledger:launches.sqlite	sqlite	0	4	52d2766922ba18a61bf702f0e251434b1b9447441113954214ec9d3d941857b6	initial
 lessons:digests/*.json	json	1	0	ab731968378014a0a72551788ad600fe92ba2ea8ec70fe66077fbbbe500e9e34	initial
 lessons:dismissed.json	json	1	0	f1cf21e2836bda21176b311936eed2efa9a26c45fc7cc41324a5c2d4206e528c	initial

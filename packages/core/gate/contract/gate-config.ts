@@ -47,7 +47,11 @@ export const SecuritySettingsSchema = z.strictObject({
 });
 export type SecuritySettings = z.infer<typeof SecuritySettingsSchema>;
 
-export const STEP_UP_DEFAULT_WINDOW_MINUTES = 15 as const;
+/**
+ * One minute (owner order 2026-12-28, point 170): after a passkey on a device, nothing else asks for one on that device for this
+ * long. A machine whose gate.yaml names the number keeps it; one whose file does not hold it reads this.
+ */
+export const STEP_UP_DEFAULT_WINDOW_MINUTES = 1 as const;
 
 export const DEFAULT_SECURITY_SETTINGS: SecuritySettings = Object.freeze({
   unlockOnOpen: true,

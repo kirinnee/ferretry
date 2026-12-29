@@ -8,6 +8,7 @@ import {
   Badge,
   type BuildStanding,
   Button,
+  daemonOfClient,
   SettingGroup,
   SettingRow,
   SettingSwitch,
@@ -18,7 +19,7 @@ import {
   useUpdateDoor,
   viewerTime,
 } from '@ferretry/app';
-import { Loading } from '@ferretry/app/ui';
+import { Loading, WaitsForYourOk } from '@ferretry/app/ui';
 import type { AppComponent, PluginClient, SettingsProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useState } from 'react';
 import {
@@ -87,7 +88,7 @@ export const createSettings = (client: PluginClient): AppComponent<SettingsProps
         );
         if ('held' in answer) {
           setView(DaemonUpdateViewSchema.parse(answer.view));
-          setNote(`Waiting for your confirmation: ${answer.held.join('; ')}.`);
+          // What waits is decided in the Requests window: the line under the page opens it; nothing is said as done.
         } else setView(DaemonUpdateViewSchema.parse(answer));
       } catch (cause) {
         setNote(cause instanceof Error ? cause.message : 'The setting could not be changed.');
@@ -96,17 +97,20 @@ export const createSettings = (client: PluginClient): AppComponent<SettingsProps
 
     if (view === null) return <UpdatesWaiting door={door} readError={readError} />;
     return (
-      <UpdatesView
-        view={view}
-        appVersion={appVersion}
-        standing={standing}
-        door={door}
-        note={note}
-        readError={readError}
-        copies={view.previewBehind === undefined ? null : <OlderCopies client={client} />}
-        onStart={(target, when) => void start(target, when)}
-        onAutoInstall={next => void setAutoInstall(next)}
-      />
+      <>
+        <UpdatesView
+          view={view}
+          appVersion={appVersion}
+          standing={standing}
+          door={door}
+          note={note}
+          readError={readError}
+          copies={view.previewBehind === undefined ? null : <OlderCopies client={client} />}
+          onStart={(target, when) => void start(target, when)}
+          onAutoInstall={next => void setAutoInstall(next)}
+        />
+        <WaitsForYourOk daemon={daemonOfClient(client)} file="updates.yaml" />
+      </>
     );
   };
 

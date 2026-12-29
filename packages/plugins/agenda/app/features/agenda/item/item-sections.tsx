@@ -29,6 +29,7 @@ import {
 import { longEntryOf } from '../../../lib/carry-words.ts';
 import { currentRound, itemDraftKey, type ItemPageView } from '../../../lib/item-page.ts';
 import { Button, WorkProse } from '../../../shell.ts';
+import { useMergeCardsHere } from '../merge-cards-here.tsx';
 import { FromBefore, Options, useTellReply } from '../ask-form.tsx';
 
 interface SectionsProps {
@@ -139,6 +140,7 @@ function SectionsBody({
   onReply,
 }: SectionsProps & { readonly slot: string }) {
   const open = read.state === 'open' && read.answering !== true;
+  const cards = useMergeCardsHere();
   const fields: readonly FormField[] = read.action.type === 'form' ? read.action.fields : [];
   const [raw, write] = useKept<string>(owner, slot, { persist: true });
   const entry = longEntryOf(raw);
@@ -346,7 +348,7 @@ function SectionsBody({
               {section.title}
             </h3>
             {section.body === '' ? null : (
-              <WorkProse docKey={`agenda:${read.id}:section:${section.id}`} text={section.body} />
+              <WorkProse docKey={`agenda:${read.id}:section:${section.id}`} text={section.body} {...cards} />
             )}
             {open && lostText !== undefined ? (
               // The words were typed for a question that is not this one: name the old title, or (same title, other body) the earlier wording.

@@ -70,6 +70,8 @@ import {
   type TaskId,
   type TaskResponse,
   type TaskStartResponse,
+  type TaskStartState,
+  TaskStartStateSchema,
   readTask,
   readWorkSpec,
   type WorkSpecResponse,
@@ -151,7 +153,9 @@ export interface BoardPort {
     id: TaskId,
     request: TaskActionRequestInput,
   ): Promise<BoardResult<TaskResponse, BoardWriteError>>;
-  /** Starts a NEW ferret on the task, as the owner (`POST /v1/board/cards/:cardId/start`). */
+  /** Who has the task now, or what a start on it would meet. THROWS when the daemon does not say. */
+  startState(daemon: DaemonConnection, id: TaskId): Promise<TaskStartState>;
+  /** Starts a NEW ferret on the task, as the owner. The caller's `key` names one press: the same one again is the same start. */
   start(daemon: DaemonConnection, id: TaskId, key?: string): Promise<BoardResult<TaskStartResponse, BoardWriteError>>;
   /** Where a Work task's spec yes stands NOW, as the daemon decides it; `null` when it cannot say. */
   specState(daemon: DaemonConnection, id: TaskId): Promise<WorkSpecState | null>;
@@ -462,6 +466,13 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
       'the daemon answered with a task this app cannot read',
     );
   },
+  startState: async (_daemon, id) =>
+    readable(
+      TaskStartStateSchema.safeParse(
+        await read<unknown>(client, 'GET /v1/board/tasks/:taskId/start', { params: { taskId: id } }, false),
+      ),
+      'who has this task in a shape',
+    ),
   start: async (_daemon, id, key = crypto.randomUUID()) =>
     await write(
       client,

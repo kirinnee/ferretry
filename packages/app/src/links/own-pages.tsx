@@ -83,6 +83,9 @@ export function LinkPlaceProvider({
   return <Place.Provider value={place}>{children}</Place.Provider>;
 }
 
+/** Whose words this stands in, for a part that needs to know; `null` where nobody says. */
+export const useLinkPlace = (): LinkPlace | null => useContext(Place);
+
 const Stay = createContext(false);
 
 /**

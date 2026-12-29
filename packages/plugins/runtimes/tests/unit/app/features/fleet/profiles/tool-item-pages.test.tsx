@@ -4,6 +4,8 @@
  * case is the fault this suite exists for (Save answered "nothing was changed"). NO REAL CREDENTIAL APPEARS HERE.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { publishHeldFiles, requestOpens } from '@ferretry/app';
+import { interact, noteClientDaemon } from '@ferretry/app/testing';
 import { ConfigFileEditor } from '../../../../../../app/features/fleet/profiles/config-file-editor.tsx';
 import { ProfilesTab } from '../../../../../../app/features/fleet/profiles/profiles-tab.tsx';
 import type { RuntimesClient } from '../../../../../../app/lib/client.ts';
@@ -110,6 +112,7 @@ afterEach(async () => {
 });
 
 const open = async (machine: Machine, files: Files, editable = true): Promise<HTMLElement> => {
+  noteClientDaemon(files.client, 'items-machine');
   mounted = await mountSettled(
     <ProfilesTab
       {...tabProps(machine, {
@@ -262,8 +265,23 @@ describe('a tool’s own settings and hooks are saved in their own file', () => 
     await click(root, '[data-component-write]');
     await click(document, '[data-config-submit]');
     await click(document, '[data-config-cancel]');
-    expect(text(root, '[data-components-saved]')).toBe('Saved. It waits for your confirmation before it is in effect.');
+    expect(text(root, '[data-components-saved]')).toBe('Saved, but not in effect yet.');
     expect(root.querySelector('[data-components-page="list"]')).not.toBeNull();
+    // The new item is on no list yet, so the line names its file; Decide opens its Request.
+    await interact(() =>
+      publishHeldFiles(
+        'items-machine',
+        new Map([
+          ['codex/hooks/my-hooks.yaml', 'A3'],
+          ['codex/settings/other.yaml', 'A4'],
+        ]),
+      ),
+    );
+    expect(root.querySelectorAll('[data-held-decide]')).toHaveLength(1);
+    expect(text(root, '[data-held-decide]')).toBe('Waiting for your OK: codex/hooks/my-hooks.yamlDecide');
+    await click(root, '[data-held-decide-button]');
+    expect(requestOpens.take('items-machine')).toBe('A3');
+    await interact(() => publishHeldFiles('items-machine', undefined));
   });
 
   it('Edit opens the item’s own file with what it says now, and saves it against that version', async () => {
@@ -334,7 +352,7 @@ describe('a tool’s own settings and hooks are saved in their own file', () => 
     expect(sent(files, DELETE)).toEqual([]);
   });
 
-  it('a delete that is held says that the item stays in effect until it is confirmed', async () => {
+  it('a delete that is held says that the item stays in effect until it is allowed', async () => {
     const path = 'claude-code/hooks/guard.yaml';
     const machine = scriptedMachine({ catalog: withHooks(guard()) });
     const files = withFiles(machine, {
@@ -346,9 +364,7 @@ describe('a tool’s own settings and hooks are saved in their own file', () => 
     await click(root, '[data-component-row="hooks/guard"]');
     await click(root, '[data-component-delete]');
     await click(root, '[data-component-delete-confirm]');
-    expect(text(root, '[data-components-saved]')).toBe(
-      'The delete waits for your confirmation. Until then the item stays in effect.',
-    );
+    expect(text(root, '[data-components-saved]')).toBe('Not deleted yet: the item stays in effect until you allow it.');
   });
 
   it('an item a profile names is not deleted: the page names the profile to open', async () => {

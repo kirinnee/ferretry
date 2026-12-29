@@ -1,11 +1,12 @@
 /**
  * Edit as YAML over the kernel's config routes (D2 #3): a profile's file is read, saved against the etag it was read
- * at, a file that moved since is never overwritten, a loosening waits for the owner's Confirm, and a refusal shows its
+ * at, a file that moved since is never overwritten, a loosening draws one line and Decide (the window's Allow is the only yes), and a refusal shows its
  * located issues. NO REAL CREDENTIAL APPEARS HERE.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { useState } from 'react';
-import { interact, WithViewPlace } from '@ferretry/app/testing';
+import { publishHeldFiles, requestOpens } from '@ferretry/app';
+import { interact, noteClientDaemon, WithViewPlace } from '@ferretry/app/testing';
 import { openOrder } from './order-fold.ts';
 import type { ReactNode } from 'react';
 import {
@@ -41,6 +42,10 @@ interface Script {
   put?: unknown;
   confirm?: unknown;
   read?: unknown;
+  /** What the SECOND and later reads answer (the machine after somebody wrote the file). */
+  readLater?: unknown;
+  /** The second and later reads wait for this before they answer: a slow machine. */
+  holdLaterReads?: Promise<void>;
 }
 
 /** The kernel's three config routes, answered from `script`, with every call recorded. */
@@ -54,19 +59,23 @@ const configClient = (script: Script, calls: Call[], base?: RuntimesClient): Run
       return await base.call<Answer>(route, init);
     }
     calls.push({ route, query: init?.query, body: init?.body, params: undefined });
+    const later = route === GET && calls.filter(call => call.route === GET).length > 1;
+    if (later && script.holdLaterReads !== undefined) await script.holdLaterReads;
     const answer =
-      route === GET
-        ? (script.read ?? {
-            path: PATH,
-            absolutePath: `/home/fy/config/${PATH}`,
-            exists: true,
-            text: TEXT,
-            etag: 'e1',
-            issues: [],
-          })
-        : route === PUT
-          ? (script.put ?? { path: PATH, etag: 'e2', outcome: 'applied' })
-          : (script.confirm ?? { path: PATH, confirmed: true });
+      later && script.readLater !== undefined
+        ? script.readLater
+        : route === GET
+          ? (script.read ?? {
+              path: PATH,
+              absolutePath: `/home/fy/config/${PATH}`,
+              exists: true,
+              text: TEXT,
+              etag: 'e1',
+              issues: [],
+            })
+          : route === PUT
+            ? (script.put ?? { path: PATH, etag: 'e2', outcome: 'applied' })
+            : (script.confirm ?? { path: PATH, confirmed: true });
     if (answer instanceof Error) throw answer;
     return answer as Answer;
   },
@@ -81,9 +90,11 @@ afterEach(async () => {
 const editor = async (script: Script = {}) => {
   const calls: Call[] = [];
   const events = { closed: 0, changed: 0 };
+  const client = configClient(script, calls);
+  noteClientDaemon(client, 'rt-m');
   mounted = await mountSettled(
     <ConfigFileEditor
-      client={configClient(script, calls)}
+      client={client}
       path={PATH}
       onClose={() => (events.closed += 1)}
       onChanged={() => (events.changed += 1)}
@@ -130,53 +141,127 @@ describe('Edit as YAML over the kernel’s /v1/config/file', () => {
     expect(calls.filter(call => call.route === GET)).toHaveLength(2);
   });
 
-  it('says a held loosening is saved but waits for the owner, and confirms exactly the reviewed etag', async () => {
-    const { calls, events, root } = await editor({
-      put: {
-        path: PATH,
-        etag: 'e2',
-        outcome: 'pending',
-        pending: { path: PATH, etag: 'e2', changes: ['adds a skill'] },
-      },
-    });
+  const held = {
+    put: {
+      path: PATH,
+      etag: 'e2',
+      outcome: 'pending',
+      pending: { path: PATH, etag: 'e2', changes: ['adds a skill'] },
+    },
+  };
+
+  it('says a held loosening waits for the owner with one line and Decide, which opens the window; the sheet never confirms', async () => {
+    const { calls, events, root } = await editor(held);
     await click(root, '[data-config-submit]');
-    expect(text(root, '[data-config-save="pending"]')).toContain('waiting for your confirmation: adds a skill');
-    await click(root, `[data-config-confirm="${PATH}"]`);
-    expect(sent(calls, CONFIRM)).toEqual({ path: PATH, etag: 'e2' });
+    await interact(() => publishHeldFiles('rt-m', new Map([[PATH, 'A3']])));
+    expect(text(root, '[data-held-decide]')).toContain('Waiting for your OK');
+    expect(root.querySelector(`[data-config-confirm="${PATH}"]`)).toBeNull();
+    await click(root, '[data-held-decide-button]');
+    expect(requestOpens.take('rt-m')).toBe('A3');
+    expect(sent(calls, CONFIRM)).toBeUndefined();
+    // The window's Allow: the machine lists the file no more and the sheet reads what is in effect: its own text.
+    await interact(() => publishHeldFiles('rt-m', new Map()));
+    await settle();
     expect(text(root, '[data-config-save="applied"]')).toBe('In effect');
+    expect(root.querySelector('[data-held-decide]')).toBeNull();
     expect(events.changed).toBe(2);
   });
 
-  it('says why a confirm did not take when the held edit is no longer the one waiting', async () => {
-    const { root } = await editor({
-      put: {
-        path: PATH,
-        etag: 'e2',
-        outcome: 'pending',
-        pending: { path: PATH, etag: 'e2', changes: ['adds a skill'] },
-      },
-      confirm: { path: PATH, confirmed: false },
-    });
+  it('does not say In effect when the held edit was refused: the file is read again and the draft is what was in effect', async () => {
+    const { events, root } = await editor(held);
+    await type(root, '[data-config-editor-text]', `${TEXT}  - mcp/notes\n`);
     await click(root, '[data-config-submit]');
-    await click(root, `[data-config-confirm="${PATH}"]`);
-    expect(text(root, '[data-config-confirm-failed]')).toContain('no longer the one waiting');
+    await interact(() => publishHeldFiles('rt-m', new Map([[PATH, 'A3']])));
+    await interact(() => publishHeldFiles('rt-m', new Map()));
+    await settle();
     expect(root.querySelector('[data-config-save="applied"]')).toBeNull();
+    expect((root.querySelector('[data-config-editor-text]') as HTMLTextAreaElement).value).toBe(TEXT);
+    // Nothing was applied, so the page is not told it was.
+    expect(events.changed).toBe(1);
   });
 
-  it('says why a confirm did not take, in the machine’s words, when the confirm call is refused', async () => {
+  it('keeps the words typed after the save when the answer comes, and says the file changed', async () => {
+    const { events, root } = await editor(held);
+    await click(root, '[data-config-submit]');
+    await interact(() => publishHeldFiles('rt-m', new Map([[PATH, 'A3']])));
+    await type(root, '[data-config-editor-text]', `${TEXT}  - mine\n`);
+    await interact(() => publishHeldFiles('rt-m', new Map()));
+    await settle();
+    expect((root.querySelector('[data-config-editor-text]') as HTMLTextAreaElement).value).toBe(`${TEXT}  - mine\n`);
+    expect(text(root, '[data-config-save="kept"]')).toBe('The file changed; yours is still here.');
+    expect(root.querySelector('[data-config-save="applied"]')).toBeNull();
+    expect(events.changed).toBe(1);
+  });
+
+  it('keeps words typed in a sheet opened again while the file waits, when the answer comes', async () => {
+    const { root } = await editor(held);
+    await interact(() => publishHeldFiles('rt-m', new Map([[PATH, 'A3']])));
+    await type(root, '[data-config-editor-text]', `${TEXT}  - typed\n`);
+    await interact(() => publishHeldFiles('rt-m', new Map()));
+    await settle();
+    expect((root.querySelector('[data-config-editor-text]') as HTMLTextAreaElement).value).toBe(`${TEXT}  - typed\n`);
+    expect(text(root, '[data-config-save="kept"]')).toBe('The file changed; yours is still here.');
+  });
+
+  it('keeps what is typed while the machine is still answering the read that follows an answer', async () => {
+    let release: () => void = () => undefined;
+    const holdLaterReads = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const { root } = await editor({ ...held, holdLaterReads });
+    await interact(() => publishHeldFiles('rt-m', new Map([[PATH, 'A3']])));
+    await interact(() => publishHeldFiles('rt-m', new Map()));
+    await type(root, '[data-config-editor-text]', `${TEXT}  - while reading\n`);
+    release();
+    await settle();
+    expect((root.querySelector('[data-config-editor-text]') as HTMLTextAreaElement).value).toBe(
+      `${TEXT}  - while reading\n`,
+    );
+    expect(text(root, '[data-config-save="kept"]')).toBe('The file changed; yours is still here.');
+  });
+
+  it('keeps the old etag when a third hand changed the file too, so the next Save says it moved', async () => {
+    const other = {
+      path: PATH,
+      absolutePath: `/home/fy/config/${PATH}`,
+      exists: true,
+      text: '# somebody else\nlayers: []\n',
+      etag: 'e7',
+      issues: [],
+    };
+    const { calls, root } = await editor({ ...held, readLater: other });
+    await click(root, '[data-config-submit]');
+    await interact(() => publishHeldFiles('rt-m', new Map([[PATH, 'A3']])));
+    await type(root, '[data-config-editor-text]', `${TEXT}  - mine\n`);
+    await interact(() => publishHeldFiles('rt-m', new Map()));
+    await settle();
+    await click(root, '[data-config-submit]');
+    expect(sent(calls, PUT)).toMatchObject({ etag: 'e2' });
+  });
+
+  it('keeps the line while the file still waits: a typed letter or a sheet opened again does not hide it', async () => {
+    const { root } = await editor(held);
+    await interact(() => publishHeldFiles('rt-m', new Map([[PATH, 'A3']])));
+    expect(text(root, '[data-held-decide]')).toContain('Waiting for your OK');
+    await type(root, '[data-config-editor-text]', `${TEXT}x`);
+    expect(text(root, '[data-held-decide]')).toContain('Waiting for your OK');
+    await interact(() => publishHeldFiles('rt-m', new Map()));
+  });
+
+  it('a change the machine will not put into effect here has no Decide, only its own words', async () => {
     const { root } = await editor({
       put: {
         path: PATH,
         etag: 'e2',
         outcome: 'pending',
-        pending: { path: PATH, etag: 'e2', changes: ['adds a skill'] },
+        pending: { path: PATH, etag: 'e2', changes: ['adds a skill (you cannot allow it here)'] },
       },
-      confirm: refusal(403, 'forbidden', 'this device may not confirm a held edit'),
     });
     await click(root, '[data-config-submit]');
-    await click(root, `[data-config-confirm="${PATH}"]`);
-    expect(text(root, '[data-config-confirm-failed]')).toContain('this device may not confirm a held edit');
-    expect(root.querySelector('[data-config-save="applied"]')).toBeNull();
+    await interact(() => publishHeldFiles('rt-m', new Map([[PATH, 'A3']])));
+    expect(text(root, '[data-config-save="pending"]')).toContain('you cannot allow it here');
+    expect(root.querySelector('[data-held-decide]')).toBeNull();
+    await interact(() => publishHeldFiles('rt-m', new Map()));
   });
 
   it('shows a refused file’s located issues and its sentence, and nothing is in effect', async () => {

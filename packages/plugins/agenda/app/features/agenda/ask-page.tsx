@@ -72,7 +72,7 @@ import {
 import { pacificMoment } from '../../lib/ask-time.ts';
 import { openNumberFacts } from '../../lib/number-facts.ts';
 import { answerEnd, answerTone, askReference, saysHeavy, topicReference } from '@ferretry/core-asks/contract/v2';
-import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
+import { isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { backAt } from '../../lib/later-times.ts';
 import { yesWords } from '../../lib/yes-end.ts';
 import { laterUntil, useSortPreferences } from '../../lib/sort-preferences.ts';
@@ -98,6 +98,7 @@ import {
   daemonFerretScope,
   AddressesStay,
   ItemNumber,
+  openRequest,
   PageStripPlace,
   PanelSlot,
   LinkPlaceProvider,
@@ -108,6 +109,8 @@ import {
   useReferenceProofs,
   useOpenBeside,
   requestSidePanel,
+  STOOD_STILL,
+  useLiveAfter,
   composeAttachmentReferences,
   useAttachmentReferences,
   useReferenceSurface,
@@ -132,6 +135,15 @@ import { usePlanAsk } from '../../hooks/use-plan-ask.ts';
 import { useItemActs } from '../../hooks/use-item-acts.ts';
 import { actsWait, itemActTab } from '../../lib/item-acts.ts';
 import { bottomAct } from './item/item-acts.tsx';
+import {
+  type AnsweredHere,
+  answeredHere,
+  itemRequestsOf,
+  NOTHING_HERE,
+  pressedHere,
+  readWithRequest,
+} from '../../lib/item-requests.ts';
+import { ReadWithIt, RequestOnItem, useReadWhenOver } from './item/item-requests.tsx';
 import { isPlanCopy, PLAN_YES } from '../../lib/plan-ask.ts';
 import { AskHead } from './ask-head.tsx';
 import { AnswersBelow } from './answers-below.tsx';
@@ -146,6 +158,9 @@ import { ItemOverview } from './item/item-overview.tsx';
 import { NOW_TAB, TODO_TAB } from './item/item-parts.tsx';
 import { ItemRound, ItemRoundAsk } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
+import { MergeCardsHere } from './merge-cards-here.tsx';
+import { yesSays } from '../../lib/yes-says.ts';
+import { mergeWordsBeside, useMergeQuestion } from './merge-question.tsx';
 import { answeredByLead, answeredLead } from './answered-by.ts';
 import { YourAnswer } from './your-answer.tsx';
 import { PlanNewer, PlanUnseen } from './plan-newer.tsx';
@@ -280,7 +295,6 @@ export function AskPage({
   const overOwnChat = useOverlayOwnChat();
   // The Enter that opened this item, or answered the one before it, sends nothing here.
   const pauseEnter = useEnterPause(id, true);
-  const { navigate } = useRouter();
   const names = useSyncExternalStore(runtime.names.subscribe, runtime.names.getSnapshot, runtime.names.getSnapshot);
   useEffect(() => {
     void runtime.names.read(runtime.client);
@@ -335,6 +349,8 @@ export function AskPage({
   const shown = read.kind === 'ready' ? read.ask : undefined;
   useSeenPage(runtime, shown);
   const subject = shown ?? row;
+  /** A waiting `gh pr merge`: Merge is pressed on its card, and a Yes beside it would be asked twice. */
+  const mergeQuestion = useMergeQuestion(daemon, shown, subject?.state === 'open');
   // An item the program closed for a new one (a watch whose command changed) offers a press to the new item.
   const successor = useSuccessor(runtime, subject);
   // THE ONE CARD: when the ask's own card stands on this page (Vault's host holds the ask on screen), its words are the title and
@@ -603,6 +619,21 @@ export function AskPage({
           },
           each => itemTab !== '' && itemActTab(round.round, each) === itemTab,
         );
+  /** The Requests it shows. One alone: its card stands under "Now" and its own buttons at the bottom, only while that tab is open: what is pressed was in front of him. */
+  const requests = itemRequestsOf(round.kind === 'ready' ? round.round : undefined, acts);
+  useReadWhenOver(daemon, requests.each, readAgain);
+  const [requestPlace, setRequestPlace] = useState<HTMLElement | null>(null);
+  const [requestStands, setRequestStands] = useState(false);
+  const onNow = itemTab === '' || itemTab === NOW_TAB;
+  /** A Request was answered on this very item, so its words were in front of him: when nothing waits here any more, the item is read as well (one press, not two). */
+  const [pressedOn, setPressedOn] = useState<AnsweredHere>(NOTHING_HERE);
+  const requestPressed = (request: string): void => {
+    if (round.kind === 'ready') setPressedOn(before => pressedHere(before, round.round.etag, request));
+  };
+  const requestAnswered = (request: string, only?: 'yes'): void =>
+    setPressedOn(before => answeredHere(before, request, only));
+  /** The last Request is over: Got it comes to the place where its buttons were, and takes no press of the same double tap. */
+  const gotItLive = useLiveAfter(requests.waits ? undefined : id, STOOD_STILL.ms);
   /** The place the pages of a design offer for the answers at their foot; `null` while they offer none. */
   const [footPlace, setFootPlace] = useState<HTMLElement | null>(null);
   /** The card over a spec that holds the note to read before the yes, and whether it is in sight. */
@@ -899,7 +930,8 @@ export function AskPage({
   /** An ask that is answered in words has one answer, and the composer's own Send is it. */
   const inWords = answers.length === 1 && answers[0]?.needsText === true ? answers[0] : undefined;
   const recommended = recommendedOf(
-    shown?.recommendation,
+    // Our own "Check the pull request first." is what the card is for.
+    mergeQuestion.holdsYes ? undefined : shown?.recommendation,
     answers.map(answer => answer.label),
   );
   const right = { raiser: subject.raiser, raiseKey: shown?.raiseKey };
@@ -929,13 +961,39 @@ export function AskPage({
   /** Only an item a FERRET raised for itself draws illustrations in its own tabs; the program's ("Approve the spec") shows a code block as code. */
   const ferretsOwn = shown !== undefined && ownTabsDraw(shown, readyRound?.request);
   const confirmTyped = confirming.etag === readyRound?.etag ? confirming.typed : '';
-  /** A held configuration change is opened, never answered here: one button, to its card in Settings › Files. */
+  /** A held configuration change is opened, never answered here: one button, which opens its Request over the page. */
   const heldChange =
     open && subject !== undefined && isHeldChange({ raiser: subject.raiser, raiseKey: shown?.raiseKey });
   // A "Got it" is no answer to something that waits for a yes: while one does, the item has no button of its own. Nor has a question that rests.
-  const actFirst = readyRound?.rests === true || (readyRound?.action.type === 'got-it' && actsWait(acts));
+  const actFirst =
+    readyRound?.rests === true || (readyRound?.action.type === 'got-it' && (actsWait(acts) || requests.waits));
+  const requestFoot =
+    requests.bottom === undefined ? null : (
+      <div className="fy-dock-request" data-dock-request="">
+        <div ref={setRequestPlace} />
+        {requestStands && !onNow ? (
+          <Button data-request-back="" onClick={() => goTo(NOW_TAB)} type="button" variant="primary">
+            See the request
+          </Button>
+        ) : null}
+      </div>
+    );
+  const readHere =
+    open &&
+    readWithRequest(pressedOn, readyRound, requests) &&
+    readyRound?.action.type === 'got-it' &&
+    itemPage?.type === 'got-it' &&
+    !actFirst;
+  const readWithIt = (): void => {
+    setPressedOn(NOTHING_HERE);
+    // Words or files wait in the box: he is not done with the item, so its Got it stays his own press.
+    if (readyRound !== undefined && words() === '' && heldBack() === undefined)
+      void choose(readyRound, { type: 'got-it' });
+  };
+  // The card below shows the pull request, so beside it stands who asks and how far a yes goes; Git accounts' own words stay whole under Details.
+  const besideCard = mergeQuestion.tells ? mergeWordsBeside(subject.title, shown?.why, mergeQuestion.stand) : undefined;
   const choices: readonly AskChoice[] = heldChange
-    ? [{ key: 'open-held', label: OPEN_HELD_LABEL, onPress: () => navigate(heldChangeHref(daemon)) }]
+    ? [{ key: 'open-held', label: OPEN_HELD_LABEL, onPress: () => openRequest({ daemon, ask: subject.id }) }]
     : readyRound !== undefined && open
       ? itemAnswers || actFirst
         ? []
@@ -948,19 +1006,25 @@ export function AskPage({
             } else if (reply.type !== 'later') void choose(readyRound, reply);
             else void choose(readyRound, { type: 'later', until: usualLater(new Date()).toISOString() });
           }).map(choice =>
-            planOn?.canApprove === false && choice.key === PLAN_YES ? { ...choice, held: true } : choice,
+            (planOn?.canApprove === false && choice.key === PLAN_YES) || (requests.each.length > 0 && !gotItLive)
+              ? { ...choice, held: true }
+              : choice,
           )
       : inWords !== undefined && !ownBox
         ? []
-        : answers.map(answer => ({
-            key: answer.key,
-            label: answer.label,
-            detail: details.get(answer.label),
-            recommended: answer.label === recommended.label,
-            tone: answerTone(right, answer.label),
-            half: lasting && details.get(answer.label) === undefined,
-            onPress: () => press(answer),
-          }));
+        : answers
+            .filter(answer => !mergeQuestion.holdsYes || answer.label !== 'Yes')
+            .map(answer => ({
+              key: answer.key,
+              label: yesSays(shown ?? {}, answer.label, besideCard?.yes),
+              detail: details.get(answer.label),
+              recommended: answer.label === recommended.label,
+              // Merge on the card is the main button; No beside it is never the bright one.
+              tone: mergeQuestion.holdsYes ? 'calm' : answerTone(right, answer.label),
+              held: mergeQuestion.yesWaits && answer.label === 'Yes',
+              half: lasting && details.get(answer.label) === undefined,
+              onPress: () => press(answer),
+            }));
   const need = shown === undefined ? undefined : needOf(shown);
   const contextFirst = open && owned && shown !== undefined && contextStandsFirst(shown);
   const background =
@@ -974,9 +1038,10 @@ export function AskPage({
     ? 'Secure entry'
     : plainTitle(cardHere && cardTitle !== undefined ? cardTitle : subject.title);
   // A line over the tabs that only says the title again is not drawn: the title is then shown whole.
+  // "My idea" always stands: nothing else says that nobody asked for it.
   // Where the words are not the owner's wish (a program's item, a Request), the line never says so.
   const lines = itemPage?.overview
-    .filter(line => !repeats(line.text, [title]))
+    .filter(line => line.label === 'My idea' || !repeats(line.text, [title]))
     .map(line => (notWanted && line.label === 'You wanted' ? { ...line, label: 'About' } : line));
   const askWords = owned || closedEntry ? undefined : need;
   /**
@@ -993,7 +1058,8 @@ export function AskPage({
     readyRound !== undefined
       ? { ...roundWords(readyRound, askWords), asks }
       : {
-          about: cardHere || closedEntry ? undefined : shown?.why,
+          // The merge card says all of it, read from GitHub now: the ferret's name stands in the title.
+          about: cardHere || closedEntry || mergeQuestion.holdsYes ? undefined : (besideCard?.line ?? shown?.why),
           need: askWords,
           where: where[0]?.body,
           background,
@@ -1513,7 +1579,7 @@ export function AskPage({
               }
         }
         note={asWords ? undefined : note}
-        owned={card}
+        owned={card ?? mergeQuestion.card}
         pressed={phase.kind === 'sending' ? pressed : null}
         whyLabel={readyRound === undefined && recommended.label === undefined ? 'My pick:' : 'Why:'}
         why={readyRound?.action.type === 'choice' ? readyRound.action.why : recommended.why}
@@ -1522,7 +1588,11 @@ export function AskPage({
           <>
             {once.need === undefined || itemAnswers || cardHere ? null : (
               <div className="fy-ask-need__words">
-                <WorkProse docKey={`agenda:${id}:need`} text={once.need} />
+                <WorkProse
+                  docKey={`agenda:${id}:need`}
+                  text={once.need}
+                  {...(ferretsOwn ? { mergeCards: true } : {})}
+                />
               </div>
             )}
             {/* What the program wrote about what it asks stands right after the need's words, before any form and before every button. */}
@@ -1535,6 +1605,12 @@ export function AskPage({
                     ? {}
                     : { postProcessing: descriptionTextTarget(shown.type) })}
                 />
+                {besideCard === undefined ? null : (
+                  <details className="fy-ask-need__more" data-ask-merge-details="">
+                    <summary>Details</summary>
+                    <WorkProse docKey={`agenda:${id}:details`} text={besideCard.details} />
+                  </details>
+                )}
               </div>
             ) : null}
             {program &&
@@ -1716,6 +1792,7 @@ export function AskPage({
       inert={fresh}
       onKeyDown={onKeyDown}
     >
+      <ReadWithIt read={readWithIt} when={readHere} />
       {/* Flat, from edge to edge, and the same in Sort quickly. */}
       <article className="fy-ask-sheet" data-lasting={lasting ? '' : undefined}>
         <AskHead
@@ -1758,225 +1835,243 @@ export function AskPage({
         </div>
         <AskReferences ferret={subject.from} runtime={runtime}>
           {/* What a person says yes to names every link by its address: a title is written by whoever opened the page behind it. */}
-          <AddressesStay when={shown !== undefined && !ferretsOwn}>
-            <div className="fy-ask-parts" inert={still}>
-              {lines === undefined ? null : <ItemOverview id={id} lines={lines} />}
-              {planOn?.newer === undefined ? null : (
-                <PlanNewer newer={planOn.newer} onOpen={deck === undefined ? onItem : undefined} plan={planOn.plan} />
-              )}
-              {open && planOn?.unseen === true && planOn.newer === undefined ? <PlanUnseen plan={planOn.plan} /> : null}
-              {/* Asked for in "…" on top, and shown right under it: nothing stands below the answer, and its arrival moves nothing. */}
-              {subject.type === 'topic' || subject.type === 'agenda' ? (
-                <WhatChanged
-                  door={{ wanted: changesOpen, onKnown: setHasChanges, onClose: closeChanges }}
-                  id={subject.id}
-                  key={`${subject.type}:${subject.id}`}
-                  kind={subject.type}
-                  runtime={runtime}
-                  version={shown === undefined ? '' : String(shown.version)}
-                />
-              ) : null}
-              {deck === undefined ? <PressedBefore /> : null}
-              {open ? null : (
-                <UnsentWords
-                  daemon={daemon}
-                  hidden={
-                    owned ||
-                    subject.type === 'input' ||
-                    phase.kind === 'sending' ||
-                    phase.kind === 'sent' ||
-                    // An agenda is shown only once its round is read as closed too (a closed ask over a still-open round is a moment, not an end).
-                    (agenda && (readyRound === undefined || readyRound.state === 'open'))
-                  }
-                  id={id}
-                  owner={runtime.store}
-                  round={readyRound}
-                  closedHere={sawItOpen.current}
-                  typing={typedWords || text.trim() !== ''}
-                />
-              )}
-              {yours ? (
-                <YourAnswer
-                  ask={yoursPlain ? shown : undefined}
-                  closeReason={shown?.closeReason}
-                  facts={program ? once.about : undefined}
-                  lead={readyRound === undefined ? answeredByLead(shown, names) : answeredLead(readyRound, names)}
-                  question={once.need ?? (asks ? title : undefined)}
-                  round={yoursRound ? readyRound : undefined}
-                />
-              ) : null}
-              {read.kind === 'ready' && read.lost === true ? (
-                <div className="fy-ask-page__error" data-ask-lost="" role="alert">
-                  Couldn’t read this ask again, so this may be out of date.{' '}
-                  <Button data-ask-read-again="" onClick={readAgain} size="sm" type="button" variant="quiet">
-                    Try again
-                  </Button>
-                </div>
-              ) : null}
-              {read.kind === 'failed' ? (
-                <div className="fy-ask-page__error" role="alert">
-                  Couldn’t read the whole ask: showing its summary.{' '}
-                  <Button data-ask-read-again="" onClick={readAgain} size="sm" type="button" variant="quiet">
-                    Try again
-                  </Button>
-                </div>
-              ) : null}
-              {agenda && round.kind === 'ready' && round.lost === true ? (
-                <p className="fy-ask-page__error" data-round-lost="" role="alert">
-                  Couldn’t read this agenda again, so this may be out of date.{' '}
-                  <Button onClick={readAgain} size="sm" type="button" variant="quiet">
-                    Try again
-                  </Button>
-                </p>
-              ) : null}
-              {agenda && round.kind === 'reading' ? <p role="status">Reading…</p> : null}
-              {agenda && round.kind === 'failed' ? (
-                <p className="fy-ask-page__error" data-round-failed="">
-                  Couldn’t read this agenda’s round.{' '}
-                  {round.retry === undefined ? null : (
+          <MergeCardsHere when={ferretsOwn}>
+            <AddressesStay when={shown !== undefined && !ferretsOwn}>
+              <div className="fy-ask-parts" inert={still}>
+                {lines === undefined ? null : <ItemOverview id={id} lines={lines} />}
+                {planOn?.newer === undefined ? null : (
+                  <PlanNewer newer={planOn.newer} onOpen={deck === undefined ? onItem : undefined} plan={planOn.plan} />
+                )}
+                {open && planOn?.unseen === true && planOn.newer === undefined ? (
+                  <PlanUnseen plan={planOn.plan} />
+                ) : null}
+                {/* Asked for in "…" on top, and shown right under it: nothing stands below the answer, and its arrival moves nothing. */}
+                {subject.type === 'topic' || subject.type === 'agenda' ? (
+                  <WhatChanged
+                    door={{ wanted: changesOpen, onKnown: setHasChanges, onClose: closeChanges }}
+                    id={subject.id}
+                    key={`${subject.type}:${subject.id}`}
+                    kind={subject.type}
+                    runtime={runtime}
+                    version={shown === undefined ? '' : String(shown.version)}
+                  />
+                ) : null}
+                {deck === undefined ? <PressedBefore /> : null}
+                {open ? null : (
+                  <UnsentWords
+                    daemon={daemon}
+                    hidden={
+                      owned ||
+                      subject.type === 'input' ||
+                      phase.kind === 'sending' ||
+                      phase.kind === 'sent' ||
+                      // An agenda is shown only once its round is read as closed too (a closed ask over a still-open round is a moment, not an end).
+                      (agenda && (readyRound === undefined || readyRound.state === 'open'))
+                    }
+                    id={id}
+                    owner={runtime.store}
+                    round={readyRound}
+                    closedHere={sawItOpen.current}
+                    typing={typedWords || text.trim() !== ''}
+                  />
+                )}
+                {yours ? (
+                  <YourAnswer
+                    ask={yoursPlain ? shown : undefined}
+                    closeReason={shown?.closeReason}
+                    facts={program ? once.about : undefined}
+                    lead={readyRound === undefined ? answeredByLead(shown, names) : answeredLead(readyRound, names)}
+                    question={once.need ?? (asks ? title : undefined)}
+                    round={yoursRound ? readyRound : undefined}
+                  />
+                ) : null}
+                {read.kind === 'ready' && read.lost === true ? (
+                  <div className="fy-ask-page__error" data-ask-lost="" role="alert">
+                    Couldn’t read this ask again, so this may be out of date.{' '}
+                    <Button data-ask-read-again="" onClick={readAgain} size="sm" type="button" variant="quiet">
+                      Try again
+                    </Button>
+                  </div>
+                ) : null}
+                {read.kind === 'failed' ? (
+                  <div className="fy-ask-page__error" role="alert">
+                    Couldn’t read the whole ask: showing its summary.{' '}
+                    <Button data-ask-read-again="" onClick={readAgain} size="sm" type="button" variant="quiet">
+                      Try again
+                    </Button>
+                  </div>
+                ) : null}
+                {agenda && round.kind === 'ready' && round.lost === true ? (
+                  <p className="fy-ask-page__error" data-round-lost="" role="alert">
+                    Couldn’t read this agenda again, so this may be out of date.{' '}
                     <Button onClick={readAgain} size="sm" type="button" variant="quiet">
                       Try again
                     </Button>
-                  )}
-                </p>
-              ) : null}
-              {!open || shown === undefined || !asksSomething ? (
-                <>
-                  {/* What another plugin drew for it stays readable: what was approved, or how it ended. */}
-                  {card}
-                  {once.need === undefined || open || itemAnswers || yours ? null : (
-                    <AskSection
-                      docKey={`agenda:${id}:need`}
-                      label="What I needed from you"
-                      ownName
-                      part="needed"
-                      text={once.need}
-                    />
-                  )}
-                  <div className="fy-ask-page__after">{note}</div>
-                </>
-              ) : (
-                readyRound === undefined && needCards
-              )}
-              {readyRound === undefined ? whyCards : null}
-              {readyRound === undefined ? null : (
-                <ItemRound
-                  illustrations={ferretsOwn}
-                  go={goTab?.item === id ? goTab : undefined}
-                  ferret={subject.from}
-                  onOpen={setItemTab}
-                  // The yes is pressed at the foot of the document: what to look at before it stands over that text, not on "Now" alone.
-                  overPlan={
-                    planOn === undefined || !open || once.where === undefined ? undefined : (
-                      <NoteBeforeYes card={noteCard} onSight={setNoteSeen}>
-                        <AskSection
-                          docKey={`agenda:${id}:where`}
-                          label="Where we are"
-                          part="where"
-                          text={once.where}
-                          whole
-                        />
-                      </NoteBeforeYes>
-                    )
-                  }
-                  acts={acts}
-                  onGo={goTo}
-                  onRefresh={() => setRoundTurn(turn => turn + 1)}
-                  todo={steps === undefined ? undefined : itemAskOf('answers')}
-                  onActions={mayStandAtFoot ? setFootPlace : undefined}
-                  onItem={deck === undefined ? onItem : undefined}
-                  plan={planOn}
-                  read={readyRound}
-                  runtime={runtime}
-                >
-                  <AgendaRoundRest
-                    about={whyCards}
-                    whereWhole={(planOn !== undefined && open) || actsWait(acts)}
-                    answers={
-                      <>
-                        {itemAskOf('need')}
-                        {steps === undefined ? null : (
-                          <button
-                            className="fy-ask-need__below"
-                            data-item-to-list=""
-                            onClick={() => goTo(TODO_TAB)}
-                            type="button"
-                          >
-                            {`To do: ${doneCount(steps, step => itemPage?.done.has(step) === true)}`} →
-                          </button>
-                        )}
-                        {open && asksSomething ? needCards : null}
-                        {answersNode}
-                        {steps === undefined ? itemAskOf('answers') : null}
-                      </>
+                  </p>
+                ) : null}
+                {agenda && round.kind === 'reading' ? <p role="status">Reading…</p> : null}
+                {agenda && round.kind === 'failed' ? (
+                  <p className="fy-ask-page__error" data-round-failed="">
+                    Couldn’t read this agenda’s round.{' '}
+                    {round.retry === undefined ? null : (
+                      <Button onClick={readAgain} size="sm" type="button" variant="quiet">
+                        Try again
+                      </Button>
+                    )}
+                  </p>
+                ) : null}
+                {!open || shown === undefined || !asksSomething ? (
+                  <>
+                    {/* What another plugin drew for it stays readable: what was approved, or how it ended. */}
+                    {card}
+                    {once.need === undefined || open || itemAnswers || yours ? null : (
+                      <AskSection
+                        docKey={`agenda:${id}:need`}
+                        label="What I needed from you"
+                        ownName
+                        part="needed"
+                        text={once.need}
+                      />
+                    )}
+                    <div className="fy-ask-page__after">{note}</div>
+                  </>
+                ) : (
+                  readyRound === undefined && needCards
+                )}
+                {readyRound === undefined ? whyCards : null}
+                {readyRound === undefined ? null : (
+                  <ItemRound
+                    illustrations={ferretsOwn}
+                    go={goTab?.item === id ? goTab : undefined}
+                    ferret={subject.from}
+                    onOpen={setItemTab}
+                    // The yes is pressed at the foot of the document: what to look at before it stands over that text, not on "Now" alone.
+                    overPlan={
+                      planOn === undefined || !open || once.where === undefined ? undefined : (
+                        <NoteBeforeYes card={noteCard} onSight={setNoteSeen}>
+                          <AskSection
+                            docKey={`agenda:${id}:where`}
+                            label="Where we are"
+                            part="where"
+                            text={once.where}
+                            whole
+                          />
+                        </NoteBeforeYes>
+                      )
                     }
-                    id={id}
-                    round={readyRound}
-                    words={once}
+                    acts={acts}
+                    onRequestAnswered={requestAnswered}
+                    onRequestPressed={requestPressed}
+                    requests={requests}
+                    onGo={goTo}
+                    onRefresh={() => setRoundTurn(turn => turn + 1)}
+                    todo={steps === undefined ? undefined : itemAskOf('answers')}
+                    onActions={mayStandAtFoot ? setFootPlace : undefined}
+                    onItem={deck === undefined ? onItem : undefined}
+                    plan={planOn}
+                    read={readyRound}
+                    runtime={runtime}
+                  >
+                    <AgendaRoundRest
+                      about={whyCards}
+                      whereWhole={(planOn !== undefined && open) || actsWait(acts) || requests.waits}
+                      answers={
+                        <>
+                          {itemAskOf('need')}
+                          {requests.bottom === undefined ? null : (
+                            <RequestOnItem
+                              buttonsAt={onNow ? requestPlace : null}
+                              daemon={daemon}
+                              onOpen={onItem === undefined ? undefined : asked => onItem({ ...subject, id: asked })}
+                              onAnswered={requestAnswered}
+                              onPressed={requestPressed}
+                              onStands={setRequestStands}
+                              request={requests.bottom}
+                            />
+                          )}
+                          {steps === undefined ? null : (
+                            <button
+                              className="fy-ask-need__below"
+                              data-item-to-list=""
+                              onClick={() => goTo(TODO_TAB)}
+                              type="button"
+                            >
+                              {`To do: ${doneCount(steps, step => itemPage?.done.has(step) === true)}`} →
+                            </button>
+                          )}
+                          {open && asksSomething ? needCards : null}
+                          {answersNode}
+                          {steps === undefined ? itemAskOf('answers') : null}
+                        </>
+                      }
+                      id={id}
+                      round={readyRound}
+                      words={once}
+                    />
+                  </ItemRound>
+                )}
+                {readyRound === undefined ? null : (
+                  <ItemBelow daemon={daemon} names={names} round={readyRound} runtime={runtime} />
+                )}
+                {readyRound !== undefined || contextFirst || once.background === undefined ? null : (
+                  <AskSection
+                    allows={allows}
+                    docKey={`agenda:${id}:context`}
+                    label="Background"
+                    part="background"
+                    text={once.background}
                   />
-                </ItemRound>
-              )}
-              {readyRound === undefined ? null : (
-                <ItemBelow daemon={daemon} names={names} round={readyRound} runtime={runtime} />
-              )}
-              {readyRound !== undefined || contextFirst || once.background === undefined ? null : (
-                <AskSection
-                  allows={allows}
-                  docKey={`agenda:${id}:context`}
-                  label="Background"
-                  part="background"
-                  text={once.background}
-                />
-              )}
-              {(readyRound === undefined
-                ? where.filter(tab => !repeats(tab.body, [title, once.about, once.need]))
-                : where
-              ).map(tab => (
-                <AskSection
-                  allows={allows}
-                  docKey={`agenda:${id}:tab:${tab.name}`}
-                  key={tab.name}
-                  label="Where we are"
-                  part="where"
-                  text={tab.body}
-                />
-              ))}
-              {readyRound === undefined ? answersNode : null}
-              {given.map(tab => (
-                <AskSection
-                  docKey={`agenda:${id}:tab:${tab.name}`}
-                  key={tab.name}
-                  label="Links"
-                  part="links"
-                  text={tab.body}
-                />
-              ))}
-              {tabs.state === 'reading' ? (
-                <p className="fy-ask-page__line" role="status">
-                  Reading the ferret’s notes…
-                </p>
-              ) : null}
-              {tabs.state === 'failed' ? (
-                <div className="fy-ask-page__error" data-ask-tabs-failed="" role="alert">
-                  Couldn’t read the ferret’s notes on this. They may say where things stand.{' '}
-                  <Button onClick={tabs.again} size="sm" type="button" variant="quiet">
-                    Try again
-                  </Button>
-                </div>
-              ) : null}
-              {more.map(tab => (
-                <AskSection
-                  docKey={`agenda:${id}:tab:${tab.name}`}
-                  key={tab.name}
-                  label={tab.name}
-                  part="tab"
-                  program={program}
-                  shut
-                  text={tab.body}
-                />
-              ))}
-            </div>
-          </AddressesStay>
+                )}
+                {(readyRound === undefined
+                  ? where.filter(tab => !repeats(tab.body, [title, once.about, once.need]))
+                  : where
+                ).map(tab => (
+                  <AskSection
+                    allows={allows}
+                    docKey={`agenda:${id}:tab:${tab.name}`}
+                    key={tab.name}
+                    label="Where we are"
+                    part="where"
+                    text={tab.body}
+                  />
+                ))}
+                {readyRound === undefined ? answersNode : null}
+                {given.map(tab => (
+                  <AskSection
+                    docKey={`agenda:${id}:tab:${tab.name}`}
+                    key={tab.name}
+                    label="Links"
+                    part="links"
+                    text={tab.body}
+                  />
+                ))}
+                {tabs.state === 'reading' ? (
+                  <p className="fy-ask-page__line" role="status">
+                    Reading the ferret’s notes…
+                  </p>
+                ) : null}
+                {tabs.state === 'failed' ? (
+                  <div className="fy-ask-page__error" data-ask-tabs-failed="" role="alert">
+                    Couldn’t read the ferret’s notes on this. They may say where things stand.{' '}
+                    <Button onClick={tabs.again} size="sm" type="button" variant="quiet">
+                      Try again
+                    </Button>
+                  </div>
+                ) : null}
+                {more.map(tab => (
+                  <AskSection
+                    docKey={`agenda:${id}:tab:${tab.name}`}
+                    key={tab.name}
+                    label={tab.name}
+                    part="tab"
+                    program={program}
+                    shut
+                    text={tab.body}
+                  />
+                ))}
+              </div>
+            </AddressesStay>
+          </MergeCardsHere>
         </AskReferences>
       </article>
       {footAnswers}
@@ -1990,6 +2085,7 @@ export function AskPage({
           {belowLine}
           {askedLine}
           {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
+          {requestFoot}
           {onBox ? (
             <DockAnswers
               choices={choices}
@@ -2006,6 +2102,7 @@ export function AskPage({
           {belowLine}
           {askedLine}
           {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
+          {requestFoot}
         </div>
       )}
     </section>

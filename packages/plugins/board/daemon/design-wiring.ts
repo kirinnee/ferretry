@@ -23,6 +23,7 @@ import type { SpecService } from './lib/work/spec-service.ts';
 import type { WorkHost, WorkPorts, WorkService } from './lib/work/stage-service.ts';
 import type { SpecApplied } from './spec-wiring.ts';
 import type { TellLead } from './tell-lead.ts';
+import type { YesStarts } from './yes-starts.ts';
 
 export const DESIGNS_DB_WORKER_URL = new URL('./adapters/store/designs-db.worker.ts', import.meta.url);
 
@@ -49,6 +50,8 @@ export interface DesignWiringPorts {
   readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision'>;
   readonly tell: TellLead | undefined;
   readonly lines: Pick<LeadLines, 'judge'>;
+  /** Starts a ferret on a task nobody leads, whose spec is next. */
+  readonly yesStarts?: YesStarts;
   readonly note: (task: TaskId, text: string, requestId: string) => Promise<void>;
   readonly warn: (message: string) => void;
   readonly mint: () => string;
@@ -128,6 +131,13 @@ export function designWiring(wiring: DesignWiringPorts) {
       );
       return 'noted';
     };
+    // A design that is the result, one that came later, and a task that could not go on have nothing to start.
+    const goesOn =
+      event.verb === 'approve' &&
+      event.later !== true &&
+      event.holds === undefined &&
+      event.task.work.kind !== 'find-out';
+    if (goesOn && (await wiring.yesStarts?.(event.task, line, sendId)) === true) return 'told';
     if (wiring.tell === undefined || !FerretIdSchema.safeParse(lead).success) return await kept('');
     try {
       const said = {

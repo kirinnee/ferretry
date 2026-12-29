@@ -11,11 +11,13 @@ import { seconds } from '@ferretry/std';
 import { ok } from '@ferretry/std';
 import type { BoardApi, TaskId } from '@ferretry/plugin-board/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
+import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import { DEFAULT_WATCH_SETTINGS, WATCH_CONFIG, type WatchDecisionApi } from '../../../contract/index.ts';
 import { leadStandingOf } from '../lead-standing.ts';
 import type { ApprovedWatch } from './approval.ts';
 import { WatchFilters } from './filters.ts';
+import { leadAliveOf, leadModeOf } from './lead-state.ts';
 import { ProbeRunner } from './probes.ts';
 import { WatchService } from './service.ts';
 import { WatchStore } from './store.ts';
@@ -68,7 +70,7 @@ export const topicClosedOf = async (
 export function buildWatches(input: {
   readonly kernel: KernelPorts;
   readonly db: WorkerDb;
-  readonly ferrets: Pick<FerretsApi, 'get' | 'resolve' | 'rosterComplete'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'resolve' | 'rosterComplete' | 'launchDrift'>;
   readonly conversation: () => ConversationApi | undefined;
   readonly placement: () => PlacementApi | undefined;
   /** A watch was stored as started on this task (published as Board's `board.task-work-started`). */
@@ -80,6 +82,8 @@ export function buildWatches(input: {
   readonly board: () => BoardApi | undefined;
   /** Whether a topic is closed; Asks off: none is. */
   readonly asks: () => Pick<AsksApiV2, 'readTopic'> | undefined;
+  /** The Runtimes plugin: what the lead's runtime lets it run unasked (point 176). Off: nothing runs unasked, so every watch asks. */
+  readonly runtimes: () => RuntimesApi | undefined;
 }): WatchWiring {
   const { kernel, ferrets } = input;
   const store = new WatchStore(input.db);
@@ -116,8 +120,12 @@ export function buildWatches(input: {
     clock: kernel.clock,
     warn: (what, detail) => kernel.log.warn(`loops: ${what}`, detail),
   });
+  const leadMode = leadModeOf(ferrets, input.runtimes);
+  const leadAlive = leadAliveOf(ferrets);
   const timer = new WatchTimer({
     store,
+    leadAlive,
+    leadMode,
     taskEnd: task => taskEndOf(input.board, task),
     runner,
     clock: kernel.clock,
@@ -137,6 +145,11 @@ export function buildWatches(input: {
   stillApproved = (approved, folder) => timer.stillApproved(approved, folder);
   const service = new WatchService({
     store,
+    leadMode,
+    taskIsOwnedBy: async (task, ferret) => {
+      const view = await input.board()?.card(task as TaskId);
+      return view !== undefined && (view.owner === ferret || view.assignee === ferret);
+    },
     clock: kernel.clock,
     github: undefined,
     resolveFerret: reference => ferrets.resolve(reference),

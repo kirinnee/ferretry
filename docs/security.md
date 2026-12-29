@@ -17,6 +17,8 @@ The detailed contracts live elsewhere. This page links to them and does not repl
   middle can't read it.
 - **You unlock each machine once with your passkey** (Face ID, Touch ID or a PIN). Until you do, the
   machine refuses everything. After it, you have full access for **8 hours** by default.
+- **One passkey covers the next minute.** After you use your passkey, nothing else asks for it for the next minute on this device (you can make it 0, 5 or 15). Each new passkey starts the minute again.
+- **Some things always ask**: adding a device or giving it more, a secret shown or copied, a passkey added or removed, making the minute longer or the unlock off, a standing sign-in rule, and the two files that say who may do what and how strong a yes must be (`gate.yaml`, `accounts.yaml`).
 - **Adding a device always asks for your passkey again**, even while unlocked.
 - **A public registry can be read by anyone.** Making it public always asks for a fresh passkey — from a device that just proved it; the host's own admin token and a ferret are refused, so it is done from the app. Guests read only that registry, code plugins stay members only, and turning it off ends live guest sessions. Copies already taken stay.
 - **Loosening any security setting only works at the machine**, with the `fy` command.

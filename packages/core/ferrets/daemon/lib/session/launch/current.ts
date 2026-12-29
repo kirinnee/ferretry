@@ -163,11 +163,14 @@ export function currentLaunchFast(config: SessionConfig, state: SessionState): b
 }
 
 /**
- * The reasoning effort a relaunch should ask for: the harness's report when it is newer than the
- * last decision, else the effort the session was launched on.
+ * The reasoning effort a move carries: the one that was PICKED in Ferretry (at the start, or changed on the running ferret, which
+ * writes it here), else what the harness reported since the last decision.
+ *
+ * A pick is never overruled by a report, because a report proves no choice: `observedModelAt` moves with every record, also with one
+ * that names no level, so what Codex said before a move to Claude would look newer than the level picked for Claude, and a Claude
+ * that never got the pick reported its own default. A level typed by hand into the terminal therefore lasts until the next relaunch.
  */
 export function currentLaunchEffort(config: SessionConfig, state: SessionState): string | undefined {
-  if (state.observedReasoningEffort !== undefined && observedSinceDecision(config, state))
-    return state.observedReasoningEffort;
-  return config.launchReasoningEffort;
+  if (config.launchReasoningEffort !== undefined) return config.launchReasoningEffort;
+  return observedSinceDecision(config, state) ? state.observedReasoningEffort : undefined;
 }

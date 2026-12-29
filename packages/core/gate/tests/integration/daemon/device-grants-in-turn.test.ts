@@ -41,7 +41,7 @@ const KEY = Buffer.from([
   ...new Array(32).fill(5),
 ]).toString('base64url');
 async function machine() {
-  const access = fixture({ nowMs: NOW, settings: {} });
+  const access = fixture({ window: { minutes: 0 }, nowMs: NOW, settings: {} });
   const auth = await es256Authenticator();
   const caller = { device: phone, hostLocal: false };
   await access.service.reopenRegistration({ hostLocal: true }, phone.deviceId);

@@ -168,13 +168,16 @@ the title is shown whole. The same rule leaves out an answer's small print that 
   still uploading holds the press and says so. Words alone stay words: never a pick, never an answered form.
 - **A form has no Send of its own** ("there's no need for the "send" button for forms. the send button of the composer covers it"): the arrow of the message box is awake as soon as one
   field is filled, with an empty box too, and asleep with nothing at all. A form that holds only what an earlier round left in it is sent by a press, never by Enter in an empty box. A to-do keeps its button
-  while there is nothing to send with it. Where no message box can take the answer (a stopped ferret, an item of the machine) the form draws its own Send.
+  while there is nothing to send with it. Where no message box can take the answer (an item of the machine, a ferret that moved away) the form draws its own Send.
 - What a part of the program asks, a Request, and a yes with a word to type take the press alone, as before: with words in the box the page says so and offers "pick without them".
 - **What was typed and never sent comes back in the next round** (the owner: "why do we need to quote that? the ferret should always rewrite the whole agenda"; `lib/carry-words.ts`). A field with the
   same id and kind holds it again, else the one field with the very same label and kind, with a quiet "from before"; a text also when the question's words changed, a pick only under the same question
   and options. Typed words that fit no field go into the message box with their old question, after what stands there, with a line that says so and a way to take them out; the line stands there again after a reload, until he changes them. Never beside a choice: its yes
   may allow something, and words beside such a yes make it none; there they wait for the next round that is no choice. The device forgets them only once the box holds them.
-- With no message box to draw (the machine's own ask, a stopped ferret), an answer that needs words has a small box of its own. **A
+- **An item of a stopped ferret keeps its message box** (the owner wants everything from the agenda, without jumping around): a line over the box says that what is sent starts the
+  ferret again. It starts once, by the person's own words: an answer goes the way of the buttons (Asks' delivery; it waits on the item when the ferret cannot start), a message goes by Mailbox, and one
+  that is refused stays in the box. A ferret that somebody stopped after the answer stays stopped.
+- With no message box to draw (the machine's own ask), an answer that needs words has a small box of its own. **A
   secret has no message box beside it**: a password typed there would go to the ferret as a message.
 
 ## Requests
@@ -919,7 +922,7 @@ hit on one, open the **Inbox** item, never a `/session/<id>` page.
     plain lines in the context: Asks carries no `cards` rows.) It is information, so **Got it** dismisses the whole item, and it
     carries `cards` (below): each task gets its own **Open**, **Start a ferret** and **Close**, on one line (a phone's width
     holds the three; a screen reader hears "Open task &B1", "Start a ferret on &B1", "Close task &B1"). That was the app
-    before 5.0: no page of 5.0 draws these three buttons, and a Start button on the task's page is still to come.
+    before 5.0: no page of 5.0 draws these three buttons. Starting one is on the task's own page ([board.md](board.md#start-a-ferret-on-a-task)).
     - **`cards`** is a structured field on an `info` item (1 to 12 rows, each `{ task: { id }, line }`, strict; refused
       on any other kind). The daemon sets it only for a machine that reports `agenda.cards.1`; an older app drops the
       unknown field and reads the same lines from the context instead, so nothing is lost. An app that draws `cards`
@@ -1090,8 +1093,8 @@ A held edit no longer waits for a ferret to tell the owner. The daemon raises ON
   itself, right after the press and before anything is sent: a background view's client never raises the prompt. A stale etag says the change moved and reads again.
   An agent credential confirms and discards nothing, and no route takes an Asks answer to either.
 - **A held change is opened, never answered in the agenda** (lizzette, 2026-12-23; replaces the older Allow and Refuse on its
-  page, rows and deck). Its page, its row and its deck panel show ONE button, **Open in Settings**, which opens the panel in
-  Settings › Files of that machine; its row says Review. What it changes stays readable on the page, and Skip, Later and X work
+  page, rows and deck). Its page, its row and its deck panel show ONE button, **Decide**, which opens its
+  Request in the Requests window over the page (never a settings page); its row says Review. What it changes stays readable on the page, and Skip, Later and X work
   as everywhere. It is told by who raised it (`kernel`) and its raise-key prefix (`config-held:`), never by its title
   (`app/lib/held-change.ts`, one function for all three). GAP: an older open page or the command line can still answer the item
   (the answer changes nothing); the machine does not refuse it, because the kernel's port has no source to refuse with.
@@ -1135,8 +1138,9 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   that asks has at least two), `tabs` (or the word `not-needed`), the parts its type owns (`options`, `steps` of 1 to 12, `fields`, `sections`) and `after`. Every part is
   said every time. The parts of before (`about`, `context`, `where`, `need`, `basis`, `around`, `idea`) are refused with one sentence that says where their words go now. The
   plain version stays what an older build reads: `premise` is the text of the first line, `whereWeAre` is `now`; `page.overview` holds the lines.
-- **Tabs** are one of three: your own `{id, title, body}`, a page of the topic `{id, from-topic}`, or something of a task
-  `{id, from-work: discovery|design|spec|plans|result|cards, task: F12}`. The last two are references: the words stay on the topic or the board and go stale nowhere; the
+- **Tabs** are one of four: your own `{id, title, body}`, a page of the topic `{id, from-topic}`, a Request that waits for him
+  `{id, from-request: A12}`, or something of a task
+  `{id, from-work: discovery|design|spec|plans|result|cards, task: F12}`. The last three are references: the words stay on the topic or the board and go stale nowhere; the
   plain version carries one line (`See the topic #T12, page <title>`, `See the spec of &F12`). The Board draws them
   in the slot `agenda.item-work` (props `{item, task, kind, stamp, approve?, onSpec?}`). A build from before a name was known shows
   that one tab as "Update the app to see this page." and the rest of the item as it is.
@@ -1146,6 +1150,14 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   copied: the Board's panel, asked with `kind: 'documents'`, draws nothing and tells which there are (`onDocuments`), and only an open item asks. A
   document that is not there has no tab; an item with several tasks shows none by itself. The same document never stands twice, and a ferret's own
   tab that is called "Spec" keeps its words while the real one is named "Spec of F12".
+- **An item shows a Request of its ferret** (`from-request`: its number, or `waiting` for the only one of that ferret that waits). It is drawn by the
+  one part every place draws (`RequestHere` of `@ferretry/app`; a kind says in `RequestCard.anywhere` that it may stand
+  outside the window, else there is "Open the request": so no password and no code is ever typed on an item). ONE Request and nothing else to
+  answer: it stands under "Now" and its own buttons ARE the bottom buttons, once it was in front of the person. SEVERAL, or one beside a document to approve or a question of the item: each has its own tab
+  with its buttons under it, and "To do" lists them and ticks itself. Unlike a document's question a Request stays a row of its own and keeps
+  its window: the item only counts it, takes no "Got it" while one waits, and stays with him until he read it: a press on the item itself is its "Got it" too, one in the window (or a Request that ran out) is not. A ferret can show only its own Requests and its helpers';
+  any other number is refused with one sentence that does not say whether it exists. `GET /v1/agendas/:id` gives `requests: [{id, state, ended?: {said, at, by}}]`:
+  numbers and how each ended, never its words. `contract/v2/request-end.ts` owns how an end is read from the record.
 - **An item holds the yes to what it shows.** The Board's question about a spec or a design (raise key `board.spec:F12:v4`, `board.design:F12:v2`) stands on the newest
   open item of that task's ferret that names it in a tab (`from-work: spec` or `design`), and is then no row of its own in any list or count. ONE such question: its
   button is the bottom button of the item. SEVERAL, or an item that asks something itself: each has its own Approve in its own tab, and the tab "To do" lists them and

@@ -410,6 +410,20 @@ export interface HeldRequests {
   about(edit: Pick<HeldConfigEdit, 'path' | 'etag'>): {
     readonly ask?: string;
     readonly madeByLine: string;
+    /** True when the edit is the person's OWN save and no ferret's: the Requests window then opens at once on the device they pressed on. */
+    readonly ownSave?: boolean;
+    /** The ferret that made it, by callsign (or its short id): one small line of the window says "Asked by <name>". */
+    readonly ferretName?: string;
+    /** A ferret's edit that the person's own save also went over: the window says both. */
+    readonly alsoOwnSave?: boolean;
+    /** Part of the edit came from outside Ferretry's agent door (a hand edit, an earlier change nobody claimed): the window says so in its small line. */
+    readonly alsoOutside?: boolean;
+    /**
+     * True only when the daemon KNOWS that nothing else waited in the file when this edit was written and nothing was saved over it:
+     * its write was claimed in this run (not read back after a restart) and no earlier edit waited. Only then does the window fold
+     * the line about what No also takes back; any other case (the person's own save twice, a ferret over the person's save, a restart) leaves it in sight.
+     */
+    readonly alone?: boolean;
     /** The maker whose files are asked about together with this one (one item, one touch); absent: this one stands alone. */
     readonly set?: string;
   };
@@ -474,7 +488,10 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
   /** By the edit's key ({@link heldKeyOf}). */
   const tracked = new Map<string, Tracked>();
   /** Who claimed the write that made each held etag (`<path>@<etag>`), and what was waiting in the file when it began. */
-  const claims = new Map<string, { readonly by: HeldWriter; readonly before?: WaitingBefore }>();
+  const claims = new Map<
+    string,
+    { readonly by: HeldWriter; readonly before?: WaitingBefore; readonly restored?: true }
+  >();
   const writes = new Map<string, Set<Promise<void>>>();
   /** The edits that reached {@link MAX_REISSUE}: said once, never looked up again. */
   const gaveUp = new Set<string>();
@@ -502,6 +519,11 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
   const claimKey = (edit: Pick<HeldConfigEdit, 'path' | 'etag'>): string => `${edit.path}@${edit.etag}`;
   const callsignOf = (ferret: string | undefined): string | undefined =>
     ferret === undefined ? undefined : options.callsignOf?.(ferret);
+  /** The claim of this very version is known (made in this run) and nothing waited in the file when that write began. */
+  const isAlone = (edit: Pick<HeldConfigEdit, 'path' | 'etag'>): boolean => {
+    const claim = claims.get(claimKey(edit));
+    return claim !== undefined && claim.before === undefined && claim.restored !== true;
+  };
   /** Who made an edit nobody replaced: the writer that claimed it. */
   const claimedAuthor = (edit: Pick<HeldConfigEdit, 'path' | 'etag'>): HeldAuthor => {
     const claim = claims.get(claimKey(edit));
@@ -551,7 +573,7 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
     try {
       for (const row of await options.makers.load()) {
         const key = `${row.path}@${row.etag}`;
-        if (!claims.has(key)) claims.set(key, { by: { ferret: row.ferret } });
+        if (!claims.has(key)) claims.set(key, { by: { ferret: row.ferret }, restored: true });
         if (row.item !== undefined && !itemOf.has(key)) itemOf.set(key, row.item);
       }
       makersSaved = JSON.stringify(makerRows());
@@ -981,6 +1003,11 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
       const set = [...maker].find(([, files]) => files.some(file => claimKey(file) === claimKey(edit)))?.[0];
       const item = set === undefined ? undefined : setTracked.get(set)?.id;
       return {
+        ...(author.ferret === undefined && author.withOwnSave === true ? { ownSave: true } : {}),
+        ...(author.ferret === undefined ? {} : { ferretName: callsignOf(author.ferret) ?? shortId(author.ferret) }),
+        ...(author.ferret !== undefined && author.withOwnSave === true ? { alsoOwnSave: true } : {}),
+        ...(author.earlierUnknown === true || author.laterUnclaimed === true ? { alsoOutside: true } : {}),
+        ...(isAlone(edit) ? { alone: true } : {}),
         ...(set === undefined ? {} : { set }),
         ...(item !== undefined ? { ask: item } : entry === undefined ? {} : { ask: entry.id }),
         madeByLine: heldAuthorLine(
