@@ -282,10 +282,11 @@ describe('step 7 is "Open here": every kind of the surfaces catalogs in one list
     const { options } = merged();
     const result = await createReferencesProvider(options).candidates(referenceAsked(7, ''));
     expect(result.contextLabel).toBe('Open here');
+    // The kind stands once, by its icon: no word of it at the right of a row.
     expect(result.candidates.map(each => [each.replacement, each.badge, each.icon])).toEqual([
-      ['%terminal:dev', 'terminal', REFERENCE_KINDS.terminal.icon],
-      ['%browser:shop', 'browser', REFERENCE_KINDS.browser.icon],
-      ['%phone:pixel', 'phone', REFERENCE_KINDS.phone.icon],
+      ['%terminal:dev', undefined, REFERENCE_KINDS.terminal.icon],
+      ['%browser:shop', undefined, REFERENCE_KINDS.browser.icon],
+      ['%phone:pixel', undefined, REFERENCE_KINDS.phone.icon],
     ]);
   });
 
