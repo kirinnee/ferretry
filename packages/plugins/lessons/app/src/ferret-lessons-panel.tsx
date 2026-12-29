@@ -10,7 +10,7 @@
 
 import { GraduationCap, ScanSearch } from 'lucide-react';
 import { useState } from 'react';
-import { Button, pageLines } from '@ferretry/app/ui';
+import { ActionButton, Button, pageLines } from '@ferretry/app/ui';
 import { plainReading, pressedLine, pressMode } from '@ferretry/plugin-conversation/contract';
 import type { LessonsFerret, LessonsScanScope } from '../../contract/index.ts';
 import type { LessonsConnection } from './api.ts';
@@ -72,13 +72,13 @@ export function FerretLessonsPanel({
         </span>
       </label>
       {lessons.unavailable ? (
-        <Button
+        <ActionButton
           className="min-h-[44px] self-start"
           data-lessons-again=""
-          onClick={() => void lessons.look(ferretId).catch(() => undefined)}
+          onAction={async () => await lessons.look(ferretId).catch(() => undefined)}
         >
           Try again
-        </Button>
+        </ActionButton>
       ) : null}
       <Button
         className="min-h-[44px] items-center gap-1.5"

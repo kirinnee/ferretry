@@ -15,7 +15,7 @@
 
 import { controlState, daemonOfClient, useViewPlace } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { Button, pageLines } from '@ferretry/app/ui';
+import { ActionButton, Button, pageLines } from '@ferretry/app/ui';
 import { Shapes } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useConversationClient } from '../client.ts';
@@ -68,23 +68,23 @@ function HypermediaSwitch({
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  /** Reads the switch; what it returns lets the answer go (the panel is gone, or for another ferret). */
-  const look = useCallback(() => {
-    let live = true;
-    setFailed(false);
-    readFerretHypermedia(client, ferretId).then(
-      value => {
-        if (live) setOn(current => current ?? value);
-      },
-      () => {
-        if (live) setFailed(true);
-      },
-    );
-    return () => {
-      live = false;
-    };
+  /** The look whose answer counts: an older one, or one of a panel that is gone or for another ferret now, is let go. */
+  const counts = useRef<symbol | undefined>(undefined);
+  const look = useCallback(async () => {
+    const mine = Symbol('look');
+    counts.current = mine;
+    const value = await readFerretHypermedia(client, ferretId).catch(() => undefined);
+    if (counts.current !== mine) return;
+    if (value === undefined) setFailed(true);
+    else setOn(current => current ?? value);
   }, [client, ferretId]);
-  useEffect(look, [look]);
+  useEffect(() => {
+    setFailed(false);
+    void look();
+    return () => {
+      counts.current = undefined;
+    };
+  }, [look]);
 
   /** Switches it, and says in the page's line what is true after it. */
   const tap = useCallback(
@@ -133,9 +133,9 @@ function HypermediaSwitch({
         </span>
       </Button>
       {on === undefined && failed ? (
-        <Button size="sm" data-hypermedia-again="" onClick={() => void look()}>
+        <ActionButton size="sm" data-hypermedia-again="" onAction={look}>
           Try again
-        </Button>
+        </ActionButton>
       ) : null}
     </div>
   );

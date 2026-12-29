@@ -162,9 +162,14 @@ describe('Lessons in a ferret’s toolbar', () => {
     expect(passiveSwitch(root).disabled).toBe(true);
     expect(textOf(root)).not.toContain('Off');
     expect(textOf(root)).toContain('Could not read it');
-    daemon.once('GET /v1/lessons/ferrets', { refuse: { status: 503, code: 'busy', message: 'not now' } });
+    const late = Promise.withResolvers<{ refuse: { status: number; code: string; message: string } }>();
+    daemon.once('GET /v1/lessons/ferrets', () => late.promise);
     await click(must(again(), 'Try again'));
-    expect(passiveSwitch(root).disabled).toBe(true);
+    // While it reads the button stays and says that it works.
+    expect([again()?.getAttribute('aria-busy'), passiveSwitch(root).disabled]).toEqual(['true', true]);
+    late.resolve({ refuse: { status: 503, code: 'busy', message: 'not now' } });
+    await waitFor(() => again()?.getAttribute('aria-busy') !== 'true', 'the button to be free again');
+    expect([textOf(root).includes('not now'), passiveSwitch(root).disabled]).toEqual([false, true]);
     await click(must(again(), 'Try again'));
     await waitFor(() => !passiveSwitch(root).disabled, 'the switch to be known');
     expect(again()).toBeNull();

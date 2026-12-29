@@ -17,7 +17,7 @@ import { plainReading, pressedLine, pressMode } from '@ferretry/plugin-conversat
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PacksEndpoints } from '../../../contract/endpoints.ts';
 import { type PacksClient, refusalSentence } from '../../lib/client.ts';
-import { Button, cn, daemonOfClient, pageLines } from '../../ui.ts';
+import { ActionButton, cn, daemonOfClient, pageLines } from '../../ui.ts';
 
 export interface PackFerretSwitch {
   /** Whether one ferret may delegate, as the daemon said it last; `undefined` until it was read. */
@@ -80,11 +80,11 @@ export function PackSwitchRow({
 }) {
   const { onFor, read, tap } = control;
   const [failed, setFailed] = useState(false);
-  const look = useCallback(() => {
+  const look = useCallback(async () => await read(ferretId).catch(() => setFailed(true)), [read, ferretId]);
+  useEffect(() => {
     setFailed(false);
-    read(ferretId).catch(() => setFailed(true));
-  }, [read, ferretId]);
-  useEffect(look, [look]);
+    void look();
+  }, [look]);
   const known = onFor(ferretId);
   const on = known === true;
   const row = (
@@ -110,9 +110,9 @@ export function PackSwitchRow({
   return (
     <div className="flex flex-wrap items-center gap-2">
       {row}
-      <Button className="min-h-[44px]" onClick={look}>
+      <ActionButton className="min-h-[44px]" onAction={look}>
         Try again
-      </Button>
+      </ActionButton>
     </div>
   );
 }

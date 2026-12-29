@@ -38,11 +38,12 @@ const READ = 'GET /v1/ferrets/:ferretId/pack/switch';
 function fakeDaemon(enabled = true) {
   const calls: Call[] = [];
   const refusals: unknown[] = [];
-  const state = { enabled, reads: 0, readable: true };
+  const state = { enabled, reads: 0, readable: true, held: undefined as Promise<void> | undefined };
   const client = {
     call: async (key: string, init?: { body?: { enabled: boolean } }) => {
       if (key === READ) {
         state.reads += 1;
+        await state.held;
         if (!state.readable) throw new Error('no answer');
         return { enabled: state.enabled };
       }
@@ -90,6 +91,14 @@ describe('Pack mode on one ferret', () => {
       true,
       'Pack modeCould not read itTry again',
     ]);
+    // While it reads the button stays and says that it works; a look that fails again frees it.
+    const held = Promise.withResolvers<void>();
+    silent.state.held = held.promise;
+    await click(must(mounted.container.querySelector('button'), 'Try again'));
+    expect(mounted.container.querySelector('button')?.getAttribute('aria-busy')).toBe('true');
+    held.resolve();
+    await waitFor(() => mounted?.container.querySelector('button')?.getAttribute('aria-busy') !== 'true', 'free again');
+    expect([silent.state.reads, mounted.container.querySelectorAll('[role="alert"]').length]).toEqual([2, 0]);
     silent.state.readable = true;
     await click(must(mounted.container.querySelector('button'), 'Try again'));
     await known(mounted.container);

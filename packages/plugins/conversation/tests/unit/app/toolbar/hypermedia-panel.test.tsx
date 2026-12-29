@@ -165,13 +165,10 @@ describe('Hypermedia in the ferret toolbar', () => {
   });
 
   it('stays disabled while the ferret cannot be read, says so, and looks again when asked', async () => {
-    let readable = false;
-    const client = fakeClient({
-      [READ_ROUTE]: () => {
-        if (readable) return { enabled: false };
-        throw refusal(404, 'not_found', 'no such ferret');
-      },
-    });
+    const second = Promise.withResolvers<HypermediaState>();
+    const third = Promise.withResolvers<HypermediaState>();
+    const answers = [Promise.reject(refusal(404, 'not_found', 'no such ferret')), second.promise, third.promise];
+    const client = fakeClient({ [READ_ROUTE]: () => answers.shift() });
     mounted = await mount(withClient(client, <HypermediaPanel subject="gone" />));
     const root = mounted.container;
     const again = () => root.querySelector<HTMLButtonElement>('[data-hypermedia-again]');
@@ -179,8 +176,16 @@ describe('Hypermedia in the ferret toolbar', () => {
     expect(switchOf(root)?.disabled).toBe(true);
     expect(switchOf(root)?.getAttribute('data-hypermedia-switch')).toBe('unknown');
     expect(switchOf(root)?.textContent).toBe('HypermediaCould not read it');
-    readable = true;
+    // While it reads the button stays, says that it works, and takes no second press.
     await interact(() => must(again(), 'Try again').click());
+    expect(again()?.getAttribute('aria-busy')).toBe('true');
+    await interact(() => must(again(), 'Try again').click());
+    expect(client.callsTo(READ_ROUTE)).toHaveLength(2);
+    second.reject(new Error('no answer'));
+    await settle(() => again()?.getAttribute('aria-busy') !== 'true', 'the button to be free again');
+    expect(switchOf(root)?.textContent).toBe('HypermediaCould not read it');
+    await interact(() => must(again(), 'Try again').click());
+    third.resolve({ enabled: false });
     await settle(() => switchOf(root)?.getAttribute('data-hypermedia-switch') === 'off', 'the switch to read off');
     expect(again()).toBeNull();
   });
