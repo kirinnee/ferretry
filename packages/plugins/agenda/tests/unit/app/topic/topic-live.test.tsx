@@ -118,6 +118,14 @@ describe('the controls are the agenda’s CURRENT round', () => {
     const sent = () => world.asked.filter(each => each.route === 'POST /v1/agendas/:id/answer').length;
     await click(root, { text: 'No' });
     expect([sent(), root.textContent?.includes('This changed while you had it open.')]).toEqual([0, true]);
+    // Written once more after that word: this one is held too.
+    const third = openAgenda(2, { etag: 'etag-2-round-3' });
+    world.topic = topicRead({ agendas: [summary(2)], updatedAt: '2027-01-01T00:00:00.000Z' });
+    world.agendas = { A2: { ...third, agenda: { ...third.agenda, whereWeAre: 'A third thing is asked.' } } };
+    await moved(world);
+    await interact(() => pause(8_000));
+    await click(root, { text: 'No' });
+    expect(sent()).toBe(0);
     await interact(() => pause(600));
     await click(root, { text: 'No' });
     expect(sent()).toBe(1);

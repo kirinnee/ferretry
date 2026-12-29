@@ -150,8 +150,9 @@ function Answers({
           : askedOf(title, ready),
     over:
       (shown !== undefined && shown.state !== 'open') ||
-      phase.kind !== 'idle' ||
+      phase.kind === 'sent' ||
       (ready !== undefined && !roundIsOpen(ready)),
+    sending: phase.kind === 'sending',
   });
   const press = (send: () => Promise<void>): void => {
     if (giving.current) return;

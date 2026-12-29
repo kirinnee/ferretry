@@ -72,6 +72,22 @@ const open = async () => {
       await spin(30);
     },
     yes: () => click(root, '[data-answer="yes"]'),
+    answers: (status: number) => {
+      world.daemon.answer = { status, message: 'This device may not answer.' };
+    },
+    /** The next answer is refused, and the question is written anew while it is on its way. */
+    refusedMeanwhile: (now: string) => {
+      const refusal = { status: 403, message: 'This device may not answer.' };
+      Object.defineProperty(world.daemon, 'answer', {
+        configurable: true,
+        get: () => {
+          Object.defineProperty(world.daemon, 'answer', { configurable: true, value: refusal, writable: true });
+          says(now);
+          world.changed();
+          return refusal;
+        },
+      });
+    },
     sent: () =>
       world.daemon.asked
         .filter(each => each.route === 'POST /v1/agendas/:id/answer')
@@ -118,6 +134,37 @@ it('takes the words the machine says a moment after the page opened as the first
   await page.wait(600);
   await page.yes();
   expect(page.sent()).toEqual(['etag-2']);
+});
+
+it('holds what is written after an answer that was refused', async () => {
+  const page = await open();
+  await page.wait(5_000);
+  page.answers(403);
+  await page.yes();
+  await spin(30);
+  expect(page.sent()).toEqual(['etag-1']);
+  page.answers(200);
+  await page.changes('Sell the gate?');
+  expect(page.line()).toBe(LINE);
+  await page.wait(8_000);
+  await page.yes();
+  expect([page.sent(), page.hint()]).toEqual([['etag-1'], `Not sent. ${LINE}`]);
+  await page.wait(600);
+  await page.yes();
+  expect(page.sent()).toEqual(['etag-1', 'etag-2']);
+});
+
+it('holds what was written while a refused answer was on its way', async () => {
+  const page = await open();
+  await page.wait(5_000);
+  page.refusedMeanwhile('Sell the gate?');
+  await page.yes();
+  await spin(30);
+  expect([page.sent(), page.line()]).toEqual([['etag-1'], LINE]);
+  page.answers(200);
+  await page.wait(8_000);
+  await page.yes();
+  expect(page.sent()).toEqual(['etag-1']);
 });
 
 it('takes a question that comes after the answered one as a new one', async () => {

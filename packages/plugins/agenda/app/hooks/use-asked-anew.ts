@@ -15,8 +15,10 @@ interface Asked {
   readonly id: string;
   /** All that is asked, in one word; `undefined` while it is not read. */
   readonly asked: string | undefined;
-  /** It takes no answer now (closed, answered, on its way), or the machine has just said itself why it did not take one. */
+  /** It takes no answer any more: closed, or answered. An answer that was REFUSED leaves it open, and what is written after that is held like before. */
   readonly over: boolean;
+  /** An answer is on its way: what changes meanwhile is judged when it is known whether that answer was taken. */
+  readonly sending: boolean;
 }
 
 interface Stands {
@@ -32,7 +34,11 @@ interface Stands {
 }
 
 /** What stands there after the page was drawn again. Words that stood for less than a second were read by nobody: a page draws what this device kept, then what the machine says. */
-const standsNow = (before: Stands | undefined, { id, asked, over }: Asked, now: number): Stands | undefined => {
+const standsNow = (
+  before: Stands | undefined,
+  { id, asked, over }: Omit<Asked, 'sending'>,
+  now: number,
+): Stands | undefined => {
   if (before === undefined)
     return asked === undefined
       ? undefined
@@ -51,14 +57,15 @@ export interface AskedAnew {
   readonly holds: () => string | undefined;
 }
 
-export function useAskedAnew({ id, asked, over }: Asked): AskedAnew {
+export function useAskedAnew({ id, asked, over, sending }: Asked): AskedAnew {
   const stands = useRef<Stands | undefined>(undefined);
   const [changed, setChanged] = useState(false);
   useLayoutEffect(() => {
+    if (sending) return;
     const before = stands.current?.id === id ? stands.current : undefined;
     stands.current = standsNow(before, { id, asked, over }, performance.now());
     setChanged(stands.current?.known === false);
-  }, [id, asked, over]);
+  }, [id, asked, over, sending]);
   const holds = useCallback((): string | undefined => {
     const held = stands.current;
     if (held === undefined) return undefined;

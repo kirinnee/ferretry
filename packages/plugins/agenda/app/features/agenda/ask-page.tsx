@@ -492,8 +492,9 @@ export function AskPage({
           : askedOf(shown.title, roundRead),
     over:
       (shown !== undefined && shown.state !== 'open') ||
-      phase.kind !== 'idle' ||
+      phase.kind === 'sent' ||
       (roundRead !== undefined && !roundIsOpen(roundRead)),
+    sending: phase.kind === 'sending',
   });
 
   // ---- THE COMPOSER BELOW: that ferret's own, drawn by Conversation ------------------------------------------------

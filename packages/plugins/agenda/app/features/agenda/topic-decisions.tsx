@@ -227,7 +227,8 @@ function Decision({
   const anew = useAskedAnew({
     id: summary.id,
     asked: read === null ? undefined : askedOf(summary.title, read),
-    over: phase.kind !== 'idle',
+    over: phase.kind === 'sent',
+    sending: phase.kind === 'sending',
   });
   const press = async (key: string): Promise<void> => {
     const choice = pickable.find(each => each.key === key);

@@ -551,10 +551,11 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   };
   /** Later stands where Next stood: the second tap on Next puts nothing off. */
   const nextAt = useRef(Number.NEGATIVE_INFINITY);
-  const [laterTooSoon, setLaterTooSoon] = useState(false);
+  const [soonFor, setSoonFor] = useState<string | undefined>();
+  const laterTooSoon = card !== undefined && soonFor === card.key;
   const pressLater = (): void => {
     const isEarly = performance.now() - nextAt.current < POPUP.liveAfterMs;
-    setLaterTooSoon(isEarly);
+    setSoonFor(isEarly ? card?.key : undefined);
     if (!isEarly) later();
   };
   const waiting =
@@ -565,7 +566,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     // The window goes: a second tap of the same finger must not count on a card that stood under it.
     noteRequestPress();
     nextAt.current = performance.now();
-    setLaterTooSoon(false);
+    setSoonFor(undefined);
     const now = live.current;
     if (card !== undefined) {
       now.dismissed.add(card.key);
