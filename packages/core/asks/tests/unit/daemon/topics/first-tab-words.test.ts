@@ -32,6 +32,13 @@ describe('the first tab of an item is short', () => {
     expect(linesProblem({ overview: [line, { ...line, more: 'shut it' }] })).toContain('no page shows its `more` yet');
   });
 
+  test('a line is as short as the pages of today have room for', () => {
+    const says = (label: string, text: string) => linesProblem({ overview: [{ label, text }] });
+    expect(says('x'.repeat(16), 'y'.repeat(90))).toBeUndefined();
+    expect(says('x'.repeat(17), 'y')).toContain('up to 16 characters');
+    expect(says('x', 'y'.repeat(91))).toContain('up to 90');
+  });
+
   test('two letters of a script without spaces are about one word', () => {
     expect(wordsRead('船は正午に出ます。')).toBe(4);
     expect(wordsRead('The 船 leaves')).toBe(3);
