@@ -18,7 +18,7 @@
  * by its RAISER (`ask-renderers.tsx`), in the place of the options.
  */
 
-import { INPUT_LIST_SUBJECT, isRightQuestionRow } from '@ferretry/core-asks/contract/v2';
+import { INPUT_LIST_SUBJECT, isRightQuestionRow, NEED_CARD } from '@ferretry/core-asks/contract/v2';
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -33,7 +33,7 @@ import {
 } from 'react';
 import { useRequestComing, useRequestHeld, useRequestOnScreenTitle } from '@ferretry/app';
 import { useNow } from '@ferretry/app/ui';
-import { createPortal, flushSync } from 'react-dom';
+import { flushSync } from 'react-dom';
 import {
   AGENDA_CONVERSATION_SLOT,
   AGENDA_ITEM_WORK_SLOT,
@@ -149,11 +149,14 @@ import { ReadWithIt, RequestOnItem, useReadWhenOver } from './item/item-requests
 import { isPlanCopy, PLAN_YES } from '../../lib/plan-ask.ts';
 import { AskHead } from './ask-head.tsx';
 import { AnswersBelow } from './answers-below.tsx';
-import { holdsNote, NoteBeforeYes, NoteLine } from './before-yes.tsx';
+import { NoteBeforeYes, NoteLine, noteOf } from './before-yes.tsx';
 import { ChangeWords } from './change-words.tsx';
 import { DockAct, DockAnswers } from './dock-answers.tsx';
-import { AfterLine, type AskChoice, AskChoices, AskNeed, choicesStandAlone } from './ask-need.tsx';
+import { type AskChoice, AskNeed } from './ask-need.tsx';
 import { askFormFor, askFromOf, contextStandsFirst, drawnWithoutFerret } from './ask-renderers.tsx';
+import { itemTop, needPlace } from '../../lib/item-cards.ts';
+import { NowPart } from './item/now-part.tsx';
+import { PlanFirst } from './plan-pages.tsx';
 import { currentRound, doneCount, itemDraftKey, itemPageOf, taskOfItem } from '../../lib/item-page.ts';
 import { ItemBelow } from './item/item-below.tsx';
 import { ItemOverview } from './item/item-overview.tsx';
@@ -664,8 +667,8 @@ export function AskPage({
     setPressedOn(before => answeredHere(before, request, only));
   /** The last Request is over: Got it comes to the place where its buttons were, and takes no press of the same double tap. */
   const gotItLive = useLiveAfter(requests.waits ? undefined : id, STOOD_STILL.ms);
-  /** The place the pages of a design offer for the answers at their foot; `null` while they offer none. */
-  const [footPlace, setFootPlace] = useState<HTMLElement | null>(null);
+  /** The tab of the document a yes waits for, while another one stands open. */
+  const [planTab, setPlanTab] = useState<string>();
   /** The card over a spec that holds the note to read before the yes, and whether it is in sight. */
   const noteCard = useRef<HTMLDivElement | null>(null);
   const [noteSeen, setNoteSeen] = useState(false);
@@ -1093,12 +1096,10 @@ export function AskPage({
   const title = closedEntry
     ? 'Secure entry'
     : plainTitle(cardHere && cardTitle !== undefined ? cardTitle : subject.title);
-  // A line over the tabs that only says the title again is not drawn: the title is then shown whole.
-  // "My idea" always stands: nothing else says that nobody asked for it.
-  // Where the words are not the owner's wish (a program's item, a Request), the line never says so.
-  const lines = itemPage?.overview
-    .filter(line => line.label === 'My idea' || !repeats(line.text, [title]))
-    .map(line => (notWanted && line.label === 'You wanted' ? { ...line, label: 'About' } : line));
+  /** What it is about stands in the box of what is asked, over its buttons: a press there ALLOWS something and rests on those words. */
+  const boxed = readyRound !== undefined && itemPage === undefined && allows;
+  // The cards over the tabs, and what is left for "Now". A card that only says the title again is not drawn: the title is then shown whole.
+  const top = readyRound === undefined ? undefined : itemTop({ round: readyRound, page: itemPage, title, notWanted, boxed });
   const askWords = owned || closedEntry ? undefined : need;
   /**
    * Whether the item has a "What I need from you" card at all: every item that asks something does (its words, else its title); a notice asks nothing and a
@@ -1111,8 +1112,8 @@ export function AskPage({
   const asks = readWhole && subject.type !== 'topic' && (subject.type !== 'notice' || need !== undefined);
   const once = saidOnce(
     title,
-    readyRound !== undefined
-      ? { ...roundWords(readyRound, askWords), asks }
+    readyRound !== undefined && top !== undefined
+      ? { ...roundWords(readyRound, askWords, top, boxed), asks }
       : {
           // The merge card says all of it, read from GitHub now: the ferret's name stands in the title.
           about: cardHere || closedEntry || mergeQuestion.holdsYes ? undefined : (besideCard?.line ?? shown?.why),
@@ -1303,14 +1304,15 @@ export function AskPage({
   // DECIDED ONCE: is the need's box drawn? Its facts and its program's "Then" line stand inside it only then; otherwise the about box and the outer "Then" line draw them.
   const hasAskWords = once.need !== undefined || factsInside;
   const needTitled = itemPage === undefined || (!itemAnswers && once.need !== undefined) || factsInside;
-  const needBoxDrawn = needTitled && !asksNothingNow && hasAskWords;
+  /** What is needed stands on a card over the tabs while there is room, else as the first words of "Now"; a program's question keeps its box, which holds all it rests on. */
+  const needAt = top === undefined || factsInside || itemPage?.type === 'got-it' ? undefined : needPlace(top.cards, once.need);
+  const cards =
+    top === undefined ? [] : needAt === 'card' && open && asksSomething ? [...top.cards, { label: NEED_CARD, text: once.need as string }] : top.cards;
   /**
-   * ONE TO THREE PLAIN ANSWERS STAND ON THE MESSAGE BOX, and the item then says what each one means. Only answers that one press gives: never
-   * what allows something, never one that opens words or a form, never a secret's, and never without the box they stand on.
+   * ONE TO THREE PLAIN ANSWERS STAND AT THE VERY BOTTOM, right on the message box, with their names alone; "Now" says what each one does. Only answers that
+   * one press gives, or that open a field right over them (a change of a spec): never what allows something, a form's, or a secret's.
    */
-  const onBox =
-    drawsComposer &&
-    !ownBox &&
+  const inDock =
     open &&
     asksSomething &&
     !heldChange &&
@@ -1322,32 +1324,14 @@ export function AskPage({
       round: readyRound,
       choices,
       wordy: answers.some(answer => answer.needsText),
+      opensWords: true,
     });
-  const inDock = onBox;
-  /** An answer that wants words typed first keeps its field, so it stays in the item. */
-  const mayStandAtFoot =
-    open &&
-    !onBox &&
-    !itemAnswers &&
-    match === undefined &&
-    planOn !== undefined &&
-    readyRound?.action.type === 'choice';
-  /** The answers to a spec or a design stand at the foot of its text, in sight while they are read, for as long as those pages offer a place. */
-  const atFoot = mayStandAtFoot ? footPlace : null;
-  /** The buttons are elsewhere: the item says what each answer means. */
-  const asWords = inDock || atFoot !== null;
+  const asWords = inDock;
   /**
    * WHAT A YES DOES, ABOVE THE BUTTONS where it matters (owner, 2026-12-28): an item whose answers delete, cost money or go public says it in one line on
-   * the first tab, whole. The same rule (`saysHeavy`) that keeps such a question out of the chat decides; every other item says it small, under its
-   * answers. Never for what a program asks or a word to type allows: that he reads at the button.
+   * the first tab, whole and not to be read past. The same rule (`saysHeavy`) that keeps such a question out of the chat decides.
    */
-  const lookedUp = readyRound !== undefined && !program && match === undefined;
-  // Only what happens after decides: the small print of an answer already stands on its button, and a heavy word there (a price, "everybody") is no reason for a second line.
-  const yesSaid =
-    lookedUp && open && !heldChange && after !== undefined && saysHeavy([after])
-      ? `On a yes: ${after.replace(/^Then: /u, '')}`
-      : undefined;
-  const afterHere = yesSaid === undefined ? after : undefined;
+  const heavy = after !== undefined && saysHeavy([after]);
   const changeShown =
     changeOpen &&
     open &&
@@ -1623,9 +1607,8 @@ export function AskPage({
         part={part}
         answersId={answersId}
         below={questionsBelow > 0 ? `${questionsBelow} question${questionsBelow === 1 ? '' : 's'} below` : undefined}
-        after={itemAnswers ? undefined : afterHere}
-        afterSmall={itemPage !== undefined}
-        yes={itemAnswers ? undefined : yesSaid}
+        after={itemAnswers ? undefined : after}
+        heavy={heavy}
         // A notice and a Got it ask nothing: no card, one small line "For you to know" over the button.
         asksNothing={asksNothingNow}
         // A Got it's own words (the need that says more than the title) stand once, over its button.
@@ -1636,7 +1619,6 @@ export function AskPage({
         }
         // No words of an ask (never the title again, never made up): no card; the answers stand by themselves.
         hasAsk={hasAskWords}
-        afterInside={program && needBoxDrawn}
         becausePrefix={!program}
         onBelow={setAnswersBelow}
         // ONE Later per item, with a time, Change and Undo: the clock's on the page, the deck's own in a deck. A round's own Later button is not drawn beside it.
@@ -1693,13 +1675,6 @@ export function AskPage({
                   />
                 )}
               </div>
-            ) : null}
-            {program &&
-            needBoxDrawn &&
-            afterHere !== undefined &&
-            !itemAnswers &&
-            !choicesStandAlone(choices, asWords) ? (
-              <AfterLine words={afterHere} />
             ) : null}
           </>
         )}
@@ -1772,13 +1747,13 @@ export function AskPage({
       <ItemRoundAsk
         part={part}
         // A to-do and a long form are answered in their own parts; every other ask stands in one box with its answers.
-        need={itemAnswers && !yours ? (once.need ?? null) : null}
+        need={null}
         disabled={phase.kind === 'sending' || phase.kind === 'sent' || !roundIsOpen(readyRound)}
         sendDisabled={!sendable || !roundIsOpen(readyRound)}
         onAnswer={(held, reply) => void choose(held, reply, !wordsAnswer)}
         byArrow={byArrow ? { typed: heard.trim() !== '' || composer()?.holdsMore?.() === true } : undefined}
         onReply={tellFilled}
-        after={itemAnswers ? afterHere : undefined}
+        after={itemAnswers ? after : undefined}
         answeredLead={answeredLead(readyRound, names)}
         onRefresh={() => setRoundTurn(turn => turn + 1)}
         onWorking={working}
@@ -1797,9 +1772,20 @@ export function AskPage({
       {contextFirst && once.background !== undefined ? (
         <AskSection docKey={`agenda:${id}:context`} label="Background" part="background" text={once.background} whole />
       ) : null}
-      {needNodeOf('card')}
+      {readyRound === undefined || factsInside ? needNodeOf('card') : null}
     </>
   );
+  /** What is asked, where no card over the tabs holds it. */
+  const needNow =
+    needAt !== 'now' || !open || !asksSomething ? null : (
+      <NowPart name={NEED_CARD} part="need">
+        <WorkProse
+          docKey={`agenda:${id}:need`}
+          text={once.need as string}
+          {...(ferretsOwn ? { mergeCards: true } : {})}
+        />
+      </NowPart>
+    );
   const whyCards =
     once.about === undefined || factsInside || (yours && program) ? null : (
       <div data-ask-why="">
@@ -1819,13 +1805,19 @@ export function AskPage({
         }
       </div>
     );
-  /** Another tab stands open: what is asked is not in sight, so one short line says it at the buttons and the message box. */
-  const askedElsewhere =
-    open && readyRound !== undefined && asksSomething && !asksNothingNow && itemTab !== '' && itemTab !== NOW_TAB
-      ? (once.need ?? title)
-      : undefined;
   const answersTab = steps === undefined ? NOW_TAB : TODO_TAB;
   const answersAway = !asWords && itemTab !== answersTab && (choices.length > 0 || itemAnswers);
+  /** Another tab stands open: what is asked there and on no card is not in sight, so one short line says it at the buttons and the message box. */
+  const askedElsewhere =
+    open &&
+    readyRound !== undefined &&
+    asksSomething &&
+    !asksNothingNow &&
+    itemTab !== '' &&
+    itemTab !== NOW_TAB &&
+    (needAt === 'now' || answersAway)
+      ? (once.need ?? title)
+      : undefined;
   const askedLine =
     askedElsewhere === undefined ? null : (
       <div className="fy-dock-asked" data-dock-asked="">
@@ -1856,21 +1848,24 @@ export function AskPage({
         </Button>
       </div>
     );
-  const footAnswers =
-    atFoot === null
-      ? null
-      : createPortal(
-          <div className="fy-ask-at-foot" data-ask-at-foot="">
-            <div className="fy-ask-at-foot__note">{note}</div>
-            {holdsNote(once.where) ? <NoteLine card={noteCard} inSight={noteSeen} /> : null}
-            <AskChoices
-              choices={choices}
-              disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
-              pressed={phase.kind === 'sending' ? pressed : null}
-            />
-          </div>,
-          atFoot,
-        );
+  /** What the Board says to look at before a yes. */
+  const yesNote = planOn === undefined ? undefined : noteOf(readyRound?.agenda.whereWeAre);
+  /** THE BOTTOM OF THE PAGE, the same with a message box and without: what a press did or still needs, why the yes is off, and the answers. */
+  const bottom = !inDock ? null : (
+    <>
+      <div className="fy-dock-note">{note}</div>
+      {planOn === undefined || planTab === undefined ? null : <PlanFirst kind={planOn.plan.kind} onOpen={() => goTo(planTab)} />}
+      {open && planTab === undefined && yesNote !== undefined ? (
+        <NoteLine card={noteCard} inSight={noteSeen} />
+      ) : null}
+      <DockAnswers
+        key={answersKey}
+        choices={choices}
+        disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
+        pressed={phase.kind === 'sending' ? pressed : null}
+      />
+    </>
+  );
   /** Why the yes is off, wherever it stands. It keeps its room once the end was seen, so no answer moves under a finger. */
   const readFirst = waitsForEnd ? (
     <ReadFirstLine
@@ -1904,7 +1899,7 @@ export function AskPage({
           onClose={onBack}
           title={title}
           tools={tools}
-          whole={once.inTitle || lines?.length !== itemPage?.overview.length}
+          whole={once.inTitle || top?.inTitle === true}
         />
         {/* Whose it is and how it stands: small, and it scrolls away with the text. */}
         <div className="fy-ask-state">
@@ -1941,7 +1936,8 @@ export function AskPage({
           <MergeCardsHere when={ferretsOwn}>
             <AddressesStay when={shown !== undefined && !ferretsOwn}>
               <div className="fy-ask-parts" inert={still}>
-                {lines === undefined ? null : <ItemOverview id={id} lines={lines} />}
+                <ItemOverview cards={cards} id={id} />
+                {readyRound !== undefined && factsInside ? needCards : null}
                 {planOn?.newer === undefined ? null : (
                   <PlanNewer newer={planOn.newer} onOpen={deck === undefined ? onItem : undefined} plan={planOn.plan} />
                 )}
@@ -2048,20 +2044,15 @@ export function AskPage({
                     go={goTab?.item === id ? goTab : undefined}
                     ferret={subject.from}
                     onOpen={setItemTab}
-                    // The yes is pressed at the foot of the document: what to look at before it stands over that text, not on "Now" alone.
+                    // What to look at before the yes stands over that text too, not on "Now" alone.
                     overPlan={
-                      planOn === undefined || !open || once.where === undefined ? undefined : (
+                      planOn === undefined || !open || yesNote === undefined ? undefined : (
                         <NoteBeforeYes card={noteCard} onSight={setNoteSeen}>
-                          <AskSection
-                            docKey={`agenda:${id}:where`}
-                            label="Where we are"
-                            part="where"
-                            text={once.where}
-                            whole
-                          />
+                          <WorkProse docKey={`agenda:${id}:note`} text={yesNote} />
                         </NoteBeforeYes>
                       )
                     }
+                    onPlanFirst={setPlanTab}
                     acts={acts}
                     onRequestAnswered={requestAnswered}
                     onRequestPressed={requestPressed}
@@ -2069,18 +2060,17 @@ export function AskPage({
                     onGo={goTo}
                     onRefresh={() => setRoundTurn(turn => turn + 1)}
                     todo={steps === undefined ? undefined : itemAskOf('answers')}
-                    onActions={mayStandAtFoot ? setFootPlace : undefined}
                     onItem={deck === undefined ? onItem : undefined}
                     plan={planOn}
                     read={readyRound}
                     runtime={runtime}
                   >
                     <AgendaRoundRest
-                      about={whyCards}
                       whereWhole={(planOn !== undefined && open) || actsWait(acts) || requests.waits}
                       answers={
                         <>
                           {itemAskOf('need')}
+                          {needNow}
                           {requests.bottom === undefined ? null : (
                             <RequestOnItem
                               buttonsAt={onNow ? requestPlace : null}
@@ -2102,7 +2092,7 @@ export function AskPage({
                               {`To do: ${doneCount(steps, step => itemPage?.done.has(step) === true)}`} →
                             </button>
                           )}
-                          {open && asksSomething ? needCards : null}
+                          {open && asksSomething && !factsInside ? needCards : null}
                           {answersNode}
                           {steps === undefined ? itemAskOf('answers') : null}
                         </>
@@ -2177,28 +2167,18 @@ export function AskPage({
           </MergeCardsHere>
         </AskReferences>
       </article>
-      {footAnswers}
       {deck === undefined ? null : <DeckReporter deck={deck} id={id} later={deckLater} version={seenVersion} />}
       {drawsComposer && slot !== undefined ? (
         <div className="fy-ask-reply" data-ask-reply="" inert={still} onKeyDownCapture={pauseEnter}>
           {/* A dictation of the chat under this item goes on: its strip stands here, over the item's words. */}
           <PageStripPlace />
-          {/* What the press did, or what it still needs, right over the buttons that were pressed. */}
-          {inDock ? <div className="fy-dock-note">{note}</div> : null}
           {stayedLine}
           {belowLine}
           {askedLine}
           {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
           {requestFoot}
           {readFirst}
-          {onBox ? (
-            <DockAnswers
-              key={answersKey}
-              choices={choices}
-              disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
-              pressed={phase.kind === 'sending' ? pressed : null}
-            />
-          ) : null}
+          {bottom}
           <PanelSlot daemon={daemon} props={{ ...slot }} slot={AGENDA_CONVERSATION_SLOT} subject={ferret} />
         </div>
       ) : (
@@ -2211,6 +2191,7 @@ export function AskPage({
           {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
           {requestFoot}
           {readFirst}
+          {bottom}
         </div>
       )}
     </section>
