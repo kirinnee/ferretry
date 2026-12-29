@@ -1,4 +1,3 @@
-import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 
 /**
@@ -35,21 +34,3 @@ export const FerretTagsSchema = z.array(FerretTagSchema).min(1).max(MAX_FERRET_T
  * no tags, never a ferret that is missing from the list: the bounds hold where a tag is set and stored.
  */
 export const ReadFerretTagsSchema = FerretTagsSchema.optional().catch(undefined);
-
-/** One stored tag: the word, who set it, and when. */
-export const StoredFerretTagSchema = z.intersection(
-  z.object({ tag: FerretTagSchema, at: InstantSchema }),
-  z.discriminatedUnion('by', [
-    z.object({ by: z.literal('host') }),
-    z.object({ by: z.literal('device'), device: z.string().min(1) }),
-    /** An agent; `ferret` is absent when the caller was one with no ferret behind it. */
-    z.object({ by: z.literal('agent'), ferret: z.string().min(1).optional() }),
-  ]),
-);
-export type StoredFerretTag = z.infer<typeof StoredFerretTagSchema>;
-
-/** The body of `state/ferrets/tags.json`: ferret id → its tags (the port stamps `format: 1`). A ferret with none has no entry. */
-export const FerretTagsDocumentSchema = z.strictObject({
-  ferrets: z.record(z.string().min(1), z.array(StoredFerretTagSchema).min(1).max(MAX_FERRET_TAGS)),
-});
-export type FerretTagsDocument = z.infer<typeof FerretTagsDocumentSchema>;
