@@ -510,6 +510,90 @@ describe('install.sh channel and version', () => {
   });
 });
 
+describe('install.sh while a new version is being put up', () => {
+  const STILL = '❌ The new version is still being put up. Try again in a few minutes; nothing was changed.';
+  const FIRST = ['fy_linux_amd64.tar.gz', 'checksums.txt'];
+  /** The sums of another version stand at the address until download $1; the right ones are kept beside them. */
+  const oldSumsUntil = (download: number): string =>
+    [
+      'SUMS="${FILE%/*}/checksums.txt"',
+      '[ -f "$SUMS.right" ] || { cp "$SUMS" "$SUMS.right"; sed "s/^[0-9a-f]*/$(printf "%064d" 0)/" "$SUMS.right" >"$SUMS"; }',
+      `[ "$N" -lt ${String(download)} ] || cp "$SUMS.right" "$SUMS"`,
+    ].join('\n');
+
+  test('wrong once, then right: everything is downloaded again and installed once', async () => {
+    const result = await runUpdate({ env: { VERSION: 'v5.0.0-rc.1' }, duringDownload: oldSumsUntil(3) });
+    expect(result.err).toBe('');
+    expect(result.code).toBe(0);
+    expect(result.downloaded).toEqual([...FIRST, ...FIRST]);
+    expect(result.out).toContain('Downloading everything again in 0 seconds (2 of 3)');
+    expect(result.out.match(/checksum verified/gu)).toHaveLength(1);
+    expect(fyLeftAlone(result)).toBe(false);
+  });
+
+  test('wrong three times: it says so, copies nothing, and the version that is there stays', async () => {
+    const result = await runUpdate({ env: { VERSION: 'v5.0.0-rc.1' }, duringDownload: oldSumsUntil(99) });
+    expect(result.code).toBe(1);
+    expect(result.err.trim()).toBe(STILL);
+    expect(result.downloaded).toEqual([...FIRST, ...FIRST, ...FIRST]);
+    expect(result.calls).toEqual([]);
+    expect(fyLeftAlone(result)).toBe(true);
+  });
+
+  test('the sums change between the two downloads: both come anew, never one alone', async () => {
+    // The archive that came first was the old one: the new one stands there from the second download on, with its sums.
+    const result = await runUpdate({
+      env: { VERSION: 'v5.0.0-rc.1' },
+      duringDownload: [
+        'A="${FILE%/*}/fy_linux_amd64.tar.gz"',
+        '[ "$N" != 1 ] || { cp "$A" "$A.new"; echo old >"$A"; }',
+        '[ "$N" != 2 ] || cp "$A.new" "$A"',
+      ].join('\n'),
+    });
+    expect(result.code).toBe(0);
+    expect(result.downloaded).toEqual([...FIRST, ...FIRST]);
+    expect(fyLeftAlone(result)).toBe(false);
+  });
+
+  test('a preview.txt of another version is wrong too: all three come anew, then the commit is named', async () => {
+    const result = await run({
+      env: { CHANNEL: 'preview' },
+      releases: [['v5-preview', true]],
+      duringDownload: [
+        'P="${FILE%/*}/preview.txt"',
+        '[ "$N" != 1 ] || { cp "$P" "$P.new"; echo commit=old >"$P"; }',
+        '[ "$N" != 4 ] || cp "$P.new" "$P"',
+      ].join('\n'),
+    });
+    expect(result.code).toBe(0);
+    expect(result.downloaded).toEqual([...FIRST, 'preview.txt', ...FIRST, 'preview.txt']);
+    expect(result.out).toContain(`at commit ${'ab12'.repeat(10)}`);
+  });
+
+  test('a file of the preview is taken away for a moment: it tries again; of a named version it is only not there', async () => {
+    const away = '[ "$N" != 2 ] || exit 22';
+    const preview = await run({ env: { CHANNEL: 'preview' }, releases: [['v5-preview', true]], duringDownload: away });
+    expect(preview.code).toBe(0);
+    expect(preview.downloaded).toEqual([...FIRST, ...FIRST, 'preview.txt']);
+    const named = await runUpdate({ env: { VERSION: 'v5.0.0-rc.1' }, duringDownload: away });
+    expect(named.code).toBe(1);
+    expect(named.err).toContain('❌ checksums.txt could not be downloaded; nothing was changed.');
+    expect(named.downloaded).toEqual(FIRST);
+    expect(fyLeftAlone(named)).toBe(true);
+  });
+
+  test('the line breaks in the middle: that is what it says, and it does not try on', async () => {
+    const result = await runUpdate({ env: { VERSION: 'v5.0.0-rc.1' }, duringDownload: '[ "$N" != 2 ]' });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain(
+      '❌ checksums.txt could not be downloaded; nothing was changed. Look at your connection, then run this again.',
+    );
+    expect(result.err).not.toContain('being put up');
+    expect(result.downloaded).toEqual(FIRST);
+    expect(fyLeftAlone(result)).toBe(true);
+  });
+});
+
 describe('install.sh hints', () => {
   test('prints the PATH line for zsh when BIN_DIR is not on PATH', async () => {
     const result = await run();

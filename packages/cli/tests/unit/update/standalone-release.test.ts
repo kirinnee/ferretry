@@ -10,6 +10,11 @@ const dirs: string[] = [];
 afterEach(async () => {
   for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
 });
+const ALL = ['checksums.txt', 'checksums.txt.sig', 'fy_linux_amd64.tar.gz'];
+const STILL = 'The new version is still being put up. Try again in a few minutes; nothing was changed.';
+/** The right key's name over a signature of something else: what an old signature beside a new list looks like. */
+const otherSignature = async (files: ReadonlyMap<string, Uint8Array | string>): Promise<string> =>
+  `${String(files.get('checksums.txt.sig')).split('.')[0]}.${b64(new Uint8Array(64).buffer)}\n`;
 const b64 = (bytes: ArrayBuffer) => Buffer.from(bytes).toString('base64url');
 async function fixture() {
   const dir = await mkdtemp(join(tmpdir(), 'fy-update-unit-'));
@@ -28,6 +33,9 @@ async function fixture() {
     ['fy_linux_amd64.tar.gz', archive],
   ]);
   const ran: string[][] = [];
+  /** What was downloaded and how long it waited, in order; `before` changes what stands at the address. */
+  const did: (string | number)[] = [];
+  const at = { before: (_download: number): void => {} };
   const subject = (keys = [b64(publicKey)], alongside: readonly string[] = []) =>
     new StandaloneRelease({
       clientName: 'fy',
@@ -36,7 +44,15 @@ async function fixture() {
       binaries: ['fy', 'fyd'],
       alongside,
       keys,
-      fetcher: async url => new Response(files.get(url.split('/').at(-1) ?? '') as BodyInit),
+      pause: async ms => {
+        did.push(ms);
+      },
+      fetcher: async url => {
+        const name = url.split('/').at(-1) ?? '';
+        did.push(name);
+        at.before(did.filter(one => typeof one === 'string').length);
+        return new Response(files.get(name) as BodyInit);
+      },
       run: async argv => {
         ran.push([...argv]);
         expect(argv.slice(0, 2)).toEqual(['tar', '-xzf']);
@@ -48,7 +64,7 @@ async function fixture() {
         return { code: 0, stdout: '', stderr: '' };
       },
     });
-  return { dir, files, ran, subject };
+  return { dir, files, ran, did, at, subject };
 }
 
 test('the copied real adapter verifies, stages, swaps and rolls back in a temporary install', async () => {
@@ -97,9 +113,42 @@ test('a trusted signature still requires the archive to match the signed checksu
   const f = await fixture();
   f.files.set('fy_linux_amd64.tar.gz', 'changed archive');
   expect(await f.subject().stage('5.0.1', f.dir)).toMatchObject({
-    refused: expect.stringContaining('signed checksum'),
+    refused: STILL,
   });
   expect(f.ran).toEqual([]);
+  expect(f.did).toEqual([...ALL, 20_000, ...ALL, 60_000, ...ALL]);
+  expect(await readFile(join(f.dir, 'fyd'), 'utf8')).toBe('old daemon');
+});
+
+test('files that do not belong together are ALL downloaded again, and the right ones are staged once', async () => {
+  for (const name of ALL) {
+    const f = await fixture();
+    const right = f.files.get(name);
+    // An old checksum list or signature is no signature of the other; an old archive is not the one the list names.
+    f.files.set(name, name === 'checksums.txt.sig' ? await otherSignature(f.files) : 'of the version before');
+    f.at.before = download => {
+      if (download === 4) f.files.set(name, right ?? '');
+    };
+    const staged = await f.subject().stage('5.0.1', f.dir);
+    if ('refused' in staged) throw new Error(`${name}: ${staged.refused}`);
+    expect(f.did).toEqual([...ALL, 20_000, ...ALL]);
+    expect(f.ran).toHaveLength(1);
+  }
+});
+
+test('a line that breaks is said as that, and a key that is not trusted is not asked twice', async () => {
+  const f = await fixture();
+  f.files.set('fy_linux_amd64.tar.gz', 'changed archive');
+  f.at.before = download => {
+    if (download === 5) throw new Error('offline');
+  };
+  expect(await f.subject().stage('5.0.1', f.dir)).toMatchObject({
+    refused: expect.stringMatching(/^could not download .*checksums\.txt\.sig; nothing changed$/u),
+  });
+  expect(f.did).toEqual([...ALL, 20_000, ...ALL.slice(0, 2)]);
+  const stranger = await fixture();
+  expect(await stranger.subject([...DAEMON_RELEASE_KEYS]).stage('5.0.1', stranger.dir)).toHaveProperty('refused');
+  expect(stranger.did).toEqual(ALL);
 });
 
 test('no trusted signing keys refuses before downloading or changing the install', async () => {
@@ -134,7 +183,7 @@ test('the signature and checksum are checked before a worker is staged', async (
   await writeFile(join(f.dir, 'fyw'), 'old worker');
   f.files.set('fy_linux_amd64.tar.gz', 'changed archive');
   expect(await f.subject(undefined, ['fyw']).stage('5.0.1', f.dir)).toMatchObject({
-    refused: expect.stringContaining('signed checksum'),
+    refused: STILL,
   });
   expect((await readdir(f.dir)).sort()).toEqual(['.update.lock', 'fy', 'fyd', 'fyw']);
 });
