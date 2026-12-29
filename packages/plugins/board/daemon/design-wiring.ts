@@ -155,6 +155,7 @@ export function designWiring(wiring: DesignWiringPorts) {
         nothingToDo: event.verb === 'approve' && event.task.work.kind === 'find-out',
         // A comment asks for something to change, so it waits and is sent as such an answer does.
         verb: event.verb === 'comments' ? ('change' as const) : event.verb,
+        ...(event.answeredAt === undefined ? {} : { answeredAt: event.answeredAt }),
         ...(event.verb === 'comments'
           ? {
               joins: `The owner also wrote comments on the design of ${formatTaskRef(event.task)}: fy task comments ${event.task.id}`,
@@ -244,9 +245,10 @@ export function designWiring(wiring: DesignWiringPorts) {
             { version, ...(note === undefined ? {} : { note }) },
             OWNER,
             `board.design-approve.${at}`,
+            answer.at,
           );
         else if (choice === SPEC_CHANGE)
-          await service.change(id, version, text ?? '', OWNER, `board.design-change.${at}`);
+          await service.change(id, version, text ?? '', OWNER, `board.design-change.${at}`, answer.at);
         else await service.park(id, version, OWNER, `board.design-park.${at}`);
         return 'applied';
       } catch (error) {

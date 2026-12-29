@@ -342,6 +342,8 @@ export class DesignService {
     request: DesignApproveRequest & { readonly note?: string },
     caller: BoardCaller,
     requestId?: string,
+    /** When an answer on the agenda was given. */
+    answeredAt?: string,
   ): Promise<DesignWriteAnswer> {
     return await this.ports.work.serial.run(`board:design:${id}`, async () => {
       const { version, note } = request;
@@ -375,6 +377,7 @@ export class DesignService {
         ...(later || isPastSpec(settled.task) ? { later: true as const } : {}),
         ...(holds === undefined ? {} : { holds }),
         ...(requestId === undefined ? {} : { requestId }),
+        ...(answeredAt === undefined ? {} : { answeredAt }),
       });
       await this.ports.comments.markSent(id, comments, caller);
       await this.ports.comments.settleAnswered(id);
@@ -383,13 +386,29 @@ export class DesignService {
   }
 
   /** "Change it": the task stays in its Discovery, and its ferret gets the words. */
-  async change(id: TaskId, version: number, words: string, caller: BoardCaller, requestId: string): Promise<void> {
+  async change(
+    id: TaskId,
+    version: number,
+    words: string,
+    caller: BoardCaller,
+    requestId: string,
+    answeredAt?: string,
+  ): Promise<void> {
     await this.ports.work.serial.run(`board:design:${id}`, async () => {
       const comments = await this.ports.comments.waiting(id);
       const open = await this.ports.comments.openBeside(id, comments);
       const { task } = await this.settle(id, caller, version, 'changes', words);
       await this.closeItem(id, version, 'changes-asked');
-      await this.ports.told({ verb: 'change', task, version, words, comments, open, requestId });
+      await this.ports.told({
+        verb: 'change',
+        task,
+        version,
+        words,
+        comments,
+        open,
+        requestId,
+        ...(answeredAt === undefined ? {} : { answeredAt }),
+      });
       await this.ports.comments.markSent(id, comments, caller);
     });
   }

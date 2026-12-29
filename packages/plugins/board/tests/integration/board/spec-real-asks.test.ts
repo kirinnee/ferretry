@@ -197,7 +197,8 @@ const rigged = async (
         stands() === 'running' ? [...world.store.cards.values()].map(task => ({ id: task.owner })) : [],
       get: async () => {
         const now = stands();
-        return now === 'running' || now.ended === 'gone' ? undefined : { cause: { kind: now.ended } };
+        if (now === 'running' || now.ended === 'gone') return undefined;
+        return { cause: { kind: now.ended === 'closed' ? 'clean_exit' : now.ended }, stateAt: now.endedAt };
       },
       causes: async () => {
         const now = stands();
@@ -1057,6 +1058,11 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
   const KEPT = { board: false, told: 0, items: 0, waits: true } as const;
   const ASKED = { board: false, told: 0, items: 1, waits: true } as const;
   const UNKNOWN = { ended: 'stopped', causes: { kind: 'unavailable' } } as const;
+  /** The answers of these rows are given at `NOW`; the board writes them on a clock of its own. */
+  const AFTER = '2026-12-19T17:00:01.000Z';
+  const STOPPED_AFTER = { ended: 'stopped', causes: causes({ kind: 'owner' }, AFTER) } as const;
+  const CLOSED_BEFORE = { ended: 'closed', causes: { kind: 'absent' }, endedAt: '2026-10-30T09:00:00.000Z' } as const;
+  const CLOSED_AFTER = { ...CLOSED_BEFORE, endedAt: AFTER } as const;
   const GONE = { ended: 'gone', causes: { kind: 'absent' } } as const;
   const BOARD_STARTS = { board: true, told: 0, items: 0, waits: false } as const;
   const CELLS = [
@@ -1081,6 +1087,10 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     { n: 312, name: 'stopped by the Warden, changes', ferret: BY_WARDEN, choice: 'change', ...ASKED },
     { n: 313, name: 'stopped by the Warden, not now', ferret: BY_WARDEN, choice: 'not-now', ...KEPT },
     { n: 314, name: 'runs, not now', ferret: 'running', choice: 'not-now', ...TOLD },
+    { n: 315, name: 'stopped by the owner after the yes', ferret: STOPPED_AFTER, choice: 'approve', ...ASKED },
+    { n: 316, name: 'stopped by the owner after the changes', ferret: STOPPED_AFTER, choice: 'change', ...ASKED },
+    { n: 317, name: 'closed by hand, yes', ferret: CLOSED_BEFORE, choice: 'approve', ...TOLD },
+    { n: 318, name: 'closed by hand after the yes', ferret: CLOSED_AFTER, choice: 'approve', ...ASKED },
   ];
   for (const { n, name, ferret, choice, board, told, items, waits } of CELLS)
     test(`${name}: ${String(told)} line, ${String(items)} question`, async () => {
@@ -1100,6 +1110,27 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
       expect(await toldAbout(task)).toHaveLength(waits ? 1 : told);
       expect(await lineItems(set, task)).toEqual([]);
     });
+
+  test('a yes with a word, then a stop: nobody is started, one question comes, and yes and words wait together', async () => {
+    const task = id(319);
+    const set = await raised(task, 'lead-319', { ferret: STOPPED_AFTER as never });
+    // The most words an answer takes, on the most lines.
+    const words = `Keep the lid small.\n${'a\n'.repeat(1_000)}b`;
+    await set.reply(set.agenda, 'approve', words);
+    await set.drain();
+    for (let look = 0; look < 3; look += 1) await set.lead.look();
+    expect(await toldAbout(task)).toEqual([]);
+    expect(await lineItems(set, task)).toHaveLength(1);
+    expect(set.warned).toEqual([]);
+    expect(set.world.store.cards.get(task)?.clarifications.map(each => each.text)).toEqual([words]);
+    set.options.ferret = 'running';
+    for (let look = 0; look < 3; look += 1) await set.lead.look();
+    const told = await toldAbout(task);
+    expect(told).toHaveLength(1);
+    expect(told[0]?.text).toStartWith('The owner approved the spec of &F319 (version 1): go on with it.');
+    expect(told[0]?.text).toContain('\n> Keep the lid small.\n> a\n');
+    expect(await lineItems(set, task)).toEqual([]);
+  });
 
   test('with Loops on, the ferret is told to start the rounds and to build nothing itself; with the board starting them it is not', async () => {
     const set = await raised(id(330), 'lead-330', { rounds: true });

@@ -271,9 +271,9 @@ export function specWiring(wiring: SpecWiringPorts) {
       const { choice, text } = answer.answer;
       const note = noteOf(text);
       const said = { version: spec.version, ...(note === undefined ? {} : { note }) };
-      if (choice === SPEC_APPROVE) await service.approve(id, said, OWNER, `board.spec-approve.${at}`);
+      if (choice === SPEC_APPROVE) await service.approve(id, said, OWNER, `board.spec-approve.${at}`, answer.at);
       else if (choice === SPEC_CHANGE)
-        await service.change(id, { version: spec.version, text }, OWNER, `board.spec-change.${at}`);
+        await service.change(id, { version: spec.version, text }, OWNER, `board.spec-change.${at}`, answer.at);
       else await service.park(id, said, OWNER, `board.spec-park.${at}`);
       return 'applied';
     } catch (error) {
