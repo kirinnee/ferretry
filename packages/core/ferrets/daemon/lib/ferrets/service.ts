@@ -1983,12 +1983,18 @@ export class FerretsService
     const confirmRestore = options.confirmRestore;
     // A restart ends the pane as a stop does, so it waits behind no message that is not typed yet either; its own turn may be typed. One
     // that could not start again calls nothing off, for the ferret is to run on; nor does a move, whose target is judged only in the queue.
-    const cuts =
-      options.replaceLiveTerminal === true && options.target === undefined && this.stopFirst.waits(ferret)
-        ? (await this.startable(ferret)).ok
-        : false;
-    const begin = cuts ? this.stopFirst.ahead(ferret) : undefined;
+    // It takes its place in the queue at once and looks beside it, so a stop pressed after it still comes after it.
+    let begin: (() => void) | undefined;
+    let begun = false;
+    if (options.replaceLiveTerminal === true && options.target === undefined && this.stopFirst.waits(ferret))
+      void this.startable(ferret).then(
+        look => {
+          if (look.ok && !begun) begin = this.stopFirst.ahead(ferret);
+        },
+        () => undefined,
+      );
     return await this.serial.run(ferret, async () => {
+      begun = true;
       begin?.();
       await this.ports.ready?.();
       this.requireTokens();

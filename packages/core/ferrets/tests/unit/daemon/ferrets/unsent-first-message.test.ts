@@ -223,8 +223,24 @@ describe('a first message that was not sent', () => {
     expect(await kept(w)).toEqual({});
   });
 
+  test('Restart and then Stop at once, while the first typing waits: the last press counts, and the ferret stands stopped', async () => {
+    const w = await world();
+    let restarted: ReturnType<typeof send> | undefined;
+    await whileItWaits(w, async () => {
+      restarted = w.service.resume(ID, undefined, {
+        origin: PERSON_ORIGIN,
+        actor: 'daemon',
+        replaceLiveTerminal: true,
+      });
+      await w.service.stop(ID, 'now');
+    });
+    await restarted;
+    expect(w.registry.get(ID)?.state).toBe('stopped');
+    expect([await kept(w), typed(w).length]).toEqual([NOT_SENT, 0]);
+  });
+
   test('a restart that could not start it again, and a move, leave the first typing alone: it is finished', async () => {
-    for (const extra of [{}, { target: { harness: 'claude-code' } as never }]) {
+    for (const move of [false, true]) {
       const w = await world();
       const screen = Promise.withResolvers<void>();
       const asked = Promise.withResolvers<void>();
@@ -237,12 +253,13 @@ describe('a first message that was not sent', () => {
       const started = w.service.start({ folder: '/work', by: 'owner', prompt: TASK }, PERSON_ORIGIN);
       await asked.promise;
       const { harness } = w.ports;
-      (w.ports as { harness: unknown }).harness = () => undefined;
+      // The move could start very well: it calls nothing off because it is a move.
+      if (!move) (w.ports as { harness: unknown }).harness = () => undefined;
       const restarted = w.service.resume(ID, undefined, {
         origin: PERSON_ORIGIN,
         actor: 'daemon',
         replaceLiveTerminal: true,
-        ...extra,
+        ...(move ? { target: { harness: 'claude-code' } as never } : {}),
       });
       await Bun.sleep(5);
       (w.ports as { harness: unknown }).harness = harness;
