@@ -166,6 +166,10 @@ export const WATCH_CONFIG = defineConfig({
   axis: 'configure',
   loosens: (before: WatchSettings | undefined, after: WatchSettings | undefined) =>
     settingsLoosens({ lower: ['brokenAfter', 'maxProbes'] }, DEFAULT_WATCH_SETTINGS)(before, after),
+  names: {
+    brokenAfter: 'Failed looks in a row before a watch counts as broken',
+    maxProbes: 'Most watches that look at the same time',
+  },
 });
 
 export type { WatchSpec };
