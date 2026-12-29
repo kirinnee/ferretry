@@ -6,6 +6,8 @@ const ANNOUNCED_LEASE_MS = 3_600_000;
 
 /** One stream per device and two per machine (design §3.1, admission), and one voice chat per ferret. */
 const MACHINE_STREAMS = 2;
+/** The call sessions remembered, so that a reopening is not taken for a press. */
+const SESSIONS_KEPT = 200;
 
 export type Admission =
   | { readonly ok: true; readonly release: () => void }
@@ -15,6 +17,8 @@ export type Admission =
 export class StreamRegistry {
   private readonly devices = new Set<string>();
   private readonly ferrets = new Set<string>();
+  private readonly sessions = new Set<string>();
+  private readonly live = new Set<{ madeRoom(sentence: string): void }>();
   /** Words kept because a device went silent at a send, one entry per (device, ferret), for 10 minutes (V-5). */
   readonly kept = new KeptStore();
   /** The speaker print of a stream that ended, kept for its voice-mode session's next stream (in memory, 10 minutes). */
@@ -33,6 +37,32 @@ export class StreamRegistry {
     if (verdict !== 'ok') return { ok: false, code: verdict };
     this.devices.add(device);
     return { ok: true, release: () => void this.devices.delete(device) };
+  }
+
+  /**
+   * Whether opening this stream is a person's PRESS: a dictation or a test always is, a call only the first time its session is seen. The page
+   * opens the same session again by itself after a cut, and an ending for lack of memory must not be forgotten by that.
+   */
+  isPress(start: { readonly purpose: string; readonly session?: string | undefined }): boolean {
+    if (start.purpose !== 'chat') return true;
+    if (start.session === undefined || this.sessions.has(start.session)) return false;
+    this.sessions.add(start.session);
+    for (const oldest of this.sessions) {
+      if (this.sessions.size <= SESSIONS_KEPT) break;
+      this.sessions.delete(oldest);
+    }
+    return true;
+  }
+
+  /** A stream that is open until the answer is called. */
+  opened(stream: { madeRoom(sentence: string): void }): () => void {
+    this.live.add(stream);
+    return () => void this.live.delete(stream);
+  }
+
+  /** Every open stream says this sentence and ends: voice gives its memory back. */
+  makeRoom(sentence: string): void {
+    for (const stream of [...this.live]) stream.madeRoom(sentence);
   }
 
   /**

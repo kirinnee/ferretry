@@ -538,6 +538,34 @@ describe('deadlines', () => {
       expect(await gone(pid)).toBe(true);
     });
 
+    test('and who asks for its memory waits until it is gone, also when a new host waits already; with none on its way out nobody waits', async () => {
+      const { host, old, release } = await leaving();
+      let free = 0;
+      const first = host.settled().then(() => void (free += 1));
+      const pending = open(host).call(speak('again'));
+      const second = host.settled().then(() => void (free += 1));
+      await Bun.sleep(50);
+      expect(free).toBe(0);
+      release();
+      await Promise.all([first, second]);
+      expect(alive(old)).toBe(false);
+      const { pid } = await pending;
+      await host.settled();
+      expect(alive(pid)).toBe(true);
+      await host.terminate();
+      await host.settled();
+    });
+
+    test('and who asks for its memory waits 10 s at most', async () => {
+      const { host, clock, old, release } = await leaving();
+      const asked = host.settled();
+      await clock.advance(10_500);
+      expect(await asked).toEqual({ downloading: false });
+      expect(alive(old)).toBe(true);
+      release();
+      await host.terminate();
+    });
+
     test('bulk work waits the same way', async () => {
       const { host, started, old, release } = await leaving();
       const pending = failureOf(host.bulk.hash({ dir: '/x', name: 'y', bytes: 1, sha256: 'z' }));
@@ -904,6 +932,42 @@ describe('a host whose own handles misbehave', () => {
     const failure = await failureOf(t.call(speak('SEGV')));
     expect(failure.message).toBe('The reply voice stopped: it stopped unexpectedly.');
     for (const pid of spawnedPids) expect(await gone(pid)).toBe(true);
+  });
+});
+
+describe('a host and its memory', () => {
+  test('one the system ended is told before the call that waited is, so an open call can say why', async () => {
+    const order: string[] = [];
+    const host = hostOf({ ranOut: () => void order.push('ran out') });
+    const channel = open(host);
+    channel.onEnd(() => void order.push('the engine'));
+    await failureOf(channel.call(speak('OOMKILL'))).then(() => order.push('the call'));
+    expect(order).toEqual(['ran out', 'the engine', 'the call']);
+  });
+
+  test('one the system ended for memory is counted, one that crashed or was let go is not; the next use starts another', async () => {
+    let ranOut = 0;
+    const host = hostOf({ ranOut: () => void (ranOut += 1) });
+    expect(host.pid).toBeUndefined();
+    const first = await open(host).call(speak('one'));
+    expect(host.pid).toBe(first.pid);
+    await failureOf(open(host).call(speak('SEGV')));
+    expect([ranOut, host.pid]).toEqual([0, undefined]);
+    await failureOf(open(host).call(speak('OOMKILL')));
+    expect(ranOut).toBe(1);
+    const third = await open(host).call(speak('three'));
+    // Nobody looks at a host that is on its way out: one ending must not be counted twice.
+    const going = host.letGo();
+    expect(host.pid).toBeUndefined();
+    // Pressed again in that very moment: it waits for a new host and is not told "it stopped".
+    const at = open(host).call(speak('at once'));
+    await going;
+    expect(await gone(third.pid)).toBe(true);
+    const fourth = await at;
+    expect([ranOut, host.pid]).toEqual([1, fourth.pid]);
+    expect(fourth.pid).not.toBe(third.pid);
+    await host.terminate();
+    expect(await gone(fourth.pid)).toBe(true);
   });
 });
 
