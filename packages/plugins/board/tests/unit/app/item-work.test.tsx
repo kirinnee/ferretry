@@ -6,7 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
-import { PENDING_PROSE_ATTRIBUTE } from '@ferretry/app';
+import { COMING_DRAWING_ATTRIBUTE, PENDING_PROSE_ATTRIBUTE } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, settleUntil, WithViewPlace } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
@@ -393,6 +393,28 @@ describe('the spec tab', () => {
       await interact(() => last?.removeAttribute('data-fy-hm-pending'));
       await interact(() => flush());
       expect(approve(root)?.disabled).toBe(false);
+    });
+
+    it('that is still being made holds the end of the text back', async () => {
+      const { end, restore } = withSight();
+      try {
+        const root = await show(world([withSpec(2, DRAWN)]), { task: 'F1', kind: 'spec' });
+        await holds(root, 'open open open');
+        const says = () => approve(root)?.textContent?.trim();
+        const drawing = root.querySelector('[data-page-drawing]');
+        drawing?.setAttribute(COMING_DRAWING_ATTRIBUTE, '');
+        await end(true);
+        await end(true);
+        expect(says()).toBe('Read to the end first');
+        drawing?.removeAttribute(COMING_DRAWING_ATTRIBUTE);
+        // It pushed the end out of sight.
+        await end(false);
+        expect(says()).toBe('Read to the end first');
+        await end(true);
+        expect(says()).toBe('Approve version 2');
+      } finally {
+        restore();
+      }
     });
 
     it('has its source a press away once nobody is asked, and a newer version opens nothing under the reader', async () => {

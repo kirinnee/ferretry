@@ -5,7 +5,7 @@
  * WHILE THE VERSION WAITS FOR A YES EVERY SOURCE STANDS OPEN. A drawing can hold what it does not show, and the ferret that builds reads the source. So
  * the yes waits until each source stands there whole, as it does for the text. When nobody is asked they are folded behind a button.
  */
-import { type LiveOnPage, type ProseTerm, ShownWhole, WorkProse } from '@ferretry/app';
+import { DRAWING_PLACE_ATTRIBUTE, type LiveOnPage, type ProseTerm, ShownWhole, WorkProse } from '@ferretry/app';
 import { everySignSeen } from '@ferretry/std';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { type DesignPicture, letterForLetter, longerThanAny, pageParts } from '../../../contract/index.ts';
@@ -271,7 +271,7 @@ export function PageBody({
         </ShownWhole>
       );
     return (
-      <div className="fy-page-drawing" data-page-drawing="" key={key}>
+      <div className="fy-page-drawing" key={key} {...{ [DRAWING_PLACE_ATTRIBUTE]: '' }}>
         <WorkProse className="fy-seg" docKey={key} fileKey={`page:${key}`} illustrations text={part.block} />
         <Source
           docKey={`${key}:source`}

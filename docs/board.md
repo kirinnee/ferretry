@@ -1731,7 +1731,8 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   **A page of a design also draws, and so do a spec and the plans** (`contract/work/page-parts.ts`, `app/views/detail/page-body.tsx`): a closed block at the edge of the page whose word is `mermaid` or
   `fy-render`, through the narrow door of a page ([fy-render.md](fy-render.md)), a `tierlist` or an `alignment` grid, and (a design's page only) a picture of this very version on a line of its own, only ever as an `<img>`,
   with its words and its path under it. One that cannot be drawn holds the yes by its name. While the version waits for the yes the source of every drawing stands open under it, letter for letter, and so does the text
-  of an SVG file that holds more than shapes; afterwards it is folded. Approve waits for each of them, and for the pictures of the page on the screen. Everything
+  of an SVG file that holds more than shapes; afterwards it is folded. Approve waits for each of them, and for the pictures of the page on the screen. A text counts as read when its end stayed in sight for a second with nothing around it
+  still on its way: a diagram that is being made says so (`isStillComing`, `packages/app/src/prose/still-coming.ts`), because it pushes that end down when it comes. Everything
   else stays text.
   The committed answer is the proof Asks needs to write the word on the topic (`autonomy`); it is read back through `topicFields`.
 - **A PR speaks for the spec that stands.** ONE module (`contract/pr-selection.ts`) chooses a task's PRs: `livePrs` (a PR linked

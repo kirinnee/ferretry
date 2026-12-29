@@ -1,11 +1,13 @@
 /**
  * Says once that the end of a text was on the screen, with the app in front, for a moment: a text is drawn a little after its place is, so its
- * end passes by the top of the screen first, and a page that is only leafed through was not read. A browser that cannot tell says nothing.
+ * end passes by the top of the screen first, and a page that is only leafed through was not read. A diagram that is still being made pushes the end down
+ * when it comes, so the end counts only when nothing around it is on its way. A browser that cannot tell says nothing.
  */
+import { END_STAYS_MS, isStillComing } from '@ferretry/app';
 import { type RefObject, useEffect, useRef } from 'react';
 
 /** How long the end stands in sight before the text counts as read. */
-export const END_SEEN_MS = 1000;
+export const END_SEEN_MS = END_STAYS_MS;
 
 /** Whether this browser can say what is in sight at all: where it cannot, nothing may wait for the end of a text. */
 export const canTellSight = (): boolean => typeof IntersectionObserver !== 'undefined';
@@ -46,6 +48,12 @@ export const useEndSeen = (
           begin(foot);
           return;
         }
+        if (isStillComing(mark.closest('.fy-work-doc'))) {
+          look();
+          return;
+        }
+        // It was pushed out in this very moment: the observer says so next.
+        if (mark.getBoundingClientRect().top >= window.innerHeight) return;
         stop();
         tell.current?.();
       }, END_SEEN_MS);
