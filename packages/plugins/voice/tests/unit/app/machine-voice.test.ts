@@ -7,8 +7,8 @@ import type {
 } from '../../../app/lib/stt/browser-recognition.ts';
 import {
   MachineVoice,
-  dictatingOnLabel,
   lightestEngineFits,
+  listeningComputer,
   shouldDictateOnMachine,
 } from '../../../app/lib/stt/machine-voice.ts';
 import { COLD_LINK_CLASS, micUnit } from '../../support/app/stream-wire.ts';
@@ -51,8 +51,13 @@ describe('when a device dictates on the machine (V-6a)', () => {
     expect(shouldDictateOnMachine({ ...base, voices: [fit], deviceMemoryGb: 4 })).toBe(false);
   });
 
-  test('the mic names the machine', () => {
-    expect(dictatingOnLabel('Studio')).toBe('Dictating on Studio');
+  test('names the computer that listens, and nobody while the device does it itself or none can be reached', () => {
+    const studio = { machine: 'Studio' };
+    const small = { chosen: base.chosen, voices: [fit], deviceMemoryGb: 0.5 };
+    expect(listeningComputer(studio, small)).toBe('Studio');
+    expect(listeningComputer(studio, { ...small, deviceMemoryGb: null })).toBeNull();
+    expect(listeningComputer(studio, { ...small, chosen: 'browser' })).toBeNull();
+    expect(listeningComputer(null, small)).toBeNull();
   });
 });
 

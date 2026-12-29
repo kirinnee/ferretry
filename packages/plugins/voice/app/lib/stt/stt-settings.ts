@@ -164,6 +164,11 @@ export interface SttSettings {
   readonly engine: DictationEngineId | null;
   /** Review the finished text first, or insert it straight away. Push-to-talk follows it too. */
   readonly afterDictation: AfterDictationId;
+  /**
+   * The person said yes, on this device, to dictating on the computer where no speech engine fits. Asked once before the first word;
+   * choosing an engine asks again, because the choice may have been made for the promise that nothing leaves the device.
+   */
+  readonly dictateOnComputer: boolean;
 }
 
 export const DEFAULT_STT_SETTINGS: SttSettings = Object.freeze({
@@ -177,6 +182,7 @@ export const DEFAULT_STT_SETTINGS: SttSettings = Object.freeze({
   shortcut: DEFAULT_DICTATION_SHORTCUT,
   engine: null,
   afterDictation: 'review',
+  dictateOnComputer: false,
 });
 
 const SHORTCUT_MODIFIERS = ['Meta', 'Control', 'Alt', 'Shift'] as const;
@@ -255,6 +261,7 @@ export const parseSttSettings = (raw: string | null): SttSettings => {
     shortcut: parseDictationShortcut(parsed.shortcut),
     engine: parseEngine(parsed.engine),
     afterDictation: parseAfterDictation(parsed.afterDictation),
+    dictateOnComputer: parsed.dictateOnComputer === true,
   };
 };
 
@@ -312,7 +319,8 @@ export class SttSettingsStore {
 
   /** Partial update; unspecified fields keep their current value. */
   update(patch: SttSettingsPatch): SttSettings {
-    const next = normaliseSttSettings({ ...this.#snapshot, ...patch, format: STT_SETTINGS_FORMAT });
+    const askAgain = 'engine' in patch ? { dictateOnComputer: false } : {};
+    const next = normaliseSttSettings({ ...this.#snapshot, ...askAgain, ...patch, format: STT_SETTINGS_FORMAT });
     this.#snapshot = next;
     this.#persisted = this.#persist(next);
     for (const listener of [...this.#listeners]) listener();
