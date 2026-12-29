@@ -363,6 +363,19 @@ describe('the host the larger files are sent on to', () => {
       expect(hostAllowed(other, ENGINE_HOSTS)).toBe(false);
   });
 
+  test('a step to the same host over plain http is not taken', async () => {
+    const plain = CDN.replace('https:', 'http:');
+    const test = rig({
+      answer: url =>
+        url.startsWith(plain) ? new Response(MODEL_TEXTS[url.split('/').at(-1) ?? '']) : sentOn(url, plain),
+    });
+    test.engine.prefetch();
+    await test.engine.settled();
+    expect(test.requested.some(url => url.startsWith('http:'))).toBe(false);
+    expect(test.files.held.size).toBe(0);
+    expect((await test.engine.lacking())?.state).toBe('moved');
+  });
+
   test('a step the guard refuses, and a file that is not there any more, are said as a place that has moved', async () => {
     const test = rig({
       answer: url => {
