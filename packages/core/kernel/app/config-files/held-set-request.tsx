@@ -296,6 +296,8 @@ export function heldSetCard(input: {
   readonly set: string;
   readonly files: readonly ConfigPending[];
   readonly raisedAt: string;
+  /** The asking ferret's session id: its chat knows the card is there (and offers to open it: the tick boxes are drawn in the window only). */
+  readonly from?: string;
   readonly markOf: (file: ConfigPending) => Mark;
   readonly warnings: readonly ConfigIssue[];
   readonly reviewTo?: string;
@@ -317,6 +319,7 @@ export function heldSetCard(input: {
   return {
     key: `config-held-set:${input.set}`,
     ...(ask === undefined ? {} : { ask }),
+    ...(input.from === undefined ? {} : { from: input.from }),
     pending: true,
     rank: 1,
     raisedAt: input.raisedAt,

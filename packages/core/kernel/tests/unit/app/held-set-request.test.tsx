@@ -8,6 +8,7 @@ import type { ConfigPending } from '../../../app/config-files/api.ts';
 import {
   type AskSetPasskey,
   HeldSetCard,
+  heldSetCard,
   type Mark,
   SET_EDITED_WORDS,
   SET_JOINED_WORDS,
@@ -71,6 +72,22 @@ function card(
 }
 
 describe('the card of a list of held changes', () => {
+  it('names the asking ferret by its session id but is never drawn whole outside the window (it has tick boxes)', () => {
+    const client = recordingClient(() => ({})).client;
+    const base = {
+      client,
+      set: 'f-wren',
+      files: FILES,
+      raisedAt: '2026-12-29T00:00:00.000Z',
+      markOf: () => undefined,
+      warnings: [],
+    };
+    const named = heldSetCard({ ...base, from: 'f-wren' });
+    expect(named.from).toBe('f-wren');
+    expect(named.anywhere).toBeUndefined();
+    expect(heldSetCard(base).from).toBeUndefined();
+  });
+
   it('puts every file on top under Can cost money or give a right today (no sentence is known harmless yet) and hides nothing', async () => {
     const quiet = file('models/quiet.yaml', ['a new model may be listed']);
     const money = file('limits.yaml', ['the daily spend cap was raised from 50 to 200']);

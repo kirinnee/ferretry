@@ -242,7 +242,7 @@ export function HeldChangeCard({
               disabled={busy || !mayDecide}
               onClick={() => decide('allow')}
             >
-              {doing.status === 'busy' && doing.act === 'allow' ? 'Allowing…' : 'Allow'}
+              {doing.status === 'busy' && doing.act === 'allow' ? 'Allowing…' : 'Allow this change'}
             </Button>
           )}
           <Button
@@ -346,11 +346,13 @@ function heldSetCardOf(
     if (movedSince(seen.first(daemon, file.path, nowOf(file)), nowOf(file))) return 'edited';
     return seenHere.has(file.path) ? undefined : 'joined';
   };
+  const from = files.find(file => file.ferret !== undefined)?.ferret;
   return heldSetCard({
     client,
     set,
     files,
     raisedAt,
+    ...(from === undefined ? {} : { from }),
     markOf,
     warnings,
     ...(reviewTo === undefined ? {} : { reviewTo }),
