@@ -1090,8 +1090,8 @@ A held edit no longer waits for a ferret to tell the owner. The daemon raises ON
   itself, right after the press and before anything is sent: a background view's client never raises the prompt. A stale etag says the change moved and reads again.
   An agent credential confirms and discards nothing, and no route takes an Asks answer to either.
 - **A held change is opened, never answered in the agenda** (lizzette, 2026-12-23; replaces the older Allow and Refuse on its
-  page, rows and deck). Its page, its row and its deck panel show ONE button, **Open in Settings**, which opens the panel in
-  Settings › Files of that machine; its row says Review. What it changes stays readable on the page, and Skip, Later and X work
+  page, rows and deck). Its page, its row and its deck panel show ONE button, **Decide**, which opens its
+  Request in the Requests window over the page (never a settings page); its row says Review. What it changes stays readable on the page, and Skip, Later and X work
   as everywhere. It is told by who raised it (`kernel`) and its raise-key prefix (`config-held:`), never by its title
   (`app/lib/held-change.ts`, one function for all three). GAP: an older open page or the command line can still answer the item
   (the answer changes nothing); the machine does not refuse it, because the kernel's port has no source to refuse with.

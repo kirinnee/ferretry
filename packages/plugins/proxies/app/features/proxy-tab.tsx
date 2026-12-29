@@ -1,9 +1,11 @@
+import { daemonOfClient } from '@ferretry/app';
 import {
   type ChangeAuthority,
   changeRefusalExplanation,
   Loading,
   SetupNote,
   useChangeAuthority,
+  WaitsForYourOk,
 } from '@ferretry/app/ui';
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -91,6 +93,7 @@ export function ProxyTab({
         </p>
       ) : null}
       <HeldNote waiting={document.waiting} />
+      <WaitsForYourOk daemon={daemonOfClient(client)} file="proxies.yaml" onAnswered={load} />
       <ProxyMachineSection
         key={`${document.status.machine.via}:${document.status.machine.onDown}`}
         document={document}

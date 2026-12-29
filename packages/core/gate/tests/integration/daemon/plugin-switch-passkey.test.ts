@@ -48,7 +48,7 @@ const NOW_MS = Date.parse('2026-12-24T22:00:00.000Z');
 const DISK = '/home/fy/config/plugins.yaml';
 
 async function machine(options: { readonly seed?: string; readonly skipsPasskey?: boolean } = {}) {
-  const access = fixture({ nowMs: NOW_MS, settings: {} });
+  const access = fixture({ window: { minutes: 0 }, nowMs: NOW_MS, settings: {} });
   const authenticator = await es256Authenticator();
   const caller = { device: phone, hostLocal: false };
   expect((await access.service.reopenRegistration({ hostLocal: true }, phone.deviceId)).ok).toBe(true);

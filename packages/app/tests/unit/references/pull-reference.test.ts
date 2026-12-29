@@ -29,6 +29,7 @@ const FORMS: readonly (readonly [string, PullReference])[] = [
     '%pull:octo/demo#7:src/a.ts:L10-12',
     { kind: 'pull', repo: 'octo/demo', number: 7, path: 'src/a.ts', line: 10, endLine: 12, old: true },
   ],
+  ['%merge:octo/demo#7', { kind: 'pull', repo: 'octo/demo', number: 7, merge: true }],
 ];
 const found = (text: string) => findReferences(text).map(each => each.raw);
 const whole: PullReference = { kind: 'pull', repo: 'octo/demo', number: 7 };
@@ -42,6 +43,12 @@ describe('a pull request reference', () => {
       expect(referenceIdentity(reference)).toBe(`pull:${raw}`);
       expect(found(`see (${raw}), and ${raw}.`)).toEqual([raw, raw]);
     });
+
+  test('a merge token is proved as the pull request it is, and never names a file', () => {
+    expect(proofTokenOf({ ...whole, merge: true })).toEqual(proofTokenOf(whole));
+    expect(found('%merge:octo/demo#7:src/a.ts')).toEqual(['%merge:octo/demo#7']);
+    expect(() => formatReference({ ...whole, merge: true, path: 'src/a.ts' })).toThrow();
+  });
 
   test('a colon of the sentence is not a file', () => {
     expect(found('%pull:octo/demo#7: look')).toEqual(['%pull:octo/demo#7']);
@@ -60,6 +67,11 @@ describe('a pull request reference', () => {
       '%pull:octo/..#7',
       '%pull:octo/demo#7:../a.ts',
       '%pull:octo/demo#7:src/a.ts:12-10',
+      '%merge:demo#7',
+      '%merge:octo/demo',
+      '%MERGE:octo/demo#7',
+      'x%merge:octo/demo#7',
+      '\\%merge:octo/demo#7',
     ])
       expect(found(text)).toEqual([]);
   });

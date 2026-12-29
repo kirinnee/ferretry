@@ -2011,6 +2011,7 @@ route	DELETE /v1/git-accounts/:id/repositories/copy/:job
 route	DELETE /v1/git-accounts/gh-leaves/:ask
 route	DELETE /v1/git-accounts/merge-grants/:ferret
 route	DELETE /v1/hosts/:id
+route	DELETE /v1/kiro/sign-in
 route	DELETE /v1/layouts/:layoutId
 route	DELETE /v1/logins/changes/:changeId
 route	DELETE /v1/logins/sign-in/:flowId
@@ -2249,6 +2250,8 @@ route	GET /v1/health
 route	GET /v1/hosts
 route	GET /v1/input-requests
 route	GET /v1/instructions/:part
+route	GET /v1/kiro/sign-in
+route	GET /v1/kiro/sign-in/look
 route	GET /v1/layouts
 route	GET /v1/layouts/current
 route	GET /v1/layouts/themes
@@ -2319,6 +2322,7 @@ route	GET /v1/pulls/:project/:repo/:number
 route	GET /v1/pulls/:project/:repo/:number/content
 route	GET /v1/pulls/:project/:repo/:number/ferrets
 route	GET /v1/pulls/:project/:repo/:number/files
+route	GET /v1/pulls/:project/:repo/:number/merge-box
 route	GET /v1/pulls/:project/:repo/:number/merge-state
 route	GET /v1/pulls/:project/:repo/:number/poster
 route	GET /v1/pulls/:project/:repo/:number/threads
@@ -2665,6 +2669,7 @@ route	POST /v1/git-accounts/ssh/ask
 route	POST /v1/git-accounts/ssh/check
 route	POST /v1/git-accounts/ssh/pushed
 route	POST /v1/hosts/local
+route	POST /v1/kiro/sign-in
 route	POST /v1/layouts
 route	POST /v1/layouts/reset
 route	POST /v1/lessons/proposals/:id
@@ -2844,6 +2849,7 @@ route	POST /v1/speedups/:provider/test
 route	POST /v1/ssh-grants/:ask/answer
 route	POST /v1/ssh-plan
 route	POST /v1/step-up
+route	POST /v1/step-up/minute
 route	POST /v1/step-up/options
 route	POST /v1/stt/enhance
 route	POST /v1/system/open-url
@@ -2914,6 +2920,7 @@ route	PUT /v1/ferrets/:ferretId/agenda/:id
 route	PUT /v1/ferrets/:ferretId/fs/file
 route	PUT /v1/git-accounts/:id/backup/:owner
 route	PUT /v1/git-accounts/merge-grants/:ferret
+route	PUT /v1/kiro/sign-in/use
 route	PUT /v1/layouts/current
 route	PUT /v1/layouts/theme
 route	PUT /v1/lessons/global

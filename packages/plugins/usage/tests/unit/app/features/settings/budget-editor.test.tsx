@@ -3,6 +3,7 @@ import { type LoginBudget, LoginBudgetSchema } from '@ferretry/plugin-logins/con
 import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import type { BudgetStanding } from '../../../../../contract/index.ts';
 import { BudgetsSettings } from '../../../../../app/features/settings/budgets-settings.tsx';
+import { publishHeldFiles, requestOpens } from '@ferretry/app';
 import { interact, mount, must } from '@ferretry/app/testing';
 import {
   FILE_PROBLEM_WORDS,
@@ -121,7 +122,6 @@ interface Options {
   readonly patch?: unknown;
   /** The text of the file on disk, and whether a change of it waits for the owner (the disk text is then the waiting one). */
   readonly waitingFile?: boolean;
-  readonly confirm?: unknown;
   readonly deviceTimeZone?: string;
   /** The version in effect, read every time (a test changes it between reads); `standing` is its first value. */
   readonly standingNow?: () => readonly BudgetStanding[] | Promise<readonly BudgetStanding[]>;
@@ -176,7 +176,6 @@ const open = async (options: Options = {}) => {
       ...((await options.fileNow?.()) ?? {}),
     }),
     [PATCH]: options.patch ?? applied('etag-usage-2'),
-    [CONFIRM]: options.confirm ?? { path: USAGE_FILE, confirmed: true },
   });
   const live = frames();
   const view = await mount(
@@ -373,10 +372,9 @@ describe('BudgetEditor · saving', () => {
     ]);
     // No text was read for a write and none was written: the old whole-text route is not called at all.
     expect(client.calls.some(call => call.route === 'PUT /v1/config/file')).toBe(false);
-    // The budget is in effect; the zone alone waits, and the page says so (and Confirm confirms what it shows).
-    expect(editorOf(c).querySelector('[data-budget-save="pending"]')?.textContent).toContain(
-      "waiting for your confirmation: budgets now reset in Asia/Tokyo instead of the host's time zone",
-    );
+    // The budget is in effect and the zone waits: the editor claims neither "In effect" for all of it nor asks for a yes.
+    expect(editorOf(c).querySelector('[data-budget-save="applied"]')).toBeNull();
+    expect(editorOf(c).textContent).not.toMatch(/confirm/iu);
     expect(client.calls.filter(call => call.route === STANDING).length).toBeGreaterThan(1);
     await view.unmount();
   });
@@ -398,24 +396,31 @@ describe('BudgetEditor · saving', () => {
     await view.unmount();
   });
 
-  it('holds a loosening for the owner, the field goes back to what is in effect, and Confirm confirms the etag of the answer', async () => {
+  it('holds a loosening for the owner, the field goes back to what is in effect, and the tab’s one Decide opens its Request', async () => {
     const { view, client } = await open({ patch: held('etag-usage-2', 'this login may spend more each day') });
     const c = view.container;
     await type(input(c, 'dailyHard'), '90');
     await press(c, 'Save budget');
-    expect(editorOf(c).querySelector('[data-budget-save="pending"]')?.textContent).toContain(
-      'Saved — waiting for your confirmation: this login may spend more each day',
-    );
     // The field is what is IN EFFECT again, not the raise that waits.
     expect(input(c, 'dailyHard').value).toBe('60');
     // The save bar stands down while an edit waits: Save is off.
     expect((editorOf(c).querySelector('[data-change-submit]') as HTMLButtonElement).disabled).toBe(true);
 
-    await press(c, 'Confirm');
-    expect(client.calls.filter(call => call.route === CONFIRM).map(call => call.body)).toEqual([
-      { path: USAGE_FILE, etag: 'etag-usage-2' },
-    ]);
-    expect(editorOf(c).querySelector('[data-budget-save="applied"]')?.textContent).toBe('In effect');
+    expect(editorOf(c).querySelector('[data-budget-save="applied"]')).toBeNull();
+    // Three logins, one file: one line for the tab, no Confirm and no way to a settings page.
+    await interact(() => publishHeldFiles('studio', new Map([[USAGE_FILE, 'A3']])));
+    expect(c.querySelectorAll('[data-held-decide]')).toHaveLength(1);
+    expect(c.textContent).not.toMatch(/confirm|Settings › Files/iu);
+    await interact(() => must(c.querySelector<HTMLButtonElement>('[data-held-decide-button]'), 'Decide').click());
+    expect(requestOpens.take('studio')).toBe('A3');
+    expect(client.calls.filter(call => call.route === CONFIRM)).toEqual([]);
+    // Allowed, here or elsewhere: the line goes and what is in effect is read again.
+    const reads = client.calls.filter(call => call.route === STANDING).length;
+    await interact(() => publishHeldFiles('studio', new Map()));
+    await settle();
+    expect(c.querySelector('[data-held-decide]')).toBeNull();
+    expect(client.calls.filter(call => call.route === STANDING).length).toBeGreaterThan(reads);
+    await interact(() => publishHeldFiles('studio', undefined));
     await view.unmount();
   });
 
@@ -612,63 +617,6 @@ describe('BudgetEditor · saving', () => {
     await view.unmount();
   });
 
-  it('Confirm spins while the machine confirms, confirms once on a double press, and is free again after (B5-24)', async () => {
-    let release: () => void = () => undefined;
-    const hold = new Promise<void>(resolve => (release = resolve));
-    const { view, client } = await open({
-      patch: held('etag-usage-2', 'this login may spend more each day'),
-      confirm: async () => {
-        await hold;
-        return { path: USAGE_FILE, confirmed: true };
-      },
-    });
-    const c = view.container;
-    await type(input(c, 'dailyHard'), '90');
-    await press(c, 'Save budget');
-    const confirm = button(c, 'Confirm');
-    await interact(() => {
-      confirm.click();
-      confirm.click();
-    });
-    expect(confirm.getAttribute('aria-busy')).toBe('true');
-    expect(confirm.getAttribute('aria-disabled')).toBe('true');
-    expect(confirm.textContent).toBe('Confirming…');
-    expect(confirm.querySelector('.kt-btn__lead')).not.toBeNull();
-    await interact(async () => release());
-    await settle();
-    expect(client.calls.filter(call => call.route === CONFIRM)).toHaveLength(1);
-    expect(editorOf(c).querySelector('[data-budget-save="applied"]')?.textContent).toBe('In effect');
-    await view.unmount();
-  });
-
-  it('says when the edit it confirmed is no longer the one waiting', async () => {
-    const { view } = await open({
-      patch: held('etag-usage-2', 'this login may spend more each day'),
-      confirm: { path: USAGE_FILE, confirmed: false },
-    });
-    const c = view.container;
-    await type(input(c, 'dailyHard'), '90');
-    await press(c, 'Save budget');
-    await press(c, 'Confirm');
-    expect(editorOf(c).querySelector('[data-budget-confirm-failed]')?.textContent).toContain(
-      'no longer the one waiting',
-    );
-    await view.unmount();
-  });
-
-  it('says a confirm the daemon refused in the daemon’s own words', async () => {
-    const { view } = await open({
-      patch: held('etag-usage-2', 'this login may spend more each day'),
-      confirm: refusal(403, 'step_up_required', 'this device may not confirm'),
-    });
-    const c = view.container;
-    await type(input(c, 'dailyHard'), '90');
-    await press(c, 'Save budget');
-    await press(c, 'Confirm');
-    expect(editorOf(c).querySelector('[data-budget-confirm-failed]')?.textContent).toBe('this device may not confirm');
-    await view.unmount();
-  });
-
   it('B1 c) the fields are what is IN EFFECT, never the meter’s last measurement: a lowering the meter has not seen yet stays lowered when another field is saved', async () => {
     // The meter still says weekly hard 300; the file (in effect) was lowered to 50 a moment ago.
     const { view, client } = await open({
@@ -731,13 +679,11 @@ describe('BudgetEditor · saving', () => {
     const note = editorOf(c).querySelector('[data-budget-zone-failed]')?.textContent ?? '';
     expect(note).toContain('The time zone was not saved: the machine went away');
     expect(note).not.toContain('is in effect');
-    expect(editorOf(c).querySelector('[data-budget-save="pending"]')?.textContent).toContain(
-      'waiting for your confirmation',
-    );
+    expect(editorOf(c).querySelector('[data-budget-save="applied"]')).toBeNull();
     await view.unmount();
   });
 
-  it('the Confirm after TWO calls (a held budget, then a held zone) confirms the etag of the LAST answer', async () => {
+  it('of TWO calls (a held budget, then a held zone) the second goes with the etag the first one’s answer left', async () => {
     const { view, client } = await open({
       standing: [],
       fileText: '# usage\n',
@@ -753,11 +699,6 @@ describe('BudgetEditor · saving', () => {
     const c = view.container;
     await type(input(c, 'dailyHard'), '90');
     await press(c, 'Save budget');
-    await press(c, 'Confirm');
-    expect(client.calls.filter(call => call.route === CONFIRM).map(call => call.body)).toEqual([
-      { path: USAGE_FILE, etag: 'etag-usage-3' },
-    ]);
-    // The zone call went with the etag the budget call's answer left.
     expect(patches(client.calls).map(body => body['etag'])).toEqual(['etag-usage-1', 'etag-usage-2']);
     await view.unmount();
   });
@@ -1036,7 +977,7 @@ describe('BudgetEditor · saving', () => {
     await view.unmount();
   });
 
-  it('a CONFIRM elsewhere sends a frame with the SAME etag as this panel’s own held save: the page reads again, shows the value in effect, no waiting mark, no Confirm', async () => {
+  it('a CONFIRM elsewhere sends a frame with the SAME etag as this panel’s own held save: the page reads again, shows the value in effect and no waiting mark', async () => {
     let inEffect = DEFAULT_STANDING;
     let file: { text?: string; state?: string; etag?: string } = {
       text: USAGE_TEXT.replace('hard: 60', 'hard: 90'),
@@ -1051,7 +992,6 @@ describe('BudgetEditor · saving', () => {
     const c = view.container;
     await type(input(c, 'dailyHard'), '90');
     await press(c, 'Save budget');
-    expect(editorOf(c).querySelector('[data-budget-save="pending"]')).not.toBeNull();
     expect(editorOf(c).querySelector('[data-budget-waiting="dailyHard"]')?.textContent).toBe('Waiting for you: $90');
     expect(input(c, 'dailyHard').value).toBe('60');
     // The phone confirms it: the text does not change, so the frame carries the same etag and the file is no longer pending.
@@ -1065,12 +1005,10 @@ describe('BudgetEditor · saving', () => {
     await settle();
     expect(input(c, 'dailyHard').value).toBe('90');
     expect(editorOf(c).querySelector('[data-budget-waiting]')).toBeNull();
-    expect(editorOf(c).querySelector('[data-budget-save="pending"]')).toBeNull();
-    expect(() => button(c, 'Confirm')).toThrow();
     await view.unmount();
   });
 
-  it('the frame of this panel’s own HELD save, read again, still agrees: the waiting mark and the Confirm button stay', async () => {
+  it('the frame of this panel’s own HELD save, read again, still agrees: the waiting mark stays', async () => {
     const { view, live } = await open({
       patch: held('etag-usage-2', 'this login may spend more each day'),
       fileNow: () => ({ text: USAGE_TEXT.replace('hard: 60', 'hard: 90'), state: 'pending', etag: 'etag-usage-2' }),
@@ -1080,9 +1018,7 @@ describe('BudgetEditor · saving', () => {
     await press(c, 'Save budget');
     await interact(() => live.emit({ plugin: 'usage', path: USAGE_FILE, state: 'held', etag: 'etag-usage-2' }));
     await settle();
-    expect(editorOf(c).querySelector('[data-budget-save="pending"]')).not.toBeNull();
     expect(editorOf(c).querySelector('[data-budget-waiting="dailyHard"]')?.textContent).toBe('Waiting for you: $90');
-    expect(button(c, 'Confirm')).toBeDefined();
     await view.unmount();
   });
 
@@ -1155,27 +1091,6 @@ describe('BudgetEditor · saving', () => {
     await settle();
     expect(editorOf(zone.view.container).querySelector('[data-budget-zone-failed]')).not.toBeNull();
     await zone.view.unmount();
-  });
-
-  it('the Confirm button lists EVERYTHING that waits and confirms exactly the etag of the answer it was drawn from', async () => {
-    const { view, client } = await open({
-      patch: held(
-        'etag-usage-2',
-        'login "claude-personal"’s daily hard limit in dollars goes up from 60 to 90',
-        'login "claude-work"’s weekly hard limit in dollars goes up from 120 to 500',
-      ),
-    });
-    const c = view.container;
-    await type(input(c, 'dailyHard'), '90');
-    await press(c, 'Save budget');
-    const said = editorOf(c).querySelector('[data-budget-save="pending"]')?.textContent ?? '';
-    expect(said).toContain('claude-personal');
-    expect(said).toContain('claude-work');
-    await press(c, 'Confirm');
-    expect(client.calls.filter(call => call.route === CONFIRM).map(call => call.body)).toEqual([
-      { path: USAGE_FILE, etag: 'etag-usage-2' },
-    ]);
-    await view.unmount();
   });
 
   it('what this panel’s own save wrote is not “a change made elsewhere”: its notes stay', async () => {

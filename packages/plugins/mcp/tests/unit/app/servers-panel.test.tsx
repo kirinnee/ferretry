@@ -294,7 +294,9 @@ describe('DOM tests — approving a project server', () => {
     await click(root, '[data-mcp-trust-scope="org"]');
     await click(root, '[data-mcp-approve-go]');
 
-    expect(text(root, '[data-mcp-approve-org-held]')).toContain('Waiting for you: adding office');
+    expect(text(root, '[data-mcp-approve-org-held]')).toContain(
+      'Adding office to your trusted organizations waits for your OK',
+    );
     expect(root.querySelector('[data-mcp-approve-confirm]')).toBeNull();
     await click(root, '[data-mcp-approve-dismiss]');
     expect(root.querySelector('[data-mcp-approve-org-held]')).toBeNull();

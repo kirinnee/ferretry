@@ -151,7 +151,7 @@ export function InboxPlace({
   return (
     <section aria-label="Inbox" className="fy-places__section" data-place-body="inbox" ref={box}>
       <RefusedAnswers
-        onSeen={id => runtime.answers.outbox.dismissRefusal(id)}
+        onSeen={id => runtime.answers.dismissRefusal(id)}
         // Only what no row can say: the item was closed or answered elsewhere meanwhile, so it stands in no list.
         refusals={
           open.list.complete && !open.list.held

@@ -693,8 +693,8 @@ describe('StepUpService', () => {
     });
 
     it('G82 should stamp the proof with the act the options asked for, and claim it for that act only', async () => {
-      // Arrange
-      const { service, registry } = fixture();
+      // Arrange — the minute is off here (window 0): this row is about the fresh proof
+      const { service, registry } = fixture({ window: { minutes: 0 } });
       const authenticator = await es256Authenticator();
       await enrol(service, authenticator);
       registry.forgetDevice(phone.deviceId);
@@ -710,8 +710,8 @@ describe('StepUpService', () => {
     });
 
     it('should leave a proof asked for no act unstamped, so no named act claims it', async () => {
-      // Arrange
-      const { service, registry } = fixture();
+      // Arrange — the minute is off here (window 0): this row is about the fresh proof
+      const { service, registry } = fixture({ window: { minutes: 0 } });
       const authenticator = await es256Authenticator();
       await enrol(service, authenticator);
       registry.forgetDevice(phone.deviceId);
@@ -959,7 +959,7 @@ class FakeRotation implements DeviceKeyRotationPort {
 const inSession = (): StepUpCaller => ({ device: phone, hostLocal: false, transcriptHash: TRANSCRIPT });
 
 describe('StepUpService step-up window (B6)', () => {
-  it('should grant a step-up for the default fifteen minutes when the machine names no window', async () => {
+  it('should grant a step-up for the default one minute when the machine names no window', async () => {
     // Arrange
     const { clock, service } = fixture();
     const authenticator = await es256Authenticator();
@@ -972,7 +972,7 @@ describe('StepUpService step-up window (B6)', () => {
     // Assert
     should(stepped).eql({
       ok: true,
-      value: { expiresAt: new Date(clock.now + 15 * 60_000).toISOString() },
+      value: { expiresAt: new Date(clock.now + 1 * 60_000).toISOString() },
     });
   });
 
@@ -1104,7 +1104,8 @@ describe('StepUpService unlock on opening (B6)', () => {
 
   it('G81 should never count an unlock as a fresh passkey for any act', async () => {
     // Arrange
-    const { service, authenticator } = await enrolled({ settings: { unlockOnOpen: true } });
+    // The minute is off here (window 0): this row is about the fresh proof; the unlock starts the minute, which has its own rows.
+    const { service, authenticator } = await enrolled({ settings: { unlockOnOpen: true }, window: { minutes: 0 } });
     await service.unlockOptions(remote(), ORIGIN);
 
     // Act
@@ -1997,7 +1998,8 @@ describe('StepUpService stored proofs (approve-sign-in-rule: a derived challenge
   const ANOTHER = Uint8Array.from({ length: 32 }, (_, index) => 255 - index);
 
   const steppedUpFor = async (signCount = 5, offline = true) => {
-    const world = fixture({ challenges: [CHALLENGE, CONFIRM], offline });
+    // The minute is off here (window 0): these rows are about what a stored proof is, not about the minute a passkey starts.
+    const world = fixture({ challenges: [CHALLENGE, CONFIRM], offline, window: { minutes: 0 } });
     const authenticator = await es256Authenticator();
     await enrol(world.service, authenticator);
     world.registry.forgetDevice(phone.deviceId);

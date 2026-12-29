@@ -1,4 +1,4 @@
-import type { AppComponent, PanelProps, ScreenProps } from '@ferretry/kernel/manifest';
+import type { AppComponent, PanelProps, RendererProps, ScreenProps } from '@ferretry/kernel/manifest';
 import { implementApp } from '@ferretry/kernel/manifest';
 import { provideToShell } from '@ferretry/app';
 import { createElement } from 'react';
@@ -22,6 +22,7 @@ const loadList = (): Promise<Record<string, unknown>> => import(`./features/list
 const loadIssue = (): Promise<Record<string, unknown>> => import(`./features/issues/${'screen'}.tsx`);
 const loadFerretPr = (): Promise<Record<string, unknown>> => import(`./features/ferret-pr/${'screen'}.tsx`);
 const loadProjectSide = (): Promise<Record<string, unknown>> => import(`./features/project-side/${'screen'}.tsx`);
+const loadMergeCard = (): Promise<Record<string, unknown>> => import(`./features/merge/${'screen'}.tsx`);
 
 type ScreenFactory = (client: PullsClient) => AppComponent<ScreenProps>;
 
@@ -159,6 +160,11 @@ export default provideToShell(
         ),
         'project-side': lazyComponent<PanelProps>(async () =>
           ((await loadProjectSide()).createPanel as (client: PullsClient) => AppComponent<PanelProps>)(client),
+        ),
+      },
+      renderers: {
+        'reference:%merge': lazyComponent<RendererProps>(async () =>
+          ((await loadMergeCard()).createMergeCard as (client: PullsClient) => AppComponent<RendererProps>)(client),
         ),
       },
     }),
