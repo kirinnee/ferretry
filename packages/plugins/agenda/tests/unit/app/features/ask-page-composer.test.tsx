@@ -1179,7 +1179,7 @@ describe('the composer under an open ask', () => {
     });
     const items = [
       { over: CHOICE },
-      { over: { type: 'permission', raiser: 'tools' } as never, waits: true },
+      { over: { type: 'permission', raiser: 'tools', why: 'The old disk is full.' } as never, waits: true },
       {
         over: { type: 'agenda' } as never,
         before: (table: ReturnType<typeof tableOf>) => {
