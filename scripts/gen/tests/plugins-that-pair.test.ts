@@ -104,3 +104,47 @@ test('Agenda fills the Decisions and Log tabs by id, and Topics fills the page a
   expect(panels).toContain(`panel(TOPIC_LOG_SLOT, { id: 'topic-log'`);
   expect(manifest).toContain(`panel(ITEM_TOPIC_PAGE_SLOT, { id: 'item-topic-page'`);
 });
+
+// ─── DDD: the section on a task's, a topic's and an item's page ─────────────────────────────────────────────────
+
+test('DDD fills the slot each of the three pages offers, by the name that page writes', () => {
+  const [ddd, topics, agenda, board] =
+    texts('ddd/manifest.ts', 'topics/contract/slots.ts', 'agenda/contract/slots.ts', 'board/app/views/detail/task-page.tsx') ??
+    [];
+  if (ddd === undefined) return;
+  const topic = slotValue(topics, 'TOPIC_NOTES_SLOT');
+  const item = slotValue(agenda, 'AGENDA_ITEM_NOTES_SLOT');
+  expect(topic).toBeDefined();
+  expect(item).toBeDefined();
+  expect(ddd).toContain(`panel('${String(topic)}', { id: 'mark-topic'`);
+  expect(ddd).toContain(`panel('${String(item)}', { id: 'mark-item'`);
+  // A task's page already offers `card.detail` to every plugin: the section needs no line of its own there.
+  expect(board).toContain('slot="card.detail"');
+  expect(ddd).toContain(`panel('card.detail', { id: 'mark-task'`);
+});
+
+test('the topic page and the item page offer the notes slot, handing the stamp the panel reads', () => {
+  const [topicPage, itemPage, panel] =
+    texts('topics/app/features/topic-page.tsx', 'agenda/app/features/agenda/ask-page.tsx', 'ddd/app/views/mark-panel.tsx') ??
+    [];
+  if (panel === undefined) return;
+  expect(topicPage).toContain('slot={TOPIC_NOTES_SLOT}');
+  expect(itemPage).toContain('slot={AGENDA_ITEM_NOTES_SLOT}');
+  expect(topicPage).toMatch(/props=\{\{ stamp \}\}[^\n]*slot=\{TOPIC_NOTES_SLOT\}/u);
+  expect(itemPage).toMatch(/props=\{\{ stamp: [^\n]*\}\}\s+quietWhenOff\s+slot=\{AGENDA_ITEM_NOTES_SLOT\}/u);
+  expect(panel).toContain('stamp');
+});
+
+test('the two general slots are named for their page: no word of the plugin that fills them stands in a page or its contract', () => {
+  const files = texts(
+    'topics/contract/slots.ts',
+    'agenda/contract/slots.ts',
+    'topics/app/features/topic-page.tsx',
+    'agenda/app/features/agenda/ask-page.tsx',
+  );
+  if (files === undefined) return;
+  for (const text of files) {
+    for (const line of text.split('\n').filter(each => /NOTES_SLOT|topics\.notes|agenda\.item-notes/u.test(each)))
+      expect(line, line).not.toMatch(/\bddd\b|context|\bUL\b/iu);
+  }
+});
