@@ -11,7 +11,7 @@
  * - `fy new` is Ferrets' verb; {@link PackNewOutcome} stays only so the app can read the `fy new` answers a transcript
  *   already holds.
  * - `PacksApi.result` — the internal read of what a finished helper reported.
- * - `PATCH /v1/ferrets/:ferretId/pack` — one ferret's own switch.
+ * - `PATCH /v1/ferrets/:ferretId/pack` — one ferret's own switch, and `GET …/pack/switch`, how it stands.
  *
  * Data only: model ids, labels and limits — never a credential.
  */
@@ -471,6 +471,10 @@ export const FerretResultSchema = z.strictObject({
   summary: z.string().optional(),
 });
 export type FerretResult = z.infer<typeof FerretResultSchema>;
+
+/** `GET /v1/ferrets/:ferretId/pack/switch`: whether this ferret's own Pack switch is on. A ferret nobody switched is on. */
+export const FerretPackSwitchSchema = z.strictObject({ enabled: z.boolean() });
+export type FerretPackSwitch = z.infer<typeof FerretPackSwitchSchema>;
 
 /** `PATCH /v1/ferrets/:ferretId/pack`. */
 export const FerretPackPatchSchema = z.strictObject({ enabled: z.boolean() });

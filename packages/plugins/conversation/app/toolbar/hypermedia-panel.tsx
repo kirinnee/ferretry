@@ -9,7 +9,8 @@
  *
  * The state is what the daemon says the ferret is told now (its own switch, else the mode default: on for interactive,
  * off for auto).
- * Once the daemon answered a switch, that answer is what the toggle shows, so it never flips back under the reader.
+ * Once the daemon answered a switch, that answer is what the toggle shows, so it never flips back under the reader. An answer that got lost is
+ * looked up again, and what is true is said (`pressMode`). A first reading that failed says so and can be asked for again.
  */
 
 import { controlState, daemonOfClient, useViewPlace } from '@ferretry/app';
@@ -19,6 +20,7 @@ import { Shapes } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useConversationClient } from '../client.ts';
 import '../compact-at/compact-at.css';
+import { plainReading, pressedLine, pressMode } from '../../contract/index.ts';
 import { patchFerretHypermedia, readFerretHypermedia } from './hypermedia-api.ts';
 
 /** The route a switch sends: what this device may do with it is the panel's whole authority. */
@@ -64,44 +66,49 @@ function HypermediaSwitch({
   const held = useRef(false);
   const [on, setOn] = useState<boolean | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
+  /** Reads the switch; what it returns lets the answer go (the panel is gone, or for another ferret). */
+  const look = useCallback(() => {
     let live = true;
+    setFailed(false);
     readFerretHypermedia(client, ferretId).then(
       value => {
         if (live) setOn(current => current ?? value);
       },
-      () => undefined,
+      () => {
+        if (live) setFailed(true);
+      },
     );
     return () => {
       live = false;
     };
   }, [client, ferretId]);
+  useEffect(look, [look]);
 
-  /** Switches it. A refusal is said in the page's line, as the answer is. */
+  /** Switches it, and says in the page's line what is true after it. */
   const tap = useCallback(
     async (next: boolean) => {
       if (held.current) return;
       held.current = true;
       const about = { daemon: daemonOfClient(client), ferret: ferretId, act: 'hypermedia' };
-      const refused = (why: string): void =>
-        pageLines.say(about, { kind: 'refused', says: `’s Hypermedia was not switched: ${why}` });
       pageLines.drop(about);
       setBusy(true);
-      try {
-        const result = await press(() => patchFerretHypermedia(client, ferretId, next));
-        if (result === undefined) {
-          refused('this machine wants your passkey first.');
-          return;
-        }
-        setOn(next);
-        pageLines.say(about, { kind: 'answer', says: `: ${result.note}` });
-      } catch (reason) {
-        refused(reason instanceof Error ? reason.message : String(reason));
-      } finally {
-        held.current = false;
-        setBusy(false);
-      }
+      const pressed = await pressMode('Hypermedia', next, {
+        write: async () => {
+          const result = await press(() => patchFerretHypermedia(client, ferretId, next));
+          // The unlock was put away: nothing was sent.
+          if (result === undefined)
+            throw Object.assign(new Error('this machine wants your passkey first.'), { status: 403 });
+          return { ferret: ferretId, enabled: next, ...result };
+        },
+        read: async () => plainReading('Hypermedia', await readFerretHypermedia(client, ferretId)),
+      });
+      const { enabled: stands } = pressed;
+      if (stands !== undefined) setOn(stands);
+      pageLines.say(about, pressedLine(pressed));
+      held.current = false;
+      setBusy(false);
     },
     [client, ferretId, press],
   );
@@ -121,8 +128,15 @@ function HypermediaSwitch({
         type="button"
       >
         <span>Hypermedia</span>
-        <span className="text-muted">{on === undefined ? '…' : on ? 'On' : 'Off'}</span>
+        <span className="text-muted">
+          {on === undefined ? (failed ? 'Could not read it' : '…') : on ? 'On' : 'Off'}
+        </span>
       </Button>
+      {on === undefined && failed ? (
+        <Button size="sm" data-hypermedia-again="" onClick={() => void look()}>
+          Try again
+        </Button>
+      ) : null}
     </div>
   );
 }

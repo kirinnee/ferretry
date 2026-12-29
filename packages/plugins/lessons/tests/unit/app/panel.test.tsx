@@ -72,7 +72,24 @@ describe('Lessons in a ferret’s toolbar', () => {
     });
     await click(passiveSwitch(root));
     await waitFor(() => pageSays('refused').length === 1, 'the refusal');
-    expect(pageSays()).toEqual(['A ferret’s lessons were not switched: fleet.use is closed']);
+    expect(pageSays()).toEqual(['A ferret’s Passive lessons were not switched: fleet.use is closed']);
+  });
+
+  it('looks again when the answer got lost, and says how the switch really stands', async () => {
+    const daemon = fakeLessonsDaemon();
+    daemon.state.ferrets = [{ ferretId: 'ferret-hadi', passive: false, since: AT, setBy: 'default' }];
+    mounted = await mount(panel(daemon));
+    const root = mounted.container;
+    await waitFor(() => !passiveSwitch(root).disabled, 'the switch to enable');
+    // It was switched, and the answer never came.
+    daemon.once('PATCH /v1/ferrets/:ferretId/lessons', async () => {
+      daemon.state.ferrets = [{ ferretId: 'ferret-hadi', passive: true, since: AT, setBy: 'owner' }];
+      throw new Error('socket closed');
+    });
+    await click(passiveSwitch(root));
+    await waitFor(() => pageSays('answer').length === 1, 'what is true');
+    expect(pageSays()).toEqual(['A ferret: Passive lessons are on.']);
+    await waitFor(() => passiveSwitch(root).checked, 'the switch to show it');
   });
 
   it('opens the scan dialog scoped to this ferret, and View in Lessons goes to the screen', async () => {
@@ -135,12 +152,21 @@ describe('Lessons in a ferret’s toolbar', () => {
     expect(root.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it('keeps the switch disabled, never off, for a daemon that cannot answer', async () => {
+  it('keeps the switch disabled, never off, for a daemon that cannot answer, says so, and looks again when asked', async () => {
     const daemon = fakeLessonsDaemon();
     daemon.once('GET /v1/lessons/ferrets', { refuse: { status: 404, code: 'not_found', message: 'no such route' } });
     mounted = await mount(panel(daemon));
-    await waitFor(() => daemon.calls.some(call => call.route === 'GET /v1/lessons/ferrets'), 'the read');
-    expect(passiveSwitch(mounted.container).disabled).toBe(true);
-    expect(textOf(mounted.container)).not.toContain('Off');
+    const root = mounted.container;
+    const again = () => root.querySelector<HTMLButtonElement>('[data-lessons-again]');
+    await waitFor(() => again() !== null, 'the way to look again');
+    expect(passiveSwitch(root).disabled).toBe(true);
+    expect(textOf(root)).not.toContain('Off');
+    expect(textOf(root)).toContain('Could not read it');
+    daemon.once('GET /v1/lessons/ferrets', { refuse: { status: 503, code: 'busy', message: 'not now' } });
+    await click(must(again(), 'Try again'));
+    expect(passiveSwitch(root).disabled).toBe(true);
+    await click(must(again(), 'Try again'));
+    await waitFor(() => !passiveSwitch(root).disabled, 'the switch to be known');
+    expect(again()).toBeNull();
   });
 });
