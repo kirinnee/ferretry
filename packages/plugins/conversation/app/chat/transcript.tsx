@@ -17,6 +17,12 @@ import { type TranscriptHistoryControl, TranscriptHistoryRow, wantsOlder } from 
 import { TranscriptWindow } from './transcript-window.tsx';
 import { watchStagedReadings } from './transcript-staging.ts';
 
+import { ChatRequestsProvider, ChatRequestsTop } from './chat-requests-view.tsx';
+import { planChatRequests } from './chat-requests-plan.ts';
+import type { ChatRequestRows } from './chat-requests-read.ts';
+
+const NO_REFRESH = (): void => undefined;
+
 export interface TranscriptProps {
   readonly daemonId: string;
   readonly sessionId: string;
@@ -49,6 +55,11 @@ export interface TranscriptProps {
   readonly readingPosition?: ChatScrollSlot;
   /** Older messages above the first one shown, loaded as the reader nears the top. Absent: none offered. */
   readonly history?: TranscriptHistoryControl;
+  /** This ferret's own Requests, laid between its messages by the time they were raised. Absent: none are drawn. */
+  readonly requests?: {
+    readonly rows: ChatRequestRows | undefined;
+    readonly refresh: () => void;
+  };
 }
 /**
  * Return `value`, except while `hold` is engaged — then keep returning what it was when the hold
@@ -92,6 +103,7 @@ export function Transcript({
   pinSignal = 0,
   readingPosition,
   history,
+  requests,
 }: TranscriptProps) {
   const hold = useTranscriptHold();
   const shown = useHeldStill({ entries, busy, live }, hold);
@@ -107,6 +119,15 @@ export function Transcript({
           items.map(item => item.entry),
         )
       : null;
+  const requestPlan = useMemo(
+    () =>
+      planChatRequests(
+        transcriptItems(shown.entries).map(item => item.entry),
+        requests?.rows,
+        history?.status,
+      ),
+    [shown.entries, requests?.rows, history?.status],
+  );
   const ids = items.map(item => item.entry.id);
   const lastId = ids.at(-1) ?? null;
   const firstId = ids[0] ?? null;
@@ -207,55 +228,58 @@ export function Transcript({
   const quoted = useQuoteSource({ daemon: daemonId });
 
   return (
-    <section
-      aria-label={label}
-      className="fy-transcript-shell"
-      data-daemon-id={daemonId}
-      data-session-id={sessionId}
-      ref={quoted}
-    >
-      <div
-        className="fy-transcript"
-        /* Pulling down here loads older messages. The global finder gesture must
-           not take that away, so this scroller declines it by name. */
-        {...{ [PULL_TO_PALETTE_IGNORE_ATTR]: '' }}
-        {...quote.handlers}
-        onScroll={onTranscriptScroll}
-        ref={viewportRef}
-        role="log"
-        aria-live="polite"
+    <ChatRequestsProvider daemon={daemonId} plan={requestPlan} refresh={requests?.refresh ?? NO_REFRESH}>
+      <section
+        aria-label={label}
+        className="fy-transcript-shell"
+        data-daemon-id={daemonId}
+        data-session-id={sessionId}
+        ref={quoted}
       >
-        <div className="fy-transcript-content" ref={contentRef}>
-          {history === undefined ? null : (
-            <TranscriptHistoryRow control={stagedBefore === null ? history : { ...history, status: historyStatus }} />
-          )}
-          <TranscriptWindow
-            key={`${daemonId}\u0000${sessionId}`}
-            onLayout={layoutChanged}
-            items={items}
-            runs={runs}
-            lastAssistantIndex={lastAssistantIndex}
-            stagedBefore={stagedBefore}
-            stripAt={stripAt}
-            compaction={compaction?.phase === 'done' ? compaction : undefined}
-            agentName={agentName}
-            live={shown.busy}
-            onCancel={onCancel}
-            onDismiss={onDismiss}
-            onExpand={onExpand}
-            onRetry={onRetry}
-            onSubmit={onSubmit}
-          />
-          {compaction?.phase === 'done' && stripAt === items.length ? (
-            <CompactionStrip compaction={compaction} />
-          ) : null}
-          {compaction?.phase === 'running' ? <CompactionCard compaction={compaction} /> : null}
-          {/* The working line stands at the box (the dock's work place); here only the turn a restart cut off is said: no turn is working, so nothing else would show it. */}
-          {shown.busy ? null : <InterruptedLine live={shown.live} />}
+        <div
+          className="fy-transcript"
+          /* Pulling down here loads older messages. The global finder gesture must
+           not take that away, so this scroller declines it by name. */
+          {...{ [PULL_TO_PALETTE_IGNORE_ATTR]: '' }}
+          {...quote.handlers}
+          onScroll={onTranscriptScroll}
+          ref={viewportRef}
+          role="log"
+          aria-live="polite"
+        >
+          <div className="fy-transcript-content" ref={contentRef}>
+            {history === undefined ? null : (
+              <TranscriptHistoryRow control={stagedBefore === null ? history : { ...history, status: historyStatus }} />
+            )}
+            <ChatRequestsTop />
+            <TranscriptWindow
+              key={`${daemonId}\u0000${sessionId}`}
+              onLayout={layoutChanged}
+              items={items}
+              runs={runs}
+              lastAssistantIndex={lastAssistantIndex}
+              stagedBefore={stagedBefore}
+              stripAt={stripAt}
+              compaction={compaction?.phase === 'done' ? compaction : undefined}
+              agentName={agentName}
+              live={shown.busy}
+              onCancel={onCancel}
+              onDismiss={onDismiss}
+              onExpand={onExpand}
+              onRetry={onRetry}
+              onSubmit={onSubmit}
+            />
+            {compaction?.phase === 'done' && stripAt === items.length ? (
+              <CompactionStrip compaction={compaction} />
+            ) : null}
+            {compaction?.phase === 'running' ? <CompactionCard compaction={compaction} /> : null}
+            {/* The working line stands at the box (the dock's work place); here only the turn a restart cut off is said: no turn is working, so nothing else would show it. */}
+            {shown.busy ? null : <InterruptedLine live={shown.live} />}
+          </div>
         </div>
-      </div>
-      {quote.menu}
-      <JumpToLatest count={newCount} host={jumpHost} onJump={jumpToLatest} shown={jumpShown} />
-    </section>
+        {quote.menu}
+        <JumpToLatest count={newCount} host={jumpHost} onJump={jumpToLatest} shown={jumpShown} />
+      </section>
+    </ChatRequestsProvider>
   );
 }

@@ -3183,6 +3183,14 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/ferrets/:ferretId/requests",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/ferrets/:ferretId/result",
       "minimum": "operator",
       "caller": "any",
@@ -5423,6 +5431,14 @@
     {
       "table": "route",
       "key": "GET /v1/requests",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/requests/ends",
       "minimum": "operator",
       "caller": "any",
       "noStore": true,
