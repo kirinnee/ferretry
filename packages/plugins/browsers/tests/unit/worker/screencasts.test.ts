@@ -402,6 +402,8 @@ describe('Screencasts — a page that goes to another document', () => {
       r.casts.documentReplaced(r.page);
       r.tab.crisp = 'new';
       checked();
+      for (let n = 0; n < 20; n += 1) await Promise.resolve();
+      expect(r.pictures()).toEqual([]);
       for (let n = 0; n < 5; n += 1) await r.fire();
       expect(r.pictures().filter(each => each !== 'new')).toEqual([]);
       await r.picture('new', 3);
