@@ -13,10 +13,10 @@ import { useLiveAfter as useLiveAfterMs } from '@ferretry/app';
 import { useEffect, useState } from 'react';
 
 /**
- * The two times, in ms. An object so a test can shorten them, the way `TAP_WAIT` is. `pauseMs: Infinity` is "somebody types without a
+ * The times, in ms. An object so a test can shorten them, the way `TAP_WAIT` is. `backAgainMs`: how long a card that a page took and lost at once rests, the first time. `pauseMs: Infinity` is "somebody types without a
  * pause": no card ever opens by itself (the quiet bar says so), which is how the rows of the old press-only rule still run.
  */
-export const POPUP = { pauseMs: 2_000, liveAfterMs: 500 };
+export const POPUP = { pauseMs: 2_000, liveAfterMs: 500, backAgainMs: 4_000 };
 
 let lastKeyAt = Number.NEGATIVE_INFINITY;
 let lastPressAt = Number.NEGATIVE_INFINITY;

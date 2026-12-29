@@ -77,9 +77,14 @@ const ANSWERED_ELSEWHERE_MS = 1_500;
 const barWords = (title: string | undefined): string =>
   title === undefined ? 'A ferret waits' : title.replace(new RegExp(`^${ASK_REFERENCE_SIGIL_CLASS}A\\d+ · `, 'u'), '');
 
-/** A card a page took from the open window and lost again this soon is put off, as Later does: the window's own coming and going may be what moves the page,
- * and the two would take it from each other in every frame. The line at the top stands for it. Shorter than a page may say that a card is only coming. */
+/**
+ * A card a page took from the open window and lost again this soon rests (`POPUP.backAgainMs`), and then the window comes again: words that came in may have
+ * pushed it out of sight for good, and a request must not be left behind there: only Later puts one off. Each time in a row it rests longer, for the window's own
+ * coming and going may be what moves the page, and the two would take it from each other in every frame. The line at the top stands for it all the while.
+ * Shorter than a page may say that a card is only coming.
+ */
 const TAKEN_BACK_MS = 2_000;
+const LONGEST_REST_MS = 300_000;
 
 /** How long a window the person is on waits before it looks again whether it may leave. */
 const HELD_LOOK_MS = 1_000;
@@ -155,6 +160,9 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     onScreen: new Set<string>() as ReadonlySet<string>,
     // By ask: when a page took its card from the open window, and the card's key (see TAKEN_BACK_MS).
     takenAt: new Map<string, { readonly key: string; readonly at: number }>(),
+    // By key: how often in a row a page lost it again at once, and the cards that rest for it now, each with the timer that ends it.
+    lostTimes: new Map<string, number>(),
+    resting: new Map<string, ReturnType<typeof setTimeout>>(),
     /** The card the person opened from the line at the top: a page that takes it brings it into view, or the press would only blink. */
     fromBar: undefined as string | undefined,
     alive: true,
@@ -204,7 +212,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       cards: list,
       currentKey: now.currentKey,
       settled: now.settledKey !== undefined && now.settledKey === now.currentKey,
-      dismissed: now.dismissed,
+      dismissed: new Set([...now.dismissed, ...now.resting.keys()]),
       pinnedAsk: pinned,
     });
     // The open window's card left the list (and not because a PAGE began to draw it): the daemon dropped it, so its answer is on
@@ -376,13 +384,27 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     for (const [ask, { key, at }] of [...now.takenAt]) {
       if (onScreen.has(ask)) continue;
       now.takenAt.delete(ask);
-      if (Date.now() - at >= TAKEN_BACK_MS) continue;
-      now.dismissed.add(key);
-      remember();
+      if (Date.now() - at >= TAKEN_BACK_MS) {
+        now.lostTimes.delete(key);
+        continue;
+      }
+      const times = now.lostTimes.get(key) ?? 0;
+      now.lostTimes.set(key, times + 1);
+      clearTimeout(now.resting.get(key));
+      now.resting.set(
+        key,
+        setTimeout(
+          () => {
+            now.resting.delete(key);
+            publish();
+          },
+          Math.min(POPUP.backAgainMs * 8 ** times, LONGEST_REST_MS),
+        ),
+      );
     }
     now.onScreen = onScreen;
     publish();
-  }, [daemon, onScreen, publish, remember]);
+  }, [daemon, onScreen, publish]);
 
   // The registered kinds: a kind that leaves takes its cards (and, with the last one, the modal's seat) at once; one that
   // arrives is read and heard. This runs on every membership change, even down to no kinds at all.
@@ -411,6 +433,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     });
     return () => {
       now.alive = false;
+      for (const timer of now.resting.values()) clearTimeout(timer);
+      now.resting.clear();
       unsubscribe();
       publishRequestCards(daemon, []);
       publishRequestFeed(daemon, undefined);
@@ -635,6 +659,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     const target = barCards[0];
     if (target === undefined) return;
     now.dismissed.delete(target.key);
+    clearTimeout(now.resting.get(target.key));
+    now.resting.delete(target.key);
     now.fromBar = target.key;
     remember();
     now.leftKey = undefined;
