@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { bunSpawn } from '@ferretry/kernel/host';
 import { ferretSliceName } from '../../../../daemon/lib/cgroups/index.ts';
 import { paneProcessHost } from '../../../../daemon/adapters/tmux/pane-process-host.ts';
@@ -261,6 +263,30 @@ const manager =
   process.platform === 'linux' &&
   Bun.spawnSync(['systemctl', '--user', 'show-environment'], { stdout: 'ignore', stderr: 'ignore' }).exitCode === 0;
 
+/** A real terminal server on which another session runs, as every agent in a holder of its own has one: it answers otherwise than no server does. */
+async function terminals() {
+  const folder = await mkdtemp(join(tmpdir(), 'fy-nowindow-'));
+  const execute = async (args: readonly string[]) => {
+    const child = Bun.spawn(['tmux', '-S', join(folder, 's'), '-f', '/dev/null', ...args], {
+      env: { PATH: environment['PATH'] ?? '/usr/bin:/bin', HOME: folder, TERM: 'xterm' },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    return { code, stdout, stderr };
+  };
+  expect((await execute(['new-session', '-d', '-s', 'fy-held', 'sleep 600'])).code).toBe(0);
+  const end = async (): Promise<void> => {
+    await execute(['kill-server']);
+    await rm(folder, { recursive: true, force: true });
+  };
+  return { execute, end };
+}
+
 async function scene(ferret: string, limits: boolean) {
   const unit = `ferretry-agent-${ferret}-1.scope`;
   const wrap = ['--user', '--scope', '--quiet', '--collect', `--slice=${ferretSliceName(ferret)}`, `--unit=${unit}`];
@@ -289,9 +315,10 @@ describe('the stop of a ferret without a window, with real programs', () => {
       const [own, other] = ids as [string, string];
       const a = await scene(own, limits);
       const b = await scene(other, limits);
+      const tmux = await terminals();
       const stop = new SessionStop(
         {
-          tmux: { execute: async () => ({ code: 1, stdout: '', stderr: "can't find session" }) },
+          tmux,
           processes: paneProcessHost(bunSpawn(environment)),
           sleep: async (ms: number) => await Bun.sleep(ms),
         } as never,
@@ -308,7 +335,13 @@ describe('the stop of a ferret without a window, with real programs', () => {
         // Assert: without a group the one whose parent ended before stands nowhere a Stop can look (docs/ferret-limits.md).
         expect(await Promise.all(a.pids.map(alive))).toEqual([false, false, false, !limits]);
         expect(await Promise.all(b.pids.map(alive))).toEqual([true, true, true, true]);
+        // The neighbour runs in a window by now: a late stop of its old agent ends that agent alone.
+        expect((await tmux.execute(['new-session', '-d', '-s', `fy-${other}`, 'sleep 600'])).code).toBe(0);
+        await stop.recordScope(other, limits ? `ferretry-agent-${other}-1.scope` : undefined);
+        await stop.endWithAgent(other, async () => undefined);
+        expect(await Promise.all(b.pids.map(alive))).toEqual([true, true, true, true]);
       } finally {
+        await tmux.end();
         for (const pid of [...a.pids, ...b.pids, b.child.pid]) if (await alive(pid)) process.kill(pid, 'SIGKILL');
         if (limits)
           for (const id of ids)

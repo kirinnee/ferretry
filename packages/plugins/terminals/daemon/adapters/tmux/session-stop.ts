@@ -106,10 +106,16 @@ export class SessionStop {
   /** Whether this ferret runs in a terminal window now. An answer that is neither yes nor no is thrown: nothing may be ended on a guess. */
   private async hasLiveWindow(session: string): Promise<boolean> {
     if (this.options.processes === undefined) return false;
-    const panes = await this.options.tmux.execute(['list-panes', '-s', '-t', `=${session}`, '-F', '#{pane_dead}']);
+    const target = ['-t', `=${session}`];
+    // Whether the session is there is asked first: `list-panes` says "can't find window" of one that is not, while any other session runs.
+    const present = await this.options.tmux.execute(['has-session', ...target]);
+    const panes =
+      present.code === 0
+        ? await this.options.tmux.execute(['list-panes', '-s', ...target, '-F', '#{pane_dead}'])
+        : present;
     if (panes.code === 0) return panes.stdout.split('\n').some(line => line.trim() === '0');
-    if (/can't find session/iu.test(panes.stderr) || isServerEmpty(panes.stderr) || isTmuxServerAbsent(panes.stderr))
-      return false;
+    if (/can't find (?:session|window)/iu.test(panes.stderr)) return false;
+    if (isServerEmpty(panes.stderr) || isTmuxServerAbsent(panes.stderr)) return false;
     throw new Error(
       `could not read whether ${session} runs in a window (${panes.stderr.trim() || `tmux exited ${String(panes.code)}`}), so it was not stopped`,
     );
