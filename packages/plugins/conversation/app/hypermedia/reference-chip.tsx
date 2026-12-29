@@ -57,7 +57,7 @@ export function ReferenceChip({ text, data }: { readonly text: string; readonly 
       {...(target.kind === 'project' && target.archived ? { [REFERENCE_ARCHIVED_ATTRIBUTE]: '' } : {})}
       href={proof.destination(target)}
       onClick={referenceClick(proof, target, stillProved)}
-      target={target}
+      proved={target}
       text={said.kind === 'surface' && said.label !== undefined ? said.label : text}
       title={referenceTitle(said)}
     />

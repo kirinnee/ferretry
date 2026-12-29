@@ -26,7 +26,7 @@ export const phoneProof = (
   reveal: typeof announcePanelReveal = announcePanelReveal,
 ): ReferenceProof => {
   const listed = createListedProof<readonly PhoneView[]>({
-    read: () => listPhones(client),
+    read: (_ferret, quiet) => listPhones(client, quiet),
     judge: (phones, _ferret, key) => (phoneOfKey(phones, key) === undefined ? 'unknown' : 'open'),
     live: whenFeedReturns(client.feed),
   });

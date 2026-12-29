@@ -160,6 +160,30 @@ describe('PhonesPanel', () => {
       }
     });
 
+    test('is over with the next list that lacks it: a phone that comes back later does not open by itself', async () => {
+      const fake = daemon([]);
+      const store = new WorkspaceInstances();
+      store.select(PANEL);
+      const scene = (intent?: PanelIntent) => (
+        <WorkspaceInstancesProvider store={store}>
+          <PhonesPanel client={fake.client} pollMs={20} {...(intent === undefined ? {} : { intent })} />
+        </WorkspaceInstancesProvider>
+      );
+      const page = await mount(scene());
+      await settle();
+      // It came a moment ago: the list on screen does not have it yet, the next one does.
+      fake.phones.push(phoneView('emu-1'));
+      await page.render(scene(asks('w1/emu-1')));
+      await interact(() => new Promise(resolve => setTimeout(resolve, 80)));
+      expect(opens(fake)).toEqual(['emu-1']);
+      await page.render(scene({ ...asks('w1/emu-2'), id: 2 }));
+      await interact(() => new Promise(resolve => setTimeout(resolve, 80)));
+      fake.phones.push(phoneView('emu-2'));
+      await interact(() => new Promise(resolve => setTimeout(resolve, 80)));
+      expect(opens(fake)).toEqual(['emu-1']);
+      await page.unmount();
+    });
+
     test('outside a shell it is answered too, once', async () => {
       const fake = daemon([phoneView('emu-1')]);
       const page = await mount(<PhonesPanel client={fake.client} intent={asks('w1/emu-1')} pollMs={3_600_000} />);
