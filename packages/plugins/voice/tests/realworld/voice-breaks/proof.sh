@@ -15,7 +15,8 @@ export RIG_OUT_BASE=$base
 red=0
 verdict() { # verdict <cell> [--needs-hole]: the newest file of that cell
   local file
-  file=$(ls -d "$base"/*-"$1" 2>/dev/null | tail -n 1)/breaks-$1.jsonl
+  local dirs=("$base"/*-"$1")
+  file=${dirs[${#dirs[@]} - 1]}/breaks-$1.jsonl
   bun "$here/proof-verdict.ts" "$file" "${2:-}"
 }
 RIG_JITTER=0 RIG_LOSS=0 RIG_RUNS=1 bash "$here/run.sh" "$CORES" proof-quiet

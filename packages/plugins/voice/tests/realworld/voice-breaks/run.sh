@@ -51,7 +51,8 @@ fi
 
 RUNWRAP=()
 if [ "$SLICES" = 1 ]; then
-  export XDG_RUNTIME_DIR=/run/user/$(id -u)
+  XDG_RUNTIME_DIR=/run/user/$(id -u)
+  export XDG_RUNTIME_DIR
   export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
   UNIT=$HOME/.config/systemd/user/rig_fleet.slice
   if [ ! -f "$UNIT" ]; then
@@ -74,7 +75,7 @@ ferret() { # one busy ferret on core $1
 if [ "$FERRETS" != 0 ]; then
   for i in $(seq 0 $((FERRETS - 1))); do ferret $((LO + i % NCORES)); done
   sleep 2
-  echo "FERRETS|$FERRETS busy ferret(s) over $CORES, slices=$SLICES; load now $(cut -d' ' -f1-3 /proc/loadavg); nice of the loops: $(for p in "${PIDS[@]}"; do ps -o ni= -p "$p" 2>/dev/null | tr -d ' '; done | sort | uniq -c | tr '\n' ' '); the first one is in $(cat /proc/${PIDS[0]}/cgroup 2>/dev/null | cut -c1-120)"
+  echo "FERRETS|$FERRETS busy ferret(s) over $CORES, slices=$SLICES; load now $(cut -d' ' -f1-3 /proc/loadavg); nice of the loops: $(for p in "${PIDS[@]}"; do ps -o ni= -p "$p" 2>/dev/null | tr -d ' '; done | sort | uniq -c | tr '\n' ' '); the first one is in $(cat "/proc/${PIDS[0]}/cgroup" 2>/dev/null | cut -c1-120)"
 fi
 if [ "$BUSY_PER_CORE" != 0 ]; then
   for c in $(seq "$((LO + BUSY_SKIP))" "$HI"); do for _ in $(seq 1 "$BUSY_PER_CORE"); do
