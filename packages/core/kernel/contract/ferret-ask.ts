@@ -85,6 +85,7 @@ export const PLUGIN_ASKS: Readonly<Record<string, PluginAskRule>> = {
   voice: { on: true, off: true, brings: 'Talking and spoken replies can use the paid voices you set.' },
   // Nothing more is allowed or spent by these.
   board: { on: true, off: true },
+  ddd: { on: true, off: true },
   feed: { on: true, off: true },
   layouts: { on: true, off: true },
   lessons: { on: true, off: true },
