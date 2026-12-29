@@ -301,7 +301,9 @@ ferret's pictures while it is filled, and such a page gives no PDF and no file; 
 which persons alone watch, shows the field as it is. A field that does not say what it is for counts as a payment field while its whole value is built like a
 payment number (known first figures, their length, the last figure right). Once a person typed figures into that page the last two may be missing, and
 three to eight figures in a box whose name or label says code are painted over too, for as long as they stand there. What is shorter than six
-characters, the three figures of a `cc-csc` field too, is painted over and still stands in what the ferret reads as text. It applies these masks to text reads, snapshots, accessibility trees, DOM/eval results, console logs,
+characters, the three figures of a `cc-csc` field too, and a `cc-exp` date are not looked for in other text, where a price or a year would vanish with them: they are taken out of
+their own field alone, in the page's snapshot and accessibility tree, and when a script answers with just that value. They still stand in a longer answer, in a request and
+wherever the page itself writes them. A box beside it that holds the very same loses it too. The browser worker applies these masks to text reads, snapshots, accessibility trees, DOM/eval results, console logs,
 network bodies and headers, page titles, addresses, dialogs and download metadata before returning them. A field
 remains sensitive after page JavaScript changes its type or autocomplete. Masks are scoped to the identity's browser
 context; they are not returned, logged or written to disk. Input-request/vault masks last for that context's life.

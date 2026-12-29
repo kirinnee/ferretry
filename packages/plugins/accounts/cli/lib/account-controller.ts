@@ -26,6 +26,7 @@ import {
 import type { AccountPorts } from './account-ports.ts';
 import {
   renderAccountHint,
+  renderSignInWays,
   renderAccountLine,
   renderAccountList,
   renderDefaults,
@@ -337,6 +338,26 @@ export class AccountController {
     if (key === undefined) throw new Error(`"${site}" is not a site: use a host like github.com, or a URL`);
     const hint = await this.ports.gateway.hint(key);
     this.ports.out.success(options.json === true ? JSON.stringify(hint, null, 2) : renderAccountHint(hint));
+  }
+
+  /** The steps kept for each site: the address, its steps in words and when it last worked. Never a name or a password. */
+  async ways(options: AccountHintOptions): Promise<void> {
+    const view = await this.ports.gateway.signInWays();
+    this.ports.out.success(options.json === true ? JSON.stringify(view, null, 2) : renderSignInWays(view));
+  }
+
+  /** Forgets the steps of ONE exact address, at once and with no second question. No account is touched. */
+  async waysForget(address: string, options: AccountHintOptions): Promise<void> {
+    const forgotten = await this.ports.gateway.forgetSignInWay(address);
+    if (options.json === true) {
+      this.ports.out.success(JSON.stringify(forgotten, null, 2));
+      return;
+    }
+    this.ports.out.success(
+      forgotten.forgotten
+        ? `Forgot the steps of ${forgotten.start}. Your accounts stay; the next sign-in there is asked step by step.`
+        : `No steps were kept for ${forgotten.start}. Nothing changed.`,
+    );
   }
 
   /** Makes `account` the one offered first for `key`, in the scope named. The owner's route: a ferret is refused. */

@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { VoiceEngineError } from '../../../contract/index.ts';
+import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import type { EngineFilesPort } from '../../../daemon/lib/engine/ports.ts';
 import type { GoogleLibrary } from '../../../daemon/lib/google/catalog.ts';
 import { installLibrary } from '../../../daemon/lib/google/install.ts';
+import { putHeld } from '../../support/daemon/engine-files.ts';
 import { zip } from '../../support/daemon/zip.ts';
 
 /** The library's install on its own: what it asks the network for, what it keeps, and what it refuses. */
@@ -31,15 +33,15 @@ function libraryOf(wheel: Uint8Array): GoogleLibrary {
 
 function rig(wheel: Uint8Array, options: { held?: Uint8Array; writeFails?: boolean } = {}) {
   const requested: string[] = [];
-  const written: Uint8Array[] = [];
+  const kept = new Map<string, Uint8Array>();
   const counted: number[] = [];
   const files: EngineFilesPort = {
     size: async () => options.held?.byteLength,
     verify: async () => [],
-    put: async () => undefined,
-    write: async (_file, bytes) => {
-      if (options.writeFails === true) throw new Error('disk full');
-      written.push(bytes);
+    put: async (file: EngineFile, chunks) => {
+      if (options.writeFails === true)
+        throw new VoiceEngineError('write_failed', `${file.label} could not be saved on this machine.`);
+      await putHeld(kept, file, chunks);
     },
     remove: async () => undefined,
     freeBytes: async () => undefined,
@@ -50,16 +52,16 @@ function rig(wheel: Uint8Array, options: { held?: Uint8Array; writeFails?: boole
       return new Response(Buffer.from(wheel));
     },
   };
-  return { files, http, requested, written, counted };
+  return { files, http, requested, kept, counted };
 }
 
 describe("Google's library, installed on its own", () => {
   test('a library already saved at its pinned size is kept: nothing is requested, and the bar counts it', async () => {
     const wheel = zip([{ name: ENTRY, bytes: LIB }]);
-    const { files, http, requested, written, counted } = rig(wheel, { held: LIB });
+    const { files, http, requested, kept, counted } = rig(wheel, { held: LIB });
     await installLibrary(http, files, bytes => void counted.push(bytes), libraryOf(wheel));
     expect(requested).toEqual([]);
-    expect(written).toEqual([]);
+    expect(kept.size).toBe(0);
     expect(counted).toEqual([LIB.byteLength]);
   });
 
@@ -68,21 +70,73 @@ describe("Google's library, installed on its own", () => {
       { name: 'mediapipe/__init__.py', bytes: body('# python') },
       { name: ENTRY, bytes: LIB, deflate: true },
     ]);
-    const { files, http, requested, written } = rig(wheel);
-    await installLibrary(http, files, () => undefined, libraryOf(wheel));
+    const { files, http, requested, kept, counted } = rig(wheel);
+    await installLibrary(http, files, bytes => void counted.push(bytes), libraryOf(wheel));
     expect(requested).toEqual(['https://files.pythonhosted.org/x/mediapipe.whl']);
-    expect(written).toEqual([LIB]);
+    expect([...kept]).toEqual([['libmediapipe', LIB]]);
+    // The bar: the wheel as it came, then what the library is bigger than its wheel (here nothing).
+    expect(counted.reduce((sum, bytes) => sum + bytes, 0)).toBe(wheel.byteLength);
+  });
+
+  test('the right library in a wheel that is not the pinned one, or that ends too early, is thrown away: both sums count', async () => {
+    const wheel = zip([
+      { name: ENTRY, bytes: LIB, deflate: true },
+      { name: 'mediapipe/behind.txt', bytes: body('behind the library') },
+    ]);
+    const other = wheel.slice();
+    other[other.byteLength - 1] = 1;
+    for (const wrong of [other, wheel.slice(0, -1)]) {
+      const { files, http, kept } = rig(wrong);
+      await expect(installLibrary(http, files, () => undefined, libraryOf(wheel))).rejects.toMatchObject({
+        code: 'hash_mismatch',
+      });
+      expect(kept.size).toBe(0);
+    }
+  });
+
+  test('a Cancel while the wheel arrives is a Cancel, and nothing is kept', async () => {
+    const wheel = zip([{ name: ENTRY, bytes: LIB, deflate: true }]);
+    const { files, kept } = rig(wheel);
+    const abort = new AbortController();
+    const http = {
+      request: async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(wheel.slice(0, 70)); // and then the server is silent
+            },
+          }),
+        ),
+    };
+    const installing = installLibrary(http, files, () => abort.abort(), libraryOf(wheel), abort.signal);
+    await expect(installing).rejects.toMatchObject({ code: 'cancelled' });
+    expect(kept.size).toBe(0);
   });
 
   test('a wheel with the pinned hash that is not a readable zip is thrown away like a wrong library, nothing is kept', async () => {
     const wheel = body('not a zip, though its hash is the pinned one');
-    const { files, http, written } = rig(wheel);
+    const { files, http, kept } = rig(wheel);
     const error = await installLibrary(http, files, () => undefined, libraryOf(wheel)).catch(
       (caught: unknown) => caught,
     );
     expect(error).toBeInstanceOf(VoiceEngineError);
     expect((error as VoiceEngineError).code).toBe('hash_mismatch');
-    expect(written).toEqual([]);
+    expect(kept.size).toBe(0);
+  });
+
+  test('while memory is short nothing is asked of the network and nothing is written: the library waits like every other file', async () => {
+    const wheel = zip([{ name: ENTRY, bytes: LIB }]);
+    const { files, http, requested, kept } = rig(wheel);
+    const short: EngineFilesPort = {
+      ...files,
+      mayFetch: async () => {
+        throw new VoiceEngineError('no_memory', 'Memory is short.');
+      },
+    };
+    await expect(installLibrary(http, short, () => undefined, libraryOf(wheel))).rejects.toMatchObject({
+      code: 'no_memory',
+    });
+    expect([requested, kept.size]).toEqual([[], 0]);
   });
 
   test('a disk that cannot keep the library says so, in words', async () => {

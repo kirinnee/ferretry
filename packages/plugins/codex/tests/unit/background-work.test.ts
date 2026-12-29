@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   codexBackground,
   footerTerminals,
+  lastTurnOf,
   lastTurnWord,
   MAX_SUBAGENT_DEPTH,
   rolloutRows,
@@ -138,6 +139,15 @@ describe('a rollout’s last word about its turns', () => {
     expect(lastTurnWord(rolloutRows(text(started, ended)))).toBe('ended');
     expect(lastTurnWord(rolloutRows(text(started, ended, started)))).toBe('started');
     expect(lastTurnWord(rolloutRows(text(line('response_item', { type: 'message' }))))).toBeUndefined();
+  });
+
+  test('tells a turn that ran to its end from one that was cut off', () => {
+    const aborted = line('event_msg', { type: 'turn_aborted', reason: 'interrupted' });
+    expect(lastTurnOf(rolloutRows(text(started, ended)))).toBe('completed');
+    expect(lastTurnOf(rolloutRows(text(started, ended, started, aborted)))).toBe('aborted');
+    expect(lastTurnWord(rolloutRows(text(started, aborted)))).toBe('ended');
+    expect(lastTurnOf(rolloutRows(text(started, aborted, started)))).toBe('started');
+    expect(lastTurnOf([])).toBeUndefined();
   });
 
   test('leaves out a line that is not a record, such as one being written', () => {

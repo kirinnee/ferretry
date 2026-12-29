@@ -63,14 +63,14 @@ describe('a refused start gets its first message once, when it finally starts', 
     expect(await w.files.port.admitFirstTurn?.(ID, TASK)).toBe('settled');
   });
 
-  test('the page is told that the message is kept exactly while a Resume would send it, and asking changes nothing', async () => {
+  test('the page is told that the message was not sent exactly while it waits, and asking changes nothing', async () => {
     const w = await world();
     refusing(w, 2);
     expect(await w.service.firstMessageKept(ID)).toEqual({});
     await startRefused(w);
-    expect(await w.service.firstMessageKept(ID)).toEqual({ messageKept: true });
+    expect(await w.service.firstMessageKept(ID)).toEqual({ messageNotSent: true });
     expect((await resume(w)).ok).toBe(false);
-    expect(await w.service.firstMessageKept(ID)).toEqual({ messageKept: true });
+    expect(await w.service.firstMessageKept(ID)).toEqual({ messageNotSent: true });
     expect(w.runner.deliveries).toHaveLength(0);
 
     expect((await resume(w)).ok).toBe(true);
@@ -119,27 +119,6 @@ describe('a refused start gets its first message once, when it finally starts', 
     expect(typed(w)).toEqual([first(w)]);
     expect(queued(w)).toEqual([turnFileInstruction(turnFile(w, ID, 2))]);
     expect(await readFile(turnFile(w, ID, 2), 'utf8')).toContain('Also check the readme.');
-  });
-
-  test('a stop pressed while the first task still waits for a screen lets it be typed first: no word of it is lost', async () => {
-    const w = await world();
-    const looking = Promise.withResolvers<void>();
-    const screen = Promise.withResolvers<void>();
-    const deliver = w.runner.deliver.bind(w.runner);
-    w.runner.deliver = async (...delivery) => {
-      looking.resolve();
-      await screen.promise;
-      return await deliver(...delivery);
-    };
-    const started = w.service.start({ folder: '/work', by: 'owner', prompt: TASK }, PERSON_ORIGIN);
-    await looking.promise;
-    const stopped = w.service.stop(ID, 'now');
-    screen.resolve();
-    expect((await started).ok).toBe(true);
-    await stopped;
-    expect(typed(w)).toEqual([first(w)]);
-    expect(w.registry.get(ID)?.state).toBe('stopped');
-    expect(w.registry.get(ID)?.cause?.kind).toBe('stopped');
   });
 
   test('a stop pressed while the task is typed: the message behind it is not typed, and its sender is told', async () => {

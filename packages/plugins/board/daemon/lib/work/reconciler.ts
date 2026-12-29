@@ -101,6 +101,7 @@ export interface ReconcilerPorts {
       readonly folder: string;
       readonly title: string;
       readonly prompt: string;
+      readonly task: TaskId;
       readonly lead: string;
       readonly key: string;
     }) => Promise<{ readonly ok: true; readonly value: string } | { readonly ok: false; readonly error: string }>;
@@ -513,6 +514,7 @@ export class Reconciler {
       folder,
       title: scheduledTitle(task),
       prompt: scheduledBrief(task, this.ports.bin),
+      task: task.id,
       lead,
       key: intent.key,
     });

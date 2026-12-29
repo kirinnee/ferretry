@@ -64,6 +64,12 @@ describe('the groups', () => {
     expect(needsYouCount([result])).toBe(0);
   });
 
+  it('has the deck take Requests as one queue, the oldest first whatever their urgency', () => {
+    const own = (id: number, hour: number, urgency: 1 | 2 | 3) =>
+      row(id, { request: 'own', urgency, at: `2026-12-09T${String(hour)}:00:00.000Z` });
+    expect(openDeck([own(1, 13, 3), own(2, 11, 1), own(3, 12, 2)]).map(String)).toEqual(['A2', 'A3', 'A1']);
+  });
+
   it('has the deck take the questions first too, however urgent a Got it is', () => {
     expect(openDeck([row(1, { gotIt: 'again', urgency: 3 }), row(2), row(3, { urgency: 2 })]).map(String)).toEqual([
       'A3',

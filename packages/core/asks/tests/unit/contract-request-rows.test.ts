@@ -27,6 +27,8 @@ describe('requestMark', () => {
       ['mcp', 'mcp.evening:2026-12-25'],
       ['kernel', 'config-held:warden.yaml:abc'],
       ['kernel', 'config-held-set:f1'],
+      ['kernel', 'ferret-ask:0a1b2c'],
+      ['access', 'pair-ask:0a1b2c3d'],
       ['conversation', 'conversation.prompt:p:permission:aa:bb'],
       ['conversation', 'conversation.prompt:p:dialog:aa'],
       ['conversation', 'conversation.prompt:g:f1'],

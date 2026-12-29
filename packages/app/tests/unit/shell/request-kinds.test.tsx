@@ -92,7 +92,7 @@ describe('a device that may not answer', () => {
     };
     const own: RequestKind = {
       list: async () => [
-        { key: 'r', pending: true, rank: 1, raisedAt: '2026-12-28T10:00:00.000Z', title: 'A', render: () => null },
+        { key: 'r', pending: true, raisedAt: '2026-12-28T10:00:00.000Z', title: 'A', render: () => null },
       ],
     };
     const Source = () => {

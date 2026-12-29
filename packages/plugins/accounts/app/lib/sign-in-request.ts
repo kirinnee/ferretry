@@ -90,10 +90,6 @@ export const deviceCodeTitle = (request: DeviceCode | undefined): string =>
     ? REQUEST_TITLE['device-code']
     : `Code for ${deviceCodeCardModel(request).title}`;
 
-/** A phone approval and a device code run out within minutes, like a typed code: they come first. A recipe or a seed can wait. */
-export const requestRank = (kind: RequestCardRef['kind']): number =>
-  kind === 'phone-approval' || kind === 'device-code' ? 0 : 1;
-
 /** What a header may name. Each part is absent when no fact names it. */
 export interface RequestFacts {
   readonly ferret: string;

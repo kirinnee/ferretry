@@ -231,7 +231,7 @@ describe('the speech model row', () => {
     expect(panel.querySelector('[data-voice-engine="not_installed"]')).not.toBeNull();
   });
 
-  test('the memory sentence follows the selected model, and says the small figure is the transcriber measured, not the whole engine', async () => {
+  test('the memory sentence follows the selected model: the whole engine in a call, measured for each of the two', async () => {
     const { client } = machine(FILE);
     const panel = await renderPanel(client);
     // The long explanation sits behind the row's (i).
@@ -239,15 +239,14 @@ describe('the speech model row', () => {
       (panel.querySelector('[data-setting-row="Speech on this machine"] [data-setting-info]') as HTMLElement).click(),
     );
     const sentence = (): string => panel.querySelector('[data-voice-engine-memory]')?.textContent ?? '';
-    expect(sentence()).toContain('1.8 GB');
+    expect(sentence()).toContain('about 2 GB');
     expect(sentence()).not.toContain('440');
     await interact(() =>
       (panel.querySelector('input[type="radio"][value="google-small"]') as HTMLInputElement).click(),
     );
     await settle();
-    expect(sentence()).toContain('transcriber measured about 440 MiB');
-    expect(sentence()).toContain('voice detection');
-    expect(sentence()).not.toContain('1.8 GB');
+    expect(sentence()).toContain('uses about 1 GB of memory');
+    expect(sentence()).not.toContain('about 2 GB');
   });
 
   test('picking the model the file already names writes nothing; a file that names none takes the pick', async () => {

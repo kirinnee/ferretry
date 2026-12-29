@@ -1105,6 +1105,8 @@ A held edit no longer waits for a ferret to tell the owner. The daemon raises ON
   as everywhere. It is told by who raised it (`kernel`) and its raise-key prefix (`config-held:`), never by its title
   (`app/lib/held-change.ts`, one function for all three). GAP: an older open page or the command line can still answer the item
   (the answer changes nothing); the machine does not refuse it, because the kernel's port has no source to refuse with.
+- **A plugin or a setting a ferret asks for** (`ferret-ask:`) is the kernel's other Request of this shape: opened, never answered here, and an answer
+  is refused ([config-files.md](config-files.md#a-ferret-asks-for-a-plugin-or-a-setting)).
 - **When Asks is off,** nothing is raised, and a ferret's `config_write` answer keeps telling it to ask the owner itself.
 
 Declared gaps: the Request's own text keeps the sentences and author it was raised with when the owner's own save keeps it (the
@@ -1837,7 +1839,7 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
   - **Each item is shown as its own ask page**: same parts, same buttons, same real message box (Background folded). The deck draws no
     second ask, no frame and no head of its own: "3/12" (and Skip, where it is a button) stand in the item's one head line, beside the clock, "…" and X.
     The item scrolls between that line and the message box, which are always in sight; on a phone both are one line high. Every option is the same size, one under the other, the pick only a small badge.
-  - **Order**: most urgent first, then the one waiting longest, the same for Inbox and Requests. The list is taken once when the
+  - **Order**: in the Inbox most urgent first, then the one waiting longest; Requests are one queue, the oldest first. The list is taken once when the
     deck opens, from the rows of the SAME place and filter; an item answered, put off or closed elsewhere drops out, one raised since
     waits for **All sorted**, which offers it.
   - **A swipe never answers.** Touch only (the gesture's `pointerType`, never the width: a mouse uses the buttons). **Left is Skip**:

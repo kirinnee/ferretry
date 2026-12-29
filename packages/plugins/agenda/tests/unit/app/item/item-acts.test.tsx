@@ -799,7 +799,6 @@ describe('a Request on an item', () => {
     ask,
     pending: true,
     anywhere: true,
-    rank: 1,
     raisedAt: '2026-12-09T10:00:00.000Z',
     version: '1',
     title: `Tal wants to push ${ask}`,

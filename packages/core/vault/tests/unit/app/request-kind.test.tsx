@@ -1,5 +1,5 @@
 /**
- * Vault's request kind: how this machine's input cards join the Requests modal Asks owns. A code is rank 0, a card past
+ * Vault's request kind: how this machine's input cards join the Requests modal Asks owns. A code says when it runs out, a card past
  * pending is not offered, a card raised over a minute ago is observed when it opens, the draw is the input form, and a
  * card carries facts and prompts only. The queue itself (order, seat, tap, dialog) is Asks' and is proved there.
  */
@@ -15,8 +15,14 @@ import {
   STALE_CARD_MS,
 } from '../../../app/features/input/request-kind.tsx';
 import { interact, mount } from '../../support/app/dom.ts';
-import { settle } from '../../support/app/dom-form.ts';
-import { FAKE_VALUE, terminalRequest } from '../../support/app/input-fixtures.ts';
+import { click, settle, typeInto } from '../../support/app/dom-form.ts';
+import {
+  FAKE_VALUE,
+  pageRequest,
+  pasteRequest,
+  savedRequest,
+  terminalRequest,
+} from '../../support/app/input-fixtures.ts';
 
 const id = (letter: string): string => letter.repeat(32);
 const secretCard = (patch: Partial<Record<string, unknown>> = {}): InputRequest =>
@@ -52,22 +58,21 @@ function rig(open: readonly unknown[], ferrets: unknown = {}) {
 }
 
 describe('Vault’s request kind', () => {
-  it('turns a request into a card: its ask, rank, instant, title, staleness and pending state', () => {
+  it('turns a request into a card: its ask, instant, title, staleness and pending state', () => {
     const { client } = rig([]);
     const secret = inputCard(client, secretCard());
     expect(secret).toMatchObject({
       key: id('a'),
       ask: 'A7',
       pending: true,
-      rank: 1,
       raisedAt: '2026-11-10T00:00:00.000Z',
       staleAfterMs: STALE_CARD_MS,
     });
     expect(secret.title.length).toBeGreaterThan(0);
     // A value is typed into it: the chat of the ferret that asked names it, and only the window draws it.
     expect([secret.from, secret.anywhere]).toEqual([secretCard().sessionId, undefined]);
-    // A code comes first: it expires in seconds.
-    expect(inputCard(client, codeCard()).rank).toBe(0);
+    // Only a code says when it runs out.
+    expect([secret.runsOutAt, inputCard(client, codeCard()).runsOutAt]).toEqual([undefined, codeCard().expiresAt]);
     // A card past pending stays listed (it says what happened) but is not offered.
     expect(inputCard(client, secretCard({ state: 'delivered' })).pending).toBe(false);
   });
@@ -127,6 +132,99 @@ describe('Vault’s request kind', () => {
       await mounted.unmount();
     }
   });
+});
+
+describe('nobody knows whether what was sent arrived', () => {
+  const lost = () => Object.assign(new Error('x'), { status: 503, code: 'arrival_unknown' });
+  const unsure = '[data-input-unsure]';
+
+  /** The view of machine `m` beside the one of another machine, and the card of the one request, as the window draws it. */
+  async function sent(request: InputRequest, act: (root: ParentNode) => Promise<void>) {
+    let kinds: readonly RequestKind[] = [];
+    const Probe = () => {
+      kinds = useRequestKinds('m');
+      return null;
+    };
+    let delivers = 0;
+    const client = {
+      call: async (route: string) => {
+        if (route === 'GET /v1/ferrets') return {};
+        if (route === 'GET /v1/input-requests') return { requests: [request] };
+        if (route.endsWith('/deliver')) {
+          delivers += 1;
+          throw lost();
+        }
+        return {};
+      },
+    } as never;
+    const page = await mount(
+      <>
+        <Probe />
+        <div data-m="">
+          <InputRequestSource client={client} daemon="m" />
+        </div>
+        <div data-other="">
+          <InputRequestSource client={client} daemon="other" />
+        </div>
+      </>,
+    );
+    await settle();
+    const done: string[] = [];
+    const [card] = (await kinds[0]?.list()) ?? [];
+    const drawn = await mount(
+      <>{(card as RequestCard).render({ onDone: () => done.push('done'), onRefresh: () => undefined })}</>,
+    );
+    await settle();
+    expect(page.container.querySelector(unsure)).toBeNull();
+    await act(drawn.container);
+    await settle();
+    return { page, drawn, done, delivers: () => delivers };
+  }
+
+  const cases = [
+    {
+      what: 'a typed value',
+      request: pageRequest({ id: id('a'), agendaItemId: 'A7' }),
+      act: async (root: ParentNode) => {
+        await typeInto(root.querySelector('[data-input-value]'), FAKE_VALUE);
+        await click(root.querySelector('[data-input-send]'));
+      },
+      words:
+        'We are not sure that what you sent arrived. Look at the page: it may be in another box. If you can read it there, take it out.',
+    },
+    {
+      what: 'a saved account',
+      request: savedRequest({ id: id('b'), agendaItemId: 'A7' }),
+      act: async (root: ParentNode) => await click(root.querySelector('[data-input-offer]')),
+      words: 'We are not sure that what you sent arrived. Look at the terminal.',
+    },
+    {
+      what: 'a paste',
+      request: pasteRequest({ id: id('d'), agendaItemId: 'A7' }),
+      act: async (root: ParentNode) => await click(root.querySelector('[data-input-allow]')),
+      words: 'We are not sure that what you sent arrived. Look at the terminal.',
+    },
+  ];
+  for (const { what, request, act, words } of cases)
+    it(`says so for ${what} on the page, where it stands after its card is gone, until the person closes it`, async () => {
+      const { page, drawn, done, delivers } = await sent(request, act);
+      try {
+        expect([done, delivers()]).toEqual([['done'], 1]);
+        // The card has ended: nothing more to press, and it says the same.
+        expect(drawn.container.querySelector('[data-input-send], [data-input-allow], [data-input-offer]')).toBeNull();
+        expect(drawn.container.textContent).toContain(words);
+        await drawn.unmount();
+        const line = page.container.querySelector(`[data-m] ${unsure}`);
+        expect(line?.querySelector('p')?.textContent).toBe(words);
+        expect(line?.getAttribute('role')).toBe('alert');
+        expect(page.container.querySelectorAll(unsure)).toHaveLength(1);
+        expect(page.container.innerHTML).not.toContain(FAKE_VALUE);
+        await click(line?.querySelector('[data-input-unsure-close]') ?? null);
+        expect(page.container.querySelector(unsure)).toBeNull();
+      } finally {
+        await page.unmount();
+      }
+    });
 });
 
 describe('the vault’s shell hooks', () => {

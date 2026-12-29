@@ -40,9 +40,6 @@ const SIGNED_OUT_KEY_PREFIX = 'git-accounts.signed-out:';
 /** Only the Requests of this machine that are open. */
 const SIGN_IN_LIST_QUERY = { state: 'open', in: 'machine', requests: 'only', limit: '200' } as const;
 
-/** After a code and a right question: pushes wait on it, but nothing runs out. */
-const SIGNED_OUT_RANK = 0.9;
-
 const RowSchema = z.looseObject({
   id: z.string().regex(/^A[1-9][0-9]*$/u),
   title: z.string().optional(),
@@ -148,7 +145,6 @@ export function gitSignedOutKind(client: KindClient, open: () => void): RequestK
               pending: true,
               // Words and one button that opens a page: no field, no value, no code, so it may stand whole in a chat and on an item too.
               anywhere: true,
-              rank: SIGNED_OUT_RANK,
               raisedAt: each.row.at,
               version: 'unread',
               title: each.row.title ?? 'Sign-in request',
@@ -174,7 +170,6 @@ export function gitSignedOutKind(client: KindClient, open: () => void): RequestK
             // Words and one button that opens a page: no field, no value, no code, so it may stand whole in a chat and on an item too.
             anywhere: true,
             raisedAsNotice: true,
-            rank: SIGNED_OUT_RANK,
             raisedAt: row.at,
             version: String(whole.version),
             title: whole.title,

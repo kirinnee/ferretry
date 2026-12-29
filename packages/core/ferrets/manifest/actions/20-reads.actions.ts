@@ -26,8 +26,8 @@ export default fragment({
       guard: { none: 'one ferret identity record' },
     }),
     // Why a ferret that waits in the start line has not started (the line's own sentence, `{ note }`; `{}` when it is not
-    // waiting there): what `fy send`, `fy queue` and the app say of a message to it. For one whose start failed, `{ messageKept: true }`
-    // while its first message was never handed over and a Resume sends it (`filesLost: true`: without the files that came with it). The same right as reading the ferret.
+    // waiting there): what `fy send`, `fy queue` and the app say of a message to it. For one whose first message was never sent,
+    // `{ messageNotSent: true }`; `{ messageUnsure: true }` when its sending began and nothing proved it (`filesLost: true`: without its files). The same right as reading the ferret.
     ferretRead('GET /v1/ferrets/:ferretId/start-wait', {
       audit: { skip: 'a ferret read records nothing' },
       guard: {

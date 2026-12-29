@@ -13,7 +13,8 @@ import {
 import { titleWords } from '../../../app/lib/input-card.ts';
 import { WithViewPlace } from '@ferretry/app/testing';
 import { InputCardHost, isAskRequest } from '../../../app/features/input/input-card-host.tsx';
-import { settle } from '../../support/app/dom-form.ts';
+import { UnsureLines } from '../../../app/features/input/unsure-line.tsx';
+import { click, settle, typeInto } from '../../support/app/dom-form.ts';
 import { mount } from '../../support/app/dom.ts';
 import {
   FAKE_VALUE,
@@ -67,6 +68,42 @@ async function placed(requests: readonly unknown[], value: unknown = ask()) {
 }
 
 describe('the input card host: one card, never two', () => {
+  it('leaves the line of an answer nobody is sure of on its own machine’s page, also when the item went away at the press', async () => {
+    let answer: () => void = () => undefined;
+    const sent = new Promise<void>(resolve => {
+      answer = resolve;
+    });
+    const rig = recordingClient(async route => {
+      if (route.endsWith('/deliver')) {
+        await sent;
+        throw Object.assign(new Error('x'), { status: 503, code: 'arrival_unknown' });
+      }
+      return route === 'GET /v1/ferrets/:ferretId/input-requests' ? { requests: [terminalRequest()] } : {};
+    });
+    const lines = await mount(<UnsureLines daemon="host-m" />);
+    const item = await mount(
+      <WithViewPlace place={PLACE}>
+        <InputCardHost client={rig.client} value={ask()} />
+      </WithViewPlace>,
+    );
+    try {
+      await settle();
+      await typeInto(item.container.querySelector('[data-input-value]'), FAKE_VALUE);
+      await click(item.container.querySelector('[data-input-send]'));
+      await item.unmount();
+      expect(lines.container.innerHTML).toBe('');
+      answer();
+      await settle();
+      expect(lines.container.querySelector('[data-input-unsure] p')?.textContent).toBe(
+        'We are not sure that what you sent for Hadi arrived. Look at the terminal.',
+      );
+      await click(lines.container.querySelector('[data-input-unsure-close]'));
+      expect(lines.container.innerHTML).toBe('');
+    } finally {
+      await lines.unmount();
+    }
+  });
+
   it('holds its ask on the screen once it has READ the request, and gives it back when it goes', async () => {
     const { mounted } = await placed([terminalRequest()]);
     await settle();

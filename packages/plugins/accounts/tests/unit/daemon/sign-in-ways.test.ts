@@ -164,3 +164,49 @@ describe('the ways Accounts keeps for the Vault', () => {
     should(await bare.way('https://login.example.com')).equal(undefined);
   });
 });
+
+describe('the ways the owner sees and forgets', () => {
+  it('should list the one that worked last first', async () => {
+    const w = world();
+    await w.ways.keep(way('a.example.com'));
+    await w.ways.keep(way('b.example.com'));
+    await w.ways.keep(way('c.example.com'));
+    // a worked again: it is now the newest.
+    await w.ways.keep(way('a.example.com'));
+    should((await w.ways.list()).map(each => each.start)).eql([
+      'https://a.example.com',
+      'https://c.example.com',
+      'https://b.example.com',
+    ]);
+    should(await world().ways.list()).eql([]);
+  });
+
+  it('should forget one exact address and not its sibling subdomain, its port or its parent', async () => {
+    const w = world();
+    for (const host of ['example.com', 'www.example.com', 'example.com:8443', 'login.example.com'])
+      await w.ways.keep(way(host));
+    should(await w.ways.remove('https://example.com')).equal(true);
+    should((await w.ways.list()).map(each => each.start).sort()).eql([
+      'https://example.com:8443',
+      'https://login.example.com',
+      'https://www.example.com',
+    ]);
+    should(await w.ways.remove('https://example.com')).equal(false);
+    const writes = w.state.writes;
+    await w.ways.remove('https://nothing.example.com');
+    should(w.state.writes).equal(writes);
+    should((await failure(w.ways.remove('https://example.com/login'))).message).match(/exact web address/u);
+  });
+
+  it('should say a file it cannot read, never an empty list, and change nothing', async () => {
+    const w = world();
+    await w.ways.keep(way('login.example.com'));
+    const damaged = { ways: 'not a list' };
+    w.state.value = damaged;
+    const writes = w.state.writes;
+    should((await failure(w.ways.list())).name).equal('SecretStoreError');
+    should((await failure(w.ways.remove('https://login.example.com'))).name).equal('SecretStoreError');
+    should(w.state.writes).equal(writes);
+    should(w.state.value).equal(damaged);
+  });
+});
