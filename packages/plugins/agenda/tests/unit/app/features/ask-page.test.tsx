@@ -1871,6 +1871,28 @@ describe('an ask closed with the owner’s yes while its page is open', () => {
     await spin();
     expect(left).toBe(0);
   });
+
+  it('stays on the old ferrets: their card says the day the first ones go, and until when one can be kept', async () => {
+    const world = askWorld();
+    const due = { type: 'task', raiser: 'ferrets', from: undefined, about: { kind: 'machine' } };
+    let left = 0;
+    for (const [raiseKey, leaves] of [
+      ['ferrets.delete-warning:1', 0],
+      ['ferrets.other:1', 1],
+    ] as const) {
+      world.daemon.asks.A1 = full(1, { ...due, raiseKey, state: 'open' } as never);
+      left = 0;
+      await open(tableOf(world), 'A1', () => {
+        left += 1;
+      });
+      world.daemon.asks.A1 = full(1, { ...due, raiseKey, state: 'dismissed', closeReason: 'approved' } as never);
+      await interact(() => world.changed());
+      await spin();
+      expect(left).toBe(leaves);
+      await mounted?.unmount();
+      mounted = null;
+    }
+  });
 });
 
 describe('a program\u2019s question on its own page and the Requests window', () => {
