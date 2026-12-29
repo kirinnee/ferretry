@@ -6,7 +6,7 @@
  */
 import { BottomSheet, Dialog, useLayoutMode } from '@ferretry/app/ui';
 import { X } from 'lucide-react';
-import { type ReactNode, useId } from 'react';
+import { type CSSProperties, type ReactNode, useId } from 'react';
 import { createPortal } from 'react-dom';
 
 export interface WhereSurfaceProps {
@@ -53,7 +53,19 @@ export function WhereSurface({ open, title, onClose, children }: WhereSurfacePro
   }
   return (
     <Dialog closeLabel={`Close: ${title}`} onClose={onClose} open={open} title={title} width="40rem">
-      <div data-where-surface="dialog">{children}</div>
+      <div
+        data-where-surface="dialog"
+        // The window's body scrolls with its own panel padding: the folder finder's foot is pinned that far lower, and keeps
+        // 2px of each side clear for the window's drawn side lines.
+        style={
+          {
+            '--explorer-foot-room': 'var(--pad-panel)',
+            '--explorer-foot-bleed': 'calc(var(--pad-panel) - 2px)',
+          } as CSSProperties
+        }
+      >
+        {children}
+      </div>
     </Dialog>
   );
 }

@@ -291,6 +291,27 @@ describe('FolderExplorer', () => {
     await mounted.unmount();
   });
 
+  it('at the top of the computer ("/") says so, and does not talk of "Outside /"', async () => {
+    explorerViewPreference.write('auto');
+    const client = scripted(
+      {
+        [LIST]: () => ({
+          path: '/',
+          crumbs: [{ name: '/', path: '/' }],
+          entries: [entry('home'), entry('srv')],
+          truncated: false,
+        }),
+      },
+      [],
+    );
+    const mounted = await mount(<FolderPicker client={client} onChoose={() => {}} />);
+    await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the top');
+    expect(must(mounted.container.querySelector('[data-explorer-fence]'), 'the line').textContent).toBe(
+      'This is the top of this computer: no folder is above it.',
+    );
+    await mounted.unmount();
+  });
+
   it('says it cannot go above the home folder instead of drawing a dead Up, and goes up and down below it', async () => {
     explorerViewPreference.write('auto');
     const mounted = await open();
