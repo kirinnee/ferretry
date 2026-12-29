@@ -21,6 +21,7 @@ export function registeredTools(
           key,
           label,
           ...(ferrets.harnessRuntime?.(key)?.signIn === 'machine' ? { machine: true as const } : {}),
+          ...(ferrets.harnessRuntime?.(key)?.ownSignIn === true ? { ownSignIn: true as const } : {}),
           ...(accepts === undefined ? {} : { accepts }),
         },
       ];
