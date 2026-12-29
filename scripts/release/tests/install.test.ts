@@ -577,7 +577,7 @@ describe('install.sh while a new version is being put up', () => {
     expect(preview.downloaded).toEqual([...FIRST, ...FIRST, 'preview.txt']);
     const named = await runUpdate({ env: { VERSION: 'v5.0.0-rc.1' }, duringDownload: away });
     expect(named.code).toBe(1);
-    expect(named.err).toContain('❌ checksums.txt could not be downloaded; nothing was changed.');
+    expect(named.err).toMatch(/❌ checksums\.txt is not at \S+\/v5\.0\.0-rc\.1; nothing was changed\./u);
     expect(named.downloaded).toEqual(FIRST);
     expect(fyLeftAlone(named)).toBe(true);
   });

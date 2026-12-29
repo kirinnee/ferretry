@@ -150,7 +150,7 @@ Every preview is `5.0.0`, so a version says nothing. Each program carries the ti
   an older build than the one that asks. The script gets only the variables in `PREVIEW_UPDATE_ENVIRONMENT`.
 - **While a new build is being put up** its files take the place of the old ones one after the other, `checksums.txt` last: for a minute or two one is
   missing or is not the one of its checksum. The installer, `fy update` and "Update now" then wait 20 seconds, and before the third and last try 60, and
-  download **every** file again, the checksums too, each with a time limit. Files that still do not match are never installed: "The new version is still being put up. Try again in a few minutes". Nothing was
+  download **every** file again, the checksums too, each with a time limit. Files that still do not match are never installed: "The new version is still being put up. Try again in a few minutes" (a signed release names the file too). Nothing was
   stopped or copied by then. A connection that breaks has its own sentence and is not tried again.
 - **An installer that breaks off** half way gets the programs from before put back, and they run. When all the new ones are in and do not run, the last
   line says why, and names the folder the old ones are in (`~/.ferretry-before-<date>.programs`).

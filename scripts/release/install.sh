@@ -820,12 +820,16 @@ verify_file() {
 }
 
 # Downloads one file of the release into ${tmp}. A line that breaks is said as that, and stops the install (curl's own line above it says why).
-# False only for a file of the preview that the server does not have right now (22): a new one takes its place, or never came.
+# False only for a file of the preview that the server does not have right now (22): a new one takes its place.
 download_file() {
   got=0
   curl -fsSL --connect-timeout 30 --max-time "$2" "${base}/$1" -o "${tmp}/$1" || got=$?
   [ "${got}" != 0 ] || return 0
-  if [ "${got}" = 22 ] && [ "${VERSION}" = "${PREVIEW_TAG}" ]; then return 1; fi
+  if [ "${got}" = 22 ]; then
+    [ "${VERSION}" != "${PREVIEW_TAG}" ] || return 1
+    echo "❌ $1 is not at ${base}; nothing was changed." >&2
+    exit 1
+  fi
   echo "❌ $1 could not be downloaded; nothing was changed. Look at your connection, then run this again." >&2
   exit 1
 }

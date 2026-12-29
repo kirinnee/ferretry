@@ -196,7 +196,7 @@ export class StandaloneRelease implements IStandaloneReleasePort {
     const actual = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
     if (expected === undefined || expected !== actual) {
       return {
-        refused: 'The new version is still being put up. Try again in a few minutes; nothing was changed.',
+        refused: `${archive} does not match its signed checksum, also after ${String(TRY_AGAIN_AFTER_MS.length + 1)} downloads. A new version may still be going up: try again in a few minutes. Nothing was changed.`,
         again: true,
       };
     }

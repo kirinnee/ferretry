@@ -188,7 +188,7 @@ ${made.installer ?? `tar -xzf "\${FY_INSTALL_RELEASES_URL#file://}/download/v5-p
     program(
       join(bin, 'curl'),
       'curl',
-      `echo "\${*##*/}" >>'${root}/downloaded'; N=0; while read -r _; do N=$((N + 1)); done <'${root}/downloaded'; D='${release}'
+      `echo "\${!###*/}" >>'${root}/downloaded'; N=0; while read -r _; do N=$((N + 1)); done <'${root}/downloaded'; D='${release}'
       { ${made.duringDownload}
       } || exit 28
       exec '${Bun.which('curl') ?? '/usr/bin/curl'}' "$@"`,
