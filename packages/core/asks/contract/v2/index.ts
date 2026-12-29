@@ -129,5 +129,15 @@ export {
   PRESS_FIRST,
   WORDS_FIRST,
 } from './hung.ts';
+export {
+  notYourRequest,
+  REQUEST_SAID,
+  type RequestSaid,
+  requestSaid,
+  SAID_WORDS,
+  type ShownRequest,
+  ShownRequestSchema,
+  whichRequest,
+} from './request-end.ts';
 export { clipLines } from './clip-lines.ts';
 export { ferretSaysOf } from './ferret-says.ts';

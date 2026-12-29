@@ -37,11 +37,17 @@ import {
   hungThingOf,
   isOwner,
   nextThread,
+  notYourRequest,
+  ONE_TAB_EACH,
+  REQUEST_WAITING,
+  requestMark,
   requireOwnerOrRaiser,
   roundProblem,
   type StoredRequest,
   threadProblem,
+  whichRequest,
 } from '../../../contract/v2/index.ts';
+import { planWaitingRequests } from '../hung/statements.ts';
 import { nearItem, nearSentence } from '../near.ts';
 import { askedAgain, changedAnything, stillTrueProblem, unchangedFields } from '../unchanged.ts';
 import { itemTopicRequestId } from './item.ts';
@@ -519,12 +525,64 @@ async function pageTitlesOf(ctx: TopicsContext, topic: number): Promise<Readonly
   return Object.fromEntries(tabs.map(tab => [tab.id, tab.title]));
 }
 
+/** The item with the number of the Request that waits wherever its ferret wrote `waiting`. */
+async function withRequestNumbers(ctx: TopicsContext, by: string, item: ItemDocument): Promise<ItemDocument> {
+  if (
+    item.tabs === NOT_NEEDED ||
+    !item.tabs.some(tab => 'from-request' in tab && tab['from-request'] === REQUEST_WAITING)
+  )
+    return item;
+  const waiting = (await ctx.deps.store.rows<{ id: number }>(planWaitingRequests(by))).map(row => idText(row.id));
+  const [only] = waiting;
+  if (only === undefined || waiting.length > 1) throw new AskRefusedError(whichRequest(waiting), 'invalid');
+  return {
+    ...item,
+    tabs: item.tabs.map(tab =>
+      'from-request' in tab && tab['from-request'] === REQUEST_WAITING ? { ...tab, 'from-request': only } : tab,
+    ),
+  };
+}
+
+/**
+ * Whether an item of `by` may show each Request it names: it must BE one (the program says so, `requestMark`), and wait for this ferret or for one it started.
+ * One sentence for all that may not, so nobody learns here whether another ferret's exists. What an item shows already it goes on showing.
+ */
+async function requireShownRequests(
+  ctx: TopicsContext,
+  by: string,
+  item: ItemDocument,
+  shownBefore: readonly string[],
+): Promise<void> {
+  for (const tab of item.tabs === NOT_NEEDED ? [] : item.tabs) {
+    if (!('from-request' in tab) || shownBefore.includes(tab['from-request'])) continue;
+    const ref = tab['from-request'];
+    const row = await ctx.deps.store.ask(numberOf(ref));
+    const mark =
+      row === undefined
+        ? undefined
+        : requestMark({ type: row.kind, raisedBy: row.raised_by, raiser: row.raiser, raiseKey: row.raise_key });
+    const ferret = row?.from_ferret ?? (row?.about_kind === 'ferret' ? row.about_ref : null);
+    const mine =
+      isOwner(by) ||
+      (ferret !== null && ferret !== undefined && (ferret === by || (await ctx.deps.isLeadOf?.(by, ferret)) === true));
+    if (mark === undefined || !mine) throw new AskRefusedError(notYourRequest(ref), 'invalid');
+  }
+}
+
 /** The projection of an item, or the sentence that refuses it: every page of its topic it shows must be one the topic has (an item on none shows none: the shape refuses it), and the plain version must fit. */
 export async function projectedOf(
   ctx: TopicsContext,
-  item: ItemDocument,
+  written: ItemDocument,
   topic: AskId | undefined,
+  by: string,
+  shownBefore: readonly string[] = [],
 ): Promise<Projection> {
+  const item = await withRequestNumbers(ctx, by, written);
+  // Once more behind the numbers: `waiting` and `A12` can be the same one.
+  const shows =
+    item.tabs === NOT_NEEDED ? [] : item.tabs.flatMap(tab => ('from-request' in tab ? [tab['from-request']] : []));
+  if (new Set(shows).size !== shows.length) throw new AskRefusedError(ONE_TAB_EACH, 'invalid');
+  await requireShownRequests(ctx, by, item, shownBefore);
   const titles = topic === undefined ? {} : await pageTitlesOf(ctx, numberOf(topic));
   for (const tab of item.tabs === NOT_NEEDED ? [] : item.tabs)
     if ('from-topic' in tab && titles[tab['from-topic']] === undefined)

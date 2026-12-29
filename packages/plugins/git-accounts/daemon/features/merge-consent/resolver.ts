@@ -27,11 +27,12 @@ import {
   clipAtWord,
   MERGE_QUESTION_KEY,
   ferretInTitle,
+  pullMark,
   type RaiseInput,
 } from '@ferretry/core-asks/contract/v2';
 import { type GrantRequest, type ReviewProof, UNREAD } from '../../lib/merge-grant/review-proof.ts';
 import type { TopicGrant } from '../../lib/merge-grant/topic-grant.ts';
-import { mergeIdentity, pullMark, pushIdentity } from './claims.ts';
+import { mergeIdentity, pushIdentity } from './claims.ts';
 import type {
   GitAccountId,
   GitApiAnswer,
@@ -570,7 +571,7 @@ function askOf(target: MergeTarget, where: string, who: string): RaiseInput {
 /** The words of a direct push's question. They keep "wants to merge", which is how a restart finds the open ones again. */
 /** The first line of a direct push's question: the branch and the whole repository. */
 function pushWhy(repo: string, branch: string, gone: boolean): string {
-  const line = `No pull request: ${gone ? 'deletes' : 'pushes to'} ${branch} of ${repo}. Yes lets only this one ${gone ? 'deletion' : 'push'} through.`;
+  const line = `No pull request: ${gone ? 'deletes' : 'pushes to'} ${branch} of ${repo}. A yes lets only this one ${gone ? 'deletion' : 'push'} through.`;
   return line.length <= LINE_CHARS ? line : clipAtWord(line, LINE_CHARS);
 }
 

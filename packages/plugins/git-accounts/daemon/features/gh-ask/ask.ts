@@ -500,7 +500,7 @@ export class GhAsk {
     ].join('\n');
     // What nobody needs before the press stands behind its own name, under the buttons.
     const more = [
-      `- **Allow once** lets only this one command through, within ${GH_YES_MINUTES} minutes. **No** lets nothing through.`,
+      `- A yes lets only this one command through, within ${GH_YES_MINUTES} minutes. **No** lets nothing through.`,
       ...(leave === undefined ? [] : leaveLines(leave, long, code(repo))),
       `- Ferret: ${code(command.ferret)}`,
       `- Stands at Ask me: ${row}`,

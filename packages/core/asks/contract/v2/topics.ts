@@ -7,6 +7,7 @@ import { type RequestRead, RequestInputSchema } from './requests.ts';
 import { requireOwner } from './authority.ts';
 import type { ItemPage } from './item-page.ts';
 import type { HungAct } from './hung.ts';
+import type { ShownRequest } from './request-end.ts';
 import { UNSTORABLE_TEXT_MESSAGE, storableText } from './text.ts';
 import {
   type AnswerInput,
@@ -525,6 +526,8 @@ export interface AgendaRead {
   readonly hung?: readonly HungAct[];
   /** There are more acts than came. */
   readonly hungMore?: true;
+  /** The Requests the item shows (`from-request`), in its own order: their numbers and how they stand, never their words. Absent: it shows none. */
+  readonly requests?: readonly ShownRequest[];
   /** It is an act itself, and this is the item it stands on. */
   readonly on?: AskId;
   /**
