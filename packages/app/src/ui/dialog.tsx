@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom';
 import { useBackDismiss } from './hooks/use-back-dismiss.ts';
 import { useDialogBackground } from './hooks/use-dialog-background.ts';
 import { useDialogFocus } from './hooks/use-dialog-focus.ts';
+import { useFootRoom } from './hooks/use-foot-room.ts';
 import { useScrimDismiss } from './hooks/use-scrim-dismiss.ts';
 import { cn } from './lib/class-names.ts';
 import { scrollerOf } from './lib/scroller-of.ts';
@@ -104,6 +105,7 @@ export function Dialog({
   };
   // Restore inertness BEFORE the focus hook restores the opener, including on unmount.
   useDialogBackground(open && modal, hostRef);
+  useFootRoom(open && !modal, panelRef);
   const { onKeyDown } = useDialogFocus(
     open,
     panelRef,

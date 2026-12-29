@@ -64,7 +64,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 
 import type { BrowserLoginSnapshot } from '../../lib/browser-login.ts';
 import { type BrowserDaemon, browserSessionKey, type BrowserSessionScope, sameBrowserDaemon } from '../../lib/scope.ts';
@@ -149,7 +149,9 @@ export interface UnifiedBrowserSurfaceProps {
    * A one-shot ask to show one of the session's pages (the agent opened it): the surface goes to the real browser and selects
    * that page for THIS viewer, once the daemon has named the viewer. Acted on once per `request`, a mount's own included.
    */
-  readonly showPage?: { readonly request: number; readonly pageId: string };
+  readonly showPage?: { readonly request: number | string; readonly pageId: string };
+  /** Says which page the picture and the keys belong to, by its id: the one the daemon last reported. Undefined while there is none. */
+  readonly onPageShown?: (pageId: string | undefined) => void;
 }
 
 /**
@@ -218,6 +220,7 @@ export function UnifiedBrowserSurface({
   dependencies = DEFAULT_UNIFIED_BROWSER_DEPENDENCIES,
   host,
   showPage,
+  onPageShown,
 }: UnifiedBrowserSurfaceProps) {
   // Fail here rather than deep inside a request: a mismatched pair would drive
   // one daemon's Chrome under another daemon's name, which is the exact bug the
@@ -315,6 +318,9 @@ export function UnifiedBrowserSurface({
     remotePage === null ? null : { url: remotePage.url, title: remotePage.title };
   const currentUrl = currentBrowserUrl(engine, previewEntry, remoteLocation);
   const remoteBusy = engine === 'remote' && remote?.busy === true;
+  // Before the screen is drawn, so a host never names one page over the picture of another.
+  const shownPageId = remotePage?.activePageId;
+  useLayoutEffect(() => onPageShown?.(shownPageId), [onPageShown, shownPageId]);
 
   const dispatchRemote = useCallback((action: BrowserAction): void => {
     const published = remoteRef.current;
@@ -344,7 +350,7 @@ export function UnifiedBrowserSurface({
   // The agent opened a page and asked to see it. Preview has no page of the session to show, so the surface goes to the real
   // browser first; the page is then selected with THIS viewer's id, which the daemon names once the display stream is up (a
   // select sent before that falls back to the session's own view, and another viewer's page would move with it).
-  const shownRequest = useRef<number | undefined>(undefined);
+  const shownRequest = useRef<number | string | undefined>(undefined);
   useEffect(() => {
     if (showPage === undefined || shownRequest.current === showPage.request) return undefined;
     if (engine !== 'remote') {

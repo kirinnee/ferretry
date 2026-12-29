@@ -31,6 +31,18 @@
 .fy-dialog[data-modal='false'] .fy-dialog__panel {
   pointer-events: auto;
 }
+/* While it stands there, a page that scrolls as a whole is as much longer as the window reaches up (`use-foot-room.ts`), so a button under it
+   can be scrolled free. A page that fills the frame and scrolls inside (a chat, a list, an item) keeps its height. */
+[data-window-at-foot] .fy-frame:not([data-chat-chrome]) .fy-main:not(:has(.fy-page-fill)),
+[data-window-at-foot] .fy-overlay__body:not(:has(.fy-page-fill)) {
+  scroll-padding-block-end: calc(var(--window-foot, 0px) + 8px);
+}
+[data-window-at-foot] .fy-frame:not([data-chat-chrome]) .fy-main:not(:has(.fy-page-fill))::after,
+[data-window-at-foot] .fy-overlay__body:not(:has(.fy-page-fill))::after {
+  content: '';
+  display: block;
+  height: var(--window-foot, 0px);
+}
 .fy-dialog__scrim {
   position: absolute;
   inset: 0;
