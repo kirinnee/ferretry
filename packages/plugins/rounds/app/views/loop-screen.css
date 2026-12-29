@@ -1,0 +1,117 @@
+/* ONE LOOP'S PAGE. Tokens only; the same measure as a topic's page. */
+.fy-loop {
+  box-sizing: border-box;
+  display: flex;
+  width: 100%;
+  max-width: 52rem;
+  min-width: 0;
+  flex-direction: column;
+  gap: 18px;
+  margin: 0 auto;
+  padding: 20px 24px 28px;
+}
+.fy-loop p {
+  margin: 0;
+}
+.fy-loop__head {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--gap-sm);
+}
+.fy-loop__head h1 {
+  min-width: 0;
+  margin: 0;
+  font-size: calc(var(--text-lg) * 1.15);
+  font-weight: var(--weight-strong);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.fy-loop h2 {
+  margin: 0 0 var(--gap-sm);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+.fy-loop__facts {
+  display: grid;
+  gap: var(--gap-xs);
+  margin: 0;
+}
+.fy-loop__facts > div {
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 1fr);
+  gap: var(--gap-sm);
+}
+.fy-loop__facts dt,
+.fy-loop__quiet {
+  color: var(--muted);
+}
+.fy-loop__facts dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.fy-loop__runs {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fy-loop__runs > li {
+  display: grid;
+  min-width: 0;
+  gap: var(--gap-xs);
+  padding: var(--gap-sm) 0;
+  border-top: var(--stroke) solid var(--border-soft);
+}
+.fy-loop__run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-sm);
+}
+/* A link among small words is still 44px for a finger. */
+.fy-loop__chat {
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+}
+
+/* THE LOOPS OF THE MACHINE, the panel's own tab: a row is the press, at least 44px high. */
+.fy-loops {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fy-loops button {
+  display: flex;
+  width: 100%;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: var(--gap-sm);
+  padding: var(--gap-xs) var(--gap-sm);
+  background: none;
+  border: 0;
+  border-bottom: var(--stroke) solid var(--border-soft);
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.fy-loops button:hover {
+  background: var(--surface-2);
+}
+.fy-loops__title {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.fy-loops__line {
+  margin: 0;
+  padding: var(--gap-sm);
+  color: var(--muted);
+}

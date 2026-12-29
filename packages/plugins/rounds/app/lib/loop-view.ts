@@ -1,0 +1,104 @@
+/** The words of a loop's page (`views/loop-screen.tsx`): what its state, its trigger and each of its runs mean to a person. */
+import type { LoopRow, ReasonClass, RunRow } from '@ferretry/plugin-loops/contract';
+
+const STATE = {
+  off: { word: 'Off', tone: undefined },
+  on: { word: 'On', tone: 'ok' },
+  paused: { word: 'Paused', tone: 'warn' },
+  halted: { word: 'Stopped by itself', tone: 'err' },
+  done: { word: 'Done', tone: 'ok' },
+} as const satisfies Record<LoopRow['state'], { readonly word: string; readonly tone: string | undefined }>;
+export const loopState = (state: LoopRow['state']): { readonly word: string; readonly tone: string | undefined } =>
+  STATE[state];
+
+const REASON: Record<ReasonClass, string> = {
+  timeout: 'it took too long',
+  'no-report': 'its ferret said nothing at the end',
+  'start-failed': 'its ferret did not start',
+  'dead-worker': 'its ferret never began',
+  budget: 'the budget was used up',
+  limit: 'the login had no quota left',
+  superseded: 'a newer run took its place',
+  'queue-overflow': 'too many runs were waiting',
+  'stop-rule': 'the loop had reached its end',
+  'loop-off': 'the loop was switched off',
+  blocked: 'something was in its way',
+  error: 'something went wrong',
+};
+
+/** Why a loop stopped by itself; nothing for one that did not. */
+export const haltedWhy = (loop: Pick<LoopRow, 'state' | 'failClass' | 'failStreak'>): string | undefined =>
+  loop.state !== 'halted' || loop.failClass === null
+    ? undefined
+    : `The last ${loop.failStreak === 1 ? 'run' : `${loop.failStreak} runs`} failed: ${REASON[loop.failClass]}.`;
+
+const DAYS: Readonly<Record<string, string>> = {
+  '*': 'Every day',
+  '1-5': 'Monday to Friday',
+  '0': 'Every Sunday',
+  '1': 'Every Monday',
+  '2': 'Every Tuesday',
+  '3': 'Every Wednesday',
+  '4': 'Every Thursday',
+  '5': 'Every Friday',
+  '6': 'Every Saturday',
+};
+const isNumber = (field: string | undefined): field is string => /^\d{1,2}$/u.test(field ?? '');
+
+/** A timer's five fields in words, for the ones people write; any other as it was written, with the next time beside it. */
+function clockWords(timer: string): string {
+  const [minute, hour, date, month, day = ''] = timer.trim().split(/\s+/u);
+  const written = `By the clock (${timer})`;
+  if (date !== '*' || month !== '*') return written;
+  const step = /^\*\/(\d{1,2})$/u.exec(minute ?? '')?.[1];
+  if (step !== undefined && hour === '*' && day === '*') return `Every ${step} minutes`;
+  if (!isNumber(minute)) return written;
+  if (hour === '*' && day === '*') return `Every hour, at :${minute.padStart(2, '0')}`;
+  const days = DAYS[day];
+  if (days === undefined || !isNumber(hour)) return written;
+  const at = new Date(2000, 0, 1, Number(hour), Number(minute));
+  return `${days} at ${at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`;
+}
+
+/** When it runs. `here` is the reader's own time zone: another one is named. */
+export function loopTrigger(
+  { on, tz }: Pick<LoopRow['definition'], 'on' | 'tz'>,
+  here: string = Intl.DateTimeFormat().resolvedOptions().timeZone,
+): string {
+  if ('every' in on) return `${clockWords(on.every)}${tz === undefined || tz === here ? '' : `, ${tz} time`}`;
+  if ('event' in on) return `When ${on.event} happens`;
+  if ('after' in on) return `${on.after} after the run before`;
+  return 'When somebody starts it';
+}
+
+const OUTCOME: Record<NonNullable<RunRow['outcome']>, string> = {
+  changed: 'Changed something',
+  nothing: 'Nothing to do',
+  blocked: 'Blocked',
+  'needs-owner': 'Needs you',
+  done: 'Reached the goal',
+  'no-report': 'No report',
+};
+const RUN: Record<RunRow['state'], string> = {
+  queued: 'Waiting',
+  starting: 'Starting',
+  running: 'Running',
+  done: 'Finished',
+  failed: 'Failed',
+  skipped: 'Skipped',
+  stopped: 'Stopped',
+};
+
+/** One run in a few words: how it ended, and why when it did not do its work. */
+export function runWords(run: Pick<RunRow, 'state' | 'outcome' | 'reasonClass'>): string {
+  const how = run.state === 'done' && run.outcome !== null ? OUTCOME[run.outcome] : RUN[run.state];
+  return run.reasonClass === null ? how : `${how}: ${REASON[run.reasonClass]}`;
+}
+export const runTone = ({ state, outcome }: Pick<RunRow, 'state' | 'outcome'>): string | undefined =>
+  state === 'failed'
+    ? 'err'
+    : outcome === 'blocked' || outcome === 'needs-owner'
+      ? 'warn'
+      : state === 'done'
+        ? 'ok'
+        : undefined;
