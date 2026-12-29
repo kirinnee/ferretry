@@ -69,7 +69,7 @@ The reboot revive by boot id and the cut-off command record are built too (Warde
 reason `login spend limit: "<login>" is past its hard limit of $B this day|week on this machine` (no amount spent) — not "stopped by
 client". It is a recorded stop, not a crash, so the Warden does not revive it ([budgets.md](budgets.md)).
 
-**Not built:** Linger on Linux is not turned on
-by setup (it may ask for a password): the doctor's `linger` row warns while it is off and names the one command
+**Linger on Linux** is offered by the one-line installer (one question, at a terminal). **Not built:** `fy setup` does not turn it on
+(it may ask for a password): the doctor's `linger` row warns while it is off and names the one command
 (`loginctl enable-linger $USER`), read from `/var/lib/systemd/linger/<user>` with nothing launched (a missing marker on a running systemd means off; the sentence says systemd _normally_ stops the service at logout, since logind can be set to keep it). A stop made through another plugin on the owner's behalf (the Board's stop
 button) is recorded as that plugin's and so does not stick.
