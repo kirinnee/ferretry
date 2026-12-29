@@ -776,6 +776,47 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     expect((await client.pdf(pageId)).staged.size).toBeGreaterThan(100);
   });
 
+  it('plain field: an order number and a phone number stay, a number built like a card and a code a person types do not', async () => {
+    const heard: boolean[] = [];
+    let isHeard: () => void = () => undefined;
+    const listener = (frame: { forPersons?: boolean | undefined }) => {
+      heard.push(frame.forPersons === true);
+      isHeard();
+    };
+    const until = async (wanted: boolean) => {
+      while (heard.at(-1) !== wanted)
+        await new Promise<void>(resolve => {
+          isHeard = resolve;
+        });
+    };
+    for (const [name, value, isHidden] of [
+      ['order_number', '4111 1111 1111 1112', false],
+      ['phone', '+1 415 555 0132', false],
+      ['any', '4111 1111 1111 1111', true],
+      ['verification_code', '482913', true],
+    ] as const) {
+      const url = `${ORIGIN}/?attributes=${encodeURIComponent(`type="text" name="${name}"`)}&place=main&case=plain`;
+      pageId = (await client.newPage({ url, incognito: true })).actedPageId;
+      heard.length = 0;
+      await client.startScreencast(pageId, { width: 800, height: 600 }, listener);
+      try {
+        await until(false);
+        await client.click(pageId, FIELD);
+        await client.dispatchInput(pageId, { kind: 'insertText', text: value });
+        if (isHidden) await until(true);
+        const { text } = await client.read(pageId, { mode: 'snapshot' });
+        expect([name, text.includes(value)]).toEqual([name, !isHidden]);
+        const shot = blackAt((await client.screenshot(pageId)).screenshotBase64);
+        await (isHidden ? shot : expect(shot).rejects.toThrow());
+        expect([name, heard.includes(true)]).toEqual([name, isHidden]);
+      } finally {
+        await client.stopScreencast(pageId, listener);
+        await client.closePage(pageId);
+        pageId = '';
+      }
+    }
+  });
+
   it('dialog dismissal remains available while a renderer writer is waiting on the dialog', async () => {
     const { raw } = await opened();
     const seen = raw.waitForEvent('dialog');

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { BrowserContext, CDPSession, Page } from 'playwright-core';
 import type { BrowserElementTarget } from '../../../contract/wire/target.ts';
-import type { BrowserPageSummary } from '../../../contract/wire/browser.ts';
+import type { BrowserInputEvent, BrowserPageSummary } from '../../../contract/wire/browser.ts';
 import { browserElementOf, type BrowserScreenshotOptions } from '../../pages/page-acts.ts';
 import { BrowserInputFactsSchema } from '../../target/lib/contracts.ts';
 import { CaptureFields, type CaptureRect, type CaptureCover, type CaptureScan } from './fields.ts';
@@ -66,6 +66,10 @@ export const LOOK_AGAIN_MS = 1_000;
 /** Every picture of a page in motion. */
 export const MOVING_FRAME_QUALITY = 50;
 
+/** Chrome's bits for these keys held down. */
+const CTRL = 2;
+const META = 4;
+
 const hashOf = (pixels: string): string => createHash('sha256').update(pixels).digest('hex');
 /** Far more than the pictures of a page that wait to be sent at one time. */
 const MAX_FOR_ALL = 64;
@@ -129,6 +133,15 @@ export class BrowserCapture {
   /** What was found clean was the document before. */
   documentReplaced(page: Page): void {
     this.frameWindow(page.context()).invalidate();
+    this.fields.get(page)?.documentReplaced();
+  }
+
+  /** Told as a person's input goes to the page. A paste says nothing of what it brings. */
+  personTypes(page: Page, event: BrowserInputEvent): void {
+    if (event.kind === 'mouse') return;
+    const isPaste = event.kind === 'key' && ((event.modifiers ?? 0) & (CTRL | META)) !== 0;
+    if (isPaste || /\d/u.test(event.kind === 'key' ? (event.text ?? event.key) : event.text))
+      this.of(page).figuresTyped();
   }
 
   private watchContext(context: BrowserContext): void {

@@ -14,6 +14,7 @@ interface Shown {
   readonly document?: string;
   readonly type: 'password' | 'text';
   readonly autocomplete?: string;
+  readonly name?: string;
   readonly value: string;
 }
 
@@ -28,6 +29,7 @@ function tab() {
   let marks = 0;
   const send = async (method: string): Promise<unknown> => {
     if (method === 'Target.getTargetInfo') return LONE_TARGET;
+    if (method === 'DOM.performSearch') return { searchId: 's', resultCount: 0 };
     if (method === 'DOM.getBoxModel') return { model: { border: [1, 2, 11, 2, 11, 7, 1, 7] } };
     if (method === 'Page.getFrameTree') {
       trees += 1;
@@ -36,13 +38,23 @@ function tab() {
       return { frameTree: { frame: { id: 'main', ...(loaderId === undefined ? {} : { loaderId }) } } };
     }
     return {
-      strings: ['main', 'type', shown.type, shown.value, 'INPUT', 'autocomplete', shown.autocomplete ?? ''],
+      strings: [
+        'main',
+        'type',
+        shown.type,
+        shown.value,
+        'INPUT',
+        'autocomplete',
+        shown.autocomplete ?? '',
+        'name',
+        shown.name ?? '',
+      ],
       documents: [
         {
           frameId: 0,
           nodes: {
             backendNodeId: [NUMBER],
-            attributes: [[1, 2, 5, 6]],
+            attributes: [[1, 2, 5, 6, 7, 8]],
             nodeName: [4],
             nodeValue: [-1],
             inputValue: { index: [0], value: [3] },
@@ -76,6 +88,9 @@ function tab() {
     },
     comesDuringTheLook: () => {
       isNew = true;
+    },
+    show: (next: Shown) => {
+      shown = next;
     },
     scan: (next: Shown) => {
       shown = next;
@@ -212,5 +227,66 @@ describe('a card field', () => {
     expect(await t.hides({ ...CARD, value: '' })).toEqual([NUMBER]);
     await t.scan({ ...CARD, value: NUMBER_TYPED });
     expect(t.fields.protectedInput()).toBe(true);
+  });
+});
+
+describe('a field that does not say what it is for', () => {
+  const BOX = { document: 'A', type: 'text' } as const;
+  const CARD = '4111 1111 1111 1111';
+
+  it('is a card field while it holds a number built like a card', async () => {
+    const t = tab();
+    const filled = await t.scan({ ...BOX, value: CARD });
+    expect([filled.hides, filled.person.hides, filled.holds]).toEqual([[NUMBER], [], true]);
+    expect(t.values.text('4111111111111111')).toBe('[redacted]');
+    expect(t.fields.protectedInput()).toBe(false);
+    expect(await t.hides({ ...BOX, value: '4111 1111 1111 11' })).toEqual([NUMBER]);
+    expect(await t.hides({ ...BOX, value: 'a word' })).toEqual([]);
+    expect(await t.hides({ ...BOX, value: '4155550132' })).toEqual([]);
+  });
+
+  it('shows an order number and a phone number, also in a page a person types figures into', async () => {
+    const t = tab();
+    t.fields.figuresTyped();
+    for (const [name, value] of [
+      ['order_number', '4111 1111 1111 1112'],
+      ['order_number', '482913'],
+      ['phone', '+1 415 555 0132'],
+      ['phone', '4155550132'],
+    ] as const) {
+      expect(await t.hides({ ...BOX, name, value })).toEqual([]);
+      expect(t.values.text(value)).toBe(value);
+    }
+    expect(await t.fields.sensitiveNode()).toBe(false);
+  });
+
+  it('is a code when it is called one and a person typed figures into this document', async () => {
+    const t = tab();
+    const code = { ...BOX, name: 'verification_code', value: '482913' };
+    // The page came with it.
+    expect(await t.hides(code)).toEqual([]);
+    t.fields.figuresTyped();
+    const typed = await t.scan(code);
+    expect([typed.hides, typed.person.hides]).toEqual([[NUMBER], []]);
+    t.fields.documentReplaced();
+    expect(await t.hides({ ...code, document: 'B', value: '735120' })).toEqual([]);
+  });
+
+  it('is a password as soon as it says so', async () => {
+    const t = tab();
+    await t.scan({ ...BOX, value: CARD });
+    await t.scan({ ...BOX, type: 'password', value: CARD });
+    expect((await t.scan({ ...BOX, value: 'a word' })).person.hides).toEqual([NUMBER]);
+  });
+
+  it('is looked at before the next picture once a person typed figures, again when that look failed, and not for words', async () => {
+    const t = tab();
+    t.show({ ...BOX, value: CARD });
+    expect(await t.fields.sensitiveNode()).toBe(false);
+    t.fields.figuresTyped();
+    t.changesDuringTheLook('B');
+    await expect(t.fields.sensitiveNode()).rejects.toThrow('related pages changed');
+    t.changesDuringTheLook('A');
+    expect(await t.fields.sensitiveNode()).toBe(true);
   });
 });

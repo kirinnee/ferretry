@@ -2,6 +2,7 @@ import type { CDPSession, Page } from 'playwright-core';
 import type { BrowserInputFacts, BrowserInputValue } from '../../target/lib/contracts.ts';
 import { documentsIn, PageFrames } from './frames.ts';
 import { HIDDEN_FIELDS, hiddenKind } from './hints.ts';
+import { holdsFigures, isCardNumber, isCodeIn, plainBoxOf, type PageElements } from './plain-boxes.ts';
 import { WorkerRefused } from '../refusals.ts';
 import type { CaptureValues } from './values.ts';
 
@@ -49,6 +50,11 @@ export class CaptureFields {
   private readonly nativeNodes = new Set<string>();
   /** Those of them that are a card's, never were a password's or a code's, and were not filled by Ferretry. */
   private readonly cards = new Map<string, 'card' | 'date'>();
+  /** Those of the cards the page says nothing of: found by the value alone, and let go when it is another kind of value. */
+  private readonly guessed = new Set<string>();
+  /** A person typed figures into this document; and there was no look at the values of its fields since. */
+  private figures = false;
+  private isLookDue = false;
   /** The documents that hold a native field with a value, and those fields. */
   private readonly holders = new Map<string, Set<string>>();
   private readonly searchable = new WeakSet<CDPSession>();
@@ -73,6 +79,16 @@ export class CaptureFields {
     return this.frames.isListWhole();
   }
 
+  /** A person types figures here: a box that is called a code, or a number built like a card's, may come to hold one. */
+  figuresTyped(): void {
+    this.figures = true;
+    this.isLookDue = true;
+  }
+
+  documentReplaced(): void {
+    this.figures = false;
+  }
+
   rememberText(value: string): void {
     this.contextValues.remember(value);
     this.contextValues.secrets.remember(value);
@@ -94,11 +110,17 @@ export class CaptureFields {
       this.nodes.add(nodeKey(frame, field.ownerLoader, field.backendNodeId));
       // What Ferretry filled is hidden from everybody, also in a card field.
       for (const key of [...this.cards.keys()])
-        if (key.startsWith(`${frame}:`) && key.endsWith(`:${String(field.backendNodeId)}`)) this.cards.delete(key);
+        if (key.startsWith(`${frame}:`) && key.endsWith(`:${String(field.backendNodeId)}`)) this.letGo(key);
     }
     if (values.some(value => value.text !== '')) {
       this.protection.mark();
     }
+  }
+
+  /** No card field any more. Whether it is hidden all the same is for what else is known of it. */
+  private letGo(key: string): void {
+    this.cards.delete(key);
+    this.guessed.delete(key);
   }
 
   protectedInput(): boolean {
@@ -111,6 +133,16 @@ export class CaptureFields {
   /** Whether a page that is not known to hold a sensitive field has one. A frame that can not be asked refuses the answer. */
   async sensitiveNode(): Promise<boolean> {
     if (this.hasKnownNodes()) return true;
+    if (this.isLookDue) {
+      this.isLookDue = false;
+      try {
+        await this.scan();
+      } catch (error) {
+        this.isLookDue = true;
+        throw error;
+      }
+      if (this.hasKnownNodes()) return true;
+    }
     const sessions = await this.frameSessions();
     const elements: FrameElement[] = [];
     for (const session of sessions) {
@@ -227,11 +259,22 @@ export class CaptureFields {
           for (const [at, node] of nodes.inputValue.index.entries()) inputs.set(node, word(nodes.inputValue.value[at]));
         if (nodes.textValue !== undefined)
           for (const [at, node] of nodes.textValue.index.entries()) inputs.set(node, word(nodes.textValue.value[at]));
-        for (const [at, nodeId] of (nodes.backendNodeId ?? []).entries()) {
+        const attributesOf = (at: number): ReadonlyMap<string, string> => {
           const attributes = nodes.attributes?.[at] ?? [];
           const attrs = new Map<string, string>();
           for (let i = 0; i < attributes.length; i += 2)
             attrs.set(word(attributes[i]).toLowerCase(), word(attributes[i + 1]));
+          return attrs;
+        };
+        const elements: PageElements = {
+          count: nodes.backendNodeId?.length ?? 0,
+          parent: at => nodes.parentIndex?.[at],
+          tag: at => word(nodes.nodeName?.[at]),
+          text: at => word(nodes.nodeValue?.[at]),
+          attributes: attributesOf,
+        };
+        for (const [at, nodeId] of (nodes.backendNodeId ?? []).entries()) {
+          const attrs = attributesOf(at);
           const key = nodeKey(frameId, documents.get(frameId), nodeId);
           const own = session === main && document === snapshot.documents[0];
           if (FRAMES.has(word(nodes.nodeName?.[at]).toUpperCase())) {
@@ -258,12 +301,28 @@ export class CaptureFields {
             });
           };
           shows(word(nodes.nodeValue?.[at]));
+          if (this.guessed.has(key) && !holdsFigures(value)) {
+            this.letGo(key);
+            this.nodes.delete(key);
+            this.nativeNodes.delete(key);
+            this.contextValues.outlive(key);
+          }
           const isKnown = this.nodes.has(key) || this.nodes.has(nodeKey(frameId, undefined, nodeId));
           const kind = hiddenKind(attrs.get('type'), attrs.get('autocomplete'));
-          if (kind === 'secret') this.cards.delete(key);
-          else if (kind !== undefined && !isKnown) this.cards.set(key, kind);
+          if (kind === 'secret') this.letGo(key);
+          else if (kind !== undefined) {
+            this.guessed.delete(key);
+            if (!isKnown) this.cards.set(key, kind);
+          } else if (
+            !isKnown &&
+            inputs.has(at) &&
+            (isCardNumber(value) || (this.figures && isCodeIn(value, () => plainBoxOf(elements, at))))
+          ) {
+            this.guessed.add(key);
+            this.cards.set(key, 'card');
+          }
           const card = this.cards.get(key);
-          const native = kind !== undefined || this.nativeNodes.has(key);
+          const native = kind !== undefined || this.guessed.has(key) || this.nativeNodes.has(key);
           const isEcho = !native && value !== '' && this.contextValues.text(value) !== value;
           if (!native && !isKnown && !isEcho) {
             // An ordinary field so far. The value it shows may be one a page still being read turns out to hold.

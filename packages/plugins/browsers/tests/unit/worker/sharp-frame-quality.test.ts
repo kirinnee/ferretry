@@ -75,3 +75,23 @@ it('says a picture of a guarded page is for persons alone unless nothing on it i
   };
   await expect(capture.frame(page, 'native')).rejects.toThrow('not read');
 });
+
+it('looks at the values of a page again once a person typed figures or pasted into it, and not for words', async () => {
+  const { capture, page, fields } = await fakePage(false);
+  let looks = 0;
+  fields.figuresTyped = () => {
+    looks += 1;
+  };
+  const key = { kind: 'key', type: 'keyDown', code: '' } as const;
+  const after = (event: Parameters<typeof capture.personTypes>[1]) => {
+    capture.personTypes(page, event);
+    return looks;
+  };
+  expect(after({ kind: 'mouse', type: 'mousePressed', x: 4, y: 4 })).toBe(0);
+  expect(after({ ...key, key: 'a', text: 'a' })).toBe(0);
+  expect(after({ kind: 'insertText', text: 'words' })).toBe(0);
+  expect(after({ ...key, key: '4', text: '4' })).toBe(1);
+  expect(after({ kind: 'insertText', text: 'no 4' })).toBe(2);
+  expect(after({ ...key, key: 'v', modifiers: 2 })).toBe(3);
+  expect(after({ ...key, key: 'v', modifiers: 4 })).toBe(4);
+});
