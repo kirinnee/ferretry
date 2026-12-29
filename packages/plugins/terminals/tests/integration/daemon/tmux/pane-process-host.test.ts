@@ -195,3 +195,17 @@ test.skipIf(process.platform !== 'linux')(
     expect(await host.commandOf?.(2 ** 22 + 5)).toBeUndefined();
   },
 );
+
+test.skipIf(process.platform !== 'linux')(
+  'of a command that is megabytes long only its first 64 KiB are read, and one that cannot be read is no "gone"',
+  async () => {
+    const proc = await folder('fy-int-command-');
+    for (const pid of ['80', '81/cmdline']) await mkdir(join(proc, pid), { recursive: true });
+    await writeFile(join(proc, '80', 'cmdline'), `chrome\0--headless\0${'x'.repeat(2 * 1024 * 1024)}\0--last\0`);
+    const host = paneProcessHost({} as SpawnPort, 'linux', proc);
+    const command = await host.commandOf?.(80);
+    expect(command).toStartWith('chrome --headless xxx');
+    expect(command).toHaveLength(64 * 1024);
+    await expect(host.commandOf?.(81)).rejects.toThrow('EISDIR');
+  },
+);
