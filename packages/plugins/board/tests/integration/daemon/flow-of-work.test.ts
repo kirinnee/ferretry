@@ -117,6 +117,9 @@ describe('2. nothing else is refused', () => {
   test('a ferret starts on it by the owner’s Start: it is not stopped, it holds the task in Triage and reads the command', async () => {
     const w = await world();
     const id = await w.wish('Garden water', 'Why is the water late?');
+    // While the ferret he wrote it to is at it, no second one is put beside it.
+    expect((await w.admits({ by: 'owner', card: id })).allow).toBe(false);
+    w.ferrets.setState(ferretId('f1'), 'stopped');
     for (const by of ['board', 'owner']) expect(await w.admits({ by, card: id })).toEqual({ allow: true });
     await w.started('n1', { by: 'owner', card: id, brief: 'Go on with it' });
     expect(w.ferrets.stops).toEqual([]);
