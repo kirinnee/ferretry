@@ -331,8 +331,6 @@ test('a long command under long words, on a phone: the bottom leads to the card 
   await phone.locator('[data-dock-request] [data-right-question-gate]').waitFor({ timeout: 30_000 });
   const yes = phone.locator('[data-dock-request] [data-right-question-answer="Allow once"]');
   expect(await yes.isDisabled()).toBe(true);
-  // A person has read the first line before scrolling on; one that stood there for less than a quarter of a second does not count.
-  await phone.locator('[data-item-request] [data-read-to-end][data-read-began]').waitFor({ timeout: 30_000 });
   await phone.locator('[data-item-request] [data-read-to-end]').evaluate(box => {
     box.scrollTop = box.scrollHeight;
   });

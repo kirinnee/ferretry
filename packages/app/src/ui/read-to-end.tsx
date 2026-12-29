@@ -21,8 +21,6 @@ const LITTLE = 48;
 
 /** A text that waits is looked at this often in the time its end has to stay: what comes to lie over it, or goes, tells nobody. */
 const LOOKS = 5;
-/** The first line counts as seen after this many of those looks in a row: one alone may meet a page that is just being put in place, before any eye had it. */
-const FIRST_LOOKS = 3;
 /** A page that nobody touched is looked at this many times more after its end was read: what still comes may push the text away (five seconds of half a second each). */
 const LOOKS_AFTER = 10 * LOOKS;
 
@@ -66,8 +64,6 @@ function ReadBox({
   const wasRead = useRef(false);
   /** How tall the content was when its first line was in sight (0: it was not yet); content that grew since has to begin anew. */
   const began = useRef(0);
-  /** How many of the clock's looks in a row found the first line in sight, as long as it does not count yet. */
-  const firstLooks = useRef(0);
   /** How tall the content was when it was read: content that grows after that (a part that loads, a picture, a block that colours itself) is not read. */
   const readHeight = useRef(0);
   /** Who hears it may be another function at every drawing: that must not begin the time anew. */
@@ -99,16 +95,14 @@ function ReadBox({
       const before = wasRead.current;
       if (element.scrollHeight > began.current + EDGE_NEAR) began.current = 0;
       // Only the clock's looks, as below: a request that is just being put in its place passes by the whole screen.
-      const isFirstIn = began.current === 0 && firstLineInSight(element);
-      firstLooks.current = isFirstIn ? firstLooks.current + (isTick ? 1 : 0) : 0;
-      if (isFirstIn && (staysMs <= 0 || firstLooks.current >= FIRST_LOOKS)) began.current = element.scrollHeight;
+      if (began.current === 0 && (isTick || staysMs <= 0) && firstLineInSight(element))
+        began.current = element.scrollHeight;
       const isAtEnd = element.scrollTop + element.clientHeight >= element.scrollHeight - EDGE_NEAR;
       const isSeen =
         isAtEnd &&
         element.clientHeight > 0 &&
         end.current !== null &&
-        // Both ends in sight are counted side by side: a text that stands whole on the screen waits no longer for having a first line.
-        endInSight(end.current, element, began.current > 0 || isFirstIn);
+        endInSight(end.current, element, began.current > 0);
       const at = end.current?.getBoundingClientRect().top ?? Number.NaN;
       const isStill = !isTick || Math.abs(at - stood.current) <= 1;
       if (isTick || Number.isNaN(stood.current)) stood.current = at;

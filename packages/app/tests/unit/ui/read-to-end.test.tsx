@@ -365,57 +365,6 @@ describe('a text that is allowed only after its end was in sight', () => {
       await close();
     });
 
-    it('a first line that stood there for two looks alone, before the page moved it away, is not seen; one that stands for three is', async () => {
-      for (const [looks, isSeen] of [
-        [1, false],
-        [2, false],
-        [3, true],
-      ] as const) {
-        const { heard, box, stands, close } = await open();
-        const { line, done } = drawn(box);
-        // Out of sight, so nothing is counted before the row begins; the end below the edge.
-        line.top = -30;
-        await stands(window.innerHeight + 40);
-        line.top = 100;
-        await waits((STAYS / 5) * looks);
-        line.top = -30;
-        await stands(60);
-        await waits(STAYS * 2);
-        expect([looks, box.hasAttribute('data-read-began'), heard.at(-1)]).toEqual([looks, isSeen, isSeen]);
-        done();
-        await close();
-      }
-    });
-
-    it('two looks, a break and two looks more are not three in a row', async () => {
-      const { heard, box, stands, close } = await open();
-      const { line, done } = drawn(box);
-      line.top = -30;
-      await stands(60);
-      for (let time = 0; time < 3; time += 1) {
-        line.top = 100;
-        await waits((STAYS / 5) * 2);
-        line.top = -30;
-        await waits(STAYS / 5);
-      }
-      expect([box.hasAttribute('data-read-began'), heard.includes(true)]).toEqual([false, false]);
-      done();
-      await close();
-    });
-
-    it('a text that stands whole and still waits no longer for its first line: both are counted side by side', async () => {
-      const { heard, waiting, box, stands, close } = await open();
-      const { done } = drawn(box);
-      await stands(200);
-      expect([heard.at(-1), waiting.at(-1)]).toEqual([false, true]);
-      await waits(STAYS - 1);
-      expect(heard).not.toContain(true);
-      await waits(STAYS / 5 + 1);
-      expect(heard.at(-1)).toBe(true);
-      done();
-      await close();
-    });
-
     it('a first line that only passes by is not seen, and content that grew asks for its first line anew', async () => {
       const { heard, box, stands, close } = await open();
       const { line, done } = drawn(box);

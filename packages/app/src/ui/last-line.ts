@@ -199,33 +199,6 @@ export const endInSight = (mark: Element, text: Element, began: boolean): boolea
 
 /** Stands on the text as long as its first line counts as seen. */
 export const BEGAN_MARK = 'data-read-began';
-/** The longest a press on the way waits for the first line to count: the clock's looks for it take a third of a second. */
-const COUNTS_WITHIN = 1_500;
-/** What a person does to the page. The way's own move scrolls it too, so a scroll alone says nothing. */
-const BY_HAND = ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const;
-
-/**
- * The first line stands in sight and does not count yet, so neither side is the right one now: `then` is called once it counts. Whatever the person does meanwhile
- * ends that, so the page never moves under a hand. `undefined`: there is nothing to wait for. Else the way to end it.
- */
-export const onceFirstCounts = (text: Element, then: () => void): (() => void) | undefined => {
-  if (text.hasAttribute(BEGAN_MARK) || !firstLineInSight(text) || typeof MutationObserver === 'undefined')
-    return undefined;
-  const marks = new MutationObserver(() => {
-    if (!text.hasAttribute(BEGAN_MARK)) return;
-    stop();
-    then();
-  });
-  const late = setTimeout(() => stop(), COUNTS_WITHIN);
-  const stop = (): void => {
-    clearTimeout(late);
-    marks.disconnect();
-    for (const kind of BY_HAND) document.removeEventListener(kind, stop, { capture: true });
-  };
-  marks.observe(text, { attributes: true, attributeFilter: [BEGAN_MARK] });
-  for (const kind of BY_HAND) document.addEventListener(kind, stop, { capture: true, passive: true });
-  return stop;
-};
 
 type Side = 'start' | 'end';
 

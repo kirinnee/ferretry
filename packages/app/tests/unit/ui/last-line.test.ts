@@ -7,9 +7,7 @@ import {
   lastLineInSight,
   leadOn,
   leadTo,
-  onceFirstCounts,
 } from '../../../src/ui/last-line.ts';
-import { installManualClock } from '../../../src/testing/manual-clock.ts';
 import '../../support/dom.ts';
 
 /** This page has no layout of its own: every part stands where a row puts it, and the words of a part in the rows it is given. */
@@ -228,69 +226,6 @@ describe('the end of a text is its last line, not the place after it', () => {
     });
     // It can go nowhere: it stays with the side that is missing.
     expect(goes({ start: 50, end: 50 }).went.at(-1)).toEqual(['end', false, 50]);
-  });
-
-  describe('a first line that stands in sight and does not count yet', () => {
-    const settled = (): Promise<void> => Promise.resolve().then(() => Promise.resolve());
-    const drawn = (top: number): HTMLElement => {
-      draw('<p id="a">one</p>');
-      at(find('#text'), 90, 170);
-      words(find('#a'), [top, top + 16]);
-      return find('#text');
-    };
-
-    it('is waited for: what follows is called once, when it counts', async () => {
-      const text = drawn(110);
-      let calls = 0;
-      const stop = onceFirstCounts(text, () => {
-        calls += 1;
-      });
-      expect(stop).toBeDefined();
-      // Any other mark on it says nothing.
-      text.setAttribute('aria-label', 'x');
-      await settled();
-      expect(calls).toBe(0);
-      text.setAttribute('data-read-began', '');
-      await settled();
-      text.removeAttribute('data-read-began');
-      text.setAttribute('data-read-began', '');
-      await settled();
-      expect(calls).toBe(1);
-    });
-
-    it('nothing is waited for when it counts already, or is not in sight', () => {
-      const text = drawn(110);
-      text.setAttribute('data-read-began', '');
-      expect(onceFirstCounts(text, () => undefined)).toBeUndefined();
-      expect(onceFirstCounts(drawn(20), () => undefined)).toBeUndefined();
-    });
-
-    it('whatever the person does ends it, and so does its own time and the one who asked', async () => {
-      const clock = installManualClock();
-      try {
-        const enders: Record<string, (stop: () => void) => void> = {
-          wheel: () => void document.dispatchEvent(new Event('wheel')),
-          touchmove: () => void document.dispatchEvent(new Event('touchmove')),
-          pointerdown: () => void document.dispatchEvent(new Event('pointerdown')),
-          keydown: () => void document.dispatchEvent(new Event('keydown')),
-          time: () => clock.advance(1_501),
-          stop: stop => stop(),
-        };
-        for (const [name, end] of Object.entries(enders)) {
-          const text = drawn(110);
-          let calls = 0;
-          const stop = onceFirstCounts(text, () => {
-            calls += 1;
-          });
-          end(stop ?? (() => undefined));
-          text.setAttribute('data-read-began', '');
-          await settled();
-          expect([name, calls]).toEqual([name, 0]);
-        }
-      } finally {
-        clock.restore();
-      }
-    });
   });
 
   it('a box has room where it fits with 48 pixels to spare in what scrolls around it, not only in the window', () => {
