@@ -372,8 +372,8 @@ export function browserSpeaker(): SpeakerPort {
   });
 }
 
-/** The page's one speaker that a tap let in; kept only where there is a voice to let in. */
-let tapped: SpeakerPort | undefined;
+/** The page's one speaker that a tap let in, and the browser's voice it is for; kept only where there is a voice to let in. */
+let tapped: { readonly synth: unknown; readonly speaker: SpeakerPort } | undefined;
 
 /** Whether the person chose this device's own voice for the replies, read from its own record (one that cannot be read: not chosen). */
 function deviceReads(): boolean {
@@ -394,8 +394,11 @@ function deviceReads(): boolean {
  */
 export function unlockDeviceVoice(): void {
   if (!deviceReads()) return;
-  const speaker = tapped ?? browserSpeaker();
-  if (!speaker.supported) return;
-  tapped = speaker;
-  speaker.unlock();
+  const synth = globalThis.speechSynthesis;
+  if (tapped?.synth !== synth) {
+    const speaker = browserSpeaker();
+    if (!speaker.supported) return;
+    tapped = { synth, speaker };
+  }
+  tapped.speaker.unlock();
 }
