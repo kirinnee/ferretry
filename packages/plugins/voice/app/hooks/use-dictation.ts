@@ -27,8 +27,8 @@
  *     sends the audio to the browser vendor's servers.
  *
  * ONE LAST RESORT, SAID OUT LOUD (V-6a, owner rule 2026-11-26): a device on which NO on-device engine fits dictates through the
- * paired machine's transcriber (`lib/stt/machine-voice.ts`) and the handle's `dictatingOn` names it, so the mic can say "Dictating
- * on <machine>". It is never chosen for a device with an engine that fits, nor for a person who picked browser voice. Its text
+ * paired machine's transcriber (`lib/stt/machine-voice.ts`) and the handle's `dictatingOn` names it, so every surface can say
+ * where the sound goes (`lib/stt/where-sound-goes.ts`). It is never chosen for a device with an engine that fits, nor for a person who picked browser voice. Its text
  * comes back through the same review box.
  *
  * Until one is chosen, the mic says so instead of picking for them. Either way
@@ -85,7 +85,7 @@ import {
   type MicMeterGlobalLike,
   type MicMeterPort,
 } from '../lib/stt/level-monitor.ts';
-import { MachineVoice, shouldDictateOnMachine } from '../lib/stt/machine-voice.ts';
+import { listeningComputer, MachineVoice, readDeviceMemoryGb } from '../lib/stt/machine-voice.ts';
 import { onDeviceModel } from '../lib/stt/model-catalog.ts';
 import { joinWords, type NearLiveState } from '../lib/stt/near-live.ts';
 import type { OnDeviceVoice } from '../lib/stt/on-device-voice.ts';
@@ -168,12 +168,6 @@ interface PendingTimeline {
 }
 
 const defaultMonotonic = (): number => globalThis.performance.now();
-
-/** `navigator.deviceMemory` (GB), or `null` when this browser does not say. */
-const readDeviceMemoryGb = (): number | null => {
-  const memory = (globalThis.navigator as { readonly deviceMemory?: unknown } | undefined)?.deviceMemory;
-  return typeof memory === 'number' && Number.isFinite(memory) && memory > 0 ? memory : null;
-};
 
 /**
  * How many events to ask for when mining vocabulary. Larger than the 5–10
@@ -346,7 +340,7 @@ export interface DictationHandle {
   readonly supported: boolean;
   /** The engine this dictation uses, or `null` until the person has chosen one. */
   readonly engine: SttSettings['engine'];
-  /** "Dictating on <machine>" while this device's words are made by its machine (no engine fits here); `null` otherwise. */
+  /** The computer's name while it makes this device's words (no engine fits here); `null` while the device or its browser does. */
   readonly dictatingOn: string | null;
   readonly phase: DictationPhase;
   readonly recording: boolean;
@@ -402,7 +396,7 @@ export function useMachineVoice(daemonName: string | undefined): MachineVoice | 
     () =>
       voiceClient?.socket === undefined
         ? null
-        : new MachineVoice({ client: voiceClient, machine: daemonName ?? 'this machine' }),
+        : new MachineVoice({ client: voiceClient, machine: daemonName ?? 'your computer' }),
     [voiceClient, daemonName],
   );
 }
@@ -436,15 +430,12 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
   // Every on-device engine this device has (installed or not).
   const deviceVoices = voices?.list() ?? [];
   // Whether this take is the machine's: only when no engine on this device fits (see `shouldDictateOnMachine`).
-  const onMachine =
-    machine !== null &&
-    shouldDictateOnMachine({
-      chosen: engine,
-      voices: deviceVoices,
-      deviceMemoryGb: options.deviceMemoryGb === undefined ? readDeviceMemoryGb() : options.deviceMemoryGb,
-      machineReady: machine !== null,
-    });
-  const dictatingOn = onMachine ? machine.label : null;
+  const dictatingOn = listeningComputer(machine, {
+    chosen: engine,
+    voices: deviceVoices,
+    deviceMemoryGb: options.deviceMemoryGb === undefined ? readDeviceMemoryGb() : options.deviceMemoryGb,
+  });
+  const onMachine = dictatingOn !== null;
   // Unchosen counts as supported: the mic stays live so pressing it can ask the person to choose.
   const supported = onMachine
     ? true
