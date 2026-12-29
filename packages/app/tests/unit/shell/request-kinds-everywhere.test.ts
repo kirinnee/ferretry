@@ -80,35 +80,71 @@ function drawingOf(file: string): ReadonlyMap<string, string> {
 const isKindFile = (text: string): boolean =>
   /\bRequestCard\b/u.test(text) && /\brender:\s*(?:\([^)]*\)|\w+)\s*=>/u.test(text);
 
-async function discover(): Promise<readonly KindSource[]> {
-  const found: KindSource[] = [];
-  const glob = new Bun.Glob('packages/**/*.{ts,tsx}');
-  for await (const path of glob.scan({ cwd: ROOT, onlyFiles: true })) {
-    if (/(?:^|\/)(?:node_modules|tests|testing|dist)\//u.test(path) || path.endsWith('.d.ts')) continue;
-    // The host draws the cards; it is not a kind.
-    if (path === 'packages/app/src/shell/request-card.tsx' || path === 'packages/app/src/shell/request-kinds.ts')
-      continue;
-    const full = join(ROOT, path);
-    const text = readFileSync(full, 'utf8');
-    if (!isKindFile(text)) continue;
-    found.push({ file: path, says: /\banywhere:\s*true\b/u.test(text), drawing: drawingOf(full) });
-  }
-  return found;
-}
+/**
+ * The kinds, read ONCE for every row: one `git grep` names the files that hold both words (no folder is walked, no node_modules is entered),
+ * and each of those is read whole. The host draws the cards and is not a kind.
+ */
+const HOST = new Set(['packages/app/src/shell/request-card.tsx', 'packages/app/src/shell/request-kinds.ts']);
+const listKindFiles = (): readonly string[] => {
+  const run = Bun.spawnSync(
+    [
+      'git',
+      'grep',
+      '-l',
+      '--all-match',
+      '-e',
+      'RequestCard',
+      '-e',
+      'render:',
+      '--',
+      ':(glob)packages/**/*.ts',
+      ':(glob)packages/**/*.tsx',
+      ':(exclude,glob)**/tests/**',
+      ':(exclude,glob)**/testing/**',
+      ':(exclude)*.d.ts',
+    ],
+    { cwd: ROOT },
+  );
+  if (run.exitCode !== 0) throw new Error(`git grep found no kind file: ${run.stderr.toString()}`);
+  return run.stdout
+    .toString()
+    .split('\n')
+    .filter(path => path !== '' && !HOST.has(path));
+};
+
+let kinds: readonly KindSource[] | undefined;
+const discover = (): readonly KindSource[] => {
+  kinds ??= listKindFiles()
+    .map(path => ({ path, full: join(ROOT, path) }))
+    .filter(({ full }) => isKindFile(readFileSync(full, 'utf8')))
+    .map(({ path, full }) => ({
+      file: path,
+      says: /\banywhere:\s*true\b/u.test(readFileSync(full, 'utf8')),
+      drawing: drawingOf(full),
+    }));
+  return kinds;
+};
+
+/** Kinds that must be found, by name: one that says anywhere, and one of each place a request card is drawn (accounts, vault, kernel). A kind that goes is named here, never a riddle of a number. */
+const NAMED = [
+  'packages/plugins/agenda/app/features/requests/right-question-kind.tsx',
+  'packages/plugins/accounts/app/features/sign-in-approval/sign-in-grant-kind.tsx',
+  'packages/core/vault/app/features/input/request-kind.tsx',
+  'packages/core/kernel/app/config-files/held-set-request.tsx',
+] as const;
 
 describe('every kind of request card: what may stand outside the window', () => {
-  it('finds the kinds by what they are, and in the number there are today at least', async () => {
-    const kinds = await discover();
-    // Ten at the time of writing (accounts: sign-in grant, stop, ssh grant, password change, the sign-in kind, one without the agenda; vault; kernel: held change, held set; agenda).
-    expect(kinds.length, kinds.map(kind => kind.file).join('\n')).toBeGreaterThanOrEqual(10);
+  it('finds the kinds by what they are, and in the number there are today at least', () => {
+    const found = discover().map(kind => kind.file);
+    for (const name of NAMED) expect(found, `${name} is no kind any more, or was renamed`).toContain(name);
     expect(
-      kinds.some(kind => kind.says),
+      discover().some(kind => kind.says),
       'at least one kind may be drawn whole outside the window',
     ).toBe(true);
   });
 
-  it('no kind that may be drawn whole anywhere shows something to type in, a password or a code', async () => {
-    const faults = (await discover()).flatMap(faultsOf);
+  it('no kind that may be drawn whole anywhere shows something to type in, a password or a code', () => {
+    const faults = discover().flatMap(faultsOf);
     expect(faults).toEqual([]);
   });
 
@@ -122,9 +158,8 @@ describe('every kind of request card: what may stand outside the window', () => 
     expect(faultsOf({ file: 'packages/zz/app/bad-kind.tsx', says: true, drawing: field })).toHaveLength(1);
   });
 
-  it("follows the imports of a kind: an input in a file the kind draws with is the kind's own fault", async () => {
-    const kinds = await discover();
-    const right = kinds.find(kind => kind.file.endsWith('right-question-kind.tsx'));
+  it("follows the imports of a kind: an input in a file the kind draws with is the kind's own fault", () => {
+    const right = discover().find(kind => kind.file.endsWith('right-question-kind.tsx'));
     expect(right?.says).toBe(true);
     expect((right?.drawing.size ?? 0) > 1, 'the scan read the files the card imports').toBe(true);
   });
