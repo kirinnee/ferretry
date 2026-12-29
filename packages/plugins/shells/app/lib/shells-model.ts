@@ -31,8 +31,9 @@ export function shellLine(shell: ShellSummary): string {
  * `undefined` when nothing is being made again.
  */
 export function makingWords(shell: ShellSummary): string | undefined {
+  // The old version is only there for a shell that had a lock: a new shell with a typo never had one, so that sentence is left out.
   if (shell.gaveUp === true)
-    return 'The newer version of this shell could not be built, and nothing tries again by itself. The old version is used. Look at the packages in its file; saving the file tries again.';
+    return `The newer version of this shell could not be built, and nothing tries again by itself.${shell.locked ? ' The old version is used.' : ''} Look at the packages in its file; changing the file tries again.`;
   switch (shell.making) {
     case undefined:
       return undefined;

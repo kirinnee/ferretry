@@ -7,7 +7,7 @@ import {
   packageNames,
   shellLine,
 } from '../../../app/lib/shells-model.ts';
-import { shellLoosens } from '../../../contract/index.ts';
+import { type ShellSummary, shellLoosens } from '../../../contract/index.ts';
 
 describe('the Shells tab model', () => {
   it('splits package names on spaces and commas', () => {
@@ -37,7 +37,14 @@ describe('the Shells tab model', () => {
   });
 
   it('says that the newer lock is being made again, in words of ours, and nothing when it is not', () => {
-    const base = { name: 'web', kind: 'packages', locked: true, floating: false, build: 'built', usedBy: [] } as const;
+    const base: ShellSummary = {
+      name: 'web',
+      kind: 'packages',
+      locked: true,
+      floating: false,
+      build: 'built',
+      usedBy: [],
+    };
     expect(makingWords(base)).toBeUndefined();
     expect(makingWords({ ...base, making: 'failed' })).toBe(
       'The newer version of this shell could not be fetched yet. It is being made again.',
@@ -46,7 +53,10 @@ describe('the Shells tab model', () => {
       'The newer version of this shell could not be built yet. It is being made again.',
     );
     expect(makingWords({ ...base, gaveUp: true })).toBe(
-      'The newer version of this shell could not be built, and nothing tries again by itself. The old version is used. Look at the packages in its file; saving the file tries again.',
+      'The newer version of this shell could not be built, and nothing tries again by itself. The old version is used. Look at the packages in its file; changing the file tries again.',
+    );
+    expect(makingWords({ ...base, locked: false, gaveUp: true })).toBe(
+      'The newer version of this shell could not be built, and nothing tries again by itself. Look at the packages in its file; changing the file tries again.',
     );
     expect(makingWords({ ...base, making: 'not-made' })).toBe('The newer version of this shell is being made again.');
   });
