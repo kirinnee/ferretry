@@ -1,6 +1,7 @@
 import { type AgendaId, AGENDA_PUSH_TITLE_LENGTH, isMachineAgendaId } from '../snapshot/agenda.ts';
 import { clipAtWord } from '../snapshot/agenda-task.ts';
 import { agendaNotificationPath, ASK_LINK_PARAMETER, requestNotificationPath } from '../snapshot/notification-paths.ts';
+import { isRightQuestionRow } from './request-rows.ts';
 /** The most a buzz's body says: a lock screen shows a line, not a paragraph. */
 export const AGENDA_PUSH_BODY_LENGTH = 120;
 
@@ -32,8 +33,16 @@ const REQUEST_KEY_PREFIXES = ['vault.input:', 'accounts.'] as const;
  * Whether an ask is a Request, the card the owner answers in the Requests modal: an `input` ask, or one raised under the
  * Vault's or Accounts' key (an approve-on-phone card is a notice, so its key is what says it is one).
  */
-export const isRequestAsk = (ask: { readonly type?: string; readonly raiseKey?: string | undefined }): boolean =>
-  ask.type === 'input' || (ask.raiseKey !== undefined && REQUEST_KEY_PREFIXES.some(p => ask.raiseKey?.startsWith(p)));
+export const isRequestAsk = (ask: {
+  readonly type?: string;
+  readonly raiseKey?: string | undefined;
+  readonly raiser?: string | undefined;
+  readonly request?: 'own' | undefined;
+}): boolean =>
+  ask.type === 'input' ||
+  (ask.raiseKey !== undefined && REQUEST_KEY_PREFIXES.some(p => ask.raiseKey?.startsWith(p))) ||
+  // Every yes is a Request (28 Dec 2026): a merge, a push, a GitHub command and a tool a ferret asks for say what every Request says.
+  isRightQuestionRow(ask);
 
 /** Latin look-alikes an agent could spell the reserved alert title with, folded to the letter they mimic. */
 const CONFUSABLE_LETTERS: Readonly<Record<string, string>> = {
