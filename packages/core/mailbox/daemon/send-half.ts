@@ -68,15 +68,7 @@ import {
   stoppedRefusal,
   stoppedSenders,
 } from './lib/passive-lead.ts';
-import {
-  answerOf,
-  carriedNote,
-  CUT_NOTES,
-  cutByFerretNote,
-  heldForTyping,
-  TypingHeld,
-  typingSenderOf,
-} from '../contract/index.ts';
+import { answerOf, carriedNote, CUT_NOTES, heldForTyping, TypingHeld, typingSenderOf } from '../contract/index.ts';
 import { QueueRefused, type SessionQueue, type SessionQueueStore } from '../contract/index.ts';
 import {
   type HarnessGate,
@@ -750,9 +742,9 @@ export function buildSendHalf(deps: SendHalfDeps) {
     await bound.stopActive();
     return true;
   };
-  /** What the ferret is told under the words after its step was cut: who did it (a ferret by its name, else the owner), as a carried note. */
-  const cutWords = (request: TypedSend, name: string | undefined): string => {
-    if (request.senderSessionId !== undefined) return carriedNote(cutByFerretNote(name ?? request.senderSessionId));
+  /** What the ferret is told under the words after its step was cut: who did it (a ferret, the owner or Ferretry itself), as a carried note. */
+  const cutWords = (request: TypedSend): string => {
+    if (request.senderSessionId !== undefined) return carriedNote(CUT_NOTES.ferret);
     const daemon = request.warden ?? request.agenda ?? request.loops ?? request.board ?? request.notice;
     return carriedNote(daemon === undefined ? CUT_NOTES.owner : CUT_NOTES.ferretry);
   };
@@ -1098,7 +1090,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     // The ferret is told who cut its step UNDER the words, as a carried note the chat takes off again (the first line of a message is how the chat
     // knows a ferret's words from the owner's). NOT under a slash or shell command (`carriesNotes`, as for passive notices): it would make it talk.
     // A send typed again later from the ledger (the row's message plus its block) goes without it.
-    const cut = cutHere && carriesNotes(payloadOf(request.message)) ? cutWords(request, fromName) : '';
+    const cut = cutHere && carriesNotes(payloadOf(request.message)) ? cutWords(request) : '';
     const text = `${words.text}${carry.block}${cut}`;
     // A repeat of a send that already has a live row types nothing and writes no document: no orphan for the owner's words.
     const repeated = resume === undefined ? await keptSend(ferret, request.sendId, request.queued === true) : undefined;

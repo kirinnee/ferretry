@@ -103,7 +103,8 @@ function world(options: { readonly activeWork?: boolean } = {}) {
 }
 
 const UNDER = '\n\nFrom Ferretry, not from the owner: ';
-const NOT_OWNER = 'not by the owner. Go on with your work after reading this.';
+const FERRET_LINE =
+  'Your step was interrupted by the ferret that sent this message, not by the owner. Go on with your work after reading this.';
 
 describe('--now cuts a step only downwards, and the receiver is told who cut it', () => {
   it('should let a lead cut its helper, press the key once, and open with its name', async () => {
@@ -119,7 +120,7 @@ describe('--now cuts a step only downwards, and the receiver is told who cut it'
 
     should(stops.length).equal(1);
     // UNDER the words, never before them: the chat knows a ferret's words by the first line.
-    should(typed.join('')).endWith(`stop that${UNDER}Your step was interrupted by ferret lead, ${NOT_OWNER}`);
+    should(typed.join('')).endWith(`stop that${UNDER}${FERRET_LINE}`);
     should(typed.join('')).startWith('[');
     should((result as { notCut?: string }).notCut).be.undefined();
   });
@@ -130,7 +131,7 @@ describe('--now cuts a step only downwards, and the receiver is told who cut it'
     await send.submit(WORKER, { sendId: 'b', message: 'stop that', origin: AGENT, now: true, senderSessionId: TOP });
 
     should(stops.length).equal(1);
-    should(typed.join('')).containEql(`${UNDER}Your step was interrupted by ferret top, `);
+    should(typed.join('')).containEql(`${UNDER}${FERRET_LINE}`);
   });
 
   it('should NOT let a helper cut its lead: the message goes, no key is pressed, no cut line, the sender is told', async () => {
@@ -184,7 +185,7 @@ describe('--now cuts a step only downwards, and the receiver is told who cut it'
     await send.submit(WORKER, { sendId: 'f', message: 'ok', origin: AGENT, now: true, senderSessionId: LEAD });
 
     should(stops.length).equal(1);
-    should(typed[0]).containEql(`${UNDER}Your step was interrupted by ferret lead`);
+    should(typed[0]).containEql(`${UNDER}${FERRET_LINE}`);
   });
 
   it('should put NO line before a slash command, so /compact from the owner still runs as a command', async () => {
