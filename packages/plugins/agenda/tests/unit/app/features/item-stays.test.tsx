@@ -144,11 +144,13 @@ describe('a typed answer', () => {
     const held = new Promise<void>(resolve => (refuse = resolve));
     const no = (message: string, code: string) =>
       Promise.reject(Object.assign(new Error(message), { status: 409, code }));
+    let asked = 0;
     table.world.daemon.routes = {
-      'POST /v1/agendas/:id/answer': (request: { readonly body?: unknown }) =>
-        'more' in (request.body as object)
-          ? no('This item waits again.', 'not_answered')
-          : held.then(() => no('Not now.', 'refused')),
+      // The answer first, then the line after it: this device sends them in the order they were written.
+      'POST /v1/agendas/:id/answer': () => {
+        asked += 1;
+        return asked === 1 ? held.then(() => no('Not now.', 'refused')) : no('This item waits again.', 'not_answered');
+      },
     };
     const { root, box, line, type } = await open(table);
     await line('Green, please.');
