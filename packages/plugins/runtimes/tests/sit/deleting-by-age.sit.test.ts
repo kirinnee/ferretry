@@ -118,6 +118,22 @@ it('asked first, nothing before the yes and the week, a kept one stays, the othe
   expect(await there(live)).toBe(true);
   expect(await notices()).toEqual([]);
 
+  // Let go now that it runs: it stays a day more, also from a command, and the list says until when. With that day over it goes.
+  const letGo = await world.daemon.call('POST', '/v1/archived-ferrets/let-go', { ferrets: [kept], scope: 'due' });
+  expect(letGo.status, letGo.text).toBe(200);
+  const [listed] = letGo.json.ferrets as { id: string; kept: boolean; staysUntil?: string }[];
+  expect(listed).toMatchObject({ id: kept, kept: false });
+  expect(Date.parse(listed?.staysUntil ?? '') - Date.now()).toBeGreaterThan(23 * 3_600_000);
+  await world.fy('purge', '--kind', 'ferret', '--yes').done(60_000);
+  expect(await there(kept)).toBe(true);
+  const marks = path.join(world.daemon.home, 'state/ferrets/kept-ferrets.json');
+  await world.daemon.restart(async () => {
+    const file = JSON.parse(await readFile(marks, 'utf8')) as { letGo: Record<string, string> };
+    await writeFile(marks, JSON.stringify({ ...file, letGo: { [kept]: '2026-12-01T00:00:00.000Z' } }));
+  });
+  await eventually('its day is over: it is deleted', async () => !(await there(kept)), why, 240_000);
+  expect(await there(live)).toBe(true);
+
   // Never delete any: the setting's own line goes off, and the rest of the file stays as it was written.
   const never = await world.daemon.call('POST', '/v1/archived-ferrets/deleting', { choice: 'never' });
   expect(never.json, never.text).toMatchObject({ deleteAfterMs: null });

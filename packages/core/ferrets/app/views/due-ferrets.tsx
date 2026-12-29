@@ -1,14 +1,15 @@
 /**
  * THE LIST ON THE NOTICE "12 ferrets are due to be deleted" (`ask:due-ferrets`), and of every archived ferret in Settings: read from the
  * daemon now and never from the notice's own old words, with a Keep press beside each and one for all. A kept ferret is deleted by nothing; a
- * second press lets go of it, by a door of its own that asks for the right deleting asks for.
+ * second press lets go of it, by a door of its own that asks for the right deleting asks for. One that was let go stays a day more, and says so
+ * once deleting has begun; a second tap of the same finger never lets go of what the first one kept.
  * Under it, on the item only, the two answers: delete them in 7 days, or never delete any. Closing the item is neither.
  */
 import { useRead } from '@ferretry/app';
 import { ActionRow, Button } from '@ferretry/app/ui';
 import type { AppComponent, RendererProps, SettingsProps } from '@ferretry/kernel/manifest';
 import { Check } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import { z } from 'zod';
 import {
   DELETE_WARNING_KEY,
@@ -25,9 +26,15 @@ const ValueSchema = z.object({ ask: z.string().optional(), raiseKey: z.string(),
 
 /** How many rows stand there before "Show all": a phone's screen, not a wall. */
 const FIRST = 10;
+/** For so long after a Keep was answered the same button does not let go: the second tap of one finger. */
+const SAME_FINGER_MS = 800;
 
 const day = (at: string): string =>
   new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+
+/** `tomorrow, Dec 30`: the moment is less than a day away, so it is today or tomorrow. */
+const soon = (at: string): string =>
+  `${day(at) === day(new Date().toISOString()) ? 'today' : 'tomorrow'}, ${new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
 
 const nameOf = (ferret: DueFerret): string =>
   ferret.name === undefined ? 'A ferret' : ferret.name.charAt(0).toUpperCase() + ferret.name.slice(1);
@@ -38,10 +45,13 @@ const sentences = (context: string | undefined): readonly string[] =>
 
 function Row({
   ferret,
+  goes,
   busy,
   press,
 }: {
   readonly ferret: DueFerret;
+  /** When it is deleted, where only the day after it was let go still holds it. */
+  readonly goes: string | undefined;
   readonly busy: boolean;
   readonly press: (keep: boolean) => void;
 }) {
@@ -60,6 +70,11 @@ function Row({
         <span className="min-w-0 break-words text-meta text-muted">
           {ferret.folder === undefined ? '' : `${ferret.folder} · `}stopped {day(ferret.endedAt)}
         </span>
+        {goes === undefined ? null : (
+          <span className="min-w-0 break-words text-meta text-warn" data-goes="">
+            Let go: goes {soon(goes)}. Press Keep to save it.
+          </span>
+        )}
       </span>
       <Button
         aria-label={ferret.kept ? `${name} is kept. Press to let it go.` : `Keep ${name}`}
@@ -77,6 +92,12 @@ function Row({
       </Button>
     </li>
   );
+}
+
+/** When a ferret goes that only its day still holds: deleting has begun, and it is past its age by then. */
+export function goesOn(ferret: DueFerret, { deleteAfterMs, begins }: DueFerretsView): string | undefined {
+  if (ferret.staysUntil === undefined || typeof deleteAfterMs !== 'number' || begins !== undefined) return undefined;
+  return Date.parse(ferret.endedAt) + deleteAfterMs <= Date.parse(ferret.staysUntil) ? ferret.staysUntil : undefined;
 }
 
 /** What the big button does, said on it: how many go, and when. */
@@ -138,6 +159,7 @@ function KeepList({
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string>();
   const [all, setAll] = useState(false);
+  const lastKept = useRef<{ readonly id: string; readonly at: number }>(undefined);
   const {
     value: view,
     error,
@@ -161,17 +183,20 @@ function KeepList({
       .finally(() => setBusy(false));
   };
   /** `one`: the ferret beside whose name was pressed; `undefined`: every one there is in the moment of the press. */
-  const press = (keep: boolean, one?: DueFerret): void =>
+  const press = (keep: boolean, one?: DueFerret): void => {
+    const last = lastKept.current;
+    if (!keep && last !== undefined && last.id === one?.id && performance.now() - last.at < SAME_FINGER_MS) return;
     send(
       keep ? 'POST /v1/archived-ferrets/keep' : 'POST /v1/archived-ferrets/let-go',
       { ferrets: one === undefined ? 'all' : [one.id], scope },
       next => {
+        if (keep && one !== undefined) lastKept.current = { id: one.id, at: performance.now() };
         // Deleted, or woken by a message, between the reading and the press: never said to be kept.
         if (keep && one !== undefined && !next.ferrets.some(({ id }) => id === one.id))
           setRefusal(`${nameOf(one)} is not in this list any more, so it was not kept.`);
       },
     );
-  const everyOne = view !== undefined && view.kept >= view.total;
+  };
   const shown = view === undefined || all ? (view?.ferrets ?? []) : view.ferrets.slice(0, FIRST);
   return (
     <section
@@ -194,13 +219,25 @@ function KeepList({
             <span className="min-w-0 flex-1 text-meta text-muted" role="status">
               {view.kept === 0 ? 'None is kept' : `${String(view.kept)} of ${String(view.total)} kept`}
             </span>
-            <Button disabled={busy} onClick={() => press(!everyOne)} size="sm" type="button" variant="secondary">
-              {everyOne ? 'Keep none' : `Keep all ${String(view.total)}`}
+            <Button
+              disabled={busy || view.kept >= view.total}
+              onClick={() => press(true)}
+              size="sm"
+              type="button"
+              variant="secondary"
+            >
+              Keep all {String(view.total)}
             </Button>
           </div>
           <ul className="m-0 flex list-none flex-col p-0">
             {shown.map(ferret => (
-              <Row key={ferret.id} busy={busy} ferret={ferret} press={keep => press(keep, ferret)} />
+              <Row
+                key={ferret.id}
+                busy={busy}
+                ferret={ferret}
+                goes={goesOn(ferret, view)}
+                press={keep => press(keep, ferret)}
+              />
             ))}
           </ul>
           {shown.length < view.ferrets.length ? (
@@ -213,6 +250,19 @@ function KeepList({
               These are the first {String(view.ferrets.length)} of {String(view.total)}, the ones that stopped first.
             </p>
           ) : null}
+          {/* Never where "Keep all" stood: a second tap there must not let all of them go. */}
+          {view.kept === 0 ? null : (
+            <Button
+              className="self-start"
+              disabled={busy}
+              onClick={() => press(false)}
+              size="sm"
+              type="button"
+              variant="secondary"
+            >
+              Keep none
+            </Button>
+          )}
         </div>
       )}
       <Words lines={after} />

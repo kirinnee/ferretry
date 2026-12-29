@@ -17,6 +17,8 @@ export const DueFerretSchema = z.strictObject({
   endedAt: InstantSchema,
   /** The owner pressed Keep: nothing deletes it. */
   kept: z.boolean(),
+  /** The owner let go of it less than a day ago: nothing deletes it before this. */
+  staysUntil: InstantSchema.optional(),
 });
 export type DueFerret = z.infer<typeof DueFerretSchema>;
 

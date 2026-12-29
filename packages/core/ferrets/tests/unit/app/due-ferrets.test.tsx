@@ -1,20 +1,24 @@
 /** The list on the notice "N ferrets are due to be deleted": which ones, Keep beside each and for all, and what a refusal says. */
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import type { ComponentType } from 'react';
 import {
   createDueFerretsView,
   createOldFerretsSettings,
   deleteWords,
+  goesOn,
   whenWords,
 } from '../../../app/views/due-ferrets.tsx';
-import type { DeletingChoice, DueFerretsView, KeepFerrets } from '../../../contract/index.ts';
+import type { DeletingChoice, DueFerret, DueFerretsView, KeepFerrets } from '../../../contract/index.ts';
 import { type Call, scripted } from './support/client.ts';
 import { interact, type Mounted, mount, must } from './support/dom.ts';
 
 let mounted: Mounted | undefined;
+let later: { mockRestore: () => void } | undefined;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
+  later?.mockRestore();
+  later = undefined;
 });
 
 const settle = async (): Promise<void> => {
@@ -41,15 +45,28 @@ interface Options {
   readonly settings?: boolean;
   /** The item that asks now, where it is not the one that is open. */
   readonly asks?: string;
+  /** Deleting has begun. */
+  readonly begun?: boolean;
 }
+
+/** When one that is let go now stops being held. */
+const TOMORROW = new Date(Date.now() + 23.9 * 3_600_000).toISOString();
+
+/** The page's own clock moves on past the second tap of one finger. */
+const aMoment = (): void => {
+  const now = performance.now.bind(performance);
+  later = spyOn(performance, 'now').mockImplementation(() => now() + 850);
+};
 
 const draw = async (count: number, options: Options = {}) => {
   const kept = new Set<string>();
+  const letGo = new Set<string>();
   let setting: Pick<DueFerretsView, 'deleteAfterMs' | 'begins' | 'ask'> = {
     deleteAfterMs: 30 * 86_400_000,
     begins: 'asks',
     ask: options.asks ?? 'A7',
   };
+  if (options.begun === true) setting = { deleteAfterMs: 30 * 86_400_000 };
   const calls: Call[] = [];
   const all = Array.from({ length: count }, (_, at) => `mxko2u9z-${(0x1000_0000 + at).toString(16)}`);
   const list = (after = false) => ({
@@ -60,6 +77,7 @@ const draw = async (count: number, options: Options = {}) => {
         ...(at === 1 ? {} : { name: `willow${String(at)}`, title: 'Sort the seed list', folder: 'work/garden' }),
         endedAt: '2026-11-03T18:00:00.000Z',
         kept: kept.has(id),
+        ...(letGo.has(id) ? { staysUntil: TOMORROW } : {}),
       })),
     total: options.total ?? count,
     kept: all.filter((id, at) => kept.has(id) && (!after || at !== options.gone)).length,
@@ -68,7 +86,11 @@ const draw = async (count: number, options: Options = {}) => {
   const press = (keep: boolean) => (call: Call) => {
     if (options.refuse === true) return new Error('This device may not do that.');
     const { ferrets } = call.body as KeepFerrets;
-    for (const id of ferrets === 'all' ? all : ferrets) keep ? kept.add(id) : kept.delete(id);
+    for (const id of ferrets === 'all' ? all : ferrets) {
+      if (keep) letGo.delete(id);
+      else if (kept.has(id)) letGo.add(id);
+      keep ? kept.add(id) : kept.delete(id);
+    }
     return list(true);
   };
   const client = scripted(
@@ -135,6 +157,10 @@ describe('the ferrets that are due to be deleted, on their notice', () => {
     expect(kept()).toBe(1);
     expect(said()).toContain('1 of 3 kept');
     expect(button('Willow0 is kept. Press to let it go.').getAttribute('aria-pressed')).toBe('true');
+    // The second tap of the same finger does not let go of it.
+    await press('Willow0 is kept. Press to let it go.');
+    expect(kept()).toBe(1);
+    aMoment();
     await press('Willow0 is kept. Press to let it go.');
     expect(kept()).toBe(0);
     const body = { ferrets: ['mxko2u9z-10000000'], scope: 'due' };
@@ -144,15 +170,47 @@ describe('the ferrets that are due to be deleted, on their notice', () => {
     ]);
   });
 
-  it('Keep all keeps every one, also those not drawn, and turns into Keep none', async () => {
-    const { press, kept, rows, said } = await draw(25);
+  it('Keep all keeps every one, also those not drawn; Keep none stands at another place, below the list', async () => {
+    const { press, kept, rows, said, button, root } = await draw(25);
     expect(rows()).toBe(10);
     await press('Keep all 25');
     expect(said()).toContain('25 of 25 kept');
     await press('Show all 25');
     expect([rows(), kept()]).toEqual([25, 25]);
+    // The second tap of the same finger finds the same button, and it does nothing.
+    expect(button('Keep all 25').disabled).toBe(true);
+    const last = must(root.querySelector('li:last-child'), 'the last line');
+    expect(last.compareDocumentPosition(button('Keep none')) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
     await press('Keep none');
     expect(kept()).toBe(0);
+    expect(button('Keep all 25').disabled).toBe(false);
+    expect(said()).not.toContain('Keep none');
+  });
+
+  it('once deleting has begun, one that is let go says when it goes, and Keep takes it back; before that it says nothing', async () => {
+    const { press, root } = await draw(2, { begun: true });
+    const goes = () => root.querySelector('[data-goes]')?.textContent;
+    await press('Keep Willow0');
+    aMoment();
+    expect(goes()).toBeUndefined();
+    await press('Willow0 is kept. Press to let it go.');
+    expect(goes()).toMatch(/^Let go: goes (today|tomorrow), [A-Z][a-z]{2} \d{1,2}\. Press Keep to save it\.$/u);
+    await press('Keep Willow0');
+    expect(goes()).toBeUndefined();
+  });
+
+  it('one that is not past its age when its day is over says no day, nor while the setting waits or is off', () => {
+    const ferret = {
+      id: 'mxko2u9z-10000000',
+      endedAt: '2026-12-01T18:00:00.000Z',
+      kept: false,
+      staysUntil: '2026-12-30T18:00:00.000Z',
+    } as unknown as DueFerret;
+    const said = (setting: object) => goesOn(ferret, { ferrets: [], total: 1, kept: 0, ...setting } as DueFerretsView);
+    expect(said({ deleteAfterMs: 29 * 86_400_000 })).toBe(ferret.staysUntil as string);
+    expect(said({ deleteAfterMs: 30 * 86_400_000 })).toBeUndefined();
+    expect(said({ deleteAfterMs: 7 * 86_400_000, begins: 'asks' })).toBeUndefined();
+    expect(said({ deleteAfterMs: null })).toBeUndefined();
   });
 
   it('a refused press says why and changes nothing', async () => {

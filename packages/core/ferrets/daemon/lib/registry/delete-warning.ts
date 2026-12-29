@@ -44,6 +44,8 @@ export interface DeleteWarningDeps {
   /** What is archived and ended before `cutoff`, the kept ones too, without those whose deletion has begun. */
   readonly due: (cutoff: Instant, limit: number) => Promise<readonly RetentionCandidate[]>;
   readonly kept: (id: string) => Promise<boolean>;
+  /** Until when one the owner let go of still stays, whatever its age. */
+  readonly staysUntil: (id: string) => Promise<Instant | undefined>;
   /** An archived ferret as its own documents say it; `undefined` when they cannot be read. It never brings the ferret back. */
   readonly describe: (id: string) => Promise<Pick<FerretSummary, 'name' | 'title' | 'folder'> | undefined>;
   readonly asks: Pick<AsksApiV2, 'find' | 'show' | 'raise' | 'close'>;
@@ -304,7 +306,14 @@ export class DeleteWarning {
       const key = `${id} ${endedAt}`;
       const said = this.#words.get(key) ?? (await this.#said(id));
       if (said !== undefined) words.set(key, said);
-      ferrets.push({ id: id as FerretId, ...said, endedAt, kept: await this.deps.kept(id) });
+      const staysUntil = await this.deps.staysUntil(id);
+      ferrets.push({
+        id: id as FerretId,
+        ...said,
+        endedAt,
+        kept: await this.deps.kept(id),
+        ...(staysUntil === undefined ? {} : { staysUntil }),
+      });
     }
     this.#words = words;
     return ferrets;
