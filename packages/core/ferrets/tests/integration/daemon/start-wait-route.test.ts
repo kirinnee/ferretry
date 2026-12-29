@@ -34,6 +34,7 @@ const standingFor = (request: ApiRequest): CallStanding =>
 
 test('a helper held by the load is told why, a running ferret is told nothing, and a device that may not read ferrets is refused', async () => {
   let hold = true;
+  let unchecked = false;
   const harness = new FakeHarness();
   const heldFerrets: typeof ferrets = {
     ...ferrets,
@@ -62,7 +63,10 @@ test('a helper held by the load is told why, a running ferret is told nothing, a
         { build: () => ({ hooks: { 'runners:tmux': new FakeRunner() } }) },
       ),
       implementDaemon(definePlugin({ ...fakePlugin('packs'), hooks: { takes: [{ hook: StartDecide }] } }), {
-        build: () => ({ hooks: { 'start.decide': async (_input: StartDecideInput) => ({ allow: true }) as never } }),
+        build: () => ({ hooks: { 'start.decide': async (input: StartDecideInput) =>
+              (unchecked && input.fast === true
+                ? { allow: false, code: 'fast_unverified', reason: 'Fast mode could not be checked, so it is off.' }
+                : { allow: true }) as never } }),
       }),
       implementDaemon(definePlugin({ ...fakePlugin('loops'), needs: { ferrets: FerretsPort } }), { build: () => ({}) }),
     ],
@@ -131,24 +135,31 @@ test('a helper held by the load is told why, a running ferret is told nothing, a
     expect(none.status).toBe(409);
 
     // Stopped before its first message went out, then resumed: a terminal is told that it runs without its task, the app shows the words.
-    for (const [caller, told] of [
-      ['terminal', 'its first message was never sent'],
-      ['app', undefined],
+    // What else the resume has to say stands before it, neither takes the other's place.
+    const fastOff = 'Fast mode could not be checked, so it is off.';
+    const noTask =
+      'It runs, but its first message was never sent to it, because it was stopped first. Send that message again.';
+    for (const [caller, fast, told] of [
+      ['terminal', false, noTask],
+      ['terminal', true, `${fastOff} ${noTask}`],
+      ['app', false, undefined],
+      ['app', true, fastOff],
     ] as const) {
+      unchecked = false;
       harness.prepareHome = broken;
       const before = new Set((await port.list()).map(each => each.id));
-      await port.start({ folder: `/work/${caller}`, by: 'owner', prompt: 'water it' }, PERSON_ORIGIN);
+      const ask = { folder: `/work/${caller}`, by: 'owner' as const, prompt: 'water it' };
+      await port.start({ ...ask, ...(fast ? { options: { fast } } : {}) }, PERSON_ORIGIN);
       const id = (await port.list()).find(each => !before.has(each.id))?.id;
       await host.request('POST', `/v1/ferrets/${id}/stop`, { headers, body: '{}' });
       harness.prepareHome = prepareHome;
+      unchecked = true;
       const resumed = await host.request('POST', `/v1/ferrets/${id}/resume`, {
         headers: { ...headers, 'x-test-caller': caller },
         body: '{}',
       });
       expect(resumed.status).toBe(200);
-      const { notice } = resumed.json() as { notice?: string };
-      if (told === undefined) expect(notice).toBeUndefined();
-      else expect(notice).toContain(told);
+      expect((resumed.json() as { notice?: string }).notice).toBe(told);
       expect((await host.request('GET', `/v1/ferrets/${id}/start-wait`)).json()).toEqual({ messageNotSent: true });
     }
   } finally {

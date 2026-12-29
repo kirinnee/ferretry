@@ -33,9 +33,8 @@ const AutoPreviewBodySchema = z.strictObject({
 const principalOf = (call: CallContext): string => `http:${call.actor}`;
 
 /** What a resume from a terminal or by a ferret answers when it went past a first message that was never sent. */
-const RUNS_WITHOUT_ITS_TASK = {
-  notice: 'It runs, but its first message was never sent to it, because it was stopped first. Send that message again.',
-};
+const RUNS_WITHOUT_ITS_TASK =
+  'It runs, but its first message was never sent to it, because it was stopped first. Send that message again.';
 
 function register(f: FerretsContext): FeatureContribution | undefined {
   const {
@@ -227,11 +226,9 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         // The app shows the words with their button; whoever has no page is told in the answer that the ferret runs without its task.
         const unsent =
           actor !== 'device' && actor !== 'admin-ui' && (await service.firstMessageKept(id)).messageNotSent;
-        return jsonResponse({
-          id: resumed.value,
-          ...noticeOf(resumed.value),
-          ...(unsent === true ? RUNS_WITHOUT_ITS_TASK : {}),
-        });
+        const said = [noticeOf(resumed.value).notice, unsent === true ? RUNS_WITHOUT_ITS_TASK : undefined];
+        const notice = said.filter(each => each !== undefined).join(' ');
+        return jsonResponse({ id: resumed.value, ...(notice === '' ? {} : { notice }) });
       },
       'DELETE /v1/ferrets/:ferretId/first-message': async call => {
         const id = await pathFerret(call);
