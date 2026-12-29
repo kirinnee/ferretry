@@ -130,12 +130,16 @@ describe('a text that is allowed only after its end was in sight', () => {
         end.getBoundingClientRect = () => new DOMRect(0, top, width, 1);
         await interact(() => box.dispatchEvent(new Event('scroll')));
       };
+      /** The page moves it by itself: nobody scrolled. */
+      const slides = (top: number): void => {
+        end.getBoundingClientRect = () => new DOMRect(0, top, 300, 1);
+      };
       measure(box, { client: 120, scroll: 120, top: 0 });
       const close = async (): Promise<void> => {
         document.elementFromPoint = finds;
         await view.unmount();
       };
-      return { heard, waiting, box, end, over, stands, find, close };
+      return { heard, waiting, box, end, over, stands, slides, find, close };
     };
 
     it('a short text comes free by itself, with no event at all', async () => {
@@ -157,11 +161,66 @@ describe('a text that is allowed only after its end was in sight', () => {
       await close();
     });
 
+    it('read while the page still puts itself in place, and pushed away by it: not read; once somebody touched it, it stays read', async () => {
+      const { heard, slides, find, close } = await open();
+      slides(100);
+      await waits(STAYS * 2);
+      expect(heard.at(-1)).toBe(true);
+      const said = heard.length;
+      await waits(STAYS);
+      expect(heard.length).toBe(said);
+      slides(window.innerHeight + 90);
+      await waits(STAYS / 5 + 1);
+      expect(heard.at(-1)).toBe(false);
+      slides(100);
+      await waits(STAYS * 2);
+      expect(heard.at(-1)).toBe(true);
+      // It moves and stays in sight: still read. Another part of the page that scrolls is nobody's doing.
+      slides(140);
+      await waits(STAYS / 5 + 1);
+      expect(heard.at(-1)).toBe(true);
+      await interact(() => find('[data-foot]').dispatchEvent(new Event('scroll')));
+      slides(window.innerHeight + 90);
+      await waits(STAYS / 5 + 1);
+      expect(heard.at(-1)).toBe(false);
+      slides(100);
+      await waits(STAYS * 2);
+      expect(heard.at(-1)).toBe(true);
+      await interact(() => document.dispatchEvent(new Event('pointerdown')));
+      slides(window.innerHeight + 90);
+      await waits(STAYS * 2);
+      expect(heard.at(-1)).toBe(true);
+      await close();
+    });
+
+    it('a page that nobody touched for a while is in place: read stays read', async () => {
+      const { heard, slides, close } = await open();
+      slides(100);
+      await waits(STAYS * 13);
+      slides(window.innerHeight + 90);
+      await waits(STAYS * 2);
+      expect(heard.at(-1)).toBe(true);
+      await close();
+    });
+
+    it('the time begins only when the text stands still', async () => {
+      const { heard, slides, close } = await open();
+      for (let step = 0; step < 12; step += 1) {
+        slides(100 + step * 4);
+        await waits(STAYS / 5);
+      }
+      expect(heard).not.toContain(true);
+      await waits(STAYS * 2);
+      expect(heard.at(-1)).toBe(true);
+      await close();
+    });
+
     it('a page that is busy earns nothing: only the clock counts, never a scroll', async () => {
       const { heard, stands, close } = await open();
       for (let events = 0; events < 12; events += 1) await stands(100);
       expect(heard).not.toContain(true);
-      await waits(STAYS + 1);
+      // One look to see that it stands still, then the time.
+      await waits(STAYS + STAYS / 5 + 1);
       expect(heard.at(-1)).toBe(true);
       await close();
     });
