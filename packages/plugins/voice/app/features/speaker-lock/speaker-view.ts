@@ -29,7 +29,7 @@ const RELEARN_SENTENCE = 'Learning your voice — say a sentence';
 export type SpeakerNote = 'unavailable' | 'coming' | 'failed' | 'joined';
 /** The notes' words: each is said once per voice-mode session (the machine logs why). */
 export const NOTE_SENTENCES: Readonly<Record<SpeakerNote, string>> = {
-  unavailable: '"Only my voice" can\'t run on this machine, so every voice is heard.',
+  unavailable: '"Only my voice" doesn\'t run in this call, so every voice is heard.',
   coming: '"Only my voice" is still being downloaded. Until then this call hears every voice.',
   failed: '"Only my voice" could not be downloaded, so this call hears every voice. Ferretry tries again later.',
   joined: 'From now on only your voice is heard.',
