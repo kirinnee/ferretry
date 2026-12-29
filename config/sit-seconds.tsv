@@ -94,3 +94,6 @@
 # Codex 105.9 s; Dec 28, load 10-13): one real daemon each (startFreshDaemon), two restarts, so not a sit-heavy file. The first GitHub round replaces them.
 72.3	packages/plugins/runtimes/tests/sit/each-message-once-claude.sit.test.ts
 105.9	packages/plugins/runtimes/tests/sit/each-message-once.sit.test.ts
+# deleting-by-age (the first time ferrets are deleted by age): 60.7 s = the whole file alone on a test server, the mean of four runs (59.8, 65.3, 58.1 and
+# 59.5 s; Dec 28, load 10-13): one real daemon, four restarts, so not a sit-heavy file. The first GitHub round replaces it.
+60.7	packages/plugins/runtimes/tests/sit/deleting-by-age.sit.test.ts
