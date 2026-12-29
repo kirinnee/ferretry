@@ -337,7 +337,7 @@ describe('a known way through the input service: the mark and the accounts of th
     await run.end('worked', {});
 
     should(t.saves.length).equal(1);
-    const actors = t.audits.map(entry => (entry[0] as { actor?: { kind: string } }).actor?.kind);
+    const actors = t.audits.map(entry => ((entry as unknown[])[0] as { actor?: { kind: string } }).actor?.kind);
     should(actors.length).be.aboveOrEqual(2);
     should(actors.every(kind => kind === 'host')).equal(true);
   });

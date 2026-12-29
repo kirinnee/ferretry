@@ -153,11 +153,22 @@ function spentSecretWrite(call: CallContext): void {
 // ─── the routes ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * A request as a caller that may not read ACCOUNT NAMES sees it (no `secrets.use`): no `saved` at all (G89, I43).
+ * A request as a caller that may not read ACCOUNT NAMES sees it (no `secrets.use`): no `saved` at all (G89, I43). A sign-in's own card
+ * says no account either: the saved account it offers is taken away (that device sees plain boxes and may type), and the Save question
+ * keeps no username, its name being the address alone (the name it offers holds the username).
  */
 function nameless(request: InputRequest): InputRequest {
   const { saved: _names, ...rest } = request;
-  return rest;
+  const card = rest.signIn;
+  if (card === undefined) return rest;
+  const { saved: _offered, save, ...plain } = card;
+  if (save === undefined) return { ...rest, signIn: plain };
+  const { username: _username, ...kept } = save;
+  const place = kept.uses[0]?.origin;
+  return {
+    ...rest,
+    signIn: { ...plain, save: { ...kept, name: place === undefined ? 'this site' : new URL(place).host } },
+  };
 }
 
 async function list(service: InputRequestService, call: CallContext, all: boolean): Promise<ApiResponse> {

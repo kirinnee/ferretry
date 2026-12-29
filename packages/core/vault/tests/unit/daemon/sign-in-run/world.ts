@@ -82,6 +82,8 @@ export function build(
     accountsFrom?: { call: number; accounts: unknown[]; signIns: unknown[] };
     /** What the saved account types, by role (the made-up values of the rows). */
     fills?: Partial<Record<'username' | 'password' | 'totp', string>>;
+    /** The saved account's `fill` call number `at` (the first is 1) waits for this before it answers: a slow store. */
+    fillGate?: { at: number; until: Promise<void> };
     /** The saved account's `fill` throws from this call on (the first call is 1). */
     fillThrowsFrom?: number;
     /** The first `save` of one Save answer throws (the store is not there). */
@@ -226,6 +228,7 @@ export function build(
             ...(options.way === undefined ? {} : { way: async () => options.way }),
             fill: async (_id: string, role: 'username' | 'password' | 'totp') => {
               fillLog.push(role);
+              if (options.fillGate?.at === fillLog.length) await options.fillGate.until;
               if (options.fillThrowsFrom !== undefined && fillLog.length >= options.fillThrowsFrom)
                 throw new Error('the account could not be read');
               const text = options.fills?.[role];

@@ -164,6 +164,7 @@ function build(
                 password: account.password.value,
                 passwordAt: account.password.origin,
               });
+              return true;
             },
           },
         }),
@@ -605,10 +606,11 @@ describe('a known way: the site refuses, the time runs out, the owner stops', ()
 });
 
 describe('a known way: a step of a person', () => {
+  // The code from the app is asked at once, before the person's step, so it is held when that step comes.
   const withPerson = way(
     { origin: A, kind: 'login' },
+    { origin: A, kind: 'code', codeFrom: 'app' },
     { origin: B, kind: 'phone' },
-    { origin: B, kind: 'code', codeFrom: 'app' },
   );
 
   it('should let go of what is held at a person step the way has, and never type after it; the site did not change', async () => {
@@ -636,6 +638,35 @@ describe('a known way: a step of a person', () => {
     should(await t.run.person({ kind: 'person', origin: 'https://other.example.com' })).equal('noted');
     should(t.holder.has('code')).equal(false);
     should(t.run.view().card.changed).equal(true);
+  });
+
+  it('should ask two boxes at once before a person step and the password alone at its own page after it', async () => {
+    const t = build(
+      way(
+        { origin: A, kind: 'username' },
+        { origin: A, kind: 'code', codeFrom: 'app' },
+        { origin: B, kind: 'phone' },
+        { origin: B, kind: 'password' },
+      ),
+    );
+    t.world.facts = page(['username']);
+    const first = t.run.step(stepOf('username'));
+    await flush();
+    should(t.run.view().fields.map(field => field.id)).eql(['username', 'code']);
+    press(t, { username: NAME, code: ONE_TIME });
+    await first;
+    t.world.facts = page(['code']);
+    await t.run.step(stepOf('code'));
+    should(await t.run.person({ kind: 'phone', origin: B, number: '42' })).equal('noted');
+    t.world.facts = page(['password'], B);
+    const last = t.run.step(stepOf('password', B));
+    await flush();
+
+    should(t.run.view().fields.map(field => field.id)).eql(['password']);
+    should(t.run.view().card.mode).equal('steps');
+    press(t, { password: SECRET });
+    await last;
+    should(t.typed).eql([NAME, ONE_TIME, SECRET]);
   });
 
   it('should let go of what is held when the ferret is given the tab back', async () => {
@@ -879,15 +910,21 @@ describe('a known way: "Save for next time, if the sign-in works"', () => {
     should(none.run.saving).equal(false);
   });
 
-  it('should end the request without a question when the save throws, and keep nothing', async () => {
+  it('should say the save did not work, keep nothing and ask no question, when the save throws', async () => {
     const t = build(THREE, undefined, { saveThrows: true });
     await followed(t, true);
     await t.run.end('worked', {});
 
     should(t.saved).eql([]);
     should(t.run.saving).equal(false);
-    should(t.settled.at(-1)).eql({ end: { how: 'worked' }, final: true });
+    should(t.run.failedSave).equal(true);
+    should(last(t).card.phase).equal('save');
+    should(last(t).card.save?.failed).equal(true);
+    should(last(t).card.save?.askCodeFrom).equal(false);
     should(t.holder.has('password')).equal(false);
+    should(JSON.stringify(t.shown).includes(SECRET)).equal(false);
+    await t.run.closeSave();
+    should(t.run.failedSave).equal(false);
   });
 
   describe('a username box no step ever took', () => {

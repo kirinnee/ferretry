@@ -183,7 +183,7 @@ interface StepRow {
   origin: string;
   kind: SignInStepKind;
   state: 'done' | 'now' | 'next';
-  problem?: 'refused' | 'too_old';
+  problem?: 'refused' | 'too_old' | 'saved_unusable';
 }
 
 type Answered = 'answered' | 'moved' | 'over';
@@ -633,8 +633,12 @@ export class VaultSignInRun implements SignInRun {
     for (const role of roles) {
       if (this.#deps.holder.has(role)) continue;
       const got = await saved.fill(role, at.origin).catch((): 'gone' => 'gone');
-      if (this.#ended) return 'over';
-      if (epoch !== this.#epoch) return 'moved';
+      // Gone from here while the account was read: what was already taken from it goes too, before leaving.
+      if (this.#ended || epoch !== this.#epoch) {
+        this.#deps.holder.letGoUnused();
+        for (const each of roles) this.#savedRoles.delete(each);
+        return this.#ended ? 'over' : 'moved';
+      }
       if (got === 'none') continue;
       if (got === 'gone' || !this.#deps.holder.take(role, at.origin, got.text)) {
         // The account is gone or may not be used here any more: it is not offered again, and this step is asked as typed boxes.

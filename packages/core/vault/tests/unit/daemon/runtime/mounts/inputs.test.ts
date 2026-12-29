@@ -620,8 +620,8 @@ describe('the input routes: the mark "Save for next time, if the sign-in works"'
 
     await inputRequestRoutes(service)[DELIVER](callOf(governedDevice(allow, spent), marked));
 
-    should(seen.deliver.length).equal(1);
-    should((seen.deliver[0]?.[2] as { keepIfWorked?: true } | undefined)?.keepIfWorked).equal(true);
+    should(seen.deliver?.length).equal(1);
+    should((seen.deliver?.[0]?.[2] as { keepIfWorked?: true } | undefined)?.keepIfWorked).equal(true);
     should(spent.fresh).equal(1);
   });
 
@@ -634,5 +634,87 @@ describe('the input routes: the mark "Save for next time, if the sign-in works"'
     should([error?.status, error?.code]).eql([400, 'bad_request']);
     should(seen.deliver).eql([]);
     should(spent.fresh).equal(0);
+  });
+});
+
+describe('the input routes: a sign-in request read by a device without secrets.use', () => {
+  const LABEL = 'Work-made-up-label';
+  const HANDLE = 'WORK_MADE_UP_HANDLE';
+  const USERNAME = 'sam-made-up-user';
+  const FERRET_LIST = 'GET /v1/ferrets/:ferretId/input-requests';
+  const APPROVE = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/approve-form';
+  const origin = 'https://login.example.com';
+  const asking = {
+    id: REQUEST_ID,
+    signIn: {
+      start: origin,
+      mode: 'all',
+      phase: 'ask',
+      steps: [{ origin, kind: 'login', state: 'now' }],
+      saved: { entry: HANDLE, label: LABEL, username: USERNAME, makesCode: false },
+    },
+  };
+  const saving = {
+    id: REQUEST_ID,
+    signIn: {
+      start: origin,
+      mode: 'steps',
+      phase: 'save',
+      steps: [{ origin, kind: 'login', state: 'done' }],
+      save: {
+        uses: [{ role: 'password', origin }],
+        name: `${USERNAME} on login.example.com`,
+        username: USERNAME,
+        failed: true,
+        askCodeFrom: false,
+      },
+    },
+  };
+  const read: CallerGovernance['decide'] = demand =>
+    demand.capability === 'secrets' && demand.axis === 'use'
+      ? { allowed: false, refusal: 'device-not-granted' }
+      : { allowed: true, refusal: 'granted' };
+  const all: CallerGovernance['decide'] = () => ({ allowed: true, refusal: 'granted' });
+  const answers = (request: object) =>
+    serviceOf({
+      list: async () => [request],
+      reobserve: async () => request,
+      approveForm: async () => request,
+    }).service;
+  const everyAnswer = async (service: InputRequestService, decide: CallerGovernance['decide']) => {
+    const routes = inputRequestRoutes(service);
+    const standing = governedDevice(decide, { fresh: 0 });
+    return [
+      JSON.stringify(json(await routes[LIST](callOf(standing, undefined)))),
+      JSON.stringify(json(await routes[FERRET_LIST](callOf(standing, undefined)))),
+      JSON.stringify(json(await routes[OBSERVE](callOf(standing, {})))),
+      JSON.stringify(json(await routes[APPROVE](callOf(standing, {})))),
+    ];
+  };
+
+  for (const [phase, request] of [
+    ['ask, with a saved account', asking],
+    ['save, with the username', saving],
+  ] as const)
+    it(`should name no account, no handle and no username in any answer in phase ${phase}`, async () => {
+      for (const text of await everyAnswer(answers(request), read))
+        for (const word of [LABEL, HANDLE, USERNAME]) should(text.includes(word)).equal(false);
+    });
+
+  it('should take the saved account off the card and name the Save question after the address alone', async () => {
+    const [list] = await everyAnswer(answers(asking), read);
+    const [kept] = await everyAnswer(answers(saving), read);
+
+    should(JSON.parse(list as string).requests[0].signIn.saved).equal(undefined);
+    should(JSON.parse(kept as string).requests[0].signIn.save.name).equal('login.example.com');
+    should(JSON.parse(kept as string).requests[0].signIn.save.failed).equal(true);
+  });
+
+  it('should still hand the account to a caller that holds secrets.use', async () => {
+    const [list] = await everyAnswer(answers(asking), all);
+    const [kept] = await everyAnswer(answers(saving), all);
+
+    should(list?.includes(HANDLE)).equal(true);
+    should(kept?.includes(USERNAME)).equal(true);
   });
 });
