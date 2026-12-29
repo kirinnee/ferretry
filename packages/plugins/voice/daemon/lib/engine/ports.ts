@@ -17,10 +17,9 @@ export interface EngineFilesPort {
   /**
    * Saves a download as it arrives. The file is moved onto its name only when it is exactly the pin (size and SHA-256); otherwise
    * nothing is kept and this rejects with `hash_mismatch` (or `write_failed` when it could not be saved).
+   * A yielded chunk is the port's from then on: its memory is given back once it is saved, so read, count and hash it BEFORE you yield it.
    */
   put(file: EngineFile, chunks: AsyncIterable<Uint8Array>): Promise<void>;
-  /** Saves bytes already in memory (the one library taken out of Google's wheel). */
-  write(file: Pick<EngineFile, 'role'>, bytes: Uint8Array): Promise<void>;
   remove(file: Pick<EngineFile, 'role'>): Promise<void>;
   /**
    * Bytes free where the files are kept (the nearest folder that exists, so a first install is asked too).

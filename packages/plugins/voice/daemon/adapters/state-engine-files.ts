@@ -74,11 +74,6 @@ export class StateEngineFiles implements EnginePathsPort {
     }
   }
 
-  async write(file: Pick<EngineFile, 'role'>, bytes: Uint8Array): Promise<void> {
-    await this.state.write(MODELS_STATE, bytes, this.name(file));
-    await this.proofs.forget(this.name(file));
-  }
-
   async remove(file: Pick<EngineFile, 'role'>): Promise<void> {
     await this.state.remove(MODELS_STATE, this.name(file));
     await this.proofs.forget(this.name(file));
