@@ -150,6 +150,50 @@ describe('a chat message and the owners’ proofs', () => {
     }
   });
 
+  it('a loop has its page as address in both readers; a press shows it beside the chat, and goes to its page where no chat can show it', async () => {
+    const loop = owner('machine', { L4: 'open' }, key => `/d/d1/loop/${key}`);
+    const beside: string[] = [];
+    let room = true;
+    const proofs: Partial<Record<ReferenceProofKind, ReferenceProof>> = {
+      loop: {
+        ...loop.proof,
+        here: key => {
+          if (room) beside.push(key);
+          return room;
+        },
+      },
+    };
+    const navigated: string[] = [];
+    const surface: ReferenceSurface = {
+      ...referenceProofProps({ daemonId: 'd1', ferret: 'f1', proofs, onNavigate: to => void navigated.push(to) }),
+      referenceAnswers: createReferenceAnswers(proofs, 'f1'),
+    };
+    const text = 'see ~L4 and ~L5';
+    for (const reader of [
+      <HypermediaProse key="durian" text={text} />,
+      <Markdown key="markdown" {...(surface as Omit<ComponentProps<typeof Markdown>, 'text'>)} text={text} />,
+    ]) {
+      beside.length = 0;
+      navigated.length = 0;
+      const view = await mount(withSurface(surface, reader) as never);
+      await interact(() => Promise.resolve());
+      expect(linked(view.container)).toEqual(['~L4']);
+      const anchor = view.container.querySelector('a[data-fy-reference]') as HTMLAnchorElement;
+      expect(anchor.getAttribute('href')).toBe('/d/d1/loop/L4');
+      const press = () =>
+        interact(async () => {
+          anchor.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+        });
+      room = true;
+      await press();
+      expect([beside, navigated]).toEqual([['L4'], []]);
+      room = false;
+      await press();
+      expect([beside, navigated]).toEqual([['L4'], ['/d/d1/loop/L4']]);
+      await view.unmount();
+    }
+  });
+
   it('a card that went away since the paint opens nothing', async () => {
     const world = chat();
     const view = await mount(withSurface(world.surface, <HypermediaProse text="see &F12" />) as never);
