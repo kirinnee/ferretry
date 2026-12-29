@@ -1,8 +1,8 @@
 import { createRoot } from 'react-dom/client';
-import '../../../../../core/ferrets/app/features/info/info.css';
-import { InfoRow, InfoSection } from '../../../../../core/ferrets/app/features/info/info-parts.tsx';
-import { PermissionCard } from '../../../app/views/prompt-cards.tsx';
-import type { PermissionRequest } from '../../../contract/index.ts';
+import '../../../../../../core/ferrets/app/features/info/info.css';
+import { InfoRow, InfoSection } from '../../../../../../core/ferrets/app/features/info/info-parts.tsx';
+import { PermissionCard } from '../../../../app/views/prompt-cards.tsx';
+import type { PermissionRequest } from '../../../../contract/index.ts';
 
 const params = new URLSearchParams(location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'paint-light';
