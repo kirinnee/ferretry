@@ -1106,7 +1106,8 @@ export function Composer({
       shared.abandonSend(mark);
       onSendFailed?.();
       // The words go back in front of whatever was typed since: into the box on screen for that scope, else the saved draft.
-      if (instant) giveWordsBack(draftStore, sentScope, typed);
+      // Not when the chat keeps them as a message that was not sent: they stand in one place, or they would be sent twice.
+      if (instant && end.kept !== true) giveWordsBack(draftStore, sentScope, typed);
       const held = occupiedDraftOf(end.cause);
       const unconfirmedId = unconfirmedSendOf(end.cause);
       // Typed but never shown: the person's text, files and location stay exactly as they were, so the

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { DaemonCallError } from '@ferretry/app';
 import { composerApi } from '../../../app/composer/composer-api.ts';
+import { fakeClient } from '../../support/app/fake-client.ts';
 
 type Init = NonNullable<Parameters<PluginClient['call']>[1]>;
 
@@ -74,5 +76,52 @@ describe('the composer’s send carries its idempotency key in the header the da
     await api.send('f1', { message: 'other' }, 'given-9');
     expect(calls[2]?.init?.headers).toEqual({ 'x-fy-request-id': 'given-9' });
     expect(calls[2]?.init?.body).toEqual({ message: 'other', sendId: 'given-9' });
+  });
+});
+
+describe('after a refusal: does the chat keep the message as one that was never sent', () => {
+  const queued = (state: string) => ({
+    v: 1,
+    id: 'req-1',
+    sender: 'human',
+    by: { kind: 'owner' },
+    text: 'please',
+    attachmentIds: [],
+    enqueuedAt: '2026-10-30T10:00:00.000Z',
+    state,
+    stateAt: '2026-10-30T10:00:01.000Z',
+    revision: 1,
+  });
+  const sent = (more: object) => ({
+    v: 1,
+    sendId: 'req-1',
+    acceptedAt: '2026-10-30T10:00:00.000Z',
+    acceptedTurn: 1,
+    path: 'direct',
+    message: 'please',
+    attachmentIds: [],
+    ...more,
+  });
+  const asked = async (messages: readonly object[], row: () => unknown) =>
+    await composerApi(
+      fakeClient({
+        'GET /v1/ferrets/:ferretId/queue': () => ({ messages }),
+        'GET /v1/ferrets/:ferretId/sends/:sendId': row,
+      }),
+    ).keptNotSent('f1', 'req-1');
+  const refuse = (status: number) => () => {
+    throw new DaemonCallError(status, 'x', 'no');
+  };
+
+  it('yes when the queue gave it up and nothing was typed: no row of it, or one that was taken back', async () => {
+    expect(await asked([queued('failed')], refuse(404))).toBe(true);
+    expect(await asked([queued('failed')], () => sent({ fate: 'accepted', withdrawn: true }))).toBe(true);
+  });
+
+  it('no when the queue does not hold it, still sends it, or it may have landed; a ledger that cannot be read proves nothing', async () => {
+    expect(await asked([], refuse(404))).toBe(false);
+    expect(await asked([queued('queued')], refuse(404))).toBe(false);
+    expect(await asked([queued('failed')], () => sent({ fate: 'unaccounted' }))).toBe(false);
+    await expect(asked([queued('failed')], refuse(500))).rejects.toThrow('no');
   });
 });

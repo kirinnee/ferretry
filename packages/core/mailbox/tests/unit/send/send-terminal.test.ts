@@ -79,6 +79,13 @@ describe('send path: the send terminal over the harness seam', () => {
     expect(await rejection(unreadable.heldAt(ID, 'x'))).toBeInstanceOf(Error);
   });
 
+  test('neverSent is the runner’s own word; a harness that cannot say says no', async () => {
+    const letGo = harnessSendTerminal(seamOf({ neverSent: async text => text === 'x' }));
+    expect(await letGo.neverSent(ID, 'x')).toBe(true);
+    expect(await letGo.neverSent(ID, 'y')).toBe(false);
+    expect(await harnessSendTerminal(seamOf({})).neverSent(ID, 'x')).toBe(false);
+  });
+
   test('the composer acts answer the runner’s outcome and say a refusal as the send route does', async () => {
     const acts = harnessSendTerminal(
       seamOf({

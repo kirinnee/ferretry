@@ -17,6 +17,8 @@ import {
   type SendResult,
   SendResultSchema,
 } from '@ferretry/core-mailbox/contract';
+import { isNotSent } from '../queue/not-sent.ts';
+import { joinQueue, readFerretQueue } from '../queue/send-queue.ts';
 import type { ConversationCaller } from './seam.ts';
 
 /** How long a failed send's request id is reused for the same words. */
@@ -38,6 +40,8 @@ export interface ComposerApi {
   submitSend?(ferretId: string, sendId: string): Promise<SendRecord>;
   cancelSend?(ferretId: string, sendId: string): Promise<SendRecord>;
   retrySend?(ferretId: string, sendId: string, force?: boolean): Promise<SendRecord>;
+  /** After a refusal: does the chat keep this message as one that was never sent, with its own "Send again" (`queue/not-sent.ts`)? */
+  keptNotSent?(ferretId: string, sendId: string): Promise<boolean>;
 }
 
 class FailedSendMemory {
@@ -116,6 +120,19 @@ export function composerApi(
         failed.remember(key, logical);
         throw error;
       }
+    },
+    async keptNotSent(ferretId, sendId) {
+      const message = (await readFerretQueue(client, ferretId)).find(each => each.id === sendId);
+      if (message?.state !== 'failed') return false;
+      const answer = await client
+        .call('GET /v1/ferrets/:ferretId/sends/:sendId', { params: { ferretId, sendId } })
+        .catch((error: unknown) => {
+          // No row at all: nothing was typed. Any other failure proves nothing.
+          if ((error as { readonly status?: unknown } | null)?.status === 404) return undefined;
+          throw error;
+        });
+      const rows = answer === undefined ? [] : [SendRecordSchema.parse(answer)];
+      return joinQueue(rows as never, [message]).some(isNotSent);
     },
     async resolveComposerDraft(ferretId, request) {
       const answer = await client.call('POST /v1/ferrets/:ferretId/composer', {

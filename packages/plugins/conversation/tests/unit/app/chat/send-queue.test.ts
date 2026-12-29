@@ -19,6 +19,7 @@ import {
   withdrawQueued,
   withdrawReplyVia,
 } from '../../../../app/queue/send-queue.ts';
+import { isNotSent } from '../../../../app/queue/not-sent.ts';
 import { markTakenBack, takenBackIds } from '../../../../app/queue/taken-back.ts';
 
 const message = (overrides: Partial<Record<keyof QueuedMessage, unknown>> = {}): QueuedMessage =>
@@ -191,10 +192,15 @@ describe('joinQueue', () => {
       }
     });
 
-    test('stays a tombstone when the queue gave the message up, no longer has it, or this device took it back', () => {
-      for (const state of ['cancelled', 'failed'] as const) {
-        expect(joinQueue([tombstone()], [spokenMessage({ state })])[0]?.withdrawn).toBe(true);
-      }
+    test('was never sent, and is shown so, when the queue gave the message up; not when this device took it back', () => {
+      const failed = spokenMessage({ state: 'failed' });
+      expect(joinQueue([tombstone()], [failed])[0]).toMatchObject({ fate: 'timed_out', queue: { state: 'failed' } });
+      expect(joinQueue([tombstone()], [failed])[0]?.withdrawn).toBeUndefined();
+      expect(joinQueue([tombstone()], [failed], new Set(['m1']))[0]?.withdrawn).toBe(true);
+    });
+
+    test('stays a tombstone when the queue cancelled the message, no longer has it, or this device took it back', () => {
+      expect(joinQueue([tombstone()], [spokenMessage({ state: 'cancelled' })])[0]?.withdrawn).toBe(true);
       expect(joinQueue([tombstone()], [spokenMessage({ id: 'other' })])[0]?.withdrawn).toBe(true);
       // The cancel was pressed here, and a read that was already on its way still says "queued" for one poll.
       expect(joinQueue([tombstone()], [spokenMessage()], new Set(['m1']))[0]?.withdrawn).toBe(true);
@@ -270,6 +276,34 @@ describe('joinQueue', () => {
   test('a queue failure over an unaccounted ledger row stays unaccounted: it may have landed', () => {
     for (const fate of ['unaccounted', 'queued', 'accepted'] as const)
       expect(joinQueue([row({ fate })], [message({ state: 'failed' })])[0]?.fate).toBe('unaccounted');
+  });
+
+  test('several messages that went as one turn and were never sent stand each with its own words, files and author', () => {
+    const turn = {
+      message: 'look at this\n\nand the words of bob',
+      attachmentIds: [],
+      by: { kind: 'owner', feature: 'Several' },
+      senderKind: 'human',
+    } as const;
+    const own = message({ state: 'failed', text: 'look at this', attachmentIds: ['att_1'], by: { kind: 'owner' } });
+    const bobs = message({ id: 'm2', state: 'failed', text: 'and the words of bob', sender: 'agent', from: 'f2' });
+    for (const row0 of [{ fate: 'timed_out' as const }, { fate: 'accepted' as const, withdrawn: true }]) {
+      const [first, second] = joinQueue([row({ ...turn, ...row0 })], [own, bobs]);
+      expect(first).toMatchObject({
+        fate: 'timed_out',
+        message: 'look at this',
+        attachmentIds: ['att_1'],
+        senderKind: 'human',
+      });
+      expect(first?.by).toBeUndefined();
+      expect(first !== undefined && isNotSent(first)).toBe(true);
+      expect(second).toMatchObject({ message: 'and the words of bob', senderKind: 'agent', from: 'f2' });
+      expect(second !== undefined && isNotSent(second)).toBe(false);
+    }
+    // The first of them was a ferret's: its words are never the person's to send again.
+    const [led] = joinQueue([row({ ...turn, fate: 'timed_out' })], [{ ...bobs, id: own.id }]);
+    expect(led).toMatchObject({ message: 'and the words of bob', senderKind: 'agent', from: 'f2' });
+    expect(led !== undefined && isNotSent(led)).toBe(false);
   });
 
   test('a message still queued or typing is open again even if the ledger had timed out on an earlier try', () => {

@@ -237,6 +237,8 @@ export interface SendTerminal {
    * Throws when the pane cannot be read: an unread pane proves nothing either way.
    */
   heldAt(id: SessionId, text: string): Promise<SendHeldAt | undefined>;
+  /** Whether the runner held this send in a queue of its own and let it go unsent as the agent ended: proof, so every doubt is `false`. */
+  neverSent(id: SessionId, sendId: string): Promise<boolean>;
   /**
    * Erases `text` from the composer, ONLY when the composer holds exactly that and nothing else.
    * Bounded, and verified by reading the composer after each key.
