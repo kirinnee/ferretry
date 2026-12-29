@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { BrowserContext, CDPSession, Page } from 'playwright-core';
 import type { BrowserElementTarget } from '../../../contract/wire/target.ts';
 import type { BrowserInputEvent, BrowserPageSummary } from '../../../contract/wire/browser.ts';
@@ -70,10 +69,6 @@ export const MOVING_FRAME_QUALITY = 50;
 const CTRL = 2;
 const META = 4;
 
-const hashOf = (pixels: string): string => createHash('sha256').update(pixels).digest('hex');
-/** Far more than the pictures of a page that wait to be sent at one time. */
-const MAX_FOR_ALL = 64;
-
 /** One capture boundary for the worker's tools, live stream and recording stream. */
 export class BrowserCapture {
   private readonly fields = new WeakMap<Page, CaptureFields>();
@@ -90,8 +85,6 @@ export class BrowserCapture {
   private readonly owed = new WeakMap<Page, SetBack[]>();
   private readonly masksByContext = new WeakMap<BrowserContext, CaptureValues>();
   private readonly protectedContexts = new WeakSet<BrowserContext>();
-  /** The newest pictures drawn of a guarded page that show nothing hidden from ferrets, by their hashes. */
-  private readonly forAll = new WeakMap<Page, readonly string[]>();
   private readonly contextEpochs = new WeakMap<BrowserContext, number>();
   private readonly sensitiveContexts = new WeakSet<BrowserContext>();
   private readonly frameWindows = new WeakMap<BrowserContext, CaptureFrameWindow>();
@@ -650,7 +643,6 @@ export class BrowserCapture {
       });
     });
     if (shot === undefined) throw new Error('the sharp frame was not taken');
-    this.keepForAll(page, shot.data);
     return shot.data;
   }
 
@@ -664,17 +656,6 @@ export class BrowserCapture {
     if (ahead > 0 && ahead <= STAMP_AHEAD_MAX_MS) await this.wait(ahead);
   }
 
-  /** Whether this live picture may show what is hidden from ferrets. Of a guarded page that is every one not known to show nothing of it. */
-  isForPersons(page: Page, pixels: string): boolean {
-    return this.paintsOwnPixels(page) && this.forAll.get(page)?.includes(hashOf(pixels)) !== true;
-  }
-
-  private keepForAll(page: Page, pixels: string): void {
-    const others = (this.forAll.get(page) ?? []).filter(each => each !== hashOf(pixels));
-    this.forAll.set(page, [hashOf(pixels), ...others].slice(0, MAX_FOR_ALL));
-  }
-
-  /** A picture for the live view. One that shows more than a ferret may see {@link isForPersons}. */
   async frame(
     page: Page,
     nativePixels: string,
@@ -687,7 +668,6 @@ export class BrowserCapture {
       // A stamp ahead of the moment the frame was handed over is at least that much later than its drawing.
       const ahead = typeof renderedAt === 'number' ? renderedAt * 1000 - receivedAt : 0;
       await this.cleanFrame(page, { renderedAt, lead: Math.max(STAMP_LEAD_MS, ahead) });
-      this.keepForAll(page, nativePixels);
       return nativePixels;
     }
     // Native pixels have old geometry. A protected frame owns one frozen context scan and a fresh image.
@@ -711,14 +691,12 @@ export class BrowserCapture {
           JSON.stringify(metrics) !== JSON.stringify(await session.send('Page.getLayoutMetrics'))
         )
           throw new WorkerRefused('field-changed');
-        const drawn = await this.pixels.paint(shot.data, 'jpeg', rects, {
+        return await this.pixels.paint(shot.data, 'jpeg', rects, {
           x: 0,
           y: 0,
           w: viewport.clientWidth,
           h: viewport.clientHeight,
         });
-        if (JSON.stringify(scan.hides) === JSON.stringify(scan.person.hides)) this.keepForAll(page, drawn);
-        return drawn;
       },
       scan => scan.person,
     );

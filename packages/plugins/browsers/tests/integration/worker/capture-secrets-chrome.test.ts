@@ -464,8 +464,8 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     await blackAt((await client.screenshot(pageId)).screenshotBase64);
   });
 
-  it('screencast: paints fields before the worker delivers frames', async () => {
-    await fill('autocomplete="one-time-code"');
+  /** The first picture of the live view. */
+  async function livePicture(): Promise<string> {
     let receive!: (base64: string) => void;
     const frame = new Promise<string>(resolve => {
       receive = resolve;
@@ -473,10 +473,21 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     const listener = (value: { dataBase64: string }) => receive(value.dataBase64);
     await client.startScreencast(pageId, { width: 800, height: 600 }, listener);
     try {
-      await blackAt(await frame, 'jpeg');
+      return await frame;
     } finally {
       await client.stopScreencast(pageId, listener);
     }
+  }
+
+  /** The place of the field is not black in the live view. */
+  const seenLive = async (): Promise<void> => {
+    const picture = await livePicture();
+    await expect(blackAt(picture, 'jpeg', 250, 75, false)).rejects.toThrow();
+  };
+
+  it('screencast: paints fields before the worker delivers frames', async () => {
+    await fill('autocomplete="one-time-code"');
+    await blackAt(await livePicture(), 'jpeg');
   });
 
   it('vault inputType: remembers an arbitrary filled text field before the page can erase it', async () => {
@@ -741,79 +752,38 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     for (const text of [read.text, sent.text]) for (const number of [typed, digits]) expect(text).not.toContain(number);
     await blackAt((await client.screenshot(pageId)).screenshotBase64);
     await expect(client.pdf(pageId)).rejects.toThrow(/stands on this page/u);
-    // Whoever pays by hand sees the field in the live view, and no such picture is one for a ferret.
-    let heard: { readonly pixels: string; readonly forPersons: boolean }[] = [];
-    let isAwaited: (forPersons: boolean) => void = () => undefined;
-    const listener = (frame: { dataBase64: string; forPersons?: boolean | undefined }) => {
-      heard.push({ pixels: frame.dataBase64, forPersons: frame.forPersons === true });
-      isAwaited(frame.forPersons === true);
-    };
-    const next = async (wanted: boolean) =>
-      await new Promise<void>(resolve => {
-        isAwaited = forPersons => {
-          if (forPersons === wanted) resolve();
-        };
-      });
-    const filled = next(true);
-    await client.startScreencast(pageId, { width: 800, height: 600 }, listener);
-    try {
-      await filled;
-      expect(heard.map(each => each.forPersons)).not.toContain(false);
-      await expect(blackAt(heard.at(-1)?.pixels ?? '', 'jpeg')).rejects.toThrow();
-      const emptied = next(false);
-      heard = [];
-      await client.type(pageId, FIELD, '');
-      await emptied;
-      const again = next(true);
-      await client.type(pageId, FIELD, typed);
-      heard = [];
-      await again;
-      expect(heard.map(each => each.forPersons)).not.toContain(false);
-    } finally {
-      await client.stopScreencast(pageId, listener);
-    }
+    // Whoever pays by hand sees the field in the live view, also when that is drawn by the guard because of a password field.
+    await seenLive();
+    await client.evaluate(pageId, {
+      source:
+        '() => { const field = document.createElement("input"); field.type = "password"; field.style = "position:fixed;left:0;bottom:0"; document.body.append(field); }',
+    });
+    await seenLive();
+    await blackAt((await client.screenshot(pageId)).screenshotBase64);
     await client.navigate(pageId, `${ORIGIN}/clean`);
     expect((await client.pdf(pageId)).staged.size).toBeGreaterThan(100);
   });
 
   it('plain field: an order number and a phone number stay, a number built like a card and a code a person types do not', async () => {
-    const heard: boolean[] = [];
-    let isHeard: () => void = () => undefined;
-    const listener = (frame: { forPersons?: boolean | undefined }) => {
-      heard.push(frame.forPersons === true);
-      isHeard();
-    };
-    const until = async (wanted: boolean) => {
-      while (heard.at(-1) !== wanted)
-        await new Promise<void>(resolve => {
-          isHeard = resolve;
-        });
-    };
     for (const [name, value, isHidden] of [
       ['order_number', '4111 1111 1111 1112', false],
       ['phone', '+1 415 555 0132', false],
       ['any', '4111 1111 1111 1111', true],
+      ['any', '4111 1111 1111 111', true],
+      ['product_code', '482913', false],
       ['verification_code', '482913', true],
     ] as const) {
       const url = `${ORIGIN}/?attributes=${encodeURIComponent(`type="text" name="${name}"`)}&place=main&case=plain`;
       pageId = (await client.newPage({ url, incognito: true })).actedPageId;
-      heard.length = 0;
-      await client.startScreencast(pageId, { width: 800, height: 600 }, listener);
-      try {
-        await until(false);
-        await client.click(pageId, FIELD);
-        await client.dispatchInput(pageId, { kind: 'insertText', text: value });
-        if (isHidden) await until(true);
-        const { text } = await client.read(pageId, { mode: 'snapshot' });
-        expect([name, text.includes(value)]).toEqual([name, !isHidden]);
-        const shot = blackAt((await client.screenshot(pageId)).screenshotBase64);
-        await (isHidden ? shot : expect(shot).rejects.toThrow());
-        expect([name, heard.includes(true)]).toEqual([name, isHidden]);
-      } finally {
-        await client.stopScreencast(pageId, listener);
-        await client.closePage(pageId);
-        pageId = '';
-      }
+      await client.click(pageId, FIELD);
+      await client.dispatchInput(pageId, { kind: 'insertText', text: value });
+      const { text } = await client.read(pageId, { mode: 'snapshot' });
+      expect([name, text.includes(value)]).toEqual([name, !isHidden]);
+      const shot = blackAt((await client.screenshot(pageId)).screenshotBase64);
+      await (isHidden ? shot : expect(shot).rejects.toThrow());
+      await seenLive();
+      await client.closePage(pageId);
+      pageId = '';
     }
   });
 

@@ -147,7 +147,7 @@ export class BrowserViewerStream {
     let stream: BrowserViewerStream | undefined;
     let earlyFrame: BrowserScreencastFrame | undefined;
     let earlyTerminal: ViewerTerminalSignal | undefined;
-    let earlyStopped: { readonly pageId: string; readonly why: string | undefined } | undefined;
+    let earlyStopped: string | undefined;
     let earlyDocument: { readonly pageId: string; readonly document: number } | undefined;
     const attachment = await host.attachViewer(
       sessionId,
@@ -159,9 +159,9 @@ export class BrowserViewerStream {
         if (stream) stream.acceptTerminal(terminal);
         else earlyTerminal = terminal;
       },
-      (pageId, document, why) => {
-        if (stream) stream.acceptPictureStopped(pageId, document, why);
-        else if (document === undefined) [earlyFrame, earlyStopped] = [undefined, { pageId, why }];
+      (pageId, document) => {
+        if (stream) stream.acceptPictureStopped(pageId, document);
+        else if (document === undefined) [earlyFrame, earlyStopped] = [undefined, pageId];
         else [earlyFrame, earlyStopped, earlyDocument] = [undefined, undefined, { pageId, document }];
       },
     );
@@ -171,7 +171,7 @@ export class BrowserViewerStream {
       stream.acceptPictureStopped(earlyDocument.pageId, earlyDocument.document);
     if (earlyTerminal) stream.acceptTerminal(earlyTerminal);
     else if (earlyFrame) stream.acceptFrame(earlyFrame);
-    else if (earlyStopped !== undefined) stream.acceptPictureStopped(earlyStopped.pageId, undefined, earlyStopped.why);
+    else if (earlyStopped !== undefined) stream.acceptPictureStopped(earlyStopped);
     return stream;
   }
 
@@ -326,7 +326,7 @@ export class BrowserViewerStream {
    * holds is forgotten, because the picture that ends this may be the very same one (a page that did not change) and must be sent.
    * With a number the page holds another document: that is said before anything of it, also when its picture comes at once.
    */
-  private acceptPictureStopped(pageId: string, document?: number, why?: string): void {
+  private acceptPictureStopped(pageId: string, document?: number): void {
     if (this.closed) return;
     this.pendingFrame = undefined;
     this.pendingStamp = undefined;
@@ -335,7 +335,6 @@ export class BrowserViewerStream {
     const said: BrowserStreamPictureStopped = {
       pictureStopped: pageId,
       ...(document === undefined ? {} : { document }),
-      ...(why === undefined ? {} : { why }),
     };
     this.pendingNotice = document === undefined ? JSON.stringify(said) : undefined;
     if (document !== undefined) this.pendingDocument = JSON.stringify(said);

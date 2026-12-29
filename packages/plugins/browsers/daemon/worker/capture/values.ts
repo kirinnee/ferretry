@@ -44,6 +44,11 @@ export class CaptureValues {
     this.native.delete(key);
   }
 
+  /** This field was not what it was taken for: nothing of it stays masked. */
+  forget(key: string): void {
+    if (this.native.delete(key)) this.refresh();
+  }
+
   private variants(value: string): Set<string> {
     const bases = [value, value.replace(/\r\n?/gu, '\n'), value.replace(/[\r\n]/gu, '')];
     // A card number is typed in groups and sent without them.

@@ -253,8 +253,8 @@ describe('FINDING 1: every frame leaves through one boundary, however its socket
       kernel as never,
       host as never,
       agent
-        ? { caller: 'ferret:f1', mayType: false, isPerson: false, delivery: sealedDelivery(gate) }
-        : { caller: 'admin', mayType: true, isPerson: true },
+        ? { caller: 'ferret:f1', mayType: false, delivery: sealedDelivery(gate) }
+        : { caller: 'admin', mayType: true },
     );
     const frames: unknown[] = [];
     const ended: { code: number; reason: string }[] = [];

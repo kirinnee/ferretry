@@ -335,7 +335,6 @@ function parseFrame(message: Readonly<Record<string, unknown>>): WorkerEvent {
       height: Math.max(1, Math.round(height)),
       pageId: framePageId,
       ...scaleOf(message['scale']),
-      ...(message['forPersons'] === true ? { forPersons: true } : {}),
     },
     // An unusable ack id is dropped rather than guessed at: acknowledging the wrong frame would
     // release a window the browser is still holding.

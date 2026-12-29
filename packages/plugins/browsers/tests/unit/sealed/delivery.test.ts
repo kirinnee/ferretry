@@ -108,7 +108,6 @@ describe('R1: the viewer socket’s frame is checked again where it is sent', ()
     const viewer = heldViewerHost(kernel as never, host as never, {
       caller: 'ferret:f1',
       mayType: false,
-      isPerson: false,
       delivery: sealedDelivery(gate),
     });
     const frames: unknown[] = [];

@@ -461,12 +461,7 @@ export function buildBrowsers(
       who.agent && who.ferret !== undefined
         ? allOf([sealedDelivery(gate), scopeDelivery(viewerScope, who.ferret)])
         : undefined;
-    const viewerHost = heldViewerHost(kernel, pages, {
-      caller: who.caller,
-      mayType: who.mayType,
-      isPerson: !who.agent,
-      delivery,
-    });
+    const viewerHost = heldViewerHost(kernel, pages, { caller: who.caller, mayType: who.mayType, delivery });
     return {
       open: async () => {
         viewer = await BrowserViewerStream.connect(

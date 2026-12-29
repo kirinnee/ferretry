@@ -29,7 +29,6 @@ function tab() {
   let marks = 0;
   const send = async (method: string): Promise<unknown> => {
     if (method === 'Target.getTargetInfo') return LONE_TARGET;
-    if (method === 'DOM.performSearch') return { searchId: 's', resultCount: 0 };
     if (method === 'DOM.getBoxModel') return { model: { border: [1, 2, 11, 2, 11, 7, 1, 7] } };
     if (method === 'Page.getFrameTree') {
       trees += 1;
@@ -88,9 +87,6 @@ function tab() {
     },
     comesDuringTheLook: () => {
       isNew = true;
-    },
-    show: (next: Shown) => {
-      shown = next;
     },
     scan: (next: Shown) => {
       shown = next;
@@ -245,6 +241,24 @@ describe('a field that does not say what it is for', () => {
     expect(await t.hides({ ...BOX, value: '4155550132' })).toEqual([]);
   });
 
+  it('is one before its last figure once a person types figures, and not in a page that came with it', async () => {
+    const t = tab();
+    const begun = { ...BOX, value: '4111 1111 1111 111' };
+    expect(await t.hides(begun)).toEqual([]);
+    t.fields.figuresTyped();
+    expect(await t.hides(begun)).toEqual([NUMBER]);
+    expect(t.values.text('4111 1111 1111 111')).toBe('[redacted]');
+  });
+
+  it('is let go when it shows the number no more, and never kept from the live view', async () => {
+    const t = tab();
+    await t.scan({ document: 'A', type: 'text', autocomplete: 'cc-number', value: CARD });
+    const words = await t.scan({ document: 'B', type: 'text', value: `paid with ${CARD}` });
+    expect([words.hides, words.person.hides]).toEqual([[NUMBER], []]);
+    expect((await t.scan({ document: 'B', type: 'text', value: 'thank you' })).hides).toEqual([]);
+    expect(t.fields.hasKnownNodes()).toBe(false);
+  });
+
   it('shows an order number and a phone number, also in a page a person types figures into', async () => {
     const t = tab();
     t.fields.figuresTyped();
@@ -257,7 +271,6 @@ describe('a field that does not say what it is for', () => {
       expect(await t.hides({ ...BOX, name, value })).toEqual([]);
       expect(t.values.text(value)).toBe(value);
     }
-    expect(await t.fields.sensitiveNode()).toBe(false);
   });
 
   it('is a code when it is called one and a person typed figures into this document', async () => {
@@ -268,6 +281,13 @@ describe('a field that does not say what it is for', () => {
     t.fields.figuresTyped();
     const typed = await t.scan(code);
     expect([typed.hides, typed.person.hides]).toEqual([[NUMBER], []]);
+    expect(t.values.text('no 482913')).toBe('no [redacted]');
+    // Masked only while it stands there: the box may have been called a code and be none.
+    expect(await t.hides({ ...code, value: '' })).toEqual([]);
+    expect(t.values.text('no 482913')).toBe('no 482913');
+    await t.hides(code);
+    await t.hides({ ...BOX, document: 'C', value: '' });
+    expect(t.values.text('no 482913')).toBe('no 482913');
     t.fields.documentReplaced();
     expect(await t.hides({ ...code, document: 'B', value: '735120' })).toEqual([]);
   });
@@ -277,16 +297,5 @@ describe('a field that does not say what it is for', () => {
     await t.scan({ ...BOX, value: CARD });
     await t.scan({ ...BOX, type: 'password', value: CARD });
     expect((await t.scan({ ...BOX, value: 'a word' })).person.hides).toEqual([NUMBER]);
-  });
-
-  it('is looked at before the next picture once a person typed figures, again when that look failed, and not for words', async () => {
-    const t = tab();
-    t.show({ ...BOX, value: CARD });
-    expect(await t.fields.sensitiveNode()).toBe(false);
-    t.fields.figuresTyped();
-    t.changesDuringTheLook('B');
-    await expect(t.fields.sensitiveNode()).rejects.toThrow('related pages changed');
-    t.changesDuringTheLook('A');
-    expect(await t.fields.sensitiveNode()).toBe(true);
   });
 });

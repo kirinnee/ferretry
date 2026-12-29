@@ -2,9 +2,10 @@ import { describe, expect, it } from 'bun:test';
 import {
   holdsFigures,
   isCardNumber,
+  isCardNumberBegun,
   isCodeIn,
   type PageElements,
-  plainBoxOf,
+  pageLabels,
 } from '../../../daemon/worker/capture/plain-boxes.ts';
 
 describe('a number built like the number of a card', () => {
@@ -44,28 +45,65 @@ describe('a number built like the number of a card', () => {
       expect([other, isCardNumber(other)]).toEqual([other, false]);
   });
 
+  it('may be one when no more than its last two figures are missing, and is none with those of a phone number', () => {
+    for (const begun of [
+      '4111 1111 1111 111',
+      '41111111111111',
+      '3782 822463 1000',
+      '3056 9309 0259 0',
+      '62000000000000000',
+    ])
+      expect([begun, isCardNumberBegun(begun)]).toEqual([begun, true]);
+    for (const other of [
+      '4111111111111',
+      '447911123456',
+      '393471234567',
+      '4111 1111 1111 1112',
+      '11111111111111',
+      'words',
+    ])
+      expect([other, isCardNumberBegun(other)]).toEqual([other, false]);
+  });
+
   it('goes on being one while it is corrected', () => {
     expect(['4111 1111 1111 111', '4', '', 'a word'].map(holdsFigures)).toEqual([true, true, false, false]);
   });
 });
 
 describe('figures in a box that is called a code', () => {
+  const none = () => '';
+
   it('are a code by the name, the id or the label of the box', () => {
-    for (const box of [
-      { name: 'verification_code' },
-      { id: 'otp' },
-      { label: 'Security code' },
-      { name: 'card[cvc]' },
-      { id: 'CVV2' },
-    ])
-      expect([box, isCodeIn('482 913', () => box)]).toEqual([box, true]);
+    for (const word of ['verification_code', 'otp', 'Security code', 'card[cvc]', 'CVV2', 'order verification code']) {
+      expect([word, isCodeIn('482 913', [undefined, word], none)]).toEqual([word, true]);
+      expect([word, isCodeIn('482913', [undefined, undefined], () => word)]).toEqual([word, true]);
+    }
   });
 
-  it('are none in another box, and no words, a longer or a shorter number are', () => {
-    for (const box of [{}, { name: 'order_number' }, { label: 'Phone' }, { label: 'ZIP code' }, { name: 'promo-code' }])
-      expect([box, isCodeIn('482913', () => box)]).toEqual([box, false]);
+  it('are none in another box, in one for a public code, and no words, a longer or a shorter number are', () => {
+    for (const word of [
+      'order_number',
+      'Phone',
+      'ZIP code',
+      'promo-code',
+      'productCode',
+      'Barcode',
+      'order code',
+      'discount_code',
+      'Voucher code',
+      'code postal',
+    ])
+      expect([word, isCodeIn('482913', [word], () => word)]).toEqual([word, false]);
     for (const value of ['', '12', '4155550132', 'function', 'A-482913'])
-      expect([value, isCodeIn(value, () => ({ name: 'code' }))]).toEqual([value, false]);
+      expect([value, isCodeIn(value, ['code'], none)]).toEqual([value, false]);
+  });
+
+  it('are looked for in the label only when the name and the id do not say it', () => {
+    const unasked = () => {
+      throw new Error('the label was asked for');
+    };
+    expect(isCodeIn('482913', ['otp'], unasked)).toBe(true);
+    expect(isCodeIn('48', ['n'], unasked)).toBe(false);
   });
 });
 
@@ -81,8 +119,14 @@ describe('what a page calls a box', () => {
     }) satisfies PageElements;
 
   it('is its own words and those of its labels, and of no other', () => {
-    const around = page(['FORM', -1], ['LABEL', 0], ['#text', 1, {}, 'Your code'], ['INPUT', 1, { name: 'n' }]);
-    expect(plainBoxOf(around, 3)).toEqual({ name: 'n', id: undefined, label: 'Your code' });
+    const around = page(
+      ['FORM', -1],
+      ['LABEL', 0],
+      ['#text', 1, {}, 'Your code'],
+      ['SPAN', 1],
+      ['INPUT', 3, { name: 'n' }],
+    );
+    expect(pageLabels(around)(4)).toBe('Your code');
     const named = page(
       ['BODY', -1],
       ['label', 0, { for: 'a' }],
@@ -92,7 +136,30 @@ describe('what a page calls a box', () => {
       ['P', 0, { id: 'hint' }],
       ['#text', 5, {}, 'Hint'],
       ['INPUT', 0, { id: 'a', 'aria-labelledby': 'x hint', 'aria-label': 'Aria', placeholder: '000', title: 'T' }],
+      ['INPUT', 0],
     );
-    expect(plainBoxOf(named, 7)).toEqual({ name: undefined, id: 'a', label: 'Aria 000 T First Hint' });
+    const label = pageLabels(named);
+    expect([label(7), label(8)]).toEqual(['Aria 000 T First Hint', '']);
+  });
+
+  it('is gathered in one walk, however many boxes there are and however deep the page is', () => {
+    const rows = Array.from({ length: 300 }, (_, row) => row * 3 + 1);
+    const table = page(
+      ['LABEL', -1],
+      ...rows.flatMap(at => [
+        ['LABEL', at - 1, {}] as [string, number, Record<string, string>],
+        ['#text', at, {}, 'Amount ' + String(at)] as [string, number, Record<string, string>, string],
+        ['INPUT', at, {}] as [string, number, Record<string, string>],
+      ]),
+    );
+    let asked = 0;
+    const attributes = (at: number) => {
+      asked += 1;
+      return table.attributes(at);
+    };
+    const label = pageLabels({ ...table, attributes });
+    for (const row of rows) expect(label(row + 2)).toContain('Amount ' + String(row));
+    // Twice for the walk, once for each box that asked.
+    expect(asked).toBe(2 * table.count + rows.length);
   });
 });

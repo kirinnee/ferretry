@@ -127,8 +127,6 @@ export const BrowserScreencastFrameSchema = z.object({
   pageId: z.string().min(1).max(BROWSER_MAX_PAGE_ID_LENGTH),
   /** The scale the pixels were drawn at (absent = 1): `width` and `height` stay in CSS pixels. */
   scale: BrowserScaleSchema.optional(),
-  /** It shows what stands in a card field: a person may see it, a ferret not. */
-  forPersons: z.boolean().optional(),
 });
 export type BrowserScreencastFrame = z.infer<typeof BrowserScreencastFrameSchema>;
 
@@ -507,8 +505,6 @@ export const BrowserStreamPictureStoppedSchema = z
   .object({
     pictureStopped: z.string().min(1).max(BROWSER_MAX_PAGE_ID_LENGTH),
     document: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
-    /** Said to a ferret alone: why its view stands still, in one sentence. The next picture comes by itself. */
-    why: z.string().min(1).max(200).optional(),
   })
   .strict();
 export type BrowserStreamPictureStopped = z.infer<typeof BrowserStreamPictureStoppedSchema>;

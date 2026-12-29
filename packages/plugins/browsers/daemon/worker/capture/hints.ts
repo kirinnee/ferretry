@@ -1,7 +1,7 @@
 /**
  * WHICH FIELDS ARE HIDDEN, by what the page itself says they are for. A `secret` (a password, a one-time code) is painted over for everybody, and ends
- * the export of files for the whole browser. A `card` field is hidden from ferrets alone and only while it is filled, as a person pays by hand and has to
- * see what they type, and a receipt has to come. Its `date` is not looked for in other text: a calendar is full of them.
+ * the export of files for the whole browser. A `card` field is hidden in what a ferret gets, and only while it is filled: the live view, which persons alone
+ * watch, is not touched by it, and a receipt has to come. Its `date` is not looked for in other text: a calendar is full of them.
  */
 type HiddenKind = 'secret' | 'card' | 'date';
 
@@ -19,8 +19,5 @@ export function hiddenKind(
   return hints.some(hint => DATE.includes(hint)) ? 'date' : undefined;
 }
 
-/** The same fields as a search finds them. */
-export const HIDDEN_FIELDS = [
-  '[type="password" i]',
-  ...[...SECRET, ...CARD, ...DATE].map(hint => `[autocomplete~="${hint}" i]`),
-].join(', ');
+/** The secret ones, as a search finds them. */
+export const SECRET_FIELDS = ['[type="password" i]', ...SECRET.map(hint => `[autocomplete~="${hint}" i]`)].join(', ');

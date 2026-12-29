@@ -24,6 +24,9 @@ const CARDS: readonly (readonly [from: string, to: string, shortest: number, lon
   ['6304', '6304', 13, 19],
   ['6759', '6763', 13, 19],
 ];
+/** A number that lacks more figures than this is as short as a phone number with its country's figures. */
+const MISSING = 2;
+const SHORTEST_PART = 13;
 
 /** The last figure is reckoned from the others (ISO/IEC 7812-1), so nine of ten other numbers of this length are none. */
 function hasCheckFigure(digits: string): boolean {
@@ -37,49 +40,52 @@ function hasCheckFigure(digits: string): boolean {
 const onlyFigures = (value: string): string | undefined =>
   /^\s*\d[\d\s.-]*$/u.test(value) ? value.replace(/\D/gu, '') : undefined;
 
-/** Whether this whole value is built like a card's number. An order number or a phone number is not, and neither is one whose last figure is not typed yet. */
+const lengthsOf = (digits: string) =>
+  CARDS.filter(([from, to]) => {
+    const first = digits.slice(0, from.length);
+    return first >= from && first <= to;
+  });
+
+/** Whether this whole value is built like a card's number. An order number or a phone number is not. */
 export function isCardNumber(value: string): boolean {
   const digits = onlyFigures(value);
-  if (digits === undefined) return false;
-  const isKnown = CARDS.some(([from, to, shortest, longest]) => {
-    const first = digits.slice(0, from.length);
-    return first >= from && first <= to && digits.length >= shortest && digits.length <= longest;
-  });
-  return isKnown && hasCheckFigure(digits);
+  if (digits === undefined || !hasCheckFigure(digits)) return false;
+  return lengthsOf(digits).some(([, , shortest, longest]) => digits.length >= shortest && digits.length <= longest);
 }
 
-/** What the site calls a field. */
-export interface PlainBox {
-  readonly name?: string | undefined;
-  readonly id?: string | undefined;
-  readonly label?: string | undefined;
+/** Whether it may be one a person is still typing: the last figure can be reckoned from the others, so it is not waited for. */
+export function isCardNumberBegun(value: string): boolean {
+  const digits = onlyFigures(value);
+  if (digits === undefined) return false;
+  return lengthsOf(digits).some(([, , shortest, longest]) =>
+    digits.length < shortest
+      ? digits.length >= Math.max(SHORTEST_PART, shortest - MISSING)
+      : digits.length > shortest && digits.length < longest,
+  );
 }
 
 const CARD_CODE = /(?:^|[^a-z])(?:cvc|cvv|cvn|csc)2?(?:$|[^a-z])/iu;
+/** Codes that are nobody's secret, beside those the Vault knows of already (postal, area, promotion and invitation codes). */
+const PUBLIC_CODE =
+  /(?:product|item|article|part|stock|style|model|order|discount|voucher|bar|qr|error|status|hs|tariff|tax|cost|colou?r|dial(?:l?ing)?|calling|class|course|project|department|branch|store|airport|language|source|reason)[_\-\s]?code|code[_\-\s]?postal/giu;
+
+const saysSecretCode = (word: string): boolean =>
+  CARD_CODE.test(word) || saysCode({ tag: 'input', name: word.replace(PUBLIC_CODE, ' ') });
 
 /**
- * Whether these are the figures of a code, in a box that is CALLED a code. Only figures count: a box for a product's code takes words too, and
- * those are nobody's secret.
+ * Whether these are the figures of a code, in a box that is CALLED a code by its name, its id or its label. Only figures count: a box for a
+ * product's code takes words too, and those are nobody's secret.
  */
-export function isCodeIn(value: string, box: () => PlainBox): boolean {
+export function isCodeIn(value: string, own: readonly (string | undefined)[], label: () => string): boolean {
   const digits = onlyFigures(value);
   if (digits === undefined || digits.length < 3 || digits.length > 8) return false;
-  const { name, id, label } = box();
-  return (
-    [name, id, label].some(word => word !== undefined && CARD_CODE.test(word)) ||
-    saysCode({
-      tag: 'input',
-      ...(name === undefined ? {} : { name }),
-      ...(id === undefined ? {} : { id }),
-      ...(label === undefined ? {} : { label }),
-    })
-  );
+  return own.some(word => word !== undefined && saysSecretCode(word)) || saysSecretCode(label());
 }
 
 /** A field found by its value stays one while it holds figures: a number being corrected is still one. Emptied, it begins anew. */
 export const holdsFigures = (value: string): boolean => onlyFigures(value) !== undefined;
 
-/** The elements of one document, each by its place in the list of all. */
+/** The elements of one document in their order, each by its place: whatever an element stands in comes before it. */
 export interface PageElements {
   readonly count: number;
   parent(at: number): number | undefined;
@@ -88,26 +94,49 @@ export interface PageElements {
   attributes(at: number): ReadonlyMap<string, string>;
 }
 
-/** The words a page puts to a box: its own, and those of the elements that say they are its label. */
-export function plainBoxOf(page: PageElements, box: number): PlainBox {
-  const own = page.attributes(box);
-  const id = own.get('id');
-  const isIn = (at: number, above: number): boolean => {
-    for (let each: number | undefined = at; each !== undefined && each >= 0; each = page.parent(each))
-      if (each === above) return true;
-    return false;
+const idsIn = (attributes: ReadonlyMap<string, string>): readonly string[] =>
+  (attributes.get('aria-labelledby') ?? '').split(/\s+/u).filter(Boolean);
+
+/** Labels that stand in one another are followed this far. */
+const MAX_NESTED = 4;
+
+/** The labels of one document, gathered in one walk however many boxes ask for theirs. */
+export function pageLabels(page: PageElements): (box: number) => string {
+  const named = new Set<string>();
+  for (let at = 0; at < page.count; at += 1) for (const id of idsIn(page.attributes(at))) named.add(id);
+  /** The elements that are a label to some box, each with the one it stands in, and what they say. */
+  const words = new Map<number, string[]>();
+  const outer = new Map<number, number>();
+  const byFor = new Map<string, number>();
+  const byId = new Map<string, number>();
+  /** The nearest such element each element stands in, or is. */
+  const nearest: (number | undefined)[] = [];
+  const around = (from: number | undefined): readonly number[] => {
+    const all: number[] = [];
+    for (let at = from; at !== undefined && all.length < MAX_NESTED; at = outer.get(at)) all.push(at);
+    return all;
   };
-  const labels = (own.get('aria-labelledby') ?? '').split(/\s+/u).filter(Boolean);
-  const isLabel = (at: number): boolean => {
+  for (let at = 0; at < page.count; at += 1) {
+    const parent = page.parent(at);
+    const above = parent === undefined || parent < 0 || parent >= at ? undefined : nearest[parent];
     const attributes = page.attributes(at);
-    if (labels.includes(attributes.get('id') ?? '')) return true;
-    return (
-      page.tag(at).toUpperCase() === 'LABEL' && ((id !== undefined && attributes.get('for') === id) || isIn(box, at))
-    );
+    const id = attributes.get('id');
+    const isLabel = page.tag(at).toUpperCase() === 'LABEL';
+    if (isLabel || (id !== undefined && named.has(id))) {
+      words.set(at, []);
+      if (above !== undefined) outer.set(at, above);
+      const target = isLabel ? attributes.get('for') : undefined;
+      if (target !== undefined) byFor.set(target, at);
+      if (id !== undefined) byId.set(id, at);
+      nearest.push(at);
+    } else nearest.push(above);
+    const text = page.text(at).trim();
+    if (text !== '') for (const label of around(nearest[at])) words.get(label)?.push(text);
+  }
+  return box => {
+    const own = page.attributes(box);
+    const labels = [byFor.get(own.get('id') ?? ''), ...around(nearest[box]), ...idsIn(own).map(id => byId.get(id))];
+    const said = labels.flatMap(label => (label === undefined ? [] : (words.get(label) ?? [])));
+    return [own.get('aria-label'), own.get('placeholder'), own.get('title'), ...said].filter(Boolean).join(' ');
   };
-  const all = Array.from({ length: page.count }, (_, at) => at);
-  const above = all.filter(isLabel);
-  const words = all.filter(at => page.text(at) !== '' && above.some(label => isIn(at, label))).map(at => page.text(at));
-  const label = [own.get('aria-label'), own.get('placeholder'), own.get('title'), ...words].filter(Boolean).join(' ');
-  return { name: own.get('name'), id, label };
 }

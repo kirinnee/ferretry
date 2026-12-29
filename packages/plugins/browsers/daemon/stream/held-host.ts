@@ -8,9 +8,6 @@ import {
   ViewerInputRefused,
 } from './viewer-contracts.ts';
 
-/** What a ferret is told once when its view stands still for a card field. */
-const CARD_WAITS = 'The live picture waits while a card field on this page is filled.';
-
 /**
  * Who is watching, as far as the host needs to know.
  *
@@ -26,8 +23,6 @@ export interface HeldViewer {
   /** Whose stream this is, as the daemon authenticated it: the only caller that may name the display this stream opens. */
   readonly caller: string;
   readonly mayType: boolean;
-  /** A ferret's viewer gets no picture that is for persons alone: its view stands still, and it is told why, until the next one that is not. */
-  readonly isPerson: boolean;
   readonly delivery?: ViewerDeliveryGuard | undefined;
 }
 
@@ -51,7 +46,7 @@ export function heldViewerHost(
   host: BrowserSubsystem,
   viewer: HeldViewer,
 ): BrowserViewerHost {
-  const { caller, mayType, isPerson, delivery } = viewer;
+  const { caller, mayType, delivery } = viewer;
   return {
     attachViewer: async (sessionId, onFrame, onTerminal, onPictureStopped) => {
       /** Ends the stream with the guard's sentence, once. */
@@ -68,8 +63,6 @@ export function heldViewerHost(
       /** The frames in the order they came, and the newest that was shown: one whose act answers late never comes after a newer one. */
       let arrived = 0;
       let shown = 0;
-      /** The page a ferret was told of why its view of it stands still, while nothing newer was shown or said. */
-      let waitsOn: string | undefined;
       let attachment: Awaited<ReturnType<BrowserViewerHost['attachViewer']>>;
       try {
         attachment = await host.attachViewer(
@@ -80,24 +73,13 @@ export function heldViewerHost(
             const show = (): void => {
               if (words !== cameAfter || place < shown) return;
               shown = place;
-              waitsOn = undefined;
               onFrame(frame);
-            };
-            const withheld = frame.forPersons === true && !isPerson;
-            /** Told once. A picture still on its way is older than this word, so it goes. */
-            const wait = (): void => {
-              if (words !== cameAfter || place < shown || waitsOn === frame.pageId) return;
-              shown = place;
-              words += 1;
-              waitsOn = frame.pageId;
-              onPictureStopped?.(frame.pageId, undefined, CARD_WAITS);
             };
             const act = async (): Promise<boolean> =>
               (await kernel.act(pageTarget(frame.pageId), 'stream', async () => ({ kind: 'content' as const }))).ok;
             // A PERSON's viewer is still held where a picture is (a value just typed shows), but a lock that only closes the tab to the
             // FERRET (a sign-in run holds it) must not blind its owner: the act runner stamps what a browser callback asks as the ferret's.
             if (delivery === undefined) {
-              if (withheld) return wait();
               void kernel
                 .act(pageTarget(frame.pageId), 'stream', async () => ({ kind: 'content' as const }))
                 .then(answer => {
@@ -112,7 +94,6 @@ export function heldViewerHost(
               if (ended) return;
               if (delivery.admit !== undefined && !(await delivery.admit(frame.pageId))) return end(delivery.refusal);
               if (!delivery.mayDeliver(since)) return end(delivery.refusal);
-              if (withheld) return ended ? undefined : wait();
               if (!(await act()) || ended) return;
               // The act was awaited: a takeover or a seal may have begun meanwhile. Asked again where the frame leaves.
               if (!delivery.mayDeliver(since)) end(delivery.refusal);
@@ -125,7 +106,6 @@ export function heldViewerHost(
           (pageId, document) => {
             if (ended) return;
             words += 1;
-            waitsOn = undefined;
             onPictureStopped?.(pageId, document);
           },
         );

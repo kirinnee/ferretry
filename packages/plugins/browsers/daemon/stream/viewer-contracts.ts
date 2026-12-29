@@ -43,7 +43,7 @@ export interface BrowserViewerHost {
     onFrame: (frame: BrowserScreencastFrame) => void,
     onTerminal: (signal: ViewerTerminalSignal) => void,
     /** `document`: the page holds another document now, the one with this number (or the screen has just come to it); absent, its picture stopped. */
-    onPictureStopped?: (pageId: string, document?: number, why?: string) => void,
+    onPictureStopped?: (pageId: string, document?: number) => void,
   ): Promise<ViewerAttachment>;
   /**
    * Input for the display `viewerId` (the attachment's own): it lands on the page that display is showing. `page` is the page

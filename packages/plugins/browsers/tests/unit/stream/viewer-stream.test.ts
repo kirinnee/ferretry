@@ -99,7 +99,7 @@ class FakeHost implements BrowserViewerHost {
   failNextDispatch = false;
   onFrame?: (frame: BrowserScreencastFrame) => void;
   onTerminal?: (signal: ViewerTerminalSignal) => void;
-  onPictureStopped?: (pageId: string, document?: number, why?: string) => void;
+  onPictureStopped?: (pageId: string, document?: number) => void;
   /** Set by a row that wants to hear the pace the cast should keep. */
   pictureMode?: (sessionId: string, viewerId: string, castMs: number, crisp: boolean) => void;
   /** Emitted during the attach round trip, before the stream object exists. */
@@ -108,7 +108,6 @@ class FakeHost implements BrowserViewerHost {
     readonly terminal?: ViewerTerminalSignal;
     readonly stopped?: string;
     readonly document?: number;
-    readonly why?: string;
   };
   /** The viewer id this host minted on attach, and the one each input was dispatched for. */
   readonly minted = 'minted-viewer-1';
@@ -124,14 +123,14 @@ class FakeHost implements BrowserViewerHost {
     _sessionId: string,
     onFrame: (frame: BrowserScreencastFrame) => void,
     onTerminal: (signal: ViewerTerminalSignal) => void,
-    onPictureStopped?: (pageId: string, document?: number, why?: string) => void,
+    onPictureStopped?: (pageId: string, document?: number) => void,
   ): Promise<ViewerAttachment> {
     this.onPictureStopped = onPictureStopped;
     this.onFrame = onFrame;
     this.onTerminal = onTerminal;
     if (this.early?.document !== undefined) onPictureStopped?.('page-1', this.early.document);
     if (this.early?.frame) onFrame(this.early.frame);
-    if (this.early?.stopped !== undefined) onPictureStopped?.(this.early.stopped, undefined, this.early.why);
+    if (this.early?.stopped !== undefined) onPictureStopped?.(this.early.stopped);
     if (this.early?.terminal) onTerminal(this.early.terminal);
     return Promise.resolve({
       viewerId: this.minted,
@@ -442,17 +441,6 @@ describe('browser viewer stream — downstream frames', () => {
 
     // Assert
     should(downstream.sent).have.length(1);
-  });
-
-  it('should say why a picture waits, also when that was known before the stream was open', async () => {
-    const { host, downstream } = await connect();
-    host.onPictureStopped?.('page-1', undefined, 'a reason');
-    const said = '{"pictureStopped":"page-1","why":"a reason"}';
-    should(downstream.texts.at(-1)?.text).equal(said);
-    const early = new FakeHost();
-    early.early = { stopped: 'page-1', why: 'a reason' };
-    const second = await connect({ host: early });
-    should(second.downstream.texts.map(each => each.text)).deepEqual([said]);
   });
 
   it('should say that the picture stopped, and send the picture that ends it although it is the one shown before', async () => {

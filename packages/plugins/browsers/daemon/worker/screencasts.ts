@@ -179,7 +179,6 @@ export class Screencasts {
           width: Math.max(1, Math.round(width)),
           height: Math.max(1, Math.round(height)),
           ...(sharp && current.scale !== undefined ? { scale: current.scale } : {}),
-          ...(capture.isForPersons(page, pixels) ? { forPersons: true } : {}),
         });
         this.rearm.settled(id);
         this.ports.documents.seen(id);
