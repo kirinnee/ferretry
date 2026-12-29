@@ -850,6 +850,11 @@ describe('<DictationControl> where no engine fits this device', () => {
     await alt('keydown');
     await alt('keyup');
     expect([machine.opened(), reached()]).toEqual([0, 0]);
+    // The key began nothing, so after a no its next press asks again instead of ending a take that never was.
+    await interact(() => button('Not now').click());
+    await alt('keydown');
+    await alt('keyup');
+    expect(button('Dictate on Studio')).toBeDefined();
     await interact(() => button('Dictate on Studio').click());
     await listens(1);
     expect(store.get().dictateOnComputers).toEqual(['d-studio']);

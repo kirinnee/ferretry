@@ -319,9 +319,11 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
   const computer = machine?.daemon;
   const mustAsk =
     dictation.dictatingOn !== null && (computer === undefined || !settings.dictateOnComputers.includes(computer));
-  const beginRecording = useCallback(() => {
+  /** False when it only asked: no take was begun. */
+  const beginRecording = useCallback((): boolean => {
     if (mustAsk) setAsking(true);
     else startTake();
+    return !mustAsk;
   }, [mustAsk, startTake]);
 
   const agree = useCallback(() => {
@@ -356,13 +358,15 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
     () => (listening ? holdTake({ owner, stop: () => stopTake.current() }) : undefined),
     [listening, owner],
   );
-  /** False when the press only ended the take of another box, so nothing was begun here. */
+  /**
+   * False when nothing was begun here: the press only ended the take of another box, or only put the question. A push-to-talk key must
+   * know it, or it would take the yes that follows for its own take and end it.
+   */
   const openAndRecord = useCallback((): boolean => {
     if (effectiveDisabled) return true;
     if (stopOtherTake(owner)) return false;
     setOpen(true);
-    if (dictationTriggerStartsFresh({ phase, hasError, wasCapturing })) beginRecording();
-    return true;
+    return dictationTriggerStartsFresh({ phase, hasError, wasCapturing }) ? beginRecording() : true;
   }, [beginRecording, effectiveDisabled, hasError, owner, phase, wasCapturing]);
 
   const dismissPanel = useCallback(() => {
