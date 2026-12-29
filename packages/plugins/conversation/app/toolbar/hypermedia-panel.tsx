@@ -10,7 +10,7 @@
  * The state is what the daemon says the ferret is told now (its own switch, else the mode default: on for interactive,
  * off for auto).
  * Once the daemon answered a switch, that answer is what the toggle shows, so it never flips back under the reader. An answer that got lost is
- * looked up again, and what is true is said (`pressMode`).
+ * looked up again, and what is true is said (`pressMode`). A first reading that failed says so and can be asked for again.
  */
 
 import { controlState, daemonOfClient, useViewPlace } from '@ferretry/app';
@@ -66,19 +66,25 @@ function HypermediaSwitch({
   const held = useRef(false);
   const [on, setOn] = useState<boolean | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
+  /** Reads the switch; what it returns lets the answer go (the panel is gone, or for another ferret). */
+  const look = useCallback(() => {
     let live = true;
+    setFailed(false);
     readFerretHypermedia(client, ferretId).then(
       value => {
         if (live) setOn(current => current ?? value);
       },
-      () => undefined,
+      () => {
+        if (live) setFailed(true);
+      },
     );
     return () => {
       live = false;
     };
   }, [client, ferretId]);
+  useEffect(look, [look]);
 
   /** Switches it, and says in the page's line what is true after it. */
   const tap = useCallback(
@@ -122,8 +128,15 @@ function HypermediaSwitch({
         type="button"
       >
         <span>Hypermedia</span>
-        <span className="text-muted">{on === undefined ? '…' : on ? 'On' : 'Off'}</span>
+        <span className="text-muted">
+          {on === undefined ? (failed ? 'Could not read it' : '…') : on ? 'On' : 'Off'}
+        </span>
       </Button>
+      {on === undefined && failed ? (
+        <Button size="sm" data-hypermedia-again="" onClick={() => void look()}>
+          Try again
+        </Button>
+      ) : null}
     </div>
   );
 }

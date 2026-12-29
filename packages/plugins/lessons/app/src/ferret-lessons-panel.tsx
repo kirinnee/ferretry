@@ -3,7 +3,8 @@
  *
  * The switch only decides whether the ferret is INSTRUCTED to file lessons. Switching a running ferret
  * re-instructs it with a queued message that costs it one turn; the daemon's own note says so, on
- * the page's own line (`pageLines`). An answer that got lost is looked up again, and what is true is said (`pressMode`). The scan opens the same dialog as the Lessons screen,
+ * the page's own line (`pageLines`). An answer that got lost is looked up again, and what is true is said (`pressMode`).
+ * A first reading that failed says so and can be asked for again. The scan opens the same dialog as the Lessons screen,
  * scoped to this ferret — estimate first, and nothing runs until Start.
  */
 
@@ -66,8 +67,19 @@ export function FerretLessonsPanel({
         />
         <GraduationCap size={15} aria-hidden="true" />
         Passive lessons
-        <span className="text-meta text-muted">{known ? (on ? 'On' : 'Off') : ''}</span>
+        <span className="text-meta text-muted">
+          {known ? (on ? 'On' : 'Off') : lessons.unavailable ? 'Could not read it' : ''}
+        </span>
       </label>
+      {lessons.unavailable ? (
+        <Button
+          className="min-h-[44px] self-start"
+          data-lessons-again=""
+          onClick={() => void lessons.look(ferretId).catch(() => undefined)}
+        >
+          Try again
+        </Button>
+      ) : null}
       <Button
         className="min-h-[44px] items-center gap-1.5"
         onClick={() => setScanScope({ kind: 'ferrets', ferretIds: [ferretId] })}

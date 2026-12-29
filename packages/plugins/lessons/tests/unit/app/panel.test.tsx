@@ -152,12 +152,21 @@ describe('Lessons in a ferret’s toolbar', () => {
     expect(root.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it('keeps the switch disabled, never off, for a daemon that cannot answer', async () => {
+  it('keeps the switch disabled, never off, for a daemon that cannot answer, says so, and looks again when asked', async () => {
     const daemon = fakeLessonsDaemon();
     daemon.once('GET /v1/lessons/ferrets', { refuse: { status: 404, code: 'not_found', message: 'no such route' } });
     mounted = await mount(panel(daemon));
-    await waitFor(() => daemon.calls.some(call => call.route === 'GET /v1/lessons/ferrets'), 'the read');
-    expect(passiveSwitch(mounted.container).disabled).toBe(true);
-    expect(textOf(mounted.container)).not.toContain('Off');
+    const root = mounted.container;
+    const again = () => root.querySelector<HTMLButtonElement>('[data-lessons-again]');
+    await waitFor(() => again() !== null, 'the way to look again');
+    expect(passiveSwitch(root).disabled).toBe(true);
+    expect(textOf(root)).not.toContain('Off');
+    expect(textOf(root)).toContain('Could not read it');
+    daemon.once('GET /v1/lessons/ferrets', { refuse: { status: 503, code: 'busy', message: 'not now' } });
+    await click(must(again(), 'Try again'));
+    expect(passiveSwitch(root).disabled).toBe(true);
+    await click(must(again(), 'Try again'));
+    await waitFor(() => !passiveSwitch(root).disabled, 'the switch to be known');
+    expect(again()).toBeNull();
   });
 });

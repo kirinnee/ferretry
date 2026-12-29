@@ -164,16 +164,25 @@ describe('Hypermedia in the ferret toolbar', () => {
     expect(client.calls).toEqual([]);
   });
 
-  it('stays disabled while the ferret cannot be read', async () => {
+  it('stays disabled while the ferret cannot be read, says so, and looks again when asked', async () => {
+    let readable = false;
     const client = fakeClient({
       [READ_ROUTE]: () => {
+        if (readable) return { enabled: false };
         throw refusal(404, 'not_found', 'no such ferret');
       },
     });
     mounted = await mount(withClient(client, <HypermediaPanel subject="gone" />));
-    await settle(() => client.calls.length > 0, 'the read');
-    expect(switchOf(mounted.container)?.disabled).toBe(true);
-    expect(switchOf(mounted.container)?.getAttribute('data-hypermedia-switch')).toBe('unknown');
+    const root = mounted.container;
+    const again = () => root.querySelector<HTMLButtonElement>('[data-hypermedia-again]');
+    await settle(() => again() !== null, 'the way to look again');
+    expect(switchOf(root)?.disabled).toBe(true);
+    expect(switchOf(root)?.getAttribute('data-hypermedia-switch')).toBe('unknown');
+    expect(switchOf(root)?.textContent).toBe('HypermediaCould not read it');
+    readable = true;
+    await interact(() => must(again(), 'Try again').click());
+    await settle(() => switchOf(root)?.getAttribute('data-hypermedia-switch') === 'off', 'the switch to read off');
+    expect(again()).toBeNull();
   });
 
   it('reads the switch from the route that serves it, as the contract spells it, and refuses any other shape', async () => {
