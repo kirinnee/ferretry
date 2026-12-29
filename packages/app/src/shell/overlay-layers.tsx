@@ -239,6 +239,16 @@ export function useLayers(): {
   };
 }
 
+/**
+ * The button of the chat's head at this point that says it works over an open item (`data-over-item`). By its place, not by what the browser finds there:
+ * on a phone the covered head is inert, and the browser finds nothing of it.
+ */
+const buttonOverItemAt = (x: number, y: number): HTMLElement | undefined =>
+  [...document.querySelectorAll<HTMLElement>('[data-over-item]')].find(button => {
+    const { left, right, top, bottom, width } = button.getBoundingClientRect();
+    return width > 0 && x >= left && x <= right && y >= top && y <= bottom;
+  });
+
 /** The overlay: closes by going back to the held page, taking the overlay's own history steps out. */
 export function OverlayFrame({
   over,
@@ -468,9 +478,8 @@ export function OverlayFrame({
                 // Over a chat's column only: a button of the chat's head that says it works over an item (`data-over-item`: Stop, Resume, the side
                 // panel's own) takes the press, and the item stays; everywhere else the press closes, as before.
                 if (chatRect !== null) {
-                  const under = document.elementsFromPoint(event.clientX, event.clientY);
-                  const wanted = under.find(el => el instanceof HTMLElement && el.matches('[data-over-item]'));
-                  if (wanted instanceof HTMLElement) {
+                  const wanted = buttonOverItemAt(event.clientX, event.clientY);
+                  if (wanted !== undefined) {
                     wanted.click();
                     return;
                   }

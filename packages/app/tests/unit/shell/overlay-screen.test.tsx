@@ -392,7 +392,11 @@ describe('an overlay screen', () => {
   };
   const putRectBack = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
   const putMatchMediaBack = rememberOwn(window, 'matchMedia');
-  const putElementsFromPointBack = rememberOwn(document, 'elementsFromPoint');
+  /** The buttons of the chat's head, side by side. */
+  const HEAD_AT: Readonly<Record<string, number>> = { 'side-toggle': 300, stop: 400, 'head-menu': 500 };
+  const pressAt = async (scrim: HTMLElement, clientX: number): Promise<void> => {
+    await interact(() => void scrim.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX, clientY: 20 })));
+  };
   const fakeLayout = (chat: Box, row: Box = { left: 280, top: 0, width: 1000, height: 800 }, phone = false) => {
     faked.chat = chat;
     faked.row = row;
@@ -402,6 +406,8 @@ describe('an overlay screen', () => {
       if (this.classList.contains('fy-overlay') && faked.foot !== undefined)
         return asRect({ left: 0, top: 0, width: 1280, height: 800 });
       if (this.classList.contains('fy-ferret-row')) return asRect(faked.row);
+      const left = HEAD_AT[this.dataset['testid'] ?? ''];
+      if (left !== undefined) return asRect({ left, top: 10, width: 40, height: 28 });
       return asRect({ left: 0, top: 0, width: 0, height: 0 });
     };
     window.matchMedia = ((query: string) => ({
@@ -421,7 +427,6 @@ describe('an overlay screen', () => {
     boxes.here = 'item';
     putRectBack();
     putMatchMediaBack();
-    putElementsFromPointBack();
     sideExpand.set(false);
   };
   const reMeasure = async () => {
@@ -588,13 +593,11 @@ describe('an overlay screen', () => {
         pressed += 1;
       });
       const scrim = must(document.querySelector<HTMLElement>('.fy-overlay__scrim'), 'the scrim');
-      document.elementsFromPoint = () => [scrim, toggle];
-      await interact(() => scrim.click());
+      await pressAt(scrim, 310);
       await settle();
       expect(pressed, "the panel's button took the press").toBe(1);
       expect(overlay(), 'the item stays open').not.toBeNull();
-      document.elementsFromPoint = () => [scrim];
-      await interact(() => scrim.click());
+      await pressAt(scrim, 600);
       await settle();
       expect(overlay(), 'a press anywhere else on the scrim closes it').toBeNull();
     });
@@ -605,16 +608,14 @@ describe('an overlay screen', () => {
       await interact(() => must(q('open-own-item'), 'the link').click());
       await settle();
       const scrim = must(document.querySelector<HTMLElement>('.fy-overlay__scrim'), 'the scrim');
-      document.elementsFromPoint = () => [scrim, must(q('stop'), 'Stop')];
-      await interact(() => scrim.click());
+      await pressAt(scrim, 410);
       await settle();
       expect(q('stop-window'), 'the first press opened the window that asks').not.toBeNull();
       expect(overlay(), 'the item stays open').not.toBeNull();
       await interact(() => pressKey(document.body, 'Escape'));
       await settle();
       expect([q('stop-window'), overlay() === null], 'Escape shut the window alone').toEqual([null, false]);
-      document.elementsFromPoint = () => [scrim, must(q('head-menu'), 'the menu')];
-      await interact(() => scrim.click());
+      await pressAt(scrim, 510);
       await settle();
       expect(overlay(), 'a button without the mark lies under the sheet').toBeNull();
     });
