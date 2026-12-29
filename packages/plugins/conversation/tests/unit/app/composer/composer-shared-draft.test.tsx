@@ -106,7 +106,7 @@ describe('the composer, sharing its draft', () => {
     element.selectionEnd = 5;
 
     // Act — the phone types "oh " at the start, and says it is typing.
-    stream.push({ kind: 'presence', peer: 'p', device: 'Kirin’s iPhone', typing: true });
+    stream.push({ kind: 'presence', peer: 'p', device: 'Tal’s iPhone', typing: true });
     stream.push({
       kind: 'edit',
       applied: { generation: 'g', epoch: 0, rev: 2, text: ['oh ', 11], add: [], remove: [] },
@@ -121,7 +121,7 @@ describe('the composer, sharing its draft', () => {
     const hint = byData(view, 'data-composer-presence');
     expect(hint).toHaveLength(1);
     expect(((hint[0]?.props.children ?? []) as unknown[]).filter(child => typeof child === 'string')).toEqual([
-      'also typing on Kirin’s iPhone',
+      'also typing on Tal’s iPhone',
     ]);
     // Where it stands: in the empty middle of the status row when the box has one (it takes no height and covers nothing), in its own row only when it has none.
     const hasStatus = byData(view, 'data-composer-status').length > 0;
