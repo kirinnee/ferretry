@@ -159,6 +159,32 @@ describe('a held edit asks the owner', () => {
     await settle();
     expect(asks.ended).toEqual([{ ref: 'A1', reason: 'resolved' }]);
   });
+
+  test('the words are of the text that is held: saved again before the yes, it has new words, and a yes to the old words opens nothing', async () => {
+    const { host } = await boot(ownerJudge());
+    const held = async () =>
+      (
+        json(await host.dispatch(request('GET', '/v1/config/status'))).pending as { etag: string; changes: string[] }[]
+      )[0];
+    const old = await putHeld(host);
+    expect(await held()).toMatchObject({ etag: old, changes: ['turns work on (Board, Agenda and Topics start)'] });
+    const again = json(
+      await host.dispatch(
+        request('PUT', '/v1/config/file', {
+          body: JSON.stringify({ path: 'plugins.yaml', text: 'work: on\nplugins:\n  agenda: off\n', etag: old }),
+        }),
+      ),
+    );
+    expect(again).toMatchObject({ outcome: 'pending' });
+    const now = { etag: again.etag as string, changes: ['turns work on (Board and Topics start)'] };
+    expect(await held()).toMatchObject(now);
+    await post(host, '/v1/config/confirm', { path: 'plugins.yaml', etag: old });
+    expect(await held()).toMatchObject(now);
+    expect(json(await post(host, '/v1/config/confirm', { path: 'plugins.yaml', etag: now.etag }))).toMatchObject({
+      confirmed: true,
+    });
+    expect(await held()).toBeUndefined();
+  });
 });
 
 describe('POST /v1/config/discard over the booted host', () => {

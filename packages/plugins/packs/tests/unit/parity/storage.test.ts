@@ -34,6 +34,18 @@ describe('the packs configuration and state files', () => {
     expect(PACKS_CONFIG.shape === 'file' ? PACKS_CONFIG.file : undefined).toBe('packs.yaml');
     expect(manifest.data.config).toEqual([PACKS_CONFIG]);
     expect(PACKS_CONFIG.loosens({ enabled: false }, { enabled: true })).toContain('Pack mode is switched on');
+    // Each limit that goes up says what it limits, from what and to what.
+    const limits = (interactiveChildren: number, autoChildren: number, maxDepth: number, usdPerDay: number) => ({
+      limits: { interactiveChildren, autoChildren, maxDepth },
+      jev: { usdPerDay },
+    });
+    expect(PACKS_CONFIG.loosens(limits(2, 1, 1, 1), limits(3, 4, 2, 5))).toEqual([
+      'the limit of helpers at once for a ferret you talk to goes up from 2 to 3',
+      'the limit of helpers at once for a ferret that works alone goes up from 1 to 4',
+      'the depth to which helpers may start helpers of their own goes up from 1 to 2',
+      'the daily spending limit of Jev goes up from $1 to $5',
+    ]);
+    expect(PACKS_CONFIG.loosens(limits(3, 4, 2, 5), limits(2, 1, 1, 1))).toEqual([]);
   });
 
   test('F-0169 today’s models-guide.yaml (the routing prompt) is the `routing` key of packs.yaml, not a second file', () => {
