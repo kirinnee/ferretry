@@ -154,7 +154,7 @@ export class SpeakerGate {
   begin(start: StreamStart): void {
     if (start.purpose !== 'chat') return;
     this.reports = start.speaker !== undefined;
-    this.speaks = start.reply === 'machine';
+    this.speaks = start.reply !== undefined;
     if (start.speaker === 'off') this.mode = 'off';
     else if (this.parts.speaker === undefined) this.giveUp('no_embedder');
     else {
