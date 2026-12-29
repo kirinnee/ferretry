@@ -42,12 +42,14 @@ const NATIVE_TEXTS: Record<string, string> = { [NATIVE_ADDON_ROLE]: 'addon', 'li
 
 class Files implements EnginePathsPort {
   readonly held = new Map<string, Uint8Array>();
+  /** What the disk says it has free; `undefined`: it cannot say. */
+  free: number | undefined = undefined;
   constructor(private readonly dir: string) {}
   pathOf(file: { role: string }) {
     return `/state/voice/models/${this.dir}/${file.role}`;
   }
   async freeBytes() {
-    return undefined;
+    return this.free;
   }
   async size(file: { role: string }) {
     return this.held.get(file.role)?.byteLength;
@@ -383,7 +385,7 @@ describe('the host the larger files are sent on to', () => {
 
   test('a full disk is said as one, and nothing is asked of the network', async () => {
     const test = rig();
-    (test.files as { freeBytes: () => Promise<number> }).freeBytes = async () => 1_000;
+    test.files.free = 1_000;
     test.engine.prefetch();
     await test.engine.settled();
     expect((await test.engine.lacking())?.state).toBe('no_disk');
