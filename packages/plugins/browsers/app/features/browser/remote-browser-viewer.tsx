@@ -193,6 +193,15 @@ interface Arrived extends LanePicture {
   readonly jpeg: Blob;
 }
 
+/** One page of one connection; the same name on another computer, or after a new pairing, is another page. */
+interface RemotePageShown {
+  readonly identity: number;
+  readonly pageId: string | undefined;
+}
+
+/** A picture that comes back later than this finds a person who has turned to something else: it takes no keys. */
+const KEYS_BACK_WITHIN = 10_000;
+
 /**
  * Renders only the latest JPEG frame. The daemon already coalesces frames; this
  * extra replacement prevents a slow React paint from turning the PWA into an
@@ -266,6 +275,12 @@ export function RemoteBrowserViewer({
   const imageRef = useRef<HTMLImageElement | null>(null);
   const frameRef = useRef<HTMLCanvasElement | null>(null);
   const sinkRef = useRef<HTMLTextAreaElement | null>(null);
+  /** The page the keys' field is drawn for, and of which connection. */
+  const sinkForRef = useRef<RemotePageShown | null>(null);
+  /** The page somebody was writing into when its picture, and the keys' field with it, was taken away; until it is back, or the person goes elsewhere. */
+  const writingRef = useRef<{ readonly page: RemotePageShown; readonly until: number } | null>(null);
+  const nowRef = useRef(now);
+  nowRef.current = now;
   const socketRef = useRef<RemoteBrowserSocket | null>(null);
   const pressedKeysRef = useRef(new Map<string, BrowserInputEvent>());
   const pressedPointersRef = useRef(new Map<number, RemotePointerButton>());
@@ -329,6 +344,49 @@ export function RemoteBrowserViewer({
   // able to repopulate the frame it was just cleared of.
   identityRef.current = transportIdentity;
   activePageRef.current = currentPageId;
+
+  /**
+   * The keys' field goes and comes with the picture (a page change, a new connection, a picture that stopped), and the focus went with it: whoever was
+   * writing saw nothing and wrote into the air. The same page gives it back within a few seconds, and only if nobody has the focus. What was written
+   * in between is not kept: it could land later where nobody meant it.
+   */
+  const placeSink = useCallback((field: HTMLTextAreaElement | null): void => {
+    if (field === null) {
+      // It still stands in the page at this moment.
+      if (sinkForRef.current !== null && sinkRef.current !== null && document.activeElement === sinkRef.current)
+        writingRef.current = { page: sinkForRef.current, until: nowRef.current() + KEYS_BACK_WITHIN };
+      sinkRef.current = null;
+      return;
+    }
+    sinkRef.current = field;
+    const shown = { identity: identityRef.current, pageId: activePageRef.current };
+    sinkForRef.current = shown;
+    const writing = writingRef.current;
+    // Another page that stands here ends it too: what comes after that is not what the person was writing into.
+    writingRef.current = null;
+    if (writing === null || nowRef.current() > writing.until) return;
+    if (writing.page.identity !== shown.identity || writing.page.pageId !== shown.pageId) return;
+    if (document.activeElement === document.body && document.hasFocus()) field.focus({ preventScroll: true });
+  }, []);
+  useEffect(() => {
+    // A press or a focus outside the picture: the person is elsewhere now, and the page never takes the keys back from there.
+    const goes = ({ target }: Event): void => {
+      const picture = target instanceof Element ? target.closest('.fy-remote-browser-canvas') : null;
+      if (picture === null || picture !== frameContainerRef.current) writingRef.current = null;
+    };
+    // Letters that go on while nobody has the focus are the very writing that was cut off; these two keys lead away.
+    const leaves = ({ key }: KeyboardEvent): void => {
+      if (key === 'Tab' || key === 'Escape') writingRef.current = null;
+    };
+    document.addEventListener('pointerdown', goes, { capture: true, passive: true });
+    document.addEventListener('focusin', goes, { capture: true, passive: true });
+    document.addEventListener('keydown', leaves, { capture: true, passive: true });
+    return () => {
+      document.removeEventListener('keydown', leaves, { capture: true });
+      document.removeEventListener('pointerdown', goes, { capture: true });
+      document.removeEventListener('focusin', goes, { capture: true });
+    };
+  }, []);
 
   // The stream is up while its picture is not: said for the page on screen only, and a lost stream has its own words.
   const pictureStopped = stopped !== null && stopped.pageId === currentPageId && streamState === 'live';
@@ -856,6 +914,8 @@ export function RemoteBrowserViewer({
     // fire and the keystroke would instead paste the REMOTE clipboard.
     if (isLocalPasteChord(event)) return;
     event.preventDefault();
+    // Held down since before the page had the keys: its press was made somewhere else, or was let go of when the picture went.
+    if (type === 'keyDown' && event.repeat && !pressedKeysRef.current.has(event.code || event.key)) return;
     pressKey(
       {
         key: event.key,
@@ -962,7 +1022,7 @@ export function RemoteBrowserViewer({
         {canInteract && frameUrl !== null && viewport !== undefined && (
           <>
             <textarea
-              ref={sinkRef}
+              ref={placeSink}
               className="fy-remote-browser-sink"
               {...{ [KEYBOARD_CAPTURE_ATTRIBUTE]: '' }}
               aria-label="Live remote page; click to send pointer and keyboard input. Shift+Escape returns to Ferretry."
