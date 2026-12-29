@@ -462,7 +462,7 @@ export interface FerretsPorts {
   machineCredential?(harness: HarnessKey): Promise<MachineCredentialAnswer>;
   /** Passes a harness's `login-ended` hint to the kind that holds the login (`LoginKind.hintEnded`). Never throws, never awaited. */
   loginHint?(login: string): void;
-  /** Keeps why a start's first turn did not get into its pane, in closed words (`untyped-start.ts`): never a pane's or an error's text. */
+  /** Keeps why a turn did not get into the pane opened for it (a start or a relaunch), in closed words (`untyped-start.ts`): never a pane's or an error's text. */
   untyped?(fields: UntypedStart['fields']): void;
   /** Says, in a closed word and the ferret's id only, what a resume did about a first task a refused start left owed. */
   owedFirst?(ferret: FerretId, outcome: OwedFirstTask): void;
@@ -3285,7 +3285,7 @@ export class FerretsService
       await typePointer(
         runner,
         handle,
-        turn.instruction,
+        { text: turn.instruction },
         () => this.registry.get(ferret)?.handle === handle,
         ms => this.pause(ms),
         ferret,
@@ -3316,13 +3316,15 @@ export class FerretsService
       await typePointer(
         runner,
         handle,
-        turn.instruction,
+        // The pane was opened for this very turn and may still be drawing its first screen, as at a first start.
+        { text: turn.instruction, starting: true },
         () => this.registry.get(ferret)?.handle === handle,
         ms => this.pause(ms),
         ferret,
       );
       tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
-    } catch {
+    } catch (error) {
+      this.ports.untyped?.(untypedStart(ferret, error).fields);
       return failed(
         'failed',
         'the ferret was relaunched, but its new turn could not be typed into its pane; stop and resume it to hand it a turn again',
