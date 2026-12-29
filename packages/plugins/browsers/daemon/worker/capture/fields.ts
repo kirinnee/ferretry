@@ -1,6 +1,6 @@
 import type { CDPSession, Page } from 'playwright-core';
 import type { BrowserInputFacts, BrowserInputValue } from '../../target/lib/contracts.ts';
-import { FRAME_UNREAD, PageFrames } from './frames.ts';
+import { documentsIn, FRAME_UNREAD, PageFrames } from './frames.ts';
 import type { CaptureValues } from './values.ts';
 
 export interface CaptureRect {
@@ -27,13 +27,20 @@ const SENSITIVE =
   '[type="password" i], [autocomplete~="current-password" i], [autocomplete~="new-password" i], [autocomplete~="one-time-code" i]';
 /** What a page without either of them answers with one search. */
 const SENSITIVE_OR_FRAME = `${SENSITIVE}, ${[...FRAMES].join(', ').toLowerCase()}`;
+const CHANGED = 'withheld: related pages changed during sensitive field inspection; try again';
 const MAX_NODES = 200_000;
 const MAX_RECTS = 2048;
+
+/** Names a node by its frame, its document and its number. A document that could not be named is the frame's. */
+const nodeKey = (frame: string, document: string | undefined, node: number): string =>
+  `${frame}:${document ?? ''}:${String(node)}`;
 
 /** CDP snapshots flatten closed shadow roots and include native input values, without running page JavaScript. */
 export class CaptureFields {
   private readonly nodes = new Set<string>();
   private readonly nativeNodes = new Set<string>();
+  /** The documents that hold a native field with a value, and those fields. */
+  private readonly holders = new Map<string, Set<string>>();
   private readonly searchable = new WeakSet<CDPSession>();
   private pending = Promise.resolve();
   private readonly frames: PageFrames;
@@ -71,7 +78,8 @@ export class CaptureFields {
     for (const value of values) {
       if (!split) this.rememberText(value.text);
       const field = facts.fields.find(field => field.fieldId === value.field);
-      if (field !== undefined) this.nodes.add(`${field.ownerFrame ?? field.frameId}:${field.backendNodeId}`);
+      if (field !== undefined)
+        this.nodes.add(nodeKey(field.ownerFrame ?? field.frameId, field.ownerLoader, field.backendNodeId));
     }
     if (values.some(value => value.text !== '')) {
       this.protection.mark();
@@ -163,10 +171,22 @@ export class CaptureFields {
     const read = new Set<string>();
     const unread: FrameElement[] = [];
     const childTexts: string[] = [];
+    /** The documents that are there. */
+    const present = new Set<string>();
     let filled = false;
     let childSensitive = false;
     for (const session of sessions) {
-      const snapshot = await session.send('DOMSnapshot.captureSnapshot', { computedStyles: [] });
+      // Asked for before and after the snapshot, which is then of the documents both name.
+      const [before, snapshot, after] = await Promise.all([
+        session.send('Page.getFrameTree'),
+        session.send('DOMSnapshot.captureSnapshot', { computedStyles: [] }),
+        session.send('Page.getFrameTree'),
+      ]);
+      const documents = documentsIn(before.frameTree);
+      for (const [frame, document] of documentsIn(after.frameTree)) {
+        if (documents.has(frame) && documents.get(frame) !== document) throw new Error(CHANGED);
+        present.add(`${frame}:${document ?? ''}`);
+      }
       const strings = snapshot.strings;
       const word = (index: number | undefined): string => {
         if (index === -1) return ''; // CDP's empty-string sentinel.
@@ -193,7 +213,7 @@ export class CaptureFields {
           const attrs = new Map<string, string>();
           for (let i = 0; i < attributes.length; i += 2)
             attrs.set(word(attributes[i]).toLowerCase(), word(attributes[i + 1]));
-          const key = `${frameId}:${nodeId}`;
+          const key = nodeKey(frameId, documents.get(frameId), nodeId);
           const own = session === main && document === snapshot.documents[0];
           if (FRAMES.has(word(nodes.nodeName?.[at]).toUpperCase())) {
             if (!shown.has(at)) unread.push({ session, node: { backendNodeId: nodeId } });
@@ -226,7 +246,8 @@ export class CaptureFields {
               .toLowerCase()
               .split(/\s+/u)
               .some(hint => HINTS.has(hint));
-          if (!native && !this.nodes.has(key) && !(value !== '' && this.contextValues.text(value) !== value)) {
+          const isKnown = this.nodes.has(key) || this.nodes.has(nodeKey(frameId, undefined, nodeId));
+          if (!native && !isKnown && !(value !== '' && this.contextValues.text(value) !== value)) {
             // An ordinary field so far. The value it shows may be one a page still being read turns out to hold.
             shows(value);
             continue;
@@ -235,6 +256,8 @@ export class CaptureFields {
           if (native) {
             this.nativeNodes.add(key);
             this.contextValues.observe(key, value);
+            const holder = `${frameId}:${documents.get(frameId) ?? ''}`;
+            this.holders.set(holder, (this.holders.get(holder) ?? new Set()).add(key));
             if (value) this.protection.mark();
           }
           if (value !== '') filled = true;
@@ -250,6 +273,11 @@ export class CaptureFields {
       }
     }
     await this.allRead(read, unread);
+    for (const [holder, fields] of this.holders) {
+      if (present.has(holder) || (holder.endsWith(':') && read.has(holder.slice(0, -1)))) continue;
+      for (const field of fields) this.contextValues.outlive(field);
+      this.holders.delete(holder);
+    }
     const childRects: CaptureRect[] = [];
     if (main !== undefined && (childSensitive || childTexts.length > 0))
       for (const node of laidFrames) childRects.push(await boxOf(main, node));

@@ -215,7 +215,14 @@ export class PageFrames {
 }
 
 interface FrameTree {
-  readonly frame: { readonly id: string };
+  readonly frame: { readonly id: string; readonly loaderId?: string };
   readonly childFrames?: readonly FrameTree[];
 }
-const framesIn = (tree: FrameTree): string[] => [tree.frame.id, ...(tree.childFrames ?? []).flatMap(framesIn)];
+const framesIn = (tree: FrameTree): string[] => [...documentsIn(tree).keys()];
+
+/** Every frame of a tree with the document it shows. */
+export const documentsIn = (tree: FrameTree): Map<string, string | undefined> =>
+  new Map([
+    [tree.frame.id, tree.frame.loaderId] as const,
+    ...(tree.childFrames ?? []).flatMap(child => [...documentsIn(child)]),
+  ]);
