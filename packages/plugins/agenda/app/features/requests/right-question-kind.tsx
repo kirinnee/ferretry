@@ -29,7 +29,14 @@ import { Button } from '@ferretry/app/ui';
 import { answerTone, AsksChangedV2, isRightQuestionRow } from '@ferretry/core-asks/contract/v2';
 import { useMemo, useRef, useState } from 'react';
 import type { AskFull } from '../../../contract/index.ts';
-import { isMoreTab, NO_LABELS, READ_FIRST_WORDS, TEXT_UNREAD_WORDS, useAllowedText } from './allowed-text.tsx';
+import {
+  isMoreTab,
+  NO_LABELS,
+  OfferedNames,
+  READ_FIRST_WORDS,
+  TEXT_UNREAD_WORDS,
+  useAllowedText,
+} from './allowed-text.tsx';
 import { DaemonResponseError } from '../../lib/agenda-call.ts';
 import { type AgendaFleet, fleetIn } from '../../lib/agenda-fleet.ts';
 import { SESSION_AGENDA_ACT } from '../../lib/agenda-wire.ts';
@@ -107,7 +114,7 @@ export function RightQuestionCard({
   /** The answer that was taken: once it was, nothing is left to press and the card says what was sent. */
   const [sent, setSent] = useState<string | null>(null);
   /** A button that allows waits for the whole text to be read AND seen to its end; the one that gives nothing never waits. */
-  const { seen, stays, allowed, words } = useAllowedText(ask, tabs, tabsRead);
+  const { seen, stays, allowed, words, lead } = useAllowedText(ask, tabs, tabsRead);
   const now = useRef(Date.now()).current;
   const answers = askAnswers(ask).filter(answer => !merge.holdsYes || answer.label !== 'Yes');
   const right = { raiser: ask.raiser, raiseKey: ask.raiseKey };
@@ -165,12 +172,23 @@ export function RightQuestionCard({
           {NOT_HERE_WORDS}
         </p>
       )}
+      {mayAnswer ? null : <OfferedNames names={answers.map(answer => yesSays(ask, answer.label, beside?.yes))} />}
       {sent !== null || !mayAnswer ? null : (
         <RequestButtons
           // Said beside the buttons it holds, wherever they stand.
           note={
             wordsStand && tabsRead && !seen && !stays ? (
-              <span data-right-question-gate="">{READ_FIRST_WORDS}</span>
+              // A way, never an answer: the card does not count it as a press on it.
+              <button
+                className="fy-inline-action"
+                data-reach="up"
+                data-request-look=""
+                data-right-question-gate=""
+                onClick={lead}
+                type="button"
+              >
+                {READ_FIRST_WORDS}
+              </button>
             ) : null
           }
           says={

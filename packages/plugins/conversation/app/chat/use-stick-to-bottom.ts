@@ -256,7 +256,9 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
       const target = event.target as HTMLElement | null;
       // Typing in a field moves a caret, not the scroller.
       if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable === true) return;
-      if (TRANSCRIPT_SCROLL_KEYS.has(event.key)) mark();
+      // Enter on something in the chat is a press like a finger's: where it leads, the reader went.
+      const isPress = event.key === 'Enter' && target !== null && element.contains(target);
+      if (isPress || TRANSCRIPT_SCROLL_KEYS.has(event.key)) mark();
     };
     const passive = { passive: true } as const;
     const capture = { passive: true, capture: true } as const;
