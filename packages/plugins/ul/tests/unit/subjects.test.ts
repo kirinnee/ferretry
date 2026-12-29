@@ -1,0 +1,78 @@
+import { describe, expect, test } from 'bun:test';
+import { NotThere, WordPlaces, type WordWorld } from '../../daemon/lib/subjects.ts';
+
+/** Items A1 (raised by f-own, on topic T1 raised by f-lead) and the topic T1; f-lead leads f-own. Projects: garden is known. */
+const world = (over: Partial<WordWorld> = {}): WordWorld => ({
+  ask: async id =>
+    id === 'A1' ? { from: 'f-own', topic: false } : id === 'T1' ? { from: 'f-lead', topic: true } : undefined,
+  topicOfItem: async item => (item === 'A1' ? 'T1' : undefined),
+  task: async id => (id === 'K1' ? { topic: 'T1', project: 'garden' } : undefined),
+  mayTouch: (caller, target) => caller === target || (caller === 'f-lead' && target === 'f-own'),
+  projectOfFerret: async ferret => (ferret === 'f-lone' ? undefined : 'garden'),
+  projectKnown: async id => id === 'garden',
+  ...over,
+});
+const OWNER = { ferret: undefined };
+const named = (spaces: readonly { kind: string; id: string }[]) => spaces.map(space => `${space.kind}:${space.id}`);
+
+describe('the namespaces of a text, nearest first', () => {
+  const places = new WordPlaces(world());
+
+  test('an item: itself, its topic, the project of its ferret', async () => {
+    expect(named(await places.of(OWNER, { kind: 'item', id: 'A1' }))).toEqual([
+      'item:A1',
+      'topic:T1',
+      'project:garden',
+    ]);
+  });
+
+  test('a topic: itself and the project of its lead; a task: its topic and project; a chat: its project', async () => {
+    expect(named(await places.of(OWNER, { kind: 'topic', id: 'T1' }))).toEqual(['topic:T1', 'project:garden']);
+    expect(named(await places.of(OWNER, { kind: 'task', id: 'K1' }))).toEqual(['topic:T1', 'project:garden']);
+    expect(named(await places.of(OWNER, { kind: 'ferret', id: 'f-own' }))).toEqual(['project:garden']);
+    expect(named(await places.of(OWNER, { kind: 'project', id: 'garden' }))).toEqual(['project:garden']);
+  });
+
+  test('a ferret reads an item it raised or a helper of its own raised; another is told it is not there', async () => {
+    expect(await places.of({ ferret: 'f-own' }, { kind: 'item', id: 'A1' })).toHaveLength(3);
+    expect(await places.of({ ferret: 'f-lead' }, { kind: 'item', id: 'A1' })).toHaveLength(3);
+    await expect(places.of({ ferret: 'f-other' }, { kind: 'item', id: 'A1' })).rejects.toBeInstanceOf(NotThere);
+    await expect(places.of({ ferret: 'f-other' }, { kind: 'ferret', id: 'f-own' })).rejects.toBeInstanceOf(NotThere);
+  });
+
+  test('every ferret reads a topic, as fy topic show reads any topic, and so gets it with an item or task', async () => {
+    expect(named(await places.of({ ferret: 'f-other' }, { kind: 'topic', id: 'T1' }))).toEqual([
+      'topic:T1',
+      'project:garden',
+    ]);
+    expect(named(await places.of({ ferret: 'f-other' }, { kind: 'task', id: 'K1' }))).toEqual([
+      'topic:T1',
+      'project:garden',
+    ]);
+  });
+
+  test('a ferret writes only an item or topic it raised or leads, and nothing else is written', async () => {
+    expect(await places.writable({ ferret: 'f-lead' }, { kind: 'item', id: 'A1' })).toEqual({ kind: 'item', id: 'A1' });
+    await expect(places.writable({ ferret: 'f-other' }, { kind: 'topic', id: 'T1' })).rejects.toBeInstanceOf(NotThere);
+    await expect(places.writable(OWNER, { kind: 'item', id: 'T1' })).rejects.toBeInstanceOf(NotThere);
+    for (const kind of ['project', 'task', 'ferret'] as const)
+      await expect(places.writable(OWNER, { kind, id: 'garden' })).rejects.toBeInstanceOf(NotThere);
+  });
+
+  test('what is not there is said: an unknown item, task or project', async () => {
+    for (const subject of [
+      { kind: 'item', id: 'A9' },
+      { kind: 'topic', id: 'A1' },
+      { kind: 'task', id: 'K9' },
+      { kind: 'project', id: 'shed' },
+    ] as const)
+      await expect(places.of(OWNER, subject)).rejects.toBeInstanceOf(NotThere);
+  });
+
+  test('a ferret with no project, or Projects off, leaves the project out and the text still reads', async () => {
+    expect(named(await places.of(OWNER, { kind: 'item', id: 'A1' }))).toContain('project:garden');
+    const lone = new WordPlaces(world({ projectOfFerret: async () => undefined }));
+    expect(named(await lone.of(OWNER, { kind: 'item', id: 'A1' }))).toEqual(['item:A1', 'topic:T1']);
+    expect(await lone.of(OWNER, { kind: 'ferret', id: 'f-lone' })).toEqual([]);
+  });
+});

@@ -66,7 +66,7 @@ describe('fy ul', () => {
     expect(await t.run('ul set', ['A12', 'NAS'])).toBe(1);
     expect(t.calls).toEqual([]);
     expect(await t.run('ul show', ['A12'])).toBe(1);
-    expect(t.err.join('')).toContain('name the item: A12');
+    expect(t.err.join('')).toContain('name an item or a topic: A12 or T12');
     expect(t.err.join('')).toContain('name at least one word');
     expect(t.err.join('')).toContain('"NAS": it needs "WORD=meaning"');
     expect(t.err.join('')).toContain('there is no such item');
