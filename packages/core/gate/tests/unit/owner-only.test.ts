@@ -99,7 +99,7 @@ describe('claimOwnerOnly: one fresh proof admits one act', () => {
     ).toBe(403);
   });
 
-  test('G22 G25 the owner at the machine claims nothing, and a ferret is refused before any claim', () => {
+  test('G22 G25 the owner at the machine claims nothing, a ferret is refused before any claim, and a device is asked by the CLAIM, not by the admission snapshot', () => {
     let claims = 0;
     const claim = () => {
       claims += 1;
@@ -109,7 +109,18 @@ describe('claimOwnerOnly: one fresh proof admits one act', () => {
     expect(
       refusedWith(() => claimOwnerOnly({ ...ferretStanding('F1' as FerretId), claimFreshStepUp: claim }, ACT)),
     ).toMatchObject({ status: 403, code: 'forbidden' });
-    expect(claimOwnerOnly({ ...governedDevice(false), claimFreshStepUp: claim }, ACT)?.status).toBe(403);
-    expect(claims).toBe(0);
+    // The snapshot is false once a proof is used, and the minute of a passkey leaves none: the claim decides (point 170).
+    expect(claimOwnerOnly({ ...governedDevice(false), claimFreshStepUp: claim }, ACT)).toBeUndefined();
+    expect(claims).toBe(1);
+  });
+
+  test('point 170: the owner-only acts say they are the person’s own press, so the minute of a passkey may stand in', () => {
+    const seen: unknown[][] = [];
+    const claim = (...args: unknown[]) => {
+      seen.push(args);
+      return true;
+    };
+    expect(claimOwnerOnly({ ...governedDevice(true), claimFreshStepUp: claim as never }, ACT)).toBeUndefined();
+    expect(seen).toEqual([[undefined, undefined, { minute: true }]]);
   });
 });

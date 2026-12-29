@@ -49,7 +49,7 @@ async function machine(perAct = false, withRuntimes = false, locks = false) {
       unlockOnOpen: locks,
       unlockValidityHours: 1,
     },
-    window: { minutes: perAct ? 0 : 15 },
+    window: { minutes: 0 },
     ...(locks
       ? { unlocks: { read: async () => new Map([[phone.deviceId, NOW - 1_000]]), write: async () => undefined } }
       : {}),
