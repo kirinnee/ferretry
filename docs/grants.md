@@ -484,7 +484,7 @@ Updating an agent CLI is the same act and the same gate: `GET /v1/harnesses/upda
 **Reading a ferret's record is `fleet.use`.** A ferret record is more than a name: it carries the folder it works in,
 the login it runs on, where its transcript lives (with the daemon's attribution token) and the harness's own conversation
 id. So `GET /v1/ferrets`, `GET /v1/ferrets/:ferretId`, `GET /v1/ferrets/by-request/:requestId`,
-`GET /v1/archived-sessions`, `GET /v1/ferrets/:ferretId/pins`, `GET /v1/restarts`,
+`GET /v1/archived-sessions`, `GET /v1/archived-ferrets`, `GET /v1/ferrets/:ferretId/pins`, `GET /v1/restarts`,
 `GET /v1/ferrets/:ferretId/handover`, `GET /v1/ferrets/:ferretId/relaunch-settings` and the `GET /v1/events` journal
 stream all ask `fleet.use`. So does what a ferret SAID, was SENT, ASKED or REPORTED: `GET /v1/ferrets/:ferretId/logs`,
 `/log-page`, `/conversation-search`, `/messages` (its transcript), `/transcript-images/:handle`, `/question` (the pending

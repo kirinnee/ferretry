@@ -18,8 +18,23 @@ kinds:
 | `archiveAfter` | How long after a thing ended it leaves memory (it stays on disk and readable). `1h`–`365d`, or `off`.                                                               |
 | `deleteAfter`  | How long after it ended an ARCHIVED thing is deleted from disk (counted from when it ended, not from when it was archived). Default `off`: nothing is ever deleted. |
 
-**`deleteAfter` deletes no ferret yet**: `fy purge` does. The setting never worked for ferrets, so it starts only with a warning to the
-owner first (a piece of its own); the question its edit asks says so.
+**When `deleteAfter` is switched on or shortened, the first pass that finds ferrets due deletes nothing.** The setting never worked for ferrets before, so what is due can have
+piled up for months. The owner gets one agenda item: how many, the first ten by name, title, folder and the day they stopped, all of them with
+their ids in a tab, and a **Keep** press beside each and for all (`fy session pin <id>` works too). Its two buttons are
+**Delete them in 7 days** and **Never delete any** (which sets `deleteAfter: off`). **Nothing goes until they press the first one, and then for
+seven more days** in which the computer runs (one look counts at most a day, so a clock that leaps ahead does not end them), however long that takes; then the setting works as written for that age and any longer one. **Off forgets the yes, and a shorter age is asked
+afresh** with its week: both may find a pile nobody has looked at. Off, or any other age, also ends a pass that is deleting, before its next ferret. Closing the item starts nothing, and it asks again a week later; Later only puts it off. Until it has begun: switched off, or
+nothing due any more, ends the warning; a changed age is asked again with a week of its own, and so is an item that ended without the owner;
+an item that cannot be raised, or a step that cannot be read or written (`state/ferrets/delete-warning.json`), deletes nothing.
+`fy purge` never waits for it. The one yes stands for all that become due later. The brake is `DeleteWarning` in Ferrets, asked through `Archivable.mayDeleteBySetting`.
+
+**Keep.** The owner can keep an archived ferret: on that item, and for every archived one in Settings › ‹machine› › Old ferrets. It stays
+archived (a pin is another thing) and nothing deletes it, `fy purge` included, until they let go of it **and one more day has passed**: once
+deleting has begun the next pass is a minute away, so a press by mistake is seen ("Let go: goes tomorrow, Dec 30") and taken back first. The marks are
+`state/ferrets/kept-ferrets.json`; one that cannot be read deletes nothing, and the mark is asked for in the same step that writes the
+tombstone, so a Keep pressed until then counts. "Keep all" is every one there is in the moment of the press, not only those on the screen.
+Keep asks for `fleet.use`. Letting go (`POST /v1/archived-ferrets/let-go`) and the two buttons (`POST /v1/archived-ferrets/deleting`) ask for `fleet.configure`,
+like the purge; a ferret may press none of them.
 
 A kind with no entry keeps its default; a kind nobody offers is ignored. `deleteAfter` must be longer than `archiveAfter`.
 An edit that turns `deleteAfter` on or shortens it **loosens** (it destroys data), so it is held for the owner; an

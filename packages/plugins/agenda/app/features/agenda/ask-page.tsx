@@ -151,7 +151,7 @@ import { holdsNote, NoteBeforeYes, NoteLine } from './before-yes.tsx';
 import { ChangeWords } from './change-words.tsx';
 import { DockAct, DockAnswers } from './dock-answers.tsx';
 import { AfterLine, type AskChoice, AskChoices, AskNeed, choicesStandAlone } from './ask-need.tsx';
-import { askFormFor, askFromOf, contextStandsFirst } from './ask-renderers.tsx';
+import { askFormFor, askFromOf, contextStandsFirst, drawnWithoutFerret } from './ask-renderers.tsx';
 import { currentRound, doneCount, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
 import { ItemBelow } from './item/item-below.tsx';
 import { ItemOverview } from './item/item-overview.tsx';
@@ -909,7 +909,7 @@ export function AskPage({
     overOwnChat !== `${daemon}/${ferret ?? ''}` &&
     who !== undefined;
   const drawn =
-    shown === undefined || (from === undefined && shown.raiser !== 'mcp' && shown.raiser !== 'loops')
+    shown === undefined || (from === undefined && !drawnWithoutFerret(shown.raiser))
       ? {}
       : askFormFor(daemon, shown, from ?? { ferret: '', ferretName: '' });
   // A closed approval of repository files (or of a Loops watch or stopped loop) is a record: what was asked about, never the live card, which could approve what is there now.
@@ -1074,7 +1074,7 @@ export function AskPage({
     shown !== undefined &&
     shown.type !== 'notice' &&
     shown.type !== 'topic' &&
-    (forms.planForm === undefined || shown.raiser === 'mcp');
+    (forms.planForm === undefined || shown.raiser === 'mcp' || shown.raiser === 'ferrets');
   /**
    * LATER from the clock or "…": an answer like any other, never held back by the words in the box: the page goes on to the next item, and
    * the line over that one says when this one is back. A frame with no next item (and a device that keeps nothing) keeps the page, which

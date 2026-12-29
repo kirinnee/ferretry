@@ -2091,6 +2091,7 @@ route	GET /v1/agendas/:id/previous
 route	GET /v1/agendas/:id/talk
 route	GET /v1/antigravity/sign-in
 route	GET /v1/antigravity/usage
+route	GET /v1/archived-ferrets
 route	GET /v1/archived-sessions
 route	GET /v1/audit
 route	GET /v1/board
@@ -2531,6 +2532,9 @@ route	POST /v1/agent/config
 route	POST /v1/agent/tools
 route	POST /v1/antigravity/sign-in
 route	POST /v1/antigravity/sign-in/code
+route	POST /v1/archived-ferrets/deleting
+route	POST /v1/archived-ferrets/keep
+route	POST /v1/archived-ferrets/let-go
 route	POST /v1/board/cards
 route	POST /v1/board/cards/:cardId
 route	POST /v1/board/cards/:cardId/start

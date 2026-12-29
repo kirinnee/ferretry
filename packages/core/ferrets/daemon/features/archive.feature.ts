@@ -1,8 +1,18 @@
 import { milliseconds } from '@ferretry/std';
-import { ArchiveKeeps, FerretChanged, type FerretId } from '../../contract/index.ts';
+import {
+  ArchiveKeeps,
+  DeleteWarningFile,
+  FerretChanged,
+  type FerretId,
+  KeptFerretsFile,
+} from '../../contract/index.ts';
+import { dueFerretsRoutes } from '../lib/runtime/mounts/due-ferrets.ts';
 import { sessionArchiveRoutes } from '../lib/runtime/mounts/session-archive.ts';
 import { tryParseSessionId } from '../lib/session-id.ts';
+import { DeleteWarning } from '../lib/registry/delete-warning.ts';
+import { archivedSummaryReader } from '../lib/registry/ferret-disk.ts';
 import { ferretRemover } from '../lib/registry/ferret-purge.ts';
+import { KeptFerrets } from '../lib/registry/kept-ferrets.ts';
 import { purgeUses } from '../lib/registry/purge-uses.ts';
 import { ARCHIVE_ANSWER_TIMEOUT_MS, buildArchive, evictArchived } from '../modules/archive.ts';
 import { ferretFileRemover, ferretUnfinished } from '../modules/purge.ts';
@@ -15,7 +25,32 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   // reads and writes nothing. The same runner deletes an archived one (`remove`): in its own lane, tombstoned first.
   const isFerretSession = (id: string) => tryParseSessionId(id);
   sessionStore.setPurgedCheck(id => registry.lineage.isPurged(String(id) as FerretId));
+  const kept = new KeptFerrets({
+    read: async () => {
+      const read = await kernel.state.read(KeptFerretsFile);
+      if (!read.ok) throw new Error('kept-ferrets.json cannot be read');
+      return read.value ?? { kept: {}, letGo: {} };
+    },
+    write: async all => {
+      await kernel.state.write(KeptFerretsFile, all);
+    },
+    now: () => kernel.clock.now(),
+    keepable: id => registry.lineage.isArchived(id) && !registry.lineage.isPurged(id),
+  });
+  const unfinished = ferretUnfinished({
+    roots: kernel.roots,
+    state: kernel.state,
+    receipts: async caller => await kernel.retention.unsettled(caller),
+    uses: purgeUses({
+      sources: () =>
+        hooks.contributions(ArchiveKeeps).flatMap(({ item }) => (item.kind === 'unfinished' ? [item] : [])),
+      after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
+      answerWaitMs: ARCHIVE_ANSWER_TIMEOUT_MS,
+    }),
+  });
+  let warning: DeleteWarning | undefined;
   const archive = buildArchive({
+    kept: async () => await kept.held(),
     storage: sessionStore,
     lineage: { index: registry.lineage, store: lineageStore },
     // Archived ferrets leave memory (their lineage row stays) and the change is announced, exactly as the contract says;
@@ -38,23 +73,43 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         return await sessionStore.inLane(session, work);
       },
       held: id => registry.get(id) !== undefined,
-      inUse: ferretUnfinished({
-        roots: kernel.roots,
-        state: kernel.state,
-        receipts: async caller => await kernel.retention.unsettled(caller),
-        uses: purgeUses({
-          sources: () =>
-            hooks.contributions(ArchiveKeeps).flatMap(({ item }) => (item.kind === 'unfinished' ? [item] : [])),
-          after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
-          answerWaitMs: ARCHIVE_ANSWER_TIMEOUT_MS,
-        }),
-      }),
+      inUse: async id => {
+        // Read before `kept` below asks it; a list that cannot be read rejects, and nothing is deleted.
+        await kept.held();
+        return await unfinished(id);
+      },
+      kept: id => kept.holds(id),
       removeFiles: ferretFileRemover({
         state: kernel.state,
         roots: kernel.roots,
       }),
       warn: (message, fields) => log.warn(message, fields),
     }),
+    warning: due => {
+      const summary = archivedSummaryReader(kernel.state, registry);
+      const brake = new DeleteWarning({
+        read: async () => {
+          const read = await kernel.state.read(DeleteWarningFile);
+          if (!read.ok) throw new Error('delete-warning.json cannot be read');
+          return read.value;
+        },
+        write: async state => {
+          if (state === undefined) await kernel.state.remove(DeleteWarningFile);
+          else await kernel.state.write(DeleteWarningFile, state);
+        },
+        due: async (cutoff, limit) => await due('delete', cutoff, limit),
+        kept: async id => await kept.has(id),
+        staysUntil: async id => await kept.staysUntil(id),
+        describe: async id => await summary(id as FerretId),
+        zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        asks: f.needs.asks,
+        switchOff: async () => await kernel.retention.neverDelete('ferret'),
+        nowMs: () => kernel.clock.nowMs(),
+        log,
+      });
+      warning = brake;
+      return async deleteAfter => await brake.mayDelete(deleteAfter);
+    },
     nowMs: () => kernel.clock.nowMs(),
     pinned: async () => await agentPins.pinnedAt(),
     keeps: () => hooks.contributions(ArchiveKeeps).map(contribution => contribution.item),
@@ -75,7 +130,15 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   kernel.retention.offer(archive.archivable);
   const archived = sessionArchiveRoutes(archive.subsystem);
 
-  return { routes: archived };
+  const due = dueFerretsRoutes({
+    list: async scope => (await warning?.list(scope)) ?? { ferrets: [], total: 0, kept: 0 },
+    begin: async ask => (await warning?.begin(ask)) ?? false,
+    never: async () => await warning?.never(),
+    everyOne: async scope => (await warning?.everyOne(scope)) ?? [],
+    set: async (ferrets, keep) => await kept.set(ferrets, keep),
+  });
+
+  return { routes: { ...archived, ...due } };
 }
 
 export default { id: 'archive', register } satisfies FerretsFeature;
