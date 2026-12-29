@@ -90,7 +90,7 @@ test("a launch scope's name goes only when nothing runs in it any more", async (
   const forgotten: unknown[] = [];
   const place = keptInTerminalsFile({
     panes: {
-      withoutPane: async sessionOf => [sessionOf('f1')],
+      withoutPane: async (sessionOf: (ferret: string) => string) => [sessionOf('f1')],
       scopeOf: async () => scope,
       forget: async (ferret: string, what: unknown) => void forgotten.push([ferret, what]),
     } as never,
