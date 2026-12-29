@@ -60,7 +60,8 @@ const onePath = (svg: string): string =>
       // A path of its own may begin with a small `m`; behind another one that would count from where that ended.
       return (at.d ?? '').replace(
         /^m(-?[\d.]+)[ ,]?(-?[\d.]+)([ ,]?)(?=(.?))/u,
-        (_whole, x, y, _gap, next) => `M${x} ${y}${/[\d.-]/u.test(next) ? 'l' : ''}`,
+        (_whole: string, x: string, y: string, _gap: string, next: string) =>
+          `M${x} ${y}${/[\d.-]/u.test(next) ? 'l' : ''}`,
       );
     })
     .join('');
