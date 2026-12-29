@@ -139,6 +139,14 @@ const catalogModelNote = (account: ChosenFerretAccount, model: string): string =
     ? 'Only for this ferret.'
     : account.requiresModel
       ? 'This runtime has no default model.'
+      : startsOnWords(account);
+
+/** What a blank model box starts on, in one sentence: the default the picker shows, else the tool's own; never a promise about a model that is not named. */
+const startsOnWords = (account: Pick<ChosenFerretAccount, 'defaultModel' | 'ownDefault'>): string =>
+  account.defaultModel !== null
+    ? `Starts on ${account.defaultModel} unless you pick another.`
+    : account.ownDefault === true
+      ? "Starts on the tool's own default unless you pick another."
       : 'Used unless you pick another.';
 
 /** The two modes as the Mode picker lists them: the word the whole product uses, and what it means to the person starting one. */
@@ -402,9 +410,11 @@ export function NewFerretPage({
       ? undefined
       : chosen?.requiresModel === true
         ? 'This runtime has no default model.'
-        : chosen === null || chosen.defaultModel === null
+        : chosen === null
           ? 'Leave it empty for the default.'
-          : undefined;
+          : chosen.defaultModel === null && chosen.ownDefault !== true
+            ? 'Leave it empty for the default.'
+            : startsOnWords(chosen);
   const typedRuntime = (
     <input
       className="kt-input w-full font-mono"
