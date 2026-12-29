@@ -1,5 +1,5 @@
 /** A waiting `gh pr merge` on the agenda: Merge is pressed on its card, "No" stays, and Yes comes back wherever the card cannot speak. */
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import {
   ensureDom,
@@ -18,6 +18,7 @@ import {
   YES_SETTLE_MS,
 } from '../../../../app/features/agenda/merge-question.tsx';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
+import { boxSizes } from '../../../support/app/box-sizes.ts';
 import { type Drawn, MERGE_KEY as KEY, MERGE_WHY as WHY, shellWithCard } from '../../../support/app/merge-box.tsx';
 import { mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
 import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
@@ -27,7 +28,13 @@ parkLongWaits();
 
 let mounted: Mounted | null = null;
 let clock: ManualClock | undefined;
+let restoreSizes: (() => void) | undefined;
+/** The question's text fits the page here, so its end is in sight at once. */
+beforeEach(() => {
+  restoreSizes = boxSizes(100);
+});
 afterEach(async () => {
+  restoreSizes?.();
   await mounted?.unmount();
   mounted = null;
   clock?.restore();
@@ -86,7 +93,7 @@ describe('the question of a waiting merge', () => {
     expect(root.textContent).toContain('Check the pull request first.');
   });
 
-  it('says it once: beside a card that shows the pull request stand who asks and how far a yes goes, the rest is whole under Details', async () => {
+  it('says it once: beside a card that shows the pull request stand who asks and how far a yes goes, then all of it', async () => {
     const drawn: Drawn[] = [];
     const root = await open({ title: 'Zoe wants to merge octo/demo#7' }, shellWithCard(drawn));
     await interact(() => drawn.at(-1)?.onStands(false, true));
@@ -104,13 +111,13 @@ describe('the question of a waiting merge', () => {
     expect(facts()?.firstElementChild?.textContent).toContain('unless GitHub requires the failed check.');
     await interact(() => drawn.at(-1)?.onStands(true, true, 'ready'));
     expect(facts()?.firstElementChild?.textContent).not.toContain('It then merges');
-    const details = root.querySelector<HTMLDetailsElement>('[data-ask-merge-details]');
-    expect(details?.open).toBe(false);
-    for (const line of ['Sort the baskets', 'octo/demo#7', 'ferret-1']) expect(details?.textContent).toContain(line);
+    // What a yes lets through is never folded away: it is read to its end before the yes.
+    for (const line of ['Sort the baskets', 'octo/demo#7', 'ferret-1'])
+      expect(facts()?.querySelector('[data-read-to-end]')?.textContent).toContain(line);
     expect(labels(root)).toEqual(expect.arrayContaining(['Yes', 'No']));
     // The card cannot read GitHub any more: nothing else shows what a yes lets through, so the page says all of it again.
     await interact(() => drawn.at(-1)?.onStands(false, false));
-    expect(root.querySelector('[data-ask-merge-details]')).toBeNull();
+    expect(facts()?.textContent).not.toContain('Your yes lets only this one merge through.');
     expect(facts()?.textContent).toContain('Sort the baskets');
     expect(facts()?.textContent).toContain('ferret-1');
   });
@@ -183,9 +190,8 @@ describe('mergeWordsBeside', () => {
   it('knows who asks from the title Git accounts writes, and leaves every other title alone', () => {
     expect(mergeWordsBeside('A ferret wants to merge octo/demo#7', WHY)).toEqual({
       line: 'A ferret wants to merge this. Your yes lets only this one merge through.',
-      details: WHY.split('\n').slice(1).join('\n'),
     });
-    // Words without the list are not cut: nothing would hold what was left out.
+    // Words without the list are not Git accounts' own.
     expect(
       mergeWordsBeside('A ferret wants to merge octo/demo#7', 'Only this one merge goes through.'),
     ).toBeUndefined();

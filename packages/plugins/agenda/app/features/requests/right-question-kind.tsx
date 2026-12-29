@@ -15,18 +15,17 @@
 import {
   type BackgroundViewProps,
   LinkPlaceProvider,
-  Markdown,
   RequestButtons,
   type RequestCard,
   type RequestKind,
   type RequestSurface,
-  ShownWhole,
   useRegisterRequestKind,
 } from '@ferretry/app';
-import { Button, ReadToEnd } from '@ferretry/app/ui';
+import { Button } from '@ferretry/app/ui';
 import { answerTone, AsksChangedV2, isRightQuestionRow } from '@ferretry/core-asks/contract/v2';
 import { useMemo, useRef, useState } from 'react';
 import type { AskFull } from '../../../contract/index.ts';
+import { isMoreTab, NO_LABELS, READ_FIRST_WORDS, TEXT_UNREAD_WORDS, useAllowedText } from './allowed-text.tsx';
 import { DaemonResponseError } from '../../lib/agenda-call.ts';
 import { type AgendaFleet, fleetIn } from '../../lib/agenda-fleet.ts';
 import { type AnswerBody, askAnswers, ferretOf } from '../../lib/ask-answer.ts';
@@ -53,9 +52,6 @@ export const MOST_CARDS = 100;
 /** How many questions are read whole at the same time: a long list is read a few at a time, never all at once. */
 const READ_AT_ONCE = 4;
 
-/** The label that gives nothing: drawn calm, never as the first choice. */
-const NO_LABELS: readonly string[] = ['No', 'no', 'Reject'];
-
 /** What the daemon said when it did not take an answer, in its own words. */
 const refusedWords = (failure: unknown): string =>
   failure instanceof Error && failure.message !== '' ? failure.message : 'The machine did not take that answer.';
@@ -75,76 +71,6 @@ interface CardProps {
   readonly onRefresh: () => void;
 }
 
-/** What stands in place of the buttons that allow while the whole text is not in hand. */
-export const READ_FIRST_WORDS = 'Read to the end first';
-export const TEXT_UNREAD_WORDS = 'The whole text could not be read. Try again.';
-
-/** A tab that only tells more about the question stays folded; every other tab holds what is allowed and stands open, inside the text. */
-const isMoreTab = (tab: AskTabText): boolean => /^more\b/iu.test(tab.name.trim());
-
-/**
- * A tab's text carries its own fence (three back-ticks above and below the command): for the eye only that first and last line go, so the
- * command stands as written. The first line goes only when nothing but the fence and one word of a language stands on it; any other text is shown as it is.
- */
-export const unfenced = (body: string): string => {
-  const lines = body.split('\n');
-  const first = lines[0] ?? '';
-  const last = lines[lines.length - 1] ?? '';
-  return lines.length >= 2 && /^\s*```[\w+#.-]{0,20}\s*$/u.test(first) && /^\s*```\s*$/u.test(last)
-    ? lines.slice(1, -1).join('\n')
-    : body;
-};
-
-/** What a person must have seen before a yes: the words, then every tab that holds what is allowed (More about this may stay folded). */
-export const allowedText = (ask: AskFull, tabs: readonly AskTabText[]): string =>
-  [ask.why, ...tabs.filter(tab => !isMoreTab(tab)).map(tab => `${tab.name}\n${tab.body}`)].join('\n\n');
-
-/** One question's text, whole, in the app's ONE box that says when its end was in sight. */
-function Words({
-  ask,
-  text,
-  tabs,
-  onRead,
-  onShown,
-}: {
-  readonly ask: AskFull;
-  readonly text: string;
-  readonly tabs: readonly AskTabText[];
-  readonly onRead: (isRead: boolean) => void;
-  readonly onShown: (whole: boolean) => void;
-}) {
-  return (
-    <div className="flex min-w-0 flex-col gap-2" data-right-question-text="">
-      {/* One box per text: a new text is a new box, so it is read again. */}
-      <ReadToEnd key={text} label="What you are asked to allow" onRead={onRead} text={text}>
-        {/* The question's words are Markdown, drawn as the page draws them; only a command and its files stand in plain letters. */}
-        <div className="flex min-w-0 flex-col gap-2 whitespace-normal font-sans text-ui">
-          {/* Words that are not the daemon's (a title, a reason, a description) can hide an address behind a name: the page looks at what stands there, and a yes waits for its word. */}
-          <ShownWhole onShown={onShown} written={ask.why}>
-            <Markdown text={ask.why} />
-          </ShownWhole>
-          {tabs
-            .filter(tab => !isMoreTab(tab))
-            .map(tab => (
-              <section className="min-w-0" data-right-question-tab={tab.name} key={tab.name}>
-                <h4 className="m-0 text-cell text-muted">{tab.name}</h4>
-                <pre className="m-0 mt-1 min-w-0 whitespace-pre-wrap break-words font-mono text-cell text-fg-soft">
-                  {unfenced(tab.body)}
-                </pre>
-              </section>
-            ))}
-        </div>
-      </ReadToEnd>
-      {tabs.filter(isMoreTab).map(tab => (
-        <details className="min-w-0" data-right-question-tab={tab.name} key={tab.name}>
-          <summary className="cursor-pointer text-cell text-muted">{tab.name}</summary>
-          <pre className="m-0 mt-1 min-w-0 whitespace-pre-wrap break-words text-cell text-fg-soft">{tab.body}</pre>
-        </details>
-      ))}
-    </div>
-  );
-}
-
 /** One right question: its words, then each button the question carries with what that button reaches. */
 export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface, give, onDone, onRefresh }: CardProps) {
   // On an item the answers stand at its bottom, away from the box: Merge stands there with No, in one row. Everywhere else the box draws its own button.
@@ -157,18 +83,12 @@ export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface,
   const [notice, setNotice] = useState<string | null>(null);
   /** The answer that was taken: once it was, nothing is left to press and the card says what was sent. */
   const [sent, setSent] = useState<string | null>(null);
-  const text = allowedText(ask, tabs);
-  /** The text that was read to its end: a different text is not read, whatever was seen before it. */
-  const [readText, setReadText] = useState<string | null>(null);
-  const seen = readText === text;
-  /** Whether the page shows every sign of the question's words (a link that hides its address is shown as code instead). */
-  const [whole, setWhole] = useState(false);
+  /** A button that allows waits for the whole text to be read AND seen to its end; the one that gives nothing never waits. */
+  const { seen, allowed, words } = useAllowedText(ask, tabs, tabsRead);
   const now = useRef(Date.now()).current;
   const answers = askAnswers(ask).filter(answer => !merge.holdsYes || answer.label !== 'Yes');
   const right = { raiser: ask.raiser, raiseKey: ask.raiseKey };
   const details = new Map((ask.options ?? []).map(option => [option.label, yesWords(right, option, now)]));
-  /** A button that allows waits for the whole text to be read AND seen to its end; the one that gives nothing never waits. */
-  const allowed = tabsRead && seen && whole;
   const strong = answers.find(answer => !NO_LABELS.includes(answer.label));
   const press = async (key: string, label: string, send: () => Promise<unknown>): Promise<void> => {
     if (sending !== null || sent !== null) return;
@@ -201,15 +121,7 @@ export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface,
           {beside.line}
         </p>
       )}
-      {wordsStand ? (
-        <Words
-          ask={ask}
-          onShown={setWhole}
-          onRead={isRead => setReadText(before => (isRead ? text : before === text ? null : before))}
-          tabs={tabs}
-          text={text}
-        />
-      ) : null}
+      {wordsStand ? words : null}
       {tabsRead || !wordsStand ? null : (
         <div className="flex min-w-0 flex-wrap items-center gap-2" data-right-question-unread="">
           <p className="m-0 min-w-0 break-words text-ui text-err" role="alert">
