@@ -3,6 +3,7 @@ import { err, ok, type Result } from '@ferretry/std';
 import {
   INPUT_MAX_EXPIRY_SECONDS,
   SIGN_IN_HOLD_SECONDS,
+  SIGN_IN_SAVED_HERE,
   isSignInOrigin,
   type InputRequestField,
   type InputTarget,
@@ -55,7 +56,7 @@ export const OPEN_REFUSALS = {
   notTyped: 'Ferretry would not type into this page, so the sign-in was not started as one request.',
   scripted: 'A page script ran on this site, so the sign-in was not started as one request.',
   noSharedProfile: 'This page is not on the machine’s shared browser profile, so the sign-in was not started.',
-  savedHere: 'A saved account signs in here, so the sign-in was not started as one request.',
+  savedHere: SIGN_IN_SAVED_HERE,
   cannotLook: 'Ferretry could not look at the page, so the sign-in was not started.',
   cannotRecord: 'Ferretry could not record the request, so it did not ask the owner.',
 } as const;
