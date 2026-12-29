@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
-import { endDoomed, nameDoomed } from '../../../../daemon/adapters/tmux/session-tree-end.ts';
+import type { RunnerHandle } from '@ferretry/core-ferrets/contract';
+import { SessionStop } from '../../../../daemon/adapters/tmux/session-stop.ts';
+import { endDoomed, nameDoomed, withoutTwins } from '../../../../daemon/adapters/tmux/session-tree-end.ts';
 import type { PaneProcessHost } from '../../../../daemon/adapters/tmux/tmux-runner.ts';
 
 const owned = 'ferretry-agent-own-1.scope';
@@ -589,4 +591,72 @@ test('A STOP MUST STOP: a driven browser that takes the desktop’s group while 
   await patient(w, named);
   expect(w.signals.toSorted()).toEqual(['SIGTERM:10', 'SIGTERM:11', 'SIGTERM:12']);
   expect(w.live.size).toBe(0);
+});
+
+test('A STOP MUST STOP: a pane whose programs cannot be read stops the stop; one that ended meanwhile does not', async () => {
+  const w = world([row(10, 1)]);
+  const unread = { kind: 'unavailable', reason: 'no free file handle' } as never;
+  w.host.tree = async () => unread;
+  await expect(nameDoomed(w.host, [10], owned, 'own')).rejects.toThrow('could not read what process 10 started');
+  w.host.tree = async () => {
+    w.live.delete(10);
+    return unread;
+  };
+  expect(await nameDoomed(w.host, [10], owned, 'own')).toEqual([]);
+});
+
+test('A STOP MUST STOP: without a procfs, what stands below the pane is named and ended by number and start', async () => {
+  const w = world([row(10, 1), row(11)], [11]);
+  const host = { ...w.host, processOf: undefined } as unknown as PaneProcessHost;
+  const named = await nameDoomed(host, [10], undefined, 'own');
+  await endDoomed(host, named, 'fy-own', async () => {}, { stepMs: 0, pollMs: 1 });
+  expect(w.signals).toEqual(['SIGTERM:10', 'SIGTERM:11']);
+});
+
+test('A STOP MUST STOP: a refused signal is a program that still runs, one that is gone is not, and any other failure is said', async () => {
+  const refusing = (code: string, gone: boolean) => {
+    const w = world([row(10, 1)]);
+    w.host.signal = pid => {
+      if (gone) w.live.delete(pid);
+      throw Object.assign(new Error(code), { code });
+    };
+    return w;
+  };
+  const ended = refusing('ESRCH', true);
+  await ended.end(await ended.name());
+  const kept = refusing('EPERM', false);
+  await expect(kept.end(await kept.name())).rejects.toThrow('pid 10 still runs');
+  const broken = refusing('EINVAL', false);
+  await expect(broken.end(await broken.name())).rejects.toThrow('EINVAL');
+});
+
+test('A STOP MUST STOP: the same program named twice is one, and a number with another start is another program', () => {
+  const first = { pid: 11, start: 1, root: 10 };
+  expect(withoutTwins([first, { pid: 11, start: 1 }, { pid: 11, start: 2 }])).toEqual([first, { pid: 11, start: 2 }]);
+});
+
+test('A STOP MUST STOP: the whole stop sweeps the group recorded last, and names the person’s browser once', async () => {
+  const w = world([row(10, 1), inGroup(11, 10, 'app-browser-11.scope'), row(77, 1)], [11]);
+  const said: string[] = [];
+  const stop = new SessionStop(
+    {
+      tmux: {
+        execute: async (args: readonly string[]) => ({
+          code: 0,
+          stdout: args[0] === 'list-panes' ? '10\n' : '',
+          stderr: '',
+        }),
+      },
+      processes: w.host,
+      log: { warn: (line: string) => said.push(line) },
+      treeEnd: { stepMs: 0, pollMs: 1 },
+    } as never,
+    async () => ({ session: 'fy-own', pid: 10, dead: false }) as never,
+  );
+  await stop.recordScope('own', other);
+  await stop.recordScopeIf('own', 'ferretry-agent-own-9.scope', 'ferretry-agent-own-8.scope');
+  await stop.recordScopeIf('own', other, owned);
+  await stop.stop('%1' as RunnerHandle, 'now', 'own');
+  expect(w.signals).toEqual(['SIGTERM:10', 'SIGTERM:77']);
+  expect(said).toEqual(["Left running below fy-own: pid 11 looks like a browser of your own, not the ferret's"]);
 });
