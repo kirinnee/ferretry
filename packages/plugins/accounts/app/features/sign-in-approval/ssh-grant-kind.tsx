@@ -22,7 +22,7 @@ import {
 } from '../../lib/ssh-grant-card.ts';
 import type { AccountsClient } from '../../shell.tsx';
 import { answerSshGrant, listSshGrants } from '../accounts/accounts-api.ts';
-import { ANSWERED_STAYS_MS, AnswerTaken } from './answer-taken.tsx';
+import { ANSWERED_STAYS_MS, AnswerNotice, AnswerTaken } from './answer-taken.tsx';
 import { RequestHeader } from './request-header.tsx';
 
 type KindClient = AccountsClient & Partial<Pick<PluginClient, 'subscribe'>>;
@@ -110,13 +110,8 @@ export function SshGrantCard({ card, ferretName, onAnswer, onDone, onRefresh }: 
       <p className="m-0 min-w-0 break-words text-cell text-muted" data-ssh-grant-scope="">
         {sshScope(card, ferretName)}
       </p>
-      {notice === null ? null : (
-        <p className="m-0 text-ui text-err" data-ssh-grant-notice="" role="alert">
-          {notice}
-        </p>
-      )}
       {taken === null ? (
-        <RequestButtons>
+        <RequestButtons says={notice === null ? null : <AnswerNotice words={notice} />}>
           <ActionRow
             secondary={
               <Button

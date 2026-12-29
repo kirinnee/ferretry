@@ -7,7 +7,7 @@ import type { SshGrantAnswerView, SshGrantCardView } from '../../contract/routes
 import type { RequestFacts } from './sign-in-request.ts';
 
 export const SSH_REQUEST_TITLE = 'SSH key request';
-export const SSH_YES = 'Yes';
+export const SSH_YES = 'Allow this key';
 export const SSH_NO = 'No';
 
 /** The header every card opens with: the ferret, then where it wants to go. */

@@ -291,7 +291,7 @@ describe('answering', () => {
       await click(query(mounted.container, '[data-sign-in-grant-yes]'));
       await settle();
       expect(done).toEqual({ done: 0, refresh: 1 });
-      expect(must(query(mounted.container, '[data-sign-in-grant-notice]'), 'notice').textContent).toContain(
+      expect(must(query(mounted.container, '[data-answer-notice]'), 'notice').textContent).toContain(
         'changed while you looked at it. Nothing was granted',
       );
       expect(query(mounted.container, '[data-sign-in-grant-yes]')).not.toBeNull();
@@ -319,9 +319,7 @@ describe('answering', () => {
     try {
       await click(query(mounted.container, '[data-sign-in-grant-yes]'));
       await settle();
-      expect(must(query(mounted.container, '[data-sign-in-grant-notice]'), 'notice').textContent).toBe(
-        'the machine is busy',
-      );
+      expect(must(query(mounted.container, '[data-answer-notice]'), 'notice').textContent).toBe('the machine is busy');
       expect(done).toEqual({ done: 0, refresh: 0 });
       expect(query(mounted.container, '[data-sign-in-grant-yes]')?.hasAttribute('disabled')).toBe(false);
     } finally {
@@ -361,7 +359,7 @@ describe('at strength passkey', () => {
       await click(query(mounted.container, '[data-sign-in-grant-yes]'));
       await settle();
       expect(answers(world)).toHaveLength(0);
-      expect(must(query(mounted.container, '[data-sign-in-grant-notice]'), 'notice').textContent).toBe(
+      expect(must(query(mounted.container, '[data-answer-notice]'), 'notice').textContent).toBe(
         'The passkey was not confirmed. Nothing was granted.',
       );
       expect(done).toEqual({ done: 0, refresh: 0 });

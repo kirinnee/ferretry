@@ -8,7 +8,7 @@ import { ActionRow, Button } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { PasswordChangeAnswer, PasswordChangeCard } from '../../../contract/routes/index.ts';
 import { CHANGE_NO, CHANGE_STEPS, CHANGE_YES, changeLead, changeOutcome } from '../../lib/password-change-card.ts';
-import { AnswerTaken } from './answer-taken.tsx';
+import { AnswerNotice, AnswerTaken } from './answer-taken.tsx';
 
 export interface PasswordChangeCardProps {
   readonly card: PasswordChangeCard;
@@ -57,13 +57,8 @@ export function PasswordChangeCardView({ card, askerName, askPasskey, onAnswer, 
       <p className="m-0 min-w-0 break-words text-cell text-muted" data-password-change-steps="">
         {CHANGE_STEPS}
       </p>
-      {notice === null ? null : (
-        <p className="m-0 text-ui text-err" data-password-change-notice="" role="alert">
-          {notice}
-        </p>
-      )}
       {taken === null ? (
-        <RequestButtons>
+        <RequestButtons says={notice === null ? null : <AnswerNotice words={notice} />}>
           <ActionRow
             secondary={
               <Button
