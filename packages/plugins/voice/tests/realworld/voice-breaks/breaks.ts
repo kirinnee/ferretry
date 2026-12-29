@@ -104,7 +104,7 @@ async function startEngines(): Promise<Engines> {
   });
   const native: NativeParts = {
     target: WASM ? undefined : nativeTargetFor(process.platform, process.arch),
-    threads: () => replyNativeThreads(availableParallelism()),
+    threads: () => replyNativeThreads(availableParallelism(), process.arch),
     platform: `${process.platform}-${process.arch}`,
   };
   const reply = new ReplyVoiceEngine({
@@ -396,7 +396,7 @@ async function main(): Promise<void> {
   const wavPath = join(work, 'mic.wav');
   await Bun.write(wavPath, wavOf(MAX_S, [{ at: 1, pcm: clip }]));
   console.log(
-    `BREAKS|${CELL}|engine=${WASM ? 'wasm' : 'native'} jitter=${JITTER} loss=${LOSS} rtt=${RTT} cpus=${availableParallelism()} threads=${replyNativeThreads(availableParallelism())} load=${loadavg()
+    `BREAKS|${CELL}|engine=${WASM ? 'wasm' : 'native'} jitter=${JITTER} loss=${LOSS} rtt=${RTT} cpus=${availableParallelism()} threads=${replyNativeThreads(availableParallelism(), process.arch)} load=${loadavg()
       .map(n => n.toFixed(1))
       .join(' ')} pieces=${EXPECTED_PIECES}`,
   );
