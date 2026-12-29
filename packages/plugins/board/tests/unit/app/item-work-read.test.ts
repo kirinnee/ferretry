@@ -6,7 +6,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { browserKeeper, KEPT, noteRead, type ReadKeeper } from '../../../app/lib/item-work-read.ts';
+import { browserKeeper, KEPT, noteEnd, noteRead, type ReadKeeper } from '../../../app/lib/item-work-read.ts';
 
 const COPY = 'fy:board:item-work-spec:d1:F1';
 const INDEX = 'fy:board:item-work-index';
@@ -125,6 +125,36 @@ describe('a record of one task this build cannot read', () => {
     const store = memory();
     expect(noteRead(refusing(store, { get: COPY }), 'd1', 'F1', A)).toEqual({ kind: 'none' });
     expect(store.map.size).toBe(0);
+  });
+});
+
+describe('the end of a text', () => {
+  it('is kept for that very text alone, and a next version begins unread', () => {
+    const store = memory();
+    // Never opened here: there is nothing its end could belong to.
+    noteEnd(store, 'd1', 'F1', A);
+    expect(store.map.size).toBe(0);
+    noteRead(store, 'd1', 'F1', A);
+    noteEnd(store, 'd1', 'F1', B);
+    noteEnd(store, 'd1', 'F1', { ...A, markdown: 'Another lid.' });
+    noteEnd(store, undefined, 'F1', A);
+    noteEnd(null, 'd1', 'F1', A);
+    expect(noteRead(store, 'd1', 'F1', A)).toStrictEqual({ kind: 'again', before: null });
+    noteEnd(store, 'd1', 'F1', A);
+    expect(noteRead(store, 'd1', 'F1', A)).toEqual({ kind: 'again', before: null, end: true });
+    expect(noteRead(store, 'd1', 'F1', { ...A, markdown: 'Another lid.' })).toStrictEqual({
+      kind: 'again',
+      before: null,
+    });
+    noteRead(store, 'd1', 'F1', B);
+    expect(noteRead(store, 'd1', 'F1', B)).toStrictEqual({ kind: 'again', before: A });
+  });
+
+  it('that cannot be kept is asked for again, and nothing breaks', () => {
+    const store = memory();
+    noteRead(store, 'd1', 'F1', A);
+    noteEnd(refusing(store, { set: true }), 'd1', 'F1', A);
+    expect(noteRead(store, 'd1', 'F1', A)).toStrictEqual({ kind: 'again', before: null });
   });
 });
 

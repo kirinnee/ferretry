@@ -180,6 +180,10 @@ export interface SpecSeen {
   readonly canApprove: boolean;
   /** Whether every sign of the version on screen stands there: the item's Approve waits for it. */
   readonly whole: boolean;
+  /** This device had the end of that very text in sight before, on its task's page or here: then nobody is asked to read it again. */
+  readonly read?: boolean | undefined;
+  /** The item says that the end came into sight. */
+  readonly onEnd?: (() => void) | undefined;
   /** The open item on the owner's agenda that asks for this yes (`A12`), as the board has it; absent when none does. */
   readonly asks?: string | undefined;
 }
