@@ -1,5 +1,6 @@
 /** The list on the notice "N ferrets are due to be deleted": which ones, Keep beside each and for all, and what a refusal says. */
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import type { ComponentType } from 'react';
 import {
   createDueFerretsView,
@@ -280,7 +281,7 @@ describe('the ferrets that are due to be deleted, on their notice', () => {
 
   it('the day stands over the list and is brought in sight once, after the press alone', async () => {
     const brought: Element[] = [];
-    const real = HTMLElement.prototype.scrollIntoView;
+    const putBack = rememberOwn(HTMLElement.prototype, 'scrollIntoView');
     HTMLElement.prototype.scrollIntoView = function () {
       brought.push(this);
     };
@@ -296,7 +297,7 @@ describe('the ferrets that are due to be deleted, on their notice', () => {
       await press('Keep Willow0');
       expect(brought).toHaveLength(1);
     } finally {
-      HTMLElement.prototype.scrollIntoView = real;
+      putBack();
     }
   });
 
