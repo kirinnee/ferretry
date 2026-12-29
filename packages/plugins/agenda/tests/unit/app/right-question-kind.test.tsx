@@ -444,7 +444,7 @@ describe('a merge in the window', () => {
     await interact(() => drawn.at(-1)?.onStands(false, true, 'checks-running'));
     expect(card.labels()).toEqual(['Yes', 'No']);
     expect(card.container.querySelector('[data-right-question-beside]')?.textContent).toBe(
-      'Zoe wants to merge this. Only this one merge goes through. This merges now, without waiting for the checks, unless GitHub requires them.',
+      'Zoe wants to merge this. Your yes lets only this one merge through. It then merges at once, without waiting for the checks, unless GitHub requires them.',
     );
     expect(card.row()).toEqual(['Merge anyway', 'No']);
     expect(card.container.querySelector('[data-right-question-text]')?.textContent).toContain('Sort the baskets');

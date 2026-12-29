@@ -92,18 +92,18 @@ describe('the question of a waiting merge', () => {
     await interact(() => drawn.at(-1)?.onStands(false, true));
     const facts = (): HTMLElement | null => root.querySelector('.fy-ask-need__facts');
     expect(facts()?.firstElementChild?.textContent?.trim()).toBe(
-      'Zoe wants to merge this. Only this one merge goes through.',
+      'Zoe wants to merge this. Your yes lets only this one merge through.',
     );
     // The checks still run: what a Yes does then stands beside it, and goes when they are through.
     await interact(() => drawn.at(-1)?.onStands(false, true, 'checks-running'));
     expect(facts()?.firstElementChild?.textContent).toContain(
-      'This merges now, without waiting for the checks, unless GitHub requires them.',
+      'It then merges at once, without waiting for the checks, unless GitHub requires them.',
     );
     expect(labels(root)).toEqual(expect.arrayContaining(['Merge anyway', 'No']));
     await interact(() => drawn.at(-1)?.onStands(false, true, 'checks-failed'));
     expect(facts()?.firstElementChild?.textContent).toContain('unless GitHub requires the failed check.');
     await interact(() => drawn.at(-1)?.onStands(true, true, 'ready'));
-    expect(facts()?.firstElementChild?.textContent).not.toContain('This merges now');
+    expect(facts()?.firstElementChild?.textContent).not.toContain('It then merges');
     const details = root.querySelector<HTMLDetailsElement>('[data-ask-merge-details]');
     expect(details?.open).toBe(false);
     for (const line of ['Sort the baskets', 'octo/demo#7', 'ferret-1']) expect(details?.textContent).toContain(line);
@@ -182,7 +182,7 @@ describe('the question of a waiting merge', () => {
 describe('mergeWordsBeside', () => {
   it('knows who asks from the title Git accounts writes, and leaves every other title alone', () => {
     expect(mergeWordsBeside('A ferret wants to merge octo/demo#7', WHY)).toEqual({
-      line: 'A ferret wants to merge this. Only this one merge goes through.',
+      line: 'A ferret wants to merge this. Your yes lets only this one merge through.',
       details: WHY.split('\n').slice(1).join('\n'),
     });
     // Words without the list are not cut: nothing would hold what was left out.

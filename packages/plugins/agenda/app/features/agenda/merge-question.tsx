@@ -26,8 +26,8 @@ const PULL_LINE = /^- Pull request: ([^\s/]+\/[^\s#]+)#([1-9][0-9]{0,8})$/mu;
  * requires (`--admin`); `gh-runner.ts` refuses both.
  */
 const YES_AND_CHECKS: ReadonlyMap<string, string> = new Map([
-  ['checks-running', 'This merges now, without waiting for the checks, unless GitHub requires them.'],
-  ['checks-failed', 'This merges now all the same, unless GitHub requires the failed check.'],
+  ['checks-running', 'It then merges at once, without waiting for the checks, unless GitHub requires them.'],
+  ['checks-failed', 'It then merges all the same, unless GitHub requires the failed check.'],
 ]);
 
 /** What such a Yes says on its button. */
@@ -48,7 +48,9 @@ export function mergeWordsBeside(
   return who === undefined || why === undefined || list < 0
     ? undefined
     : {
-        line: [`${who} wants to merge this. Only this one merge goes through.`, does].filter(Boolean).join(' '),
+        line: [`${who} wants to merge this. Your yes lets only this one merge through.`, does]
+          .filter(Boolean)
+          .join(' '),
         details: why.slice(list + 1),
         ...(does === undefined ? {} : { yes: MERGE_ANYWAY }),
       };
