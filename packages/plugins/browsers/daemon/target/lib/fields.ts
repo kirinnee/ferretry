@@ -211,21 +211,23 @@ const ACTIVE_ELEMENT = `(() => {
 })()`;
 /**
  * Listens on a field for the write that comes next, from the trusted world, and answers a function that says whether it arrived: the field
- * heard it, or holds something else than before. What it held stays in that world; only the yes or no leaves it.
+ * heard it, or holds something else than before. What it held stays in that world, until it is asked; only the yes or no leaves it.
  */
 const WATCH_WRITE = `function () {
   /* watch the write */
   const proto = this instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : this instanceof HTMLInputElement ? HTMLInputElement.prototype : undefined;
   const read = proto && Object.getOwnPropertyDescriptor(proto, "value").get;
   const held = () => (read ? read.call(this) : undefined);
-  const before = held();
+  let before = held();
   const names = ["beforeinput", "input"];
   let heard = false;
   const hear = () => { heard = true; };
   for (const name of names) EventTarget.prototype.addEventListener.call(this, name, hear, true);
   return () => {
     for (const name of names) EventTarget.prototype.removeEventListener.call(this, name, hear, true);
-    return heard || held() !== before;
+    const arrived = heard || held() !== before;
+    before = undefined;
+    return arrived;
   };
 }`;
 const WRITE_ARRIVED = 'function () { /* did the write arrive */ return this(); }';
@@ -1198,6 +1200,7 @@ export async function typeInputFields(
 ): Promise<BrowserInputOutcome> {
   if (subject.page.isClosed()) return 'target_gone';
   let began = false;
+  let endWatch: (() => Promise<unknown>) | undefined;
   try {
     const worlds = new IsolatedWorlds();
     const known = await checkUnchanged(subject, expected, values, worlds);
@@ -1216,6 +1219,7 @@ export async function typeInputFields(
         returnByValue: true,
       });
       const watch = bound === undefined ? await watchWrite(target.session, trusted.objectId) : undefined;
+      endWatch = async () => await hasMissed(subject, target.session, watch);
       // The last read of everything the card was drawn from, with the focus proof and the insert right after it.
       await proveField(target.session, target.field, worlds);
       if (bound !== undefined) {
@@ -1226,6 +1230,7 @@ export async function typeInputFields(
         await proveFocus(subject, expected, target.session, trusted.rootContextId, backendNodeId);
         began = true;
         await target.session.send('Input.insertText', { text: value.text });
+        endWatch = undefined;
         if (await hasMissed(subject, target.session, watch)) throw new Refusal();
       }
       last = target.session;
@@ -1238,6 +1243,8 @@ export async function typeInputFields(
     }
     return 'typed';
   } catch {
+    // Refused before the insert: the listeners, and what the field held, do not stay behind on the page.
+    await endWatch?.();
     if (began) return 'uncertain';
     return subject.page.isClosed() ? 'target_gone' : 'target_changed';
   }

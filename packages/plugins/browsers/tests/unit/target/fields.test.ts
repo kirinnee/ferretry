@@ -1139,6 +1139,17 @@ describe('typeInputFields', () => {
     should(session.pageWorld).eql([]);
   });
 
+  it('leaves nothing listening on the field when the write is refused after the look began', async () => {
+    const { world, facts } = await ready();
+    const session = world.session('page-target');
+    session.focusLandsOn = 12;
+    should(await typeInputFields(world.subject, facts, values, true)).equal('target_changed');
+    should(insertions(world)).equal(0);
+    const declared = session.calls.map(call => String(call.params.functionDeclaration ?? ''));
+    should(declared.filter(each => each.includes('watch the write')).length).equal(1);
+    should(declared.filter(each => each.includes('did the write arrive')).length).equal(1);
+  });
+
   it('answers typed when the page can no longer be asked whether the field got it', async () => {
     for (const arrival of [new Error('Cannot find context with specified id'), 'never'] as const) {
       const { world, facts } = await ready();
