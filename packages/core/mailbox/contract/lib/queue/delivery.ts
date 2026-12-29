@@ -142,5 +142,8 @@ export function movesFrom(message: QueuedMessage, fate: SendFate | undefined): r
     if (fate === 'timed_out') return [{ state: 'failed', failure: NEVER_REACHED }];
     return fate === 'delivered' ? [{ state: 'read' }] : fate === 'queued' ? [{ state: 'delivered' }] : [];
   }
-  return message.state === 'delivered' && fate === 'delivered' ? [{ state: 'read' }] : [];
+  if (message.state !== 'delivered') return [];
+  // Taken into the harness's queue, and then proven never sent from there (its agent ended first).
+  if (fate === 'timed_out') return [{ state: 'failed', failure: NEVER_REACHED }];
+  return fate === 'delivered' ? [{ state: 'read' }] : [];
 }
