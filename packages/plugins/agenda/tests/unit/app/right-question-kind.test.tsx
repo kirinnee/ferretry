@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { RequestCard } from '@ferretry/app';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import {
   installManualClock,
   interact,
@@ -314,14 +315,21 @@ describe('what is allowed is shown whole before it can be allowed', () => {
       const box = mounted.container.querySelector<HTMLElement>('[data-read-to-end]') as HTMLElement;
       const led: unknown[] = [];
       box.scrollIntoView = how => led.push(how);
+      box.style.overflowY = 'auto';
       // Where nothing is laid out no line has a place: these words get one, so there is an end to go to.
-      const rects = Range.prototype.getClientRects;
+      const putBack = rememberOwn(Range.prototype, 'getClientRects');
       Range.prototype.getClientRects = () => [new DOMRect(8, 900, 200, 16)] as unknown as DOMRectList;
       const line = mounted.container.querySelector<HTMLButtonElement>('button[data-right-question-gate]');
+      // Its first line was not seen yet: there first.
+      box.scrollTop = 300;
       await interact(() => line?.click());
-      Range.prototype.getClientRects = rects;
+      const first = box.scrollTop;
+      box.setAttribute('data-read-began', '');
+      await interact(() => line?.click());
+      putBack();
+      expect(first).toBe(0);
       // The box has room on the screen, so it is shown whole and not pushed to an edge.
-      expect(led).toEqual([{ block: 'nearest', behavior: 'smooth' }]);
+      expect(led).toEqual(Array.from({ length: 2 }, () => ({ block: 'nearest', behavior: 'instant' })));
       expect(document.activeElement).toBe(box);
       // Below the last word stands the box's own padding: it goes to the very end, where the yes may come free, and gives none itself.
       expect(box.scrollTop + box.clientHeight).toBeGreaterThanOrEqual(box.scrollHeight);

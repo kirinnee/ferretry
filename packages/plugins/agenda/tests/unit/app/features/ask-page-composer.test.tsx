@@ -458,10 +458,9 @@ describe('the composer under an open ask', () => {
       expect(button(root, 'choice-1')?.disabled).toBe(false);
       expect(line(root)?.textContent).toBe('Read to the end first');
       expect(line(root)?.dataset.noteLine).toBe('');
-      // The line leads to the end of the text.
+      // The line leads to the end of the text itself, whatever stands under it.
       const led: unknown[] = [];
-      const words = text.closest<HTMLElement>('[data-right-question-text]') as HTMLElement;
-      words.scrollIntoView = where => void led.push(where);
+      text.scrollIntoView = where => void led.push(where);
       await click(root, '[data-read-first]');
       expect(led).toEqual([{ block: 'end', behavior: 'smooth' }]);
       await interact(() => {

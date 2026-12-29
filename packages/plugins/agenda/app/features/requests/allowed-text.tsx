@@ -188,7 +188,11 @@ export function useAllowedText(
     // In a box of its own the keyboard goes with it: the line that was pressed goes away.
     if (!page) read.focus({ preventScroll: true });
     // A box that has room on the screen is shown whole, and stays where it is when it is: nothing moves under the finger then.
-    read.scrollIntoView?.({ block: !page && boxHasRoom(read) ? 'nearest' : side, behavior: 'smooth' });
+    // In one step there: a chat takes the slow last pixels of a smooth way near its end for a reader who came back, and goes to its end again.
+    read.scrollIntoView?.({
+      block: !page && boxHasRoom(read) ? 'nearest' : side,
+      behavior: page ? 'smooth' : 'instant',
+    });
   }, [page]);
   return {
     seen,
