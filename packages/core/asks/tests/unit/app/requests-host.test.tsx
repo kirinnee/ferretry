@@ -9,6 +9,7 @@ import {
   type BackgroundViewProps,
   COMING_MS,
   expectRequestOnScreen,
+  forgetStoodPress,
   holdRequestOnScreen,
   openRequest,
   settleRequestComing,
@@ -158,6 +159,7 @@ beforeEach(() => {
   POPUP.pauseMs = Number.POSITIVE_INFINITY;
   POPUP.liveAfterMs = 0;
   forgetKeysAndPresses();
+  forgetStoodPress();
   window.sessionStorage.clear();
   const date = Date.now;
   clock = installManualClock();
