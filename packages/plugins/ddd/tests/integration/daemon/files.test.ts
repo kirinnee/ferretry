@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import type { RootsPort, StatePort } from '@ferretry/kernel/contract';
 import { PlaceSentenceSchema } from '@ferretry/core-asks/contract';
-import { WorkFolderContexts } from '../../daemon/adapters/context-files.ts';
-import { MarkFiles } from '../../daemon/adapters/mark-files.ts';
-import { SHOP } from '../support/shop.ts';
+import { WorkFolderContexts } from '../../../daemon/adapters/context-files.ts';
+import { MarkFiles } from '../../../daemon/adapters/mark-files.ts';
+import { SHOP } from '../../support/shop.ts';
 
 const FERRET = 'f-own' as never;
 type Entry = string | 'folder' | Error;
@@ -79,5 +79,24 @@ describe('the marks on the disk', () => {
     );
     expect([...(await files.all()).keys()]).toEqual(['F1']);
     expect(warned).toEqual([{ id: 'F2' }]);
+  });
+
+  test('is one file for each thing, with its topic only when it has one, and is removed by its id', async () => {
+    const done: unknown[] = [];
+    const files = new MarkFiles(
+      {
+        write: async (_def: unknown, value: unknown, id: string) => done.push([id, value]),
+        remove: async (_def: unknown, id: string) => done.push(id),
+      } as unknown as StatePort,
+      { warn: () => undefined } as never,
+    );
+    await files.write('F1', { contexts: [], crossings: [], topic: 'A7' });
+    await files.write('F2', { contexts: [], crossings: [] });
+    await files.remove('F1');
+    expect(done).toEqual([
+      ['F1', { format: 1, contexts: [], crossings: [], topic: 'A7' }],
+      ['F2', { format: 1, contexts: [], crossings: [] }],
+      'F1',
+    ]);
   });
 });
