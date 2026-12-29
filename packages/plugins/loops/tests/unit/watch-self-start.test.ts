@@ -5,6 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Asker } from '../../daemon/lib/watch/approval.ts';
 import { WatchService } from '../../daemon/lib/watch/service.ts';
+import type { GithubReader } from '../../daemon/lib/watch/probes.ts';
 import type { WatchStore } from '../../daemon/lib/watch/store.ts';
 import { quiet, spec, T0, timerRig } from '../support/watch-rig.ts';
 
@@ -20,13 +21,15 @@ const OWNER: Asker = {
   governance: { governed: true, decide: () => ({ allowed: true, refusal: 'granted' }) } as never,
 };
 
-async function rig(options: { owned?: (task: string) => boolean; wrap?: (store: WatchStore) => WatchStore } = {}) {
+async function rig(
+  options: { owned?: (task: string) => boolean; wrap?: (store: WatchStore) => WatchStore; github?: GithubReader } = {},
+) {
   const r = await timerRig();
   const changed: string[] = [];
   const service = new WatchService({
     store: options.wrap?.(r.store) ?? r.store,
     clock: r.time.clock,
-    github: undefined,
+    github: options.github,
     resolveFerret: async () => ({ kind: 'ferret', id: 'fy-lead' as never }),
     folderOf: r.folderOf,
     leadMode: r.leadMode,
@@ -284,6 +287,62 @@ describe('ten messages a day are the ferret’s, and a new start does not clear 
   });
 });
 
+const PR = { kind: 'github', target: 'acme/oak#12', timeoutSec: 10 };
+const reader = (own: boolean, refuse = false): GithubReader => ({
+  read: async () => ({ ok: true, value: { text: 'state: passed' } }),
+  own: async () => own,
+  refusal: async () => (refuse ? 'only the project’s own repository can be watched' : undefined),
+});
+
+describe('the checks of a pull request of the project start at once', () => {
+  test('a github watch on the project’s own repository begins at once', async () => {
+    const r = await rig({ github: reader(true) });
+    r.setMode('free');
+    await r.service.start(FERRET, 'q1', 'F1', {
+      spec: spec({ probe: PR, rules: [{ kind: 'contains', text: 'state: passed' }], window: { until: until(2) } }),
+    });
+    expect(await standing(r, 'F1')).toEqual({ approved: true, by: 'self' });
+  });
+
+  test('another repository, or a setting that does not say On, or a read that cannot be proved, asks the owner', async () => {
+    const r = await rig({ github: reader(false) });
+    await r.service.start(FERRET, 'q1', 'F1', {
+      spec: spec({ probe: PR, rules: [{ kind: 'contains', text: 'state: passed' }], window: { until: until(2) } }),
+    });
+    expect(await standing(r, 'F1')).toEqual({ approved: false, by: null });
+  });
+
+  test('a command that names gh waits, and the answer says in one line how to start the same look at once', async () => {
+    const r = await rig();
+    const row = await r.service.start(FERRET, 'q1', 'F1', {
+      spec: spec({
+        probe: { kind: 'command', target: 'gh pr checks 12', timeoutSec: 10 },
+        window: { until: until(2) },
+      }),
+    });
+    expect(row.approval).toBe('pending');
+    expect(row.note).toContain('--probe github --target owner/repo#12');
+    const plain = await r.service.start(FERRET, 'q2', 'F2', { spec: within() });
+    expect(plain.note).toBeUndefined();
+  });
+});
+
+describe('a github watch that can never be read is refused at the start, and nobody is asked', () => {
+  test('another repository: a sentence, nothing stored', async () => {
+    const r = await rig({ github: reader(false, true) });
+    let said = '';
+    try {
+      await r.service.start(FERRET, 'q1', 'F1', {
+        spec: spec({ probe: PR, rules: [{ kind: 'contains', text: 'state: passed' }], window: { until: until(2) } }),
+      });
+    } catch (error) {
+      said = (error as Error).message;
+    }
+    expect(said).toContain('only the project');
+    expect(await r.store.get('F1')).toBeUndefined();
+  });
+});
+
 describe('what is told and checked about a watch that began on its own', () => {
   test('a yes that is stale by the time it is written begins nothing: the watch stays waiting', async () => {
     const r = await rig({
@@ -325,5 +384,21 @@ describe('what is told and checked about a watch that began on its own', () => {
     r.setAlive('alive');
     r.setMode('ask');
     expect(await r.timer.stillApproved(approved, r.folderOf()!)).toBe(false);
+  });
+});
+
+describe('a github watch with no reader to ask', () => {
+  test('is told so at the start and nothing is stored', async () => {
+    const r = await rig();
+    let said = '';
+    try {
+      await r.service.start(FERRET, 'q1', 'F1', {
+        spec: spec({ probe: PR, rules: [{ kind: 'contains', text: 'state: passed' }], window: { until: until(2) } }),
+      });
+    } catch (error) {
+      said = (error as Error).message;
+    }
+    expect(said).toContain('pulls checks reader');
+    expect(await r.store.get('F1')).toBeUndefined();
   });
 });
