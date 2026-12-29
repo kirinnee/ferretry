@@ -27,6 +27,16 @@ describe('current launch facts', () => {
     ).toEqual({ model: 'new', effort: 'low' });
   });
 
+  test('reads the model picked on a running ferret, not the older report that still names the one before', async () => {
+    const documents = {
+      readConfig: async () => launchConfig({ model: 'new' }),
+      readState: async () =>
+        launchState({ observedModel: 'old', observedModelAt: LATER, observedModelEvidenceAt: LATER }),
+    };
+    expect(await launchFacts(documents, ID)).toEqual({ model: 'old' });
+    expect(await launchFacts(documents, ID, () => '2027-01-15T10:00:00.000Z')).toEqual({ model: 'new' });
+  });
+
   test('keeps an exact selector when the harness reports its plain model', async () => {
     expect(
       await read(

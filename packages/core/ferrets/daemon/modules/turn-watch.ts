@@ -32,6 +32,7 @@ import { SessionObservationApplier } from '../adapters/session/observer/session-
 import { KeyedSerialExecutor } from '../adapters/storage/keyed-serial-executor.ts';
 import { type DaemonStorage, InvalidStateDocumentError } from '../adapters/storage/session-storage.ts';
 import { type ObserverPatch, SessionObserver } from '../lib/session/observer/observer.ts';
+import type { SetEffort } from '../lib/session/observer/observed-runtime.ts';
 import type { QuestionStepPolicy } from '../lib/session/observer/question.ts';
 import { PacedTurnWatcher } from '../lib/session/observer/turn-watch.ts';
 import { SessionStateSchema, type SessionTurnState } from '../lib/protocol/session.ts';
@@ -62,6 +63,8 @@ export interface TurnWatchDeps {
   readonly tailLook?: (ferret: FerretId, look: RunnerLook) => void;
   /** A recorded `login-ended` dialog: asks Logins to read that ferret's login file soon (`FerretsService.hintLoginEnded`). A hint, never a status. */
   readonly loginEndedHint?: (ferret: FerretId) => void;
+  /** Told, on each look, the newest level the harness's own command set in the pane (`InlineObserverPorts.effortSet`). */
+  readonly effortSet?: (ferret: FerretId, set: SetEffort) => void;
   /**
    * A live ferret whose pane a look could not read and the runner PROVES gone is settled stopped, `terminal_gone`, on
    * exactly that handle, or exactly NO handle for a record that holds none (`FerretsService.settleGone`: a compare-and-set
@@ -337,6 +340,7 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
       answers: answersNotMounted,
       answerSerial: { runIfIdle: refused('The answer queue of the session observer') },
       applier: recording,
+      effortSet: (id, set) => deps.effortSet?.(id as unknown as FerretId, set),
       liveness: {
         screen: refused('The liveness look of the session observer'),
         transcript: refused('The liveness look of the session observer'),

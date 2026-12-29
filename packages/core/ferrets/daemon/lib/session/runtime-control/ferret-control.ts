@@ -78,6 +78,8 @@ export interface FerretRuntimeControlDeps {
   readonly directSwitchOf?: (ferret: FerretId) => HarnessDirectSwitch | undefined;
   /** Writes what a ferret now runs where a resume, a Restart and every read of it look (start options, session document, launch basis). */
   readonly recordChoice?: (ferret: FerretId, change: DirectChange) => Promise<void>;
+  /** Said when a pick already made in a ferret's pane could not be written there. */
+  readonly pickNotKept?: (ferret: FerretId, error: unknown) => void;
   /** Relaunches a ferret on its own runtime and conversation with the change (a move onto its own runtime); refuses in words, nothing changed. */
   readonly restartOn?: (
     ferret: FerretId,
@@ -415,6 +417,7 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
       clock: deps.clock,
       clientName: deps.clientName,
       recordPick: async pick => await deps.recordChoice?.(ferret, pick),
+      pickNotKept: error => deps.pickNotKept?.(ferret, error),
     };
   }
 

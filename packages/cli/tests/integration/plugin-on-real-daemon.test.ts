@@ -29,8 +29,8 @@ const stateOf = async (id: string): Promise<string | undefined> => {
   expect(ran.code, ran.err).toBe(0);
   return ran.out
     .split('\n')
-    .find(line => line.startsWith(`${id} `))
-    ?.split(/\s+/u)[2];
+    .map(line => line.split(/\s{2,}/u))
+    .find(cells => cells[1] === id)?.[3];
 };
 
 describe('fy plugin on|off against a real daemon: one command, really on', () => {

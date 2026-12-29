@@ -90,6 +90,10 @@ export interface LateBindings {
   startLine?: StartLine;
   /** The runtime control of a running ferret (the runtime-control feature): the settings feature changes a ferret through it. */
   runtimeControl?: FerretRuntimeControl;
+  /** Keeps a level set by hand in a ferret's pane (the runtime-control feature), told by each look of the turn watch. */
+  effortSet?: NonNullable<import('../modules/turn-watch.ts').TurnWatchDeps['effortSet']>;
+  /** When a model was last picked in Ferretry on this running ferret, in this daemon's life (the runtime-control feature). */
+  modelPickedAt?: (ferret: string) => string | undefined;
   /** A ferret's state changed or it stopped (the ferret-settings feature: a turn that ended applies what was queued for it). */
   ferretChanged?: (payload: FerretChangedPayload) => void;
   /** The `ferret_settings` tool (the ferret-settings feature). */
