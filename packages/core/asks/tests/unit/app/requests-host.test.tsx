@@ -60,7 +60,7 @@ const card = (key: string, patch: Partial<RequestCard> = {}): RequestCard => ({
   title: `Card ${key}`,
   render: ({ onDone, onRefresh }) => (
     <div data-fake-card={key}>
-      <button data-fake-done="" onClick={onDone} type="button">
+      <button data-fake-done="" onClick={() => onDone()} type="button">
         done
       </button>
       <button data-fake-refresh="" onClick={onRefresh} type="button">
@@ -282,7 +282,7 @@ describe('the Requests modal', () => {
         leaveAfterMs: 3_000,
         render: ({ onDone }) => (
           <div data-fake-card="a">
-            <button data-fake-done="" onClick={onDone} type="button">
+            <button data-fake-done="" onClick={() => onDone()} type="button">
               done
             </button>
             <details data-fake-details="">
