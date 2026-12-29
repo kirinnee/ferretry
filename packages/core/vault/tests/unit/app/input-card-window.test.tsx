@@ -214,6 +214,8 @@ describe('a card that takes a value, in the window', () => {
       await settle();
       expect(card.sent()).toBe(0);
       expect(card.box().value).toBe('roses');
+      // Its end is read anew first, and then its Send stands still.
+      await still();
       await still();
       await press(card.box(), 'Enter');
       await settle();
