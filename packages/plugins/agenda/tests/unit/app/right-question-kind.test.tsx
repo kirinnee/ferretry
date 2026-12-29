@@ -205,6 +205,32 @@ describe('the card', () => {
     expect(done).toBe(1);
   });
 
+  it('a taken answer says what was sent in place of the buttons, and a second press goes nowhere', async () => {
+    const sent: unknown[] = [];
+    mounted = await mount(
+      <RightQuestionCard
+        daemon="made-up"
+        ask={WHOLE.A3 as AskFull}
+        give={async (_ask, body) => void sent.push(body)}
+        onDone={never}
+        onRefresh={never}
+        tabs={[]}
+      />,
+    );
+    await interact(() =>
+      mounted?.container.querySelector<HTMLButtonElement>('[data-right-question-answer="No"]')?.click(),
+    );
+    expect(mounted.container.querySelector('[data-right-question-sent]')?.textContent).toBe('Sent: No');
+    expect(mounted.container.querySelectorAll('[data-right-question-answer]')).toHaveLength(0);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('every card the kind lists leaves by itself a few seconds after it was decided', async () => {
+    const cards = await rightQuestionKind('made-up', scripted([MERGE, GH, TOOL]).client as never, fleetIn({})).list();
+    expect(cards).toHaveLength(3);
+    for (const card of cards) expect(card.leaveAfterMs).toBe(3000);
+  });
+
   it('a refusal is said in the daemon’s words, the list is read again, and the card is not done', async () => {
     let done = 0;
     let refreshed = 0;
@@ -420,7 +446,8 @@ describe('a question that cannot be read whole', () => {
 
   it('the only question there is cannot be read: it stands as the small card, never as nothing', async () => {
     const cards = await rightQuestionKind('made-up', world([TOOL], { A8: broken }).client as never, fleetIn({})).list();
-    expect(cards.map(card => card.key)).toEqual(['A8']);
+    // Its row names no ferret that asked, only the one it is about: that one is whose request it is.
+    expect(cards.map(card => [card.key, card.from])).toEqual([['A8', 'f1']]);
   });
 
   it('a question of a shape this app does not know is the small card too; only "there is no such question" leaves one out', async () => {

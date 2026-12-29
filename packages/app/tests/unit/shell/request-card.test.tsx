@@ -306,7 +306,16 @@ describe('the row of answers', () => {
     // Not seen yet: the bottom leads to the card, it answers nothing.
     expect(page.find('[data-yes]')).toBeNull();
     expect(page.find('footer [data-request-look]')?.textContent).toBe('See the request');
+    // A blink is not seen: a page that still builds shows the card until the words above it push it down.
     await interact(() => sights.at(-1)?.(1));
+    await wait(40);
+    await interact(() => sights.at(-1)?.(0));
+    await wait(90);
+    expect(page.find('[data-yes]')).toBeNull();
+    expect(page.find('footer [data-request-look]')).not.toBeNull();
+    await interact(() => sights.at(-1)?.(1));
+    await wait(70);
+    expect(page.find('footer [data-request-look]')).toBeNull();
     expect(page.root.querySelectorAll('[data-yes]')).toHaveLength(1);
     expect(page.find('footer [data-yes]')).not.toBeNull();
     await page.press('footer [data-yes]');

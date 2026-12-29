@@ -303,10 +303,13 @@ export function RequestHere({
     () => box.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' }),
     card?.title,
   );
-  // Its buttons stand away from the card: they come only once the card itself was in front of the person, this very version of it.
+  // Its buttons stand away from the card: they come only once the card itself stood in front of the person for a moment, this very version of it. A blink is
+  // not enough: while a page still builds, the card can stand in sight until the words above it come and push it down.
   const [seenFor, setSeenFor] = useState<string | undefined>();
   useEffect(() => {
-    if (front && version !== undefined) setSeenFor(version);
+    if (!front || version === undefined) return undefined;
+    const timer = setTimeout(() => setSeenFor(version), STOOD_STILL.ms);
+    return () => clearTimeout(timer);
   }, [front, version]);
   const seen = seenFor !== undefined && seenFor === version;
   const told = useRef(onStands);
