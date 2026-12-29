@@ -5,19 +5,18 @@
 import {
   daemonHomeHref,
   daemonOfClient,
-  LinkPlaceProvider,
-  ReferenceSurfaceProvider,
-  useReferenceProofs,
+  useAppHook,
   useRead,
   useRouter,
   useScreenHref,
   WorkProse,
 } from '@ferretry/app';
 import { Button, RouteLink, useNow } from '@ferretry/app/ui';
+import { FERRETS_PLUGIN, FERRETS_TEXT_READER_HOOK, isFerretsTextReader } from '@ferretry/core-ferrets/contract';
 import { endpointsClient, type PluginClient, type ScreenProps } from '@ferretry/kernel/manifest';
 import { formatLoopRef, type LoopId, type LoopRow, LoopIdSchema, type RunRow } from '@ferretry/plugin-loops/contract';
 import type { Instant } from '@ferretry/std';
-import { type ReactNode, useEffect, useMemo } from 'react';
+import { type ReactNode, useEffect } from 'react';
 import { LoopsEndpoints } from '../../contract/index.ts';
 import { ageLabel } from '../lib/detail-view.ts';
 import { haltedWhy, loopState, loopTrigger, runTone, runWhy, runWords } from '../lib/loop-view.ts';
@@ -37,7 +36,20 @@ const at = (instant: Instant): string =>
     minute: '2-digit',
   });
 
-function Run({ run, now, chat }: { readonly run: RunRow; readonly now: number; readonly chat: string | undefined }) {
+/** The words of one ferret (or of the loop itself) with the signs in them proved and pressed as in the chat. */
+type Reader = (ferret: string | undefined, words: ReactNode) => ReactNode;
+
+function Run({
+  run,
+  now,
+  chat,
+  reader,
+}: {
+  readonly run: RunRow;
+  readonly now: number;
+  readonly chat: string | undefined;
+  readonly reader: Reader;
+}) {
   const { navigate } = useRouter();
   const why = runWhy(run);
   const when = run.endedAt ?? run.startedAt;
@@ -60,9 +72,9 @@ function Run({ run, now, chat }: { readonly run: RunRow; readonly now: number; r
         )}
       </p>
       {why === undefined ? null : <p>{why}</p>}
-      {run.report === null || run.report.trim() === '' ? null : (
-        <WorkProse docKey={`loop:${run.runId}`} text={run.report} />
-      )}
+      {run.report === null || run.report.trim() === ''
+        ? null
+        : reader(run.ferret ?? undefined, <WorkProse docKey={`loop:${run.runId}`} text={run.report} />)}
     </li>
   );
 }
@@ -136,11 +148,9 @@ export function createLoopPage(client: PluginClient) {
       [api, loopId],
       { every: hidden ? undefined : PAGE_EVERY_MS },
     );
-    const proofs = useReferenceProofs(daemon, undefined, navigate);
-    const surface = useMemo(
-      () => ({ onNavigate: navigate, ...proofs.props, referenceAnswers: proofs.answers }),
-      [navigate, proofs],
-    );
+    const lent = useAppHook(daemon, FERRETS_TEXT_READER_HOOK, FERRETS_PLUGIN);
+    const reader: Reader = (ferret, words) =>
+      isFerretsTextReader(lent) ? (lent.render({ ferret, children: words }) as ReactNode) : words;
     const held = read.value;
     const title = held?.loop.title;
     useEffect(() => {
@@ -172,29 +182,28 @@ export function createLoopPage(client: PluginClient) {
             </p>
           )
         ) : (
-          <ReferenceSurfaceProvider surface={surface}>
-            <LinkPlaceProvider ferret={undefined}>
-              <LoopFacts loop={held.loop} now={now} />
-              <section aria-label="Last runs">
-                <h2>Last runs</h2>
-                {held.runs.length === 0 ? <p className="fy-loop__quiet">It has not run yet.</p> : null}
-                <ul className="fy-loop__runs">
-                  {held.runs.map(run => (
-                    <Run
-                      chat={
-                        run.ferret === null || daemon === undefined
-                          ? undefined
-                          : hrefOf(daemon, 'conversation', 'chat', { ferret: run.ferret })
-                      }
-                      key={run.runId}
-                      now={now}
-                      run={run}
-                    />
-                  ))}
-                </ul>
-              </section>
-            </LinkPlaceProvider>
-          </ReferenceSurfaceProvider>
+          <>
+            {reader(undefined, <LoopFacts loop={held.loop} now={now} />)}
+            <section aria-label="Last runs">
+              <h2>Last runs</h2>
+              {held.runs.length === 0 ? <p className="fy-loop__quiet">It has not run yet.</p> : null}
+              <ul className="fy-loop__runs">
+                {held.runs.map(run => (
+                  <Run
+                    chat={
+                      run.ferret === null || daemon === undefined
+                        ? undefined
+                        : hrefOf(daemon, 'conversation', 'chat', { ferret: run.ferret })
+                    }
+                    key={run.runId}
+                    now={now}
+                    reader={reader}
+                    run={run}
+                  />
+                ))}
+              </ul>
+            </section>
+          </>
         )}
       </main>
     );

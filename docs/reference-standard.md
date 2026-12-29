@@ -519,13 +519,18 @@ as prose, because silently reprinting the token would leave the reader and the a
 still share a shell. No listing at all still proves nothing, and stays prose. In short: a shell or page is a tombstone once the read that asks about it is back and lacks it; it is prose while that read runs and when it failed (a failed read also takes back a tombstone it had drawn, until a read comes back); and a skill is never a tombstone: a name no catalog holds is simply prose.
 
 **How the chat gets these proofs.** The owner of each kind PROVES it and Conversation OFFERS the hook, one name per kind because a hook
-name has exactly one provider: `conversation.reference-proof.task` (Board), `.attention` (Agenda), `.topic` (Topics), `.skill` (Skills), `.terminal`
+name has exactly one provider: `conversation.reference-proof.task` (Board), `.attention` (Agenda), `.topic` (Topics), `.loop` (Loops), `.skill` (Skills), `.terminal`
 (Terminals), `.browser` (Browsers), `.phone` (Devices), `.pull` (Pulls) and `.project` (Projects). The shape (`ReferenceProof`: scope, subscribe, watch, prove, href, open,
 for a proof that reads one thing per key, want, and for a thing that can be shown beside the text, here: it is asked before the address and
 says whether it showed it, as a topic named in a chat opens in that chat's Topics tab) is `packages/app/src/references/reference-proof.ts`; the chat gathers the
 proofs a machine provides in `useReferenceProofs` (`+project` too: its read, its archived look and its alias to the current handle go
 through the same layer as the other six) and spreads them into its one surface, so both readers, and code spans, prove
 alike. A kind nobody provides stays prose. Two cost rules hold, and each has a test that counts:
+
+A page with no ferret chat of its own and no readers (a loop's page, Warden's report, a file of a project) BORROWS them: it asks for the hook
+`ferrets.text-reader` (`core/ferrets/contract/app-hooks/text-reader.provided-hook.ts`) and hands it what it draws and whose words they are. The
+ferret's files, terminals, pages and skills prove for that ferret only; without one, only what belongs to the whole machine. A new page uses
+this and writes no reader of its own. The words of strangers (a pull request, an issue) get none.
 
 - **A read starts only for a text that holds its kind.** A reader asks for the reads its text needs (`useReferenceAnswers`), the
   kinds in it are watched once however many texts hold them, and the last to leave gives the read back **after 30 seconds**, so a

@@ -1,7 +1,15 @@
 /** One loop's page (`loop/:loop`), where a `~L4` in a text leads: the loop, when it runs next, and its last runs with their ferrets. */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ScreenHrefProvider } from '@ferretry/app';
-import { ensureDom, interact, mount, type Mounted, noteClientDaemon, RouterProvider } from '@ferretry/app/testing';
+import {
+  ensureDom,
+  interact,
+  mount,
+  type Mounted,
+  noteClientDaemon,
+  RouterProvider,
+  ShellContext,
+} from '@ferretry/app/testing';
 import type { ScreenProps } from '@ferretry/kernel/manifest';
 import { createLoopScreen } from '../../../../rounds/app/views/loop-screen.tsx';
 import { loopClient, loopRow, runRow } from '../../support/loop-page-world.ts';
@@ -16,14 +24,17 @@ afterEach(async () => {
 const spin = async (): Promise<void> => {
   for (let turn = 0; turn < 10; turn += 1) await interact(() => new Promise(resolve => setImmediate(resolve)));
 };
-const draw = async (client: ReturnType<typeof loopClient>['client'], loop: string | null = 'L4') => {
+const draw = async (client: ReturnType<typeof loopClient>['client'], loop: string | null = 'L4', shell?: unknown) => {
   noteClientDaemon(client, 'd1');
   const Screen = createLoopScreen(client);
+  const page = (
+    <ScreenHrefProvider href={(daemon, _plugin, screen, params) => `/d/${daemon}/${screen}/${params?.ferret ?? ''}`}>
+      <Screen {...({ params: loop === null ? {} : { loop } } as unknown as ScreenProps)} />
+    </ScreenHrefProvider>
+  );
   mounted = await mount(
     <RouterProvider>
-      <ScreenHrefProvider href={(daemon, _plugin, screen, params) => `/d/${daemon}/${screen}/${params?.ferret ?? ''}`}>
-        <Screen {...({ params: loop === null ? {} : { loop } } as unknown as ScreenProps)} />
-      </ScreenHrefProvider>
+      {shell === undefined ? page : <ShellContext.Provider value={shell as never}>{page}</ShellContext.Provider>}
     </RouterProvider>,
   );
   await spin();
@@ -63,6 +74,26 @@ describe('the page of a loop', () => {
     expect(runs[2]?.textContent).toContain('It took too long.');
     expect(runs[1]?.textContent).toContain('Two prices were old.');
     expect(runs[1]?.querySelector('a')?.getAttribute('href')).toBe('/d/d1/chat/f-abc123');
+  });
+
+  it('its own words are read as the machine’s, a report as the words of the ferret that wrote it', async () => {
+    const asked: unknown[] = [];
+    const reader = {
+      render: ({ ferret, children }: { readonly ferret?: string; readonly children: unknown }) => {
+        asked.push(ferret);
+        return children;
+      },
+    };
+    const runtime = {
+      surfaces: [],
+      standing: () => ({ state: 'allowed' }),
+      subscribe: () => () => undefined,
+      appHook: (_daemon: string, name: string) => (name === 'ferrets.text-reader' ? reader : undefined),
+    };
+    const { client } = loopClient([loopRow()], [runRow(2, { report: null }), runRow(1)]);
+    const root = await draw(client, 'L4', { runtime, plan: { panels: () => [], named: () => undefined } });
+    expect(root.textContent).toContain('Two prices were old.');
+    expect(new Set(asked)).toEqual(new Set([undefined, 'f-abc123']));
   });
 
   it('a loop that is not on names no next time; one that stopped by itself says why; its task is named', async () => {
