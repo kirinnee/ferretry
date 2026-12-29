@@ -321,7 +321,14 @@ export class SignInTool {
         `Browser profile ${profile} is already signed in at ${host} as ${label(rival.account)}. One account per site per profile: ${label(chosen.account)} needs another profile.`,
       );
     }
-    const drawn = signInChain(links, only, profile, host);
+    // A page just read at ANOTHER address showed this very sign-in's login page: that is newer than the graph's edge, which may still
+    // say live. The chain is drawn without this sign-in's edge in THIS profile, so it must run; the rival check and the route read all links.
+    const drawn = signInChain(
+      own === undefined ? links : links.filter(link => !(link.signIn === chosen.id && link.identity === profile)),
+      only,
+      profile,
+      host,
+    );
     if (!drawn.ok) return stopped(host, 'chain', drawn.refusal.message);
     const { chain } = drawn;
     const routeCleared = chain.needs.length === 0 || routeIsCleared(links, list, host, chain);

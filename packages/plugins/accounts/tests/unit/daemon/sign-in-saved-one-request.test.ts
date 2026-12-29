@@ -390,3 +390,30 @@ describe('the route of the graph does not stop a saved account that never signed
     should(w.seen.fresh).eql([]);
   });
 });
+
+describe('an account whose session ran out, reached by another address', () => {
+  const lead = (ask: { url: string; signIn?: string }): MachineSignInAnswer =>
+    ask.signIn === undefined ? savedAt('auth.example.com') : { status: 'waiting', request: 'req_one' };
+
+  it('should offer the one request when the graph still holds the edge as live, never answer signed in', async () => {
+    const w = world({ fresh: lead, links: [live(1)] });
+    should(await w.tool.run('f1', { site: 'https://app.example.com/start' })).eql(ONE);
+    should(w.seen.fresh.map(each => each.signIn)).eql([undefined, SI(1)]);
+    should(w.seen.need).equal(0);
+    should(w.seen.machine).eql([]);
+  });
+
+  it('should run the machine for THAT host, for Use automatically with a cleared route, and never trust the old edge', async () => {
+    const w = world({ fresh: lead, links: [live(1)], switches: { [AUTH]: 'auto' } });
+    const answer = await w.tool.run('f1', { site: 'https://app.example.com/start' });
+    should(answer.status).equal('signed-in');
+    should(w.seen.machine).eql([{ host: 'auth.example.com' }]);
+    should(w.seen.fresh).have.length(1);
+  });
+
+  it('should read a call that names the saved host itself from the graph as before', async () => {
+    const w = world({ links: [live(1)] });
+    should((await w.tool.run('f1', { site: 'https://auth.example.com/login' })).status).equal('signed-in');
+    should(w.seen.fresh).eql([]);
+  });
+});
