@@ -332,6 +332,6 @@ export const planRequestEnds = (ids: readonly number[]): Plan => ({
   sql: `SELECT q.id, q.state, q.raiser, q.raise_key, q.closed_at, q.close_reason, q.answered_by, q.answer_json,
           coalesce(json_extract(${REQUEST_JSON}, '$.yes'), CASE WHEN json_extract(${REQUEST_JSON}, '$.match.yes') IS NOT NULL THEN json_array(json_extract(${REQUEST_JSON}, '$.match.yes')) END) AS yes
         FROM (SELECT * FROM asks WHERE ${REQUEST_ROW_SQL} AND id IN (${ids.map((_, at) => `?${at + 1}`).join(', ')})) q
-        LEFT JOIN ask_requests r ON r.ask_id = q.id ORDER BY q.id`,
+        LEFT JOIN ask_requests r ON r.ask_id = q.id ORDER BY q.id LIMIT ${ids.length}`,
   params: [...ids],
 });

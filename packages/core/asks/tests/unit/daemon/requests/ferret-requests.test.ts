@@ -21,6 +21,20 @@ beforeAll(async () => {
 });
 afterAll(async () => await r.dispose());
 
+/** A merge's question: its machine-known no is the option "no" (`rightNo`). */
+const MERGE_ROUND: RequestRaiseInput['round'] = {
+  ...CHOICE,
+  action: {
+    type: 'choice',
+    options: [
+      { id: 'allow', label: 'Allow once' },
+      { id: 'no', label: 'No' },
+    ],
+    recommended: 'no',
+    why: 'No is the safe side.',
+  },
+};
+
 const raise = (ferret: string, title: string, key: string) => {
   seq += 1;
   return r.requests.raise(
@@ -28,11 +42,11 @@ const raise = (ferret: string, title: string, key: string) => {
     {
       title,
       premise: 'wants to run something.',
-      round: CHOICE,
+      round: MERGE_ROUND,
       waiting: ferret,
       // A key the machine's own table calls a Request (a merge's yes): nothing else is one.
       raiseKey: `merge-press:${key}`,
-      request: { expiresAt: r.iso(minutes(10)), default: 'deny', problemKey: key, yes: ['allow'] },
+      request: { expiresAt: r.iso(minutes(10)), default: 'no', problemKey: key, yes: ['allow'] },
     } as RequestRaiseInput,
     { requestId: `fr-${seq}` },
   );
@@ -60,7 +74,7 @@ describe("a ferret's Requests", () => {
     const allowed = await raise('f-lead', 'Allow a push?', 'k-yes');
     await answer(allowed.id, allowed.etag, 'allow');
     const denied = await raise('f-lead', 'Allow a delete?', 'k-no');
-    await answer(denied.id, denied.etag, 'deny');
+    await answer(denied.id, denied.etag, 'no');
     const helps = await raise('f-help', 'Allow a build?', 'k-help');
     // The lead waits on its helper's Request too: it comes from both of its reads and stands once.
     expect((await raise('f-lead', 'Allow a build?', 'k-help')).id).toBe(helps.id);
@@ -123,7 +137,7 @@ describe('the ends of Requests by their numbers', () => {
     const yes = await raise('f-ends', 'Allow a write?', 'k-e-yes');
     await answer(yes.id, yes.etag, 'allow');
     const no = await raise('f-ends', 'Allow a rm?', 'k-e-no');
-    await answer(no.id, no.etag, 'deny');
+    await answer(no.id, no.etag, 'no');
     const response = await ends(human, `${waits.id},${yes.id},${no.id},A9999999`);
     expect(response.status, String(response.body)).toBe(200);
     const rows = RequestEndsSchema.parse(jsonBody(response)).requests;
