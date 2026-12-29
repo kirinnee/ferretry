@@ -158,6 +158,21 @@ describe('over the MCP server', () => {
     60_000,
   );
 
+  test('the merge, push, GitHub-command and tool questions are listed, as before they were Requests; a held setting is not', async () => {
+    const merge = await part('git-accounts', 'merge-press:');
+    const gh = await part('git-accounts', 'gh-ask:');
+    const tool = await part('tools', 'tools.need:');
+    const held = await part('kernel', 'config-held:');
+    const listed = (await mcp.call('list_attention')).text;
+    for (const id of [merge, gh, tool]) expect(listed).toContain(`^${id} — `);
+    expect(listed).not.toContain(`^${held} — `);
+    for (const id of [merge, gh, tool]) {
+      const read = await mcp.call('get_attention', { item: id });
+      expect(read.text, id).toContain(IN_APP);
+    }
+    expect((await mcp.call('get_attention', { item: held })).text).toContain('There is no open item');
+  }, 60_000);
+
   test('of a Request a ferret made Claude reads the title and the sentence, and no other word of it', async () => {
     const id = await requested('Orchard');
     const line = `^${id} — from `;

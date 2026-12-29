@@ -13,6 +13,7 @@ import {
   ANSWER_IN_APP,
   answeredInChat,
   AskForbiddenError,
+  isRightQuestionRow,
   etagOf,
   readOfRequest,
   requestMark,
@@ -144,8 +145,10 @@ export async function readAgenda(
     return options.existing && row.kind !== 'topic' ? existingAgenda(row, ctx.deps.clock.now()) : undefined;
   const object = snapshot.object as ObjectDb;
   if (options.inChat === true && isRequest(row, object)) {
-    // The program's own is listed nowhere there, so it reads as an id that is not there.
-    if (row.raised_by !== 'agent') return undefined;
+    // The program's own is listed nowhere there, so it reads as an id that is not there; but the merge, push, GitHub-command and tool questions
+    // are listed (they were before they were Requests) and say they are answered in the app.
+    if (row.raised_by !== 'agent' && !isRightQuestionRow({ raiser: row.raiser ?? undefined, raiseKey: row.raise_key }))
+      return undefined;
     throw new AskForbiddenError(ANSWER_IN_APP);
   }
   const stored = JSON.parse(object.body_json) as StoredAgenda;
