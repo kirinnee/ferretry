@@ -18,7 +18,7 @@
  */
 
 /** The longest a folder may take to load inside a command. */
-export const LOAD_SECONDS = 5;
+const LOAD_SECONDS = 5;
 /** A mode word older than this is "unknown": a hook that did not run can leave no yes behind. */
 export const MODE_SECONDS = 60;
 /** The one mode in which a folder is loaded, in Claude's own word. */
@@ -75,7 +75,7 @@ const HELD = [
  * a `LD_PRELOAD` or a `PATH` of the folder reaches no program of ours. Its only word to a person or ferret is one line on stderr, a fixed
  * sentence with the folder's name when that is a plain name, never a word of the file or of direnv.
  */
-export const PROGRAM = String.raw`_d=$1; _h=$2; _r=$3
+const PROGRAM = String.raw`_d=$1; _h=$2; _r=$3
 umask 077
 case $_d in *[[:cntrl:]]*) exit 0 ;; esac
 cd "$_d" 2>/dev/null || exit 0

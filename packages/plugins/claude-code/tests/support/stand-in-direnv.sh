@@ -49,6 +49,7 @@ export)
   (
     cd "$rc" || exit 1
     watched="$rc/.envrc"
+    # shellcheck disable=SC2329 # called by the .envrc it reads
     PATH_add() { PATH=$PWD/$1:$PATH; }
     watch_file() { watched="$watched"$'\n'"$PWD/$1"; }
     set -e
