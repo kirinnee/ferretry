@@ -476,6 +476,32 @@ describe('the service with a key that ends', () => {
     expect(heard).toEqual([true]);
   });
 
+  test('a vault that cannot be read after the 401 answers the 401 as before, and marks nothing', async () => {
+    const it = Object.assign(rig(), { apiStatus: 401 });
+    await it.seed(ending(it.now.ms, 100 * SECOND));
+    it.setUserStatus(200);
+    let armed = false;
+    const asked = it.http.request;
+    it.http.request = async request => {
+      // The second look has asked GitHub: from here the vault cannot be read.
+      if (request.url.endsWith('/user')) armed = true;
+      return await asked(request);
+    };
+    const read = it.book.credential.bind(it.book);
+    Object.assign(it.book, {
+      credential: async (id: GitAccountId) => {
+        if (armed) throw new Error('the vault could not be read');
+        return await read(id);
+      },
+    });
+    const { built, heard } = service(it);
+    const answer = await built.api(ID, { method: 'GET', path: '/user/repos' });
+    await built.settled();
+    expect(armed).toBe(true);
+    expect(answer.status).toBe(401);
+    expect(heard).not.toContain(true);
+  });
+
   test('isMarked says whether GitHub is still thought to refuse the account: yes once marked, no once signed in again', async () => {
     const it = Object.assign(rig(), { apiStatus: 401 });
     await it.seed(ending(it.now.ms, 100 * SECOND));
