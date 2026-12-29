@@ -1106,12 +1106,12 @@ describe('the issue line', () => {
     expect(said(page)).toBe('Nova has finished. What you send starts it again.');
     expect(now({})).toBe('Nova is stopped. What you send starts it again.');
     expect(now({ session: at('starting') })).toBe('Starting Nova. What you send goes to it once it runs.');
-    // It could not start: the machine's own reason, and that another Send tries again.
+    // It could not start: the machine's own reason, and that the next words try again (an answer already taken left the box empty).
     const failed = (why?: string) => ({ ...at('stopped'), notStarted: why === undefined ? {} : { why } });
     expect(now({ session: failed('its login has ended.') })).toBe(
-      'Nova could not start: its login has ended. Send tries again.',
+      'Nova could not start: its login has ended. What you send tries to start it again.',
     );
-    expect(now({ session: failed() })).toBe('Nova could not start. Send tries again.');
+    expect(now({ session: failed() })).toBe('Nova could not start. What you send tries to start it again.');
     // An answer that goes to a part of the program starts no ferret, so none is promised; a plain message there still does.
     const answerForm = () => undefined;
     expect(now({ ask: { id: 'A6', answersGoTo: 'plugin', answerForm } })).toBe('Nova is stopped.');

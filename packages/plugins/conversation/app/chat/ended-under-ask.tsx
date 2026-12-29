@@ -35,7 +35,7 @@ export function EndedUnderAsk({
     : rest === 'starting'
       ? ' What you send goes to it once it runs.'
       : rest === 'not-started'
-        ? ' Send tries again.'
+        ? ' What you send tries to start it again.'
         : ' What you send starts it again.';
   return (
     <p className="m-0 px-1 py-1 text-sm text-fg" data-ask-ferret-ended={rest} role="status">
