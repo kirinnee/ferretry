@@ -30,8 +30,13 @@ beforeAll(async () => {
 });
 afterAll(async () => await rig.dispose());
 
-const send = async (method: string, path: string, who: object, body?: unknown) =>
-  await call({ method, path, headers: who as never, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+const send = async (method: string, path: string, who: object, body?: unknown, requestId?: string) =>
+  await call({
+    method,
+    path,
+    headers: { ...who, ...(requestId === undefined ? {} : { 'x-fy-request-id': requestId }) } as never,
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
 const made = async (path: string, who: object, body: unknown): Promise<string> => {
   const response = await send('POST', path, who, body);
   expect([response.status, response.status === 200 ? '' : String(response.body)]).toEqual([200, '']);
@@ -88,6 +93,16 @@ test('two lines written one after the other reach the ferret of that item in tha
   expect(after?.state).toBe('answered');
 });
 
+test('one line sent twice under its one id, as after a reload in the middle, is one line at the ferret', async () => {
+  const id = await itemOf('Sweep the yard');
+  const path = `/v1/agendas/${id}/answer`;
+  const { etag } = jsonBody(await send('GET', `/v1/agendas/${id}`, human)) as { etag: string };
+  await send('POST', path, human, { etag, reply: { type: 'words', text: 'Today.' } });
+  for (const _ of [1, 2])
+    expect(jsonBody(await send('POST', path, human, { more: 'Before noon.' }, 'one-line-1'))).toEqual({ added: true });
+  expect((await delivered()).filter(line => line.includes('Before noon.'))).toEqual([`${WREN}: ^${id} Before noon.`]);
+});
+
 test('the item says once that the answer and the line after it wait, and once that they did not arrive', async () => {
   const id = await itemOf('Mend the shed');
   const path = `/v1/agendas/${id}/answer`;
@@ -105,7 +120,7 @@ test('the item says once that the answer and the line after it wait, and once th
   const lines = async (): Promise<readonly string[]> =>
     (
       await rig.store().rows<{ text: string }>({
-        sql: "SELECT text FROM ask_messages WHERE ask_id = ? AND who = 'asks' ORDER BY seq",
+        sql: "SELECT text FROM ask_messages WHERE ask_id = ? AND who = 'asks' ORDER BY seq LIMIT 50",
         params: [Number(id.slice(1))],
       })
     ).map(row => row.text);

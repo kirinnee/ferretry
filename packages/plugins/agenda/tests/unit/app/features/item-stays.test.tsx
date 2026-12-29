@@ -157,6 +157,36 @@ describe('a typed answer', () => {
     expect(alone.went).toEqual(['Oil the gate']);
   });
 
+  it('an older form does the same: words beside the picks stay, the picks alone go on', async () => {
+    const older = () => {
+      const table = itemOf();
+      table.world.daemon.asks.A1 = full(1, { from: FERRET, type: 'form' });
+      const fields = [{ id: '1', type: 'one', label: 'Which bed?', options: [{ label: 'North' }, { label: 'South' }] }];
+      table.world.daemon.routes = { 'GET /v1/ferrets/:ferretId/agenda/:id': () => ({ id: 'A1', fields }) };
+      return table;
+    };
+    const withWords = await open(older());
+    expect(withWords.send).toThrow('Fill in a field or write something first.');
+    await withWords.line('Before May.');
+    await withWords.line('The south one after.');
+    await spin();
+    expect(withWords.sent()).toEqual([
+      expect.objectContaining({
+        response: { kind: 'open-question', answer: '1. Which bed: (skipped)\n\nBefore May.' },
+      }),
+      { more: 'The south one after.' },
+    ]);
+    expect(withWords.went).toEqual([]);
+    await withWords.mounted.unmount();
+    withWords.release();
+    const alone = await open(older());
+    await interact(() => alone.root.querySelector<HTMLInputElement>('label input')?.click());
+    await spin();
+    await interact(alone.send);
+    await spin();
+    expect(alone.went).toEqual(['Oil the gate']);
+  });
+
   it('a press on a button goes on by itself, with words in the box too', async () => {
     const { root, type, sent, went } = await open();
     await type('Only the outside.');
@@ -202,6 +232,17 @@ describe('a further line', () => {
     expect(send).toThrow('Write something first.');
     await type('x'.repeat(2_050));
     expect(send).toThrow('2 characters too long');
+  });
+
+  it('that this device cannot keep stays in the box, and the page says why', async () => {
+    const { root, box, line, table } = await open();
+    await line('Green, please.');
+    await spin();
+    table.runtime.answers.more = async () => Promise.reject(new Error('This device is full.'));
+    await line('And the frame too.');
+    await spin();
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('This device is full.');
+    expect(box.draft).toBe('And the frame too.');
   });
 
   it('that this computer does not know comes back into the box, with the reason, and the item stays answered', async () => {

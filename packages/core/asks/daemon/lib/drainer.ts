@@ -145,7 +145,8 @@ export class OutboxDrainer {
       return false;
     }
     // Two lines of the owner arrive in the order they were written: a later one never passes one that is tried again in a moment. A first that is not
-    // tried again (its row is gone) holds nobody for longer than a minute.
+    // tried again (its row is gone) holds nobody for longer than a minute. A first that waits because its ferret was stopped after it holds nobody at
+    // all: the later line may start that ferret, and then it arrives before the first.
     const first = this.#first.get(target.ferret);
     if (first !== undefined && first.effectId !== effect.effectId && nowMs() < first.again + BEHIND_MAX_MS) {
       await this.#release(effect, first.again);
