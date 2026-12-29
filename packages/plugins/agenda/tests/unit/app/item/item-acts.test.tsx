@@ -12,8 +12,19 @@ import {
   ShellContext,
   WithViewPlace,
 } from '@ferretry/app/testing';
-import { forgetStoodPress, publishRequestFeed, RequestButtons, type RequestCard, STOOD_STILL } from '@ferretry/app';
-import { useEffect } from 'react';
+import {
+  COMING_DRAWING_ATTRIBUTE,
+  DRAWING_PLACE_ATTRIBUTE,
+  END_LOOKS,
+  END_STAYS_MS,
+  forgetStoodPress,
+  publishRequestFeed,
+  RequestButtons,
+  type RequestCard,
+  STOOD_STILL,
+  viewerClock,
+} from '@ferretry/app';
+import { type ReactNode, useEffect } from 'react';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { isAgendaItemWorkSlotProps, type SpecSeen } from '../../../../contract/slots.ts';
 import { click, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
@@ -38,21 +49,26 @@ const settle = async (): Promise<void> => {
 
 /** The half second in which a button that has just become the yes stays off, ended by a test instead of by the clock. */
 const halves = new Map<unknown, () => void>();
+/** The moment the end of a text with a drawing has to stay in sight, ended the same way. */
+const stays = new Map<unknown, () => void>();
 beforeEach(() => {
   const { setTimeout: later, clearTimeout: drop } = globalThis;
   globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => {
     const handle = later(run, ms, ...(rest as []));
     if (ms === 500) halves.set(handle, run);
+    if (ms === END_STAYS_MS / END_LOOKS) stays.set(handle, run);
     return handle;
   }) as unknown as typeof setTimeout;
   globalThis.clearTimeout = ((handle: ReturnType<typeof setTimeout>) => {
     halves.delete(handle);
+    stays.delete(handle);
     drop(handle);
   }) as typeof clearTimeout;
   // `parkLongWaits` (above) keeps the real setTimeout and gives it back after each row; given back here, its parked one would stay for the files after this one.
   giveBack = () => {
     globalThis.clearTimeout = drop;
     halves.clear();
+    stays.clear();
   };
 });
 let giveBack = (): void => undefined;
@@ -115,6 +131,8 @@ const open = async (
   hung: readonly unknown[],
   options: {
     readonly says?: Partial<SpecSeen>;
+    /** What stands in the text the Board shows. */
+    readonly text?: ReactNode;
     readonly action?: object;
     /** What the question of an act says to look at first; `fails`: it cannot be read. */
     readonly note?: string;
@@ -201,7 +219,12 @@ const open = async (
           ...options.says,
         });
     }, []);
-    return slot?.kind === 'documents' ? null : <div data-board-view="">The spec of {slot?.task}</div>;
+    return slot?.kind === 'documents' ? null : (
+      <div data-board-view="">
+        The spec of {slot?.task}
+        {options.text}
+      </div>
+    );
   };
   /** Conversation's view, as far as this file asks: the words, and whether a merge box may stand in them. */
   const Prose = ({ text, mergeCards }: { readonly text: string; readonly mergeCards?: boolean }) => (
@@ -373,6 +396,51 @@ describe('one act: the bottom button', () => {
     await page.becomes([act('F1', { id: 'A11', asked: 1 })]);
     await page.ripen();
     expect([yes()?.textContent, yes()?.disabled, sheet.scrollTop]).toEqual(['Read to the end first', true, 0]);
+  });
+  it('a drawing on its way holds the end back, and the end it pushed out of sight was only a blink', async () => {
+    far = true;
+    const page = await open(['F1'], [act('F1')], {
+      text: (
+        <div {...{ [DRAWING_PLACE_ATTRIBUTE]: '' }}>
+          <figure {...{ [COMING_DRAWING_ATTRIBUTE]: '' }} />
+        </div>
+      ),
+    });
+    await click(page.root, '[data-answer="act:read"]');
+    await page.ripen();
+    const says = () => page.find('[data-answer="act:yes"]')?.textContent;
+    const look = async (inSight: boolean) =>
+      await interact(() => {
+        far = !inSight;
+        for (const tell of [...watched]) tell();
+      });
+    /** So many looks go by; answers whether anything still looks. */
+    const pass = async (looksGone: number) => {
+      for (let gone = 0; gone < looksGone; gone += 1)
+        await interact(() => {
+          for (const [handle, run] of [...stays]) {
+            clearTimeout(handle as never);
+            run();
+          }
+        });
+      await page.ripen();
+      return stays.size > 0;
+    };
+    await look(true);
+    expect(await pass(2 * END_LOOKS)).toBe(true);
+    expect(says(), 'the drawing is not there yet').toBe('Read to the end first');
+    // It comes, and pushes the end down.
+    await interact(() => page.find(`[${COMING_DRAWING_ATTRIBUTE}]`)?.removeAttribute(COMING_DRAWING_ATTRIBUTE));
+    expect(await pass(END_LOOKS - 1), 'the end stays for a whole new moment').toBe(true);
+    await look(false);
+    expect(await pass(END_LOOKS), 'nothing looks any more').toBe(false);
+    expect(says()).toBe('Read to the end first');
+    await look(true);
+    expect(says(), 'not at the first sight of it').toBe('Read to the end first');
+    await pass(END_LOOKS - 1);
+    expect(says()).toBe('Read to the end first');
+    await pass(1);
+    expect(says()).toBe('Approve the spec');
   });
   it('a text read to its end before asks for no second reading, and the first reading is told to the board', async () => {
     far = true;
@@ -799,12 +867,16 @@ describe('a Request on an item', () => {
     page.silently([over('A12', 'no')]);
     await page.list([]);
     await settle();
-    expect(page.find('[data-item-request="A12"]')?.textContent).toBe('Not allowed · you · 3:14 PM');
+    expect(page.find('[data-item-request="A12"]')?.textContent).toBe(
+      `Not allowed · you · ${viewerClock('2026-12-09T23:14:00.000Z')}`,
+    );
   });
 
   it('over: one line from the record in place of the card, and no button', async () => {
     const page = await show([over('A12')]);
-    expect(page.find('[data-item-request="A12"]')?.textContent).toBe('Allowed · you · 3:14 PM');
+    expect(page.find('[data-item-request="A12"]')?.textContent).toBe(
+      `Allowed · you · ${viewerClock('2026-12-09T23:14:00.000Z')}`,
+    );
     expect(page.find('[data-allow]')).toBeNull();
     expect(page.find('[data-dock-request] button')).toBeNull();
   });

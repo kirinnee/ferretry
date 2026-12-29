@@ -16,6 +16,7 @@
 
 import { ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { viewerClock, viewerMoment } from '../shared/viewer-time.ts';
 import { Button } from '../ui/primitives.tsx';
 import { type ChangeBlock, type ChangeSegment, changeSegments } from './change-segments.ts';
 import type { ChangeReads, DocumentChange, DocumentChanges } from './document-versions.ts';
@@ -24,32 +25,14 @@ import './changes-since.css';
 
 type Compare = (before: string, after: string) => readonly ChangeBlock[];
 
-/** When the replaced version was written, in Pacific time: "Dec 9, 3:42 PM". */
-const written = (at: string): string =>
-  new Date(at).toLocaleString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZone: 'America/Los_Angeles',
-  });
+/** Whether the replaced version was written today, on the reader's own calendar. */
+const today = (at: string): boolean => new Date(at).toDateString() === new Date().toDateString();
 
-/** "3:42 PM" for a version written today (Pacific time), "Dec 9, 3:42 PM" for an older one. */
-const since = (at: string): string => {
-  const day = (when: Date): string => when.toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles' });
-  const time = new Date(at).toLocaleTimeString('en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZone: 'America/Los_Angeles',
-  });
-  return day(new Date(at)) === day(new Date()) ? time : written(at);
-};
+/** "3:42 PM PST" for a version written today, "Dec 9, 3:42 PM PST" for an older one. */
+const since = (at: string): string => (today(at) ? viewerClock(at) : viewerMoment(at));
 
-/** "at 7:51 PM" for a version written today, "on Dec 26, 7:51 PM" for an older one. */
-const sinceIn = (at: string): string => {
-  const text = since(at);
-  return text.includes(',') ? `on ${text}` : `at ${text}`;
-};
+/** "at 7:51 PM PST" for a version written today, "on Dec 26, 7:51 PM PST" for an older one. */
+const sinceIn = (at: string): string => `${today(at) ? 'at' : 'on'} ${since(at)}`;
 
 type Stamp = { readonly kind: 'reading' } | { readonly kind: 'none' } | { readonly kind: 'has'; readonly at: string };
 type Opened =

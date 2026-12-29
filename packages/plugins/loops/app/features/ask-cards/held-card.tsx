@@ -4,7 +4,7 @@
  * the hold this item stands for. Three choices, each ONE call to the Board's `hold` route naming that hold: More rounds, New
  * spec, and Drop it (which asks for a second tap). While loops are switched off nobody could run more rounds, so the card says that instead. The words he types travel with the choice and are never lost on a refusal.
  */
-import { daemonOfClient, usePluginOff } from '@ferretry/app';
+import { daemonOfClient, usePluginOff, viewerMoment } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { readTask, type WorkHoldChoice } from '@ferretry/plugin-board/contract';
@@ -14,7 +14,6 @@ import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import { useLiveRead } from '../../hooks/use-live-read.ts';
 import { knownNotSent, refusalWords } from '../../lib/ask-words.ts';
 import { HOLD_CHOICES, holdRequest, MAX_HOLD_WORDS } from '../../lib/hold-request.ts';
-import { pacific } from '../../views/pacific.ts';
 import './ask-cards.css';
 
 type Client = Pick<PluginClient, 'call'>;
@@ -263,7 +262,7 @@ function HeldBody({
         {read.hold?.words}
       </p>
       <p className="fy-ask-card__line">
-        {read.hold === undefined ? '' : `Since ${pacific(read.hold.since)} Pacific. `}
+        {read.hold === undefined ? '' : `Since ${viewerMoment(read.hold.since)}. `}
         {loopsOff ? null : (
           <>
             Read the rounds with <code>{SHOWN_COMMANDS.roundShow(card.task)}</code>.

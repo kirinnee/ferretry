@@ -3,8 +3,8 @@
  * and the chip's counts (`group-asks.ts`), said on the row itself.
  */
 
+import { viewerMoment } from '@ferretry/app';
 import type { AskRow } from '../../contract/index.ts';
-import { pacificMoment } from './ask-time.ts';
 import { groupOf } from './group-asks.ts';
 
 export interface RowState {
@@ -37,7 +37,7 @@ export const rowState = (
     case 'answers':
       return { words: 'New answer', tone: 'ok' };
     case 'later':
-      return { words: row.snoozedUntil === undefined ? 'Later' : `Later, until ${pacificMoment(row.snoozedUntil)}` };
+      return { words: row.snoozedUntil === undefined ? 'Later' : `Later, until ${viewerMoment(row.snoozedUntil)}` };
     case 'info':
       return { words: 'To read' };
     default:
