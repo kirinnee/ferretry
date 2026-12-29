@@ -1,5 +1,5 @@
 /**
- * ONE PAGE OF A DESIGN AS IT IS DRAWN (`contract/work/page-parts.ts` says what is a drawing or a picture): its text letter for letter, looked at once it stands
+ * ONE PAGE OF A DESIGN, OR ANOTHER TEXT SOMEBODY SAYS YES TO, AS IT IS DRAWN (`contract/work/page-parts.ts` says what is a drawing or a picture): its text letter for letter, looked at once it stands
  * there; a drawing by the narrow door of a page (`illustrations`), with its source under it; a picture of this version as an `<img>` and nothing else.
  *
  * WHILE THE VERSION WAITS FOR A YES EVERY SOURCE STANDS OPEN. A drawing can hold what it does not show, and the ferret that builds reads the source. So
@@ -181,7 +181,15 @@ function Picture({
   );
 }
 
-const marked =
+/** For a text that has no pictures of its own: such a line stays the text it is. */
+export const NO_PICTURES: PagePictures = {
+  pictures: [],
+  read: () => undefined,
+  want: () => () => undefined,
+  retry: () => undefined,
+};
+
+export const marked =
   (part: number, is: boolean) =>
   (before: ReadonlySet<number>): ReadonlySet<number> => {
     if (before.has(part) === is) return before;

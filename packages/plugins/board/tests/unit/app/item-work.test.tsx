@@ -362,6 +362,58 @@ describe('the spec tab', () => {
     }
   });
 
+  describe('a drawing in the text', () => {
+    const FENCE = '```';
+    const DRAWN = `# Kettle\n\n${FENCE}mermaid\nflowchart TD\n  a --> b\n  %% and no lid\n${FENCE}\n\n## Lid\n\n${FENCE}tierlist title="Lids"\nS: Round\n${FENCE}\n\nA round lid.\n\n## Plans\n\n${FENCE}fy-render\ntype: chart\nalt: Water\n---\n{kind: bar}\n${FENCE}\n`;
+    const sources = (root: HTMLElement) =>
+      [...root.querySelectorAll<HTMLElement>('[data-source]')].map(each => each.dataset.source);
+    const holds = (root: HTMLElement, wanted: string) =>
+      settleUntil(
+        () => sources(root).join(' ') === wanted,
+        () => sources(root).join(' '),
+        interact,
+      );
+
+    it('stands above its source, which is open while the version waits: the yes waits for every one of them', async () => {
+      const root = await show(world([withSpec(2, DRAWN)]), { task: 'F1', kind: 'spec' });
+      await holds(root, 'open open open');
+      expect(root.querySelectorAll('[data-page-drawing] > :first-child[data-work-illustrations]')).toHaveLength(3);
+      for (const each of ['mermaid', '%% and no lid', 'tierlist title="Lids"', 'S: Round', 'alt: Water'])
+        expect([...root.querySelectorAll('[data-source]')].map(source => source.textContent).join('')).toContain(each);
+      await settleUntil(
+        () => approve(root)?.disabled === false,
+        () => 'the yes is held',
+        interact,
+      );
+      // One source that is being read again takes the yes back.
+      const last = [...root.querySelectorAll('[data-source] [data-shown-whole]')].at(-1)?.firstElementChild;
+      await interact(() => last?.setAttribute('data-fy-hm-pending', ''));
+      await interact(() => flush());
+      expect(approve(root)?.disabled).toBe(true);
+      await interact(() => last?.removeAttribute('data-fy-hm-pending'));
+      await interact(() => flush());
+      expect(approve(root)?.disabled).toBe(false);
+    });
+
+    it('has its source a press away once nobody is asked, and a newer version opens nothing under the reader', async () => {
+      const w = world([withSpec(2, DRAWN)]);
+      w.state.current = specState({ state: 'approved', canApprove: false });
+      const root = await show(w, { task: 'F1', kind: 'spec' });
+      await holds(root, 'folded folded folded');
+      w.tasks.set('F1', withSpec(3, V3));
+      w.state.current = specState({ version: 3 });
+      await changed(w, 'F1');
+      expect(root.querySelector('[data-newer="3"]')).not.toBeNull();
+      expect(sources(root).join(' ')).toBe('folded folded folded');
+    });
+
+    it('is drawn in the plans of the task too, where no source folds', async () => {
+      const root = await show(world([withSpec(2, DRAWN)]), { task: 'F1', kind: 'plans' });
+      await holds(root, 'open');
+      expect(root.querySelector('[data-page-drawing]')).not.toBeNull();
+    });
+  });
+
   it('announces a newer version after a MISSED event, once the beat passes', async () => {
     const w = world([withSpec(2, V2)]);
     const root = await show(w, { task: 'F1', kind: 'spec' });
