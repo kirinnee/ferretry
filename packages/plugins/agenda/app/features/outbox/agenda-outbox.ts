@@ -33,13 +33,14 @@ import { HeldAnswers } from './held-answers.ts';
  * the round of an agenda object (`round`: `POST /v1/agendas/:id/answer`, under the etag of the round that was on screen).
  */
 export interface AgendaOutboxRequest {
-  readonly route: 'act' | 'round';
+  /** `more`: one more line on an item that was answered a moment ago. It is no answer, and goes after the answer. */
+  readonly route: 'act' | 'round' | 'more';
   /** The body of the act. Plain JSON, so it survives IndexedDB and a reload. */
   readonly body: unknown;
 }
 
 /**
- * The format of a row an app from before the rounds must leave alone: a reply to a round (it would send it to the wrong route), and a
+ * The format of a row an app from before the rounds must leave alone: a reply to a round or a line after it (it would send it to the wrong route), and a
  * refused answer (it would send it again). That app reads any format but its own as absent.
  */
 export const LATER_ROW_FORMAT = 2 as const;
@@ -177,6 +178,8 @@ export interface AgendaOutboxRefusal {
   readonly title?: string;
   /** The daemon's own words. */
   readonly message: string;
+  /** It was a further line on an item that stays answered. */
+  readonly more?: true;
 }
 
 /** The base and the cap of the backoff between tries of a ferret whose answer could not leave. */
@@ -456,7 +459,7 @@ export class AgendaOutbox {
     await this.load();
     this.#seq += 1;
     let entry: AgendaOutboxEntry = {
-      format: input.request.route === 'round' ? LATER_ROW_FORMAT : RECORD_FORMAT,
+      format: input.request.route === 'act' ? RECORD_FORMAT : LATER_ROW_FORMAT,
       id: this.#mintId(),
       daemonId: input.daemonId,
       ferretId: input.ferretId,
@@ -862,6 +865,7 @@ export class AgendaOutbox {
       ...(entry.itemId === undefined ? {} : { itemId: entry.itemId }),
       ...(entry.title === undefined ? {} : { title: entry.title }),
       message: entry.refused ?? '',
+      ...(entry.request.route === 'more' ? { more: true as const } : {}),
     }));
     this.#notify();
   }

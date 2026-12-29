@@ -44,6 +44,8 @@ const BATCH = 20;
 const MAX_BATCHES = 5;
 const BACKOFF_FIRST_MS = 5_000;
 const BACKOFF_MAX_MS = 5 * 60_000;
+/** How long past its next try a refused line keeps the later ones of its ferret behind it. */
+const BEHIND_MAX_MS = 60_000;
 /** A ferret is called gone only after the send path said so this many times in a row (one look can be a start-up gap) AND for at least GONE_MIN_MS. */
 export const GONE_LOOKS = 3;
 const GONE_MIN_MS = 60_000;
@@ -109,6 +111,9 @@ export class OutboxDrainer {
   /** The effects whose item was told that the answer waits (in memory). */
   readonly #waitsTold = new Set<string>();
 
+  /** The ferrets whose box could not be typed into, by what was refused and when it is tried again (in memory): what was written after it waits behind it. */
+  readonly #first = new Map<string, { readonly effectId: string; readonly again: number }>();
+
   constructor(private readonly deps: DrainerDeps) {}
 
   /** Delivers what is due; the number of effects completed. */
@@ -139,6 +144,14 @@ export class OutboxDrainer {
       await store.db.complete(effect.effectId, effect.attempts);
       return false;
     }
+    // Two lines of the owner arrive in the order they were written: a later one never passes one that is tried again in a moment. A first that is not
+    // tried again (its row is gone) holds nobody for longer than a minute.
+    const first = this.#first.get(target.ferret);
+    if (first !== undefined && first.effectId !== effect.effectId && nowMs() < first.again + BEHIND_MAX_MS) {
+      await this.#release(effect, first.again);
+      return false;
+    }
+    this.#first.delete(target.ferret);
     try {
       let mayStart = !target.hold && effect.attempts <= START_TRIES;
       // The time a stop is compared with: an answer's own act, or the time a `tell` was told (a Board line told to a running, busy ferret that was
@@ -166,7 +179,10 @@ export class OutboxDrainer {
         this.#due(effect.effectId, nowMs())
       )
         warn(`asks: delivering ${effect.effectId} failed: ${String(error)}`);
-      await this.#release(effect, nowMs() + retryAfterMs(effect.attempts));
+      const again = nowMs() + retryAfterMs(effect.attempts);
+      if (error instanceof AskNotTypedError && !target.hold)
+        this.#first.set(target.ferret, { effectId: effect.effectId, again });
+      await this.#release(effect, again);
       return false;
     }
     // `send` resolving means ACCEPTED, not arrived. A message that waits in the harness's own queue can still fail there (a money stop, a refused start), so

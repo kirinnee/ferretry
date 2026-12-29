@@ -45,7 +45,8 @@ import { TOPICS_OFF_LINE, useTopicsOff } from '../../hooks/use-topics-off.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
 import { useSuccessor } from '../../hooks/use-successor.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
-import { answerWordsKey, failureWords, useGiveAnswer } from '../../hooks/use-give-answer.ts';
+import { failureWords, useGiveAnswer } from '../../hooks/use-give-answer.ts';
+import type { Onward } from '../../hooks/use-next-item.ts';
 import { forgetKept, peekKept, useKept } from '../../hooks/use-kept.ts';
 import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
 import { afterLine } from '../../lib/after-line.ts';
@@ -53,7 +54,7 @@ import { type AgendaRound, type AgendaRoundReply, roundMatch, takesWords } from 
 import { asksForWords, CHANGE_HELD, changeOpenKey, changeWordsKey } from '../../lib/change-words.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
-import type { PostedAnswer } from '../../lib/ask-answers.ts';
+import { answerWordsKey, type PostedAnswer } from '../../lib/ask-answers.ts';
 import { ledHere, PressedBefore } from '../../components/answered-line.tsx';
 import { laterAct } from '../../lib/later-act.ts';
 import { noteApproved, noteLater } from '../../lib/answered-notice.ts';
@@ -183,7 +184,7 @@ export interface AskPageProps {
    * Called AT the press of an answer or a Later, while the item still stands in its list, and answers where the page goes: called once the
    * act is on this device. Without it an answer goes back (`onBack`) and a Later stays, with its Change and Undo.
    */
-  readonly onAnswering?: (() => () => void) | undefined;
+  readonly onAnswering?: (() => Onward) | undefined;
   /** Sort quickly: the deck this page is a card of (`features/deck`). Without it the page is exactly the page. */
   readonly deck?: AskDeckSeam | undefined;
   /** Sort quickly: Skip goes on to the next item and sends nothing. On its own the page's Skip is the way back. */
@@ -408,6 +409,8 @@ export function AskPage({
     here,
     act: giveAct,
     reply: giveReply,
+    stayed,
+    more: giveMore,
   } = useGiveAnswer({
     runtime,
     id,
@@ -668,10 +671,16 @@ export function AskPage({
     if (!away) wentAlong.current = undefined;
     wasAway.current = away;
   });
-  const give = async (key: string, body: ReturnType<AskAnswer['body']>, said = '', sent?: Sent): Promise<void> => {
+  const give = async (
+    key: string,
+    body: ReturnType<AskAnswer['body']>,
+    said = '',
+    sent?: Sent,
+    stays = false,
+  ): Promise<void> => {
     // An older form's picks (its key is the form's own), and what an open round keeps: Not needed, Skip and every other act end it for good.
     const keys = [`${daemon}/${id}/form`, ...(readyRound === undefined ? [] : roundKeys(readyRound))];
-    await giveAct(key, body, { said, keys, taken: () => setHint(null) }, sent);
+    await giveAct(key, body, { said, keys, stays, taken: () => setHint(null) }, sent);
   };
   /** Presses one answer with the words that are typed; an answer that needs words asks for them first, in the composer. */
   const press = (answer: AskAnswer): void => {
@@ -710,8 +719,14 @@ export function AskPage({
   /**
    * ONE SEND TAKES EVERYTHING (Kirin, 2026-12-26): what a ferret asked is answered with the pick or the fields AND the typed words AND the files,
    * whichever of them he pressed. `without`: he said to leave the words. What a part of the program asks takes the press alone, as before.
+   * `byArrow`: Send of the message box, not a button: with words in it the page stays, for the next line belongs to this item too.
    */
-  const choose = async (held: AgendaRound, picked: AgendaRoundReply, without = false): Promise<void> => {
+  const choose = async (
+    held: AgendaRound,
+    picked: AgendaRoundReply,
+    without = false,
+    byArrow = false,
+  ): Promise<void> => {
     if (giving.current) {
       working(false);
       return;
@@ -761,6 +776,7 @@ export function AskPage({
       {
         said,
         keys,
+        stays: byArrow && said !== undefined,
         taken: () => {
           deckHeld.current = false;
           setHint(null);
@@ -799,7 +815,7 @@ export function AskPage({
     setChangeOpen(true);
   };
   /** An older form's answer, with the words and the files; the sentence why nothing was sent, when nothing was. */
-  const sendOlderForm = (reply: FormReply): string | undefined => {
+  const sendOlderForm = (reply: FormReply, byArrow = false): string | undefined => {
     if (shown === undefined || olderForm.state !== 'ready') return undefined;
     const held = heldBack();
     if (held !== undefined) return held;
@@ -808,7 +824,7 @@ export function AskPage({
     if (Object.keys(reply.values).length === 0 && said === '') return undefined;
     const made = formAnswer(shown, olderForm.fields, reply, said);
     if ('over' in made) return `Too long by ${made.over} characters: shorten your words, nothing was sent.`;
-    void give('form', made.body, said, { sent: 'form' });
+    void give('form', made.body, said, { sent: 'form' }, byArrow && said !== '');
     return undefined;
   };
   // What he typed for an earlier round and never sent stands in this one again, before its form is first drawn; on a closed item it is among the
@@ -900,6 +916,13 @@ export function AskPage({
   const sendable =
     !away && phase.kind !== 'sending' && phase.kind !== 'sent' && tabs.state !== 'reading' && later?.busy !== true;
   const who = ferretLabel(names, ferret);
+  /** Typed words went and the page stays: where they are. A refusal and a doubt say it in their own words. */
+  const stayedSays =
+    stayed === null || phase.kind === 'refused' || (phase.kind === 'sent' && phase.maybe)
+      ? undefined
+      : phase.kind === 'sending'
+        ? 'Sending…'
+        : `Sent${subject.raisedBy === 'agent' && who !== undefined ? ` to ${who}` : ''}.`;
   // In a sheet that is not over THIS ferret's own chat (another ferret's chat, another page, a cold link) the head names the ferret.
   // Where the message box is drawn it says so itself ("Reply to <name>..."): said once.
   const namesFerret =
@@ -1418,7 +1441,7 @@ export function AskPage({
           {hint}
         </p>
       )}
-      {phase.kind === 'sending' ? (
+      {stayedSays !== undefined ? null : phase.kind === 'sending' ? (
         <p className="fy-ask-page__line" role="status">
           Sending…
         </p>
@@ -1427,7 +1450,7 @@ export function AskPage({
           Your answer is on its way.
         </p>
       ) : null}
-      {phase.kind === 'sent' ? (
+      {phase.kind === 'sent' && stayedSays === undefined ? (
         <p className="fy-ask-page__sent" data-ask-sent="" role="status">
           {phase.maybe
             ? 'Sent — the machine may already have had it.'
@@ -1455,6 +1478,16 @@ export function AskPage({
       readyRound?.action.type === 'form');
   /** Asks sends an answer to the ferret only for an item the ferret raised itself; every other item answers its plugin. */
   const answersGoTo = subject.raisedBy === 'agent' && subject.from !== undefined ? 'ferret' : 'plugin';
+  /** Send on an item whose answer in words went a moment ago: one more line about it, after the answer. */
+  const sendMore = (): void => {
+    if (giving.current) throw new Error('Your last message is on its way. Try again in a moment.');
+    const held = heldBack();
+    if (held !== undefined) throw new Error(held);
+    const said = words();
+    if (said === '') throw new Error('Write something first.');
+    if (said.length > FORM_ANSWER_LIMIT) throw new Error(tooLongBy(said));
+    void giveMore(said);
+  };
   const slot: AgendaConversationSlotProps | undefined =
     ferret === undefined
       ? undefined
@@ -1479,7 +1512,9 @@ export function AskPage({
           },
           // Send is the answer until the ask is closed: while one is on its way, or sent, another press is never a second message.
           // Before the whole ask is read nobody knows whether Send answers it: it waits, rather than go out as the wrong one.
-          ...(byArrow && (olderForm.state === 'ready' || itemAnswers || readyRound?.action.type === 'form')
+          ...(stayed === null &&
+          byArrow &&
+          (olderForm.state === 'ready' || itemAnswers || readyRound?.action.type === 'form')
             ? {
                 fields:
                   filled === undefined
@@ -1489,40 +1524,49 @@ export function AskPage({
                       : ('filled' as const),
               }
             : {}),
-          ...((inWords !== undefined ||
-            wordsAnswer ||
-            roundUnread ||
-            olderForm.state === 'ready' ||
-            (open && shown === undefined)) &&
-          !asking
-            ? {
-                answerForm: () => {
-                  if (inWords === undefined && !wordsAnswer && olderForm.state !== 'ready')
-                    throw new Error(
-                      read.kind === 'failed' || round.kind === 'failed'
-                        ? 'What is asked could not be read. Press Try again above first.'
-                        : 'Still reading what is asked. Try again in a moment.',
-                    );
-                  if (tabs.state === 'reading')
-                    throw new Error('Still reading the ferret’s notes. Try again in a moment.');
-                  if (giving.current || !sendable) throw new Error('Your answer is on its way.');
-                  const held = heldBack();
-                  if (held !== undefined) throw new Error(held);
-                  const said = words();
-                  if (olderForm.state === 'ready') {
-                    if (filled === undefined && said === '')
-                      throw new Error('Fill in a field or write something first.');
-                    const refused = sendOlderForm(filled?.type === 'form' ? filled : { type: 'form', values: {} });
-                    if (refused !== undefined) throw new Error(refused);
-                    return;
+          ...(fresh
+            ? // The press that led here is a moment old: what stands in this box is not sent by the same double tap.
+              { answerForm: () => undefined }
+            : stayed !== null && answersGoTo === 'ferret'
+              ? { answerForm: sendMore }
+              : (inWords !== undefined ||
+                    wordsAnswer ||
+                    roundUnread ||
+                    olderForm.state === 'ready' ||
+                    (open && shown === undefined)) &&
+                  !asking
+                ? {
+                    answerForm: () => {
+                      if (inWords === undefined && !wordsAnswer && olderForm.state !== 'ready')
+                        throw new Error(
+                          read.kind === 'failed' || round.kind === 'failed'
+                            ? 'What is asked could not be read. Press Try again above first.'
+                            : 'Still reading what is asked. Try again in a moment.',
+                        );
+                      if (tabs.state === 'reading')
+                        throw new Error('Still reading the ferret’s notes. Try again in a moment.');
+                      if (giving.current || !sendable) throw new Error('Your answer is on its way.');
+                      const held = heldBack();
+                      if (held !== undefined) throw new Error(held);
+                      const said = words();
+                      if (olderForm.state === 'ready') {
+                        if (filled === undefined && said === '')
+                          throw new Error('Fill in a field or write something first.');
+                        const refused = sendOlderForm(
+                          filled?.type === 'form' ? filled : { type: 'form', values: {} },
+                          true,
+                        );
+                        if (refused !== undefined) throw new Error(refused);
+                        return;
+                      }
+                      if (said === '' && filled === undefined) throw new Error('Write your answer first.');
+                      if (said.length > FORM_ANSWER_LIMIT) throw new Error(tooLongBy(said));
+                      if (inWords !== undefined) void give(inWords.key, inWords.body(said), said, undefined, true);
+                      else if (readyRound !== undefined)
+                        void choose(readyRound, filled ?? { type: 'words', text: said }, false, true);
+                    },
                   }
-                  if (said === '' && filled === undefined) throw new Error('Write your answer first.');
-                  if (said.length > FORM_ANSWER_LIMIT) throw new Error(tooLongBy(said));
-                  if (inWords !== undefined) void give(inWords.key, inWords.body(said), said);
-                  else if (readyRound !== undefined) void choose(readyRound, filled ?? { type: 'words', text: said });
-                },
-              }
-            : {}),
+                : {}),
         };
 
   /**
@@ -1760,6 +1804,20 @@ export function AskPage({
       </div>
     );
   const belowLine = answersBelow === undefined || askedLine !== null ? null : <AnswersBelow below={answersBelow} />;
+  /** The words went and the item stays: what became of them, and the one way on. */
+  const stayedLine =
+    stayed === null ? null : (
+      <div className="fy-dock-stays" data-dock-stays="">
+        <p data-ask-stays="" role="status">
+          {stayedSays}
+        </p>
+        <Button data-ask-onward="" onClick={stayed.onward} size="sm" type="button" variant="quiet">
+          <span className="fy-dock-stays__way">
+            {stayed.title !== undefined ? `Next: ${stayed.title}` : deck === undefined ? closeLabel : 'Next'}
+          </span>
+        </Button>
+      </div>
+    );
   const footAnswers =
     atFoot === null
       ? null
@@ -2081,6 +2139,7 @@ export function AskPage({
           <PageStripPlace />
           {/* What the press did, or what it still needs, right over the buttons that were pressed. */}
           {inDock ? <div className="fy-dock-note">{note}</div> : null}
+          {stayedLine}
           {belowLine}
           {askedLine}
           {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
@@ -2098,6 +2157,7 @@ export function AskPage({
         // No message box here: what the page says at its foot stands at the foot of the item.
         <div className="fy-ask-foot">
           <PageStripPlace />
+          {stayedLine}
           {belowLine}
           {askedLine}
           {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
