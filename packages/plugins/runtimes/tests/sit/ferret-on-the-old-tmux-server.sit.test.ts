@@ -56,7 +56,7 @@ afterAll(async () => {
 describe('an ordinary ferret on the tmux server of the build before (SIT)', () => {
   it('both ferrets started and said they were done', () => {
     expect(ferrets).toHaveLength(2);
-    for (const seen of ferrets) expect(seen.SIGNAL_RC, seen.SIGNAL_OUT).toBe('0');
+    for (const seen of ferrets) expect(seen.DONE, seen.SIGNAL_OUT).toBe('probe');
   });
 
   it('the old server stayed alive: the same PID, and the old build’s own session is still in it', () => {

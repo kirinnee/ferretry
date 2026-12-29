@@ -67,9 +67,19 @@ type Answered = Pick<AskRow, 'id' | 'from' | 'about'> & Partial<AskRow>;
 /** The words for an answer to an item that was rewritten after the owner read it. */
 export const CHANGED_SINCE = 'Your answer did not count: this changed in the meantime. Look at it again.';
 
-/** Whether an answer takes its item out of the lists: every one but the Undo of a Later. */
+/** The device's key for the words typed for an item outside its composer, and for words that came back. */
+export const answerWordsKey = (daemon: string, id: string): string => `${daemon}/${id}/words`;
+
+/** The key a further line is kept under until the machine has it: a page that closes in between loses nothing. */
+export const moreWordsKey = (daemon: string, id: string): string => `${daemon}/${id}/more`;
+
+/** Several lines as one text, in their order. */
+export const inLines = (...parts: readonly string[]): string => parts.filter(part => part !== '').join('\n\n');
+
+/** Whether an answer takes its item out of the lists: every one but the Undo of a Later, and a further line, which is no answer. */
 const hides = (request: AgendaOutboxRequest): boolean =>
-  request.route === 'round' || (request.body as { readonly action?: unknown }).action !== 'unsnooze';
+  request.route === 'round' ||
+  (request.route === 'act' && (request.body as { readonly action?: unknown }).action !== 'unsnooze');
 
 export class AgendaAnswers {
   readonly outbox: AgendaOutbox;
@@ -132,7 +142,9 @@ export class AgendaAnswers {
 
   /** The words that are on their way with an answer to this item, as they are kept under `key`. */
   wordsOnTheirWay(daemon: DaemonId, item: string, key: string): string | undefined {
-    return this.outbox.snapshot().findLast(each => each.daemonId === daemon && each.itemId === item)?.drafts?.[key];
+    return this.outbox
+      .snapshot()
+      .findLast(each => each.daemonId === daemon && each.itemId === item && hides(each.request))?.drafts?.[key];
   }
 
   /** The owner has seen why (the item is open in front of him, or answered again): the line and its row leave this device. */
@@ -170,9 +182,13 @@ export class AgendaAnswers {
       this.store.confirm(daemon, item);
     }
     // Words written since (another tab, the same item asked again) are not the ones that went.
+    this.#letGo(drafts);
+    this.answered(daemon);
+  }
+
+  #letGo(drafts: AgendaOutboxEntry['drafts']): void {
     for (const [key, words] of Object.entries(drafts ?? {}))
       if (peekKept(this.store, key) === words) forgetKept(this.store, key);
-    this.answered(daemon);
   }
 
   /** The machine said no: the words are back where they are kept, and the item is back in its lists. */
@@ -180,6 +196,14 @@ export class AgendaAnswers {
     const daemon = entry.daemonId as DaemonId;
     for (const [key, words] of Object.entries(entry.drafts ?? {}))
       if (peekKept(this.store, key) === '') putKept(this.store, key, words);
+    if (entry.request.route === 'more') {
+      // After what is kept there: the answer it followed may have come back too, and two lines come back in the order they were written.
+      const key = answerWordsKey(daemon, entry.itemId ?? '');
+      const { more } = entry.request.body as { readonly more: string };
+      putKept(this.store, key, inLines(peekKept(this.store, key), more));
+      this.#letGo(entry.drafts);
+      return;
+    }
     if (entry.itemId !== undefined) {
       const key = `${daemon}/${entry.itemId}`;
       const row = this.#rows.get(key);
@@ -196,12 +220,14 @@ export class AgendaAnswers {
     const { request, itemId: id = '', ferretId } = entry;
     const { body } = request;
     try {
-      if (request.route === 'round')
+      if (request.route !== 'act')
         return await agendaCall(client, AGENDA_ANSWER, { params: { id }, body, headers, signal });
       return ferretId === MACHINE_AGENDA_ID
         ? await agendaCall(client, MACHINE_AGENDA_ACT, { body, headers, signal })
         : await agendaCall(client, SESSION_AGENDA_ACT, { params: { ferretId }, body, headers, signal });
     } catch (failure) {
+      if (request.route === 'more' && refusedShape(failure))
+        throw new DaemonResponseError(400, TOO_OLD_FOR_MORE, 'invalid_request');
       if (tooOld(body, failure)) throw new DaemonResponseError(400, TOO_OLD, 'invalid_request');
       throw await inWords(
         client,
@@ -225,6 +251,30 @@ export class AgendaAnswers {
     return this.post(daemon, ask, { route: 'round', body: { etag: round.etag, reply } }, drafts);
   }
 
+  /** One more line on the item this device has just answered with words: it follows that answer to the same ferret, on the same road. */
+  more(daemon: DaemonId, ask: Answered, words: string): Promise<PostedAnswer> {
+    const key = moreWordsKey(daemon, ask.id);
+    const kept = inLines(peekKept(this.store, key), words);
+    putKept(this.store, key, kept);
+    return this.post(daemon, ask, { route: 'more', body: { more: words } }, { [key]: kept });
+  }
+
+  /** The lines a page closed over before this device had stored them: they stand with the item's words again. Asked as the item opens. */
+  async leftOver(daemon: DaemonId, item: string): Promise<boolean> {
+    await this.outbox.load();
+    const key = moreWordsKey(daemon, item);
+    const left = peekKept(this.store, key);
+    if (left === '' || this.outbox.snapshot().some(each => each.daemonId === daemon && each.itemId === item))
+      return false;
+    forgetKept(this.store, key);
+    putKept(
+      this.store,
+      answerWordsKey(daemon, item),
+      inLines(peekKept(this.store, answerWordsKey(daemon, item)), left),
+    );
+    return true;
+  }
+
   /**
    * Keeps one answer on this device and hides its item. It resolves THEN, not when the machine has answered; `drafts` are the owner's
    * words and picks by the key they are kept under, so a refusal can put them back. `holdMs`: it waits that long before it is sent, and can
@@ -238,12 +288,13 @@ export class AgendaAnswers {
     holdMs?: number,
   ): Promise<PostedAnswer> {
     // A secret prompt takes no words here: refused before it is hidden, sent or stored (the outbox keeps every body it is given).
-    if (ask.type === 'input' && (request.route === 'round' || carriesWords(request.body as AnswerBody)))
+    if (ask.type === 'input' && (request.route !== 'act' || carriesWords(request.body as AnswerBody)))
       throw new Error('Answer this in its input form: a value is never sent as an ordinary answer.');
     // The last answer was refused and this one takes its place: its line goes now, its words went into this one.
     this.seen(daemon, ask.id);
     this.#undone.delete(`${daemon}/${ask.id}`);
-    if (isRow(ask)) this.#rows.set(`${daemon}/${ask.id}`, ask);
+    // A line after the answer hides nothing, so nothing comes back into the lists when it is refused.
+    if (request.route !== 'more' && isRow(ask)) this.#rows.set(`${daemon}/${ask.id}`, ask);
     if (hides(request)) this.store.settle(daemon, ask.id);
     const sent = await this.outbox.submit({
       daemonId: daemon,
@@ -329,13 +380,19 @@ const sentChoiceOf = (body: unknown): string | undefined => {
 export const TOO_OLD =
   'Nothing was sent: this computer needs an update before it takes words together with a form. Your fields and your words are still here.';
 
+/** The words for a computer that knows no line after an answer. */
+export const TOO_OLD_FOR_MORE =
+  'Not sent: this computer needs an update before it takes a second message here. Your words are still here: send them in the chat.';
+
+/** Whether the machine could not read what it was sent. */
+const refusedShape = (failure: unknown): boolean =>
+  failure instanceof DaemonResponseError && failure.status === 400 && failure.code === 'invalid_request';
+
 /** Whether the machine refused the SHAPE of an answer that carries what only a newer one knows. */
 const tooOld = (body: unknown, failure: unknown): boolean => {
   const reply = (body as { readonly reply?: AgendaRoundReply } | null)?.reply;
   return (
-    failure instanceof DaemonResponseError &&
-    failure.status === 400 &&
-    failure.code === 'invalid_request' &&
+    refusedShape(failure) &&
     ((reply?.type === 'form' && (reply.text !== undefined || reply.fromBefore !== undefined)) ||
       (reply?.type === 'got-it' && reply.text !== undefined))
   );

@@ -5527,7 +5527,6 @@ unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/server-commands.test.
 unit	0.1	packages/plugins/terminals/tests/unit/daemon/tmux/server-launch.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/session-name-format-safety.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/session-scrub.test.ts
-unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/session-stop-safety.test.ts
 unit	0.1	packages/plugins/terminals/tests/unit/daemon/tmux/session-tree-end.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/tmux-availability.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/turn-look-status.test.ts
@@ -7915,6 +7914,7 @@ int	0.0	packages/plugins/terminals/tests/integration/daemon/tmux/runner-stop-pol
 int	0.0	packages/plugins/terminals/tests/integration/daemon/tmux/runner-stop-scope-record.test.ts
 int	0.0	packages/plugins/terminals/tests/integration/daemon/tmux/server-scoped-tmux-process.test.ts
 int	3.3	packages/plugins/terminals/tests/integration/daemon/tmux/session-control-client.test.ts
+int	0.0	packages/plugins/terminals/tests/integration/daemon/tmux/session-stop-safety.test.ts
 int	6.5	packages/plugins/terminals/tests/integration/daemon/tmux/session-tree-end-real-processes.test.ts
 int	0.2	packages/plugins/terminals/tests/integration/daemon/tmux/start-directory-format.test.ts
 int	0.8	packages/plugins/terminals/tests/integration/daemon/tmux/start-directory-matrix.test.ts

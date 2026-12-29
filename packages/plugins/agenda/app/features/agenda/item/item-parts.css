@@ -170,12 +170,10 @@
   font-weight: var(--weight-strong);
   overflow-wrap: anywhere;
 }
+/* No box of its own: the list of choices and the field in it have theirs. */
 .fy-item__answer {
   display: flex;
   flex-direction: column;
-  padding: var(--gap-sm);
-  background: var(--surface-2);
-  border-radius: var(--radius-panel);
 }
 /* Count and the one main button. */
 .fy-item__foot {

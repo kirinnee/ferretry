@@ -72,7 +72,9 @@
   ):not(:active) {
   box-shadow: none;
 }
-/* The answer with "My pick" on its edge has 6 px more at its top: a label of two lines never touches the badge. */
+/* The answer with "My pick" on its edge has 6 px more at its top: a label of two lines never touches the badge. Side by side every answer of the row has
+   them, so their words stand on one line. */
+.fy-dock-answers:not([data-stack]):has(.fy-dock-answer__badge) .kt-btn.fy-dock-answer,
 .kt-btn.fy-dock-answer:has(.fy-dock-answer__badge) {
   padding-top: 11px;
 }

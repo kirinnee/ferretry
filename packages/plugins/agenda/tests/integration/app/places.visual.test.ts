@@ -103,7 +103,7 @@ for (const width of [390, 1280]) {
         expect(await page.$('[data-agenda-clear-agents-button]')).toBeNull();
         // each Request has a sign and a button of its own
         expect(await page.$$eval('[data-place-group="requests"] .fy-request-row__sign', nodes => nodes.length)).toBe(2);
-        expect(await page.$$eval('[data-request-open]', nodes => nodes.map(node => node.textContent))).toEqual([
+        expect(await page.$$eval('[data-request-act]', nodes => nodes.map(node => node.textContent))).toEqual([
           'Open',
           'Enter',
         ]);
@@ -130,7 +130,7 @@ for (const width of [390, 1280]) {
               right('[data-place-group="requests"] .fy-ask-row__more'),
               right('[data-ask="A6"] .fy-ask-row__more'),
             ],
-            answer: [right('[data-request-open]'), right('[data-ask="A6"] [data-row-answer]')],
+            answer: [right('[data-request-act]'), right('[data-ask="A6"] [data-row-answer]')],
             rows: [right('[data-place-group="requests"] .fy-request-row'), right('[data-ask="A6"]')],
           };
         });
