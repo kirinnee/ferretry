@@ -91,6 +91,7 @@ create:avatar-jobs.jsonl	jsonl	1	0	422a593aea0b00503e24a863eb7e63b63456057de49ab
 create:jobs.jsonl	jsonl	1	0	49e1b208b49df2dc5d955a9a2ebd7053da6803c6fc78366b7298bbd17b4d95a3	initial
 create:ledger.jsonl	jsonl	1	0	ab3513921f8ea360512eed1dea5e9434459a61567c8c366639e8f20604a4d8d8	initial
 create:spend-decisions.jsonl	jsonl	1	0	0c0beae67e55cb947b0de77e1976315b2e4206a5eb172d1f95c3b0635bba9208	initial
+ddd:marks/*.json	json	1	0	2718801b5e255c9f746a5ca7c1b6cfc4cf6194bdf1883af8361f00cece405761	initial
 feed:feed/held.json	json	1	0	7d0cd0c767e5bdbc39abed738a287b2303d325c31e2c234995b42c7d521a328c	initial
 ferrets:*/causes.jsonl	jsonl	1	0	e9eca9889b3f88b8442c616edd9740478fed48ca3a85c6651f29c56cdbdadc70	initial
 ferrets:*/config.json	json	1	0	7da3ee9d65cae8abd514e880f6f2992d70b22446c7c73915a81f42d0b8e0ff92	initial
