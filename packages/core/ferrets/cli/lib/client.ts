@@ -31,6 +31,8 @@ import type {
   FerretPromptRead,
   ISessionApi,
   RenameChange,
+  ITagApi,
+  TagChange,
   SignalAnswer,
   SignalKind,
   SignalOptions,
@@ -134,7 +136,7 @@ const abortError = (): Error =>
  * against the contract's schema where the contract has one; the decisions live in the controllers.
  */
 export class ClientSessionApi
-  implements ISessionApi, ISessionSubtree, IStopSessionGateway, ISessionPinGateway, ISessionCredentialGateway
+  implements ISessionApi, ISessionSubtree, IStopSessionGateway, ISessionPinGateway, ISessionCredentialGateway, ITagApi
 {
   /** R502: the one last list this connection holds, read conditionally while the shell can (the held list's reader). */
   readonly #held: HeldFleetList | undefined;
@@ -330,6 +332,12 @@ export class ClientSessionApi
   async rename(reference: string, change: RenameChange): Promise<FerretSummary> {
     return FerretSummarySchema.parse(
       await this.client.call<unknown>(FERRET_ROUTES.rename, { ...at(reference), body: change }),
+    );
+  }
+
+  async tag(reference: string, change: TagChange): Promise<FerretSummary> {
+    return FerretSummarySchema.parse(
+      await this.client.call<unknown>(FERRET_ROUTES.rename, { ...at(reference), body: { tags: change } }),
     );
   }
 

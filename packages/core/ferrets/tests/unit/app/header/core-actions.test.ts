@@ -26,6 +26,7 @@ const context = (state: FerretState, overrides: Partial<CoreActionContext> = {})
   askStop: () => undefined,
   resume: async () => undefined,
   renderRename: () => null,
+  renderTags: () => null,
   ...overrides,
 });
 
@@ -38,6 +39,7 @@ describe('FERRET_ACTION_IDS', () => {
   it('names every id the core actions, and other surfaces, address by', () => {
     expect(Object.values(FERRET_ACTION_IDS)).toEqual([
       'rename',
+      'tags',
       'copy-id',
       'pin',
       'move-login',
@@ -90,9 +92,10 @@ describe('CORE_FERRET_ACTIONS — pinning', () => {
 });
 
 describe('CORE_FERRET_ACTIONS — a controlled, running ferret', () => {
-  it('offers rename, copy id, move, and a Restart confirm and Stop, but no resume', () => {
+  it('offers rename, tags, copy id, move, and a Restart confirm and Stop, but no resume', () => {
     expect(idsFor(context('working'))).toEqual([
       FERRET_ACTION_IDS.rename,
+      FERRET_ACTION_IDS.tags,
       FERRET_ACTION_IDS.copyId,
       FERRET_ACTION_IDS.move,
       FERRET_ACTION_IDS.restart,

@@ -651,6 +651,21 @@
 .fy-sbar__dir {
   order: 9;
 }
+/* The tags of a ferret: small words after the marks and before the folder. One that does not fit wraps out of the clipped line. */
+.fy-sbar__tag {
+  order: 7;
+  flex: none;
+  max-width: 10ch;
+  overflow: hidden;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* The browser-page mark is a dot in a row (its words are its accessible name and its tooltip): the compact mark fits where "Browser page" would not. */
 .fy-sbar__marks .fy-browser-opened-mark {
   font-size: 0;
@@ -662,6 +677,7 @@
   padding-block: 2px;
 }
 [data-sbar-density='compact'] .fy-sbar__dir,
+[data-sbar-density='compact'] .fy-sbar__tag,
 [data-sbar-density='compact'] .fy-sbar__marks {
   display: none;
 }

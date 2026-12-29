@@ -8,6 +8,8 @@ export interface SessionFilter {
   readonly pack?: string;
   /** Only ferrets started under this exact ownership label (`start --label`); not trimmed, as in v4. */
   readonly label?: string;
+  /** Only ferrets that carry this tag. */
+  readonly tag?: string;
 }
 
 export interface SessionSelection<View extends FerretSummary = FerretSummary> {
@@ -25,11 +27,14 @@ export function selectSessions<View extends FerretSummary>(
   filter: SessionFilter = {},
 ): SessionSelection<View> {
   const labelled = filter.label === undefined ? views : views.filter(view => view.label === filter.label);
-  const packed = filter.pack === undefined ? labelled : labelled.filter(view => view.pack === filter.pack);
+  const { tag } = filter;
+  const tagged = tag === undefined ? labelled : labelled.filter(view => view.tags?.includes(tag) === true);
+  const packed = filter.pack === undefined ? tagged : tagged.filter(view => view.pack === filter.pack);
   const sessions = filter.all === true ? packed : packed.filter(view => !TERMINAL_STATUSES.includes(view.state));
   if (sessions.length > 0) return { sessions };
   if (filter.label !== undefined && labelled.length === 0)
     return { sessions, emptyMessage: `no ferrets with label "${filter.label}"` };
+  if (tag !== undefined && tagged.length === 0) return { sessions, emptyMessage: `no ferrets with the tag "${tag}"` };
   if (filter.pack !== undefined && packed.length === 0)
     return { sessions, emptyMessage: `no ferrets in pack "${filter.pack}"` };
   // Said with a number: after a restart of the computer every ferret is stopped, and an empty list looked as if they were lost.
