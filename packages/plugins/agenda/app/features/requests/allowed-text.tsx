@@ -98,6 +98,20 @@ function Words({
   );
 }
 
+/** On a device that may not answer: what the others can choose there, as words and never as buttons. One name alone (Got it) says nothing. */
+export function OfferedNames({ names }: { readonly names: readonly string[] }) {
+  return names.length < 2 ? null : (
+    <div className="min-w-0 text-ui text-muted" data-offered-names="">
+      <p className="m-0">The answers there:</p>
+      <ul className="m-0 min-w-0 list-disc break-words pl-5">
+        {[...new Set(names)].map(name => (
+          <li key={name}>{name}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export interface AllowedText {
   /** The end of this very text stood on the screen. */
   readonly seen: boolean;
@@ -162,7 +176,20 @@ export function useAllowedText(
   const ready = ask !== undefined && tabsRead && seen && whole;
   const [stays, setStays] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const lead = useCallback((): void => box.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' }), []);
+  const lead = useCallback((): void => {
+    if (page) {
+      box.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' });
+      return;
+    }
+    // Here the text has a box of its own that scrolls. The keyboard goes with it: the line that was pressed goes away.
+    const text = box.current?.querySelector<HTMLElement>('[data-read-to-end]');
+    if (text == null) return;
+    text.focus({ preventScroll: true });
+    // To the box's own end: below the last word stands its padding, and a box that stops short of that is not at its end.
+    text.scrollTop = text.scrollHeight;
+    // Then whatever scrolls around it, if the end is not on the screen yet.
+    text.querySelector('[data-read-end]')?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }, [page]);
   return {
     seen,
     stays,
