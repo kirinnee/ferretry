@@ -81,7 +81,7 @@ etag you read so a newer edit is never overwritten.
 
 Only the owner turns a plugin on or off. Ask: \`${bin} plugin on <id> --why "<reason>"\` (or the \`plugin_ask\` tool, for several at
 once). For a setting you may not write, the \`config_ask\` tool: the file, the setting and the value, all of one job together. It
-also takes settings of files you may never write: loops, board, terminals, watch, tidy, search, create, writing, pulls, retention, layout.yaml,
+also takes settings of files you may never write: loops, board, terminals, watch, tidy, search, create, writing, retention, layout.yaml,
 layouts/ and themes/. They say yes or no on the request, and you are told. Ask once, go on meanwhile, and after a no do not ask again.
 
 ## Examples

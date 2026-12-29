@@ -26,6 +26,7 @@ const NEVER_FILES = [
   'plugins.yaml',
   'projects',
   'proxies.yaml',
+  'pulls.yaml',
   'registries.yaml',
   'shells',
   'tool-installs',
@@ -34,10 +35,15 @@ const NEVER_FILES = [
   'vault.yaml',
   'warden-dialogs.yaml',
 ];
-/** And of the files that are only asked about, these settings: a program by the back door, folders, no more questions, ferrets by themselves, deleting. */
+/** And of the files that are only asked about, these settings: a program by the back door, folders, no more questions, ferrets by themselves, deleting, and one project that only its number tells. */
 const NEVER_KEYS: Readonly<Record<string, readonly string[]>> = {
   'terminals.yaml': ['environment.*'],
-  'board.yaml': ['projectRoots', 'work.dispatch'],
+  'board.yaml': [
+    'projectRoots',
+    'work.capacity.projects.*.maxRunning',
+    'work.capacity.projects.*.usdPerDay',
+    'work.dispatch',
+  ],
   'create.yaml': ['limits.askAboveUsd'],
   'retention.yaml': ['format', 'kinds.*.deleteAfter'],
 };
