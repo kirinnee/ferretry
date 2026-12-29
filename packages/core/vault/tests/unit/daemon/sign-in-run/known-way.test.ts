@@ -996,7 +996,7 @@ describe('a known way: "Save for next time, if the sign-in works"', () => {
   });
 });
 
-describe('a saved account with no kept way: a way guessed, one press', () => {
+describe('a saved account with no kept way: the password page guessed behind the username page', () => {
   const kinds = (t: T): string[] => last(t).card.steps.map(step => step.kind);
   /** The page shows this step and the run is asked about it; the answer is still pending. */
   const arrive = (t: T, roles: Parameters<typeof page>[0], kind: Parameters<typeof stepOf>[0], origin = A) => {
@@ -1004,59 +1004,74 @@ describe('a saved account with no kept way: a way guessed, one press', () => {
     return t.run.step(stepOf(kind, origin));
   };
 
-  it('should ask a username page for its password too, at the same address, and take ONE press for both pages', async () => {
+  it('should show the username page with the password row ahead, at its address, and cover both with ONE press', async () => {
     const t = build(undefined, undefined, {}, {});
     const first = arrive(t, ['username'], 'username');
     await flush();
 
-    should(last(t).card.mode).equal('all');
-    should(kinds(t)).eql(['username', 'password']);
-    should(last(t).card.steps.map(step => step.origin)).eql([A, A]);
+    should(last(t).card.mode).equal('steps');
+    should(last(t).card.steps).eql([
+      { origin: A, kind: 'username', state: 'now' },
+      { origin: A, kind: 'password', state: 'next' },
+    ]);
+    should(last(t).fields.map(field => field.id)).eql(['username']);
+    should(last(t).card.saved?.entry).equal('ACC');
     should(t.run.pressSaved('ACC')).equal('taken');
     should(await first).equal('typed');
-    const second = arrive(t, ['password'], 'password');
-    should(await second).equal('typed');
+    should(await arrive(t, ['password'], 'password')).equal('typed');
 
     should(texts(t)).eql([NAME, SECRET]);
   });
 
-  it('should add the code from the app when the account makes one: one press for all three pages', async () => {
-    const t = build(undefined, undefined, {}, { makesCode: true });
-    const first = arrive(t, ['username'], 'username');
-    await flush();
-
-    should(kinds(t)).eql(['username', 'password', 'code']);
-    t.run.pressSaved('ACC');
-    await first;
-    await arrive(t, ['password'], 'password');
-    await arrive(t, ['code'], 'code');
-
-    should(texts(t)).eql([NAME, SECRET, ONE_TIME]);
-  });
-
-  it('should guess a login page only when the account makes a code, and nothing for any other first step', async () => {
-    const withCode = build(undefined, undefined, {}, { makesCode: true });
-    const login = arrive(withCode, ['username', 'password'], 'login');
-    await flush();
-    should(kinds(withCode)).eql(['login', 'code']);
-    await withCode.run.abort('owner');
-    await login;
-
-    for (const [account, kind] of [
-      [{}, 'login'],
-      [{ makesCode: true }, 'password'],
+  it('should guess no code, whatever the account makes, and nothing for a login page or any other first step', async () => {
+    for (const [account, roles, kind] of [
+      [{ makesCode: true }, ['username'], 'username'],
+      [{}, ['username', 'password'], 'login'],
+      [{ makesCode: true }, ['username', 'password'], 'login'],
+      [{}, ['password'], 'password'],
     ] as const) {
       const t = build(undefined, undefined, {}, account);
-      const pending = arrive(t, kind === 'login' ? ['username', 'password'] : ['password'], kind);
+      const pending = arrive(t, roles, kind);
       await flush();
+
       should(last(t).card.mode).equal('steps');
+      should(kinds(t).includes('code')).equal(false);
+      should(kinds(t).length).equal(kind === 'username' ? 2 : 1);
       await t.run.abort('owner');
       await pending;
     }
   });
 
-  it('should end as worked when no code page comes though one was guessed, and keep a way without a code', async () => {
-    const t = build(undefined, undefined, {}, { makesCode: true });
+  it('should ask the username alone when the owner types, drop the guessed row and ask the password at its own page', async () => {
+    const t = build(undefined, undefined, {}, {});
+    const first = arrive(t, ['username'], 'username');
+    await flush();
+    should(press(t, { username: NAME })).equal('taken');
+    await first;
+    const second = arrive(t, ['password'], 'password');
+    await flush();
+
+    should(last(t).card.mode).equal('steps');
+    should(kinds(t)).eql(['username', 'password']);
+    should(last(t).card.steps.map(step => step.state)).eql(['done', 'now']);
+    should(last(t).fields.map(field => field.id)).eql(['password']);
+    should(texts(t)).eql([NAME]);
+    await t.run.abort('owner');
+    await second;
+  });
+
+  it('should refuse the tick on that request: it belongs to the one that asks every box', async () => {
+    const t = build(undefined, undefined, {}, {});
+    const first = arrive(t, ['username'], 'username');
+    await flush();
+
+    should(press(t, { username: NAME }, true)).equal('bad_mark');
+    await t.run.abort('owner');
+    await first;
+  });
+
+  it('should keep what was typed and never the guess, and end as worked when the password page is the last', async () => {
+    const t = build(undefined, undefined, {}, {});
     const first = arrive(t, ['username'], 'username');
     await flush();
     t.run.pressSaved('ACC');
@@ -1065,12 +1080,11 @@ describe('a saved account with no kept way: a way guessed, one press', () => {
     await t.run.end('worked', {});
 
     should(t.settled.at(-1)?.end.how).equal('worked');
-    const way = t.kept.at(-1) as SignInWay;
-    should(way.steps.map(step => step.kind)).eql(['username', 'password']);
+    should((t.kept.at(-1) as SignInWay).steps.map(step => step.kind)).eql(['username', 'password']);
     should(last(t).card.changed).equal(undefined);
   });
 
-  it('should type nothing at a password page of another address, ask again and not say the site changed', async () => {
+  it('should type nothing at a password page of another address, ask anew and not say the site changed', async () => {
     const t = build(undefined, undefined, {}, {});
     const first = arrive(t, ['username'], 'username');
     await flush();
@@ -1083,13 +1097,12 @@ describe('a saved account with no kept way: a way guessed, one press', () => {
     should(last(t).card.phase).equal('ask');
     should(last(t).card.changed).equal(undefined);
     should(last(t).card.saved).equal(undefined);
-    should(last(t).card.mode).equal('steps');
     await t.run.abort('owner');
     await second;
   });
 
-  it('should ask again, without saying the site changed, when another kind of page comes than the one guessed', async () => {
-    const t = build(undefined, undefined, {}, { makesCode: true });
+  it('should ask anew, without saying the site changed, when another kind of page comes than the one guessed', async () => {
+    const t = build(undefined, undefined, {}, {});
     const first = arrive(t, ['username'], 'username');
     await flush();
     t.run.pressSaved('ACC');
@@ -1103,28 +1116,17 @@ describe('a saved account with no kept way: a way guessed, one press', () => {
     await second;
   });
 
-  it('should ask both boxes with one Send when the owner types instead of pressing the saved account', async () => {
-    const t = build(undefined, undefined, {}, {});
-    const first = arrive(t, ['username'], 'username');
-    await flush();
-
-    should(last(t).fields.map(field => field.id)).eql(['username', 'password']);
-    should(press(t, { username: NAME, password: SECRET })).equal('taken');
-    await first;
-    await arrive(t, ['password'], 'password');
-
-    should(texts(t)).eql([NAME, SECRET]);
-  });
-
-  it('should ask step by step, as today, when the saved account cannot be used here or there is none', async () => {
-    for (const account of [{ usable: false }, undefined]) {
+  it('should guess nothing at another address than the one the sign-in began at, where the account cannot be used, or with no account', async () => {
+    for (const [account, origin] of [
+      [{}, B],
+      [{ usable: false }, A],
+      [undefined, A],
+    ] as const) {
       const t = build(undefined, undefined, {}, account);
-      const pending = arrive(t, ['username'], 'username');
+      const pending = arrive(t, ['username'], 'username', origin);
       await flush();
 
-      should(last(t).card.mode).equal('steps');
       should(kinds(t)).eql(['username']);
-      should(last(t).fields.map(field => field.id)).eql(['username']);
       should(last(t).card.saved).equal(undefined);
       await t.run.abort('owner');
       await pending;
