@@ -14,7 +14,7 @@ import { PermissionError } from './permissions.ts';
 const BELOW_THE_FLEET = /^[A-Za-z0-9_]+_fleet-([a-z]+)\.slice$/u;
 
 /** Why this start may not go in that slice, or `undefined` when it may. */
-export function sliceRefusal(
+function sliceRefusal(
   plugin: string,
   declared: readonly string[] | undefined,
   program: string,
