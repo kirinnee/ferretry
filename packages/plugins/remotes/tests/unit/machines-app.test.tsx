@@ -118,13 +118,18 @@ describe('list states', () => {
       await press('Confirm it’s you to see this');
       await settle();
       expect(text()).toContain('Mac mini');
-      // The minute is over and the list reads again by itself: what stands stays, and nothing calls it a failure.
+      expect(document.body.querySelector('[data-confirm-to-see]')).toBeNull();
+      // The minute is over and the list reads again by itself: what stands stays, says that it may be old, and nothing calls it a failure.
       await interact(async () => {
         for (const run of ticks) run();
       });
       await settle();
       expect(text()).toContain('Mac mini');
+      expect(text()).toContain('What you see here may be old.');
       expect(document.body.querySelector('[data-machines-failure]')).toBeNull();
+      await press('Confirm it’s you to see this');
+      await settle();
+      expect(text()).not.toContain('may be old');
       await view.unmount();
     } finally {
       globalThis.setInterval = realSetInterval;

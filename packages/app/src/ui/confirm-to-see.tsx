@@ -11,6 +11,10 @@ import { Button } from './primitives.tsx';
 /** The words on the button. */
 export const CONFIRM_TO_SEE_WORDS = 'Confirm it’s you to see this';
 
+/** The line over a list that stands while the next look at it waits for the passkey: what is there may be old. */
+export const CONFIRM_TO_LOOK_AGAIN =
+  'What you see here may be old. This machine wants your passkey before it looks again.';
+
 /**
  * Gate's wire code for "this read wants the passkey step-up" (`STEP_UP_REQUIRED_CODE` in `@ferretry/core-gate/contract`).
  * The app cannot import Gate, and a plugin half may not consume Gate's contract unless it declares it, so the spelling is
