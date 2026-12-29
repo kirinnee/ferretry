@@ -189,6 +189,8 @@ interface Arrived extends LanePicture {
   readonly pageId: string;
   /** The layout size the page had when the picture was taken, when the daemon says. */
   readonly layout: PictureLayout | undefined;
+  /** The number of the document it shows, when the daemon has told one for its page. */
+  readonly document: number | undefined;
   readonly screen: number;
   readonly jpeg: Blob;
 }
@@ -198,6 +200,14 @@ interface RemotePageShown {
   readonly identity: number;
   readonly pageId: string | undefined;
 }
+
+/** A key that leads somewhere, a key that writes, or one that does neither (an arrow, a held Shift). */
+const typed = (input: BrowserInputEvent): 'leads' | 'writes' | undefined => {
+  if (input.kind === 'insertText') return 'writes';
+  if (input.kind !== 'key' || input.type !== 'keyDown') return undefined;
+  if (input.key === 'Enter') return 'leads';
+  return input.text === undefined ? undefined : 'writes';
+};
 
 /** A picture that comes back later than this finds a person who has turned to something else: it takes no keys. */
 const KEYS_BACK_WITHIN = 10_000;
@@ -231,7 +241,12 @@ export function RemoteBrowserViewer({
 }: RemoteBrowserViewerProps) {
   const [streamState, setDisplayState] = useState<RemoteBrowserDisplayState>('idle');
   /** The page whose live picture the daemon said stopped, until a picture of it comes; and whether it is being asked for again. */
-  const [stopped, setStopped] = useState<{ readonly pageId: string; readonly reloading: boolean } | null>(null);
+  const [stopped, setStopped] = useState<{
+    readonly pageId: string;
+    readonly reloading: boolean;
+    /** The page holds another document now, and its picture is on its way by itself: nothing went wrong. */
+    readonly isNewDocument?: boolean;
+  } | null>(null);
   const [frameUrl, setFrameUrl] = useState<string | null>(null);
   // The scale the CURRENT picture was drawn at, kept with it: both change in one render, so the picture is never shown at a size that belongs to another.
   const [frameScale, setFrameScale] = useState(1);
@@ -267,10 +282,20 @@ export function RemoteBrowserViewer({
   const paintedPageRef = useRef<string | undefined>(undefined);
   /** The layout size of the picture that is painted right now: what a press is counted with, and what every pointer input says it was made over. */
   const paintedLayoutRef = useRef<PictureLayout | undefined>(undefined);
+  /** The number of the document that picture shows, once the daemon told one: every input names it, so each goes to the document it was made for. */
+  const paintedDocumentRef = useRef<number | undefined>(undefined);
+  /** The document each page holds, as the daemon last told it. */
+  const documentsRef = useRef(new Map<string, number>());
+  /** A new document was told and nothing of it is painted yet. */
+  const documentComesRef = useRef(false);
+  /** What the person sent last: something that leads to another page (Enter, a press), or something they write. */
+  const lastSentRef = useRef<'leads' | 'writes' | undefined>(undefined);
+  /** The document changed in the middle of what somebody wrote, so the change was not theirs: nothing typed goes in before they press into the new one. */
+  const pressFirstRef = useRef(false);
+  /** Something typed was turned away for want of that press: a phone's own field keeps the focus, so nothing else would say it. */
+  const [pressAsked, setPressAsked] = useState(false);
   /** Each frame that has arrived but may not be painted yet, by its object URL: it counts as painted only once the image has loaded it. */
-  const arrivedFramesRef = useRef(
-    new Map<string, { readonly pageId: string; readonly layout: PictureLayout | undefined; readonly jpeg: Blob }>(),
-  );
+  const arrivedFramesRef = useRef(new Map<string, Pick<Arrived, 'pageId' | 'layout' | 'document' | 'jpeg'>>());
   const frameContainerRef = useRef<HTMLDivElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
   const frameRef = useRef<HTMLCanvasElement | null>(null);
@@ -326,6 +351,7 @@ export function RemoteBrowserViewer({
     setDisplayState('idle');
     setError(null);
     setConfirmable(false);
+    setPressAsked(false);
     paintedPageRef.current = undefined;
     paintedLayoutRef.current = undefined;
     screenRef.current += 1;
@@ -364,7 +390,7 @@ export function RemoteBrowserViewer({
     const writing = writingRef.current;
     // Another page that stands here ends it too: what comes after that is not what the person was writing into.
     writingRef.current = null;
-    if (writing === null || nowRef.current() > writing.until) return;
+    if (writing === null || nowRef.current() > writing.until || pressFirstRef.current) return;
     if (writing.page.identity !== shown.identity || writing.page.pageId !== shown.pageId) return;
     if (document.activeElement === document.body && document.hasFocus()) field.focus({ preventScroll: true });
   }, []);
@@ -377,6 +403,9 @@ export function RemoteBrowserViewer({
     // Letters that go on while nobody has the focus are the very writing that was cut off; these two keys lead away.
     const leaves = ({ key }: KeyboardEvent): void => {
       if (key === 'Tab' || key === 'Escape') writingRef.current = null;
+      // Written into the air while a new document comes: the rest of it waits for a press.
+      else if (key.length === 1 && documentComesRef.current && document.activeElement === document.body)
+        pressFirstRef.current = true;
     };
     document.addEventListener('pointerdown', goes, { capture: true, passive: true });
     document.addEventListener('focusin', goes, { capture: true, passive: true });
@@ -389,11 +418,13 @@ export function RemoteBrowserViewer({
   }, []);
 
   // The stream is up while its picture is not: said for the page on screen only, and a lost stream has its own words.
-  const pictureStopped = stopped !== null && stopped.pageId === currentPageId && streamState === 'live';
+  const pictureGone = stopped !== null && stopped.pageId === currentPageId && streamState === 'live';
+  const documentComes = pictureGone && stopped.isNewDocument === true;
+  const pictureStopped = pictureGone && !documentComes;
   const displayState: RemoteBrowserDisplayState = pictureStopped ? 'stopped' : streamState;
 
   const viewport = status?.viewport;
-  const canInteract = interactive && running && displayState !== 'idle' && !pictureStopped;
+  const canInteract = interactive && running && displayState !== 'idle' && !pictureGone;
 
   /**
    * Answers whether the live transport actually accepted the input. Every input names the page whose frame it was made over, so
@@ -401,15 +432,44 @@ export function RemoteBrowserViewer({
    * instead of landing it on the new one; and nothing is sent while no frame is painted, e.g. between a page change and
    * the first frame of the new page.
    */
-  const sendInput = useCallback((input: BrowserInputEvent): boolean => {
-    const socket = socketRef.current;
-    const page = paintedPageRef.current;
-    if (socket === null || socket.readyState !== 1 || page === undefined) return false;
-    // A pointer input also says the size of the picture it was made over, so the daemon can drop one whose page has another size now.
-    const layout = input.kind === 'mouse' ? paintedLayoutRef.current : undefined;
-    socket.send(JSON.stringify({ ...input, pageId: page, ...(layout === undefined ? {} : { layout }) }));
-    return true;
+  /** Nothing typed goes in before a press; a field that is still drawn gives the focus up, or its edge would promise what does not happen. */
+  const askForPress = useCallback((): void => {
+    pressFirstRef.current = true;
+    sinkRef.current?.blur();
   }, []);
+
+  const sendInput = useCallback(
+    (input: BrowserInputEvent): boolean => {
+      const socket = socketRef.current;
+      const page = paintedPageRef.current;
+      const kind = typed(input);
+      if (kind === 'writes' && documentComesRef.current) askForPress();
+      if (socket === null || socket.readyState !== 1 || page === undefined) return false;
+      if (kind !== undefined && pressFirstRef.current) {
+        setPressAsked(true);
+        return false;
+      }
+      // A pointer input also says the size of the picture it was made over, so the daemon can drop one whose page has another size now.
+      const layout = input.kind === 'mouse' ? paintedLayoutRef.current : undefined;
+      const shown = paintedDocumentRef.current;
+      socket.send(
+        JSON.stringify({
+          ...input,
+          pageId: page,
+          ...(layout === undefined ? {} : { layout }),
+          ...(shown === undefined ? {} : { document: shown }),
+        }),
+      );
+      const isPress = input.kind === 'mouse' && input.type === 'mousePressed';
+      if (isPress) {
+        pressFirstRef.current = false;
+        setPressAsked(false);
+      }
+      if (isPress || kind !== undefined) lastSentRef.current = isPress ? 'leads' : kind;
+      return true;
+    },
+    [askForPress],
+  );
 
   /**
    * Releases every key the page still believes is held. A transport loss can
@@ -561,6 +621,10 @@ export function RemoteBrowserViewer({
     previousUrlRef.current = null;
     previousPageRef.current = currentPageId;
     earlyFrameRef.current = null;
+    documentsRef.current.clear();
+    documentComesRef.current = false;
+    pressFirstRef.current = false;
+    lastSentRef.current = undefined;
     pressedKeysRef.current.clear();
     pressedPointersRef.current.clear();
     clickRunRef.current = null;
@@ -602,7 +666,8 @@ export function RemoteBrowserViewer({
     socket.binaryType = 'arraybuffer';
     socketRef.current = socket;
     setDisplayState('connecting');
-    setStopped(null);
+    // The picture of a document that is gone stays covered over a reconnect: only a picture ends that.
+    setStopped(current => (current?.isNewDocument === true ? current : null));
     setError(retry > 0 ? 'Retrying remote display…' : null);
 
     // Pictures reach the screen through ONE lane per socket: at most one decode and one waiting picture, whatever the scale. A page switch,
@@ -621,8 +686,10 @@ export function RemoteBrowserViewer({
         arrivedFramesRef.current.set(picture.url, {
           pageId: picture.pageId,
           layout: picture.layout,
+          document: picture.document,
           jpeg: picture.jpeg,
         });
+        if (picture.document === documentsRef.current.get(picture.pageId)) documentComesRef.current = false;
         shownScaleRef.current = picture.scale;
         shownArrivalRef.current = picture.arrival;
         setFrameUrl(picture.url);
@@ -648,6 +715,7 @@ export function RemoteBrowserViewer({
         arrival: arrivalRef.current,
         pageId: frame.pageId,
         layout: frame.layout,
+        document: documentsRef.current.get(frame.pageId),
         screen: screenRef.current,
       });
     };
@@ -669,8 +737,11 @@ export function RemoteBrowserViewer({
     socket.addEventListener('message', event => {
       if (superseded() || !(event instanceof MessageEvent)) return;
       if (typeof event.data === 'string') {
-        const pageId = stoppedRemotePicture(event.data);
-        if (pageId === undefined) return;
+        const said = stoppedRemotePicture(event.data);
+        if (said === undefined) return;
+        const { pageId, document: told } = said;
+        const before = documentsRef.current.get(pageId);
+        if (told !== undefined) documentsRef.current.set(pageId, told);
         if (earlyFrameRef.current?.pageId === pageId) earlyFrameRef.current = null;
         if (pageId === activePageRef.current) {
           // A picture still being decoded is older than this word and would take it back. What is held down is let go of while input still
@@ -679,8 +750,13 @@ export function RemoteBrowserViewer({
           releasePressedKeys();
           paintedPageRef.current = undefined;
           paintedLayoutRef.current = undefined;
+          // Said again of the document that stands already (a stream that came back) it is no new one.
+          if (told !== undefined && before !== undefined && told !== before) {
+            documentComesRef.current = true;
+            if (lastSentRef.current === 'writes') askForPress();
+          }
         }
-        setStopped({ pageId, reloading: false });
+        setStopped({ pageId, reloading: false, ...(told === undefined ? {} : { isNewDocument: true }) });
         return;
       }
       if (!(event.data instanceof ArrayBuffer)) return;
@@ -741,6 +817,7 @@ export function RemoteBrowserViewer({
       socket.close(1000, 'viewer detached');
     };
   }, [
+    askForPress,
     createObjectUrl,
     preloadFrame,
     documentVisible,
@@ -1003,9 +1080,10 @@ export function RemoteBrowserViewer({
             onLoad={event => {
               // The frame is on screen now, not when it arrived: only from here does input name its page.
               const painted = arrivedFramesRef.current.get(event.currentTarget.getAttribute('src') ?? '');
-              if (painted !== undefined && !pictureStopped) {
+              if (painted !== undefined && !pictureGone) {
                 paintedPageRef.current = painted.pageId;
                 paintedLayoutRef.current = painted.layout;
+                paintedDocumentRef.current = painted.document;
               }
               measureInputSurface();
             }}
@@ -1032,6 +1110,11 @@ export function RemoteBrowserViewer({
               autoComplete="off"
               autoCorrect="off"
               inputMode="none"
+              // Whoever comes here by themselves sees what stands here. The page itself gives the focus back only where nothing is waiting for a press.
+              onFocus={() => {
+                pressFirstRef.current = false;
+                setPressAsked(false);
+              }}
               rows={1}
               spellCheck={false}
               // Uncontrolled and always empty: it exists only so the browser will run IME and dead-key
@@ -1086,6 +1169,22 @@ export function RemoteBrowserViewer({
           </>
         )}
       </div>
+      {pressAsked && canInteract && (
+        <p
+          role="status"
+          data-remote-browser-press-first=""
+          className="pointer-events-none absolute inset-x-panel bottom-3 m-0 mx-auto w-fit rounded-control border border-border bg-surface px-3 py-2 text-center text-ui text-fg"
+        >
+          The page changed while you were typing. Tap into it first.
+        </p>
+      )}
+      {documentComes && frameUrl !== null && (
+        <RemoteBrowserCover late data-remote-browser-new-document="">
+          <p role="status" className="mb-0 mt-3 text-ui font-medium text-muted">
+            A new page is opening…
+          </p>
+        </RemoteBrowserCover>
+      )}
       {pictureStopped && (
         <RemoteBrowserCover failed pressable data-remote-browser-stopped="">
           <p role="status" className="mb-0 mt-3 text-ui font-medium text-fg">
