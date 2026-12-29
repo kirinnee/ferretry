@@ -1405,18 +1405,20 @@ button.fy-receipt {
   background: var(--warn, var(--fy-accent));
 }
 .fy-ac-name {
-  flex: 0 0 auto;
+  /* The name takes the room that is free: only when the row is full does the hint behind it give way first (it shrinks 100 times as fast),
+     and then the name is cut. A fixed half of the row left a title cut with the other half empty. */
+  flex: 0 1 auto;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-weight: 600;
-  max-width: 50%;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .fy-ac-detail {
   color: var(--fy-muted);
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 1 100 auto;
+  min-width: 6ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
