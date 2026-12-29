@@ -121,7 +121,7 @@ describe('the speech install keeps its progress honest', () => {
     await open(fake);
     expect(q('[data-voice-engine-cancel]')?.textContent).toContain('Cancel install');
     await press('[data-voice-engine-cancel]');
-    expect(fake.posts).toEqual(['/v1/voice/engine/cancel?detail=1']);
+    expect(fake.posts).toEqual(['/v1/voice/engine/cancel?detail=1&stopWords=1']);
     expect(text()).toContain(CANCELLED);
     expect(q('[data-voice-engine-state="failed"]')?.textContent).toBe('Cancelled');
     expect(q('[data-voice-engine-progress]')).toBeNull();

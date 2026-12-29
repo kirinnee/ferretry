@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
+import { hostAllowed } from '@ferretry/kernel/manifest';
+import { ENGINE_HOSTS } from '../../../contract/index.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
 import { KeywordEngine } from '../../../daemon/lib/engine/keyword-engine.ts';
@@ -40,12 +42,14 @@ const NATIVE_TEXTS: Record<string, string> = { [NATIVE_ADDON_ROLE]: 'addon', 'li
 
 class Files implements EnginePathsPort {
   readonly held = new Map<string, Uint8Array>();
+  /** What the disk says it has free; `undefined`: it cannot say. */
+  free: number | undefined = undefined;
   constructor(private readonly dir: string) {}
   pathOf(file: { role: string }) {
     return `/state/voice/models/${this.dir}/${file.role}`;
   }
   async freeBytes() {
-    return undefined;
+    return this.free;
   }
   async size(file: { role: string }) {
     return this.held.get(file.role)?.byteLength;
@@ -145,6 +149,8 @@ function rig(
     model?: boolean;
     script?: Script;
     enabled?: boolean;
+    /** Answers a download instead of the model's own host. */
+    answer?: (url: string) => Response | Promise<Response>;
   } = {},
 ) {
   const engineFiles = new Files('parakeet');
@@ -157,11 +163,13 @@ function rig(
   const timers = new Timers();
   const requested: string[] = [];
   const logged: string[] = [];
+  const fields: unknown[] = [];
   const script = options.script ?? {};
   const engine = new KeywordEngine({
     http: {
       request: async url => {
         requested.push(url);
+        if (options.answer !== undefined) return await options.answer(url);
         const role = url.split('/').at(-1) ?? '';
         return new Response(bytesOf(MODEL_TEXTS[role] ?? '') as BodyInit);
       },
@@ -178,9 +186,15 @@ function rig(
       threads.push(thread);
       return thread;
     },
-    log: { info: message => logged.push(message), warn: message => logged.push(message) },
+    log: {
+      info: (message, said) => {
+        logged.push(message);
+        fields.push(said);
+      },
+      warn: message => logged.push(message),
+    },
   });
-  return { engine, engineFiles, files, threads, timers, requested, logged, script };
+  return { engine, engineFiles, files, threads, timers, requested, logged, fields, script };
 }
 
 const SECOND = new Float32Array(16_000);
@@ -242,6 +256,153 @@ describe('when this machine has no spotter', () => {
     test.engine.prefetch();
     await test.engine.settled();
     expect(test.requested.length).toBeGreaterThan(asked);
+  });
+});
+
+describe('what Settings says of a model that is not here', () => {
+  const sizeBytes = MODEL.reduce((sum, file) => sum + file.bytes, 0);
+
+  test('nothing when it is here, when the person switched it off, and when no native engine could run it', async () => {
+    expect(await rig({ model: true }).engine.lacking()).toBeUndefined();
+    expect(await rig({ enabled: false }).engine.lacking()).toBeUndefined();
+    expect(await rig({ engine: false }).engine.lacking()).toBeUndefined();
+  });
+
+  test('missing, downloading, and nothing once it is here', async () => {
+    const test = rig();
+    expect(await test.engine.lacking()).toEqual({ state: 'missing', sizeBytes });
+    test.engine.fetchAgain();
+    expect(await test.engine.lacking()).toEqual({ state: 'downloading', sizeBytes });
+    await test.engine.settled();
+    expect(await test.engine.lacking()).toBeUndefined();
+  });
+
+  test('a download that fails is said, also after the hold; Try again does not wait for the hold', async () => {
+    let up = false;
+    const test = rig({
+      answer: url => (up ? new Response(MODEL_TEXTS[url.split('/').at(-1) ?? '']) : new Response('', { status: 503 })),
+    });
+    test.engine.prefetch();
+    await test.engine.settled();
+    expect(await test.engine.lacking()).toEqual({ state: 'failed', sizeBytes });
+    test.timers.fire();
+    expect(await test.engine.lacking()).toEqual({ state: 'failed', sizeBytes });
+    test.engine.fetchAgain();
+    await test.engine.settled();
+    expect(await test.engine.lacking()).toEqual({ state: 'failed', sizeBytes });
+    up = true;
+    test.engine.fetchAgain();
+    await test.engine.settled();
+    expect(await test.engine.lacking()).toBeUndefined();
+    expect(await test.engine.open()).toBeDefined();
+  });
+
+  test('Try again pressed again and again is one download', async () => {
+    const test = rig();
+    for (let press = 0; press < 5; press += 1) test.engine.fetchAgain();
+    await test.engine.settled();
+    expect(test.requested).toHaveLength(MODEL.length);
+    test.engine.fetchAgain();
+    await test.engine.settled();
+    expect(test.requested).toHaveLength(MODEL.length);
+  });
+
+  test('the line at the start names the state, and starts no download', async () => {
+    const said = async (options: Parameters<typeof rig>[0]) => {
+      const test = rig(options);
+      await test.engine.report();
+      expect(test.requested).toEqual([]);
+      return test.fields.at(-1);
+    };
+    expect(await said({ model: true })).toEqual({ state: 'here' });
+    expect(await said({})).toEqual({ state: 'missing' });
+    expect(await said({ enabled: false })).toEqual({ state: 'off' });
+    expect(await said({ engine: false })).toEqual({ state: 'no_native_engine' });
+  });
+});
+
+describe('the host the larger files are sent on to', () => {
+  const CDN = 'https://cdn-lfs-cn-1.modelscope.cn/prod/lfs-objects/';
+  const sentOn = (url: string, to: string): Response =>
+    new Response(null, { status: 302, headers: { location: `${to}${url.split('/').at(-1)}` } });
+
+  test('the model comes from it, and is used', async () => {
+    const test = rig({
+      answer: url => (url.startsWith(CDN) ? new Response(MODEL_TEXTS[url.split('/').at(-1) ?? '']) : sentOn(url, CDN)),
+    });
+    test.engine.prefetch();
+    await test.engine.settled();
+    expect(test.requested.filter(url => url.startsWith(CDN))).toHaveLength(MODEL.length);
+    expect(await test.engine.open()).toBeDefined();
+  });
+
+  test('another file from it, of the very same size, is not kept and not used', async () => {
+    const test = rig({
+      answer: url =>
+        url.startsWith(CDN)
+          ? new Response('x'.repeat(MODEL_TEXTS[url.split('/').at(-1) ?? '']?.length ?? 0))
+          : sentOn(url, CDN),
+    });
+    test.engine.prefetch();
+    await test.engine.settled();
+    expect(test.files.held.size).toBe(0);
+    expect((await test.engine.lacking())?.state).toBe('failed');
+    expect(await test.engine.open()).toBeUndefined();
+    expect(test.threads).toHaveLength(0);
+  });
+
+  test('is that one name: a step to any other host is refused by the guard every download goes through', () => {
+    expect(hostAllowed('www.modelscope.cn', ENGINE_HOSTS)).toBe(true);
+    expect(hostAllowed('cdn-lfs-cn-1.modelscope.cn', ENGINE_HOSTS)).toBe(true);
+    for (const other of [
+      'cdn-lfs-cn-2.modelscope.cn',
+      'modelscope.cn',
+      'x.modelscope.cn',
+      'cdn-lfs-cn-1.modelscope.cn.example.com',
+    ])
+      expect(hostAllowed(other, ENGINE_HOSTS)).toBe(false);
+  });
+
+  test('a step to the same host over plain http is not taken', async () => {
+    const plain = CDN.replace('https:', 'http:');
+    const test = rig({
+      answer: url =>
+        url.startsWith(plain) ? new Response(MODEL_TEXTS[url.split('/').at(-1) ?? '']) : sentOn(url, plain),
+    });
+    test.engine.prefetch();
+    await test.engine.settled();
+    expect(test.requested.some(url => url.startsWith('http:'))).toBe(false);
+    expect(test.files.held.size).toBe(0);
+    expect((await test.engine.lacking())?.state).toBe('moved');
+  });
+
+  test('a step the guard refuses, and a file that is not there any more, are said as a place that has moved', async () => {
+    const test = rig({
+      answer: url => {
+        const { hostname } = new URL(url);
+        if (!hostAllowed(hostname, ENGINE_HOSTS))
+          throw Object.assign(new Error(`${hostname} is not declared`), { name: 'PermissionError' });
+        return sentOn(url, 'https://cdn-lfs-cn-2.modelscope.cn/');
+      },
+    });
+    test.engine.prefetch();
+    await test.engine.settled();
+    expect((await test.engine.lacking())?.state).toBe('moved');
+    for (const status of [404, 410]) {
+      const gone = rig({ answer: () => new Response('', { status }) });
+      gone.engine.prefetch();
+      await gone.engine.settled();
+      expect((await gone.engine.lacking())?.state).toBe('moved');
+    }
+  });
+
+  test('a full disk is said as one, and nothing is asked of the network', async () => {
+    const test = rig();
+    test.files.free = 1_000;
+    test.engine.prefetch();
+    await test.engine.settled();
+    expect((await test.engine.lacking())?.state).toBe('no_disk');
+    expect(test.requested).toEqual([]);
   });
 });
 

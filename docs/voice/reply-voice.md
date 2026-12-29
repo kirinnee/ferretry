@@ -6,7 +6,7 @@
 
 Voice mode's default reply voice is **Kokoro-82M (fp32, Apache 2.0)** on **native sherpa-onnx 2.0.3**, in its own
 own worker thread of **the voice host** (`daemon/worker/voice-host.ts`, [host.md](host.md)). The speech engine keeps listening while
-a reply is being made. The reply takes **three threads from 4 processors and four from 8**, a quarter of the machine from 16
+a reply is being made. The reply takes **three threads from 4 processors (two on Intel and AMD) and four from 8**, a quarter of the machine from 16
 (so eight on this 32-core Xeon), never the last processor; 2 and 3 processors keep two threads, one processor one
 (`replyNativeThreads`; 2026-12-25, measured in "First sound" below: on a 4-processor ARM computer two threads made speech only
 just as fast as it is spoken). Speech recognition keeps its separate four-thread cap. A reply is made while nobody is usually
@@ -178,7 +178,7 @@ By part (Intel 4 CPU, 12-word first sentence, before → after): the call to the
 
 **What the first piece costs** (host call for ONE piece, median ms, two threads, before): Intel 4 CPU 542, 664, 1021, 1222 ms for 4, 6, 9 and 12 words (about 0.1 s a word), ARM 1143, 1459, 2264, 2740 ms (about 0.2 s a word).
 
-**Threads of the reply voice** (host call for a 6-word first piece, median ms, the voice made as fast as it is spoken at 1.0): Intel 4 CPU 1 / 2 / 3 / 4 threads 1174 / 664 / 508 / 452; Intel 8 CPU 1177 / 701 / 522 / 423; **ARM 4 vCPU 2819 / 1459 / 1024 / 889**, so on ARM with two threads a sentence takes 0.91 of its own length to make (a real-time factor of 0.91; 1.76 with one thread, 0.64 with three, 0.56 with four). Hence `replyNativeThreads`: 3 threads from 4 processors, 4 from 8.
+**Threads of the reply voice** (host call for a 6-word first piece, median ms, the voice made as fast as it is spoken at 1.0): Intel 4 CPU 1 / 2 / 3 / 4 threads 1174 / 664 / 508 / 452; Intel 8 CPU 1177 / 701 / 522 / 423; **ARM 4 vCPU 2819 / 1459 / 1024 / 889**, so on ARM with two threads a sentence takes 0.91 of its own length to make (a real-time factor of 0.91; 1.76 with one thread, 0.64 with three, 0.56 with four). Hence `replyNativeThreads`: 3 threads from 4 processors, 4 from 8. **Since 2026-12-28 two on Intel and AMD from 4 to 7 processors**: on GitHub's 4-processor computers, where two processors are one core, two threads made six words in 0.39 to 0.77 s on three chips and three in 0.45 to 0.90. The Intel numbers above are from a server whose four processors were four cores: there the third thread was worth 0.15 s, and the daemon cannot tell the two apart (hearing goes by the same rule). What it buys everywhere is a processor left free.
 
 **What hearing loses while both run** (a 5 s sentence heard while a long reply is being made, last word to message): Intel 8 CPU 1481 alone, 1480 with 4 reply threads (nothing); Intel 4 CPU 1959 alone, 1802 with 3 threads, 2040 with 4 (inside the noise, n = 8). **ARM 4 vCPU 1161 alone, 1400 over the old two threads (+21 %), 1559 over three (+34 %; +11 % against today)**: the words are ready as soon as before (289 against 276 ms), the end of speech is noticed 0.4 s later because hearing's three threads and the reply's three share four cores. It happens only while somebody talks over a reply. Owner decision for lori: three threads from 4 cores.
 

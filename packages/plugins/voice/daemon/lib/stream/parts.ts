@@ -1,6 +1,6 @@
 import type { TailFeed } from '@ferretry/core-ferrets/contract';
 import type { Clock, SocketDownstream } from '@ferretry/kernel/contract';
-import type { ReplySpeakerApi, SpeakerEmbedder, VoiceEngineApi } from '../../../contract/index.ts';
+import type { ReplySpeakerApi, SpeakerEmbedder, StreamStart, VoiceEngineApi } from '../../../contract/index.ts';
 import type { PrintKeep } from '../speaker/keep.ts';
 import type { AnnouncedPart } from './announce.ts';
 import type { ContextPart } from './correct.ts';
@@ -54,6 +54,8 @@ export interface StreamParts extends ContextPart {
   readonly shortWords?: ShortWordsPart | undefined;
   /** Where the call runs, for the line of counts at its end (`end-log.ts`): the way it arrived and the machine's processors. */
   readonly where?: CallWhere | undefined;
+  /** Called once when the start record was read: what the stream is for. */
+  readonly onStart?: (purpose: StreamStart['purpose']) => void;
   /** Called once when the stream is over, whatever ended it. */
   readonly onEnd: () => void;
   readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };

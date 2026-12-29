@@ -36,7 +36,7 @@ export const ReplyVoiceViewSchema = z.strictObject({
   /** Everything Install downloads, in bytes. */
   sizeBytes: z.number().int().nonnegative(),
   doneBytes: z.number().int().nonnegative(),
-  /** Whether the voice is in memory now. It is unloaded after ten idle minutes. */
+  /** Whether the voice is in memory now. It is unloaded after ten idle minutes, or one minute after the last call. */
   loaded: z.boolean(),
   failure: VoiceFailureSchema.optional(),
   selfTest: ReplyVoiceSelfTestSchema.optional(),

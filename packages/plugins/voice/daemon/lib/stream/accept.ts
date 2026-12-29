@@ -3,6 +3,7 @@ import { AUDIT_KINDS, type AuditDraft, cap } from '@ferretry/core-gate/contract'
 import type { CallerGovernance } from '@ferretry/core-gate/contract';
 import type { Clock } from '@ferretry/kernel/contract';
 import type { VoiceEngineApi } from '../../../contract/index.ts';
+import type { Stay } from '../engine/stay.ts';
 import type { CodecPort } from './opus.ts';
 import { StreamRegistry } from './registry.ts';
 import { VoiceStream, type StreamParts } from './session.ts';
@@ -41,6 +42,8 @@ export interface VoiceStreamDeps {
   /** Writes one audit record (Gate's). */
   readonly audit: (draft: AuditDraft) => Promise<void>;
   readonly registry?: StreamRegistry;
+  /** Told what each stream is for and when it ends: how long the engines stay in memory follows from it. */
+  readonly stay?: Pick<Stay, 'open'>;
   readonly nonce?: () => string;
   readonly streamId?: () => string;
 }
@@ -142,6 +145,7 @@ export function voiceStreamAccept(deps: VoiceStreamDeps): SocketAccept {
       const slot = registry.admit(device);
       if (!slot.ok) throw new ApiError(429, 'This machine is busy with voice chats.', 'voice_busy');
       let stopWatching: (() => void) | undefined;
+      let left: (() => void) | undefined;
       const stream = new VoiceStream({
         engine: deps.engine,
         codecs: deps.codecs,
@@ -170,11 +174,15 @@ export function voiceStreamAccept(deps: VoiceStreamDeps): SocketAccept {
           claim: (ferret, session) => registry.claimAnnounced(ferret, session, deps.clock.nowMs()),
           release: (ferret, session) => registry.releaseAnnounced(ferret, session),
         },
+        onStart: purpose => {
+          left = deps.stay?.open(purpose);
+        },
         onEnd: () => {
           try {
             stopWatching?.();
           } finally {
             slot.release();
+            left?.();
           }
         },
         log: deps.log,
