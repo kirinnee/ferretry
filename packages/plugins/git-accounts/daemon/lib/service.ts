@@ -38,7 +38,8 @@ import { ENQUEUE_MUTATION, mergeMutation, mergeShaped } from './merge-shape.ts';
 import type { GithubHttp } from './github-http.ts';
 import type { AccountBook } from './accounts.ts';
 import type { GhLaunch } from './gh-locator.ts';
-import { ghHelpArgs, splitGhFormat } from './gh-format.ts';
+import { GH_REFUSED_SIGN_IN, ghHelpArgs, splitGhFormat } from './gh-format.ts';
+import { MarkedAgain } from './marked-again.ts';
 import { fitLeftOnProvider } from './left-on-provider.ts';
 
 const MAX_BODY_BYTES = GITHUB_DOOR_BODY_MAX_CHARS;
@@ -59,6 +60,8 @@ export class GitAccountsService {
    */
   readonly #epochs = new Map<GitAccountId, number>();
   #signInChanged: (id: GitAccountId, refused: boolean) => void = () => undefined;
+  /** The looks that go on while an account stays marked. */
+  readonly #again: MarkedAgain;
   /** Accounts whose lone 401 is being looked at a second time (see {@link #noteStatus}), each with its look (which never rejects). */
   readonly #confirming = new Map<GitAccountId, Promise<void>>();
 
@@ -81,7 +84,15 @@ export class GitAccountsService {
     private readonly rules: () => GhRules,
     /** The passes of commands the person said yes to. A service that shares them with nobody lets none through. */
     private readonly passes: AskPasses = new AskPasses(),
-  ) {}
+    /** The kernel clock's `after`: with it a marked account is asked again over time; without it (a unit's service) only at once. */
+    after?: (ms: number, fn: () => void) => () => void,
+  ) {
+    this.#again = new MarkedAgain({
+      after: after ?? (() => () => undefined),
+      look: id => this.lookAgain(id),
+      stillMarked: id => this.isMarked(id),
+    });
+  }
 
   async list(): Promise<readonly GitAccount[]> {
     return (await this.book.list()).map(account =>
@@ -101,16 +112,23 @@ export class GitAccountsService {
     for (const account of await this.book.list()) {
       if (account.signedOut === undefined) continue;
       this.#refused.add(account.id);
+      this.#again.marked(account.id, true);
       // One look at GitHub for each recorded sign-out: with no project linked to the account nobody else would ask, and a wrong mark would stay for good.
       this.#look(account.id, this.#epochOf(account.id));
     }
+  }
+
+  /** Tells the rest of the daemon, and starts or ends the looks that go on while the account stays marked. */
+  #told(id: GitAccountId, refused: boolean): void {
+    this.#again.marked(id, refused);
+    this.#signInChanged(id, refused);
   }
 
   /** A new token or sign-in was stored for this account: forget that GitHub refused the old one. */
   accepted(id: GitAccountId): void {
     this.#newEpoch(id);
     this.#refused.delete(id);
-    this.#signInChanged(id, false);
+    this.#told(id, false);
   }
 
   /** How many times this account's token was replaced or removed: a held read is only good for the count it began under. */
@@ -137,13 +155,13 @@ export class GitAccountsService {
       // anybody is told the account is signed out. Several 401s while that look is out share it.
       // An account already known as refused is told again at once, as before (a notice that failed to write is retried by it).
       if (this.#refused.has(id)) {
-        this.#signInChanged(id, true);
+        this.#told(id, true);
         return;
       }
       this.#look(id, epoch);
     } else if (status < 400) {
       this.#refused.delete(id);
-      this.#signInChanged(id, false);
+      this.#told(id, false);
     }
   }
 
@@ -154,11 +172,6 @@ export class GitAccountsService {
       id,
       this.#confirmRefusal(id, epoch).finally(() => this.#confirming.delete(id)),
     );
-  }
-
-  /** `gh` met a 401 for this account's token: it counts as any 401 does (a second look before the mark). */
-  refusedByGh(id: GitAccountId): void {
-    this.#noteStatus(id, 401, this.#epochOf(id));
   }
 
   /** Whether GitHub is still thought to refuse this account (the mark that the looks in {@link MarkedAgain} wait to take away). */
@@ -189,10 +202,10 @@ export class GitAccountsService {
       if (epoch !== this.#epochOf(id)) return;
       if (again.status === 401) {
         this.#refused.add(id);
-        this.#signInChanged(id, true);
+        this.#told(id, true);
       } else if (again.status < 400) {
         this.#refused.delete(id);
-        this.#signInChanged(id, false);
+        this.#told(id, false);
       }
     } catch {
       // The second look failed (no answer, an unreadable store): nothing is said of the sign-in; the next 401 asks again.
@@ -377,7 +390,11 @@ export class GitAccountsService {
    * was cut ends with `[output cut]` and loses any tail that could be the start of a token.
    */
   async run(id: GitAccountId, spec: GitRunSpec): Promise<GitRunResult> {
-    return this.#run(id, spec);
+    const epoch = this.#epochOf(id);
+    const result = await this.#run(id, spec);
+    // `gh` met a 401 for this account's token: it counts as any 401 does (a second look before the mark).
+    if (result.exitCode !== 0 && GH_REFUSED_SIGN_IN.test(result.stderr)) this.#noteStatus(id, 401, epoch);
+    return result;
   }
 
   /** Local documentation needs neither an account nor a token. */

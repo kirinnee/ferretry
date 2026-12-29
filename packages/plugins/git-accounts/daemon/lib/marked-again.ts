@@ -1,8 +1,8 @@
 /**
  * A marked account is looked at again now and then. The mark ("GitHub no longer accepts the sign-in") is wrong when GitHub refused only for a
  * short time, and with no project linked to the account nobody else asks GitHub, so a wrong mark would stay for days (a daemon that
- * runs for days has no start to look at it). While an account stays marked, GitHub is asked once more after 1, 5 and 30 minutes, then every
- * hour. A good answer takes the mark away and ends this (the sign-in notice layer calls `marked(id, false)`).
+ * runs for days has no start to look at it). While an account stays marked, GitHub is asked once more 1 minute after the mark, then 5 minutes
+ * after that look, then 30, then every hour (each wait counts from the look before it). A good answer takes the mark away and ends this (the sign-in notice layer calls `marked(id, false)`).
  */
 import type { GitAccountId } from '../../contract/index.ts';
 

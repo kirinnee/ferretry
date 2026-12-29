@@ -40,7 +40,7 @@ import {
 } from '../../../contract/index.ts';
 import { decideAccountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
 import { repositoriesBelow } from '../../lib/repositories-below.ts';
-import { ghHelpArgs, splitGhFormat } from '../../lib/gh-format.ts';
+import { GH_REFUSED_SIGN_IN, ghHelpArgs, splitGhFormat } from '../../lib/gh-format.ts';
 import {
   fillPlaceholders,
   type GhVerdict,
@@ -88,9 +88,6 @@ export interface GhCaller {
   readonly ferret?: string;
 }
 
-/** What `gh` prints when GitHub answered 401: it says so, or it tells the person to sign `gh` in (which Ferretry never asks of anyone). */
-const GH_REFUSED_SIGN_IN = /HTTP 401\b|Bad credentials|gh auth login/iu;
-
 export interface GhRunnerDeps {
   readonly commonDirectory: CommonDirectory;
   /** The rules a FERRET's `gh` is judged by, read from the config file in effect NOW (called per run; never cached, never from a request). */
@@ -117,8 +114,6 @@ export interface GhRunnerDeps {
    * waits then); a runner built without it has no gate to read (tests).
    */
   readonly mergeOrder?: (repo: { readonly owner: string; readonly name: string }, number: number) => Promise<MergeHold>;
-  /** `gh` itself met a refused sign-in (its 401): the account is looked at once more and marked when GitHub still refuses (the same look as any 401). */
-  readonly refused?: (account: GitAccountId) => void;
   /** `PullsPort.poke` (P10): after a merge this tool ran, look at the repository now. Absent when the PR tool is off. Best effort. */
   readonly poke?: (request: PokeRequest) => Promise<unknown>;
 }
@@ -378,7 +373,6 @@ export class GhRunner {
         });
         if (result.exitCode !== 0 && GH_REFUSED_SIGN_IN.test(result.stderr)) {
           // `gh` blames the sign-in and tells a person to run `gh auth login`, which is wrong inside Ferretry: the account is signed in again on its page.
-          this.deps.refused?.(account.id);
           return {
             exitCode: result.exitCode,
             stdout: result.stdout,

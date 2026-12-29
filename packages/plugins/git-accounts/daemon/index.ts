@@ -20,7 +20,6 @@ import { rootGhShimFolder, rootRunFolder } from './adapters/run-folder.ts';
 import { accountLaunchParts } from './features/launch/parts.ts';
 import type { GpgListen } from './adapters/gpg-socket.ts';
 import { SignedOutNotices } from './features/signed-out/notices.ts';
-import { MarkedAgain } from './lib/marked-again.ts';
 import { GpgSigners } from './features/gpg-keys/signer.ts';
 import { GpgKeyService } from './features/gpg-keys/service.ts';
 import { BorrowedAgents, gitAgentPolicy } from './lib/key-agents.ts';
@@ -203,6 +202,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         (id, work) => locks.run(id, work),
         () => ghRulesFrom(kernel.config),
         passes,
+        (ms, fn) => kernel.clock.after(milliseconds(ms), fn),
       );
       const signedOut = new SignedOutNotices({
         asks: () => asks.current(),
@@ -210,16 +210,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         now: () => kernel.clock.now(),
         warn: message => kernel.log.warn(message),
       });
-      // A marked account is looked at again now and then: a short refusal must not leave the mark standing for days.
-      const markedAgain = new MarkedAgain({
-        after: (ms, fn) => kernel.clock.after(milliseconds(ms), fn),
-        look: id => service.lookAgain(id),
-        stillMarked: id => service.isMarked(id),
-      });
-      service.watchSignIn((id, refused) => {
-        void signedOut.changed(id, refused);
-        markedAgain.marked(id, refused);
-      });
+      service.watchSignIn((id, refused) => void signedOut.changed(id, refused));
       const tokens = new TokenConnect({
         http,
         book,
@@ -282,7 +273,6 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         consent,
         asking,
         poke: async request => await pulls.current()?.poke(request),
-        refused: id => service.refusedByGh(id),
         // Pulls is the one reader of the board's waits; without it a Board that is there is "unknown", never "free".
         mergeOrder: mergeOrderVia({ pulls: () => pulls.current(), board: () => board.current() }),
         help: args => service.help(args),
@@ -310,8 +300,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         log: kernel.log,
       });
       const repositories = repositoryService(service, kernel.clock); // the repositories an account may see; memory only
-      // A ferret that was started before this daemon was keeps its socket path: bring each agent back at it. Run once the
-      // ports are bound (`beforeListen`, not awaited: it talks to the host), because the keys follow the project list.
+      // A ferret that was started before this daemon was keeps its socket path: bring each agent back at it, once the ports are bound (`beforeListen`, not awaited: it talks to the host), because the keys follow the project list.
       // Any change to what the keys follow runs the one rule again (`ProjectKeyService.reconcile`).
       const reconcile = () => {
         void keyService.reconcile();
@@ -402,11 +391,6 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           // matches the books. A failure here is said and never stops the keys coming back.
           const signIn = service
             .restore()
-            .then(async () => {
-              // A recorded sign-out is looked at again over time even when the look at the start got no answer.
-              for (const account of await service.list())
-                if (account.needsReconnect === true) markedAgain.marked(account.id, true);
-            })
             .then(() => signedOut.reconcile())
             .catch(() => kernel.log.warn('git-accounts: the recorded sign-outs were not brought back at boot'));
           const booting = bootGitAccounts({

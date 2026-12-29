@@ -45,11 +45,11 @@ const rig = () => {
 };
 
 describe('a marked account is looked at again now and then', () => {
-  test('after 1, 5 and 30 minutes, then every hour, for as long as it stays marked', () => {
+  test('1 minute after the mark, then 5, then 30, then every hour after the look before, for as long as it stays marked', () => {
     const it = rig();
     it.again.marked(ID, true);
-    for (const by of [1, 4, 25, 30, 60, 60]) it.wait(by);
-    expect(it.looked).toEqual([1, 5, 30, 60, 120, 180]);
+    for (const by of [1, 5, 30, 60, 60]) it.wait(by);
+    expect(it.looked).toEqual([1, 6, 36, 96, 156]);
   });
 
   test('a second mark while the looks are running starts nothing new', () => {
