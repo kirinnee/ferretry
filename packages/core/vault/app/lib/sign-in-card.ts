@@ -210,7 +210,8 @@ export function stepWords(card: Pick<SignInCard, 'steps' | 'phase' | 'mode' | 's
   const at = card.steps.findIndex(each => each.state === 'now');
   if (at < 0 || card.phase === 'typing') return 'Signing in';
   if (card.phase === 'ask' && card.saved !== undefined) return 'Saved account';
-  if (card.phase === 'ask' && card.mode === 'all') return 'All steps at once';
+  // Only the first question asks for everything; a later one (a code that waited too long) is one step again.
+  if (card.phase === 'ask' && card.mode === 'all' && at === 0) return 'All steps at once';
   const row = card.steps[at];
   return row === undefined ? 'Signing in' : `Step ${at + 1}: ${LABEL_OF[row.kind]}`;
 }

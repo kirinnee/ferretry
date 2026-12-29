@@ -82,6 +82,12 @@ describe('the rest of the words', () => {
     expect(stepWords({ mode: 'steps', phase: 'ask', steps: [row('username', 'done'), row('password', 'now')] })).toBe(
       'Step 2: password',
     );
+    expect(stepWords({ mode: 'all', phase: 'ask', steps: [row('username', 'now'), row('code', 'next')] })).toBe(
+      'All steps at once',
+    );
+    expect(stepWords({ mode: 'all', phase: 'ask', steps: [row('username', 'done'), row('code', 'now')] })).toBe(
+      'Step 2: code',
+    );
     expect(stepWords({ mode: 'steps', phase: 'typing', steps: [row('password', 'now')] })).toBe('Signing in');
     expect(stepWords({ mode: 'steps', phase: 'save', steps: [row('login', 'done')] })).toBe('Signed in');
   });
