@@ -20,6 +20,8 @@ describe('the wish of a real task', () => {
     const made = await daemon.fy('f1', [
       'task',
       'new',
+      '--kind',
+      'feature',
       '--title',
       'Paint the garden door',
       '--ask',
