@@ -71,13 +71,13 @@ export function updateNowWords(view: UpdateDoorView, onStopPage = false): string
         : view.down
           ? 'Putting the new version in. The computer answers again in about a minute.'
           : view.ours
-            ? 'Downloading the new version. You can close this page: the update goes on.'
+            ? 'Downloading the new version. When it has only just come out, this can take a few minutes. You can close this page: the update goes on.'
             : // A page drawn anew finds the update at some step: words that are true at every one, so the line never goes back.
               'An update is running. The computer may not answer for about a minute. You can close this page: the update goes on.';
     case 'done':
       return 'Updated. A copy of your data from before is kept on the computer.';
     case 'failed':
-      return `The update did not work. Press again, or run ${UPDATE_DAEMON_COMMAND} on the computer: it says what is wrong there.`;
+      return `The update did not work. Wait a few minutes and press again, or run ${UPDATE_DAEMON_COMMAND} on the computer: it says what is wrong there.`;
   }
 }
 
