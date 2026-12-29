@@ -20,4 +20,9 @@ summary=${GITHUB_STEP_SUMMARY:-/dev/null}
   done
   total="$(awk '$1 == "MemTotal:" { print int($2 / 1024) }' /proc/meminfo 2>/dev/null || true)"
   echo "  peak memory of the job: ${peak:-unknown} MB of ${total:-unknown} MB; oom kills: ${oom:-unknown}"
+  # That peak counts the cache of files, which is given back when a program needs the room. This is what the programs held themselves
+  # (own-memory.sh, a look every 2 s while the parts ran).
+  own="" at=""
+  if [[ -r coverage/ci/quick/own-memory.tsv ]]; then IFS=$'\t' read -r own at <coverage/ci/quick/own-memory.tsv || true; fi
+  echo "  the programs' own memory, at most: ${own:-unknown} MB${at:+, ${at} s after the start}"
 } | tee -a "${summary}"

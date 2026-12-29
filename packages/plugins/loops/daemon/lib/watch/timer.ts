@@ -14,7 +14,7 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { Clock } from '@ferretry/kernel/contract';
 import { epochMs, type Instant } from '@ferretry/std';
-import { MAX_WATCH_MESSAGES, stopWatch } from '../../../contract/index.ts';
+import { MAX_WATCH_MESSAGES, stopWatch, type WatchSpec } from '../../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import type { LeadStanding } from '../lead-standing.ts';
 import { type ApprovedWatch, approvedWatch } from './approval.ts';
@@ -59,7 +59,7 @@ export interface TimerDeps {
    */
   readonly leadAlive: (lead: FerretId) => Promise<'alive' | 'ended' | 'waiting' | 'unknown'>;
   /** The lead's own mode NOW: `free` runs any command unasked with no sandbox. Read before every check of a watch it started alone. */
-  readonly leadMode: (lead: FerretId) => Promise<'free' | 'ask' | 'unknown'>;
+  readonly leadMode: (lead: FerretId, spec: WatchSpec) => Promise<'free' | 'ask' | 'unknown'>;
   /**
    * How the watch's task ended on the Board, when the Board SAYS it did for certain: dropped, done or superseded. `undefined` is "not
    * ended" and also "cannot tell" (the Board is off or unreadable): nothing ends then and the watch does what it did before.
@@ -353,7 +353,7 @@ export class WatchTimer {
     if (
       row.approvedBy === 'self' &&
       ((await this.deps.leadAlive(row.lead as FerretId)) !== 'alive' ||
-        (await this.deps.leadMode(row.lead as FerretId).catch(() => 'unknown' as const)) !== 'free')
+        (await this.deps.leadMode(row.lead as FerretId, row.spec).catch(() => 'unknown' as const)) !== 'free')
     )
       return false;
     return (
@@ -416,7 +416,7 @@ export class WatchTimer {
     }
     const folder = this.deps.folderOf(row.lead as FerretId);
     if (folder === undefined) return false;
-    const mode = await this.deps.leadMode(row.lead as FerretId).catch(() => 'unknown' as const);
+    const mode = await this.deps.leadMode(row.lead as FerretId, row.spec).catch(() => 'unknown' as const);
     // Not known just now (the harness is late, the catalogue throws) is no check this time and NOTHING written: only a sure "asks" takes the yes back.
     if (mode === 'unknown') return false;
     if (mode === 'free' && this.approvedNow(row) !== undefined) return true;

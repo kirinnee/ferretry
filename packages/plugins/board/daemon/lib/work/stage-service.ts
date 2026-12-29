@@ -213,6 +213,8 @@ export interface PlanQuestion {
   leaving(task: Task, caller: BoardCaller): Promise<() => Promise<void>>;
   /** The task came back to its plan: the owner is asked again when nobody answered, or the yes was used. What the ferret does now, if it has to do something. */
   arrived(id: TaskId, caller: BoardCaller): Promise<string | undefined>;
+  /** The task was dropped and stands again: a design that still waits is asked about once more (`DesignService`). What went wrong, if anything did. */
+  back?(id: TaskId, caller: BoardCaller): Promise<string | undefined>;
 }
 
 /** The request id of one stage on the way to the one that was asked for. */
@@ -762,6 +764,11 @@ export class WorkService {
     });
     if ('twin' in checked) return checked.twin;
     const standing = await this.requireTask(id);
+    if (!ferret && standing.dropped !== null)
+      throw new BoardError(
+        'invalid',
+        `${formatTaskRef(standing)} was dropped: bring it back first (fy task bring-back ${id})`,
+      );
     const onHisWord = await this.beforeMove?.(id, request, caller);
     // The owner had taken this very work already, so it is there as their act: nothing is left to move.
     const moved = ferret && standing.work.stage !== request.stage ? await this.ports.store.get(id) : undefined;
@@ -888,9 +895,12 @@ export class WorkService {
     if (undone !== undefined) await this.tellWaiting(next.task, request.reason);
     // What waited in Triage under it begins with it.
     if (next.task.work.stage === 'work' && standsAt(standing) !== 'work') await this.startHeldUnder(next.task);
+    // The drop took its questions back. Here a ferret takes its own drop back (`stage-correction.ts`); a person brings a task back with the Board's own action.
+    const back = standing.dropped !== null && next.task.dropped === null;
+    const design = back ? await this.plans?.back?.(id, caller) : undefined;
     const asked = ferret && next.task.work.stage === 'spec' ? await this.plans?.arrived(id, caller) : undefined;
-    if (asked === undefined) return next.response;
-    return { ...next.response, next: [next.response.next, asked].filter(Boolean).join(' ') };
+    if (asked === undefined && design === undefined) return next.response;
+    return { ...next.response, next: [next.response.next, design, asked].filter(Boolean).join(' ') };
   }
 
   /**

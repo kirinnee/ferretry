@@ -155,7 +155,7 @@ export function AccountsSurface({ client, pollDelay, now }: AccountsSurfaceProps
               <ExternalLink href={GITHUB_REVOKE_URL} className="text-accent underline">
                 github.com/settings/applications
               </ExternalLink>
-              .
+              . That signs Ferretry out on EVERY computer you use with this GitHub account, not only this one.
             </p>
           )}
         </div>

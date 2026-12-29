@@ -14,6 +14,7 @@
  */
 import {
   type BackgroundViewProps,
+  controlState,
   LinkPlaceProvider,
   RequestButtons,
   type RequestCard,
@@ -21,6 +22,7 @@ import {
   type RequestSurface,
   useRegisterRequestKind,
   useStillReading,
+  useViewPlace,
 } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { answerTone, AsksChangedV2, isRightQuestionRow } from '@ferretry/core-asks/contract/v2';
@@ -29,6 +31,7 @@ import type { AskFull } from '../../../contract/index.ts';
 import { isMoreTab, NO_LABELS, READ_FIRST_WORDS, TEXT_UNREAD_WORDS, useAllowedText } from './allowed-text.tsx';
 import { DaemonResponseError } from '../../lib/agenda-call.ts';
 import { type AgendaFleet, fleetIn } from '../../lib/agenda-fleet.ts';
+import { SESSION_AGENDA_ACT } from '../../lib/agenda-wire.ts';
 import { type AnswerBody, askAnswers, ferretOf } from '../../lib/ask-answer.ts';
 import { ME_REQUESTS_QUERY, readAsk, readAskPage, readAskTabs } from '../../lib/ask-find.ts';
 import { type AskTabText, plainTitle } from '../../lib/ask-view.ts';
@@ -46,6 +49,9 @@ const DECIDED_STAYS_MS = 3_000;
 
 /** What a decided card says in place of its buttons. */
 export const sentWords = (label: string): string => `Sent: ${label}`;
+
+/** In place of the buttons on a device whose access is limited: the machine would refuse every press, a No too. */
+export const NOT_HERE_WORDS = 'This device may not answer requests. Use another one.';
 
 /** The most questions one machine's window lists; a longer list is cut here, and the rest are still on their own pages. */
 export const MOST_CARDS = 100;
@@ -68,14 +74,31 @@ interface CardProps {
   /** False: the tabs could not be read, and the question's whole text stands in them (a long command): nothing can be allowed over it. */
   readonly tabsRead?: boolean;
   readonly give: GiveAnswer;
+  /** False: this device may read the question and not answer it. */
+  readonly mayAnswer?: boolean;
   readonly onDone: (only?: 'yes') => void;
   readonly onRefresh: () => void;
 }
 
 /** One right question: its words, then each button the question carries with what that button reaches. */
-export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface, give, onDone, onRefresh }: CardProps) {
+export function RightQuestionCard({
+  daemon,
+  ask,
+  tabs,
+  tabsRead = true,
+  surface,
+  give,
+  mayAnswer = true,
+  onDone,
+  onRefresh,
+}: CardProps) {
   // On an item the answers stand at its bottom, away from the box: Merge stands there with No, in one row. Everywhere else the box draws its own button.
-  const merge = useMergeQuestion(daemon, ask, true, surface === 'item' ? { onMerged: () => onDone('yes') } : undefined);
+  const merge = useMergeQuestion(
+    daemon,
+    ask,
+    mayAnswer,
+    surface === 'item' ? { onMerged: () => onDone('yes') } : undefined,
+  );
   const mergeAct = merge.act;
   useStillReading(merge.reads);
   /** While the box offers the merge it says all of it, read from GitHub; a Yes needs the question's own words, read to their end. */
@@ -139,8 +162,15 @@ export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface,
           {sentWords(sent)}
         </p>
       )}
-      {sent !== null ? null : (
+      {mayAnswer ? null : (
+        <p className="m-0 min-w-0 break-words text-ui text-muted" data-right-question-not-here="">
+          {NOT_HERE_WORDS}
+        </p>
+      )}
+      {sent !== null || !mayAnswer ? null : (
         <RequestButtons
+          // Said beside the buttons it holds, wherever they stand.
+          note={wordsStand && tabsRead && !seen ? <span data-right-question-gate="">{READ_FIRST_WORDS}</span> : null}
           says={
             notice === null ? null : (
               <p className="m-0 min-w-0 break-words text-ui text-err" data-right-question-notice="" role="alert">
@@ -151,12 +181,6 @@ export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface,
         >
           {look => (
             <>
-              {/* Said beside the buttons it holds, wherever they stand. */}
-              {look === undefined && wordsStand && tabsRead && !seen ? (
-                <p className="m-0 mb-2 min-w-0 text-cell text-muted" data-right-question-gate="">
-                  {READ_FIRST_WORDS}
-                </p>
-              ) : null}
               <ul aria-label="Your answers" className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
                 {look === undefined ? null : (
                   <li className="grid min-w-0" key="look">
@@ -272,6 +296,7 @@ export function rightQuestionKind(
   daemon: string,
   client: BackgroundViewProps['client'],
   fleet: AgendaFleet,
+  mayAnswer = true,
 ): RequestKind {
   const give: GiveAnswer = (ask, body) => fleet.answers.give(daemonId(daemon), ask, body);
   /** The tabs read by question and version: a question that did not change is not read twice. Only the ones listed last stay. */
@@ -290,6 +315,7 @@ export function rightQuestionKind(
           pending: true,
           // Its row often says only whom it is about (a program's own question).
           ...(ferretOf(row) === undefined ? {} : { from: ferretOf(row) as string }),
+          ...(mayAnswer ? {} : { notHere: true as const }),
           rank: RIGHT_RANK,
           raisedAt: row.at,
           version: 'unread',
@@ -325,6 +351,7 @@ export function rightQuestionKind(
           // Words and buttons alone: no field, no value and no code, so it may stand whole in a chat and on an item too.
           anywhere: true,
           ...(ferretOf(ask) === undefined ? {} : { from: ferretOf(ask) as string }),
+          ...(mayAnswer ? {} : { notHere: true as const }),
           rank: RIGHT_RANK,
           raisedAt: ask.at,
           // The version of the words this card shows: a rewritten question is a new card, and its half second of dead buttons starts again.
@@ -338,6 +365,7 @@ export function rightQuestionKind(
               daemon={daemon}
               surface={hooks.surface}
               give={give}
+              mayAnswer={mayAnswer}
               onDone={hooks.onDone}
               onRefresh={hooks.onRefresh}
               tabs={tabs}
@@ -357,7 +385,9 @@ export function rightQuestionKind(
 export function rightQuestionHost(holder: object) {
   const fleet = fleetIn(holder);
   return function RightQuestionHost({ daemon, client }: BackgroundViewProps): null {
-    const kind = useMemo(() => rightQuestionKind(daemon, client, fleet), [daemon, client]);
+    const place = useViewPlace();
+    const mayAnswer = place === null || controlState(place.authorityOf(SESSION_AGENDA_ACT)).shown;
+    const kind = useMemo(() => rightQuestionKind(daemon, client, fleet, mayAnswer), [daemon, client, mayAnswer]);
     useRegisterRequestKind(daemon, 'right-question', kind);
     return null;
   };

@@ -149,7 +149,7 @@ async function itemCreatedOf(
 ): Promise<{ readonly id: AskId; readonly etag: string; readonly topic: AskId }> {
   const { item } = parsed;
   const writer = meta.by === undefined ? {} : { by: meta.by };
-  const ask = item.overview[0]?.text ?? item.title;
+  const ask = item.overview?.[0]?.text ?? item.title;
   const digest = digestOf('item.create', parsed);
   // A repeat of a request that made its item is answered from its stamp, before anything reads the switch: an item made while topics were off is
   // found again after they are on, and no topic is made for it.

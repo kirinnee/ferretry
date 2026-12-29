@@ -10,7 +10,7 @@ import {
   InputSetRecordSchema,
 } from '../../../contract/index.ts';
 import type { InputJournal } from '../../lib/inputs/ports.ts';
-import type { InputCardState } from './asks.ts';
+import type { InputCardEnd, InputCardState } from './asks.ts';
 import { type AgendaId, INPUT_JOURNAL_EVENT_TYPES, type InputEvent, type InputRequest } from '../../lib/inputs/wire.ts';
 
 /**
@@ -213,6 +213,14 @@ export class InputStateJournal implements InputJournal {
         ...(record.raise.chain === undefined ? {} : { chain: record.raise.chain }),
       },
     };
+  }
+
+  /** How a request ended, from its record: what its card is closed with, also after a restart. One whose time is over ended so, though nobody wrote it yet. */
+  async endOf(requestId: string): Promise<InputCardEnd | undefined> {
+    const record = await this.record(requestId);
+    if (record?.card === undefined) return undefined;
+    const late = record.state === 'pending' && Date.parse(record.expiresAt) <= Date.parse(this.now());
+    return { state: late ? 'expired' : record.state, generation: record.card.generation };
   }
 
   async pendingCards(): Promise<readonly string[]> {

@@ -8,10 +8,18 @@
 export interface OverviewLine {
   readonly label: string;
   readonly text: string;
+  /** A person's own words, for a place that shows them only when asked. */
+  readonly more?: string | undefined;
 }
 export const MAX_OVERVIEW_LINES = 3;
-export const MAX_OVERVIEW_LABEL = 16;
-export const MAX_OVERVIEW_TEXT = 90;
+export const MAX_OVERVIEW_LABEL = 24;
+export const MAX_OVERVIEW_TEXT = 240;
+export const MAX_OVERVIEW_MORE = 1_000;
+/** What a line has room for on the pages of today, and the one sentence for a longer one, whichever of the two limits it met. */
+export const OVERVIEW_ROOM = { label: 16, text: 90 } as const;
+export const OVERVIEW_TOO_LONG = `a line of overview is short: its label up to ${OVERVIEW_ROOM.label} characters, its text up to ${OVERVIEW_ROOM.text}`;
+/** The line made of an item stored before is cut here. */
+const CUT_AT = 90;
 
 export interface ItemWords {
   readonly overview: readonly OverviewLine[];
@@ -75,8 +83,8 @@ const IDEA = 'My idea';
 /** The line for a text of any length: its first line, cut at a word. */
 const lineOf = (text: string): string => {
   const line = (text.trim().split(/\r?\n/u)[0] ?? '').replace(/^(?:>|#{1,6}|[-*+])\s+/u, '').trim();
-  if (line.length <= MAX_OVERVIEW_TEXT) return line;
-  const cut = line.slice(0, MAX_OVERVIEW_TEXT - 1);
+  if (line.length <= CUT_AT) return line;
+  const cut = line.slice(0, CUT_AT - 1);
   return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), 40)).trimEnd()}…`;
 };
 

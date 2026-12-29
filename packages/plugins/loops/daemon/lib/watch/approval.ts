@@ -97,12 +97,18 @@ export const endsWithin = (spec: WatchSpec, nowMs: number, days: number): boolea
 };
 
 /**
- * Whether the KIND of check may start without a yes at all. A `github` probe reads with the person's own login, and a command that names `gh` would meet
- * the person's own GitHub client (a ferret's `gh` is Ferretry's, with its own question); both ask the owner once. Lexical on purpose and only a first line:
- * the check also runs with a closed GitHub configuration, so a `gh` hidden from this test finds no login.
+ * Whether the KIND of check may start without a yes at all. A command that names `gh` would meet the person's own GitHub client (a ferret's `gh` is Ferretry's,
+ * with its own question), so it asks the owner once. Lexical on purpose and only a first line: the check also runs with a closed GitHub configuration, so a `gh` hidden
+ * from this test finds no login. A `github` probe is a read through Ferretry's linked account: see `githubReader`.
  */
 export const mayStartAlone = (spec: WatchSpec): boolean =>
-  spec.probe.kind !== 'github' && !(spec.probe.kind === 'command' && /(^|[^\w.-])gh(?![\w-])/u.test(spec.probe.target));
+  !(spec.probe.kind === 'command' && /(^|[^\w.-])gh(?![\w-])/u.test(spec.probe.target));
+
+/** The one sentence a lead is given when its command names `gh` and so waits for the owner. */
+export const GH_HINT =
+  'This command asks the owner once. To start at once with no question, watch the checks of a pull request of this project with --probe github --target owner/repo#12.';
+
+export const namesGh = (spec: WatchSpec): boolean => spec.probe.kind === 'command' && !mayStartAlone(spec);
 
 /** Who is asking, as the route knows it: the server-derived caller and what the owner's grants say about them. */
 export interface Asker {

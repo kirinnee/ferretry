@@ -33,7 +33,7 @@ const ownText = (item: Omit<ItemDocument, 'urgency' | 'newTopic'>) =>
 /** A line that says whose wish it is or what the thing is stays true through every rewrite: only the others are asked about ("still true?"). */
 const LASTING = /\b(?:wanted|asked|idea|about|what it is)\b/iu;
 const overviewOfNow = (item: Pick<ItemDocument, 'overview'>): string | undefined =>
-  item.overview.flatMap(({ label, text }) => (LASTING.test(label) ? [] : [`${label}: ${text}`])).join('\n') ||
+  (item.overview ?? []).flatMap(({ label, text }) => (LASTING.test(label) ? [] : [`${label}: ${text}`])).join('\n') ||
   undefined;
 
 /** What is compared of an item written as a file: a part left out is never compared and never named. */

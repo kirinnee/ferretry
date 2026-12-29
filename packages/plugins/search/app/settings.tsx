@@ -8,7 +8,14 @@
  * otherwise held, and the screen says so. Reordering is plain buttons, so it works by keyboard and by touch.
  */
 import { daemonOfClient, SettingGroup, SettingRow, useRead, useAction } from '@ferretry/app';
-import { SecretInput, SelectBox, useSecretField, WaitsForYourOk } from '@ferretry/app/ui';
+import {
+  ConfirmToSee,
+  isStepUpRefusal,
+  SecretInput,
+  SelectBox,
+  useSecretField,
+  WaitsForYourOk,
+} from '@ferretry/app/ui';
 import { waitingChangeWords } from '@ferretry/kernel/contract';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import {
@@ -203,7 +210,7 @@ const ordinal = (n: number): string =>
 
 export function SearchSettings({ client }: { readonly client: Client }) {
   const api = useMemo(() => endpointsClient(SearchEndpoints, client), [client]);
-  const read = useRead(call => api.view({ ...call, quiet: true }), [api]);
+  const read = useRead(call => api.view({ quiet: true, ...call }), [api]);
   const view = read.value ?? null;
   const failure = read.error === undefined ? null : reason(read.error);
   const [picked, setPicked] = useState<SearchProviderId | null>(null);
@@ -220,6 +227,13 @@ export function SearchSettings({ client }: { readonly client: Client }) {
   const error = action.error === undefined ? null : reason(action.error);
   const addKey = useSecretField(typed => typed.trim().length);
 
+  if (isStepUpRefusal(read.error))
+    return (
+      <ConfirmToSee
+        line="This machine wants your passkey before it shows which search keys it holds."
+        onConfirm={() => void read.reload()}
+      />
+    );
   if (failure !== null)
     return (
       <p role="status" className="m-0 text-cell text-muted">

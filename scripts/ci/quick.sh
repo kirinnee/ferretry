@@ -116,6 +116,9 @@ if [[ ${1:-} == --static ]]; then
     esac
     exit 0
   fi
+  # What the programs themselves hold at most while the leg runs, for static-report.sh. It ends with this shell; it judges nothing.
+  rm -f coverage/ci/quick/own-memory.tsv
+  ./scripts/ci/own-memory.sh coverage/ci/quick/own-memory.tsv "$$" >/dev/null 2>&1 &
   run_static "${static_leg}"
   exit $?
 fi

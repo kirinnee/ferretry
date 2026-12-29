@@ -549,6 +549,19 @@ export class ShellRuntime {
     return wholeDaemonWhy(connection.client.inventory, this.surfaces);
   }
 
+  /**
+   * The titles of the parts that are closed because this app and the machine are different builds (`different`) while the rest works. A machine
+   * that is closed as a whole (a core piece) has its own full page: none here. Opens no connection.
+   */
+  partsClosed(daemon: string): readonly string[] {
+    const connection = this.#connections.get(daemon);
+    if (connection?.kind !== 'connected' || this.wholeDaemonLine(daemon) !== undefined) return [];
+    return this.surfaces.flatMap(entry => {
+      const standing = connection.client.standing(entry.id);
+      return standing.state === 'blocked' && standing.reason === 'different' ? [this.titleOf(entry.id)] : [];
+    });
+  }
+
   /** The one line a blocked package shows on this daemon, or `undefined` when it may run. */
   blockedLine(daemon: string, packageId: string): string | undefined {
     const connection = this.connection(daemon);
