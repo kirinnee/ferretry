@@ -16,6 +16,9 @@ Voice › **Voice mode** installs, shows the state, removes (it asks first, as t
   Every file is hashed again **before every load**, in the host's bulk lane (below), unless this machine already proved
   that very file at the identity it has now: a file that changed on disk is hashed again, and one that is not its pin is deleted, never loaded.
   The declared gaps are in `docs/design/voice-modes.md` §2.3.1.
+- **The host starts light.** `fyd --plugin-child` checks the program's name against names the compile wrote into the binary and loads that
+  program alone, never the other plugins: about 62 MiB of private memory before any model is loaded, 302 when it still read the plugin
+  registry for that one name (measured on Linux x64, 2026-12-29).
 - **ONE host process holds every engine** (`daemon/worker/voice-host.ts`, started as `fyd --plugin-child voice-host`): the
   native and WebAssembly speech engines, voice detection, Google's engine and the reply voice each run on a worker thread of it,
   on a **channel** the daemon opens (`host.open`) and closes (`host.close`). The daemon keeps only a thin client
