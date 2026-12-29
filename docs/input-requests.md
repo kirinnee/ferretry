@@ -697,7 +697,9 @@ the owner ticked it. A failure before the first insert typed nothing; one after 
 request ends, never retried. The select, the focus proof and the insert run through an isolated world of the field's frame, where the page's
 own overrides do not exist, and the insert is the very next call after the proof. What remains is the same
 compare-then-write gap the terminal has: the page's own events (the `select` it is sent, a timer) can run in
-the moment between the proof and the insert. The value crosses the worker pipe in that one request and is in no answer,
+the moment between the proof and the insert. After each insert the field itself is asked, in the same isolated world, whether it arrived (it
+heard the input, or holds something else than before; only that yes or no leaves the page). On a no nothing more is typed, no Enter
+is pressed and the answer is `uncertain`; a page that went on or stands behind a dialog can't be asked and counts as typed. The value crosses the worker pipe in that one request and is in no answer,
 error or log.
 
 ### No hold on a page
