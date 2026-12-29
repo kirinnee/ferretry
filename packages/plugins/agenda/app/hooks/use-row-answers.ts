@@ -10,6 +10,7 @@ import { agendaInPlace, ROUND_CHANGED, type ShownRound, shownReply } from '../li
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { CHANGED_SINCE } from '../lib/ask-answers.ts';
 import { inPlaceAnswer } from '../lib/places.ts';
+import { useMayAnswer } from './use-may-answer.ts';
 import { useFresh } from './use-fresh.ts';
 import { useTopicFacts } from './use-places.ts';
 import { useTopicsOff } from './use-topics-off.ts';
@@ -46,7 +47,9 @@ export function useRowAnswers({
   }, [kept]);
 
   /** What a row offers on its face: ONLY a plain "Got it". An item with more than one answer (a choice, an approval) has no button: a press opens it. */
+  const mayAnswer = useMayAnswer();
   const offered = (row: AskRow): { readonly key: string; readonly label: string } | undefined => {
+    if (!mayAnswer) return undefined;
     const ask = inPlaceAnswer(row);
     if (ask !== undefined) return ask.label === 'Got it' ? { key: ask.key, label: ask.label } : undefined;
     const agenda = agendaInPlace(row, shown.get(row.id));
