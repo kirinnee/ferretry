@@ -473,7 +473,7 @@ describe('words that arrive while no box is drawn (a dictation that outlived its
     expect(second.shown()).toBe('Please add');
 
     // Act — the words come into the box on screen, then the machine greets it.
-    keepWords(drafts, scope, 'the second form');
+    await interact(() => keepWords(drafts, scope, 'the second form'));
     await settle();
     expect(second.shown()).toBe('Please add the second form');
     machine.light();
@@ -537,7 +537,7 @@ describe('words that arrive while no box is drawn (a dictation that outlived its
     await box.send();
 
     // Act — the words of the take that ran meanwhile land.
-    keepWords(drafts, scope, 'the second form');
+    await interact(() => keepWords(drafts, scope, 'the second form'));
     await settle();
 
     // Assert
