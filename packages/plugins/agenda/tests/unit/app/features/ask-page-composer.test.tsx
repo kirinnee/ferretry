@@ -1225,6 +1225,8 @@ describe('the composer under an open ask', () => {
       expect(limited.root.textContent).toContain('The old disk is full.');
       expect(limited.root.querySelector('[data-ask-may-not]')?.textContent).toBe(MAY_NOT_ANSWER);
       expect(limited.root.querySelector('[data-answer]')).toBeNull();
+      const names = [...limited.root.querySelectorAll('[data-offered-names] li')].map(each => each.textContent);
+      expect(names.length).toBeGreaterThan(1);
       // No yes will come here, so nothing asks to be read first.
       expect(limited.root.querySelector('[data-read-first]')).toBeNull();
       await limited.type('Cloud');
@@ -1239,6 +1241,10 @@ describe('the composer under an open ask', () => {
         place: placeOf({ kind: 'locked' }),
       });
       expect(full.root.querySelector('[data-ask-may-not]')).toBeNull();
+      expect(full.root.querySelector('[data-offered-names]')).toBeNull();
+      // The same names as on the buttons of a device that may.
+      const buttons = [...full.root.querySelectorAll('[data-answer]')].map(each => each.textContent ?? '');
+      expect(names.map(name => buttons.some(says => says.startsWith(name ?? '?')))).toEqual(names.map(() => true));
       expect(full.root.querySelectorAll('[data-answer]').length).toBeGreaterThan(0);
       expect(full.root.querySelector('[data-read-first]') !== null).toBe(waits === true);
       await mounted?.unmount();
