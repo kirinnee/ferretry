@@ -406,6 +406,45 @@ export function defineCspSuite(slice: CspSlice): void {
       expect(log.filter(l => l.startsWith('FAIL'))).toEqual([]);
     }, 900_000);
   });
+
+  describe('probe', () => {
+    it('reads the computed font of a table cell and the controls', async () => {
+      current.wide = true;
+      current.dark = false;
+      const out: string[] = [];
+      for (const name of ['pics/6-wide-table.dh.md', 'pics/1-terminal.dh.md']) {
+        const visit = await open('fixture=' + encodeURIComponent(name));
+        try {
+          await visit.page.waitForTimeout(500);
+          const got = await visit.page.evaluate(() => {
+            const pick = (sel: string): unknown => {
+              const el = document.querySelector(sel);
+              if (el === null) return 'none: ' + sel;
+              const cs = getComputedStyle(el);
+              const doc = getComputedStyle(document.querySelector('.dh-doc') as Element);
+              return {
+                sel,
+                tag: el.tagName,
+                cls: String(el.getAttribute('class')),
+                family: cs.fontFamily.slice(0, 120),
+                weight: cs.fontWeight,
+                docFamily: doc.fontFamily.slice(0, 120),
+                fontData: doc.getPropertyValue('--font-data').slice(0, 100),
+                fontSans: doc.getPropertyValue('--font-sans').slice(0, 100),
+                fontProse: doc.getPropertyValue('--font-prose').slice(0, 100),
+              };
+            };
+            return [pick('.dh-doc td'), pick('.dh-doc th'), pick('.dh-doc button'), pick('.fy-hm'), pick('.dh-doc')];
+          });
+          out.push(name + ' ' + JSON.stringify(got));
+        } finally {
+          await visit.close();
+        }
+      }
+      console.log('PROBE\n' + out.join('\n'));
+      expect(out.length).toBe(2);
+    }, 120_000);
+  });
 }
 
 defineCspSuite('format1');
