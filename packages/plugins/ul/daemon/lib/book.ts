@@ -1,5 +1,5 @@
 import type { ShownWord, Word, WordSpace, WordsChange } from '../../contract/index.ts';
-import { MAX_SPACE_WORDS, WordSchema } from '../../contract/index.ts';
+import { MAX_SPACE_WORDS } from '../../contract/index.ts';
 import { mergeWordLayers } from './context-words/index.ts';
 
 /** Where the words of a namespace are kept. A read that fails throws: damaged words are never answered as none. */

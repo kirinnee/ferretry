@@ -1,6 +1,6 @@
 import type { AsksApiV2, AskRef } from '@ferretry/core-asks/contract/v2';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
-import type { BoardApi, TaskId } from '@ferretry/plugin-board/contract';
+import { type BoardApi, type TaskId, UNFILED_PROJECT_ID } from '@ferretry/plugin-board/contract';
 import type { ProjectInfo, ProjectsApi } from '@ferretry/plugin-projects/contract';
 import type { ProjectPlace } from '../lib/project-place.ts';
 import type { WordWorld } from '../lib/subjects.ts';
@@ -39,7 +39,8 @@ export function wordWorld(ports: {
   return {
     ask: async id => {
       const ask = await ports.asks.show(id as AskRef);
-      return ask === undefined ? undefined : { from: ask.from, topic: ask.type === 'topic' };
+      // An item with no ferret behind it is the owner's: no ferret touches it.
+      return ask === undefined ? undefined : { from: ask.from ?? '', topic: ask.type === 'topic' };
     },
     topicOfItem: async item => (await ports.asks.readAgenda?.(item as AskRef))?.topic,
     task: async id => {
@@ -47,8 +48,8 @@ export function wordWorld(ports: {
       if (card === undefined) return undefined;
       const ferret = card.assignee ?? card.owner;
       return {
-        topic: card.topic ?? card.work.topic,
-        project: card.project,
+        topic: (card.topic ?? card.work.topic)?.id,
+        ...(card.projectId === UNFILED_PROJECT_ID ? {} : { project: card.projectId }),
         ...(ferret === undefined || ferret === null ? {} : { ferret }),
       };
     },
