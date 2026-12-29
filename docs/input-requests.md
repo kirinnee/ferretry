@@ -678,8 +678,9 @@ What is different is how the daemon looks and types, and what it holds back afte
   is. This reaches past Playwright's public API (pinned with the version the worker ships, and a unit test fails
   when the installed Playwright is another release): a missing part refuses the field, it never guesses.
 - **Covered or off screen is a flag, not a refusal.** The node on top at the field's centre (hit-tested by
-  DevTools) that is not the field, or a field off screen, marks it `covered`; the input says "covered or off screen"
-  and flags it amber, and the owner decides.
+  DevTools, wherever the page is scrolled to) that is not the field, or a field off screen, marks it `covered`; for a field
+  in a frame the frame must be on top there too, in each document around it, and a place that cannot be measured counts as
+  covered. The input says "covered or off screen" and flags it amber, and the owner decides.
 
 ### Typing: one write into exactly the nodes the input showed
 

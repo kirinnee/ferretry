@@ -41,6 +41,8 @@ export interface FakeElement {
 export class FakeFrame implements InputFrame {
   /** Where an out-of-process frame sits in the page; its own coordinates are relative to this. */
   offset = { x: 0, y: 0 };
+  /** The size it is drawn at in the page, when that is not the size its document has. */
+  drawn: { readonly width: number; readonly height: number } | undefined;
   /** The frame this one is inside; a frame made without one is put inside the main frame. */
   parent: FakeFrame | null = null;
   /** An out-of-process frame whose own session cannot be attached right now. */
@@ -98,6 +100,10 @@ export class FakeSession implements InputCdpSession {
   detached = false;
   /** Where focus really lands when asked for a node: another node, to play a page that moves focus. */
   focusLandsOn: number | undefined;
+  /** How far this session's document is scrolled: a box is measured from the corner of what is shown, a hit test counts from the document's. */
+  scrolled = { x: 0, y: 0 };
+  /** What this session's document shows of itself. */
+  layoutViewport: unknown = { clientWidth: 800, clientHeight: 500 };
   /** The node that answers a hit test at its centre instead of the one there, to play something stacked on top. */
   onTop: FakeElement | undefined;
   /** What a page's own `select` override does when run in the page's world: focus moves to this node. */
@@ -173,6 +179,11 @@ export class FakeSession implements InputCdpSession {
       case 'Target.getTargetInfo':
         return { targetInfo: { targetId: this.name } };
       case 'DOM.getBoxModel': {
+        const framed = this.framesHere().find(frame => frame.owner === params.backendNodeId);
+        if (framed !== undefined) {
+          const { x, y, width, height } = framed;
+          return { model: { content: this.quad ?? [x, y, x + width, y, x + width, y + height, x, y + height] } };
+        }
         const element = own.find(candidate => candidate.backendNodeId === params.backendNodeId);
         if (element?.box == null) throw new Error('Could not compute box model.');
         const { x, y, width, height } = this.local(element);
@@ -181,17 +192,13 @@ export class FakeSession implements InputCdpSession {
       case 'DOM.getNodeForLocation': {
         if (params.includeUserAgentShadowDOM !== false || params.ignorePointerEventsNone !== true)
           throw new Error('the hit test must see the field, not its inner editor, through pointer-events: none');
-        const at = (element: FakeElement): boolean => {
-          if (element.box == null) return false;
-          const { x, y, width, height } = this.local(element);
-          return (
-            Number(params.x) >= x &&
-            Number(params.x) <= x + width &&
-            Number(params.y) >= y &&
-            Number(params.y) <= y + height
-          );
-        };
+        const [left, top] = [Number(params.x) - this.scrolled.x, Number(params.y) - this.scrolled.y];
+        const within = ({ x, y, width, height }: { x: number; y: number; width: number; height: number }): boolean =>
+          left >= x && left <= x + width && top >= y && top <= y + height;
+        const at = (element: FakeElement): boolean => element.box != null && within(this.local(element));
         const hit = this.onTop !== undefined && at(this.onTop) ? this.onTop : own.find(at);
+        const framed = hit === undefined ? this.framesHere().find(within) : undefined;
+        if (framed !== undefined) return { backendNodeId: framed.owner, frameId: this.name };
         if (hit === undefined) throw new Error('No node found at given location');
         return { backendNodeId: hit.backendNodeId, frameId: hit.frame.id };
       }
@@ -307,7 +314,13 @@ export class FakeSession implements InputCdpSession {
           this.values.set(this.focused, '');
         return {};
       case 'Page.getLayoutMetrics':
-        return { cssVisualViewport: this.world.viewport };
+        return {
+          cssVisualViewport: this.world.viewport,
+          cssLayoutViewport:
+            typeof this.layoutViewport === 'object'
+              ? { pageX: this.scrolled.x, pageY: this.scrolled.y, ...this.layoutViewport }
+              : this.layoutViewport,
+        };
       case 'Page.captureScreenshot':
         return { data: 'cG5n' };
       default:
@@ -317,6 +330,16 @@ export class FakeSession implements InputCdpSession {
 
   /** Overrides the border quad DevTools answers with, to play an answer that is not a quad. */
   quad: unknown;
+
+  /** The frames with a session of their own that are drawn in this session's document, each with its owner element. */
+  private framesHere(): { owner: number; x: number; y: number; width: number; height: number }[] {
+    const mine = this.world.frames.find(frame => frame.outOfProcess && frame.sessionName === this.name)?.offset;
+    return this.world.frames.flatMap((frame, index) => {
+      if (!frame.outOfProcess || frame.parent?.sessionName !== this.name) return [];
+      const [x, y] = [frame.offset.x - (mine?.x ?? 0), frame.offset.y - (mine?.y ?? 0)];
+      return [{ owner: 8000 + index, x, y, ...(frame.drawn ?? { width: 800, height: 500 }) }];
+    });
+  }
 
   /** An element's box in this session's own coordinates: an out-of-process frame's are relative to the frame. */
   local(element: FakeElement): { x: number; y: number; width: number; height: number } {

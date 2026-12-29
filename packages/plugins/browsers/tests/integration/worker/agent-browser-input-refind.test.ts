@@ -196,6 +196,31 @@ describe.if(process.platform === 'linux')('a field the page re-rendered under th
     should(href).equal(`${base}/`);
   });
 
+  it('should say of a field that it is covered only where something lies over it: on a scrolled page, in a scrolled box, in a frame of another site', async () => {
+    await card();
+    const isCovered = async (selector: string) => (await look([pointer('code', selector)])).fields[0]?.covered === true;
+    const lay = async (over: string) =>
+      await run(
+        `() => { const { left, top, width, height } = document.querySelector(${JSON.stringify(over)}).getBoundingClientRect(); const lid = document.createElement('div'); lid.id = 'lid'; lid.style.cssText = 'position:fixed;background:red;left:' + left + 'px;top:' + top + 'px;width:' + width + 'px;height:' + height + 'px'; document.body.append(lid); return true; }`,
+      );
+    await run(
+      `() => new Promise(loaded => { const box = document.createElement('div'); box.innerHTML = '<div style="height:1500px"></div><div id="box" style="height:120px;overflow:auto"><div style="height:400px"></div><input id="inner"><div style="height:400px"></div></div><iframe style="width:500px;height:400px"></iframe><div style="height:1500px"></div>'; document.body.append(box); const frame = box.querySelector('iframe'); frame.onload = () => loaded(true); frame.src = ${JSON.stringify(base.replace('127.0.0.1', 'localhost'))}; })`,
+    );
+    // Out of sight in its box, then scrolled to.
+    should(await isCovered('#inner')).be.true();
+    await run(`() => { document.querySelector('#inner').scrollIntoView({ block: 'center' }); return true; }`);
+    const framed = 'iframe >> internal:control=enter-frame >> #code';
+    for (const [field, over] of [
+      ['#inner', '#inner'],
+      [framed, 'iframe'],
+    ] as const) {
+      should(await isCovered(field)).be.false();
+      await lay(over);
+      should(await isCovered(field)).be.true();
+      await run(`() => { document.querySelector('#lid').remove(); return true; }`);
+    }
+  }, 60_000);
+
   it('should record the maxlength and the label the page shows, whichever way the page gives the label', async () => {
     await browser.openPage('s1', 'verify', { url: `${base}/` });
 
