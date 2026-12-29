@@ -781,6 +781,7 @@ function inputSubject(page: Page): InputSubject {
       title: async () => await safeTitle(page),
       mainFrame: () => page.mainFrame(),
       frames: () => page.frames(),
+      isFrameListWhole: async () => await capture.of(page).isFrameListWhole(),
       on: (event: 'request', listener: () => void) => page.on(event, listener),
       off: (event: 'request', listener: () => void) => page.off(event, listener),
       openSockets: () => openSockets.get(page)?.size ?? 0,

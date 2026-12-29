@@ -20,18 +20,25 @@ const OFF = [
 const silent = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
 const clock = { nowMs: () => 1_000_000, after: () => () => {}, every: () => () => {} };
 
-async function gateFiles() {
-  const fs = createMemoryHostFs();
+async function filesOver(fs: ReturnType<typeof createMemoryHostFs>, def: unknown = GateConfigFile) {
   const files = createConfigFiles({
     home: HOME,
     fs,
     clock,
     log: silent as never,
     binary: 'fy',
-    defs: [{ plugin: 'gate', def: GateConfigFile as never }],
+    defs: [{ plugin: 'gate', def: def as never }],
     judge: () => false,
+    // The daemon's own key stays the same after a restart, so the mark of a waiting change does too.
+    etagKey: new Uint8Array(32).fill(7),
   });
   await files.reload();
+  return files;
+}
+
+async function gateFiles() {
+  const fs = createMemoryHostFs();
+  const files = await filesOver(fs);
   const writer = new GateConfigWriter(() => files.writer(), { plugin: 'gate', def: GateConfigFile } as never);
   // The owner's first grant save creates the file; nothing is held.
   await writer.writeGrantChanges(
@@ -54,7 +61,7 @@ describe('G131 a hand edit of gate.yaml stays held when the owner saves another 
     // A local process edits the file on disk: a loosening, so the load holds it.
     await fs.writeAtomic(PATH, 'warden:\n  remote: true\n', 0o600);
     await files.reload();
-    expect(files.held().map(edit => edit.sentences)).toEqual([['a remote warden is now honoured']]);
+    expect(files.held().map(edit => edit.sentences)).toEqual([['A Warden on another computer may reach this one']]);
     // The owner narrows a grant from the app: Gate's route already decided THIS change may be made.
     await writer.writeGrantChanges(OFF, []);
     expect(inEffect().warden.remote).toBe(false);
@@ -77,5 +84,41 @@ describe('G131 a hand edit of gate.yaml stays held when the owner saves another 
     );
     expect(inEffect().grants.terminal).toEqual({ use: false, configure: false });
     expect(files.held().length).toBe(1);
+  });
+});
+
+describe('a change that waited before an update', () => {
+  test('waits on in the new words, is not in effect, and only a yes to that very change puts it there', async () => {
+    const fs = createMemoryHostFs();
+    // The version before: the same rule with the words it had then.
+    const before = await filesOver(fs, {
+      ...GateConfigFile,
+      loosens: (from: never, to: never) =>
+        (GateConfigFile.loosens(from, to) as readonly string[]).map(() => 'grants terminal.use turned on'),
+    });
+    await fs.writeAtomic(PATH, 'grants:\n  terminal:\n    use: false\n', 0o600);
+    await before.reload();
+    await fs.writeAtomic(PATH, 'grants:\n  terminal:\n    use: true\n', 0o600);
+    await before.reload();
+    const [waited] = before.held();
+    expect(waited?.sentences).toEqual(['grants terminal.use turned on']);
+
+    const after = await filesOver(fs);
+    const inEffect = () =>
+      (after.port('gate').file(GateConfigFile as never) as { grants: { terminal: { use: boolean } } }).grants.terminal
+        .use;
+    expect(after.held().map(edit => [edit.etag, edit.sentences])).toEqual([
+      [
+        waited?.etag ?? 'none',
+        ['Paired devices may open a terminal on this computer, run anything in it, and answer what your ferrets ask'],
+      ],
+    ]);
+    expect(inEffect()).toBe(false);
+    // Another save that Gate allowed does not carry it along.
+    const writer = new GateConfigWriter(() => after.writer(), { plugin: 'gate', def: GateConfigFile } as never);
+    await writer.writeSecurityChanges({ idleExpiryDays: 5 }, [], () => true);
+    expect([inEffect(), after.held().length]).toEqual([false, 1]);
+    expect(await after.writer().confirm(after.held()[0]?.id ?? '')).toBe(true);
+    expect([inEffect(), after.held().length]).toEqual([true, 0]);
   });
 });

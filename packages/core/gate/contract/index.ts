@@ -18,6 +18,7 @@ export * from './audit.ts';
 export * from './capability-rule.ts';
 export * from './credentials.ts';
 export * from './gate-config.ts';
+export { type LooseningKey, looseningKeyOf } from './loosening-words.ts';
 export * from './grants.ts';
 export * from './hosts.ts';
 export * from './inventory.ts';
