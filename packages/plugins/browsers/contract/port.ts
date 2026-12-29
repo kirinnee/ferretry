@@ -190,6 +190,12 @@ export type BrowserRecoveryAct =
       readonly signIn: string;
       /** The boxes the step reader proved for this step (W1-16): the card asks for exactly these. Absent: the login facts' fields. */
       readonly fields?: readonly BrowserStepField[];
+      /**
+       * The site's own password sign-in, of an account the owner is asked for first: the WHOLE sign-in may be one request, which
+       * the owner answers with one press on this account (the Vault's `openSignIn` with `signIn`). Where no such run can be opened,
+       * and when this is absent, it is a card for this step alone.
+       */
+      readonly whole?: true;
     }
   /**
    * The page needs a person (a passkey, "verify it's you"): hand it to the owner, press nothing. `because: 'authority'`:
