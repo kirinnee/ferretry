@@ -47,11 +47,16 @@ const origin = (): string => `${world.siteOrigin}/d/${encodeURIComponent(world.d
 /** What stands on the page: whether the yes is free, and whether the end of the text is what a person sees at its place. */
 const look = (page: Page) =>
   page.evaluate(() => {
+    const inWindow = document.querySelector('[data-requests-modal]') !== null;
+    /** Of the window while it stands, else of the question's page: the chat under both may hold the same question too. */
+    const inFront = (each: Element): boolean => (each.closest('[data-ask-page]') === null) === inWindow;
     const button = (name: string) =>
-      [...document.querySelectorAll<HTMLButtonElement>('[data-answer], [data-right-question-answer]')].find(each =>
-        name === 'No' ? each.textContent?.trim() === 'No' : each.textContent?.trim().startsWith('Allow'),
-      );
-    const end = document.querySelector('[data-read-end]');
+      [...document.querySelectorAll<HTMLButtonElement>('[data-answer], [data-right-question-answer]')]
+        .filter(inFront)
+        .find(each =>
+          name === 'No' ? each.textContent?.trim() === 'No' : each.textContent?.trim().startsWith('Allow'),
+        );
+    const end = [...document.querySelectorAll('[data-read-end]')].find(inFront);
     const text = end?.closest('[data-read-to-end]');
     const place = end?.getBoundingClientRect();
     const hit =
@@ -62,7 +67,7 @@ const look = (page: Page) =>
       yes: button('yes')?.disabled === false,
       no: button('No')?.disabled === false,
       end: hit !== null && text?.contains(hit) === true,
-      window: document.querySelector('[data-requests-modal]') !== null,
+      window: inWindow,
     };
   });
 /** Looks on for a while without a touch: the yes is never free. */
@@ -89,7 +94,7 @@ const comesFree = async (page: Page): Promise<void> => {
     return {
       cardEnd: place(end),
       scrolls: box === null ? null : [box.scrollTop, box.clientHeight, box.scrollHeight, ...(place(box) ?? [])],
-      buttons: [...document.querySelectorAll('[data-requests-modal] button')].map(each => each.textContent),
+      buttons: [...document.querySelectorAll('button')].map(each => each.textContent),
       page: document.body.innerText.slice(0, 200),
     };
   });
@@ -105,8 +110,8 @@ const tabTo = async (what: string): Promise<void> => {
 };
 const openPage = async (id: string): Promise<void> => {
   await phone.goto(`${origin()}/agenda/${TALK_FERRET}/${id}`);
-  await phone.locator('[data-read-to-end]').first().waitFor({ timeout: 90_000 });
-  await phone.locator('[data-answer]').first().waitFor({ timeout: 60_000 });
+  await phone.locator('[data-ask-page] [data-read-to-end]').first().waitFor({ timeout: 90_000 });
+  await phone.locator('[data-ask-page] [data-answer]').first().waitFor({ timeout: 60_000 });
 };
 /** The relay lets in 30 new connections a minute, as the real one does, and a page opens about eight: a row begins when the ones before are forgotten. */
 const forgotten = (): Promise<void> => sleep(61_000);
@@ -120,7 +125,7 @@ const putOff = async (): Promise<void> => {
 };
 const sayNo = async (): Promise<void> => {
   await sleep(800);
-  await phone.locator('[data-answer]').filter({ hasText: 'No' }).first().click();
+  await phone.locator('[data-ask-page] [data-answer]').filter({ hasText: 'No' }).first().click();
   await sleep(1_500);
 };
 
@@ -159,7 +164,7 @@ test('on its own page a long command waits for its end, and the line over the bu
     await openPage(await ask(`long-${lines}`, LONG.slice(0, lines)));
     await putOff();
     await phone.reload();
-    await phone.locator('[data-answer]').first().waitFor({ timeout: 90_000 });
+    await phone.locator('[data-ask-page] [data-answer]').first().waitFor({ timeout: 90_000 });
     await sleep(1_500);
     const first = await look(phone);
     say(`${lines} lines, untouched: ${JSON.stringify(first)}`);
@@ -188,7 +193,7 @@ test('by the keyboard alone: the line leads to the end, the yes comes free, and 
   await phone.keyboard.press('Enter');
   await comesFree(phone);
   await sleep(800);
-  await tabTo('[data-answer]');
+  await tabTo('[data-ask-page] [data-answer]');
   expect(await phone.evaluate(() => document.activeElement?.textContent)).toMatch(/^Allow/u);
   await phone.keyboard.press('Enter');
   for (let tries = 0; ; tries += 1) {
@@ -244,14 +249,14 @@ test('in the Requests window the box of a long command is read to its end too; a
       await tabTo('[data-requests-modal] [data-read-to-end]');
       await phone.keyboard.press('End');
       // The box stands half under the buttons: the way to its end is theirs.
-      const way = phone.locator('[data-requests-modal] [data-request-look]');
+      const way = phone.locator('[data-request-look]').filter({ visible: true }).last();
       if (await way.isVisible()) await way.click();
     }
     await comesFree(phone);
     expect((await look(phone)).end, 'nothing covers the end').toBe(true);
     await shot(phone, `${id}-free`);
     await sleep(800);
-    await phone.locator('[data-requests-modal] [data-right-question-answer="No"]').click();
+    await phone.locator('[data-right-question-answer="No"]').filter({ visible: true }).last().click();
     await card.waitFor({ state: 'detached', timeout: 30_000 });
   }
 });
