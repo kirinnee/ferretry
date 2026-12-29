@@ -78,7 +78,7 @@ function drawingOf(file: string): ReadonlyMap<string, string> {
 
 /** A source file that gives the Requests host cards that draw themselves. */
 const isKindFile = (text: string): boolean =>
-  /\bRequestCard\b/u.test(text) && /\brender:\s*\(?\s*\w*\s*\)?\s*=>/u.test(text);
+  /\bRequestCard\b/u.test(text) && /\brender:\s*(?:\([^)]*\)|\w+)\s*=>/u.test(text);
 
 async function discover(): Promise<readonly KindSource[]> {
   const found: KindSource[] = [];
@@ -99,8 +99,8 @@ async function discover(): Promise<readonly KindSource[]> {
 describe('every kind of request card: what may stand outside the window', () => {
   it('finds the kinds by what they are, and in the number there are today at least', async () => {
     const kinds = await discover();
-    // Eight at the time of writing (accounts: sign-in grant, stop, ssh grant, password change, device code; vault; kernel: held change, held set; agenda).
-    expect(kinds.length, kinds.map(kind => kind.file).join('\n')).toBeGreaterThanOrEqual(8);
+    // Ten at the time of writing (accounts: sign-in grant, stop, ssh grant, password change, the sign-in kind, one without the agenda; vault; kernel: held change, held set; agenda).
+    expect(kinds.length, kinds.map(kind => kind.file).join('\n')).toBeGreaterThanOrEqual(10);
     expect(
       kinds.some(kind => kind.says),
       'at least one kind may be drawn whole outside the window',
