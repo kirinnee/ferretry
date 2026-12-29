@@ -32,11 +32,16 @@ beforeAll(async () => {
 afterAll(async () => await rig.dispose());
 
 const meta = (by = 'host') => ({ requestId: crypto.randomUUID(), by });
+/**
+ * Eight signs of its own, never digits alone: a title's bare numbers are no words to the near check, so "walnut question 12345678" would be
+ * refused as a repeat of any open "walnut question …" before the row under test begins.
+ */
+const ownSigns = (): string => `n${crypto.randomUUID().slice(0, 8)}`;
 const agenda = (on: AskId): AgendaCreate => ({
   agenda: {
-    title: `${String(WORDS[Math.floor(Math.random() * 1000) % WORDS.length])} question ${crypto.randomUUID().slice(0, 8)}`,
+    title: `${String(WORDS[Math.floor(Math.random() * 1000) % WORDS.length])} question ${ownSigns()}`,
     topic: on,
-    premise: `Why now: ${crypto.randomUUID().slice(0, 8)}`,
+    premise: `Why now: ${ownSigns()}`,
     context: '',
     whereWeAre: 'Nothing yet.',
     rounds: [{ action: { type: 'got-it' }, after: 'Then.' }],
