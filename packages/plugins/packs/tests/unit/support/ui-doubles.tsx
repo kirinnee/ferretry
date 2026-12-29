@@ -134,6 +134,8 @@ export const uiDoubles = {
       {children}
     </span>
   ),
+  /** As it ships: that it stays, works and takes no second press is what a suite looks at. */
+  ActionButton: realUiModule.ActionButton,
   Button: ({ variant: _variant, children, ...rest }: Props): ReactNode => (
     <button type="button" {...rest}>
       {children}
