@@ -1423,6 +1423,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       agentControl: agentControlReader(
         ferret => service.agentControl(ferret),
         ferret => registry.get(ferret)?.name,
+        ferret => registry.get(ferret)?.state,
       ),
     },
     tools: {

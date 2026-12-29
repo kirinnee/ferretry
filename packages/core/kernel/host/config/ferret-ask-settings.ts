@@ -1,0 +1,213 @@
+/**
+ * THE SETTINGS A FERRET ASKS FOR: what one wish makes of the files, as the lines a person reads (docs/config-files.md "A ferret asks for a
+ * plugin or a setting"). `./ferret-asks.ts` keeps the ask, shows it and settles it; this file only knows files.
+ *
+ * - THE DOOR IS THE AGENTS' OWN (`agentMayName`, and never a person-only file), by the exact path: another spelling of a path names no file.
+ *   Inside a file {@link mayAskSetting} is asked of every setting that would change, not only of the ones named: a whole section carries
+ *   what is in it.
+ * - THE WISH IS KEPT AS SETTINGS, NOT AS A TEXT. The text is made from the file as it is, so comments and every other line stay, and a
+ *   change of another line by the person does not spoil the ask. What is shown is made from the same step that writes.
+ * - WHAT CANNOT BE SHOWN WHOLE CANNOT BE ASKED: a value that stands where a key would, one no card can draw, one that is too long.
+ */
+import { editConfigText } from '@ferretry/std/yaml';
+import { HIDDEN_VALUE_TEXT } from '@ferretry/std/credential-words';
+import { type ConfigAskInput, mayAskSetting, settingsFileTitle } from '../../contract/ferret-ask.ts';
+import { ApiError } from '../../contract/http.ts';
+import type { ConfigFilesWriter, ConfigTarget } from '../../contract/ports.ts';
+import { agentMayName } from './agent-reach.ts';
+import { cannotBeAllowed, showableSetting } from './held-for-agents.ts';
+import { safeSentence } from './held-requests.ts';
+import { schemaModeline } from './schemas.ts';
+import { hiddenParts } from './shown-text.ts';
+
+export type AskedSetting = ConfigAskInput['changes'][number];
+/** One setting that changes, as a person reads it. No `from`: it is not set now; no `to`: it is taken away. */
+interface SettingLine {
+  readonly key: string;
+  readonly from?: string;
+  readonly to?: string;
+}
+type Resolved = ConfigTarget & { readonly path: string };
+
+/** What the asked settings make of ONE file as it stands now. */
+export interface PreparedFile {
+  readonly target: Resolved;
+  readonly path: string;
+  readonly title: string;
+  readonly isNew: boolean;
+  /** The version of the file this was made from: a write names it, so a file that moved is never written. */
+  readonly etag: string;
+  readonly text: string;
+  readonly loosens: readonly string[];
+  readonly lines: readonly SettingLine[];
+}
+
+export interface AskedSettingsSources {
+  writer(): ConfigFilesWriter | undefined;
+  resolve(path: string): Resolved | undefined;
+}
+
+/** The longest value of one line, and of all lines of one ask: more is not read before a yes. */
+const MAX_VALUE = 1500;
+const MAX_ALL_LINES = 6000;
+/** As many as one kept ask names (`ferret-asks-state.ts`, `each`). */
+const MAX_LINES = 40;
+
+const refuse = (status: number, sentence: string, code: string): never => {
+  throw new ApiError(status, sentence, code);
+};
+
+type Mapping = Readonly<Record<string, unknown>>;
+const isMapping = (value: unknown): value is Mapping =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** `value` with one setting put in or taken away. Built from entries, so a key spelled `__proto__` is an ordinary key. */
+function withSetting(value: unknown, key: readonly string[], to: unknown): Mapping {
+  const [first = '', ...rest] = key;
+  const entries = new Map(Object.entries(isMapping(value) ? value : {}));
+  const inner = rest.length === 0 ? to : withSetting(entries.get(first), rest, to);
+  // A section emptied by taking its last setting away goes with it.
+  if (inner === undefined || (to === undefined && isMapping(inner) && Object.keys(inner).length === 0))
+    entries.delete(first);
+  else entries.set(first, inner);
+  return Object.fromEntries(entries);
+}
+
+type Leaves = ReadonlyMap<string, { readonly key: readonly string[]; readonly value: unknown }>;
+/** Every setting a value holds, by its keys; a list is one setting. */
+function leavesOf(value: unknown, key: readonly string[] = [], into = new Map<string, never>() as Leaves): Leaves {
+  const all = into as Map<string, { key: readonly string[]; value: unknown }>;
+  const inside = isMapping(value) ? Object.entries(value) : [];
+  if (key.length > 0 && inside.length === 0) all.set(JSON.stringify(key), { key, value });
+  for (const [name, each] of inside) leavesOf(each, [...key, name], all);
+  return all;
+}
+
+const worded = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value));
+/** What stands in place of an OLD value that may not be shown: the new one is always shown whole. */
+const NOT_SHOWN = 'a value that is not shown here';
+
+/** The settings that differ between two versions of a file, as lines; refused when one of them may not be asked for or shown. */
+function linesOf(path: string, before: unknown, after: unknown): readonly SettingLine[] {
+  const was = leavesOf(before);
+  const now = leavesOf(after);
+  const lines: SettingLine[] = [];
+  for (const id of new Set([...was.keys(), ...now.keys()])) {
+    const old = was.get(id);
+    const next = now.get(id);
+    if (old !== undefined && next !== undefined && Bun.deepEquals(old.value, next.value, true)) continue;
+    const key = (next ?? old)?.key ?? [];
+    const name = key.join(' › ');
+    if (!mayAskSetting(path, key, next?.value))
+      refuse(403, `${name} in ${path} cannot be asked for: only the owner changes it, in Settings.`, 'not_askable');
+    if (showableSetting('', name, []) === undefined)
+      refuse(
+        400,
+        `The name of a setting in ${path} cannot be shown to the owner, so it cannot be asked for.`,
+        'not_showable',
+      );
+    const from =
+      old === undefined
+        ? undefined
+        : (showableSetting(name, worded(old.value), hiddenParts(before)) ?? NOT_SHOWN).slice(0, MAX_VALUE);
+    const said = next === undefined ? undefined : worded(next.value);
+    if (said !== undefined && said.length > MAX_VALUE)
+      refuse(
+        400,
+        `${name} is too long to be read on the request (${String(said.length)} characters, at most ${String(MAX_VALUE)}).`,
+        'not_showable',
+      );
+    if (
+      said !== undefined &&
+      (said.includes(HIDDEN_VALUE_TEXT) || showableSetting(name, said, hiddenParts(after)) === undefined)
+    )
+      refuse(
+        400,
+        `${name} holds something that looks like a key or cannot be shown, so it cannot be asked for. Name a stored secret instead: \${secret:NAME}.`,
+        'not_showable',
+      );
+    lines.push({ key: name, ...(from === undefined ? {} : { from }), ...(said === undefined ? {} : { to: said }) });
+  }
+  return lines;
+}
+
+/** A path in a refusal: what a ferret wrote, as one short plain line. */
+const saidPath = (path: string): string => safeSentence(path).slice(0, 80);
+
+/** The files of one ask, in the order they were first named. */
+export const pathsOf = (changes: readonly AskedSetting[]): readonly string[] => [
+  ...new Set(changes.map(change => change.path)),
+];
+
+/**
+ * What the changes make of every file as it stands now. Throws the sentence the ferret is told when one of them cannot be asked for; a file
+ * that says so already has no lines.
+ */
+export async function prepareSettings(
+  sources: AskedSettingsSources,
+  changes: readonly AskedSetting[],
+): Promise<readonly PreparedFile[]> {
+  const writer = sources.writer() ?? refuse(503, 'this daemon has no settings to change', 'unavailable');
+  const files: PreparedFile[] = [];
+  for (const path of pathsOf(changes)) {
+    const target = agentMayName(path) ? sources.resolve(path) : undefined;
+    if (target === undefined || target.def.personOnly === true)
+      return refuse(
+        403,
+        `${saidPath(path)} cannot be asked for: it is not one of the settings files a ferret may name.`,
+        'not_askable',
+      );
+    const file = (await writer.read(target)) ?? refuse(404, `there is no ${path}`, 'not_askable');
+    if (file.status.state === 'held')
+      refuse(
+        409,
+        `Another change of ${path} already waits for the owner. Ask when that is decided.`,
+        'config_conflict',
+      );
+    if (file.status.state === 'invalid')
+      refuse(
+        422,
+        `${path} cannot be read as it is, so nothing in it can be asked for; tell the owner.`,
+        'config_invalid',
+      );
+    const before: Mapping = isMapping(file.written) ? file.written : {};
+    const after = changes
+      .filter(change => change.path === path)
+      .reduce((value: Mapping, change) => withSetting(value, change.key, change.value), before);
+    const lines = linesOf(path, before, after);
+    const common = { target, path, title: settingsFileTitle(path), isNew: !file.exists, etag: file.etag };
+    if (lines.length === 0) {
+      files.push({ ...common, text: file.text ?? '', loosens: [], lines });
+      continue;
+    }
+    const text = editConfigText(file.exists ? file.text : undefined, after, before, schemaModeline(target.def, path));
+    // Judged as this ferret's own write would be, and never written: a key, a broken value and what it loosens are all said now.
+    const judged = await writer.write(target, text, { look: true, byAgent: true, ifMatch: file.etag });
+    if (judged.kind === 'conflict')
+      return refuse(409, `${path} is being changed right now. Ask again.`, 'config_conflict');
+    if (judged.kind !== 'refused' || judged.reason !== 'would_hold')
+      return refuse(
+        400,
+        `${path} would not be right with this: ${
+          judged.kind === 'refused'
+            ? judged.issues.map(issue => safeSentence(issue.message)).join('; ')
+            : 'it cannot be judged'
+        }. Nothing was asked.`,
+        'config_invalid',
+      );
+    if (judged.sentences.some(cannotBeAllowed))
+      refuse(
+        400,
+        `What this puts into ${path} cannot be shown safely, so it cannot be asked for. Tell the owner what you need.`,
+        'not_showable',
+      );
+    files.push({ ...common, text, loosens: judged.sentences.map(safeSentence), lines });
+  }
+  const all = files.flatMap(file => file.lines);
+  if (
+    all.length > MAX_LINES ||
+    all.reduce((sum, line) => sum + line.key.length + (line.to?.length ?? 0), 0) > MAX_ALL_LINES
+  )
+    refuse(400, 'This is more than a person reads before a yes. Ask for less at once.', 'too_long');
+  return files;
+}
