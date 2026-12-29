@@ -307,3 +307,6 @@ export const SignInSaveResultSchema = z.strictObject({
   sentence: z.string().min(1).max(240),
 });
 export type SignInSaveResult = z.infer<typeof SignInSaveResultSchema>;
+
+/** The refusal of {@link OpenSignIn} when a saved account signs in where the run would begin: the caller goes on with that account. */
+export const SIGN_IN_SAVED_HERE = 'A saved account signs in here, so the sign-in was not started as one request.';
