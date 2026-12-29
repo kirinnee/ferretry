@@ -84,6 +84,15 @@ describe('the owner’s yes to a task nobody leads', () => {
     expect(w.said).toEqual([]);
   });
 
+  it('never says that nobody goes on when only the line to the new ferret failed', async () => {
+    const w = world({ tell: async () => await Promise.reject(new Error('the outbox is full')) });
+    expect(await w.says()).toBe(true);
+    const notes = [...w.written.values()].join('\n');
+    expect(notes).toContain('could not tell it (the outbox is full); write it a line: go on');
+    expect(notes).not.toContain('nobody goes on');
+    expect(w.seen.starts).toBe(1);
+  });
+
   it('leaves it to the lead’s own line while there is a lead, also one that stopped or cannot be read now', async () => {
     const leads: readonly YesStartsNeeds['lead'][] = [
       async () => 'running',

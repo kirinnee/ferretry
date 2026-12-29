@@ -1611,7 +1611,7 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   silent: the line is written as a note on the task. An answer refused as stale tells nobody.
 - **The owner's yes to a task nobody leads is its start** (`daemon/yes-starts.ts`). With no ferret as its lead, or one whose record is gone, the line would reach
   nobody. The yes to its spec (or to the design its spec is written from) then makes the same start as the button on the task's page, and the
-  ferret that has the task hears the line. It is written on the task before the start, once per decision, so the same yes again starts no second one, also after a restart and when that ferret has ended. The page says it before the yes ("Your yes starts a ferret, with …").
+  ferret that has the task hears the line. It is written on the task before the start, once per decision, so the same yes again starts no second one, also after a restart and when that ferret has ended. The task's page and the item on the agenda say it before the yes ("Your yes starts a ferret, with …").
   Only the owner's own yes does this: never one a ferret or a topic's "decide on your own" gave, never with `work.dispatch` on, and never for a task that still waits on another one (once that
   is done, its page has the button). A start that is refused leaves the yes standing, writes the reason on the task, and the button is there.
 - **An answer does not start a ferret somebody stopped** (`lib/work/line-rule.ts`, `lead-stop.ts`). A line through `tell` speaks as the owner, and that starts a stopped ferret and lifts
