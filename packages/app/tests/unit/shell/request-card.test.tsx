@@ -351,6 +351,57 @@ describe('the row of answers', () => {
     expect(page.find('footer [data-yes]')).not.toBeNull();
   });
 
+  it('says over the buttons at the foot what came of a press, for the end of the card may be out of sight', async () => {
+    list([
+      cardOf({
+        render: () => (
+          <RequestButtons says={<p data-refused="">Nothing was allowed.</p>}>
+            <button data-yes="" type="button">
+              Yes
+            </button>
+          </RequestButtons>
+        ),
+      }),
+    ]);
+    const page = await here({}, () => (
+      <Dock>{place => <RequestHere ask="A12" buttonsAt={place} daemon={DAEMON} surface="item" />}</Dock>
+    ));
+    // Until the buttons stand there, the words stay in the card.
+    expect(page.find('footer [data-refused]')).toBeNull();
+    expect(page.find('[data-request-here="card"] [data-refused]')).not.toBeNull();
+    await interact(() => sees(1));
+    await wait(150);
+    const said = page.find('footer [data-refused]') as HTMLElement;
+    const yes = page.find('footer [data-yes]') as HTMLElement;
+    expect(page.root.querySelectorAll('[data-refused]')).toHaveLength(1);
+    expect(said.compareDocumentPosition(yes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeGreaterThan(0);
+    expect(said.closest('[data-request-buttons]')).toBeNull();
+    // A press on a button that has just moved says so there too, and nowhere else.
+    const at = { top: 40 };
+    yes.getBoundingClientRect = () => ({ left: 0, top: at.top, width: 330, height: 0 }) as DOMRect;
+    await page.press('footer [data-yes]');
+    expect(page.find('footer [data-request-says] [data-request-too-soon]')).not.toBeNull();
+    expect(page.root.querySelectorAll('[data-request-too-soon]')).toHaveLength(1);
+  });
+
+  it('says it under the buttons in the card itself, so no button moves', async () => {
+    list([
+      cardOf({
+        render: () => (
+          <RequestButtons says={<p data-refused="">Nothing was allowed.</p>}>
+            <button data-yes="" type="button">
+              Yes
+            </button>
+          </RequestButtons>
+        ),
+      }),
+    ]);
+    const page = await here();
+    const said = page.find('[data-refused]') as HTMLElement;
+    const yes = page.find('[data-yes]') as HTMLElement;
+    expect(yes.compareDocumentPosition(said) & Node.DOCUMENT_POSITION_FOLLOWING).toBeGreaterThan(0);
+  });
+
   it('is nowhere while that place is not on the page yet', async () => {
     list([cardOf()]);
     const page = await here({ buttonsAt: null });

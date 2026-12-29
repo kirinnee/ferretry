@@ -226,7 +226,15 @@ export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface,
         </p>
       )}
       {sent !== null ? null : (
-        <RequestButtons>
+        <RequestButtons
+          says={
+            notice === null ? null : (
+              <p className="m-0 min-w-0 break-words text-ui text-err" data-right-question-notice="" role="alert">
+                {notice}
+              </p>
+            )
+          }
+        >
           {/* Said beside the buttons it holds, wherever they stand. */}
           {wordsStand && tabsRead && !seen ? (
             <p className="m-0 mb-2 min-w-0 text-cell text-muted" data-right-question-gate="">
@@ -281,11 +289,6 @@ export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface,
             })}
           </ul>
         </RequestButtons>
-      )}
-      {notice === null ? null : (
-        <p className="m-0 min-w-0 break-words text-ui text-err" data-right-question-notice="" role="alert">
-          {notice}
-        </p>
       )}
     </div>
   );
