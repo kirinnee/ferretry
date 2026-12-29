@@ -239,8 +239,9 @@ describe('a first message that was not sent', () => {
     expect([await kept(w), typed(w).length]).toEqual([NOT_SENT, 0]);
   });
 
-  test('a restart that could not start it again, and a move, leave the first typing alone: it is finished', async () => {
-    for (const move of [false, true]) {
+  test('a restart that could not start it again or could not look, and a move, leave the first typing alone: it is finished', async () => {
+    for (const how of ['cannot start', 'cannot look', 'move'] as const) {
+      const move = how === 'move';
       const w = await world();
       const screen = Promise.withResolvers<void>();
       const asked = Promise.withResolvers<void>();
@@ -254,7 +255,11 @@ describe('a first message that was not sent', () => {
       await asked.promise;
       const { harness } = w.ports;
       // The move could start very well: it calls nothing off because it is a move.
-      if (!move) (w.ports as { harness: unknown }).harness = () => undefined;
+      if (!move)
+        (w.ports as { harness: unknown }).harness = () => {
+          if (how === 'cannot look') throw new Error('unreadable');
+          return undefined;
+        };
       const restarted = w.service.resume(ID, undefined, {
         origin: PERSON_ORIGIN,
         actor: 'daemon',
