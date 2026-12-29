@@ -68,7 +68,15 @@ import {
   stoppedRefusal,
   stoppedSenders,
 } from './lib/passive-lead.ts';
-import { answerOf, carriedNote, CUT_NOTES, heldForTyping, TypingHeld, typingSenderOf } from '../contract/index.ts';
+import {
+  answerOf,
+  carriedNote,
+  CUT_NOTES,
+  heldForTyping,
+  TypingHeld,
+  typingSenderOf,
+  withoutCarriedNotes,
+} from '../contract/index.ts';
 import { QueueRefused, type SessionQueue, type SessionQueueStore } from '../contract/index.ts';
 import {
   type HarnessGate,
@@ -675,8 +683,11 @@ export function buildSendHalf(deps: SendHalfDeps) {
   const typedText = async (ferret: SessionId, request: TypedTextRequest): Promise<RenderedWords> => {
     if (request.retryOf !== undefined) return await retryWords(ledger, ferret, request);
     if (request.parts !== undefined && request.parts.length > 1) return await combinedText(ferret, request.parts);
-    const message = payloadOf(request.message);
     const senderId = request.senderSessionId;
+    // A ferret's own words are cleaned of the carried-note sentences before the daemon puts its own under them: one a ferret WROTE would be
+    // hidden by the chat as if Ferretry had said it.
+    const message =
+      senderId === undefined ? payloadOf(request.message) : withoutCarriedNotes(payloadOf(request.message));
     if (senderId === undefined || senderId === ferret) return { text: message };
     const parsed = tryParseSessionId(senderId);
     const [from, recipient] = await Promise.all([
