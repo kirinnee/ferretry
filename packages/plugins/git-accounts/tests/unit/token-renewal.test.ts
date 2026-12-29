@@ -53,10 +53,12 @@ const rig = (now = { ms: 1_000_000 }) => {
   const requests: GithubRequest[] = [];
   const answers: (GithubResponse | Error | (() => Promise<GithubResponse>))[] = [];
   let userStatus = 200;
+  const userStatusOf = new Map<string, number>();
   const http = {
     request: async (request: GithubRequest): Promise<GithubResponse> => {
       requests.push(request);
-      if (request.url.endsWith('/user')) return { status: userStatus, body: {}, headers: {} };
+      if (request.url.endsWith('/user'))
+        return { status: userStatusOf.get(request.bearer ?? '') ?? userStatus, body: {}, headers: {} };
       const next = answers.shift();
       if (next === undefined) throw new Error('no answer scripted');
       if (next instanceof Error) throw next;
@@ -86,7 +88,10 @@ const rig = (now = { ms: 1_000_000 }) => {
     answers,
     renewedAnswer,
     seed,
-    setUserStatus: (status: number) => (userStatus = status),
+    setUserStatus: (status: number, bearer?: string): void => {
+      if (bearer === undefined) userStatus = status;
+      else userStatusOf.set(bearer, status);
+    },
     failWrites: (fail: boolean) => (failWrites = fail),
     tokensRequests: () => requests.filter(request => !request.url.endsWith('/user')),
     account: (): GitAccount | undefined => file.accounts[0],
@@ -178,13 +183,59 @@ describe('when a key is renewed', () => {
     it.answers.push(
       new Error('no answer'),
       { status: 503, body: {}, headers: {} },
-      { status: 200, body: { error: 'something_else' }, headers: {} },
+      { status: 429, body: { error: 'rate_limited' }, headers: {} },
     );
     for (let i = 0; i < 3; i += 1) expect(await it.renewal.renew(ID, 'github')).toEqual({ kind: 'unreachable' });
     expect(it.writes.length).toBe(writesBefore);
     expect((await it.book.credential(ID))?.refresh).toBe('ghr_old');
     it.answers.push(it.renewedAnswer('ghu_new', 'ghr_new'));
     expect(await it.renewal.renew(ID, 'github')).toEqual({ kind: 'renewed', access: 'ghu_new' });
+  });
+
+  test('an ANSWER with another error (a client id changed, an app deleted) is "unknown", never "unreachable": the caller looks at the key itself', async () => {
+    const it = rig();
+    await it.seed(ending(it.now.ms, 5 * SECOND));
+    it.answers.push({ status: 200, body: { error: 'incorrect_client_credentials' }, headers: {} });
+    expect(await it.renewal.renew(ID, 'github')).toEqual({ kind: 'unknown' });
+  });
+
+  test('a 4xx with nothing readable (a 404 page for a client id GitHub does not know) is "unknown"; a 200 nobody can read is "unreachable"', async () => {
+    const it = rig();
+    await it.seed(ending(it.now.ms, 5 * SECOND));
+    it.answers.push(
+      { status: 404, body: null, headers: {} },
+      { status: 400, body: {}, headers: {} },
+      { status: 200, body: null, headers: {} },
+    );
+    expect(await it.renewal.renew(ID, 'github')).toEqual({ kind: 'unknown' });
+    expect(await it.renewal.renew(ID, 'github')).toEqual({ kind: 'unknown' });
+    expect(await it.renewal.renew(ID, 'github')).toEqual({ kind: 'unreachable' });
+  });
+
+  test('a refused refresh key is not asked with again until the pair changes', async () => {
+    const it = rig();
+    await it.seed(ending(it.now.ms, 5 * SECOND));
+    it.answers.push({ status: 200, body: { error: 'bad_refresh_token' }, headers: {} });
+    expect(await it.renewal.renew(ID, 'github')).toEqual({ kind: 'refused' });
+    for (let i = 0; i < 3; i += 1) expect(await it.renewal.renew(ID, 'github')).toEqual({ kind: 'refused' });
+    expect(it.tokensRequests()).toHaveLength(1);
+    await it.seed({
+      access: 'ghu_again',
+      refresh: 'ghr_again',
+      accessEndsAt: it.now.ms + 5 * SECOND,
+      lifeMs: 120 * SECOND,
+    });
+    it.answers.push(it.renewedAnswer('ghu_next', 'ghr_next'));
+    expect(await it.renewal.renew(ID, 'github')).toEqual({ kind: 'renewed', access: 'ghu_next' });
+  });
+
+  test('a caller that read the old pair just before another renewal ended is answered with the stored key, and the new pair is not renewed again', async () => {
+    const it = rig();
+    await it.seed(ending(it.now.ms, 5 * SECOND));
+    it.answers.push(it.renewedAnswer('ghu_new', 'ghr_new'));
+    expect(await it.renewal.renew(ID, 'github', 'ghr_old')).toEqual({ kind: 'renewed', access: 'ghu_new' });
+    expect(await it.renewal.renew(ID, 'github', 'ghr_old')).toEqual({ kind: 'renewed', access: 'ghu_new' });
+    expect(it.tokensRequests()).toHaveLength(1);
   });
 
   test('only bad_refresh_token is the end', async () => {
@@ -255,6 +306,7 @@ describe('the service with a key that ends', () => {
       (_id, work) => work(),
       () => START_RULES,
       undefined,
+      undefined,
       it.renewal,
     );
     built.watchSignIn((_id, refused) => heard.push(refused));
@@ -270,11 +322,23 @@ describe('the service with a key that ends', () => {
     expect(sent).toEqual(['ghu_new']);
   });
 
-  test('a 401 on a key with a renewal key renews once and asks GitHub with the new key: a good answer marks nothing', async () => {
+  test('a 401 and GitHub accepts the key as it is: nothing is renewed (a renewal ends the old key under every command that runs)', async () => {
     const it = Object.assign(rig(), { apiStatus: 401 });
     await it.seed(ending(it.now.ms, 100 * SECOND));
-    it.answers.push(it.renewedAnswer('ghu_new', 'ghr_new'));
     it.setUserStatus(200);
+    const { built, heard } = service(it);
+    await built.api(ID, { method: 'GET', path: '/user/repos' });
+    await built.settled();
+    expect(heard).toEqual([false]);
+    expect(it.tokensRequests()).toHaveLength(0);
+  });
+
+  test('a 401 and the key is refused twice: it is renewed ONCE and GitHub is asked with the new key: a good answer marks nothing', async () => {
+    const it = Object.assign(rig(), { apiStatus: 401 });
+    await it.seed(ending(it.now.ms, 100 * SECOND));
+    it.setUserStatus(401, 'ghu_old');
+    it.setUserStatus(200, 'ghu_new');
+    it.answers.push(it.renewedAnswer('ghu_new', 'ghr_new'));
     const { built, heard } = service(it);
     await built.api(ID, { method: 'GET', path: '/user/repos' });
     await built.settled();
@@ -282,26 +346,58 @@ describe('the service with a key that ends', () => {
     expect(it.tokensRequests()).toHaveLength(1);
   });
 
-  test('a refused renewal key is the end of the sign-in: marked and told once', async () => {
+  test('a refused renewal key is the end of the sign-in: marked and told once; the dead key is not asked with again', async () => {
     const it = Object.assign(rig(), { apiStatus: 401 });
     await it.seed(ending(it.now.ms, 100 * SECOND));
+    it.setUserStatus(401);
     it.answers.push({ status: 200, body: { error: 'bad_refresh_token' }, headers: {} });
+    const { built, heard } = service(it);
+    await built.api(ID, { method: 'GET', path: '/user/repos' });
+    await built.settled();
+    expect(heard).toEqual([true]);
+    await built.api(ID, { method: 'GET', path: '/user/repos' });
+    await built.settled();
+    expect(it.tokensRequests()).toHaveLength(1);
+  });
+
+  test('a renewal answered with an unknown error and a key that ended: the account IS marked (the notice comes)', async () => {
+    const it = Object.assign(rig(), { apiStatus: 401 });
+    await it.seed(ending(it.now.ms, 100 * SECOND));
+    it.setUserStatus(401);
+    it.answers.push({ status: 200, body: { error: 'incorrect_client_credentials' }, headers: {} });
     const { built, heard } = service(it);
     await built.api(ID, { method: 'GET', path: '/user/repos' });
     await built.settled();
     expect(heard).toEqual([true]);
   });
 
+  test('a marked account whose renewal then works loses its mark in the same look', async () => {
+    const it = Object.assign(rig(), { apiStatus: 401 });
+    await it.seed(ending(it.now.ms, 100 * SECOND));
+    it.setUserStatus(401, 'ghu_old');
+    it.setUserStatus(200, 'ghu_new');
+    it.answers.push({ status: 200, body: { error: 'incorrect_client_credentials' }, headers: {} });
+    const { built, heard } = service(it);
+    await built.api(ID, { method: 'GET', path: '/user/repos' });
+    await built.settled();
+    expect(heard).toEqual([true]);
+    it.answers.push(it.renewedAnswer('ghu_new', 'ghr_new'));
+    await built.api(ID, { method: 'GET', path: '/user/repos' });
+    await built.settled();
+    expect(heard).toEqual([true, false]);
+  });
+
   test('a 401 with no answer from the renewal says nothing, and a later 401 tries the same pair again', async () => {
     const it = Object.assign(rig(), { apiStatus: 401 });
     await it.seed(ending(it.now.ms, 100 * SECOND));
+    it.setUserStatus(401, 'ghu_old');
+    it.setUserStatus(200, 'ghu_new');
     it.answers.push(new Error('no answer'));
     const { built, heard } = service(it);
     await built.api(ID, { method: 'GET', path: '/user/repos' });
     await built.settled();
     expect(heard).toEqual([]);
     it.answers.push(it.renewedAnswer('ghu_new', 'ghr_new'));
-    it.setUserStatus(200);
     await built.api(ID, { method: 'GET', path: '/user/repos' });
     await built.settled();
     expect(heard).toEqual([false]);

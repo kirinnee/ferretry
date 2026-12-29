@@ -417,6 +417,8 @@ export class GitAccountsService {
    * was cut ends with `[output cut]` and loses any tail that could be the start of a token.
    */
   async run(id: GitAccountId, spec: GitRunSpec): Promise<GitRunResult> {
+    // The key is made fresh FIRST: a renewal at the start of this very command is not a renewal "meanwhile".
+    await this.#fresh(id).catch(() => undefined);
     const epoch = this.#epochOf(id);
     const result = await this.#run(id, spec);
     if (result.exitCode === 0 || !GH_REFUSED_SIGN_IN.test(result.stderr)) return result;

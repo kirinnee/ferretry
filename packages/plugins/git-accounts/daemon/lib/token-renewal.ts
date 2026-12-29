@@ -116,6 +116,7 @@ export class TokenRenewal {
     }
     const answer = parsed.data;
     const accessToken = answer.access_token;
+    if (accessToken === undefined) return { kind: 'unreachable' };
     const now = this.deps.nowMs();
     const next: Credential = {
       access: accessToken,
