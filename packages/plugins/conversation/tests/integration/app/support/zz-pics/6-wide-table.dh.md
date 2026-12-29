@@ -1,8 +1,3 @@
----
-title: 'A wide table'
-description: A table wider than a phone, as a reply holds one.
----
-
 ## The week in numbers
 
 | Day       | Builds | Passed | Failed | Median seconds | Slowest file                  | Machine | Notes                         |
