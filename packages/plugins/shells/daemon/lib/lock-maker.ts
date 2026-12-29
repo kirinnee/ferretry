@@ -19,7 +19,7 @@ const SHELLS_CONFIG = SHELLS_CONFIG_DEF as ConfigCollectionDef<ShellItem>;
 export interface LockMakerDeps {
   readonly config: Pick<ConfigPort, 'collection' | 'watchState'>;
   readonly clock: Pick<Clock, 'after'>;
-  readonly service: { refreshLock(name: string): Promise<LockRefresh> };
+  readonly service: { refreshLock(name: string): Promise<LockRefresh>; gaveUp(name: string): void };
   readonly log: Pick<Log, 'warn'>;
 }
 
@@ -49,8 +49,12 @@ export function lockMaker({ config, clock, service, log }: LockMakerDeps): LockM
 
   const later = (name: string, reason?: LagReason): void => {
     const done = tries.get(name) ?? 0;
-    // A build that failed costs machine power and a typo never heals: tried at 1, 5 and 15 minutes, then not until the file changes or the next boot.
-    if (reason === 'cannot-build' && done >= RETRY_AFTER.length) return;
+    // A build that failed costs machine power and a typo never heals: tried at 10 s, 30 s, 1, 5 and 15 minutes, then not until the file
+    // changes or the next boot. The service is told, so the page stops saying "being made again" and says what is true.
+    if (reason === 'cannot-build' && done >= RETRY_AFTER.length) {
+      service.gaveUp(name);
+      return;
+    }
     tries.set(name, done + 1);
     const wait = RETRY_AFTER[done] ?? minutes(15);
     // The reason is one word of a closed list of ours, never nix's own text (it can hold a path or an address).

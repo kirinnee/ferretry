@@ -31,6 +31,8 @@ export function shellLine(shell: ShellSummary): string {
  * `undefined` when nothing is being made again.
  */
 export function makingWords(shell: ShellSummary): string | undefined {
+  if (shell.gaveUp === true)
+    return 'The newer version of this shell could not be built, and nothing tries again by itself. The old version is used. Look at the packages in its file; saving the file tries again.';
   switch (shell.making) {
     case undefined:
       return undefined;

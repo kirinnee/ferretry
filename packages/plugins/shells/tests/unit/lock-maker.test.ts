@@ -9,6 +9,7 @@ function rig(answers: Record<string, LockRefresh[]>, names: string[] = Object.ke
   const asked: string[] = [];
   const listeners: ((change: ConfigStateChange) => void)[] = [];
   const warned: unknown[] = [];
+  const gaveUp: string[] = [];
   let stopped = 0;
   let running = 0;
   let overlapped = false;
@@ -32,6 +33,7 @@ function rig(answers: Record<string, LockRefresh[]>, names: string[] = Object.ke
       },
     },
     service: {
+      gaveUp: name => void gaveUp.push(name),
       refreshLock: async name => {
         running += 1;
         if (running > 1) overlapped = true;
@@ -46,7 +48,17 @@ function rig(answers: Record<string, LockRefresh[]>, names: string[] = Object.ke
     log: { warn: (...args: unknown[]) => void warned.push(args) },
   });
   const live = () => timers.filter(timer => !timer.cancelled);
-  return { maker, timers, live, asked, listeners, warned, stopped: () => stopped, overlapped: () => overlapped };
+  return {
+    maker,
+    timers,
+    live,
+    asked,
+    listeners,
+    warned,
+    gaveUp,
+    stopped: () => stopped,
+    overlapped: () => overlapped,
+  };
 }
 const MIN = 60_000;
 const healing: LockRefresh = { kind: 'behind', reason: 'failed', heals: true };
@@ -97,9 +109,11 @@ describe('the lock-maker', () => {
     expect(seen).toEqual([10_000, 30_000, MIN, 5 * MIN, 15 * MIN]);
     expect(r.live().filter(timer => timer.ms !== 15_000)).toEqual([]); // the sixth failure is the last try
     expect(r.asked).toHaveLength(6);
+    expect(r.gaveUp).toEqual(['web']); // the service is told ONCE that nothing will try again by itself
     r.listeners[0]?.({ name: 'web', state: 'valid', etag: 'y' } as ConfigStateChange); // the file changed: tried again, with the count reset
     await Bun.sleep(10);
     expect(r.asked).toHaveLength(7);
+    expect(r.gaveUp).toEqual(['web']); // the changed file made nothing new to say
     expect(
       r
         .live()

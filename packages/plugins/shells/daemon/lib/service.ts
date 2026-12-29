@@ -116,6 +116,8 @@ export interface ShellsService {
    * began. Never throws for a nix failure: that is a `behind` with a reason.
    */
   refreshLock(name: ShellName): Promise<LockRefresh>;
+  /** The lock-maker will not try this shell again by itself (its newer version cannot be built): the page says so. */
+  gaveUp(name: ShellName): void;
   /** What a launch on this runtime gets: its shell, or why it has none. Never throws. */
   launchParts(runtime: string | undefined): Promise<readonly LaunchPart[]>;
 }
@@ -135,6 +137,8 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
   const failed = new Map<string, NarHash>();
   /** Why the newer lock of a shell is not there yet: told in a start's text while the lock is behind. Memory only. */
   const lagging = new Map<string, LagReason>();
+  /** Shells the lock-maker stopped trying for: a build that cannot work. Cleared by the next look (a changed file starts one). */
+  const givenUp = new Set<string>();
 
   /** Whether the shell's PATH holds a program of the client's name that is not the one the daemon finds itself. A doubt (an error) is no. */
   const bringsOwnClient = async (shellPath: string | undefined): Promise<boolean> => {
@@ -198,7 +202,10 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
       floating: item.floating,
       build,
       usedBy: [],
-      ...(lag === undefined || !healsByItself(lag) ? {} : { making: lag as 'not-made' | 'failed' | 'cannot-build' }),
+      ...(lag === undefined || !healsByItself(lag) || givenUp.has(name)
+        ? {}
+        : { making: lag as 'not-made' | 'failed' | 'cannot-build' }),
+      ...(lag === 'cannot-build' && givenUp.has(name) ? { gaveUp: true as const } : {}),
       ...(item.description === undefined ? {} : { description: item.description }),
       ...(lock === undefined ? {} : { narHash: narHashOf(lock) }),
     };
@@ -430,7 +437,14 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
       return done(name);
     },
 
+    gaveUp(name) {
+      if (lagging.get(name) !== 'cannot-build' || givenUp.has(name)) return;
+      givenUp.add(name);
+      events.publish(ShellsChanged, { name });
+    },
+
     async refreshLock(name) {
+      givenUp.delete(name);
       const item = items().get(name);
       if (item === undefined) {
         lagging.delete(name);
@@ -442,6 +456,8 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
         return { kind: 'current' };
       }
       const behind = (reason: LagReason, heals: boolean): LockRefresh => {
+        // A reason that comes or changes tells the page (only a made lock did before): it reads the shell again.
+        if (lagging.get(name) !== reason) events.publish(ShellsChanged, { name });
         lagging.set(name, reason);
         return { kind: 'behind', reason, heals };
       };

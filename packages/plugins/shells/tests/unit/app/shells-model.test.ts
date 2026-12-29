@@ -45,6 +45,9 @@ describe('the Shells tab model', () => {
     expect(makingWords({ ...base, making: 'cannot-build' })).toBe(
       'The newer version of this shell could not be built yet. It is being made again.',
     );
+    expect(makingWords({ ...base, gaveUp: true })).toBe(
+      'The newer version of this shell could not be built, and nothing tries again by itself. The old version is used. Look at the packages in its file; saving the file tries again.',
+    );
     expect(makingWords({ ...base, making: 'not-made' })).toBe('The newer version of this shell is being made again.');
   });
 });

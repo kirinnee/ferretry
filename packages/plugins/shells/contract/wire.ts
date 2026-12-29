@@ -86,6 +86,11 @@ export const ShellSummarySchema = z.strictObject({
    * own words): the page says so, and the lock-maker tries again by itself.
    */
   making: z.enum(['not-made', 'failed', 'cannot-build']).optional(),
+  /**
+   * Present once the lock-maker has given up on a newer version that cannot be built (a package name with a typo never heals): the
+   * shell keeps starting on its old lock, and the page says to look at the packages in the file. Gone when the file changes.
+   */
+  gaveUp: z.literal(true).optional(),
 });
 export type ShellSummary = z.infer<typeof ShellSummarySchema>;
 
