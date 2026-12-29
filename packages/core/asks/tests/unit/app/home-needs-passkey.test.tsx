@@ -22,7 +22,6 @@ const card: RequestCard = {
   key: '1',
   ask: 'A1',
   pending: true,
-  rank: 1,
   raisedAt: '2026-12-28T10:01:00.000Z',
   title: 'Type the code',
   render: () => null,

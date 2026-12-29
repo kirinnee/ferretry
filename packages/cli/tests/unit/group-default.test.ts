@@ -181,6 +181,7 @@ const DECLARED: Readonly<Record<string, string>> = {
   device: 'device ls',
   account: 'account ls',
   'account site': 'account site ls',
+  'account ways': 'account ways ls',
   'account site recipe': 'account site recipe show',
   'account factor': 'account factor ls',
   config: 'config check',
@@ -213,6 +214,7 @@ describe('the real registry', () => {
   it('V-0189 a bare `fy config` checks the configuration files, as v4 did', () => bare('config', 'config check'));
   it('V-0252 a bare `fy device` lists the paired devices, as v4 did', () => bare('device', 'device ls'));
   it('V-0002 a bare `fy account` lists the accounts', () => bare('account', 'account ls'));
+  it('a bare `fy account ways` lists the kept steps of sites', () => bare('account ways', 'account ways ls'));
   it('V-0019 a bare `fy account site` lists the sign-ins', () => bare('account site', 'account site ls'));
   it('V-0023 a bare `fy account site recipe` shows a sign-in’s recipe', () =>
     bare('account site recipe', 'account site recipe show'));

@@ -4,6 +4,8 @@ import type {
   AccountList,
   AccountLookAlike,
   AccountHintList,
+  SignInWaysView,
+  ForgottenSignInWay,
   GeneratedPassword,
   PasswordChangeResult,
   RaisePasswordChangeRequest,
@@ -48,6 +50,10 @@ export interface IAccountGateway {
   lookAlike(): Promise<AccountLookAlike>;
   /** What a ferret may know about signing in to a site, one entry per sign-in. */
   hint(site: string): Promise<AccountHintList>;
+  /** The steps kept for each site, the one that worked last first. */
+  signInWays(): Promise<SignInWaysView>;
+  /** Forgets the steps of ONE exact address; nothing else. */
+  forgetSignInWay(start: string): Promise<ForgottenSignInWay>;
   addSignIn(account: string, body: AddSignInRequest): Promise<SignInSummary>;
   putSignIn(signIn: string, body: PutSignInRequest): Promise<SignInSummary>;
   removeSignIn(signIn: string): Promise<RemovedSignIn>;

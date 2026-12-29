@@ -4,7 +4,7 @@
  * or a retry that closes before it opens) waits for the next stream and is said there, instead of ending with the stream. The
  * reading and the live lines say through one stream view, so a stop both make together is one hush.
  */
-import { type RefObject, useCallback, useEffect, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import type { ReplyState } from '../../contract/index.ts';
 import type { PausableReplyPlayer } from '../lib/stream/pausable-player.ts';
 import type { VoiceStreamHandle } from '../lib/stream/voice-stream.ts';
@@ -37,12 +37,14 @@ export function useSessionSpeaker(input: SessionSpeakerInput) {
   const { handle, player, sessionVoice, phoneVoice, replyState, waiting, reader, voices, setMachineVoice, barge } =
     input;
   const [stream] = useState(() => shareStream(() => handle.current ?? undefined));
-  // A device that cannot decode the machine's sound hears none of it: every line goes to its own voice instead (B5-7).
-  const wholeVoice = useCallback(
-    (): 'machine' | 'device' =>
-      sessionVoice.reading({ phone: phoneVoice.current, decoderFailed: player?.failed?.() === true }),
-    [sessionVoice, phoneVoice, player],
-  );
+  /** The machine's sound was heard in this call: a device that can no longer play it says nothing, it never takes over in the middle. */
+  const heard = useRef(false);
+  // A device that cannot decode the machine's sound (or has no sound output) hears none of it: every line goes to its own voice instead (B5-7).
+  const wholeVoice = useCallback((): 'machine' | 'device' => {
+    if ((player?.position()?.samples ?? 0) > 0) heard.current = true;
+    const decoderFailed = player === undefined || (player.failed?.() === true && !heard.current);
+    return sessionVoice.reading({ phone: phoneVoice.current, decoderFailed });
+  }, [sessionVoice, phoneVoice, player]);
   // The machine's voice is the one for this call unless the call decided for the phone's (`session-voice.ts`): a machine voice that is
   // BROKEN is still asked for every line (it fails, the words stay in the chat, the next message tries it again), never given up on.
   const machineReply = useCallback((): ReplyState | undefined => {
@@ -53,13 +55,15 @@ export function useSessionSpeaker(input: SessionSpeakerInput) {
     player === undefined
       ? undefined
       : createMachineSpeaker({
-          stream,
+          // Nothing is handed to the machine before the call has decided whose voice reads: the reading waits, as it does for a lost stream.
+          stream: () => (wholeVoice() === 'device' || sessionVoice.decided() ? stream() : undefined),
           replyState: machineReply,
           player,
           // Only a call decided for the phone's voice lets the reading fall to it; a broken machine voice speaks nothing.
           deviceMayRead: () => wholeVoice() === 'device',
           onWaiting: waiting.reading,
           onActive: active => {
+            if (active) sessionVoice.lineWaits();
             if (active) barge.current?.replyStarted();
             voices.current.reading = active;
             setMachineVoice(voices.current.reading || voices.current.lines);
@@ -67,9 +71,10 @@ export function useSessionSpeaker(input: SessionSpeakerInput) {
         }),
   );
   useEffect(() => {
-    if (speaker === undefined) return undefined;
-    reader.attach(speaker);
+    // Without a player this device reads the call, and the reader must know that too: only a voice that keeps the text here, and the page says so.
+    if (speaker === undefined) wholeVoice();
+    reader.attach(speaker ?? null, () => !phoneVoice.current);
     return () => reader.attach(null);
-  }, [reader, speaker]);
+  }, [reader, speaker, phoneVoice, wholeVoice]);
   return { stream, wholeVoice, machineReply, speaker };
 }

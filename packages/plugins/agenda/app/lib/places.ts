@@ -62,7 +62,7 @@ export const CLOSED_QUERY: AskQuery = { state: ['answered', 'dismissed'], sort: 
 export const REQUESTS_QUERY: AskQuery = {
   state: ['open'],
   requests: 'only',
-  sort: '-urgency',
+  sort: 'at',
   limit: AGENDA_FIRST_PAGE,
 };
 
@@ -70,11 +70,11 @@ export const REQUESTS_QUERY: AskQuery = {
 const openRequests = (rows: readonly AskRow[], waiting: AskRow['waiting']): readonly AskRow[] =>
   rows.filter(row => row.state === 'open' && row.request !== undefined && row.waiting === waiting);
 
-/** The Requests that wait on the owner, each once, most urgent first and, among equals, the one waiting longest (closest to its expiry) first. */
+/** The Requests that wait on the owner, each once, as one queue: the one waiting longest first, a new one at the end. */
 export const requestsOf = (rows: readonly AskRow[]): readonly AskRow[] =>
   openRequests(rows, 'owner')
     .map((row, index) => ({ row, index }))
-    .sort((a, b) => b.row.urgency - a.row.urgency || Date.parse(a.row.at) - Date.parse(b.row.at) || a.index - b.index)
+    .sort((a, b) => Date.parse(a.row.at) - Date.parse(b.row.at) || a.index - b.index)
     .map(({ row }) => row);
 
 /** The Requests the owner put off, the one coming back first: they wait on nobody now, but stand where he can take them back. */

@@ -120,16 +120,26 @@ export function subagentsOf(rows: readonly Row[]): { readonly ids: ReadonlySet<s
   return { ids, unreadable };
 }
 
-/** The last of `task_started` / `task_complete` / `turn_aborted` in a rollout: started, ended, or `undefined` when it has none. */
-export function lastTurnWord(rows: readonly Row[]): 'started' | 'ended' | undefined {
+/** What a rollout says of its newest turn: it began and nothing more, it ran to its end, or it was cut off. */
+export type LastTurn = 'started' | 'completed' | 'aborted';
+
+/** The last of `task_started` / `task_complete` / `turn_aborted` in these rows, or `undefined` when they hold none. */
+export function lastTurnOf(rows: readonly Row[]): LastTurn | undefined {
   for (let at = rows.length - 1; at >= 0; at -= 1) {
     const row = rows[at];
     if (row?.type !== 'event_msg') continue;
     const type = row.payload.type;
     if (type === 'task_started') return 'started';
-    if (type === 'task_complete' || type === 'turn_aborted') return 'ended';
+    if (type === 'task_complete') return 'completed';
+    if (type === 'turn_aborted') return 'aborted';
   }
   return undefined;
+}
+
+/** Whether the newest turn of a rollout still runs: started, ended (either way), or `undefined` when it has none. */
+export function lastTurnWord(rows: readonly Row[]): 'started' | 'ended' | undefined {
+  const last = lastTurnOf(rows);
+  return last === undefined || last === 'started' ? last : 'ended';
 }
 
 const worst = (a: BackgroundFact, b: BackgroundFact): BackgroundFact =>

@@ -30,6 +30,7 @@ import { DockWorkPlace } from '../../../../app/chat/dock-work-place.tsx';
 import { LiveActivityLine } from '../../../../app/transcript/live-activity.tsx';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { TranscriptUnboundNotice } from '../../../../app/chat/transcript-unbound-notice.tsx';
+import { NotSentNotice } from '../../../../app/chat/not-sent-notice.tsx';
 import { LazyNoticeHost } from '../../../../app/lazy-notice-host.tsx';
 import { Composer } from '../../../../app/composer/composer.tsx';
 import { referencesOf } from '../../../../app/composer/seam.ts';
@@ -1204,6 +1205,17 @@ describe('the issue line', () => {
     expect(said(draw({ session: stopped }))).toEqual([]);
     const movedTo = { daemonId: 'beta', ferretId: 'f2', machine: 'Beta' };
     expect(said(draw({ session: { ...session, movedTo } }))).toEqual([]);
+  });
+
+  test('looks for a first message that was not sent on the ferret’s own page only, not under an item, nor once it is deleted or moved', () => {
+    const stopped = ferretView('shared', { state: { status: 'stopped' } });
+    const notices = (page: ReturnType<typeof render>) => page.root.findAllByType(NotSentNotice);
+    const [own] = notices(draw({ session: { ...stopped, helper: true } }));
+    expect(own?.props).toMatchObject({ ferret: 'shared', helper: true, canControl: true });
+    const movedTo = { daemonId: 'beta', ferretId: 'f2', machine: 'Beta' };
+    expect(notices(draw({ session: { ...stopped, movedTo } }))).toEqual([]);
+    expect(notices(draw({ session: stopped, deleted: true }))).toEqual([]);
+    expect(notices(draw({ session: stopped, ask: { id: 'A6' } }))).toEqual([]);
   });
 
   test('leaves the composer on, with no such note, for a ferret that was read', () => {

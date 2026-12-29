@@ -13,6 +13,7 @@
  * The press is tied to what the owner saw: it carries the digest of the facts the card was drawn from, so a store that
  * changed since (a name that gained a value) redraws the card, empty, and writes nothing.
  */
+import { RequestButtons } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { type InputRequest, type SecretRow, type SecretRowResult, padInputValue } from '../../../contract/index.ts';
@@ -215,12 +216,15 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
     }
   };
 
+  const formId = useId();
   const who = agentName ?? 'The ferret';
   return (
     <form
       aria-label="Secrets for a ferret"
+      id={formId}
       className="flex min-w-0 flex-col gap-3"
       data-input-secret-set=""
+      data-takes-value=""
       ref={formRef}
       onSubmit={event => void send(event)}
     >
@@ -270,44 +274,58 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
           ),
         )}
       </ul>
-      {line === null ? null : (
-        <p className="m-0 text-ui text-err" data-input-failure="" role="alert">
-          {line}
-        </p>
-      )}
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button
-          className="min-h-[44px]"
-          data-input-cancel=""
-          disabled={sending}
-          onClick={() => void cancel()}
-          type="button"
-        >
-          Dismiss
-        </Button>
-        {wouldStayEmpty > 0 && (!nothingToDo || refusedRows.length > 0) ? (
-          <Button
-            className="min-h-[44px]"
-            data-input-finish=""
-            disabled={off}
-            onClick={event => void send(event as unknown as FormEvent, true)}
-            type="button"
-          >
-            {finishWords}
-          </Button>
-        ) : null}
-        <Button
-          busy={sending}
-          busyLabel="Saving…"
-          className="min-h-[44px] justify-center"
-          data-input-send=""
-          disabled={off || !typedAny}
-          type="submit"
-          variant="primary"
-        >
-          {typedAny ? `Save ${typedCount}` : 'Save'}
-        </Button>
-      </div>
+      {/* Save takes only what was typed into a box that stands here, so it does not wait for the end of a long card: a person may save the first of
+          twelve and go for the next. Finish ends the card without the rest, so it waits until all of it was in sight. */}
+      <RequestButtons
+        says={
+          line === null ? null : (
+            <p className="m-0 text-ui text-err" data-input-failure="" role="alert">
+              {line}
+            </p>
+          )
+        }
+      >
+        {look => (
+          <div className="flex flex-wrap items-center justify-end gap-2" data-input-actions="">
+            <Button
+              className="min-h-[44px]"
+              data-input-cancel=""
+              data-request-at-once=""
+              disabled={sending}
+              onClick={() => void cancel()}
+              type="button"
+            >
+              Dismiss
+            </Button>
+            {wouldStayEmpty > 0 && (!nothingToDo || refusedRows.length > 0)
+              ? (look ?? (
+                  <Button
+                    className="min-h-[44px]"
+                    data-input-finish=""
+                    disabled={off}
+                    onClick={event => void send(event as unknown as FormEvent, true)}
+                    type="button"
+                  >
+                    {finishWords}
+                  </Button>
+                ))
+              : null}
+            <Button
+              busy={sending}
+              busyLabel="Saving…"
+              className="min-h-[44px] justify-center"
+              data-input-send=""
+              data-request-at-once=""
+              disabled={off || !typedAny}
+              form={formId}
+              type="submit"
+              variant="primary"
+            >
+              {typedAny ? `Save ${typedCount}` : 'Save'}
+            </Button>
+          </div>
+        )}
+      </RequestButtons>
     </form>
   );
 }

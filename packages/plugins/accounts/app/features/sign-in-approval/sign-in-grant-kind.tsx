@@ -8,7 +8,6 @@
  * - EVERY CARD OPENS WITH ONE LINE saying which ferret wants which account, on which site and profile (the shared header).
  * - THE YES sends the ask, the revision and the sign-ins this card SHOWED. A card that moved answers `changed`, and the
  *   card is read again rather than granted on.
- * - A grant waits on a ferret that is blocked, so it comes after a code (rank 0) and before a suggestion (rank 1).
  *
  * The client is the shell's BACKGROUND client for this machine: it never raises a passkey prompt by itself. At strength
  * `passkey` the card asks the shell's one prompt right after the yes, before anything is sent.
@@ -26,9 +25,6 @@ import { ANSWERED_STAYS_MS } from './answer-taken.tsx';
 import { SignInGrantCardView } from './sign-in-grant-card.tsx';
 
 type KindClient = AccountsClient & Partial<Pick<PluginClient, 'subscribe'>>;
-
-/** A grant can wait while the owner finishes something else, but a ferret is held up by it: after a code, before a suggestion. */
-const GRANT_RANK = 0.5;
 
 /** The kind over one machine's client; `askPasskey` is the shell's prompt for the grant act, absent where nothing can ask. */
 export function signInGrantKind(client: KindClient, askPasskey?: () => Promise<boolean>): RequestKind {
@@ -51,7 +47,6 @@ export function signInGrantKind(client: KindClient, askPasskey?: () => Promise<b
           // Another revision is another thing to say yes to: its buttons wait again.
           version: String(card.revision),
           pending: true,
-          rank: GRANT_RANK,
           raisedAt: card.raisedAt,
           title: GRANT_REQUEST_TITLE,
           leaveAfterMs: ANSWERED_STAYS_MS,

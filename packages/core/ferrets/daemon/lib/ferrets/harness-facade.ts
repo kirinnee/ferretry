@@ -41,6 +41,7 @@ import { paneIdentityKey } from '../moves/pane-identity.ts';
 import type { FerretsPorts } from './service.ts';
 import type { FormKeyGuard } from './form-key-only.ts';
 import { formKeyOnly } from './form-key-only.ts';
+import type { StopFirst } from './stop-first.ts';
 
 /** The optional Auto check is a fact of the installed harness member, never a list of harness names. */
 export function harnessFacts(harness: Harness | undefined): Harness['facts'] | undefined {
@@ -62,6 +63,7 @@ export interface HarnessFacadeDeps {
   readonly requireMayTouch: (caller: FerretId | undefined, target: FerretId) => void;
   readonly ports: Pick<FerretsPorts, 'ready' | 'runner' | 'harness' | 'session' | 'delivered' | 'after'>;
   readonly keyGuard?: FormKeyGuard;
+  readonly stopFirst: Pick<StopFirst, 'stopping' | 'deliver'>;
 }
 
 /**
@@ -181,7 +183,7 @@ function transcriptMembers(
  * What a ferret's `harness` door would need for a READ, and nothing it writes through. `archivedRecord` answers an archived
  * ferret's record from its documents on disk (`undefined`: not archived, purged, or unreadable).
  */
-export interface ReadingDeps extends HarnessFacadeDeps {
+export interface ReadingDeps extends Omit<HarnessFacadeDeps, 'stopFirst'> {
   readonly registry: Pick<FerretRegistry, 'get' | 'lineage'>;
   readonly archivedRecord: (ferret: FerretId) => Promise<FerretRecord | undefined>;
 }
@@ -217,7 +219,7 @@ export async function openReading(
  * its helpers (the same rule as stop and resume): a refusal is a 403, and an unknown ferret answers `undefined`.
  */
 export async function openHarness(
-  { registry, ports, keyGuard, requireMayTouch }: HarnessFacadeDeps,
+  { registry, ports, keyGuard, requireMayTouch, stopFirst }: HarnessFacadeDeps,
   ferret: FerretId,
   caller?: FerretId,
 ): Promise<FerretHarness | undefined> {
@@ -343,7 +345,7 @@ export async function openHarness(
       if (look?.permission === true) return err({ refused: 'not_ready', why: 'dialog' });
       // The runner guards each write with kernel.act on this pane itself; a hold it meets types nothing.
       const delivered = await written(
-        async () => await found.value.runner.deliver(found.value.handle, delivery, ferret),
+        async () => await stopFirst.deliver(found.value.runner, found.value.handle, delivery, ferret),
       );
       if (delivered.ok) ports.delivered?.(ferret, delivery.text);
       return delivered;
@@ -356,6 +358,7 @@ export async function openHarness(
       const found = pane();
       if (!found.ok) return found;
       const { handle, runner } = found.value;
+      if (stopFirst.stopping(ferret)) return err({ refused: 'not_ready', why: 'exited' });
       if (injects(text)) {
         // Handed to the harness's own protocol: the text as given goes, nothing is typed, and where it landed is for
         // the transcript to say (`left`). Cut off after it may have been accepted: unconfirmed, never sent again.
@@ -370,7 +373,7 @@ export async function openHarness(
         // working one goes to its own queue below.
         const look = await runner.look?.(handle, ferret).catch(() => undefined);
         if (!midTurn(look)) {
-          const delivered = await written(async () => await runner.deliver(handle, { text }, ferret));
+          const delivered = await written(async () => await stopFirst.deliver(runner, handle, { text }, ferret));
           if (!delivered.ok) return delivered;
           ports.delivered?.(ferret, text);
           return ok('left');
@@ -390,10 +393,17 @@ export async function openHarness(
         typed = queuedMessageInstruction(file);
       }
       // As `deliver`: the runner acts on this pane for each write it makes, so it is NOT wrapped in a second act here.
-      // A harness that names a send-now chord is sent to with it, once, in place of Enter; one that names none gets no options.
-      const sendNow = chord();
+      // A harness that names a send-now chord is sent to with it, once, in place of Enter. A runner is told which send it is given.
+      // A message from one who may not cut the ferret (`plain`) goes with Enter, to the harness's own queue.
+      const sendNow = options?.plain === true ? undefined : chord();
+      const sendId = options?.sendId;
       const queued = await written(async () =>
-        sendNow === undefined ? await queue(handle, typed, ferret) : await queue(handle, typed, ferret, { sendNow }),
+        sendNow === undefined && sendId === undefined
+          ? await queue(handle, typed, ferret)
+          : await queue(handle, typed, ferret, {
+              ...(sendNow === undefined ? {} : { sendNow }),
+              ...(sendId === undefined ? {} : { sendId }),
+            }),
       );
       if (queued.ok) ports.delivered?.(ferret, text);
       return queued;
@@ -449,6 +459,9 @@ export async function openHarness(
       // A pane that cannot be read REJECTS (it is not "not held"): the caller decides what an unread pane allows.
       return ok(await heldAt(handle, text, ferret));
     },
+    // No pane is looked for: it is asked when the agent has ended.
+    neverSent: async (sendId: string): Promise<boolean> =>
+      (await ports.runner(ferret)?.neverSent?.(ferret, sendId)) === true,
     clearComposer: async (text: string): Promise<Result<RunnerComposerCleared, HarnessDeliveryFailure>> => {
       const found = pane();
       if (!found.ok) return found;
@@ -538,7 +551,7 @@ export async function openHarness(
         ? {}
         : {
             keyOnly: (key: FormKey, only: FormKeyOnly) =>
-              formKeyOnly({ registry, ports, requireMayTouch }, keyGuard, ferret, key, only, written),
+              formKeyOnly({ registry, ports }, keyGuard, ferret, key, only, written),
           }),
       capture: async (): Promise<Result<RunnerFormCapture, HarnessRefusal>> => {
         const found = pane();

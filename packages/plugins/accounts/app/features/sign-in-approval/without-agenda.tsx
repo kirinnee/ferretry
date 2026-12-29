@@ -8,7 +8,7 @@
  */
 import { DaemonCallError, type RequestCard } from '@ferretry/app';
 import type { DeviceCode, PhoneApproval } from '../../../contract/routes/index.ts';
-import { deviceCodeTitle, phoneFacts, REQUEST_TITLE, requestRank } from '../../lib/sign-in-request.ts';
+import { deviceCodeTitle, phoneFacts, REQUEST_TITLE } from '../../lib/sign-in-request.ts';
 import type { AccountsClient } from '../../shell.tsx';
 import { listDeviceCodes, listPhoneApprovals } from '../accounts/accounts-api.ts';
 import { ANSWERED_STAYS_MS } from './answer-taken.tsx';
@@ -26,7 +26,7 @@ const phoneCard = (client: AccountsClient, approval: PhoneApproval): RequestCard
   from: approval.sessionId,
   pending: true,
   raisedAsNotice: true,
-  rank: requestRank('phone-approval'),
+  runsOutAt: approval.expiresAt,
   raisedAt: approval.raisedAt,
   title: REQUEST_TITLE['phone-approval'],
   leaveAfterMs: ANSWERED_STAYS_MS,
@@ -44,7 +44,7 @@ const codeCard = (client: AccountsClient, request: DeviceCode): RequestCard => (
   from: request.ferret,
   pending: true,
   raisedAsNotice: true,
-  rank: requestRank('device-code'),
+  runsOutAt: request.expiresAt,
   raisedAt: request.raisedAt,
   title: deviceCodeTitle(request),
   render: () => (

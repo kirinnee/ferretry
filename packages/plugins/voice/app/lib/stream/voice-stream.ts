@@ -8,6 +8,7 @@
  */
 import {
   type ReplyState,
+  type ReplyWhy,
   type SampleCut,
   type SpeakerAnswer,
   type SpeakerLevel,
@@ -104,7 +105,7 @@ export interface LineWordsEvent {
 
 export interface VoiceStreamEvents {
   /** Where the machine's reply voice is, whenever it changes. Only a stream that asked for it. */
-  readonly onReply?: (state: ReplyState) => void;
+  readonly onReply?: (state: ReplyState, why: ReplyWhy | undefined) => void;
   /** One line's progress. Only a stream that asked for the reply voice. */
   readonly onSpeech?: (line: SpeechLineEvent) => void;
   /** The stream is ending: what had really been heard, told before the owners of its lines learn it is over. Only a stream that asked for the reply voice. */
@@ -137,6 +138,8 @@ export interface VoiceStreamOptions {
   readonly muted?: boolean;
   /** Where the machine's sound is played. Required for a stream that asked for the reply voice. */
   readonly player?: ReplyPlayer;
+  /** Whether the machine's sound may be heard, asked as it arrives: never in a call this device reads, or two voices would speak in it. Absent: yes. */
+  readonly plays?: () => boolean;
   /** Milliseconds, monotonic. A suite supplies its own. */
   readonly now?: () => number;
   /**
@@ -286,7 +289,7 @@ export function openVoiceStream(
   options: VoiceStreamOptions = {},
 ): VoiceStreamHandle {
   if (client.socket === undefined) throw new Error('this browser has no way to open a voice stream');
-  const wantsReply = start.reply === 'machine';
+  const wantsReply = start.reply !== undefined;
   if (wantsReply && options.player === undefined)
     throw new Error('a stream that asks for the reply voice needs a player');
   const now = options.now ?? (() => performance.now());
@@ -311,6 +314,7 @@ export function openVoiceStream(
   const startedLevel: SpeakerLevel = 'speakerLevel' in start ? (start.speakerLevel ?? 'normal') : 'normal';
   let held: { readonly id: number; readonly text: string }[] = [];
   let replyState: ReplyState | undefined;
+  let replyWhy: ReplyWhy | undefined;
   const words = new WordsAssembler();
   let echo: string | undefined;
   /**
@@ -372,7 +376,7 @@ export function openVoiceStream(
 
   const hear = (audio: Omit<NonNullable<StreamSnapshot['audio']>, 'next'>, packets: readonly Uint8Array[]): void => {
     if (audio.id < hushedBelow || droppedIds.has(audio.id)) return;
-    if (packets.length > 0) {
+    if (packets.length > 0 && options.plays?.() !== false) {
       options.player?.play(packets, audio.samples, audio.id);
       handed.set(audio.id, (handed.get(audio.id) ?? 0) + audio.samples);
       if (!began.has(audio.id)) {
@@ -483,9 +487,10 @@ export function openVoiceStream(
           const decoded = decodeDownlinkUnit(linkClass, unit);
           const snapshot = decoded.snapshot;
           echo = snapshot.nonce;
-          if (snapshot.reply !== undefined && snapshot.reply !== replyState) {
+          if (snapshot.reply !== undefined && (snapshot.reply !== replyState || snapshot.replyWhy !== replyWhy)) {
             replyState = snapshot.reply;
-            events.onReply?.(snapshot.reply);
+            replyWhy = snapshot.replyWhy;
+            events.onReply?.(snapshot.reply, snapshot.replyWhy);
           }
           if (snapshot.audio !== undefined) hearUnit(snapshot.audio, decoded.packets);
           const caption = snapshot.line;

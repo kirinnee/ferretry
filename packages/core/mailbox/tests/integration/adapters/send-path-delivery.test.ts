@@ -297,6 +297,17 @@ describe('SendPathQueueTransport', () => {
     should(await subject.fate(ID, 'q-9')).be.undefined();
   });
 
+  it('should say of a message whether nothing was ever typed for it', async () => {
+    const { subject } = transport(sent(), [
+      { sendId: 'q-1', fate: 'accepted', untyped: true } as LedgerRecord,
+      { sendId: 'q-2', fate: 'accepted' } as LedgerRecord,
+    ]);
+
+    should(await subject.neverTyped(ID, 'q-1')).be.true();
+    should(await subject.neverTyped(ID, 'q-2')).be.false();
+    should(await subject.neverTyped(ID, 'q-9')).be.false();
+  });
+
   it('should ask the send path to finish a draft of the session’s own, and pass on what it says (B144)', async () => {
     const { subject } = transport(sent());
 

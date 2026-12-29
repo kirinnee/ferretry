@@ -195,3 +195,17 @@ describe('the hypermedia stylesheets read the app only through the renderer cont
     expect(copied.filter(name => !contract.has(name))).toEqual([]);
   });
 });
+
+describe('the "swipe the table" line stays under its table (the browser proof is `tests/realworld/table-hint-in-flow.realworld.test.ts`)', () => {
+  // Durian draws the line out of the flow and moves it by a transform its script sets only when the table scrolls or changes size, so a
+  // line whose place moved otherwise lay over the next heading or list. The theme puts it in the flow and turns the transform off, in the
+  // chat and in the file viewer. When Durian places the line itself, this rule and this row go.
+  const rule = /:is\(\.fy-hm, \.fy-dh12\) \.dh-doc \.table-more\s*\{([^}]*)\}/u.exec(theme)?.[1] ?? '';
+  it('has one rule for the chat and the file viewer', () => {
+    expect(rule.length).toBeGreaterThan(10);
+  });
+  it('puts the line in the flow and takes its transform off for good', () => {
+    expect(rule).toMatch(/position:\s*static/u);
+    expect(rule).toMatch(/transform:\s*none\s*!important/u);
+  });
+});

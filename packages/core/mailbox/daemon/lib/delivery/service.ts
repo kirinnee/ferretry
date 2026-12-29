@@ -106,6 +106,8 @@ interface SendPart {
   readonly text: string;
   readonly replyExpected: boolean;
   readonly label?: PeerMessageLabel | undefined;
+  /** This message asked for `--now`: the stop key of a joined delivery is judged by who ASKED (`cutRights`). */
+  readonly interrupt?: true | undefined;
 }
 
 export interface SendMessageRequest {

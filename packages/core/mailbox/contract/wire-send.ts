@@ -172,6 +172,8 @@ export const SendResultSchema = z.strictObject({
   waitBehind: z.string().min(1).optional(),
   label: MessageLabelSchema.optional(),
   heldUntil: InstantSchema.optional(),
+  /** `--now` was asked but the receiver's turn was NOT cut, and why (the sender is not the receiver's lead): the message went the ordinary urgent way. */
+  notCut: z.string().min(1).optional(),
   /** How the message travelled, when that changes what the sender is told: `channel` (handed to the ferret's Ferretry channel, nothing typed). */
   path: SendPathSchema.optional(),
 });

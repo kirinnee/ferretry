@@ -153,9 +153,12 @@ describe('a person decides', () => {
     expect(await w.text()).toBe(ALL_OFF);
     expect(w.judged).toEqual(['discard']);
     expect(w.told[0]?.text).toContain('said no to your ask: Board stays off');
-    expect(w.told[0]?.text).toContain('2026-12-30 18:00 UTC');
+    expect(w.told[0]?.text).toContain('do not ask again in the next 24 hours.');
     const again = await refusal(() => w.wish(['board'], 'on', HERON));
-    expect([again.code, again.message]).toEqual(['refused_lately', expect.stringContaining('2026-12-30 18:00 UTC')]);
+    expect([again.code, again.message]).toEqual([
+      'refused_lately',
+      expect.stringContaining('may ask again in the next 24 hours.'),
+    ]);
     expect(await w.wish(['packs'], 'on', HERON)).toContain('Asked the owner');
     await w.later(REFUSED_FOR_MS + 1);
     expect(await w.wish(['board'], 'on', WREN)).toContain('Asked the owner');
