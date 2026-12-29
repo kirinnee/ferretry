@@ -26,8 +26,8 @@ export class SessionStop {
   /** What the last stop of a session could not end. */
   readonly #left = new Map<string, readonly DoomedProcess[]>();
   readonly #spared = new Map<string, number>();
-  /** The agents that have no pane (held over a pipe), by number and start. */
-  readonly #agents = new Map<string, DoomedProcess>();
+  /** The agents that have no pane (held over a pipe), by number and start, each with the group it was started in. */
+  readonly #agents = new Map<string, { readonly process: DoomedProcess; readonly scope: string | undefined }>();
   constructor(
     private readonly options: TmuxRunnerOptions,
     private readonly readFacts: (handle: RunnerHandle) => Promise<PaneFacts | undefined>,
@@ -60,8 +60,13 @@ export class SessionStop {
     this.#agents.delete(session);
     try {
       const start = await this.options.processes?.startOf(pid);
-      if (start !== undefined) this.#agents.set(session, { pid, start });
-      if (command !== undefined) await this.recordScope(ferret, agentScopeInCommand(command));
+      const know = (scope: string | undefined): void => {
+        if (start !== undefined) this.#agents.set(session, { process: { pid, start }, scope });
+      };
+      if (command === undefined) return know(await this.scopeToSweep(session, ferret));
+      const scope = agentScopeInCommand(command);
+      know(scope);
+      await this.recordScope(ferret, scope);
     } catch (error) {
       this.options.log?.warn('could not keep what is needed to end all of a ferret', {
         ferret,
@@ -73,16 +78,18 @@ export class SessionStop {
   /**
    * Ends a ferret whose agent has no pane: names what stands below the agent and in the ferret's group, lets `endAgent` end the agent, names
    * once more (what it started on its way out), and ends all of it as after a pane's kill. A naming that fails throws before anything ended.
-   * A ferret that was moved to a window since has its group there: a late stop of the old agent leaves that group, and its record, alone.
+   * A ferret that was moved to a window since has ITS group on the record: a late stop of the old agent then goes by the group that agent was
+   * started in, in every look, and leaves the record alone.
    */
   async endWithAgent(ferret: string, endAgent: () => Promise<void>): Promise<void> {
     const session = ferretTmuxSession(ferret);
     const agent = this.#agents.get(session);
     const inWindow = await this.hasLiveWindow(session);
-    const name = async () => await this.nameBelow(session, ferret, agent === undefined ? [] : [agent], !inWindow);
+    const group = async () => (inWindow ? agent?.scope : await this.scopeToSweep(session, ferret));
+    const name = async () => await this.nameBelow(session, ferret, agent === undefined ? [] : [agent.process], group);
     const before = await name();
     await endAgent();
-    await this.endProcesses(session, withoutTwins([...before, ...(await name())]), ferret);
+    await this.endProcesses(session, withoutTwins([...before, ...(await name())]), ferret, group);
     this.#agents.delete(session);
     if (!inWindow) await this.recordScope(ferret, undefined).catch(() => undefined);
   }
@@ -256,16 +263,16 @@ export class SessionStop {
     return await this.nameBelow(session, ferret, [...new Set(roots)]);
   }
 
-  /** What stands below `roots` and in the group recorded for this ferret, named now. */
+  /** What stands below `roots` and in `group` (the one recorded for this ferret), named now. */
   private async nameBelow(
     session: string,
     ferret: string | undefined,
     roots: readonly (number | DoomedProcess)[],
-    sweep = true,
+    group = async () => await this.scopeToSweep(session, ferret),
   ): Promise<readonly DoomedProcess[]> {
     const host = this.options.processes;
     if (host === undefined) return [];
-    const scope = sweep ? await this.scopeToSweep(session, ferret) : undefined;
+    const scope = await group();
     return await nameDoomed(host, roots, scope, ferret, pid => this.leftRunning(session, pid));
   }
 
@@ -317,13 +324,14 @@ export class SessionStop {
     session: string,
     doomed: readonly DoomedProcess[],
     ferret: string | undefined,
+    group = async () => await this.scopeToSweep(session, ferret),
   ): Promise<void> {
     const host = this.options.processes;
     if (host === undefined) return;
     const all = withoutTwins([...(this.#left.get(session) ?? []), ...doomed]);
     this.#left.set(session, all);
     try {
-      const scope = await this.scopeToSweep(session, ferret);
+      const scope = await group();
       await endDoomed(
         host,
         all,

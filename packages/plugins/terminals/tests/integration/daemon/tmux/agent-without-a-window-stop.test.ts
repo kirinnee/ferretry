@@ -49,7 +49,9 @@ function machine(rows: readonly Row[]) {
     processOf: async (pid: number) => live.get(pid),
     commandOf: async (pid: number) => live.get(pid)?.argv ?? 'program',
     ownedProcess: async (pid: number, ferret: string) =>
-      ferret === 'own' && live.get(pid)?.scope === at(OWN) ? live.get(pid) : undefined,
+      ferret === 'own' && live.get(pid)?.scope.startsWith('/fleet/ferretry-agent-own-') === true
+        ? live.get(pid)
+        : undefined,
     tree: async (root: number) => ({ kind: 'read', rows: below(root) }),
     protectedPids: async () => [99],
     scopeMembers: async (scope: string) => [...live.values()].filter(one => one.scope === at(scope)),
@@ -169,13 +171,15 @@ describe('the stop of a ferret without a window', () => {
   });
 
   it('should leave the group alone when the ferret was moved to a window: a late stop of the old agent touches nothing of the new one', async () => {
-    const w = machine([row(10), row(11, 10), row(40), row(41)]);
-    await w.stop.agentBegan('own', 10, launch('ferretry-agent-own-0.scope'));
+    const old = 'ferretry-agent-own-0.scope';
+    // 12 detached itself from the old agent; 40 and 41 are the new one's.
+    const w = machine([row(10, 1, at(old)), row(11, 10, at(old)), row(12, 1, at(old)), row(40), row(41)]);
+    await w.stop.agentBegan('own', 10, launch(old));
     // The move: the window's launch wrote its own group on the ferret's one record.
     await w.stop.recordScope('own', OWN);
     w.window.answer = { code: 0, stdout: '0\n', stderr: '' };
     for (const stop of [w.stop, w.daemon()]) await stop.endWithAgent('own', async () => w.gone(10));
-    expect(ended(w)).toEqual([11]);
+    expect(ended(w)).toEqual([11, 12]);
     expect([...w.live.keys()]).toEqual([40, 41]);
     expect(w.kept.get('fy-own')).toBe(OWN);
   });
