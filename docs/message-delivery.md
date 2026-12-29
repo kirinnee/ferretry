@@ -902,7 +902,7 @@ ended. Every later message to either waited, the Warden called both `healthy`, a
 four fixes:
 
 1. **The tracker never looked at an unconfirmed send's composer.** It skipped every send that was not open, so
-   a `landing_unconfirmed` send whose keys arrived late got no Enter. Now, from its typing on (every `busyExtensionMs` for `strandedWatchMs`, then on the B187 back-off below)
+   a `landing_unconfirmed` send whose keys arrived late got no Enter. Now, from its typing on (5 s and 15 s after it was settled, `unseenLooksMs`, then every `busyExtensionMs` for `strandedWatchMs`, then on the B187 back-off below)
    such a send's composer is looked at (while the text is not
    there), and its own text found there gets the same bounded, verified nudges. An Enter that takes re-opens it
    (`entered`) and starts the turn it carried; the transcript then proves it. A message typed as itself is now
@@ -1202,6 +1202,10 @@ went", so `send()` threw before it told the tracker. The deliverer saw a ledger 
 4. **The deliverer asks the tracker about a hand-over left `accepted`.** See the deliverer above. The ask is
    not awaited: the tracker's look takes the send lock while the deliverer holds the queue's. A stopping
    daemon asks nothing, so no look can start typing after the tracker has been disarmed.
+5. **A first typing by the tracker is looked for soon.** An `untyped` send the tracker types keeps its attempt number, so
+   its next look was its far deadline (60 s) and not `firstCheckMs` (2 s), and the queue held the next message until then
+   unless a reader asked for the ledger first. It now gets the soon look a send typed again gets. One timer is kept per
+   ferret, and a look asked for while another runs is no longer replaced by that look's own later one: the sooner stays.
 
 The Warden's `inbox_stuck` ([B148](#b148-a-ferret-whose-inbox-is-stuck)) is the detector for whatever still gets past these.
 
