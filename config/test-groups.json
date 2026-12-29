@@ -304,6 +304,8 @@
         "packages/plugins/conversation/tests/integration/app/fy-render-frame.visual.test.ts",
         "packages/plugins/conversation/tests/integration/app/fy-render-html.security.test.ts",
         "packages/plugins/conversation/tests/integration/app/fy-render-sandbox.security.test.ts",
+        "packages/plugins/conversation/tests/integration/app/hypermedia-csp-format.visual.test.ts",
+        "packages/plugins/conversation/tests/integration/app/hypermedia-csp-parts.visual.test.ts",
         "packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts",
         "packages/plugins/conversation/tests/integration/app/hypermedia-fy-render.visual.test.ts",
         "packages/plugins/conversation/tests/integration/app/image-viewer.visual.test.ts",
