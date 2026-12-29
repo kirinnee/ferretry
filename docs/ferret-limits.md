@@ -54,7 +54,7 @@ before its harness ran, while the daemon's own scope probe passed.
 |                 | `MemoryMax`     | 30 % of the budget                               |
 |                 | `TasksMax`      | 4096                                             |
 |                 | `CPUWeight`     | 100 (200 if a person started it)                 |
-| voice           | `MemoryMax`     | 30 % of the budget (35 % of 4 GiB), 2.5 GiB most |
+| voice           | `MemoryMax`     | 30 % of the budget (35 % of 4 GiB), 3 GiB most   |
 |                 | `MemorySwapMax` | 0                                                |
 |                 | `CPUQuota`      | all processors but one, 4 most                   |
 |                 | `CPUWeight`     | 2000 (among the ferrets)                         |
@@ -64,11 +64,11 @@ before its harness ran, while the daemon's own scope probe passed.
 | -------- | ------------------------------ | ---------------------- | --------------------- |
 | 4 GiB    | 1.6 / 2 GiB                    | 1.4 GiB                | 2 GiB                 |
 | 8 GiB    | 4 / 5 GiB                      | 2.4 GiB                | 3 GiB                 |
-| 16 GiB   | 12 / 13 GiB                    | 2.5 GiB                | 3 GiB                 |
+| 16 GiB   | 12 / 13 GiB                    | 3 GiB                  | 3 GiB                 |
 
 **What one call takes** (measured 2026-12-29 through the real slices on GitHub's 4-processor computers, native hearing, what the group is charged at its
-highest): hearing alone 1176 MiB on ARM and 999 on Intel; with speaking and the stop words 1804 and 1700. That is 73 % of voice's edge on 8 GiB. Google's
-hearing and the voice lock are not in these numbers.
+highest): hearing alone 1176 MiB on ARM and 999 on Intel; with speaking and the stop words 1804 and 1700. That is 73 % of voice's edge on 8 GiB. On 32 processors with the voice lock
+the program itself took 2178 to 2331 MiB, 76 % of the edge there. Google's hearing is in none of these numbers.
 
 A computer with 4 GiB hears, and its replies stay text: hearing asks for 1.3 GB, speaking for 0.8. While voice hears there, about 0.45 GiB is left for
 ferrets below the soft edge; when they need more, voice is ended, not they.

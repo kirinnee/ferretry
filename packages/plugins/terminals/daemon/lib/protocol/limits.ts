@@ -261,14 +261,14 @@ export interface VoiceLimits {
   readonly tasksMax: number;
 }
 
-/** One call with hearing, speaking and the stop words took 1804 MiB at its highest on 4 processors (docs/ferret-limits.md § Voice). */
-const VOICE_MEMORY_MOST_BYTES = 2.5 * GIBIBYTE;
+/** One call with the voice lock took up to 2331 MiB on 32 processors, without it 1804 on 4 (docs/ferret-limits.md § Voice). */
+const VOICE_MEMORY_MOST_BYTES = 3 * GIBIBYTE;
 /** Hearing alone takes up to 1176 MiB: a small computer gives voice this much, but never more than 35 % of its budget. */
 const VOICE_MEMORY_LEAST_BYTES = 1.4 * GIBIBYTE;
 const VOICE_CPUS_MOST = 4;
 const VOICE_TASKS_MAX = 512;
 
-/** 30 % of the budget (35 % of a very small one) and 2.5 GiB at most; all processors but one, four at most. */
+/** 30 % of the budget (35 % of a very small one) and 3 GiB at most; all processors but one, four at most. */
 export function voiceLimits(host: LimitsHost & { readonly cpus: number }): VoiceLimits {
   const budget = host.memoryCeilingBytes;
   const share = Math.max(budget * 0.3, Math.min(VOICE_MEMORY_LEAST_BYTES, budget * 0.35));

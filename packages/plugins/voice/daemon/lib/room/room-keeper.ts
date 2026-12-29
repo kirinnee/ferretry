@@ -17,7 +17,7 @@ export const MODEL_NEEDS = {
   wasm: 1.6 * GB,
   'reply-native': 0.8 * GB,
   'reply-wasm': 1 * GB,
-  speaker: 0.3 * GB,
+  speaker: 0.2 * GB,
 } as const;
 export type VoiceModel = keyof typeof MODEL_NEEDS;
 const HOST_NEEDS = 0.1 * GB;
