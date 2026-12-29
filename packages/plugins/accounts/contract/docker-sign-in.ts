@@ -56,7 +56,7 @@ export const DOCKER_SIGN_IN_WORDS = {
   /** The screen's label for the docker that would run, and what it says when none can. */
   usedLabel: 'Docker used',
   noDocker: 'No docker was found in a trusted place on this machine.',
-  waiting: 'Waiting for your OK. Confirm it to turn docker sign-in on.',
+  waiting: 'Not on yet: turning docker sign-in on waits for your OK.',
 } as const;
 
 /** `GET /v1/accounts/docker-sign-in`: what the screen draws. */

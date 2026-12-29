@@ -10,18 +10,16 @@ import {
 } from '../../../contract/config-waiting.ts';
 
 describe('the words of a save that is waiting for the owner (docs/config-files.md rule 3)', () => {
-  test('the sentences come FIRST, then look-first and "all of it", then the way out', () => {
+  test('WHAT waits, and that the person’s own change waits with it; never a settings page to say yes on', () => {
     expect(waitingChangeWords(['agents may now control Ferretry settings', 'turns simple mode off'], true)).toBe(
-      'A change is waiting: “agents may now control Ferretry settings”; “turns simple mode off”. Your change waits with it. Look at it in Settings › Files; confirming puts ALL of it into effect. Or take it out of the file and save again.',
+      'A change is waiting for your OK: “agents may now control Ferretry settings”; “turns simple mode off”. Your change waits with it.',
     );
     expect(waitingChangeWords(['a'])).not.toContain('Your change waits with it');
   });
 
-  test('with no sentence to show: never "this change waits", look first, confirming puts ALL of it into effect', () => {
+  test('with no sentence to show: never "this change waits" (it may be somebody else’s)', () => {
     expect(waitingChangeWords([])).toBe(HELD_SAVE_WORDS);
-    expect(HELD_SAVE_WORDS).toBe(
-      'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
-    );
+    expect(HELD_SAVE_WORDS).toBe('Not in effect yet: something in this file waits for your OK.');
     expect(HELD_SAVE_WORDS).not.toMatch(/saved|applied|discard|this change|config confirm/iu);
   });
 
@@ -67,9 +65,9 @@ describe('the words of a save that is waiting for the owner (docs/config-files.m
 });
 
 describe('the words of a field save that IS in effect while somebody else’s change still waits', () => {
-  test('"Saved" first, then WHAT waits, then look-first and "all of it" — never a command with a file', () => {
+  test('"Saved" first, then WHAT waits — never a command with a file', () => {
     expect(savedBesideWaitingWords(['agents may now control Ferretry settings'])).toBe(
-      'Saved, and in effect. A change is still waiting: “agents may now control Ferretry settings”. Look at it in Settings › Files; confirming puts ALL of it into effect. Or take it out of the file and save again.',
+      'Saved, and in effect. Another change still waits for your OK: “agents may now control Ferretry settings”.',
     );
     expect(savedBesideWaitingWords([])).toBe('Saved, and in effect.');
     const terminal = savedBesideWaitingInTerminal({

@@ -11,7 +11,7 @@
 import type { LessonsFerret } from '../../contract/index.ts';
 import { useMemo } from 'react';
 import { SettingGroup, SettingRow, useAction, useRead } from '@ferretry/app';
-import { cn } from '@ferretry/app/ui';
+import { cn, WaitsForYourOk } from '@ferretry/app/ui';
 import { type LessonsConnection, lessonsErrorMessage } from './api.ts';
 import { Badge, Button, Loading } from '@ferretry/app/ui';
 import { basename, sessionName } from './model.ts';
@@ -29,7 +29,7 @@ export function LessonsSettingsSurface({ connection, ferrets = null }: LessonsSe
   const lessons = usePassiveLessons(connection);
   const byId = useMemo(() => new Map((ferrets ?? []).map(view => [view.ferretId, view])), [ferrets]);
   // The default is read when the tab opens; a save answers the settings then in effect, and what waits for the owner.
-  const { value: config, error: unread, set } = useRead(call => api.config(call), [api]);
+  const { value: config, error: unread, set, refresh } = useRead(call => api.config(call), [api]);
   const saveDefault = useAction(async (passiveDefault: boolean) => {
     const { held = [], ...inEffect } = await api.configure({ body: { passiveDefault } });
     set(() => inEffect);
@@ -90,6 +90,7 @@ export function LessonsSettingsSurface({ connection, ferrets = null }: LessonsSe
             </Button>
           )}
         >
+          <WaitsForYourOk daemon={connection.daemon} file="lessons.yaml" onAnswered={() => void refresh()} />
           {held.length === 0 && problem === undefined ? null : (
             <div className="flex flex-col gap-1 pb-3 pl-panel pr-1">
               {held.map(sentence => (
