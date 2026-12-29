@@ -59,6 +59,8 @@ export class GitAccountsService {
    */
   readonly #epochs = new Map<GitAccountId, number>();
   #signInChanged: (id: GitAccountId, refused: boolean) => void = () => undefined;
+  /** Accounts whose lone 401 is being looked at a second time (see {@link #noteStatus}). */
+  readonly #confirming = new Set<GitAccountId>();
 
   constructor(
     private readonly book: AccountBook,
@@ -126,11 +128,42 @@ export class GitAccountsService {
   #noteStatus(id: GitAccountId, status: number, epoch: number): void {
     if (epoch !== this.#epochOf(id)) return;
     if (status === 401) {
-      this.#refused.add(id);
-      this.#signInChanged(id, true);
+      // A lone 401 can be a blip (a proxy, a key that was not yet known): GitHub is asked ONCE more, about the same token, before
+      // anybody is told the account is signed out. Several 401s while that look is out share it.
+      // An account already known as refused is told again at once, as before (a notice that failed to write is retried by it).
+      if (this.#refused.has(id)) {
+        this.#signInChanged(id, true);
+        return;
+      }
+      if (this.#confirming.has(id)) return;
+      this.#confirming.add(id);
+      void this.#confirmRefusal(id, epoch).finally(() => this.#confirming.delete(id));
     } else if (status < 400) {
       this.#refused.delete(id);
       this.#signInChanged(id, false);
+    }
+  }
+
+  /** The second look at a 401: `GET /user` with the token as it is now. Only a second 401 signs the account out; a good answer closes it; anything else says nothing. */
+  async #confirmRefusal(id: GitAccountId, epoch: number): Promise<void> {
+    try {
+      const token = await this.book.token(id);
+      if (token === undefined || epoch !== this.#epochOf(id)) return;
+      const again = await this.http.request({
+        method: 'GET',
+        url: forgeFor(providerOfId(id)).userUrl,
+        bearer: token,
+      });
+      if (epoch !== this.#epochOf(id)) return;
+      if (again.status === 401) {
+        this.#refused.add(id);
+        this.#signInChanged(id, true);
+      } else if (again.status < 400) {
+        this.#refused.delete(id);
+        this.#signInChanged(id, false);
+      }
+    } catch {
+      // The second look failed (no answer, an unreadable store): nothing is said of the sign-in; the next 401 asks again.
     }
   }
 

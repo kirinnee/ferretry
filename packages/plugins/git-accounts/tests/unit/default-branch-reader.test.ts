@@ -4,7 +4,8 @@ import {
   DEFAULT_BRANCH_TIMEOUT_MS,
   DEFAULT_BRANCH_TTL_MS,
   DefaultBranchReader,
-  UNREAD_FOR_GOOD,
+  UNREAD_NOT_SHOWN,
+  UNREAD_SIGNED_OUT,
   defaultBranchReader,
   defaultBranchRefs,
 } from '../../daemon/features/push-check/default-branch.ts';
@@ -130,7 +131,7 @@ describe('the default-branch read is fast, cached and shared', () => {
     expect(w.calls).toHaveLength(6);
   });
 
-  test('a 401, 403 or 404 is unread for good: it is said apart, never kept, and the next push asks again', async () => {
+  test('a 401 is unread as signed out, a 403 or 404 as not shown: said apart, never kept, and the next push asks again', async () => {
     const statuses = [401, 403, 404];
     const w = world({
       reply: async () => {
@@ -140,7 +141,9 @@ describe('the default-branch read is fast, cached and shared', () => {
           : answered(status, { message: 'no' });
       },
     });
-    for (let i = 0; i < 3; i += 1) expect(await w.reader.read(ACCOUNT, 'acme/app')).toBe(UNREAD_FOR_GOOD);
+    expect(await w.reader.read(ACCOUNT, 'acme/app')).toBe(UNREAD_SIGNED_OUT);
+    expect(await w.reader.read(ACCOUNT, 'acme/app')).toBe(UNREAD_NOT_SHOWN);
+    expect(await w.reader.read(ACCOUNT, 'acme/app')).toBe(UNREAD_NOT_SHOWN);
     expect(w.calls).toHaveLength(3);
     expect(await w.reader.read(ACCOUNT, 'acme/app')).toBe('trunk-2');
   });
@@ -220,12 +223,12 @@ describe('a push reads the default branch fresh', () => {
     const refs = () => defaultBranchRefs({ defaultBranch: w.reader.read }, ACCOUNT, 'acme/app');
     expect(await refs()).toEqual({ kind: 'protect', refs: ['refs/heads/main'] });
     down = true;
-    expect(await refs()).toEqual({ kind: 'unknown', forGood: false });
+    expect(await refs()).toEqual({ kind: 'unknown', why: 'later' });
   });
 });
 
 describe('defaultBranchRefs', () => {
-  const ask = (named: string | undefined | typeof UNREAD_FOR_GOOD | Error) =>
+  const ask = (named: string | undefined | typeof UNREAD_SIGNED_OUT | typeof UNREAD_NOT_SHOWN | Error) =>
     defaultBranchRefs(
       {
         defaultBranch: async () => {
@@ -240,7 +243,8 @@ describe('defaultBranchRefs', () => {
   test('the named default is protected, and anything else is unknown', async () => {
     expect(await ask('release')).toEqual({ kind: 'protect', refs: ['refs/heads/release'] });
     for (const named of [undefined, new Error('down'), 'a b', ''])
-      expect(await ask(named)).toEqual({ kind: 'unknown', forGood: false });
-    expect(await ask(UNREAD_FOR_GOOD)).toEqual({ kind: 'unknown', forGood: true });
+      expect(await ask(named)).toEqual({ kind: 'unknown', why: 'later' });
+    expect(await ask(UNREAD_SIGNED_OUT)).toEqual({ kind: 'unknown', why: 'signed-out' });
+    expect(await ask(UNREAD_NOT_SHOWN)).toEqual({ kind: 'unknown', why: 'not-shown' });
   });
 });

@@ -16,17 +16,20 @@ const USABLE = /^[^\0\s]{1,250}$/u;
 export const DEFAULT_BRANCH_TIMEOUT_MS = 3_000;
 /** How long one answer is kept per repository for a read that does not ask for `fresh` (a push always does). */
 export const DEFAULT_BRANCH_TTL_MS = 3 * 60_000;
-/** The answers that will not change by asking again: the token expired (401), cannot see the repository (403, 404). */
+/** The answers that will not change by asking again: the sign-in is not accepted (401), or the repository is not shown to the account (403, 404). */
 const PERMANENT_STATUS: ReadonlySet<number> = new Set([401, 403, 404]);
 /** The most repositories remembered at once; the oldest answer goes first. */
 const MAX_REMEMBERED = 256;
 
 /**
- * GitHub said no to reading the repository (401, 403 or 404): the account's token expired or cannot see it. Asking again
- * in a moment will not change that, so the sentence tells the person to reconnect the account instead.
+ * GitHub said no to reading the repository, and asking again in a moment will not change that. TWO different words, because only
+ * the first is a sign-in: a 401 is "the account's sign-in is not accepted" (signing in again helps); a 403 or 404 is "GitHub does not
+ * show this repository to this account" (another owner's private repository, an organization that has not allowed Ferretry, a
+ * missing scope): signing in again never changes it, so the sentence never tells the person to.
  */
-export const UNREAD_FOR_GOOD = Object.freeze({ unread: 'for-good' as const });
-type UnreadForGood = typeof UNREAD_FOR_GOOD;
+export const UNREAD_SIGNED_OUT = Object.freeze({ unread: 'signed-out' as const });
+export const UNREAD_NOT_SHOWN = Object.freeze({ unread: 'not-shown' as const });
+type UnreadForGood = typeof UNREAD_SIGNED_OUT | typeof UNREAD_NOT_SHOWN;
 
 /** What a read of the default branch gives: its name, nothing yet (a failure that may pass), or a refusal that will not. */
 export type DefaultBranchRead = string | undefined | UnreadForGood;
@@ -46,11 +49,11 @@ export interface DefaultBranchReadOptions {
 
 /**
  * What a push may not change by itself: these refs, or "cannot say yet" (the push may then only CREATE branches: a new
- * branch cannot be the one that is the default). `forGood` says asking again will not help.
+ * branch cannot be the one that is the default). `why` says whether asking again may help ('later') or not, and then why not.
  */
 export type DefaultBranchRefs =
   | { readonly kind: 'protect'; readonly refs: readonly string[] }
-  | { readonly kind: 'unknown'; readonly forGood: boolean };
+  | { readonly kind: 'unknown'; readonly why: 'later' | 'signed-out' | 'not-shown' };
 
 /**
  * The refs this push may not change by itself. Never throws: a failure to read the default branch is `unknown`, which the
@@ -65,8 +68,9 @@ export async function defaultBranchRefs(
   // A push may update or delete an existing ref, and the daemon cannot tell which before the helper reads the pushed refs,
   // so the answer is read from GitHub at this moment: a kept one still protects the branch that WAS the default after a rename.
   const named = await deps.defaultBranch(account, repository, { fresh: true }).catch(() => undefined);
-  if (named === UNREAD_FOR_GOOD) return { kind: 'unknown', forGood: true };
-  if (typeof named !== 'string' || !USABLE.test(named)) return { kind: 'unknown', forGood: false };
+  if (named === UNREAD_SIGNED_OUT) return { kind: 'unknown', why: 'signed-out' };
+  if (named === UNREAD_NOT_SHOWN) return { kind: 'unknown', why: 'not-shown' };
+  if (typeof named !== 'string' || !USABLE.test(named)) return { kind: 'unknown', why: 'later' };
   return { kind: 'protect', refs: [`refs/heads/${named}`] };
 }
 
@@ -119,7 +123,7 @@ export class DefaultBranchReader {
     const answer = this.deps.api(account, { method: 'GET', path: `/repos/${repository}` }).then(
       done => {
         const branch = (done.body as { default_branch?: unknown } | null)?.default_branch;
-        if (PERMANENT_STATUS.has(done.status)) return UNREAD_FOR_GOOD;
+        if (PERMANENT_STATUS.has(done.status)) return done.status === 401 ? UNREAD_SIGNED_OUT : UNREAD_NOT_SHOWN;
         return done.status === 200 && typeof branch === 'string' && USABLE.test(branch) ? branch : undefined;
       },
       () => undefined,

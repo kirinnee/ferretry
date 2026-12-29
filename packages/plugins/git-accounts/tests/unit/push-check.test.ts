@@ -7,7 +7,7 @@ import { GitSshCheck } from '../../daemon/features/push-check/check.ts';
 import { gitSshRoutes } from '../../daemon/features/push-check/routes.ts';
 import type { AuditDraft } from '@ferretry/core-gate/contract';
 import type { MergeVerdict } from '../../daemon/features/merge-consent/resolver.ts';
-import { UNREAD_FOR_GOOD } from '../../daemon/features/push-check/default-branch.ts';
+import { UNREAD_NOT_SHOWN, UNREAD_SIGNED_OUT } from '../../daemon/features/push-check/default-branch.ts';
 import { gitRemoteCommand, gitSshInvocation, projectWriteRefusal } from '../../daemon/features/push-check/policy.ts';
 import { ghWriteRefusal } from '../../daemon/features/push-check/gh-write.ts';
 import { gitEnvironment } from '../../daemon/features/launch/environment.ts';
@@ -519,7 +519,7 @@ describe('a push to the default branch needs the owner’s yes (Q4, D18)', () =>
   const PUSH = { argv: ['git@github.com', "git-receive-pack 'Acme/App.git'"] };
   const ASK = { ...PUSH, ref: 'refs/heads/main', from: '1'.repeat(40), to: '2'.repeat(40) };
   const without = (options: {
-    branch?: string | undefined | typeof UNREAD_FOR_GOOD | Error;
+    branch?: string | undefined | typeof UNREAD_SIGNED_OUT | typeof UNREAD_NOT_SHOWN | Error;
     asked?: unknown[];
     verdict?: MergeVerdict;
     audits?: AuditDraft[];
@@ -563,12 +563,22 @@ describe('a push to the default branch needs the owner’s yes (Q4, D18)', () =>
     }
   });
 
-  test('a 401, 403 or 404 on the default branch is permanent: the sentence says to reconnect the account, not to try again', async () => {
-    const answer = await without({ branch: UNREAD_FOR_GOOD }).check('mine', PUSH);
+  test('a 401 on the default branch says to sign the account in again, and not to try again', async () => {
+    const answer = await without({ branch: UNREAD_SIGNED_OUT }).check('mine', PUSH);
     expect(answer).toMatchObject({ pushed: true });
     const said = (answer as { createOnly: string }).createOnly;
-    expect(said).toContain('Reconnect the Git account');
-    expect(said).toContain('can see the repository');
+    expect(said).toContain('Sign the Git account in again');
+    expect(said).not.toContain('Try again');
+  });
+
+  test('a 403 or 404 (another owner, an organization that blocks apps) never says to sign in or reconnect', async () => {
+    const answer = await without({ branch: UNREAD_NOT_SHOWN }).check('mine', PUSH);
+    expect(answer).toMatchObject({ pushed: true });
+    const said = (answer as { createOnly: string }).createOnly;
+    expect(said).toContain('does not show');
+    expect(said).toContain('an organization that has not allowed Ferretry');
+    expect(said).toContain('Signing in again does not change that');
+    expect(said).not.toContain('Reconnect');
     expect(said).not.toContain('Try again');
   });
 
