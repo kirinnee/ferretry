@@ -39,11 +39,16 @@ export interface UpdateDoorPorts {
   press(givenUp: AbortSignal): Promise<unknown>;
   later(work: () => void, milliseconds: number): () => void;
   now(): number;
+  /** Whether the page lies behind others. There it asks nothing, unless it follows an update. */
+  hidden(): boolean;
+  onVisible(listener: () => void): () => void;
 }
 
-/** While an update runs, and while the new version is not there yet. */
+/** While an update runs, and while none does: another device, or a terminal, may update the computer at any time. */
 const UPDATING_EVERY_MS = 3_000;
 const WAITING_EVERY_MS = 30_000;
+/** A page brought to the front says so more than once. */
+const LOOKED_JUST_NOW_MS = 1_000;
 /** A Nix machine was away for 40 seconds and an installer's for 20; both are ready within two minutes on a slow line. */
 const SLOW_AFTER_MS = 5 * 60_000;
 /** A passkey's window is there at once. A browser that has none for this machine may never be asked, and must not wait for ever. */
@@ -64,6 +69,12 @@ export class UpdateDoorStore {
   #before: string | undefined;
   #since = 0;
   #open = true;
+  /** What the computer said last while no update was followed. An answer that could not see whether it is behind takes nothing of it back. */
+  #known: { readonly behind: boolean | null; readonly end: string | undefined } | undefined;
+  /** The computer SAID that it has no door (an older build), which is not the same as saying nothing. */
+  #hadNoDoor = false;
+  #lookedAt = Number.NEGATIVE_INFINITY;
+  #looks = 0;
   #cancel: (() => void) | undefined;
   /** The press that waits for a passkey. Aborted, it is over for good: nothing is sent, whatever is confirmed later. */
   #givenUp: AbortController | undefined;
@@ -78,12 +89,16 @@ export class UpdateDoorStore {
     return () => void this.#listeners.delete(listener);
   };
 
-  /** Starts looking; the answer stops it. */
+  /** Looks now, then again and again while the page is in sight. */
   start(): () => void {
     this.#open = true;
     void this.#look();
+    const unsee = this.ports.onVisible(() => {
+      if (this.ports.now() - this.#lookedAt >= LOOKED_JUST_NOW_MS) void this.#look();
+    });
     return () => {
       this.#open = false;
+      unsee();
       this.#cancel?.();
       this.#givenUp?.abort();
     };
@@ -101,7 +116,8 @@ export class UpdateDoorStore {
       this.#updating(door, true);
     } catch (cause) {
       this.#set({ phase: 'open', slow: false, note: pressRefused(cause) });
-      this.#again(WAITING_EVERY_MS);
+      // Perhaps there is nothing to take, because somebody else updated the computer: then this page is done as well.
+      await this.#look();
     }
   }
 
@@ -125,23 +141,49 @@ export class UpdateDoorStore {
   }
 
   async #look(): Promise<void> {
+    if (!this.#open || this.#view.phase === 'asking' || this.#view.phase === 'done') return;
+    // Asked again at the front.
+    if (this.#view.phase !== 'updating' && this.#view.phase !== 'looking' && this.ports.hidden()) return;
+    this.#looks += 1;
+    const look = this.#looks;
+    this.#lookedAt = this.ports.now();
     let door: Door | undefined;
+    let noDoor = false;
     try {
       door = DoorSchema.safeParse(await this.ports.read()).data;
-    } catch {
-      door = undefined;
+    } catch (cause) {
+      noDoor = (cause as { status?: unknown }).status === 404;
     }
-    if (!this.#open || this.#view.phase === 'asking') return;
+    // Only the newest question counts: one sent before the page slept may be answered after it.
+    if (look !== this.#looks || !this.#open || this.#view.phase === 'asking') return;
     if (this.#view.phase === 'updating') this.#follow(door);
-    else if (door === undefined) this.#set({ phase: this.#view.door === undefined ? 'closed' : this.#view.phase });
+    else if (door === undefined) {
+      this.#hadNoDoor ||= noDoor;
+      this.#set({ phase: this.#view.door === undefined ? 'closed' : this.#view.phase });
+      this.#again(WAITING_EVERY_MS);
+    }
     // Somebody pressed on another device, or this page was loaded again in the middle.
     else if (door.running) {
       this.#before = door.last?.ended;
       this.#updating(door, this.#view.ours);
-    } else {
+    } else if (this.#updatedElsewhere(door)) this.#set({ door, phase: 'done', note: undefined });
+    else {
+      if (door.behind !== null || (this.#known === undefined && !this.#hadNoDoor))
+        this.#known = { behind: door.behind, end: door.last?.ended };
       this.#set({ door, phase: this.#view.phase === 'failed' ? 'failed' : 'open' });
-      if (door.behind !== true) this.#again(WAITING_EVERY_MS);
+      this.#again(WAITING_EVERY_MS);
     }
+  }
+
+  /**
+   * Whether the computer was updated since this page looked last, from another device or in a terminal, all of it between two looks. Judged
+   * by what CHANGED here and never by one answer alone: a page loaded anew that still does not fit has seen no change, so it cannot load
+   * itself again and again.
+   */
+  #updatedElsewhere(door: Door): boolean {
+    if (door.behind !== false) return false;
+    if (this.#known === undefined) return this.#hadNoDoor;
+    return this.#known.behind === true || (door.last?.ok === true && door.last.ended !== this.#known.end);
   }
 
   #follow(door: Door | undefined): void {
@@ -149,6 +191,7 @@ export class UpdateDoorStore {
     if (door === undefined) this.#set({ down: true, slow });
     else if (door.last !== null && door.last.ended !== this.#before) {
       this.#set({ door, phase: door.last.ok ? 'done' : 'failed', down: false });
+      if (!door.last.ok) this.#again(WAITING_EVERY_MS);
       return;
     } else if (!door.running && door.behind === false) {
       this.#set({ door, phase: 'done', down: false });

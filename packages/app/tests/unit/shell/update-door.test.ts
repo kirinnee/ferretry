@@ -25,27 +25,43 @@ function page(first: unknown) {
     pressAnswer: door({ running: true }) as unknown,
     pressed: 0,
     now: 0,
+    reads: 0,
+    /** How long each wait was asked for. */
+    waits: [] as number[],
+    hidden: false,
     givenUp: undefined as AbortSignal | undefined,
   };
   let next: (() => void) | undefined;
+  let seen: () => void = () => undefined;
   const answer = async (value: unknown): Promise<unknown> => {
     if (value instanceof Error) throw value;
     return value;
   };
   const store = new UpdateDoorStore({
-    read: async () => await answer(world.answer),
+    read: async () => {
+      world.reads += 1;
+      return await answer(world.answer);
+    },
     press: async givenUp => {
       world.pressed += 1;
       world.givenUp = givenUp;
       return await answer(world.pressAnswer);
     },
-    later: work => {
+    later: (work, milliseconds) => {
+      world.waits.push(milliseconds);
       next = work;
       return () => {
         next = undefined;
       };
     },
     now: () => world.now,
+    hidden: () => world.hidden,
+    onVisible: listener => {
+      seen = listener;
+      return () => {
+        seen = () => undefined;
+      };
+    },
   });
   const leave = store.start();
   const look = async (after = 3_000): Promise<void> => {
@@ -55,9 +71,165 @@ function page(first: unknown) {
     work?.();
     await settle();
   };
-  return { store, world, look, leave, waiting: () => next !== undefined };
+  /** The page comes to the front, `after` this long. */
+  const front = async (after = 60_000): Promise<void> => {
+    world.now += after;
+    world.hidden = false;
+    seen();
+    await settle();
+  };
+  return { store, world, look, leave, front, waiting: () => next !== undefined };
 }
 const GONE = new Error('not reachable');
+/** An older build, which has no such route: an answer, unlike silence. */
+const NO_DOOR = Object.assign(new Error('not found'), { status: 404 });
+
+describe('updated from somewhere else while this page stands open', () => {
+  test('the other device pressed: this page looks again by itself and is done, with no press of its own', async () => {
+    const { store, world, look } = page(door({ last: { ok: true, ended: 'last week' } }));
+    await settle();
+    expect(store.view()).toMatchObject({ phase: 'open', door: { behind: true } });
+    await look(30_000);
+    expect(store.view().phase).toBe('open');
+    world.answer = door({ behind: false, last: { ok: true, ended: 'now' } });
+    await look(30_000);
+    expect(store.view().phase).toBe('done');
+    expect(world.pressed).toBe(0);
+  });
+
+  test('it finds the update running and follows it to its end', async () => {
+    const { store, world, look } = page(door());
+    await settle();
+    world.answer = door({ running: true });
+    await look(30_000);
+    expect(store.view()).toMatchObject({ phase: 'updating', ours: false });
+    world.answer = GONE;
+    await look();
+    world.answer = door({ behind: false, last: { ok: true, ended: 'now' } });
+    await look();
+    expect(store.view().phase).toBe('done');
+  });
+
+  test('behind the other pages it asks nothing; in front again it asks at once', async () => {
+    const { store, world, look, front } = page(door());
+    await settle();
+    world.hidden = true;
+    await look(30_000);
+    await look(30_000);
+    expect(world.reads).toBe(1);
+    world.answer = door({ behind: false, last: { ok: true, ended: 'now' } });
+    await front();
+    expect(world.reads).toBe(2);
+    expect(store.view().phase).toBe('done');
+  });
+
+  test('in front again and again within a second is one question', async () => {
+    const { world, front } = page(door());
+    await settle();
+    await front();
+    await front(200);
+    await front(200);
+    expect(world.reads).toBe(2);
+  });
+
+  test('the new version was not published when this page came; the whole update fell between two looks', async () => {
+    const { store, world, look } = page(door({ behind: false, last: { ok: true, ended: 'last week' } }));
+    await settle();
+    await look(30_000);
+    expect(store.view().phase).toBe('open');
+    world.answer = door({ behind: false, last: { ok: true, ended: 'now' } });
+    await look(30_000);
+    expect(store.view().phase).toBe('done');
+  });
+
+  test('just restarted it cannot see yet whether it is behind: nothing is forgotten by that answer', async () => {
+    const { store, world, look } = page(door());
+    await settle();
+    world.answer = door({ behind: null, last: { ok: true, ended: 'now' } });
+    await look(30_000);
+    expect(store.view().phase).toBe('open');
+    world.answer = door({ behind: false, last: { ok: true, ended: 'now' } });
+    await look(30_000);
+    expect(store.view().phase).toBe('done');
+  });
+
+  test('an update that failed here, and then one from elsewhere that did not', async () => {
+    const { store, world, look } = page(door());
+    await settle();
+    await store.press();
+    world.answer = door({ last: { ok: false, ended: 'first' } });
+    await look();
+    await look(30_000);
+    expect(store.view().phase).toBe('failed');
+    world.answer = door({ behind: false, last: { ok: true, ended: 'second' } });
+    await look(30_000);
+    expect(store.view().phase).toBe('done');
+  });
+
+  test('loaded anew and still not the right version: it stays, however often it looks, and is never done again', async () => {
+    const { store, look } = page(door({ behind: false, last: { ok: true, ended: 'now' } }));
+    await settle();
+    for (let looks = 0; looks < 5; looks += 1) await look(30_000);
+    expect(store.view().phase).toBe('open');
+  });
+
+  test('a computer with no door was updated by hand and has one now', async () => {
+    const { store, world, look } = page(NO_DOOR);
+    await settle();
+    expect(store.view().phase).toBe('closed');
+    world.answer = door({ behind: false });
+    await look(30_000);
+    expect(store.view().phase).toBe('done');
+  });
+
+  test('a computer that was only silent at the first look gets its button, and nothing is taken for an update', async () => {
+    const { store, world, look } = page(GONE);
+    await settle();
+    world.answer = door({ behind: false });
+    await look(30_000);
+    expect(store.view().phase).toBe('open');
+    world.answer = door();
+    await look(30_000);
+    expect(store.view()).toMatchObject({ phase: 'open', door: { behind: true } });
+  });
+
+  test('a computer that is away is asked no faster, and the button stays as it was', async () => {
+    const { store, world, look } = page(door());
+    await settle();
+    world.answer = GONE;
+    for (let looks = 0; looks < 3; looks += 1) await look(30_000);
+    expect([world.reads, store.view().phase, world.waits.every(wait => wait >= 30_000)]).toEqual([4, 'open', true]);
+  });
+
+  test('its own Update now, when the computer is new already: no second update, it sees the new version and is done', async () => {
+    const { store, world } = page(door({ last: { ok: true, ended: 'last week' } }));
+    await settle();
+    // What the computer answers a press with nothing newer to take: it starts nothing (`preview.ts`, `notAvailable`).
+    world.pressAnswer = new Error('there is no newer version to take yet');
+    world.answer = door({ behind: false, last: { ok: true, ended: 'now' } });
+    await store.press();
+    await settle();
+    expect([world.pressed, store.view().phase, store.view().note]).toEqual([1, 'done', undefined]);
+  });
+
+  test('left: neither the clock nor the front asks any more', async () => {
+    const { world, look, leave, front } = page(door());
+    await settle();
+    leave();
+    await look(30_000);
+    await front();
+    expect(world.reads).toBe(1);
+  });
+
+  test('in front again while a passkey is asked for: the press goes on', async () => {
+    const { store, world, front } = page(door());
+    await settle();
+    world.pressAnswer = new Promise(() => undefined);
+    void store.press();
+    await front();
+    expect([store.view().phase, world.reads]).toEqual(['asking', 1]);
+  });
+});
 
 describe('one press on a machine that is behind', () => {
   test('press, the machine goes away, another daemon answers, and its report is the end', async () => {
@@ -235,7 +407,8 @@ describe('one press on a machine that is behind', () => {
     for (const answer of [GONE, { door: 2 }, 'x', undefined]) {
       const { store, waiting } = page(answer);
       await settle();
-      expect([store.view().phase, waiting()]).toEqual(['closed', false]);
+      // It goes on looking: a computer that is only starting has its door in a moment.
+      expect([store.view().phase, waiting()]).toEqual(['closed', true]);
     }
   });
 
