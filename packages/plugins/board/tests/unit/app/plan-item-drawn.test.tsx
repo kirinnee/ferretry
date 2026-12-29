@@ -1,6 +1,6 @@
 /** "APPROVE THE PLAN" AS IT IS DRAWN: Markdown neither eats nor hides a character of the plan, on the first screen and in the tab. Names are invented. */
 
-import { afterEach, expect, it } from 'bun:test';
+import { afterEach, beforeEach, expect, it } from 'bun:test';
 import type { FunctionComponent } from 'react';
 import { LinkPlaceProvider } from '@ferretry/app';
 import {
@@ -21,11 +21,16 @@ import type { BoardRuntime } from '../../../app/views/runtime.ts';
 import { specBytes } from '../../../contract/index.ts';
 import { planItemWords } from '../../../daemon/lib/work/plan-item.ts';
 import { fakeEnvironment, fakePort, flush, laptop } from './board-support.ts';
-import { specState, specTask } from './work-detail-support.ts';
+import { specState, specTask, withoutSight } from './work-detail-support.ts';
 
 let view: Mounted | null = null;
 ensureDom();
+let sightBack: () => void = () => undefined;
+beforeEach(() => {
+  sightBack = withoutSight();
+});
 afterEach(async () => {
+  sightBack();
   await view?.unmount();
   view = null;
 });

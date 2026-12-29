@@ -81,6 +81,8 @@ with `need: not-needed` asks nothing, so it is refused in one sentence that name
   reply is frozen into its round when the thread moves on.
 - Answered by `POST /v1/agendas/:id/answer` with the etag read and a reply that fits the round's action. The answer itself is the asks
   service's own exactly-once path (the raiser's `apply`, the answers feed, delivery to the ferret). A `later` reply is the snooze.
+- The same door takes **one more line** of the owner on a ferret's own item: `{more: "<words>"}`, no etag. It is no answer: it is kept with the item and goes to the ferret by the answer's own outbox, so it
+  arrives after the answer. The owner only; never an app outside (the MCP server), a topic, a secure entry or an item no ferret raised.
 - **Later with no time returns after 14 days** (`LATER_DEFAULT_DAYS`, the owner's ruling of 17 Dec). A `later` reply may omit `until`
   (`--later` with no time on the CLI): the daemon sets `until` = now + 14 days on its own clock, parks the agenda until then and says
   the time in the answer (`{answered: true, until}`). A `later` with a time keeps that time. A retry of the same request is the

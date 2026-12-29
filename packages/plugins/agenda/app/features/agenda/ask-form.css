@@ -6,6 +6,10 @@
   gap: var(--gap-lg, 1.25rem);
   min-width: 0;
 }
+/* A question that takes one answer shows an empty ring, as one that takes several shows an empty box. */
+:is(.fy-ask-form, .fy-item__answer) .fy-cl[data-mode='one'] .fy-cl__row:not([data-selected='true']) .fy-cl__tick {
+  border-color: var(--border-strong);
+}
 .fy-ask-form__field {
   display: flex;
   flex-direction: column;

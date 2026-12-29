@@ -98,15 +98,17 @@ describe('cardSegments', () => {
     expect(segment(boardTask('F1', { howToTest: '  ' }), 'test', 'active')).toBeUndefined();
     const keys = (category: 'verify' | 'active') =>
       taskSegments(steps, { names, now: NOW, category, machine: null }).map(entry => entry.key);
-    expect(keys('verify').slice(0, 4)).toEqual(['ref', 'kind', 'stage', 'test']);
-    expect(keys('active').slice(0, 5)).toEqual(['ref', 'kind', 'stage', 'activity', 'test']);
+    expect(keys('verify').slice(0, 3)).toEqual(['kind', 'stage', 'test']);
+    expect(keys('active').slice(0, 4)).toEqual(['kind', 'stage', 'activity', 'test']);
   });
 
-  it('draws the ref, the people and the machine only when there are several', () => {
+  it('draws the people and the machine only when there are several, and never the number, which stands beside the title', () => {
     const task = boardTask('F412', { assignee: 'mvudnuly-ec442385' });
     const keys = taskSegments(task, { names, now: NOW, category: 'active', machine: 'laptop' }).map(entry => entry.key);
-    expect(keys).toEqual(['ref', 'kind', 'stage', 'activity', 'people', 'machine']);
-    expect(segment(task, 'ref')?.text).toBe('&F412');
+    expect(keys).toEqual(['kind', 'stage', 'activity', 'people', 'machine']);
+    expect(
+      taskSegments(task, { names, now: NOW, category: 'active', machine: 'laptop' }).map(entry => entry.text),
+    ).not.toContain('&F412');
     expect(segment(task, 'people')?.text).toBe('Denisha→mvudnuly');
     expect(segment(task, 'machine')).toBeUndefined();
   });
@@ -125,7 +127,7 @@ describe('cardSegments', () => {
       shippedIn: { version: '4.110.0', tag: 'v4.110.0', at: '2026-08-01T09:00:00.000Z' },
     });
     const keys = taskSegments(task, { names, now: NOW, category: 'active', machine: 'laptop' }).map(entry => entry.key);
-    expect(keys).toEqual(['ref', 'kind', 'stage', 'activity', 'pr', 'blocked', 'subs', 'people', 'shipped', 'machine']);
+    expect(keys).toEqual(['kind', 'stage', 'activity', 'pr', 'blocked', 'subs', 'people', 'shipped', 'machine']);
   });
 
   it('words the headline PR by its checks', () => {
