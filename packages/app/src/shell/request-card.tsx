@@ -303,14 +303,17 @@ export function RequestHere({
     () => box.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' }),
     card?.title,
   );
-  // Its buttons stand away from the card: they come only once the card itself stood in front of the person for a moment, this very version of it. A blink is
-  // not enough: while a page still builds, the card can stand in sight until the words above it come and push it down.
+  // Its buttons stand away from the card: they come only once the card's END stood in front of the person for a moment, this very version of it. A blink is
+  // not enough: while a page still builds, the card can stand in sight until the words above it come and push it down. Never how MUCH of the card: a long one
+  // on a low screen would never be enough.
+  const end = useRef<HTMLSpanElement>(null);
+  const endInFront = useInFront(end, stands && buttonsAt !== undefined);
   const [seenFor, setSeenFor] = useState<string | undefined>();
   useEffect(() => {
-    if (!front || version === undefined) return undefined;
+    if (!endInFront || version === undefined) return undefined;
     const timer = setTimeout(() => setSeenFor(version), STOOD_STILL.ms);
     return () => clearTimeout(timer);
-  }, [front, version]);
+  }, [endInFront, version]);
   const seen = seenFor !== undefined && seenFor === version;
   const told = useRef(onStands);
   told.current = onStands;
@@ -368,7 +371,8 @@ export function RequestHere({
         ? createPortal(
             <Button
               data-request-look=""
-              onClick={() => box.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })}
+              // Its end comes to the lower edge: in the middle, a card taller than the screen would never show it.
+              onClick={() => box.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' })}
               type="button"
               variant="primary"
             >
@@ -392,6 +396,9 @@ export function RequestHere({
         onRefresh={refresh}
         surface={surface}
       />
+      {buttonsAt === undefined ? null : (
+        <span aria-hidden="true" className="block h-px" data-request-end="" ref={end} />
+      )}
     </section>
   );
 }

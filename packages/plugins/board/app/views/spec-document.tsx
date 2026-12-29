@@ -24,6 +24,7 @@ import { diffSections } from '../lib/spec-sections.ts';
 import { type SpecView, specView } from '../lib/work-detail.ts';
 import { WorkDocument } from './detail/work-document.tsx';
 import { ApproveSpec } from './detail/work-sections.tsx';
+import { YesStartsLine } from './detail/yes-starts-line.tsx';
 import { ApprovedProse } from './prose.tsx';
 
 /** The one section of the spec drawn: a tag when it is new or changed, then its text. */
@@ -220,6 +221,7 @@ export function SpecDocument({
         actions={
           hosts ? (
             <div className="fy-work-doc__yes">
+              <YesStartsLine machine={machine} store={store} task={task} />
               <div className="fy-work-doc__host" ref={hostPlace} />
             </div>
           ) : undefined

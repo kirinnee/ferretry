@@ -196,6 +196,9 @@ export const fakePort = (
     create: async () => {
       throw new Error('create was not expected');
     },
+    startState: async () => {
+      throw new Error('nobody says who has it');
+    },
     start: async () => {
       throw new Error('start was not expected');
     },

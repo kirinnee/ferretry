@@ -112,6 +112,7 @@ export {
   useOverlayRoute,
   useOwnOverlayHead,
   PageCoveredProvider,
+  useHeadCovered,
   useNothingHere,
   usePageCovered,
 } from './shell/overlay-layers.tsx';
