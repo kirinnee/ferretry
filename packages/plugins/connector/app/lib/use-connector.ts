@@ -21,7 +21,8 @@ import { actFailureSentence, CONNECTOR_POLL_MS, isOutdatedMachine } from './word
 
 type ConnectorRead =
   | { readonly kind: 'loading' }
-  | { readonly kind: 'ready'; readonly status: ConnectorStatus }
+  /** `old`: the machine wants the passkey before it says more, so the status is from before. */
+  | { readonly kind: 'ready'; readonly status: ConnectorStatus; readonly old?: true }
   | { readonly kind: 'outdated' }
   /** The machine wants the passkey before it says anything here. */
   | { readonly kind: 'confirm' }
@@ -49,14 +50,19 @@ export function useConnector(client: ConnectorClient, pollMs: number = CONNECTOR
   const live = useRef(true);
 
   const refresh = useCallback(
-    async (press?: { readonly quiet: false }): Promise<void> => {
+    async (call?: { readonly quiet: boolean }): Promise<void> => {
       try {
-        const status = await readConnector(client, press);
+        const status = await readConnector(client, call);
         if (live.current) setRead({ kind: 'ready', status });
       } catch (error) {
         if (!live.current) return;
         if (isOutdatedMachine(error)) setRead({ kind: 'outdated' });
-        else setRead(held => (held.kind === 'ready' ? held : { kind: isStepUpRefusal(error) ? 'confirm' : 'failed' }));
+        else {
+          const refused = isStepUpRefusal(error);
+          setRead(held =>
+            held.kind !== 'ready' ? { kind: refused ? 'confirm' : 'failed' } : refused ? { ...held, old: true } : held,
+          );
+        }
       }
     },
     [client],
@@ -68,7 +74,8 @@ export function useConnector(client: ConnectorClient, pollMs: number = CONNECTOR
     const tick = async (): Promise<void> => {
       timer = undefined;
       if (!live.current || document.visibilityState === 'hidden') return;
-      await refresh();
+      // Every two seconds, whatever the person does meanwhile: a tap near such a read must not open the passkey prompt.
+      await refresh({ quiet: true });
       if (live.current) timer = setTimeout(() => void tick(), pollMs);
     };
     const wake = (): void => {
