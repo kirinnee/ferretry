@@ -99,17 +99,21 @@ export interface SignInAskedValue {
 /**
  * THE BOXES OF A KNOWN WAY, all asked at once, in the order of its steps; `undefined` when it can only be asked step by step (a
  * value would be asked for twice, or there is only one box). A code is asked at once ONLY when the owner said it comes from an
- * app: one by email or SMS does not exist before its page is there, so it is asked then, and so is one nobody said it of.
+ * app: one by email or SMS does not exist before its page is there, so it is asked then, and so is one nobody said it of. Nothing
+ * after a step the owner does by hand is asked at once: what is held is let go there, so it would be asked for twice.
  */
 export function askedAtOnce(steps: readonly SignInWayStep[]): readonly SignInAskedValue[] | undefined {
   const asked: SignInAskedValue[] = [];
   const seen = new Set<SignInValueRole>();
-  for (const step of steps)
+  let byHand = false;
+  for (const step of steps) {
+    byHand ||= step.kind === 'phone' || step.kind === 'person';
     for (const role of ROLES_OF_KIND[step.kind]) {
       if (seen.has(role)) return undefined;
       seen.add(role);
-      if (role !== 'code' || step.codeFrom === 'app') asked.push({ role, origin: step.origin });
+      if (!byHand && (role !== 'code' || step.codeFrom === 'app')) asked.push({ role, origin: step.origin });
     }
+  }
   return asked.length < 2 ? undefined : asked;
 }
 
@@ -307,3 +311,6 @@ export const SignInSaveResultSchema = z.strictObject({
   sentence: z.string().min(1).max(240),
 });
 export type SignInSaveResult = z.infer<typeof SignInSaveResultSchema>;
+
+/** The refusal of {@link OpenSignIn} when a saved account signs in where the run would begin: the caller goes on with that account. */
+export const SIGN_IN_SAVED_HERE = 'A saved account signs in here, so the sign-in was not started as one request.';
