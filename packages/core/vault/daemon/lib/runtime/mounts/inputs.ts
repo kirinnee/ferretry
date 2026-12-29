@@ -227,10 +227,15 @@ export function inputRequestRoutes(service: InputRequestService) {
       // Typing a saved account needs `secrets.use`; keeping a typed value in one needs `secrets.configure` (I43).
       const accounts =
         (body.entry === undefined ? undefined : refusedAccountNames(call, 'type a saved account')) ??
-        (body.save === undefined ? undefined : refusedSecretWrite(call, 'save a value to Accounts'));
+        (body.save === undefined && body.keepIfWorked === undefined
+          ? undefined
+          : refusedSecretWrite(call, 'save a value to Accounts'));
       if (accounts !== undefined) return accounts;
+      // The mark belongs to a sign-in asked with every field at once: anywhere else nothing is taken.
+      if (body.keepIfWorked !== undefined && target !== 'sign-in')
+        throw new ApiError(400, 'only a sign-in asked with every field at once takes this mark', 'bad_request');
       const result = await service.deliver(ferretOf(call), requestOf(call), body, caller).catch(answered);
-      if (intoStore || body.save !== undefined) spentSecretWrite(call);
+      if (intoStore || body.save !== undefined || body.keepIfWorked !== undefined) spentSecretWrite(call);
       return jsonResponse(result);
     },
     // The owner's answer to a sign-in's Save question: keeping a typed value in Accounts needs `secrets.configure`, as the
