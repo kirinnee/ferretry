@@ -46,6 +46,7 @@ const RULING: Readonly<Record<string, 'use' | 'configure'>> = {
   'POST /v1/ferrets/:ferretId/stop': 'use',
   'POST /v1/ferrets/:ferretId/resume': 'use',
   'POST /v1/ferrets/:ferretId/rename': 'use',
+  'DELETE /v1/ferrets/:ferretId/first-message': 'use',
   'POST /v1/ferrets/:ferretId/signal': 'use',
   'POST /v1/ferrets/:ferretId/pin': 'use',
   'POST /v1/ferrets/:ferretId/unpin': 'use',

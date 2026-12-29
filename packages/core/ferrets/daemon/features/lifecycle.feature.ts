@@ -206,14 +206,25 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       'POST /v1/ferrets/:ferretId/resume': async call => {
         const id = await pathFerret(call);
         mayAct(call, id);
-        const { message } = parseResumeBody(await body(call));
+        const { message, firstMessage } = parseResumeBody(await body(call));
+        const actor = resumeActorOf(call);
         const resumed = await service.resume(id, message, {
           confirmRestore: confirmRestore(call, callerIsAgent(call)),
-          actor: resumeActorOf(call),
+          actor,
+          ...(firstMessage === true
+            ? { sendFirst: true as const }
+            : actor === 'device' || actor === 'admin-ui'
+              ? { leaveFirst: true as const }
+              : {}),
           origin: launchOriginOf(call),
         });
         if (!resumed.ok) return startFailure(resumed.error);
         return jsonResponse({ id: resumed.value, ...noticeOf(resumed.value) });
+      },
+      'DELETE /v1/ferrets/:ferretId/first-message': async call => {
+        const id = await pathFerret(call);
+        mayAct(call, id);
+        return jsonResponse({ dropped: await service.dropFirstMessage(id) });
       },
       'POST /v1/ferrets/:ferretId/rename': async call => {
         const id = await pathFerret(call);
