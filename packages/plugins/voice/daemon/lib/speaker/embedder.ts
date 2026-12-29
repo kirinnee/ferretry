@@ -23,7 +23,11 @@ const wasCancelled = (error: unknown): boolean => error instanceof VoiceEngineEr
 
 /** Refused when the machine cannot make voiceprints: the sentence is the one voice mode says. It never carries audio. */
 class SpeakerUnavailable extends Error {
-  constructor(sentence: string) {
+  constructor(
+    sentence: string,
+    /** Set when only the model file is missing. */
+    readonly why?: 'downloading' | 'not_downloaded',
+  ) {
     super(sentence);
     this.name = 'SpeakerUnavailable';
   }
@@ -68,7 +72,7 @@ interface Loaded {
  * THE MODEL FILE is fetched by this class itself, in the background, whenever the native speech engine is installed and the file
  * is not: right after an Install (the speech engine tells it) and at the first use otherwise. That one rule serves a fresh
  * machine and one that installed speech before this file existed alike, with no full reinstall; while it downloads, `available()`
- * says so (not ok) and voice mode runs without the lock for that call. It is pinned by size and SHA-256 and re-hashed (or proved
+ * says so (not ok) and voice mode hears every voice until the file is here ({@link settled}). It is pinned by size and SHA-256 and re-hashed (or proved
  * by the verified memo) before every load, like every model file.
  */
 export class SpeakerEmbedding implements SpeakerEmbedder, EngineCompanion {
@@ -94,7 +98,8 @@ export class SpeakerEmbedding implements SpeakerEmbedder, EngineCompanion {
       await this.ensureLoaded();
       return { ok: true };
     } catch (error) {
-      return { ok: false, sentence: error instanceof SpeakerUnavailable ? error.message : SPEAKER_SENTENCES.load };
+      if (!(error instanceof SpeakerUnavailable)) return { ok: false, sentence: SPEAKER_SENTENCES.load };
+      return { ok: false, sentence: error.message, ...(error.why === undefined ? {} : { why: error.why }) };
     }
   }
 
@@ -146,7 +151,7 @@ export class SpeakerEmbedding implements SpeakerEmbedder, EngineCompanion {
     void this.fetchModel();
   }
 
-  /** Resolves when the running download has ended (a test waits on it). */
+  /** Resolves when the running download has ended: a call that began without the lock waits on it. */
   async settled(): Promise<void> {
     await this.fetching;
   }
@@ -249,7 +254,9 @@ export class SpeakerEmbedding implements SpeakerEmbedder, EngineCompanion {
     if ((await files.size(this.model)) !== this.model.bytes) {
       // Not on disk (a machine that installed speech before this file existed, or a first Install still fetching): say so, fetch it.
       void this.fetchModel();
-      throw new SpeakerUnavailable(this.fetchFailed ? SPEAKER_SENTENCES.model : SPEAKER_SENTENCES.downloading);
+      throw this.fetchFailed
+        ? new SpeakerUnavailable(SPEAKER_SENTENCES.model, 'not_downloaded')
+        : new SpeakerUnavailable(SPEAKER_SENTENCES.downloading, 'downloading');
     }
     // Every load proves the addon, its libraries AND the model against their pins (by the remembered proof when the file is
     // exactly the one proved), because the folders are ones other programs of this user can write. The speech engine's files are

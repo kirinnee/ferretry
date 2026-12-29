@@ -524,7 +524,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       if (kind === 'native') asUnavailable(error);
       throw error;
     } finally {
-      await this.unload();
+      await this.unload('tested');
     }
   }
 

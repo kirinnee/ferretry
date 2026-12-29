@@ -194,6 +194,7 @@ const TEXTS: Record<string, string> = {
 const textOf = (file: EngineFile): string => TEXTS[file.role] ?? '';
 
 const SECOND = new Float32Array(16_000);
+const DOWNLOADING = { ok: false, sentence: SPEAKER_SENTENCES.downloading, why: 'downloading' } as const;
 
 describe('the room it needs', () => {
   test('is asked right before the load and given back when that is over; without room nothing starts, and the next call asks again', async () => {
@@ -300,7 +301,7 @@ describe('the model file', () => {
   test('a machine that installed speech earlier gets the model by itself, in the background, and uses it from then on', async () => {
     const test = rig();
     // First use: the model is not there. Not ok (say so), the fetch starts, and nothing is started or waited on.
-    expect(await test.speaker.available()).toEqual({ ok: false, sentence: SPEAKER_SENTENCES.downloading });
+    expect(await test.speaker.available()).toEqual(DOWNLOADING);
     expect(test.threads).toHaveLength(0);
     await test.speaker.settled();
     expect(test.requested).toEqual([MODEL.url]);
@@ -322,16 +323,20 @@ describe('the model file', () => {
   test('a download that is not the pin is thrown away, said, and not retried until the hold ends', async () => {
     const test = rig();
     test.serve(bytesOf('forged'));
-    expect(await test.speaker.available()).toEqual({ ok: false, sentence: SPEAKER_SENTENCES.downloading });
+    expect(await test.speaker.available()).toEqual(DOWNLOADING);
     await test.speaker.settled();
     expect(test.files.held.has(MODEL.role)).toBe(false);
-    expect(await test.speaker.available()).toEqual({ ok: false, sentence: SPEAKER_SENTENCES.model });
+    expect(await test.speaker.available()).toEqual({
+      ok: false,
+      sentence: SPEAKER_SENTENCES.model,
+      why: 'not_downloaded',
+    });
     expect(test.requested).toHaveLength(1);
     // The hold ends (the clock), the server is right again: the next use fetches and then works.
     // The verdict "could not download" ends with the hold: the retry is "downloading" again, not the old failure.
     test.timers.fire();
     test.serve(bytesOf(MODEL_TEXT));
-    expect(await test.speaker.available()).toEqual({ ok: false, sentence: SPEAKER_SENTENCES.downloading });
+    expect(await test.speaker.available()).toEqual(DOWNLOADING);
     await test.speaker.settled();
     expect(test.requested).toHaveLength(2);
     expect(await test.speaker.available()).toEqual({ ok: true });
