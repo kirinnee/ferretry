@@ -98,6 +98,12 @@ export function accountVerbs(
     'account hint': verb({ command: 'hint', args: ['site'], switches: JSON_SWITCH }, async (read, c) =>
       c.accounts.hint(arg(read, 0), bag(read)),
     ),
+    'account ways ls': verb({ command: 'ls', args: [], switches: JSON_SWITCH }, async (read, c) =>
+      c.accounts.ways(bag(read)),
+    ),
+    'account ways forget': verb({ command: 'forget', args: ['address'], switches: JSON_SWITCH }, async (read, c) =>
+      c.accounts.waysForget(arg(read, 0), bag(read)),
+    ),
     'account default set': verb(
       { command: 'set', args: ['key', 'account'], values: ['project', 'folder'] },
       async (read, c) => c.accounts.defaultSet(arg(read, 0), arg(read, 1), bag(read)),

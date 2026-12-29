@@ -7,6 +7,10 @@ import {
   RaisePasswordChangeRequestSchema,
   SetChangeUrlRequestSchema,
   type AccountHintList,
+  type SignInWaysView,
+  SignInWaysViewSchema,
+  type ForgottenSignInWay,
+  ForgottenSignInWaySchema,
   type ImportPreview,
   ImportPreviewSchema,
   StageImportRequestSchema,
@@ -146,6 +150,14 @@ export class ProtocolAccountGateway implements IAccountGateway {
 
   async hint(site: string): Promise<AccountHintList> {
     return await this.#call('GET /v1/accounts/hint', AccountHintListSchema, { query: { site } });
+  }
+
+  async signInWays(): Promise<SignInWaysView> {
+    return await this.#call('GET /v1/accounts/sign-in-ways', SignInWaysViewSchema);
+  }
+
+  async forgetSignInWay(start: string): Promise<ForgottenSignInWay> {
+    return await this.#call('DELETE /v1/accounts/sign-in-ways', ForgottenSignInWaySchema, { query: { start } });
   }
 
   async addSignIn(account: string, body: AddSignInRequest): Promise<SignInSummary> {

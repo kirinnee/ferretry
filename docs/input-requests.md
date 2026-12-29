@@ -2563,10 +2563,19 @@ The saved-account request ("all fields", "Use automatically") is not this one.
 
 `state/accounts/sign-in-ways.json` (mode `0600`, `format: 1`, read through the kernel's state store like Accounts' other files) holds **one
 way per exact start origin**: the steps as origins and kinds (and where a code came from), with `learnedAt` and `workedAt`. The kinds of a step are a closed list: a new kind needs a new `format` and its step in the reader, because an older release refuses a kind it does not know. At most 200;
-the one that worked longest ago goes out. It holds no path, query, username or page text, and no ferret tool or route reads or writes it
-(the Vault's `way`, `keepWay` and `forgetWay` on `input.saved` do). A file that cannot be read means **no ways**, never a
-refused sign-in, and it is **never written over**: `keepWay` and `forgetWay` raise and the Vault drops the lesson, as for the other
-Accounts files. `account_hint` does not say that a way exists.
+the one that worked longest ago goes out. It holds no path, query, username or page text, and **no ferret tool or route reads or writes it** (the Vault's `way`, `keepWay`
+and `forgetWay` on `input.saved` do). A file that cannot be read means **no ways**, never a refused sign-in, and it is **never
+written over**: `keepWay` and `forgetWay` raise and the Vault drops the lesson, as for the other Accounts files.
+`account_hint` does not say that a way exists.
+
+**The owner can see and forget them.** `GET /v1/accounts/sign-in-ways` (`secrets` use) answers `{ v: 1, ways }`, the one that worked
+last first, each `{ start, steps, workedAt }`; `DELETE /v1/accounts/sign-in-ways?start=<address>` (`secrets` configure) forgets the
+steps of that ONE exact address (never a path, a pattern or a sibling subdomain or port) and answers `{ start, forgotten }`, where
+`forgotten: false` is no error. Both are persons only: a ferret is refused. A file that cannot be read makes the read AND the forget
+say so in one sentence (`500 sign_in_ways_unreadable`), never "none", and the forget changes nothing. Forgetting takes the steps and
+nothing else: no account and no saved login. Settings › Accounts draws it as "Sites Ferretry knows the steps of" (nothing is drawn
+while there are none), and `fy account ways [--json]` and `fy account ways forget <address>` do the same at a terminal. An address
+is shown as it is stored, which is already its `xn--` form when the name has foreign letters.
 
 ### Terminals keep today's requests
 
