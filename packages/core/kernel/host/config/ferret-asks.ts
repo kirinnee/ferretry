@@ -11,7 +11,8 @@
  * - WHO: the ferret comes from its session credential. One open ask per ferret, {@link MAX_OPEN} on the machine, and after a no nobody's
  *   ferret may ask for the same for a day. The person's own switch in Settings is never touched by any of this.
  * - AN ASK LEAVES BY ITSELF when the person made the change by hand, when its ferret has ended or is gone, and when it no longer means what
- *   was shown (another plugin would now come along). The card says why, and a ferret that is still there is told.
+ *   was shown (another plugin would now come along). The card says why, and a ferret that is still there is told. One that is only away (it is owed its return)
+ *   keeps its ask, and what it has to be told waits until it is back: a word now would start it.
  * - A RESTART is the person's press; nothing here restarts anything. An allowed ask stays as a card until the plugins run or it is put off.
  */
 import { createHash } from 'node:crypto';
@@ -73,6 +74,8 @@ export const REFUSED_FOR_MS = 24 * 60 * 60 * 1000;
 export const LOOK_AGAIN_MS = 60_000;
 /** A ferret that is not there this long after it was first missed has ended: its ask leaves. */
 const AWAY_MS = 45_000;
+/** One that is owed its return (the computer started again; ferrets come back a few at a time) is waited for this long, and has ended then. */
+export const RETURN_MS = 24 * 60 * 60 * 1000;
 /** How long an ask that left by itself is still listed, so the card that shows it can say why. */
 const GONE_LISTED_MS = 10 * 60_000;
 const MAX_GONE = 40;
@@ -309,12 +312,32 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
       : (asks as HeldRequestAsks & Required<Pick<HeldRequestAsks, 'raiseRequest' | 'endRequest'>>);
   };
 
-  /** Sends every word still owed; one that does not go stays owed for the next look. A ferret that has ended is told nothing (a word would start it again). */
+  /** Since when each ferret is away. In memory: after a restart of the daemon it is waited for anew. */
+  const awaySince = new Map<string, number>();
+  const standingOf = (ferret: string): 'here' | 'away' | 'ended' | 'gone' | undefined => {
+    const stands = sources.ferrets()?.standingOf?.(ferret as FerretId);
+    if (stands !== 'away') {
+      awaySince.delete(ferret);
+      return stands;
+    }
+    const since = awaySince.get(ferret) ?? sources.nowMs();
+    awaySince.set(ferret, since);
+    return sources.nowMs() - since >= RETURN_MS ? 'ended' : 'away';
+  };
+
+  /**
+   * Sends every word still owed; one that does not go stays owed for the next look, and so does the word to a ferret that is away. One that has ended is told
+   * nothing (a word would start it again).
+   */
   const tellOwed = async (): Promise<void> => {
     const left: FerretAsksState['owed'] = [];
     for (const word of state.owed) {
-      const stands = sources.ferrets()?.standingOf?.(word.ferret as FerretId);
+      const stands = standingOf(word.ferret);
       if (stands === 'ended' || stands === 'gone') continue;
+      if (stands === 'away') {
+        left.push(word);
+        continue;
+      }
       try {
         const asks = sources.asks();
         if (asks?.tell === undefined) left.push(word);
@@ -487,7 +510,7 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
       if (row.wish === 'settings') {
         if (!(await settingsFit(row))) continue;
       } else if (!(await pluginsFit(row, file))) continue;
-      const stands = sources.ferrets()?.standingOf?.(row.ferret as FerretId);
+      const stands = standingOf(row.ferret);
       if (stands === 'ended' || stands === 'gone') {
         const since = missing.get(row.id);
         if (since !== undefined && sources.nowMs() - since >= AWAY_MS) {
@@ -880,6 +903,14 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
       return jsonResponse({ outcome: 'allowed', restartNeeded: did.restartNeeded });
     });
 
+  /** Whether this caller may read every file whose lines the ask shows: the same judge as a read of the file in Files. */
+  const mayRead = (row: FerretAskRow): boolean =>
+    row.wish === 'plugins' ||
+    pathsOf(row.changes).every(path => {
+      const target = access.resolve(path);
+      return target === undefined || access.judge(target, 'read').allowed;
+    });
+
   return {
     ask,
     askSettings,
@@ -889,6 +920,7 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
         const now = sources.nowMs();
         const rows: FerretAskView[] = [];
         for (const row of state.asks) {
+          if (!mayRead(row)) continue;
           const files = await nowOf(row);
           // Nothing to draw: the next look takes it away and says why.
           if (row.wish === 'plugins' || files.settings.some(file => file.lines.length > 0))

@@ -154,6 +154,20 @@ async function machine(options: { readonly seed?: string; readonly skipsPasskey?
     'POST /v1/config/asks/answer': async (call: { readonly request: ApiRequest }) =>
       await asks.answer(JSON.parse(await call.request.text())),
   };
+  /** The asks as the phone reads them: Gate's own judge says which files it may read. */
+  const listed = async () => {
+    const admitted = request({
+      method: 'GET',
+      path: '/v1/config/asks',
+      device: phone.deviceId,
+      appSession: phone.appSession,
+      arrival: carried(),
+    });
+    const descriptor = await declaredRoute('GET /v1/config/asks');
+    const decision = gate.admit({ table: 'route', descriptor, request: admitted, params: new Map() });
+    if (decision.outcome !== 'admitted') throw new Error(`not admitted: ${String(decision.response.body)}`);
+    return await runInCall({ actor: decision.actor, standing: decision.standing }, () => asks.list());
+  };
   const post = async (
     path: '/v1/plugins/switch' | '/v1/config/confirm' | '/v1/config/asks/answer',
     body: unknown,
@@ -193,7 +207,7 @@ async function machine(options: { readonly seed?: string; readonly skipsPasskey?
     return { status: response.status, json: JSON.parse(response.body) as Record<string, unknown> };
   };
   const inEffect = () => files.port('kernel').file(PluginsConfig);
-  return { files, fs, unlock, prove, post, postAsFerretInside, inEffect, asks };
+  return { files, fs, unlock, prove, post, postAsFerretInside, inEffect, asks, listed };
 }
 
 const BOARD_ON = { id: 'board', to: 'on' } as const;
@@ -308,7 +322,7 @@ test('the yes to SETTINGS a ferret asks for takes a passkey proved for exactly t
       FERRET,
     );
   const yes = async () => {
-    const open = (await m.asks.list()).find(each => each.phase === 'open');
+    const open = (await m.listed()).find(each => each.phase === 'open');
     return await m.post('/v1/config/asks/answer', { id: open?.id, etag: open?.etag, answer: 'yes' });
   };
   await ask(4);

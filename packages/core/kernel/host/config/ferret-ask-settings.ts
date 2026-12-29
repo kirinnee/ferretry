@@ -12,6 +12,7 @@
 import { editConfigText } from '@ferretry/std/yaml';
 import { HIDDEN_VALUE_TEXT } from '@ferretry/std/credential-words';
 import { type ConfigAskInput, mayAskSetting, settingsFileTitle } from '../../contract/ferret-ask.ts';
+import { judgeLoosening } from '../../contract/define.ts';
 import { ApiError } from '../../contract/http.ts';
 import type { ConfigFilesWriter, ConfigTarget } from '../../contract/ports.ts';
 import { agentMayName } from './agent-reach.ts';
@@ -93,6 +94,11 @@ function leavesOf(value: unknown, key: readonly string[] = [], into = new Map<st
 const worded = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value));
 /** What stands in place of an OLD value that may not be shown: the new one is always shown whole. */
 const NOT_SHOWN = 'a value that is not shown here';
+/** An old value is not what is asked for, so a long one is shown by its beginning, and says so. */
+const beginning = (value: string): string =>
+  value.length <= MAX_VALUE
+    ? value
+    : `${value.slice(0, MAX_VALUE)}… (its beginning, of ${String(value.length)} characters)`;
 
 /** The settings that differ between two versions of a file, as lines; refused when one of them may not be asked for or shown. */
 function linesOf(path: string, before: unknown, after: unknown): readonly Line[] {
@@ -116,7 +122,7 @@ function linesOf(path: string, before: unknown, after: unknown): readonly Line[]
     const from =
       old === undefined
         ? undefined
-        : (showableSetting(name, worded(old.value), hiddenParts(before)) ?? NOT_SHOWN).slice(0, MAX_VALUE);
+        : beginning(showableSetting(name, worded(old.value), hiddenParts(before)) ?? NOT_SHOWN);
     const said = next === undefined ? undefined : worded(next.value);
     if (said !== undefined && said.length > MAX_VALUE)
       refuse(
@@ -169,6 +175,28 @@ function holding(target: Resolved, written: unknown, key: readonly string[], mem
     // The words are help beside the change, never the reason it cannot be asked for.
     return undefined;
   }
+}
+/**
+ * What the change allows more of, as the file's own rule says it, corrected by what this computer comes to: a limit of 40 GB written where nothing was allows
+ * LESS on a computer that uses 60. The rule itself, asked twice, says which sentences that makes untrue or true; every other sentence stays.
+ */
+function loosensHere(
+  target: Resolved,
+  sentences: readonly string[],
+  before: Mapping,
+  after: Mapping,
+  memoryBytes: number | undefined,
+): readonly string[] {
+  const was = target.def.schema.safeParse(before);
+  const now = target.def.schema.safeParse(after);
+  if (memoryBytes === undefined || !was.success || !now.success) return sentences;
+  const place = { names: () => [] };
+  const written = judgeLoosening(target.def, was.data, now.data, place);
+  const here = judgeLoosening(target.def, was.data, now.data, { ...place, memoryBytes });
+  return [
+    ...sentences.filter(each => here.includes(each) || !written.includes(each)),
+    ...here.filter(each => !written.includes(each) && !sentences.includes(each)),
+  ];
 }
 const isShare = (written: string | undefined): boolean => written === undefined || /%\s*$/u.test(written);
 
@@ -267,7 +295,7 @@ export async function prepareSettings(
     files.push({
       ...common,
       text,
-      loosens: judged.sentences.map(safeSentence),
+      loosens: loosensHere(target, judged.sentences, before, after, memoryBytes).map(safeSentence),
       lines: explained(target, lines, before, after, memoryBytes),
     });
   }
