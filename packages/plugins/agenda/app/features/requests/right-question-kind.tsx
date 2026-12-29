@@ -180,7 +180,8 @@ export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface,
   return (
     <div className="flex min-w-0 flex-col gap-3" data-right-question={ask.id}>
       {merge.card === undefined ? null : (
-        <LinkPlaceProvider ferret={ask.from}>
+        // The daemon says of its own question whom it is ABOUT, not from whom it is.
+        <LinkPlaceProvider ferret={ferretOf(ask)}>
           <div className="min-w-0" data-right-question-merge="">
             {merge.card}
           </div>
