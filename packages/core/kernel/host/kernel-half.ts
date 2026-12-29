@@ -40,6 +40,7 @@ import {
   type CONFIG_ASK_TOOL,
   ConfigAskInputSchema,
   FerretAskAnswerBodySchema,
+  FerretUndoBodySchema,
   type PLUGIN_ASK_TOOL,
   PluginAskInputSchema,
 } from '../contract/ferret-ask.ts';
@@ -202,6 +203,8 @@ export function kernelRoutes(sources: KernelHalfSources): Readonly<Record<Kernel
     'GET /v1/config/asks': async () => jsonResponse({ asks: await sources.ferretAsks.list() }),
     'POST /v1/config/asks/answer': async call =>
       await sources.ferretAsks.answer(await parseBody(call.request, FerretAskAnswerBodySchema, { maxBytes: 4096 })),
+    'POST /v1/config/asks/undo': async call =>
+      await sources.ferretAsks.undo(await parseBody(call.request, FerretUndoBodySchema, { maxBytes: 4096 })),
     ...retentionRoutes(sources.retention),
     'GET /v1/config/status': async () => jsonResponse(configStatusView(sources.agentConfig)),
     'POST /v1/agent/config': async call => {

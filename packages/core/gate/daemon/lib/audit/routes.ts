@@ -903,4 +903,11 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     event: 'fleet.configured',
     detail: { action: 'ferret-ask-answer' },
   },
+  // Undo or Keep of what that yes changed: names and ids only, never a file's text.
+  {
+    method: 'POST',
+    path: '/v1/config/asks/undo',
+    event: 'fleet.configured',
+    detail: { action: 'ferret-ask-undo' },
+  },
 ];
