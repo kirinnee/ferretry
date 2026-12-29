@@ -7,6 +7,7 @@ import {
   ReplyVoiceViewSchema,
   type VoiceEngineView,
   VOICE_DETAIL_QUERY,
+  VOICE_STOP_WORDS_QUERY,
   VoiceEngineViewSchema,
 } from '../../../contract/index.ts';
 import type { IFyApiClient } from '../../shell-voice.ts';
@@ -18,19 +19,25 @@ export type VoiceEngineClient = Pick<IFyApiClient, 'request' | 'onFileChanged'>;
  * without them (they are optional), and one that does would otherwise answer a page opened before the update in the old shape.
  */
 const ASK = `?${VOICE_DETAIL_QUERY}=1`;
+/** The engine's answers also name the stop words' model when the machine lacks it. */
+const ASK_ENGINE = `${ASK}&${VOICE_STOP_WORDS_QUERY}=1`;
 const ENGINE_PATH = '/v1/voice/engine';
 
 export const readVoiceEngine = async (client: VoiceEngineClient): Promise<VoiceEngineView> =>
-  await client.request(`${ENGINE_PATH}${ASK}`, VoiceEngineViewSchema, { quiet: true });
+  await client.request(`${ENGINE_PATH}${ASK_ENGINE}`, VoiceEngineViewSchema, { quiet: true });
 
 export const installVoiceEngine = async (client: VoiceEngineClient): Promise<VoiceEngineView> =>
-  await client.request(`${ENGINE_PATH}/install${ASK}`, VoiceEngineViewSchema, { method: 'POST' });
+  await client.request(`${ENGINE_PATH}/install${ASK_ENGINE}`, VoiceEngineViewSchema, { method: 'POST' });
 
 export const cancelVoiceEngine = async (client: VoiceEngineClient): Promise<VoiceEngineView> =>
-  await client.request(`${ENGINE_PATH}/cancel${ASK}`, VoiceEngineViewSchema, { method: 'POST' });
+  await client.request(`${ENGINE_PATH}/cancel${ASK_ENGINE}`, VoiceEngineViewSchema, { method: 'POST' });
 
 export const removeVoiceEngine = async (client: VoiceEngineClient): Promise<VoiceEngineView> =>
-  await client.request(`${ENGINE_PATH}${ASK}`, VoiceEngineViewSchema, { method: 'DELETE' });
+  await client.request(`${ENGINE_PATH}${ASK_ENGINE}`, VoiceEngineViewSchema, { method: 'DELETE' });
+
+/** Try again for the stop words' model: the machine downloads it, and the panel reads the state until it is there. */
+export const fetchStopWords = async (client: VoiceEngineClient): Promise<VoiceEngineView> =>
+  await client.request(`${ENGINE_PATH}/stop-words${ASK_ENGINE}`, VoiceEngineViewSchema, { method: 'POST' });
 
 const REPLY_PATH = '/v1/voice/reply-voice';
 

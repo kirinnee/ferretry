@@ -54,7 +54,7 @@ describe.skipIf(!ASKED)('the waiting threads of the native engines', () => {
       files: files.reply,
       start: () => nativeHost('reply') as ReplyThread,
       // Speaking has its own number of threads, as in the daemon.
-      native: { ...native, threads: () => replyNativeThreads(availableParallelism()) },
+      native: { ...native, threads: () => replyNativeThreads(availableParallelism(), process.arch) },
     });
     const speech = new SpeechEngine({
       ...shared,

@@ -1,8 +1,9 @@
-import { STREAM_SAMPLE_RATE } from '../../../contract/index.ts';
+import { type PlayedCounts, STREAM_SAMPLE_RATE } from '../../../contract/index.ts';
 import { type EchoReference, echoReference } from './echo-reference.ts';
 import { sharedOutputContext, wakeVoiceOutput } from './media-output.ts';
 import { createPacketDecoder, type PacketDecoder } from './opus-decoder.ts';
 import type { PausableReplyPlayer } from './pausable-player.ts';
+import { PlayTally } from './play-counts.ts';
 
 /** Opens the Opus decoder (WebCodecs or the worker, `opus-decoder.ts`); a suite gives its own. */
 export type OpenDecoder = () => Promise<PacketDecoder>;
@@ -90,6 +91,8 @@ export function createReplyPlayer(
   let paused = false;
   /** Pieces of sound that really reached the output: a decoder that opens but fails on every packet leaves this at 0. */
   let scheduledPieces = 0;
+  /** What the person heard of the holes, counted as each piece is scheduled (`play-counts.ts`). */
+  const tally = new PlayTally(PLAYBACK_LEAD_S);
   const playing = new Set<{ stop(): void }>();
   /** Sound scheduled and not yet wholly heard, in order, and the sound already heard of the line that came before them. */
   const queue: { readonly id: number; readonly at: number; readonly samples: number }[] = [];
@@ -122,6 +125,8 @@ export function createReplyPlayer(
     playing.add(source);
     source.start(at);
     listener?.onSound(samples, at);
+    // `running`: the page's output was playing, or the person paused it on purpose (a pause is no sleep and leaves no hole: the clock stands still).
+    tally.scheduled(id, at, samples.length / STREAM_SAMPLE_RATE, paused || context.state === 'running');
     queue.push({ id, at, samples: samples.length });
     scheduledPieces += 1;
     nextAt = at + samples.length / STREAM_SAMPLE_RATE;
@@ -177,6 +182,7 @@ export function createReplyPlayer(
         void context.resume().catch(() => undefined);
       }
       generation += 1;
+      tally.stopped();
       listener?.onCut(context.currentTime);
       for (const source of playing) {
         try {
@@ -202,6 +208,9 @@ export function createReplyPlayer(
       return runStart === undefined || now < runStart ? 0 : Math.max(0, nextAt - now) * 1000;
     },
     failed: () => broken,
+    playCounts: (): PlayedCounts => tally.counts(),
+    countFromNow: () => tally.reset(),
+    lineAsked: (line: number) => tally.asked(line, context.currentTime),
     ready: () => context.settling?.() ?? null,
     scheduled: () => scheduledPieces,
     close() {

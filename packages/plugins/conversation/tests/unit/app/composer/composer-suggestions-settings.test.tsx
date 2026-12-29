@@ -75,18 +75,25 @@ describe('ComposerSuggestionsSettings', () => {
     const view = render(<ComposerSuggestionsSettings preferences={preferences()} onChange={() => {}} />);
     const tree = JSON.stringify(view.toJSON());
     for (const card of ['@ ladder', 'Symbols', 'Both']) expect(tree).toContain(card);
-    expect(tree).toContain('@ files · @@ agents · @@@ asks · @@@@ tasks · % terminals');
+    expect(tree).toContain(
+      '@ files · @@ agents · @@@ asks · @@@@ tasks · @@@@@ topics · @@@@@@ projects · @@@@@@@ open here',
+    );
     // Every card lists its own keys, % included (it opens the terminals menu in every mode), Both with the whole ladder.
-    for (const keys of ['@ @@ @@@ @@@@ %', '@ : ! & %', '@ @@ @@@ @@@@ : ! & %']) expect(tree).toContain(keys);
+    for (const keys of [
+      '@ @@ @@@ @@@@ @@@@@ @@@@@@ @@@@@@@ %',
+      '@ : ! & %',
+      '@ @@ @@@ @@@@ @@@@@ @@@@@@ @@@@@@@ : ! & %',
+    ])
+      expect(tree).toContain(keys);
     // The other modes' explanations are not drawn: only what is selected.
-    expect(tree).not.toContain('@ files · : agents · ! asks · & tasks · % terminals');
+    expect(tree).not.toContain('@ files · : agents · ! asks · & tasks · # topics');
     run(() => view.unmount());
 
     const symbols = render(
       <ComposerSuggestionsSettings preferences={preferences({ suggestionKeys: 'symbols' })} onChange={() => {}} />,
     );
     const symbolsTree = JSON.stringify(symbols.toJSON());
-    expect(symbolsTree).toContain('@ files · : agents · ! asks · & tasks · % terminals');
+    expect(symbolsTree).toContain('@ files · : agents · ! asks · & tasks · # topics · + projects · % open here');
     expect(symbolsTree).not.toContain('@@ agents');
     expect(symbolsTree).toContain('$name skill form');
     run(() => symbols.unmount());

@@ -100,7 +100,7 @@ While simple mode is on, `fy plugin on|off` and the plugin switch (`POST /v1/plu
 
 With `simple: on` the loader's one enabled-set rule is: core and `chatSet` plugins on, every other plugin off, **whatever
 any `plugins:` line says** (an `on` line cannot bring a plugin back; an `off` line on a chat-set plugin is ignored). The
-daemon picks its plugins at boot, so the switch is real after a restart (`fy daemon restart`; ferrets keep running). If
+daemon picks its plugins at boot, so the switch is real after a restart (`fy daemon restart`; most ferrets [go on](updating.md#ferrets-keep-running)). If
 the file would strand a plugin the daemon falls back to its last accepted set, narrowed to the chat set while simple mode
 is on.
 

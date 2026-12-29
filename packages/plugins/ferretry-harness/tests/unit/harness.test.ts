@@ -351,6 +351,7 @@ for (const [key, mode, name, permissions] of [
         mcpServers: [],
         resume: 'session/resume',
         permissions,
+        runsOn: true,
         config: { model: 'glm-5.1', reasoning_effort: 'high' },
       });
       expect(result.harnessConversation).toBe(SESSION);

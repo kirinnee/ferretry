@@ -5,6 +5,12 @@ import { DSH_TELEMETRY_ENV, isolatedEnvironment } from './environment.ts';
 /** One plain word a model or effort may be: it is written into a YAML file and a protocol call, never a path or a flag. */
 const DSH_CHOICE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/u;
 
+/** In a ferret's home: the install folder its dsh was started from and when (epoch ms), one line, written before every start. */
+const RUNTIME_NOTE = 'ferretry-runtime';
+/** How long a note alone counts as "in use": its process may not be there yet. A start is over long before that. */
+const STARTING_MS = 10 * 60_000;
+const FERRET = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
+
 /** dsh's own default for the ACP profile (`--dump-config --profile acp`, 0.2.2-rc.5): the model a launch without one gets. */
 export const DSH_DEFAULT_MODEL = 'deepseek-v4-flash';
 
@@ -48,9 +54,9 @@ export function patchLayer(model: string): string {
   ].join('\n');
 }
 
-export function dshHomes(kernel: Pick<KernelPorts, 'roots'>) {
+export function dshHomes(kernel: Pick<KernelPorts, 'roots' | 'processes' | 'clock'>) {
   const root = (ferret: FerretId): RootHandle => {
-    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(ferret)) throw new LaunchRefusal('dsh needs a plain ferret ID');
+    if (!FERRET.test(ferret)) throw new LaunchRefusal('dsh needs a plain ferret ID');
     return kernel.roots.root('agent-homes', { ferret, subfolder: ferret });
   };
   const resolve = (home: RootHandle, relative: string): FencedPath => {
@@ -86,6 +92,31 @@ export function dshHomes(kernel: Pick<KernelPorts, 'roots'>) {
       const patch = resolve(home, 'cordis.patch.yml');
       await home.writeText(patch, patchLayer(spec.model ?? DSH_DEFAULT_MODEL));
       return { files: [instruction, patch], args: [] };
+    },
+    /** Says in the ferret's home which install folder its dsh is about to run from (empty: the person's own programs). */
+    async noteRuntime(ferret: FerretId, folder: string | undefined): Promise<void> {
+      const home = root(ferret);
+      await home.writeText(resolve(home, RUNTIME_NOTE), `${folder ?? ''} ${kernel.clock.nowMs()}\n`);
+    },
+    /**
+     * Whether a dsh still runs from the install folder `folder`: a home names it, and a live process has that home as its `DSH_HOME` or
+     * the note is so young that the process may still be on its way.
+     * What cannot be read or listed counts as yes: a folder too many costs disk, one too few breaks a running agent.
+     */
+    async runtimeInUse(folder: string): Promise<boolean> {
+      const all = kernel.roots.root('agent-homes');
+      for (const name of await all.list(resolve(all, ''))) {
+        if (!FERRET.test(name)) continue;
+        const home = root(name as FerretId);
+        const note = resolve(home, RUNTIME_NOTE);
+        if ((await home.lstat(note)) === undefined) continue;
+        const [named, at] = (await home.readText(note, 64)).trim().split(' ');
+        if (named !== folder) continue;
+        if (kernel.clock.nowMs() - Number(at) < STARTING_MS) return true;
+        const users = await kernel.processes.usersOf('DSH_HOME', { root: home, path: resolve(home, '') });
+        if (users === undefined || users.length > 0) return true;
+      }
+      return false;
     },
     /** Whether a session is in this ferret's own home (`sessions/<folder>/<id>`): `false` only when proved absent. */
     async hasSession(ferret: FerretId, session: string): Promise<boolean | undefined> {

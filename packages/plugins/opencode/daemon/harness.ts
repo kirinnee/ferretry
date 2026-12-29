@@ -152,6 +152,8 @@ export function opencodeHarness(
         mcpServers: [],
         resume: 'session/resume',
         permissions: config().permissionMode === 'skip' ? 'allow-once' : 'ask',
+        // Tried with the pinned program (Runtimes' agents-go-on.realworld.test.ts): it goes on while Ferretry restarts.
+        runsOn: true,
       },
     };
     const running = resume === undefined ? await runner.start(run) : await runner.resume(run, resume);

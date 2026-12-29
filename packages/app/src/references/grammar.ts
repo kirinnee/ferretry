@@ -385,7 +385,15 @@ export function isReferenceLeftBoundary(previous: string | undefined): boolean {
  * whose first character is the whole prefix. `/` is absent because it opens the
  * harness command line, which is not a reference family.
  */
-export const DIRECT_REFERENCE_SIGILS = [':', '&', ASK_REFERENCE_SIGIL, '$', PROJECT_SIGIL] as const;
+export const DIRECT_REFERENCE_SIGILS = [
+  ':',
+  '&',
+  ASK_REFERENCE_SIGIL,
+  '$',
+  PROJECT_SIGIL,
+  TOPIC_REFERENCE_SIGIL,
+  LOOP_SIGIL,
+] as const;
 export type DirectReferenceSigil = (typeof DIRECT_REFERENCE_SIGILS)[number];
 
 /**
@@ -410,6 +418,9 @@ const DIRECT_SIGIL_PREFIX = {
   $: new RegExp(`^${SKILL_NAME_BODY}$`, 'u'),
   // Every prefix of a handle is itself a handle prefix; a digit first never is (`+1` is a number, `+1 555` a phone).
   [PROJECT_SIGIL]: /^[a-z][a-z0-9-]{0,63}$/iu,
+  // A topic or a loop is found by a word of its title as a project is by its handle: a letter first, so `#5259`, `# Title` and `~7` are prose and never open a menu. `#T12` and `~L4` are prefixes of it.
+  [TOPIC_REFERENCE_SIGIL]: /^[a-z][a-z0-9-]{0,63}$/iu,
+  [LOOP_SIGIL]: /^[a-z][a-z0-9-]{0,63}$/iu,
 } as const satisfies { readonly [Sigil in DirectReferenceSigil]: RegExp };
 
 /**

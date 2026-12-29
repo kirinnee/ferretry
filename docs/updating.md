@@ -723,10 +723,15 @@ restart` and `fy update` refuse with one sentence and change nothing (run again,
 ## Ferrets keep running
 
 **A daemon restart — an update, `fy daemon restart`, or the service manager bringing a crashed daemon
-back — does not interrupt a Claude Code or Codex ferret mid-turn, nor any agent in a terminal window, nor (on Linux) an Antigravity one
-spoken to directly.** The other agents spoken to directly (Kiro, OpenCode, Copilot, dsh, Ferretry Free and Strict) are children of the
-daemon: they lose the turn they are in, their chat says so, and the conversation stays. "Update now" goes ahead with one sentence saying
-which is which (`RESTART_AND_FERRETS` in `packages/std`).
+back — does not interrupt a Claude Code or Codex ferret mid-turn, nor any agent in a terminal window, nor (on Linux) an agent spoken to
+directly: Antigravity, OpenCode, Copilot, dsh, Ferretry Free and Strict.** Each of those runs in a holder of its own, a tmux session that
+outlives the daemon, and the new daemon reads on where the old one stopped. Kiro, every agent spoken to directly on a Mac, and one on a
+disk that cannot give space back (a file with a hole in it) are children of the daemon: they lose the turn they are in, their chat says
+so, and the conversation stays. The daemon's log names such a disk when an agent starts on it. "Update now" goes ahead with one sentence
+saying which is which (`RESTART_AND_FERRETS` in `packages/std`).
+
+**The same holds for `fy daemon stop`:** the ferrets that go on keep working, and spending, with no Ferretry there. To end one, stop the
+ferret first (`fy stop`), then the daemon.
 
 What survives the restart, and why:
 
@@ -872,7 +877,7 @@ around either. The agent hands the person the command instead:
 | ---------------------------------- | -------------------------------------------------------- |
 | `fy daemon status`                 | adds the install method and, when known, the update line |
 | `fy update [--check] [--yes] …`    | check, or apply the update for this install method       |
-| `fy daemon restart [--when-idle]`  | restart now (ferrets keep running), or once all are idle |
+| `fy daemon restart [--when-idle]`  | restart now (most ferrets go on), or once all are idle   |
 | `fy daemon install`                | on a `nix-shell` daemon, offers the nix profile install  |
 | `fy setup [--check] [--json]`      | reports the update and its command; never applies it     |
 | `GET /v1/daemon/update`            | the `DaemonUpdateView`                                   |

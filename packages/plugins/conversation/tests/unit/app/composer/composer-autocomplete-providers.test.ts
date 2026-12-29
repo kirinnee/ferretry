@@ -491,18 +491,19 @@ describe('composer reference families', () => {
     expect(result.notice).toBe('Not read for this ferret: board offline. A reference can still be typed.');
   });
 
-  it('teaches the tiers when the reader over-types @', async () => {
-    const provider = createReferencesProvider(optionsOf({}));
-    const result = provider.initialCandidates?.(referenceContext(5, ''));
-    expect(result).toMatchObject({ candidates: [], contextLabel: '@@@@@ has no reference family' });
-    expect(result?.notice).toContain('use %');
+  it('has a family for every rung up to seven, and the menu is never asked about an eighth', async () => {
+    const provider = createReferencesProvider(optionsOf({ '#': [], '+': [], '%terminal': [] }));
+    for (const tier of [5, 6, 7]) {
+      const result = await provider.candidates(referenceContext(tier, ''));
+      expect(result.contextLabel, String(tier)).not.toContain('no reference family');
+    }
   });
 
   it('reports a family not read yet as unknown rather than as an empty fact', async () => {
     const provider = createReferencesProvider(optionsOf({ '^': AGENDA }));
     expect(provider.initialCandidates?.(referenceContext(3, ''))).toBeUndefined();
     await provider.candidates(referenceContext(3, ''));
-    expect(provider.initialCandidates?.(referenceContext(3, ''))).toMatchObject({ contextLabel: 'Asks' });
+    expect(provider.initialCandidates?.(referenceContext(3, ''))).toMatchObject({ contextLabel: 'Agenda' });
   });
 
   it('opens each family from its own sigil, from the very same read as the ladder', async () => {
@@ -552,10 +553,10 @@ describe('composer reference families', () => {
     const ladderOnly = createDirectReferenceProviders(
       optionsOf({}, { suggestions: composerSuggestionSwitches('ladder', true) }),
     );
-    // `+` has no rung on the ladder, so it opens in every mode; every other direct sigil stays shut in the ladder mode.
+    // `+`, `#` and `~` have no rung on the ladder, so they open in every mode; every other direct sigil stays shut in the ladder mode.
     expect(
       ladderOnly
-        .filter(provider => provider.trigger !== '+')
+        .filter(provider => !['+', '#', '~'].includes(provider.trigger))
         .some(provider => provider.shouldOpen?.(match(provider.trigger, '')) === true),
     ).toBe(false);
     expect(ladderOnly.find(provider => provider.trigger === '+')?.shouldOpen?.(match('+', 'f'))).toBe(true);
@@ -563,7 +564,7 @@ describe('composer reference families', () => {
 
   it('builds one provider per trigger, refusing crossed scopes at the boundary', () => {
     const providers = createComposerAutocompleteProviders(optionsOf({}));
-    expect(providers.map(provider => provider.trigger)).toEqual(['/', '$', '@', ':', '^', '&', '+', '%']);
+    expect(providers.map(provider => provider.trigger)).toEqual(['/', '$', '@', ':', '^', '&', '+', '#', '~', '%']);
     expect(() => createComposerAutocompleteProviders({ daemon: daemonB, scope: scopeA })).toThrow(
       'composer scope must belong to the requested daemon',
     );
@@ -572,7 +573,7 @@ describe('composer reference families', () => {
   it('names the task menus the "Include agent tasks" switch applies to', () => {
     expect(isTaskMenuLabel('Tasks')).toBe(true);
     expect(isTaskMenuLabel('& tasks')).toBe(true);
-    expect(isTaskMenuLabel('Asks')).toBe(false);
+    expect(isTaskMenuLabel('Agenda')).toBe(false);
     expect(isTaskMenuLabel(undefined)).toBe(false);
   });
 });
@@ -592,11 +593,12 @@ describe('composer ferret surfaces', () => {
         label: 'build shell',
         replacement: '%terminal:t1',
         detail: '%terminal:t1 · 1 viewer · opened by you',
-        badge: 'terminal',
       },
-      { label: 'Docs', replacement: '%browser:p1', badge: 'browser' },
+      { label: 'Docs', replacement: '%browser:p1' },
     ]);
-    expect(result.notice).toContain('Ownership is what the daemon recorded');
+    // The kind stands once, by its icon: no word at the right, and no yellow box about ownership (the detail says who opened it).
+    expect(result.candidates.some(row => row.badge !== undefined)).toBe(false);
+    expect(result.notice).toBeUndefined();
   });
 
   it('says the ferret has no addressable surface rather than offering an empty list silently', async () => {
@@ -610,6 +612,7 @@ describe('composer ferret surfaces', () => {
     const provider = createSurfacesProvider(options);
     await provider.candidates(context('%', ''));
     await provider.candidates(context('%', 'sh'));
+    // One read per `%` catalog the contract lists: terminals and pages (the phones' prefix comes with their provider).
     expect(options.calls).toHaveLength(2);
     provider.reset?.();
     await provider.candidates(context('%', ''));

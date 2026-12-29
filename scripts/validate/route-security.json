@@ -12850,6 +12850,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/voice/engine/stop-words",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "voice",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "voice",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/voice/kept/:turn/drop",
       "minimum": "operator",
       "caller": "person",

@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
-import { type ReplySpeakerApi, encodeDropFrame, encodeHushFrame, encodeSpeakFrame } from '../../../contract/index.ts';
+import {
+  type ReplySpeakerApi,
+  encodeDropFrame,
+  encodeHushFrame,
+  encodePlayedFrame,
+  encodeSpeakFrame,
+} from '../../../contract/index.ts';
 import { ReplyOut, SEND_AHEAD_MS } from '../../../daemon/lib/stream/reply-out.ts';
 import { nextTurn } from '../../support/turns.ts';
 
@@ -98,6 +104,17 @@ describe('sending ahead', () => {
     }
     await r.run(3_000);
     expect(r.ms()).toBe(6_000);
+  });
+
+  test('the counts at the end of the call are what the page heard, not when the machine sent: sent ahead is no hole there, and a page that said nothing is not known', async () => {
+    const r = await rig();
+    await r.speak(0, SIX_SECONDS);
+    await r.run(8_000);
+    await r.speak(1, SIX_SECONDS);
+    await r.run(6_000);
+    expect(r.out.counts()).toMatchObject({ lines: 2, firstSoundMs: 0, heard: undefined });
+    r.out.onFrame(encodePlayedFrame({ gaps: 0, longestGapMs: 0, gapMs: 0, pauses: 1, pauseMs: 1_950, unseen: 0 }));
+    expect(r.out.counts().heard).toEqual({ gaps: 0, longestGapMs: 0, gapMs: 0, pauses: 1, pauseMs: 1_950 });
   });
 
   test('the two seconds are PLAYING time: speech made four times as fast (a quarter of the sound) is as far ahead', async () => {

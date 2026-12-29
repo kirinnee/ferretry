@@ -84,7 +84,7 @@ const channel = <C extends { readonly kind: string }, R extends { readonly ok: t
   host.channel<C, R>(engine, engine === 'reply' ? 'reply voice' : engine === 'opus' ? 'sound codec' : 'speech engine');
 
 const engineLog: { level: string; m: string; f: unknown }[] = [];
-const threadsOf = (): number => THREADS ?? replyNativeThreads(availableParallelism());
+const threadsOf = (): number => THREADS ?? replyNativeThreads(availableParallelism(), process.arch);
 
 async function startEngines(): Promise<{ speech: SpeechEngine; reply: ReplyVoiceEngine }> {
   const speech = new SpeechEngine({

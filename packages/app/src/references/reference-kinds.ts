@@ -8,6 +8,9 @@ import type { ResolvedReference, SurfaceKind } from './grammar.ts';
 /** A kind as a person tells them apart: a surface is its terminal, its page, its phone or its sent file. */
 export type ReferenceKindName = Exclude<ResolvedReference['kind'], 'surface'> | SurfaceKind;
 
+/** A rung of the `@` ladder: how many `@` open it (`@` files … `@@@@@@@` "Open here"). */
+export type LadderStep = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
 export interface ReferenceKindRow {
   /** Its name in `ICONS`. */
   readonly icon: string;
@@ -20,12 +23,22 @@ export interface ReferenceKindRow {
   readonly shape: string;
   /** Drawn as a solid shape: outlined at the height of a letter, a paw reads as a flower. */
   readonly solid?: true;
+  /**
+   * THE LADDER COLUMN (docs/reference-standard.md §5): the rung of the `@` ladder this kind is on, and the word of the many that rung is
+   * called by ("Topics, 5 times @"). Kinds on one rung share it (terminals, pages and phones are all "Open here"). A kind with no
+   * `step` (a loop, a skill, a pull request, a sent file) is not on the ladder. Whatever draws or routes the ladder reads these two
+   * and keeps no list of rungs of its own.
+   */
+  readonly step?: LadderStep;
+  readonly many?: string;
 }
 
 export const REFERENCE_KINDS: { readonly [Kind in ReferenceKindName]: ReferenceKindRow } = {
   agent: {
     icon: 'paw-print',
     word: 'ferret',
+    step: 2,
+    many: 'Ferrets',
     solid: true,
     shape:
       'M9 4a2 2 0 1 0 4 0a2 2 0 1 0 -4 0ZM16 8a2 2 0 1 0 4 0a2 2 0 1 0 -4 0ZM18 16a2 2 0 1 0 4 0a2 2 0 1 0 -4 0ZM9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.045Q6.52 17.48 4.46 16.84A3.5 3.5 0 0 1 5.5 10Z',
@@ -33,22 +46,30 @@ export const REFERENCE_KINDS: { readonly [Kind in ReferenceKindName]: ReferenceK
   file: {
     icon: 'file-text',
     word: 'file',
+    step: 1,
+    many: 'Files',
     shape: 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7ZM14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8',
   },
   task: {
     icon: 'square-check',
     word: 'task',
+    step: 4,
+    many: 'Tasks',
     shape: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2ZM9 12l2 2 4-4',
   },
   attention: {
     icon: 'inbox',
     word: 'agenda item',
+    step: 3,
+    many: 'Agenda',
     shape:
       'M22 12 16 12 14 15 10 15 8 12 2 12M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z',
   },
   topic: {
     icon: 'layers',
     word: 'topic',
+    step: 5,
+    many: 'Topics',
     shape:
       'M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83zM2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17',
   },
@@ -60,6 +81,8 @@ export const REFERENCE_KINDS: { readonly [Kind in ReferenceKindName]: ReferenceK
   project: {
     icon: 'folder',
     word: 'project',
+    step: 6,
+    many: 'Projects',
     shape:
       'M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z',
   },
@@ -74,15 +97,25 @@ export const REFERENCE_KINDS: { readonly [Kind in ReferenceKindName]: ReferenceK
     word: 'pull request',
     shape: 'M15 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0ZM3 6a3 3 0 1 0 6 0a3 3 0 1 0 -6 0ZM13 6h3a2 2 0 0 1 2 2v7M6 9L6 21',
   },
-  terminal: { icon: 'terminal', word: 'terminal', shape: 'M4 17 10 11 4 5M12 19L20 19' },
+  terminal: {
+    icon: 'terminal',
+    word: 'terminal',
+    step: 7,
+    many: 'Open here',
+    shape: 'M4 17 10 11 4 5M12 19L20 19',
+  },
   browser: {
     icon: 'globe',
     word: 'browser page',
+    step: 7,
+    many: 'Open here',
     shape: 'M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0ZM12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20',
   },
   phone: {
     icon: 'smartphone',
     word: 'phone',
+    step: 7,
+    many: 'Open here',
     shape: 'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-16a2 2 0 0 1 2 -2ZM12 18h.01',
   },
   attachment: {

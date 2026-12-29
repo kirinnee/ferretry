@@ -116,5 +116,10 @@ export interface ReplySpeakerApi {
    * is a service with nothing to keep. Calling the release twice is the same as once.
    */
   hold?(): () => void;
-  speak(text: string): Promise<{ readonly samples: Float32Array; readonly speakMs: number }>;
+  speak(text: string): Promise<{
+    readonly samples: Float32Array;
+    readonly speakMs: number;
+    readonly engine?: string;
+    readonly pace?: number;
+  }>;
 }

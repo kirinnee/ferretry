@@ -17,10 +17,12 @@ export default {
     const { kernel } = f;
     const host = built(f.late.host, 'voice host');
     const proofs = built(f.late.proofs, 'file proofs');
+    const stay = built(f.late.stay, 'stay rule');
     const log = kernel.log.child('speaker');
     const speaker = new SpeakerEmbedding({
       http: { request: async (url, init) => await kernel.fetch.request(url, init) },
       clock: kernel.clock,
+      idle: () => stay.idle(),
       // The native library is the speech engine's own files; the voiceprint model has a folder of its own.
       engineFiles: new StateEngineFiles(kernel.state, kernel.hostFacts, host.bulk, proofs),
       files: new StateEngineFiles(kernel.state, kernel.hostFacts, host.bulk, proofs, SPEAKER_DIR),
@@ -32,6 +34,7 @@ export default {
       },
     });
     kernel.lifecycle.onStop(() => void speaker.unload('stopping'));
+    stay.add(speaker);
     f.late.speaker = speaker satisfies SpeakerEmbedder;
     return undefined;
   },

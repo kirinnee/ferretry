@@ -2885,6 +2885,7 @@ route	POST /v1/usage/pricing/sync/preview
 route	POST /v1/usage/time-zone
 route	POST /v1/voice/engine/cancel
 route	POST /v1/voice/engine/install
+route	POST /v1/voice/engine/stop-words
 route	POST /v1/voice/kept/:turn/drop
 route	POST /v1/voice/kept/:turn/send
 route	POST /v1/voice/reply-voice/cancel
