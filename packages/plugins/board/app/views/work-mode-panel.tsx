@@ -5,10 +5,8 @@
 import { ListChecks } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { PanelProps } from '@ferretry/kernel/manifest';
-import { ModePatchResultSchema, ModeReadingSchema } from '@ferretry/plugin-conversation/contract';
+import { ModeReadingSchema, pressMode } from '@ferretry/plugin-conversation/contract';
 import type { BoardRuntime } from './runtime.ts';
-
-const why = (reason: unknown): string => (reason instanceof Error ? reason.message : String(reason));
 
 export function createWorkModePanel(runtime: BoardRuntime) {
   return function WorkModePanel({ subject }: PanelProps) {
@@ -34,18 +32,19 @@ export function createWorkModePanel(runtime: BoardRuntime) {
     const flip = useCallback(
       (next: boolean): void => {
         if (subject === undefined) return;
-        runtime.client
-          .call('PATCH /v1/ferrets/:ferretId/work-mode', {
-            params: { ferretId: subject },
-            body: { enabled: next },
-            headers: { 'x-fy-request-id': crypto.randomUUID() },
-          })
-          .then(answer => {
-            const result = ModePatchResultSchema.parse(answer);
-            setOn(result.enabled);
-            setLine(result.note);
-          })
-          .catch((reason: unknown) => setLine(`Work was not switched: ${why(reason)}`));
+        const params = { ferretId: subject };
+        void pressMode('Work', next, {
+          write: () =>
+            runtime.client.call('PATCH /v1/ferrets/:ferretId/work-mode', {
+              params,
+              body: { enabled: next },
+              headers: { 'x-fy-request-id': crypto.randomUUID() },
+            }),
+          read: () => runtime.client.call('GET /v1/ferrets/:ferretId/work-mode', { params }),
+        }).then(({ enabled, says }) => {
+          if (enabled !== undefined) setOn(enabled);
+          setLine(says);
+        });
       },
       [subject],
     );

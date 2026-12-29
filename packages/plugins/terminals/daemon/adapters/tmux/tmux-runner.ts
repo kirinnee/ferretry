@@ -266,6 +266,14 @@ export function isServerEmpty(stderr: string): boolean {
   return /^no current target\b/imu.test(stderr);
 }
 
+/**
+ * Whether a refusal PROVES that the session asked for by its exact name is not there (measured, tmux 3.7b, while another session runs):
+ * `has-session` and `kill-session` say "can't find session", `list-panes -s`, whose target is a window, "can't find window".
+ */
+export function isSessionAbsent(stderr: string): boolean {
+  return /can't find (?:session|window)/iu.test(stderr) || isServerEmpty(stderr) || isTmuxServerAbsent(stderr);
+}
+
 export function isFerretSession(session: string): boolean {
   return session.startsWith(FERRET_TMUX_PREFIX) && !session.startsWith(TERMINAL_TMUX_PREFIX);
 }
@@ -498,9 +506,7 @@ export class TmuxRunner implements Runner {
     // `=` is tmux's exact-name match: without it `fy-abc` would also find a session named `fy-abcdef`.
     const present = await this.options.tmux.execute(['has-session', '-t', `=${session}`]).catch(() => undefined);
     if (present === undefined || present.code === 0) return false;
-    return (
-      /can't find session/iu.test(present.stderr) || isServerEmpty(present.stderr) || isTmuxServerAbsent(present.stderr)
-    );
+    return isSessionAbsent(present.stderr);
   }
 
   /**
@@ -521,12 +527,7 @@ export class TmuxRunner implements Runner {
       .execute(['list-panes', '-s', '-t', `=${session}`, '-F', '#{pane_id}|#{pane_dead}'])
       .catch(() => undefined);
     if (listed === undefined) return undefined;
-    if (listed.code !== 0)
-      return /can't find session/iu.test(listed.stderr) ||
-        isServerEmpty(listed.stderr) ||
-        isTmuxServerAbsent(listed.stderr)
-        ? 'gone'
-        : undefined;
+    if (listed.code !== 0) return isSessionAbsent(listed.stderr) ? 'gone' : undefined;
     const live = listed.stdout
       .split('\n')
       .map(line => line.trim().split('|'))
@@ -1342,6 +1343,15 @@ export class TmuxRunner implements Runner {
       this.#stopEpoch += 1;
       this.#frames.delete(handle);
     }
+  }
+
+  /** An agent that has no pane of this runner's (it is held over a pipe) runs as `pid`: its end is the same as a pane's ({@link SessionStop}). */
+  async agentBegan(ferret: string, pid: number, command: readonly string[] | undefined): Promise<void> {
+    await this.#stopper.agentBegan(ferret, pid, command);
+  }
+
+  async endWithAgent(ferret: string, endAgent: () => Promise<void>): Promise<void> {
+    await this.#stopper.endWithAgent(ferret, endAgent);
   }
 
   /** The stop proved the session and every helper gone: the launch scope and the pane's state go too. Never fails the stop. */

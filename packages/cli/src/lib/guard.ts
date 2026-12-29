@@ -4,7 +4,14 @@
  * piece that differs blocks everything, whatever a plugin itself needs. Otherwise the call is blocked WITHOUT being
  * sent and fails `plugin_paused`. Pure: the inventory is passed in.
  */
-import { CORE_IDS, KERNEL_REFUSALS, PROTOCOL, type PluginInventory, spokenAsMany } from '@ferretry/kernel/contract';
+import {
+  CORE_IDS,
+  KERNEL_REFUSALS,
+  PROTOCOL,
+  type PluginInventory,
+  pluginWord,
+  spokenAsMany,
+} from '@ferretry/kernel/contract';
 import { EXIT, ShellError } from './errors.ts';
 
 type EntryReason = 'missing' | 'off' | 'different';
@@ -78,7 +85,7 @@ export function pausedSentence(
     case 'off':
       // `plugin on` is the one command for every state of the file; what else comes on with it is said by `plugin on` itself.
       if (inPane) return `${title} ${spokenAsMany(id) ? 'are' : 'is'} turned off. ${TELL_SOMEONE}`;
-      return `${title} ${spokenAsMany(id) ? 'are turned off: turn them' : 'is turned off: turn it'} on with \`${binary} plugin on ${id}\`.`;
+      return `${title} ${spokenAsMany(id) ? 'are turned off: turn them' : 'is turned off: turn it'} on with \`${binary} plugin on ${pluginWord(id)}\`.`;
     case 'different':
       return inPane
         ? `${title} differs between ${binary} and the daemon. ${TELL_SOMEONE}`

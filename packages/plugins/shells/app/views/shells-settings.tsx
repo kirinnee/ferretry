@@ -16,6 +16,7 @@ import {
   EMPTY_DRAFT,
   heldAddWords,
   heldRelockWords,
+  makingWords,
   shellLine,
   shellOfPath,
 } from '../lib/shells-model.ts';
@@ -194,6 +195,15 @@ function ShellsTab({
                   </span>
                   {/* The whole line: it wraps, it is never cut by an ellipsis. */}
                   <span className="break-words text-meta leading-tight text-muted">{shellLine(shell)}</span>
+                  {makingWords(shell) === undefined ? null : (
+                    <span
+                      className="break-words text-meta leading-tight text-warn"
+                      data-shell-making={shell.name}
+                      role="status"
+                    >
+                      {makingWords(shell)}
+                    </span>
+                  )}
                   {shell.description === undefined ? null : (
                     <span className="break-words text-meta leading-tight text-muted">{shell.description}</span>
                   )}

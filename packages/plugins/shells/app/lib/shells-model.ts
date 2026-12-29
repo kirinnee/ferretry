@@ -26,6 +26,26 @@ export function shellLine(shell: ShellSummary): string {
   return `${source} · ${pin} · ${used}`;
 }
 
+/**
+ * What the page says while the newer lock of a shell is being made again (`making`): one sentence, the reason in words of ours.
+ * `undefined` when nothing is being made again.
+ */
+export function makingWords(shell: ShellSummary): string | undefined {
+  // The old version is only there for a shell that had a lock: a new shell with a typo never had one, so that sentence is left out.
+  if (shell.gaveUp === true)
+    return `The newer version of this shell could not be built, and nothing tries again by itself.${shell.locked ? ' The old version is used.' : ''} Look at the packages in its file; changing the file tries again.`;
+  switch (shell.making) {
+    case undefined:
+      return undefined;
+    case 'cannot-build':
+      return 'The newer version of this shell could not be built yet. It is being made again.';
+    case 'failed':
+      return 'The newer version of this shell could not be fetched yet. It is being made again.';
+    case 'not-made':
+      return 'The newer version of this shell is being made again.';
+  }
+}
+
 export interface AddDraft {
   readonly name: string;
   readonly kind: 'flake' | 'packages';

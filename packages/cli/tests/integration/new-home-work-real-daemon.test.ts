@@ -28,8 +28,8 @@ const stateOf = async (id: string): Promise<string | undefined> => {
   expect(ran.code, ran.err).toBe(0);
   return ran.out
     .split('\n')
-    .find(line => line.startsWith(`${id} `))
-    ?.split(/\s+/u)[2];
+    .map(line => line.split(/\s{2,}/u))
+    .find(cells => cells[1] === id)?.[3];
 };
 
 describe('a new home on a real daemon', () => {
@@ -52,11 +52,15 @@ describe('a new home on a real daemon', () => {
     should(held.text).not.match(/held|waiting/iu);
   });
 
-  it('whoever types `fy plugin on loops` is told that watches are on, and the way to loops; the file is not written', async () => {
+  it('whoever types `fy plugin on loops` is told of both that word fits, and which is on; the file is not written', async () => {
     const typed = await daemon.fy('owner', ['plugin', 'on', 'loops']);
-    expect(typed.code, typed.err).toBe(0);
-    expect(typed.out).toContain('Watches are already on.');
-    expect(typed.out).toContain('For loops: fy plugin on rounds');
+    expect(typed.code, typed.out).toBe(1);
+    expect(typed.err).toContain('Watches (loops), on: fy plugin on watches');
+    expect(typed.err).toContain('Loops (rounds), off: fy plugin on rounds');
+    const watches = await daemon.fy('owner', ['plugin', 'on', 'watches']);
+    expect(watches.code, watches.err).toBe(0);
+    expect(watches.out).toContain('Watches (loops) are already on.');
+    expect(watches.out).toContain('For loops: fy plugin on rounds');
     should(await file()).equal(HOME_PLUGINS_TEXT);
   });
 

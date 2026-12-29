@@ -322,6 +322,51 @@ describe.each(['strict', 'free'] as const)('a %s ferret on a fresh machine (SIT)
   });
 });
 
+describe('a stop of a ferret that has no window (SIT)', () => {
+  const alive = async (pid: number): Promise<boolean> => {
+    const stat = await readFile(`/proc/${pid}/stat`, 'utf8').catch(() => '');
+    return stat !== '' && !/\) [ZX] /u.test(stat);
+  };
+  /** One plain program, one with nohup and two with setsid, from the ferret's own shell, which then runs `last`. */
+  async function busy(name: string, last: string) {
+    const marks = path.join(daemon.project, `${name}.pids`);
+    const quiet = '>/dev/null 2>&1 & echo $!';
+    shell = `{ sleep 961 ${quiet}; nohup sleep 962 ${quiet}; setsid sleep 963 ${quiet}; setsid sleep 964 ${quiet}; } > '${marks}'; ${last}`;
+    const body = { folder: daemon.project, mode: 'auto', prompt: 'Work.', runtime: await runtimeOf('free') };
+    const id = (await post('/v1/ferrets', body, 201)).id as string;
+    let pids: number[] = [];
+    for (const until = Date.now() + 45_000; pids.length < 4 && Date.now() < until; await Bun.sleep(100))
+      pids = (await readFile(marks, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(Number);
+    expect(pids.length, daemon.logs().slice(-2000)).toBe(4);
+    return { id, pids, run: async () => await Promise.all(pids.map(alive)) };
+  }
+
+  it.skipIf(process.platform !== 'linux')(
+    'ends all it started, by a Stop and by its own done, and nothing of its neighbour',
+    async () => {
+      const outside = Bun.spawn(['sleep', '969']);
+      const stopped = await busy('stopped', 'sleep 965');
+      const neighbour = await busy('neighbour', 'sleep 965');
+      try {
+        await post(`/v1/ferrets/${stopped.id}/stop`, {});
+        expect(await stopped.run()).toEqual([false, false, false, false]);
+        const done = await busy('done', 'fy signal done "ALL ENDED"');
+        for (const until = Date.now() + 45_000; Date.now() < until; await Bun.sleep(200))
+          if ((await daemon.call('GET', `/v1/ferrets/${done.id}/result`)).text.includes('ALL ENDED')) break;
+        for (const until = Date.now() + 15_000; (await done.run()).includes(true) && Date.now() < until; )
+          await Bun.sleep(200);
+        expect(await done.run()).toEqual([false, false, false, false]);
+        expect(await neighbour.run()).toEqual([true, true, true, true]);
+        expect(await alive(outside.pid)).toBe(true);
+      } finally {
+        await post(`/v1/ferrets/${neighbour.id}/stop`, {});
+        outside.kill();
+      }
+      expect(await neighbour.run()).toEqual([false, false, false, false]);
+    },
+  );
+});
+
 describe('what a strict ferret may read with its tools (SIT)', () => {
   it('its own turns, and neither its own launch files nor another ferret’s turns', async () => {
     const runtime = await runtimeOf('strict');

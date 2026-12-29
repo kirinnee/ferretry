@@ -138,6 +138,8 @@ export interface SessionRuntimeControlPorts {
   readonly clientName: string;
   /** Writes the model or level just picked to where a resume, a Restart and a move read it, so none of them brings the old one back. */
   readonly recordPick?: (pick: { readonly model?: string; readonly effort?: string }) => Promise<void>;
+  /** Said when that write failed: the ferret runs on the pick, and its next restart may not. */
+  readonly pickNotKept?: (error: unknown) => void;
 }
 
 /** A fingerprint no control carries: `inspect` then answers `conflict` for any held id, and `unclaimed` only for a free one. */
@@ -455,10 +457,10 @@ export class SessionRuntimeControlService implements SessionRuntimeSubsystem, Se
     });
     const { model, effort } = wanted;
     if (model !== undefined || effort !== undefined)
-      await this.ports.recordPick?.({
-        ...(model === undefined ? {} : { model }),
-        ...(effort === undefined ? {} : { effort }),
-      });
+      // The change IS made: a write that fails is said in the log and never answered as a change that did not happen.
+      await this.ports
+        .recordPick?.({ ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) })
+        .catch((error: unknown) => this.ports.pickNotKept?.(error));
     return { performed: true };
   }
 

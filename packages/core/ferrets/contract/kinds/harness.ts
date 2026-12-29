@@ -251,6 +251,11 @@ export type HarnessTailRecord =
       readonly at?: Instant;
       readonly model?: string;
       readonly reasoningEffort?: string;
+      /**
+       * A level SET in the pane by the harness's own command, as the harness confirmed it: never the level of a turn, which a skill, a
+       * mode or a word in a message can name too. `auto`: back to the model's own.
+       */
+      readonly setEffort?: string;
       readonly serviceTier?: string;
     }
   | {

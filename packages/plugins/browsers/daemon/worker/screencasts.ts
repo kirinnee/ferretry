@@ -47,6 +47,8 @@ export class Screencasts {
   private readonly rearm: CastRearm;
   /** The time between pictures each watched page's cast is paced to (the daemon says it); nothing until it does, and then every frame is acknowledged at once as before. */
   private readonly paces = new Map<string, number>();
+  /** Pages whose viewers all wish every picture at the full pixels of their screen, also while the page moves. */
+  private readonly crisp = new Set<string>();
 
   constructor(private readonly ports: ScreencastPorts) {
     this.rearm = new CastRearm({
@@ -69,8 +71,10 @@ export class Screencasts {
   }
 
   /** The time between pictures the cast of this page wants: Chrome is held to it, so what it renders, encodes and hands over follows the quickest viewer. */
-  setPace(id: string, castMs: number): void {
+  setPace(id: string, castMs: number, crisp: boolean): void {
     this.paces.set(id, castMs);
+    if (crisp) this.crisp.add(id);
+    else this.crisp.delete(id);
     const cast = this.casts.get(id);
     cast?.acks.changed();
   }
@@ -125,6 +129,7 @@ export class Screencasts {
       guarded: () => capture.paintsOwnPixels(page),
       scale: () => this.ports.viewport(id).scale ?? 1,
       spacing: () => this.paces.get(id) ?? 0,
+      crisp: () => this.crisp.has(id),
       native: async event => await capture.frame(page, String(event.data), event.metadata?.timestamp, event.receivedAt),
       take: async () => await capture.sharpFrame(page),
       send: (pixels, sharp, event) => {
@@ -221,6 +226,7 @@ export class Screencasts {
     cast?.acks.end();
     if (left) {
       this.paces.delete(id);
+      this.crisp.delete(id);
       const page = cast?.page ?? this.lost.get(id);
       const starting = this.starting.get(id);
       if (starting !== undefined) starting.left = true;

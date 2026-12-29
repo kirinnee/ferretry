@@ -111,6 +111,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       move: {
         sessions: directory,
         pane,
+        modelPickedAt: id => f.late.modelPickedAt?.(id),
         // What identifies the pane a rollback must find unchanged: handle, pid and start; unknown proves nothing.
         paneIdentity: async id => paneIdentityKey(await identify(id)),
         // An agent with no log (an ACP agent) is asked of its own runner: a turn, a tool, a question, a held message or an extension call under way.

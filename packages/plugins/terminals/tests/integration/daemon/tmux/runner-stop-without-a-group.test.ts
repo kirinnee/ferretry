@@ -138,7 +138,7 @@ async function world(apart: boolean, own = false, browser = false) {
     pids.push(...both);
     return both;
   };
-  return { launch, runner, said, browserOf };
+  return { launch, runner, said, browserOf, tmux };
 }
 const groupOf = async (pid: number) => await readFile(`/proc/${String(pid)}/cgroup`, 'utf8').catch(() => 'no procfs');
 const living = async (pids: readonly number[]) => (await Promise.all(pids.map(alive))).filter(Boolean).length;
@@ -181,6 +181,36 @@ describe('TmuxRunner stop of a ferret without a group of its own', () => {
     },
     30_000,
   );
+
+  // Real tmux answers "can't find window", not "can't find session", for a session that is gone while another one runs.
+  for (const how of ['now', 'polite'] as const)
+    it(`should say it is stopped (${how}) when its window is gone already and another ferret is open`, async () => {
+      const { launch, runner } = await world(false);
+      const gone = await launch('abca');
+      const beside = await launch('abcb');
+      await runner.stop(gone.handle, 'now', ferretId('abca'));
+
+      await runner.stop(gone.handle, how, ferretId('abca'));
+      expect(await runner.paneOf(ferretId('abca'))).toBe('gone');
+
+      expect([await living(gone.own), await living(beside.own)]).toEqual([0, 2]);
+    }, 30_000);
+
+  it('should end its agent and its helper when the window ends by itself during a polite stop and another ferret is open', async () => {
+    const { launch, runner, tmux } = await world(false);
+    const leaving = await launch('abca');
+    const beside = await launch('abcb');
+    const ask = tmux.execute;
+    tmux.execute = async args => {
+      const answered = await ask(args);
+      if (args[0] === 'send-keys') await ask(['kill-session', '-t', '=fy-abca']);
+      return answered;
+    };
+
+    await runner.stop(leaving.handle, 'polite', ferretId('abca'));
+
+    expect([await living(leaving.own), await living(beside.own)]).toEqual([0, 2]);
+  }, 30_000);
 
   for (const apart of [false, true])
     for (const how of ['now', 'polite'] as const)

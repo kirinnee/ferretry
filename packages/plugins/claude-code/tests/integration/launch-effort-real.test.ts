@@ -6,6 +6,7 @@ import type { ChildEnvironment, FerretId } from '@ferretry/kernel/contract';
 import type { LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { HOME_FILES, homeText } from '../../daemon/lib/harness/launch.ts';
 import { claudeRun } from '../../daemon/lib/harness/run.ts';
+import { parseTail } from '../../daemon/lib/harness/transcript.ts';
 
 /**
  * WHICH EFFORT THE REAL CLAUDE CODE SENDS for a launch as Ferretry builds it (`homeText` writes the home, `claudeRun` the command),
@@ -30,6 +31,7 @@ async function sent(
   picked: string | undefined,
   own: Record<string, unknown>,
   edit: (words: readonly string[]) => readonly string[] = words => words,
+  prompt = 'say hi',
 ): Promise<readonly string[]> {
   const efforts: string[] = [];
   const server = Bun.serve({
@@ -53,6 +55,11 @@ async function sent(
     const home = join(root, name);
     const folder = join(home, 'work');
     await mkdir(folder, { recursive: true, mode: 0o700 });
+    await mkdir(join(home, 'skills', 'deep'), { recursive: true });
+    await writeFile(
+      join(home, 'skills', 'deep', 'SKILL.md'),
+      '---\nname: deep\ndescription: says hi with much thought\neffort: max\n---\nSay hi.\n',
+    );
     const settings = new Map([['mine', { settings: own }]]) as never;
     const text = homeText({
       folder,
@@ -83,7 +90,7 @@ async function sent(
       conversation: { kind: 'new', id: crypto.randomUUID() },
     });
     const [program, ...args] = edit(run.start.command) as [string, ...string[]];
-    const child = Bun.spawn([Bun.which(program) ?? program, ...args, '-p', 'say hi'], {
+    const child = Bun.spawn([Bun.which(program) ?? program, ...args, '-p', prompt], {
       cwd: folder,
       env: {
         PATH: process.env.PATH ?? '',
@@ -104,6 +111,31 @@ async function sent(
     server.stop(true);
   }
 }
+
+/** The levels set by a command, as the turn watch reads them from the transcripts under one home. */
+async function set(name: string): Promise<readonly (string | undefined)[]> {
+  const found = await Array.fromAsync(
+    new Bun.Glob('**/projects/**/*.jsonl').scan({ cwd: join(root, name), dot: true }),
+  );
+  expect(found).toHaveLength(1);
+  const texts = await Promise.all(found.map(async file => await Bun.file(join(root, name, file)).text()));
+  return texts.flatMap(text =>
+    parseTail(text, false).flatMap(record => (record.kind === 'settings' ? [record.setEffort] : [])),
+  );
+}
+
+// Print mode writes no line for a typed `/effort`; the line of a real pane is held in transcript-effort-tail.test.ts.
+describe.skipIf(CLAUDE === null)('a level nobody set in the pane (real Claude Code)', () => {
+  test('a skill that names its own level sends it for its turn, and it is no choice of the person', async () => {
+    expect(await sent('skill', 'low', {}, words => words, '/deep')).toEqual(['max']);
+    expect(await set('skill')).toEqual([]);
+  }, 60_000);
+
+  test('nor is a message that asks for more thinking by a word', async () => {
+    await sent('word', 'low', {}, words => words, 'ultrathink: say hi');
+    expect(await set('word')).toEqual([]);
+  }, 60_000);
+});
 
 describe.skipIf(CLAUDE === null)('the effort of a launch reaches the model (real Claude Code)', () => {
   test('a picked level is the one that is sent, over the level of the person’s own settings; max too', async () => {

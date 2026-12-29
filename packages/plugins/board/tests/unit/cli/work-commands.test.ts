@@ -321,7 +321,7 @@ describe('WorkController.triage', () => {
     should(await said('triage')).match(/next: spec[\s\S]+\nStart it with `fy watch start F7 /u);
     const off = await said('work', false, true);
     should(off).containEql(
-      'Watches are off here. Ask the owner on the agenda to switch them on: `fy plugin on loops --with-needs`',
+      'Watches are off here. Ask the owner on the agenda to switch them on: `fy plugin on watches --with-needs`',
     );
     should(off).not.containEql('watch start');
     should(await said('triage', true, true)).containEql('Ask the owner in your last message');

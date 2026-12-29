@@ -93,7 +93,7 @@
   /* Nor over a yes that can last: its four answers stand in sight without a scroll, and that comes first. */
   .fy-ask-sheet:is([data-lasting], :has(> .fy-ask-state > :is(.fy-ask-page__meta, button)))
     .fy-ask-page__title
-    > :not(.fy-ask-head__heading) {
+    > :is(.fy-item-number, [data-number-card]) {
     display: none;
   }
 }

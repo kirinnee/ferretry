@@ -7,9 +7,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { ShownRequest } from '@ferretry/core-asks/contract/v2';
 import type { AskRow } from '../../../contract/index.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
-import { readAsk } from '../../lib/ask-find.ts';
 import type { InboxFilter } from '../../lib/places.ts';
-import { endedRequest } from '../../lib/request-over.ts';
+import { readRequestEnd } from '../../lib/request-over.ts';
 import { scrollerOf } from '../../shell.ts';
 import type { RequestsFeed } from './requests-feed.ts';
 
@@ -56,9 +55,8 @@ export function useUnfolded(
   useEffect(() => {
     if (id === undefined || !left || over !== undefined) return undefined;
     let live = true;
-    void readAsk(client, id).then(
-      ask => {
-        const end = endedRequest(ask);
+    void readRequestEnd(client, id).then(
+      end => {
         if (live && end !== undefined) setEnded(end);
       },
       () => undefined,
