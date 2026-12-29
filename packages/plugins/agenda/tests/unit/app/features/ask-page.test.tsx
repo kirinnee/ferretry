@@ -620,11 +620,11 @@ it('keeps the ordinary Approve and Reject beside Accounts’ informational link-
   expect(labels(mounted.container)).toEqual(['Approve', 'Reject']);
 });
 
-it('Ferrets’ notice of what is due to be deleted, which names no ferret, has its list and the ordinary Got it, also when it is closed', async () => {
+it('Ferrets’ item of what is due to be deleted, which names no ferret, has its list and no ordinary Done, also when it is closed', async () => {
   for (const state of ['open', 'answered'] as const) {
     const world = askWorld();
     world.daemon.asks.A1 = full(1, {
-      type: 'notice',
+      type: 'task',
       raiser: 'ferrets',
       from: undefined,
       about: { kind: 'machine' },
@@ -643,7 +643,7 @@ it('Ferrets’ notice of what is due to be deleted, which names no ferret, has i
     await spin();
     expect(mounted.container.querySelector('[data-probe-input-form]')).not.toBeNull();
     expect(drawn.at(-1)).toMatchObject({ raiseKey: 'ferrets.delete-warning:1', ferret: '' });
-    expect(labels(mounted.container)).toEqual(state === 'open' ? ['Got it'] : []);
+    expect(labels(mounted.container)).toEqual([]);
     await mounted.unmount();
     mounted = null;
   }

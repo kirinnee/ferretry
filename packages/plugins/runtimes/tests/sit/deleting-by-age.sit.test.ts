@@ -1,6 +1,6 @@
 /**
  * DELETING FERRETS BY AGE, THE FIRST TIME, the whole way on the REAL daemon with the REAL `fy`: the setting is written and confirmed, the
- * owner is told which ferrets are due, nothing goes before they press Got it and a week has passed, a kept one never goes, and the rest does.
+ * owner is told which ferrets are due, nothing goes before their yes and a week has passed, a kept one never goes, and the rest does.
  * The week itself is the one thing that is not waited for: with the daemon down, all but a moment of it is taken off in the file it stands in.
  */
 import { afterAll, beforeAll, expect, it, setDefaultTimeout } from 'bun:test';
@@ -31,7 +31,7 @@ const stepFile = (): string => path.join(world.daemon.home, 'state/ferrets/delet
 const step = async (): Promise<Record<string, unknown>> =>
   JSON.parse(await readFile(stepFile(), 'utf8').catch(() => '{}')) as Record<string, unknown>;
 const notices = async (): Promise<readonly { id: string; version: number; title: string }[]> => {
-  const { rows } = await get('/v1/agenda/asks?state=open&type=notice&limit=50');
+  const { rows } = await get('/v1/agenda/asks?state=open&type=task&limit=50');
   const open = (rows as { id: string; title: string }[]).filter(row => row.title.endsWith('due to be deleted'));
   return await Promise.all(
     open.map(async row => ({ ...row, version: (await get(`/v1/agenda/asks/${row.id}`)).version })),
@@ -40,7 +40,7 @@ const notices = async (): Promise<readonly { id: string; version: number; title:
 const there = async (id: string): Promise<boolean> =>
   (await world.daemon.call('GET', `/v1/ferrets/${id}`)).status === 200;
 
-it('told first, nothing before Got it and the week, a kept one stays, the others go', async () => {
+it('asked first, nothing before the yes and the week, a kept one stays, the others go', async () => {
   const names = ['LEAD-KEPT', 'LEAD-A', 'LEAD-B'];
   const ferrets: string[] = [];
   for (const name of names) ferrets.push(await world.ferret(name, 'hello'));
@@ -55,7 +55,7 @@ it('told first, nothing before Got it and the week, a kept one stays, the others
   // The setting: it destroys, so it waits for the owner's yes, and the question says how it begins.
   await writeFile(
     path.join(world.daemon.home, 'config/retention.yaml'),
-    'format: 1\nkinds:\n  ferret:\n    archiveAfter: 72h\n    deleteAfter: 9d\n',
+    'format: 1\nkinds:\n  # mine\n  ferret:\n    archiveAfter: 72h\n    deleteAfter: 9d\n',
   );
   let pending: { path: string; etag: string } | undefined;
   await eventually(
@@ -69,7 +69,7 @@ it('told first, nothing before Got it and the week, a kept one stays, the others
     },
     why,
   );
-  expect(JSON.stringify(pending)).toContain('nothing goes until 7 days after you have seen it');
+  expect(JSON.stringify(pending)).toContain('nothing goes until 7 days after you said yes there');
   const confirmed = await world.daemon.call('POST', '/v1/config/confirm', { path: pending?.path, etag: pending?.etag });
   expect(confirmed.status, confirmed.text).toBe(200);
 
@@ -95,12 +95,14 @@ it('told first, nothing before Got it and the week, a kept one stays, the others
   for (const id of [...ferrets, live]) expect(await there(id)).toBe(true);
   expect((await step()).step).toBe('told');
 
-  // Got it: the week begins, and still nothing goes.
-  const { id, version } = notice;
-  const gotIt = await world.daemon.call('POST', '/v1/agenda/notices', { act: 'got-it', asks: [{ id, version }] });
-  expect(gotIt.json, gotIt.text).toEqual({ done: [id] });
+  // The yes: the week begins at once, the item is over, and still nothing goes.
+  const old = await world.daemon.call('POST', '/v1/archived-ferrets/deleting', { choice: 'begin', ask: 'A999' });
+  expect(old.status, old.text).toBe(409);
+  const yes = await world.daemon.call('POST', '/v1/archived-ferrets/deleting', { choice: 'begin', ask: notice.id });
+  expect(yes.status, yes.text).toBe(200);
+  expect((await step()).step).toBe('counting');
   await world.daemon.restart();
-  await eventually('the week has begun', async () => (await step()).step === 'seen', why, 120_000);
+  expect(await notices()).toEqual([]);
   expect(Number((await step()).leftMs)).toBeGreaterThan(6.9 * 86_400_000);
   for (const each of ferrets) expect(await there(each)).toBe(true);
 
@@ -115,4 +117,12 @@ it('told first, nothing before Got it and the week, a kept one stays, the others
   expect(await there(kept)).toBe(true);
   expect(await there(live)).toBe(true);
   expect(await notices()).toEqual([]);
+
+  // Never delete any: the setting's own line goes off, and the rest of the file stays as it was written.
+  const never = await world.daemon.call('POST', '/v1/archived-ferrets/deleting', { choice: 'never' });
+  expect(never.json, never.text).toMatchObject({ deleteAfterMs: null });
+  const written = await readFile(path.join(world.daemon.home, 'config/retention.yaml'), 'utf8');
+  expect(written).toMatch(/deleteAfter: ['"]?off/u);
+  expect(written).toContain('# mine\n');
+  expect(written).toContain('archiveAfter: 72h');
 });

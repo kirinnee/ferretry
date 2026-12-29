@@ -9,18 +9,27 @@ const inScope = (scope: string) => (scope === 'due' ? [DUE] : [DUE, LATER]) as F
 
 const world = () => {
   const kept = new Set<string>();
+  const begun: string[] = [];
   const routes = dueFerretsRoutes({
     list: async scope =>
       ({
         ferrets: inScope(scope).map(id => ({ id, endedAt: '2026-11-03T12:00:00.000Z', kept: kept.has(id) })),
         total: inScope(scope).length,
+        kept: kept.size,
       }) as unknown as DueFerretsView,
     everyOne: async scope => inScope(scope),
     set: async (ferrets, keep) => {
       for (const id of ferrets) keep ? kept.add(id) : kept.delete(id);
     },
+    begin: async ask => {
+      begun.push(ask);
+      return ask === 'A7';
+    },
+    never: async () => {
+      begun.push('never');
+    },
   });
-  const press = async (key: 'keep' | 'let-go', body: unknown) =>
+  const press = async (key: 'keep' | 'let-go' | 'deleting', body: unknown) =>
     await routes[`POST /v1/archived-ferrets/${key}`](
       requestOf({ method: 'POST', path: `/v1/archived-ferrets/${key}`, body: JSON.stringify(body) }),
     );
@@ -28,7 +37,7 @@ const world = () => {
     await routes['GET /v1/archived-ferrets'](
       requestOf({ path: '/v1/archived-ferrets', query: scope === undefined ? {} : { scope } }),
     );
-  return { press, read, kept };
+  return { press, read, kept, begun };
 };
 
 describe('the owner keeps an archived ferret', () => {
@@ -49,6 +58,15 @@ describe('the owner keeps an archived ferret', () => {
     expect(DueFerretsViewSchema.parse(jsonOf(await read('due'))).ferrets).toHaveLength(1);
     await expect(read()).rejects.toThrow('scope must be due or archived');
     await expect(read('all')).rejects.toThrow('scope must be due or archived');
+  });
+
+  test('the two answers: a yes names the item it was read on, and one to an older item is refused', async () => {
+    const { press, begun } = world();
+    await press('deleting', { choice: 'begin', ask: 'A7' });
+    await expect(press('deleting', { choice: 'begin', ask: 'A3' })).rejects.toThrow('nothing has begun');
+    await press('deleting', { choice: 'never' });
+    await expect(press('deleting', { choice: 'begin' })).rejects.toThrow();
+    expect(begun).toEqual(['A7', 'A3', 'never']);
   });
 
   test.each([

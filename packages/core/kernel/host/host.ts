@@ -131,7 +131,7 @@ import { pluginsYamlLine, readAcceptedPlugins, writeAcceptedPlugins } from './ac
 import { listenerPorts } from './listener-ports.ts';
 import { PluginLifecycle } from './lifecycle.ts';
 import { RetentionRegistry } from './retention.ts';
-import { wireRetention } from './retention/wire.ts';
+import { switchDeletingOff, wireRetention } from './retention/wire.ts';
 import { livePort } from './live-port.ts';
 import { KERNEL_NEEDER, neederOf, ProvidedPerNeeder } from './needer.ts';
 import { guardedToolResult } from './tool-result.ts';
@@ -1127,6 +1127,7 @@ async function bootLocked(
         manifest.id,
         fn => lifecycle.onStop(fn),
         caller => receipts.unsettled(caller),
+        switchDeletingOff(configWriter),
       ),
       workers: workersFor(
         storeWatch.portFor(manifest.id, adapters.workers),

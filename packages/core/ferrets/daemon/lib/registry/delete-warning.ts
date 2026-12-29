@@ -21,7 +21,7 @@ import {
   type FerretSummary,
 } from '../../../contract/index.ts';
 
-/** How long the owner has, from the moment they have seen the notice, before the first ferret goes. */
+/** How long the owner has, from their yes, before the first ferret goes; and how long an item they closed with no yes stays away. */
 export const DELETE_WARNING_MS = 7 * 24 * 60 * 60_000;
 /** The most of that week one look may count: a clock that leaps ahead, or a computer that was off for a month, costs one day of it. */
 const LOOK_COUNTS_MS = 24 * 60 * 60_000;
@@ -47,6 +47,8 @@ export interface DeleteWarningDeps {
   /** An archived ferret as its own documents say it; `undefined` when they cannot be read. It never brings the ferret back. */
   readonly describe: (id: string) => Promise<Pick<FerretSummary, 'name' | 'title' | 'folder'> | undefined>;
   readonly asks: Pick<AsksApiV2, 'find' | 'show' | 'raise' | 'close'>;
+  /** Sets the setting to off. */
+  readonly switchOff: () => Promise<void>;
   readonly nowMs: () => number;
   /** The zone the days are said in. */
   readonly zone: string;
@@ -88,7 +90,7 @@ function wholeList(due: readonly DueFerret[], zone: string): string {
   return lines.join('\n');
 }
 
-/** The notice: what is due and which ones, that it never ran before, when it begins, how to keep one or all. */
+/** The item: what is due and which ones, that it never ran before, when it begins, how to keep one. Its two buttons are the page's own. */
 export function deleteWarningInput(due: readonly DueFerret[], afterMs: number, zone: string): RaiseInput {
   const count = due.length;
   const ferrets =
@@ -100,9 +102,9 @@ export function deleteWarningInput(due: readonly DueFerret[], afterMs: number, z
   const age = ageWords(afterMs);
   const more = count - NAMED;
   return {
-    kind: 'notice',
+    kind: 'task',
     title: `${ferrets} due to be deleted`,
-    why: `Nothing goes before you press Got it, and then for 7 more days. ${count === 1 ? 'It' : 'They'} stopped more than ${age} ago.`,
+    why: `Nothing goes before you press the button, and then for 7 more days. ${count === 1 ? 'It' : 'They'} stopped more than ${age} ago.`,
     context: [
       `Your setting deletes a stopped ferret after ${age}. It never worked until now, so old ferrets have piled up.`,
       '',
@@ -110,10 +112,13 @@ export function deleteWarningInput(due: readonly DueFerret[], afterMs: number, z
       ...(more > 0 ? [`- and ${count > DUE_FERRETS_MAX ? 'many' : String(more)} more, in the tab "${TAB}"`] : []),
       '',
       `After the 7 days each one goes ${age} after it stopped, also the ones that come later, unless you keep it. You can keep one any time in Settings › Old ferrets.`,
-      'To delete none at all: set deleteAfter to off for ferret in config/retention.yaml, or tell a ferret to do it. After a changed time you are told again.',
       `A deleted ferret cannot be brought back. ${FERRET_TALK_STAYS}`,
     ].join('\n'),
-    howToResolve: `Press Keep beside the ones to save, or type \`fy session pin\` and the id from the tab "${TAB}". Then press Got it.`,
+    howToResolve: [
+      'Open it in the app, press Keep beside the ones to save, then Delete them in 7 days, or Never delete any.',
+      'Closing it starts nothing: you are asked again a week later.',
+      `With no app: \`fy session pin\` and an id from the tab "${TAB}" saves one; deleteAfter: off for ferret in config/retention.yaml saves all.`,
+    ].join('\n'),
     tabs: [{ name: TAB, body: wholeList(due, zone) }],
     urgency: 2,
     about: { kind: 'machine' },
@@ -121,19 +126,19 @@ export function deleteWarningInput(due: readonly DueFerret[], afterMs: number, z
   };
 }
 
-/** What became of the notice: only the owner's own Got it, or their putting it away, says that they saw it. */
-function answerOf(ask: AskFull | undefined): 'open' | 'seen' | 'lost' {
+/** What became of the item: closed by the owner with no yes, or lost without them. A yes never comes this way ({@link DeleteWarning.begin}). */
+function endOf(ask: AskFull | undefined): 'open' | 'closed' | 'lost' {
   if (ask?.state === 'open') return 'open';
   const byOwner = ask?.answeredBy !== undefined && isOwner(ask.answeredBy);
-  return byOwner || ask?.closeReason === 'dismissed' ? 'seen' : 'lost';
+  return byOwner || ask?.closeReason === 'dismissed' ? 'closed' : 'lost';
 }
 
 /**
  * THE BRAKE on deleting ferrets BY AGE (`deleteAfter`), asked on every pass of the retention runner; `fy purge` never asks it.
  *
- * The first pass that finds ferrets due deletes nothing: it tells the owner once, and begins a week after they have SEEN it. A notice
- * nobody has looked at deletes nothing, however long the computer was off or no device was opened. Until it has begun, a setting that is
- * switched off, or a home with nothing due any more, ends the warning; a CHANGED age is told afresh, with a week of its own. A notice that
+ * The first pass that finds ferrets due deletes nothing: it asks the owner, and begins a week after their YES ({@link begin}). An item nobody
+ * has looked at deletes nothing, however long; one the owner closed with no yes comes again a week later. Until it has begun, a setting that is
+ * switched off, or a home with nothing due any more, ends the warning; a CHANGED age is asked afresh, with a week of its own. An item that
  * cannot be raised or read, one that ended without the owner, and a step that cannot be read or written, delete nothing. Once begun, the
  * setting works as written.
  */
@@ -147,8 +152,63 @@ export class DeleteWarning {
 
   constructor(private readonly deps: DeleteWarningDeps) {}
 
+  /** One after another: a pass and a press never write the step over each other. */
+  #tail: Promise<unknown> = Promise.resolve();
+
   /** Whether the runner may delete by `deleteAfter` now. `undefined` is a setting that is off. */
   async mayDelete(deleteAfter: Duration | undefined): Promise<boolean> {
+    return await this.#inTurn(async () => await this.#pass(deleteAfter));
+  }
+
+  /** The owner's yes on the item `ask`. `false`: that item is not the one that asks now, and nothing has begun by it. A repeat changes nothing. */
+  async begin(ask: string): Promise<boolean> {
+    return await this.#inTurn(async () => {
+      this.#known ??= { state: await this.deps.read() };
+      const { state } = this.#known;
+      if (state?.step !== 'told' || state.ask !== ask) return false;
+      if (this.#asked !== undefined && this.#asked.afterMs !== state.afterMs) return false;
+      await this.#write({
+        step: 'counting',
+        afterMs: state.afterMs,
+        leftMs: DELETE_WARNING_MS,
+        lookedAtMs: this.deps.nowMs(),
+      });
+      this.deps.log.info('the owner said yes to deleting ferrets by age: nothing goes for a week', {
+        afterMs: state.afterMs,
+      });
+      await this.#close(ask, 'approved', 'Deleting begins in 7 days.');
+      return true;
+    });
+  }
+
+  /** The owner's no for good: the setting goes off, and with it the warning. */
+  async never(): Promise<void> {
+    await this.#inTurn(async () => {
+      await this.deps.switchOff();
+      this.#asked = { afterMs: undefined };
+      this.#known ??= { state: await this.deps.read() };
+      const { state } = this.#known;
+      if (state?.step === 'told') await this.#close(state.ask, 'refused', 'No ferret is deleted by age.');
+      if (state?.step !== 'begun') await this.#forget(state);
+      this.deps.log.info('the owner switched deleting ferrets by age off');
+    });
+  }
+
+  /** The item says how it ended. The step is already written, so a close that fails is only an item that still stands. */
+  async #close(ask: string, reason: 'approved' | 'refused', note: string): Promise<void> {
+    const id = AskIdSchema.parse(ask);
+    await this.deps.asks
+      .close(id, { reason, note }, { requestId: `delete-warning.${reason}.${ask}` })
+      .catch(() => undefined);
+  }
+
+  async #inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const turn = this.#tail.then(work);
+    this.#tail = turn.catch(() => undefined);
+    return await turn;
+  }
+
+  async #pass(deleteAfter: Duration | undefined): Promise<boolean> {
     this.#asked = { afterMs: deleteAfter };
     this.#known ??= { state: await this.deps.read() };
     const { state } = this.#known;
@@ -161,15 +221,14 @@ export class DeleteWarning {
     if (state === undefined || state.step === 'telling' || state.afterMs !== afterMs)
       return await this.#tell(due, afterMs, nowMs);
     if (state.step === 'told') {
-      const answer = answerOf(await this.deps.asks.show(AskIdSchema.parse(state.ask)));
-      if (answer === 'open') return false;
-      if (answer === 'lost') return await this.#tell(due, afterMs, nowMs);
-      await this.#write({ step: 'seen', afterMs, leftMs: DELETE_WARNING_MS, lookedAtMs: nowMs });
-      this.deps.log.info('the owner has seen which ferrets are due to be deleted: nothing goes for a week', {
-        afterMs,
-      });
+      const end = endOf(await this.deps.asks.show(AskIdSchema.parse(state.ask)));
+      if (end === 'open') return false;
+      if (end === 'lost') return await this.#tell(due, afterMs, nowMs);
+      await this.#write({ step: 'away', afterMs, sinceMs: nowMs });
       return false;
     }
+    if (state.step === 'away')
+      return nowMs - state.sinceMs < DELETE_WARNING_MS ? false : await this.#tell(due, afterMs, nowMs);
     if (!(await this.#weekOver(state, nowMs))) return false;
     await this.#write({ step: 'begun' });
     this.deps.log.info('deleting ferrets by age begins: the week the owner was given is over', {
@@ -180,7 +239,7 @@ export class DeleteWarning {
   }
 
   /** Counts what passed since the last look, never more than a day of it, and nothing when the clock went back. */
-  async #weekOver(state: Extract<DeleteWarningState, { step: 'seen' }>, nowMs: number): Promise<boolean> {
+  async #weekOver(state: Extract<DeleteWarningState, { step: 'counting' }>, nowMs: number): Promise<boolean> {
     const passed = nowMs - state.lookedAtMs;
     const counted = Math.min(Math.max(passed, 0), LOOK_COUNTS_MS);
     if (counted >= state.leftMs) return true;
@@ -195,12 +254,16 @@ export class DeleteWarning {
     const begins =
       state?.step === 'begun'
         ? undefined
-        : state?.step === 'seen'
+        : state?.step === 'counting'
           ? instantFromEpochMs(state.lookedAtMs + state.leftMs)
-          : 'unseen';
+          : 'asks';
+    let kept = 0;
+    for (const { id } of all) if (await this.deps.kept(id)) kept += 1;
     return {
       ferrets: await this.#described(all.slice(0, DUE_FERRETS_MAX)),
       total: all.length,
+      kept,
+      ...(state?.step === 'told' ? { ask: state.ask } : {}),
       ...(afterMs === undefined ? {} : { deleteAfterMs: afterMs }),
       ...(typeof afterMs === 'number' && begins !== undefined ? { begins } : {}),
     };
@@ -268,15 +331,12 @@ export class DeleteWarning {
       key: RaiseKeySchema.parse(`${DELETE_WARNING_KEY}:${String(nowMs)}`),
       input: deleteWarningInput(due, afterMs, this.deps.zone),
     });
-    if (ask === undefined) throw new Error('the notice of what is due to be deleted was not raised');
+    if (ask === undefined) throw new Error('the item of what is due to be deleted was not raised');
     await this.#write({ step: 'told', afterMs, ask });
-    this.deps.log.info(
-      'ferrets are due to be deleted by age: the owner is told, nothing goes until they have seen it',
-      {
-        due: due.length,
-        afterMs,
-      },
-    );
+    this.deps.log.info('ferrets are due to be deleted by age: the owner is asked, nothing goes until they say yes', {
+      due: due.length,
+      afterMs,
+    });
     return false;
   }
 

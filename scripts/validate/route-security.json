@@ -7438,6 +7438,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/archived-ferrets/deleting",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/archived-ferrets/keep",
       "minimum": "operator",
       "caller": "person",
