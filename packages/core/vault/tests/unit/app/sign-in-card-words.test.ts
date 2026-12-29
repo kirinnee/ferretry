@@ -11,7 +11,7 @@ import {
 } from '../../../app/lib/sign-in-card.ts';
 
 const A = 'https://login.example.com';
-const row = (kind: string, state: 'done' | 'now' | 'next', problem?: 'refused' | 'too_old') =>
+const row = (kind: string, state: 'done' | 'now' | 'next', problem?: 'refused' | 'too_old' | 'saved_unusable') =>
   ({ origin: A, kind, state, ...(problem === undefined ? {} : { problem }) }) as never;
 
 describe('the address, as the card draws it', () => {
@@ -64,6 +64,10 @@ describe('what Stop says', () => {
       'Stopped. Your password was typed there.',
     );
   });
+
+  it('should not count a step as typed when the saved account could not be used', () => {
+    expect(stoppedWords({ steps: [row('password', 'now', 'saved_unusable')] })).toBe('Stopped. Nothing was typed.');
+  });
 });
 
 describe('the rest of the words', () => {
@@ -79,11 +83,17 @@ describe('the rest of the words', () => {
   });
 
   it('should number the step that is asked, and say "Signing in" while the machine types', () => {
-    expect(stepWords({ phase: 'ask', steps: [row('username', 'done'), row('password', 'now')] })).toBe(
+    expect(stepWords({ mode: 'steps', phase: 'ask', steps: [row('username', 'done'), row('password', 'now')] })).toBe(
       'Step 2: password',
     );
-    expect(stepWords({ phase: 'typing', steps: [row('password', 'now')] })).toBe('Signing in');
-    expect(stepWords({ phase: 'save', steps: [row('login', 'done')] })).toBe('Signed in');
+    expect(stepWords({ mode: 'all', phase: 'ask', steps: [row('username', 'now'), row('code', 'next')] })).toBe(
+      'All steps at once',
+    );
+    expect(stepWords({ mode: 'all', phase: 'ask', steps: [row('username', 'done'), row('code', 'now')] })).toBe(
+      'Step 2: code',
+    );
+    expect(stepWords({ mode: 'steps', phase: 'typing', steps: [row('password', 'now')] })).toBe('Signing in');
+    expect(stepWords({ mode: 'steps', phase: 'save', steps: [row('login', 'done')] })).toBe('Signed in');
   });
 
   it('should say a password and a code are not seen, and say nothing for a username', () => {

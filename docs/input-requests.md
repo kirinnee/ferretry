@@ -2255,7 +2255,9 @@ as a call error, never ignored), and the answer is one of three, holding names a
   machine then opens its window at the ferret's own address and the Vault offers THAT account on the one request ([A sign-in is one
   request](#a-sign-in-is-one-request)): the answer is `waiting` with `window: machine`, and the owner's one press signs in. A page that shows
   no sign-in step, or a window that could not be opened, leaves the call on today's road below, never a dead end and never two requests at
-  once. Never, Use automatically, strength `passkey` or `off`, a chain through another account and two matching accounts do not change.
+  once. Never, strength `passkey` or `off`, a chain through another account and two matching accounts do not change. Use automatically
+  does not change either, with one addition: an account on Use automatically whose route was never cleared in this profile (it never
+  signed in there) is taken as one request too: one press the first time, and by itself from then on.
   **A page that leads to another host** where a saved account signs in (the Browsers answer carries `savedAt`) makes the call go on ONCE as
   if the ferret had named that host: the pick, the switch, the rival, the chain and the route check all hold for it, and the one request is
   opened at the ferret's OWN address. A second lead in the same call is `stopped`, never a circle, and the whole call counts once for the cap.
