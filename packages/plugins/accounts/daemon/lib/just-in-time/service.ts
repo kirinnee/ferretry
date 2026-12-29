@@ -186,6 +186,12 @@ export class JustInTimeGrants {
     return !this.deps.ledger.covers(ferret, profile, signIn, this.deps.nowMs());
   }
 
+  /** Whether a live grant already covers EVERY sign-in of this chain for this ferret and profile. A read: nothing is raised or spent. */
+  covers(ferret: string, chain: SignInChain): boolean {
+    const now = this.deps.nowMs();
+    return chain.nodes.every(node => this.deps.ledger.covers(ferret, chain.profile, node.signIn, now, chain.registry));
+  }
+
   /** A use's generation and live grant. A revoke/stop invalidates it synchronously, even if a new grant arrives. */
   lease(ferret: string, chain: SignInChain): () => boolean {
     const valid = this.#stamp(ferret, chain.profile, cardKey(ferret, chain.profile, chain.root));

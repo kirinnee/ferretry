@@ -2249,6 +2249,16 @@ as a call error, never ignored), and the answer is one of three, holding names a
   override it. The switch comes first: Never is not "on", so words cannot reach it, and a remembered pick that names a Never account
   STOPS the call at `switch`. Words choose only among the accounts that are on, by their **label and handle, never their username**
   (so words cannot probe usernames); filler ("my", "account") is ignored; two matches stops at `account` with a sentence. **No saved account at all** is no longer a stop: with the site's address the machine opens its own window and runs the sign-in as one request ([A sign-in is one request](#a-sign-in-is-one-request)); a bare tool name (`sudo`) with none still stops at `account`.
+- **A saved account can be one request too.** After the pick, the rival check, the chain and the route check, and BEFORE the grant request is
+  raised, the call takes the new road only if ALL hold: the chain has exactly ONE node and it must sign in; that account is Ask first; the
+  strength is `app`; no live grant covers it; it is a password sign-in on a page, through no other account; and the address is https. The
+  machine then opens its window at the ferret's own address and the Vault offers THAT account on the one request ([A sign-in is one
+  request](#a-sign-in-is-one-request)): the answer is `waiting` with `window: machine`, and the owner's one press signs in. A page that shows
+  no sign-in step, or a window that could not be opened, leaves the call on today's road below, never a dead end and never two requests at
+  once. Never, Use automatically, strength `passkey` or `off`, a chain through another account and two matching accounts do not change.
+  **A page that leads to another host** where a saved account signs in (the Browsers answer carries `savedAt`) makes the call go on ONCE as
+  if the ferret had named that host: the pick, the switch, the rival, the chain and the route check all hold for it, and the one request is
+  opened at the ferret's OWN address. A second lead in the same call is `stopped`, never a circle, and the whole call counts once for the cap.
 - **Which profile.** The ferret's project's home profile (`ProjectsApi.homeProfileOf`, W1-1), else the machine's default profile
   `agent`. Until W1-1 merges every ferret signs in under `agent`. One account per site per profile: a profile already signed in at the
   site as ANOTHER account stops at `chain`.
@@ -2580,8 +2590,11 @@ All end in the same drive; **the ferret never decides that a page is a sign-in**
    is exactly today's request.
 2. **`sign_in { site }` with no saved account.** The call used to stop at `account`. Now the machine opens its own window at the address
    the ferret gave (`fresh-url.ts`: a URL keeps its path, `https` only; a bare host opens its front page) and runs the drive there. The
-   answer is `waiting` on the one request. A page with no sign-in step is `stopped`, with one sentence that asks for the address of the
-   login page itself. The window closes at the end and the profile stays signed in. A page that needs a press has no ferret to give it to
+   answer is `waiting` on the one request. A page with no sign-in step is `stopped` (with the fixed fact `noStep: true`), with one sentence that asks for the address of the
+   login page itself. When the Vault refuses because a saved account signs in at the page the address led to, the answer is `stopped` with
+   `savedAt` (that page's host) and the window closed: nothing was asked or typed, and Accounts goes on with that host. Accounts may also
+   hand the door `signIn` (one saved, Ask first sign-in it chose): it goes to the Vault as it is. Door 1 never sets it, and a ferret can
+   never name one: `sign_in`'s input is unchanged. The window closes at the end and the profile stays signed in. A page that needs a press has no ferret to give it to
    in this window: before a value it ends `stopped`; after one ("Stay signed in?") it is the owner's, as a person's step, so the Save is kept.
 
 3. **A saved account whose session ran out** (`SignInDoors.whole`, called by the recovery of `daemon/tools/recovery.ts`). `sign_in` asks only

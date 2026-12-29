@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import { SIGN_IN_SAVED_HERE } from '@ferretry/core-vault/contract';
 import { holdSentence } from '../../../daemon/holds/index.ts';
 import should from 'should';
 import { DRIVE_WORDS } from '../../../daemon/tools/sign-in-drive.ts';
@@ -14,7 +15,7 @@ interface Options {
   readonly pages?: ReturnType<typeof snapshot>[];
   readonly secure?: boolean;
   readonly profile?: string | undefined;
-  readonly vault?: 'refuses' | 'absent';
+  readonly vault?: 'refuses' | 'absent' | 'saved-here';
   readonly lease?: 'refused' | 'absent';
   readonly allowed?: boolean;
   readonly opens?: boolean;
@@ -73,7 +74,9 @@ function world(options: Options = {}) {
               log.opened.push(ask);
               return options.vault === 'refuses'
                 ? { ok: false, error: 'A saved account signs in there.' }
-                : { ok: true, value: run };
+                : options.vault === 'saved-here'
+                  ? { ok: false, error: SIGN_IN_SAVED_HERE }
+                  : { ok: true, value: run };
             },
           },
     guide: () => guide as never,
@@ -296,7 +299,7 @@ describe('door 2: sign_in with no saved account', () => {
   it('should stop, asking for the login page itself, when the page shows no sign-in step, and close the window', async () => {
     const w = world({ pages: [snapshot('home')] });
     const answer = await w.doors.fresh({ ferret: 'f1', profile: 'agent', url });
-    should(answer).eql({ status: 'stopped', why: FRESH_NO_STEP });
+    should(answer).eql({ status: 'stopped', why: FRESH_NO_STEP, noStep: true });
     should(w.log.closed).eql(['win']);
     should(w.log.opened).eql([]);
   });
@@ -317,7 +320,7 @@ describe('door 2: sign_in with no saved account', () => {
   it('should give up after 15 seconds when no step ever appears, and close the window', async () => {
     const w = world({ pages: [snapshot('home')] });
     const answer = await w.doors.fresh({ ferret: 'f1', profile: 'agent', url });
-    should(answer).eql({ status: 'stopped', why: FRESH_NO_STEP });
+    should(answer).eql({ status: 'stopped', why: FRESH_NO_STEP, noStep: true });
     should(w.clock.t).be.aboveOrEqual(15_000);
     should(w.clock.t).be.below(15_000 + 700);
     should(w.log.closed).eql(['win']);
@@ -344,7 +347,7 @@ describe('door 2: sign_in with no saved account', () => {
       advance: 'alternate',
     });
     const answer = await w.doors.fresh({ ferret: 'f1', profile: 'agent', url });
-    should(answer).eql({ status: 'stopped', why: FRESH_NO_STEP });
+    should(answer).eql({ status: 'stopped', why: FRESH_NO_STEP, noStep: true });
     should(w.log.opened).eql([]);
     should(w.log.closed).eql(['win']);
   });
@@ -361,6 +364,28 @@ describe('door 2: sign_in with no saved account', () => {
       (await plain.doors.fresh({ ferret: 'f1', profile: 'agent', url: 'http://login.example.com/' })).status,
     ).equal('stopped');
     should(plain.log.windows).eql([]);
+  });
+
+  it('should hand the one saved sign-in Accounts chose to the Vault as it is, and never set it by itself', async () => {
+    const chosen = world();
+    await chosen.doors.fresh({ ferret: 'f1', profile: 'agent', url, signIn: 'si_0000000000000005' });
+    should((chosen.log.opened[0] as { signIn?: string }).signIn).equal('si_0000000000000005');
+    const plain = world();
+    await plain.doors.fresh({ ferret: 'f1', profile: 'agent', url });
+    should(Object.keys(plain.log.opened[0] as object)).not.containEql('signIn');
+    // Door 1 never names a sign-in: whatever the ferret sends, the run asks without one.
+    const door1 = world();
+    await door1.doors.offer(ask());
+    should(Object.keys(door1.log.opened[0] as object)).not.containEql('signIn');
+  });
+
+  it('should say savedAt, with the host of the page, when a saved account signs in where the address led, and give everything back', async () => {
+    const w = world({ vault: 'saved-here' });
+    const answer = await w.doors.fresh({ ferret: 'f1', profile: 'agent', url });
+    should(answer).match({ status: 'stopped', why: SIGN_IN_SAVED_HERE });
+    should((answer as { savedAt?: string }).savedAt).equal('login.example.com');
+    should(w.log.closed).eql(['win']);
+    should(w.log.released).equal(1);
   });
 
   it('should say why the Vault refused, close the window and give the turn back', async () => {

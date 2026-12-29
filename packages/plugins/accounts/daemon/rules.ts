@@ -393,8 +393,16 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
       const browser = ctx.uses.browsers.current()?.signIn;
       if (browser?.fresh === undefined)
         return { status: 'stopped', why: 'Browsers is not available, so the machine cannot open a window to sign in.' };
-      return await browser.fresh({ ferret: ask.ferret as FerretId, profile: ask.profile, url: ask.url });
+      return await browser.fresh({
+        ferret: ask.ferret as FerretId,
+        profile: ask.profile,
+        url: ask.url,
+        ...(ask.signIn === undefined ? {} : { signIn: ask.signIn }),
+      });
     },
+    // The one-request road for a saved account reads these two facts each time: the strength in effect and any live grant.
+    strength: core.signInApproval,
+    covered: (ferret, chain) => justInTime.covers(ferret, chain),
   });
   // CHANGE A PASSWORD (W4-1b): the owner's one yes, then the machine's own window. A ferret can only ask (the tool); the values reach
   // Browsers only as closures that type once, and the account keeps the old password current until a fresh sign-in proves the new.
