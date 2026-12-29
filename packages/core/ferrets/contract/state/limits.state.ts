@@ -238,6 +238,58 @@ function resolveLimits(config: LimitsFile, memoryCeilingBytes: number) {
   };
 }
 
+/** `28 GB`, `512 MB`: a size as a person reads it (the units `limits.yaml` takes: 1 GB is 1024 MB). */
+const sizeWords = (bytes: Cap): string => {
+  if (bytes === null) return 'no limit';
+  const gigabytes = Math.round((bytes / GIBIBYTE) * 10) / 10;
+  return gigabytes >= 1 ? `${String(gigabytes)} GB` : `${String(Math.max(1, Math.round(bytes / 1024 ** 2)))} MB`;
+};
+
+/**
+ * What holds with `limits.yaml` as written, for a request that asks to change it. A size is said only when the memory it is counted from was
+ * measured, or when it is written as a size; with the limits off nothing is limited, whatever stands there.
+ */
+export function limitsInForce(file: LimitsFile | undefined, memoryBytes: number | undefined): unknown {
+  const written = file ?? {};
+  const now = resolveLimits(written, memoryBytes ?? GIBIBYTE);
+  const cap = (words: string | number): string | number => (now.enabled ? words : 'no limit while the limits are off');
+  const size = (bytes: Cap): string | number | undefined =>
+    memoryBytes === undefined && bytes !== null ? undefined : cap(sizeWords(bytes));
+  const share = (percent: Cap): string | number => cap(percent === null ? 'no limit' : `${String(percent)}%`);
+  const caps = <Group extends typeof now.fleet | typeof now.perFerret>(group: Group) => ({
+    ...group,
+    memoryHigh: size(group.memoryHigh),
+    memoryMax: size(group.memoryMax),
+    ...('swapMax' in group ? { swapMax: size(group.swapMax) } : {}),
+    tasksMax: cap(group.tasksMax ?? 'no limit'),
+    cpuPercent: share(group.cpuPercent),
+  });
+  return {
+    ...now,
+    fleet: caps(now.fleet),
+    perFerret: caps(now.perFerret),
+    agentControl: effectiveAgentControl(file),
+  };
+}
+
+/** The settings of `limits.yaml` as a person knows them. */
+const LIMITS_NAMES = {
+  enabled: 'Ferret limits',
+  ionice: 'Ferrets let other programs use the disk first',
+  'fleet.memoryMax': 'Memory for all ferrets together',
+  'fleet.memoryHigh': 'Memory from which all ferrets together are slowed down',
+  'fleet.swapMax': 'Swap for all ferrets together',
+  'fleet.tasksMax': 'Processes of all ferrets together',
+  'fleet.cpuWeight': 'Processor share of all ferrets together, against other programs',
+  'fleet.cpuPercent': 'Most processor time for all ferrets together',
+  'perFerret.memoryMax': 'Memory for each ferret',
+  'perFerret.memoryHigh': 'Memory from which a ferret is slowed down',
+  'perFerret.tasksMax': 'Processes of each ferret',
+  'perFerret.cpuWeight': 'Processor share of each ferret, against other ferrets',
+  'perFerret.interactiveCpuWeight': 'Processor share of a ferret you started, against other ferrets',
+  'perFerret.cpuPercent': 'Most processor time for each ferret',
+} as const;
+
 /** Words for each cap, so a held change reads as a sentence the owner can confirm. */
 const FLEET_WORDS = {
   cpuWeight: 'the CPU weight of all ferrets together',
@@ -344,6 +396,8 @@ export function limitsLoosen(before: LimitsFile | undefined, after: LimitsFile):
 
 export const LimitsConfigFile = defineConfig({
   file: 'limits.yaml',
+  names: LIMITS_NAMES,
+  inForce: (written, facts) => limitsInForce(written, facts.memoryBytes),
   schema: LimitsFileSchema,
   axis: 'configure',
   loosens: limitsLoosen,

@@ -86,6 +86,17 @@ describe('AgentControlPort: ONE reader of "What agents may control", for every k
     expect(agentControlReader(async () => only()).callsignOf?.(wren)).toBeUndefined();
   });
 
+  test('says whether a ferret is still there, or cannot say', () => {
+    const states: Record<string, string> = { [wren]: 'idle', ended: 'stopped' };
+    const reader = agentControlReader(
+      async () => only(),
+      () => undefined,
+      id => states[id],
+    );
+    expect(['ended', 'nobody', wren].map(id => reader.standingOf?.(id as FerretId))).toEqual(['ended', 'gone', 'here']);
+    expect(agentControlReader(async () => only()).standingOf).toBeUndefined();
+  });
+
   test('R-0244 read fresh every call: a change applies to the very next act', async () => {
     let current = only();
     const reader = agentControlReader(async () => current);

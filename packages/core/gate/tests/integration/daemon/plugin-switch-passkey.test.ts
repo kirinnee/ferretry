@@ -7,10 +7,13 @@
  * the route asks for the passkey before it writes, the shell sends the press again, and the switch is in effect.
  */
 import { expect, test } from 'bun:test';
-import { type ApiRequest, headersFrom, queryFrom } from '@ferretry/kernel/contract';
+import { type ApiRequest, defineConfig, headersFrom, queryFrom } from '@ferretry/kernel/contract';
 import { config, runInCall, scopedLog, state } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
+import { z } from 'zod';
 import { instantFromEpochMs } from '@ferretry/std';
+import { ferretAsks } from '../../../../kernel/host/config/ferret-asks.ts';
+import { memoryFerretAsks } from '../../../../kernel/host/config/ferret-asks-state.ts';
 import { pluginSwitchRoute } from '../../../../kernel/host/config/plugin-switch-route.ts';
 import { PluginsConfig } from '../../../../kernel/plugin.ts';
 import { toBase64Url } from '../../../../../plugins/access/daemon/lib/proof/binary.ts';
@@ -44,6 +47,14 @@ import {
 } from '../../unit/daemon/support.ts';
 import { bearerDigest } from '../../../daemon/lib/api/authentication.ts';
 
+/** A settings file a ferret may ask about, in small. */
+const LIMITS = defineConfig({
+  file: 'limits.yaml',
+  schema: z.strictObject({ size: z.number().optional() }),
+  axis: 'configure',
+  loosens: () => [],
+});
+
 const NOW_MS = Date.parse('2026-12-24T22:00:00.000Z');
 const DISK = '/home/fy/config/plugins.yaml';
 
@@ -74,8 +85,8 @@ async function machine(options: { readonly seed?: string; readonly skipsPasskey?
     expect((await access.service.unlockOptions(caller, ORIGIN)).ok).toBe(true);
     expect((await access.service.unlock(caller, await signed())).ok).toBe(true);
   };
-  const prove = async (act: MachineSkippableStepUpAct) => {
-    expect((await access.service.stepUpOptions(caller, ORIGIN, act)).ok).toBe(true);
+  const prove = async (act: MachineSkippableStepUpAct, subject?: string) => {
+    expect((await access.service.stepUpOptions(caller, ORIGIN, act, subject)).ok).toBe(true);
     expect((await access.service.stepUp(caller, await signed())).ok).toBe(true);
   };
   const devices = new FakeDeviceProvider();
@@ -99,7 +110,10 @@ async function machine(options: { readonly seed?: string; readonly skipsPasskey?
   const fs = state.createMemoryHostFs();
   const files = config.createConfigFiles({
     home: '/home/fy',
-    defs: [{ plugin: 'kernel', def: PluginsConfig }],
+    defs: [
+      { plugin: 'kernel', def: PluginsConfig },
+      { plugin: 'ferrets', def: LIMITS },
+    ],
     fs,
     clock: fixedClock('2026-12-24T22:00:00Z'),
     log: scopedLog(() => {}, 'test'),
@@ -113,20 +127,35 @@ async function machine(options: { readonly seed?: string; readonly skipsPasskey?
     home: '/home/fy',
     binary: 'fy',
   };
+  const switching = {
+    ...sources,
+    manifests: () => [
+      { id: 'board', title: 'Board', core: false },
+      { id: 'agenda', title: 'Agenda', core: false },
+      { id: 'voice', title: 'Voice', core: false },
+    ],
+    running: () => false,
+    memoryBytes: async () => 64 * 1024 ** 3,
+  };
+  const asks = ferretAsks({
+    ...switching,
+    store: memoryFerretAsks(),
+    asks: () => undefined,
+    ferrets: () => undefined,
+    nowMs: () => NOW_MS,
+    after: () => () => undefined,
+    changed: () => undefined,
+    onFile: () => () => undefined,
+    log: scopedLog(() => {}, 'test'),
+  });
   const handlers = {
     ...config.configRoutes(sources),
-    ...pluginSwitchRoute({
-      ...sources,
-      manifests: () => [
-        { id: 'board', title: 'Board', core: false },
-        { id: 'agenda', title: 'Agenda', core: false },
-        { id: 'voice', title: 'Voice', core: false },
-      ],
-      running: () => false,
-    }),
+    ...pluginSwitchRoute(switching),
+    'POST /v1/config/asks/answer': async (call: { readonly request: ApiRequest }) =>
+      await asks.answer(JSON.parse(await call.request.text())),
   };
   const post = async (
-    path: '/v1/plugins/switch' | '/v1/config/confirm',
+    path: '/v1/plugins/switch' | '/v1/config/confirm' | '/v1/config/asks/answer',
     body: unknown,
     who: 'phone' | 'host' = 'phone',
   ) => {
@@ -164,7 +193,7 @@ async function machine(options: { readonly seed?: string; readonly skipsPasskey?
     return { status: response.status, json: JSON.parse(response.body) as Record<string, unknown> };
   };
   const inEffect = () => files.port('kernel').file(PluginsConfig);
-  return { files, fs, unlock, prove, post, postAsFerretInside, inEffect };
+  return { files, fs, unlock, prove, post, postAsFerretInside, inEffect, asks };
 }
 
 const BOARD_ON = { id: 'board', to: 'on' } as const;
@@ -229,4 +258,76 @@ test('a FERRET that reaches POST /v1/plugins/switch is refused by the route’s 
   expect(m.fs.snapshot().get(DISK)).toBe(before);
   expect(m.inEffect()).toEqual({ plugins: { voice: 'off' } });
   expect(m.files.writer().held()).toEqual([]);
+});
+
+test('the yes to a FERRET’S ask takes the passkey of the switch, for off as for on, and one passkey is one yes', async () => {
+  const m = await machine({ seed: 'plugins:\n  voice: off\n' });
+  await m.unlock();
+  const answer = async (to: 'on' | 'off', word: 'yes' | 'no' = 'yes') => {
+    const [ask] = await m.asks.list();
+    expect(ask).toMatchObject({ phase: 'open', to });
+    return await m.post('/v1/config/asks/answer', { id: ask?.id, etag: ask?.etag, answer: word });
+  };
+  await m.asks.ask({ ids: ['voice'], to: 'on', why: 'I read my answers aloud' }, FERRET);
+  expect(m.fs.snapshot().get(DISK)).toBe('plugins:\n  voice: off\n');
+  const asked = await answer('on');
+  expect(asked.status).toBe(403);
+  expect(asked.json).toMatchObject({
+    code: 'grant_step_up_required',
+    demand: { capability: 'fleet', axis: 'configure', act: STEP_UP_ACTS.loosenConfig },
+  });
+  expect(m.inEffect()).toEqual({ plugins: { voice: 'off' } });
+  await m.prove(STEP_UP_ACTS.loosenConfig);
+  expect((await answer('on')).json).toMatchObject({ outcome: 'allowed' });
+  expect(m.inEffect()).toEqual({ plugins: { voice: 'on' } });
+  expect(m.files.writer().held()).toEqual([]);
+});
+
+test('an ask to turn one OFF waits for a passkey too, where the person’s own switch would not; a No wants none', async () => {
+  const m = await machine({ seed: 'plugins:\n  voice: on\n' });
+  await m.unlock();
+  await m.asks.ask({ ids: ['voice'], to: 'off', why: 'Nobody listens' }, FERRET);
+  const [ask] = await m.asks.list();
+  const body = { id: ask?.id, etag: ask?.etag };
+  const yes = await m.post('/v1/config/asks/answer', { ...body, answer: 'yes' });
+  expect(yes).toMatchObject({ status: 403, json: { code: 'grant_step_up_required' } });
+  expect(m.inEffect()).toEqual({ plugins: { voice: 'on' } });
+  expect((await m.post('/v1/config/asks/answer', { ...body, answer: 'no' })).json).toMatchObject({
+    outcome: 'refused',
+  });
+  expect(m.inEffect()).toEqual({ plugins: { voice: 'on' } });
+});
+
+test('the yes to SETTINGS a ferret asks for takes a passkey proved for exactly that ask: not a loose one, not one for another card', async () => {
+  const m = await machine();
+  await m.unlock();
+  const limits = () => m.files.port('ferrets').file(LIMITS);
+  const ask = async (size: number) =>
+    await m.asks.askSettings(
+      { changes: [{ path: 'limits.yaml', key: ['size'], value: size }], why: 'More room' },
+      FERRET,
+    );
+  const yes = async () => {
+    const open = (await m.asks.list()).find(each => each.phase === 'open');
+    return await m.post('/v1/config/asks/answer', { id: open?.id, etag: open?.etag, answer: 'yes' });
+  };
+  await ask(4);
+  const asked = await yes();
+  expect(asked).toMatchObject({ status: 403, json: { code: 'grant_step_up_required' } });
+  const { subject } = (asked.json as { demand: { subject: string } }).demand;
+  expect(subject).toMatch(/^ferret-ask:v1:/u);
+  // It loosens nothing, and still nothing is written without the passkey.
+  expect(limits()?.size).toBeUndefined();
+  await m.prove(STEP_UP_ACTS.loosenConfig);
+  expect((await yes()).status).toBe(403);
+  await m.prove(STEP_UP_ACTS.loosenConfig, 'ferret-ask:v1:another');
+  expect((await yes()).status).toBe(403);
+  expect(limits()?.size).toBeUndefined();
+  await m.prove(STEP_UP_ACTS.loosenConfig, subject);
+  expect((await yes()).json).toMatchObject({ outcome: 'allowed', restartNeeded: false });
+  expect(limits()?.size).toBe(4);
+  // Spent: the next ask wants its own.
+  await ask(5);
+  expect((await yes()).status).toBe(403);
+  expect(limits()?.size).toBe(4);
 });

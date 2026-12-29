@@ -34,6 +34,16 @@ export function packsLoosens(before: PacksFile | undefined, after: PacksFile): r
 /** `config/packs.yaml`: the switch, the decision mode, the limits, the probe, Jev's cap and the routing prompt. */
 export const PACKS_CONFIG = defineConfig({
   file: 'packs.yaml',
+  names: {
+    enabled: 'Pack mode',
+    decision: 'Who picks the model of a helper',
+    'limits.interactiveChildren': 'Helpers at once for a ferret you talk to',
+    'limits.autoChildren': 'Helpers at once for a ferret that works alone',
+    'limits.maxDepth': 'How deep helpers may start helpers',
+    'jev.usdPerDay': 'Most Jev may spend in a day, in dollars',
+    'routing.prompt': 'Which model for which work',
+  },
+  inForce: written => packConfigFromFile(written ?? {}),
   schema: PacksFileSchema,
   axis: 'configure',
   loosens: packsLoosens,

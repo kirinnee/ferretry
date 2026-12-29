@@ -485,6 +485,8 @@ left out.
 | `POST /v1/config/discard-set`  | each file's capability, `configure`; no passkey of its own; never an agent                                                                                                 | drop a list of held edits by path and etag                  |
 | `PUT /v1/accounts/defaults`    | `secrets.configure`, and the file's `configure` (fleet); fresh passkey remotely to set or change a line, none to remove one (!A243)¹                                       | the owner sets or clears one default account line           |
 | `PUT /v1/accounts/:id/switch`  | `secrets.configure`, and the file's `configure`; fresh passkey remotely (and refused to the machine's admin token) only to turn an account to `auto`, none to turn it down | the owner sets what ferrets may do with one account         |
+| `GET /v1/config/asks`         | a person; `fleet.use` | what ferrets ask the owner for |
+| `POST /v1/config/asks/answer` | a person; the file's capability, `configure`; fresh passkey remotely for a yes | allow or refuse one ask, or put its restart off |
 | `POST /v1/agent/config`        | the agent's session credential; Ferretry settings on                                                                                                                       | the `config.*` tools                                        |
 
 **What `GET /v1/config/file` says differs in three values from the fixed file-kind list it replaces**: `kind` is the id of the
@@ -548,6 +550,46 @@ credential, or the admin token naming a ferret's session, is refused with `403 o
 so `fy config write` from inside a ferret is refused too. A ferret's one write door is `config.write`
 (`POST /v1/agent/config`), where every loosening is held. An agent never confirms, and no agenda answer
 confirms for it ([agenda.md](agenda.md#confirming-a-configuration-change)): `POST /v1/config/confirm` is the one door.
+
+### A ferret asks for a plugin or a setting
+
+A ferret may not write `plugins.yaml`, and no other file while "Ferretry settings" is off. It may **ask**: for plugins with the tool
+`plugin_ask` or, in its own pane, `fy plugin on|off <id> --why "<reason>"`; for settings with the tool `config_ask` (the file, the
+setting by its names from the outside in, and the value; no value takes it away). Asking needs no switch, because an ask changes nothing.
+
+- **The ask stands beside the files** (`state/kernel/ferret-asks.json`), not in one as a held edit does. So it never stands in the way
+  of the person's own changes, and an ask to turn something off or to allow less waits too.
+- **It is one Request** (raise key `ferret-ask:<id>`, the kernel's kind `ferret-ask`), drawn whole in the window, the
+  asking ferret's chat, its item and a list. An answer to the agenda item itself is refused.
+- **What it shows is what is done.** Plugins: every one that changes, also what comes along (what it needs, or what needs it), what each is
+  for, and what it lets ferrets do or spend, in the program's words (`PLUGIN_ASKS`). Settings: every line that changes, as it is and as it
+  would be, with what the file's own rule says it allows more of; what cannot be shown whole (a value that looks like a key, one that is
+  too long) cannot be asked for, and a stored secret is only named. A setting stands under its plain name with its key small beside it
+  (`names` of the file's own definition), and where the file says nothing, or a share of something, the Request says what holds: "Now: not
+  set, Ferretry uses 28 GB" (`inForce` of that definition). The ferret's reason stands under that, marked as its own: one plain
+  line, at most 280 characters, no link, no picture sign, nothing that looks like a key. The yes carries an etag over all of it and over
+  the version of each file; when anything moved, nothing is changed and the Request is read again.
+- **The yes to a plugin is the switch of Settings › Plugins** (`pluginSwitcher`: the same judge, writer and record). **The yes to settings**
+  is one act bound to this very ask, through the person's own writer: only the asked lines move, comments and the rest stay. Both ask for
+  the passkey, for less as well as for more: a plugin as its switch in Settings does, settings with one touch that covers exactly what is
+  listed. A device that may not change the file in Settings cannot do it here.
+- **The restart is the person's.** After the yes to a plugin the Request says what a restart does to running ferrets and offers
+  **Restart now** or **With the next restart**. Nothing restarts by itself. The ferret is told the answer, and again when the plugin runs.
+- **What may be asked is one file** (`packages/core/kernel/contract/ferret-ask.ts`). Plugins, on and off apart; never who gets in and how
+  the machine is reached, logins, runtimes, updates, nor a guard to go off (Warden, Accounts, Agenda, Usage, Git accounts, Proxies). A plugin
+  that is not in the table is never askable; a test fails when a new one is left out. Settings: only the files the agent's tools may name
+  ([Agents](#agents)), by that exact path, and in them never what agents may control, the Warden's switch, judgement,
+  own acts and keys, the limits as a whole, the agenda's reminder, or the choices about saved sign-ins (`GUARDED_SETTINGS`).
+- **No nagging.** One open ask per ferret (up to five plugins, or twenty settings), ten on the machine, and after a No no ferret may ask
+  for the same plugin or setting for 24 hours; the refusal says until when. The person's own change is not touched by that.
+- **It leaves by itself,** and says why: the person made the change by hand, its ferret ended or is gone, it would now take another plugin
+  along, the setting itself moved, or another change waits in the same file. Put away in the agenda, it counts as a No.
+- **A daemon that stops between the yes and the write** reads the files when it is back: the ask is open again, or allowed, or it says that
+  a part may be done. A word to the ferret that could not be sent is sent later, once.
+
+Declared gaps: a file the agent's tools cannot name cannot be asked for either, and a whole file cannot be removed by an ask. Several files are
+written one after another: when one moves at that very moment the others stay written, and both the person and the ferret are told which.
+The ask of an ended ferret leaves about a minute after it ended.
 
 ## Default accounts
 
