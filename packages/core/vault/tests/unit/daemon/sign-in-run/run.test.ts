@@ -1292,9 +1292,10 @@ describe('VaultSignInRun: corners', () => {
       ],
     };
     t.world.facts = page(['username', 'password']);
-    await answerStep(t, stepOf('login'), { username: NAME, password: SECRET });
+    // The way is known and begins here: the code of the app is asked with the first card, and typed at its own step.
+    await answerStep(t, stepOf('login'), { username: NAME, password: SECRET, code: ONE_TIME });
     t.world.facts = page(['code']);
-    await answerStep(t, stepOf('code'), { code: ONE_TIME });
+    should(await t.run.step(stepOf('code'))).equal('typed');
     await t.run.end('worked');
 
     should(t.kept.at(-1)).eql(t.world.way);

@@ -273,6 +273,11 @@ export class SignInHolder {
     return !this.#ended && slot !== undefined && !slot.used && slot.text !== '' && !this.#codeIsOld(role, slot);
   }
 
+  /** Whether the code held for `role` was let go because it waited too long for its page: a yes or no, never the value. */
+  wasTooOld(role: HeldRole): boolean {
+    return this.#tooOld.has(role);
+  }
+
   /**
    * Whether a password was typed and could still be saved, by the rules every save holds to: a password of at least the
    * minimum length (so it can be masked safely) and a typed username that is one line of a sane length. Anything less is

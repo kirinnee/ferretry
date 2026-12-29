@@ -22,6 +22,7 @@ import { FIELD_LABELS, barredFromLoginPassword, pageFieldKind, passwordSignalled
 import type { InputFieldValue, InputTimers, TypeResult } from '../inputs/ports.ts';
 import type { InputFieldElement } from '../inputs/wire.ts';
 import type { HeldRole, KeepOutcome, KeptAccount, SignInHolder } from './holder.ts';
+import { codeFromOf, nextStepOf, originOf, planOf, rowsAhead, type KnownPlan } from './known-way.ts';
 
 /**
  * ONE SIGN-IN UNDER WAY, from the Vault's side (docs/input-requests.md, "A sign-in is one request"): the part of
@@ -167,7 +168,16 @@ export class VaultSignInRun implements SignInRun {
   #phase: SignInCard['phase'] = 'typing';
   #number: string | undefined;
   /** The step the owner is asked about now, so the press types at the address that stood on the card. */
-  #asking: { readonly at: SignInPageStep; resolve: (answer: Answered) => void } | undefined;
+  #asking:
+    | {
+        readonly at: SignInPageStep;
+        /** The address each asked value is taken for: its own step's, or the page's when one box is asked at its page. */
+        readonly origins: ReadonlyMap<HeldRole, string>;
+        /** The press answers the card that asks every box of the known way at once. */
+        readonly all: boolean;
+        resolve: (answer: Answered) => void;
+      }
+    | undefined;
   /** A later call takes the place of a waiting one: each call keeps the number it was made under. */
   #epoch = 0;
   #seq = 0;
@@ -208,6 +218,12 @@ export class VaultSignInRun implements SignInRun {
   #aborted = false;
   /** Browsers said every address a value was typed at is one site: only then does the account sign in at the username's too. */
   #oneSite = false;
+  /** The way Accounts kept for this start, when it begins at the step the run began at: every box is asked at once. */
+  #plan: KnownPlan | undefined;
+  /** The way was read (once, at the first step). */
+  #planRead = false;
+  /** The site left the way that was kept: it is asked step by step from there. */
+  #changed = false;
   #lastFields: readonly InputRequestField[] = [];
   #fieldIds = new Map<string, HeldRole>();
 
@@ -253,12 +269,15 @@ export class VaultSignInRun implements SignInRun {
     if (this.#ended) return 'over';
     if (epoch !== this.#epoch) return 'moved';
     this.#holdTab();
+    if (!(await this.#readPlan(at, epoch))) return this.#ended ? 'over' : 'moved';
     const roles = ROLES_OF[at.kind];
     // A step typed before that comes again is the site saying no: it began again, so what was typed from there on is refused.
     const again = this.#typed.findIndex(each => each.origin === at.origin && each.kind === at.kind);
     if (again >= 0) {
       const refused = this.#typed.splice(again);
       for (const each of refused) for (const role of each.roles) this.#deps.holder.refused(role);
+      // What was held for the steps after it is let go too: the site began again, so it is asked step by step from here.
+      this.#endPlan(false);
       this.#cutBackTo(refused[0] as (typeof refused)[number]);
       this.#refusals += 1;
       if (this.#refusals >= REFUSALS_BEFORE_STOP) {
@@ -299,18 +318,30 @@ export class VaultSignInRun implements SignInRun {
       if (fits === 'by_hand') {
         // A captcha, a box the Vault cannot tell or see: nothing is typed, and the owner does this step on the tab. Its row goes
         // away (the person's step stands in its place), so the card never says "sent" of what nobody typed.
+        this.#endPlan(true);
         this.#deps.holder.letGoUnused();
         this.#dropAskedRow();
         return 'by_hand';
       }
+      // Only the next step of the way takes what is held for it; any other step lets every held value go.
+      if (this.#plan !== undefined && !this.#onTheWay(this.#plan, at)) this.#endPlan(true);
       const missing = roles.filter(role => !this.#deps.holder.has(role));
       if (missing.length > 0) {
-        const answered = await this.#ask(at, missing, epoch);
+        const all = this.#plan !== undefined && !this.#plan.pressed;
+        const answered = await this.#ask(
+          at,
+          all ? (this.#plan as KnownPlan).asked.map(each => each.role) : missing,
+          epoch,
+          all,
+        );
         if (answered === 'over') return 'over';
         if (answered === 'moved') return 'moved';
         continue;
       }
-      return await this.#type(at, facts, roles, epoch);
+      const typed = await this.#type(at, facts, roles, epoch);
+      // A split code of the wrong length was let go: it is asked again at its own step.
+      if (typed === 'again') continue;
+      return typed;
     }
   }
 
@@ -320,7 +351,9 @@ export class VaultSignInRun implements SignInRun {
     await this.#writing;
     if (this.#ended) return 'over';
     this.#holdTab();
-    // The owner does this step by hand, so nothing held is typed any more without asking anew.
+    // The owner does this step by hand, so nothing held is typed any more without asking anew. A person's step the kept way
+    // does not have says the site changed.
+    if (this.#plan !== undefined) this.#endPlan(nextStepOf(this.#plan, at) < 0 && !this.#isCurrent(this.#plan, at));
     this.#deps.holder.letGoUnused();
     this.#dropAskedRow();
     this.#enter(at.origin, at.kind);
@@ -337,6 +370,7 @@ export class VaultSignInRun implements SignInRun {
     await this.#writing;
     if (this.#ended) return 'over';
     // The tab goes back to the ferret: nothing held and not yet typed is typed any more without asking anew.
+    this.#endPlan(true);
     this.#deps.holder.letGoUnused();
     // Only once no typed secret stands in the tab: the page is asked to empty the nodes this run typed into.
     if (this.#closed && this.#stands !== undefined) {
@@ -377,9 +411,10 @@ export class VaultSignInRun implements SignInRun {
   view(): RunView {
     const card: SignInCard = {
       start: this.#deps.start,
-      mode: 'steps',
+      mode: this.#plan === undefined ? 'steps' : 'all',
       phase: this.#phase,
-      steps: this.#rows.map(row => ({ ...row })),
+      steps: [...this.#rows.map(row => ({ ...row })), ...(this.#plan === undefined ? [] : rowsAhead(this.#plan))],
+      ...(this.#changed ? { changed: true as const } : {}),
       ...(this.#number === undefined ? {} : { number: this.#number }),
       ...(this.#saveOffer === undefined ? {} : { save: this.#saveOffer }),
     };
@@ -404,11 +439,20 @@ export class VaultSignInRun implements SignInRun {
     const code = typed.get('code');
     if (code !== undefined && this.#codeLength !== undefined && [...code].length !== this.#codeLength)
       return 'wrong_length';
+    const plan = asking.all ? this.#plan : undefined;
     for (const [id, text] of typed) {
       const role = this.#fieldIds.get(id) as HeldRole;
-      if (!this.#deps.holder.take(role, asking.at.origin, text)) return 'wrong_boxes';
+      // Each value is taken for the address of ITS OWN step: the way's, never the page the owner pressed Send on.
+      const origin = asking.origins.get(role) as string;
+      const from = role === 'code' && plan !== undefined ? codeFromOf(plan) : undefined;
+      if (!this.#deps.holder.take(role, origin, text, from)) {
+        // All or nothing: a press that did not take every value leaves none held.
+        this.#deps.holder.letGoUnused();
+        return 'wrong_boxes';
+      }
       if (role === 'username') this.#usernameShown = text;
     }
+    if (plan !== undefined) plan.pressed = true;
     this.#asking = undefined;
     // The press is taken: the card says `typing` at once, so the owner never sees an empty box again while a slow site writes
     // (a second press finds no question). If the look then says `moved`, the next step asks or types as it always did.
@@ -522,6 +566,43 @@ export class VaultSignInRun implements SignInRun {
     return true;
   }
 
+  /**
+   * At the first step: reads the way Accounts kept for this start and, if it begins at this very step and can be asked at once, makes
+   * the plan. `false`: the run ended or a later call took over while it was read, so the step answers without a plan being made.
+   */
+  async #readPlan(at: SignInPageStep, epoch: number): Promise<boolean> {
+    if (this.#planRead || this.#rows.length > 0) return true;
+    const way = await this.#deps.ways.get(this.#deps.start).catch(() => undefined);
+    if (this.#ended || epoch !== this.#epoch) return false;
+    this.#planRead = true;
+    this.#plan = planOf(way, this.#deps.start, at);
+    return true;
+  }
+
+  /** Whether `at` is the way's step the page is at now (asked again after a move) or a later one: the only steps that take what is held. */
+  #onTheWay(plan: KnownPlan, at: { readonly origin: string; readonly kind: SignInPageStep['kind'] }): boolean {
+    if (this.#isCurrent(plan, at)) return true;
+    // Before the owner's press only the first step may stand here: nothing is asked for a step further on.
+    if (!plan.pressed) return false;
+    const next = nextStepOf(plan, at);
+    if (next < 0) return false;
+    plan.pos = next;
+    return true;
+  }
+
+  #isCurrent(plan: KnownPlan, at: { readonly origin: string; readonly kind: SignInPageStep['kind'] }): boolean {
+    const step = plan.steps[plan.pos];
+    return step !== undefined && step.origin === at.origin && step.kind === at.kind;
+  }
+
+  /** The kept way is not followed any more: every value not typed yet is let go and it is asked step by step from here. */
+  #endPlan(changed: boolean): void {
+    if (this.#plan === undefined) return;
+    this.#deps.holder.letGoUnused();
+    this.#plan = undefined;
+    if (changed) this.#changed = true;
+  }
+
   #takeTurn(): number {
     this.#epoch += 1;
     const waiting = this.#asking;
@@ -569,14 +650,21 @@ export class VaultSignInRun implements SignInRun {
   }
 
   /** Asks the owner for `roles` on this step, and waits for the press, a later call, or the end. */
-  async #ask(at: SignInPageStep, roles: readonly HeldRole[], epoch: number): Promise<Answered> {
+  async #ask(at: SignInPageStep, roles: readonly HeldRole[], epoch: number, all = false): Promise<Answered> {
     this.#phase = 'ask';
     this.#fieldIds = new Map(roles.map(role => [role, role]));
+    // An app code that waited too long for its page is asked again, and the card says why.
+    const row = this.#rows[this.#rows.length - 1];
+    if (row !== undefined && roles.includes('code') && this.#deps.holder.wasTooOld('code')) row.problem = 'too_old';
+    const plan = all ? this.#plan : undefined;
+    const origins = new Map(
+      roles.map(role => [role, (plan === undefined ? undefined : originOf(plan, role)) ?? at.origin]),
+    );
     const codeBoxes = boxIdsOf(at).filter(box => box.role === 'code').length;
     this.#codeLength = codeBoxes > 1 ? codeBoxes : undefined;
     this.#lastFields = roles.map(role => fieldOf(role));
     const answered = new Promise<Answered>(resolve => {
-      this.#asking = { at, resolve };
+      this.#asking = { at, origins, all: plan !== undefined, resolve };
     });
     await this.#show();
     if (this.#ended || epoch !== this.#epoch) return this.#ended ? 'over' : 'moved';
@@ -588,7 +676,7 @@ export class VaultSignInRun implements SignInRun {
     facts: PageFacts,
     roles: readonly HeldRole[],
     epoch: number,
-  ): Promise<'typed' | 'over' | 'moved'> {
+  ): Promise<'typed' | 'over' | 'moved' | 'again'> {
     // The browser's own word, read a moment ago, not the step that was handed in: the holder compares it with the address
     // each value was taken for.
     const here = { page: facts.pageId, lifetime: facts.pageLifetime ?? '', origin: facts.origin };
@@ -596,6 +684,7 @@ export class VaultSignInRun implements SignInRun {
     const wasClosed = this.#closed;
     const boxes = boxIdsOf(at);
     let scripted = false;
+    let badLength = false;
     let begun = (): void => undefined;
     this.#writing = new Promise<void>(resolve => {
       begun = resolve;
@@ -608,11 +697,15 @@ export class VaultSignInRun implements SignInRun {
         scripted = true;
         return false;
       }
+      const values = valuesOf(boxes, roles, texts);
+      if (values === undefined) {
+        // A split code of another length than its boxes, held from the start of the way: nothing is typed.
+        badLength = true;
+        return false;
+      }
       this.#phase = 'typing';
       this.#closed = true;
       this.#deps.tab.close();
-      const values = valuesOf(boxes, roles, texts);
-      if (values === undefined) return false;
       const result = await this.#deps.surface.type(values, facts, proceed);
       // Only these three are known to have written nothing; `uncertain` may have typed, so it counts as typed.
       return result !== 'target_gone' && result !== 'target_changed' && result !== 'guard_refused';
@@ -660,6 +753,11 @@ export class VaultSignInRun implements SignInRun {
       await this.#stop(RUN_SENTENCES.scripted);
       return 'over';
     }
+    if (badLength) {
+      // Its length could not be known before its page: the value is let go and the box is asked again here.
+      this.#deps.holder.refused('code');
+      return 'again';
+    }
     if (outcome !== 'typed') return 'moved';
     if (this.#stopping) return 'over';
     await this.#show();
@@ -669,6 +767,9 @@ export class VaultSignInRun implements SignInRun {
   /** The answer to Browsers' end('worked'): the Save question for a typed password, else the end. */
   async #worked(detail: SignInEndDetail | undefined): Promise<void> {
     const holder = this.#deps.holder;
+    // A step of the way that never came: what was held for it goes now, whatever the owner decides about saving.
+    holder.letGoUnused();
+    this.#plan = undefined;
     this.#working = true;
     let askCodeFrom = false;
     try {
