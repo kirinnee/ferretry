@@ -73,7 +73,10 @@ describe('placing a child in the ferret slice on a real user manager', () => {
       slice,
       managerEnvironment: () => pick(['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS']),
     });
-    const subject = new LimitsPlacement(planner, {} as never);
+    const subject = new LimitsPlacement(
+      Object.assign(planner, { voiceRoom: async () => ({ bytes: 0, cores: 1, hard: false }) }),
+      {} as never,
+    );
 
     // Act
     const placed = await subject.place('f-live' as never, ['cat', '/proc/self/cgroup']);

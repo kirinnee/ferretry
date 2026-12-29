@@ -27,7 +27,7 @@ import { FAST_VOICE, slowVoice } from '../engine/voice-words.ts';
 import type { EnginePathsPort, HttpPort, LetGo, ReplyThread } from '../engine/ports.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { asUnavailable, installNativeFirst, NativeUnavailable, reasonOf, type RuntimeKind } from '../native/install.ts';
-import { MAX_CONSECUTIVE_STOPS, StopLedger, wasStopped } from '../native/stopped.ts';
+import { INSTALL_MADE_ROOM, MAX_CONSECUTIVE_STOPS, madeRoom, startedOr, StopLedger, wasStopped } from '../native/stopped.ts';
 import { KeepUp } from './keep-up.ts';
 import { REPLY_FILES, REPLY_LABEL, REPLY_NATIVE_MODEL, REPLY_SHARED_ROLES, type ReplyFile } from './catalog.ts';
 
@@ -41,6 +41,8 @@ export interface ReplyEngineParts {
   readonly http: HttpPort;
   readonly files: EnginePathsPort;
   readonly clock: Pick<Clock, 'after'>;
+  /** Room in memory for the voice, asked right before it is loaded (`room-keeper.ts`): a refusal in one sentence, or what to call when the load is over. */
+  readonly room?: (model: 'reply-native' | 'reply-wasm') => Promise<() => void>;
   /** How long it stays in memory after a use, asked at each one (`stay.ts`). Absent: {@link IDLE_UNLOAD}. */
   readonly idle?: () => Duration;
   /** What this machine is called, read at each use (the owner can rename it while the daemon runs). */
@@ -330,7 +332,9 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
               code === 'no_disk' && error instanceof Error
                 ? error.message
                 : code === 'write_failed' && wasStopped(error)
-                  ? STOPPED_WHILE_SAVING
+                  ? madeRoom(error)
+                    ? INSTALL_MADE_ROOM
+                    : STOPPED_WHILE_SAVING
                   : SENTENCES[code],
             // What the engine itself said (a library name, a path) waits behind the (i), with why the fast engine is not the one that runs.
             ...detailOf([
@@ -732,7 +736,8 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         // A load that was given up says nothing about the engine that has taken its place: only the current one is blamed.
         if (generation !== this.generation) throw new VoiceEngineError('not_ready', SUPERSEDED);
         // The native library failed to start here: the WebAssembly files, when they are there, carry on.
-        if (error instanceof VoiceEngineError && error.code === 'not_ready') throw error;
+        if (error instanceof VoiceEngineError && (error.code === 'not_ready' || error.code === 'no_memory'))
+          throw error;
         // A host that STOPPED (a crash, a deadline) is given another start at the next use, until it has stopped too often in a row.
         if (wasStopped(error) && this.nativeFailure === undefined) throw error;
         this.nativeFailure ??= reasonFor(error);
@@ -798,8 +803,12 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         },
       ];
     }
-    if (generation !== this.generation) throw new VoiceEngineError('not_ready', SUPERSEDED);
-    const thread = this.parts.start(kind);
+    const loaded = await this.parts.room?.(kind === 'native' ? 'reply-native' : 'reply-wasm');
+    if (generation !== this.generation) {
+      loaded?.();
+      throw new VoiceEngineError('not_ready', SUPERSEDED);
+    }
+    const thread = startedOr(loaded, () => this.parts.start(kind));
     thread.onEnd(stopped => {
       if (this.loaded?.thread === thread) {
         this.loaded = undefined;
@@ -830,6 +839,8 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         engine: kind,
       });
       throw new VoiceEngineError('load_failed', SENTENCES.load_failed, { cause: error });
+    } finally {
+      loaded?.();
     }
   }
 }
