@@ -5,7 +5,19 @@
  * sentence.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmod, link, lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  chmod,
+  link,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LaunchRefusal, type LaunchSpec, type Runner, type RunSpec } from '@ferretry/core-ferrets/contract';
@@ -207,6 +219,70 @@ describe('the Codex harness and the shared history pool', () => {
       expect(queuedWith).toContain(`CODEX_SQLITE_HOME=${pooled ? w.pool('sqlite') : w.agent('f1')}`);
     });
   }
+
+  describe('a message after a turn that was cut off is typed, because Codex holds its queue then', () => {
+    const ID = '019fab95-c49a-7843-b42f-40a6390eefc3';
+    /** A ferret on the typed channel whose conversation holds these turn events, in this order. */
+    const after = async (events: readonly string[], options: { readonly filler?: number } = {}) => {
+      const w = await world({ pooled: true });
+      const spec = w.specOf('f1');
+      expect((await w.harness.start(spec, w.runner, {} as never)).ok).toBe(true);
+      const day = w.pool('sessions/2026/11/16');
+      await mkdir(day, { recursive: true });
+      const row = (type: string, payload: object) =>
+        `${JSON.stringify({ timestamp: '2026-11-16T12:00:00.000Z', type, payload })}\n`;
+      const file = join(day, `rollout-2026-11-16T12-00-00-${ID}.jsonl`);
+      await writeFile(
+        file,
+        [
+          row('session_meta', {
+            id: ID,
+            cwd: '/work/project',
+            runtime_workspace_roots: [`${spec.home}/codex-correlation/unreachable`],
+          }),
+          row('response_item', { type: 'message', text: 'x'.repeat(options.filler ?? 0) }),
+          ...events.map(type => row('event_msg', { type, turn_id: 'turn' })),
+        ].join(''),
+      );
+      const send = async (text: string) => await w.harness.inject?.(spec.ferret, text);
+      const write = async (type: string) => await appendFile(file, row('event_msg', { type, turn_id: 'next' }));
+      return { ...w, send, write };
+    };
+
+    for (const [when, events] of [
+      ['the first turn', ['task_started', 'turn_aborted']],
+      ['a later turn', ['task_started', 'task_complete', 'task_started', 'turn_aborted']],
+    ] as const)
+      test(`cut off in ${when}: nothing goes into the queue`, async () => {
+        const w = await after(events);
+        expect(await w.send('the next message')).toBe('unavailable');
+        expect(w.queueRuns).toEqual([]);
+      });
+
+    for (const [when, events] of [
+      ['the last turn ran to its end', ['task_started', 'task_complete']],
+      ['the last turn runs, or its process was killed before it could say so', ['task_complete', 'task_started']],
+      ['no turn is named yet', []],
+    ] as const)
+      test(`${when}: the queue takes it as before`, async () => {
+        const w = await after(events);
+        expect(await w.send('the next message')).toBe('handed');
+        expect(w.queueRuns).toHaveLength(1);
+      });
+
+    test('once the typed message began a turn, the queue takes the next one again', async () => {
+      const w = await after(['task_started', 'turn_aborted']);
+      expect(await w.send('typed')).toBe('unavailable');
+      await w.write('task_started');
+      expect(await w.send('queued')).toBe('handed');
+      expect(w.queueRuns.map(run => run.args.at(-1))).toEqual(['--message=queued']);
+    });
+
+    test('a long conversation is judged by its end', async () => {
+      const w = await after(['task_started', 'turn_aborted'], { filler: 700 * 1024 });
+      expect(await w.send('the next message')).toBe('unavailable');
+    });
+  });
 
   test('a launch whose look at sessions failed ran Codex on its OWN database, and inject queues there, not into the pool of a stale link', async () => {
     // The first launch pooled the ferret (`sessions` is a link). A later launch could not look at `sessions`, so it went on

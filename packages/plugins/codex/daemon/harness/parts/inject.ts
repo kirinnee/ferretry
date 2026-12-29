@@ -229,6 +229,10 @@ export const injectPart: HarnessPart<'inject' | 'sendProtocol' | 'deliveryChanne
     if (spawn === undefined) return unavailable('the queue program is not available');
     const thread = (await rollouts.provedConversation(ferret))?.id;
     if (thread === undefined || !PLAIN_THREAD.test(thread)) return unavailable('the conversation is not proved');
+    // Codex starts nothing from its queue after a turn that was cut off, until something is typed in its window: a message
+    // queued now would be acknowledged and stay there. Typed, it runs, and Codex then gives out what its queue still holds.
+    if ((await rollouts.lastTurn(ferret)) === 'aborted')
+      return unavailable('Codex holds its queue after a cut-off turn');
     const location = await locate();
     if (location.outcome !== 'located') return unavailable('Codex could not be located');
     const sqlite = await launchedSqliteHome(ferret);
@@ -283,7 +287,8 @@ export const injectPart: HarnessPart<'inject' | 'sendProtocol' | 'deliveryChanne
      * only through the queue database (`queue_1.sqlite`) the TUI polls. A pooled ferret's TUI reads the pool's database,
      * so a queue written into the home's own copy is acknowledged by Codex and never seen (16 Dec 2026, Codex 0.170.0).
      * Both are always set in the child, so nothing inherited can decide. A launch that recorded none is `unavailable`,
-     * so the message is typed instead. `handed` only on exit 0 AND Codex's own
+     * so the message is typed instead, and so is one after a turn that was cut off (a stop, Escape): Codex holds its queue
+     * then until something is typed (29 Dec 2026, Codex 0.170.0). `handed` only on exit 0 AND Codex's own
      * "Queued message <id> for thread <thread>" line; anything else answers `unavailable` and sent nothing, so Ferrets
      * types the message as before. Total. The message text is never logged: ids only.
      */

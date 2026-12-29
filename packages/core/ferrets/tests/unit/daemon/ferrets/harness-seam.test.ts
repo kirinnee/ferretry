@@ -727,6 +727,16 @@ describe('codex-protocol-send: a harness that can be handed a message types noth
     nothingTyped(f);
   });
 
+  test('deliver answers BUSY also while the harness takes nothing into its queue: a second try never types a second copy', async () => {
+    // Codex holds its queue after a cut-off turn and keeps what lies in it: only a first hand-over may then be typed.
+    const f = await injecting('unavailable');
+    expect(await f.seam.deliver({ text: 'hello again' })).toEqual({
+      ok: false,
+      error: { refused: 'not_ready', why: 'busy' },
+    });
+    nothingTyped(f);
+  });
+
   test('queue + handed: answers left with the text as given (no file-backed pointer of its own), nothing typed', async () => {
     const f = await injecting('handed');
     const long = 'q'.repeat(5_000);

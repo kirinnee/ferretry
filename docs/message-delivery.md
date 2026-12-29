@@ -568,6 +568,11 @@ with. The launch records that choice once (`launch-settings/<ferret>.json`, `sql
 it and always sets the same value in the child ([shared history](design/shared-history.md)); a launch with none
 recorded answers `unavailable`, and the message is typed as before.
 
+After a turn that was cut off (a stop, or Escape in the terminal) Codex starts nothing from that queue until something is
+typed in its window, so a message queued then would be acknowledged and stay there. `inject` reads Codex's own last word
+about a turn in its log: `turn_aborted` answers `unavailable`, and the message is typed. That turn opens the queue again,
+and Codex then gives out what it still held, once. Such a message is never typed a second time by Ferretry.
+
 ## Never two copies behind a running turn
 
 A queue is the one place a typed message can sit unseen, so a send is typed into a **mid-turn** pane at
