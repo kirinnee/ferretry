@@ -56,7 +56,12 @@ describe('where it is read', () => {
       [`${FLEET}/memory.high`]: `${4 * GIBIBYTE}\n`,
       [`${VOICE}/memory.current`]: `${GIBIBYTE}\n`,
     });
-    expect(await subject.read(7)).toEqual({ bytes: LIMITS.memoryMaxBytes - GIBIBYTE, cores: 3, hard: true });
+    expect(await subject.read(7)).toEqual({
+      bytes: LIMITS.memoryMaxBytes - GIBIBYTE,
+      held: GIBIBYTE,
+      cores: 3,
+      hard: true,
+    });
     expect(read).not.toContain('/meminfo');
   });
 
@@ -73,7 +78,7 @@ describe('where it is read', () => {
       { '/meminfo': 'MemAvailable: 1048576 kB\n' },
       { ...more, rows: [{ pid: 7, rssBytes: 5 }] },
     );
-    expect(await subject.read(7)).toEqual({ bytes: GIBIBYTE, cores: 3, hard: false });
+    expect(await subject.read(7)).toEqual({ bytes: GIBIBYTE, held: 5, cores: 3, hard: false });
   });
 
   test("a container's own limit counts, also when the computer around it has plenty", async () => {

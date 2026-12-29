@@ -111,6 +111,14 @@ Install goes on from there. When only the reply voice does not fit, the call goe
 device's own voice never takes over in the middle ([One voice, always](voice/reply-voice.md)); `reply-out.ts` is the one place that says why
 there is no speaking (`reply_voice_no_room`). No ferret is ever stopped for voice.
 
+**What a loaded model does not hold yet is taken all the same.** A model that has only just loaded holds little and grows with the first sentence it
+works on, so the models that stand count with what they were let in for, or with what voice holds when that is more. (On 6 GiB speaking was let in
+beside Google's larger hearing in the second it had loaded, and voice then stood at its edge: seen on 2026-12-29.) So there the larger one hears, and
+replies stay text.
+
+**An Install's own test may wait.** When both installs run at once on a small computer, one test finds no room beside the other. It waits a minute at
+most, as long as another part of voice holds memory, Settings says so, and Cancel ends the wait. A call never waits: it is refused with its sentence.
+
 **While a model is loaded** the daemon looks once a second. It ends voice in order when two looks in a row say that ferrets and voice stand at
 97 % of their soft edge, or, without a fence, that voice holds more than its cap: every open call is told "Voice stopped so that your ferrets can
 go on." and how to start it again; over its own cap it is told that voice needed more memory than it may use. When memory runs out faster than that, the kernel ends voice alone, and the call says

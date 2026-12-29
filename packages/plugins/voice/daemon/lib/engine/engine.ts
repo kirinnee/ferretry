@@ -37,8 +37,10 @@ import {
   StopLedger,
   wasStopped,
 } from '../native/stopped.ts';
+import type { TestWait } from '../room/room-keeper.ts';
 import { ENGINE_FILES, ENGINE_LABEL, type EngineFile } from './catalog.ts';
 import {
+  cancelledError,
   CANCELLED_SENTENCE,
   ensureRoom,
   installFiles,
@@ -82,6 +84,7 @@ export interface EngineParts {
   readonly room?: (
     model: 'google' | 'google-small' | 'native' | 'wasm',
     fastByInstall?: boolean,
+    test?: TestWait,
   ) => Promise<() => void>;
   /** The WebAssembly engine's files, which are all of them on a machine with no native build. */
   readonly catalog?: readonly EngineFile[];
@@ -188,7 +191,8 @@ function failureOf(error: unknown): VoiceFailure {
     return { code, sentence: madeRoom(error) ? INSTALL_MADE_ROOM : STOPPED_WHILE_SAVING };
   return {
     code,
-    sentence: code === 'no_disk' && error instanceof Error ? error.message : SENTENCES[code],
+    // Both name what is missing in numbers, and the room keeper what a person can choose instead.
+    sentence: (code === 'no_disk' || code === 'no_memory') && error instanceof Error ? error.message : SENTENCES[code],
   };
 }
 
@@ -235,6 +239,9 @@ export class SpeechEngine implements VoiceEngineApi {
   private removing: Promise<unknown> | undefined;
   /** Stops the running Install (the person's Cancel): its downloads end, and what it added is deleted. */
   private installAbort: AbortController | undefined;
+  /** While an Install's own test loads: that load may wait for the other one's to end, and the view says so. */
+  private testing: TestWait | undefined;
+  private waitsForTest = false;
   private doneBytes = 0;
   private failure: VoiceFailure | undefined;
   private selfTest: VoiceEngineSelfTest | undefined;
@@ -624,6 +631,7 @@ export class SpeechEngine implements VoiceEngineApi {
       sizeBytes,
       doneBytes: state === 'installing' ? Math.max(this.doneBytes, present) : present,
       loaded: this.thread !== undefined && this.loading === undefined,
+      ...(state === 'installing' && this.waitsForTest ? { waiting: true } : {}),
       ...(failure !== undefined && state === 'failed' ? { failure } : {}),
       ...(this.selfTest !== undefined && state === 'ready' && this.selfTestKind === kind
         ? { selfTest: this.selfTest }
@@ -1033,6 +1041,12 @@ export class SpeechEngine implements VoiceEngineApi {
       // A native proof starts from nothing loaded: models woken meanwhile (they would be WebAssembly) are not the engine on trial.
       // A turn that is open is never cut off for it: the swap waits for the turn to end.
       if (kind !== 'wasm') await this.unloadWhenFree();
+      this.testing = {
+        signal: this.installAbort?.signal,
+        waits: now => {
+          this.waitsForTest = now;
+        },
+      };
       const loadedAt = await this.ensureLoaded(pin).catch((error: unknown) => {
         // The engine beside it was tried inside that load and failed as well: this proof still answers for the one on trial.
         throw own() ?? error;
@@ -1047,16 +1061,17 @@ export class SpeechEngine implements VoiceEngineApi {
       this.selfTestKind = loadedAt.kind;
       this.parts.log.info('voice.engine.ready', { ...this.selfTest, engine: loadedAt.kind });
     } catch (error) {
-      let thrown = error;
+      let thrown = this.installAbort?.signal.aborted === true ? cancelledError() : error;
       if (kind !== 'wasm')
         try {
-          asUnavailable(error);
+          asUnavailable(thrown);
         } catch (converted) {
           thrown = converted;
         }
       this.proofError = thrown;
       throw thrown;
     } finally {
+      this.testing = undefined;
       await this.unloadIfFree('tested');
     }
   }
@@ -1470,7 +1485,7 @@ export class SpeechEngine implements VoiceEngineApi {
     const small = this.pinnedOf<NativeLoadRole>(NATIVE_LOAD_ROLES);
     // Remove and then Install ends on the fast engine only where there is one of ours and nobody picked Google (`googleIsOurs`).
     const fastByInstall = this.nativeAddonFiles.length > 0 && this.parts.choice?.() === undefined;
-    const loaded = await this.parts.room?.(choice, fastByInstall);
+    const loaded = await this.parts.room?.(choice, fastByInstall, this.testing);
     if (generation !== this.generation) {
       loaded?.();
       throw new VoiceEngineError('not_ready', SUPERSEDED);
@@ -1576,7 +1591,7 @@ export class SpeechEngine implements VoiceEngineApi {
       }
       call = [{ kind: 'load', engine: 'wasm', files: this.pinnedOf<LoadRole>(LOAD_ROLES) }];
     }
-    const loaded = await this.parts.room?.(kind);
+    const loaded = await this.parts.room?.(kind, false, this.testing);
     if (generation !== this.generation) {
       loaded?.();
       throw new VoiceEngineError('not_ready', SUPERSEDED);

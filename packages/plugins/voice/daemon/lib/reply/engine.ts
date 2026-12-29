@@ -13,6 +13,7 @@ import {
 } from '../../../contract/index.ts';
 import type { EngineFile } from '../engine/catalog.ts';
 import {
+  cancelledError,
   CANCELLED_SENTENCE,
   ensureRoom,
   installFiles,
@@ -35,6 +36,7 @@ import {
   StopLedger,
   wasStopped,
 } from '../native/stopped.ts';
+import type { TestWait } from '../room/room-keeper.ts';
 import { KeepUp } from './keep-up.ts';
 import { REPLY_FILES, REPLY_LABEL, REPLY_NATIVE_MODEL, REPLY_SHARED_ROLES, type ReplyFile } from './catalog.ts';
 
@@ -49,7 +51,7 @@ export interface ReplyEngineParts {
   readonly files: EnginePathsPort;
   readonly clock: Pick<Clock, 'after'>;
   /** Room in memory for the voice, asked right before it is loaded (`room-keeper.ts`): a refusal in one sentence, or what to call when the load is over. */
-  readonly room?: (model: 'reply-native' | 'reply-wasm') => Promise<() => void>;
+  readonly room?: (model: 'reply-native' | 'reply-wasm', test?: TestWait) => Promise<() => void>;
   /** How long it stays in memory after a use, asked at each one (`stay.ts`). Absent: {@link IDLE_UNLOAD}. */
   readonly idle?: () => Duration;
   /** What this machine is called, read at each use (the owner can rename it while the daemon runs). */
@@ -119,6 +121,9 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   private retiring: Promise<void> | undefined;
   /** Stops the running Install (the person's Cancel): its downloads end, and what it added is deleted. */
   private installAbort: AbortController | undefined;
+  /** As the speech engine's: this Install's own test may wait for the other one's to end. */
+  private testing: TestWait | undefined;
+  private waitsForTest = false;
   /** Said beside a working voice after an Install of it was cancelled or did not finish (cleared by the next Install). */
   private cancelNote: string | undefined;
   private doneBytes = 0;
@@ -294,6 +299,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       sizeBytes,
       doneBytes: state === 'installing' ? Math.max(this.doneBytes, present) : present,
       loaded: this.loaded !== undefined && this.loading === undefined,
+      ...(state === 'installing' && this.waitsForTest ? { waiting: true } : {}),
       ...(failure !== undefined && state === 'failed' ? { failure } : {}),
       ...(this.selfTest !== undefined && state === 'ready' && this.selfTestKind === kind
         ? { selfTest: this.selfTest }
@@ -336,7 +342,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
           this.failure = {
             code,
             sentence:
-              code === 'no_disk' && error instanceof Error
+              (code === 'no_disk' || code === 'no_memory') && error instanceof Error
                 ? error.message
                 : code === 'write_failed' && wasStopped(error)
                   ? madeRoom(error)
@@ -512,6 +518,12 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     try {
       // A native proof starts from nothing loaded: a voice woken meanwhile (it would be WebAssembly) is not the engine on trial.
       if (kind === 'native') await this.unload();
+      this.testing = {
+        signal: this.installAbort?.signal,
+        waits: now => {
+          this.waitsForTest = now;
+        },
+      };
       const loaded = await this.ensureLoaded().catch((error: unknown) => {
         // The slower engine beside it was tried inside that load and failed as well: this proof still answers for the native one.
         throw kind === 'native' && this.nativeError !== undefined ? this.nativeError : error;
@@ -532,9 +544,11 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       this.selfTestKind = loaded.kind;
       this.parts.log.info('voice.reply.ready', { ...this.selfTest, engine: loaded.kind });
     } catch (error) {
+      if (this.installAbort?.signal.aborted === true) throw cancelledError();
       if (kind === 'native') asUnavailable(error);
       throw error;
     } finally {
+      this.testing = undefined;
       await this.unload('tested');
     }
   }
@@ -812,7 +826,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         },
       ];
     }
-    const loaded = await this.parts.room?.(kind === 'native' ? 'reply-native' : 'reply-wasm');
+    const loaded = await this.parts.room?.(kind === 'native' ? 'reply-native' : 'reply-wasm', this.testing);
     if (generation !== this.generation) {
       loaded?.();
       throw new VoiceEngineError('not_ready', SUPERSEDED);

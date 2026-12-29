@@ -4,6 +4,7 @@ import { ENGINE_HOSTS, VoiceEngineError, VoiceEngineViewSchema } from '../../../
 import { fakeCodecs } from '../../support/daemon/stream-codec.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
+import type { TestWait } from '../../../daemon/lib/room/room-keeper.ts';
 import type { EnginePathsPort, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
 import { LOAD_ROLES, type SpeechCall } from '../../../daemon/lib/engine/protocol.ts';
 import {
@@ -248,7 +249,7 @@ function rig(
     /** The person's pick, read at each use: a test moves it. */
     pick?: { current: GoogleChoice | undefined };
     /** Room in memory for each model, as the room keeper answers it. */
-    room?: (model: string, fastByInstall?: boolean) => Promise<() => void>;
+    room?: (model: string, fastByInstall?: boolean, test?: TestWait) => Promise<() => void>;
     /** Stands in for the engine's clock (by default nothing it waits for ever comes). */
     after?: (wait: unknown, run: () => void) => () => void;
     /** A download whose address contains this answers these bytes instead (the right size or not). */
@@ -363,6 +364,65 @@ describe('room in memory for hearing', () => {
       ['google', false],
       ['google', true],
     ]);
+  });
+
+  test.each([
+    ['Google', {}],
+    ['the native one', { native: true, nativeRuns: true }],
+  ])(
+    "an Install's test may wait for it, the view says so, a second press starts nothing, and a use never waits: %s",
+    async (_which, machine) => {
+      const tests: (TestWait | undefined)[] = [];
+      const room = Promise.withResolvers<void>();
+      const { engine } = rig({
+        ...machine,
+        room: async (_model, _fast, test) => {
+          tests.push(test);
+          test?.waits(true);
+          await room.promise;
+          test?.waits(false);
+          return () => undefined;
+        },
+      });
+      await engine.install();
+      while (tests.length === 0) await Bun.sleep(1);
+      expect(await engine.view()).toMatchObject({ state: 'installing', waiting: true });
+      expect(await engine.install()).toMatchObject({ state: 'installing', waiting: true });
+      expect([tests.length, tests[0]?.signal?.aborted]).toEqual([1, false]);
+      room.resolve();
+      await engine.settled();
+      const done = await engine.view();
+      expect([done.state, done.waiting]).toEqual(['ready', undefined]);
+      tests.length = 0;
+      await engine.warm();
+      expect(tests).toEqual([undefined]);
+    },
+  );
+
+  test('an Install whose test finds no room ends with the sentence that has the numbers and what to choose instead', async () => {
+    const sentence =
+      'Voice needs 2.3 GB, 1.7 GB is free. Nothing was started. Stop a ferret, or choose “Google, small”.';
+    const { engine } = rig({
+      room: async () => {
+        throw new VoiceEngineError('no_memory', sentence);
+      },
+    });
+    expect(await install(engine)).toMatchObject({ state: 'failed', failure: { code: 'no_memory', sentence } });
+  });
+
+  test('a Cancel while the test waits is a Cancel, not a lack of memory and no fault of the engine', async () => {
+    const waits = Promise.withResolvers<void>();
+    const { engine, logged } = rig({
+      room: async (_model, _fast, test) => {
+        waits.resolve();
+        while (test?.signal?.aborted === false) await Bun.sleep(1);
+        throw new VoiceEngineError('no_memory', 'Voice needs 2.3 GB.');
+      },
+    });
+    await engine.install();
+    await waits.promise;
+    expect(await engine.cancelInstall()).toMatchObject({ state: 'failed', failure: { code: 'cancelled' } });
+    expect(logged).not.toContain('voice.engine.google_failed');
   });
 
   test('that is refused loads nothing, blames no engine and tries no other one; the next use asks again', async () => {
