@@ -132,6 +132,8 @@ const open = async (
     readonly boxes?: boolean;
     readonly talk?: object;
     readonly onItem?: (row: { readonly id: string }) => void;
+    /** The machine refuses this device every answer. */
+    readonly mayNot?: boolean;
   } = {},
 ) => {
   const world = askWorld();
@@ -239,7 +241,17 @@ const open = async (
   } as never;
   const view = await mount(
     <ShellContext.Provider value={shell}>
-      <WithViewPlace place={{ daemon: table.runtime.connection.daemonId, machine: 'studio', online: true } as never}>
+      <WithViewPlace
+        place={
+          {
+            daemon: table.runtime.connection.daemonId,
+            machine: 'studio',
+            online: true,
+            authorityOf: () =>
+              options.mayNot === true ? { kind: 'refused', refusal: 'device-not-granted' } : { kind: 'open' },
+          } as never
+        }
+      >
         <RouterProvider>
           <AskPage ask="A9" onBack={() => {}} onItem={options.onItem} runtime={table.runtime} />
         </RouterProvider>
@@ -485,6 +497,25 @@ describe('several acts: each in its own tab', () => {
     expect(page.pressed.map(each => each.id)).toEqual(['A20']);
     await page.tab('The work of F1');
     expect(page.find('[data-act="F1"]')?.textContent).toBe('✓ Approved');
+  });
+  it('a device that may not answer reads each and has no button, alone or among several', async () => {
+    const several = await open(['F1', 'F2'], [act('F1'), act('F2', { state: 'resting' })], { mayNot: true });
+    await several.tab('The work of F1');
+    expect(several.root.querySelectorAll('[data-act-yes], [data-act-no]')).toHaveLength(0);
+    expect(several.find('[data-board-view]')?.textContent).toContain('The spec of F1');
+    await several.tab('The work of F2');
+    expect(several.find('[data-act-rests="F2"]')).not.toBeNull();
+    expect(several.find('[data-act-show]')).toBeNull();
+    await mounted?.unmount();
+    const alone = await open(['F1'], [act('F1')], { mayNot: true });
+    expect([...alone.root.querySelectorAll('[data-answer]')].map(each => each.getAttribute('data-answer'))).toEqual([
+      'act:read',
+    ]);
+    await click(alone.root, '[data-answer="act:read"]');
+    await alone.ripen();
+    expect(alone.root.querySelectorAll('[data-answer]')).toHaveLength(0);
+    expect(alone.find('[data-ask-may-not]')).not.toBeNull();
+    expect([...several.pressed, ...alone.pressed]).toEqual([]);
   });
   it('No, and the button that rests, stand in the tab too', async () => {
     const page = await open(['F1', 'F2'], [act('F1'), act('F2', { state: 'resting' })]);

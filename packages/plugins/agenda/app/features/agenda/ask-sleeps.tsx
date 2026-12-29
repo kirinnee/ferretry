@@ -7,6 +7,7 @@ import { viewerMoment } from '@ferretry/app';
 import { useState } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
 import { failureWords } from '../../hooks/use-give-answer.ts';
+import { useMayAnswer } from '../../hooks/use-may-answer.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { NOT_SURE } from '../../lib/answer-words.ts';
 import { snoozeBody } from '../../lib/ask-answer.ts';
@@ -29,6 +30,7 @@ export function AskSleeps({
   /** It is back: the page reads it again. */
   readonly onBack: () => void;
 }) {
+  const mayAnswer = useMayAnswer();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const back = async (): Promise<void> => {
@@ -52,7 +54,7 @@ export function AskSleeps({
   return (
     <div className="fy-ask-own" data-ask-sleeps="">
       <p className="fy-ask-page__meta">snoozed until {viewerMoment(until)}</p>
-      {rowActs(item).back ? (
+      {rowActs(item, mayAnswer).back ? (
         <Button
           data-ask-bring-back=""
           disabled={disabled || busy}

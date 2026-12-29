@@ -65,6 +65,16 @@ describe('what a row’s menu may offer', () => {
     });
   });
 
+  it('is nothing at all on a device that may not answer', () => {
+    const none = { later: false, back: false, notNeeded: false, putAway: false };
+    for (const over of [
+      {},
+      { waiting: 'snoozed' },
+      { type: 'notice', raiser: 'accounts', request: 'own', putAway: true },
+    ] as const)
+      expect(rowActs(row(1, over), false), JSON.stringify(over)).toEqual(none);
+  });
+
   it('is Later and Bring back for what Loops asks about a task; its card has its own Not needed', () => {
     const watch = { raiser: 'loops', about: { kind: 'task', ref: 'F12' }, from: undefined } as const;
     const acts = { later: true, back: false, notNeeded: false, putAway: false };

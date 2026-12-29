@@ -203,7 +203,16 @@ const open = async (
   const went: AskRow[] = [];
   const pageOf = (ask: string) => (
     <ShellContext.Provider value={shell}>
-      <WithViewPlace place={{ daemon: table.runtime.connection.daemonId, machine: 'studio', online: true } as never}>
+      <WithViewPlace
+        place={
+          {
+            daemon: table.runtime.connection.daemonId,
+            machine: 'studio',
+            online: true,
+            authorityOf: () => ({ kind: 'open' }),
+          } as never
+        }
+      >
         <RouterProvider>
           <AskPage ask={ask} onBack={() => {}} onItem={each => went.push(each)} runtime={table.runtime} />
         </RouterProvider>

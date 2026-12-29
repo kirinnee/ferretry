@@ -28,7 +28,10 @@ const OWN_CARD: ReadonlySet<string> = new Set(['accounts', 'loops', 'ferrets']);
 
 export const rowActs = (
   row: Pick<AskRow, 'state' | 'type' | 'waiting' | 'raiser' | 'request' | 'putAway' | 'about' | 'from'>,
+  /** False: this device may read and not answer, and the machine would refuse each of these. */
+  mayAnswer = true,
 ): RowActs => {
+  if (!mayAnswer) return NONE;
   if (row.state === 'open' && row.request !== undefined)
     return {
       later: row.waiting !== 'ferret',

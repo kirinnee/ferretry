@@ -4,8 +4,16 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { holdRequestOnScreen, isRequestOnScreen, requestOpens, viewerMoment } from '@ferretry/app';
-import { ensureDom, interact, type Mounted, mount, ShellContext, WithAppHooks } from '@ferretry/app/testing';
+import { holdRequestOnScreen, isRequestOnScreen, requestOpens, settleRequestComing, viewerMoment } from '@ferretry/app';
+import {
+  ensureDom,
+  interact,
+  type Mounted,
+  mount,
+  ShellContext,
+  WithAppHooks,
+  WithViewPlace,
+} from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import {
@@ -234,6 +242,17 @@ describe('reading an ask', () => {
       await click(root, '[data-ask-bring-back]');
       await spin();
       expect(root.querySelector('[data-ask-sleeps]')?.textContent).toContain('Not sure this arrived.');
+    });
+
+    it('has no such button on a device that may not answer', async () => {
+      const place = { authorityOf: () => ({ kind: 'refused', refusal: 'device-not-granted' }) };
+      mounted = await mountShell(
+        <WithViewPlace place={place as never}>
+          <AskPage ask="A1" onBack={() => {}} runtime={sleeping().runtime} />
+        </WithViewPlace>,
+      );
+      expect(mounted.container.querySelector('[data-ask-sleeps]')?.textContent).toContain('snoozed until');
+      expect(mounted.container.querySelector('[data-ask-bring-back]')).toBeNull();
     });
 
     it('has no such button where the row has none: a card its own plugin answers', async () => {
@@ -1849,5 +1868,70 @@ describe('an ask closed with the owner’s yes while its page is open', () => {
     await interact(() => world.changed());
     await spin();
     expect(left).toBe(0);
+  });
+});
+
+describe('a program\u2019s question on its own page and the Requests window', () => {
+  const Real = globalThis.IntersectionObserver;
+  afterEach(() => {
+    globalThis.IntersectionObserver = Real;
+  });
+  /** The page lies in front of the person, or out of their sight. */
+  const sight = (inFront: boolean): void => {
+    globalThis.IntersectionObserver = class {
+      constructor(private readonly hear: (seen: readonly object[]) => void) {}
+      observe(): void {
+        const box = { height: inFront ? 600 : 0 };
+        queueMicrotask(() =>
+          this.hear([
+            {
+              isIntersecting: inFront,
+              intersectionRatio: inFront ? 1 : 0,
+              intersectionRect: box,
+              rootBounds: { height: 800 },
+            },
+          ]),
+        );
+      }
+      disconnect(): void {}
+    } as unknown as typeof IntersectionObserver;
+  };
+  const COMMAND = {
+    type: 'choice',
+    raiser: 'git-accounts',
+    raiseKey: 'gh-ask:ab12:1',
+    request: 'own',
+    options: [{ label: 'Allow once' }, { label: 'No' }],
+  };
+  /** Opened, and the first moments in which the page only says "it is coming" are over. */
+  const onScreen = async (over: object): Promise<{ readonly atFirst: boolean; readonly held: () => boolean }> => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, over as never);
+    const table = tableOf(world);
+    const { daemonId } = table.runtime.connection;
+    await open(table);
+    await spin();
+    const atFirst = isRequestOnScreen(daemonId, 'A1');
+    await interact(() => settleRequestComing(daemonId, 'A1'));
+    return { atFirst, held: () => isRequestOnScreen(daemonId, 'A1') };
+  };
+
+  it('in front of the person it keeps the window away, from its first moment until it goes', async () => {
+    sight(true);
+    const { atFirst, held } = await onScreen(COMMAND);
+    expect(mounted?.container.textContent).toContain('Allow this command');
+    expect([atFirst, held()]).toEqual([true, true]);
+    await mounted?.unmount();
+    mounted = null;
+    expect(held()).toBe(false);
+  });
+
+  it('out of sight it does not, and an ordinary question never does', async () => {
+    sight(false);
+    expect((await onScreen(COMMAND)).held()).toBe(false);
+    await mounted?.unmount();
+    sight(true);
+    const plain = await onScreen({ type: 'yesno' });
+    expect([plain.atFirst, plain.held()]).toEqual([false, false]);
   });
 });
