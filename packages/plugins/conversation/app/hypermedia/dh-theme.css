@@ -369,6 +369,20 @@
   border-bottom: var(--md-cell-border-y);
 }
 
+/* A TABLE THAT MUST SCROLL KEEPS THE WIDTH OF ITS WORDS. A table wider than the column is squeezed by the browser to the narrowest each
+   column can be (its longest word), so a sentence in a cell broke into four or five lines and the row stood as high as the tallest of them,
+   though the table scrolls anyway. Now a table is as wide as its words want (never narrower than the column), and a cell stops at 36
+   characters, so a sentence is about three lines and the longest word is always whole. A table whose words fit the column looks as it did;
+   one with long sentences in several columns now scrolls instead of being squeezed. */
+.fy-hm .dh-doc table {
+  min-width: 100%;
+  width: max-content;
+}
+
+.fy-hm .dh-doc :is(th, td) {
+  max-width: 36ch;
+}
+
 .fy-hm .dh-doc li::marker {
   color: var(--md-list-marker-color);
 }
