@@ -136,6 +136,28 @@ describe('Accounts’ requests outside the window', () => {
     },
   );
 
+  it('why a press did not go through comes into sight where the card’s end lies below the page’s bottom', async () => {
+    const card = await answered['ssh-grant']({ kind: 'changed' });
+    mounted = await mount(<>{card.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
+    const inside = must(mounted.container.firstElementChild, 'the card').parentElement as HTMLElement;
+    inside.style.overflowY = 'auto';
+    const real = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      return { ...real.call(this), bottom: this.dataset.answerNotice === undefined ? 600 : 700 } as DOMRect;
+    };
+    try {
+      await settle();
+      await click(must(mounted.container.querySelector('[data-ssh-grant-yes]'), 'the yes'));
+      await settle();
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = real;
+    }
+    expect(mounted.container.querySelector('[data-answer-notice="ssh-grant"]')).not.toBeNull();
+    expect(inside.scrollTop).toBe(112);
+    // Both answers stay: nothing was taken.
+    expect(mounted.container.querySelectorAll('button')).toHaveLength(2);
+  });
+
   it('a sign-in grant that shows a page’s picture stays in the window', async () => {
     const card = await grants({ ...grant, forms: [{ signIn: SIGN_IN, pngBase64: 'iVBORw0KGgo=' }] });
     expect([card.anywhere, card.from]).toEqual([undefined, FERRET]);

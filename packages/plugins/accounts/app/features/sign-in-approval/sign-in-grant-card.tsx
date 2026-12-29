@@ -26,7 +26,7 @@ import {
   stepWords,
 } from '../../lib/sign-in-grant-card.ts';
 import { ShieldCheck } from '../../shell.tsx';
-import { AnswerTaken } from './answer-taken.tsx';
+import { AnswerNotice, AnswerTaken } from './answer-taken.tsx';
 
 export interface SignInGrantCardProps {
   readonly card: SignInGrantCard;
@@ -134,11 +134,7 @@ export function SignInGrantCardView({
           {cannotAsk ? PASSKEY_MISSING_WORDS : PASSKEY_WORDS}
         </p>
       ) : null}
-      {notice === null ? null : (
-        <p className="m-0 text-ui text-err" data-sign-in-grant-notice="" role="alert">
-          {notice}
-        </p>
-      )}
+      {notice === null ? null : <AnswerNotice name="sign-in-grant" words={notice} />}
       {taken === null ? (
         <RequestButtons>
           <ActionRow
