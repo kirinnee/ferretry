@@ -1,4 +1,5 @@
 import { createContext, type ReactNode, useCallback, useContext, useMemo, useSyncExternalStore } from 'react';
+import { useAddressesStay } from '../links/own-pages.tsx';
 import { useAppHook } from '../shell/app-hooks.ts';
 import { useViewPlace } from '../shell/view-place.tsx';
 import type { ProseTerm } from './prose-view.tsx';
@@ -106,8 +107,16 @@ export const joinedWords = (own: readonly ProseTerm[], given: readonly ProseTerm
  * The words to explain in a text drawn here: `own` (the ones its page hands it, a task's) first, then the ones that hold for what is shown;
  * a name that both hold is the page's. With no words given, `own` itself (the same list, so nothing is read again for nothing); the list
  * is the same object until a word changes.
+ *
+ * NEVER WHERE FERRETRY ITSELF ASKS FOR A YES (`AddressesStay`: a program item, a card that decides, an approved text): a ferret can write a word
+ * on an item it stands behind, or into a file of the project, and so tell the owner that one thing means another at the very place that must be
+ * read as it is written. There only the page's own list is given, as it always was.
  */
 export function useShownWords(own?: readonly ProseTerm[]): readonly ProseTerm[] | undefined {
   const given = useContext(WordsContext);
-  return useMemo(() => (given.length === 0 ? own : joinedWords(own ?? [], given)), [own, given]);
+  const asWritten = useAddressesStay();
+  return useMemo(
+    () => (asWritten || given.length === 0 ? own : joinedWords(own ?? [], given)),
+    [own, given, asWritten],
+  );
 }

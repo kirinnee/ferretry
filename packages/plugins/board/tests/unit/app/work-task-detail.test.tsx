@@ -4,9 +4,11 @@ import {
   deviceHeights,
   heightKey,
   PENDING_PROSE_ATTRIBUTE,
+  PROSE_WORDS_HOOK,
   provideToShell,
   registerComposerQuoteTarget,
   setForegroundPinScope,
+  ShownTextProvider,
 } from '@ferretry/app';
 import {
   ensureDom,
@@ -26,6 +28,7 @@ import { type ReactElement, type ReactNode, useState } from 'react';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
+import { ApprovedProse } from '../../../app/views/prose.tsx';
 import { boardTask, fakeEnvironment, fakePort, flush, laptop } from './board-support.ts';
 
 ensureDom();
@@ -355,7 +358,7 @@ describe('the words that explain a task’s texts come from the place that keeps
     freshStorage();
     const asked: unknown[] = [];
     hooks = {
-      'ul.words': {
+      [PROSE_WORDS_HOOK]: {
         read: () => WORDS,
         watch: (shown: unknown) => {
           asked.push(shown);
@@ -368,6 +371,24 @@ describe('the words that explain a task’s texts come from the place that keeps
     const seen = termsIn(root);
     expect(seen).toContain('Lane,cache');
     expect(seen).not.toContain('Lane');
+  });
+
+  it('says no word of the place that keeps them in an approved plan: only the task’s own terms stand there', async () => {
+    freshStorage();
+    hooks = {
+      [PROSE_WORDS_HOOK]: { read: () => WORDS, watch: () => () => undefined },
+    };
+    view = await mount(
+      shell(
+        <ShownTextProvider shown={{ task: 'F1' }}>
+          <ApprovedProse terms={OWN} text="Upgrade the cache." />
+        </ShownTextProvider>,
+        'garden',
+        true,
+      ),
+    );
+    await flush();
+    expect(termsIn(view.container)).toEqual(['Lane']);
   });
 
   it('asks nothing and draws only the task’s own terms where no plugin gives words', async () => {

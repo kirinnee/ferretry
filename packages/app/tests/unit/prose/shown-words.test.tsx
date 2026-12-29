@@ -10,6 +10,7 @@ import {
   ShownTextProvider,
   useShownWords,
 } from '../../../src/prose/shown-words.tsx';
+import { AddressesStay } from '../../../src/links/own-pages.tsx';
 import { WorkProse } from '../../../src/prose/work-prose.tsx';
 import { ShellContext, type ShellModel } from '../../../src/shell/context.tsx';
 import { type ViewPlace, WithViewPlace } from '../../../src/shell/view-place.tsx';
@@ -169,6 +170,26 @@ describe('the words of a shown text', () => {
     expect(termsOf()).toEqual(['NAS:The disk at home', 'none', 'none', 'none']);
     // The place that shows nothing asks nothing either.
     expect(plugin.asked.length).toBe(1);
+  });
+
+  test('never explain a word where Ferretry itself asks for a yes: only the page’s own words stand there', async () => {
+    const plugin = keeper();
+    view = await mount(
+      inShell(
+        { [PROSE_WORDS_HOOK]: plugin.value },
+        <ShownTextProvider shown={{ item: 'A12' }}>
+          <WorkProse terms={[OWN]} text="an ordinary text" />
+          <AddressesStay>
+            <WorkProse terms={[OWN]} text="a text with a yes beside it" />
+            <WorkProse text="a text that has no words of its own" />
+          </AddressesStay>
+          <AddressesStay when={false}>
+            <WorkProse text="a text where the page says no" />
+          </AddressesStay>
+        </ShownTextProvider>,
+      ),
+    );
+    expect(termsOf()).toEqual(['NAS:Ours', 'NAS:Ours', 'none', 'NAS:The disk at home']);
   });
 
   test('plugin off, blocked, absent or of another shape: not one request, not one word', async () => {

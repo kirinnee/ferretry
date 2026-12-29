@@ -4,6 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
+import { PROSE_WORDS_HOOK } from '@ferretry/app';
 import { ensureDom, type Mounted, WithAppHooks, WithViewPlace } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
@@ -54,7 +55,7 @@ const open = async (provided: Record<string, unknown>) => {
 describe('the words of an item on its page', () => {
   it('asks once for the item it shows, with its version as the stamp', async () => {
     const plugin = keeper();
-    const root = await open({ 'ul.words': plugin.value });
+    const root = await open({ [PROSE_WORDS_HOOK]: plugin.value });
     expect(root.querySelector('[data-ask-page]')).not.toBeNull();
     expect(plugin.asked.length).toBe(1);
     const shown = plugin.asked[0] as { item?: string; stamp?: string };

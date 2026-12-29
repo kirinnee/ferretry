@@ -4,6 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
+import { PROSE_WORDS_HOOK } from '@ferretry/app';
 import { ensureDom, type Mounted, WithAppHooks, WithViewPlace } from '@ferretry/app/testing';
 import { TopicPage } from '../../../app/features/topic-page.tsx';
 import { mountShell } from '../../support/app/topic-mount.tsx';
@@ -42,7 +43,7 @@ describe('the words of a topic on its page', () => {
   it('asks once for the topic it shows, with a stamp', async () => {
     const asked: unknown[] = [];
     const root = await draw({
-      'ul.words': {
+      [PROSE_WORDS_HOOK]: {
         read: () => NO_WORDS,
         watch: (shown: unknown) => {
           asked.push(shown);
