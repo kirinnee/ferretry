@@ -28,7 +28,6 @@ import {
 } from './wire.ts';
 import { settingsAddressSentences } from './address-facts.ts';
 import { launchFlagsLoosen } from './launch-flags.ts';
-import { widenLaunchSettings } from './launch-settings.upgrade.ts';
 import { settingsItemAgentHeld } from './settings-hold.ts';
 
 export * from './wire.ts';
@@ -203,7 +202,7 @@ const SectionDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
  * value, path or environment value is kept — in daemon state, never the ferret's home, where its agent could rewrite it.
  */
 export const CodexLaunchSettingsRecordSchema = z.strictObject({
-  format: z.literal(2),
+  format: z.literal(1),
   /** One launch generation, changed even when a resume reuses the same native thread and settings. */
   launchId: z.string().uuid().optional(),
   /** Final generated MCP aliases omitted from this launch. Names only; absent on older records means unknown. */
@@ -227,8 +226,6 @@ export const CodexLaunchSettingsRecordSchema = z.strictObject({
   }),
   /** The runtime this launch ran as (a name, not a secret): the selection of settings and hooks is read for it again. */
   runtime: z.string().min(1).max(128).optional(),
-  /** The login the ferret chose for itself, when it did: what counts of the profile is read for it again. Absent: the runtime's. */
-  login: z.string().min(1).max(128).optional(),
   /**
    * Where this launch put Codex's databases (`CODEX_SQLITE_HOME`), recorded ONCE where the launch decided it: `pooled`
    * is the history pool's `sqlite` folder, `own` is the ferret's own home. A word, not the folder, so the record keeps
@@ -248,8 +245,7 @@ export const CODEX_LAUNCH_SETTINGS = defineState({
   name: 'launchSettings',
   path: 'launch-settings/*.json',
   store: 'json',
-  format: 2,
-  upgrade: { from: 1, run: widenLaunchSettings },
+  format: 1,
   schema: CodexLaunchSettingsRecordSchema,
   onDamaged: { narrower: 'a damaged launch record reads as unknown: nothing to say until the next launch' },
 });

@@ -60,7 +60,7 @@ claude-code:discovery.json	json	1	0	3a4a3865738f651780856913f039495d5e9827ddd971
 claude-code:launch-settings/*.json	json	1	0	bca137a10f9147b2267b55d972029f18cd0bd6da920c9a8a915eb7bd38249612	initial
 codex:discovery.json	json	1	0	04f8059416a29e0c4c765d680c5091b67f0f69ffee71931a3195d0b7581422c0	initial
 codex:fast-catalog.json	json	1	0	78220a49adddf0af04e759bfcde936d44952e3103be37c7a624864ead9c19e45	initial
-codex:launch-settings/*.json	json	2	0	7efdf8922528673bad693b887d50b74b0ef73ad57e305a98585387f769c62ba8	step 1→2
+codex:launch-settings/*.json	json	1	0	f4bb7649d3d05273f635e109dec92fd7effedb65778e7c2e6dc01d777764ee9a	initial
 codex:rollouts/*.json	json	1	0	f3282ac65edd8ba0ed3f9272c82156a76ff49c6008d6bc5ee8de8e49913fbe67	initial
 connections:advertisement.json	uncovered	0	0	-	declared, but no code reads or writes it through the def: no shape to protect
 connections:tunnel-program.json	json	1	0	9e6f01ad9e5ac125e33beb7cdef68c946199adf4738e30aedce7a9c565f5ef81	initial

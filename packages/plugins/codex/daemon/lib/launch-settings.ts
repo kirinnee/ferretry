@@ -51,7 +51,7 @@ export function codexLaunchSettingsRecord(
   const document = settingsDocument(items);
   const flags = settingsFlags(items);
   return {
-    format: 2,
+    format: 1,
     ...(runtime === undefined ? {} : { runtime }),
     ...(sqlite === undefined ? {} : { sqlite }),
     ...(channel === undefined ? {} : { channel }),

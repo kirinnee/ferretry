@@ -57,7 +57,7 @@ describe('codex daemon half', () => {
         [undefined, undefined],
       ] as const) {
         const raw = JSON.stringify({
-          format: 2,
+          format: 1,
           launchId,
           sections: { 'permission-mode': 'a'.repeat(64), 'fixed-layer': 'b'.repeat(64), settings: 'c'.repeat(64) },
           ...(channel === undefined ? {} : { channel }),
@@ -76,7 +76,7 @@ describe('codex daemon half', () => {
       host.state('codex').plant(
         CODEX_LAUNCH_SETTINGS,
         JSON.stringify({
-          format: 2,
+          format: 1,
           launchId,
           channel: 'typed',
           sections: { 'permission-mode': 'a'.repeat(64), 'fixed-layer': 'b'.repeat(64), settings: 'c'.repeat(64) },
@@ -93,7 +93,7 @@ describe('codex daemon half', () => {
       host.state('codex').plant(
         CODEX_LAUNCH_SETTINGS,
         JSON.stringify({
-          format: 2,
+          format: 1,
           channel: 'typed',
           sections: { 'permission-mode': 'a'.repeat(64), 'fixed-layer': 'b'.repeat(64), settings: 'c'.repeat(64) },
         }),

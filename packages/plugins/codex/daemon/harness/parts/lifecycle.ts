@@ -410,9 +410,8 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
   ): Promise<void> => {
     const items = await settingsForLaunch(context, spec);
     // The same provider the argv was built with (its flags only: the model is a run property, left out of the fingerprint). A launch
-    // with neither a runtime nor a login has none to look it up by when a later look compares, so its record carries none (never "relaunch needed" for ever).
-    const provider =
-      spec.runtime === undefined && spec.login === undefined ? undefined : providerAdds(login, spec, items);
+    // with no runtime has none to look the login up by when a later look compares, so its record carries none (never "relaunch needed" for ever).
+    const provider = spec.runtime === undefined ? undefined : providerAdds(login, spec, items);
     const settings = codexLaunchSettingsRecord(
       permissionMode,
       items,
@@ -426,7 +425,6 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     const record = {
       ...settings,
       launchId,
-      ...(spec.login === undefined ? {} : { login: spec.login }),
       omittedMcpNames: [...omittedMcpNames(spec.parts, items)],
       ...(rollout === undefined ? {} : { rollout }),
     };

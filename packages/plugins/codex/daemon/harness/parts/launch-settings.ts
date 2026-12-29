@@ -31,9 +31,12 @@ export const launchSettingsPart: HarnessPart<'launchSettings'> = ({
         if (size === undefined || size > MAX_LAUNCH_RECORD_BYTES) return UNKNOWN_LAUNCH;
         const recorded = await kernel.state.read(CODEX_LAUNCH_SETTINGS, ferret);
         if (!recorded.ok || recorded.value === undefined) return UNKNOWN_LAUNCH;
-        const items = await settingsNow(recorded.value.runtime, recorded.value.login);
+        const { runtime } = recorded.value;
+        // The ferret's own login is Ferrets' to know, so the record never names it. A record with no runtime carries no provider.
+        const own = await options.loginOf?.(ferret);
+        const items = await settingsNow(runtime, own);
         // The login's own provider, as a launch would build it now: an unreadable one is unknown, never "current".
-        const login = await options.loginProvider?.(recorded.value.login, recorded.value.runtime);
+        const login = runtime === undefined ? undefined : await options.loginProvider?.(own, runtime);
         const provider =
           login?.kind === 'provider' || login?.kind === 'secrets'
             ? providerFlags(login, { document: settingsDocument(items), flags: settingsFlags(items) }, undefined)
@@ -43,8 +46,8 @@ export const launchSettingsPart: HarnessPart<'launchSettings'> = ({
           codexLaunchSettingsRecord(
             permissionModeNow(),
             items,
-            await hooksNow(recorded.value.runtime),
-            recorded.value.runtime,
+            await hooksNow(runtime),
+            runtime,
             undefined,
             undefined,
             recordedProviderFlags(provider),
