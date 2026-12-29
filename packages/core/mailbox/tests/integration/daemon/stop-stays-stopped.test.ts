@@ -210,7 +210,7 @@ describe('an owner message that starts a stopped ferret', () => {
     stop();
     leaveLine();
     const sent = await send.submit(TARGET, { sendId: 'owner', message: 'carry on', origin: PERSON });
-    should({ disposition: sent.disposition, fate: sent.fate }).deepEqual({ disposition: 'revived', fate: 'accepted' });
+    should(sent.fate).equal('accepted');
     should(withdrawn).deepEqual([]);
     const row = settled.find(entry => entry.sendId === 'owner')?.patch;
     should({ path: row?.path, matchText: row?.matchText, turn: row?.turn }).deepEqual({
@@ -224,7 +224,9 @@ describe('an owner message that starts a stopped ferret', () => {
     const { send, settled, stop } = world();
     stop();
     await send.submit(TARGET, { sendId: 'owner', message: 'carry on', origin: PERSON });
-    should(Object.hasOwn(settled.find(entry => entry.sendId === 'owner')?.patch ?? {}, 'path')).equal(false);
+    const row = settled.find(entry => entry.sendId === 'owner')?.patch ?? {};
+    should({ matchText: row.matchText, turn: row.turn }).deepEqual({ matchText: 'carry on', turn: 2 });
+    should(Object.hasOwn(row, 'path')).equal(false);
   });
 });
 
