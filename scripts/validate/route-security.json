@@ -359,6 +359,22 @@
     },
     {
       "table": "route",
+      "key": "DELETE /v1/ferrets/:ferretId/first-message",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "DELETE /v1/ferrets/:ferretId/job-attachments/:attachmentId",
       "minimum": "operator",
       "caller": "any",

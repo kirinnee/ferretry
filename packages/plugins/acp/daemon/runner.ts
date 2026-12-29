@@ -6,6 +6,7 @@ import {
   handsOver,
   type HarnessScreenReader,
   type QueueOutcome,
+  type RunnerQueueOptions,
   type Runner,
   type RunnerDelivery,
   type RunnerExit,
@@ -1219,17 +1220,35 @@ export class AcpRunner implements Runner, AcpApi {
     return 'turn-started';
   }
 
-  async queue(handle: RunnerHandle, text: string, ferret?: FerretId): Promise<QueueOutcome> {
+  async queue(
+    handle: RunnerHandle,
+    text: string,
+    ferret?: FerretId,
+    options?: RunnerQueueOptions,
+  ): Promise<QueueOutcome> {
     await this.#held.ready(handle);
     if (this.#closing) throw notReady('busy');
     const live = this.#liveOf(handle, ferret);
     if (live === undefined) throw notReady('exited');
-    if (live.view.phase === 'idle' && live.desk.head === undefined && !live.configuring) {
+    const idle = (): boolean => live.view.phase === 'idle' && live.desk.head === undefined && !live.configuring;
+    if (
+      !idle() &&
+      (live.queue.length >= MAX_QUEUED_PROMPTS || (live.steps !== undefined && !queueHasRoom(live.queue, text)))
+    )
+      throw notReady('busy');
+    if (options?.beforeWrite !== undefined) {
+      // As in `deliver`: under way before the caller's last step, so nothing is refused after it.
+      live.delivering = true;
+      try {
+        await options.beforeWrite();
+      } finally {
+        live.delivering = false;
+      }
+    }
+    if (idle()) {
       this.#startPrompt(live, text);
       return 'left';
     }
-    if (live.queue.length >= MAX_QUEUED_PROMPTS || (live.steps !== undefined && !queueHasRoom(live.queue, text)))
-      throw notReady('busy');
     live.queue.push(text);
     await this.#saveQueue(live);
     return 'held';
