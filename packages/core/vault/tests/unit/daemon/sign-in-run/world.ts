@@ -100,6 +100,10 @@ export function build(
     clear?: () => Promise<ClearOutcome>;
     /** The daemon's timer (default: one that never fires). */
     timers?: InputRequestServiceDependencies['timers'];
+    /** The observer that keeps a sign-in's form history is there: what it was told is in `shown`. */
+    observer?: boolean;
+    /** From the first save on, the listing holds what was saved: its account and a sign-in at the saved host. */
+    followSave?: boolean;
     /** The journal itself, in place of the recording fake: lets a row put the real one over an in-memory folder. */
     journal?: InputRequestServiceDependencies['journal'];
   } = {},
@@ -123,6 +127,8 @@ export function build(
   const saves: { id: string; label: string; match: string | undefined; fields: unknown; mode: unknown }[] = [];
   /** What the Vault told Accounts of a page that is signed in, in order. */
   const signed: { account: string; page: string; lifetime: string; host: string; at: string }[] = [];
+  /** What the observer was told is shown: the sign-in and the address of the form (never more of it). */
+  const shown: { signIn: string; origin: string }[] = [];
   let card = 1;
   let id = 1;
   let listingCalls = 0;
@@ -220,6 +226,19 @@ export function build(
                 options.accountsFrom !== undefined && listingCalls >= options.accountsFrom.call
                   ? options.accountsFrom
                   : undefined;
+              const kept = options.followSave === true ? saves.at(0) : undefined;
+              if (kept !== undefined)
+                return {
+                  accounts: [{ id: kept.id, label: kept.label, fields: { password: true }, factors: [] }],
+                  signIns: [
+                    {
+                      id: `si_${kept.id}`,
+                      account: kept.id,
+                      place: { kind: 'site', domains: [kept.match], match: [] },
+                      method: { kind: 'password' },
+                    },
+                  ],
+                };
               return {
                 accounts: later?.accounts ?? options.accounts ?? [],
                 signIns: later?.signIns ?? options.signIns ?? [],
@@ -254,6 +273,16 @@ export function build(
           } as unknown as NonNullable<InputRequestServiceDependencies['logins']>,
         }),
     scripts: { scriptedOrigins: () => ({ hosts: new Map<string, number>(), ...options.scripts }) },
+    ...(options.observer === true
+      ? {
+          observer: {
+            delivered: async () => undefined,
+            tainted: () => false,
+            shown: async (signIn: string, facts: { origin?: string }) =>
+              void shown.push({ signIn, origin: facts.origin ?? '' }),
+          } as unknown as NonNullable<InputRequestServiceDependencies['observer']>,
+        }
+      : {}),
   };
   const service = new InputRequestService(deps);
   const holds = new InputHoldsOverService(service);
@@ -273,6 +302,7 @@ export function build(
     keptWays,
     cards,
     fillLog,
+    shown,
   };
 }
 
