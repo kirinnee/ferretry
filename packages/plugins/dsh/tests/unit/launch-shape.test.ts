@@ -14,7 +14,8 @@ import {
 } from '../../daemon/lib/environment.ts';
 import { DSH_API_KEY_VARIABLE } from '../../contract/index.ts';
 import { mcpServers } from '../../daemon/lib/mcp.ts';
-import { patchLayer, SHELL_PLUGIN_TEXT } from '../../daemon/lib/home.ts';
+import { patchLayer } from '../../daemon/lib/home.ts';
+import { SHELL_PLUGIN_TEXT } from '../../daemon/shell-plugin.ts';
 
 const HOME = '/state/dsh/agent-homes/f1';
 const NODE = '/opt/node-24.23.0/node';

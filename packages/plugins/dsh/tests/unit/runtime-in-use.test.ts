@@ -42,7 +42,7 @@ async function homesOver(table: { readonly home?: string; readonly listable?: bo
       ...(table.listable === undefined ? {} : { listable: table.listable }),
     }),
   });
-  const homes = dshHomes(host.provided(Probe).kernel());
+  const homes = dshHomes(host.provided(Probe).kernel(), '');
   return { host, homes };
 }
 
