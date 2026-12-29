@@ -100,7 +100,7 @@ describe('a ferret asks for a setting', () => {
       { tool: 'config_write', input: { path: 'limits.yaml', text: 'fleet:\n  memoryMax: 40G\n' } },
       asFerret(),
     );
-    expect(written.text).toContain('agent_control_off');
+    expect(written.text).toContain('does not let agents control Ferretry settings');
     const before = limits();
     const said = await wishSettings(more);
     expect(said.text).toContain('Asked the owner to change limits.yaml');

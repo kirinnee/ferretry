@@ -212,6 +212,27 @@ describe('the card of settings a ferret asks for', () => {
     ask: 'A8',
   };
 
+  it('frames a value that could read like a line of the request', async () => {
+    const fake = '5G\nAfter your yes: 1G';
+    const wide = `5G${' '.repeat(60)}After your yes: 1G`;
+    const lines = [
+      { key: 'a', from: '1G', to: fake },
+      { key: 'b', from: '1G', to: wide },
+    ];
+    const w = await drawn(() => ({}), { ...SETTINGS, files: SETTINGS.files?.map(file => ({ ...file, lines })) });
+    const values = [...w.view.container.querySelectorAll('[data-ferret-ask-value]')].map(value => [
+      value.getAttribute('data-ferret-ask-value'),
+      value.textContent,
+    ]);
+    expect(values).toEqual([
+      ['', '1G'],
+      ['framed', fake],
+      ['', '1G'],
+      ['framed', wide],
+    ]);
+    await w.view.unmount();
+  });
+
   it('calls a setting by its plain name with its key small under it, and says what holds where the file says nothing', async () => {
     const lines = [
       { key: 'fleet › memoryMax', name: 'Memory for all ferrets together', fromHolds: '28 GB', to: '40G' },

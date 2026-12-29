@@ -87,13 +87,19 @@ describe('AgentControlPort: ONE reader of "What agents may control", for every k
   });
 
   test('says whether a ferret is still there, or cannot say', () => {
-    const states: Record<string, string> = { [wren]: 'idle', ended: 'stopped' };
+    const states: Record<string, string> = { [wren]: 'idle', ended: 'stopped', back: 'stopped' };
     const reader = agentControlReader(
       async () => only(),
       () => undefined,
       id => states[id],
+      id => id === 'back' || id === wren,
     );
-    expect(['ended', 'nobody', wren].map(id => reader.standingOf?.(id as FerretId))).toEqual(['ended', 'gone', 'here']);
+    expect(['ended', 'back', 'nobody', wren].map(id => reader.standingOf?.(id as FerretId))).toEqual([
+      'ended',
+      'away',
+      'gone',
+      'here',
+    ]);
     expect(agentControlReader(async () => only()).standingOf).toBeUndefined();
   });
 

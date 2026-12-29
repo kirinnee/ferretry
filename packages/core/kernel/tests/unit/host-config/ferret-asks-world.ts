@@ -97,7 +97,7 @@ export async function world(options: Options = {}) {
   const subjects: string[] = [];
   const told: { ferret: string; text: string; sendId: string }[] = [];
   const dismissed = new Set<string>();
-  const standing: Record<string, 'here' | 'ended' | 'gone'> = { [WREN]: 'here', [HERON]: 'here' };
+  const standing: Record<string, 'here' | 'away' | 'ended' | 'gone'> = { [WREN]: 'here', [HERON]: 'here' };
   const state = { nowMs: options.nowMs ?? Date.parse('2026-12-29T18:00:00Z'), tellFails: false, changes: 0 };
   const timers = new Set<() => void>();
   const asks: HeldRequestAsks = {
@@ -195,6 +195,7 @@ export async function world(options: Options = {}) {
       for (const fn of due) fn();
       await tick();
     },
+    list: () => service.list(),
     one: async (): Promise<FerretAskView> => {
       const [first] = await service.list();
       if (first === undefined) throw new Error('nothing is asked');

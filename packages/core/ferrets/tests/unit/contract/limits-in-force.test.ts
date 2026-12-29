@@ -1,6 +1,11 @@
 /** What a request that asks to change `limits.yaml` says holds today, and the plain name of every setting in it. */
 import { describe, expect, test } from 'bun:test';
-import { LimitsConfigFile, LimitsFileSchema, limitsInForce } from '../../../contract/state/limits.state.ts';
+import {
+  LimitsConfigFile,
+  LimitsFileSchema,
+  limitsInForce,
+  limitsLoosen,
+} from '../../../contract/state/limits.state.ts';
 
 const GIB = 1024 ** 3;
 type Caps = Record<string, unknown>;
@@ -12,6 +17,15 @@ const holds = (file: Parameters<typeof limitsInForce>[0], memory: number | undef
     ionice: boolean;
     agentControl: Caps;
   };
+
+describe('what a change allows more of, on a computer whose memory is known', () => {
+  test('a size written where nothing was allows less when it is under what holds, and more when it is over', () => {
+    const written = { fleet: { memoryMax: '40G' } };
+    expect(limitsLoosen(undefined, written).join()).toContain('was raised');
+    expect(limitsLoosen(undefined, written, { memoryBytes: 64 * GIB })).toEqual([]);
+    expect(limitsLoosen(undefined, written, { memoryBytes: 32 * GIB }).join()).toContain('was raised');
+  });
+});
 
 describe('what holds with limits.yaml as it is', () => {
   test('nothing written: the sizes Ferretry counts from the memory of this computer', () => {

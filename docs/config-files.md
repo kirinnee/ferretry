@@ -589,7 +589,7 @@ setting by its names from the outside in, and the value; no value takes it away)
 
 Declared gaps: a file the agent's tools cannot name cannot be asked for either, and a whole file cannot be removed by an ask. Several files are
 written one after another: when one moves at that very moment the others stay written, and both the person and the ferret are told which.
-The ask of an ended ferret leaves about a minute after it ended.
+The ask of an ended ferret leaves about a minute after it ended; one that is owed its return (after a restart of the computer) keeps its ask, and what it has to be told waits until it is back, for a day at most.
 
 ## Default accounts
 
