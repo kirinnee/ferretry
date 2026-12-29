@@ -281,7 +281,7 @@ describe('joinQueue', () => {
   test('several messages that went as one turn and were never sent stand each with its own words, files and author', () => {
     const turn = {
       message: 'look at this\n\nand the words of bob',
-      attachmentIds: [],
+      attachmentIds: [] as string[],
       by: { kind: 'owner', feature: 'Several' },
       senderKind: 'human',
     } as const;
