@@ -63,7 +63,7 @@ foot, which never scrolls, for every input that takes a value: one value, severa
 paste. Send is there from the start and greyed until every field is filled. Everything a person reads first (who asks, where it
 goes, each warning) stands above the box and is never cut to win room; the picture gives way. Enter in a box **is** a press on
 that Send and follows every rule of it: while it takes no press yet, nothing is sent, the words above it say so, and what was
-typed stays. If the end of the input was never in sight, "See the request" stands in Send's place once the fields are filled.
+typed stays. Its half second counts from when it stands there, greyed too: a value pasted and sent at once goes. If the end of the input was never in sight, "See the request" stands in Send's place once the fields are filled.
 What was seen stays seen (a phone's keyboard does not take Send away); a new warning begins anew and keeps what was typed.
 
 The generic agenda answer **refuses** `kind: 'input'` (400 `use_input_form`), so a value can never be

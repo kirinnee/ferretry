@@ -626,6 +626,7 @@ function InputForm({
                 className="min-h-[44px] justify-center"
                 data-input-send=""
                 disabled={off || !ready}
+                data-waits-for-typing={off ? undefined : ''}
                 form={formId}
                 type="submit"
                 variant="primary"

@@ -446,6 +446,38 @@ describe('a press', () => {
     expect(answered).toEqual(['merge']);
   });
 
+  it('counts at once on a button that stood there greyed for the person’s own typing, never while it is off for another reason', async () => {
+    let set = (_off: boolean, _waits: boolean): void => undefined;
+    const Typed = () => {
+      const [[off, waits], put] = useState([true, true]);
+      set = (nowOff, nowWaits) => put([nowOff, nowWaits]);
+      return (
+        <RequestButtons>
+          <button
+            data-waits-for-typing={waits ? '' : undefined}
+            data-yes=""
+            disabled={off}
+            onClick={() => answered.push('send')}
+            type="button"
+          >
+            Send
+          </button>
+        </RequestButtons>
+      );
+    };
+    list([cardOf({ render: () => <Typed /> })]);
+    const page = await here();
+    await wait(300);
+    await interact(() => set(false, true));
+    await page.press('[data-yes]');
+    expect(answered).toEqual(['send']);
+    await interact(() => set(true, false));
+    await wait(300);
+    await interact(() => set(false, true));
+    await page.press('[data-yes]');
+    expect(answered).toEqual(['send']);
+  });
+
   it('answers what was seen: a new version says that it is new and takes no press at first', async () => {
     list([cardOf()]);
     const page = await here();
