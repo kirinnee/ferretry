@@ -117,11 +117,25 @@ describe('the gate.yaml writer', () => {
       { patch: { security: { unlockValidityHours: 12, idleExpiryDays: 20 } }, within: ['security'] },
       { patch: { security: { unlockValidityHours: 2 } }, within: ['security'] },
     ]);
-    expect(judged(0)(['grants terminal.use turned on'])).toBe(true);
-    expect(judged(0)(['grants terminal.use turned on', 'grants browser.use turned on'])).toBe(false);
-    expect(judged(1)(['security unlockValidityHours loosened from 8 to 12'])).toBe(true);
-    expect(judged(1)(['security idleExpiryDays loosened from 10 to 20'])).toBe(false);
-    expect(judged(1)(['security memberUnlockDays loosened from 30 to 40'])).toBe(false);
+    expect(
+      judged(0)([
+        'Paired devices may open a terminal on this computer, run anything in it, and answer what your ferrets ask',
+      ]),
+    ).toBe(true);
+    expect(
+      judged(0)([
+        'Paired devices may open a terminal on this computer, run anything in it, and answer what your ferrets ask',
+        'Paired devices may use the browser on this computer, with everything it is signed in to',
+      ]),
+    ).toBe(false);
+    expect(judged(1)(['An unlock with a passkey lasts longer: 12 hours, not 8'])).toBe(true);
+    expect(judged(1)(['A device nobody uses stays paired for longer: 20 days, not 10'])).toBe(false);
+    expect(judged(1)(['People you share a registry with stay unlocked for longer: 40 days, not 30'])).toBe(false);
+    // Found by its key, never by how it starts: a sentence with more in it, the old words of it and no sentence at all are not that one.
+    expect(judged(1)(['An unlock with a passkey lasts longer: 12 hours, not 8, and terminals are open'])).toBe(false);
+    expect(judged(1)(['security unlockValidityHours loosened from 8 to 12'])).toBe(false);
+    expect(judged(0)(['grants terminal.use turned on'])).toBe(false);
+    expect(judged(0)([''])).toBe(false);
     expect(calls[2]?.options).toEqual({ refuseIfHeld: true });
   });
 

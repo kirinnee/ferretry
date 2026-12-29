@@ -216,13 +216,13 @@ describe('gate.yaml', () => {
     const narrowed = { ...before, grants: { ...before.grants, terminal: { use: false, configure: false } } };
     expect(gateConfigLoosens(before, narrowed)).toEqual([]);
     expect(gateConfigLoosens(narrowed, before)).toEqual([
-      'grants terminal.use turned on',
-      'grants terminal.configure turned on',
+      'Paired devices may open a terminal on this computer, run anything in it, and answer what your ferrets ask',
+      'Paired devices may set which copied secrets are pasted into which programs without asking',
     ]);
     const loose = { ...before, security: { ...before.security, unlockOnOpen: false }, warden: { remote: true } };
     expect(gateConfigLoosens(before, loose)).toEqual([
-      'security unlockOnOpen loosened from true to false',
-      'a remote warden is now honoured',
+      'Devices no longer need a passkey to open this computer',
+      'A Warden on another computer may reach this one',
     ]);
   });
 });
@@ -377,7 +377,9 @@ describe('gate.yaml security.memberUnlockDays', () => {
       ...DEFAULT_GATE_CONFIG,
       security: { ...DEFAULT_GATE_SECURITY, memberUnlockDays: days },
     });
-    expect(gateConfigLoosens(at(30), at(31))).toEqual(['security memberUnlockDays loosened from 30 to 31']);
+    expect(gateConfigLoosens(at(30), at(31))).toEqual([
+      'People you share a registry with stay unlocked for longer: 31 days, not 30',
+    ]);
     expect(gateConfigLoosens(at(30), at(7))).toEqual([]);
   });
 
