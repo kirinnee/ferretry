@@ -26,6 +26,7 @@ import {
   must,
   ShellContext,
 } from '@ferretry/app/testing';
+import { forgetPageQuiet, PAGE_QUIET_MS } from '../../../app/features/requests/page-tap-guard.ts';
 import { forgetKeysAndPresses, POPUP } from '../../../app/features/requests/popup-guards.ts';
 import { RequestsHost } from '../../../app/features/requests/requests-host.tsx';
 import {
@@ -333,6 +334,53 @@ describe('the Requests modal', () => {
       }
     } finally {
       putMatchesBack();
+    }
+  });
+
+  it('the page under a closing window takes no tap and no Enter or Space for half a second, then takes everything again', async () => {
+    setSystemTime(new Date(NOW));
+    forgetPageQuiet();
+    const world = rig([card('a')]);
+    let taps = 0;
+    const mounted = await mount(
+      <>
+        <button data-page-button="" onClick={() => (taps += 1)} type="button">
+          Merge
+        </button>
+        <Machine daemon="m" kind={world.kind} />
+      </>,
+    );
+    try {
+      await settle();
+      await openBar();
+      await click(document.body.querySelector('[data-fake-done]'));
+      world.drop('a');
+      await settle();
+      // The window goes by a press (Close), and the second tap of a double tap lands on the page.
+      await click(document.body.querySelector('[data-requests-next]'));
+      await settle();
+      expect(shown()).toBeNull();
+      const page = must(document.body.querySelector<HTMLElement>('[data-page-button]'), 'the page button');
+      await click(page);
+      expect(taps).toBe(0);
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      await interact(() => page.dispatchEvent(enter));
+      expect(enter.defaultPrevented).toBe(true);
+      await interact(() => clock.advance(PAGE_QUIET_MS + 50));
+      await click(page);
+      expect(taps).toBe(1);
+      // A key that was held down through the quiet time only repeats after it: still nothing, until it comes up.
+      await interact(() => clock.advance(1));
+      const again = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+      await interact(() => page.dispatchEvent(again));
+      expect(again.defaultPrevented).toBe(true);
+      await interact(() => page.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true })));
+      const fresh = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      await interact(() => page.dispatchEvent(fresh));
+      expect(fresh.defaultPrevented).toBe(false);
+    } finally {
+      forgetPageQuiet();
+      await mounted.unmount();
     }
   });
 
