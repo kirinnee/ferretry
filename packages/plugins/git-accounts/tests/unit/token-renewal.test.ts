@@ -475,6 +475,20 @@ describe('the service with a key that ends', () => {
     expect(answer.status).toBe(401);
     expect(heard).toEqual([true]);
   });
+
+  test('isMarked says whether GitHub is still thought to refuse the account: yes once marked, no once signed in again', async () => {
+    const it = Object.assign(rig(), { apiStatus: 401 });
+    await it.seed(ending(it.now.ms, 100 * SECOND));
+    it.setUserStatus(401);
+    it.answers.push({ status: 200, body: { error: 'bad_refresh_token' }, headers: {} });
+    const { built } = service(it);
+    expect(built.isMarked(ID)).toBe(false);
+    await built.api(ID, { method: 'GET', path: '/user/repos' });
+    await built.settled();
+    expect(built.isMarked(ID)).toBe(true);
+    built.accepted(ID);
+    expect(built.isMarked(ID)).toBe(false);
+  });
 });
 
 describe('a stop with a renewal on its way', () => {
@@ -526,20 +540,6 @@ describe('a stop with a renewal on its way', () => {
     await Promise.resolve();
     c.timers[0]?.();
     await stop;
-  });
-
-  test('isMarked says whether GitHub is still thought to refuse the account: yes once marked, no once signed in again', async () => {
-    const it = Object.assign(rig(), { apiStatus: 401 });
-    await it.seed(ending(it.now.ms, 100 * SECOND));
-    it.setUserStatus(401);
-    it.answers.push({ status: 200, body: { error: 'bad_refresh_token' }, headers: {} });
-    const { built } = service(it);
-    expect(built.isMarked(ID)).toBe(false);
-    await built.api(ID, { method: 'GET', path: '/user/repos' });
-    await built.settled();
-    expect(built.isMarked(ID)).toBe(true);
-    built.accepted(ID);
-    expect(built.isMarked(ID)).toBe(false);
   });
 });
 
