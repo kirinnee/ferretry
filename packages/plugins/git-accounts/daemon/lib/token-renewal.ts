@@ -102,19 +102,23 @@ export class TokenRenewal {
     } catch {
       return { kind: 'unreachable' };
     }
+    // No answer, a 5xx, a 429 and a 200 nobody can read say nothing. Every other refusal GitHub ANSWERS (even a 404 page for a client id it does not
+    // know) means this pair cannot be used: the caller has to look at the key itself.
+    if (response.status === 429 || response.status >= 500) return { kind: 'unreachable' };
     const parsed = RefreshAnswer.safeParse(response.body);
-    if (response.status >= 500 || !parsed.success) return { kind: 'unreachable' };
-    const answer = parsed.data;
-    if (answer.access_token === undefined) {
-      if (answer.error === 'bad_refresh_token') {
+    if (!parsed.success || parsed.data.access_token === undefined) {
+      if (parsed.success && parsed.data.error === 'bad_refresh_token') {
         this.#dead.set(id, before.refresh);
         return { kind: 'refused' };
       }
-      return response.status === 429 || answer.error === undefined ? { kind: 'unreachable' } : { kind: 'unknown' };
+      if (response.status >= 400 || (parsed.success && parsed.data.error !== undefined)) return { kind: 'unknown' };
+      return { kind: 'unreachable' };
     }
+    const answer = parsed.data;
+    const accessToken = answer.access_token;
     const now = this.deps.nowMs();
     const next: Credential = {
-      access: answer.access_token,
+      access: accessToken,
       ...(answer.refresh_token === undefined ? {} : { refresh: answer.refresh_token }),
       ...(answer.expires_in === undefined
         ? {}

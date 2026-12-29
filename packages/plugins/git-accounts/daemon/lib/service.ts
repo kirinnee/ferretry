@@ -219,7 +219,9 @@ export class GitAccountsService {
         this.renewal === undefined ? ({ kind: 'none' } as const) : await this.renewal.renew(id, providerOfId(id));
       // No answer says nothing (nobody knows whether the pair was used). A renewal key GitHub refuses ends the sign-in at once; an ANSWER that
       // is another error (a client id changed, an app deleted) leaves the second 401 standing: the key itself is what ended.
-      if (renewed.kind === 'unreachable' || epoch !== this.#epochOf(id)) return;
+      if (renewed.kind === 'unreachable') return;
+      // A renewal of our own moves the epoch itself: the look with the new key below must still run (a marked account then loses its mark in this look).
+      if (renewed.kind !== 'renewed' && epoch !== this.#epochOf(id)) return;
       if (renewed.kind !== 'renewed') {
         this.#markRefused(id);
         return;
