@@ -60,6 +60,8 @@ describe("a ferret's Requests", () => {
     const denied = await raise('f-lead', 'Allow a delete?', 'k-no');
     await answer(denied.id, denied.etag, 'deny');
     const helps = await raise('f-help', 'Allow a build?', 'k-help');
+    // The lead waits on its helper's Request too: it comes from both of its reads and stands once.
+    expect((await raise('f-lead', 'Allow a build?', 'k-help')).id).toBe(helps.id);
     await raise('f-other', 'Allow somebody else’s?', 'k-other');
 
     const response = await read(human, 'f-lead');

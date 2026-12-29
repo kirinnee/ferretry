@@ -470,14 +470,20 @@ export class RequestsService {
     const others = await this.deps.store.rows<FerretRequestDb>(planFerretRequests(undefined, HELPER_CANDIDATES));
     const helpers = new Map<string, boolean>();
     const mine: FerretRequestDb[] = [...own];
+    // Once by its number: a helper's Request its lead waits on too comes from both reads.
+    const have = new Set(own.map(row => row.id));
     for (const row of others) {
+      if (have.has(row.id)) continue;
       const from = row.from_ferret as string;
       let helper = helpers.get(from);
       if (helper === undefined) {
         helper = await this.deps.lineage.isLeadOf(ferret, from).catch(() => false);
         helpers.set(from, helper);
       }
-      if (helper) mine.push(row);
+      if (helper) {
+        mine.push(row);
+        have.add(row.id);
+      }
     }
     mine.sort((a, b) => b.id - a.id);
     const read = ferretRequestsRead(mine.slice(0, MOST_FERRET_REQUESTS));
