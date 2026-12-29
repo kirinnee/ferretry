@@ -89,7 +89,8 @@ describe('login Requests in the window', () => {
     const [card] = await cards(client([row('A1', 2)], { A1: whole() }));
     expect(card?.anywhere).toBe(true);
     const html = renderToStaticMarkup(card?.render({ onDone: () => undefined, onRefresh: () => undefined }) as never);
-    expect(html).toContain('claude-4 needs signing in again');
+    // The window draws the title as the card's heading: the card says it once, never again.
+    expect(html).not.toContain('claude-4 needs signing in again');
     expect(html).toContain('2 ferrets are waiting');
     expect(html.match(/<button/gu)).toHaveLength(1);
     expect(html).not.toMatch(/<(input|textarea|select)/u);

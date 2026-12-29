@@ -28,18 +28,18 @@ import { z } from 'zod';
 import { Button } from '@ferretry/app/ui';
 
 /** The Agenda's machine-wide list and one whole ask, called by route key (the half declares no route of another plugin). */
-export const ASK_LIST_ROUTE = 'GET /v1/agenda/asks';
-export const ASK_ONE_ROUTE = 'GET /v1/agenda/asks/:ask';
+const ASK_LIST_ROUTE = 'GET /v1/agenda/asks';
+const ASK_ONE_ROUTE = 'GET /v1/agenda/asks/:ask';
 
 /**
  * Who raises the asks, and how their raise keys start: `mcp.sign-in:<server>:<reason>:<sequence>` ("Sign in again") and `mcp.evening:<day>` ("Sign in tonight").
  * The table marks BOTH a Request, so a tap on either goes to the window: both are drawn here, in the same words-and-one-button card.
  */
-export const SIGN_IN_RAISER = 'mcp';
-export const SIGN_IN_KEY_PREFIXES: readonly string[] = ['mcp.sign-in:', 'mcp.evening:'];
+const SIGN_IN_RAISER = 'mcp';
+const SIGN_IN_KEY_PREFIXES: readonly string[] = ['mcp.sign-in:', 'mcp.evening:'];
 
 /** Only the Requests of this machine that are open; rows are read by what they say, never by their words. */
-export const SIGN_IN_LIST_QUERY = { state: 'open', in: 'machine', requests: 'only', limit: '200' } as const;
+const SIGN_IN_LIST_QUERY = { state: 'open', in: 'machine', requests: 'only', limit: '200' } as const;
 
 /** After a code and the grants: a tool is gone until it is signed in, but nothing waits on a clock. */
 const SIGN_IN_RANK = 1;
@@ -71,21 +71,10 @@ export function mcpRows(
   });
 }
 
-/** The card one sign-in Request draws: its title, the daemon's one line, and where the sign-in is done. */
-export function SignInRequestCard({
-  title,
-  why,
-  onOpen,
-}: {
-  readonly title: string;
-  readonly why: string;
-  readonly onOpen: () => void;
-}) {
+/** The card one sign-in Request draws: the daemon's one line, and where the sign-in is done. */
+function SignInRequestCard({ why, onOpen }: { readonly why: string; readonly onOpen: () => void }) {
   return (
     <div className="flex min-w-0 flex-col gap-3" data-mcp-sign-in-request="">
-      <p className="m-0 min-w-0 break-words text-ui" data-mcp-sign-in-title="">
-        {title}
-      </p>
       <p className="m-0 min-w-0 whitespace-pre-line break-words text-cell text-muted" data-mcp-sign-in-why="">
         {why}
       </p>
@@ -168,7 +157,6 @@ export function mcpSignInKind(client: KindClient, open: () => void): RequestKind
                     open();
                     openAndLater(hooks);
                   }}
-                  title={each.row.title ?? 'Sign-in request'}
                   why={UNREAD_WORDS}
                 />
               ),
@@ -195,7 +183,6 @@ export function mcpSignInKind(client: KindClient, open: () => void): RequestKind
                   open();
                   openAndLater(hooks);
                 }}
-                title={whole.title}
                 why={whole.why}
               />
             ),

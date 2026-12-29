@@ -30,15 +30,15 @@ import { useMemo } from 'react';
 import { z } from 'zod';
 
 /** The Agenda's machine-wide list and one whole ask, called by route key (the half declares no route of another plugin). */
-export const ASK_LIST_ROUTE = 'GET /v1/agenda/asks';
-export const ASK_ONE_ROUTE = 'GET /v1/agenda/asks/:ask';
+const ASK_LIST_ROUTE = 'GET /v1/agenda/asks';
+const ASK_ONE_ROUTE = 'GET /v1/agenda/asks/:ask';
 
 /** Who raises the notice, and how its key starts (`git-accounts.signed-out:<accountId>:<ms>`). */
-export const GIT_ACCOUNTS_RAISER = 'git-accounts';
-export const SIGNED_OUT_KEY_PREFIX = 'git-accounts.signed-out:';
+const GIT_ACCOUNTS_RAISER = 'git-accounts';
+const SIGNED_OUT_KEY_PREFIX = 'git-accounts.signed-out:';
 
 /** Only the Requests of this machine that are open. */
-export const SIGN_IN_LIST_QUERY = { state: 'open', in: 'machine', requests: 'only', limit: '200' } as const;
+const SIGN_IN_LIST_QUERY = { state: 'open', in: 'machine', requests: 'only', limit: '200' } as const;
 
 /** After a code and a right question: pushes wait on it, but nothing runs out. */
 const SIGNED_OUT_RANK = 0.9;
@@ -72,21 +72,10 @@ export function gitAccountRows(
   });
 }
 
-/** The card one signed-out account draws: the daemon's title and first line, and where the sign-in is done. */
-export function SignedOutRequestCard({
-  title,
-  why,
-  onOpen,
-}: {
-  readonly title: string;
-  readonly why: string;
-  readonly onOpen: () => void;
-}) {
+/** The card one signed-out account draws: the daemon's first line, and where the sign-in is done. */
+function SignedOutRequestCard({ why, onOpen }: { readonly why: string; readonly onOpen: () => void }) {
   return (
     <div className="flex min-w-0 flex-col gap-3" data-git-signed-out-request="">
-      <p className="m-0 min-w-0 break-words text-ui" data-git-signed-out-title="">
-        {title}
-      </p>
       <p className="m-0 min-w-0 break-words text-cell text-muted" data-git-signed-out-why="">
         {why}
       </p>
@@ -169,7 +158,6 @@ export function gitSignedOutKind(client: KindClient, open: () => void): RequestK
                     open();
                     openAndLater(hooks);
                   }}
-                  title={each.row.title ?? 'Sign-in request'}
                   why={UNREAD_WORDS}
                 />
               ),
@@ -196,7 +184,6 @@ export function gitSignedOutKind(client: KindClient, open: () => void): RequestK
                   open();
                   openAndLater(hooks);
                 }}
-                title={whole.title}
                 why={whole.why}
               />
             ),

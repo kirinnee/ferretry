@@ -71,7 +71,8 @@ describe('MCP sign-in Requests in the window', () => {
     const [card] = await cards(client([{ id: 'A1', raiser: 'mcp', at: AT }], { A1: whole() }));
     expect(card?.anywhere).toBe(true);
     const html = renderToStaticMarkup(card?.render({ onDone: () => undefined, onRefresh: () => undefined }) as never);
-    expect(html).toContain('Sign in again: Linear');
+    // The window draws the title as the card's heading: the card says it once, never again.
+    expect(html).not.toContain('Sign in again: Linear');
     expect(html).toContain('refused to renew');
     expect(html.match(/<button/gu)).toHaveLength(1);
     expect(html).not.toMatch(/<(input|textarea|select)/u);

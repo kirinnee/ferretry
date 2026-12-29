@@ -30,15 +30,15 @@ import { ENDED_BLOCKING_URGENCY } from '../../../contract/ended-urgency.ts';
 import { Button } from '../../ui.ts';
 
 /** The Agenda's machine-wide list and one whole ask, called by route key (the half declares no route of another plugin). */
-export const ASK_LIST_ROUTE = 'GET /v1/agenda/asks';
-export const ASK_ONE_ROUTE = 'GET /v1/agenda/asks/:ask';
+const ASK_LIST_ROUTE = 'GET /v1/agenda/asks';
+const ASK_ONE_ROUTE = 'GET /v1/agenda/asks/:ask';
 
 /** Who raises the asks, and how the ended-login key starts (`logins.login-ended:<loginId>:<signIn>`). */
-export const LOGINS_RAISER = 'logins';
-export const ENDED_KEY_PREFIX = 'logins.login-ended:';
+const LOGINS_RAISER = 'logins';
+const ENDED_KEY_PREFIX = 'logins.login-ended:';
 
 /** Only the Requests of this machine that are open. */
-export const SIGN_IN_LIST_QUERY = { state: 'open', in: 'machine', requests: 'only', limit: '200' } as const;
+const SIGN_IN_LIST_QUERY = { state: 'open', in: 'machine', requests: 'only', limit: '200' } as const;
 
 /** A login's own ferret waits (so it comes first); "ends soon" can wait a little. */
 const ENDED_RANK = 0.8;
@@ -82,21 +82,10 @@ export function loginCardOf(
   return login === '' ? undefined : { kind: 'ended', login };
 }
 
-/** The card one sign-in Request draws: the daemon's title and first line, and where the sign-in is done. */
-export function LoginRequestCard({
-  title,
-  why,
-  onOpen,
-}: {
-  readonly title: string;
-  readonly why: string;
-  readonly onOpen: () => void;
-}) {
+/** The card one sign-in Request draws: the daemon's first line, and where the sign-in is done. */
+function LoginRequestCard({ why, onOpen }: { readonly why: string; readonly onOpen: () => void }) {
   return (
     <div className="flex min-w-0 flex-col gap-3" data-login-request="">
-      <p className="m-0 min-w-0 break-words text-ui" data-login-request-title="">
-        {title}
-      </p>
       <p className="m-0 min-w-0 break-words text-cell text-muted" data-login-request-why="">
         {why}
       </p>
@@ -180,7 +169,6 @@ export function loginSignInKind(client: KindClient, open: (login: string | undef
                     open(undefined);
                     openAndLater(hooks);
                   }}
-                  title={each.row.title ?? 'Sign-in request'}
                   why={UNREAD_WORDS}
                 />
               ),
@@ -208,7 +196,6 @@ export function loginSignInKind(client: KindClient, open: (login: string | undef
                   open(card.kind === 'ended' ? card.login : undefined);
                   openAndLater(hooks);
                 }}
-                title={whole.title}
                 why={whole.why}
               />
             ),
