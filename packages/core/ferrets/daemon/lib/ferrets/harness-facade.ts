@@ -63,7 +63,7 @@ export interface HarnessFacadeDeps {
   readonly requireMayTouch: (caller: FerretId | undefined, target: FerretId) => void;
   readonly ports: Pick<FerretsPorts, 'ready' | 'runner' | 'harness' | 'session' | 'delivered' | 'after'>;
   readonly keyGuard?: FormKeyGuard;
-  readonly stopFirst: StopFirst;
+  readonly stopFirst: Pick<StopFirst, 'stopping' | 'deliver'>;
 }
 
 /**
