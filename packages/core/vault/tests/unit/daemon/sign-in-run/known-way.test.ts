@@ -5,6 +5,7 @@ import {
   SIGN_IN_APP_CODE_SECONDS,
   SIGN_IN_HOLD_SECONDS,
   type PageFacts,
+  type SignInEndDetail,
   type SignInPageStep,
   type SignInWay,
   type SignInWayStep,
@@ -95,7 +96,11 @@ const THREE = way(
 );
 
 /** `gate`: the way is not read until it opens (a slow store), so a later call can come while it is read. */
-function build(known: SignInWay | undefined, gate?: Promise<void>) {
+function build(
+  known: SignInWay | undefined,
+  gate?: Promise<void>,
+  keep: { exists?: boolean; saveThrows?: boolean; existsGate?: Promise<void> } | undefined = {},
+) {
   const clock = { ms: 1_000_000 };
   const values = new EphemeralValues({ now: () => clock.ms });
   const holder = new SignInHolder(
@@ -112,6 +117,8 @@ function build(known: SignInWay | undefined, gate?: Promise<void>) {
   const settled: { end: RunSettle; final: boolean }[] = [];
   const kept: unknown[] = [];
   const yoursNotes: (string | undefined)[] = [];
+  /** What the save was handed (test only: the holder runs it, once, with the addresses). */
+  const saved: { username?: string; usernameAt?: string; password: string; passwordAt: string }[] = [];
   const run = new VaultSignInRun({
     timers: { after: async () => await new Promise<void>(() => undefined) },
     request: 'req-1' as never,
@@ -137,6 +144,26 @@ function build(known: SignInWay | undefined, gate?: Promise<void>) {
       yours: why => void yoursNotes.push(why),
     },
     tab: { close: () => undefined, freeze: () => undefined, open: () => undefined },
+    ...(keep === undefined
+      ? {}
+      : {
+          keeper: {
+            exists: async () => {
+              if (keep.existsGate !== undefined) await keep.existsGate;
+              return keep.exists === true;
+            },
+            save: async account => {
+              if (keep.saveThrows === true) throw new Error('the store broke off');
+              saved.push({
+                ...(account.username === undefined
+                  ? {}
+                  : { username: account.username.value, usernameAt: account.username.origin }),
+                password: account.password.value,
+                passwordAt: account.password.origin,
+              });
+            },
+          },
+        }),
     ways: {
       get: async () => {
         if (gate !== undefined) await gate;
@@ -145,22 +172,24 @@ function build(known: SignInWay | undefined, gate?: Promise<void>) {
       keep: async next => void kept.push(next),
     },
   });
-  return { run, holder, world, typed, shown, settled, kept, clock, values, yoursNotes };
+  return { run, holder, world, typed, shown, settled, kept, clock, values, yoursNotes, saved };
 }
 type T = ReturnType<typeof build>;
 
 const last = (t: T): RunView => t.shown.at(-1) as RunView;
 const texts = (t: T): string[] => t.typed.flatMap(list => list.map(value => value.text));
-const press = (t: T, entries: Record<string, string>) => t.run.answer(new Map(Object.entries(entries)));
+const press = (t: T, entries: Record<string, string>, keepIfWorked = false) =>
+  t.run.answer(new Map(Object.entries(entries)), keepIfWorked);
 
 /** The first step is asked with every box of the way; the owner presses once. Returns the first step's pending answer. */
 async function pressedOnce(
   t: T,
   entries: Record<string, string> = { username: NAME, password: SECRET, code: ONE_TIME },
+  keepIfWorked = false,
 ) {
   const pending = t.run.step(stepOf('username'));
   await flush();
-  should(press(t, entries)).equal('taken');
+  should(press(t, entries, keepIfWorked)).equal('taken');
   should(await pending).equal('typed');
 }
 
@@ -676,5 +705,199 @@ describe('known-way: the plan, as a plain function', () => {
     should(nextStepOf(plan, { origin: A, kind: 'username' })).equal(-1);
     should(nextStepOf(plan, { origin: A, kind: 'password' })).equal(-1);
     should(originOf(plan, 'code')).equal(B);
+  });
+});
+
+/** The whole way, followed to its end: the first step is pressed (with the mark when asked), the others come by themselves. */
+async function followed(t: T, keepIfWorked: boolean): Promise<void> {
+  await pressedOnce(t, undefined, keepIfWorked);
+  t.world.facts = page(['password'], B);
+  await t.run.step(stepOf('password', B));
+  t.world.facts = page(['code'], B);
+  await t.run.step(stepOf('code', B));
+}
+
+describe('a known way: "Save for next time, if the sign-in works"', () => {
+  it('should save the account once at the end with no question, each value for its own address, and keep no code', async () => {
+    const t = build(THREE);
+    await followed(t, true);
+    await t.run.end('worked', {});
+
+    should(t.saved).eql([{ username: NAME, usernameAt: B, password: SECRET, passwordAt: B }]);
+    should(t.run.saving).equal(false);
+    should(t.shown.some(view => view.card.phase === 'save' || view.card.save !== undefined)).equal(false);
+    should(t.settled.map(each => each.final)).eql([false, true]);
+    should(t.holder.has('code')).equal(false);
+    should(JSON.stringify([t.shown, t.settled, t.kept]).includes(SECRET)).equal(false);
+  });
+
+  it('should open the question when the mark was not pressed', async () => {
+    const t = build(THREE);
+    await followed(t, false);
+    await t.run.end('worked', {});
+
+    should(t.saved).eql([]);
+    should(t.run.saving).equal(true);
+  });
+
+  const asksAnyway: ReadonlyArray<readonly [string, SignInEndDetail | undefined]> = [
+    ['a ferret pressed a button after the password', { pressed: 'Not now' }],
+    ['it landed on another address', { landed: B }],
+  ];
+  for (const [name, detail] of asksAnyway)
+    it(`should open the question and save nothing when ${name}`, async () => {
+      const t = build(THREE);
+      await followed(t, true);
+      await t.run.end('worked', detail);
+
+      should(t.saved).eql([]);
+      should(t.run.saving).equal(true);
+    });
+
+  it('should open the question when the site left the way, though the mark was pressed', async () => {
+    const t = build(way({ origin: A, kind: 'username' }, { origin: B, kind: 'password' }));
+    await pressedOnce(t, { username: NAME, password: SECRET }, true);
+    t.world.facts = page(['password'], 'https://accounts.example.net');
+    const asking = t.run.step(stepOf('password', 'https://accounts.example.net'));
+    await flush();
+    press(t, { password: SECRET });
+    await asking;
+    await t.run.end('worked', {});
+
+    should(t.saved).eql([]);
+    should(t.run.saving).equal(true);
+  });
+
+  it('should open the question after a refusal, though the mark was pressed', async () => {
+    const t = build(way({ origin: A, kind: 'username' }, { origin: B, kind: 'password' }));
+    await pressedOnce(t, { username: NAME, password: SECRET }, true);
+    t.world.facts = page(['password'], B);
+    await t.run.step(stepOf('password', B));
+    const again = t.run.step(stepOf('password', B));
+    await flush();
+    press(t, { password: SECRET_2 });
+    await again;
+    await t.run.end('worked', {});
+
+    should(t.saved).eql([]);
+    should(t.run.saving).equal(true);
+  });
+
+  it('should leave an account that is there already alone: the question opens', async () => {
+    const t = build(THREE, undefined, { exists: true });
+    await followed(t, true);
+    await t.run.end('worked', {});
+
+    should(t.saved).eql([]);
+    should(t.run.saving).equal(true);
+  });
+
+  it('should open the question when no keeper can be asked', async () => {
+    const t = build(THREE, undefined, undefined);
+    await followed(t, true);
+    await t.run.end('worked', {});
+
+    should(t.run.saving).equal(true);
+  });
+
+  for (const how of ['unclear', 'stopped'] as const)
+    it(`should save nothing when the sign-in ends ${how}, the mark pressed`, async () => {
+      const t = build(THREE);
+      await followed(t, true);
+      await t.run.end(how);
+
+      should(t.saved).eql([]);
+    });
+
+  for (const why of ['owner', 'ferret', 'shutdown', 'time'] as const)
+    it(`should save nothing when the Vault ends it (${why}) in the middle, the mark pressed`, async () => {
+      const t = build(THREE);
+      await pressedOnce(t, undefined, true);
+      await t.run.abort(why);
+
+      should(t.saved).eql([]);
+      should(t.holder.has('password')).equal(false);
+    });
+
+  it('should save nothing and ask nothing when a stop comes while the mark is looked at', async () => {
+    let open = (): void => undefined;
+    const t = build(THREE, undefined, {
+      existsGate: new Promise<void>(resolve => {
+        open = resolve;
+      }),
+    });
+    await followed(t, true);
+    const ending = t.run.end('worked', {});
+    await flush();
+    await t.run.abort('owner');
+    open();
+    await ending;
+
+    should(t.saved).eql([]);
+    should(t.run.saving).equal(false);
+  });
+
+  it('should end the request without a question when the save throws, and keep nothing', async () => {
+    const t = build(THREE, undefined, { saveThrows: true });
+    await followed(t, true);
+    await t.run.end('worked', {});
+
+    should(t.saved).eql([]);
+    should(t.run.saving).equal(false);
+    should(t.settled.at(-1)).eql({ end: { how: 'worked' }, final: true });
+    should(t.holder.has('password')).equal(false);
+  });
+
+  describe('a username box no step ever took', () => {
+    // The password comes first; the site never asks for the username, though the first card did.
+    const skipped = way({ origin: A, kind: 'password' }, { origin: B, kind: 'username' });
+    const typedPassword = async (t: T, keepIfWorked: boolean) => {
+      t.world.facts = page(['password']);
+      const pending = t.run.step(stepOf('password'));
+      await flush();
+      should(press(t, { password: SECRET, username: NAME }, keepIfWorked)).equal('taken');
+      await pending;
+      await t.run.end('worked', {});
+    };
+
+    it('should not show or name the account after a username nothing typed, and open the question even with the mark', async () => {
+      const t = build(skipped);
+      await typedPassword(t, true);
+
+      should(t.saved).eql([]);
+      should(t.run.saving).equal(true);
+      const offer = last(t).card.save;
+      should(offer?.username).equal(undefined);
+      should(offer?.name).equal(new URL(A).host);
+      should(JSON.stringify(offer).includes(NAME)).equal(false);
+      should(offer?.uses.map(use => use.role)).eql(['password']);
+    });
+  });
+
+  it('should take nothing for a mark on a press that does not ask every box at once', async () => {
+    const t = build(undefined);
+    const stepByStep = t.run.step(stepOf('username'));
+    await flush();
+    should(press(t, { username: NAME }, true)).equal('bad_mark');
+    should(t.holder.has('username')).equal(false);
+    await t.run.abort('owner');
+    await stepByStep;
+  });
+
+  it('should take nothing for a mark on the press that asks a later box alone (an email code)', async () => {
+    const t = build(way({ origin: A, kind: 'login' }, { origin: B, kind: 'code' }));
+    t.world.facts = page(['username', 'password']);
+    const first = t.run.step(stepOf('login'));
+    await flush();
+    press(t, { username: NAME, password: SECRET });
+    await first;
+    t.world.facts = page(['code'], B);
+    const second = t.run.step(stepOf('code', B));
+    await flush();
+
+    should(press(t, { code: ONE_TIME }, true)).equal('bad_mark');
+    should(t.holder.has('code')).equal(false);
+    await t.run.abort('owner');
+    await second;
   });
 });

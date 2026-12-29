@@ -12,7 +12,7 @@ import {
   type SignInSaveResult,
 } from '../../../contract/index.ts';
 import { matchedSignIns, suggestedNewAccount, type PlaceKey } from '../inputs/borrowed.ts';
-import { someoneElse } from '../inputs/saved-logins.ts';
+import { someoneElse, type SavedListing } from '../inputs/saved-logins.ts';
 import { scriptedSince } from '../inputs/borrowed-grants.ts';
 import { InputRequestError } from '../inputs/errors.ts';
 import type { SetHost } from '../inputs/secret-set.ts';
@@ -271,6 +271,14 @@ export class SignInRuns {
           ]),
         scripted: origin => this.#scriptedAt(origin),
       },
+      // The save the mark asks for is the Save answer's own `#keep`, run by the holder with the values.
+      keeper: {
+        exists: async (username, origin) =>
+          this.#accountAt(await deps.logins?.listing(), new URL(origin).host, username) !== undefined,
+        save: async account => {
+          await this.#keep(active, account, { choice: 'save' }, active.by ?? { kind: 'host' });
+        },
+      },
       // The way of a site is Accounts' (`input.saved`): none kept, or a provider without it, is simply no way.
       ways: {
         get: async start => await deps.logins?.way?.(start),
@@ -329,13 +337,7 @@ export class SignInRuns {
   async deliver(held: Held, body: InputDeliverBody, by: InputActor): Promise<InputDeliverResult> {
     const active = this.#active.get(held.request.id);
     if (active === undefined) throw new InputRequestError('gone', 'the sign-in has ended', INPUT_ERROR_CODES.gone);
-    if (
-      body.padded !== undefined ||
-      body.entry !== undefined ||
-      body.sealed === true ||
-      body.save !== undefined ||
-      body.keepIfWorked !== undefined
-    )
+    if (body.padded !== undefined || body.entry !== undefined || body.sealed === true || body.save !== undefined)
       throw new InputRequestError('bad_request', 'this request takes only the values it asks for');
     if (body.observedDigest !== held.request.observedDigest)
       throw new InputRequestError(
@@ -353,7 +355,9 @@ export class SignInRuns {
       if (problem !== undefined) throw new InputRequestError('bad_request', problem);
       typed.set(field.id, value);
     }
-    const taken = active.run.answer(typed);
+    const taken = active.run.answer(typed, body.keepIfWorked === true);
+    if (taken === 'bad_mark')
+      throw new InputRequestError('bad_request', 'only the request that asks every box at once takes this mark');
     if (taken === 'not_asked') throw new InputRequestError('conflict', NOT_ASKING);
     if (taken === 'wrong_boxes')
       throw new InputRequestError('bad_request', 'send exactly the values the request asks for');
@@ -400,6 +404,15 @@ export class SignInRuns {
     return result;
   }
 
+  /** The account of this username that already signs in at `here` (a host), if any: what the Save answer would update. */
+  #accountAt(listing: SavedListing | undefined, here: string, username: string | undefined) {
+    if (listing === undefined || username === undefined) return undefined;
+    const signedInHere = listing.signIns.filter(each => matchedSignIns(here as PlaceKey, [each]).length > 0);
+    return listing.accounts.find(
+      each => signedInHere.some(place => place.account === each.id) && !someoneElse(username, each),
+    );
+  }
+
   /**
    * Keeps the account: a NEW one, or an UPDATE of the one with this username that already signs in at the password's address.
    * The account signs in at the password's address. It signs in at the username's address too ONLY when the run was told every
@@ -417,13 +430,7 @@ export class SignInRuns {
     if (listing === undefined) return failed;
     const here = new URL(account.password.origin).host;
     const username = account.username?.value;
-    const signedInHere = listing.signIns.filter(each => matchedSignIns(here as PlaceKey, [each]).length > 0);
-    const existing =
-      username === undefined
-        ? undefined
-        : listing.accounts.find(
-            each => signedInHere.some(place => place.account === each.id) && !someoneElse(username, each),
-          );
+    const existing = this.#accountAt(listing, here, username);
     const id = existing?.id ?? suggestedNewAccount(here, username, new Set(listing.accounts.map(each => each.id))).id;
     const label = existing?.label ?? body.name ?? suggestedNewAccount(here, username, new Set()).label;
     const mode = existing === undefined ? 'new' : 'update';

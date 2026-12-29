@@ -92,6 +92,15 @@ interface RunWays {
   keep(way: SignInWay): Promise<void>;
 }
 
+/**
+ * What the Save answer does, for `keepIfWorked`: whether an account of this username already signs in at the password's address (the
+ * mark never changes one: the question opens instead), and the daemon's own save. The run hands it the values through the holder only.
+ */
+interface RunKeeper {
+  exists(username: string | undefined, origin: string): Promise<boolean>;
+  save(account: KeptAccount): Promise<void>;
+}
+
 export interface RunDeps {
   readonly request: InputRequestId;
   readonly page: string;
@@ -106,6 +115,8 @@ export interface RunDeps {
   readonly ways: RunWays;
   /** Bounds the wait for a write that has begun, when the run is stopped (the daemon's timer, a fake in tests). */
   readonly timers: InputTimers;
+  /** The save the mark "Save for next time, if the sign-in works" asks for. Absent: the question always opens. */
+  readonly keeper?: RunKeeper;
 }
 
 /** How long a stop waits for a write that has begun, so that what it typed can be emptied before the tab goes back. */
@@ -224,6 +235,8 @@ export class VaultSignInRun implements SignInRun {
   #planRead = false;
   /** The site left the way that was kept: it is asked step by step from there. */
   #changed = false;
+  /** The owner pressed Send on the request that asks every box at once with "Save for next time, if the sign-in works" on. */
+  #keepMark = false;
   #lastFields: readonly InputRequestField[] = [];
   #fieldIds = new Map<string, HeldRole>();
 
@@ -430,9 +443,14 @@ export class VaultSignInRun implements SignInRun {
    * THE OWNER'S PRESS on an ask. `typed` is each box's text by its field id; the service checked the card's digest and the
    * length rules. The origin each value is taken for is the one on the card the owner pressed Send on, never the page's now.
    */
-  answer(typed: ReadonlyMap<string, string>): 'taken' | 'not_asked' | 'wrong_boxes' | 'wrong_length' {
+  answer(
+    typed: ReadonlyMap<string, string>,
+    keepIfWorked = false,
+  ): 'taken' | 'not_asked' | 'wrong_boxes' | 'wrong_length' | 'bad_mark' {
     const asking = this.#asking;
     if (asking === undefined || this.#phase !== 'ask') return 'not_asked';
+    // The mark belongs to the one press that answers every box of the known way at once: nothing is taken for any other.
+    if (keepIfWorked && !asking.all) return 'bad_mark';
     if (typed.size !== this.#fieldIds.size || [...typed.keys()].some(id => !this.#fieldIds.has(id)))
       return 'wrong_boxes';
     // One box for each character of a code: another length is refused before anything is taken.
@@ -453,6 +471,7 @@ export class VaultSignInRun implements SignInRun {
       if (role === 'username') this.#usernameShown = text;
     }
     if (plan !== undefined) plan.pressed = true;
+    this.#keepMark = keepIfWorked;
     this.#asking = undefined;
     // The press is taken: the card says `typing` at once, so the owner never sees an empty box again while a slow site writes
     // (a second press finds no question). If the look then says `moved`, the next step asks or types as it always did.
@@ -796,11 +815,18 @@ export class VaultSignInRun implements SignInRun {
     }
     const pressed = detail?.pressed;
     const landed = detail?.landed;
+    // Still the run's own work for a stop: one that comes while the mark is looked at settles the request, and nothing is kept.
+    this.#working = true;
+    const keepNow = await this.#markKeeps(origins, pressed, landed).finally(() => {
+      this.#working = false;
+    });
+    // The owner's mark is not taken once the run is over (a stop while the mark was looked at).
+    if (this.#aborted) return;
     this.#phase = 'save';
     this.#saveOffer = {
       uses: origins,
-      name: nameOf(origins, this.#usernameShown),
-      ...(this.#usernameShown === undefined ? {} : { username: this.#usernameShown }),
+      name: nameOf(origins, this.#typedName()),
+      ...(this.#typedName() === undefined ? {} : { username: this.#typedName() as string }),
       askCodeFrom,
       ...(pressed === undefined ? {} : { pressed }),
       ...(landed === undefined ? {} : { landed }),
@@ -808,7 +834,33 @@ export class VaultSignInRun implements SignInRun {
     };
     // The ferret reads `delivered` now; the Save question is the owner's alone.
     await this.#deps.board.settle({ how: 'worked' }, false);
+    // The mark "Save for next time, if the sign-in works" answers the question before it is asked: the same save, once.
+    const keeper = this.#deps.keeper;
+    if (keepNow && keeper !== undefined) {
+      await this.keepAccount(async account => await keeper.save(account));
+      return;
+    }
     await this.#show();
+  }
+
+  /**
+   * Whether the mark saves the account now. Only when the mark was pressed on the request that asked every box at once and nothing
+   * since made the end less sure: the way was never left, the site refused nothing, a ferret pressed nothing and the sign-in
+   * landed where it began. An account that is there already (same username, same place) is never changed by the mark alone.
+   */
+  async #markKeeps(
+    origins: NonNullable<SignInCard['save']>['uses'],
+    pressed: SignInEndDetail['pressed'],
+    landed: SignInEndDetail['landed'],
+  ): Promise<boolean> {
+    const keeper = this.#deps.keeper;
+    if (!this.#keepMark || keeper === undefined) return false;
+    if (this.#changed || this.#refusals > 0 || pressed !== undefined || landed !== undefined) return false;
+    const place = origins.find(use => use.role === 'password')?.origin;
+    if (place === undefined) return false;
+    // A username the owner typed on the card that no step ever took is not the account's: it would be saved without its name.
+    if (this.#usernameShown !== undefined && this.#typedName() === undefined) return false;
+    return !(await keeper.exists(this.#typedName(), place).catch(() => true));
   }
 
   async #keepWay(): Promise<void> {
@@ -849,6 +901,13 @@ export class VaultSignInRun implements SignInRun {
       // Another address counts only when Browsers says all of them are ONE site; else the account is the password's alone.
       uses.unshift({ role: 'username', origin: this.#oneSite ? name.origin : password.origin });
     return uses as NonNullable<SignInCard['save']>['uses'];
+  }
+
+  /** The username the owner typed, only when a username or login step of this run was typed with it: else it is no part of the account. */
+  #typedName(): string | undefined {
+    return this.#way.some(step => step.typed && (step.kind === 'username' || step.kind === 'login'))
+      ? this.#usernameShown
+      : undefined;
   }
 
   /** A new row for this step; earlier rows are done, and a way longer than the limit ends the run. */

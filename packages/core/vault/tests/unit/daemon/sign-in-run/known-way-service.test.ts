@@ -88,8 +88,8 @@ describe('a known way through the input service', () => {
     should(t.typed).eql([NAME, SECRET]);
   });
 
-  it('should refuse a mark that is not taken yet, with nothing taken and the card still asking', async () => {
-    const t = known();
+  it('should refuse the mark on a request that does not ask every box at once, with nothing taken and the request still asking', async () => {
+    const t = build({ hook: {} });
     const run = await open(t);
     const pending = run.step(step('login'));
     await flush();
@@ -99,11 +99,7 @@ describe('a known way through the input service', () => {
       t.service.deliver(
         FERRET,
         request?.id as string,
-        body(
-          request?.observedDigest as string,
-          { keepIfWorked: true },
-          { username: NAME, password: SECRET, code: ONE_TIME },
-        ),
+        body(request?.observedDigest as string, { keepIfWorked: true }, { username: NAME, password: SECRET }),
         HOST,
       ),
     );
@@ -112,5 +108,92 @@ describe('a known way through the input service', () => {
     should((await t.service.list(HOST, FERRET))[0]?.signIn?.phase).equal('ask');
     await t.service.signIns.abort(request?.id as string, 'owner');
     await pending;
+  });
+
+  const through = async (t: Built, mark: boolean) => {
+    const run = await open(t);
+    const pending = run.step(step('login'));
+    await flush();
+    const [request] = await t.service.list(HOST, FERRET);
+    await t.service.deliver(
+      FERRET,
+      request?.id as string,
+      body(request?.observedDigest as string, mark ? { keepIfWorked: true } : {}, {
+        username: NAME,
+        password: SECRET,
+        code: ONE_TIME,
+      }),
+      HOST,
+    );
+    await pending;
+    t.world.facts = pageFacts(['code']);
+    await run.step(step('code'));
+    await run.end('worked', {});
+    return request?.id as string;
+  };
+
+  it('should save the account through the Save answer once the sign-in worked, with no question, and audit it', async () => {
+    const t = known();
+    const id = await through(t, true);
+
+    should(t.saves.map(save => save.fields)).eql([{ password: SECRET, username: NAME }]);
+    should(t.saves.map(save => save.mode)).eql(['new']);
+    should(t.audits.length).be.aboveOrEqual(2);
+    const error = await refusal(t.service.saveSignIn(FERRET, id, { choice: 'save' }, HOST));
+    should(error?.code).equal('conflict');
+    should(t.saves.length).equal(1);
+  });
+
+  it('should open the question and save nothing when the mark was not pressed', async () => {
+    const t = known();
+    const id = await through(t, false);
+
+    should(t.saves).eql([]);
+    should(await t.service.saveSignIn(FERRET, id, { choice: 'not_now' }, HOST)).eql({
+      saved: false,
+      sentence: 'Nothing was saved.',
+    });
+  });
+});
+
+describe('a known way through the input service: an account that is there already', () => {
+  const accountsAt = 'https://accounts.example.com';
+  const accounts = [
+    { id: 'WORK_SAM', label: 'Work', username: NAME, fields: { username: true, password: true }, factors: [] },
+  ];
+  const signIns = [
+    { id: 'si_1', account: 'WORK_SAM', place: { kind: 'site', domains: ['accounts.example.com'], match: [] } },
+  ];
+
+  it('should never change it by the mark alone: the question opens, and the owner decides', async () => {
+    const t = build({ hook: {}, accounts, signIns });
+    t.keptWays.push({
+      start: ORIGIN,
+      steps: [
+        { origin: ORIGIN, kind: 'username' },
+        { origin: accountsAt, kind: 'password' },
+      ],
+    });
+    const run = await open(t);
+    const first = run.step(step('username'));
+    await flush();
+    const [request] = await t.service.list(HOST, FERRET);
+    await t.service.deliver(
+      FERRET,
+      request?.id as string,
+      body(request?.observedDigest as string, { keepIfWorked: true }, { username: NAME, password: SECRET }),
+      HOST,
+    );
+    await first;
+    t.world.facts = pageFacts(['password'], 'page-1', accountsAt);
+    await run.step(step('password', accountsAt));
+    await run.end('worked', {});
+
+    should(t.saves).eql([]);
+    const [open_] = await t.service.list(HOST, FERRET);
+    should(await t.service.saveSignIn(FERRET, open_?.id as string, { choice: 'save' }, HOST)).eql({
+      saved: true,
+      sentence: 'The password of Work was changed.',
+    });
   });
 });

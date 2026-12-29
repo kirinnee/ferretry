@@ -1385,7 +1385,16 @@ The way Accounts kept for a start (`input.saved`, the `way` members) lets the ne
   A split code (one box for each character) of another length than its boxes cannot be known before its page: it is let go there and
   asked again at that step, with no problem word.
 - **The end.** The way that was SEEN is kept, as before, so a second account with other steps replaces it and the next time is step by
-  step from where it differs. The Save question shows no step ahead. `keepIfWorked` is refused on any deliver here (nothing taken).
+  step from where it differs. The Save question shows no step ahead.
+- **"Save for next time, if the sign-in works"** (`keepIfWorked: true` on the deliver). Taken only on the one press that answers every box of the
+  known way at once, and it carries every box (and no `entry`); on any other deliver, and on any request that is not a sign-in, it is
+  refused (`bad_request`) and nothing is taken. The ROUTE needs the same right as the Save answer (`secrets.configure`: refused before,
+  the fresh proof spent after, exactly as for `save`), so without it nothing at all is taken. At the end `worked`, if the way was never left, the
+  site refused nothing, no ferret pressed a button, the sign-in landed where it began and the password can be kept, the account is kept by the
+  same save as the Save answer's, once, and the request ends with no question. In every other case the question opens as before. It never
+  saves at `unclear`, `stopped`, the time, a stop or a restart (a stop while the mark is looked at settles the request and keeps nothing). An account
+  that is there already (same username, same place) is never changed by the mark alone: the question opens. If the save fails the request still
+  ends and nothing is kept: the values are gone, so nothing can be asked again.
 
 ### A sign-in is one request: the Save question
 
