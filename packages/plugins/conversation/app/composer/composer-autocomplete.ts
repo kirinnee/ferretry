@@ -69,6 +69,8 @@ export type ComposerAutocompleteKind =
   | 'task'
   | 'attention'
   | 'project'
+  | 'topic'
+  | 'loop'
   | 'surface';
 
 export interface ComposerReferenceTierLegendItem {
@@ -100,6 +102,9 @@ export const COMPOSER_REFERENCE_TIERS: readonly ComposerReferenceTierLegendItem[
   { tier: 3, trigger: '@@@', label: 'Asks', direct: ASK_REFERENCE_SIGIL },
   { tier: 4, trigger: '@@@@', label: 'Tasks', direct: '&' },
 ];
+
+/** The direct signs that open in every "Open suggestions with" mode: a project, a topic and a loop each have only their own sign. */
+const OWN_SIGIL_TRIGGERS: ReadonlySet<ComposerTrigger> = new Set<ComposerTrigger>(['+', '#', '~']);
 
 /**
  * The marks that have NO rung on the `@` ladder, taught beside it: `+` opens a project menu in every "Open suggestions with" mode.
@@ -175,8 +180,9 @@ export function composerSuggestionsAllow(
   if (match.trigger === '@')
     return suggestions.mentionSuggestions && ((match.referenceTier ?? 1) <= 1 || suggestions.ladderSuggestions);
   if (match.trigger === '$') return suggestions.skillSuggestions;
-  // `+` has no `@` rung, so a mode that offers only the ladder would leave nobody a way to find a project: it opens in EVERY mode.
-  if (match.trigger === '/' || match.trigger === '%' || match.trigger === '+') return true;
+  // `+`, `#` and `~` have no `@` rung, so a mode that offers only the ladder would leave nobody a way to find a project, a topic or a loop:
+  // they open in EVERY mode.
+  if (match.trigger === '/' || match.trigger === '%' || OWN_SIGIL_TRIGGERS.has(match.trigger)) return true;
   return suggestions.directReferenceSuggestions;
 }
 

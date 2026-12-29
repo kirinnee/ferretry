@@ -34,8 +34,10 @@ import {
   FileText,
   Folder,
   FolderKanban,
+  Layers,
   ListChecks,
   type LucideIcon,
+  Repeat,
   SearchX,
   ShieldAlert,
   Sparkles,
@@ -83,6 +85,9 @@ const KIND_ICON: Record<ComposerAutocompleteKind, LucideIcon> = {
   task: ListChecks,
   attention: Bell,
   project: FolderKanban,
+  // The icon of a topic and of a loop are the one table's (`REFERENCE_KINDS`: `layers`, `repeat`), drawn as every other row's are.
+  topic: Layers,
+  loop: Repeat,
   // A surface is a live thing in this ferret; the square glyph reads as the pane
   // it lives in, which is what the reader is about to point an agent at.
   surface: SquareTerminal,

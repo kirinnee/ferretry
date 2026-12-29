@@ -1,13 +1,16 @@
 import { type CallStanding, type CapabilityDemand, defineHook } from '@ferretry/kernel/contract';
 import { z } from 'zod';
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
+import { ASK_REFERENCE_SIGIL, TOPIC_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
+
+/** How a loop is cited: `~L4`. Loops' own id pattern is the same bound; the sigil is written here as the grammar writes it (the contract of one plugin does not depend on another's). */
+const LOOP_REFERENCE_SIGIL = '~';
 
 /**
  * THE COMPOSER'S REFERENCE CATALOG (lead decision Q6): what the `:`, `@`, `&`, `!`, `/`, `$`, `+`, `%terminal` and `%browser`
  * menus of a ferret's composer offer. Conversation owns the composer but not the facts — a ferret's cards are Board's,
  * its asks Agenda's, its skills Skills', its terminals and pages Terminals' and Browsers', the machine's
- * projects Projects', its files and the other ferrets Ferrets' — so each owner PROVIDES the entries of its own prefix through this hook, keyed by the prefix exactly
+ * projects Projects', its topics Agenda's, its loops Loops', its files and the other ferrets Ferrets' — so each owner PROVIDES the entries of its own prefix through this hook, keyed by the prefix exactly
  * as the reference grammar (docs/reference-standard.md) and the renderer keys (`reference:<prefix>`) spell it.
  *
  * A prefix nobody provides answers no entries, never an error: the menu for it is simply empty.
@@ -22,6 +25,8 @@ export const REFERENCE_CATALOG_PREFIXES = [
   '%terminal',
   '%browser',
   '+',
+  TOPIC_REFERENCE_SIGIL,
+  LOOP_REFERENCE_SIGIL,
 ] as const;
 export const ReferenceCatalogPrefixSchema = z.enum(REFERENCE_CATALOG_PREFIXES);
 export type ReferenceCatalogPrefix = z.infer<typeof ReferenceCatalogPrefixSchema>;

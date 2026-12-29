@@ -10,6 +10,7 @@ import {
   REQUEST_PUSH_BODY,
   REQUEST_PUSH_TITLE,
   requestBuzzWords,
+  TOPIC_REFERENCE_SIGIL,
 } from '@ferretry/core-asks/contract/v2';
 import { isBackground } from '@ferretry/core-ferrets/contract';
 import type { ConfigFileDef, FerretId } from '@ferretry/kernel/contract';
@@ -45,6 +46,7 @@ import { AgendaAgentClearer } from './lib/clear-agents.ts';
 import { MachineAgendaView } from './lib/machine-agenda.ts';
 import { Notices } from './lib/notices.ts';
 import { AgendaReferenceMenu } from './lib/reference-menu.ts';
+import { AgendaTopicMenu } from './lib/topic-menu.ts';
 import { AGENDA_REST_NUDGE_ID_PREFIX, AgendaRestNudger, REST_NUDGE_SWEEP_MS } from './lib/rest-nudge.ts';
 import {
   AGENDA_NUDGE_ID_PREFIX,
@@ -60,6 +62,7 @@ import { markSeenOnce } from './lib/seen.ts';
 import { agendaRoutes } from './routes.ts';
 
 const REFERENCE_MENU_HOOK = `reference.catalog:${ASK_REFERENCE_SIGIL}` as const;
+const TOPIC_MENU_HOOK = `reference.catalog:${TOPIC_REFERENCE_SIGIL}` as const;
 
 /** The command the nudge's words name (the product's one binary). */
 const BINARY_NAME = 'fy';
@@ -377,6 +380,8 @@ export default implementDaemon(manifest, {
       hooks: {
         // The composer's `^` menu (reference.catalog): the ferret's open asks. Asked only while Conversation is on.
         [REFERENCE_MENU_HOOK]: new AgendaReferenceMenu(asks),
+        // The composer's `#` menu: the machine's topics, by number and title.
+        [TOPIC_MENU_HOOK]: new AgendaTopicMenu(asks),
         // Logins' asking ahead (W1-21): ONE reminder about an open Request, through the same notification path as any other buzz. What
         // arrives is checked here; the owner's phone reads the generic Request notice, never a login's name or a time.
         'logins.request-reminders:agenda': {

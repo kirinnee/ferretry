@@ -26,8 +26,8 @@ import {
   RecordedHarnessSchema,
   type RecordedFamily,
 } from '@ferretry/core-ferrets/contract';
-import { formatReference, parseReferenceToken, type Reference } from '@ferretry/app';
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
+import { formatReference, parseReferenceToken, REFERENCE_KINDS, type Reference } from '@ferretry/app';
+import { ASK_REFERENCE_SIGIL, TOPIC_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 import {
   REFERENCE_CATALOG_FILE_MAX_ENTRIES,
   type ReferenceCatalogEntry,
@@ -718,6 +718,47 @@ const projectCandidates = (
     });
 };
 
+/** The topics and loops of one machine a menu shows at once; the query narrows the rest. */
+const MAX_TOPIC_RESULTS = 20;
+const MAX_LOOP_RESULTS = 20;
+
+/** The plural of a kind's word in the one table (`REFERENCE_KINDS`): "Topics", "Loops". */
+const kindHeading = (kind: 'topic' | 'loop'): string =>
+  `${REFERENCE_KINDS[kind].word.charAt(0).toUpperCase()}${REFERENCE_KINDS[kind].word.slice(1)}s`;
+
+/**
+ * `#` and `~` — the machine's topics and its loops. Row: the title or name, then the token that is inserted (`#T12`, `~L4`) and its state. A topic
+ * that is archived and a loop that is done are hidden until their number is typed exactly (`t9`, `l2`): they still link when written, but a
+ * finished one is rarely the one being pointed at. The icon and the word of each kind are the table's (`REFERENCE_KINDS`).
+ */
+const numberedCandidates = (
+  kind: 'topic' | 'loop',
+  scope: DaemonFerretScope,
+  entries: readonly ReferenceCatalogEntry[],
+  query: string,
+): ComposerAutocompleteCandidate[] => {
+  const typed = query.toLowerCase();
+  return entries.flatMap(entry => {
+    const reference = tokenOf({ kind, id: entry.token });
+    if (reference === undefined) return [];
+    if (entry.closed === true && reference.slice(1).toLowerCase() !== typed) return [];
+    return [
+      {
+        id: scopedId(kind, scope, entry.token),
+        kind,
+        label: entry.label || reference,
+        detail: [reference, entry.detail ?? ''].filter(Boolean).join(' · '),
+        keywords: `${entryKeywords(entry)} ${reference}`,
+        group: kindHeading(kind),
+        rankPriority: 1,
+        ...(entry.closed === true ? { badge: entry.detail ?? 'closed' } : {}),
+        replacement: reference,
+        append: 'space',
+      } satisfies ComposerAutocompleteCandidate,
+    ];
+  });
+};
+
 /** A project holds dozens of open tasks the owner may mean; the menu shows the best of them and the query narrows it. */
 const MAX_TASK_RESULTS = 50;
 
@@ -888,13 +929,18 @@ const snapshotTracker = (scopeKey: string) => {
 
 // ─── the reference families, projected once ───────────────────────────────────────────────────────────────────────
 
-type ReferenceFamily = ':' | typeof ASK_REFERENCE_SIGIL | '&' | '+';
+type ReferenceFamily = ':' | typeof ASK_REFERENCE_SIGIL | '&' | '+' | typeof TOPIC_REFERENCE_SIGIL | '~';
 
 const FAMILY_LABELS: Readonly<Record<ReferenceFamily, { readonly ladder: string; readonly direct: string }>> = {
   ':': { ladder: 'Agents', direct: ': fleet agents' },
   [ASK_REFERENCE_SIGIL]: { ladder: 'Asks', direct: `${ASK_REFERENCE_SIGIL} open asks` },
   '&': { ladder: 'Tasks', direct: '& tasks' },
   '+': { ladder: 'Projects', direct: '+ projects' },
+  [TOPIC_REFERENCE_SIGIL]: {
+    ladder: kindHeading('topic'),
+    direct: `${TOPIC_REFERENCE_SIGIL} ${kindHeading('topic').toLowerCase()}`,
+  },
+  '~': { ladder: kindHeading('loop'), direct: `~ ${kindHeading('loop').toLowerCase()}` },
 };
 
 const familyResult = (
@@ -914,6 +960,20 @@ const familyResult = (
       candidates: projectCandidates(scope, entries, query),
       filterQuery: query,
       limit: MAX_PROJECT_RESULTS,
+      contextLabel,
+    };
+  if (family === TOPIC_REFERENCE_SIGIL)
+    return {
+      candidates: numberedCandidates('topic', scope, entries, query),
+      filterQuery: query,
+      limit: MAX_TOPIC_RESULTS,
+      contextLabel,
+    };
+  if (family === '~')
+    return {
+      candidates: numberedCandidates('loop', scope, entries, query),
+      filterQuery: query,
+      limit: MAX_LOOP_RESULTS,
       contextLabel,
     };
   return {
@@ -1060,6 +1120,9 @@ export function createDirectReferenceProviders(
     direct('&', 'task'),
     // `+` opens in every mode (`composerSuggestionsAllow`), so it is a direct provider that never waits on the ladder switch.
     direct('+', 'project'),
+    // `#` and `~` are the same: a sign of their own, open in every mode, no row chosen until the reader chooses one.
+    direct(TOPIC_REFERENCE_SIGIL, 'topic'),
+    direct('~', 'loop'),
   ];
 }
 

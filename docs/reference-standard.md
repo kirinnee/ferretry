@@ -332,6 +332,8 @@ one of the tokens in section 2.
 | `/`     | Commands and skills | `/name` on Claude, `$name` on Codex |
 | `%`     | Live surfaces       | `%terminal:<key>`                   |
 | `+`     | Projects            | `+handle`                           |
+| `#`     | Topics              | `#T12`                              |
+| `~`     | Loops               | `~L4`                               |
 
 Every family is reachable two ways, and both ways read one source. The repeated-`@` ladder is the
 DISCOVERABLE one — a single sigil, repeated, teaches four families from a legend — and the direct
@@ -358,9 +360,17 @@ and this is not that decision being reversed: no trigger in this document can ru
 
 `+` opens the project menu after one character (`+fer`), by the direct-sigil rules below, and **in every "Open suggestions with" mode** — a project has no `@` rung, so a mode that offered only the ladder would leave projects unfindable. No row is preselected (Enter still sends). A row shows the project's name, its handle and its folder; a renamed project is found by any of its newest four old handles and inserts the current one; an **archived** project is offered only when its handle is typed exactly. The legend that teaches the ladder also names `+ projects`; it is not a tier, and there is still no fifth `@@@@@`.
 
+### `#` and `~` are direct signs with no ladder rung
+
+`#` opens the topics menu and `~` the loops menu, each after one more character that is a letter (`#top`, `~lo`), by the direct-sigil rules below, and **in every "Open suggestions with" mode** — as `+` does, because neither has an `@` rung (loops will never have one). No row is preselected. A topic row shows its title, `#T12` and its state; a loop row its name, `~L4` and its state. The icon and the word of each row are the kind's in the one table (`REFERENCE_KINDS`: topic is layers, loop is repeat). An **archived** topic and a **done** loop are offered only when their number is typed exactly (`#t9`, `~l2`). The topics are the machine's, provided by Agenda; the loops are the machine's, provided by Loops, the ferret's own first. A menu nobody provides is empty, never an error. `#T12` and `~L4` stay what section 2 says; the menus only insert them.
+
+### The Enter rule
+
+**Enter always sends unless the reader chose a row.** So none of these ever opens a menu that could catch Enter: `#5259` or any number after `#` or `~` (a digit never starts a topic or loop word), `+1`, `100%`, `# Title` (a space after the sign), a bare `#`, `~` or `+`, and a sign inside a word (`a#b`, `a~b`, `C++x`). The rule is tested for each of these on a computer and on a phone-width box, and `#` and `~` open with no row selected like every direct sigil.
+
 ### The direct sigils are harder to open than `@`, `/` and `%`
 
-`@`, `/` and `%` are acts nobody performs by accident. `:`, `&`, `!`, `$` and `+` are ordinary prose, so
+`@`, `/` and `%` are acts nobody performs by accident. `:`, `&`, `!`, `$`, `+`, `#` and `~` are ordinary prose, so
 they open only where all three of these hold:
 
 1. **The grammar's own left boundary** (section 2) — so `note:`, `R&D`, `done!` and `US$5` stay

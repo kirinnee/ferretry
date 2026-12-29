@@ -460,6 +460,7 @@ export * from './references/listed-proof.ts';
 export * from './references/asked-proof.ts';
 export * from './references/reference-demand.ts';
 export { ReferenceLink } from './references/reference-link.tsx';
+export { REFERENCE_KINDS, type ReferenceKindName, type ReferenceKindRow } from './references/reference-kinds.ts';
 export { TopicMark } from './references/topic-mark.tsx';
 export * from './references/reference-proof-props.ts';
 export { askWhenListening, besideWay, chatAddress, useOpenBeside } from './references/open-beside.ts';
