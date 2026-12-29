@@ -1,6 +1,6 @@
 ## Words of the project (UL)
 
-Words the whole project uses stand in `UL.yaml` in the repository, ordinary work there:
+The project's words stand in `UL.yaml` in the repository, ordinary work there:
 
 ```yaml
 language:
