@@ -51,8 +51,19 @@ const settle = async (): Promise<void> => {
 const halves = new Map<unknown, () => void>();
 /** The moment the end of a text with a drawing has to stay in sight, ended the same way. */
 const stays = new Map<unknown, () => void>();
+/** The looks at the last line while the yes waits: a test says when one goes by. */
+const looks = new Map<unknown, () => void>();
 beforeEach(() => {
-  const { setTimeout: later, clearTimeout: drop } = globalThis;
+  const { setTimeout: later, clearTimeout: drop, setInterval: every, clearInterval: end } = globalThis;
+  globalThis.setInterval = ((run: () => void, ms?: number, ...rest: unknown[]) => {
+    if (ms !== END_STAYS_MS / END_LOOKS) return every(run, ms, ...(rest as []));
+    const handle = {};
+    looks.set(handle, run);
+    return handle;
+  }) as unknown as typeof setInterval;
+  globalThis.clearInterval = ((handle: ReturnType<typeof setInterval>) => {
+    if (!looks.delete(handle)) end(handle);
+  }) as typeof clearInterval;
   globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => {
     const handle = later(run, ms, ...(rest as []));
     if (ms === 500) halves.set(handle, run);
@@ -67,6 +78,9 @@ beforeEach(() => {
   // `parkLongWaits` (above) keeps the real setTimeout and gives it back after each row; given back here, its parked one would stay for the files after this one.
   giveBack = () => {
     globalThis.clearTimeout = drop;
+    globalThis.setInterval = every;
+    globalThis.clearInterval = end;
+    looks.clear();
     halves.clear();
     stays.clear();
   };
@@ -521,8 +535,13 @@ describe('one act: the bottom button', () => {
       words.getBoundingClientRect = () =>
         ({ width: 300, height, top: -900, bottom: 0, left: 0, right: 300 }) as DOMRect;
     };
-    // Two looks go by with the line in sight, and the end is still far below.
-    await interact(async () => await new Promise(resolve => setTimeout(resolve, 2.5 * (END_STAYS_MS / END_LOOKS))));
+    const lookOnce = async () =>
+      await interact(() => {
+        expect(looks.size).toBe(1);
+        for (const run of looks.values()) run();
+      });
+    // A look goes by with the line in sight, and the end is still far below.
+    await lookOnce();
     expect(says()).toBe('Read to the end first');
     // Text that came after that look was not seen.
     goesBy(40);
@@ -541,7 +560,7 @@ describe('one act: the bottom button', () => {
     await interact(() => {
       for (const tell of [...watched]) tell();
     });
-    await interact(async () => await new Promise(resolve => setTimeout(resolve, 2.5 * (END_STAYS_MS / END_LOOKS))));
+    await lookOnce();
     goesBy(40);
     expect(says()).toBe('Read to the end first');
     await tellAll();
