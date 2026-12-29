@@ -74,4 +74,20 @@ describe('the Topics switch says what is true after a press', () => {
     expect(root.textContent).toContain('It is not sure whether Topics was switched.');
     expect(control(root).checked).toBe(false);
   });
+
+  it('says so when it could not be read, and looks again when asked', async () => {
+    const { client, state } = machine(() => undefined);
+    state.readable = false;
+    state.enabled = true;
+    const root = await open(client);
+    const again = () => root.querySelector<HTMLButtonElement>('button');
+    expect(control(root).disabled).toBe(true);
+    expect(root.querySelector('label')?.textContent).toBe('TopicsCould not read it');
+    await interact(() => must(again(), 'Try again').click());
+    expect([state.reads, control(root).disabled]).toEqual([2, true]);
+    state.readable = true;
+    await interact(() => must(again(), 'Try again').click());
+    expect([control(root).disabled, control(root).checked]).toEqual([false, true]);
+    expect(again()).toBeNull();
+  });
 });

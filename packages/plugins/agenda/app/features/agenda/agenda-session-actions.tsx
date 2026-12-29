@@ -7,11 +7,12 @@
  * says so, and that line shows it. What stands open stays.
  *
  * The state is Agenda's own (`GET /v1/ferrets/:ferretId/agenda-mode`), read when the switch is drawn. Once switched, the
- * answer the daemon gave is what the switch shows, so it never flips back under the reader.
+ * answer the daemon gave is what the switch shows, so it never flips back under the reader. A first reading that failed says so and
+ * can be asked for again.
  */
 
 import { daemonOfClient } from '@ferretry/app';
-import { pageLines } from '@ferretry/app/ui';
+import { Button, pageLines } from '@ferretry/app/ui';
 import { ListTodo } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { type ModePressed, pressMode } from '@ferretry/plugin-conversation/contract';
@@ -92,9 +93,12 @@ export function AgendaModeSwitch({
   readonly onFailure?: (sentence: string) => void;
 }) {
   const { read, onFor, toggle, tap } = actions;
-  useEffect(() => {
-    if (canControl) read(ferret).catch(() => undefined);
+  const [failed, setFailed] = useState(false);
+  const look = useCallback(() => {
+    setFailed(false);
+    if (canControl) read(ferret).catch(() => setFailed(true));
   }, [canControl, ferret, read]);
+  useEffect(look, [look]);
   if (!canControl) return null;
   const on = onFor(ferret);
   const known = on !== undefined;
@@ -107,7 +111,7 @@ export function AgendaModeSwitch({
       if (kind !== 'switched') onFailure(says);
     });
   };
-  return (
+  const row = (
     <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-ui" data-session-action-item="agenda">
       <input
         type="checkbox"
@@ -119,7 +123,16 @@ export function AgendaModeSwitch({
       />
       <ListTodo size={15} aria-hidden="true" />
       Agenda
-      <span className="text-meta text-muted">{known ? (on ? 'On' : 'Off') : ''}</span>
+      <span className="text-meta text-muted">{known ? (on ? 'On' : 'Off') : failed ? 'Could not read it' : ''}</span>
     </label>
+  );
+  if (known || !failed) return row;
+  return (
+    <div>
+      {row}
+      <Button className="min-h-[44px]" onClick={look}>
+        Try again
+      </Button>
+    </div>
   );
 }
