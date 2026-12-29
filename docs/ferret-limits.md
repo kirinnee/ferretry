@@ -96,8 +96,8 @@ daemon once, `docs/design/voice-modes.md` D3 b; changed on 2026-12-28.)
 
 **Before each model is loaded** the daemon asks how much room voice has (`PlacementApi.voiceRoom`): the smaller of what is left below voice's own
 edge and below the ferrets' **soft** edge, never the computer's free memory. Old files and file names the kernel can drop count as free, files
-that running programs have mapped do not. A voice program that is still ending is waited for first (10 s at most): what it holds is about to
-be free. Without a
+that running programs have mapped do not. A voice program that is still ending is waited for first, and one that is only kept by a
+download after an Install proved itself in it (10 s at most): what it holds is about to be free. Without a
 fence it is voice's own cap, and on Linux what the computer (or the container around the daemon) still has. A model that does not fit is
 not started, and the call ends with one sentence: "Voice needs about 1.3 GB and 0.6 GB is free for it. Nothing was started." and what
 a person can do about it. When only the reply voice does not fit, the call goes on as text and one sentence says why. The

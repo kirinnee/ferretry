@@ -636,11 +636,13 @@ export class VoiceHost {
   }
 
   /**
-   * Waits until a host that is on its way out is really gone, so that its models' memory is not counted against the next one; at once when
-   * none is. {@link GONE_WAIT_MS} at most: the start behind it then says itself that the old one did not end.
+   * Waits until a host that is on its way out is really gone, so that what its models left is not counted against the next one; at once when
+   * none is. One that is {@link spent} and only kept by an open download is on its way out too. {@link GONE_WAIT_MS} at most: what asked then
+   * looks at what is free as it is.
    */
   async settled(): Promise<void> {
-    const leaving = this.last?.leaving;
+    const kept = this.spent && this.channels.size === 0 ? this.process?.gone : undefined;
+    const leaving = this.last?.leaving ?? kept;
     if (leaving === undefined) return;
     const late = Promise.withResolvers<void>();
     const cancel = this.parts.clock.after(milliseconds(GONE_WAIT_MS), late.resolve);

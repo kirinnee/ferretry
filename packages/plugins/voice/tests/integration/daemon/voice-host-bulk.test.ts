@@ -158,6 +158,27 @@ describe('an open download keeps the host alive (M3)', () => {
     await host.terminate();
   }, 60_000);
 
+  test('a call right behind that proof, with the download still open, waits for the program to go; beside an open engine it does not', async () => {
+    const { host, openEngine, download, release } = stalledBeside();
+    const [proof, other] = [await openEngine(), await openEngine()];
+    const pid = spawns.pids.at(-1) ?? 0;
+    const done = download();
+    await proof.terminate('tested');
+    await host.settled();
+    await other.terminate('tested');
+    let free = false;
+    const settled = host.settled().then(() => (free = true));
+    await Bun.sleep(50);
+    expect([free, alive(pid)]).toEqual([false, true]);
+    release();
+    await done;
+    await settled;
+    expect(alive(pid)).toBe(false);
+    await openEngine();
+    expect(spawns.pids.at(-1)).not.toBe(pid);
+    await host.terminate();
+  }, 60_000);
+
   test('an engine opened during that download keeps the host, and what lets IT go decides', async () => {
     const { host, clock, openEngine, download, release } = stalledBeside();
     const proof = await openEngine();
