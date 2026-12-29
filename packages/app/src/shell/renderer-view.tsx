@@ -6,14 +6,16 @@ import { PluginView } from './views.tsx';
 const noSubscription = (): (() => void) => () => {};
 
 /** Whether some plugin of this machine draws this key now, for a place that must know before anything is drawn. */
-export function useRendererDraws(daemon: string, rendererKey: string): boolean {
+export function useRendererDraws(daemon: string, rendererKey: string, from?: string): boolean {
   const runtime = useOptionalShell()?.runtime;
   const read = (): boolean => {
     if (runtime === undefined) return false;
     const owner = rendererOwners(runtime.surfaces.filter(entry => !runtime.uiHidden(daemon, entry.id))).get(
       rendererKey,
     );
-    return owner !== undefined && runtime.blockedLine(daemon, owner) === undefined;
+    return (
+      owner !== undefined && (from === undefined || owner === from) && runtime.blockedLine(daemon, owner) === undefined
+    );
   };
   return useSyncExternalStore(runtime?.subscribe ?? noSubscription, read, read);
 }
