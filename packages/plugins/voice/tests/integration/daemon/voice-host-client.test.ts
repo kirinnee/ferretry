@@ -838,6 +838,28 @@ describe('a host whose own handles misbehave', () => {
   });
 });
 
+describe('a host and its memory', () => {
+  test('one the system ended for memory is counted, one that crashed or was let go is not; the next use starts another', async () => {
+    let ranOut = 0;
+    const host = hostOf({ ranOut: () => void (ranOut += 1) });
+    expect(host.pid).toBeUndefined();
+    const first = await open(host).call(speak('one'));
+    expect(host.pid).toBe(first.pid);
+    await failureOf(open(host).call(speak('SEGV')));
+    expect([ranOut, host.pid]).toEqual([0, undefined]);
+    await failureOf(open(host).call(speak('OOMKILL')));
+    expect(ranOut).toBe(1);
+    const third = await open(host).call(speak('three'));
+    await host.letGo();
+    expect(await gone(third.pid)).toBe(true);
+    expect([ranOut, host.pid]).toEqual([1, undefined]);
+    const fourth = await open(host).call(speak('four'));
+    expect(fourth.pid).not.toBe(third.pid);
+    await host.terminate();
+    expect(await gone(fourth.pid)).toBe(true);
+  });
+});
+
 describe('the place of a host', () => {
   const told = (slice: () => string | undefined) => {
     const starts: (string | undefined)[] = [];

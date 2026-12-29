@@ -117,11 +117,13 @@ const SIGNALS: Readonly<Record<number, string>> = {
   11: 'SIGSEGV',
 };
 
+const OUT_OF_MEMORY = 'it was ended by the system, probably for lack of memory';
+
 /** What a host's exit says, in plain words (no signal names a person must decode alone). */
 function endedWith(code: number | null): string {
   if (code === null) return 'it was ended by the system';
   // SIGKILL (137) is not a crash of the host's own: nothing in it faulted. The system ended it, and out of memory is the usual reason.
-  if (code === 137) return 'it was ended by the system, probably for lack of memory';
+  if (code === 137) return OUT_OF_MEMORY;
   const signal = SIGNALS[code > 128 ? code - 128 : code];
   if (code > 128 && signal !== undefined) return `it crashed (${signal})`;
   return `it exited (code ${code})`;
@@ -141,6 +143,8 @@ export interface VoiceHostParts {
    * start. Asked before EACH start: the limits may have changed since the last.
    */
   readonly place?: () => Promise<string | undefined>;
+  /** The system ended the host, and memory is the usual reason: counted by `room-keeper.ts`. */
+  readonly ranOut?: () => void;
   /** How long an unused host lives (a test shortens it). */
   readonly idleMs?: number;
 }
@@ -210,6 +214,11 @@ class HostProcess {
         },
       );
     }
+  }
+
+  /** The process, once it was really started and until it is over. */
+  get pid(): number | undefined {
+    return this.over ? undefined : this.child?.pid;
   }
 
   private start(slice: string | undefined): void {
@@ -564,6 +573,16 @@ export class VoiceHost {
     }
   }
 
+  /** The process that runs now, if one does. */
+  get pid(): number | undefined {
+    return this.process?.pid;
+  }
+
+  /** Ends the host that runs now, in order, and every model with it; the next use starts another. */
+  async letGo(): Promise<void> {
+    await this.process?.terminate();
+  }
+
   /** Ends the host (the daemon is stopping), and waits for one that was already ending. */
   async terminate(): Promise<void> {
     this.cancelIdle?.();
@@ -602,6 +621,7 @@ export class VoiceHost {
         ended: reason => {
           if (this.process === proc) this.process = undefined;
           for (const state of [...this.channels.values()]) if (state.process === proc) this.endChannel(state, reason);
+          if (reason === OUT_OF_MEMORY) this.parts.ranOut?.();
           told.resolve(reason ?? (this.stopping ? 'stopping' : 'idle'));
         },
       },

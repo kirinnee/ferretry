@@ -5,6 +5,7 @@ import { StateVerifiedMemo } from '../adapters/state-verified-memo.ts';
 import { hostPlace } from '../adapters/host-place.ts';
 import { VoiceHost, voiceHostCommand } from '../adapters/voice-host-client.ts';
 import { nativeTargetFor, nativeThreads, type NativeParts } from '../lib/native/catalog.ts';
+import { RoomKeeper } from '../lib/room/room-keeper.ts';
 import type { VoiceFeature } from './types.ts';
 
 /**
@@ -30,7 +31,20 @@ export default {
       command: voiceHostCommand(),
       log: hostLog,
       place: hostPlace(() => placement.current(), hostLog),
+      ranOut: () => room.endedForMemory(),
     });
+    const room = new RoomKeeper({
+      room: async hostPid => await placement.current()?.voiceRoom(hostPid),
+      hostPid: () => host.pid,
+      // The calls are told first, each in its own stream; then the host and every model in it end.
+      end: sentence => {
+        f.late.stream?.registry.makeRoom(sentence);
+        void host.letGo();
+      },
+      clock: kernel.clock,
+      log: hostLog,
+    });
+    kernel.lifecycle.onStop(() => room.stop());
     kernel.lifecycle.onStop(() => void host.terminate());
     // What this machine has already proved is the pinned bytes (state/voice/verified.json), shared by every engine's files.
     const proofs = new FileProofs({
@@ -46,6 +60,7 @@ export default {
     });
     f.late.native = native;
     f.late.host = host;
+    f.late.room = room;
     f.late.proofs = proofs;
     return undefined;
   },

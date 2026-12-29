@@ -82,6 +82,20 @@ daemon once, `docs/design/voice-modes.md` D3 b; changed on 2026-12-28.)
   says why. It is still ended first when memory runs out ([Who is ended first](#who-is-ended-first)), but it has no hard edge there.
 - With `enabled: true` written by the owner on a computer that cannot keep limits, voice does not start and says that sentence, as a ferret does.
 
+**Before each model is loaded** the daemon asks how much room voice has (`PlacementApi.voiceRoom`): the smaller of what is left below voice's own
+edge and below the ferrets' **soft** edge, never the computer's free memory. Memory that only keeps files at hand counts as free. Without a
+fence it is voice's own cap, and on Linux what the computer (or the container around the daemon) still has. A model that does not fit is
+not started, and the call ends with one sentence: "Voice needs about 1.2 GB and 0.6 GB is free for it. Nothing was started." When only the reply
+voice does not fit, the call goes on and answers as text. No ferret is ever stopped for voice.
+
+**While a model is loaded** the daemon looks once a second. It ends voice in order when two looks in a row say that ferrets and voice stand at
+97 % of their soft edge, or, without a fence, that voice holds more than its cap: every open call is told "Voice stopped so that your ferrets can
+go on. It can start again when there is room." The page does not open the call again by itself (close code 4413). After **two** endings for
+lack of memory within ten minutes, the system's own included, voice stays off until somebody presses it.
+
+- **GAP:** on a Mac the computer's free memory is not read, so there only the cap holds voice back.
+- **GAP:** what each model needs is a measured number in the code (`voice/daemon/lib/room/room-keeper.ts`), not learned on this computer.
+
 **No CPU quota by default** — a hard quota idles cores the machine has. A weight only matters when the
 machine is busy, which is exactly when it should. An operator can still set one (`cpuPercent`).
 
