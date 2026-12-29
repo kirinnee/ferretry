@@ -1160,7 +1160,7 @@ shipped 3 days. Verify and closed never go stale. An unassigned child task still
 never keeps its parent from being `orphaned`; an assigned or started child does.
 A task whose triage put it in Spec, with no word of its plan written and no ferret on it, is nobody's work yet either: it rests
 as long as one in Triage, is never `orphaned`, is not handed back to a lead, and the owner's start gives it a ferret though its
-lead is alive ([a call so far](#start-a-ferret-on-a-task): no page draws it yet). It stands in Spec all the same.
+lead is alive ([Start a ferret on a task](#start-a-ferret-on-a-task)). It stands in Spec all the same.
 
 The **sweep** (`packages/daemon/src/lib/board/sweep.ts`) ticks on its own and does three things. It hands a task of an ended ferret back to its lead. It nudges the ferret
 of a stale task ([who a board alert is for](#who-a-board-alert-is-for)), at most once per task per `staleAfter`
@@ -2314,8 +2314,12 @@ in the agenda's schema, so an item that names none simply belongs to no task.
 
 ## Start a ferret on a task
 
-The owner can start work on a task that has nobody working on it (`POST /v1/board/tasks/:taskId/start`). No page of 5.0 has a
-button for it yet.
+The owner can start work on a task that has nobody working on it, from the task's page (`POST /v1/board/tasks/:taskId/start`).
+The page reads `GET /v1/board/tasks/:taskId/start` first, which answers by the rule the start itself decides with: **held** ("Mara
+has it", with the way to that chat), **free** ("Nobody is on it", with **Start a ferret** and the runtime it takes), **yes** (its
+spec or design waits for the owner, whose yes comes first), **waits** (why a start would be refused) or **over**. It is read
+for the one task that is open, never for a row of a list. On a machine with no default runtime, and under a refusal as **Choose
+another**, the page opens New ferret with the task in it: the ferret started there gets the task.
 
 - **It starts a NEW ferret on the task**, never the old assignee: that one may be gone, may have been started for
   another repository, or may carry a focus the task has left. The client sends only the task id; the daemon decides
@@ -2349,7 +2353,7 @@ button for it yet.
   no live ferret is assigned to it (one that never launched, or ended before the plan, does not count), the start
   always starts one: a ferret that has it in focus only looked at it last (every write puts a task into the writer's
   focus, a triage and a note too). The focus itself stays. The new ferret's brief says who triaged the task, and its
-  lead, when it is alive, is told once who has it now.
+  lead, when it is alive, is told once who has it now. So is the living lead of a task that waits in Ready and was handed to nobody.
 - **One action key per click.** The PWA sends a key with each Start click as `x-fy-request-id`, and sends the SAME
   key on a retry of a click that got no answer. The daemon remembers the result per task and key (a bounded
   in-memory map, separate from liveness) and returns it: a retry after a lost response gets the first start's answer

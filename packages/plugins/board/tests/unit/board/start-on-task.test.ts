@@ -11,6 +11,7 @@ import {
   startedPast,
   startOnTask,
   startOnTaskBrief,
+  startStateOf,
   type NewFerretOnTask,
   type StartOnTaskPorts,
 } from '../../../daemon/lib/board/index.ts';
@@ -304,6 +305,15 @@ describe('starting a ferret on a card', () => {
     await startOnTask(led.ports, ID, OWNER, 'click-1');
     await startOnTask(led.ports, ID, OWNER, 'click-2');
     should(told).eql(['lead hears of new-1']);
+
+    // Its plan is approved and nobody took it: the lead was told to go on, so it must hear that somebody else does.
+    const ready = world(
+      { owner: 'lead', assignee: null, laneId: 'ready', work: { ...work, stage: 'work' } },
+      { tellLead },
+    );
+    ready.alive.set('lead', null);
+    should((await startOnTask(ready.ports, ID, OWNER)).started).be.true();
+    should(told).have.length(2);
     should(startedPast({ id: ID }, 'Mara')).equal(
       'The owner started Mara on &F1. That ferret has it now: leave its plan and its work to it.',
     );
@@ -897,5 +907,52 @@ describe('what the board asks Ferrets for when he starts a ferret on a task', ()
 
     should(request).not.have.property('name');
     should(request).not.have.property('options');
+  });
+});
+
+describe('what a start would meet', () => {
+  const reads = (ports: StartOnTaskPorts, more: { yes?: boolean; why?: string; bare?: boolean } = {}) => ({
+    ...ports,
+    nameOf: async (ferret: string) => `${ferret} by name`,
+    waitsForYes: async () => more.yes === true,
+    refusal: async () => more.why,
+    startsOn: async () => (more.bare === true ? undefined : 'Garden Claude'),
+  });
+  const sorted = { kind: 'make', stage: 'spec', triage: triage() } as const;
+
+  it('should say who has the task by the rule of the start itself, and the same before and after one', async () => {
+    const { ports, alive } = world({ owner: 'lead', assignee: null, work: sorted });
+    alive.set('lead', ID);
+    should(await startStateOf(reads(ports), ID)).eql({
+      state: 'free',
+      folder: '/work/board',
+      runtime: 'Garden Claude',
+    });
+    // No default runtime: a start could only fail, so none is named.
+    should(await startStateOf(reads(ports, { bare: true }), ID)).eql({ state: 'free', folder: '/work/board' });
+
+    const { ferret } = await startOnTask(ports, ID, OWNER);
+
+    should(await startStateOf(reads(ports), ID)).eql({ state: 'held', ferret, name: `${ferret} by name` });
+  });
+
+  it('should leave a task that waits for the owner’s yes, or on another task, without a start, and one a ferret has to it', async () => {
+    const { ports, alive } = world({ owner: 'lead', assignee: 'mara', work: sorted });
+    should(await startStateOf(reads(ports, { yes: true }), ID)).eql({ state: 'yes' });
+    should(await startStateOf(reads(ports, { why: 'it waits on &F9' }), ID)).eql({
+      state: 'waits',
+      why: 'it waits on &F9',
+    });
+
+    alive.set('mara', null);
+    should((await startStateOf(reads(ports, { yes: true, why: 'it waits on &F9' }), ID)).state).equal('held');
+  });
+
+  it('should say why a task filed nowhere cannot be started, and that a finished one is over', async () => {
+    const nowhere = world({ assignee: null, projectId: '6f2c2f1e-0000-4000-8000-0000000000aa' as never });
+    const said = await startStateOf(reads(nowhere.ports), ID);
+    should(said.state).equal('waits');
+    should((said as { why: string }).why).containEql('not filed under a project folder');
+    should(await startStateOf(reads(world({ laneId: 'done' }).ports), ID)).eql({ state: 'over' });
   });
 });

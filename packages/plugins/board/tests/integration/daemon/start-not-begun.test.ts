@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
+import type { TaskStartState } from '../../../contract/index.ts';
 import { APPROVED_SPEC } from '../../support/work.ts';
-import { closeHome, okay, openHome, typed, type World, world as flowWorld } from './flow-world.ts';
+import { closeHome, okay, openHome, plan, typed, type World, world as flowWorld } from './flow-world.ts';
 
 /**
  * THE OWNER STARTS A FERRET ON A TASK NOBODY HAS BEGUN, over the real Board half and the real `fy`: its lead triaged it, so it stands in that
@@ -22,6 +23,12 @@ const press = async (w: World, id: string) => {
   const answer = await w.send('owner', `/${id}/start`, {});
   okay(answer);
   return answer.json<{ readonly ferret: string; readonly started: boolean }>();
+};
+/** What the task's page reads before it draws its button. */
+const meets = async (w: World, id: string) => {
+  const answer = await w.host.request('GET', `/v1/board/tasks/${id}/start`, { headers: { 'x-test-caller': 'owner' } });
+  okay(answer);
+  return answer.json<TaskStartState>();
 };
 /** How often the lead heard that a ferret was started past it. */
 const told = async (w: World): Promise<number> => (await w.heard('f1')).split('The owner started ').length - 1;
@@ -46,6 +53,7 @@ describe('the owner starts a ferret on a task nobody has begun', () => {
   test('its lead triaged it and sits idle: a new ferret has it, a second press names that one, and the lead hears it once', async () => {
     const w = await world();
     const id = await triaged(w);
+    expect(await meets(w, id)).toEqual({ state: 'free', folder: '/work/project' });
 
     const first = await press(w, id);
     expect(first.started).toBe(true);
@@ -53,6 +61,7 @@ describe('the owner starts a ferret on a task nobody has begun', () => {
     expect((await w.get(id))?.assignee).toBe(first.ferret);
     expect(w.ferrets.starts).toHaveLength(1);
     expect(w.ferrets.starts[0]?.prompt).toContain('Nobody has begun it yet; f1 only triaged it.');
+    expect(await meets(w, id)).toMatchObject({ state: 'held', ferret: first.ferret });
 
     expect(await press(w, id)).toMatchObject({ ferret: first.ferret, started: false });
     expect(w.ferrets.starts).toHaveLength(1);
@@ -93,6 +102,66 @@ describe('the owner starts a ferret on a task nobody has begun', () => {
     const [task] = await w.heldBy('f1');
     expect([task?.work.stage, task?.assignee]).toEqual(['spec', null]);
     expect((await press(w, task?.id ?? '')).started).toBe(true);
+  });
+
+  test('what the page reads: a task that waits on another one says so, one whose plan waits for the owner has no start, a dropped one is over', async () => {
+    const w = await world();
+    const id = await triaged(w);
+    const other = await w.wish('Bird Names', 'Name every bird.', { assignee: 'f1' });
+    // Nobody triaged this one: a ferret's quick start on it is refused while it waits.
+    const waiting = await w.own('Bird Rings', 'Read the rings of the birds.');
+    okay(await w.send('owner', `/${waiting}`, { action: 'assign', assignee: null }));
+    okay(await w.send('owner', `/${waiting}`, { action: 'depend', task: { id: other } }));
+    const waits = await meets(w, waiting);
+    expect(waits.state).toBe('waits');
+    expect(waits.state === 'waits' ? waits.why : '').toContain(other);
+
+    const planned = await w.wish('Pond Watch', 'Watch the pond.', { assignee: 'f1' });
+    okay(await w.triages(planned, { size: 'large', risk: { level: 'high', tags: ['data'] } as never }));
+    okay(
+      await w.host.request('PUT', `/v1/board/tasks/${planned}/spec`, {
+        body: { markdown: plan((await w.flow(planned)).triage as never) },
+        headers: { 'x-test-caller': 'ferret:f1' },
+      }),
+    );
+    expect((await meets(w, planned)).state).toBe('held');
+    w.ferrets.setState(ferretId('f1'), 'stopped');
+    expect(await meets(w, planned)).toEqual({ state: 'yes' });
+    // The yes itself starts nobody here: right after it the start is there, and one press starts one.
+    okay(await w.send('owner', `/${planned}/spec/approve`, {}));
+    expect((await w.flow(planned)).spec?.approved).toBeDefined();
+    expect((await meets(w, planned)).state).toBe('free');
+    const before = w.ferrets.starts.length;
+    const begun = await press(w, planned);
+    expect(begun.started).toBe(true);
+    expect(w.ferrets.starts.length - before).toBe(1);
+    expect(await meets(w, planned)).toMatchObject({ state: 'held', ferret: begun.ferret });
+
+    okay(await w.send('owner', `/${id}`, { action: 'drop', reason: 'not now' }));
+    expect(await meets(w, id)).toEqual({ state: 'over' });
+  });
+
+  test('the lead a planned task names is gone for good: nobody has it, and right after the yes one press starts one', async () => {
+    const w = await world();
+    Object.assign(w.ferrets, { rosterComplete: async () => true });
+    const id = await triaged(w);
+    okay(
+      await w.host.request('PUT', `/v1/board/tasks/${id}/spec`, {
+        body: { markdown: plan((await w.flow(id)).triage as never) },
+        headers: { 'x-test-caller': 'ferret:f1' },
+      }),
+    );
+    // As it is stored once that lead's record was deleted.
+    await w.change(id, {}, { owner: 'f77', assignee: null });
+    w.ferrets.setState(ferretId('f1'), 'stopped');
+    const before = await meets(w, id);
+    if (before.state === 'yes') okay(await w.send('owner', `/${id}/spec/approve`, {}));
+    expect((await w.flow(id)).spec?.approved).toBeDefined();
+    expect((await meets(w, id)).state).toBe('free');
+    const started = w.ferrets.starts.length;
+    const begun = await press(w, id);
+    expect([begun.started, w.ferrets.starts.length - started]).toEqual([true, 1]);
+    expect(await meets(w, id)).toMatchObject({ state: 'held', ferret: begun.ferret });
   });
 
   test('a plan with words in it holds the task for its lead, and nobody is started or told', async () => {

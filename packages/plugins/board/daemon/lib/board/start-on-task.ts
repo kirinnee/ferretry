@@ -25,6 +25,7 @@ import {
   type TaskId,
   type TaskResponse,
   type TaskStartResponse,
+  type TaskStartState,
   type TaskView,
   describeTaskEvent,
   workLaneName,
@@ -107,7 +108,7 @@ export interface StartOnTaskPorts {
   /** Keeps what a start came to, under the key its click carried. */
   remember(key: string, result: TaskStartResponse): void;
   /**
-   * One word to the lead that a task with no plan yet was started past it, so that two do not do the same work. Never rejects: the
+   * One word to the lead that a task with no plan yet, or one it has not handed out, was started past it, so that two do not do the same work. Never rejects: the
    * ferret runs by then.
    */
   tellLead?(lead: string, ferret: string, task: TaskView): Promise<void>;
@@ -210,7 +211,7 @@ const leftBy = (task: TaskView): string => {
   return `Nobody has begun it yet${by}. Read what is there, then begin.`;
 };
 
-/** What the lead of a task that was not begun hears when the owner started a ferret on it. */
+/** What the living lead of a task that was not begun, or not handed out, hears when the owner started a ferret on it. */
 export const startedPast = (task: Pick<TaskView, 'id'>, name: string): string =>
   `The owner started ${name} on ${formatTaskRef(task)}. That ferret has it now: leave its plan and its work to it.`;
 
@@ -244,6 +245,35 @@ export function startOnTaskBrief(
   ].join('\n');
 }
 
+const noFolder = (ref: string): string =>
+  `${ref} is not filed under a project folder on this machine yet, so there is nowhere to start a ferret on it. A new task is often filed by itself in a moment; if this one is not, file it under a project.`;
+
+/** What {@link startStateOf} asks: the reads the start itself decides with, and nothing that writes. */
+export interface StartStatePorts extends Pick<StartOnTaskPorts, 'card' | 'live' | 'folderOf'> {
+  nameOf(ferret: string): Promise<string>;
+  /** Whether the task's spec or design waits for the owner's yes. */
+  waitsForYes(id: TaskId): Promise<boolean>;
+  /** Why the task cannot be handed to a ferret now (it waits on another task, its board is archived); `undefined` when it can. */
+  refusal(id: TaskId): Promise<string | undefined>;
+  /** The name of the runtime a start that names none takes; `undefined` when the machine has no default, or nobody can say. */
+  startsOn(): Promise<string | undefined>;
+}
+
+/** What the owner's start would meet now, for ONE task: it reads every live ferret, so it is never asked for a row of a list. */
+export async function startStateOf(ports: StartStatePorts, id: TaskId): Promise<TaskStartState> {
+  const { card: task } = await ports.card(id);
+  if (closed(task)) return { state: 'over' };
+  const ferret = heldBy(task, await ports.live());
+  if (ferret !== undefined) return { state: 'held', ferret, name: await ports.nameOf(ferret) };
+  if (await ports.waitsForYes(id)) return { state: 'yes' };
+  const why = await ports.refusal(id);
+  if (why !== undefined) return { state: 'waits', why };
+  const folder = await ports.folderOf(task);
+  if (folder === undefined) return { state: 'waits', why: noFolder(formatTaskRef(task)) };
+  const runtime = await ports.startsOn();
+  return { state: 'free', folder, ...(runtime === undefined ? {} : { runtime }) };
+}
+
 export async function startOnTask(
   ports: StartOnTaskPorts,
   id: TaskId,
@@ -273,10 +303,7 @@ export async function startOnTask(
     if (stuck) throw new BoardError('invalid', `A ferret on ${ref} could not be stopped; stop it first.`);
     const folder = await ports.folderOf(task);
     if (folder === undefined) {
-      throw new BoardError(
-        'invalid',
-        `${ref} is not filed under a project folder on this machine, so there is nowhere to start a ferret on it. File it under a project first.`,
-      );
+      throw new BoardError('invalid', noFolder(ref));
     }
     let launched: StartedFerret;
     try {
@@ -319,7 +346,9 @@ export async function startOnTask(
     }
     const result = { card: task.id, ferret, started: true };
     if (kept !== undefined) ports.remember(kept, result);
-    if (hasNoPlan(task) && live.has(task.owner)) await ports.tellLead?.(task.owner, ferret, task);
+    // A lead that has not handed the task out may be about to go on with it itself (its plan was approved a moment ago).
+    if ((hasNoPlan(task) || task.assignee === null) && live.has(task.owner))
+      await ports.tellLead?.(task.owner, ferret, task);
     return result;
   });
 }

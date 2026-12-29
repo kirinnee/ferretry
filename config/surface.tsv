@@ -2111,6 +2111,7 @@ route	GET /v1/board/tasks/:taskId/design/comments
 route	GET /v1/board/tasks/:taskId/design/parts/:sha
 route	GET /v1/board/tasks/:taskId/history
 route	GET /v1/board/tasks/:taskId/spec
+route	GET /v1/board/tasks/:taskId/start
 route	GET /v1/board/topics/:ask
 route	GET /v1/board/work/decisions
 route	GET /v1/board/work/join/:taskId

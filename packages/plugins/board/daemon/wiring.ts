@@ -9,6 +9,7 @@ import { ferretLife, type FerretLife } from './ferret-tasks-wiring.ts';
 import { LoopNowBoard } from './lib/work/loop-now.ts';
 import { markLoop, sayLoopsStand } from './lib/work/loop-stands.ts';
 import { type ProjectId, resolvedHome } from '@ferretry/plugin-projects/contract';
+import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { Archivable, ConfigFileDef, HookDecision, KernelPorts, StateFileDef } from '@ferretry/kernel/contract';
 import {
@@ -146,6 +147,8 @@ export interface BoardWiringNeeds {
   readonly projects: () => import('@ferretry/plugin-projects/contract').ProjectsApi | undefined;
   /** Conversation, when it is on (optional `uses`, D2 #12): Board's messages, alerts and transcript reads go through it. */
   readonly conversation: () => ConversationApi | undefined;
+  /** Runtimes, while it is on: the name of the runtime a start takes. */
+  readonly runtimes?: () => Pick<RuntimesApi, 'default' | 'catalog'> | undefined;
   /** Decides `card.moving` inside every lane change's write, by any path: the first no wins. */
   readonly moving: NonNullable<import('./lib/board/index.ts').BoardServiceDependencies['moving']>;
   /** Publishes `board.card-moved` once a lane change landed. */
@@ -221,6 +224,8 @@ export interface BoardWorld {
     caller: import('./lib/board/index.ts').BoardCaller,
     key?: string,
   ) => ReturnType<typeof startOnTask>;
+  /** What such a start would meet now: who has the task, or that nobody does. */
+  readonly startState: ReturnType<typeof startWiring>['startState'];
   readonly helpers: FerretsHelpers;
   readonly liveness: FerretsLiveness;
   readonly parents: FerretsParents;
@@ -586,7 +591,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
   });
   stackKeeper = stack;
-  const start = startWiring({
+  const { start, startState } = startWiring({
     service,
     stack,
     work,
@@ -595,6 +600,13 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     ferrets,
     projects: needs.projects,
     ...{ names, tell: tellFerret },
+    runtimes: needs.runtimes ?? (() => undefined),
+    waitsForYes: async id => {
+      const owner = { kind: 'owner' } as const;
+      if ((await specs.service.approvalState(id, owner)).state === 'waiting-owner') return true;
+      const design = await designs.service.view(id, owner);
+      return design?.state === 'waits' && design.canApprove;
+    },
     log: kernel.log,
   });
 
@@ -981,6 +993,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     watch,
     sweep,
     start,
+    startState,
     helpers,
     liveness,
     parents,
