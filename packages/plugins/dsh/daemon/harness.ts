@@ -98,6 +98,11 @@ export function dshHarness(
     };
     const running = resume === undefined ? await runner.start(run) : await runner.resume(run, resume);
     if (!running.ok) return running;
+    // dsh starts without a plugin it cannot load, so a miss is said here and never silent.
+    if (!(await homes.shellSpeaks(spec.ferret)))
+      kernel.log.warn('dsh did not take the plugin that lets its shell speak: fy refuses in this ferret', {
+        ferret: spec.ferret,
+      });
     const harnessConversation = resume ?? (await port.session(spec.ferret));
     return ok({ running: running.value, ...(harnessConversation === undefined ? {} : { harnessConversation }) });
   };

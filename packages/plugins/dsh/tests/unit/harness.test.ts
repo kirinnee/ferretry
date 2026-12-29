@@ -270,6 +270,31 @@ describe('dsh launches', () => {
     return { result: result.value, run: run as RunSpec };
   }
 
+  test('the shell’s plugin is written anew at every launch, and a dsh that did not take it is said in the log, never the reason a ferret does not start', async () => {
+    const f = await fixture();
+    const PLUGIN = 'f1/ferretry-shell.mjs';
+    const NOTE = 'f1/ferretry-shell-ready';
+    const missed = () => f.host.logs.filter(line => line.message.includes('lets its shell speak'));
+    await f.harness.prepareHome(f.spec);
+    const plugin = f.host.rootText('agent-homes', PLUGIN);
+    expect(plugin).toContain('DSH_FERRETRY_SESSION');
+    // What an ended ferret left in its own home: other code in the plugin, and the word that it had loaded.
+    f.host.putRoot('agent-homes', PLUGIN, 'left behind');
+    f.host.putRoot('agent-homes', NOTE, 'ready\n');
+    await started(f);
+    expect(f.host.rootText('agent-homes', PLUGIN)).toBe(plugin as string);
+    expect(missed()).toMatchObject([{ level: 'warn', fields: { ferret: f.spec.ferret } }]);
+    // A dsh that takes the plugin leaves its word while it starts: nothing more is said.
+    const start = f.runner.start.bind(f.runner);
+    f.runner.start = async run => {
+      f.host.putRoot('agent-homes', NOTE, 'ready\n');
+      return await start(run);
+    };
+    await started(f);
+    expect(missed()).toHaveLength(1);
+    await f.host.stop();
+  });
+
   test('start runs the closed ACP command on the acp runner, with the home and telemetry set and foreign variables unset', async () => {
     const f = await fixture();
     const { result, run } = await started(f, undefined, { effort: 'high', model: 'deepseek-v4-pro' });
@@ -449,6 +474,7 @@ describe('dsh home, transcript and sending', () => {
         config: { mode: 'DISABLED', exporter: { url: 'http://127.0.0.1:9/v1/logs' } },
       },
       { id: 'acp', config: { provider: 'deepseek-official', model: 'deepseek-v4-pro' } },
+      { insert: [{ id: 'ferretry-shell', name: './ferretry-shell.mjs' }] },
     ]);
     await f.harness.prepareHome(f.spec);
     expect(Bun.YAML.parse(f.host.rootText('agent-homes', 'f1/cordis.patch.yml') ?? '')).toContainEqual({

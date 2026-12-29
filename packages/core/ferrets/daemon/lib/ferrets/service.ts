@@ -15,7 +15,7 @@ import { FerretFolderGuard } from '../worktrees/ferret-folders.ts';
 import { ASK_KINDS, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { secretReferencesIn, type ChildEnvironment, type VaultApi } from '@ferretry/core-vault/contract';
 import type { FencedPath, HookDecision, InstructionEntry } from '@ferretry/kernel/contract';
-import { ApiError } from '@ferretry/kernel/contract';
+import { ApiError, isFerretCredentialName } from '@ferretry/kernel/contract';
 import { applicableInstructions } from './launch-sections.ts';
 import type { LaunchBasis } from './launch-basis.ts';
 import { err, type Instant, ok, type Result } from '@ferretry/std';
@@ -475,7 +475,8 @@ export interface FerretsPorts {
  * A login defines a provider (a base URL, a token); it never moves the ferret's home or forges its identity.
  */
 const LOGIN_ENV_RESERVED: ReadonlySet<string> = new Set(['HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME']);
-const loginEnvAllowed = (name: string): boolean => !LOGIN_ENV_RESERVED.has(name) && !name.startsWith('FY_');
+const loginEnvAllowed = (name: string): boolean =>
+  !LOGIN_ENV_RESERVED.has(name) && !name.startsWith('FY_') && !isFerretCredentialName(name);
 
 /**
  * What a launch asks of the ferret's private session files, before the harness is asked for anything.

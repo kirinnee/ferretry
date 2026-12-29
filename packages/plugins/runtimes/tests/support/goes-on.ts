@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { FERRET_CREDENTIAL_NAMES } from '@ferretry/kernel/contract';
 import { type FreshDaemon, startFreshDaemon } from './fresh-daemon.ts';
 import { type SlowModel, startSlowModel } from './slow-model.ts';
 import { cardOf, inChat, runFiles, stateOf, waitFor } from './stand-in-agy.ts';
@@ -43,8 +44,6 @@ export interface GoesOnAgent {
   readonly protocol?: boolean;
   /** Whether a shell command waits for a person's yes. */
   readonly asks: boolean;
-  /** `false`: the program takes the ferret's own token out of its shell, so no `fy` there can speak; its last row ends it by a Stop. */
-  readonly speaks?: false;
 }
 
 function goesOnRig(agents: readonly GoesOnAgent[], models: readonly string[]) {
@@ -163,7 +162,7 @@ export function goesOn(agents: readonly GoesOnAgent[], models: readonly string[]
   beforeAll(rig.up);
   afterAll(rig.down);
 
-  describe.each([...agents])('a $name ferret whose daemon goes away while it works', ({ name, asks, speaks }) => {
+  describe.each([...agents])('a $name ferret whose daemon goes away while it works', ({ name, asks }) => {
     let ferret = '';
     let agent: { pid: number; start: number } | undefined;
     const said = (word: string): string => `${word}-${name}-OMEGA`;
@@ -274,42 +273,44 @@ export function goesOn(agents: readonly GoesOnAgent[], models: readonly string[]
       expect(await rig.agentOf(ferret)).toEqual(agent);
     });
 
-    if (speaks === false)
-      it('is stopped by a person after all that: its end leaves no run behind', async () => {
-        await rig.post(`/v1/ferrets/${ferret}/stop`, {});
-        await waitFor(
-          rig.here(),
-          'its run is over',
-          async () => await rig.agentOf(ferret),
-          found => found === undefined,
-        );
-      });
-    else
-      it('speaks to the new daemon as itself from its shell, and its end leaves no run behind', async () => {
-        rig.here().model.runs('fy signal done "SAID AFTER"');
-        await sends('Say you are done.');
-        const at = `/v1/ferrets/${ferret}`;
-        await waitFor(
-          rig.here(),
-          'the ferret is done',
-          async () => {
-            const card = asks ? await cardOf(rig.here(), ferret) : undefined;
-            // The card is Ferrets' record of the last look: one just answered may still stand there, and is then refused as gone.
-            if (card !== undefined)
-              await rig
-                .here()
-                .daemon.call('POST', `${at}/permission`, { kind: 'choice', requestId: card.id, number: 1 });
-            return (await rig.here().daemon.call('GET', at)).json?.finishedAt as string | undefined;
-          },
-          finished => finished !== undefined,
-        );
-        expect((await rig.here().daemon.call('GET', `${at}/result`)).text).toContain('SAID AFTER');
-        await waitFor(
-          rig.here(),
-          'its run is over',
-          async () => await rig.agentOf(ferret),
-          found => found === undefined,
-        );
-      });
+    it('speaks to the new daemon as itself from its shell, and its end leaves no run behind', async () => {
+      // Its shell also shows what it was given: the credential is there under one name of a ferret's, and masked in the chat.
+      const own = path.join(rig.here().daemon.project, `${name}-own`);
+      // Short on purpose: Copilot's title is the command itself, and a card whose title is cut has no Allow.
+      rig.here().model.runs(`env > ${name}-own; env; fy signal done "SAID AFTER"`);
+      await sends('Say you are done.');
+      const at = `/v1/ferrets/${ferret}`;
+      await waitFor(
+        rig.here(),
+        'the ferret is done',
+        async () => {
+          const card = asks ? await cardOf(rig.here(), ferret) : undefined;
+          // The card is Ferrets' record of the last look: one just answered may still stand there, and is then refused as gone.
+          if (card !== undefined)
+            await rig.here().daemon.call('POST', `${at}/permission`, { kind: 'choice', requestId: card.id, number: 1 });
+          return {
+            finished: (await rig.here().daemon.call('GET', at)).json?.finishedAt as string | undefined,
+            chat: await rig.chatOf(ferret),
+          };
+        },
+        seen => seen.finished !== undefined,
+      );
+      expect((await rig.here().daemon.call('GET', `${at}/result`)).text).toContain('SAID AFTER');
+      const given = (await readFile(own, 'utf8')).split('\n');
+      const held =
+        FERRET_CREDENTIAL_NAMES.map(key => given.find(line => line.startsWith(`${key}=`))).find(Boolean) ?? '';
+      const credential = held.slice(held.indexOf('=') + 1);
+      expect(credential.startsWith('fys_') && credential.length > 20).toBe(true);
+      expect(await inChat(rig.here(), credential)).toBe(0);
+      await waitFor(
+        rig.here(),
+        'its run is over',
+        async () => await rig.agentOf(ferret),
+        found => found === undefined,
+      );
+      // The ferret has ended: what its shell printed opens nothing any more.
+      const late = await fetch(`${rig.here().daemon.url}${at}`, { headers: { authorization: `Bearer ${credential}` } });
+      expect(late.status).toBe(401);
+    });
   });
 }
