@@ -479,8 +479,9 @@ interface ChannelState {
  *   misses in a row, across engines, restart the whole host. A bulk call's miss ends only that call.
  * - A host that dies (a fault, the system's out-of-memory kill) ends every channel at once, each with the same sentence, and
  *   the next use starts a new host. The daemon is not touched.
- * - A host with nothing open is ended, so an idle machine holds none: AT ONCE when its last engine left because nobody used it, after
- *   {@link HOST_IDLE_MS} otherwise (an Install or another pick loads the next engine right behind the old one). At once, because an engine that
+ * - A host with nothing open is ended, so an idle machine holds none: AT ONCE when its last engine left because nobody used it or because an
+ *   Install's own proof was over (the first call comes right behind it, and would load on top of what the proof left), after
+ *   {@link HOST_IDLE_MS} otherwise (another pick loads the next engine right behind the old one). At once, because an engine that
  *   leaves gives back only a part of its memory: a load into the same host came on top of 1.4 GB that the ones before had left there (measured,
  *   three loads: 2.1, 2.6, 3.1 GB). A use while it is still ending waits for a new one.
  * - WHAT IS LET GO IS SAID, once each: every engine (which one, why, after how many seconds, how many are still open) and every host. A host
@@ -500,6 +501,8 @@ export class VoiceHost {
   private bulkBusy = 0;
   /** Downloads open (begun, not yet ended or aborted): the host is busy for all of them, also while the network is slow. */
   private putsOpen = 0;
+  /** The last engine left for want of use, or after an Install's proof: what it leaves in the host's memory goes only with the host, so it ends as soon as nothing is open, also when a download was still open then. */
+  private spent = false;
   private cancelIdle: (() => void) | undefined;
 
   constructor(private readonly parts: VoiceHostParts) {}
@@ -511,6 +514,7 @@ export class VoiceHost {
   ): RequestThread<Call, Reply> {
     this.cancelIdle?.();
     this.cancelIdle = undefined;
+    this.spent = false;
     const proc = this.ensure();
     const number = this.nextChannel++;
     const open = proc.call(number, { kind: 'host.open', program } as HostCall);
@@ -740,15 +744,16 @@ export class VoiceHost {
     });
     // An engine that ended its own channel hears it too (with no reason): it clears what it held for it.
     for (const listener of state.ended) listener(reason);
-    this.maybeIdle(reason === undefined && state.why === 'idle');
+    this.spent = reason === undefined && (state.why === 'idle' || state.why === 'tested');
+    this.maybeIdle();
   }
 
   private secondsSince(ms: number): number {
     return Math.round((this.parts.clock.nowMs() - ms) / 100) / 10;
   }
 
-  /** Nothing is open any more: the host ends, `atOnce` or after its idle time. */
-  private maybeIdle(atOnce = false): void {
+  /** Nothing is open any more: the host ends, at once when it is {@link spent}, else after its idle time. */
+  private maybeIdle(): void {
     if (this.channels.size > 0 || this.bulkBusy > 0 || this.process === undefined || this.cancelIdle !== undefined)
       return;
     const proc = this.process;
@@ -757,9 +762,10 @@ export class VoiceHost {
       if (this.channels.size > 0 || this.bulkBusy > 0 || this.process !== proc) return;
       // Let go of FIRST: it needs a moment to end, and a use in that moment waits for a new host instead of being told "it stopped".
       this.process = undefined;
+      this.spent = false;
       void proc.terminate();
     };
-    if (atOnce) end();
+    if (this.spent) end();
     else this.cancelIdle = this.parts.clock.after(milliseconds(this.parts.idleMs ?? HOST_IDLE_MS), end);
   }
 }

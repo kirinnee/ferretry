@@ -1044,7 +1044,7 @@ export class SpeechEngine implements VoiceEngineApi {
       this.proofError = thrown;
       throw thrown;
     } finally {
-      await this.unloadIfFree();
+      await this.unloadIfFree('tested');
     }
   }
 
@@ -1284,8 +1284,8 @@ export class SpeechEngine implements VoiceEngineApi {
   }
 
   /** {@link unload}, except while a turn holds the engine: that engine is left to the turn (and to the idle timer after it). */
-  private async unloadIfFree(): Promise<void> {
-    if (this.loadedAt?.google?.turns.busy !== true) await this.unload('install');
+  private async unloadIfFree(why: LetGo = 'install'): Promise<void> {
+    if (this.loadedAt?.google?.turns.busy !== true) await this.unload(why);
   }
 
   /** {@link unload} once no turn holds the engine: waits for the open turn to release the line, so its final decode is never cut off. */
