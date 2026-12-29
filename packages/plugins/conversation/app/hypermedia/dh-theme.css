@@ -452,6 +452,22 @@
   font-family: var(--hm-font, var(--font-prose));
 }
 
+/* THE STAGE'S BUTTONS (Back, Play, Next, the speed) AND THE TWO-WAY SWITCH (Before / After): 40 high with a mouse, 44 for a finger (a coarse
+   pointer, or a phone-wide column), the letters as they were before 0.13. Durian 0.13 sets the footer's buttons 32 high, with its own rule
+   four classes deep (`.eng .stg-foot .ctl .btn`), so this one is one class deeper. */
+.fy-hm .dh-doc .eng .stg-foot .ctl .btn,
+.fy-hm .dh-doc .dh-pill > button[type][aria-pressed] {
+  font-size: var(--fs-xs);
+  min-height: 40px;
+}
+
+@media (pointer: coarse), (max-width: 560px) {
+  .fy-hm .dh-doc .eng .stg-foot .ctl .btn,
+  .fy-hm .dh-doc .dh-pill > button[type][aria-pressed] {
+    min-height: 44px;
+  }
+}
+
 /* ---- the terminal and the code: no colour of the package's own ---- */
 .fy-hm .dh-doc .t-pr {
   color: var(--syn-string);
