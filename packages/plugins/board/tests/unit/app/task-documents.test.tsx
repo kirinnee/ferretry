@@ -31,6 +31,13 @@ describe('the plans', () => {
     expect(plansText(withSpec('# Kettle\n\n## Goal\n\nHot water.\n'), [])).toBeNull();
     expect(plansText(boardTask('F1'), [])).toBeNull();
   });
+
+  it('keep a block with its marks, and leave out a remark as before', () => {
+    const block = '```mermaid\nflowchart LR\n  %% <!-- in the block -->\n  a --> b\n```';
+    expect(
+      plansText(withSpec(`# Kettle\n\n## Plans\n\n- the lid <!-- of tin -->\n\n${block}\n\n## Risk\n\nNone.\n`), []),
+    ).toBe(`## The parts\n\n- the lid \n\n${block}\n`);
+  });
 });
 
 describe('the discovery', () => {

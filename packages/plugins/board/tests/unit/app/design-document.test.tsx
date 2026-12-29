@@ -4,6 +4,7 @@
  * page is fetched once; a design that cannot be read is a sentence. A task without a design has none of it. Every name is invented.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { viewerMoment } from '@ferretry/app';
 import {
   ensureDom,
   installManualClock,
@@ -15,6 +16,7 @@ import {
   RouterProvider,
   WithViewPlace,
 } from '@ferretry/app/testing';
+import { COMING_DRAWING_ATTRIBUTE } from '@ferretry/app';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
 import type { FunctionComponent } from 'react';
 import type { DesignPart, DesignView, TaskStartState, TaskView } from '../../../contract/index.ts';
@@ -690,6 +692,20 @@ describe('what is new for the reader', () => {
     expect(marks()).toEqual([]);
   });
 
+  it('is a page whose diagram is still being made, though its end was in sight', async () => {
+    const text = '# Rain\n\n```mermaid\nflowchart TD\n  a --> b\n```';
+    const w = world(design(3, { a: text }, { reads: [{ page: 'a', sha: sha(OLD), at: AT }] }), [text, OLD]);
+    await show(w);
+    find('[data-page-drawing]').setAttribute(COMING_DRAWING_ATTRIBUTE, '');
+    await eyes.end(true);
+    await eyes.end(true);
+    expect(w.read).toEqual([]);
+    // It is there, or it said that it cannot be drawn.
+    find('[data-page-drawing]').removeAttribute(COMING_DRAWING_ATTRIBUTE);
+    await eyes.end(true);
+    expect(w.read).toEqual([`a:${text}`]);
+  });
+
   it('is a page never read, and one read with another text; the mark goes when the page was read and left', async () => {
     const reads = [
       { page: 'a', sha: sha('a'), at: AT },
@@ -793,7 +809,7 @@ describe('what is new for the reader', () => {
     const w = world(design(3, { b: NEW, c: 'c' }, { reads: [{ page: 'b', sha: sha(OLD), at: AT }] }), [OLD, NEW, 'c']);
     await show(w);
     const line = find('[data-changes-line]');
-    expect(line.textContent).toContain('What changed since Aug 1, 2:00 AM');
+    expect(line.textContent).toContain(`What changed since ${viewerMoment(AT)}`);
     await press(line);
     const words = find('.fy-changes__body').textContent ?? '';
     expect(words).toContain('We look up.');
@@ -893,6 +909,10 @@ describe('what is new for the reader', () => {
     await eyes.end(true);
     expect(w.read).toEqual([]);
     expect(eyes.margins().at(-1)).toBe(`0px 0px -${String(window.innerHeight - 700)}px 0px`);
+    // Pushed on, into the strip under the foot: that is no place to read either.
+    at(find('.fy-work-doc__end'), 801, 802);
+    await eyes.end(true);
+    expect(w.read).toEqual([]);
     // Scrolled on: it stands above the foot now.
     at(find('.fy-work-doc__end'), 600, 601);
     await eyes.end(true);

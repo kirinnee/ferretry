@@ -6,7 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
-import { PENDING_PROSE_ATTRIBUTE } from '@ferretry/app';
+import { COMING_DRAWING_ATTRIBUTE, PENDING_PROSE_ATTRIBUTE } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, settleUntil, WithViewPlace } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
@@ -171,10 +171,16 @@ const withSight = () => {
   };
   jest.useFakeTimers();
   return {
-    end: async (inSight: boolean) =>
+    end: async (inSight: boolean, ms: number = END_SEEN_MS) =>
       await interact(async () => {
         for (const tell of [...watching]) tell(inSight);
-        jest.advanceTimersByTime(END_SEEN_MS);
+        jest.advanceTimersByTime(ms);
+        await flush();
+      }),
+    /** Time goes by, and nothing comes into sight or leaves it. */
+    pass: async (ms: number) =>
+      await interact(async () => {
+        jest.advanceTimersByTime(ms);
         await flush();
       }),
     restore: () => {
@@ -360,6 +366,93 @@ describe('the spec tab', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  describe('a drawing in the text', () => {
+    const FENCE = '```';
+    const DRAWN = `# Kettle\n\n${FENCE}mermaid\nflowchart TD\n  a --> b\n  %% and no lid\n${FENCE}\n\n## Lid\n\n${FENCE}tierlist title="Lids"\nS: Round\n${FENCE}\n\nA round lid.\n\n## Plans\n\n${FENCE}fy-render\ntype: chart\nalt: Water\n---\n{kind: bar}\n${FENCE}\n`;
+    const sources = (root: HTMLElement) =>
+      [...root.querySelectorAll<HTMLElement>('[data-source]')].map(each => each.dataset.source);
+    const holds = (root: HTMLElement, wanted: string) =>
+      settleUntil(
+        () => sources(root).join(' ') === wanted,
+        () => sources(root).join(' '),
+        interact,
+      );
+
+    it('stands above its source, which is open while the version waits: the yes waits for every one of them', async () => {
+      const root = await show(world([withSpec(2, DRAWN)]), { task: 'F1', kind: 'spec' });
+      await holds(root, 'open open open');
+      expect(root.querySelectorAll('[data-page-drawing] > :first-child[data-work-illustrations]')).toHaveLength(3);
+      for (const each of ['mermaid', '%% and no lid', 'tierlist title="Lids"', 'S: Round', 'alt: Water'])
+        expect([...root.querySelectorAll('[data-source]')].map(source => source.textContent).join('')).toContain(each);
+      await settleUntil(
+        () => approve(root)?.disabled === false,
+        () => 'the yes is held',
+        interact,
+      );
+      // One source that is being read again takes the yes back.
+      const last = [...root.querySelectorAll('[data-source] [data-shown-whole]')].at(-1)?.firstElementChild;
+      await interact(() => last?.setAttribute('data-fy-hm-pending', ''));
+      await interact(() => flush());
+      expect(approve(root)?.disabled).toBe(true);
+      await interact(() => last?.removeAttribute('data-fy-hm-pending'));
+      await interact(() => flush());
+      expect(approve(root)?.disabled).toBe(false);
+    });
+
+    it('that is still being made holds the end of the text back', async () => {
+      const { end, pass, restore } = withSight();
+      try {
+        const root = await show(world([withSpec(2, DRAWN)]), { task: 'F1', kind: 'spec' });
+        await holds(root, 'open open open');
+        const says = () => approve(root)?.textContent?.trim();
+        const drawing = root.querySelector('[data-page-drawing]');
+        drawing?.setAttribute(COMING_DRAWING_ATTRIBUTE, '');
+        await end(true);
+        await end(true);
+        expect(says()).toBe('Read to the end first');
+        drawing?.removeAttribute(COMING_DRAWING_ATTRIBUTE);
+        // It pushed the end out of sight.
+        await end(false);
+        expect(says()).toBe('Read to the end first');
+        // Another one is there just before the time is over: the end stays for a whole new moment.
+        drawing?.setAttribute(COMING_DRAWING_ATTRIBUTE, '');
+        await end(true, END_SEEN_MS - 50);
+        drawing?.removeAttribute(COMING_DRAWING_ATTRIBUTE);
+        await pass(50);
+        expect(says()).toBe('Read to the end first');
+        // And so it does when the end was moved, whatever moved it.
+        await pass(END_SEEN_MS / 2);
+        const mark = root.querySelector('.fy-work-doc__end');
+        if (mark === null) throw new Error('no end');
+        mark.getBoundingClientRect = () => ({ top: 40, bottom: 41 }) as DOMRect;
+        await pass(END_SEEN_MS / 2);
+        expect(says()).toBe('Read to the end first');
+        await pass(END_SEEN_MS);
+        expect(says()).toBe('Approve version 2');
+      } finally {
+        restore();
+      }
+    });
+
+    it('has its source a press away once nobody is asked, and a newer version opens nothing under the reader', async () => {
+      const w = world([withSpec(2, DRAWN)]);
+      w.state.current = specState({ state: 'approved', canApprove: false });
+      const root = await show(w, { task: 'F1', kind: 'spec' });
+      await holds(root, 'folded folded folded');
+      w.tasks.set('F1', withSpec(3, V3));
+      w.state.current = specState({ version: 3 });
+      await changed(w, 'F1');
+      expect(root.querySelector('[data-newer="3"]')).not.toBeNull();
+      expect(sources(root).join(' ')).toBe('folded folded folded');
+    });
+
+    it('is drawn in the plans of the task too, where no source folds', async () => {
+      const root = await show(world([withSpec(2, DRAWN)]), { task: 'F1', kind: 'plans' });
+      await holds(root, 'open');
+      expect(root.querySelector('[data-page-drawing]')).not.toBeNull();
+    });
   });
 
   it('announces a newer version after a MISSED event, once the beat passes', async () => {

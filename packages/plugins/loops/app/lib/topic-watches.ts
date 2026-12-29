@@ -45,12 +45,12 @@ export const readTopicWatches = async (client: Client, ask: string): Promise<rea
 const SINCE_LABEL = 'since';
 
 /** "checked 120 times, all quiet since 9:02 AM": the quiet summary a watch gives, from its counters alone. */
-export const quietLine = (watch: WatchRow, pacific: (instant: string) => string): string => {
+export const quietLine = (watch: WatchRow, moment: (instant: string) => string): string => {
   const { checks, wakes, quietRun, quietSince } = watch.stats;
   if (checks === 0) return 'Not checked yet.';
   const base = `Checked ${checks} ${checks === 1 ? 'time' : 'times'}, ${wakes} ${wakes === 1 ? 'wake' : 'wakes'}.`;
   if (quietRun === 0 || quietSince === undefined) return base;
-  return `${base} ${quietRun} quiet in a row ${SINCE_LABEL} ${pacific(quietSince)}.`;
+  return `${base} ${quietRun} quiet in a row ${SINCE_LABEL} ${moment(quietSince)}.`;
 };
 
 /** One check of one watch, with the task it runs on. */

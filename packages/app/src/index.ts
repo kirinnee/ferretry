@@ -549,6 +549,14 @@ export { type ChangeReads, changeReads, type DocumentVersions } from './prose/do
 export { type LiveRead, useLiveRead } from './shared/use-live-read.ts';
 export { PENDING_PROSE_ATTRIBUTE } from './prose/pending-prose.ts';
 export {
+  COMING_DRAWING_ATTRIBUTE,
+  DRAWING_PLACE_ATTRIBUTE,
+  END_LOOKS,
+  END_STAYS_MS,
+  holdsDrawing,
+  whenEndStands,
+} from './prose/still-coming.ts';
+export {
   browserHeightStorage,
   deviceHeights,
   type HeightStorage,
@@ -623,6 +631,7 @@ export {
   type ViewerClock,
   viewerHour,
   viewerizeUtcStamps,
+  viewerMoment,
   viewerTime,
   viewerZoneLabel,
   viewerZoneName,

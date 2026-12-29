@@ -3,6 +3,7 @@ import {
   viewerClock,
   viewerHour,
   viewerizeUtcStamps,
+  viewerMoment,
   viewerTime,
   viewerZoneLabel,
   viewerZoneName,
@@ -25,6 +26,14 @@ describe('a time on the viewer’s own clock, the zone named', () => {
     expect(viewerTime('2026-11-02T09:00:00Z', { timeZone: 'Asia/Tokyo', locale: 'en-US' })).toBe(
       'Nov 2, 2026, 6:00 PM GMT+9',
     );
+  });
+
+  it('draws a near day without its year, on the clock of the reader', () => {
+    expect(viewerMoment('2026-12-30T17:00:00Z', PST)).toBe('Dec 30, 9:00 AM PST');
+    expect(viewerMoment('2026-12-30T17:00:00Z', { timeZone: 'Asia/Tokyo', locale: 'en-US' })).toBe(
+      'Dec 31, 2:00 AM GMT+9',
+    );
+    expect(viewerMoment('soon', PST)).toBe('soon');
   });
 
   it('draws the time alone, and the label alone', () => {

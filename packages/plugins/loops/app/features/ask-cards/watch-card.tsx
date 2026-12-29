@@ -5,13 +5,13 @@
  * wakes it and who is woken. Approve sends the digest of the row that is SHOWN; Not needed stops the watch. When another command stands there
  * after a read, nothing can be pressed under what was read: the new one is drawn, with its buttons, only after a press asks for it.
  */
+import { viewerMoment } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useState } from 'react';
 import { type LoopsAskCard, WatchEndpoints, type WatchRow } from '../../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import { useLiveRead } from '../../hooks/use-live-read.ts';
-import { pacific } from '../../views/pacific.ts';
 import {
   everyWords,
   folderOf,
@@ -114,9 +114,7 @@ function WatchFacts({ row }: { readonly row: WatchRow }): ReactNode {
             ))}
           </ul>
         </Fact>
-        <Fact label="Until">
-          {until === undefined ? 'No end: it runs until stopped.' : `${pacific(until)} Pacific`}
-        </Fact>
+        <Fact label="Until">{until === undefined ? 'No end: it runs until stopped.' : viewerMoment(until)}</Fact>
         {messages === undefined ? null : <Fact label="Messages">{messages}</Fact>}
       </dl>
       <details className="fy-ask-card__more" data-watch-more="">
@@ -128,7 +126,7 @@ function WatchFacts({ row }: { readonly row: WatchRow }): ReactNode {
             </Fact>
           )}
           <Fact label="Time limit">Each check runs {limitWords(spec.probe.timeoutSec)}.</Fact>
-          <Fact label="Started">{pacific(row.stats.startedAt)} Pacific</Fact>
+          <Fact label="Started">{viewerMoment(row.stats.startedAt)}</Fact>
           <Fact label="Woken (name written by the ferret)">
             <VisibleText text={spec.wake} />
           </Fact>
