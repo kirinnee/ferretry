@@ -11,6 +11,7 @@ import {
   MAX_OVERVIEW_LINES,
   MAX_OVERVIEW_MORE,
   MAX_OVERVIEW_TEXT,
+  OVERVIEW_TOO_LONG,
   itemWords,
   needOf,
   paragraphs,
@@ -57,12 +58,12 @@ export type ItemType = z.infer<typeof ItemTypeSchema>;
 const SLUG = /^[a-z][a-z0-9-]{0,39}$/u;
 const FIELD_ID = /^[a-z][a-z0-9_]{0,23}$/u;
 
-const oneLine = (max: number) =>
+const oneLine = (max: number, tooLong?: string) =>
   z
     .string()
     .trim()
     .min(1)
-    .max(max)
+    .max(max, tooLong)
     .regex(/^[^\r\n]*$/u, 'one line')
     .refine(storableText, UNSTORABLE_TEXT_MESSAGE);
 
@@ -75,8 +76,8 @@ const WHERE_THEY_GO =
 
 const OverviewLineSchema = z.strictObject(
   {
-    label: oneLine(MAX_OVERVIEW_LABEL),
-    text: oneLine(MAX_OVERVIEW_TEXT),
+    label: oneLine(MAX_OVERVIEW_LABEL, OVERVIEW_TOO_LONG),
+    text: oneLine(MAX_OVERVIEW_TEXT, OVERVIEW_TOO_LONG),
     more: prose(MAX_OVERVIEW_MORE).optional(),
   },
   { error: 'a line of overview is {label, text}' },

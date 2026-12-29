@@ -15,6 +15,9 @@ export const MAX_OVERVIEW_LINES = 3;
 export const MAX_OVERVIEW_LABEL = 24;
 export const MAX_OVERVIEW_TEXT = 240;
 export const MAX_OVERVIEW_MORE = 1_000;
+/** What a line has room for on the pages of today, and the one sentence for a longer one, whichever of the two limits it met. */
+export const OVERVIEW_ROOM = { label: 16, text: 90 } as const;
+export const OVERVIEW_TOO_LONG = `a line of overview is short: its label up to ${OVERVIEW_ROOM.label} characters, its text up to ${OVERVIEW_ROOM.text}`;
 /** The line made of an item stored before is cut here. */
 const CUT_AT = 90;
 

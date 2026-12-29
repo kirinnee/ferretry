@@ -177,8 +177,11 @@ describe('an item is written by a ferret', () => {
     const line = (text: string) => ({ label: 'You wanted', text });
     for (const [overview, says] of [
       [[line(long(91))], '90'],
+      // Longer than the schema takes too: the same sentence, not a second limit that is refused again.
+      [[line(long(241))], '90'],
       [Array.from({ length: 4 }, (_, at) => ({ label: `Line ${String(at)}`, text: 'Short.' })), '3'],
       [[], '1'],
+      [[{ label: 'A label that is long', text: 'Short.' }], '16'],
       [[{ label: 'A label that is far too long', text: 'Short.' }], '16'],
     ] as const) {
       const refused = await send(strict, 'POST', '/v1/agendas', lead, {
