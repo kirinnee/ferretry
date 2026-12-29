@@ -111,6 +111,30 @@ describe('before a model is loaded', () => {
     expect(await answer).toBe('let in');
   });
 
+  test('the voice lock comes last: it never takes what hearing and speaking of the call still need, whichever asks first', async () => {
+    const all = MODEL_NEEDS.native + MODEL_NEEDS['reply-native'] + MODEL_NEEDS.speaker + HOST;
+    // A little less than all of it: the lock asks first and is refused, and the call hears and speaks.
+    const tight = world({ bytes: all - 1 });
+    expect(await tight.refusal('speaker')).toStartWith('no_memory: ');
+    expect(await tight.refusal('native')).toBe('let in');
+    expect(await tight.refusal('reply-native')).toBe('let in');
+    // Room for all of it, the lock first.
+    const wide = world({ bytes: all });
+    for (const model of ['speaker', 'native', 'reply-native'] as const) expect(await wide.refusal(model)).toBe('let in');
+    // In the middle of a call that hears and speaks already, only its own part counts.
+    const late = world({ bytes: all });
+    (await late.keeper.take('native'))();
+    late.state.pid = 7;
+    (await late.keeper.take('reply-native'))();
+    late.state.room = { bytes: MODEL_NEEDS.speaker };
+    expect(await late.refusal('speaker')).toBe('let in');
+    // A new program has loaded nothing yet.
+    const next = world({ bytes: all });
+    for (const model of ['native', 'reply-native'] as const) (await next.keeper.take(model))();
+    next.state.room = { bytes: MODEL_NEEDS.speaker + HOST };
+    expect(await next.refusal('speaker')).toStartWith('no_memory: ');
+  });
+
   test('without Terminals nothing is held back', async () => {
     expect(await world(undefined).refusal('google')).toBe('let in');
   });

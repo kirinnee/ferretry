@@ -42,6 +42,8 @@ export interface SpeakerEmbeddingParts {
   readonly native?: NativeParts;
   /** Starts the speaker thread (a channel of the voice host, so a fault in the native library ends the host and not the daemon). */
   readonly start: () => SpeakerThread;
+  /** Asked right before the model is loaded; refuses when it does not fit beside the call (`room-keeper.ts`). What it answers is called when the load is over. */
+  readonly room?: () => Promise<() => void>;
   /** The voiceprint model's pin. Absent: the real one (a suite names a tiny one). */
   readonly model?: EngineFile;
   /** Threads the extractor may use. One is enough for turn-length audio (measured: 15 ms per second of audio). */
@@ -260,6 +262,19 @@ export class SpeakerEmbedding implements SpeakerEmbedder, EngineCompanion {
     }
     const addon = target.files.find(file => file.role === NATIVE_ADDON_ROLE);
     if (addon === undefined) throw new SpeakerUnavailable(SPEAKER_SENTENCES.platform);
+    // Not remembered as a failure: the next call asks again.
+    const over = await this.parts.room?.().catch(() => {
+      throw new SpeakerUnavailable(SPEAKER_SENTENCES.room);
+    });
+    try {
+      return await this.start(generation, engineFiles.pathOf(addon));
+    } finally {
+      over?.();
+    }
+  }
+
+  private async start(generation: number, addon: string): Promise<Loaded> {
+    const { files } = this.parts;
     if (generation !== this.generation) throw new SpeakerUnavailable(SPEAKER_SENTENCES.load);
     const thread = this.parts.start();
     thread.onEnd(stopped => {
@@ -274,7 +289,7 @@ export class SpeakerEmbedding implements SpeakerEmbedder, EngineCompanion {
     try {
       const reply = await thread.call({
         kind: 'load',
-        addon: engineFiles.pathOf(addon),
+        addon,
         threads: this.parts.threads ?? 1,
         model: { path: files.pathOf(this.model), bytes: this.model.bytes, sha256: this.model.sha256 },
       });

@@ -17,9 +17,17 @@ export const MODEL_NEEDS = {
   wasm: 1.6 * GB,
   'reply-native': 0.8 * GB,
   'reply-wasm': 1 * GB,
+  speaker: 0.3 * GB,
 } as const;
 export type VoiceModel = keyof typeof MODEL_NEEDS;
 const HOST_NEEDS = 0.1 * GB;
+/**
+ * The voice lock comes LAST: a call without it still hears and speaks, one without hearing is no call. So it is let in only when what the call
+ * still has to load fits beside it, whichever asks first.
+ */
+const HEARING = MODEL_NEEDS.native;
+const SPEAKING = MODEL_NEEDS['reply-native'];
+const speaks = (model: VoiceModel): boolean => model === 'reply-native' || model === 'reply-wasm';
 
 /** How often the room is looked at while a model is loaded, and how many looks in a row must say the same: one high reading is not yet a trend. */
 const LOOK_EVERY = seconds(1);
@@ -73,6 +81,8 @@ export interface RoomKeeperParts {
 export class RoomKeeper {
   /** Loads let in and not over yet: their models are not in any reading, or only in part. */
   private readonly promised = new Set<{ readonly bytes: number }>();
+  /** What this voice host was let load. */
+  private readonly letIn = new Set<VoiceModel>();
   /** What was free when the first of {@link promised} was let in. */
   private freeAtFirst = 0;
   /** Decisions one after another: two loads asked at once must not both be given the same room. */
@@ -99,19 +109,30 @@ export class RoomKeeper {
     // A reading that fails holds nothing back and blames no engine: the fence is still there.
     const room = await this.parts.room(pid).catch(() => undefined);
     if (room === undefined) return () => undefined;
-    const needs = MODEL_NEEDS[model] + (pid === undefined && this.promised.size === 0 ? HOST_NEEDS : 0);
+    const first = pid === undefined && this.promised.size === 0;
+    if (first) this.letIn.clear();
+    const needs = MODEL_NEEDS[model] + (first ? HOST_NEEDS : 0);
+    const kept = model === 'speaker' ? this.stillToCome() : 0;
     let free = room.bytes;
     if (this.promised.size === 0) this.freeAtFirst = free;
     else free = Math.min(free, this.freeAtFirst - [...this.promised].reduce((sum, one) => sum + one.bytes, 0));
-    if (room.over !== undefined || needs > free) {
+    if (room.over !== undefined || needs + kept > free) {
       free = Math.max(0, free);
       this.parts.log.info('voice.room.refused', { model, needs, free, over: room.over });
       throw new VoiceEngineError('no_memory', room.over === 'ferrets' ? AT_THE_EDGE : doesNotFit(model, needs, free));
     }
     const promise = { bytes: needs };
     this.promised.add(promise);
+    this.letIn.add(model);
     this.look();
     return () => void this.promised.delete(promise);
+  }
+
+  /** What hearing and speaking of this call still need. */
+  private stillToCome(): number {
+    const loaded = [...this.letIn];
+    const hears = loaded.some(one => one !== 'speaker' && !speaks(one));
+    return (hears ? 0 : HEARING) + (loaded.some(speaks) ? 0 : SPEAKING);
   }
 
   /** Somebody pressed voice (never a page that opens the same call again by itself): what stopped before is forgotten, and it may try again. */

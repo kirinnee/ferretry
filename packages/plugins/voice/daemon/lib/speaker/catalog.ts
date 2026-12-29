@@ -42,4 +42,5 @@ export const SPEAKER_SENTENCES = {
   model: 'Speaker recognition could not download its model. It tries again later.',
   refused: 'The saved speaker recognition model is not the one this version expects, so it was deleted.',
   load: 'Speaker recognition could not start on this machine.',
+  room: 'There is not enough memory free for speaker recognition.',
 } as const;
