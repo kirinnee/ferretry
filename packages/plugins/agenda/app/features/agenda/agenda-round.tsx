@@ -13,7 +13,7 @@ import { aheadOf } from '../../lib/read-ahead.ts';
 import { type ItemTop, saysOf } from '../../lib/item-cards.ts';
 import { itemPageOf } from '../../lib/item-page.ts';
 import type { PageWords } from '../../lib/ask-view.ts';
-import type { FormReply } from '../../lib/form-values.ts';
+import type { FormField, FormReply } from '../../lib/form-values.ts';
 import { AskForm } from './ask-form.tsx';
 import type { AskChoice } from './ask-need.tsx';
 import { AskSection } from './ask-section.tsx';
@@ -92,7 +92,10 @@ export function AgendaRoundForm({
   onSend,
   byArrow,
   onReply,
+  pick,
 }: {
+  /** More than three answers to pick one of (`lib/pick-form.ts`): drawn as a form of one question. */
+  readonly pick?: FormField | undefined;
   readonly round: AgendaRound;
   /** What the page keeps its words beside (the device's store). */
   readonly owner: object;
@@ -108,14 +111,15 @@ export function AgendaRoundForm({
   readonly onReply?: ((reply: FormReply | undefined) => void) | undefined;
 }) {
   const { action } = round;
-  if (action.type !== 'form') return null;
+  const fields = pick === undefined ? (action.type === 'form' ? action.fields : undefined) : [pick];
+  if (fields === undefined) return null;
   // One slot a ROUND (its place in the thread), never one an ask: a raiser that adds a next round of the same shape must find a blank form,
   // while a rewrite of the SAME round keeps its slot (and `restoreDraft` keeps the answers of the fields that did not change).
   const slot = `${daemon}/${round.id}/form/${round.agenda.rounds.length}`;
   return (
     <AskForm
       disabled={disabled}
-      fields={action.fields}
+      fields={fields}
       key={slot}
       keptKey={slot}
       onSend={onSend}
