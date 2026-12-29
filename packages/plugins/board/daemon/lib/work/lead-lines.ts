@@ -47,6 +47,12 @@ export interface LeadLinesPorts {
 const QUEUE = 'held-lines';
 const wordsOf = (error: unknown): string => String(error instanceof Error ? error.message : error);
 
+/** A line over the limit could not be kept at all. What the owner wrote with the answer comes last in it and stands whole on the task, so its end is cut, and the ferret told so. */
+const fitting = (line: string, task: TaskId): string => {
+  const cut = `\n(cut here: all their words stand on the task: fy task show ${task})`;
+  return line.length <= MAX_HELD_LINE ? line : `${line.slice(0, MAX_HELD_LINE - cut.length)}${cut}`;
+};
+
 /** "Not now" is known by its send id, as a line about a design is: the file has no word of its own for it. */
 const NOT_NOW = /^(?:spec|design)-park-/u;
 const verbOf = (held: HeldLine): LineFacts['verb'] => (NOT_NOW.test(held.sendId) ? 'park' : held.verb);
@@ -90,8 +96,7 @@ export class LeadLines {
           task: id,
           version,
           verb: verb === 'approve' ? verb : 'change',
-          // What the owner wrote with it comes last and stands whole on the task; a line over the limit could not be kept at all.
-          line: (said.onceFree ?? said.line).slice(0, MAX_HELD_LINE),
+          line: fitting(said.onceFree ?? said.line, id),
           sendId,
         };
         const kept = await this.ports.held.keep(id, held);

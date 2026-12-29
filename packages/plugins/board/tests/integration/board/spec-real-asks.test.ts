@@ -1129,6 +1129,8 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     expect(told).toHaveLength(1);
     expect(told[0]?.text).toStartWith('The owner approved the spec of &F319 (version 1): go on with it.');
     expect(told[0]?.text).toContain('\n> Keep the lid small.\n> a\n');
+    expect(told[0]?.text).toEndWith('\n(cut here: all their words stand on the task: fy task show F319)');
+    expect(told[0]?.text.length).toBe(4_000);
     expect(await lineItems(set, task)).toEqual([]);
   });
 
