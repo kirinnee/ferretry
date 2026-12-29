@@ -59,6 +59,31 @@ describe.skipIf(!linux)('the process table on the real /proc', () => {
     expect(line).toContain('30');
   });
 
+  test('a login session has programs nobody may read, and they are listed as this user’s; a program that hides says so', async () => {
+    const child = sleeper('FY_TABLE_TEST_D');
+    const found = await settled(
+      async () => await table().list(),
+      answer => answer?.some(one => one.pid === child.pid && one.words[0]?.includes('sleep') === true) === true,
+    );
+    expect(found?.find(one => one.pid === child.pid)?.openForSeconds).toBeLessThan(30);
+    // systemd --user and its (sd-pam): there on a real login session, and in no bare container.
+    const closed = found?.filter(one => /systemd$|^\(sd-pam\)$/u.test(one.words[0] ?? '')) ?? [];
+    for (const { pid } of closed) expect(await table().folderIn(pid, 'CODEX_HOME')).toMatch(/hidden|none/u);
+    expect(await table().folderIn(child.pid, 'FY_TABLE_TEST_D')).toBe('hidden');
+    expect(await table().folderIn(child.pid, 'FY_TABLE_TEST_E')).toBe('none');
+  });
+
+  test('a program started with no variables at all works in no folder a variable names, and that is said at once', async () => {
+    const child = Bun.spawn(['sleep', '30'], { env: {}, stdout: 'ignore', stderr: 'ignore' });
+    children.push(child);
+    await settled(
+      async () => await table().commandLine(child.pid),
+      answer => answer?.includes('sleep') === true,
+    );
+    expect(await table().folderIn(child.pid, 'CODEX_HOME')).toBe('none');
+    expect(await table().withEnvironment(['CODEX_HOME=/nowhere'])).not.toContain(child.pid);
+  });
+
   test('a pid that is not there has no command line', async () => {
     expect(await table().commandLine(2 ** 22 + 12345)).toBeUndefined();
   });

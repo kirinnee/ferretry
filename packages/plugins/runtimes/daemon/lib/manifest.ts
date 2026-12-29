@@ -161,6 +161,18 @@ const accountShape = {
    * before this field existed still parses.
    */
   launchEnv: z.record(NonEmptyString, z.string()).optional(),
+  /**
+   * Where the login sends its key by itself, and the names of the profile that do not count beside it. Published so that a republish
+   * notices a home written before this rule, or before its login got an address: nothing else in the manifest would differ.
+   */
+  beside: z
+    .strictObject({
+      place: z.enum(['signed-in', 'own-address', 'open', 'nobody', 'unclear']),
+      /** The address a signed-in login names itself. */
+      address: NonEmptyString.optional(),
+      leftOut: z.array(NonEmptyString).readonly(),
+    })
+    .optional(),
 };
 
 /**

@@ -6,6 +6,7 @@ import type {
   LayeredProfileCatalog,
   MachineView,
   RuntimeCatalog,
+  RuntimeSettled,
   SetupScan,
 } from '../../../contract/index.ts';
 
@@ -24,6 +25,8 @@ export interface IRuntimesGateway {
   components(): Promise<ComponentCatalog>;
   profiles(): Promise<LayeredProfileCatalog>;
   runtimes(): Promise<RuntimeCatalog>;
+  /** Settles a runtime's home for the launch file with this number. */
+  settle(name: string, pid: number): Promise<RuntimeSettled>;
   stage(change: AccountChange): Promise<AccountChangeView>;
   apply(changeId: string): Promise<AccountChangeOutcome>;
   scan(): Promise<SetupScan>;

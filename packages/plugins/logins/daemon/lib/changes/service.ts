@@ -332,6 +332,7 @@ export class LoginChangeService {
     // A removal is refused while a runtime uses the login, so it has none to name; an add has none yet.
     const named =
       change.kind === 'login.label' ||
+      change.kind === 'login.address' ||
       change.kind === 'login.disable' ||
       change.kind === 'login.enable' ||
       change.kind === 'login.env' ||
@@ -546,6 +547,7 @@ function changeKind(change: Exclude<LoginChange, { kind: 'login.signout' }>) {
     case 'login.disable':
       return 'disabled' as const;
     case 'login.label':
+    case 'login.address':
     case 'login.env':
     case 'login.half':
     case 'login.auto-move':

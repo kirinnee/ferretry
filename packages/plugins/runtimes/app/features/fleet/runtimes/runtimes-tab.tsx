@@ -59,6 +59,7 @@ import {
 import '../../../components/runtime-words.css';
 import { LoginFileNotices } from './login-file-notices.tsx';
 import { RepliesSection } from './replies-section.tsx';
+import { BesideLine } from './beside-line.tsx';
 import { SkippedLine } from './skipped-line.tsx';
 import { harnessName } from '../../../../contract/harness-words.ts';
 import { keyRefused, planWarning } from '@ferretry/plugin-logins/contract';
@@ -266,6 +267,7 @@ function RuntimePage({
       />
 
       <SkippedLine name={runtime.name} items={skippedItems(runtime)} />
+      <BesideLine runtime={runtime} />
 
       {installed ? null : (
         <div data-runtime-note="missing">

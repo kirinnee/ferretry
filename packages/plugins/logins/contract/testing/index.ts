@@ -29,6 +29,7 @@ import {
   ProviderPresetCatalogSchema,
   type RenewNowAnswer,
   RenewNowAnswerSchema,
+  type StoreKind,
 } from '../index.ts';
 import type { ProviderPlan } from '../provider-plan.ts';
 import realProviderPresets from './provider-presets.json';
@@ -75,6 +76,8 @@ export interface FakeLogins extends LoginsApi {
   setTemplates(templates: readonly EnvironmentLoginTemplate[]): void;
   /** What `launchStores` answers (default none): a login's store variable, never a value. */
   setLaunchStores(stores: readonly LoginLaunchStore[]): void;
+  /** What `signInKinds` answers for a login (default: `account` for every one that is signed in). */
+  setSignInKinds(kinds: Readonly<Record<string, StoreKind>>): void;
   /** What `modelPrices` answers (default none): the catalogs' list prices, public data. */
   setModelPrices(catalogs: readonly ModelPriceCatalog[]): void;
   /** What `modelSources` answers (default none): the catalogs and preset slice Runtimes derives models from. */
@@ -158,6 +161,7 @@ export function fakeLogins(initial: readonly LoginView[] = []): FakeLogins {
   let logins = [...initial];
   let templates: readonly EnvironmentLoginTemplate[] = [];
   let launchStores: readonly LoginLaunchStore[] = [];
+  let signInKinds: Readonly<Record<string, StoreKind>> = {};
   let prices: readonly ModelPriceCatalog[] = [];
   let sources: ModelCatalogSourcesView = ModelCatalogSourcesSchema.parse({ catalogs: {}, presets: [] });
   let spendAnswer: AuthorizedOutcome = { kind: 'refused' };
@@ -188,6 +192,16 @@ export function fakeLogins(initial: readonly LoginView[] = []): FakeLogins {
     },
     environmentTemplates: async () => templates,
     launchStores: async () => launchStores,
+    signInKinds: async () => ({
+      ...Object.fromEntries(
+        logins.flatMap(login => (login.store === 'environment' ? [] : [[login.id, 'account'] as const])),
+      ),
+      ...signInKinds,
+    }),
+    signInAddresses: async () =>
+      Object.fromEntries(
+        logins.flatMap(login => (login.goesTo?.address === undefined ? [] : [[login.id, login.goesTo.address]])),
+      ),
     presets: async () => ProviderPresetCatalogSchema.parse({ presets: [] }),
     models: async () =>
       ModelCatalogsViewSchema.parse({ published: { origin: 'https://example.invalid', enabled: false }, catalogs: [] }),
@@ -216,6 +230,9 @@ export function fakeLogins(initial: readonly LoginView[] = []): FakeLogins {
     },
     setTemplates: next => {
       templates = [...next];
+    },
+    setSignInKinds: next => {
+      signInKinds = { ...next };
     },
     setLaunchStores: next => {
       launchStores = [...next];

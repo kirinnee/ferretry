@@ -11,6 +11,22 @@ export interface OwnFolder {
   readonly path: FencedPath;
 }
 
+/** One live program of this user: its number, and how long ago it began where the host can say. */
+export interface OpenProgram {
+  readonly pid: number;
+  readonly openForSeconds?: number;
+}
+
+/** What {@link ProcessesPort.programsOn} found. */
+export interface ProgramsOn {
+  /** The program itself, working in this folder. What it started and left behind is not counted. */
+  readonly running: readonly OpenProgram[];
+  /** The launch file on its way to the program. */
+  readonly starting: readonly OpenProgram[];
+  /** The program, and nobody can read which folder it works in. */
+  readonly hidden: readonly OpenProgram[];
+}
+
 /** What a process signal came to: sent, the process was already gone, or the kernel would not send it. */
 export type ProcessSignalOutcome = 'signalled' | 'gone' | 'refused';
 
@@ -42,6 +58,17 @@ export interface ProcessesPort {
    * the manifest does not list, or a folder that is not this plugin's own.
    */
   usersOf(variable: string, value: OwnFolder): Promise<readonly number[] | undefined>;
+  /**
+   * The live programs of this user called one of `named` (`claude`: by the names in their command line, an interpreter's first arguments
+   * too) whose `variable` leads to this folder, compared by real path; and those that run the launch file `launcher` (`bin/<name>` of the
+   * same root). `undefined` when the host cannot list programs. The variable is one the manifest lists, as for {@link usersOf}, and no
+   * command line, name or value is returned. A program in another view of the system (a container with the folder mounted) is not seen.
+   */
+  programsOn(
+    variable: string,
+    value: OwnFolder,
+    ask: { readonly named: readonly string[]; readonly launcher: OwnFolder },
+  ): Promise<ProgramsOn | undefined>;
   /**
    * SIGTERM one process, only if it {@link runsFrom} `under` at the moment of the signal. `refused` for a pid the
    * kernel never signals or one that no longer runs from there (a reused pid); `gone` when it had already exited.

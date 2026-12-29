@@ -319,6 +319,14 @@ describe('materialiseFleet', () => {
       layers: [{ from: 'inline', settings: { statusLine: { type: 'command', command: "'fy' statusline" } } }],
       mode: 0o600,
       preserveExisting: true,
+      onePair: {
+        harness: 'claude',
+        home: HOME_A,
+        wrapper: '/fy/fleet/bin/claude-default',
+        place: 'signed-in',
+        flags: [],
+      },
+      record: `${HOME_A}/${RUNTIME_STATE_DIRECTORY}/${MATERIALISED_RECORD_FILE}`,
     });
     should(inHome[9]).eql({
       kind: 'settings',
@@ -688,6 +696,7 @@ describe('materialiseFleet', () => {
         available: true,
         unavailableReason: null,
         secretEnv: { GITHUB_TOKEN: '${secret:GH_TOKEN}' },
+        beside: { place: 'signed-in', leftOut: [] },
       },
     ]);
     should(result.manifestPath).equal('/fy/fleet/manifest.json');

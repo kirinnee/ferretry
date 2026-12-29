@@ -98,6 +98,7 @@ describe('commands parity: runtimes', () => {
         'runtime rm',
         'runtime scan',
         'runtime set',
+        'runtime settle',
         'runtime show',
       ].sort(),
     );
