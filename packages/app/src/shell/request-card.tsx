@@ -51,7 +51,7 @@ export function useLiveAfter(key: string | undefined, afterMs: number): boolean 
 }
 
 /** What a card is about, as one word: another request, or another version of it, is another thing to press. */
-export const requestVersion = (card: RequestCard): string => `${card.key}@${card.version ?? ''}`;
+const requestVersion = (card: RequestCard): string => `${card.key}@${card.version ?? ''}`;
 
 // ─── the row of answers ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -83,7 +83,7 @@ export function RequestButtons({ children }: { readonly children: ReactNode }) {
 
 const PRESSED = 'button, a, summary, [role="button"], input, select, textarea';
 const TOO_SOON_MS = 4_000;
-export const TOO_SOON_WORDS = 'It had just moved or changed, so nothing was sent. Press again.';
+const TOO_SOON_WORDS = 'It had just moved or changed, so nothing was sent. Press again.';
 
 /** The card's own drawing with the guards around it. The window hands in `live` and `stillMs` (its own count); elsewhere they are counted here. */
 export function RequestBody({
@@ -123,6 +123,9 @@ export function RequestBody({
     const timer = setTimeout(() => setSoon(0), TOO_SOON_MS);
     return () => clearTimeout(timer);
   }, [soon]);
+  /** Nothing can be pressed on it (it has just come, or the machine lists it no more): also no press by a program or a key that passes `inert`. The window keeps its own count. */
+  const alive = useRef(live);
+  alive.current = live;
   const counts = useRef(onPress);
   counts.current = onPress;
   // A press in the row of answers comes by here too, wherever that row is drawn: it is the card's own child.
@@ -133,7 +136,13 @@ export function RequestBody({
       const mine =
         button !== null && (body.current?.contains(button) === true || row.current?.contains(button) === true);
       if (!mine) return;
-      if (stood.may(button)) {
+      const may = stood.may(button);
+      if (!alive.current && surface !== 'window') {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (may) {
         setSoon(0);
         stood.pressed();
         counts.current?.();
@@ -143,7 +152,7 @@ export function RequestBody({
       event.stopPropagation();
       setSoon(last => last + 1);
     },
-    [stood],
+    [stood, surface],
   );
   const place = useMemo<Row>(() => ({ at: buttonsAt, live, box: row }), [buttonsAt, live]);
   return (

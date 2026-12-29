@@ -218,6 +218,7 @@ const open = async (
       pluginOff: () => false,
       waiting: () => false,
       connection: () => ({ kind: 'connected' }),
+      lockedDaemons: () => NONE_LOCKED,
       reach: () => ({}),
       place: () => null,
       half: () => ({ kind: 'ready', panels: { 'item-work': Panel } }),
@@ -266,6 +267,10 @@ const open = async (
     },
     refuseWith: (error: Error | undefined) => {
       refuse = error;
+    },
+    /** The same, and nobody told this page. */
+    quietly: (acts: readonly unknown[], over: object = {}) => {
+      world.daemon.agendas.A9 = { ...item(acts), ...over };
     },
     /** The machine says the acts stand otherwise now. */
     becomes: async (acts: readonly unknown[], over: object = {}) => {
@@ -509,6 +514,13 @@ it('an item without an act is drawn as it was', async () => {
   expect(page.find('[data-answer="got-it"]')).not.toBeNull();
 });
 
+const NONE_LOCKED: readonly string[] = [];
+/** The page is closed, and the next one opens as anew. */
+const leave = async (): Promise<void> => {
+  await mounted?.unmount();
+  mounted = null;
+};
+
 describe('a Request on an item', () => {
   let answered: string[] = [];
   /** A test holds the answer back: what a merge does for seconds. */
@@ -585,6 +597,8 @@ describe('a Request on an item', () => {
     return {
       ...page,
       list,
+      /** The record says so, and nobody told this page. */
+      silently: (now: readonly { readonly id: string }[]) => page.quietly([], requestItem(now)),
       /** The machine's record says so now. */
       stands: async (now: readonly { readonly id: string }[], over: object = {}) =>
         await page.becomes([], { ...requestItem(now), ...over }),
@@ -599,8 +613,7 @@ describe('a Request on an item', () => {
     expect(page.pressed.map(each => [each.id, (each.body as { reply: object }).reply])).toEqual([
       ['A9', { type: 'got-it' }],
     ]);
-    await mounted?.unmount();
-    mounted = null;
+    await leave();
     const other = await show([waits('A12')]);
     await other.stands([over('A12', 'late')]);
     expect(other.pressed).toEqual([]);
@@ -613,8 +626,7 @@ describe('a Request on an item', () => {
     await page.stands([over('A12')], { etag: 'A9.v2' });
     expect(page.pressed).toEqual([]);
     expect(page.find('[data-answer]')?.textContent).toContain('Got it');
-    await mounted?.unmount();
-    mounted = null;
+    await leave();
     // The same with an answer that takes its time: the words at the PRESS count, not the ones that stand there when it is done.
     slow = [];
     const merge = await show([waits('A12')]);
@@ -624,8 +636,7 @@ describe('a Request on an item', () => {
     await merge.stands([over('A12')], { etag: 'A9.v2' });
     expect(merge.pressed).toEqual([]);
     slow = undefined;
-    await mounted?.unmount();
-    mounted = null;
+    await leave();
     const two = await show([waits('A12'), waits('A13')]);
     await two.tab('To do');
     await click(two.root, '[data-request-line="A12"] button');
@@ -656,6 +667,14 @@ describe('a Request on an item', () => {
     expect(page.find('[data-dock-request] button')?.textContent).toBe('See the request');
   });
 
+  it('answered elsewhere while nobody told this page: the Request left the list, so the item reads itself again and says how it ended', async () => {
+    const page = await show([waits('A12')]);
+    page.silently([over('A12', 'no')]);
+    await page.list([]);
+    await settle();
+    expect(page.find('[data-item-request="A12"]')?.textContent).toBe('Not allowed · you · 3:14 PM');
+  });
+
   it('over: one line from the record in place of the card, and no button', async () => {
     const page = await show([over('A12')]);
     expect(page.find('[data-item-request="A12"]')?.textContent).toBe('Allowed · you · 3:14 PM');
@@ -667,6 +686,7 @@ describe('a Request on an item', () => {
     const page = await show([waits('A12'), over('A13', 'no')]);
     expect(page.find('[data-dock-request]')).toBeNull();
     expect(page.find('[data-allow]')).toBeNull();
+    expect(page.find('[data-item-tab="a12"]')?.textContent).toBe('Push A12');
     await page.tab('To do 1');
     expect(page.find('[data-request-line="A12"]')?.textContent).toContain('Read and answer');
     expect(page.find('[data-request-line="A13"]')?.textContent).toContain('Not allowed');
@@ -681,8 +701,7 @@ describe('a Request on an item', () => {
       const page = await show([waits('A12')], more.hung, 'action' in more ? { action: more.action } : {});
       expect(page.find('[data-dock-request]')).toBeNull();
       expect(page.find('[data-item-tab="a12"]')).not.toBeNull();
-      await mounted?.unmount();
-      mounted = null;
+      await leave();
     }
   });
 });

@@ -44,7 +44,7 @@ const request = async (ferret = WREN, raiseKey?: string): Promise<AskId> => {
   )) as AskId;
 };
 const answer = async (id: AskId, choice: string) =>
-  await rig.service().answer('host', id, { effect: 'choose', choice, version: 1 } as never, {
+  await rig.service().answer('asks', id, { effect: 'choose', choice, version: 1 } as never, {
     requestId: crypto.randomUUID(),
     by: 'device:phone',
   });

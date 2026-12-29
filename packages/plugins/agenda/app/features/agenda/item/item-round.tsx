@@ -19,7 +19,7 @@ import { Button, PanelSlot, useLiveRead } from '../../../shell.ts';
 import type { ActsOnPage } from '../../../hooks/use-item-acts.ts';
 import { actTabName, itemActTab, type ItemAct, tabName } from '../../../lib/item-acts.ts';
 import { AskedElsewhere } from './asked-elsewhere.tsx';
-import type { ItemRequests } from '../../../lib/item-requests.ts';
+import { type ItemRequests, requestTabName } from '../../../lib/item-requests.ts';
 import { RequestOnItem, RequestsTodo, useRequestNames } from './item-requests.tsx';
 import { ActFoot, ActNote, ActSeen, ActTextEnd, ActsTodo, actsLeft } from './item-acts.tsx';
 import { ItemAsk, type ItemAskProps, ItemParts, type ItemPartsProps, TODO_TAB } from './item-parts.tsx';
@@ -228,7 +228,9 @@ function Parts({
               );
             }
       }
-      requestName={request => tabName(nameOf(request, inTabs.findIndex(each => each.id === request) + 1))}
+      requestName={request =>
+        tabName(requestTabName(nameOf(request, inTabs.findIndex(each => each.id === request) + 1)))
+      }
       renderAct={(tab, seen) => {
         const act = acts?.each.find(each => each.kind === tab.work && each.thing === tab.task);
         if (act === undefined || acts === undefined) return null;

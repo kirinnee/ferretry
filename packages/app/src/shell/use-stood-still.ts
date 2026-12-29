@@ -18,7 +18,7 @@ interface Stood {
   /** Its CENTRE: a look that draws a pressed button a little smaller moves its edges, never its middle. */
   readonly x: number;
   readonly y: number;
-  /** What it says: "No" that becomes "Merge" in the same place is another button. */
+  /** What it says, and whether it was off: "No" that becomes "Merge" in the same place is another button, and so is a "Merge" that comes free under the finger. */
   readonly words: string;
   readonly since: number;
 }
@@ -68,7 +68,7 @@ export function useStoodStill(
       const { left, top, width, height } = button.getBoundingClientRect();
       const x = left + width / 2;
       const y = top + height / 2;
-      const words = button.textContent ?? '';
+      const words = `${button.matches(':disabled, [aria-disabled="true"]') ? 'off ' : ''}${button.textContent ?? ''}`;
       const was = stood.current.get(button);
       // No size: nothing is laid out (a test), so nothing can lie over it.
       if (width > 0 && height > 0 && !onTop(button, x, y)) continue;
