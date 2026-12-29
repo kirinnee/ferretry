@@ -88,7 +88,14 @@ async function open(
     />,
   );
   await settle();
-  return transport;
+  return Object.assign(transport, {
+    /** The computer is silent past the grace, as the page sees it. */
+    silent: async () => {
+      Object.assign(runtime, { quiet: () => ({ since: 0, long: true }) });
+      await interact(() => daemons.select('d1'));
+      await settle();
+    },
+  });
 }
 
 const bar = (): HTMLElement | null => document.querySelector<HTMLElement>('[data-behind-bar]');
@@ -120,6 +127,22 @@ describe('one part of a computer is closed', () => {
     // What the press does now stands there by itself.
     expect(more.hidden).toBe(false);
     expect(more.textContent).toMatch(/Starting|Downloading|An update is running/u);
+  });
+
+  test('while it updates the line stands alone; a computer that is silent for no such reason has its bar with the ways on', async () => {
+    const dead = (): Element | null => document.querySelector('[data-dead-bar]');
+    const updated = await open({ accounts: { contract: 'older' } });
+    const press = [...must(bar(), 'the line').querySelectorAll('button')].find(b => b.textContent === 'Update now');
+    await interact(() => must(press, 'the button').click());
+    await settle();
+    await updated.silent();
+    expect(bar()).not.toBeNull();
+    expect(dead()).toBeNull();
+    await view?.unmount();
+    const plain = await open({ accounts: { contract: 'older' } });
+    expect(dead()).toBeNull();
+    await plain.silent();
+    expect(dead()).not.toBeNull();
   });
 
   test('a computer without the press: the button shows the command', async () => {

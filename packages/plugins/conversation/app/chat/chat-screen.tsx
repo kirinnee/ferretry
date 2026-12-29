@@ -25,10 +25,11 @@ import {
   useChatScrollSlot,
   useDaemonControls,
   useDeviceSync,
+  useLockedDaemons,
   useNothingHere,
   useOptionalRouter,
 } from '@ferretry/app';
-import { cn, StaleMark, useLayoutMode } from '@ferretry/app/ui';
+import { Button, cn, StaleMark, useLayoutMode } from '@ferretry/app/ui';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -71,7 +72,7 @@ import { useFreshFerret } from './use-fresh-ferret.ts';
 import { ConversationBodyContext } from './conversation-rest.tsx';
 import type { TranscriptHistoryControl } from './transcript-history-row.tsx';
 
-type ChatState = 'opening' | 'connected' | 'failed';
+type ChatState = 'opening' | 'locked' | 'connected' | 'failed';
 
 /**
  * Said by the two live regions that outlive every loading, error and content swap — so a reader hears the chat
@@ -79,6 +80,7 @@ type ChatState = 'opening' | 'connected' | 'failed';
  */
 const CHAT_STATE_MESSAGE: Readonly<Record<ChatState, string>> = {
   opening: 'Opening this ferret’s conversation…',
+  locked: 'This machine is locked. Unlock it to open this ferret’s conversation.',
   connected: 'This ferret’s conversation is open.',
   failed: 'This ferret’s conversation could not be opened.',
 };
@@ -134,7 +136,8 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   const readingPosition = useChatScrollSlot(daemonFerretKey(scope));
   const [view, setView] = useState<ChatSession | null>(null);
   const ferretStatus = view?.state.status;
-  const log = useConversationLog(useDeviceSync(daemonId), client, ferretId, ferretStatus);
+  const deviceSync = useDeviceSync(daemonId);
+  const log = useConversationLog(deviceSync, client, ferretId, ferretStatus);
   useEffect(() => {
     if (ferretStatus !== 'stopped' && ferretStatus !== 'completed') return;
     if (log.missing) void log.control.replaceKept();
@@ -384,7 +387,9 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     log.status === 'gone' &&
     log.rows.length === 0 &&
     (ferretStatus === 'starting' || ferretStatus === 'running');
-  const chatState: ChatState = view !== null ? 'connected' : error !== null ? 'failed' : 'opening';
+  // Its reads wait for the unlock and never fail, so nothing else would say why nothing comes.
+  const locked = useLockedDaemons().includes(daemonId) && view === null;
+  const chatState: ChatState = view !== null ? 'connected' : locked ? 'locked' : error !== null ? 'failed' : 'opening';
   const logError =
     log.error ??
     (!log.available
@@ -420,6 +425,16 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
         <p className="sr-only" data-session-error="" role="alert">
           {issue ?? ''}
         </p>
+        {locked ? (
+          <p className="fy-shell-line fy-shell-line--info" data-session-locked="">
+            {CHAT_STATE_MESSAGE.locked}{' '}
+            {deviceSync === undefined ? null : (
+              <Button onClick={() => void deviceSync.unlock()} size="sm" type="button">
+                Unlock
+              </Button>
+            )}
+          </p>
+        ) : null}
         {log.heldAt === undefined ? null : (
           <StaleMark
             className="px-3 py-1"
@@ -463,7 +478,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
               />
             </ChatTurnContext.Provider>
           </QueueActionsContext.Provider>
-        ) : (
+        ) : locked ? null : (
           <p className="fy-shell-line fy-shell-line--info" data-session-opening="">
             Opening…
           </p>
