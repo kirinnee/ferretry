@@ -81,36 +81,15 @@ const isKindFile = (text: string): boolean =>
   /\bRequestCard\b/u.test(text) && /\brender:\s*(?:\([^)]*\)|\w+)\s*=>/u.test(text);
 
 /**
- * The kinds, read ONCE for every row: one `git grep` names the files that hold both words (no folder is walked, no node_modules is entered),
- * and each of those is read whole. The host draws the cards and is not a kind.
+ * The kinds, read ONCE for every row. A unit test may start no process (`git` is refused), so the files come from one scan of the `app/` folder of each
+ * core piece and plugin ONLY: the pattern fixes the level, so no `node_modules` and no other folder of a package is entered. Each file found is read whole.
+ * The host draws the cards and is not a kind.
  */
 const HOST = new Set(['packages/app/src/shell/request-card.tsx', 'packages/app/src/shell/request-kinds.ts']);
-const listKindFiles = (): readonly string[] => {
-  const run = Bun.spawnSync(
-    [
-      'git',
-      'grep',
-      '-l',
-      '--all-match',
-      '-e',
-      'RequestCard',
-      '-e',
-      'render:',
-      '--',
-      ':(glob)packages/**/*.ts',
-      ':(glob)packages/**/*.tsx',
-      ':(exclude,glob)**/tests/**',
-      ':(exclude,glob)**/testing/**',
-      ':(exclude)*.d.ts',
-    ],
-    { cwd: ROOT },
+const listKindFiles = (): readonly string[] =>
+  [...new Bun.Glob('packages/{core,plugins}/*/app/**/*.{ts,tsx}').scanSync({ cwd: ROOT, onlyFiles: true })].filter(
+    path => !HOST.has(path) && !path.endsWith('.d.ts') && !/(?:^|\/)(?:tests|testing|__tests__)\//u.test(path),
   );
-  if (run.exitCode !== 0) throw new Error(`git grep found no kind file: ${run.stderr.toString()}`);
-  return run.stdout
-    .toString()
-    .split('\n')
-    .filter(path => path !== '' && !HOST.has(path));
-};
 
 let kinds: readonly KindSource[] | undefined;
 const discover = (): readonly KindSource[] => {
