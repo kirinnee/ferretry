@@ -7265,7 +7265,8 @@ int	0.0	packages/plugins/browsers/tests/integration/worker/control/orphan-inspec
 int	0.0	packages/plugins/browsers/tests/integration/worker/control/profile-store-orphan.test.ts
 int	0.6	packages/plugins/browsers/tests/integration/worker/control/profile-store-reclaim.test.ts
 int	0.0	packages/plugins/browsers/tests/integration/worker/control/profile-store.test.ts
-int	23.4	packages/plugins/browsers/tests/integration/worker/device-scale-chrome.test.ts
+int	13.0	packages/plugins/browsers/tests/integration/worker/device-scale-chrome.test.ts
+int	15.5	packages/plugins/browsers/tests/integration/worker/device-scale-guarded-chrome.test.ts
 int	4.9	packages/plugins/browsers/tests/integration/worker/ended-ferret-chrome.test.ts
 int	0.0	packages/plugins/browsers/tests/integration/worker/favicon-draw.test.ts
 int	0.1	packages/plugins/browsers/tests/integration/worker/favicon-seen.test.ts
