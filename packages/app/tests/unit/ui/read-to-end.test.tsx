@@ -209,6 +209,67 @@ describe('a text that is allowed only after its end was in sight', () => {
       await close();
     });
 
+    /** Gives the words of the text a row on the screen, the text itself a room of a hundred pixels. */
+    const drawn = (box: HTMLElement) => {
+      const line = { top: 100 };
+      const had = Range.prototype.getClientRects;
+      const sized = document.createElement('p');
+      sized.textContent = 'one';
+      const low = document.createElement('p');
+      low.textContent = 'two';
+      box.prepend(sized, low);
+      for (const part of [sized, low]) part.getBoundingClientRect = () => new DOMRect(0, line.top, 300, 20);
+      Range.prototype.getClientRects = function (this: Range) {
+        const own = this.startContainer.parentElement;
+        const top = own === sized ? line.top : own === low ? line.top + 60 : undefined;
+        return (top === undefined ? [] : [new DOMRect(8, top, 200, 16)]) as unknown as DOMRectList;
+      };
+      return {
+        line,
+        done: (): void => {
+          Range.prototype.getClientRects = had;
+        },
+      };
+    };
+
+    it('with its first line above the edge it never comes free by itself; up and down again it does', async () => {
+      const { heard, waiting, box, stands, close } = await open();
+      const { line, done } = drawn(box);
+      line.top = -30;
+      await stands(60);
+      await waits(STAYS * 4);
+      expect([heard.includes(true), waiting.at(-1)]).toEqual([false, false]);
+      // The first line in sight, the last one not: a head over the text can take the room for both at once.
+      line.top = window.innerHeight - 40;
+      await stands(window.innerHeight + 40);
+      await waits(STAYS);
+      expect(heard).not.toContain(true);
+      line.top = -30;
+      await stands(60);
+      await waits(STAYS * 2);
+      expect(heard.at(-1)).toBe(true);
+      done();
+      await close();
+    });
+
+    it('a first line that only passes by is not seen, and content that grew asks for its first line anew', async () => {
+      const { heard, box, stands, close } = await open();
+      const { line, done } = drawn(box);
+      await stands(200);
+      line.top = -30;
+      await stands(60);
+      await waits(STAYS * 2);
+      expect(heard).not.toContain(true);
+      line.top = 100;
+      await waits(STAYS / 5 + 1);
+      line.top = -30;
+      measure(box, { client: 400, scroll: 400, top: 0 });
+      await waits(STAYS * 2);
+      expect(heard).not.toContain(true);
+      done();
+      await close();
+    });
+
     it('content that grows after it was read has to stay in sight anew', async () => {
       const { heard, box, stands, close } = await open();
       await stands(100);
