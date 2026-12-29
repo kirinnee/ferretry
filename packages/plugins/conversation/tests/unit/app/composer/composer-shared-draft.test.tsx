@@ -123,6 +123,9 @@ describe('the composer, sharing its draft', () => {
     expect(((hint[0]?.props.children ?? []) as unknown[]).filter(child => typeof child === 'string')).toEqual([
       'also typing on Kirin’s iPhone',
     ]);
+    // Where it stands: in the empty middle of the status row when the box has one (it takes no height and covers nothing), in its own row only when it has none.
+    const hasStatus = byData(view, 'data-composer-status').length > 0;
+    expect(String(hint[0]?.props.className).includes('fy-composer-presence--inline')).toBe(hasStatus);
     run(() => view.unmount());
   });
 
