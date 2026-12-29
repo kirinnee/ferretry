@@ -98,7 +98,7 @@ describe('+ opens in every "Open suggestions with" mode', () => {
       expect(detectComposerTrigger(text, caretAt(text))).toBeNull();
   });
 
-  it('is taught beside the ladder', () => {
-    expect(COMPOSER_DIRECT_ONLY_MARKS).toEqual([{ trigger: '+', label: 'Projects' }]);
+  it('is a rung of the ladder now (@@@@@@), so the marks taught beside it are the ones without a rung', () => {
+    expect(COMPOSER_DIRECT_ONLY_MARKS).toEqual([{ trigger: '~', label: 'Loops' }]);
   });
 });
