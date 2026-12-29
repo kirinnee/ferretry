@@ -24,7 +24,6 @@ export const REFERENCE_CATALOG_PREFIXES = [
   '$',
   '%terminal',
   '%browser',
-  '%phone',
   '+',
   TOPIC_REFERENCE_SIGIL,
   LOOP_REFERENCE_SIGIL,

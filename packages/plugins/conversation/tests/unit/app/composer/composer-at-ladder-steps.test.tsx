@@ -5,12 +5,16 @@
  * Every row here is either the ladder reading the ONE table (`REFERENCE_KINDS`: `step`, `many`) or a menu that must equal the one of the
  * direct sign for the same family — a second reading would be a second definition.
  */
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { NavIcon, REFERENCE_KINDS, type ReferenceKindName, writeMdComposePref } from '@ferretry/app';
 import { ensureDom, render, run, runAsync, settleUntil } from '@ferretry/app/testing';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import { readFileSync } from 'node:fs';
-import type { ReferenceCatalogEntry, ReferenceCatalogPrefix } from '../../../../contract/index.ts';
+import {
+  REFERENCE_CATALOG_PREFIXES,
+  type ReferenceCatalogEntry,
+  type ReferenceCatalogPrefix,
+} from '../../../../contract/index.ts';
 import {
   COMPOSER_DIRECT_ONLY_MARKS,
   COMPOSER_REFERENCE_TIERS,
@@ -271,8 +275,17 @@ describe('the menus of steps 5 and 6 are the menus of # and +, from the same rea
 });
 
 describe('step 7 is "Open here": every kind of the surfaces catalogs in one list', () => {
-  // The phone catalog's prefix is listed by the daemon's contract; its provider arrives with the phones' own piece, and the list
-  // takes it up with no change here (nothing below names the phone but the table's own kind).
+  // The phone catalog's prefix is listed by the daemon's contract in the piece that also provides it (the phones' own); the list takes it up
+  // with no change here. These rows stand in for that piece: the prefix is listed for the length of this block only.
+  beforeAll(() => {
+    (REFERENCE_CATALOG_PREFIXES as unknown as string[]).push('%phone');
+  });
+  afterAll(() => {
+    (REFERENCE_CATALOG_PREFIXES as unknown as string[]).splice(
+      REFERENCE_CATALOG_PREFIXES.indexOf('%phone' as never),
+      1,
+    );
+  });
   const merged = () => {
     const client = clientOver();
     return { client, options: { daemon, scope, client } };
@@ -296,6 +309,19 @@ describe('step 7 is "Open here": every kind of the surfaces catalogs in one list
     const percent = await createSurfacesProvider(options).candidates(directAsked('%', ''));
     expect(percent.candidates).toEqual(ladder.candidates);
     expect(percent.contextLabel).toBe('Open here');
+  });
+
+  test('while the contract does not list the phone catalog, it is not asked for and the list is terminals and pages', async () => {
+    const phones = (REFERENCE_CATALOG_PREFIXES as unknown as string[]).indexOf('%phone');
+    (REFERENCE_CATALOG_PREFIXES as unknown as string[]).splice(phones, 1);
+    try {
+      const client = clientOver();
+      const result = await createReferencesProvider({ daemon, scope, client }).candidates(referenceAsked(7, ''));
+      expect(replacements(result)).toEqual(['%terminal:dev', '%browser:shop']);
+      expect(client.calls.map(call => call.query.prefix).sort()).toEqual(['%browser', '%terminal']);
+    } finally {
+      (REFERENCE_CATALOG_PREFIXES as unknown as string[]).push('%phone');
+    }
   });
 
   test('a phone catalog nobody provides yet leaves terminals and pages as they are, and is read like the others', async () => {

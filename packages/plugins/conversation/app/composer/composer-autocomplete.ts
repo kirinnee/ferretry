@@ -77,7 +77,7 @@ export type ComposerAutocompleteKind =
   | 'surface';
 
 /** The sign that opens a rung's family directly, without the ladder. */
-export type ComposerLadderSign = Exclude<ComposerTrigger, '@' | '/' | '$' | '~'>;
+type ComposerLadderSign = Exclude<ComposerTrigger, '@' | '/' | '$' | '~'>;
 
 export interface ComposerReferenceTierLegendItem {
   readonly tier: LadderStep;
@@ -111,7 +111,7 @@ const DIRECT_SIGN_OF_STEP: Readonly<Record<LadderStep, ComposerLadderSign | unde
 const SHARED_RUNG_ICON = 'app-window';
 
 /** The ladder, read from a table of kinds: every kind with a `step`, grouped by it, in step order. */
-export const ladderTiersOf = (
+const ladderTiersOf = (
   table: Readonly<Record<string, ReferenceKindRow>>,
 ): readonly ComposerReferenceTierLegendItem[] => {
   const byStep = new Map<LadderStep, ReferenceKindName[]>();
@@ -151,7 +151,7 @@ export const ladderTiersOf = (
 export const COMPOSER_REFERENCE_TIERS: readonly ComposerReferenceTierLegendItem[] = ladderTiersOf(REFERENCE_KINDS);
 
 /** The highest rung: a run of more `@` than this is not a tier at all. */
-export const COMPOSER_MAX_TIER: number = Math.max(0, ...COMPOSER_REFERENCE_TIERS.map(item => item.tier));
+const COMPOSER_MAX_TIER: number = Math.max(0, ...COMPOSER_REFERENCE_TIERS.map(item => item.tier));
 
 /** The direct signs that open in every "Open suggestions with" mode: they stay as they are, rung or none. */
 const OWN_SIGIL_TRIGGERS: ReadonlySet<ComposerTrigger> = new Set<ComposerTrigger>(['+', '#', '~']);
