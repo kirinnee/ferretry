@@ -24,6 +24,7 @@ const world = (over: Partial<PickKeeperPorts> = {}, options: Record<string, unkn
       ...(options.effort === undefined ? {} : { launchReasoningEffort: options.effort }),
     } as Record<string, unknown>,
     lost: [] as unknown[],
+    writes: 0,
   };
   const keeper = new PickKeeper({
     now: () => NOW,
@@ -32,6 +33,7 @@ const world = (over: Partial<PickKeeperPorts> = {}, options: Record<string, unkn
     launchedAt: () => '2027-01-15T08:00:00.000Z',
     writeDetails: async (_ferret, details) => {
       state.details = details;
+      state.writes += 1;
     },
     rebase: async (_ferret, model) => {
       state.basis = model;
@@ -40,7 +42,7 @@ const world = (over: Partial<PickKeeperPorts> = {}, options: Record<string, unkn
       state.config = change(state.config as never);
     },
     exclusive: async (_ferret, work) => await work(),
-    namesStandingEffort: () => true,
+    runs: async () => 'opus',
     notKept: (_ferret, error) => void state.lost.push(error),
     ...over,
   });
@@ -117,50 +119,86 @@ describe('a pick made on a running ferret', () => {
   });
 });
 
-describe('a level typed by hand', () => {
-  const stood = { observedModel: 'opus', observedReasoningEffort: 'high', observedModelAt: '2027-01-15T08:30:00.000Z' };
+describe('a level set by hand in the pane', () => {
+  const at = '2027-01-15T08:30:00.000Z';
 
-  it('is kept like a pick once an answer names it', async () => {
-    const { state, keeper } = world({}, { effort: 'high' });
+  it('is kept like a pick, once, whatever level stood before', async () => {
+    for (const options of [{ effort: 'high' }, {}]) {
+      const { state, keeper } = world({}, options);
 
-    await keeper.reported(FERRET, stood, { model: 'opus', reasoningEffort: 'low' });
+      await keeper.set(FERRET, { level: 'low', at });
+      expect(state.details.options as unknown).toEqual({ effort: 'low' });
+      expect(state.config).toMatchObject({ launchReasoningEffort: 'low' });
 
-    expect(state.details.options as unknown).toEqual({ effort: 'low' });
-    expect(state.config).toMatchObject({ launchReasoningEffort: 'low' });
+      // Every look tells it again: nothing is written a second time.
+      const written = state.details;
+      await keeper.set(FERRET, { level: 'low', at });
+      expect(state.details).toBe(written);
+    }
   });
 
-  it('is judged behind a change Ferretry is making, which is not taken for one', async () => {
+  it('of an earlier run says nothing about this one, nor one of a run whose launch is not known', async () => {
+    const earlier = world({}, { effort: 'high' });
+    await earlier.keeper.set(FERRET, { level: 'max', at: '2027-01-15T07:00:00.000Z' });
+    const unknown = world({ launchedAt: () => undefined }, { effort: 'high' });
+    await unknown.keeper.set(FERRET, { level: 'max', at });
+
+    expect(earlier.state.details.options as unknown).toEqual({ effort: 'high' });
+    expect(unknown.state.details.options as unknown).toEqual({ effort: 'high' });
+  });
+
+  it('is judged behind a change Ferretry is making, which types the same command', async () => {
     const { state, keeper } = world(
       {
         exclusive: async (_ferret, work) => {
-          await keeper.record(FERRET, { effort: 'max' });
+          await keeper.record(FERRET, { effort: 'low' });
+          state.writes = 0;
           await work();
         },
       },
       { effort: 'high' },
     );
 
-    // The pane answered on the old level once more while Ferretry wrote "max".
-    await keeper.reported(FERRET, stood, { model: 'opus', reasoningEffort: 'low' });
+    await keeper.set(FERRET, { level: 'low', at });
 
-    expect(state.details.options as unknown).toEqual({ effort: 'max' });
+    expect(state.details.options as unknown).toEqual({ effort: 'low' });
+    expect(state.writes).toBe(0);
   });
 
-  it('is not looked for where the harness may name the level of one turn, nor in a report with none', async () => {
-    const other = world({ namesStandingEffort: () => false }, { effort: 'high' });
-    await other.keeper.reported(FERRET, stood, { reasoningEffort: 'low' });
-    const silent = world({}, { effort: 'high' });
-    await silent.keeper.reported(FERRET, stood, { model: 'opus' });
+  it('that the model does not take is no pick; where the model is not known it is', async () => {
+    let asked = 0;
+    const served = async () => {
+      asked += 1;
+      return SERVED;
+    };
+    const refused = world({ runs: async () => 'plain', served }, { effort: 'high' });
+    await refused.keeper.set(FERRET, { level: 'low', at });
+    // The next look tells it again, and the runtime is not asked again.
+    await refused.keeper.set(FERRET, { level: 'low', at });
+    expect(asked).toBe(1);
+    const unknown = world({ runs: async () => undefined }, { effort: 'high' });
+    await unknown.keeper.set(FERRET, { level: 'low', at });
 
-    expect(other.state.details.options as unknown).toEqual({ effort: 'high' });
-    expect(silent.state.details.options as unknown).toEqual({ effort: 'high' });
+    expect(refused.state.details.options as unknown).toEqual({ effort: 'high' });
+    expect(unknown.state.details.options as unknown).toEqual({ effort: 'low' });
+  });
+
+  it('back to the model’s own gives the pick up, and is nothing where nobody picked', async () => {
+    const { state, keeper } = world({}, { model: 'opus', effort: 'high' });
+    await keeper.set(FERRET, { level: 'auto', at });
+    expect(state.details.options as unknown).toEqual({ model: 'opus' });
+    expect(state.config).not.toHaveProperty('launchReasoningEffort');
+
+    state.writes = 0;
+    await keeper.set(FERRET, { level: 'auto', at: '2027-01-15T08:31:00.000Z' });
+    expect(state.writes).toBe(0);
   });
 
   it('that cannot be written is said, and breaks nothing', async () => {
     const fault = new Error('no space left');
     const { state, keeper } = world({ writeDetails: async () => Promise.reject(fault) }, { effort: 'high' });
 
-    await keeper.reported(FERRET, stood, { reasoningEffort: 'low' });
+    await keeper.set(FERRET, { level: 'low', at });
 
     expect(state.lost).toEqual([fault]);
   });

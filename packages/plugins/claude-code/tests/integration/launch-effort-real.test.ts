@@ -55,6 +55,11 @@ async function sent(
     const home = join(root, name);
     const folder = join(home, 'work');
     await mkdir(folder, { recursive: true, mode: 0o700 });
+    await mkdir(join(home, 'skills', 'deep'), { recursive: true });
+    await writeFile(
+      join(home, 'skills', 'deep', 'SKILL.md'),
+      '---\nname: deep\ndescription: says hi with much thought\neffort: max\n---\nSay hi.\n',
+    );
     const settings = new Map([['mine', { settings: own }]]) as never;
     const text = homeText({
       folder,
@@ -107,26 +112,32 @@ async function sent(
   }
 }
 
-/** The levels the transcripts under one home name, as the turn watch reads them. */
-async function named(name: string): Promise<readonly (string | undefined)[]> {
+/** The levels set by a command, as the turn watch reads them from the transcripts under one home. */
+async function set(name: string): Promise<readonly (string | undefined)[]> {
   const found = await Array.fromAsync(
     new Bun.Glob('**/projects/**/*.jsonl').scan({ cwd: join(root, name), dot: true }),
   );
+  expect(found).toHaveLength(1);
   const texts = await Promise.all(found.map(async file => await Bun.file(join(root, name, file)).text()));
   return texts.flatMap(text =>
-    parseTail(text, false).flatMap(record => (record.kind === 'settings' ? [record.reasoningEffort] : [])),
+    parseTail(text, false).flatMap(record => (record.kind === 'settings' ? [record.setEffort] : [])),
   );
 }
 
-describe.skipIf(CLAUDE === null)('the level a transcript names (real Claude Code)', () => {
-  test('is the one the session stands on', async () => {
-    await sent('stands', 'low', {});
-    expect(await named('stands')).toEqual(['low']);
+describe.skipIf(CLAUDE === null)('a level nobody set in the pane (real Claude Code)', () => {
+  test('a skill that names its own level sends it for its turn, and it is no choice of the person', async () => {
+    expect(await sent('skill', 'low', {}, words => words, '/deep')).toEqual(['max']);
+    expect(await set('skill')).toEqual([]);
   }, 60_000);
 
-  test('stays it in a turn that asks for more thinking by a word, which is therefore no level typed by hand', async () => {
+  test('nor is a message that asks for more thinking by a word', async () => {
     await sent('word', 'low', {}, words => words, 'ultrathink: say hi');
-    expect(await named('word')).toEqual(['low']);
+    expect(await set('word')).toEqual([]);
+  }, 60_000);
+
+  test('CONTROL: the command itself is read as one', async () => {
+    await sent('typed', 'low', {}, words => words, '/effort high');
+    expect(await set('typed')).toEqual(['high']);
   }, 60_000);
 });
 

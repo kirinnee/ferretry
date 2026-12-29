@@ -217,6 +217,8 @@ export interface TranscriptSettingsEvent extends TranscriptEventMetadata {
     readonly reasoningEffort?: string;
     /** The service tier the harness runs at, in its own words (Codex: `priority` is fast, `default` is not). */
     readonly serviceTier?: string;
+    /** A level set in the pane by the harness's own command (`HarnessTailRecord`, `settings`); `auto`: back to the model's own. */
+    readonly setEffort?: string;
   };
 }
 

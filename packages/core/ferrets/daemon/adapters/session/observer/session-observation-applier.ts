@@ -1,4 +1,4 @@
-import { type SessionState, SessionStateSchema } from '../../../lib/protocol/session.ts';
+import { SessionStateSchema } from '../../../lib/protocol/session.ts';
 import type { SerialExecutor } from '../../../lib/ports.ts';
 import type { ObserverPatch } from '../../../lib/session/observer/observer.ts';
 import {
@@ -121,8 +121,6 @@ export class SessionObservationApplier {
     private readonly keepsLastTurnDate: (id: SessionId) => boolean = () => false,
     /** Passes a `login-ended` dialog on to Logins (`LoginKind.hintEnded` of the ferret's login); absent: no hint is passed. */
     private readonly loginEndedHint?: (id: SessionId) => void,
-    /** Told each report that was written and what stood before it, so a level typed by hand can be kept. Never awaited here. */
-    private readonly reported?: (id: SessionId, before: SessionState, now: RuntimePatch['observed']) => void,
   ) {}
 
   /** Applies one patch; answers whether the state document was written. */
@@ -147,23 +145,21 @@ export class SessionObservationApplier {
    * it is decided against the document as it is NOW, so a worker's copy one write behind cannot undo a newer one.
    */
   private async runtime(id: SessionId, patch: RuntimePatch): Promise<boolean> {
-    let before: SessionState | undefined;
+    let written = false;
     try {
       await this.storage.updateState(id, raw => {
         const verified = SessionStateSchema.safeParse(raw);
         if (!verified.success) return raw;
         const decided = observedModelStatePatch(verified.data, patch.observed);
         if (Object.keys(decided).length === 0) return raw;
-        before = verified.data;
+        written = true;
         return { ...(raw as Record<string, unknown>), ...decided } as typeof raw;
       });
     } catch (error) {
       if (error instanceof InvalidStateDocumentError) return false;
       throw error;
     }
-    if (before === undefined) return false;
-    this.reported?.(id, before, patch.observed);
-    return true;
+    return written;
   }
 
   /**

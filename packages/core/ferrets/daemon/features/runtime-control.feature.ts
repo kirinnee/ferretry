@@ -15,6 +15,7 @@ import { SessionRuntimeError } from '../lib/session/runtime-control/types.ts';
 import { parseSessionId } from '../lib/session-id.ts';
 import { createSessionDirectory } from '../lib/session/directory/index.ts';
 import { FerretRuntimeControl, runtimeQuarantineState } from '../lib/session/runtime-control/index.ts';
+import { launchFacts } from '../lib/ferrets/launch-facts.ts';
 import { PickKeeper } from '../lib/session/runtime-control/pick-keeper.ts';
 import { restartWords } from '../lib/session/runtime-control/restart-words.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
@@ -65,10 +66,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     },
     updateConfig: async (ferret, change) => await sessionStore.updateConfig(parseSessionId(ferret), change),
     exclusive: async (ferret, work) => await sessionFiles.serial.run(ferret, work),
-    namesStandingEffort: ferret => {
-      const harness = registry.get(ferret)?.harness;
-      return harness !== undefined && harnessFrom(hooks, harness)?.transcript.namesStandingEffort === true;
-    },
+    runs: async ferret => (await launchFacts(sessionStore, ferret, each => picks.modelPickedAt(each)))?.model,
     notKept: say('an effort typed into a ferret could not be kept for its next restart'),
   });
   const control = new FerretRuntimeControl({
@@ -147,7 +145,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     clientName: CLIENT_NAME,
   });
   f.late.modelPickedAt = ferret => picks.modelPickedAt(ferret);
-  f.late.effortReported = (ferret, before, now) => void picks.reported(ferret, before, now);
+  f.late.effortSet = (ferret, set) => void picks.set(ferret, set);
   // The ferret-settings feature changes a ferret through this same control (and asks it what the harness can express).
   f.late.runtimeControl = control;
   return { port: { runtimeControl: control } };

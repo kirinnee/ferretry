@@ -339,7 +339,6 @@ export const transcriptPart = (
     }
   };
   const transcript: TranscriptReader = {
-    namesStandingEffort: true,
     read: async (ferret, after, limit) => {
       const all = await entries(core, ferret);
       const from = after === undefined ? 0 : all.findIndex(entry => entry.id === after) + 1;

@@ -4,7 +4,12 @@ import type { ClockPort } from '../../../lib/ports.ts';
 import { type ObserverFacts, observerFactsOf } from '../../../lib/session/observer/facts.ts';
 import type { SessionObserverHost } from '../../../lib/session/observer/host.ts';
 import { LIVENESS_TAIL_LINES, lookAtPaneProcesses } from '../../../lib/session/observer/liveness.ts';
-import { observedModelStatePatch, projectObservedModel } from '../../../lib/session/observer/observed-runtime.ts';
+import {
+  observedModelStatePatch,
+  projectObservedModel,
+  projectSetEffort,
+  type SetEffort,
+} from '../../../lib/session/observer/observed-runtime.ts';
 import { INITIAL_OBSERVER_STATE, type SessionObserver } from '../../../lib/session/observer/observer.ts';
 import { QUESTION_TAIL_EVENTS } from '../../../lib/session/observer/question.ts';
 import { TURN_TAIL_EVENTS, turnLeftToSettle } from '../../../lib/session/observer/turn.ts';
@@ -52,6 +57,8 @@ export interface InlineObserverPorts {
    */
   readonly answerSerial: { runIfIdle<T>(key: string, work: () => Promise<T>): Promise<T | undefined> };
   readonly applier: Pick<SessionObservationApplier, 'apply'>;
+  /** Told, on each look, the newest level the harness's own command set in the pane: whoever keeps it judges whether it is news. */
+  readonly effortSet?: (id: SessionId, set: SetEffort) => void;
   /** The liveness look, through the operator reads (already masked by the vault redactor). */
   readonly liveness: {
     screen(id: string): Promise<string>;
@@ -236,6 +243,8 @@ export class InlineObserverHost implements SessionObserverHost {
    * look decides again.
    */
   private async recordServedModel(id: SessionId, events: readonly TranscriptEvent[]): Promise<void> {
+    const set = projectSetEffort(events);
+    if (set !== undefined) this.ports.effortSet?.(id, set);
     const observed = projectObservedModel(events);
     if (Object.keys(observedModelStatePatch(this.facts.get(id) ?? {}, observed)).length === 0) return;
     await this.ports.applier.apply(id, { kind: 'runtime', observed }, this.ports.clock.now()).catch(() => false);

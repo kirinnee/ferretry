@@ -50,27 +50,6 @@ export function withoutOlderModelReport(state: SessionState, pickedAt: string | 
 }
 
 /**
- * The level a person typed into the pane, or nothing: the harness stood on the picked level (on any, where nobody picked one) and now
- * names another one, on the same model, both SINCE THE PRESENT LAUNCH: a relaunch may bring another default, which nobody typed. The
- * first report of a launch proves no choice, and neither does one that never named the picked level.
- */
-export function effortTypedByHand(
-  picked: string | undefined,
-  launchedAt: string | undefined,
-  before: Pick<SessionState, 'observedModel' | 'observedReasoningEffort' | 'observedModelAt'>,
-  now: { readonly model?: string; readonly reasoningEffort?: string },
-): string | undefined {
-  const stoodAt = before.observedModelAt;
-  if (launchedAt === undefined || stoodAt === undefined || Date.parse(stoodAt) <= Date.parse(launchedAt))
-    return undefined;
-  const from = before.observedReasoningEffort;
-  const to = now.reasoningEffort;
-  if (from === undefined || to === undefined || to === from || to === picked) return undefined;
-  if (now.model !== undefined && now.model !== before.observedModel) return undefined;
-  return picked === undefined || picked === from ? to : undefined;
-}
-
-/**
  * The model a relaunch should ask for, or nothing when neither record names one — which leaves the
  * account's default in charge, exactly as a start that named none.
  */
@@ -196,8 +175,8 @@ export function currentLaunchFast(config: SessionConfig, state: SessionState): b
 
 /**
  * The reasoning effort a move carries: the one that was PICKED in Ferretry (at the start, or changed on the running ferret, which
- * writes it here; a level typed into the pane is written here too where the harness can prove it, `effortTypedByHand`), else what the
- * harness reported since the last decision.
+ * writes it here, and a level set by the harness's own command in the pane too, `PickKeeper.set`), else what the harness reported since
+ * the last decision.
  *
  * A pick is never overruled by a report, because a report proves no choice: `observedModelAt` moves with every record, also with one
  * that names no level, so what Codex said before a move to Claude would look newer than the level picked for Claude, and a Claude

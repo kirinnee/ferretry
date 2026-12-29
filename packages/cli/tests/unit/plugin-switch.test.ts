@@ -175,6 +175,12 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
     should(pane.io.stderr()).containEql('  Loops (rounds): fy plugin on rounds');
   });
 
+  it('asks for a name where none is typed', async () => {
+    const none = world({});
+    should(await runFy(['plugin', 'on'], none.world)).equal(2);
+    should(none.io.stderr()).containEql('usage: fy plugin on <id>');
+  });
+
   it('takes the name on the screens as well as the id', async () => {
     for (const typed of ['watches', 'Watches']) {
       const shown = world({});

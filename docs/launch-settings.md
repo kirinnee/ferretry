@@ -207,9 +207,10 @@ restarting it picks another.
 **The effort.** It is given to Claude Code as `--effort` on the command line: Claude Code does not read the `effortLevel` of the
 home's own `settings.json` (measured). In this order: the newest effort picked in Ferretry (at the start, or changed on the running
 ferret in the app or with `fy ferret effort`), else the `effortLevel` of the person's own Claude settings, else no flag, which leaves
-the model's default. A level typed by hand into a Claude ferret (`/effort`) counts as picked: each answer names the level the
-session stands on, so a change from one answer to the next of the same run is kept, with the first answer after it. **GAP:** one
-typed before the first answer of a run, or by hand into another agent's terminal lasts until its next restart; change it in the app to keep it.
+the model's default. A level set by hand in a Claude ferret's terminal (`/effort`, typed or taken from its list) counts as picked: it is
+read from the line Claude Code answers the command with, never from the level of an answer, which a skill can name for its own turn.
+`/effort auto` gives the pick up. **GAP:** one set by hand in another agent's terminal lasts until its next restart; change it in the
+app to keep it.
 
 A model picked for a running ferret drops a level picked before that the new model does not take.
 

@@ -33,7 +33,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     turnObserved: async (ferret, turn) => await service.turnObserved(ferret, turn),
     tailLook: (ferret, look) => late.tailLook?.(ferret, look),
     loginEndedHint: ferret => service.loginEnded.hintEnded(ferret),
-    reported: (ferret, before, now) => late.effortReported?.(ferret, before, now),
+    effortSet: (ferret, set) => late.effortSet?.(ferret, set),
     settleGone: async (ferret, handle, exited, stillGone) =>
       await service.settleGone(ferret, handle, exited, stillGone),
     settleExited: async (ferret, handle, exit, from, stillExited) =>
