@@ -27,6 +27,7 @@
 import { ConfigChanged, HELD_SAVE_WORDS, waitingChangeWords } from '@ferretry/kernel/contract';
 export { HELD_SAVE_WORDS };
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { daemonOfClient, daemonTitle, usePairedDaemons } from '@ferretry/app';
 import { createContext, createElement, type ReactNode, useContext } from 'react';
 import { z } from 'zod';
 
@@ -119,6 +120,14 @@ export function VoiceClientProvider({
 /** The plugin client, or `null` outside a provider (a component rendered on its own by a suite). */
 export function useOptionalVoiceClient(): VoicePluginClient | null {
   return useContext(VoiceClientContext);
+}
+
+/** The name of the computer this half talks to, the one people see in the app's list of computers; `undefined` when it is not in it. */
+export function useComputerName(): string | undefined {
+  const client = useOptionalVoiceClient();
+  const daemon = client === null ? undefined : daemonOfClient(client);
+  const paired = usePairedDaemons().find(entry => entry.daemon === daemon);
+  return paired === undefined || daemonTitle(paired) === '' ? undefined : daemonTitle(paired);
 }
 
 /** The route key (`METHOD /path` with `:params`) for a concrete request, among the keys this half may call. */

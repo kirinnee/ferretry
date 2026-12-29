@@ -2,7 +2,11 @@ import { describe, expect, it } from 'bun:test';
 import { ON_DEVICE_MODELS, onDeviceModel } from '../../../app/lib/stt/model-catalog.ts';
 import type { OnDeviceVoice } from '../../../app/lib/stt/on-device-voice.ts';
 import { OnDeviceVoices } from '../../../app/lib/stt/on-device-voices.ts';
-import type { IFyApiClient as FyApiClient } from '../../../app/shell-voice.ts';
+import {
+  type IFyApiClient as FyApiClient,
+  VoiceClientProvider,
+  type VoicePluginClient,
+} from '../../../app/shell-voice.ts';
 import * as React from 'react';
 import {
   DictationControl,
@@ -15,12 +19,14 @@ import { type AppStore, DaemonClientProvider, StoreProvider } from '../../../app
 import { DICTATION_DEBUG_KEY, DictationDebugLog } from '../../../app/lib/stt/dictation-debug.ts';
 import { browserMicMeter } from '../../../app/lib/stt/level-monitor.ts';
 import { DeviceSpeedupKeys } from '../../../app/lib/stt/speedup-keys.ts';
-import { DEFAULT_STT_SETTINGS, type SttSettings } from '../../../app/lib/stt/stt-settings.ts';
+import { DEFAULT_STT_SETTINGS, type SttSettings, SttSettingsStore } from '../../../app/lib/stt/stt-settings.ts';
 import {
   type FakeRecognitionProvider,
   fakeRecognitionProvider,
   unsupportedRecognitionProvider,
 } from '../../support/app/browser-recognition.ts';
+import { noteClientDaemon, ShellContext } from '@ferretry/app/testing';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { interact, mount, must, pressKey } from '../../support/app/dom.ts';
 import { settleUntil } from '../../support/app/settle.ts';
 
@@ -712,6 +718,148 @@ const voicesStore = (): AppStore => {
     carrier: { fetch: async () => new Response() },
   } as unknown as AppStore;
 };
+
+describe('<DictationControl> where no engine fits this device', () => {
+  /** The page's computer, reachable: how many streams to it were opened. */
+  const computer = () => {
+    let opened = 0;
+    const client = {
+      call: () => Promise.reject(new Error('not asked')),
+      socket: () => {
+        opened += 1;
+        return { send: () => undefined, close: () => undefined };
+      },
+    } as unknown as VoicePluginClient;
+    return { client, opened: () => opened };
+  };
+  const rig = async () => {
+    const machine = computer();
+    const written: string[] = [];
+    const store = new SttSettingsStore({ getItem: () => null, setItem: (_key, value) => void written.push(value) });
+    // The page's microphone: granted, and counted each time anything here reaches for it.
+    let reached = 0;
+    const putBack = [rememberOwn(navigator, 'permissions'), rememberOwn(navigator, 'mediaDevices')];
+    const define = (key: string, value: unknown) =>
+      Object.defineProperty(navigator, key, { value, configurable: true, writable: true });
+    define('permissions', { query: async () => ((reached += 1), { state: 'granted' }) });
+    define('mediaDevices', { getUserMedia: () => ((reached += 1), new Promise(() => undefined)) });
+    const composer = document.createElement('textarea');
+    document.body.appendChild(composer);
+    const Page = () => {
+      const settings = React.useSyncExternalStore(store.subscribe, store.get, store.get);
+      return (
+        <DictationControl
+          {...controlProps({
+            settings,
+            recognition: promptRecognition(),
+            shortcutHost: undefined,
+            composerRef: { current: composer },
+          })}
+        />
+      );
+    };
+    // Two computers in the app: the sentence names the one this chat runs on, as the page's list calls it.
+    const listed = {
+      daemons: [
+        { daemon: 'd-attic', machine: 'Attic' },
+        { daemon: 'd-studio', machine: 'Studio' },
+      ],
+      selected: 'd-attic',
+    };
+    const shell = {
+      runtime: { daemons: { subscribe: () => () => undefined, snapshot: () => listed } },
+    } as unknown as React.ContextType<typeof ShellContext>;
+    noteClientDaemon(machine.client, 'd-studio');
+    const appStore = {
+      voices: new OnDeviceVoices(
+        ON_DEVICE_MODELS.map(model => ({ model, support: { available: false } }) as unknown as OnDeviceVoice),
+      ),
+      stt: store,
+      carrier: { fetch: async () => new Response() },
+    } as unknown as AppStore;
+    const view = await mount(
+      <ShellContext.Provider value={shell}>
+        <StoreProvider store={appStore}>
+          <VoiceClientProvider client={machine.client}>
+            <Page />
+          </VoiceClientProvider>
+        </StoreProvider>
+      </ShellContext.Provider>,
+    );
+    const button = (text: string): HTMLButtonElement =>
+      must([...view.container.querySelectorAll('button')].find(one => one.textContent === text) ?? null, text);
+    const alt = (type: 'keydown' | 'keyup') =>
+      interact(
+        () =>
+          void composer.dispatchEvent(
+            new KeyboardEvent(type, { key: 'Alt', code: 'AltLeft', altKey: type === 'keydown', bubbles: true }),
+          ),
+      );
+    const unmount = async () => {
+      composer.remove();
+      await view.unmount();
+      for (const back of putBack) back();
+    };
+    const listens = (times: number) =>
+      settleUntil(() => machine.opened() === times, `${times} streams to the computer`, interact);
+    return { view, machine, store, button, alt, listens, reached: () => reached, unmount };
+  };
+
+  it('says where the voice goes and asks before the microphone opens, once; a new choice of engine asks again', async () => {
+    const { view, machine, store, button, alt, listens, reached, unmount } = await rig();
+    expect(micButton(view.container).getAttribute('title')).toContain('your voice goes to Studio only, encrypted');
+    expect(micButton(view.container).getAttribute('title')).not.toContain('transcribes on this device');
+
+    await interact(() => micButton(view.container).click());
+    expect(panel(view.container)?.textContent).toContain(
+      'Your voice goes to Studio only, encrypted, and is never stored.',
+    );
+    expect(machine.opened()).toBe(0);
+    await interact(() => button('Not now').click());
+    expect(panel(view.container)).toBeNull();
+    expect([machine.opened(), reached(), store.get().dictateOnComputer]).toEqual([0, 0, false]);
+
+    // Push-to-talk takes the same road, and letting go does not answer for the person.
+    await alt('keydown');
+    await alt('keyup');
+    expect([machine.opened(), reached()]).toEqual([0, 0]);
+    await interact(() => button('Dictate on Studio').click());
+    await listens(1);
+    expect(store.get().dictateOnComputer).toBe(true);
+    expect(panel(view.container)?.querySelector('[data-sound-goes="computer"]')).not.toBeNull();
+    await clickLabelled(view.container, 'button[aria-label="Cancel dictation"]', 'the cancel button');
+
+    await interact(() => micButton(view.container).click());
+    await listens(2);
+    await clickLabelled(view.container, 'button[aria-label="Cancel dictation"]', 'the cancel button');
+
+    await interact(() => void store.update({ engine: 'parakeet-tdt-110m' }));
+    const before = reached();
+    await interact(() => micButton(view.container).click());
+    expect([machine.opened(), reached()]).toEqual([2, before]);
+    expect(button('Dictate on Studio')).toBeDefined();
+    // The question goes when the computer would not listen any more.
+    await interact(() => void store.update({ engine: 'browser' }));
+    expect(panel(view.container)).toBeNull();
+    await unmount();
+  });
+
+  it('goes on saying who listens to the take in hand when another engine is chosen meanwhile', async () => {
+    const { view, machine, store, button, listens, unmount } = await rig();
+    await interact(() => micButton(view.container).click());
+    await interact(() => button('Dictate on Studio').click());
+    await listens(1);
+    // Another tab picks the browser's own speech while the computer listens.
+    await interact(() => void store.update({ engine: 'browser' }));
+    const said = panel(view.container)?.textContent ?? '';
+    expect(said).toContain('Your voice goes to Studio only');
+    expect(said).not.toContain('never sends microphone audio');
+    await clickLabelled(view.container, 'button[aria-label="Cancel dictation"]', 'the cancel button');
+    expect(micButton(view.container).getAttribute('title')).toContain('browser’s speech service');
+    expect(machine.opened()).toBe(1);
+    await unmount();
+  });
+});
 
 describe('<DictationControl> machine default engine', () => {
   const machineClient = (text: string, reads: string[]) => async () =>

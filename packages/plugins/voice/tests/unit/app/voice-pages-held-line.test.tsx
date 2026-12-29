@@ -7,7 +7,7 @@ import { voiceSurfaces } from '../../../app/surfaces.tsx';
 /** A shell that knows no machine and no hook: the pages ask it whether theirs is away. */
 const BARE_SHELL = {
   runtime: {
-    daemons: new Map(),
+    daemons: { subscribe: () => () => undefined, snapshot: () => ({ daemons: [], selected: null }) },
     appHook: () => undefined,
     deviceSync: () => undefined,
     linkProvision: () => undefined,

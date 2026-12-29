@@ -128,7 +128,21 @@ describe('parseSttSettings', () => {
       shortcut: { code: 'KeyD', key: 'd', modifiers: ['Alt'] },
       engine: 'parakeet-tdt-110m',
       afterDictation: 'review',
+      dictateOnComputer: false,
     });
+  });
+
+  it('keeps the yes to dictating on the computer, and asks again after any choice of engine', () => {
+    should(DEFAULT_STT_SETTINGS.dictateOnComputer).be.false();
+    for (const bad of ['true', 1, null, {}])
+      should(parseSttSettings(stored({ dictateOnComputer: bad })).dictateOnComputer).be.false();
+    const storage = new MemoryStorage(null);
+    const store = new SttSettingsStore(storage);
+    store.update({ dictateOnComputer: true });
+    store.update({ enhancement: false });
+    should(new SttSettingsStore(storage).get().dictateOnComputer).be.true();
+    store.update({ engine: 'parakeet-tdt-110m' });
+    should(new SttSettingsStore(storage).get().dictateOnComputer).be.false();
   });
 
   it('reviews first by default, and offers exactly the two choices with their labels', () => {
