@@ -124,6 +124,7 @@ async function set(name: string): Promise<readonly (string | undefined)[]> {
   );
 }
 
+// Print mode writes no line for a typed `/effort`; the line of a real pane is held in transcript-effort-tail.test.ts.
 describe.skipIf(CLAUDE === null)('a level nobody set in the pane (real Claude Code)', () => {
   test('a skill that names its own level sends it for its turn, and it is no choice of the person', async () => {
     expect(await sent('skill', 'low', {}, words => words, '/deep')).toEqual(['max']);
@@ -133,11 +134,6 @@ describe.skipIf(CLAUDE === null)('a level nobody set in the pane (real Claude Co
   test('nor is a message that asks for more thinking by a word', async () => {
     await sent('word', 'low', {}, words => words, 'ultrathink: say hi');
     expect(await set('word')).toEqual([]);
-  }, 60_000);
-
-  test('CONTROL: the command itself is read as one', async () => {
-    await sent('typed', 'low', {}, words => words, '/effort high');
-    expect(await set('typed')).toEqual(['high']);
   }, 60_000);
 });
 
