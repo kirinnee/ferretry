@@ -50,8 +50,6 @@ export type ConfigFilePutResult = z.infer<typeof ConfigFilePutResultSchema>;
 const ConfigFileRemoveResultSchema = z.looseObject({ path: NonEmpty, outcome: z.enum(['removed', 'pending']) });
 export type ConfigFileRemoveResult = z.infer<typeof ConfigFileRemoveResultSchema>;
 
-const ConfigConfirmResultSchema = z.looseObject({ path: NonEmpty, confirmed: z.boolean() });
-
 /** The body of a `422 config_invalid` refusal: its sentence and the located issues. */
 const ConfigInvalidBodySchema = z.looseObject({ error: NonEmpty, issues: z.array(ConfigIssueSchema) });
 type ConfigInvalidBody = z.infer<typeof ConfigInvalidBodySchema>;
@@ -98,28 +96,6 @@ export const reasonOf = (cause: unknown): string => {
   const message = cause instanceof Error ? cause.message.trim() : '';
   return message === '' ? 'This machine did not answer.' : message;
 };
-
-/** What a confirm says when the edit it named is no longer the one waiting. */
-const STALE_CONFIRM =
-  'That edit is no longer the one waiting — the file changed since. Review it again before confirming.';
-
-/**
- * Confirms one held edit and says what happened, never throwing: `null` is "confirmed", a sentence is why it was
- * not. A passkey, when the daemon asks for one, is raised by the shell around the call.
- */
-export async function confirmHeld(
-  client: RuntimesClient,
-  pending: Pick<ConfigPending, 'path' | 'etag'>,
-): Promise<string | null> {
-  try {
-    const result = ConfigConfirmResultSchema.parse(
-      await client.call('POST /v1/config/confirm', { body: { path: pending.path, etag: pending.etag } }),
-    );
-    return result.confirmed ? null : STALE_CONFIRM;
-  } catch (cause) {
-    return reasonOf(cause);
-  }
-}
 
 /** The located issues a `422 config_invalid` refusal carries; `undefined` for any other error. */
 export const configInvalidBody = (error: unknown): ConfigInvalidBody | undefined => {

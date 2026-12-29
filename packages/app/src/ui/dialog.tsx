@@ -38,6 +38,12 @@ interface DialogBase {
   /** Tailwind's z class; dialogs are z-50. A dialog opened from inside another passes a higher one. */
   readonly zIndexClass?: string;
   readonly className?: string;
+  /**
+   * False: a window that comes by itself over a page being used. The page stays live (not inert, no scroll lock, no scrim), nothing
+   * takes the cursor, Tab is not trapped, and keys keep going where they were typed; the window is reached by a press or by Tab.
+   * Default true: the ordinary modal.
+   */
+  readonly modal?: boolean;
 }
 /** A dialog is named by a visible title or, failing that, an `ariaLabel`; never by neither. */
 export type DialogProps = DialogBase &
@@ -87,6 +93,7 @@ export function Dialog({
   width,
   zIndexClass = 'z-50',
   className,
+  modal = true,
 }: DialogProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -96,8 +103,13 @@ export function Dialog({
     if (dismissible) onClose();
   };
   // Restore inertness BEFORE the focus hook restores the opener, including on unmount.
-  useDialogBackground(open, hostRef);
-  const { onKeyDown } = useDialogFocus(open, panelRef, dismiss);
+  useDialogBackground(open && modal, hostRef);
+  const { onKeyDown } = useDialogFocus(
+    open,
+    panelRef,
+    dismiss,
+    modal ? {} : { autoFocus: false, trap: false, escapeNotFrom: 'input, textarea, select, [contenteditable="true"]' },
+  );
   const scrim = useScrimDismiss(dismiss);
   useBackDismiss(open && variant !== 'centred', onClose, { dismissible });
   if (!open || typeof document === 'undefined') return null;
@@ -105,6 +117,7 @@ export function Dialog({
     <div
       className={cn('fy-dialog kt-overlay', zIndexClass)}
       data-area={area === null ? undefined : ''}
+      data-modal={modal ? undefined : 'false'}
       data-variant={variant}
       ref={hostRef}
       style={
@@ -118,11 +131,11 @@ export function Dialog({
             } as CSSProperties)
       }
     >
-      <div aria-hidden="true" className="fy-dialog__scrim" {...scrim} />
+      {modal ? <div aria-hidden="true" className="fy-dialog__scrim" {...scrim} /> : null}
       <div
         aria-label={title === undefined ? ariaLabel : undefined}
         aria-labelledby={title === undefined ? undefined : titleId}
-        aria-modal="true"
+        aria-modal={modal ? 'true' : undefined}
         className={cn('kt-panel fy-dialog__panel', className)}
         onKeyDown={onKeyDown}
         ref={panelRef}

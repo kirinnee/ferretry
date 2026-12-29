@@ -91,7 +91,9 @@ export const answeredInChat = (ask: {
   readonly raiser?: string | undefined;
   readonly raiseKey?: string | null | undefined;
   readonly request?: unknown;
-}): boolean => ask.raisedBy === 'agent' && ask.request === undefined && !isRightQuestion(ask);
+  /** How many acts wait on the item: they are pressed where the thing itself is read. */
+  readonly acts?: number | undefined;
+}): boolean => ask.raisedBy === 'agent' && ask.request === undefined && (ask.acts ?? 0) === 0 && !isRightQuestion(ask);
 
 /** Whether this answer gives the right the question is about. A question asked back, a dismissal and a no give nothing. */
 function givesRight(question: Asked, answer: Pick<AnswerInput, 'effect' | 'choice'>): boolean {

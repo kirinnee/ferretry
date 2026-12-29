@@ -7,6 +7,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { triage } from '../../unit/work/fixtures.ts';
 import { as, boot } from './harness.ts';
 
 const HOME_ID = '6f2c2f1e-0000-4000-8000-000000000001';
@@ -42,7 +43,7 @@ const uses = {
 };
 
 const worksOn = async (directories: Record<string, string>): Promise<string[]> => {
-  const { host, ferrets, observe } = await boot({
+  const { host, ferrets } = await boot({
     uses,
     ownerHome: '/home/alex',
     directories,
@@ -51,13 +52,9 @@ const worksOn = async (directories: Record<string, string>): Promise<string[]> =
   ferrets.add({ id: ferretId('f1'), folder: FOLDER });
   for (const id of [HOME_ID, W_ID])
     await host.request('PUT', `/v1/board/projects/${id}/switch`, { body: { on: true }, headers: as('owner') });
-  await observe('ferret.started', {
-    ferret: 'f1',
-    name: 'f1',
-    role: 'lead',
-    folder: FOLDER,
-    by: 'owner',
-    brief: 'Fix it',
+  await host.request('POST', '/v1/board/triage', {
+    body: { triage: triage({ size: 'small' }), title: 'Fixed Gate', ask: 'Fix the gate' },
+    headers: as('ferret:f1'),
   });
   const board = await host.request('GET', '/v1/board', { headers: as('owner') });
   return board.json<{ tasks: { projectId: string }[] }>().tasks.map(task => task.projectId);

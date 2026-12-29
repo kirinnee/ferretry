@@ -105,7 +105,11 @@ export const waitingOf = (
   row.state === 'open' && row.snoozed_until !== null && row.snoozed_until > now ? 'snoozed' : row.waiting;
 
 export function toRow(
-  row: AskListDb & { readonly got_it_rounds?: number | null; readonly said_at?: string | null },
+  row: AskListDb & {
+    readonly got_it_rounds?: number | null;
+    readonly said_at?: string | null;
+    readonly open_acts?: number;
+  },
   now: string,
 ): AskRow {
   const waiting = waitingOf(row, now);
@@ -137,7 +141,9 @@ export function toRow(
       raiser: row.raiser,
       raiseKey: row.raise_key,
     }),
-    ...(row.kind !== 'agenda' || row.got_it_rounds == null
+    ...(row.open_acts === undefined || row.open_acts === 0 ? {} : { acts: row.open_acts }),
+    // An item with a yes on it is never closed by a Got it on its row.
+    ...(row.kind !== 'agenda' || row.got_it_rounds == null || (row.open_acts ?? 0) > 0
       ? {}
       : { gotIt: row.got_it_rounds > 1 ? ('again' as const) : ('first' as const) }),
     ...(row.state === 'open' || row.answered_by === null ? {} : { answeredBy: row.answered_by }),

@@ -7,10 +7,13 @@ import { ProjectIdSchema, type ProjectsApi } from '@ferretry/plugin-projects/con
 import type { TaskId, TaskRef, TaskStartResponse } from '../contract/index.ts';
 import type { SqliteFerretFocus } from './adapters/store/focus-store.ts';
 import {
+  type AlertAbout,
   type BoardCaller,
   type BoardService,
+  type FerretNames,
   ferretStartOf,
   ownerDelegation,
+  startedPast,
   startOnTask,
   type StartOnTaskPorts,
   TaskStartRefused,
@@ -30,11 +33,13 @@ export interface StartWiringNeeds {
   readonly serial: KeyedSerial;
   readonly ferrets: FerretsApi;
   readonly projects: () => ProjectsApi | undefined;
+  readonly names: Pick<FerretNames, 'nameOf'>;
+  readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
   readonly log: { readonly warn: (message: string) => void };
 }
 
 export const startWiring = (needs: StartWiringNeeds) => {
-  const { service, stack, work, focus, serial, ferrets, projects, log } = needs;
+  const { service, stack, work, focus, serial, ferrets, projects, names, tell, log } = needs;
   const startResults = new Map<string, TaskStartResponse>();
   const startPorts: StartOnTaskPorts = {
     card: async id => await service.card(id),
@@ -92,6 +97,14 @@ export const startWiring = (needs: StartWiringNeeds) => {
       startResults.set(key, result);
       if (startResults.size > KEPT_START_KEYS) startResults.delete(startResults.keys().next().value as string);
     },
+    // Only a word: a lead that stopped since is not started for it.
+    tellLead: async (lead, ferret, task) =>
+      await names
+        .nameOf(ferret)
+        .then(name =>
+          tell(lead, startedPast(task, name), `started:${task.id}:${ferret}`, { task: task.id, start: false }),
+        )
+        .catch((error: unknown) => log.warn(`the lead of ${task.id} was not told of its start: ${String(error)}`)),
     stop: async (ferret, reason) => {
       log.warn(`stopping ferret ${ferret}: ${reason}`);
       await ferrets.stop(FerretIdSchema.parse(ferret), 'now');

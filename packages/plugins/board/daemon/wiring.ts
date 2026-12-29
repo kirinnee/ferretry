@@ -100,6 +100,7 @@ import { readCourse } from './lib/work/course.ts';
 import { RoundRuns } from './lib/work/round-runs.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
 import { StackKeeper } from './lib/work/index.ts';
+import { waitingOn } from './lib/work/dependencies.ts';
 import { WorkService } from './lib/work/stage-service.ts';
 import { AnswerService } from './lib/work/answer-service.ts';
 import { isLineEntry } from './adapters/line-asks.ts';
@@ -110,6 +111,7 @@ import { designStoreOf, designWiring } from './design-wiring.ts';
 import { startWiring } from './start-wiring.ts';
 import { reviewStandingOf } from './lib/work/review-marks.ts';
 import { unseenRead } from './lib/work/unseen.ts';
+import { type AskFirst, askFirstWiring } from './ask-first-wiring.ts';
 import { builtFirstWiring } from './built-first-wiring.ts';
 import { outgrownWiring } from './outgrown-wiring.ts';
 import { changeOf, unreviewedWiring } from './unreviewed-wiring.ts';
@@ -250,6 +252,8 @@ export interface BoardWorld {
   readonly asksChanged: () => void;
   /** `start.decide` (Ferrets), awaited BEFORE any launch: a start naming a task is refused here when it cannot be handed over. */
   readonly startDecide: (input: StartDecideInput) => Promise<HookDecision>;
+  /** The task of a wish before the work on it: what a ferret hears beside a message and before it hands work over, and the one command. */
+  readonly askFirst: AskFirst;
   /** `ferret.started` (Ferrets): the started ferret's task (today's `SessionCards`). Never rejects. */
   readonly ferretStarted: FerretLife['ferretStarted'];
   /** `ferret.done` (Ferrets): the done is recorded on the ferret's task. Never rejects. */
@@ -590,6 +594,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     serial,
     ferrets,
     projects: needs.projects,
+    ...{ names, tell: tellFerret },
     log: kernel.log,
   });
 
@@ -747,6 +752,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       warn: diagnostics.warn,
     },
     ...{ unreviewed, outgrown },
+    moves: {
+      waiting: async task => await waitingOn(task, workPorts),
+      begin: async (id, ferret, still) => await service.beginWork(id, ferret, still),
+      write: async (id, next) => await service.byItself(id, next),
+    },
     standing: async task => await reviewStandingOf(task, reviews),
     resultTold: async id => {
       if (!(await unreviewed.askedInstead(id))) await service.resultTold(id);
@@ -762,6 +772,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       const here = await unreviewed.rounds(task);
       return here.kind === 'none' ? here.why : undefined;
     },
+  });
+  const askFirst = askFirstWiring({
+    ...{ ferrets, store, heldBy, ledger: builtFirst.ledger, boardOn: turnBoardOn },
+    focusOf: async ferret => await focus.focusOf(ferret),
+    create: async (request, caller, requestId) => await service.create(request, caller, requestId),
   });
   // The task of a plain question goes out of sight, or comes back; asked first, so the checks after it read the task as it stands then.
   const heldReady = new HeldReady({
@@ -1023,7 +1038,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     asksChanged: () => {
       askLinks.invalidate();
     },
-    startDecide: async input => await admitNamedTask(ferretTasks, input),
+    startDecide: async input => await admitNamedTask(ferretTasks, input, askFirst.rule),
+    askFirst,
     ferretStarted,
     ferretDone,
     missed,

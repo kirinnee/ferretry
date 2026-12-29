@@ -1,7 +1,6 @@
 import { ChoiceCards, SettingFieldset, SettingSaveBar } from '@ferretry/app';
 import { type ChangeAuthority, changeRefusalExplanation, InlineCode, SetupNote, SetupSection } from '@ferretry/app/ui';
 import { useState } from 'react';
-import { HELD_SAVE_WORDS } from '@ferretry/kernel/contract';
 import type { BrowserMode } from '../../../contract/index.ts';
 
 /** "Browser mode" (docs/browser-mode.md): each choice's words. */
@@ -17,9 +16,6 @@ const BROWSER_MODE_WORDS: Readonly<Record<BrowserMode, { readonly title: string;
   },
 };
 
-/** The sentence for a change the daemon holds until the owner confirms it (it loosens what this machine allows). */
-export const HELD_CHANGE_SENTENCE = HELD_SAVE_WORDS;
-
 /** The name the tab is given when there is no machine to name (a suite): "This machine", "this machine" mid-sentence. */
 export const UNNAMED_MACHINE = 'This machine';
 
@@ -28,12 +24,12 @@ export const machineInSentence = (machineName: string): string =>
   machineName === UNNAMED_MACHINE ? 'this machine' : machineName;
 
 /**
- * What saving a change answered: it took, the daemon holds it until the owner confirms it (the earlier setting stays in
- * effect), or one sentence on why it did not.
+ * What saving a change answered: it took, the daemon holds it for the person's OK (the earlier setting stays in effect, and the
+ * tab's one line says so), or one sentence on why it did not.
  */
 export type SaveOutcome =
   | { readonly kind: 'saved' }
-  | { readonly kind: 'pending'; readonly sentence: string }
+  | { readonly kind: 'pending' }
   | { readonly kind: 'refused'; readonly sentence: string };
 
 /** May a save be sent now? Not while the grant is being read, and not when it is refused (an unreadable one still tries). */
@@ -115,11 +111,6 @@ export function BrowserModeSection({
       </p>
       {outcome?.kind === 'refused' ? (
         <SetupNote live tone="warn" name="browser-mode-refusal">
-          {outcome.sentence}
-        </SetupNote>
-      ) : null}
-      {outcome?.kind === 'pending' ? (
-        <SetupNote live tone="warn" name="browser-mode-held">
           {outcome.sentence}
         </SetupNote>
       ) : null}

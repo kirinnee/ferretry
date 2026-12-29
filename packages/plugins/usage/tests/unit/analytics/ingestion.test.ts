@@ -75,6 +75,15 @@ class MemoryStore implements AnalyticsIndexStore {
           tokens: row.raw.tokens,
           finishedAt: row.finishedAt,
           dollars: row.raw.equivalentApiCostUsdMicros,
+          ...(row.pricing?.kind === 'unpriced' && row.pricing.identity !== null
+            ? {
+                noPrice: {
+                  model: row.pricing.identity.modelId,
+                  reason: row.pricing.reason,
+                  createdAt: row.raw.createdAt,
+                },
+              }
+            : {}),
         },
       ]),
     );
@@ -1291,6 +1300,74 @@ describe('AnalyticsIngestionService.ingest and the session archive', () => {
     should(test.asked).deepEqual(['a', 'a', 'a']);
     should(test.store.saved.get('a')?.signature).equal(counted.signature);
     should(test.store.saved.get('a')?.raw.equivalentApiCostUsdMicros).equal(52_500);
+  });
+
+  it('should count an archived session without a price once, and again only for a list that has its price, also after a new start', async () => {
+    let prices: readonly AnalyticsPricingRate[] = [];
+    const test = timed(
+      { archived: () => ['a'] },
+      () => [usageEvent('claude-opus-5', 1_000, 500)],
+      undefined,
+      () => prices,
+    );
+    const passes = async (count: number): Promise<number> => {
+      for (let pass = 0; pass < count; pass += 1) {
+        await test.service.ingest();
+        test.later(REFUSAL_RETRY_MS);
+      }
+      return test.asked.length;
+    };
+    should(await passes(4)).equal(1);
+    const unpriced = test.store.saved.get('a');
+    if (unpriced === undefined) throw new Error('the session was not stored');
+    should(unpriced.raw.equivalentApiCostUsdMicros).equal(null);
+
+    // Another list without its price: looked at, not read.
+    prices = RATES.map(rate => ({ ...rate, pricingKey: 'operator:other', modelId: 'other-model' }));
+    should(await passes(3)).equal(1);
+
+    // A daemon that starts anew finds the row in its store, and reads nothing for a list without the price either.
+    const next = timed(
+      { archived: () => ['a'] },
+      () => [usageEvent('claude-opus-5', 1_000, 500)],
+      undefined,
+      () => prices,
+    );
+    next.store.saved.set('a', unpriced);
+    await next.service.ingest();
+    await next.service.ingest();
+    should(next.asked).deepEqual([]);
+
+    prices = RATES;
+    should(await passes(3)).equal(2);
+    should(test.store.saved.get('a')?.raw.equivalentApiCostUsdMicros).equal(52_500);
+  });
+
+  it('should look once, after a new start, at an archived session whose price begins only after its request, and then wait for another list', async () => {
+    // In force when the session ended, not yet when it asked: the list looks as if it had the price, and the session stays without one.
+    const late = RATES.map(rate => ({ ...rate, validFrom: '2026-08-01T00:45:00.000Z' }));
+    const daemon = () =>
+      timed(
+        { archived: () => ['a'] },
+        () => [usageEvent('claude-opus-5', 1_000, 500)],
+        undefined,
+        () => late,
+      );
+    const first = daemon();
+    for (let pass = 0; pass < 3; pass += 1) await first.service.ingest();
+    should(first.asked).deepEqual(['a']);
+    const unpriced = first.store.saved.get('a');
+    if (unpriced === undefined) throw new Error('the session was not stored');
+    should(unpriced.raw.equivalentApiCostUsdMicros).equal(null);
+
+    const next = daemon();
+    next.store.saved.set('a', unpriced);
+    for (let pass = 0; pass < 4; pass += 1) {
+      await next.service.ingest();
+      next.later(REFUSAL_RETRY_MS);
+    }
+    should(next.asked).deepEqual(['a']);
+    should(next.store.saved.get('a')).equal(unpriced);
   });
 
   it('should reach every one of 1,000 archived sessions with nothing to show, then go quiet', async () => {

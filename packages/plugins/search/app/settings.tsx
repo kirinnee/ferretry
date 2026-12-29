@@ -7,8 +7,8 @@
  * owner's act (`PUT /v1/web-search/setup`, the whole ordered list): in effect when this device may confirm it,
  * otherwise held, and the screen says so. Reordering is plain buttons, so it works by keyboard and by touch.
  */
-import { SettingGroup, SettingRow, useRead, useAction } from '@ferretry/app';
-import { SecretInput, SelectBox, useSecretField } from '@ferretry/app/ui';
+import { daemonOfClient, SettingGroup, SettingRow, useRead, useAction } from '@ferretry/app';
+import { SecretInput, SelectBox, useSecretField, WaitsForYourOk } from '@ferretry/app/ui';
 import { waitingChangeWords } from '@ferretry/kernel/contract';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import {
@@ -416,6 +416,7 @@ export function SearchSettings({ client }: { readonly client: Client }) {
           Waiting for your approval: {view.held.join('; ')}.
         </p>
       )}
+      <WaitsForYourOk daemon={daemonOfClient(client)} file="search.yaml" onAnswered={() => void read.refresh()} />
       {note !== null && view.held.length === 0 && (
         <p role="status" className="mt-2 text-cell text-warn">
           {note}

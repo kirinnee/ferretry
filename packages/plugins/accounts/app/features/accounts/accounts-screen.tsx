@@ -30,7 +30,7 @@ import type { AccountsClient as InputClient } from './accounts-api.ts';
 import { KindIcon } from './account-kind-icon.tsx';
 import { AccountsToolbar } from './accounts-toolbar.tsx';
 import { handleFromLabel, parseDomains, passwordLengthProblem } from '../../lib/login-form.ts';
-import { SettingGroup } from '@ferretry/app';
+import { daemonOfClient, SettingGroup } from '@ferretry/app';
 import { ActionButton, Button, SecretInput, SelectBox, useSecretField } from '@ferretry/app/ui';
 import { AccountDetail, type AccountTab } from './account-detail.tsx';
 import { type AccountOps, INPUT as FULL_INPUT, Refusal, SelectField, useSubmitAction } from './accounts-parts.tsx';
@@ -130,6 +130,8 @@ export function AccountsScreen(props: AccountsScreenProps): ReactNode {
           account={siteAccount}
           accounts={list.accounts}
           busy={busy}
+          daemon={daemonOfClient(props.client)}
+          onAnswered={props.onRefresh}
           defaults={props.defaults}
           error={error}
           onClosed={() => go({ kind: 'account', id: siteAccount.id, tab: 'sites' })}

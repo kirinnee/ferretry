@@ -31,6 +31,7 @@ export function installedHarnesses(
           key,
           label,
           ...(ferrets.harnessRuntime?.(key)?.signIn === 'machine' ? { signIn: 'machine' as const } : {}),
+          ...(ferrets.harnessRuntime?.(key)?.ownSignIn === true ? { ownSignIn: true as const } : {}),
           ...(facts === undefined ? {} : { accepts: [...facts.accepts] }),
           ...(modeOfKey(key) === undefined
             ? {}

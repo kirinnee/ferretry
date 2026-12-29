@@ -16,6 +16,7 @@ import { HypermediaHeading } from './demoted-heading.tsx';
 import { FY_RENDER_COMPONENT_BLOCK, FY_RENDER_SLOTS } from './fy-render-host.tsx';
 import { HELD_COMPONENT_BLOCKS } from './held-fences.tsx';
 import { HumanSegment, UndrawnPart, withLlmText } from './llm-text.tsx';
+import { MERGE_CARD_COMPONENT_BLOCK } from './merge-card-block.tsx';
 import { HypermediaMermaid } from './mermaid-slot.tsx';
 
 /**
@@ -67,7 +68,11 @@ export const HYPERMEDIA_PARTS: Required<Pick<Components, PartName>> = {
 };
 
 /** The host blocks a message is drawn with: `fy-render`, and the chart and code walk held as code. Module-level: Durian keys its settings on the identity of this array. */
-export const HYPERMEDIA_COMPONENT_BLOCKS = [FY_RENDER_COMPONENT_BLOCK, ...HELD_COMPONENT_BLOCKS] as const;
+export const HYPERMEDIA_COMPONENT_BLOCKS = [
+  FY_RENDER_COMPONENT_BLOCK,
+  MERGE_CARD_COMPONENT_BLOCK,
+  ...HELD_COMPONENT_BLOCKS,
+] as const;
 
 /** The slots a message is drawn with: the `fy-render` ones, plus the mermaid slot. Module-level, like every slot object (Durian keys its settings on the identity of this and `HYPERMEDIA_PARTS`). */
 export const HYPERMEDIA_PART_SLOTS: Slots = {

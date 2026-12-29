@@ -5,6 +5,7 @@ import { insertRequest } from '../requests/statements.ts';
 import type { Plan } from '../store/queries.ts';
 import { MAX_VERSIONS, insertAsk, insertKey, pruneVersions } from '../store/statements.ts';
 import { summaryOf } from '../store/rows.ts';
+import { onItemSql, wakeHung } from '../hung/statements.ts';
 import { keepWords } from './keep-words.ts';
 
 /** What the two objects write: the ask row's own columns, and the document the row has no column for. */
@@ -208,6 +209,8 @@ export function rewriteObject(input: {
       expectChanges: 1,
     },
     ...versionOf(id, version + 1, at, write, input.by),
+    // Its ferret has read what the person wrote: the buttons of what it still shows are back.
+    ...(write.kind === 'agenda' ? [wakeHung(id)] : []),
   ];
 }
 
@@ -379,7 +382,7 @@ export const planAgendasOf = (
   return {
     sql: `SELECT a.id, a.title, a.state, a.waiting, a.urgency, a.raised_at, a.snoozed_until, a.closed_at, a.close_reason, o.updated_at AS changed_at, o.action
         FROM ask_objects o INDEXED BY ask_objects_topic JOIN asks a ON a.id = o.ask_id
-        WHERE o.topic_id = ?${state === undefined ? '' : closed ? " AND a.state <> 'open'" : ' AND a.state = ?'}${
+        WHERE o.topic_id = ?${state === undefined ? '' : closed ? " AND a.state <> 'open'" : ` AND a.state = ?${state === 'open' ? ` AND NOT ${onItemSql('a.id')}` : ''}`}${
           before === undefined
             ? ''
             : place === undefined

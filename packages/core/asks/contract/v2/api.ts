@@ -187,7 +187,15 @@ export interface AsksApiV2 {
    * `context` is then what the item needs from the owner. An agenda that names no topic has none, whether topics are on or off: a plugin's
    * question is never refused for it.
    */
-  raiseAgenda?(agenda: AgendaRaise, meta: RaiseMeta): Promise<AskId>;
+  raiseAgenda?(
+    agenda: AgendaRaise,
+    meta: RaiseMeta,
+    /**
+     * The ferret whose work it is about. The question is then asked ON that ferret's open item, when one shows the thing (`hung.ts`: the raise key says
+     * which), now or later, and is a row of its own whenever none does.
+     */
+    onItemOf?: string,
+  ): Promise<AskId>;
   /**
    * A task, a watch or an agenda has been put on this topic: a topic that was archived is open again (nothing was deleted), and any
    * other topic, or an id that is no topic, is left as it is. Owners of work call it AFTER the thing is stored. Absent on a build with no topics.

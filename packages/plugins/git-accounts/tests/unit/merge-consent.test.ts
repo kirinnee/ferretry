@@ -425,7 +425,7 @@ describe('without a grant the owner is asked, once, for this merge', () => {
     await w.consent.decide(target({ title: 'Fix the thing' }));
     const [ask] = [...w.store.asks.values()];
     expect(ask?.full.title).toBe('Willow wants to merge acme/app#12');
-    expect(ask?.full.why.split('\n')[0]).toBe('“Fix the thing” in acme/app#12. Yes lets only this one merge through.');
+    expect(ask?.full.why.split('\n')[0]).toBe('“Fix the thing” in acme/app#12. Only this one merge goes through.');
     // The details are points under the first line, in `why` itself (the ask page draws no context).
     expect(ask?.full.why.split('\n')[1]).toBe('- Pull request: acme/app#12');
     expect(ask?.full.why).toContain(`- Commit: \`${target().headSha}\``);
@@ -450,7 +450,7 @@ describe('without a grant the owner is asked, once, for this merge', () => {
     await w.consent.decide(target({ repo, number: 1234 }));
     const [ask] = [...w.store.asks.values()];
     expect(ask?.full.title).toBe('Willow wants to merge ferretry#1234');
-    expect(ask?.full.why).toContain(`in ${repo}#1234. Yes lets only this one merge through.`);
+    expect(ask?.full.why).toContain(`in ${repo}#1234. Only this one merge goes through.`);
   });
 
   test('the owner says yes: this merge is allowed, naming the ask', async () => {
@@ -1037,7 +1037,7 @@ describe('review regressions: merge authority at dispatch', () => {
     // The late yes is refused where it is given: the owner is told, and nothing is approved.
     await expect(
       w.store.view('agenda').answer(second.full.id, YES, { requestId: 'late', by: 'device:phone' }),
-    ).rejects.toThrow('expired');
+    ).rejects.toThrow(/Nobody answered this merge question in time/);
     expect((await w.consent.decide(target())).allowed).toBe(false);
     expect(w.store.asks.size).toBe(3);
   });
@@ -1076,7 +1076,7 @@ describe('an unanswered ask ends at its deadline, with nobody running the comman
     w.clock.now += 31 * MIN;
     await expect(
       w.store.view('agenda').answer(ask!.full.id, YES, { requestId: 'late', by: 'device:phone' }),
-    ).rejects.toThrow('expired');
+    ).rejects.toThrow(/Nobody answered this merge question in time/);
     expect(w.store.answers).toHaveLength(0);
     // The close that was queued runs when the clock next ticks.
     await w.tick();
@@ -1769,5 +1769,61 @@ describe('a direct push to the default branch asks the owner about that push (D1
     w.lineage = { kind: 'unknown' };
     expect(await w.consent.decidePush(push())).toMatchObject({ allowed: false, reason: 'helper' });
     expect(w.store.asks.size).toBe(0);
+  });
+});
+
+describe('the person merged it by a press on a card', () => {
+  const PRESS = { repo: 'acme/app', number: 12, headSha: HEAD };
+  const toldTo = (w: World) => [...w.store.told].map(id => id.split(':').at(-1));
+  const SAID = 'The person merged acme/app#12 themselves. Nothing is left to merge.';
+
+  test('its open question closes, and a waiting `gh pr merge` hears that it is merged', async () => {
+    let w: World | undefined;
+    let slept = 0;
+    w = world({
+      waitMs: 60_000,
+      sleep: async () => {
+        slept += 1;
+        if (slept === 1) await w?.consent.mergedByPerson({ ...PRESS, ferret: 'ferret-1' });
+      },
+    });
+    const verdict = await w.consent.decide(target());
+    expect(verdict).toMatchObject({ allowed: false, sentence: SAID });
+    const [ask] = [...w.store.asks.values()];
+    expect(ask?.full.state).toBe('dismissed');
+    expect(ask?.full.closeReason).toBe('approved');
+    // Run again later: no new question for something that is merged.
+    expect(await w.consent.decide(target())).toEqual({ allowed: false, reason: 'merged', sentence: SAID });
+    expect(w.store.asks.size).toBe(1);
+  });
+
+  test('the ferret of the card and the one whose question stood open hear it once each, though two devices pressed', async () => {
+    const w = world();
+    await w.consent.decide(target());
+    for (const ferret of ['ferret-9', 'ferret-9']) await w.consent.mergedByPerson({ ...PRESS, ferret });
+    expect(toldTo(w)).toEqual(['ferret-9', 'ferret-1']);
+  });
+
+  test('a question about another pull request, or another repository, stays open', async () => {
+    const w = world();
+    await w.consent.decide(target({ number: 13 }));
+    await w.consent.decide(target({ repo: 'acme/other' }));
+    await w.consent.mergedByPerson(PRESS);
+    expect([...w.store.asks.values()].map(ask => ask.full.state)).toEqual(['open', 'open']);
+    expect(toldTo(w)).toEqual([]);
+  });
+
+  test('without an agenda nothing breaks', async () => {
+    await world({ asks: false }).consent.mergedByPerson({ ...PRESS, ferret: 'ferret-1' });
+  });
+});
+
+describe('what a card says of the review', () => {
+  test('passed, not passed; and nothing where nobody can say', async () => {
+    const w = world();
+    const pull = { repo: 'acme/app', number: 12, headSha: HEAD };
+    expect(await w.consent.reviewed(pull)).toBe(true);
+    w.passed = undefined;
+    expect(await w.consent.reviewed(pull)).toBe(false);
   });
 });

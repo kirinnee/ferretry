@@ -9,7 +9,8 @@ import { RevealedSecretValueSchema } from '../../../contract/index.ts';
  * secrets" — a person shown that over a store the browser simply could not reach will set every secret again, which is
  * the exact failure this project keeps finding.
  */
-import { ConfirmToSee, isStepUpRefusal, Loading } from '@ferretry/app/ui';
+import { daemonOfClient } from '@ferretry/app';
+import { ConfirmToSee, isStepUpRefusal, Loading, WaitsForYourOk } from '@ferretry/app/ui';
 import { useCallback, useEffect, useState } from 'react';
 import type { SecretList } from '../../../contract/index.ts';
 import type { VaultClient } from '../../shell.tsx';
@@ -95,6 +96,11 @@ export function SecretsSurface({ client }: { readonly client: VaultClient }) {
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
+      <WaitsForYourOk
+        daemon={daemonOfClient(client)}
+        file="vault-limits/"
+        onAnswered={() => void listSecrets(client).then(setList, () => undefined)}
+      />
       <SecretsCard
         list={list}
         onReveal={async secret =>

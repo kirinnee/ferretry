@@ -19,6 +19,13 @@ export const mergeIdentity = (target: MergeTarget): string =>
     )
     .digest('hex');
 
+/** Stands in the raise key of a question about this pull request, whoever asks it and at whatever head: how its questions are found. */
+export const pullMark = (repo: string, number: number): string =>
+  `${createHash('sha256')
+    .update(`${repo.toLowerCase()}#${String(number)}`)
+    .digest('hex')
+    .slice(0, 24)}:`;
+
 /** One direct push: the branch and the commits it moves between. The same push asked again is the same question. */
 export const pushIdentity = (push: PushTarget): string =>
   createHash('sha256')

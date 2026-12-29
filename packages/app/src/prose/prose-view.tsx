@@ -55,6 +55,11 @@ export type ProseProps = Pick<MarkdownProps, 'text' | 'className' | 'copyable' |
    * Conversation lends it a narrower door than the chat's (`render/page-fences.ts`); the shell's own Markdown never draws one. Absent: as before, such a block is code.
    */
   readonly illustrations?: boolean;
+  /**
+   * The text is a ferret's OWN words (its message, its agenda item), so `%merge:owner/repo#7` alone in a paragraph is drawn as a card the person
+   * can merge on. Never set for a text that brings somebody else's words: a file, a page, a comment, an answer. Absent: the token is a link.
+   */
+  readonly mergeCards?: boolean;
 };
 
 /** Nothing proved, nothing openable, no fence lent. */

@@ -51,6 +51,8 @@ export interface PrObservation {
   readonly headRef?: string | undefined;
   /** The branch the PR merges into as of this poll; absent when GitHub did not say (the cached one stays). */
   readonly baseRef?: string | undefined;
+  /** Whether that branch is the repository's default one; absent when GitHub did not say. */
+  readonly intoDefault?: boolean | undefined;
   /** What the PR changed; absent when GitHub's file list could not say (the cached one, if any, stays). */
   readonly changes?: PrChangeKind | undefined;
   /** The PR's head commit as of this poll; absent when GitHub did not say. A kind is kept only for the same commit. */
@@ -62,6 +64,8 @@ export interface PrObservation {
 
 /** One poll's worth of facts for one task. */
 export interface PrUpdate {
+  /** The task has a merge the watcher saw for the first time since it started: only such a one is worth a word to its ferret. */
+  readonly newMerge?: true;
   /** PRs to link because a rule matched them, each with the rule's words. Already linked ones are skipped. */
   readonly link: readonly { readonly url: string; readonly because: string }[];
   readonly observed: readonly PrObservation[];
@@ -140,10 +144,21 @@ const factsDiffer = (before: PrLink, after: PrLink): boolean =>
   before.changesRevision !== after.changesRevision ||
   before.headRefName !== after.headRefName ||
   before.baseRefName !== after.baseRefName ||
+  before.intoDefault !== after.intoDefault ||
   before.releasedIn !== after.releasedIn;
 
-const withoutChanges = ({ changes: _kind, changesRevision: _at, checksRevision: _checks, ...rest }: PrLink): PrLink =>
-  rest;
+const withoutChanges = ({
+  changes: _kind,
+  changesRevision: _at,
+  checksRevision: _checks,
+  intoDefault: _into,
+  ...rest
+}: PrLink): PrLink => rest;
+
+/** Whether the branch it merges into is the default one: the cached word stands only for the same branch. */
+const intoDefaultOf = (pr: PrLink, observed: PrObservation): boolean | undefined =>
+  observed.intoDefault ??
+  (observed.baseRef === undefined || observed.baseRef === pr.baseRefName ? pr.intoDefault : undefined);
 
 /** The commit a poll's observation stands on: the merge commit of a merged PR, else its head. */
 const revisionOf = (observed: PrObservation): string | undefined =>
@@ -176,6 +191,7 @@ const nextLink = (pr: PrLink, update: PrUpdate, now: string): LinkChange => {
   const merged = (observed?.state ?? pr.state) === 'merged';
   const found = update.releases.find(entry => samePr(entry.url, pr.url))?.releasedIn;
   const releasedIn = merged ? (pr.releasedIn ?? found ?? null) : null;
+  const into = observed === undefined ? undefined : intoDefaultOf(pr, observed);
   const facts: PrLink =
     observed === undefined
       ? { ...pr, releasedIn }
@@ -192,6 +208,7 @@ const nextLink = (pr: PrLink, update: PrUpdate, now: string): LinkChange => {
           ...changesAfter(pr, observed),
           ...(observed.headRef === undefined ? {} : { headRefName: observed.headRef }),
           ...(observed.baseRef === undefined ? {} : { baseRefName: observed.baseRef }),
+          ...(into === undefined ? {} : { intoDefault: into }),
           mergedAt: merged ? observed.mergedAt : null,
           mergeSha: merged ? observed.mergeSha : null,
           releasedIn: merged ? releasedIn : null,
@@ -309,7 +326,7 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
     if (held !== undefined) {
       nudges.push({
         reason: 'merged-held',
-        message: `${ref} ${name} merged, but ${ref} is still in Triage, so nothing moves it. ${held.sentence}`,
+        message: `${ref} ${name} merged, but ${ref} ${next.work.stage === 'spec' ? 'has no plan yet' : 'is still in Triage'}, so nothing moves it. ${held.sentence}`,
       });
     }
     if (change.turnedRed) {

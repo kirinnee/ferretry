@@ -106,6 +106,23 @@ describe('prompt → tool → answer', () => {
     }
   });
 
+  it('tells the model why a rule of Ferretry refused a call, and only that a person did when nothing usable is said', async () => {
+    const refused = async (answerMeta: unknown): Promise<string> => {
+      const tools = fakeTools([spec('bash', 'execute')], async () => ({ ok: true, text: 'done' }));
+      const model = fakeModel([callTool('bash', { command: 'git commit' }), say('ok')]);
+      const w = open(world({ model, tools, permission: () => 'reject_once', answerMeta }));
+      await prompt(w, await start(w), 'commit it');
+      should(tools.calls).eql([]);
+      return JSON.stringify(model.requests[1]?.messages.at(-1));
+    };
+    const why = 'Triage the wish first: fy task triage --new';
+    const told = await refused({ 'ferretry.dev': { rule: why } });
+    should(told).containEql(why);
+    should(told).not.containEql('the person did not allow');
+    for (const meta of [undefined, {}, { 'ferretry.dev': { rule: ' ' } }, { 'ferretry.dev': 'x' }])
+      should(await refused(meta)).containEql('the person did not allow this tool call');
+  });
+
   it('answers a call to a tool it was not offered with a failed result and carries on', async () => {
     const w = open(
       world({
