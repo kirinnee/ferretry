@@ -280,12 +280,12 @@ describe('what a Work task face says', () => {
   const segmentsOf = (task: TaskView) =>
     taskSegments(task, { names, now: NOW, category: 'active', machine: null }).map(segment => segment.key);
 
-  it('names its kind and stage right after the id', () => {
+  it('names its kind and stage first', () => {
     const task = laned('F1', 'doing', make('work'));
     const segments = taskSegments(task, { names, now: NOW, category: 'active', machine: null });
-    expect(segments.slice(0, 3).map(segment => segment.key)).toEqual(['ref', 'kind', 'stage']);
-    expect(segments[1]).toMatchObject({ text: 'Make', tone: 'accent' });
-    expect(segments[2]).toMatchObject({ text: 'work' });
+    expect(segments.slice(0, 2).map(segment => segment.key)).toEqual(['kind', 'stage']);
+    expect(segments[0]).toMatchObject({ text: 'Make', tone: 'accent' });
+    expect(segments[1]).toMatchObject({ text: 'work' });
   });
 
   it('says where the work of an answered Discovery goes on, never plain done, for as long as a task that came from it is open', () => {
@@ -352,6 +352,6 @@ describe('what a Work task face says', () => {
   });
 
   it('adds nothing to a task with no badges', () => {
-    expect(segmentsOf(laned('F1', 'new'))).toEqual(['ref', 'kind', 'stage', 'activity', 'people']);
+    expect(segmentsOf(laned('F1', 'new'))).toEqual(['kind', 'stage', 'activity', 'people']);
   });
 });
