@@ -457,7 +457,7 @@ describe('a ferret the chat cannot read still gets its page (degrade, never blan
     await waitFor(() => view.container.querySelector('[data-session-deleted]') !== null, 'the words');
 
     expect(view.container.querySelector('[data-session-deleted]')?.textContent).toBe(
-      "This ferret was deleted and cannot be brought back. What was said stays on its computer in the agent's own files.",
+      "This ferret was deleted and cannot be brought back. Ferretry did not touch the agent's own files, where the talk may still be.",
     );
     expect(view.container.textContent).not.toContain('keeps checking');
     expect(view.container.textContent).not.toContain('could not be read');

@@ -273,9 +273,9 @@ function CompactIssue({ sentence }: { readonly sentence: string }) {
   );
 }
 
-/** What the chat of a deleted ferret says in place of its messages and its box. The talk itself is the harness's file, which no deletion touches. */
+/** What the chat of a deleted ferret says in place of its messages and its box. The talk itself is the harness's file, which the harness cleans up by its own rule. */
 const DELETED_WORDS =
-  "This ferret was deleted and cannot be brought back. What was said stays on its computer in the agent's own files.";
+  "This ferret was deleted and cannot be brought back. Ferretry did not touch the agent's own files, where the talk may still be.";
 
 /** One shared empty ledger, so a page given none does not rebuild the slot's props on every render. */
 const NO_SENDS: readonly LedgerSendRecord[] = [];
@@ -503,7 +503,7 @@ export function SessionChatPage({
   const endedUnderAsk = askId !== undefined && ended && canControl;
   const composerShut = (ended && !endedUnderAsk) || !canControl || isUnread(session) || deleted;
   const restUnderAsk: FerretRest | undefined =
-    askId === undefined || !canControl
+    askId === undefined || !canControl || deleted
       ? undefined
       : ended
         ? session.notStarted !== undefined
@@ -749,7 +749,7 @@ export function SessionChatPage({
             ) : null}
             {showComposer ? (
               <>
-                {isUnread(session) && !opening ? (
+                {deleted || (isUnread(session) && !opening) ? (
                   <p className="m-0 px-3 py-1 text-meta text-warn" data-composer-unread="" role="status">
                     {deleted
                       ? 'This ferret was deleted, so nothing can be sent to it.'
