@@ -52,6 +52,29 @@ describe('conversation.reference-proof.phone', () => {
     expect(proof.prove('pixel-8', ferret)).toBeUndefined();
   });
 
+  it('a text that only shows a phone asks quietly; a press after the passkey’s time is over asks for it, and shows the phone once it is given', async () => {
+    let passkey = true;
+    const asked: (boolean | undefined)[] = [];
+    const { client, quiets } = phoneClient(() => {
+      const quiet = quiets.at(-1);
+      asked.push(quiet);
+      // A press may ask for the passkey, and the person gives it; a quiet read is refused.
+      if (!passkey && quiet !== false) return refusal(403);
+      passkey = true;
+      return { phones: [phoneView('emu-1', { name: 'Pixel 8' })] };
+    });
+    const shown: PanelRevealEvent[] = [];
+    const proof = phoneProof(client, 'studio', event => shown.push(event));
+    proof.watch(ferret);
+    proof.want?.(['pixel-8'], ferret);
+    await settle();
+    passkey = false;
+    proof.open?.('pixel-8', ferret);
+    await settle();
+    expect(asked).toEqual([true, false]);
+    expect(shown.map(event => event.page)).toEqual(['w1/emu-1']);
+  });
+
   it('a press asks again, then shows that phone’s tab; one that went away, or a text of no ferret, shows nothing', async () => {
     const { client, held } = world([phoneView('emu-1', { name: 'Pixel 8' })]);
     const shown: PanelRevealEvent[] = [];

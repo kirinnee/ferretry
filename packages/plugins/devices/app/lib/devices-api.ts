@@ -22,9 +22,9 @@ export interface PhoneAddress {
 }
 const params = (phone: PhoneAddress) => ({ worker: phone.worker, phone: phone.id });
 
-/** The phones the linked workers list. Parsed at the boundary: an answer that is not a phone list is an error, never a guess. */
-export async function listPhones(client: PluginClient): Promise<readonly PhoneView[]> {
-  return PhonesAnswerSchema.parse(await client.call(ACTS.list, { quiet: true })).phones;
+/** The phones the linked workers list. Parsed at the boundary: an answer that is not a phone list is an error, never a guess. `quiet`: nobody asked for it, so a passkey is not asked for either. */
+export async function listPhones(client: PluginClient, quiet = true): Promise<readonly PhoneView[]> {
+  return PhonesAnswerSchema.parse(await client.call(ACTS.list, { quiet })).phones;
 }
 
 export async function openPhone(client: PluginClient, phone: PhoneAddress): Promise<PhoneView> {

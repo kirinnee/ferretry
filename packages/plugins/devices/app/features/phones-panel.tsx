@@ -69,18 +69,23 @@ export function PhonesPanel({
     }
   };
 
-  // A request stands until the list has the phone (the panel may mount with it), and is answered once: neither a later read nor a panel drawn
-  // anew opens a phone the person has closed since.
+  // A request waits for the next list (the panel may mount with it) and is over then, with the phone or without it: neither a phone that comes
+  // back an hour later nor a panel drawn anew opens one nobody asks for now.
   const answered = useRef(0);
+  const waiting = useRef<{ readonly id: number; readonly list: readonly PhoneView[] | undefined }>(undefined);
   const asked = intent?.action === 'show-phone' ? all.find(phone => keyOf(phone) === intent.target) : undefined;
   const latest = useRef(show);
   latest.current = show;
   useEffect(() => {
-    if (intent === undefined || asked === undefined || intent.id <= answered.current) return;
+    if (intent?.action !== 'show-phone' || intent.id <= answered.current) return;
+    if (asked === undefined) {
+      if (waiting.current?.id !== intent.id) waiting.current = { id: intent.id, list: phones.phones };
+      if (waiting.current.list === phones.phones) return;
+    }
     answered.current = intent.id;
     if (store !== null && !store.claimIntent('show-phone', intent.id)) return;
-    void latest.current(asked);
-  }, [intent, asked, store]);
+    if (asked !== undefined) void latest.current(asked);
+  }, [intent, asked, store, phones.phones]);
 
   if (phones.phones === undefined) {
     return (

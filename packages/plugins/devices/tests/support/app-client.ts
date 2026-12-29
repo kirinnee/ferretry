@@ -24,12 +24,18 @@ export function phoneClient(
   reply: (route: string, init: { params?: Readonly<Record<string, string>>; body?: unknown } | undefined) => unknown,
 ) {
   const calls: { route: string; params?: Readonly<Record<string, string>>; body?: unknown }[] = [];
+  /** For each call, whether it said that nobody asked for it (no passkey is asked for then). */
+  const quiets: (boolean | undefined)[] = [];
   const sent: (string | Uint8Array)[] = [];
   const opened: { key: string; params: Readonly<Record<string, string>>; confirm: boolean }[] = [];
   const closes: { code?: number; reason?: string }[] = [];
   let listeners: SocketListeners | undefined;
   const client: PluginClient = {
-    call: (async (route: string, init?: { params?: Readonly<Record<string, string>>; body?: unknown }) => {
+    call: (async (
+      route: string,
+      init?: { params?: Readonly<Record<string, string>>; body?: unknown; quiet?: boolean },
+    ) => {
+      quiets.push(init?.quiet);
       calls.push({
         route,
         ...(init?.params === undefined ? {} : { params: init.params }),
@@ -53,6 +59,7 @@ export function phoneClient(
   return {
     client,
     calls,
+    quiets,
     sent,
     opened,
     closes,
