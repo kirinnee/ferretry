@@ -5,19 +5,19 @@
  * round is answered in the page by {@link AgendaRoundForm} (`ask-form.tsx`), not by buttons.
  */
 
-import { ferretSaysOf } from '@ferretry/core-asks/contract/v2';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { aheadOf } from '../../lib/read-ahead.ts';
+import { type ItemTop, saysOf } from '../../lib/item-cards.ts';
 import { itemPageOf } from '../../lib/item-page.ts';
 import type { PageWords } from '../../lib/ask-view.ts';
 import type { FormReply } from '../../lib/form-values.ts';
-import { WorkProse } from '../../shell.ts';
 import { AskForm } from './ask-form.tsx';
 import type { AskChoice } from './ask-need.tsx';
 import { AskSection } from './ask-section.tsx';
+import { NowPart } from './item/now-part.tsx';
 import { NowText } from './item/now-text.tsx';
 
 export type RoundRead =
@@ -129,37 +129,34 @@ export function AgendaRoundForm({
   );
 }
 
-/** The words of the round as the page compares them. An item says all of it in "Now": what is needed stands over the answers, the rest above it. */
-export const roundWords = (round: AgendaRound, need: string | undefined): PageWords => {
-  const { agenda } = round;
+/** The words of the round that stand on no card (`itemTop`), as the page compares them. `boxed`: what it is about stands in the box of what is asked. */
+export const roundWords = (
+  round: AgendaRound,
+  need: string | undefined,
+  top: ItemTop,
+  boxed: boolean,
+): PageWords => {
   const page = itemPageOf(round);
   return {
-    about: page === undefined ? agenda.premise : undefined,
+    about: boxed ? round.agenda.premise : undefined,
     need: page === undefined ? need : page.need,
-    where: page === undefined ? agenda.whereWeAre : page.told,
-    background: page === undefined ? (saysOf(round)?.words ?? agenda.context) : undefined,
+    where: top.told,
+    background: page === undefined ? saysOf(round)?.words : undefined,
   };
 };
 
-/** The card of a task's result: what its ferret said stands open under the ferret's name. */
-const saysOf = ({ agenda }: AgendaRound): ReturnType<typeof ferretSaysOf> =>
-  agenda.links.tasks.length === 0 ? undefined : ferretSaysOf(agenda.context);
-
-/** THE FIRST TAB OF AN ITEM, "Now": what the ferret says, then what I need from you with its answers. An item a part of the program raised has no `now`: its parts stand here by their names. */
+/** THE FIRST TAB OF AN ITEM, "Now": the latest update, then the answers and what each of them does. What it is about stands on the cards over the tabs. */
 export function AgendaRoundRest({
   id,
   round,
   words,
   allows = false,
-  about = null,
   answers = null,
   whereWhole = false,
 }: {
-  /** "Where we are" is never folded: the yes to a document rests on it. */
+  /** What the ferret says is never folded: the yes to a document rests on it. */
   readonly whereWhole?: boolean;
-  /** The card of what the owner wanted, drawn by the page. */
-  readonly about?: ReactNode;
-  /** What is needed of him, with its answers (options, buttons, a form): the last thing of the tab. */
+  /** The question where no card holds it, and its answers (options, buttons, a form): the last thing of the tab. */
   readonly answers?: ReactNode;
   readonly id: string;
   readonly round: AgendaRound;
@@ -169,15 +166,12 @@ export function AgendaRoundRest({
   readonly allows?: boolean;
 }) {
   const says = saysOf(round);
-  const background =
-    words.background === undefined ? null : (
-      <div data-agenda-context="">
-        {says === undefined ? (
-          // The words of an item without a page begin at once: no card, no heading, and never folded (a press under them may allow something).
-          <div className="fy-now-text" data-ask-part="background">
-            <WorkProse docKey={`agenda:${id}:context`} text={words.background} />
-          </div>
-        ) : (
+  // A ferret's `now` begins with what is new; the parts of an item of before are what it rests on.
+  const name = itemPageOf(round)?.written === true ? 'Latest update' : 'Background';
+  return (
+    <div className="fy-ask-parts" data-agenda-action={round.action.type} data-agenda-round="">
+      {words.background === undefined || says === undefined ? null : (
+        <div data-agenda-context="">
           <AskSection
             allows={allows}
             docKey={`agenda:${id}:context`}
@@ -187,33 +181,18 @@ export function AgendaRoundRest({
             whole
             text={words.background}
           />
-        )}
-      </div>
-    );
-  const where =
-    words.where === undefined ? null : itemPageOf(round) !== undefined ? (
-      // One text: the tab is its name. A Got it has nothing under it to reach, and a press that allows something is given on all of it.
-      <NowText
-        docKey={`agenda:${id}:now`}
-        text={words.where}
-        whole={allows || whereWhole || round.action.type === 'got-it'}
-      />
-    ) : (
-      <AskSection
-        allows={allows}
-        docKey={`agenda:${id}:where`}
-        label="Where we are"
-        part="where"
-        text={words.where}
-        // A Got it asks nothing: its "Where we are" is the answer itself, never folded.
-        whole={whereWhole || round.action.type === 'got-it'}
-      />
-    );
-  return (
-    <div className="fy-ask-parts" data-agenda-action={round.action.type} data-agenda-round="">
-      {background}
-      {about}
-      {where}
+        </div>
+      )}
+      {words.where === undefined ? null : (
+        <NowPart name={name} part="update">
+          {/* A Got it has nothing under it to reach, and a press that allows something is given on all of it. */}
+          <NowText
+            docKey={`agenda:${id}:now`}
+            text={words.where}
+            whole={allows || whereWhole || round.action.type === 'got-it'}
+          />
+        </NowPart>
+      )}
       {answers}
     </div>
   );

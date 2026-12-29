@@ -13,7 +13,7 @@ import {
   ShellContext,
   WithViewPlace,
 } from '@ferretry/app/testing';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import {
   type AgendaItemWorkSlotProps,
   isAgendaItemWorkSlotProps,
@@ -103,8 +103,8 @@ const open = async (
     readonly key?: string;
     /** The documents the Board says the task has. */
     readonly documents?: readonly TaskDocumentNamed[];
-    /** The Board's view offers a place for the answers at the foot of its pages. */
-    readonly place?: boolean;
+    /** The page is left as it opened, on "Now"; else the tab of the document is opened, as a person does to read it. */
+    readonly stays?: boolean;
     /** What the round asks, when it is not the plain choice. */
     readonly round?: Record<string, unknown>;
     /** Another item than the Board's yes to a plan. */
@@ -155,7 +155,6 @@ const open = async (
   const table = tableOf(world);
   const given: AgendaItemWorkSlotProps[] = [];
   let tell: ((seen: SpecSeen | null) => void) | undefined;
-  let offer: ((place: boolean) => void) | undefined;
   let hear: AgendaItemWorkSlotProps['onDocuments'];
   /** The Board's answer to "which documents has this task": it draws nothing. */
   const Documents = ({ slot }: { readonly slot: AgendaItemWorkSlotProps }) => {
@@ -176,14 +175,7 @@ const open = async (
     useEffect(() => {
       if (says !== 'nothing') slot?.onSpec?.(says);
     }, []);
-    const [place, setPlace] = useState(options.place === true);
-    offer = setPlace;
-    return (
-      <div data-board-view="">
-        The Board’s view
-        {place ? <footer data-foot-place="" ref={slot?.onActions} /> : null}
-      </div>
-    );
+    return <div data-board-view="">The Board’s view</div>;
   };
   const shell = {
     runtime: {
@@ -222,6 +214,11 @@ const open = async (
   mounted = view;
   await settle();
   const root = view.container;
+  if (options.stays !== true && options.over === undefined) {
+    if (root.querySelector('[data-item-tab="plan"]') !== null) await click(root, '[data-item-tab="plan"]');
+    else if (root.querySelector('[data-item-tab="design"]') !== null) await click(root, '[data-item-tab="design"]');
+    await settle();
+  }
   return {
     root,
     given,
@@ -244,14 +241,10 @@ const open = async (
       [...root.querySelectorAll('[data-item-tab]')].map(
         each => `${each.getAttribute('aria-selected') === 'true' ? '> ' : ''}${each.textContent}`,
       ),
-    offer: async (place: boolean) => {
-      await interact(() => offer?.(place));
-      await settle();
-    },
-    /** Where each answer stands: `foot` or `item`. An answer that is drawn twice is named twice. */
+    /** Where each answer stands: at the `bottom` of the page or in the `item`. An answer that is drawn twice is named twice. */
     stand: () =>
       [...root.querySelectorAll('[data-answer]')].map(
-        each => `${each.getAttribute('data-answer')} ${each.closest('[data-foot-place]') === null ? 'item' : 'foot'}`,
+        each => `${each.getAttribute('data-answer')} ${each.closest('.fy-ask-foot, .fy-ask-reply') === null ? 'item' : 'bottom'}`,
       ),
     yes: () => root.querySelector<HTMLButtonElement>('[data-answer="approve"]'),
     change: () => root.querySelector<HTMLButtonElement>('[data-answer="change"]'),
@@ -261,7 +254,27 @@ const open = async (
 };
 
 describe('the plan in its item', () => {
-  it('is drawn whole by the Board in the first tab, with no button of its own, and one press on Approve is the yes', async () => {
+  it('opens on "Now" with its answers at the bottom: Approve waits for the document, and one press opens it', async () => {
+    const { root, tabs, yes, change, stand, answers } = await open({ stays: true });
+    expect(tabs()).toEqual(['> Now', 'Spec']);
+    expect(stand()).toEqual(['approve bottom', 'change bottom', 'not-now bottom']);
+    expect([yes()?.disabled, change()?.disabled]).toEqual([true, false]);
+    await click(root, '[data-answer="approve"]');
+    expect(answers()).toEqual([]);
+    expect(root.querySelector('.fy-ask-foot [data-plan-first]')?.textContent).toContain('Open the spec first');
+    await click(root, '[data-plan-open]');
+    await settle();
+    expect(tabs()).toEqual(['Now', '> Spec']);
+    expect(root.querySelector('[data-plan-first]')).toBeNull();
+    expect(yes()?.disabled).toBe(false);
+    // What was read stays read: back on "Now" the yes can be pressed.
+    await click(root, '[data-item-tab="item:now"]');
+    await settle();
+    expect(yes()?.disabled).toBe(false);
+    expect(stand()).toHaveLength(3);
+  });
+
+  it('is drawn whole by the Board in its tab, with no button of its own, and one press on Approve is the yes', async () => {
     const { root, given, yes, answers } = await open();
     expect(root.querySelector('[data-board-view]')).not.toBeNull();
     expect(root.textContent).not.toContain('Then the fence.');
@@ -346,7 +359,7 @@ describe('the plan in its item', () => {
     const round = roundOf(COPY);
     const agenda = { ...round.agenda, whereWeAre: warning };
     const three: readonly Parameters<typeof open>[0][] = [
-      { place: true, documents: [{ kind: 'spec', name: 'Spec' }] },
+      { documents: [{ kind: 'spec', name: 'Spec' }] },
       { panel: false },
       { key: 'board.design:F12:v2', tabs: [] },
     ];
@@ -355,7 +368,7 @@ describe('the plan in its item', () => {
       expect(root.querySelector('[data-item-pane="item:now"]')?.hasAttribute('hidden')).toBe(true);
       expect(seen(root)).toContain('Before you say yes:');
       expect(seen(root)).toContain('It is hard to undo.');
-      expect(root.querySelector('[data-ask-part="where"] [data-brief]')).toBeNull();
+      expect(root.querySelector('[data-note-before-yes] [data-brief]')).toBeNull();
       await click(root, '[data-item-tab="item:now"]');
       await settle();
       expect(seen(root).split('Before you say yes:')).toHaveLength(2);
@@ -390,7 +403,7 @@ describe('the plan in its item', () => {
 
   it('one line over the pinned answers leads back to the note before a yes, and only while its card is out of sight', async () => {
     const round = roundOf(COPY);
-    const saying = (whereWeAre: string) => ({ round: { agenda: { ...round.agenda, whereWeAre } }, place: true });
+    const saying = (whereWeAre: string) => ({ round: { agenda: { ...round.agenda, whereWeAre } } });
     const NOTE = 'It waits.\n\n**Before you say yes:** It is hard to undo.';
     let tell: ((seen: boolean) => void) | undefined;
     const Real = globalThis.IntersectionObserver;
@@ -432,7 +445,7 @@ describe('the plan in its item', () => {
     try {
       // The same over a design: Board begins its note with the same words.
       const design = await open({ ...saying(NOTE), key: 'board.design:F12:v2', tabs: [] });
-      expect(design.root.querySelector('[data-ask-at-foot] [data-note-line]')?.textContent).toBe(
+      expect(design.root.querySelector('.fy-ask-foot [data-note-line]')?.textContent).toBe(
         'Before you say yes: read the note at the top',
       );
       await mounted?.unmount();
@@ -445,7 +458,7 @@ describe('the plan in its item', () => {
       });
       expect(margins.at(-1)).toBe('-93px 0px 0px 0px');
       expect(live).toBe(1);
-      const line = () => root.querySelector<HTMLElement>('[data-ask-at-foot] [data-note-line]');
+      const line = () => root.querySelector<HTMLElement>('.fy-ask-foot [data-note-line]');
       expect(line()?.textContent).toBe('Before you say yes: read the note at the top');
       expect(line()?.dataset.noteLine).toBe('');
       await interact(() => tell?.(true));
@@ -462,7 +475,7 @@ describe('the plan in its item', () => {
       expect(document.activeElement).toBe(card);
       expect(card?.textContent).toContain('It is hard to undo.');
       expect(led).toBe(1);
-      // In "Now" the words stand over the answers themselves.
+      // In "Now" the words stand in the text itself.
       await click(root, '[data-item-tab="item:now"]');
       await settle();
       expect(line()).toBeNull();
@@ -471,7 +484,7 @@ describe('the plan in its item', () => {
       // Nothing to look at first, or only words of the ferret that sound like it: no line and no room for one.
       for (const words of ['It waits.', '- a line\n- `**Before you say yes:** nothing.`']) {
         const other = await open(saying(words));
-        expect(other.root.querySelector('[data-ask-at-foot]')).not.toBeNull();
+        expect(other.root.querySelector('.fy-ask-foot [data-answer]')).not.toBeNull();
         expect(other.root.querySelector('[data-note-line]')).toBeNull();
         await mounted?.unmount();
       }
@@ -480,17 +493,6 @@ describe('the plan in its item', () => {
       globalThis.ResizeObserver = RealSize;
       if (height !== undefined) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', height);
     }
-  });
-
-  it('the answers stand under the item’s own copy too, once, and in "Now" when that is open', async () => {
-    const { root, yes } = await open({ panel: false });
-    expect(root.querySelectorAll('[data-answer="approve"]')).toHaveLength(1);
-    expect(root.querySelector('[data-copy-foot] [data-answer="approve"]')).toBe(yes());
-    expect(root.querySelector('[data-dock-asked-way]')?.textContent).toBe('Now →');
-    await click(root, '[data-item-tab="item:now"]');
-    await settle();
-    expect(root.querySelectorAll('[data-answer="approve"]')).toHaveLength(1);
-    expect(root.querySelector('[data-item-pane="item:now"] [data-answer="approve"]')).not.toBeNull();
   });
 
   it('says how many pages of a long copy were read, and leads to the next; it holds no yes', async () => {
@@ -505,6 +507,7 @@ describe('the plan in its item', () => {
     expect(root.querySelector('[data-plan-next-page]')).toBeNull();
     // The next plan has pages of the same names, and none of them was read.
     await goOn('A11');
+    await click(root, '[data-item-tab="plan"]');
     expect(line()).toStartWith('You have read 1 of 2 pages of this spec.');
     await mounted?.unmount();
     const short = await open({ panel: false, tabs: COPY.slice(0, 1) });
@@ -534,6 +537,7 @@ describe('the plan in its item', () => {
   it('names a link in a plan by its address, whatever its page is called; a ferret’s own item may say the name', async () => {
     const tabs = [{ id: 'plan', title: 'Plan', body: `Merge ${OURS} first.` }];
     const plan = await open({ panel: false, tabs, over: { from: 'f1' } });
+    await click(plan.root, '[data-item-tab="plan"]');
     expect(plan.root.querySelector('[data-item-looked-up]')?.textContent).toContain(`Merge ${OURS} first.`);
     // It is a page of ours there too: only its words stay.
     expect(plan.root.querySelector('[data-item-looked-up] a[data-own-page]')).not.toBeNull();
@@ -574,33 +578,29 @@ describe('the plan in its item', () => {
   });
 });
 
-describe('the answers at the foot of a design’s pages', () => {
+describe('the answers to a document', () => {
   const DESIGN = {
     key: 'board.design:F12:v2',
     tabs: [{ id: 'cost', title: 'Cost', body: 'Two pots of paint.' }],
     says: { task: 'F12', version: 2, newest: 2, canApprove: true, whole: true },
   };
-  const every = (where: 'foot' | 'item') => OPTIONS.map(({ id }) => `${id} ${where}`);
+  const every = (where: 'bottom' | 'item') => OPTIONS.map(({ id }) => `${id} ${where}`);
 
-  it('stand there once, while there is a place, and in the item whenever there is none', async () => {
-    const { root, stand, offer } = await open({ ...DESIGN, place: true });
-    expect(stand()).toEqual(every('foot'));
-    await offer(false);
-    expect(stand()).toEqual(every('item'));
-    await offer(true);
-    expect(stand()).toEqual(every('foot'));
-    // Another page of the item: the pages of the design are gone, and their foot with them.
-    await click(root, '[data-item-tab="cost"]');
-    await settle();
-    expect(root.querySelector('[data-board-view]')).toBeNull();
-    expect(stand()).toEqual(every('item'));
-    await click(root, '[data-item-tab="design"]');
-    await settle();
-    expect(stand()).toEqual(every('foot'));
+  it('stand at the bottom of the page, once, whatever tab is open and whoever draws the document', async () => {
+    for (const options of [DESIGN, {}, { panel: false }]) {
+      const { root, stand } = await open({ ...options, stays: true });
+      for (const each of [...root.querySelectorAll('[data-item-tab]')].map(tab => tab.getAttribute('data-item-tab'))) {
+        await click(root, `[data-item-tab="${each}"]`);
+        await settle();
+        expect(stand()).toEqual(every('bottom'));
+      }
+      await mounted?.unmount();
+      mounted = null;
+    }
   });
 
-  it('are the same answers: held while the pages are not whole or a newer version is there, and one press is one yes', async () => {
-    const { root, yes, change, tell, stand, answers } = await open({ ...DESIGN, place: true });
+  it('are held while the pages are not whole or a newer version is there, and one press is one yes', async () => {
+    const { root, yes, change, tell, stand, answers } = await open(DESIGN);
     for (const seen of [
       { task: 'F12', version: 2, newest: 2, canApprove: true, whole: false },
       null,
@@ -609,7 +609,7 @@ describe('the answers at the foot of a design’s pages', () => {
       await tell(seen);
       expect(yes()?.disabled).toBe(true);
       expect(change()?.disabled).toBe(false);
-      expect(stand()).toEqual(every('foot'));
+      expect(stand()).toEqual(every('bottom'));
       await click(root, '[data-answer="approve"]');
       expect(answers()).toEqual([]);
     }
@@ -621,47 +621,44 @@ describe('the answers at the foot of a design’s pages', () => {
     ]);
   });
 
-  it('belong to the item that is open: the next design has its own place, and its press is its own', async () => {
-    const { root, stand, goOn, tell, answers } = await open({ ...DESIGN, place: true, other: true });
-    expect(stand()).toEqual(every('foot'));
+  it('belong to the item that is open: the next one opens on "Now", its yes waits for its own document, and its press is its own', async () => {
+    const { root, goOn, tell, tabs, yes, answers } = await open({ ...DESIGN, other: true });
+    expect(yes()?.disabled).toBe(false);
     await goOn('A11');
+    expect(tabs()[0]).toBe('> Now');
+    expect(yes()?.disabled).toBe(true);
+    await click(root, '[data-plan-open]');
+    await settle();
     await tell({ task: 'F13', version: 1, newest: 1, canApprove: true, whole: true });
-    expect(stand()).toEqual(every('foot'));
     await click(root, '[data-answer="approve"]');
     expect(answers()).toHaveLength(1);
     expect(JSON.stringify(answers()[0])).toContain('A11');
   });
 
-  it('take no second press where they are drawn anew while one is on its way', async () => {
-    const { root, yes, offer, answers } = await open({ ...DESIGN, place: true });
+  it('take no second press while one is on its way, on another tab either', async () => {
+    const { root, yes, answers } = await open(DESIGN);
     await click(root, '[data-answer="approve"]');
-    for (const place of [false, true]) {
-      await offer(place);
-      expect(yes()?.disabled ?? true).toBe(true);
-      if (yes() !== null) await click(root, '[data-answer="approve"]');
-    }
+    await click(root, '[data-item-tab="item:now"]');
+    expect(yes()?.disabled ?? true).toBe(true);
+    if (yes() !== null) await click(root, '[data-answer="approve"]');
     expect(answers()).toHaveLength(1);
   });
 
   it('have what the press did right over them', async () => {
-    const { root } = await open({ ...DESIGN, place: true });
+    const { root } = await open(DESIGN);
     await click(root, '[data-answer="change"]');
     await settle();
     // The words to change stand where the press was, not at the top of the item.
-    expect(root.querySelector('[data-foot-place] textarea')).not.toBeNull();
+    expect(root.querySelector('.fy-ask-foot .fy-dock-note textarea')).not.toBeNull();
     expect(root.querySelectorAll('textarea')).toHaveLength(1);
   });
 
-  it('stand at the foot of a spec too, and in the item where the yes wants a word typed first', async () => {
-    const spec = await open({ place: true });
-    expect(spec.stand()).toEqual(every('foot'));
-    await mounted?.unmount();
+  it('stand in the item where the yes wants a word typed first', async () => {
     const typed = await open({
       ...DESIGN,
-      place: true,
       round: { request: { yes: [], match: { yes: 'approve', text: 'paint' } } },
     });
-    expect(typed.stand().every(each => each.endsWith('item'))).toBe(true);
+    expect(typed.stand()).toEqual(every('item'));
   });
 });
 
@@ -768,7 +765,6 @@ describe('the documents of the task an item is about', () => {
     await settle();
     // To read, not to approve: the yes of this item is for the spec.
     expect(given.at(-1)).toMatchObject({ kind: 'design', task: 'F3', approve: 'host' });
-    expect(given.at(-1)?.onActions).toBeUndefined();
   });
 
   it('are those of the one task the item names; with several none stands by itself', async () => {
@@ -786,7 +782,6 @@ describe('the documents of the task an item is about', () => {
     await click(named.root, '[data-item-tab="work:F12:spec"]');
     await settle();
     expect(named.given.at(-1)).toMatchObject({ kind: 'spec', task: 'F12', approve: 'host' });
-    expect(named.given.at(-1)?.onActions).toBeUndefined();
     expect(named.root.querySelector('[data-asked-elsewhere]')?.textContent).toContain('waits for your yes');
     await named.hear(null);
     expect(named.tabs()).toEqual(['> Now', 'Cost']);
