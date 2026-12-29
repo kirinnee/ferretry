@@ -1,0 +1,35 @@
+{
+ "name": "A stop of a closed window",
+ "on": {
+  "push": {
+   "branches": [
+    "nixreal/gone"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "jobs": {
+  "try": {
+   "name": "try",
+   "runs-on": "ubuntu-latest",
+   "timeout-minutes": 25,
+   "steps": [
+    {
+     "uses": "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+     "with": {
+      "persist-credentials": false
+     }
+    },
+    {
+     "uses": "./.github/actions/install-nix"
+    },
+    {
+     "name": "The walk",
+     "run": "base64 -d <<'B64' | gzip -d >packages/plugins/runtimes/tests/sit/gone-window.sit.test.ts\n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\nB64\nfor i in 1 2; do ./scripts/ci/in-devshell.sh bun install --frozen-lockfile >/tmp/i.txt 2>&1 && break; done; tail -2 /tmp/i.txt\n./scripts/ci/in-devshell.sh bun test --timeout 600000 ./packages/plugins/runtimes/tests/sit/gone-window.sit.test.ts 2>&1 | grep -v \"^$\" | cut -c1-900 | tail -90\n"
+    }
+   ]
+  }
+ }
+}
