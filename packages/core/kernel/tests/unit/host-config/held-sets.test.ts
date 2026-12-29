@@ -171,6 +171,22 @@ describe('what one ferret made is asked about once', () => {
     expect(item?.input.request.problemKey).toBe(item?.key);
   });
 
+  test('a file that always asks (gate.yaml, accounts.yaml) is never in a list: a ferret that wrote it with others gives it a request of its own', async () => {
+    const h = harness();
+    h.raiser.start();
+    await h.write(ferret('f-wren'), 'logins/a.yaml', 'e-a');
+    await h.write(ferret('f-wren'), 'gate.yaml', 'e-g');
+    await h.write(ferret('f-wren'), 'accounts.yaml', 'e-c');
+    await h.write(ferret('f-wren'), 'runtimes/a.yaml', 'e-r');
+    await h.advance(SET_QUIET_MS + 1);
+    // the two files that ask alone are in no list
+    expect(h.raiser.about({ path: 'gate.yaml', etag: 'e-g' }).set).toBeUndefined();
+    expect(h.raiser.about({ path: 'accounts.yaml', etag: 'e-c' }).set).toBeUndefined();
+    // and the other two still go in one
+    expect(h.raiser.about({ path: 'logins/a.yaml', etag: 'e-a' }).set).toBe('f-wren');
+    expect(h.raiser.about({ path: 'runtimes/a.yaml', etag: 'e-r' }).set).toBe('f-wren');
+  });
+
   test('a file that joins an open item adds no second item and no second push', async () => {
     const h = harness();
     h.raiser.start();
@@ -439,6 +455,7 @@ describe('the pure pieces', () => {
     expect(makerOf(edit, { ferret: 'f-wren', laterUnclaimed: true })).toBeUndefined();
     expect(makerOf(edit, { ferret: 'f-wren', earlier: ['an earlier one'] })).toBeUndefined();
     expect(makerOf({ ...edit, path: 'accounts.yaml' }, { ferret: 'f-wren' })).toBeUndefined();
+    expect(makerOf({ ...edit, path: 'gate.yaml' }, { ferret: 'f-wren' })).toBeUndefined();
   });
 
   test('a set key names its maker and generation', () => {

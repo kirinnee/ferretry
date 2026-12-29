@@ -22,6 +22,7 @@ import {
   SECURITY_SETTING_PRESETS,
   type SecuritySettingsClient,
   securityFailureSentence,
+  stepUpMinuteSentence,
   stepUpStaysSentence,
   UNLOCK_STAYS_FALLBACK,
   unlockStaysSentence,
@@ -197,6 +198,14 @@ describe('the sentence for a failed change', () => {
 describe('how long a passkey covers', () => {
   it('should say it covers one change only when the machine asks every time', () => {
     should(stepUpStaysSentence(0)).equal('This covers this change only. This machine asks again for the next one.');
+  });
+
+  it('point 170: for one ordinary change it says the minute follows, and with Always ask keeps the one-change line', () => {
+    should(stepUpMinuteSentence(1)).equal('Then nothing else asks for 1 minute, except what always asks.');
+    should(stepUpMinuteSentence(5)).equal('Then nothing else asks for 5 minutes, except what always asks.');
+    should(stepUpMinuteSentence(0)).equal(
+      'This confirms this one change. The next change like it asks for your passkey again.',
+    );
   });
 
   it('should name the number the machine is set to, never a fixed one', () => {

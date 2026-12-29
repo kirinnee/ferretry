@@ -564,7 +564,7 @@ describe('G105 one prompt, one ceremony', () => {
     }
   });
 
-  it('O12 S4 should say an import’s refusal is confirmed for that one change, not for a window of changes', async () => {
+  it('O12 S4 should say an import’s refusal starts the minute, and never promise that the next change asks again', async () => {
     const { provision } = harness();
     const view = await mount(<provision.Prompts />);
     try {
@@ -583,7 +583,9 @@ describe('G105 one prompt, one ceremony', () => {
       await interact(() => void provision.handler.confirm(ONE, need, 'explicit'));
       await settle();
       const scope = must(view.container.querySelector('[data-step-up-scope]'), 'the scope note').textContent ?? '';
-      expect(scope).toBe('This confirms this one change. The next change like it asks for your passkey again.');
+      // An ordinary change: its passkey starts the minute, so the sentence never promises that the next change asks again.
+      expect(scope).toContain('except what always asks');
+      expect(scope).not.toContain('asks for your passkey again');
       expect(scope).not.toContain('covers changes on this machine');
     } finally {
       await view.unmount();

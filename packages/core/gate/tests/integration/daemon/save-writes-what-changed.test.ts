@@ -249,7 +249,7 @@ describe('a security save writes only the fields that changed', () => {
       undefined,
       '',
       'warden:\n  remote: false\n',
-      '# mine\nsecurity:\n  unlockOnOpen: true\n  unlockValidityHours: 8\n  stepUpOnActions: false\n  stepUpWindowMinutes: 5\n  deviceKeyRotationDays: 30\n  idleExpiryDays: 30\n',
+      '# mine\nsecurity:\n  unlockOnOpen: true\n  unlockValidityHours: 8\n  stepUpOnActions: false\n  stepUpWindowMinutes: 0\n  deviceKeyRotationDays: 30\n  idleExpiryDays: 30\n',
     ]) {
       const m = await machine(text);
       const before = m.policy()?.security;
@@ -420,7 +420,7 @@ describe('a security block in gate.yaml: a field left out reads as the product v
     unlockOnOpen: true,
     unlockValidityHours: 2,
     stepUpOnActions: false,
-    stepUpWindowMinutes: 15,
+    stepUpWindowMinutes: 1,
     deviceKeyRotationDays: 30,
     idleExpiryDays: 30,
   };
