@@ -83,11 +83,16 @@ describe('whether a field is the one on top', () => {
       expect(await isCovered()).toBe(true);
     }
     page.failOn = undefined;
-    for (const viewport of ['none', {}, { clientWidth: 0, clientHeight: 500 }]) {
+    for (const viewport of ['none', {}, { pageX: 0, pageY: Number.NaN }]) {
       page.layoutViewport = viewport;
       expect(await isCovered()).toBe(true);
     }
-    page.layoutViewport = { clientWidth: 800, clientHeight: 500 };
+    page.layoutViewport = undefined;
+    for (const size of [{}, { width: 0, height: 500 }]) {
+      page.laidOut = size;
+      expect(await isCovered()).toBe(true);
+    }
+    page.laidOut = { width: 800, height: 500 };
     page.quad = [1, 2, 3];
     expect(await isCovered()).toBe(true);
     page.quad = undefined;

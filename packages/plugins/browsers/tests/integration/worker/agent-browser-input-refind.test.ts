@@ -209,6 +209,10 @@ describe.if(process.platform === 'linux')('a field the page re-rendered under th
     // Out of sight in its box, then scrolled to.
     should(await isCovered('#inner')).be.true();
     await run(`() => { document.querySelector('#inner').scrollIntoView({ block: 'center' }); return true; }`);
+    // Above what is shown of the page, though the page goes that far.
+    await run(`() => { scrollTo(0, 1000000); return true; }`);
+    should(await isCovered('#inner')).be.true();
+    await run(`() => { document.querySelector('#inner').scrollIntoView({ block: 'center' }); return true; }`);
     const framed = 'iframe >> internal:control=enter-frame >> #code';
     for (const [field, over] of [
       ['#inner', '#inner'],

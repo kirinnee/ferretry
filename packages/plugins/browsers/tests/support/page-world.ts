@@ -102,8 +102,10 @@ export class FakeSession implements InputCdpSession {
   focusLandsOn: number | undefined;
   /** How far this session's document is scrolled: a box is measured from the corner of what is shown, a hit test counts from the document's. */
   scrolled = { x: 0, y: 0 };
-  /** What this session's document shows of itself. */
-  layoutViewport: unknown = { clientWidth: 800, clientHeight: 500 };
+  /** What this session says of its document's scroll, when it is not how far it is scrolled. */
+  layoutViewport: unknown;
+  /** The size the frames in this session's document were laid out at. */
+  laidOut: Record<string, unknown> = { width: 800, height: 500 };
   /** The node that answers a hit test at its centre instead of the one there, to play something stacked on top. */
   onTop: FakeElement | undefined;
   /** What a page's own `select` override does when run in the page's world: focus moves to this node. */
@@ -182,7 +184,8 @@ export class FakeSession implements InputCdpSession {
         const framed = this.framesHere().find(frame => frame.owner === params.backendNodeId);
         if (framed !== undefined) {
           const { x, y, width, height } = framed;
-          return { model: { content: this.quad ?? [x, y, x + width, y, x + width, y + height, x, y + height] } };
+          const drawn = this.quad ?? [x, y, x + width, y, x + width, y + height, x, y + height];
+          return { model: { border: drawn, content: drawn, ...this.laidOut } };
         }
         const element = own.find(candidate => candidate.backendNodeId === params.backendNodeId);
         if (element?.box == null) throw new Error('Could not compute box model.');
@@ -317,8 +320,8 @@ export class FakeSession implements InputCdpSession {
         return {
           cssVisualViewport: this.world.viewport,
           cssLayoutViewport:
-            typeof this.layoutViewport === 'object'
-              ? { pageX: this.scrolled.x, pageY: this.scrolled.y, ...this.layoutViewport }
+            this.layoutViewport === undefined
+              ? { pageX: this.scrolled.x, pageY: this.scrolled.y }
               : this.layoutViewport,
         };
       case 'Page.captureScreenshot':
