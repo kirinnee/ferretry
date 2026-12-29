@@ -6,8 +6,7 @@
 
 Voice mode's default reply voice is **Kokoro-82M (fp32, Apache 2.0)** on **native sherpa-onnx 2.0.3**, in its own
 own worker thread of **the voice host** (`daemon/worker/voice-host.ts`, [host.md](host.md)). The speech engine keeps listening while
-a reply is being made. The reply takes **three threads from 4 processors (two on Intel and AMD) and four from 8**, a quarter of the machine from 16
-(so eight on this 32-core Xeon), never the last processor; 2 and 3 processors keep two threads, one processor one
+a reply is being made. The reply takes **three threads from 4 processors (two on Intel and AMD) and four from 8**, however large the computer is, for voice may use four processors at most; never the last processor; 2 and 3 processors keep two threads, one processor one
 (`replyNativeThreads`; 2026-12-25, measured in "First sound" below: on a 4-processor ARM computer two threads made speech only
 just as fast as it is spoken). Speech recognition keeps its separate four-thread cap. A reply is made while nobody is usually
 speaking; when someone is, hearing lost nothing measurable on Intel (below).
@@ -85,7 +84,7 @@ Without it voice mode still listens, and the device's own voice reads the reply,
   (Settings), the machine has **no reply voice installed**, or this device cannot decode the machine's sound. That is decided **once, before the first sound of the call**, from
   `GET /v1/voice/reply-voice` (`state: ready`, or a failed load, counts as installed: the voice exists and is only broken), and kept for the whole call across every stream it opens;
   nothing moves it afterwards, and it never moves back and forth. `installing` counts as installed too (lori 2026-12-26): a computer that already HAS a voice and is switching to another (the one-press button, also during a call) says `absent` on its stream while it switches, so it stays the machine's voice, every line is tried again, and it speaks as soon as the switch is done. The read has a time limit (`READ_LIMIT_MS`, 2 s): past it the decision is left to the stream's first reply state (`absent`: the phone's, otherwise the machine's), and until it is made the first line WAITS for it (at most that long) instead of being handed to a machine that may have none. A read that fails leaves the decision to the stream's first reply state (`absent`: the phone's, otherwise the machine's). A machine with a reply voice
-  is **never** replaced by the browser's: late sound waits (below); a **broken** voice (the stream says `absent`, a line fails `reply_voice_absent` / `reply_voice_slow`) speaks nothing, the words stay in the chat, one plain
+  is **never** replaced by the browser's: late sound waits (below); a **broken** voice (the stream says `absent`, a line fails `reply_voice_absent` / `reply_voice_slow`, or `reply_voice_no_room` when it does not fit in memory now) speaks nothing, the words stay in the chat, one plain
   sentence says the machine's voice stopped (once), and the next message tries the machine's voice again; the first line it sounds ends the sentence. The end-of-turn reading of a reply the broken voice could not make ends
   `failed`, not `unavailable`, so Read aloud's own fallback never hands it to the browser's voice (`deviceMayRead` of `createMachineSpeaker`). No contract changed.
   Every way `speechSynthesis` can speak during a call, and its gate: (1) `createDeviceLiveLines` (live lines): only when `wholeVoice()` is `device` (`voiceFor` in `VoiceModeSession`); (2) the end-of-turn reading through the page's

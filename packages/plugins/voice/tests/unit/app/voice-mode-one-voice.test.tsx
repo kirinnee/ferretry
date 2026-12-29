@@ -219,6 +219,23 @@ describe('a broken machine voice speaks nothing, says so once, and the phone’s
     expect(r.deviceSaid).toEqual([]);
   });
 
+  test('a voice that does not fit in memory from the first moment on: text only, one sentence that says why, the phone speaks nothing, and the voice coming back ends it', async () => {
+    const r = rig();
+    await begin(r);
+    await r.frame({ reply: 'absent' });
+    expect(say(r, 'Looking now.')).toBe(true);
+    await r.frame({ reply: 'absent', audio: { id: 0, samples: 0, last: true, failed: 'reply_voice_no_room' } });
+    expect(said(r).sentence).toContain(
+      'has too little free memory for its voice. Nothing is spoken; the words stay in the chat',
+    );
+    expect(said(r).sentence).not.toContain(STOPPED_SENTENCE);
+    await interact(() => r.reader.read('k', REPLY));
+    expect(r.deviceSaid).toEqual([]);
+    await r.frame({ audio: { id: 1, samples: 100, last: false } });
+    expect(said(r).sentence).not.toContain('too little free memory');
+    expect(r.deviceSaid).toEqual([]);
+  });
+
   test('the end-of-turn reading of a reply the broken voice could not make is NOT read by the phone: the words stay in the chat', async () => {
     const r = rig();
     await begin(r);

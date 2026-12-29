@@ -9,6 +9,34 @@ export class ChildStopped extends Error {
   }
 }
 
+/** The voice host was ended in order so that the ferrets keep their memory (`room-keeper.ts`): nobody's fault, and said as what it is. */
+export class MadeRoom extends ChildStopped {
+  constructor() {
+    super('The voice host was stopped so that the ferrets can go on.');
+    this.name = 'MadeRoom';
+  }
+}
+
+/** What an Install says that was on its way then. The files that were saved whole stay (`../engine/installer.ts`). */
+export const INSTALL_MADE_ROOM =
+  'The installation stopped so that your ferrets can go on: memory was short. What is already saved stays. Install again when a ferret is done, and it goes on from there.';
+
+/** Whether a failure is (or was caused by) a host that made room for the ferrets. */
+export function madeRoom(error: unknown): boolean {
+  const cause = (error as { cause?: unknown } | null)?.cause;
+  return error instanceof MadeRoom || (cause !== undefined && madeRoom(cause));
+}
+
+/** Starts a thread that was given room for its model: a start that throws gives the room back, or it would stay taken until the daemon starts again. */
+export function startedOr<Thread>(giveBack: (() => void) | undefined, start: () => Thread): Thread {
+  try {
+    return start();
+  } catch (error) {
+    giveBack?.();
+    throw error;
+  }
+}
+
 /** How many times in a row the native engine may stop before it is given up for the slower one (until Install is run again). */
 export const MAX_CONSECUTIVE_STOPS = 3;
 

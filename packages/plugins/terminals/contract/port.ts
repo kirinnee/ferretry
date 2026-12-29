@@ -127,6 +127,28 @@ export const TerminalChanged = defineEvent(
   }),
 );
 
+/** Where the voice host may start: in a slice that is ready for it, or as any child, and why. */
+export type VoicePlace =
+  | {
+      readonly kind: 'slice';
+      /** The unit for `SpawnOptions.slice`. */
+      readonly slice: string;
+      readonly memoryMaxBytes: number;
+      readonly cpus: number;
+    }
+  | { readonly kind: 'open'; readonly because: string };
+
+/** How much voice may still take on this computer. */
+export interface VoiceRoom {
+  /** Memory a model may still take now. What only keeps files at hand counts as free. */
+  readonly bytes: number;
+  readonly cores: number;
+  /** The kernel holds these numbers. Without: no fence on this computer, only this daemon looks. */
+  readonly hard: boolean;
+  /** Voice must end now: the ferrets and voice stand at their soft edge, or voice (without a fence) above its own cap. */
+  readonly over?: 'ferrets' | 'voice';
+}
+
 /**
  * Terminals' PLACEMENT port: where a child of a ferret may run. Terminals owns the ferret limits (docs/ferret-limits.md), so it
  * alone knows how a command is put in the ferret's own memory-capped slice (Linux: `systemd-run --user --scope` in
@@ -134,6 +156,14 @@ export const TerminalChanged = defineEvent(
  * A plugin that starts its own children for a ferret (the ACP runner) asks here instead of building a second wrapper.
  */
 export interface PlacementApi {
+  /**
+   * Makes the voice host's slice ready (docs/ferret-limits.md § Voice): below the ferrets' one, with a hard memory edge and a processor
+   * cap. Asked before EACH start of the host. An error is a one-sentence refusal, only when the owner wrote `enabled: true` and this
+   * computer cannot honour it: the host must then not start.
+   */
+  voice(): Promise<Result<VoicePlace, string>>;
+  /** The room voice has now. Never throws: what cannot be read holds nothing back. `hostPid`: the running voice host. */
+  voiceRoom(hostPid?: number): Promise<VoiceRoom>;
   /**
    * The argv `command` must exec to run inside `ferret`'s allowance: the same command wrapped, or unchanged when limits are off,
    * not enforceable on this host (said in the daemon log) or the ferret is exempt (the Warden). The wrapper execs in place, so the

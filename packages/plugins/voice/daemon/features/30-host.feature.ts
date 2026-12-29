@@ -2,9 +2,11 @@ import { milliseconds } from '@ferretry/std';
 import { MODELS_STATE } from '../../contract/index.ts';
 import { FileProofs, identityOfEtag } from '../adapters/file-proofs.ts';
 import { StateVerifiedMemo } from '../adapters/state-verified-memo.ts';
+import { hostPlace } from '../adapters/host-place.ts';
 import { VoiceHost, voiceHostCommand } from '../adapters/voice-host-client.ts';
 import { nativeTargetFor, nativeThreads, type NativeParts } from '../lib/native/catalog.ts';
 import { Stay } from '../lib/engine/stay.ts';
+import { RAN_OUT, RoomKeeper } from '../lib/room/room-keeper.ts';
 import type { VoiceFeature } from './types.ts';
 
 /**
@@ -23,7 +25,32 @@ export default {
       platform: `${kernel.hostFacts.platform}-${process.arch}`,
     };
     const hostLog = kernel.log.child('host');
-    const host = new VoiceHost({ spawn: kernel.spawn, clock: kernel.clock, command: voiceHostCommand(), log: hostLog });
+    const placement = f.daemon.uses.placement;
+    const host = new VoiceHost({
+      spawn: kernel.spawn,
+      clock: kernel.clock,
+      command: voiceHostCommand(),
+      log: hostLog,
+      place: hostPlace(() => placement.current(), hostLog),
+      ranOut: () => {
+        room.endedForMemory();
+        f.late.stream?.registry.makeRoom(RAN_OUT);
+      },
+    });
+    const room = new RoomKeeper({
+      room: async hostPid => await placement.current()?.voiceRoom(hostPid),
+      hostPid: () => host.pid,
+      settled: async () => await host.settled(),
+      // The calls are told first, each in its own stream; then the host and every model in it end.
+      end: (sentence, forFerrets) => {
+        f.late.stream?.registry.makeRoom(sentence);
+        host.letGo(forFerrets).catch(() => undefined);
+      },
+      streams: () => f.late.stream?.registry.streams ?? 0,
+      clock: kernel.clock,
+      log: hostLog,
+    });
+    kernel.lifecycle.onStop(() => room.stop());
     kernel.lifecycle.onStop(() => void host.terminate());
     // What this machine has already proved is the pinned bytes (state/voice/verified.json), shared by every engine's files.
     const proofs = new FileProofs({
@@ -39,6 +66,7 @@ export default {
     });
     f.late.native = native;
     f.late.host = host;
+    f.late.room = room;
     f.late.proofs = proofs;
     f.late.stay = new Stay();
     return undefined;

@@ -11,7 +11,7 @@ import {
   PUT_WINDOW_CHUNKS,
 } from '../lib/host/protocol.ts';
 import { encodeFrameParts, FrameError, FrameReader } from '../lib/native/frames.ts';
-import { ChildStopped } from '../lib/native/stopped.ts';
+import { ChildStopped, MadeRoom } from '../lib/native/stopped.ts';
 import { hostDiagnostics, type DiagnosticLog } from './host-diagnostics.ts';
 import { exitGrace, readHostPipe } from './host-pipe.ts';
 
@@ -93,6 +93,8 @@ const END_GRACE_MS = 2_000;
 
 /** How long a new host waits for the one before it to be really gone (it is killed after {@link END_GRACE_MS}); then what waits is told. */
 const GONE_WAIT_MS = 10_000;
+/** And this long for its place to be made ready: a few calls of systemd, slow on a computer that is full. */
+const PLACE_WAIT_MS = 20_000;
 
 /** What the log says of a worker that ended by itself: these words and no others, whatever the host sent (its own go to the engine). */
 const WORKER_STOPPED = 'its worker stopped';
@@ -108,6 +110,8 @@ interface Waiting {
   readonly resolve: (reply: never) => void;
   readonly reject: (error: Error) => void;
   readonly cancel: () => void;
+  /** Its time begins: called once the process it is for was really started. */
+  readonly arm: () => void;
 }
 
 const SIGNALS: Readonly<Record<number, string>> = {
@@ -117,11 +121,13 @@ const SIGNALS: Readonly<Record<number, string>> = {
   11: 'SIGSEGV',
 };
 
+const OUT_OF_MEMORY = 'it was ended by the system, probably for lack of memory';
+
 /** What a host's exit says, in plain words (no signal names a person must decode alone). */
 function endedWith(code: number | null): string {
   if (code === null) return 'it was ended by the system';
   // SIGKILL (137) is not a crash of the host's own: nothing in it faulted. The system ended it, and out of memory is the usual reason.
-  if (code === 137) return 'it was ended by the system, probably for lack of memory';
+  if (code === 137) return OUT_OF_MEMORY;
   const signal = SIGNALS[code > 128 ? code - 128 : code];
   if (code > 128 && signal !== undefined) return `it crashed (${signal})`;
   return `it exited (code ${code})`;
@@ -136,6 +142,13 @@ export interface VoiceHostParts {
    * as diagnostics. Without one nothing is said, and what is printed is read and dropped.
    */
   readonly log?: DiagnosticLog;
+  /**
+   * The slice this start goes in, made ready just now; `undefined` starts it as any child. A rejection is the one sentence why it must not
+   * start. Asked before EACH start: the limits may have changed since the last.
+   */
+  readonly place?: () => Promise<string | undefined>;
+  /** The system ended the host, and memory is the usual reason: counted by `room-keeper.ts`. Told before any engine is. */
+  readonly ranOut?: () => void;
   /** How long an unused host lives (a test shortens it). */
   readonly idleMs?: number;
 }
@@ -158,6 +171,8 @@ class HostProcess {
   private next = 1;
   over = false;
   private wanted = false;
+  /** Ended so that the ferrets keep their memory. */
+  private forRoom = false;
   private cancelKill: (() => void) | undefined;
   /** Undefined while the host before this one is still ending: this one is not started yet, and what it is asked waits in {@link unsent}. */
   private child: ChildHandle | undefined;
@@ -180,7 +195,7 @@ class HostProcess {
       readonly ended: (reason: string | undefined) => void;
     },
     /** The host before this one, still ending: two never run at once, because the old one may still hold its models' memory. */
-    before?: Promise<void>,
+    private readonly before?: Promise<void>,
   ) {
     this.gone = new Promise(resolve => {
       this.setGone = () => {
@@ -188,21 +203,59 @@ class HostProcess {
         resolve();
       };
     });
-    if (before === undefined) this.start();
-    else {
-      const giveUp = parts.clock.after(milliseconds(GONE_WAIT_MS), () => this.finish('the one before it did not end'));
-      void before.then(() => {
-        giveUp();
-        // Given up on, or ended, while it waited: it never was a process.
-        if (this.over) this.setGone();
-        else this.startLate();
-      });
+    if (before === undefined && parts.place === undefined) this.start(undefined);
+    else void this.prepare(before);
+  }
+
+  /** Waits for the host before this one to be gone, then for the place, and starts; each has its own time and its own sentence. */
+  private async prepare(before: Promise<void> | undefined): Promise<void> {
+    try {
+      if (before !== undefined) {
+        const cancel = this.within(GONE_WAIT_MS, 'the one before it did not end');
+        await before;
+        cancel();
+      }
+      // Given up on, or ended, while it waited: it never was a process.
+      if (this.over) return this.setGone();
+      const cancel = this.within(PLACE_WAIT_MS, 'this computer did not make its place ready in time');
+      let slice: string | undefined;
+      try {
+        slice = await this.parts.place?.();
+      } finally {
+        cancel();
+      }
+      if (this.over) this.setGone();
+      else this.startLate(slice);
+    } catch (error) {
+      this.finish(error instanceof Error ? error.message : String(error));
+      this.setGone();
     }
   }
 
-  private start(): void {
+  /** The process, once it was really started and until it is over or being ended: nobody looks at one that is on its way out. */
+  get pid(): number | undefined {
+    return this.over || this.wanted ? undefined : this.child?.pid;
+  }
+
+  /** Resolves when no host is on its way out any more, this one or the one it waits for; `undefined` when none is. */
+  get leaving(): Promise<void> | undefined {
+    if (this.isGone) return undefined;
+    if (this.over || this.wanted) return this.gone;
+    return this.child === undefined ? this.before : undefined;
+  }
+
+  private within(ms: number, sentence: string): () => void {
+    return this.parts.clock.after(milliseconds(ms), () => this.finish(sentence));
+  }
+
+  private start(slice: string | undefined): void {
     const { command, spawn } = this.parts;
-    const child = spawn.start(command.program, [...command.args], { sealed: true, env: {}, extraPipes: 1 });
+    const child = spawn.start(command.program, [...command.args], {
+      sealed: true,
+      env: {},
+      extraPipes: 1,
+      ...(slice === undefined ? {} : { slice }),
+    });
     this.child = child;
     this.startedMs = this.parts.clock.nowMs();
     void child.exited.then(this.setGone, this.setGone);
@@ -210,9 +263,11 @@ class HostProcess {
   }
 
   /** {@link start} once the host before is gone, with what was asked meanwhile. */
-  private startLate(): void {
+  private startLate(slice: string | undefined): void {
     try {
-      this.start();
+      this.start(slice);
+      // Their time runs from here: a host that is still waiting for its place has not been asked anything.
+      for (const pending of this.waiting.values()) pending.arm();
       for (const piece of this.unsent.splice(0)) this.child?.write(piece);
     } catch {
       this.fail('it could not be started');
@@ -227,9 +282,10 @@ class HostProcess {
     this.cancelKill?.();
     // The engines are told first, each in its own words (a channel rejects the calls it has waiting); what is left is the bulk lane's.
     this.events.ended(reason);
-    const error = new ChildStopped(
-      reason === undefined ? 'The voice host was stopped.' : `The voice host stopped: ${reason}.`,
-    );
+    const error =
+      reason === undefined && this.forRoom
+        ? new MadeRoom()
+        : new ChildStopped(reason === undefined ? 'The voice host was stopped.' : `The voice host stopped: ${reason}.`);
     for (const [, pending] of this.waiting) {
       pending.cancel();
       pending.reject(error);
@@ -326,7 +382,7 @@ class HostProcess {
   call(channel: number, request: object & { readonly kind: string }): Promise<never> {
     return new Promise((resolve, reject) => {
       if (this.over || this.wanted) {
-        reject(new ChildStopped('The voice host stopped.'));
+        reject(this.forRoom ? new MadeRoom() : new ChildStopped('The voice host stopped.'));
         return;
       }
       const id = this.next++;
@@ -338,7 +394,7 @@ class HostProcess {
         return;
       }
       const deadline = deadlineOf(request.kind);
-      const cancel = this.parts.clock.after(milliseconds(deadline), () => {
+      const missed = (): void => {
         const pending = this.waiting.get(id);
         if (pending === undefined) return;
         // Only this call is given up on; what happens to the channel (or the host) is for the owner of the miss to say.
@@ -349,11 +405,22 @@ class HostProcess {
           ),
         );
         this.events.missed(channel, deadline);
+      };
+      let cancel: (() => void) | undefined;
+      const arm = (): void => void (cancel = this.parts.clock.after(milliseconds(deadline), missed));
+      this.waiting.set(id, {
+        channel,
+        resolve: resolve as (reply: never) => void,
+        reject,
+        cancel: () => cancel?.(),
+        arm,
       });
-      this.waiting.set(id, { channel, resolve: resolve as (reply: never) => void, reject, cancel });
       try {
         if (this.child === undefined) this.unsent.push(...frame);
-        else for (const piece of frame) this.child.write(piece);
+        else {
+          arm();
+          for (const piece of frame) this.child.write(piece);
+        }
       } catch {
         this.fail('it could not be written to');
       }
@@ -370,9 +437,10 @@ class HostProcess {
     }
   }
 
-  async terminate(): Promise<void> {
+  async terminate(room = false): Promise<void> {
     if (this.over) return;
     this.wanted = true;
+    this.forRoom = room;
     const { child } = this;
     if (child !== undefined) {
       child.kill('SIGTERM');
@@ -387,13 +455,16 @@ interface ChannelState {
   readonly number: number;
   readonly program: HostProgram;
   readonly words: string;
-  readonly process: HostProcess;
+  /** Undefined while it waits for a used host to go ({@link VoiceHost.settled}): it was not opened yet. */
+  process: HostProcess | undefined;
   readonly ended: ((stopped?: string) => void)[];
   /** Resolves when the host has opened it; rejects when it could not. */
-  readonly ready: Promise<void>;
+  ready: Promise<void>;
   over: boolean;
+  /** Why it ended, when that was not on purpose. */
+  reason?: string | undefined;
   wanted: boolean;
-  readonly openedMs: number;
+  openedMs: number;
   /** Why its engine let it go, once it did. */
   why?: LetGo | undefined;
 }
@@ -438,6 +509,10 @@ export class VoiceHost {
   /** The last engine left for want of use, or after an Install's proof: what it leaves in the host's memory goes only with the host, so it ends as soon as nothing is open, also when a download was still open then. */
   private spent = false;
   private cancelIdle: (() => void) | undefined;
+  /** Everybody who waits for a host to go waits together. */
+  private settling: Promise<{ readonly downloading: boolean }> | undefined;
+  /** The used host a download kept longer than anybody waited: it is worked in after all. */
+  private outlasted: HostProcess | undefined;
 
   constructor(private readonly parts: VoiceHostParts) {}
 
@@ -446,26 +521,27 @@ export class VoiceHost {
     program: HostProgram,
     words: string,
   ): RequestThread<Call, Reply> {
-    this.cancelIdle?.();
-    this.cancelIdle = undefined;
-    this.spent = false;
-    const proc = this.ensure();
     const number = this.nextChannel++;
-    const open = proc.call(number, { kind: 'host.open', program } as HostCall);
     const state: ChannelState = {
       number,
       program,
       words,
-      process: proc,
+      process: undefined,
       ended: [],
-      ready: open.then(() => undefined),
+      ready: Promise.resolve(),
       over: false,
       wanted: false,
       openedMs: this.parts.clock.nowMs(),
     };
+    // Whoever comes first, also a sound codec that loads nothing: what is opened in a used host would keep it, and the models come behind.
+    state.ready =
+      this.kept === undefined
+        ? this.openIn(this.ensure(), state)
+        : this.settled().then(async () => {
+            if (!state.over) await this.openIn(this.ensure(), state);
+          });
     // A failed open is seen by the first call (or by nobody: an engine that never calls is not told twice).
     state.ready.catch(() => undefined);
-    this.channels.set(number, state);
     const stopped = (reason?: string): ChildStopped =>
       new ChildStopped(reason === undefined ? `The ${words} was stopped.` : `The ${words} stopped: ${reason}.`);
     return {
@@ -474,10 +550,11 @@ export class VoiceHost {
         try {
           await state.ready;
         } catch (error) {
-          if (state.over) throw new ChildStopped(`The ${words} stopped.`);
+          if (state.over)
+            throw state.reason === undefined ? new ChildStopped(`The ${words} stopped.`) : stopped(state.reason);
           throw error;
         }
-        if (state.over || state.wanted) throw new ChildStopped(`The ${words} stopped.`);
+        if (state.over || state.wanted || state.process === undefined) throw new ChildStopped(`The ${words} stopped.`);
         const reply = (await state.process.call(number, request)) as Reply;
         // An answered real-time call is the host being alive: the misses are "in a row".
         this.misses = 0;
@@ -487,9 +564,9 @@ export class VoiceHost {
         if (state.over || state.wanted) return;
         state.wanted = true;
         state.why = why;
-        state.process.rejectChannel(number, stopped());
+        state.process?.rejectChannel(number, stopped());
         try {
-          await state.process.call(number, { kind: 'host.close' });
+          await state.process?.call(number, { kind: 'host.close' });
         } catch {
           // A host that is gone has nothing left open.
         }
@@ -497,6 +574,23 @@ export class VoiceHost {
       },
       onEnd: listener => void state.ended.push(listener),
     };
+  }
+
+  private async openIn(proc: HostProcess, state: ChannelState): Promise<void> {
+    this.cancelIdle?.();
+    this.cancelIdle = undefined;
+    this.spent = false;
+    state.process = proc;
+    state.openedMs = this.parts.clock.nowMs();
+    // Asked before it counts as open: a host that breaks at this very write is told in the host's own words.
+    const opened = proc.call(state.number, { kind: 'host.open', program: state.program } as HostCall);
+    this.channels.set(state.number, state);
+    await opened;
+  }
+
+  /** A host that is {@link spent} and runs only for an open download: nothing new is opened in it. */
+  private get kept(): HostProcess | undefined {
+    return this.spent && this.channels.size === 0 && this.outlasted !== this.process ? this.process : undefined;
   }
 
   /** The bulk lane: hashing and writing model files, on a thread of the host that no real-time call waits behind. */
@@ -530,13 +624,15 @@ export class VoiceHost {
   }
 
   private async putFile(file: BulkFile, chunks: AsyncIterable<Uint8Array>): Promise<BulkIdentity> {
-    const begun = await this.bulkCall<{ put: number }>({ kind: 'bulk.put.begin', ...file });
+    // One host from beginning to end: another one knows nothing of this file, and would only be started to say so.
+    const host = this.ensure();
+    const begun = await this.bulkCall<{ put: number }>({ kind: 'bulk.put.begin', ...file }, host);
     const inFlight: Promise<unknown>[] = [];
     try {
       for await (const chunk of chunks) {
         for (let at = 0; at < chunk.byteLength; at += BULK_CHUNK_BYTES) {
           const data = chunk.subarray(at, Math.min(chunk.byteLength, at + BULK_CHUNK_BYTES));
-          const sent = this.bulkCall({ kind: 'bulk.put.chunk', put: begun.put, data });
+          const sent = this.bulkCall({ kind: 'bulk.put.chunk', put: begun.put, data }, host);
           // An unanswered chunk that fails is seen at the next wait, never as an unhandled rejection.
           sent.catch(() => undefined);
           inFlight.push(sent);
@@ -544,13 +640,56 @@ export class VoiceHost {
         }
       }
       await Promise.all(inFlight);
-      const ended = await this.bulkCall<{ identity: BulkIdentity }>({ kind: 'bulk.put.end', put: begun.put });
+      const ended = await this.bulkCall<{ identity: BulkIdentity }>({ kind: 'bulk.put.end', put: begun.put }, host);
       return ended.identity;
     } catch (error) {
       await Promise.allSettled(inFlight);
-      await this.bulkCall({ kind: 'bulk.put.abort', put: begun.put }).catch(() => undefined);
+      await this.bulkCall({ kind: 'bulk.put.abort', put: begun.put }, host).catch(() => undefined);
       throw error;
     }
+  }
+
+  /** The process that runs now, if one does. */
+  get pid(): number | undefined {
+    return this.process?.pid;
+  }
+
+  /** Ends the host that runs now, in order, and every model with it; the next use starts another. `forFerrets`: said to an Install under way. */
+  async letGo(forFerrets: boolean): Promise<void> {
+    const proc = this.process;
+    this.cancelIdle?.();
+    this.cancelIdle = undefined;
+    // Let go of first, as in {@link maybeIdle}: a use while it is still ending waits for a new host.
+    this.process = undefined;
+    await proc?.terminate(forFerrets);
+  }
+
+  /**
+   * Waits until a host that is on its way out is really gone, so that what its models left is not counted against the next one; at once when
+   * none is. One that is only {@link kept} by an open download is on its way out too. {@link GONE_WAIT_MS} at most: what asked then
+   * looks at what is free as it is. Answers whether a download still keeps it then.
+   */
+  async settled(): Promise<{ readonly downloading: boolean }> {
+    const leaving = this.last?.leaving ?? this.kept?.gone;
+    if (leaving !== undefined)
+      this.settling ??= this.leftInTime(leaving).finally(() => {
+        this.settling = undefined;
+      });
+    return (
+      (await this.settling) ?? {
+        downloading: this.outlasted !== undefined && this.outlasted === this.process && this.putsOpen > 0,
+      }
+    );
+  }
+
+  private async leftInTime(leaving: Promise<void>): Promise<{ readonly downloading: boolean }> {
+    const late = Promise.withResolvers<void>();
+    const cancel = this.parts.clock.after(milliseconds(GONE_WAIT_MS), late.resolve);
+    const inTime = await Promise.race([leaving.then(() => true), late.promise.then(() => false)]);
+    cancel();
+    const downloading = !inTime && this.putsOpen > 0;
+    if (downloading) this.outlasted = this.process;
+    return { downloading };
   }
 
   /** Ends the host (the daemon is stopping), and waits for one that was already ending. */
@@ -564,12 +703,13 @@ export class VoiceHost {
 
   private async bulkCall<Answer extends object = object>(
     request: { readonly kind: string } & Readonly<Record<string, unknown>>,
+    host?: HostProcess,
   ): Promise<Answer & { readonly ok: true }> {
     this.cancelIdle?.();
     this.cancelIdle = undefined;
     this.bulkBusy += 1;
     try {
-      return (await this.ensure().call(BULK, request)) as Answer & { readonly ok: true };
+      return (await (host ?? this.ensure()).call(BULK, request)) as Answer & { readonly ok: true };
     } finally {
       this.bulkBusy -= 1;
       this.maybeIdle();
@@ -590,6 +730,8 @@ export class VoiceHost {
         },
         ended: reason => {
           if (this.process === proc) this.process = undefined;
+          // First of all: the open calls are told why before their sound finds its codec gone.
+          if (reason === OUT_OF_MEMORY) this.parts.ranOut?.();
           for (const state of [...this.channels.values()]) if (state.process === proc) this.endChannel(state, reason);
           told.resolve(reason ?? (this.stopping ? 'stopping' : 'idle'));
         },
@@ -630,7 +772,13 @@ export class VoiceHost {
   private endChannel(state: ChannelState, reason: string | undefined, said = reason): void {
     if (state.over) return;
     state.over = true;
+    state.reason = reason;
     this.channels.delete(state.number);
+    if (state.process === undefined) {
+      // Never opened: no host has anything of it.
+      this.tell(state, reason);
+      return;
+    }
     state.process.rejectChannel(
       state.number,
       new ChildStopped(
@@ -645,9 +793,19 @@ export class VoiceHost {
       open: this.channels.size,
     });
     // An engine that ended its own channel hears it too (with no reason): it clears what it held for it.
-    for (const listener of state.ended) listener(reason);
+    this.tell(state, reason);
     this.spent = reason === undefined && (state.why === 'idle' || state.why === 'tested');
     this.maybeIdle();
+  }
+
+  /** Every listener of a channel hears its end: one that fails keeps neither the others from it nor the host from ending. */
+  private tell(state: ChannelState, reason: string | undefined): void {
+    for (const listener of state.ended)
+      try {
+        listener(reason);
+      } catch {
+        this.parts.log?.info('voice.host.listener_failed', { engine: state.words });
+      }
   }
 
   private secondsSince(ms: number): number {
@@ -665,7 +823,7 @@ export class VoiceHost {
       // Let go of FIRST: it needs a moment to end, and a use in that moment waits for a new host instead of being told "it stopped".
       this.process = undefined;
       this.spent = false;
-      void proc.terminate();
+      proc.terminate().catch(() => undefined);
     };
     if (this.spent) end();
     else this.cancelIdle = this.parts.clock.after(milliseconds(this.parts.idleMs ?? HOST_IDLE_MS), end);

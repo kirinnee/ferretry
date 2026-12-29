@@ -538,6 +538,34 @@ describe('deadlines', () => {
       expect(await gone(pid)).toBe(true);
     });
 
+    test('and who asks for its memory waits until it is gone, also when a new host waits already; with none on its way out nobody waits', async () => {
+      const { host, old, release } = await leaving();
+      let free = 0;
+      const first = host.settled().then(() => void (free += 1));
+      const pending = open(host).call(speak('again'));
+      const second = host.settled().then(() => void (free += 1));
+      await Bun.sleep(50);
+      expect(free).toBe(0);
+      release();
+      await Promise.all([first, second]);
+      expect(alive(old)).toBe(false);
+      const { pid } = await pending;
+      await host.settled();
+      expect(alive(pid)).toBe(true);
+      await host.terminate();
+      await host.settled();
+    });
+
+    test('and who asks for its memory waits 10 s at most', async () => {
+      const { host, clock, old, release } = await leaving();
+      const asked = host.settled();
+      await clock.advance(10_500);
+      expect(await asked).toEqual({ downloading: false });
+      expect(alive(old)).toBe(true);
+      release();
+      await host.terminate();
+    });
+
     test('bulk work waits the same way', async () => {
       const { host, started, old, release } = await leaving();
       const pending = failureOf(host.bulk.hash({ dir: '/x', name: 'y', bytes: 1, sha256: 'z' }));
@@ -904,5 +932,144 @@ describe('a host whose own handles misbehave', () => {
     const failure = await failureOf(t.call(speak('SEGV')));
     expect(failure.message).toBe('The reply voice stopped: it stopped unexpectedly.');
     for (const pid of spawnedPids) expect(await gone(pid)).toBe(true);
+  });
+});
+
+describe('a host and its memory', () => {
+  test('one the system ended is told before the call that waited is, so an open call can say why', async () => {
+    const order: string[] = [];
+    const host = hostOf({ ranOut: () => void order.push('ran out') });
+    const channel = open(host);
+    channel.onEnd(() => void order.push('the engine'));
+    await failureOf(channel.call(speak('OOMKILL'))).then(() => order.push('the call'));
+    expect(order).toEqual(['ran out', 'the engine', 'the call']);
+  });
+
+  test('a listener that fails keeps neither the others from hearing the end nor the host from going', async () => {
+    const host = hostOf({});
+    const channel = open(host);
+    const heard: string[] = [];
+    channel.onEnd(() => {
+      throw new Error('a listener');
+    });
+    channel.onEnd(reason => void heard.push(reason ?? 'none'));
+    const { pid } = await channel.call(speak('one'));
+    await failureOf(channel.call(speak('SEGV')));
+    expect(heard).toHaveLength(1);
+    expect(await gone(pid)).toBe(true);
+    const next = await open(host).call(speak('two'));
+    expect(next.pid).not.toBe(pid);
+    await host.terminate();
+  });
+
+  test('one the system ended for memory is counted, one that crashed or was let go is not; the next use starts another', async () => {
+    let ranOut = 0;
+    const host = hostOf({ ranOut: () => void (ranOut += 1) });
+    expect(host.pid).toBeUndefined();
+    const first = await open(host).call(speak('one'));
+    expect(host.pid).toBe(first.pid);
+    await failureOf(open(host).call(speak('SEGV')));
+    expect([ranOut, host.pid]).toEqual([0, undefined]);
+    await failureOf(open(host).call(speak('OOMKILL')));
+    expect(ranOut).toBe(1);
+    const third = await open(host).call(speak('three'));
+    // Nobody looks at a host that is on its way out: one ending must not be counted twice.
+    const going = host.letGo(false);
+    expect(host.pid).toBeUndefined();
+    // Pressed again in that very moment: it waits for a new host and is not told "it stopped".
+    const at = open(host).call(speak('at once'));
+    await going;
+    expect(await gone(third.pid)).toBe(true);
+    const fourth = await at;
+    expect([ranOut, host.pid]).toEqual([1, fourth.pid]);
+    expect(fourth.pid).not.toBe(third.pid);
+    await host.terminate();
+    expect(await gone(fourth.pid)).toBe(true);
+  });
+});
+
+describe('the place of a host', () => {
+  const told = (slice: () => string | undefined) => {
+    const starts: (string | undefined)[] = [];
+    return {
+      starts,
+      spawn: {
+        // The slice is the kernel's to honour; here it is written down and the child starts as any.
+        start: (program: string, args: readonly string[], options?: { readonly slice?: string }) => {
+          const { slice: asked, ...rest } = options ?? {};
+          starts.push(asked);
+          return spawns.start(program, args, rest);
+        },
+      },
+      place: async () => slice(),
+    };
+  };
+
+  test('is asked before each start, and the child is started in it', async () => {
+    let slice: string | undefined = 'ferretry_fleet-voice.slice';
+    const { starts, spawn, place } = told(() => slice);
+    const host = hostOf({ spawn, place });
+    const first = open(host);
+    const one = await first.call(speak('one'));
+    await expect(first.call(speak('SEGV now'))).rejects.toBeInstanceOf(ChildStopped);
+    slice = undefined;
+    const two = await open(host).call(speak('two'));
+    expect(two.pid).not.toBe(one.pid);
+    expect(starts).toEqual(['ferretry_fleet-voice.slice', undefined]);
+    await host.terminate();
+    expect(await gone(two.pid)).toBe(true);
+  });
+
+  test('that is refused starts nothing, and what waited is told the sentence; the next use asks again', async () => {
+    let refused = true;
+    const { starts, spawn } = told(() => undefined);
+    const host = hostOf({
+      spawn,
+      place: async () => {
+        if (refused) throw new Error('limits are switched on in limits.yaml but cannot be applied: no user manager');
+        return undefined;
+      },
+    });
+    const why = await failureOf(open(host).call(speak('one')));
+    expect(why).toBeInstanceOf(ChildStopped);
+    expect(why.message).toContain('limits are switched on in limits.yaml but cannot be applied: no user manager');
+    expect(starts).toEqual([]);
+    refused = false;
+    const reply = await open(host).call(speak('three'));
+    expect(reply.samples.length).toBe(160);
+    await host.terminate();
+    expect(await gone(reply.pid)).toBe(true);
+  });
+
+  test('that never gets ready is given up after its own time, in its own words, and starts nothing when it comes after all', async () => {
+    const { starts, spawn } = told(() => undefined);
+    const clock = fixedClock();
+    const late = Promise.withResolvers<string | undefined>();
+    const host = hostOf({ spawn, clock, place: async () => await late.promise });
+    let answered = false;
+    const waiting = failureOf(open(host).call(speak('one'))).finally(() => (answered = true));
+    await Bun.sleep(5);
+    await clock.advance(19_000);
+    await Bun.sleep(5);
+    expect(answered).toBe(false);
+    await clock.advance(1_000);
+    expect((await waiting).message).toBe(
+      'The reply voice stopped: this computer did not make its place ready in time.',
+    );
+    late.resolve('ferretry_fleet-voice.slice');
+    await Bun.sleep(5);
+    expect(starts).toEqual([]);
+  });
+
+  test('that comes after the host was ended starts nothing', async () => {
+    const { starts, spawn } = told(() => undefined);
+    const late = Promise.withResolvers<string | undefined>();
+    const host = hostOf({ spawn, place: async () => await late.promise });
+    const waiting = failureOf(open(host).call(speak('one')));
+    const ended = host.terminate();
+    late.resolve('ferretry_fleet-voice.slice');
+    await ended;
+    expect(await waiting).toBeInstanceOf(ChildStopped);
+    expect(starts).toEqual([]);
   });
 });

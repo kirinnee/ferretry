@@ -31,6 +31,7 @@ export function refusalSentence(code: number, machine: string, ended?: EndedThin
   if (code === 4408) return `${machine} stopped hearing this device${so}.`;
   if (code === 4429) return `${machine} is already serving voice chats.`;
   if (code === 4450) return `${machine} could not keep up${so}.`;
+  if (code === STREAM_CLOSES.noRoom.code) return `There is not enough free memory for voice on ${machine} right now.`;
   if (code === 4401) return 'This device may no longer use voice on this machine.';
   if (code === 4403) return 'Voice mode also needs permission to talk to ferrets on this machine.';
   return ended === undefined
@@ -59,7 +60,7 @@ export const gaveUpSentence = ({ code, reason, sentence }: StreamEnd, machine: s
     : reconnectFailedSentence(machine));
 
 /** The codes `refusalSentence` has a sentence of its own for. */
-const KNOWN_CODES: ReadonlySet<number> = new Set([4408, 4429, 4450, 4401, 4403]);
+const KNOWN_CODES: ReadonlySet<number> = new Set([4408, 4429, 4450, 4401, 4403, 4413]);
 
 /** The stream closed before "Hear it" was spoken: the named closes say so, any other says only that it closed. */
 export function closedBeforeSpeaking({ code, reason }: StreamEnd, machine: string): string {
