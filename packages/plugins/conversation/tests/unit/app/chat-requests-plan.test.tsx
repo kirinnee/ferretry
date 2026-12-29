@@ -10,11 +10,13 @@ const START = Date.parse('2026-12-28T10:00:00.000Z');
 const minute = (n: number): number => START + n * 60_000;
 const said = (id: string, at: number) => ({ id, at: minute(at) }) as unknown as TranscriptEntry;
 const asked = (n: number, at: number, state: 'open' | 'ended' = 'ended'): FerretRequest => ({
-  id: `A${String(n)}`,
+  id: `A${String(n)}` as FerretRequest['id'],
   title: `Ask ${String(n)}`,
-  at: new Date(minute(at)).toISOString(),
+  at: new Date(minute(at)).toISOString() as FerretRequest['at'],
   state,
-  ...(state === 'open' ? {} : { ended: { said: 'yes' as const, at: new Date(minute(at + 1)).toISOString() } }),
+  ...(state === 'open'
+    ? {}
+    : { ended: { said: 'yes' as const, at: new Date(minute(at + 1)).toISOString() as FerretRequest['at'] } }),
 });
 const TALK = [said('a', 1), said('b', 5), said('c', 9)];
 const ids = (rows: readonly FerretRequest[] | undefined): string[] => (rows ?? []).map(row => row.id);
