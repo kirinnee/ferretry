@@ -94,6 +94,22 @@ describe('a held agent peer at its edges', () => {
     hand.end();
   });
 
+  test('an agent that ended with nothing left to read waits at the door too: the prompt that was open hears its end', async () => {
+    const hand = pipe();
+    const { handlers: events, seen } = handlers();
+    const agent = new HeldAgentChild(hand.pipe, events as never, noDeadlines, 2, 0);
+    agent.hold();
+    hand.end();
+    await Bun.sleep(20);
+    expect(seen.exits).toEqual([]);
+    const heard: unknown[] = [];
+    const answer = agent.expect(1_000_003, result => void heard.push(result));
+    agent.release();
+    expect(await answer).toEqual(err({ kind: 'exited' }));
+    expect(heard).toEqual([err({ kind: 'exited' })]);
+    expect(seen.exits).toEqual([0]);
+  });
+
   test('a call on an ended agent, and one past the pending limit, is settled at once and the caller hears of it', async () => {
     const hand = pipe();
     const { handlers: events, seen } = handlers();

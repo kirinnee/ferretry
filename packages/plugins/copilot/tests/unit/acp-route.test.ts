@@ -289,7 +289,12 @@ describe('an ACP launch runs `copilot --acp` on the ACP runner with no pane', ()
     expect(run.cwd).toBe(f.spec.folder);
     expect(run.screenReader).toBeUndefined();
     expect(run.execChain).toBeUndefined();
-    expect(run.acp).toEqual({ mcpServers: [], resume: 'session/load', permissions: 'allow-once' });
+    expect(run.acp).toEqual({
+      mcpServers: [],
+      resume: 'session/load',
+      permissions: 'allow-once',
+      runsOn: true,
+    });
     expect(f.acp.trusted).toEqual([FAKE]);
     expect(f.acp.environment).toEqual([
       'COPILOT_HOME',
