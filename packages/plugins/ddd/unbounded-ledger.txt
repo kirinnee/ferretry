@@ -1,0 +1,4 @@
+# packages/plugins/ddd: the unbounded reads and unmarked write routes this package may keep, exact both ways.
+# Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
+
+1 packages/plugins/ddd/daemon/adapters/mark-files.ts::walk  # the small mark files, one for each thing a ferret named a context for: read once, then held
