@@ -366,6 +366,8 @@ function useEndSeen(card: RefObject<HTMLElement | null>, wanted: boolean, versio
   const [countingFor, setCountingFor] = useState<string | undefined>();
   const lostFor = useRef<string | undefined>(undefined);
   useEffect(() => {
+    // What was read in may have pushed the end down, and that is told a moment later: nothing is drawn early for it.
+    if (reads) lostFor.current = version;
     if (!inFront || reads) return undefined;
     // A picture has its height only once it is loaded, and then the end moves down: until then this is not the end.
     const isLoading = (): boolean => [...(card.current?.querySelectorAll('img') ?? [])].some(each => !each.complete);
