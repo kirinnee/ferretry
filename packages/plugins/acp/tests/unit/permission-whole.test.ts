@@ -6,6 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import { PermissionRequestSchema } from '@ferretry/plugin-claude-code/contract';
 import type { PermissionParams } from '../../contract/index.ts';
 import { choiceOf, holdRequest, outcomeOf } from '../../daemon/lib/permission.ts';
+import { observationOf } from '../../daemon/lib/session.ts';
 
 const ID = '0123456789abcdef';
 const asked = (
@@ -170,7 +171,11 @@ describe('a title over 120 characters: only a run whose title is its very comman
 describe('long words of the program on a card', () => {
   const value = `v-${'0123456789'.repeat(5)}`;
   const mask = (text: string) => text.replaceAll(value, '‹secret›');
-  const clean = (request: ReturnType<typeof held>) => expect(JSON.stringify(request)).not.toContain('v-0');
+  const clean = (request: ReturnType<typeof held>) => {
+    const state = observationOf({ phase: 'busy' } as Parameters<typeof observationOf>[0], request, mask);
+    expect(state.blockingPrompt).toStartWith('Allow ');
+    expect(JSON.stringify([request, state])).not.toContain('v-0');
+  };
 
   test('a title of 150, 2,000 and 3,000 characters', () => {
     for (const before of [100, 1_980]) {
