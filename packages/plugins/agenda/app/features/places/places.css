@@ -316,6 +316,14 @@
 :is(.fy-requests-group, .fy-requests-later) .fy-request-row > .fy-ask-row__below {
   grid-column: 1 / -1;
 }
+/* The card a press unfolds: the whole width under its own row, above the row's press, so nothing in it (nor between its buttons) folds the row. */
+:is(.fy-requests-group, .fy-requests-later) .fy-request-row > .fy-request-row__card {
+  grid-column: 1 / -1;
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  padding: var(--gap-xs) var(--gap-md) var(--gap-md) 0;
+}
 /* The Requests put off: a quiet closed fold, not in the count. */
 .fy-requests-later > summary {
   min-height: 2.75rem;
