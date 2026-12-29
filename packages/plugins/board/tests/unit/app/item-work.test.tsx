@@ -171,10 +171,16 @@ const withSight = () => {
   };
   jest.useFakeTimers();
   return {
-    end: async (inSight: boolean) =>
+    end: async (inSight: boolean, ms: number = END_SEEN_MS) =>
       await interact(async () => {
         for (const tell of [...watching]) tell(inSight);
-        jest.advanceTimersByTime(END_SEEN_MS);
+        jest.advanceTimersByTime(ms);
+        await flush();
+      }),
+    /** Time goes by, and nothing comes into sight or leaves it. */
+    pass: async (ms: number) =>
+      await interact(async () => {
+        jest.advanceTimersByTime(ms);
         await flush();
       }),
     restore: () => {
@@ -396,7 +402,7 @@ describe('the spec tab', () => {
     });
 
     it('that is still being made holds the end of the text back', async () => {
-      const { end, restore } = withSight();
+      const { end, pass, restore } = withSight();
       try {
         const root = await show(world([withSpec(2, DRAWN)]), { task: 'F1', kind: 'spec' });
         await holds(root, 'open open open');
@@ -410,7 +416,20 @@ describe('the spec tab', () => {
         // It pushed the end out of sight.
         await end(false);
         expect(says()).toBe('Read to the end first');
-        await end(true);
+        // Another one is there just before the time is over: the end stays for a whole new moment.
+        drawing?.setAttribute(COMING_DRAWING_ATTRIBUTE, '');
+        await end(true, END_SEEN_MS - 50);
+        drawing?.removeAttribute(COMING_DRAWING_ATTRIBUTE);
+        await pass(50);
+        expect(says()).toBe('Read to the end first');
+        // And so it does when the end was moved, whatever moved it.
+        await pass(END_SEEN_MS / 2);
+        const mark = root.querySelector('.fy-work-doc__end');
+        if (mark === null) throw new Error('no end');
+        mark.getBoundingClientRect = () => ({ top: 40, bottom: 41 }) as DOMRect;
+        await pass(END_SEEN_MS / 2);
+        expect(says()).toBe('Read to the end first');
+        await pass(END_SEEN_MS);
         expect(says()).toBe('Approve version 2');
       } finally {
         restore();

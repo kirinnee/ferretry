@@ -17,8 +17,34 @@ export const holdsDrawing = (around: Element | null): boolean =>
   around?.querySelector(`[${DRAWING_PLACE_ATTRIBUTE}]`) != null;
 
 /**
- * Whether something in `around` is still on its way and will move the end of its text: then that end, in sight now, is only a blink, and a yes that
- * waits for it goes on waiting. A drawing that failed, or whose time was over, says that it is not coming any more, as one does that waits for a press.
+ * Whether something in `around` is still on its way and will move the end of its text. A drawing that failed, or whose time was over, says that it is not
+ * coming any more, as one does that waits for a press.
  */
-export const isStillComing = (around: Element | null): boolean =>
-  around?.querySelector(`[${PENDING_PROSE_ATTRIBUTE}], [${COMING_DRAWING_ATTRIBUTE}]`) != null;
+const isStillComing = (around: Element): boolean =>
+  around.querySelector(`[${PENDING_PROSE_ATTRIBUTE}], [${COMING_DRAWING_ATTRIBUTE}]`) !== null;
+
+/** So often it is looked at in the time the end has to stay. */
+export const END_LOOKS = 5;
+
+/**
+ * Says once that the `end` of `text` stood still for {@link END_STAYS_MS}, with nothing in the text on its way: an end in sight before a diagram is there is only
+ * a blink. Looked at in short steps, because a diagram that came just before the time was over would else not be known: whenever one is on its way, or the end has
+ * another place in its text than at the look before, the time begins anew. Where the end is on the SCREEN is the caller's to ask, last. Answers how to stop.
+ */
+export const whenEndStands = (text: Element, end: Element, stands: () => void): (() => void) => {
+  const place = (): number => end.getBoundingClientRect().top - text.getBoundingClientRect().top;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let before = place();
+  let calm = 0;
+  const step = (): void => {
+    timer = setTimeout(() => {
+      const now = place();
+      calm = isStillComing(text) || Math.abs(now - before) > 1 ? 0 : calm + 1;
+      before = now;
+      if (calm < END_LOOKS) step();
+      else stands();
+    }, END_STAYS_MS / END_LOOKS);
+  };
+  step();
+  return () => clearTimeout(timer);
+};

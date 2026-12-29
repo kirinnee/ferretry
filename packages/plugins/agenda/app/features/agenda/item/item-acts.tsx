@@ -3,7 +3,7 @@
  * tab "To do" lists them and ticks itself. A button does only what stood on the screen: before that it is the way there ("Read the spec").
  */
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
-import { END_STAYS_MS, holdsDrawing, isStillComing } from '@ferretry/app';
+import { holdsDrawing, whenEndStands } from '@ferretry/app';
 import type { SpecSeen } from '../../../../contract/slots.ts';
 import type { ActState, ActsOnPage } from '../../../hooks/use-item-acts.ts';
 import type { AgendaRuntime } from '../../../lib/agenda-runtime.ts';
@@ -154,26 +154,24 @@ export function ActTextEnd({
     const foot = next instanceof HTMLElement && next.matches('.fy-item__foot') ? next.offsetHeight : 0;
     /** The tab: the document and this mark. */
     const tab = node.parentElement;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const wait = (): void => {
-      timer = setTimeout(() => {
-        if (isStillComing(tab)) wait();
-        // Not when it was pushed out in this very moment: the observer says so next.
-        else if (node.getBoundingClientRect().top < window.innerHeight) onEnd(now.current);
-      }, END_STAYS_MS);
-    };
+    let drop = (): void => undefined;
     const sight = new IntersectionObserver(
       seen => {
-        clearTimeout(timer);
+        drop();
         if (seen.at(-1)?.isIntersecting !== true) return;
-        if (holdsDrawing(tab)) wait();
-        else onEnd(now.current);
+        if (tab === null || !holdsDrawing(tab)) onEnd(now.current);
+        else
+          drop = whenEndStands(tab, node, () => {
+            // Not when it was pushed out of the sheet in this very moment: the observer says so next.
+            if (node.getBoundingClientRect().top <= (sheet?.getBoundingClientRect().bottom ?? window.innerHeight))
+              onEnd(now.current);
+          });
       },
       { root: sheet, rootMargin: `0px 0px -${String(Math.max(0, foot - 8))}px 0px` },
     );
     sight.observe(node);
     return () => {
-      clearTimeout(timer);
+      drop();
       sight.disconnect();
     };
   }, [waits, text, onEnd]);
