@@ -35,6 +35,9 @@ function world() {
   let cause: { readonly kind: string } | undefined;
   /** Why Ferrets refuses a relaunch now (its login has ended), or `undefined`: it goes. */
   let refusesRelaunch: string | undefined;
+  let leavesLine = false;
+  const settled: { sendId: string; patch: Record<string, unknown> }[] = [];
+  const withdrawn: string[] = [];
   let seconds = 0;
   const clock = { now: () => new Date(T0 + seconds++ * 1_000).toISOString() as Instant };
   const store: SessionQueueStore = {
@@ -67,6 +70,7 @@ function world() {
       resumed.push({ from: options.origin, text });
       state = 'working';
       options.onCarried?.({ text, turn: 2, file: '/state/turn-002.md' });
+      if (leavesLine) return { ok: false, error: { code: 'failed', reason: 'could not be typed' } };
       return { ok: true, value: id };
     },
     harness: async (id: string) => ({
@@ -90,8 +94,8 @@ function world() {
   const ledger = {
     list: async () => [],
     accept: async () => ({ created: true }),
-    settle: async () => undefined,
-    withdraw: async () => undefined,
+    settle: async (_id: string, sendId: string, patch: Record<string, unknown>) => void settled.push({ sendId, patch }),
+    withdraw: async (_id: string, sendId: string) => void withdrawn.push(sendId),
     revise: async () => undefined,
   };
   const send = buildSendHalf({
@@ -118,6 +122,11 @@ function world() {
   return {
     send,
     queued,
+    settled,
+    withdrawn,
+    leaveLine: () => {
+      leavesLine = true;
+    },
     resumed,
     typed,
     stop: (): void => {
@@ -192,6 +201,30 @@ describe('stop stays stopped', () => {
     await send.submit(TARGET, { sendId: 'owner', message: 'carry on', origin: PERSON }).catch(() => undefined);
 
     should(resumed.map(entry => entry.from)).deepEqual([PERSON]);
+  });
+});
+
+describe('an owner message that starts a stopped ferret', () => {
+  it('should stay on its way when its line is left in the box, watched as any typed line, never taken back as not typed', async () => {
+    const { send, settled, withdrawn, leaveLine, stop } = world();
+    stop();
+    leaveLine();
+    const sent = await send.submit(TARGET, { sendId: 'owner', message: 'carry on', origin: PERSON });
+    should({ disposition: sent.disposition, fate: sent.fate }).deepEqual({ disposition: 'revived', fate: 'accepted' });
+    should(withdrawn).deepEqual([]);
+    const row = settled.find(entry => entry.sendId === 'owner')?.patch;
+    should({ path: row?.path, matchText: row?.matchText, turn: row?.turn }).deepEqual({
+      path: 'turn-file',
+      matchText: 'carry on',
+      turn: 2,
+    });
+  });
+
+  it('should keep the path of a start when the line went in', async () => {
+    const { send, settled, stop } = world();
+    stop();
+    await send.submit(TARGET, { sendId: 'owner', message: 'carry on', origin: PERSON });
+    should(Object.hasOwn(settled.find(entry => entry.sendId === 'owner')?.patch ?? {}, 'path')).equal(false);
   });
 });
 

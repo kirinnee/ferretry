@@ -3325,6 +3325,9 @@ export class FerretsService
       tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
     } catch (error) {
       this.ports.untyped?.(untypedStart(ferret, error).fields);
+      // Typed, and perhaps still in the box with no Enter: whoever carries the message watches for exactly this line.
+      if (runnerDeliveryFailure(error)?.kind === 'unconfirmed')
+        tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
       return failed(
         'failed',
         'the ferret was relaunched, but its new turn could not be typed into its pane; stop and resume it to hand it a turn again',
