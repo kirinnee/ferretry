@@ -12,6 +12,7 @@ import {
   originOfUrl,
   documentOrigin,
   PLAYWRIGHT_REACHED_VERSION,
+  playwrightFrameIdOf,
   playwrightNodeOf,
   refindInputFields,
   PROBE_SECOND_LOOK_MS,
@@ -631,6 +632,12 @@ describe('FINDING 6: describeInputDocument names every frame’s host (secure-cl
     should((await describeInputDocument(world.subject)).framesUnreadable).equal(true);
   });
 
+  it('should say so when the page has a frame that is not in its list', async () => {
+    const { world } = loginWorld();
+    world.isFrameListWhole = false;
+    should((await describeInputDocument(world.subject)).framesUnreadable).equal(true);
+  });
+
   it('should answer a blank frame in a blank page as one that cannot be told, not as a host of nothing', async () => {
     const { world } = loginWorld();
     world.pageUrl = 'about:blank';
@@ -675,6 +682,27 @@ describe('FINDING 6: readInputText reads every frame, and refuses when one canno
     );
   });
 
+  it('should refuse when a frame came, or another took its place, while the text was read', async () => {
+    for (const change of [
+      (world: FakeWorld) => void embed(world, 'https://late.example.test/'),
+      (world: FakeWorld) => void world.frames.splice(1, 1, new FakeFrame('https://late.example.test/', 'session-late')),
+      (world: FakeWorld) => {
+        world.isFrameListWhole = false;
+      },
+    ]) {
+      const { world } = loginWorld();
+      const inner = embed(world);
+      inner.content = async () => {
+        change(world);
+        return '';
+      };
+      await readInputText(world.subject).then(
+        () => should.fail(undefined, undefined, 'it should reject'),
+        () => undefined,
+      );
+    }
+  });
+
   it('should refuse a frame too big to look through, a page with too many frames, and a frame that offers no way to read it', async () => {
     const big = loginWorld().world;
     embed(big).bodyText = 'x'.repeat(BROWSER_INPUT_TEXT_MAX_CHARS + 10);
@@ -684,7 +712,10 @@ describe('FINDING 6: readInputText reads every frame, and refuses when one canno
     const noMethods = embed(bare);
     (noMethods as { locator?: unknown }).locator = undefined;
 
-    for (const world of [big, many, bare])
+    const short = loginWorld().world;
+    short.isFrameListWhole = false;
+
+    for (const world of [big, many, bare, short])
       await readInputText(world.subject).then(
         () => should.fail(undefined, undefined, 'it should reject'),
         () => undefined,
@@ -1249,6 +1280,15 @@ describe('shootInputFields', () => {
       () => should.fail(undefined, undefined, 'it should reject'),
       error => should((error as Error).message).equal('the browser took no picture'),
     );
+  });
+});
+
+describe('playwrightFrameIdOf', () => {
+  it('should give the number of the frame, and none when Playwright does not say', () => {
+    const over = (server: unknown) => ({ _connection: { toImpl: () => server } });
+    should(playwrightFrameIdOf(over({ _id: 'F1' }))).equal('F1');
+    for (const frame of [null, {}, over(undefined), over({ _id: 7 })])
+      should(playwrightFrameIdOf(frame)).equal(undefined);
   });
 });
 

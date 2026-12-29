@@ -80,8 +80,8 @@ describe('the waits the input fields are handed', () => {
     // Act
     const text = await readInputText(subject);
 
-    // Assert
-    expect(waited).toEqual([750]);
+    // Assert: beside the title only the frames are waited for, before and after the read.
+    expect(waited).toEqual([2_000, 2_000, 750]);
     expect(text.split('\n').at(-2)).toBe('');
   });
 

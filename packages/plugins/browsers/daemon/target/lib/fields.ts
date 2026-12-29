@@ -123,6 +123,8 @@ export interface InputablePage {
   title(): Promise<string>;
   mainFrame(): InputFrame;
   frames(): readonly InputFrame[];
+  /** Whether {@link frames} holds every frame the browser shows in the page. */
+  isFrameListWhole(): Promise<boolean>;
   /** Playwright's page events: the dummy probe listens for any request while it runs. */
   on?(event: 'request', listener: () => void): unknown;
   off?(event: 'request', listener: () => void): unknown;
@@ -438,7 +440,9 @@ export async function describeInputDocument(subject: InputSubject): Promise<Brow
   const main = subject.page.mainFrame();
   const frames = subject.page.frames().filter(frame => frame !== main);
   const hosts = frames.map(frameHostOf);
-  const unreadable = frames.length > MAX_FRAMES || hosts.some(each => each === undefined);
+  // While a dialog holds the page nothing can be asked of it, and its id is no real document.
+  const isWhole = (await unlessFrozen(subject, async () => await isFrameListWhole(subject))) ?? true;
+  const unreadable = !isWhole || frames.length > MAX_FRAMES || hosts.some(each => each === undefined);
   const frameHosts = [...new Set(hosts.filter((each): each is string => each !== undefined))];
   const pairing = await lookAtPairingScreen(subject);
   if (pairing.seen >= 0) subject.hint?.keep(pairing);
@@ -456,6 +460,13 @@ export async function describeInputDocument(subject: InputSubject): Promise<Brow
 
 /** How long the daemon waits for a page's text after a sign-in. */
 const TEXT_WAIT_MS = 2_000;
+
+/** A frame that does not answer in time counts as one that is missing. */
+const isFrameListWhole = async (subject: InputSubject): Promise<boolean> =>
+  await Promise.race([
+    subject.page.isFrameListWhole().catch(() => false),
+    subject.wait(TEXT_WAIT_MS).then(() => false),
+  ]);
 
 /**
  * Everything a ferret's read of the page could show, for the daemon's own look for a just-typed value: the main
@@ -484,7 +495,7 @@ export async function readInputText(subject: InputSubject): Promise<string> {
   // the check could not see would read as "not there".
   const main = subject.page.mainFrame();
   const frames = subject.page.frames().filter(frame => frame !== main);
-  if (frames.length > MAX_FRAMES) throw new Error(REFUSALS.noDocument);
+  if (frames.length > MAX_FRAMES || !(await isFrameListWhole(subject))) throw new Error(REFUSALS.noDocument);
   const inner: string[] = [];
   for (const frame of frames) {
     if (frame.locator === undefined || frame.content === undefined) throw new Error(REFUSALS.noDocument);
@@ -501,6 +512,10 @@ export async function readInputText(subject: InputSubject): Promise<string> {
     inner.some(part => part.length > BROWSER_INPUT_TEXT_MAX_CHARS) ||
     inner.join('').length > BROWSER_INPUT_TEXT_MAX_CHARS * 3
   )
+    throw new Error(REFUSALS.noDocument);
+  // A frame that came or went while the others were read was not looked at.
+  const after = new Set(subject.page.frames());
+  if (after.size !== frames.length + 1 || frames.some(frame => !after.has(frame)) || !(await isFrameListWhole(subject)))
     throw new Error(REFUSALS.noDocument);
   // The title and the address too: a page can echo a value into either (`document.title`, `history.replaceState`).
   return [...parts, ...inner, await titleOf(subject), subject.page.url()].join('\n');
@@ -576,6 +591,13 @@ export async function playwrightNodeOf(handle: unknown): Promise<InputHeldNode> 
     throw new Error(REFUSALS.unidentified);
   const send = session.send as (method: string, params: Readonly<Record<string, unknown>>) => Promise<unknown>;
   return { node: objectOf(objectOf(await send.call(session, 'DOM.describeNode', { objectId })).node), targetId };
+}
+
+/** The number Chrome gives a frame Playwright lists, reached as in {@link playwrightNodeOf}; `undefined` when Playwright does not say. */
+export function playwrightFrameIdOf(frame: unknown): string | undefined {
+  const client = frame as { readonly _connection?: { toImpl?: (object: unknown) => unknown } } | null;
+  const id = (client?._connection?.toImpl?.(frame) as { readonly _id?: unknown } | undefined)?._id;
+  return typeof id === 'string' ? id : undefined;
 }
 
 interface Box {

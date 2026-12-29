@@ -156,6 +156,7 @@ function subjectOf(page: Page, cdp: InputCdpSession): InputSubject {
       title: () => page.title(),
       mainFrame: () => page.mainFrame(),
       frames: () => page.frames(),
+      isFrameListWhole: async () => true,
     },
     cdp: { page: async () => cdp, frame: async frame => (await page.context().newCDPSession(frame as never)) as never },
     sessions: new InputFrameSessions(),

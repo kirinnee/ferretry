@@ -184,15 +184,16 @@ it.concurrent('a frozen frame is withheld when the field becomes a password exac
       /changed during capture/u,
     );
     expect(flipAt).toBeUndefined(); // the flip really ran between the scan and the picture
-    for (const [name, { go, back, sent, options }] of Object.entries(DURING)) {
+    for (const [name, { go, back, sent, late, options }] of Object.entries(DURING)) {
       const page = await own.newPage();
       await page.goto(`http://127.0.0.1:${site.port}/cover?${encodeURIComponent(name)}`, { waitUntil: 'load' });
       // The letters are on the page (a frame of another site draws them a little after the load).
-      if (!name.includes('comes') && !name.includes('dots'))
+      if (!name.includes('comes') && !name.includes('dots') && !name.includes('for a moment'))
         await waitFor(
           async () => (await lettersIn(decoder, (await page.screenshot()).toString('base64'))) > 0,
           `the letters of: ${name}`,
         );
+      if (late === true) page.frames = () => [page.mainFrame()];
       during = { page, go, back };
       const pictures = {
         picture: async () => (await capture.screenshot(page, options ?? {})).base64,

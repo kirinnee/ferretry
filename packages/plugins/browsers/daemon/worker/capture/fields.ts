@@ -1,5 +1,6 @@
-import type { CDPSession, Page, Frame } from 'playwright-core';
+import type { CDPSession, Page } from 'playwright-core';
 import type { BrowserInputFacts, BrowserInputValue } from '../../target/lib/contracts.ts';
+import { FRAME_UNREAD, PageFrames } from './frames.ts';
 import type { CaptureValues } from './values.ts';
 
 export interface CaptureRect {
@@ -24,19 +25,26 @@ const MAX_RECTS = 2048;
 export class CaptureFields {
   private readonly nodes = new Set<string>();
   private readonly nativeNodes = new Set<string>();
-  private readonly sessions = new WeakMap<Frame, Promise<CDPSession | undefined>>();
   private readonly searchable = new WeakSet<CDPSession>();
   private pending = Promise.resolve();
+  private readonly frames: PageFrames;
   captureSessions(): Promise<readonly CDPSession[]> {
     return this.frameSessions();
   }
 
   constructor(
     private readonly page: Page,
-    private readonly session: () => Promise<CDPSession>,
+    session: () => Promise<CDPSession>,
     private readonly contextValues: CaptureValues,
     private readonly protection: { mark(): void; held(): boolean },
-  ) {}
+    framesChanged: () => void = () => undefined,
+  ) {
+    this.frames = new PageFrames(page, session, framesChanged);
+  }
+
+  isFrameListWhole(): Promise<boolean> {
+    return this.frames.isListWhole();
+  }
 
   rememberText(value: string): void {
     this.contextValues.remember(value);
@@ -102,27 +110,7 @@ export class CaptureFields {
 
   private async frameSessions(): Promise<CDPSession[]> {
     if (this.page.isClosed()) throw new Error('a related page closed during sensitive field inspection');
-    const main = await this.session();
-    const sessions: CDPSession[] = [main];
-    for (const frame of this.page.frames()) {
-      if (frame === this.page.mainFrame()) continue;
-      let held = this.sessions.get(frame);
-      if (held === undefined) {
-        held = this.page
-          .context()
-          .newCDPSession(frame)
-          .catch(error => {
-            // In-process frames are already in the parent's snapshot. Every other failure refuses the capture.
-            if (String(error).includes('does not have a separate CDP session')) return undefined;
-            throw new Error('a browser frame could not be checked for sensitive fields');
-          });
-        this.sessions.set(frame, held);
-      }
-      const session = await held;
-      if (session !== undefined) sessions.push(session);
-      else this.sessions.delete(frame);
-    }
-    return sessions;
+    return await this.frames.sessions();
   }
 
   private async read(): Promise<CaptureScan> {
@@ -132,6 +120,10 @@ export class CaptureFields {
     const textBoxes: { text: string; rect: CaptureRect; node: number }[] = [];
     const fieldNodes: number[] = [];
     const frameNodes: number[] = [];
+    const laidFrames: number[] = [];
+    /** The documents read, by their frames, and the elements whose document is not in the same answer. */
+    const read = new Set<string>();
+    const unread: { readonly session: CDPSession; readonly node: number }[] = [];
     const childTexts: string[] = [];
     let filled = false;
     let childSensitive = false;
@@ -151,6 +143,8 @@ export class CaptureFields {
         count += nodes.backendNodeId?.length ?? 0;
         if (count > MAX_NODES) throw new Error('this page is too large to check for sensitive fields');
         const frameId = word(document.frameId);
+        read.add(frameId);
+        const shown = new Set(nodes.contentDocumentIndex?.index ?? []);
         const inputs = new Map<number, string>();
         if (nodes.inputValue !== undefined)
           for (const [at, node] of nodes.inputValue.index.entries()) inputs.set(node, word(nodes.inputValue.value[at]));
@@ -163,7 +157,11 @@ export class CaptureFields {
             attrs.set(word(attributes[i]).toLowerCase(), word(attributes[i + 1]));
           const key = `${frameId}:${nodeId}`;
           const own = session === main && document === snapshot.documents[0];
-          if (own && FRAMES.has(word(nodes.nodeName?.[at]).toUpperCase())) frameNodes.push(nodeId);
+          if (FRAMES.has(word(nodes.nodeName?.[at]).toUpperCase())) {
+            if (!shown.has(at)) unread.push({ session, node: nodeId });
+            if (own) frameNodes.push(nodeId);
+            if (own && layout.has(at)) laidFrames.push(nodeId);
+          }
           const value = inputs.get(at) ?? '';
           /** Kept with its place, and compared with the known values only once every page is read: another page may hold them. */
           const shows = (text: string): void => {
@@ -203,32 +201,25 @@ export class CaptureFields {
           }
           if (value !== '') filled = true;
           if (own) fieldNodes.push(nodeId);
-          if (!document.layout.nodeIndex.includes(at)) continue;
-          // Mask a whole child frame. Its transform, borders and nested frames cannot leave a sliver of a field exposed.
+          // Mask a whole child frame. Its transform, borders and nested frames cannot leave a sliver of a field exposed. An empty field that is
+          // not drawn shows nothing, and masks no frame.
           if (!own) {
-            childSensitive = true;
+            if (value !== '' || layout.has(at)) childSensitive = true;
             continue;
           }
-          const model = await session.send('DOM.getBoxModel', { backendNodeId: nodeId }).catch(() => {
-            throw new Error('a password or code field left the page while it was measured; try again');
-          });
-          rects.push(rectOf(model.model.border));
+          if (layout.has(at)) rects.push(await boxOf(session, nodeId));
         }
       }
     }
+    await Promise.all(
+      unread.map(async ({ session, node }) => {
+        const { frameId } = (await session.send('DOM.describeNode', { backendNodeId: node })).node;
+        if (frameId !== undefined && !read.has(frameId)) throw new Error(FRAME_UNREAD);
+      }),
+    );
     const childRects: CaptureRect[] = [];
-    if (childSensitive || childTexts.length > 0) {
-      for (const frame of this.page.frames()) {
-        if (frame === this.page.mainFrame()) continue;
-        const element = await frame.frameElement();
-        try {
-          const box = await element.boundingBox();
-          if (box !== null) childRects.push({ x: box.x, y: box.y, w: box.width, h: box.height });
-        } finally {
-          await element.dispose();
-        }
-      }
-    }
+    if (main !== undefined && (childSensitive || childTexts.length > 0))
+      for (const node of laidFrames) childRects.push(await boxOf(main, node));
     const values = this.contextValues;
     const echoes = () => textBoxes.filter(box => values.text(box.text) !== box.text);
     const framed = () => childSensitive || childTexts.some(text => values.text(text) !== text);
@@ -245,6 +236,13 @@ export class CaptureFields {
       },
     };
   }
+}
+
+async function boxOf(session: CDPSession, backendNodeId: number): Promise<CaptureRect> {
+  const { model } = await session.send('DOM.getBoxModel', { backendNodeId }).catch(() => {
+    throw new Error('a field or frame left the page while it was measured; try again');
+  });
+  return rectOf(model.border);
 }
 
 function rectOf(points: readonly number[]): CaptureRect {
