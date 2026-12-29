@@ -68,7 +68,15 @@ import {
   stoppedRefusal,
   stoppedSenders,
 } from './lib/passive-lead.ts';
-import { answerOf, heldForTyping, TypingHeld, typingSenderOf } from '../contract/index.ts';
+import {
+  answerOf,
+  carriedNote,
+  CUT_NOTES,
+  cutByFerretNote,
+  heldForTyping,
+  TypingHeld,
+  typingSenderOf,
+} from '../contract/index.ts';
 import { QueueRefused, type SessionQueue, type SessionQueueStore } from '../contract/index.ts';
 import {
   type HarnessGate,
@@ -742,16 +750,11 @@ export function buildSendHalf(deps: SendHalfDeps) {
     await bound.stopActive();
     return true;
   };
-  /** What a ferret reads first after its step was cut by a send: who did it (a ferret by its name, else the owner). */
+  /** What the ferret is told under the words after its step was cut: who did it (a ferret by its name, else the owner), as a carried note. */
   const cutWords = (request: TypedSend, name: string | undefined): string => {
-    const go = 'Go on with your work after reading this.\n\n';
-    // The owner's own words may say "stop, do the other thing": "go on" would tell the ferret the opposite, so it says only who.
-    if (request.senderSessionId !== undefined)
-      return `Your step was interrupted by ferret ${name ?? request.senderSessionId}, not by the owner. ${go}`;
+    if (request.senderSessionId !== undefined) return carriedNote(cutByFerretNote(name ?? request.senderSessionId));
     const daemon = request.warden ?? request.agenda ?? request.loops ?? request.board ?? request.notice;
-    return daemon === undefined
-      ? 'Your step was interrupted by the owner.\n\n'
-      : `Your step was interrupted by Ferretry itself, not by the owner. ${go}`;
+    return carriedNote(daemon === undefined ? CUT_NOTES.owner : CUT_NOTES.ferretry);
   };
   /**
    * WHO MAY CUT WHOM, only DOWNWARDS: the owner (and the daemon's own callers) may cut any ferret; a ferret only a ferret below it, at any
@@ -1092,10 +1095,11 @@ export function buildSendHalf(deps: SendHalfDeps) {
     // SEND-NOW: the turn is stopped FIRST and BEFORE the record exists: a stop that is refused (a hold, a gone pane, a
     // runner that cannot stop) types nothing and keeps nothing, so the id starts over. The pane is READ before any key.
     const cutHere = request.now === true && (await stopForNow(ferret, bound, mayCut));
-    // The receiver is told FIRST who cut its step, so a ferret never takes a cut by another ferret for the owner's stop.
-    // NOT before a slash or shell command (`carriesNotes`, as for passive notices): words put in front of `/compact` would make it talk, and
-    // the harness would not run it. A send typed again later from the ledger (the row's message plus its block) goes without the line.
-    const text = `${cutHere && carriesNotes(payloadOf(request.message)) ? cutWords(request, fromName) : ''}${words.text}${carry.block}`;
+    // The ferret is told who cut its step UNDER the words, as a carried note the chat takes off again (the first line of a message is how the chat
+    // knows a ferret's words from the owner's). NOT under a slash or shell command (`carriesNotes`, as for passive notices): it would make it talk.
+    // A send typed again later from the ledger (the row's message plus its block) goes without it.
+    const cut = cutHere && carriesNotes(payloadOf(request.message)) ? cutWords(request, fromName) : '';
+    const text = `${words.text}${carry.block}${cut}`;
     // A repeat of a send that already has a live row types nothing and writes no document: no orphan for the owner's words.
     const repeated = resume === undefined ? await keptSend(ferret, request.sendId, request.queued === true) : undefined;
     if (repeated !== undefined) return repeated;

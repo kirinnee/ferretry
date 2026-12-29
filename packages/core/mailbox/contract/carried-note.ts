@@ -37,6 +37,22 @@ export const partOfNote = (words: string): string | undefined =>
 /** Whether these words are one of the notes: nothing else may be left for a next message, because nothing else comes off again. */
 export const isCarriedNote = (words: string): boolean => NOTES.includes(words);
 
+/**
+ * WHO CUT THE STEP (a `send --now` that pressed the stop key), said to the ferret that was cut. It stands UNDER the words like any carried note, never
+ * before them: the chat knows a ferret's message by its first line, and a line in front would turn a lead's words into the owner's own bubble. The
+ * owner's own words may say "stop, do the other thing", so the owner's sentence says only who and never "go on". The ferret's sentence names it
+ * (its own pattern below); the other two are word for word.
+ */
+export const CUT_NOTES = {
+  owner: 'Your step was interrupted by the owner.',
+  ferretry: 'Your step was interrupted by Ferretry itself, not by the owner. Go on with your work after reading this.',
+} as const;
+/** The sentence for a cut by a ferret: its name goes in, which is why it is a pattern when taken off again. */
+export const cutByFerretNote = (name: string): string =>
+  `Your step was interrupted by ferret ${name}, not by the owner. Go on with your work after reading this.`;
+const CUT_BY_FERRET =
+  /\n\nFrom Ferretry, not from the owner: Your step was interrupted by ferret [^\n,]{1,80}, not by the owner\. Go on with your work after reading this\.$/u;
+
 /** The note as it is typed: under the sender's words, on one line. */
 export const carriedNote = (words: string): string => `\n\nFrom Ferretry, not from the owner: ${words}`;
 
@@ -49,7 +65,9 @@ export const withoutCarriedNotes = (text: string): string => {
   for (let note = noteUnder(words); note !== undefined; note = noteUnder(words)) words = words.slice(0, -note.length);
   return words.length === end ? text : words + text.slice(end);
 };
-const noteUnder = (words: string): string | undefined => NOTES.map(carriedNote).find(note => words.endsWith(note));
+const noteUnder = (words: string): string | undefined =>
+  [...NOTES, ...Object.values(CUT_NOTES)].map(carriedNote).find(note => words.endsWith(note)) ??
+  CUT_BY_FERRET.exec(words)?.[0];
 
 const NOTE_SEND = 'with-next-';
 

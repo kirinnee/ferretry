@@ -102,6 +102,7 @@ function world(options: { readonly activeWork?: boolean } = {}) {
   return { send, typed, stops };
 }
 
+const UNDER = '\n\nFrom Ferretry, not from the owner: ';
 const NOT_OWNER = 'not by the owner. Go on with your work after reading this.';
 
 describe('--now cuts a step only downwards, and the receiver is told who cut it', () => {
@@ -117,7 +118,9 @@ describe('--now cuts a step only downwards, and the receiver is told who cut it'
     });
 
     should(stops.length).equal(1);
-    should(typed.join('')).startWith(`Your step was interrupted by ferret lead, ${NOT_OWNER}`);
+    // UNDER the words, never before them: the chat knows a ferret's words by the first line.
+    should(typed.join('')).endWith(`stop that${UNDER}Your step was interrupted by ferret lead, ${NOT_OWNER}`);
+    should(typed.join('')).startWith('[');
     should((result as { notCut?: string }).notCut).be.undefined();
   });
 
@@ -127,7 +130,7 @@ describe('--now cuts a step only downwards, and the receiver is told who cut it'
     await send.submit(WORKER, { sendId: 'b', message: 'stop that', origin: AGENT, now: true, senderSessionId: TOP });
 
     should(stops.length).equal(1);
-    should(typed.join('')).startWith('Your step was interrupted by ferret top, ');
+    should(typed.join('')).containEql(`${UNDER}Your step was interrupted by ferret top, `);
   });
 
   it('should NOT let a helper cut its lead: the message goes, no key is pressed, no cut line, the sender is told', async () => {
@@ -169,19 +172,19 @@ describe('--now cuts a step only downwards, and the receiver is told who cut it'
     const result = await send.submit(WORKER, { sendId: 'e', message: 'stop that', origin: PERSON_ORIGIN, now: true });
 
     should(stops.length).equal(1);
-    should(typed.join('')).startWith('Your step was interrupted by the owner.');
+    should(typed.join('')).equal(`stop that${UNDER}Your step was interrupted by the owner.`);
     // The owner's own words may say "stop, do the other thing": the line never tells the ferret to go on.
     should(typed.join('')).not.containEql('Go on with your work');
     should((result as { notCut?: string }).notCut).be.undefined();
   });
 
-  it('should put the line first even when the cut ferret had nothing in hand but the key was pressed', async () => {
+  it('should say who cut even when the cut ferret had nothing in hand but the key was pressed', async () => {
     const { send, stops, typed } = world({ activeWork: true });
 
     await send.submit(WORKER, { sendId: 'f', message: 'ok', origin: AGENT, now: true, senderSessionId: LEAD });
 
     should(stops.length).equal(1);
-    should(typed[0]).startWith('Your step was interrupted by ferret lead');
+    should(typed[0]).containEql(`${UNDER}Your step was interrupted by ferret lead`);
   });
 
   it('should put NO line before a slash command, so /compact from the owner still runs as a command', async () => {

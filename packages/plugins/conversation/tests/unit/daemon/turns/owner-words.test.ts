@@ -5,7 +5,13 @@ import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import type { Instant } from '@ferretry/std';
-import { AGENDA_NOTES, carriedNote, type QueuedMessage } from '@ferretry/core-mailbox/contract';
+import {
+  AGENDA_NOTES,
+  carriedNote,
+  CUT_NOTES,
+  cutByFerretNote,
+  type QueuedMessage,
+} from '@ferretry/core-mailbox/contract';
 import { CONVERSATION_STATE, ConversationPort } from '../../../../contract/index.ts';
 import daemon from '../../../../daemon/index.ts';
 import { StateSendLedger } from '../../../../daemon/delivery/adapters/index.ts';
@@ -316,6 +322,13 @@ describe('the owner’s words from the queue and the send ledger', () => {
       ],
     }).said(ID);
     expect(words).toEqual(['build the board', 'and then this']);
+  });
+
+  test('ownerPartOf: a cut by a lead is still the lead’s, the owner’s cut note is not the owner’s words', () => {
+    const banner =
+      '[message · action from ferret tomi (session mveq0r0r-ddd75d7b) — not from the owner] To reply: fy send tomi "<reply>"\n';
+    expect(ownerPartOf(`${banner}stop that${carriedNote(cutByFerretNote('tomi'))}`)).toBeNull();
+    expect(ownerPartOf(`stop that${carriedNote(CUT_NOTES.owner)}`)).toBe('stop that');
   });
 
   test('ownerPartOf drops a ferret’s message whole and Ferretry’s notices by paragraph', () => {
