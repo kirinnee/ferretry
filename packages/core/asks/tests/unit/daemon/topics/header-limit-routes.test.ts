@@ -171,18 +171,15 @@ describe('a ferret writes a topic', () => {
 });
 
 describe('an item is written by a ferret', () => {
-  test('over the tabs stand one to three short lines: a longer one or a fourth is refused, and no item is made', async () => {
+  test('over the tabs stand one to three cards: a longer one or a fourth is refused, and no item is made', async () => {
     const lead = agentIn('f-hl-6');
     const topic = await topicOf(lead, 'Items here');
     const line = (text: string) => ({ label: 'You wanted', text });
     for (const [overview, says] of [
-      [[line(long(91))], '90'],
-      // Longer than the schema takes too: the same sentence, not a second limit that is refused again.
-      [[line(long(241))], '90'],
+      [[line(long(241))], '240'],
       [Array.from({ length: 4 }, (_, at) => ({ label: `Line ${String(at)}`, text: 'Short.' })), '3'],
       [[], '1'],
-      [[{ label: 'A label that is long', text: 'Short.' }], '16'],
-      [[{ label: 'A label that is far too long', text: 'Short.' }], '16'],
+      [[{ label: 'A label that is far too long', text: 'Short.' }], '24'],
     ] as const) {
       const refused = await send(strict, 'POST', '/v1/agendas', lead, {
         item: { ...item(topic, 'Too wordy a line'), overview },
@@ -193,7 +190,7 @@ describe('an item is written by a ferret', () => {
     }
     expect(textOf(await send(strict, 'GET', `/v1/agendas?topic=${topic}`, human))).not.toContain('Too wordy a line');
     const made = await send(strict, 'POST', '/v1/agendas', lead, {
-      item: item(topic, 'Exactly 90', { about: long(90) }),
+      item: item(topic, 'Exactly 240', { about: long(240) }),
     });
     expect([made.status, made.status === 200 ? '' : textOf(made)]).toEqual([200, '']);
   });

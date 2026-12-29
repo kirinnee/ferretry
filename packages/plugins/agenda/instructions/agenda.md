@@ -22,7 +22,7 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
   fy agenda add --file - <<'E'
   type: got-it
   title: "The bus to the museum"
-  overview: [{label: "You wanted", text: "How the bus goes to the museum"}]
+  overview: [{label: "Context", text: "Your trip on Sunday."}]
   now: "> how does the bus go?\n\nBus 12, every 20 minutes."
   tabs: not-needed
   after: "Nothing more."
@@ -31,10 +31,10 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
 - There already: `fy agenda show <id> --yaml > f`, edit, `fy agenda put <id> --file f`. Unchanged, still true: `--still-true now`.
 - The file: every field above, `tabs: [{id, title, body}]` or `not-needed`, `after` (what follows their reply), and by its type:
   - `got-it`: nothing; it never asks ("shall I?"). `todo`: `steps: [{id, text}]`, only what THEY must do; same id and words: its tick stays.
-  - `choice`: `options: [{label, detail}]` (2 or 3, label: 12 characters), `recommended: <label>`, `why`.
+  - `choice`: `options: [{label, detail}]` (2 or 3; label: 12 characters; `detail`: what it does), `recommended: <label>`, `why`.
   - `form`: `fields: [{id, type, label, options}]`; `long-form`: `sections: [{id, title, body, field}]`; field type `one`, `many`, `yesno`, `text`.
-- `overview`: 1 to 3 lines over the tabs, you pick which count: "You wanted" (only what THEY wrote, never a ferret, the Warden or a job; your own idea: "My idea"), "Now", "What it is". Label up to 16 characters, text up to 90.
-- `now`, what they read first, about 80 words, more in `tabs`: for somebody who knows NOTHING of it. What this is, what happened, the answer or the state, why it comes up now. In an item that asks, the LAST paragraph says what they do now, in one sentence (first 45 characters count most). No unexplained name or number, nothing twice.
+- `overview`: up to 3 boxes on top, each `{label, text}`: "Context", "Where we are", "Decided before", "Still open", "Risk". 1-2 short sentences of YOURS, 240 characters; a person's own words only in its `more`. Left out, `now` makes them.
+- `now`, what they read first, about 80 words, more in `tabs`: for somebody who knows NOTHING of it. What this is, what happened, the answer or the state, why it comes up now. In an item that asks, the LAST paragraph says what they do now, in one sentence (its own box). No unexplained name or number, nothing twice.
   - Bad: "P95 in r3 is still over the gate."
   - Good: "Your shop page shows a map. On phones it took six seconds to open, you wanted two; smaller pictures brought three. Only the map is left.\n\nPick what happens to the map."
 - Before you write a page or `tabs`: `fy agenda guide`.

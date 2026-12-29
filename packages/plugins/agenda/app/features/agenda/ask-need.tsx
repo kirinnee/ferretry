@@ -8,6 +8,7 @@
 import { Fragment, type ReactNode, useId } from 'react';
 import { repeats } from '../../lib/ask-view.ts';
 import { Button, SegmentSign, segmentById } from '../../shell.ts';
+import { AfterPart, NowPart } from './item/now-part.tsx';
 import { useAnswersWatched } from './answers-below.tsx';
 
 /** One answer the owner can press. */
@@ -36,7 +37,7 @@ const because = (why: string): string => {
 };
 
 /** The answers as buttons: THE ONE ROW of them, in the item or at the foot of the pages it is about (`words` left out: the item says what each one means). */
-export function AskChoices({
+function AskChoices({
   choices,
   pressed,
   disabled,
@@ -128,10 +129,10 @@ export interface AskNeedProps {
   readonly whyLabel?: string;
   /** The controls of the plugin that owns the answer, in place of the choices. */
   readonly owned?: ReactNode;
-  /** What follows the answer ("Then: ..."): small and quiet, right under the answers. */
+  /** What follows the answer ("Then: ..."): the last part of "Now". */
   readonly after?: string | undefined;
-  /** What a yes does, in one line right above the buttons: only where it deletes, costs money or goes public (`saysHeavy`). */
-  readonly yes?: string | undefined;
+  /** It deletes, costs money or goes public (`saysHeavy`): what follows the answer is not read past. */
+  readonly heavy?: boolean;
   /** The "What I need from you" heading (for a screen reader): false where the item page draws that heading itself (it is said once). */
   readonly titled?: boolean;
   /** A risky yes: the option `key` counts only with `text` typed in full, in a field right above its button. */
@@ -163,63 +164,15 @@ export interface AskNeedProps {
   readonly answersId?: string;
   /** Where the questions stand: "3 questions below", a press jumps there. */
   readonly below?: string | undefined;
-  /** A program asks: what follows the answer stands INSIDE this card, before any form and button (the page puts it in the children after the facts), not under the card. */
-  readonly afterInside?: boolean;
-  /** An item with a page: what follows the answer is one small line under the answers, no card. */
-  readonly afterSmall?: boolean;
   /** "Because" stands before the reason of a pick only where a FERRET gave it as a reason; a program's sentence is no reason and stands as written. */
   readonly becausePrefix?: boolean;
   /** Told how many of several answers end below the edge of the page (`AnswersBelow` then says so). */
   readonly onBelow?: ((below: number | undefined) => void) | undefined;
 }
 
-/**
- * What follows the answer. An item with a page says it in one small line under its answers (`small`): they are what is read, and it is looked at when the
- * choice is made. Without a page it is the card "What happens after your answer", right under the question.
- */
-export const AfterLine = ({ words, small = false }: { readonly words: string; readonly small?: boolean }) => {
-  const segment = segmentById('after');
-  const said = words.replace(/^Then: /u, '');
-  if (small)
-    return (
-      <p className="fy-ask-after" data-agenda-after="" data-ask-part="after">
-        <span className="fy-ask-after__name">After your answer:</span> {said}
-      </p>
-    );
-  return (
-    <section aria-label={segment.name} className="fy-ask-part" data-ask-part="after" data-seg="after">
-      <div className="fy-ask-part__box">
-        <div className="fy-ask-part__text">
-          <div className="fy-ask-part__head">
-            <h2 className="fy-ask-part__label">
-              <span aria-hidden="true" className="fy-ask-part__sign" data-seg-sign="after">
-                <SegmentSign segment={segment} />
-              </span>
-              {segment.name}
-            </h2>
-          </div>
-          <div className="fy-ask-part__prose">
-            <p className="fy-ask-page__line" data-agenda-after="">
-              {said}
-            </p>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-};
-
 /** The reason of a pick as it is read: "Because ..." before a FERRET's own reason (not twice if it begins so), a program's sentence exactly as written. */
 export const reasonWords = (why: string, ferretsOwn: boolean): string =>
   !ferretsOwn || /^because\b/iu.test(why.trim()) ? why : `Because ${because(why)}.`;
-
-/** The small print of an answer, unless it only says the label again. */
-const detailOfChoice = (choice: AskChoice): string | undefined =>
-  choice.detail === undefined || repeats(choice.detail, [choice.label]) ? undefined : choice.detail;
-
-/** The choices say more than their buttons (they stand in words, the buttons being on the message box): they are a card of their own, "Your choices". */
-export const choicesStandAlone = (choices: readonly AskChoice[], asWords: boolean): boolean =>
-  asWords && choices.some(choice => detailOfChoice(choice) !== undefined);
 
 /** The need's card: its name and sign over (or beside, from 640 px) its words and its answers. Without a card (a notice, a part that is titled elsewhere) there is no frame at all. */
 function NeedFrame({ card, children }: { readonly card: boolean; readonly children: ReactNode }) {
@@ -252,7 +205,7 @@ export function AskNeed({
   whyLabel = 'Why:',
   owned,
   after,
-  yes,
+  heavy = false,
   confirm,
   note,
   titled = true,
@@ -262,8 +215,6 @@ export function AskNeed({
   part = 'both',
   answersId,
   below,
-  afterInside = false,
-  afterSmall = false,
   becausePrefix = true,
   onBelow,
 }: AskNeedProps) {
@@ -286,16 +237,18 @@ export function AskNeed({
       : reason;
   const picked = whyLabel === 'Why:' && why !== undefined ? recommended : undefined;
   const card = titled && !asksNothing && hasAsk;
-  const choicesCard = card && said;
   const choicesList = said ? (
     <ul className="fy-ask-said" data-ask-said="">
       {choices.map(choice => (
         <li key={choice.key}>
-          <span className="fy-ask-choice__top">
-            <span className="fy-ask-choice__label">{choice.label}</span>
+          <span className="fy-ask-said__line">
+            <strong className="fy-ask-choice__label">
+              {choice.label}
+              {detailOf(choice) === undefined ? '' : ':'}
+            </strong>{' '}
+            {detailOf(choice) === undefined ? null : <span className="fy-ask-choice__detail">{detailOf(choice)}</span>}{' '}
             {choice.recommended === true ? <span className="fy-ask-choice__mark">My pick</span> : null}
           </span>
-          {detailOf(choice) === undefined ? null : <span className="fy-ask-choice__detail">{detailOf(choice)}</span>}
           {choice === picked ? (
             <span className="fy-ask-choice__why" data-ask-recommend="">
               {reasonWords(why as string, becausePrefix)}
@@ -305,16 +258,31 @@ export function AskNeed({
       ))}
     </ul>
   ) : null;
+  /** The reason where no option on the page carries it. */
+  const reasonLine =
+    why === undefined || ((asWords ? said : listed) && picked !== undefined) ? null : picked === undefined ? (
+      <p className="fy-ask-need__why" data-ask-recommend="">
+        <strong>{whyLabel}</strong> {why}
+      </p>
+    ) : (
+      <p className="fy-ask-need__why" data-ask-recommend="">
+        <strong>{picked.label}</strong>
+        {/* A program's sentence stands as written; a ferret's reason that begins with Because is not said twice. */}
+        {becausePrefix && !/^because\b/iu.test(why.trim()) ? `, because ${because(why)}` : ` ${why}`}
+      </p>
+    );
+  /** The buttons stand at the bottom with their names alone: what each of them does is said here, in "Now". */
+  const does =
+    asWords && (said || reasonLine !== null) ? (
+      <NowPart name="What each answer does" part="answers">
+        {choicesList}
+        {reasonLine}
+      </NowPart>
+    ) : null;
   /** What the owner acts in: the options and buttons, the reason, a note, the closing question (and a form, which the page passes as children). */
   const answersBody = (
     <>
       {owned}
-      {choicesCard ? null : choicesList}
-      {yes === undefined || choices.length === 0 ? null : (
-        <p className="fy-ask-need__yes" data-ask-yes="">
-          {yes}
-        </p>
-      )}
       {choices.length === 0 || asWords ? null : (
         <AskChoices
           choices={choices}
@@ -337,17 +305,7 @@ export function AskNeed({
           )}
         />
       )}
-      {why === undefined || (listed && picked !== undefined) ? null : picked === undefined ? (
-        <p className="fy-ask-need__why" data-ask-recommend="">
-          <strong>{whyLabel}</strong> {why}
-        </p>
-      ) : (
-        <p className="fy-ask-need__why" data-ask-recommend="">
-          <strong>{picked.label}</strong>
-          {/* A program's sentence stands as written; a ferret's reason that begins with Because is not said twice. */}
-          {becausePrefix && !/^because\b/iu.test(why.trim()) ? `, because ${because(why)}` : ` ${why}`}
-        </p>
-      )}
+      {asWords ? null : reasonLine}
       {note}
     </>
   );
@@ -368,25 +326,6 @@ export function AskNeed({
     'data-ask-answer': '',
     'data-asks-nothing': asksNothing ? '' : undefined,
   } as const;
-  const choicesSection = choicesCard ? (
-    <section aria-label="Your choices" className="fy-ask-part" data-ask-part="choices" data-seg="choices">
-      <div className="fy-ask-part__box">
-        <div className="fy-ask-part__text">
-          <div className="fy-ask-part__head">
-            <h2 className="fy-ask-part__label">
-              <span aria-hidden="true" className="fy-ask-part__sign" data-seg-sign="choices">
-                <SegmentSign segment={segmentById('choices')} />
-              </span>
-              Your choices
-            </h2>
-          </div>
-          <div className="fy-ask-part__prose">{choicesList}</div>
-        </div>
-      </div>
-    </section>
-  ) : null;
-  const afterLine =
-    after === undefined || (afterInside && !choicesCard) ? null : <AfterLine small={afterSmall} words={after} />;
   /** The top card: the ask in a few words, and where the questions stand ("3 questions below", a press jumps there). Never a field or a button. */
   if (part === 'card')
     return (
@@ -415,8 +354,6 @@ export function AskNeed({
             </NeedFrame>
           </section>
         ) : null}
-        {choicesSection}
-        {afterSmall ? null : afterLine}
       </>
     );
   /** The answers, under the last top card, in the whole width. */
@@ -431,8 +368,9 @@ export function AskNeed({
       >
         {know}
         {children}
+        {does}
         {answersBody}
-        {afterSmall ? afterLine : null}
+        {after === undefined ? null : <AfterPart heavy={heavy} words={after} />}
       </section>
     );
   return (
@@ -441,11 +379,10 @@ export function AskNeed({
         <NeedFrame card={card}>
           {know}
           {children}
+          {does}
           {answersBody}
         </NeedFrame>
       </section>
-      {choicesSection}
-      {afterLine}
     </>
   );
 }

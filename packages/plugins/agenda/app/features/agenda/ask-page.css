@@ -55,6 +55,7 @@
 .fy-ask-state {
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
   gap: 0 var(--gap-md);
   padding: var(--gap-sm) var(--ask-inset) 0;
 }
@@ -340,19 +341,6 @@
 }
 .fy-ask-page__answers[data-listed] {
   flex-direction: column;
-}
-/* The answers at the foot of a design's pages, with what a press did right over them. A box to write in never takes the whole screen from the page. */
-.fy-ask-at-foot {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap-sm);
-}
-.fy-ask-at-foot__note {
-  overflow-y: auto;
-  max-height: 40vh;
-}
-.fy-ask-at-foot__note:empty {
-  display: none;
 }
 /* The way back to the note over a spec: one line, never more. While the note is in sight it keeps its room, so no button moves. */
 .fy-ask-need__below.fy-ask-note-line {
@@ -673,14 +661,25 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* What a press did, or the field it opened (what should change): it never takes the whole screen from the words. */
 .fy-dock-note:not(:empty) {
+  overflow-y: auto;
+  max-height: 40vh;
   padding: var(--gap-xs) var(--ask-dock-gutter);
+}
+/* The line of the document a yes waits for, and the way to the note, on the edges of the answers under them. */
+:is(.fy-ask-reply, .fy-ask-foot) > :is(.fy-plan-newer, .fy-ask-note-line, .fy-ask-first) {
+  margin-inline: var(--ask-dock-gutter);
+}
+/* No message box: the answers stand clear of the screen's own edge. */
+.fy-ask-foot > .fy-dock-answers:last-child {
+  margin-block-end: max(var(--gap-md), env(safe-area-inset-bottom, 0px));
 }
 /* What each answer means, in the item, when its button stands on the box. */
 .fy-ask-said {
   display: flex;
   flex-direction: column;
-  gap: var(--gap-md);
+  gap: 4px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -688,6 +687,11 @@
 .fy-ask-said .fy-ask-choice__mark {
   padding: 0;
   border: 0;
+  white-space: nowrap;
+}
+.fy-ask-said .fy-ask-choice__detail {
+  color: inherit;
+  font-size: inherit;
 }
 .fy-ask-said > li {
   display: flex;
@@ -881,9 +885,6 @@
 }
 .fy-ask-part[data-seg='where'] {
   --seg: var(--seg-where);
-}
-.fy-ask-part[data-seg='after'] {
-  --seg: var(--seg-after);
 }
 /* Inside a card: 8 px over, 9 under, 12 at the sides, the name as ONE quiet
    line ABOVE its words at every width, the words the whole width. */
@@ -1139,22 +1140,6 @@
   .fy-ask-sheet > .fy-ask-parts {
     padding-top: 22px;
   }
-}
-/* What happens after: the words in the full text colour and the size of the other cards. */
-.fy-ask-part[data-ask-part='after'] .fy-ask-page__line,
-.fy-ask-part[data-ask-part='after'] [data-agenda-after] {
-  color: var(--fg);
-  font-size: inherit;
-}
-/* What follows the answer of an item with a page: one small line under the answers. */
-.fy-ask-after {
-  margin: var(--gap-sm) 0 0;
-  color: var(--muted);
-  font-size: var(--text-sm);
-  overflow-wrap: anywhere;
-}
-.fy-ask-after__name {
-  font-weight: var(--weight-strong);
 }
 /* A note travelling with a Yes or a No is a note: ordinary weight and size, under the answer. */
 .fy-your-answer__text[data-note] {
