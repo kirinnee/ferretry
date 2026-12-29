@@ -11,7 +11,7 @@ import {
   type RequestRaiseInput,
 } from '../../../../contract/v2/index.ts';
 import { requestRoutes } from '../../../../daemon/lib/routes/request-routes.ts';
-import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts';
+import { agentIn, device, human, jsonBody, routeDispatcher } from '../routes/support.ts';
 import { CHOICE, minutes, type RequestsRig, requestsRig } from './support.ts';
 
 let r: RequestsRig;
@@ -39,7 +39,7 @@ const raise = (ferret: string, title: string, key: string) => {
 };
 const answer = async (id: string, etag: string, choice: string) =>
   expect(
-    (await r.send('POST', `/v1/agendas/${id}/answer`, human, { etag, reply: { type: 'choice', choice } })).status,
+    (await r.send('POST', `/v1/agendas/${id}/answer`, device(), { etag, reply: { type: 'choice', choice } })).status,
   ).toBe(200);
 
 /** The routes with a lineage over the rig's own leads: a ferret reaches itself and the ferrets it started. */

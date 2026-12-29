@@ -5,6 +5,7 @@ import {
   NoEffectError,
   decodeParameter,
   jsonResponse,
+  queryValue,
   type RouteHandler,
 } from '@ferretry/kernel/contract';
 import {
@@ -125,7 +126,7 @@ export function requestRoutes(service: RequestsService, reads?: RequestRows, rea
     // How the Requests a caller names by number stand and ended, the owner's: the list, a chat and an item then say one word (`requestSaid`), also once a Request has left every list.
     'GET /v1/requests/ends': guarded(async call => {
       if (!isOwner(actorId(call))) throw new NoEffectError(404, 'not found', 'not-found');
-      const named = (new URL(call.request.url).searchParams.get('ids') ?? '').split(',').filter(each => each !== '');
+      const named = (queryValue(call.request, 'ids') ?? '').split(',').filter(each => each !== '');
       if (named.length === 0 || named.length > MOST_ENDS_ASKED)
         throw new NoEffectError(
           400,
