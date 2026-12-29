@@ -339,7 +339,8 @@ export class TmuxPaneDelivery {
   /**
    * Claude Code's "Switch model?" or "Change effort level?" confirm, answered Yes ONLY for `requested`, the model or level
    * a Ferretry-sent `/model` or `/effort` just asked for (`Runner.answerModelSwitch`). The watch ends when that exact
-   * screen took its one Enter (`answered`), when the screen names ANOTHER one (left alone), or when the harness is idle at its prompt on two looks a settle apart (the
+   * screen took its one Enter (`answered`), when the screen names ANOTHER one (left alone), or when the harness is idle at
+   * its prompt on two looks a settle apart (the
    * confirm is drawn a moment after the command, so one idle look is not proof it will not come); it is bounded by the
    * readiness attempts. Any other dialog is waited out with nothing pressed; a pane that dies first rejects.
    */

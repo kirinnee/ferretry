@@ -59,6 +59,20 @@ export function documentRefusal(
   return undefined;
 }
 
+/**
+ * Claude Code's own question after a typed `/model` or `/effort`, standing at the BOTTOM of the pane: its title, the row it
+ * would switch to, and the hint. The words are only told to a person; nothing is pressed on this reading.
+ */
+const OPEN_SWITCH_QUESTION =
+  /^\s*(Switch model|Change effort level)\?\s*\n(?:(?!^\s*(?:Switch model|Change effort level)\?).*\n)*?.*\b1\. Yes, switch to (\S[^\n]*?)\s*\n.*\b2\. No, go back\s*(?:\n\s*enter to confirm.*esc to cancel\s*)?$/imu;
+
+/** What a ferret parked on that question waits for, in words, or nothing when it shows none. */
+function openSwitchQuestion(visible: string | undefined): string | undefined {
+  const asked = OPEN_SWITCH_QUESTION.exec((visible ?? '').trimEnd());
+  if (asked === null) return undefined;
+  return `Claude Code asks “${asked[1]}?” in this ferret’s terminal and waits for a person: press Enter there to switch to ${asked[2]}, or Esc to keep what it has`;
+}
+
 /** Why this pane cannot take a control right now, or nothing. */
 export function paneRefusal(pane: RuntimePaneObservation): SessionRuntimeError | undefined {
   // A pane whose harness exited takes keystrokes nowhere.
@@ -70,7 +84,8 @@ export function paneRefusal(pane: RuntimePaneObservation): SessionRuntimeError |
   if (!pane.promptReady)
     return new SessionRuntimeError(
       'busy',
-      'a runtime control is available only while the harness is waiting at an idle prompt',
+      openSwitchQuestion(pane.visible) ??
+        'a runtime control is available only while the harness is waiting at an idle prompt',
     );
   return undefined;
 }

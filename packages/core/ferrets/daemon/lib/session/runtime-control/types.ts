@@ -118,8 +118,8 @@ export interface RuntimePaneObservation {
   /** The harness is at a prompt and will accept a native command. */
   readonly promptReady: boolean;
   /**
-   * What the pane shows right now (already masked), when the reader can say. Only a `/compact` reads it: its own status
-   * line (and the harness's refusal) is the proof of what it did. Absent: the reader could not take a frame.
+   * What the pane shows right now (already masked), when the reader can say. A `/compact` reads its own status
+   * line (and the harness's refusal) from it, and a refusal names the question a pane is parked on. Absent: the reader could not take a frame.
    */
   readonly visible?: string;
 }
