@@ -194,9 +194,10 @@ describe('a press', () => {
   it('counts only after the card has stood for half a second, and one press holds the next', async () => {
     list([cardOf()]);
     const page = await here();
-    expect(page.find('[data-kind]')?.closest('[inert]')).not.toBeNull();
     await page.press('[data-yes]');
     expect(answered).toEqual([]);
+    // It looks alive, so a press that did nothing says so.
+    expect(page.find('[data-request-too-soon]')).not.toBeNull();
     await wait(90);
     expect(page.find('[data-kind]')?.closest('[inert]')).toBeNull();
     await page.press('[data-yes]');
@@ -214,11 +215,111 @@ describe('a press', () => {
     top = 40;
     await page.press('[data-yes]');
     expect(answered).toEqual([]);
-    expect(page.find('[data-request-too-soon]')?.textContent).toContain('nothing was sent');
+    expect(page.find('[data-request-too-soon]')?.textContent).toBe('Too soon, not sent. Press again.');
     await wait(90);
     await page.press('[data-yes]');
     expect(answered).toEqual(['yes 1']);
     expect(page.find('[data-request-too-soon]')).toBeNull();
+  });
+
+  it('says it too when the card moved the button away under the finger, for then no button gets the click', async () => {
+    list([cardOf()]);
+    const page = await here();
+    await wait(150);
+    const button = page.find('[data-yes]') as HTMLElement;
+    let top = 100;
+    button.getBoundingClientRect = () => ({ left: 0, top, width: 330, height: 44 }) as DOMRect;
+    const finger = (what: string, where: Element = button) =>
+      interact(() => where.dispatchEvent(new Event(what, { bubbles: true })));
+    // Down, the card grows, up: the browser hands the click to what holds both places.
+    const press = async (grows: number, last = 'pointerup') => {
+      await finger('pointerdown');
+      top += grows;
+      await finger(last, document.body);
+      if (last === 'pointerup') await interact(() => page.root.click());
+      await wait(130);
+      return page.find('[data-request-too-soon]') !== null;
+    };
+    // A finger that slides off on purpose, and one that scrolls the page, pressed nothing.
+    expect([await press(0), await press(40, 'pointercancel')]).toEqual([false, false]);
+    expect([await press(40), answered]).toEqual([true, []]);
+  });
+
+  it('leaves a press that did reach its button alone', async () => {
+    list([cardOf()]);
+    const page = await here();
+    await wait(150);
+    const button = page.find('[data-yes]') as HTMLElement;
+    await interact(() => button.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+    await interact(() => document.body.dispatchEvent(new Event('pointerup', { bubbles: true })));
+    await page.press('[data-yes]');
+    await wait(130);
+    expect([answered, page.find('[data-request-too-soon]')]).toEqual([['yes 1'], null]);
+  });
+
+  it('sends nothing when another version comes under the finger or the focus, and says so', async () => {
+    list([cardOf()]);
+    const page = await here();
+    await wait(90);
+    page.find('[data-yes]')?.focus();
+    await interact(() => list([cardOf({ version: '2' })]));
+    // Enter on a focused button comes as a click.
+    await interact(() => (document.activeElement as HTMLElement | null)?.click());
+    await page.press('[data-yes]');
+    expect(answered).toEqual([]);
+    expect(page.find('[data-request-too-soon]')).not.toBeNull();
+    await wait(90);
+    await page.press('[data-yes]');
+    expect(answered).toEqual(['yes 2']);
+  });
+
+  it('says it in a line that stood there before, right above the buttons: the words push nothing', async () => {
+    list([cardOf()]);
+    for (const foot of [false, true]) {
+      const page = await here({}, card =>
+        foot ? (
+          <Dock>{place => <RequestHere ask="A12" buttonsAt={place} daemon={DAEMON} surface="item" />}</Dock>
+        ) : (
+          card
+        ),
+      );
+      if (foot) await interact(() => sees(1));
+      await wait(150);
+      const shape = (): string[] =>
+        [...page.root.querySelectorAll('[data-request-note], button')].map(each =>
+          each.matches('button') ? (each.textContent ?? '') : 'the line',
+        );
+      expect(shape()).toEqual(['the line', 'Allow', 'No']);
+      const line = page.find('[data-request-note]') as HTMLElement;
+      expect([line.textContent, line.className.includes('min-h-[1.5em]')]).toEqual(['', true]);
+      const yes = page.find('[data-yes]') as HTMLElement;
+      yes.getBoundingClientRect = () => ({ left: 0, top: 40, width: 330, height: 0 }) as DOMRect;
+      await page.press('[data-yes]');
+      expect([shape(), page.find('[data-request-note]') === line, line.textContent !== '']).toEqual([
+        ['the line', 'Allow', 'No'],
+        true,
+        true,
+      ]);
+      await mounted?.unmount();
+    }
+  });
+
+  it('gives that line to what a button waits for as well, and a press that came too soon goes before it', async () => {
+    list([
+      cardOf({
+        render: () => (
+          <RequestButtons note="Read to the end first">
+            <button data-yes="" type="button">
+              Allow
+            </button>
+          </RequestButtons>
+        ),
+      }),
+    ]);
+    const page = await here();
+    expect(page.find('[data-request-note]')?.textContent).toBe('Read to the end first');
+    await page.press('[data-yes]');
+    expect(page.find('[data-request-note]')?.textContent).toBe('Too soon, not sent. Press again.');
   });
 
   it('counts on a button that a press draws smaller: its middle stays where it was', async () => {
@@ -423,7 +524,7 @@ describe('the row of answers', () => {
     const at = { top: 40 };
     yes.getBoundingClientRect = () => ({ left: 0, top: at.top, width: 330, height: 0 }) as DOMRect;
     await page.press('footer [data-yes]');
-    expect(page.find('footer [data-request-says] [data-request-too-soon]')).not.toBeNull();
+    expect(page.find('footer [data-request-note] [data-request-too-soon]')).not.toBeNull();
     expect(page.root.querySelectorAll('[data-request-too-soon]')).toHaveLength(1);
   });
 
@@ -490,6 +591,40 @@ describe('the row of answers', () => {
     expect(page.find('footer [data-no]')).toBe(no);
   });
 
+  it('draws the yes at once when the end is in sight from the start, and counts a press when both half seconds are over: not one after the other', async () => {
+    list([twoAnswers()]);
+    const page = await docked();
+    await interact(() => sees(1));
+    expect([page.find('footer [data-yes]') !== null, page.find('[data-request-look]')]).toEqual([true, null]);
+    await page.press('footer [data-yes]');
+    expect([answered, page.find('[data-request-too-soon]') !== null]).toEqual([[], true]);
+    // One half second (60 ms here) and the tenth of a second in which the buttons are looked at.
+    await wait(110);
+    await page.press('footer [data-yes]');
+    expect(answered).toEqual(['yes']);
+  });
+
+  it('takes the yes back when the end leaves the sight before, and then draws it only once the end was seen: nothing swings', async () => {
+    list([twoAnswers()]);
+    const page = await docked();
+    const stands = (): string => (page.find('footer [data-yes]') === null ? 'the way' : 'the yes');
+    const seen: string[] = [];
+    for (const share of [1, 0, 1, 0, 1]) {
+      await interact(() => sees(share));
+      seen.push(stands());
+    }
+    expect(seen).toEqual(['the yes', 'the way', 'the way', 'the way', 'the way']);
+    await wait(90);
+    expect(stands()).toBe('the yes');
+    // Another version begins anew.
+    await interact(() => list([{ ...twoAnswers(), version: '2' }]));
+    expect(stands()).toBe('the way');
+    await interact(() => sees(1));
+    expect(stands()).toBe('the yes');
+    await page.press('footer [data-yes]');
+    expect(answered).toEqual([]);
+  });
+
   it('takes a No before the end was seen', async () => {
     list([twoAnswers()]);
     const page = await docked();
@@ -550,6 +685,14 @@ describe('the row of answers', () => {
     await mounted?.unmount();
     const bare = await inWindow(cardOf({ render: () => <button data-send="" type="button" /> }));
     expect([bare.find('[data-send]') !== null, bare.find('footer button')]).toEqual([true, null]);
+    // A form keeps its buttons in the card, whose end may lie below the edge: its line stands at the foot.
+    await wait(150);
+    (bare.find('[data-send]') as HTMLElement).getBoundingClientRect = () =>
+      ({ left: 0, top: 40, width: 330, height: 0 }) as DOMRect;
+    await bare.press('[data-send]');
+    expect(bare.find('footer [data-request-too-soon]')).not.toBeNull();
+    expect(bare.root.querySelectorAll('[data-request-note]')).toHaveLength(1);
+    await mounted?.unmount();
     expect(await unseenFoot(twoAnswers())).toEqual({ look: true, atOnce: ['No'], other: [] });
     expect((await unseenFoot(twoAnswers(true))).other).toEqual(['Allow']);
   });
