@@ -6,7 +6,8 @@
  * instructions were fixed when it started, so a change takes effect at its next launch and nothing is sent to it; the
  * daemon's own `note` says so, and the host shows it. The machine's own switch and the depth limit still apply on top of it.
  *
- * The state is read when the switch is drawn (`GET …/pack/switch`), and says neither on nor off until it is known. Once switched, the
+ * The state is read when the switch is drawn (`GET …/pack/switch`), and says neither on nor off until it is known; a reading that
+ * failed says so and can be asked for again. Once switched, the
  * daemon's answer is kept, so the toggle never flips back under the reader. An answer that got lost is looked up again, and what is true
  * is said (`pressMode`).
  */
@@ -16,7 +17,7 @@ import { plainReading, pressedLine, pressMode } from '@ferretry/plugin-conversat
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PacksEndpoints } from '../../../contract/endpoints.ts';
 import { type PacksClient, refusalSentence } from '../../lib/client.ts';
-import { cn, daemonOfClient, pageLines } from '../../ui.ts';
+import { Button, cn, daemonOfClient, pageLines } from '../../ui.ts';
 
 export interface PackFerretSwitch {
   /** Whether one ferret may delegate, as the daemon said it last; `undefined` until it was read. */
@@ -78,12 +79,15 @@ export function PackSwitchRow({
   readonly control: PackFerretSwitch;
 }) {
   const { onFor, read, tap } = control;
-  useEffect(() => {
-    read(ferretId).catch(() => undefined);
+  const [failed, setFailed] = useState(false);
+  const look = useCallback(() => {
+    setFailed(false);
+    read(ferretId).catch(() => setFailed(true));
   }, [read, ferretId]);
+  useEffect(look, [look]);
   const known = onFor(ferretId);
   const on = known === true;
-  return (
+  const row = (
     <label
       className={cn('flex min-h-[44px] cursor-pointer items-center gap-2 text-ui', on ? 'text-fg' : 'text-muted')}
       data-pack-ferret-switch=""
@@ -98,8 +102,17 @@ export function PackSwitchRow({
       />
       <span>Pack mode</span>
       <span className="text-meta text-faint">
-        {known === undefined ? '' : on ? 'On · next launch' : 'Off · next launch'}
+        {known === undefined ? (failed ? 'Could not read it' : '') : on ? 'On · next launch' : 'Off · next launch'}
       </span>
     </label>
+  );
+  if (known !== undefined || !failed) return row;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {row}
+      <Button className="min-h-[44px]" onClick={look}>
+        Try again
+      </Button>
+    </div>
   );
 }

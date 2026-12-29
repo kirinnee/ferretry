@@ -85,7 +85,18 @@ describe('Pack mode on one ferret', () => {
     silent.state.readable = false;
     mounted = await mount(<Page client={silent.client} />);
     await waitFor(() => silent.state.reads === 1, 'the read');
-    expect([toggle(mounted.container).disabled, mounted.container.textContent]).toEqual([true, 'Pack mode']);
+    await waitFor(() => mounted?.container.querySelector('button') !== null, 'the way to look again');
+    expect([toggle(mounted.container).disabled, mounted.container.textContent]).toEqual([
+      true,
+      'Pack modeCould not read itTry again',
+    ]);
+    silent.state.readable = true;
+    await click(must(mounted.container.querySelector('button'), 'Try again'));
+    await known(mounted.container);
+    expect([toggle(mounted.container).checked, mounted.container.textContent]).toEqual([
+      true,
+      'Pack modeOn · next launch',
+    ]);
   });
 
   it('looks again when the answer got lost: switched is said as switched, and nobody knows as nobody knows', async () => {
