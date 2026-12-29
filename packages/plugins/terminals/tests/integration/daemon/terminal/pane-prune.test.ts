@@ -241,6 +241,31 @@ describe('a ferret that ended is heard from its change', () => {
   });
 });
 
+describe('what terminals.json still names of a ferret with no pane', () => {
+  const sessionOf = (ferret: string) => `fy-${ferret}`;
+
+  it('should name a stopped ferret by its control history or its launch scope, and never one whose pane is registered', async () => {
+    const w = await world();
+    should(await w.panes.withoutPane(sessionOf)).deepEqual([]);
+    await w.panes.recordScope('fy-f1', 'ferretry-agent-f1-1.scope');
+    await w.panes.recordScope('webterm-9', 'made-up.scope');
+    await w.events.publish('f2', SURFACE_EVENT_TYPES.takeover, { by: 'local' });
+    await open(w, 3);
+    await w.panes.recordScope('fy-f3', 'ferretry-agent-f3-1.scope');
+
+    should(await w.panes.withoutPane(sessionOf)).deepEqual(['f2', 'f1']);
+
+    // As the pass over deleted ferrets does it: that one goes whole, the others stay.
+    await w.panes.forget('f1', { scope: 'fy-f1', ring: 'drop' });
+    await w.panes.forget('f2', { scope: 'fy-f2', ring: 'drop' });
+    should(await w.panes.withoutPane(sessionOf)).deepEqual([]);
+    should(await w.panes.scopeOf('fy-f1')).be.undefined();
+    should(await w.events.history('f2')).deepEqual([]);
+    should(await w.panes.of('f3')).deepEqual(paneOf(3));
+    should(await w.panes.scopeOf('fy-f3')).equal('ferretry-agent-f3-1.scope');
+  });
+});
+
 describe('a pane that is gone at boot', () => {
   /** A tmux that answers `list-sessions` with `sessions`, or fails with `refusal`. */
   const tmuxWith = (sessions: readonly string[], refusal?: { code: number; stderr: string }) => ({

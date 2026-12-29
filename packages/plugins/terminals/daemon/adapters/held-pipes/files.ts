@@ -7,6 +7,8 @@ import { HELD_PIPE_FORMAT } from '../../../contract/held-pipes.ts';
 import type { HeldOutput } from './follower.ts';
 
 const GENERATION = /^[a-f0-9]{24}$/u;
+/** What stands beside the generations in a ferret's folder. */
+const FERRET_FILES: readonly string[] = ['generations', 'current'];
 const OWN_FILES = [...Object.values(HELD_FILES), ...HELD_TEMP_FILES] as const;
 /** A refused cleanup consumes a slot; we never accumulate more generations indefinitely. */
 const MAX_GENERATIONS = 4;
@@ -15,7 +17,7 @@ export class HeldFiles {
   constructor(
     private readonly state: Pick<
       StatePort,
-      'pathOf' | 'stat' | 'createPrivateDirectory' | 'remove' | 'removeEmptyDirectory' | 'write'
+      'pathOf' | 'stat' | 'createPrivateDirectory' | 'remove' | 'removeEmptyDirectory' | 'write' | 'list' | 'entries'
     >,
     private readonly tree: StateFileDef,
     private readonly spawn: SpawnPort,
@@ -56,6 +58,34 @@ export class HeldFiles {
       return ok(this.directory(name));
     } catch {
       return err('no-folder');
+    }
+  }
+
+  /** Every ferret that has a folder here. */
+  async ferrets(): Promise<readonly string[]> {
+    return await this.state.list(this.tree);
+  }
+
+  /**
+   * One ferret's whole folder goes: each generation, then the two files beside them, then the folder. Only what this file makes is ever
+   * removed, name by name; anything else in it (a link too) keeps the folder. `false` when something of it is still there.
+   */
+  async removeFerret(ferret: string): Promise<boolean> {
+    try {
+      const inside = await this.state.entries(this.tree, ferret);
+      const ours = inside.every(entry =>
+        entry.kind === 'directory'
+          ? GENERATION.test(entry.name)
+          : entry.kind === 'file' && FERRET_FILES.includes(entry.name),
+      );
+      if (!ours) return false;
+      for (const entry of inside)
+        if (entry.kind === 'directory' && !(await this.#clean(`${ferret}/${entry.name}`))) return false;
+      for (const file of FERRET_FILES) await this.state.remove(this.tree, `${ferret}/${file}`);
+      await this.state.removeEmptyDirectory(this.tree, ferret);
+      return true;
+    } catch {
+      return false;
     }
   }
 

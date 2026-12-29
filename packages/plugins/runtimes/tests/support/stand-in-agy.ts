@@ -1,7 +1,7 @@
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect } from 'bun:test';
-import { type FreshDaemon, startFreshDaemon } from './fresh-daemon.ts';
+import { type FreshDaemon, type FreshDaemonOptions, startFreshDaemon } from './fresh-daemon.ts';
 
 /**
  * THE ANTIGRAVITY WAY WITH A STAND-IN `agy`, for the SITs of an agent that outlives a restart. A real `fyd` on an empty home whose
@@ -53,11 +53,13 @@ export const done = (tool: string): Record<string, unknown> => ({
   update: { sessionUpdate: 'tool_call_update', toolCallId: tool, status: 'completed' },
 });
 
-export async function startAgyRig(): Promise<AgyRig> {
+/** `options`: when the housekeeping jobs may begin (`startFreshDaemon`); without it never within a test. */
+export async function startAgyRig(options: Pick<FreshDaemonOptions, 'backgroundDelaySeconds'> = {}): Promise<AgyRig> {
   let logPath = '';
   let projectFolder = '';
   let agyPath = '';
   const daemon = await startFreshDaemon({
+    ...options,
     withoutClaude: true,
     clientBesideDaemon: CLIENT,
     seed: async where => {

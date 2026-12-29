@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { rm } from 'node:fs/promises';
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { HeldPipe } from '../../../../contract/held-pipes.ts';
 
@@ -108,4 +108,39 @@ test('kill requests terminate the owned agent without fabricating an exit', asyn
   await pipe.exited;
   expect(await hostProof.startOf(pipe.pid)).toBeUndefined();
   pipe.kill();
+});
+test('the closed lines of a deleted ferret go whole, and nothing goes while its agent runs', async () => {
+  const w = await world();
+  const pipe = await launched(w);
+  const other = 'held-other' as typeof w.ferret;
+  await w.files.create(other, '1'.repeat(24));
+  expect(await w.pipes.forget(w.ferret)).toBe(false);
+  expect(await w.pipes.alive(w.ferret)).toBe(true);
+
+  await pipe.stop();
+  expect(await w.pipes.forget(w.ferret)).toBe(true);
+  expect(await w.files.ferrets()).toEqual([other]);
+  expect(await w.files.current(other)).toBe('1'.repeat(24));
+});
+test('a folder that holds anything Ferretry did not put there is left as it is', async () => {
+  const w = await world();
+  await w.files.create(w.ferret, '2'.repeat(24));
+  const folder = join(w.folder('2'.repeat(24)), '..');
+  const strange = join(folder, 'notes.txt');
+  await writeFile(strange, 'somebody else');
+  expect(await w.files.removeFerret(w.ferret)).toBe(false);
+  expect(await w.files.current(w.ferret)).toBe('2'.repeat(24));
+  await rm(strange);
+
+  // A link is never followed and never removed, and a strange file inside a generation keeps its folder.
+  const away = join(w.root, 'away');
+  await mkdir(away);
+  await writeFile(join(away, 'out.jsonl'), 'not ours');
+  await symlink(away, join(folder, '3'.repeat(24)));
+  expect(await w.files.removeFerret(w.ferret)).toBe(false);
+  expect(await readFile(join(away, 'out.jsonl'), 'utf8')).toBe('not ours');
+  await rm(join(folder, '3'.repeat(24)));
+  await writeFile(join(w.folder('2'.repeat(24)), 'notes.txt'), 'somebody else');
+  expect(await w.files.removeFerret(w.ferret)).toBe(false);
+  expect(await readFile(join(w.folder('2'.repeat(24)), 'notes.txt'), 'utf8')).toBe('somebody else');
 });
