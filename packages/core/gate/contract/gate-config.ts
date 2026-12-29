@@ -1,6 +1,7 @@
 import { defineConfig, defineState, notInEffectYet } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
+import { grantWidenedSentence, raisedSentence, remoteWardenSentence, switchedOffSentence } from './loosening-words.ts';
 import { CAPABILITY_NAMES, type CapabilityGrants, type CapabilityName, DEFAULT_CAPABILITY_GRANTS } from './policy.ts';
 
 /**
@@ -213,13 +214,6 @@ export const DEFAULT_GATE_CONFIG: GateConfig = Object.freeze({
   warden: { remote: false },
 });
 
-/** The sentence a held or judged edit says for one axis turned on; the one place its words are made. */
-export const grantWidenedSentence = (capability: CapabilityName, axis: 'use' | 'configure'): string =>
-  `grants ${capability}.${axis} turned on`;
-
-/** What every sentence about one security field that loosened starts with. */
-export const securityLoosenedPrefix = (field: SecuritySettingField): string => `security ${field} loosened`;
-
 /** Each axis that turned on, as a sentence. */
 export function widenedGrants(before: CapabilityGrants, after: CapabilityGrants): readonly string[] {
   const widened: string[] = [];
@@ -237,13 +231,13 @@ export function gateConfigLoosens(before: GateConfig | undefined, after: GateCon
   for (const field of SECURITY_SETTING_FIELDS)
     if (widensSecurity(field, from.security[field], after.security[field]))
       loosened.push(
-        `${securityLoosenedPrefix(field)} from ${String(from.security[field])} to ${String(after.security[field])}`,
+        isSecuritySwitch(field)
+          ? switchedOffSentence(field)
+          : raisedSentence(field, from.security[field], after.security[field]),
       );
   if (after.security.memberUnlockDays > from.security.memberUnlockDays)
-    loosened.push(
-      `security memberUnlockDays loosened from ${String(from.security.memberUnlockDays)} to ${String(after.security.memberUnlockDays)}`,
-    );
-  if (!from.warden.remote && after.warden.remote) loosened.push('a remote warden is now honoured');
+    loosened.push(raisedSentence('memberUnlockDays', from.security.memberUnlockDays, after.security.memberUnlockDays));
+  if (!from.warden.remote && after.warden.remote) loosened.push(remoteWardenSentence());
   return loosened;
 }
 

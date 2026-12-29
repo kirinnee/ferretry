@@ -487,7 +487,7 @@ describe('a security block in gate.yaml: a field left out reads as the product v
     await m.files.reload();
     expect(m.policy()?.security.unlockValidityHours).toBe(2);
     const [held] = m.files.writer().held();
-    expect(held?.sentences.join(' ')).toContain('security unlockValidityHours loosened');
+    expect(held?.sentences.join(' ')).toContain('An unlock with a passkey lasts longer: ');
   });
 
   test('and when it was deleted while the daemon was off; and the whole block deleted', async () => {
@@ -504,7 +504,7 @@ describe('a security block in gate.yaml: a field left out reads as the product v
           .held()
           .map(edit => edit.sentences.join(' '))
           .join(' '),
-      ).toContain('security unlockValidityHours loosened');
+      ).toContain('An unlock with a passkey lasts longer: ');
     }
   });
 
@@ -519,7 +519,7 @@ describe('a security block in gate.yaml: a field left out reads as the product v
     await wider.files.reload();
     expect(wider.policy()?.security.unlockValidityHours).toBe(2);
     const [held] = wider.files.writer().held();
-    expect(held?.sentences.join(' ')).toContain('security unlockValidityHours loosened');
+    expect(held?.sentences.join(' ')).toContain('An unlock with a passkey lasts longer: ');
   });
 
   test('a security save that does not name the member unlock leaves it alone, in the file and in what waits', async () => {
