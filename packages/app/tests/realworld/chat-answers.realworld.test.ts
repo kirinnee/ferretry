@@ -146,6 +146,37 @@ describe('the answers on the chat’s message box', () => {
         expect(await page.locator('[data-chat-answers] [data-answer]').first().isVisible()).toBe(true);
       }));
 
+  for (const width of [390, 360] as const)
+    it(`${String(width)} px, two files with short names: each chip is as wide as its words need, 230 to 320, and none is cut`, () =>
+      scene.open({ width, height: 844, scheme: 'dark' }, async (page, run) => {
+        await open(page, run, 'tonight', 'dark');
+        await page
+          .locator('.fy-composer input[type="file"]')
+          .first()
+          .setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('made-up') });
+        await page
+          .locator('.fy-composer input[type="file"]')
+          .first()
+          .setInputFiles({ name: 'b.txt', mimeType: 'text/plain', buffer: Buffer.from('made-up too') });
+        const chips = page.locator('form.fy-composer ul > li');
+        await chips.nth(1).waitFor({ state: 'attached' });
+        await settled(page, { within: 30_000 });
+        const widths = await chips.evaluateAll(each => each.map(chip => chip.getBoundingClientRect().width));
+        expect(widths, 'both files have a chip').toHaveLength(2);
+        for (const each of widths) {
+          expect(each, 'at least as wide as on a short name before').toBeGreaterThanOrEqual(229.5);
+          expect(each, 'never wider than 320, nor than the screen less its margins').toBeLessThanOrEqual(
+            Math.min(320, width - 32) + 0.5,
+          );
+        }
+        // A short name does not take the whole 320: that is what keeps the second one near.
+        expect(Math.min(...widths), 'a short name is not stretched to the most').toBeLessThan(320 - 1);
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+          'no sideways scroll',
+        ).toBe(true);
+      }));
+
   it('Agenda switched off while the page is open: the answers go, and the box stays', () =>
     scene.open({ ...SIZES[0], scheme: 'dark' }, async (page, run) => {
       await open(page, run, 'tonight', 'dark');
