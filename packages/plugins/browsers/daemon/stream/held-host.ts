@@ -58,11 +58,23 @@ export function heldViewerHost(
       };
       // A permission withdrawn while the stream is open ends it AT ONCE, with no frame needed (the stream drops what it held).
       const unwatch = delivery?.watch?.(end);
+      /** How often this screen was told that its picture is no more. A frame still waiting for its act when that is said is older than the word, so it goes. */
+      let words = 0;
+      /** The frames in the order they came, and the newest that was shown: one whose act answers late never comes after a newer one. */
+      let arrived = 0;
+      let shown = 0;
       let attachment: Awaited<ReturnType<BrowserViewerHost['attachViewer']>>;
       try {
         attachment = await host.attachViewer(
           sessionId,
           frame => {
+            arrived += 1;
+            const [cameAfter, place] = [words, arrived];
+            const show = (): void => {
+              if (words !== cameAfter || place < shown) return;
+              shown = place;
+              onFrame(frame);
+            };
             const act = async (): Promise<boolean> =>
               (await kernel.act(pageTarget(frame.pageId), 'stream', async () => ({ kind: 'content' as const }))).ok;
             // A PERSON's viewer is still held where a picture is (a value just typed shows), but a lock that only closes the tab to the
@@ -71,7 +83,7 @@ export function heldViewerHost(
               void kernel
                 .act(pageTarget(frame.pageId), 'stream', async () => ({ kind: 'content' as const }))
                 .then(answer => {
-                  if (answer.ok || answer.error.refused === 'input_pending') onFrame(frame);
+                  if (answer.ok || answer.error.refused === 'input_pending') show();
                 })
                 .catch(() => undefined);
               return;
@@ -84,15 +96,17 @@ export function heldViewerHost(
               if (!delivery.mayDeliver(since)) return end(delivery.refusal);
               if (!(await act()) || ended) return;
               // The act was awaited: a takeover or a seal may have begun meanwhile. Asked again where the frame leaves.
-              if (delivery.mayDeliver(since)) onFrame(frame);
-              else end(delivery.refusal);
+              if (!delivery.mayDeliver(since)) end(delivery.refusal);
+              else show();
             })().catch(() => undefined);
           },
           onTerminal,
           caller,
-          // The page id and the fact, no pixels: nothing a hold or a seal protects.
-          pageId => {
-            if (!ended) onPictureStopped?.(pageId);
+          // The page id, the number of its document and the fact, no pixels: nothing a hold or a seal protects.
+          (pageId, document) => {
+            if (ended) return;
+            words += 1;
+            onPictureStopped?.(pageId, document);
           },
         );
       } catch (error) {

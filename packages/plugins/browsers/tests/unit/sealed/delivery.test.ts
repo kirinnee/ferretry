@@ -84,14 +84,14 @@ describe('R1: the viewer socket’s frame is checked again where it is sent', ()
     const sealed = new SealedPages();
     const gate = new SealedGate({ sealed, mask: async text => text });
     let deliver: ((frame: BrowserScreencastFrame) => void) | undefined;
-    let stop: ((pageId: string) => void) | undefined;
+    let stop: ((pageId: string, document?: number) => void) | undefined;
     const host = {
       attachViewer: async (
         _session: string,
         onFrame: (frame: BrowserScreencastFrame) => void,
         _terminal: unknown,
         _caller: string,
-        onPictureStopped: (pageId: string) => void,
+        onPictureStopped: (pageId: string, document?: number) => void,
       ) => {
         deliver = onFrame;
         stop = onPictureStopped;
@@ -113,11 +113,13 @@ describe('R1: the viewer socket’s frame is checked again where it is sent', ()
     const frames: unknown[] = [];
     const ended: ViewerTerminalSignal[] = [];
     const stopped: string[] = [];
+    const numbers: (number | undefined)[] = [];
     return {
       sealed,
       frames,
       stopped,
-      pictureStops: () => stop?.(shot.pageId),
+      numbers,
+      pictureStops: (document?: number) => stop?.(shot.pageId, document),
       ended,
       release,
       async attach() {
@@ -125,7 +127,10 @@ describe('R1: the viewer socket’s frame is checked again where it is sent', ()
           'f1',
           each => frames.push(each),
           signal => ended.push(signal),
-          pageId => stopped.push(pageId),
+          (pageId, document) => {
+            stopped.push(pageId);
+            numbers.push(document);
+          },
         );
       },
       send: () => deliver?.(shot),
@@ -142,6 +147,23 @@ describe('R1: the viewer socket’s frame is checked again where it is sent', ()
     await new Promise(resolve => setTimeout(resolve, 5));
 
     should(w.frames).eql([]);
+  });
+
+  it('should say the number of a new document, and never show a frame after it that was still waiting for its act', async () => {
+    const w = world();
+    await w.attach();
+    w.send();
+    w.pictureStops(7);
+    for (const resolve of w.release.splice(0)) resolve();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    should(w.numbers).eql([7]);
+    should(w.frames).eql([]);
+
+    w.send();
+    for (const resolve of w.release) resolve();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    should(w.frames).eql([shot]);
+    should(w.ended).eql([]);
   });
 
   it('should end an agent stream that is already open the moment a value is sealed, with no new frame needed', async () => {
