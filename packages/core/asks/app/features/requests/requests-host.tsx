@@ -76,8 +76,8 @@ const ANSWERED_ELSEWHERE_MS = 1_500;
 const barWords = (title: string | undefined): string =>
   title === undefined ? 'A ferret waits' : title.replace(new RegExp(`^${ASK_REFERENCE_SIGIL_CLASS}A\\d+ · `, 'u'), '');
 
-/** A card a page took from the open window and lost again this soon opens no window by itself any more: the window's own coming and going may be what moves
- * the page, and the two would take it from each other in every frame. The line at the top stands for it. */
+/** A card a page took from the open window and lost again this soon is put off, as Later does: the window's own coming and going may be what moves the page,
+ * and the two would take it from each other in every frame. The line at the top stands for it. */
 const TAKEN_BACK_MS = 3_000;
 
 /** How long a window the person is on waits before it looks again whether it may leave. */
@@ -152,9 +152,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     reported: new Set<RequestKind>(),
     // The asks whose own card is on the page now (Vault's card host, the item's page): the window never draws those twice.
     onScreen: new Set<string>() as ReadonlySet<string>,
-    // When a page took an ask's card from the open window, and the asks it lost again at once (see TAKEN_BACK_MS).
-    takenAt: new Map<string, number>(),
-    swung: new Set<string>(),
+    // By ask: when a page took its card from the open window, and the card's key (see TAKEN_BACK_MS).
+    takenAt: new Map<string, { readonly key: string; readonly at: number }>(),
     alive: true,
     // The card the window last showed: it stays while a page starts to draw a different request.
     shownKey: undefined as string | undefined,
@@ -367,15 +366,17 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     const now = live.current;
     const shown = now.shownKey === undefined ? undefined : now.kept;
     if (shown?.ask !== undefined && shown.key === now.shownKey && onScreen.has(shown.ask))
-      now.takenAt.set(shown.ask, Date.now());
-    for (const [ask, at] of [...now.takenAt]) {
+      now.takenAt.set(shown.ask, { key: shown.key, at: Date.now() });
+    for (const [ask, { key, at }] of [...now.takenAt]) {
       if (onScreen.has(ask)) continue;
       now.takenAt.delete(ask);
-      if (Date.now() - at < TAKEN_BACK_MS) now.swung.add(ask);
+      if (Date.now() - at >= TAKEN_BACK_MS) continue;
+      now.dismissed.add(key);
+      remember();
     }
     now.onScreen = onScreen;
     publish();
-  }, [onScreen, publish]);
+  }, [onScreen, publish, remember]);
 
   // The registered kinds: a kind that leaves takes its cards (and, with the last one, the modal's seat) at once; one that
   // arrives is read and heard. This runs on every membership change, even down to no kinds at all.
@@ -450,12 +451,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     card === undefined ||
     card.key === askedKey ||
     card.key === live.current.shownKey ||
-    (paused &&
-      !mustWait &&
-      card.pending &&
-      !live.current.dismissed.has(card.key) &&
-      !(card.ask !== undefined && live.current.swung.has(card.ask)) &&
-      madeHere(card));
+    (paused && !mustWait && card.pending && !live.current.dismissed.has(card.key) && madeHere(card));
   const wants = (card !== undefined && mayOpen) || noticeOnly;
 
   // Join the queue while there is something to show; leave when there is not (a passive effect, so a closing card has

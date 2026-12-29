@@ -402,7 +402,9 @@ describe('a question that cannot be read whole', () => {
 
   it('none is allowed unseen: at the foot of the window only No stands until the end of the card was in sight', async () => {
     const cards = await rightQuestionKind('made-up', world([MERGE, GH, TOOL], {}).client as never, fleetIn({})).list();
-    const feet = await Promise.all(cards.map(async card => [card.key, await unseenFoot(card)] as const));
+    const feet: (readonly [string, Awaited<ReturnType<typeof unseenFoot>>])[] = [];
+    // One after the other: React draws one test page at a time.
+    for (const card of cards) feet.push([card.key, await unseenFoot(card)]);
     expect(feet.map(([key]) => key).sort()).toEqual(['A3', 'A4', 'A8']);
     for (const [key, foot] of feet) expect([key, foot.look, foot.other]).toEqual([key, true, []]);
     expect(feet.map(([, foot]) => foot.atOnce)).toContainEqual(['No']);

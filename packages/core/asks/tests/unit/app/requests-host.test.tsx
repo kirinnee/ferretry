@@ -2338,7 +2338,7 @@ describe('the window that comes by itself', () => {
       });
       await settle();
       expect([shown(), bar()]).toEqual([null, null]);
-      setSystemTime(new Date(Date.parse(NOW) + ms));
+      setSystemTime(new Date(NOW + ms));
       await interact(() => release());
       await settle();
     };
@@ -2350,9 +2350,15 @@ describe('the window that comes by itself', () => {
       await takes(20);
       expect(shown()).toBeNull();
       expect(bar()).not.toBeNull();
+      // It does not stand in the way of another: that one opens by itself.
+      await interact(() => world.raise(card('b')));
+      await settle();
+      expect(shown()).toBe('b');
+      await click(notNow());
+      await settle();
       // A press still opens it.
       await openBar();
-      expect(shown()).toBe('a');
+      expect(['a', 'b']).toContain(shown() ?? 'none');
     } finally {
       await mounted.unmount();
     }

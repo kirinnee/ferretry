@@ -140,6 +140,17 @@ const here = async (props: Partial<RequestHereProps> = {}, around: (card: ReactN
   };
 };
 
+/** A page with a foot, where the answers of a card stand. */
+function Dock({ children }: { readonly children: (place: HTMLElement | null) => ReactNode }) {
+  const [place, setPlace] = useState<HTMLElement | null>(null);
+  return (
+    <>
+      {children(place)}
+      <footer ref={setPlace} />
+    </>
+  );
+}
+
 describe('which card stands here', () => {
   it('is drawn whole only where its kind said so; one that says nothing is the way to the window, with nothing of the card', async () => {
     const { anywhere: _, ...silent } = cardOf({ render: () => <input data-code="" defaultValue="123456" /> });
@@ -304,16 +315,6 @@ describe('a press', () => {
 });
 
 describe('the row of answers', () => {
-  function Dock({ children }: { readonly children: (place: HTMLElement | null) => ReactNode }) {
-    const [place, setPlace] = useState<HTMLElement | null>(null);
-    return (
-      <>
-        {children(place)}
-        <footer ref={setPlace} />
-      </>
-    );
-  }
-
   it("stands at the page's bottom when the page gives a place: the same row, once, with the same guard", async () => {
     list([cardOf()]);
     const page = await here({}, () => (
@@ -482,7 +483,8 @@ describe('the row of answers', () => {
   it('takes a No before the end was seen', async () => {
     list([twoAnswers()]);
     const page = await docked();
-    await wait(90);
+    // The foot comes a moment after the card, and its buttons are looked at every tenth of a second.
+    await wait(200);
     await page.press('footer [data-no]');
     expect(answered).toEqual(['no']);
   });
