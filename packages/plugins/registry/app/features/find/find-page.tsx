@@ -19,7 +19,7 @@
  * Everything a list wrote is plain text here: a name, a line, a list's name and a note are only ever text nodes.
  */
 
-import { WebCryptoRelayCrypto, type RelayCrypto } from '@ferretry/app';
+import { PluginSign, WebCryptoRelayCrypto, type RelayCrypto } from '@ferretry/app';
 import { Button, EmptyFerret } from '@ferretry/app/ui';
 import { Search } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -431,11 +431,14 @@ export function FindPage({
                     <li key={row.id} className="min-w-0" data-find-row={row.id}>
                       <article className="kt-panel grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-x-xs gap-y-1 px-control-x py-2">
                         <div className="col-span-2 flex min-w-0 flex-col gap-0.5 sm:col-span-1">
-                          <h2 className="m-0 truncate text-cell font-semibold text-fg">
-                            {row.name}
-                            {row.version === undefined ? null : (
-                              <span className="font-normal text-muted"> {row.version}</span>
-                            )}
+                          <h2 className="m-0 flex min-w-0 items-center gap-xs text-cell font-semibold text-fg">
+                            {row.item.kind === 'plugin' ? <PluginSign name={row.name} /> : null}
+                            <span className="min-w-0 truncate">
+                              {row.name}
+                              {row.version === undefined ? null : (
+                                <span className="font-normal text-muted"> {row.version}</span>
+                              )}
+                            </span>
                           </h2>
                           {row.summary === undefined ? null : (
                             <p className="m-0 line-clamp-2 break-words text-meta text-muted">{row.summary}</p>
