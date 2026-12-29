@@ -244,3 +244,43 @@ it('a list that stands stays when the read after a save asks for the passkey, an
   await settle();
   expect(root.querySelector('[data-confirm-to-see]')).toBeNull();
 });
+
+it('a machine that gave no answer: it says so with a way to try again, and a list that stands stays with the key half typed in it', async () => {
+  const answers: (() => Promise<SearchView>)[] = [];
+  const fail = () => Promise.reject(new Error('no answer'));
+  const client = {
+    call: async (route: string) =>
+      route === 'GET /v1/web-search' ? await must(answers.shift(), 'an answer')() : TESTED,
+  };
+  answers.push(fail, async () => view(['serper', 'tavily']));
+  mounted = await mount(<SearchSettings client={client as never} />);
+  await settle();
+  const root = mounted.container;
+  const unread = () => root.querySelector('[data-search-unread]');
+  const again = () => unread()?.querySelector('button') ?? null;
+  expect(unread()?.textContent).toBe(
+    'This browser could not read this machine’s web search settings: no answerTry again',
+  );
+  await press(again());
+  expect([unread(), order()]).toEqual([null, ['serper', 'tavily']]);
+
+  // A key half typed in one row, and the look after a Test of the other one fails.
+  await press(byLabel('Replace the Tavily key'));
+  const field = () => root.querySelector<HTMLInputElement>('#search-key-tavily');
+  await typeInto(field(), 'half-typed');
+  answers.push(fail);
+  await press(byLabel('Test Serper'));
+  expect([order(), field()?.value]).toEqual([['serper', 'tavily'], 'half-typed']);
+  expect(unread()?.textContent).toBe(
+    'What you see here may be old. This browser could not read this machine’s web search settings: no answerTry again',
+  );
+
+  // While it reads the button stays and shows that it works; then the line goes, and the key is still there.
+  const late = Promise.withResolvers<SearchView>();
+  answers.push(() => late.promise);
+  await press(again());
+  expect(again()?.getAttribute('aria-busy')).toBe('true');
+  await interact(() => late.resolve(view(['serper', 'tavily'])));
+  await settle();
+  expect([unread(), field()?.value]).toEqual([null, 'half-typed']);
+});
