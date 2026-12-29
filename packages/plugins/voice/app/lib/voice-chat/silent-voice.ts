@@ -23,7 +23,7 @@ export interface SilentVoice {
   handed(speaker: object): void;
   /** The speaker's reading is over, however it ended. */
   ends(speaker: object): void;
-  /** Words are with the browser and nothing of them sounds yet, or a button stands for them. */
+  /** Nothing of the page sounds, and words are with the browser or a button stands for them. */
   waits(): boolean;
 }
 
@@ -33,7 +33,8 @@ export function createSilentVoice(now: () => number = () => performance.now()): 
   const speaking = new Set<object>();
   const unheard = new Set<object>();
   let lastSound = Number.NEGATIVE_INFINITY;
-  const waits = (): boolean => again !== null || (unheard.size > 0 && speaking.size === 0);
+  // What sounds wins, whoever's button stands: the microphone would hear it.
+  const waits = (): boolean => speaking.size === 0 && (again !== null || unheard.size > 0);
   /** Tells the page where the answer of {@link SilentVoice.waits} or the button changed. */
   const changing = (change: () => void): void => {
     const before = [again, waits()];

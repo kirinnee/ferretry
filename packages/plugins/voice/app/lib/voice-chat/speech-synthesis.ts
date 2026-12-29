@@ -363,6 +363,8 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
             if (mineToo !== tries) return;
             if (mine === generation) {
               endWatch();
+              // An engine that said nothing until now was heard all the same: the next piece goes on with it.
+              if (!reading.started) deps.silent?.speaks(deps, true);
               reading.ended = at + 1;
               reading.started = false;
               reading.charIndex = undefined;

@@ -570,6 +570,28 @@ describe('a reading this device did not begin waits for a tap (iOS), and never s
     expect(r.silent.waits()).toBe(false);
   });
 
+  test('the button of one reading stands while another is heard: what sounds wins, and after it the button waits again', () => {
+    const r = held();
+    r.speaker().speak(words, () => {});
+    r.synth.spoken.at(-1)?.onerror?.({ error: 'not-allowed' });
+    expect([r.silent.get() !== null, r.silent.waits()]).toEqual([true, true]);
+    r.later(5_000);
+    r.speaker().speak(words, () => {});
+    r.synth.spoken.at(-1)?.onstart?.();
+    expect([r.silent.get() !== null, r.silent.waits()]).toEqual([true, false]);
+    r.synth.spoken.at(-1)?.onend?.();
+    expect([r.silent.get() !== null, r.silent.waits()]).toEqual([true, true]);
+  });
+
+  test('an engine that says neither that it began nor any word: its second piece goes on with the first', () => {
+    const r = held();
+    r.speaker().speak({ segments: ['One.', 'Two.'], rate: 1 }, () => {});
+    expect(r.silent.waits()).toBe(true);
+    r.synth.spoken.at(-1)?.onend?.();
+    expect(r.synth.spoken.at(-1)?.text).toBe('Two.');
+    expect(r.silent.waits()).toBe(false);
+  });
+
   test('whatever the browser holds from before is settled as soon as anything sounds', () => {
     const r = held(false);
     r.speaker().speak(words, () => {});
