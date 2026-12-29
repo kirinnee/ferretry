@@ -23,7 +23,7 @@ import { countLabel, type InboxFilter } from '../../lib/places.ts';
 import { askAge } from '../../lib/ask-time.ts';
 import { requestEnd } from '../../lib/item-requests.ts';
 import { requestNumberFacts } from '../../lib/number-facts.ts';
-import { type FerretName, ferretLabel, knownFerretName } from '../../lib/ferret-names.ts';
+import { type FerretName, calledBy, ferretLabel } from '../../lib/ferret-names.ts';
 import { backAt } from '../../lib/later-times.ts';
 import { ItemNumber, RequestHere, RequestLine, useRequestFeed } from '../../shell.ts';
 import { menuGesture } from '../agenda/ask-row.tsx';
@@ -42,7 +42,7 @@ const NO_ROWS: readonly AskRow[] = [];
 /** The name the list gave the ferret of a row, for a title that names none. */
 const knownNameOf = (names: ReadonlyMap<string, FerretName>, row: AskRow): string | undefined => {
   const id = ferretOf(row);
-  return id === undefined ? undefined : knownFerretName(names, id);
+  return id === undefined ? undefined : calledBy(names, id);
 };
 
 export function RequestsPlace({

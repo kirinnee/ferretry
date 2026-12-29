@@ -22,7 +22,7 @@ export const SAID_WORDS: Readonly<Record<RequestSaid, string>> = {
 
 /**
  * A Request's stored title names no ferret ("A ferret needs a password"): the same words are read on a locked phone, where no name may stand.
- * Where the page knows whose it is, the card says the name ("Khyree needs a password"); the list, the chat's line and the item say the same.
+ * Where the page knows whose it is, the card says the name ("Khyree needs a password"); the list and the chat's line say the same (an item's tab already calls a waiting Request by its card's own title).
  * Only a title that starts "A ferret" and a verb is changed; any other title, and a missing name, leave it as it is.
  */
 export const nameTheFerret = (title: string, name: string | undefined): string => {
