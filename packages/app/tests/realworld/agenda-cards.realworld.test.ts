@@ -33,7 +33,7 @@ describe('a yes that can last, one of three items', () => {
     [390, 844],
     [1280, 900],
   ] as const)
-    it(`shows all four answers at ${width} px without a scroll, No beside Allow once`, () =>
+    it(`shows all four answers at ${width} px without a scroll, No beside the plain yes`, () =>
       scene.open({ width, height, scheme: 'dark' }, async (page, run) => {
         // From the Inbox, where the item has the whole screen; over its ferret's chat it stands under the chat's head, and a row counts the answers below.
         await run.goto('/d/ws/agenda?asks=3&cards=gh-while');
@@ -49,8 +49,8 @@ describe('a yes that can last, one of three items', () => {
           }),
           box: document.querySelector('[data-ask-reply]')?.getBoundingClientRect().top ?? 0,
         }));
-        expect(seen.answers.map(each => each.label)).toEqual(['Allow once', 'No', 'For 1 hour', 'For today']);
-        expect(seen.answers[1]?.top, 'No stands beside Allow once').toBe(seen.answers[0]?.top ?? -1);
+        expect(seen.answers.map(each => each.label)).toEqual(['Allow this command', 'No', 'For 1 hour', 'For today']);
+        expect(seen.answers[1]?.top, 'No stands beside the plain yes').toBe(seen.answers[0]?.top ?? -1);
         for (const each of seen.answers) {
           expect(each.bottom, `${each.label} is above the message box`).toBeLessThanOrEqual(seen.box);
           expect(each.tall, `${each.label} is a finger high`).toBeGreaterThanOrEqual(width === 390 ? 44 : 32);

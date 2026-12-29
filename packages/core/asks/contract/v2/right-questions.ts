@@ -1,3 +1,4 @@
+import { sha256Hex } from '../snapshot/sha256.ts';
 import { AskForbiddenError, AskRefusedError } from './api.ts';
 import { isOwner } from './authority.ts';
 import type { AnswerInput } from './input.ts';
@@ -25,6 +26,12 @@ interface RightQuestion {
 
 /** What the key of a merge question and of a push question starts with. */
 export const MERGE_QUESTION_KEY = 'merge-press:';
+/**
+ * Stands in the key of a question about a pull request right after {@link MERGE_QUESTION_KEY}, whoever asks it and at whatever head: how its questions are
+ * found, and how a page knows that the pull request it names is the one the question is about. A push has none.
+ */
+export const pullMark = (repo: string, number: number): string =>
+  `${sha256Hex(`${repo.toLowerCase()}#${String(number)}`).slice(0, 24)}:`;
 
 /** What the key of a question about a ferret's GitHub command (a row at Ask me) starts with. */
 export const GH_QUESTION_KEY = 'gh-ask:';
@@ -70,6 +77,12 @@ interface Asked {
 }
 const rightOf = (question: Asked): RightQuestion | undefined =>
   RIGHT_QUESTIONS.find(each => each.raiser === question.raiser && question.raiseKey?.startsWith(each.key) === true);
+
+/** The choices of such a question that give nothing; `undefined`: it is no such question. */
+export const rightNo = (question: {
+  readonly raiser: string;
+  readonly raiseKey: string | null | undefined;
+}): readonly string[] | undefined => rightOf(question)?.no;
 
 /**
  * Whether a yes to it gives a right, whatever is answered. Two uses: it is always sent with its version, so that every page can name it; and it is

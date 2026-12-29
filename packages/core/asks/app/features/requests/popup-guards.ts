@@ -9,6 +9,7 @@
  *   way to something else, or a double press, answers nothing. The count starts again for EVERY card (number 2 that takes the place of
  *   number 1 under the same finger gets its own half second).
  */
+import { useLiveAfter as useLiveAfterMs } from '@ferretry/app';
 import { useEffect, useState } from 'react';
 
 /**
@@ -79,15 +80,7 @@ export function useTypingPause(wanted: boolean): boolean {
 }
 
 /** False for `liveAfterMs` after `key` appears (a card's own key), true after. Used to make the card's content inert for that time. */
-export function useLiveAfter(key: string | undefined): boolean {
-  const [liveKey, setLiveKey] = useState<string | undefined>();
-  useEffect(() => {
-    if (key === undefined) return;
-    const timer = setTimeout(() => setLiveKey(key), POPUP.liveAfterMs);
-    return () => clearTimeout(timer);
-  }, [key]);
-  return key !== undefined && liveKey === key;
-}
+export const useLiveAfter = (key: string | undefined): boolean => useLiveAfterMs(key, POPUP.liveAfterMs);
 
 /** For tests: forget every key and press heard so far (they are module state, shared by every test of a file). */
 export function forgetKeysAndPresses(): void {
