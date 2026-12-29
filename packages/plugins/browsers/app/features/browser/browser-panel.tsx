@@ -71,7 +71,10 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
     [intent],
   );
   // Selecting an instance must enter the live browser, including from the preview reader's home.
-  const showPage = focused !== undefined && (intentPage?.request ?? -1) <= focused.after ? focused : intentPage;
+  const isOutdone = focused !== undefined && (intentPage?.request ?? -1) > focused.after;
+  // A press that a newer ask came after is over for good: it is not asked again when that ask has gone too.
+  if (isOutdone) setFocused(undefined);
+  const showPage = focused === undefined || isOutdone ? intentPage : focused;
   const focus = (pageId: string): void => {
     presses.current += 1;
     setFocused({ request: `pressed-${presses.current}`, pageId, after: intentPage?.request ?? -1 });

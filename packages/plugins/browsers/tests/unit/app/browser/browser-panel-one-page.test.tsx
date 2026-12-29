@@ -91,7 +91,7 @@ const askedForDocs = async (allows: boolean) => {
   });
   const daemon = browserDaemon(sockets.client);
   rememberBrowserEngine(browserSessionScope(daemon, 'session-a'), 'remote');
-  const panel = (intent?: { id: number; action: string; target: string }) => (
+  const panel = (intent?: { id: number; action: string; target?: string }) => (
     <BrowserPanel daemon={daemon} sessionId="session-a" {...(intent === undefined ? {} : { intent })} />
   );
   const page = await mount(panel());
@@ -107,6 +107,11 @@ const askedForDocs = async (allows: boolean) => {
   expect(asks().length, 'the tab was asked for').toBe(1);
   return {
     page,
+    /** The host asks something of the panel. */
+    hostAsks: async (intent: { id: number; action: string; target?: string }) => {
+      await page.render(panel(intent));
+      await settle();
+    },
     taken,
     asks,
     /** Presses a page in the bar's own list. */
@@ -179,6 +184,18 @@ describe('the page the panel names', () => {
     expect(panel.named()).toBe('docs');
     await panel.press('page-docs');
     expect(panel.asks()).toHaveLength(4);
+    await panel.page.unmount();
+  });
+
+  it('should not ask for an old press again once a newer ask of the host was followed', async () => {
+    const panel = await askedForDocs(true);
+    await panel.press('page-build');
+    await panel.hostAsks({ id: 2, action: 'show-page', target: 'page-docs' });
+    expect(panel.named()).toBe('docs');
+    expect(panel.asks()).toHaveLength(3);
+    await panel.hostAsks({ id: 3, action: 'new-page' });
+    expect(panel.asks()).toHaveLength(3);
+    expect(panel.named()).toBe('docs');
     await panel.page.unmount();
   });
 });
