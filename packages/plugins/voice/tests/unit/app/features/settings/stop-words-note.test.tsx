@@ -127,28 +127,28 @@ describe('Remove, under that line', () => {
 
   it('says that it takes the speech, not the one model, and the first press only asks', async () => {
     const sent = await open(['failed']);
-    expect(find('data-voice-remove')?.textContent).toContain('Remove speech from Studio Mac');
-    await interact(() => find('data-voice-remove')?.click());
+    expect(find('data-voice-remove="speech"')?.textContent).toContain('Remove speech from Studio Mac');
+    await interact(() => find('data-voice-remove="speech"')?.click());
     expect(sent).toEqual([]);
-    expect(find('data-voice-remove-ask')?.textContent).toContain('until you install it again (100 MB)');
-    expect(document.activeElement).toBe(find('data-voice-remove-no'));
+    expect(find('data-voice-remove-ask="speech"')?.textContent).toContain('until you install it again (100 MB)');
+    expect(document.activeElement).toBe(find('data-voice-remove-no="speech"'));
   });
 
   it('Keep it sends nothing and gives the button back', async () => {
     const sent = await open([undefined]);
-    await interact(() => find('data-voice-remove')?.click());
-    await interact(() => find('data-voice-remove-no')?.click());
+    await interact(() => find('data-voice-remove="speech"')?.click());
+    await interact(() => find('data-voice-remove-no="speech"')?.click());
     expect(sent).toEqual([]);
-    expect(find('data-voice-remove-ask')).toBeNull();
-    expect(document.activeElement).toBe(find('data-voice-remove'));
+    expect(find('data-voice-remove-ask="speech"')).toBeNull();
+    expect(document.activeElement).toBe(find('data-voice-remove="speech"'));
   });
 
   it('Remove speech removes it once', async () => {
     const sent = await open([undefined]);
-    await interact(() => find('data-voice-remove')?.click());
-    await interact(() => find('data-voice-remove-yes')?.click());
+    await interact(() => find('data-voice-remove="speech"')?.click());
+    await interact(() => find('data-voice-remove-yes="speech"')?.click());
     await wait(30);
     expect(sent).toEqual(['DELETE /v1/voice/engine']);
-    expect(find('data-voice-remove-ask')).toBeNull();
+    expect(find('data-voice-remove-ask="speech"')).toBeNull();
   });
 });

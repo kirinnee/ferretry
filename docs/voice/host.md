@@ -7,7 +7,7 @@
 **Built (voice mode units 3 to 7):** the machine can install, load and run the speech models voice mode needs, a
 device can stream its microphone to them (below), a chat has **Voice mode** controls in its composer ([below](voice-mode.md#voice-works-inline-the-talk-controls-there-is-no-overlay)) that
 speaks replies in the machine's reply voice and can be talked over ([Barge-in](voice-mode.md#barge-in-talking-over-a-reply)), and Settings ›
-Voice › **Voice mode** installs, shows the state, removes (it asks first: all of the speech goes), and offers **Talk to test**.
+Voice › **Voice mode** installs, shows the state, removes (it asks first, as the reply voice does), and offers **Talk to test**.
 
 - **What runs where.** Owner decision O2: the sherpa-onnx **WebAssembly** runtime first (the same `@sherpaw/asr` the
   app ships), on a worker thread **of the voice host** (`daemon/worker/speech.worker.ts`), never in the daemon. Parakeet TDT 0.6B v3 (int8, multilingual) decodes. **Silero VAD v5** finds the voice, run by

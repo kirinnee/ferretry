@@ -14,8 +14,8 @@ import type { VoiceEngineView, VoiceGoogleChoice } from '../../../contract/index
 import { type DaemonConnection, SettingGroup, SettingRow } from '../../shell-voice.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../../hooks/use-live-voice-settings.ts';
 import { useDaemonClient } from '../../lib/voice-store.tsx';
+import { AskBeforeRemove } from './ask-before-remove.tsx';
 import { PauseRow } from './pause-row.tsx';
-import { RemoveSpeech } from './remove-speech.tsx';
 import { ReplySpeedRow } from './reply-speed-row.tsx';
 import { ShortWordsRow } from './short-words-row.tsx';
 import { StopWordsNote } from './stop-words-note.tsx';
@@ -245,7 +245,14 @@ function VoiceModePanel({
               </button>
             )}
             {(view.state === 'ready' || (view.state === 'failed' && view.doneBytes > 0)) && (
-              <RemoveSpeech machine={view.machine} size={megabytes(view.sizeBytes)} busy={busy} onRemove={onRemove} />
+              <AskBeforeRemove
+                part="speech"
+                what="speech"
+                machine={view.machine}
+                loss={`It cannot turn what you say into words until you install it again (${megabytes(view.sizeBytes)}).`}
+                busy={busy}
+                onRemove={onRemove}
+              />
             )}
           </div>
           {error !== null && (
