@@ -43,4 +43,6 @@ test('disconnect CLI separates an uncertain upload fingerprint from confirmed ke
   expect(out.join('\n')).toContain(fingerprint);
   expect(out.join('\n')).toContain('confirm who registered each key before taking any action');
   expect(out.join('\n')).not.toContain('delete them');
+  // The command line says it too: a Revoke on GitHub ends the sign-in on every computer.
+  expect(out.join('\n')).toContain('on EVERY computer you use with this GitHub account');
 });

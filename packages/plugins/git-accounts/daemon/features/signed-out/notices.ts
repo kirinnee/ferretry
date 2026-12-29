@@ -29,6 +29,7 @@ const contextOf = (login: string): string =>
   [
     `GitHub no longer accepts the sign-in of @${login}.`,
     'Ferrets cannot push, open pull requests or read CI with it.',
+    'Sign-ins made now renew themselves; one made before that needs this one last sign-in.',
     'This closes by itself once GitHub accepts the account.',
   ].join('\n');
 

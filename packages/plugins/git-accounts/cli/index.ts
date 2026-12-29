@@ -149,7 +149,10 @@ export default implementCli(manifest, {
                 `These GPG uploads have unknown outcomes. Compare these public fingerprints at github.com/settings/keys and confirm who registered each key before taking any action: ${removed.gpgUploadsToCheck.join(', ')}`,
               );
             if (removed.connectedBy === 'token') io.out(`${TOKEN_DISCONNECT_WORDS} Delete it at ${GITHUB_TOKENS_URL}`);
-            else io.out(`To fully revoke Ferretry's access, open ${removed.revokeAt}`);
+            else
+              io.out(
+                `To fully revoke Ferretry's access, open ${removed.revokeAt}. That signs Ferretry out on EVERY computer you use with this GitHub account, not only this one.`,
+              );
           }
           return OK;
         },
