@@ -1,7 +1,7 @@
 import { definePort, defineEvent } from '@ferretry/kernel/contract';
 import type { PictureRead } from '@ferretry/std';
 import { GitAccountIdSchema, type GitAccount, type GitAccountId, type GitAccountKeys } from './wire.ts';
-import type { GitPullEnqueue, GitPullMerge } from './merge.ts';
+import type { GitPullEnqueue, GitPullMerge, MergedByPerson } from './merge.ts';
 import { z } from 'zod';
 
 /**
@@ -142,6 +142,16 @@ export interface GitAccountsApi {
    * `200` with `errors` is a refusal. Consent is the caller's to check, as it is for `mergePull`.
    */
   enqueuePull(account: GitAccountId, enqueue: GitPullEnqueue): Promise<GitApiAnswer>;
+  /**
+   * Whether the rounds passed this head of a pull request (the judge's pass every ferret's merge needs); `undefined`: nobody can say here.
+   * Never rejects.
+   */
+  mergeReviewed(pull: Omit<MergedByPerson, 'ferret'>): Promise<boolean | undefined>;
+  /**
+   * The person merged it by their own press: an open question about the same pull request closes, a ferret that waits on it hears that it is
+   * merged, and so does the ferret that showed the card, each once. A stopped ferret is not started by it. Never rejects.
+   */
+  mergedByPerson(merged: MergedByPerson): Promise<void>;
   /**
    * Runs `gh` as the account: the daemon puts the token in THAT child's environment (`GH_TOKEN`), sealed from the
    * host's own variables, and returns the child's scrubbed output. The use-never-read seam: there is no getter.

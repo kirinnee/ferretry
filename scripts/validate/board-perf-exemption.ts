@@ -15,6 +15,8 @@ const SEARCH_TESTS: readonly string[] = [
   'packages/plugins/board/tests/integration/daemon/topics-real-asks.test.ts',
   // The spec's yes and the topic's word over the REAL Asks (E3' fix 1): the agenda store, the topic services and the answers feed.
   'packages/plugins/board/tests/integration/board/spec-real-asks.test.ts',
+  // An open question about a task keeps it out of Done, over the REAL Asks.
+  'packages/plugins/board/tests/integration/board/work-ends-real-asks.test.ts',
 ];
 
 /**

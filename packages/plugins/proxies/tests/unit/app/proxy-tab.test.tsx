@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { mount } from '@ferretry/app/testing';
+import { publishHeldFiles, requestOpens } from '@ferretry/app';
+import { interact, mount, noteClientDaemon } from '@ferretry/app/testing';
 import { ProxyTab } from '../../../app/features/proxy-tab.tsx';
 import { editedProxiesText, routeWords, secretNamesFor } from '../../../app/lib/proxies-config.ts';
 import { pageClock } from '../support/page-clock.ts';
@@ -167,7 +168,7 @@ describe('Settings › Proxy', () => {
     );
     expect(lastPut(calls)).toContain('via: eu1');
     expect(q(view.container, '[data-proxy-held-why]')?.textContent).toContain('goes through the proxy "eu1"');
-    expect(q(view.container, '[data-proxy-held-why]')?.textContent).toContain('stays until you confirm');
+    expect(q(view.container, '[data-proxy-held-why]')?.textContent).toContain('stays until you allow it');
     await view.unmount();
   });
 
@@ -178,8 +179,18 @@ describe('Settings › Proxy', () => {
     await click(q(view.container, '[data-proxy-machine-save]'), 'Save machine proxy');
     expect(q(view.container, '[data-proxy-held-why]')?.textContent).toContain('it sends traffic through "eu1"');
     await view.unmount();
+    noteClientDaemon(client, 'proxy-machine');
     const again = await mount(<ProxyTab client={client} />);
     await settle();
+    await interact(() => publishHeldFiles('proxy-machine', new Map([['proxies.yaml', 'A3']])));
+    expect(again.container.querySelectorAll('[data-held-decide]')).toHaveLength(1);
+    expect(again.container.textContent).not.toContain('Settings › Files');
+    expect(
+      [...again.container.querySelectorAll('button')].filter(each => /^confirm/iu.test(each.textContent ?? '')),
+    ).toEqual([]);
+    await click(q(again.container, '[data-held-decide-button]'), 'Decide');
+    expect(requestOpens.take('proxy-machine')).toBe('A3');
+    await interact(() => publishHeldFiles('proxy-machine', undefined));
     expect(q(again.container, '[data-proxy-held-why]')?.textContent).toContain('it sends traffic through "eu1"');
     await again.unmount();
   });

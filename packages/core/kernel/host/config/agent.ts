@@ -107,10 +107,8 @@ const lookAtHeld = (binary: string, path: string): string =>
     'type: todo',
     'newTopic: "Small questions"',
     'title: "Held config change"',
-    'about: not-needed',
-    'where: "FILL IN: what you changed, and that it is held"',
-    `need: ${JSON.stringify(`Look at the held change to ${path}.`)}`,
-    'context: "FILL IN: what it loosens and why you need it, in 2 or 3 short sentences"',
+    'overview: [{label: "Now", text: "A change I made is held for you"}]',
+    `now: ${JSON.stringify(`FILL IN: what you changed, what it loosens and why you need it, in 2 or 3 short sentences\n\nLook at the held change to ${path}.`)}`,
     `steps: [{id: look, text: ${JSON.stringify(`Confirm or discard ${path} in Settings › Files`)}}]`,
     'tabs: not-needed',
     'after: "I go on once you decided."',
@@ -307,6 +305,14 @@ export function configStatusView(sources: AgentConfigSources): {
     /** The Request the owner was asked in, and one sentence on who made the edit (a ferret by callsign), when the daemon knows them. */
     readonly ask?: string;
     readonly madeByLine?: string;
+    /** The edit is the person's own save and no ferret's (the Requests window opens at once where they pressed). */
+    readonly ownSave?: boolean;
+    /** The ferret that made it, by callsign (or short id). */
+    readonly ferretName?: string;
+    readonly alsoOwnSave?: boolean;
+    readonly alsoOutside?: boolean;
+    /** The daemon knows nothing else waited in the file when this edit was written (see held-requests.ts): only then is the line about No folded. */
+    readonly alone?: boolean;
     /** The maker whose held files are asked about together with this one: one item, one touch. */
     readonly set?: string;
   }[];

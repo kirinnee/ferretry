@@ -16,6 +16,7 @@ import manifest from '../../../manifest.ts';
 import app from '../../../app/index.ts';
 import { NO_BOARD_FILTERS, boardFiltersToSearch, parseBoardFilters } from '../../../app/lib/board-model.ts';
 import { parseWorkName } from '../../../app/lib/task-name.ts';
+import { taskSaid } from '../../../app/lib/task-table.ts';
 import { boardPath, taskPagePath } from '../../../app/lib/paths.ts';
 import { BoardFilterSheet } from '../../../app/views/board-filters.tsx';
 import { TaskName } from '../../../app/views/task-name.tsx';
@@ -209,10 +210,7 @@ describe('the app half the shell builds', () => {
       );
       root.querySelector<HTMLElement>('[role="switch"]')?.click();
       await settleUntil(
-        () =>
-          root.textContent?.includes(
-            'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
-          ) === true,
+        () => root.textContent?.includes('Not in effect yet: something in this file waits for your OK.') === true,
         () => `the change is said to be held; drew: ${root.textContent ?? ''}`,
         interact,
       );
@@ -270,6 +268,28 @@ describe('the app half the shell builds', () => {
     );
     expect(unknown.querySelector('a')).toBeNull();
     expect(unknown.textContent).toBe('&F404');
+  });
+
+  it('S-0298 feature board: a list of tasks gets the Table’s own line, and one that is not there says so on its line', async () => {
+    const line = await draw<RendererProps>(
+      half?.renderers['reference:&'],
+      { value: { id: 'F1', as: 'row' } },
+      node => node.querySelector('a.fy-table__line') !== null,
+      'the line of the task',
+    );
+    expect(line.querySelector('.fy-table__name')?.textContent).toBe('Fix the scroller');
+    expect(line.querySelector('.fy-table__status')?.textContent).toBe(taskSaid(must(TASKS[0], 'F1')).words);
+    expect(line.querySelector('a')?.getAttribute('href')).toBe(taskPagePath('F1'));
+    await view?.unmount();
+
+    const gone = await draw<RendererProps>(
+      half?.renderers['reference:&'],
+      { value: { id: 'F404', as: 'row' } },
+      node => node.querySelector('[role="note"]') !== null && !(node.textContent ?? '').startsWith('Reading'),
+      'the line of a task that is not there',
+    );
+    expect(gone.querySelector('a')).toBeNull();
+    expect(gone.textContent).toContain('&F404');
   });
 
   it('S-0298 feature board: a card or board block of a chat draws the real card and its lane, named by the ferret', async () => {

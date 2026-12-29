@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { rm, writeFile } from 'node:fs/promises';
@@ -52,7 +53,7 @@ const posted = async (path: string, body: object): Promise<string> => {
 const raised = async (low: object = {}, after = 'I build it so.'): Promise<string> => {
   const title = NAMES[made++] ?? '';
   return await posted('/v1/agendas', {
-    item: {
+    item: itemFile({
       type: 'choice',
       newTopic: title,
       title,
@@ -65,7 +66,7 @@ const raised = async (low: object = {}, after = 'I build it so.'): Promise<strin
       recommended: 'Low',
       why: 'It is the calm one.',
       after,
-    },
+    }),
   });
 };
 /** A Request it makes: other work waits for the yes. */
@@ -157,6 +158,21 @@ describe('over the MCP server', () => {
     },
     60_000,
   );
+
+  test('the merge, push, GitHub-command and tool questions are listed, as before they were Requests; a held setting is not', async () => {
+    const merge = await part('git-accounts', 'merge-press:');
+    const gh = await part('git-accounts', 'gh-ask:');
+    const tool = await part('tools', 'tools.need:');
+    const held = await part('kernel', 'config-held:');
+    const listed = (await mcp.call('list_attention')).text;
+    for (const id of [merge, gh, tool]) expect(listed).toContain(`^${id} — `);
+    expect(listed).not.toContain(`^${held} — `);
+    for (const id of [merge, gh, tool]) {
+      const read = await mcp.call('get_attention', { item: id });
+      expect(read.text, id).toContain(IN_APP);
+    }
+    expect((await mcp.call('get_attention', { item: held })).text).toContain('There is no open item');
+  }, 60_000);
 
   test('of a Request a ferret made Claude reads the title and the sentence, and no other word of it', async () => {
     const id = await requested('Orchard');

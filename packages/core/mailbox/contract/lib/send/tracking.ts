@@ -198,6 +198,16 @@ export function attemptsAllowed(record: SendRecord, settings: SendTrackerSetting
   return Math.min(1 + DELIVERY_RESENDS, settings.deadlinesMs[record.senderKind ?? 'human'].length);
 }
 
+const LEFTOVER_MS = 24 * 60 * 60_000;
+
+/**
+ * A send that waited over a day in the Tail host's hands (`owner` is written by that way alone), or behind one that did. The ferret is
+ * long at something else, so it is not typed any more: it is said as not delivered, and the person sends it again.
+ */
+export function leftTooLong(record: SendRecord, nowMs: number): boolean {
+  return record.owner !== undefined && nowMs - Date.parse(record.acceptedAt) > LEFTOVER_MS;
+}
+
 /** The instant this send is next looked at, in epoch milliseconds. */
 export function deadlineOf(record: SendRecord, settings: SendTrackerSettings): number {
   if (record.deadlineAt !== undefined) return Date.parse(record.deadlineAt);

@@ -4,7 +4,8 @@
  * `POST /v1/config/discard` — and says so when the change moved.
  */
 import { describe, expect, it } from 'bun:test';
-import { type RequestKind, useRequestKinds } from '@ferretry/app';
+import { type RequestKind, requestOpens, useRequestKinds } from '@ferretry/app';
+import { WaitsForYourOk } from '@ferretry/app/ui';
 import { interact, mount, must, ShellContext } from '@ferretry/app/testing';
 import type { ComponentProps, ReactNode } from 'react';
 import { ConfigChanged } from '../../../contract/index.ts';
@@ -19,9 +20,11 @@ import {
   REFUSE_ALSO_DROPS,
   movedSince,
   seenEdits,
+  NO_ALSO_TAKES_BACK,
   UNKNOWN_AUTHOR,
 } from '../../../app/config-files/held-change-request.tsx';
 import type { ConfigPending } from '../../../app/config-files/api.ts';
+import type { KernelClient } from '../../../app/lib/client.ts';
 import { recordingClient } from '../../support/app-client.ts';
 
 const pending = {
@@ -132,6 +135,11 @@ describe('the card of one held change', () => {
     expect(view.container.querySelector('[data-held-change-author]')?.textContent).toBe(UNKNOWN_AUTHOR);
     expect(UNKNOWN_AUTHOR).toContain('not known');
     expect(UNKNOWN_AUTHOR).toContain("outside Ferretry's agent door");
+    // Who made it is the one fact never folded: the small line says it with Details still closed.
+    expect(view.container.querySelector('[data-held-change-asked]')?.textContent).toBe(
+      'Changed outside Ferretry, not known by whom',
+    );
+    expect(view.container.querySelector('[data-held-change-details]')?.hasAttribute('open')).toBe(false);
     await view.unmount();
   });
 
@@ -155,11 +163,7 @@ describe('the card of one held change', () => {
 
   it('once decided it says what happened and offers neither Allow nor Refuse again', async () => {
     for (const [button, reply, said] of [
-      [
-        'allow',
-        { path: 'voice.yaml', confirmed: true },
-        'The change to voice.yaml is saved; what it names takes hold when the daemon or a ferret next reads it (a daemon restart or the next launch may be needed).',
-      ],
+      ['allow', { path: 'voice.yaml', confirmed: true }, 'Saved. Some changes count only after a restart.'],
       ['refuse', { path: 'voice.yaml', discarded: true }, 'Refused. The earlier version stays in effect.'],
     ] as const) {
       const w = card(() => reply);
@@ -260,11 +264,40 @@ describe('the card of one held change', () => {
   });
 });
 
+describe('the line about what No also takes back', () => {
+  const the = (container: HTMLElement): string | undefined =>
+    container.querySelector('[data-held-change-refuse-drops]')?.textContent ?? undefined;
+
+  it('stays inside Details only when the daemon says the edit is alone', async () => {
+    const view = await mount(card(() => ({}), { ...pending, ferretName: 'wren', alone: true }).element);
+    expect(the(view.container)).toBeUndefined();
+    expect(view.container.querySelector('[data-held-change-details]')?.textContent).toContain(REFUSE_ALSO_DROPS);
+    await view.unmount();
+  });
+
+  it('stands in sight in every other case: who made it is no proof that nothing else was saved', async () => {
+    for (const extra of [
+      { ferretName: 'wren' },
+      { ownSave: true },
+      { ferretName: 'wren', alsoOwnSave: true },
+      { ferretName: 'wren', alsoOutside: true },
+      { ownSave: true, alsoOutside: true },
+      {},
+    ]) {
+      const view = await mount(card(() => ({}), { ...pending, ...extra }).element);
+      expect(the(view.container)).toBe(NO_ALSO_TAKES_BACK);
+      await view.unmount();
+    }
+  });
+});
+
 describe('an edit that moved under the card', () => {
   it('keeps Refuse off too until the owner looked again, and says before what Refuse also drops', async () => {
     const w = card(() => ({ path: 'voice.yaml', discarded: true }), pending, { edited: true });
     const view = await mount(w.element);
-    expect(view.container.querySelector('[data-held-change-refuse-drops]')?.textContent).toBe(REFUSE_ALSO_DROPS);
+    // One short line stays in sight; the whole sentence is under Details.
+    expect(view.container.querySelector('[data-held-change-refuse-drops]')?.textContent).toBe(NO_ALSO_TAKES_BACK);
+    expect(view.container.querySelector('[data-held-change-details]')?.textContent).toContain(REFUSE_ALSO_DROPS);
     const refuse = must(view.container.querySelector<HTMLButtonElement>('[data-held-change-refuse]'), 'refuse');
     expect(refuse.disabled).toBe(true);
     await press(view.container, '[data-held-change-refuse]');
@@ -463,8 +496,9 @@ describe('a removal', () => {
   it('draws "The removal of" from the removal flag, not from the etag', async () => {
     const view = await mount(card(() => ({}), removal).element);
     const text = view.container.textContent ?? '';
-    expect(text).toContain('The removal of limits.yaml loosens');
-    expect(text).not.toContain('A change to');
+    // The title cannot name the file of a removal, so the small line under it does; the Details say it is to be removed.
+    expect(view.container.querySelector('[data-held-change-asked]')?.textContent).toStartWith('limits.yaml: ');
+    expect(text).toContain('(to be removed)');
     await view.unmount();
   });
 });
@@ -475,7 +509,7 @@ describe('the kind', () => {
       route === 'GET /v1/config/status' ? status([pending, { ...pending, path: 'limits.yaml' }]) : {},
     );
     const cards = await heldChangeKind(w.client).list();
-    expect(cards.map(each => each.title)).toEqual(['Held change to voice.yaml', 'Held change to limits.yaml']);
+    expect(cards.map(each => each.title)).toEqual(['Allow this change?', 'Allow this change?']);
     expect(cards[0]).toMatchObject({ key: 'config-held:voice.yaml@etag-1', ask: 'A7', pending: true });
     expect(w.calls).toEqual([{ route: 'GET /v1/config/status', init: {} }]);
   });
@@ -520,12 +554,114 @@ describe('the background source', () => {
     expect(view.container.innerHTML).toBe('');
     expect(seen).toHaveLength(1);
     const cards = await seen[0]?.list();
-    expect(cards?.[0]?.title).toBe('Held change to voice.yaml');
+    expect(cards?.[0]?.title).toBe('Allow this change?');
     const drawn = await mount(<>{cards?.[0]?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
     expect(drawn.container.textContent).toContain('raises the limit from 5 to 50');
     await drawn.unmount();
     await view.unmount();
     expect(seen).toHaveLength(1);
+  });
+});
+
+describe('what the pages hear of the files that wait', () => {
+  const twoOfOne = [
+    { path: 'logins/a.yaml', etag: 'e1', changes: ['x'], set: 'wren' },
+    { path: 'logins/b.yaml', etag: 'e2', changes: ['y'], set: 'wren', ask: 'A9' },
+  ];
+
+  it('each held file with the Request that decides it: files asked about together share one, and one with no ask goes by its card', async () => {
+    let held: readonly object[] = [pending, ...twoOfOne, { path: 'usage.yaml', etag: 'e3', changes: ['z'] }];
+    const w = card(route => (route === 'GET /v1/config/status' ? status(held) : {}));
+    let kinds: readonly RequestKind[] = [];
+    function Probe() {
+      kinds = useRequestKinds('daemon-1');
+      return null;
+    }
+    const files = ['voice.yaml', 'logins/a.yaml', 'logins/b.yaml', 'usage.yaml'];
+    const view = await mount(
+      <>
+        <HeldChangeSource daemon="daemon-1" client={w.client} />
+        <Probe />
+        {files.map(file => (
+          <WaitsForYourOk key={file} daemon="daemon-1" file={file} />
+        ))}
+      </>,
+    );
+    const opened = async (): Promise<readonly (string | undefined)[]> => {
+      const asks: (string | undefined)[] = [];
+      for (const button of view.container.querySelectorAll('button')) {
+        await interact(() => button.click());
+        asks.push(requestOpens.take('daemon-1'));
+      }
+      return asks;
+    };
+    let cards: Awaited<ReturnType<RequestKind['list']>> = [];
+    await interact(async () => {
+      cards = (await kinds[0]?.list()) ?? [];
+    });
+    const asks = await opened();
+    expect(asks).toEqual(['A7', 'A9', 'A9', 'config-held:usage.yaml@e3']);
+    // Every name a page opens is the name of a card the window has; the key is never passed off as an ask of the machine.
+    for (const ask of asks) expect(cards.flatMap(each => [each.ask, each.key])).toContain(ask);
+    expect(cards.map(each => each.ask).filter(ask => ask?.startsWith('config-held') === true)).toEqual([]);
+    // Decided, on this device or another: the lines go.
+    held = [];
+    await interact(async () => void (await kinds[0]?.list()));
+    expect(view.container.innerHTML).toBe('');
+    await view.unmount();
+  });
+
+  it('of two reads at once only the newest says what waits, whichever answers last', async () => {
+    const answers: ((value: object) => void)[] = [];
+    const client: KernelClient = {
+      call: async () => await new Promise<object>(resolve => void answers.push(resolve)),
+      subscribe: () => () => undefined,
+    } as never;
+    const line = await mount(<WaitsForYourOk daemon="daemon-3" file="voice.yaml" />);
+    const kind = heldChangeKind(client, 'daemon-3');
+    const both = [kind.list(), kind.list()];
+    // The newer read finds it decided; the older one, from before the answer, comes last.
+    await interact(async () => {
+      answers[1]?.(status([]));
+      await both[1];
+      answers[0]?.(status([pending]));
+      await both[0];
+    });
+    expect(line.container.textContent).toBe('');
+    await line.unmount();
+  });
+
+  it('a read that fails is no answer: the line stays and no page is told; a machine that went takes the line, and is no answer either', async () => {
+    let broken = false;
+    const w = card(route => {
+      if (broken) throw new Error('this machine did not answer');
+      return route === 'GET /v1/config/status' ? status([pending]) : {};
+    });
+    let answered = 0;
+    const line = await mount(<WaitsForYourOk daemon="daemon-2" file="voice.yaml" onAnswered={() => (answered += 1)} />);
+    let kinds: readonly RequestKind[] = [];
+    function Probe() {
+      kinds = useRequestKinds('daemon-2');
+      return null;
+    }
+    const view = await mount(
+      <>
+        <HeldChangeSource daemon="daemon-2" client={w.client} />
+        <Probe />
+      </>,
+    );
+    const read = async (): Promise<void> =>
+      await interact(async () => void (await kinds[0]?.list().catch(() => undefined)));
+    await read();
+    expect(line.container.textContent).toContain('Waiting for your OK');
+    broken = true;
+    await read();
+    expect(line.container.textContent).toContain('Waiting for your OK');
+    await view.unmount();
+    await interact(() => undefined);
+    expect(line.container.textContent).toBe('');
+    expect(answered).toBe(0);
+    await line.unmount();
   });
 });
 
@@ -596,7 +732,8 @@ describe('Allow from a paired device', () => {
 describe('a change whose etag looks like a removal', () => {
   it('stays "A change to" without the removal flag (the etag is never read for it)', async () => {
     const view = await mount(card(() => ({}), { path: 'limits.yaml', etag: 'absent', changes: ['lifts it'] }).element);
-    expect(view.container.textContent ?? '').toContain('A change to limits.yaml');
+    expect(view.container.textContent ?? '').toContain('File: limits.yaml');
+    expect(view.container.textContent ?? '').not.toContain('(to be removed)');
     await view.unmount();
   });
 });

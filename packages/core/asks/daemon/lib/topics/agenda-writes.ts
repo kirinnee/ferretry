@@ -34,6 +34,7 @@ import {
   checkRaiseAuthority,
   digestOf,
   etagOf,
+  hungThingOf,
   isOwner,
   nextThread,
   requireOwnerOrRaiser,
@@ -46,7 +47,7 @@ import { askedAgain, changedAnything, stillTrueProblem, unchangedFields } from '
 import { itemTopicRequestId } from './item.ts';
 import { idText } from '../store/rows.ts';
 import { type ObjectDb, type ObjectWrite, planObject, wordingOfObject } from './statements.ts';
-import { numberOf, whoOf, type StoredAgenda } from './service-parts.ts';
+import { type CreateOptions, numberOf, whoOf, type StoredAgenda } from './service-parts.ts';
 import { topicRowOf, fitsOrRefuse, requestOfStored, objectOf, createdOf, replacedOf } from './write-parts.ts';
 import { createTopic, nearOpen, replaceTopic } from './topic-writes.ts';
 import { asksTheOwner, lastAnswered, turnAfter, waitsForThem } from './new-need.ts';
@@ -72,7 +73,12 @@ export async function createAgenda(
   /** Who waits on it, when that is not the writer (a daemon part raising for a ferret). */
   waiter?: string,
   /** `plugin`: the writer is a plugin acting as itself on a topic that is somebody else's (the board asking its question on the topic a task belongs to). */
-  options: { readonly plugin?: boolean; readonly near?: boolean; readonly tabs?: AgendaRaise['tabs'] } = {},
+  options: {
+    readonly plugin?: boolean;
+    readonly near?: boolean;
+    readonly tabs?: AgendaRaise['tabs'];
+    readonly offer?: CreateOptions['offer'];
+  } = {},
 ): Promise<{ readonly id: AskId; readonly etag: string }> {
   const parsed = AgendaCreateSchema.parse(input);
   const { requestId } = RequestMetaSchema.parse(meta);
@@ -139,6 +145,7 @@ export async function createAgenda(
     {
       wake: topic?.kind === 'topic' ? topic.id : undefined,
       raiseKey,
+      offer: options.offer,
       ...(near
         ? {
             near: {
@@ -176,6 +183,8 @@ export async function raiseAgenda(
   meta: RaiseMeta,
   /** The service's own `createAgenda`: the one door, so a case that wraps it sees this raise too. */
   create: CreateAgenda = (...args) => createAgenda(ctx, ...args),
+  /** The ferret whose item it stands on, when that item shows what it is the yes to. */
+  onItemOf?: string,
 ): Promise<AskId> {
   const parsed = RaiseMetaSchema.parse(meta);
   const key = parsed.raiseKey;
@@ -187,6 +196,9 @@ export async function raiseAgenda(
   const known = await found();
   if (known !== undefined) return known;
   const { tabs, ...agenda } = AgendaRaiseSchema.parse(input);
+  const thing = onItemOf === undefined ? undefined : hungThingOf({ raiser: caller, raiseKey: key });
+  if (onItemOf !== undefined && thing === undefined)
+    throw new AskRefusedError('only the yes to a thing stands on an item: its raise key says to what', 'invalid');
   try {
     return (
       await create(
@@ -195,7 +207,14 @@ export async function raiseAgenda(
         { requestId: parsed.requestId, ...(parsed.by === undefined ? {} : { by: parsed.by }) },
         key,
         undefined,
-        { plugin: true, tabs },
+        {
+          plugin: true,
+          tabs,
+          offer:
+            thing === undefined || onItemOf === undefined
+              ? undefined
+              : { ferret: onItemOf, kind: thing.kind, thing: thing.thing },
+        },
       )
     ).id;
   } catch (error) {

@@ -9,6 +9,7 @@ import * as ownAgendaParts from './own-agendas.ts';
 import * as cards from './cards.ts';
 import * as closing from './closing.ts';
 import * as reads from './reads.ts';
+import { readTalk } from './talk.ts';
 import * as topicWrites from './topic-writes.ts';
 
 export type { TopicsServiceDeps } from './context.ts';
@@ -63,9 +64,9 @@ export class TopicsService {
     return agendaWrites.createAgenda(this.#ctx, ...args);
   }
 
-  raiseAgenda(caller: string, input: AgendaRaise, meta: RaiseMeta) {
+  raiseAgenda(caller: string, input: AgendaRaise, meta: RaiseMeta, onItemOf?: string) {
     // Through this class's own `createAgenda`, as before the cut: a case that wraps it sees this raise.
-    return agendaWrites.raiseAgenda(this.#ctx, caller, input, meta, (...args) => this.createAgenda(...args));
+    return agendaWrites.raiseAgenda(this.#ctx, caller, input, meta, (...args) => this.createAgenda(...args), onItemOf);
   }
 
   oneOff(
@@ -127,6 +128,11 @@ export class TopicsService {
 
   previousAgenda(...args: Rest<typeof reads.previousAgendaRead>) {
     return reads.previousAgendaRead(this.#ctx, ...args);
+  }
+
+  /** What its ferret wrote and what the owner replied, in order (History). */
+  talk(...args: Rest<typeof readTalk>) {
+    return readTalk(this.#ctx, ...args);
   }
 
   readAgenda(...args: Rest<typeof reads.readAgenda>) {

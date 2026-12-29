@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import type { ViewPlace } from '@ferretry/app';
+import { publishHeldFiles, requestOpens, type ViewPlace } from '@ferretry/app';
 import { interact, mount, must, WithViewPlace } from '@ferretry/app/testing';
 import browsersManifest from '../../../../manifest.ts';
 import { BROWSER_USER_AGENT_WORDS, BrowserTab } from '../../../../app/features/settings/browser-tab.tsx';
-import { STEALTH_HELD_NOTE, STEALTH_TERMS_NOTE } from '../../../../app/features/settings/browser-stealth-section.tsx';
+import { STEALTH_TERMS_NOTE } from '../../../../app/features/settings/browser-stealth-section.tsx';
 import { STEALTH_LOOSENING } from '../../../../contract/config-loosens.ts';
 import { PROXY_ERROR_WORDS } from '../../../../app/features/settings/browser-proxy-test-result.tsx';
 import { BROWSER_OFFLINE_WORDS, browserStateSentence } from '../../../../app/features/settings/browser-state-line.tsx';
@@ -59,7 +59,7 @@ interface Script {
   /** The file is already waiting for the owner when the tab opens (a held edit from before). */
   readonly heldAtLoad?: boolean;
   /** What the kernel says waits for the owner in browsers.yaml (its `pending[].changes`); the stealth `on` unless said otherwise. */
-  readonly waiting?: readonly string[] | Error;
+  readonly waiting?: readonly string[] | Error | (() => readonly string[]);
 }
 
 const tab = async (script: Script = {}, place?: ViewPlace) => {
@@ -75,12 +75,13 @@ const tab = async (script: Script = {}, place?: ViewPlace) => {
       return script.put ?? applied();
     }
     if (route === CONFIG_STATUS) {
-      if (script.waiting instanceof Error) return script.waiting;
+      const waiting = typeof script.waiting === 'function' ? script.waiting() : script.waiting;
+      if (waiting instanceof Error) return waiting;
       return {
         directory: '/x',
         files: [],
         issues: [],
-        pending: [{ path: 'browsers.yaml', etag: 'e', changes: script.waiting ?? [STEALTH_LOOSENING] }],
+        pending: [{ path: 'browsers.yaml', etag: 'e', changes: waiting ?? [STEALTH_LOOSENING] }],
       };
     }
     if (route === STATE) return script.state ?? { state: 'stopped' };
@@ -191,17 +192,14 @@ describe('the Browser tab', () => {
     await view.unmount();
   });
 
-  it('SF2 says a held mode change is saved but not in effect until the owner confirms it', async () => {
+  it('SF2 a held mode change is no refusal, and the section says nothing of its own: the tab’s one line does', async () => {
     const { view } = await tab({ put: { path: 'browsers.yaml', etag: 'etag-2', outcome: 'pending' } });
     await click(view.container.querySelector('input[type="radio"]:not(:checked)'), 'the Real window choice');
     await click(
       view.container.querySelector('[data-browser-mode-save-panel] [data-change-submit]'),
       'Save browser mode',
     );
-    expect(text(view.container, '[data-setup-note="browser-mode-held"]')).toBe(
-      'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
-    );
-    expect(view.container.querySelector('[data-setup-note="browser-mode-refusal"]')).toBeNull();
+    expect(view.container.querySelector('[data-setup-section="browser-mode"] [data-setup-note]')).toBeNull();
     await view.unmount();
   });
 
@@ -218,9 +216,6 @@ describe('the Browser tab', () => {
     });
     await typeInto(view.container.querySelector('[data-browser-proxy-url]'), 'http://proxy.example.test:8080');
     await click(view.container.querySelector('[data-browser-proxy-save-panel] [data-change-submit]'), 'Save and test');
-    expect(text(view.container, '[data-setup-note="browser-proxy-held"]')).toBe(
-      'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
-    );
     // The proxy was tried BEFORE it was written (the edit, as typed); a held write is not the saved proxy, so nothing tries it again.
     expect(calls.filter(call => call.route === PROXY_TEST)).toHaveLength(1);
     expect(body(calls, PROXY_TEST)).toEqual({
@@ -357,9 +352,7 @@ describe('the Browser tab', () => {
       .map(call => call.route)
       .filter(route => ['POST /v1/secrets', CONFIG_PUT, PROXY_TEST, 'DELETE /v1/secrets/:name'].includes(route));
     expect(order).toEqual(['POST /v1/secrets', 'POST /v1/secrets', CONFIG_PUT]);
-    expect(text(view.container, '[data-setup-note="browser-proxy-held"]')).toBe(
-      'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
-    );
+    expect(view.container.querySelector('[data-setup-note="browser-proxy-save-refusal"]')).toBeNull();
     await view.unmount();
   });
 
@@ -524,6 +517,56 @@ describe('the Browser tab', () => {
   });
 });
 
+describe('a browsers.yaml that waits for the person’s OK', () => {
+  const at = (daemon: string): ViewPlace => ({
+    daemon,
+    machine: 'studio-mac',
+    online: true,
+    authority: () => ({ kind: 'open' }),
+    authorityOf: () => ({ kind: 'open' }),
+    press: act => act(),
+  });
+
+  it('is one line with one Decide for the whole tab: no Confirm, no way to Settings › Files, and Decide opens its Request', async () => {
+    const { view } = await tab({ text: 'mode: headless\nstealth: on\n', heldAtLoad: true }, at('held-tab'));
+    expect(view.container.querySelectorAll('[data-held-decide]')).toHaveLength(0);
+    await interact(() => publishHeldFiles('held-tab', new Map([['browsers.yaml', 'A3']])));
+    expect(view.container.querySelectorAll('[data-held-decide]')).toHaveLength(1);
+    expect(text(view.container, '[data-held-decide]')).toBe('Waiting for your OKDecide');
+    expect(view.container.textContent).not.toMatch(/confirm|Settings › Files/iu);
+    await click(view.container.querySelector('[data-held-decide-button]'), 'Decide');
+    expect(requestOpens.take('held-tab')).toBe('A3');
+    await interact(() => publishHeldFiles('held-tab', new Map()));
+    await view.unmount();
+  });
+
+  it('once it is allowed the line goes and the tab reads what is in effect now', async () => {
+    let allowed = false;
+    const { calls, view } = await tab(
+      {
+        text: 'mode: headless\nstealth: on\n',
+        heldAtLoad: true,
+        waiting: () => (allowed ? [] : [STEALTH_LOOSENING]),
+      },
+      at('held-tab'),
+    );
+    const on = (): string | null | undefined =>
+      view.container
+        .querySelector('[data-setup-section="browser-stealth"] [role="switch"]')
+        ?.getAttribute('aria-checked');
+    await interact(() => publishHeldFiles('held-tab', new Map([['browsers.yaml', 'A3']])));
+    expect(on()).toBe('false');
+    const before = calls.filter(call => call.route === CONFIG_GET).length;
+    allowed = true;
+    await interact(() => publishHeldFiles('held-tab', new Map()));
+    await settle();
+    expect(view.container.querySelector('[data-held-decide]')).toBeNull();
+    expect(calls.filter(call => call.route === CONFIG_GET)).toHaveLength(before + 1);
+    expect(on()).toBe('true');
+    await view.unmount();
+  });
+});
+
 describe('the Stealth switch on the Browser tab', () => {
   const stealthSwitch = (container: HTMLElement): HTMLButtonElement =>
     must(
@@ -548,7 +591,7 @@ describe('the Stealth switch on the Browser tab', () => {
     await view.unmount();
   });
 
-  it('keeps a held on as a lasting waiting note with the switch off, after the file is read back as the kernel serves it', async () => {
+  it('keeps the switch off while an on waits, after the file is read back as the kernel serves it', async () => {
     const { calls, view } = await tab({
       put: { path: 'browsers.yaml', etag: 'etag-2', outcome: 'pending' },
       readsBackWhatWasWritten: true,
@@ -556,19 +599,17 @@ describe('the Stealth switch on the Browser tab', () => {
     await click(stealthSwitch(view.container), 'the stealth switch');
     // The re-read after the write returned the disk text (`stealth: on`) with state `pending`.
     expect(calls.filter(call => call.route === CONFIG_GET).length).toBeGreaterThan(1);
-    expect(text(view.container, '[data-setup-note="browser-stealth-held"]')).toBe(STEALTH_HELD_NOTE);
     expect(stealthSwitch(view.container).getAttribute('aria-checked')).toBe('false');
     await view.unmount();
   });
 
-  it('shows the held note and the switch off on a fresh load of a file holding an unconfirmed on, from the daemon alone', async () => {
+  it('shows the switch off on a fresh load of a file holding an on that waits, from the daemon alone', async () => {
     const { view } = await tab({ text: 'mode: headless\nstealth: on\n', heldAtLoad: true });
     expect(stealthSwitch(view.container).getAttribute('aria-checked')).toBe('false');
-    expect(text(view.container, '[data-setup-note="browser-stealth-held"]')).toBe(STEALTH_HELD_NOTE);
     await view.unmount();
   });
 
-  it('reads ON, with no waiting note, when the file is held for another key while stealth is already on in effect', async () => {
+  it('reads ON when the file is held for another key while stealth is already on in effect', async () => {
     // The file says stealth: on and is pending — but what waits is the proxy, so the switch is on in effect.
     const { view } = await tab({
       text: 'mode: headless\nstealth: on\nproxy:\n  url: http://127.0.0.1:8080\n',
@@ -576,11 +617,10 @@ describe('the Stealth switch on the Browser tab', () => {
       waiting: ['the agent browser now sends its traffic through the proxy at http://127.0.0.1:8080'],
     });
     expect(stealthSwitch(view.container).getAttribute('aria-checked')).toBe('true');
-    expect(view.container.querySelector('[data-setup-note="browser-stealth-held"]')).toBeNull();
     await view.unmount();
   });
 
-  it('reads OFF with the waiting note when the stealth on waits beside another held key', async () => {
+  it('reads OFF when the stealth on waits beside another held key', async () => {
     const { view } = await tab({
       text: 'mode: headless\nstealth: on\n',
       heldAtLoad: true,
@@ -590,7 +630,6 @@ describe('the Stealth switch on the Browser tab', () => {
       ],
     });
     expect(stealthSwitch(view.container).getAttribute('aria-checked')).toBe('false');
-    expect(text(view.container, '[data-setup-note="browser-stealth-held"]')).toBe(STEALTH_HELD_NOTE);
     await view.unmount();
   });
 
@@ -601,7 +640,6 @@ describe('the Stealth switch on the Browser tab', () => {
       waiting: new Error('no status'),
     });
     expect(stealthSwitch(view.container).getAttribute('aria-checked')).toBe('false');
-    expect(text(view.container, '[data-setup-note="browser-stealth-held"]')).toBe(STEALTH_HELD_NOTE);
     await view.unmount();
   });
 
@@ -610,7 +648,6 @@ describe('the Stealth switch on the Browser tab', () => {
     expect(stealthSwitch(view.container).getAttribute('aria-checked')).toBe('true');
     await click(stealthSwitch(view.container), 'the stealth switch');
     expect((body(calls, CONFIG_PUT) as { text: string }).text).toContain('stealth: off');
-    expect(view.container.querySelector('[data-setup-note="browser-stealth-held"]')).toBeNull();
     await view.unmount();
   });
 

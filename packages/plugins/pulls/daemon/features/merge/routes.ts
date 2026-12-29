@@ -8,29 +8,38 @@ import {
   NoEffectError,
 } from '@ferretry/kernel/contract';
 import { type EndpointHandler, type RawAnswer, rawAnswer } from '@ferretry/kernel/manifest';
-import type { GitAccountId, GitAccountsApi } from '@ferretry/plugin-git-accounts/contract';
+import type { GitAccountId, GitAccountsApi, MergedByPerson } from '@ferretry/plugin-git-accounts/contract';
 import type { ProjectsApi } from '@ferretry/plugin-projects/contract';
 import type { z } from 'zod';
 import {
+  CARD_WORDS,
   type EnqueueAnswerSchema,
   MERGE_CODES,
   type MergeAnswerSchema,
   type MergeEndpoints,
+  type MergeRequest,
   POST_CODES,
   PULLS_CODES,
   type PokeRequest,
   PULLS_AUDIT,
   type RepoRef,
 } from '../../../contract/index.ts';
+import { parseRepoSegment } from '../../../contract/repo-segment.ts';
 import type { GithubClient } from '../../adapters/github/client.ts';
 import { actorOf, addressOf } from '../post/index.ts';
 import type { PostRefusal, Settled } from '../post/send.ts';
 import { sendEnqueue, type Queued } from './enqueue.ts';
 import { type Merged, sendMerge } from './send.ts';
+import { type CardServices, readMergeCard } from './card.ts';
 import { type MergeGateReader, readMergeOrder } from './order.ts';
 import { readMergeState } from './state.ts';
 
 const OUTCOME_TRIES = 3;
+
+/** What a card's press is told when nothing was sent. */
+const CARD_MOVED = 'It changed since you looked, so nothing was merged.';
+const CARD_MERGED = 'It is merged already.';
+const CARD_UNREAD = 'Ferretry could not read it from GitHub just now, so nothing was merged. Try again.';
 
 type Detail = Record<string, string | number | boolean>;
 type MergedWire = Extract<z.input<typeof MergeAnswerSchema>, { kind: 'merged' }>;
@@ -50,6 +59,16 @@ export interface MergeServices {
   readonly poke: (request: PokeRequest) => void;
   /** Board's merge gate, for the project's repo order; nothing when Board is not there. */
   readonly board: () => MergeGateReader | undefined;
+  /** What a merge card is read from, besides GitHub. */
+  readonly card: Pick<CardServices, 'checksOn' | 'switchOf' | 'reviewed'>;
+  /** The person merged from a card: the ferret that showed it hears so, once, and a question about the same merge closes. Never rejects. */
+  readonly mergedByPerson: (merged: MergedByPerson) => Promise<void>;
+}
+
+interface CardAccount {
+  readonly project: string;
+  readonly account: GitAccountId;
+  readonly login: string;
 }
 
 /** What differs between the two writes this file makes; everything else (the guards and the audit) is shared. */
@@ -62,8 +81,10 @@ interface Job<Done, Answer> {
   };
   /** What the audit lines say besides the common ids. */
   readonly detail: Detail;
+  /** Asked right before the send: a sentence when what is sent is not what stands now. */
+  readonly refused?: (target: CardAccount, repo: RepoRef, number: number) => Promise<string | undefined>;
   readonly send: (
-    target: { readonly account: GitAccountId },
+    target: { readonly account: GitAccountId; readonly login: string },
     repo: Pick<RepoRef, 'owner' | 'name'>,
     number: number,
   ) => Promise<Settled<Done, PostRefusal>>;
@@ -137,6 +158,11 @@ async function guarded<Done, Answer>(
     }
     overrode = true;
   }
+  const changed = await job.refused?.(target, repo, number);
+  if (changed !== undefined) {
+    await audit('refused', { reason: 'card-changed' });
+    throw new NoEffectError(409, changed, MERGE_CODES.cardChanged);
+  }
   try {
     await record({
       event: auditKind(PULLS_AUDIT.mergeIntent),
@@ -195,16 +221,94 @@ async function guarded<Done, Answer>(
  * Nothing counts as merged until GitHub says so: the page shows sending, then GitHub's answer.
  */
 export function mergeHandlers(services: MergeServices) {
+  const cardServices: CardServices = {
+    ...services.card,
+    github: services.github,
+    nowIso: services.nowIso,
+    // The person's own path: a board that cannot be read never stops them ({@link readMergeOrder}).
+    heldBack: async (repo, number) =>
+      (await readMergeOrder(services.board(), repo, number).catch(() => undefined))?.words,
+  };
+  /** Two presses on one pull request go one after the other, so the second reads what the first did. */
+  const turns = new Map<string, Promise<unknown>>();
+  const inTurn = async <T>(key: string, work: () => Promise<T>): Promise<T> => {
+    const before = turns.get(key) ?? Promise.resolve();
+    const mine = before.then(work, work);
+    turns.set(key, mine);
+    try {
+      return await mine;
+    } finally {
+      if (turns.get(key) === mine) turns.delete(key);
+    }
+  };
+
+  /** Why a card's press sends nothing: another head, branch, way of merging or number of failed checks than was drawn, or no longer ready. */
+  const cardRefusal = async (
+    request: MergeRequest,
+    pressed: NonNullable<MergeRequest['card']>,
+    target: CardAccount,
+    repo: RepoRef,
+    number: number,
+  ): Promise<string | undefined> => {
+    const read = await readMergeCard(cardServices, target, repo, number).catch(() => undefined);
+    if (read?.ok !== true) return CARD_UNREAD;
+    const { stand, words, headSha, baseRef, method, checks } = read.value;
+    if (stand === 'merged') return CARD_MERGED;
+    if (headSha !== request.sha || baseRef !== pressed.baseRef || method !== request.method) return CARD_MOVED;
+    if (stand !== 'ready') return words ?? CARD_WORDS[stand];
+    return (checks?.failed ?? 0) === pressed.failedChecks ? undefined : CARD_MOVED;
+  };
+
+  const card: EndpointHandler<typeof MergeEndpoints.card> = async ({ params }) => {
+    const { target, repo, number } = await addressOf(services, params);
+    const read = await readMergeCard(cardServices, target, repo, number);
+    if (!read.ok) throw new ApiError(read.error.status, read.error.message, read.error.code);
+    return read.value;
+  };
+
   const merge: EndpointHandler<typeof MergeEndpoints.merge> = async given => {
+    const { card: pressed } = given.body;
+    if (pressed === undefined) return await mergeOne(given);
+    const { project, repo, number } = given.params;
+    return await inTurn(`${project}:${repo}:${number}`.toLowerCase(), async () => {
+      const answer = await mergeOne(given);
+      // Only GitHub's own "merged", and never the kernel's replay of it, comes here: told once.
+      if ('kind' in answer && answer.kind === 'merged') {
+        const named = parseRepoSegment(repo);
+        if (named !== undefined)
+          await services
+            .mergedByPerson({
+              repo: `${named.owner}/${named.name}`,
+              number: Number(number),
+              headSha: given.body.sha,
+              ...(pressed.ferret === undefined ? {} : { ferret: pressed.ferret }),
+            })
+            .catch(() => undefined);
+      }
+      return answer;
+    });
+  };
+
+  const mergeOne = async (given: Parameters<EndpointHandler<typeof MergeEndpoints.merge>>[0]) => {
     const request = given.body;
+    const pressed = request.card;
     return await guarded<Merged, MergedWire>(services, given, {
       request,
-      detail: { method: request.method, sha: request.sha.slice(0, 12) },
+      detail: {
+        method: request.method,
+        sha: request.sha.slice(0, 12),
+        ...(pressed === undefined ? {} : { card: true, into: pressed.baseRef.slice(0, 100) }),
+        ...(pressed === undefined || pressed.failedChecks === 0 ? {} : { failedChecks: pressed.failedChecks }),
+      },
+      ...(pressed === undefined
+        ? {}
+        : { refused: async (target, repo, number) => await cardRefusal(request, pressed, target, repo, number) }),
       send: async (target, repo, number) =>
         await sendMerge(
           services.accounts,
           { account: target.account, owner: repo.owner, name: repo.name, number },
           request,
+          pressed === undefined ? undefined : target.login,
         ),
       done: value => ({
         answer: {
@@ -282,5 +386,5 @@ export function mergeHandlers(services: MergeServices) {
     };
   };
 
-  return { state, merge, enqueue };
+  return { state, card, merge, enqueue };
 }

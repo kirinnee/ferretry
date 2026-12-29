@@ -9,6 +9,7 @@
 
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react';
 import { isLong } from '../../lib/ask-view.ts';
+import { useMergeCardsHere } from './merge-cards-here.tsx';
 import { SegmentSign, segmentOfPart, WorkProse } from '../../shell.ts';
 import './ask-wide-sizes.css';
 
@@ -64,15 +65,23 @@ export function AskSection({
   const wanted = part === 'about' && segment !== undefined && !program;
   const ownIdea = wanted && (idea || NOT_ASKED.test(text));
   const words = wanted ? text.replace(ASKED, '') : text;
+  const cards = useMergeCardsHere();
+  /** A card is never behind "More", nor half of one before it. */
+  const holdsCard = cards.mergeCards === true && text.includes('%merge:');
   const shut = allows ? false : shutAsked;
   // THE TOP CARDS ARE SHORT: a part with a name shows two lines at 1280 and three at 390; more opens with "More", nothing is cut without it.
   // A part that ALLOWS something is never folded.
   // Only words that can run past the lines (about 110 characters, or a break) are folded: a short card never has a More.
   const top =
-    segment !== undefined && part !== 'links' && !allows && !wholeAlways && (text.length > 110 || text.includes('\n'));
+    segment !== undefined &&
+    part !== 'links' &&
+    !allows &&
+    !wholeAlways &&
+    !holdsCard &&
+    (text.length > 110 || text.includes('\n'));
   // A quote at the start ("> Which bus?" then the answer) never counts as the part shown: the quote AND the first lines after it are seen before More.
   const quoted = top && /^\s*>/u.test(text);
-  const brief = allows ? false : top || briefAsked;
+  const brief = allows || holdsCard ? false : top || briefAsked;
   const name =
     segment === undefined || ownName
       ? label
@@ -127,7 +136,7 @@ export function AskSection({
     </div>
   );
   const prose = (
-    <WorkProse docKey={docKey} text={words} {...(postProcessing === undefined ? {} : { postProcessing })} />
+    <WorkProse docKey={docKey} text={words} {...cards} {...(postProcessing === undefined ? {} : { postProcessing })} />
   );
   const more =
     open && brief && (top || isLong(words)) && !(cut && fits) ? (

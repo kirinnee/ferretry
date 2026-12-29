@@ -165,15 +165,27 @@ export interface AskNeedProps {
   readonly below?: string | undefined;
   /** A program asks: what follows the answer stands INSIDE this card, before any form and button (the page puts it in the children after the facts), not under the card. */
   readonly afterInside?: boolean;
+  /** An item with a page: what follows the answer is one small line under the answers, no card. */
+  readonly afterSmall?: boolean;
   /** "Because" stands before the reason of a pick only where a FERRET gave it as a reason; a program's sentence is no reason and stands as written. */
   readonly becausePrefix?: boolean;
   /** Told how many of several answers end below the edge of the page (`AnswersBelow` then says so). */
   readonly onBelow?: ((below: number | undefined) => void) | undefined;
 }
 
-/** The card of what follows the answer ("What happens after your answer"), right under the question and its answers: they belong together (the owner's side, 2026-12-26). */
-export const AfterLine = ({ words }: { readonly words: string }) => {
+/**
+ * What follows the answer. An item with a page says it in one small line under its answers (`small`): they are what is read, and it is looked at when the
+ * choice is made. Without a page it is the card "What happens after your answer", right under the question.
+ */
+export const AfterLine = ({ words, small = false }: { readonly words: string; readonly small?: boolean }) => {
   const segment = segmentById('after');
+  const said = words.replace(/^Then: /u, '');
+  if (small)
+    return (
+      <p className="fy-ask-after" data-agenda-after="" data-ask-part="after">
+        <span className="fy-ask-after__name">After your answer:</span> {said}
+      </p>
+    );
   return (
     <section aria-label={segment.name} className="fy-ask-part" data-ask-part="after" data-seg="after">
       <div className="fy-ask-part__box">
@@ -188,7 +200,7 @@ export const AfterLine = ({ words }: { readonly words: string }) => {
           </div>
           <div className="fy-ask-part__prose">
             <p className="fy-ask-page__line" data-agenda-after="">
-              {words.replace(/^Then: /u, '')}
+              {said}
             </p>
           </div>
         </div>
@@ -251,6 +263,7 @@ export function AskNeed({
   answersId,
   below,
   afterInside = false,
+  afterSmall = false,
   becausePrefix = true,
   onBelow,
 }: AskNeedProps) {
@@ -372,7 +385,8 @@ export function AskNeed({
       </div>
     </section>
   ) : null;
-  const afterLine = after === undefined || (afterInside && !choicesCard) ? null : <AfterLine words={after} />;
+  const afterLine =
+    after === undefined || (afterInside && !choicesCard) ? null : <AfterLine small={afterSmall} words={after} />;
   /** The top card: the ask in a few words, and where the questions stand ("3 questions below", a press jumps there). Never a field or a button. */
   if (part === 'card')
     return (
@@ -402,7 +416,7 @@ export function AskNeed({
           </section>
         ) : null}
         {choicesSection}
-        {afterLine}
+        {afterSmall ? null : afterLine}
       </>
     );
   /** The answers, under the last top card, in the whole width. */
@@ -418,6 +432,7 @@ export function AskNeed({
         {know}
         {children}
         {answersBody}
+        {afterSmall ? afterLine : null}
       </section>
     );
   return (

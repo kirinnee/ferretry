@@ -108,7 +108,9 @@ export interface DesignApprovals {
 
 /** What the owner's item about one version says. Every word of it is read from THAT version. */
 export interface DesignItem {
-  readonly task: Pick<Task, 'id' | 'title'> & { readonly work: Pick<Task['work'], 'kind' | 'triage'> };
+  /** `owner`: the ferret of the task. The question stands on its open item when that item shows the design. */
+  readonly task: Pick<Task, 'id' | 'title'> &
+    Partial<Pick<Task, 'owner'>> & { readonly work: Pick<Task['work'], 'kind' | 'triage'> };
   readonly topic: Task['work']['topic'];
   readonly version: number;
   readonly body: StoredDesign;

@@ -16,9 +16,10 @@ const PLAN: Readonly<Record<string, string>> = {
 const ITEM = (topic: string): string => `type: got-it
 topic: ${topic}
 title: Sort the apples
-about: The apples lie in one heap.
-where: Nothing is sorted yet.
-need: Press Got it.
+overview:
+  - {label: You wanted, text: "The apples lie in one heap."}
+now: |
+  Nothing is sorted yet.
 tabs: not-needed
 after: I sort them.
 `;

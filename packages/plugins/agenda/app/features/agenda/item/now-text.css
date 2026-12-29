@@ -1,0 +1,14 @@
+/* The first ten lines of a very long text; the last of them fades, so it reads as going on. */
+.fy-now-text {
+  line-height: 1.55;
+}
+.fy-now-text[data-folded] {
+  overflow: hidden;
+  max-height: calc(10 * 1.55em);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 2.5em), transparent);
+}
+/* A link inside that is reached with the keyboard is never behind the fold. */
+.fy-now-text[data-folded]:has(:focus-visible) {
+  max-height: none;
+  mask-image: none;
+}

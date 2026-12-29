@@ -8,8 +8,11 @@
  * once. Turning it ON is the loosening, so the daemon asks for the passkey first; where it has to wait for the owner all the same,
  * the switch stays off and the line below says so. A refused or failed change leaves the switch where it was and says so in fixed words, never an echo.
  */
+import { daemonOfClient } from '@ferretry/app';
+import { WaitsForYourOk } from '@ferretry/app/ui';
 import { type ReactNode, useEffect, useState } from 'react';
 import { DOCKER_SIGN_IN_WORDS, type DockerSignInView } from '../../../contract/docker-sign-in.ts';
+import { ACCOUNTS_FILE } from '../../lib/accounts-screen.ts';
 import { switchFailureWords } from '../../lib/account-switch.ts';
 import { type AccountsClient, putDockerSignIn, readDockerSignIn } from './accounts-api.ts';
 
@@ -28,7 +31,10 @@ export function DockerSignInPanel({ client }: { readonly client: AccountsClient 
   const [view, setView] = useState<DockerSignInView | null>(null);
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<{ readonly held: boolean; readonly words: string } | null>(null);
+  /** Bumped once what waited in accounts.yaml is answered: the switch is read again. */
+  const [answers, setAnswers] = useState(0);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `answers` is the moment to read again, not a value the read uses
   useEffect(() => {
     let live = true;
     readDockerSignIn(client).then(
@@ -42,7 +48,7 @@ export function DockerSignInPanel({ client }: { readonly client: AccountsClient 
     return () => {
       live = false;
     };
-  }, [client]);
+  }, [client, answers]);
 
   const choose = async (enabled: boolean): Promise<void> => {
     if (saving || view === null || !view.supported) return;
@@ -114,6 +120,14 @@ export function DockerSignInPanel({ client }: { readonly client: AccountsClient 
           {note.words}
         </p>
       )}
+      <WaitsForYourOk
+        daemon={daemonOfClient(client)}
+        file={ACCOUNTS_FILE}
+        onAnswered={() => {
+          setNote(now => (now?.held === true ? null : now));
+          setAnswers(count => count + 1);
+        }}
+      />
     </section>
   );
 }

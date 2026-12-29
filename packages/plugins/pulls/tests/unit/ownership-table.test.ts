@@ -187,6 +187,7 @@ describe('Pulls judges the home project by the home folder Projects read', () =>
     const port = (home: string | undefined) => ({
       list: async () => projects,
       ownershipOfFolder: async () => ({ project: undefined, commonDirectory: row.commonDirectory, home }),
+      mergeConsent: async () => 'never' as const,
     });
     expect(
       await prFlowLaunchParts({ projects: port(TABLE_HOME), accounts }).parts({ folder: row.folder } as never),

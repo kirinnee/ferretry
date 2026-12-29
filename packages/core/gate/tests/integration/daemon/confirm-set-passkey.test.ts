@@ -30,6 +30,7 @@ import {
 import {
   DEFAULT_GATE_CONFIG,
   FULL_DEVICE_GRANTS,
+  GateConfigFile,
   type MachineSkippableStepUpAct,
   STEP_UP_ACTS,
 } from '../../../contract/index.ts';
@@ -49,9 +50,12 @@ const PROJECTS = [
 const fileOf = (id: string): string => `projects/${id}.yaml`;
 const IN_EFFECT = 'consent:\n  merge: ask\n';
 const FERRET_EDIT = 'consent:\n  merge: always\n';
+const GATE_IN_EFFECT = 'security:\n  stepUpWindowMinutes: 1\n';
+const GATE_FERRET_EDIT = 'security:\n  stepUpWindowMinutes: 30\n';
 
-async function machine() {
-  const access = fixture({ nowMs: NOW_MS, settings: {} });
+/** `minutes`: the minute of a passkey (0 keeps the one-proof-one-act rows as they were); `gate`: a held loosening of gate.yaml joins the files. */
+async function machine(options: { readonly minutes?: number; readonly gate?: boolean } = {}) {
+  const access = fixture({ nowMs: NOW_MS, settings: {}, window: { minutes: options.minutes ?? 0 } });
   const authenticator = await es256Authenticator();
   const caller = { device: phone, hostLocal: false };
   expect((await access.service.reopenRegistration({ hostLocal: true }, phone.deviceId)).ok).toBe(true);
@@ -101,7 +105,8 @@ async function machine() {
     policy: () => DEFAULT_GATE_CONFIG,
     remedies: () => undefined,
     stepUps: new FailClosedStepUps(() => witness),
-    now: () => instantFromEpochMs(NOW_MS),
+    // the daemon's own clock: a passkey given after a call was admitted never covers it, so this must move with the test's
+    now: () => instantFromEpochMs(access.clock.now),
     refused: () => undefined,
     recorded: () => undefined,
     clientName: 'fy',
@@ -110,7 +115,10 @@ async function machine() {
   const fs = state.createMemoryHostFs();
   const files = config.createConfigFiles({
     home: '/home/fy',
-    defs: [{ plugin: 'projects', def: PROJECT_SETTINGS_CONFIG }],
+    defs: [
+      { plugin: 'projects', def: PROJECT_SETTINGS_CONFIG },
+      ...(options.gate === true ? [{ plugin: 'gate', def: GateConfigFile }] : []),
+    ],
     fs,
     clock: fixedClock('2026-12-22T12:00:00Z'),
     log: scopedLog(() => {}, 'test'),
@@ -119,13 +127,15 @@ async function machine() {
       gate.judgeConfigWrite({ ...input, actor: currentActor(), standing: currentStanding() } as never) === 'apply',
   });
   for (const id of PROJECTS) await fs.writeAtomic(`/home/fy/config/${fileOf(id)}`, IN_EFFECT, 0o600);
+  if (options.gate === true) await fs.writeAtomic('/home/fy/config/gate.yaml', GATE_IN_EFFECT, 0o600);
   await files.reload();
   for (const waiting of files.writer().held())
     expect(await files.writer().confirm((waiting as { id: string }).id)).toBe(true);
   // The ferret's writes: straight onto the disk, picked up by the next load, each HELD.
   for (const id of PROJECTS) await fs.writeAtomic(`/home/fy/config/${fileOf(id)}`, FERRET_EDIT, 0o600);
+  if (options.gate === true) await fs.writeAtomic('/home/fy/config/gate.yaml', GATE_FERRET_EDIT, 0o600);
   await files.reload();
-  expect(files.writer().held()).toHaveLength(PROJECTS.length);
+  expect(files.writer().held()).toHaveLength(PROJECTS.length + (options.gate === true ? 1 : 0));
 
   const handlers = config.configRoutes({
     writer: () => files.writer(),
@@ -171,6 +181,47 @@ async function machine() {
   const inEffect = async (id: string): Promise<string> => (await fs.readText(`/home/fy/config/${fileOf(id)}`)) ?? '';
   return { access, files, fs, touch, touches: () => touches, call, held, list, inEffect };
 }
+
+describe('point 170: one passkey covers the next minute, through the REAL chain (admission, witness, provider, service)', () => {
+  test('a confirm inside the minute of the unlock is 200 with no passkey; the same one after the minute asks', async () => {
+    const m = await machine({ minutes: 1 });
+    const [first, second] = m.list();
+    const inside = await m.call('POST', '/v1/config/confirm', first);
+    expect([inside.status, inside.json.confirmed]).toEqual([200, true]);
+    expect(m.touches()).toBe(0);
+    m.access.clock.now += 61_000;
+    const after = await m.call('POST', '/v1/config/confirm', second);
+    expect([after.status, after.json.code]).toEqual([403, 'grant_step_up_required']);
+    await m.touch();
+    expect((await m.call('POST', '/v1/config/confirm', second)).json.confirmed).toBe(true);
+    expect(m.touches()).toBe(1);
+  });
+
+  test('a list of held files inside the minute is confirmed with no passkey; after it, one touch for the list', async () => {
+    const inside = await machine({ minutes: 1 });
+    const done = await inside.call('POST', '/v1/config/confirm-set', { items: inside.list() });
+    expect([done.status, done.json.count, inside.touches()]).toEqual([200, 5, 0]);
+    const late = await machine({ minutes: 1 });
+    late.access.clock.now += 61_000;
+    const asked = await late.call('POST', '/v1/config/confirm-set', { items: late.list() });
+    expect([asked.status, asked.json.code]).toEqual([403, 'grant_step_up_required']);
+  });
+
+  test('gate.yaml inside the minute still asks (alone), and in a list it stays held while the others are confirmed', async () => {
+    const m = await machine({ minutes: 1, gate: true });
+    const gate = m.list().find(item => item.path === 'gate.yaml');
+    expect(gate).toBeDefined();
+    const alone = await m.call('POST', '/v1/config/confirm', gate);
+    expect([alone.status, alone.json.code]).toEqual([403, 'grant_step_up_required']);
+    const listed = await m.call('POST', '/v1/config/confirm-set', { items: m.list() });
+    expect(listed.status).toBe(200);
+    const rows = listed.json.results as { path: string; outcome: string }[];
+    expect(rows.find(row => row.path === 'gate.yaml')?.outcome).toBe('alone');
+    expect(rows.filter(row => row.outcome === 'confirmed')).toHaveLength(5);
+    expect(m.held().map(item => item.path)).toEqual(['gate.yaml']);
+    expect(m.touches()).toBe(0);
+  });
+});
 
 describe('before: every held file asks its own passkey', () => {
   test('five files, five touches', async () => {

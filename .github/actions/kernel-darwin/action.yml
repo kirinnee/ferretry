@@ -62,3 +62,12 @@ runs:
         FY_RELAY_DIRECTORY_ORIGIN: 'off'
         FY_UPDATE_CHECK: 'off'
       run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 300 bun test --config=bunfig.int.toml --timeout 120000 packages/plugins/accounts/tests/integration/daemon/ssh-agent-peer.test.ts
+    # Shell text a harness runs before every command: it stands on `sed`, and Apple's reads labels and brackets another way than GNU's.
+    - name: Harness darwin tests (task-hook, the shell a harness runs, with the devshell's sed and with the system's own)
+      shell: bash
+      env:
+        FY_MODEL_CATALOG: 'off'
+        FY_LOCAL_MODELS: 'off'
+        FY_RELAY_DIRECTORY_ORIGIN: 'off'
+        FY_UPDATE_CHECK: 'off'
+      run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 600 bun test --config=bunfig.int.toml --timeout 120000 packages/plugins/claude-code/tests/integration/task-hook.test.ts
