@@ -7,7 +7,7 @@ import {
   sessionOfScope,
   unifiedCgroupPath,
 } from '../../lib/cgroups/scope.ts';
-import { hostPid, hostPlatform, open, readFile, signalProcess } from '../host/fs.ts';
+import { hostPid, hostPlatform, open, processMayExist, readFile, signalProcess } from '../host/fs.ts';
 import { procStatStartTicks } from '../../lib/protocol/process-incarnation.ts';
 import { processIncarnationFor } from '../session/processes/process-incarnation.ts';
 import { parseProcStat, processTreeFor } from '../session/processes/process-tree.ts';
@@ -60,27 +60,37 @@ export async function protectedPidsOf(
   return chain;
 }
 
+/** The one failure that proves a process gone; every other one is thrown on. */
+function ifGone(error: unknown): undefined {
+  if (!['ENOENT', 'ESRCH'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+  return undefined;
+}
+
 /**
  * Pin the proc directory before reading anything: both stat and membership then refer to the SAME incarnation, even if
  * its numeric PID is recycled between reads. An exited proc directory fails to read; it never resolves to the new PID.
+ *
+ * `undefined` means GONE (no such process, a zombie) and nothing else. A read that failed for any other reason (no free file handle, no
+ * permission, a file that makes no sense) throws: whoever asks "does it still run?" must not hear "no". A group this daemon
+ * cannot place (cgroup v1) is the empty string, which is no ferret's.
  */
 async function processSnapshotOf(pid: number, procRoot = '/proc'): Promise<ProcessSnapshot | undefined> {
   if (!Number.isSafeInteger(pid) || pid <= 1) return undefined;
-  const directory = await open(join(procRoot, String(pid)), 'r').catch(() => undefined);
+  const directory = await open(join(procRoot, String(pid)), 'r').catch(ifGone);
   if (directory === undefined) return undefined;
   try {
     const pinned = `/proc/self/fd/${directory.fd}`;
     const stat = await readFile(join(pinned, 'stat'), 'utf8');
     const parsed = parseProcStat(stat);
     const start = procStatStartTicks(stat);
-    const scope = unifiedCgroupPath(await readFile(join(pinned, 'cgroup'), 'utf8'));
-    if (start === undefined || parsed === undefined || scope === undefined || ['Z', 'X'].includes(parsed.state))
-      return undefined;
+    if (start === undefined || parsed === undefined) throw new Error(`could not read process ${String(pid)}`);
+    if (['Z', 'X'].includes(parsed.state)) return undefined;
+    const scope = unifiedCgroupPath(await readFile(join(pinned, 'cgroup'), 'utf8')) ?? '';
     // A process that left during the read is not an enumerated member either.
     if (procStatStartTicks(await readFile(join(pinned, 'stat'), 'utf8')) !== start) return undefined;
     return { pid, start, ppid: parsed.ppid, scope };
-  } catch {
-    return undefined;
+  } catch (error) {
+    return ifGone(error);
   } finally {
     await directory.close();
   }
@@ -130,13 +140,21 @@ export function paneProcessHost(
     return ownedScopePath(unit, read.stdout, ferret);
   };
   return {
-    startOf: async pid => await incarnation.startOf(pid),
+    startOf: async pid => {
+      const start = await incarnation.startOf(pid);
+      // Without a procfs the start comes from `ps`, which can fail while the process runs: that is no proof that it is gone.
+      if (start === undefined && platform !== 'linux' && (await processMayExist(pid)))
+        throw new Error(`could not read process ${String(pid)}`);
+      return start;
+    },
     tree: async root => await tree.tree(root),
     signal: signalProcess,
     protectedPids: async () => await protectedPidsOf(),
     ...(platform === 'linux'
       ? {
           processOf: async (pid: number) => await processSnapshotOf(pid, procRoot),
+          commandOf: async (pid: number) =>
+            (await readFile(join(procRoot, String(pid), 'cmdline'), 'utf8').catch(ifGone))?.replaceAll('\0', ' '),
           ownedProcess: async (pid: number, ferret: string) => {
             const row = await processSnapshotOf(pid, procRoot);
             if (row === undefined) return undefined;
