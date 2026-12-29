@@ -74,7 +74,8 @@ export function askFromUrl(url: string): string | undefined {
  *   that did not list it, for a tap made while the app runs, or {@link TAP_WAIT}'s deadline), which is what lets the queue order take over.
  * - Otherwise the card on screen stays (so a Send in flight is never swapped out) while it is still listed, or while it
  *   has settled and is saying what happened.
- * - Otherwise the first of {@link orderCards} the owner has not put off, and that this device may answer.
+ * - Otherwise the first of {@link orderCards} the owner has not put off, that this device may answer, and that opens here: a change the person made on
+ *   ANOTHER device (`elsewhere`) opens no window on this one, so it must not stand in front of what does.
  */
 export function chooseCard(input: {
   readonly cards: readonly RequestCard[];
@@ -82,12 +83,15 @@ export function chooseCard(input: {
   readonly settled: boolean;
   readonly dismissed: ReadonlySet<string>;
   readonly pinnedAsk: string | undefined;
+  readonly elsewhere?: ReadonlySet<string>;
 }): string | undefined {
-  const { cards, currentKey, settled, dismissed, pinnedAsk } = input;
+  const { cards, currentKey, settled, dismissed, pinnedAsk, elsewhere } = input;
   const pinned = pinnedAsk === undefined ? undefined : orderCards(cards).find(card => isNamed(card, pinnedAsk));
   if (pinned !== undefined) return pinned.key;
   const keeps = currentKey !== undefined && (settled || cards.some(card => card.key === currentKey));
   if (pinnedAsk !== undefined) return keeps ? currentKey : undefined;
   if (keeps) return currentKey;
-  return orderCards(cards).find(card => card.notHere !== true && !dismissed.has(card.key))?.key;
+  return orderCards(cards).find(
+    card => card.notHere !== true && !dismissed.has(card.key) && elsewhere?.has(card.key) !== true,
+  )?.key;
 }

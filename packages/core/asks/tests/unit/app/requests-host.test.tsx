@@ -29,6 +29,7 @@ import {
   must,
   ShellContext,
 } from '@ferretry/app/testing';
+import { useState } from 'react';
 import { forgetPageQuiet, PAGE_QUIET_MS } from '../../../app/features/requests/page-tap-guard.ts';
 import { forgetKeysAndPresses, POPUP } from '../../../app/features/requests/popup-guards.ts';
 import { RequestsHost } from '../../../app/features/requests/requests-host.tsx';
@@ -334,37 +335,112 @@ describe('the Requests modal', () => {
     }
   });
 
-  it('says how long a code behind the open card has left, opens it on a press, and goes back to the older one after it', async () => {
-    // By the clock the test moves, which is where the time left is read.
-    const runsOutAt = new Date(Date.now() + 150_000).toISOString();
-    const world = rig([
-      card('a', { raisedAt: ago(30_000) }),
-      code('b', { runsOutAt, title: '^A2 · Tal needs a code' }),
-    ]);
-    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+  describe('the line of a code that waits behind the open card', () => {
     const line = () => document.body.querySelector('[data-requests-runs-out]');
-    POPUP.liveAfterMs = 500;
-    try {
-      await settle();
-      await openBar();
-      expect(shown()).toBe('a');
-      expect(line()?.querySelector('p')?.textContent).toBe('Also waiting: Tal needs a code, 2 min left');
-      // Above the answers, and dead for its first moment: it may come while a finger is on its way to one of them.
-      expect(line()?.nextElementSibling?.hasAttribute('data-requests-answers')).toBe(true);
-      await click(line()?.querySelector('button') ?? null);
-      expect(shown()).toBe('a');
-      await interact(() => clock.advance(500));
-      await click(line()?.querySelector('button') ?? null);
-      await settle();
-      expect([shown(), line()]).toEqual(['b', null]);
-      await interact(() => clock.advance(500));
-      await click(document.body.querySelector('[data-fake-done]'));
-      await click(document.body.querySelector('[data-requests-next]'));
-      await settle();
-      expect(shown()).toBe('a');
-    } finally {
-      await mounted.unmount();
-    }
+    const openIt = () => document.body.querySelector('[data-requests-open-now]');
+    const waits = async (oldest: Partial<RequestCard>, run: (world: ReturnType<typeof rig>) => Promise<void>) => {
+      // By the clock the test moves, which is where the time left is read.
+      const runsOutAt = new Date(Date.now() + 150_000).toISOString();
+      const world = rig([
+        card('a', { raisedAt: ago(30_000), ...oldest }),
+        code('b', { runsOutAt, title: '^A2 · Tal needs a code' }),
+      ]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      POPUP.liveAfterMs = 500;
+      try {
+        await settle();
+        await openBar();
+        expect(shown()).toBe('a');
+        await run(world);
+      } finally {
+        await mounted.unmount();
+      }
+    };
+
+    it('says how long it has left, is dead for its first moment, opens the code on a press, and the older one comes after it', async () =>
+      waits({}, async () => {
+        expect(line()?.textContent).toBe('Also waiting: Tal needs a code, 2 min left');
+        await click(openIt());
+        expect(shown()).toBe('a');
+        await interact(() => clock.advance(500));
+        await click(openIt());
+        await settle();
+        expect([shown(), line()]).toEqual(['b', null]);
+        await interact(() => clock.advance(500));
+        await click(document.body.querySelector('[data-fake-done]'));
+        await click(document.body.querySelector('[data-requests-next]'));
+        await settle();
+        expect(shown()).toBe('a');
+      }));
+
+    it('leaves no card while its answer is on its way, and works again when that answer was refused or no answer was pressed', async () => {
+      let refused = (): void => undefined;
+      const answering: RequestCard['render'] = ({ onRefresh }) => {
+        const [isSending, setSending] = useState(false);
+        refused = () => {
+          setSending(false);
+          onRefresh();
+        };
+        return (
+          <div data-fake-card="a">
+            <button data-fake-look="" type="button">
+              look
+            </button>
+            <button data-fake-send="" disabled={isSending} onClick={() => setSending(true)} type="button">
+              send
+            </button>
+          </div>
+        );
+      };
+      const Drawn = (props: Parameters<RequestCard['render']>[0]) => <>{answering(props)}</>;
+      await waits({ render: props => <Drawn {...props} /> }, async () => {
+        const dead = () => (openIt() as HTMLButtonElement).disabled;
+        await interact(() => clock.advance(1_000));
+        await click(document.body.querySelector('[data-fake-send]'));
+        await click(openIt());
+        await settle();
+        expect([shown(), dead()], 'just pressed').toEqual(['a', true]);
+        await interact(() => clock.advance(10_000));
+        expect([shown(), dead()], 'still on its way').toEqual(['a', true]);
+        await interact(() => refused());
+        await interact(() => clock.advance(1_000));
+        expect(dead(), 'refused').toBe(false);
+        await click(document.body.querySelector('[data-fake-look]'));
+        await interact(() => clock.advance(4_000));
+        expect(dead(), 'a press that sent nothing').toBe(false);
+        await click(openIt());
+        await settle();
+        expect(shown()).toBe('b');
+      });
+    });
+
+    it('clears typed words only on a second press, after it said so', async () =>
+      waits(
+        {
+          render: () => (
+            <div data-fake-card="a">
+              <input aria-label="tick" defaultChecked={true} type="checkbox" />
+              <input aria-label="words" defaultValue="roses" />
+            </div>
+          ),
+        },
+        async () => {
+          await interact(() => clock.advance(500));
+          await click(openIt());
+          await settle();
+          expect([shown(), line()?.textContent, openIt()?.textContent]).toEqual([
+            'a',
+            'Clears what you typed.',
+            'Open anyway',
+          ]);
+          await click(openIt());
+          expect(shown(), 'a second tap of the same finger clears nothing').toBe('a');
+          await interact(() => clock.advance(500));
+          await click(openIt());
+          await settle();
+          expect(shown()).toBe('b');
+        },
+      ));
   });
 
   it('closes a done card that asked for it by itself, after it said what happened', async () => {
@@ -2694,6 +2770,54 @@ describe('the window that comes by itself', () => {
       await interact(() => world.raise(card('d')));
       await settle();
       expect(shown()).toBe('d');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('lets a new request open by itself past an older change the person made on another device, at load and later', async () => {
+    POPUP.pauseMs = 0;
+    const away = card('a', { own: true, raisedAt: ago(60_000) });
+    const atLoad = await mount(<Machine daemon="m" kind={rig([away, card('b')]).kind} />);
+    try {
+      await settle();
+      expect(shown()).toBe('b');
+    } finally {
+      await atLoad.unmount();
+    }
+    const world = rig([away]);
+    const later = await mount(<Machine daemon="n" kind={world.kind} />);
+    try {
+      await settle();
+      expect(shown()).toBeNull();
+      // A press here, long after, does not make that change one of this device.
+      await interact(() => window.dispatchEvent(new Event('pointerdown')));
+      await interact(() => world.raise(card('b')));
+      await settle();
+      expect(shown()).toBe('b');
+      // Named by a press on a row, it opens like any other.
+      await interact(() => openRequest({ daemon: 'n', ask: 'A1' }));
+      await settle();
+      expect(shown()).toBe('a');
+    } finally {
+      await later.unmount();
+    }
+  });
+
+  it('puts a change made here behind an older request that waits: the older one opens first', async () => {
+    POPUP.pauseMs = 0;
+    const world = rig([]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      await interact(() => window.dispatchEvent(new Event('pointerdown')));
+      await interact(() => {
+        world.raise(card('b', { raisedAt: ago(60_000) }));
+        world.raise(card('a', { own: true }));
+      });
+      await settle();
+      expect(shown()).toBe('b');
+      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('1 of 2');
     } finally {
       await mounted.unmount();
     }
