@@ -28,6 +28,8 @@ const writesElsewhere = (box: Element | null): boolean => {
 export function useItemComes(options: {
   /** What needs the person, from the machine's own list; `undefined` while that is not known. */
   readonly needs: readonly AskRow[] | undefined;
+  /** The newest moment in a list that is not read to its end: an item from before it was there already, on a page that was not read. */
+  readonly cutAt: string | undefined;
   /** It is back because its answer was taken back or refused. */
   readonly isBack: (row: AskRow) => boolean;
   readonly bare: () => boolean;
@@ -41,6 +43,7 @@ export function useItemComes(options: {
   const latest = useRef(options);
   latest.current = options;
   const known = useRef<ReadonlySet<string> | undefined>(undefined);
+  const unreadTo = useRef<string | undefined>(undefined);
   const waiting = useRef(new Set<string>());
   const since = useRef(0);
   const touched = useRef(performance.now());
@@ -96,14 +99,16 @@ export function useItemComes(options: {
   const ids = options.needs?.map(row => row.id).join(' ');
   // biome-ignore lint/correctness/useExhaustiveDependencies: asked when what needs the person changes, and by nothing else
   useEffect(() => {
-    const { needs, isBack, off } = latest.current;
+    const { needs, cutAt, isBack, off } = latest.current;
     if (needs === undefined || off) return;
     const before = known.current;
+    const old = unreadTo.current;
     known.current = new Set(needs.map(row => row.id));
+    unreadTo.current = cutAt;
     if (before === undefined) return;
-    const came = needs.filter(row => !before.has(row.id) && !isBack(row));
+    const came = needs.filter(row => !before.has(row.id) && !isBack(row) && (old === undefined || row.at > old));
     if (came.length > 0) since.current = performance.now();
     for (const row of came) waiting.current.add(row.id);
     decide();
-  }, [ids, options.off]);
+  }, [ids, options.off, options.cutAt]);
 }

@@ -174,6 +174,7 @@ import type { FormReply } from '../../lib/form-values.ts';
 import { wordsOf as sectionWords } from './item/item-sections.tsx';
 import { bringForward, setAside, useWordsBack } from '../../hooks/use-words-back.ts';
 import { useFresh } from '../../hooks/use-fresh.ts';
+import { openedByItself } from '../../lib/first-item.ts';
 import { useOlderForm } from '../../hooks/use-older-form.ts';
 import { useSeenPage } from '../../hooks/use-seen-notices.ts';
 
@@ -304,7 +305,8 @@ export function AskPage({
   }, [runtime]);
   /** The words typed where no composer can take them (see the header). */
   // On the device too (a reload keeps what he typed): it is emptied below when the machine has taken the answer.
-  const [fresh] = useFresh(() => deck === undefined && ledHere());
+  // An item that opened by itself comes under a thumb that was on its way to something else.
+  const [fresh] = useFresh(() => deck === undefined && (ledHere() || openedByItself(id)));
   const wordsKey = answerWordsKey(runtime.connection.daemonId, id);
   /** The place "3 questions below" jumps to: the answers, under the last top card. */
   const answersId = useId();

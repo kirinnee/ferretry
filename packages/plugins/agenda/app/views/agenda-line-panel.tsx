@@ -106,6 +106,7 @@ function AgendaLine({
   const links = useAgendaLinks();
   const busy = useDeviceBusy();
   const settled = list.next !== undefined && !list.held && !list.failed;
+  const cut = typeof list.next === 'string';
   const bare = (): boolean =>
     window.location.pathname === links.chat(daemon, ferret) &&
     window.location.search === '' &&
@@ -128,6 +129,7 @@ function AgendaLine({
   // AND THE ONE THAT COMES WHILE THE PERSON SITS HERE (`hooks/use-item-comes.ts`): once, and only when nobody types, reads above or has something open.
   useItemComes({
     needs: settled ? (groups.find(group => group.id === 'needs-you')?.rows ?? []) : undefined,
+    cutAt: cut ? list.rows.reduce((newest, row) => (row.at > newest ? row.at : newest), '') : undefined,
     isBack: row => runtime.answers.wasUndone(daemon, row.id) || runtime.answers.refusalOf(daemon, row.id) !== undefined,
     bare,
     busy,
@@ -141,7 +143,6 @@ function AgendaLine({
     off: inItem,
     open: openItem,
   });
-  const cut = typeof list.next === 'string';
   const count = chipCount(groups, cut);
   const lead = count.shown[0];
   // The big number: only what needs the owner (one source, the "Needs you" group); nothing waits, no badge.
