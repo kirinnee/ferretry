@@ -1,6 +1,7 @@
 import type { Instant } from '@ferretry/std';
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
 import { foldQueue, parseSessionId, type QueueEvent, type SessionQueueStore } from '../../../contract/index.ts';
 import { SessionQueueService } from '../../../daemon/lib/queue/service.ts';
 import { buildSendHalf, type SendHalfDeps } from '../../../daemon/send-half.ts';
@@ -165,7 +166,7 @@ describe('--now cuts a step only downwards, and the receiver is told who cut it'
   it('should let the owner cut anybody, and say the owner did', async () => {
     const { send, stops, typed } = world();
 
-    const result = await send.submit(WORKER, { sendId: 'e', message: 'stop that', origin: AGENT, now: true });
+    const result = await send.submit(WORKER, { sendId: 'e', message: 'stop that', origin: PERSON_ORIGIN, now: true });
 
     should(stops.length).equal(1);
     should(typed.join('')).startWith(
