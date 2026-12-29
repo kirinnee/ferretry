@@ -1217,9 +1217,11 @@ export class AcpRunner implements Runner, AcpApi {
 
   /** After a prompt's end: its pending-turn marker goes, and the next held prompt (if the agent is still there) begins. */
   async #afterPrompt(live: Live, answered: Result<unknown, ChildFailure>): Promise<void> {
-    // The agent is being ended (a Stop): the turn that just ended begins nothing, and what was held was already given back.
-    if (this.#closing || live.ending) return;
+    if (this.#closing) return;
+    // The turn's pending marker goes whatever ended it: a turn a person stopped is no cut-off turn to be said at the next start.
     await this.deps.pending.clear(live.ferret);
+    // The agent is being ended (a Stop): the turn that just ended begins nothing, and what was held was already given back.
+    if (live.ending) return;
     if (!answered.ok) return;
     const next = live.queue.shift();
     live.heldIds.shift();
