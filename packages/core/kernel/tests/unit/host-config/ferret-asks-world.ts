@@ -76,6 +76,8 @@ export async function world(options: Options = {}) {
     clock: manualClock(),
     log: captureLog(),
     binary: 'fy',
+    // The daemon's own key is the same after a start (it comes from its identity): so is this one, for a world that is started again.
+    etagKey: new Uint8Array(32).fill(9),
     defs: [{ plugin: 'kernel', def: PluginsConfig }, ...(options.defs ?? [])],
   });
   const seed = options.text ?? ALL_OFF;
