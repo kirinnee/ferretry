@@ -7,6 +7,7 @@ import { createCallBoard } from './features/call/call-board.ts';
 import { callHostView } from './features/call/call-host.tsx';
 import { voiceSettingBindings } from './features/chat-settings/setting-bindings.ts';
 import { LiveVoiceSettingsStore } from './lib/voice-chat/live-settings.ts';
+import { SttSettingsStore } from './lib/stt/stt-settings.ts';
 import { browserStorage } from './lib/voice-store.tsx';
 import { createVoiceModeStore } from './lib/voice-mode/voice-mode-store.ts';
 import { voiceSurfaces } from './surfaces.tsx';
@@ -18,6 +19,9 @@ import { speedupKeyPanel } from './features/speedups/key-row.tsx';
  * over a choice made through another (Settings of one machine, the setting card in a chat of the next).
  */
 const liveVoice = new LiveVoiceSettingsStore(browserStorage());
+
+/** This device's dictation settings, one store for the page for the same reason: an engine chosen on one machine's page is chosen for all. */
+const stt = new SttSettingsStore(browserStorage());
 
 /** The page's one voice call: every machine's surfaces and call host share it, so one call is on at a time. */
 const calls = createCallBoard(createVoiceModeStore());
@@ -49,6 +53,7 @@ const voiceApp = implementApp(manifest, {
       loadSpeechAssets: async () => (await import('./speech-assets.ts')).speechAssets,
       board: calls,
       liveVoice,
+      stt,
     });
     // The WebAssembly Opus worker's built URL, read only when a browser without WebCodecs Opus needs it.
     provideOpusWorker(async () => (await import('./opus-assets.ts')).opusWorkerUrl);
@@ -84,4 +89,6 @@ export default provideToShell(voiceApp, {
   settings: () => voiceSettingBindings({ store: liveVoice, inCall: () => calls.live() !== undefined }),
   // The voice call runs here, once per machine at the frame root, so it goes on whatever page is open.
   background: { call: callHostView(calls, liveVoice) },
+  // The yes to dictating on a computer goes with its pairing.
+  forget: daemon => stt.forgetComputer(daemon),
 });
