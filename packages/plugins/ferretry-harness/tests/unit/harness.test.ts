@@ -20,10 +20,16 @@ import { ModelCatalogSourcesSchema } from '@ferretry/plugin-logins/contract';
 import { fakeLogins } from '@ferretry/plugin-logins/contract/testing';
 import type { LoginsApi, ModelListView } from '@ferretry/plugin-logins/contract';
 import { err, ok, type Result } from '@ferretry/std';
-import type { AcpApi, AcpRecord, AcpSendOutcome } from '@ferretry/plugin-acp/contract';
+import type { AcpApi, AcpRecord, AcpSendOutcome, AskMode, AutoLook } from '@ferretry/plugin-acp/contract';
 import { MASKED, SECRET, standIn } from '../support/masking-stand-in.ts';
 import daemon from '../../daemon/index.ts';
-import { PROVIDER_PLAN_FILE, SUBSCRIPTION_REFUSAL, type ProviderPlan } from '../../contract/index.ts';
+import {
+  AUTO_RULES,
+  metaOf,
+  PROVIDER_PLAN_FILE,
+  SUBSCRIPTION_REFUSAL,
+  type ProviderPlan,
+} from '../../contract/index.ts';
 
 const SESSION = 'session-b783495e-4400-4b67-8ea3-09c45e2b7e61';
 const FY = '/opt/ferretry/bin/fy';
@@ -126,7 +132,9 @@ function fakeAcp(
   const trusted: string[] = [];
   const environment: string[] = [];
   const sent: { ferret: string; text: string }[] = [];
+  const asking = new Map<string, { mode: (ferret: string) => AskMode; auto: AutoLook | undefined }>();
   const api: AcpApi = {
+    permissionsFor: (harness, mode, auto) => void asking.set(harness, { mode, auto }),
     trust: names => void trusted.push(...names),
     trustEnvironment: names => void environment.push(...names),
     async send(ferret, text) {
@@ -144,7 +152,7 @@ function fakeAcp(
     draft: ferret =>
       options.draft === undefined ? undefined : { id: `${ferret}:${options.draft.block}`, text: options.draft.text },
   };
-  return { api, trusted, environment, sent };
+  return { api, trusted, environment, sent, asking };
 }
 
 /** The REAL Logins port shape (`LoginsApi`, via its own fake): `providerPlan` answers a Result, never a bare plan. */
@@ -194,10 +202,20 @@ async function fixture(
       verify: async () => true,
     }),
     updateHost: { release: VERSION, compiled: true, checks: false } as never,
+    directories: { '/work/b': '/work/b', '/work/c': '/work/c' },
     uses: {
       logins: options.noLogins === true ? undefined : loginsPort,
       acp: options.noAcp === true ? undefined : acp.api,
-      ferrets: { get: async (ferret: string) => (ferret === 'f1' ? ({ id: 'f1' } as never) : undefined) },
+      ferrets: {
+        get: async (ferret: string) => (ferret === 'f1' ? ({ id: 'f1' } as never) : undefined),
+        list: async () => [
+          { id: 'f1', folder: '/work/a' },
+          { id: 'helper', folder: '/work/b' },
+          { id: 'stranger', folder: '/work/c' },
+          { id: 'far' },
+        ],
+        mayTouch: (caller: string, target: string) => caller === 'f1' && target === 'helper',
+      },
     },
     config: options.config === undefined ? {} : { 'harness-ferretry.yaml': options.config },
   });
@@ -216,6 +234,7 @@ async function fixture(
 
 for (const [key, mode, name, permissions] of [
   ['ferretry-free', 'free', 'Ferretry Free', 'allow-once'],
+  // Auto and "ask every time" launch alike: the runner asks for the setting of now at each question.
   ['ferretry-strict', 'strict', 'Ferretry Strict', 'ask'],
 ] as const) {
   harnessConformance(`registered ${key}`, async () => {
@@ -841,6 +860,22 @@ describe('start.decide', () => {
     const f = await fixture();
     expect(await f.probe.decide(input({ fast: true }))).toMatchObject({ allow: false, code: 'unservable_model' });
     expect((await f.probe.decide(input())).allow).toBe(true);
+    await f.host.stop();
+  });
+});
+
+describe('how the questions of a running ferret are met', () => {
+  test('the runner is told the setting of now for each of the two, and what Auto says of a call', async () => {
+    const f = await fixture({ config: { permissions: { free: 'ask' } } });
+    const free = f.acp.asking.get('ferretry-free');
+    const strict = f.acp.asking.get('ferretry-strict');
+    expect([free?.mode('f1'), strict?.mode('f1')]).toEqual(['ask', 'auto']);
+    const says = async (folders: readonly string[]) =>
+      await strict?.auto?.('f1', { _meta: metaOf({ auto: { goes: true, folders: [...folders] } }) });
+    expect(await says([])).toEqual({ goes: true });
+    // Its own helper's folder is no stranger's.
+    expect(await says(['/work/b'])).toEqual({ goes: true });
+    expect(await says(['/work/c'])).toEqual({ asks: AUTO_RULES['others-work'] });
     await f.host.stop();
   });
 });

@@ -1,3 +1,4 @@
+import type { FerretId } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import type { StartDecideInput, StartRefusalCode } from '@ferretry/core-ferrets/contract';
 import type { LoginsApi } from '@ferretry/plugin-logins/contract';
@@ -8,10 +9,12 @@ import {
   HarnessConfigSchema,
   ProviderPlanSchema,
   type AgentMode,
+  askModeOf,
 } from '../contract/index.ts';
 import { ferretryHarness, type PlanAnswer } from './harness.ts';
 import { appRoutes } from './routes.ts';
 import { ferretryStartRefusal } from './lib/start.ts';
+import { type AutoAnswerPorts, autoAnswer } from './lib/auto-answer.ts';
 import { loginModelIds } from './lib/models.ts';
 
 export default implementDaemon(manifest, {
@@ -59,6 +62,27 @@ export default implementDaemon(manifest, {
         return manifest.version;
       }
     };
+    const realFolder = async (path: string): Promise<string | undefined> => {
+      const checked = await kernel.paths.checkDirectory(path);
+      return checked.ok ? checked.value.realPath : undefined;
+    };
+    const autoPorts: AutoAnswerPorts = {
+      neighbours: async ferret => {
+        const ferrets = ctx.uses.ferrets.current();
+        if (ferrets === undefined) throw new Error('nobody can say who else is running');
+        const running = await ferrets.list({ live: true });
+        return running.flatMap(other =>
+          other.id === ferret || other.folder === undefined || ferrets.mayTouch(ferret as FerretId, other.id)
+            ? []
+            : [{ folder: other.folder }],
+        );
+      },
+      realFolder,
+      beginsRepository: async folder => {
+        const checked = await kernel.paths.checkDirectory(`${folder}/.git`);
+        return checked.ok || checked.error.present === true;
+      },
+    };
     const harness = (mode: AgentMode) =>
       ferretryHarness({
         kernel,
@@ -68,21 +92,19 @@ export default implementDaemon(manifest, {
         modelIds,
         fy,
         version,
-        permissions: () => {
-          const chosen = config().permissions;
-          return chosen === 'default' ? undefined : chosen;
-        },
+        permissions: () => askModeOf(config(), mode),
       });
     const keys: readonly string[] = Object.values(HARNESS_KEYS);
     return {
       // How each Ferretry harness's ferrets' questions are met (the owner's choice, else the mode's own default), told to the ACP runner before it
-      // listens: it asks at each question of an agent it joined again after a restart, so the setting of NOW counts; none said means ask.
+      // listens: it asks at EVERY question, so the setting of now counts for a ferret that is running; none said means ask.
       beforeListen: async () => {
         for (const mode of ['free', 'strict'] as const)
-          ctx.uses.acp.current()?.permissionsFor?.(HARNESS_KEYS[mode], () => {
-            const chosen = config().permissions;
-            return chosen === 'default' ? (mode === 'strict' ? 'ask' : 'allow-once') : chosen;
-          });
+          ctx.uses.acp.current()?.permissionsFor?.(
+            HARNESS_KEYS[mode],
+            () => askModeOf(config(), mode),
+            (ferret, toolCall) => autoAnswer(ferret, toolCall, autoPorts),
+          );
       },
       hooks: {
         'harnesses:ferretry-free': harness('free'),

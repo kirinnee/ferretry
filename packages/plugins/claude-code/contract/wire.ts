@@ -5,7 +5,7 @@
  */
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
-import { HarnessKeySchema, KnownHarnessKeySchema } from '@ferretry/core-ferrets/contract';
+import { HarnessKeySchema, KnownHarnessKeySchema, REQUEST_SHOWN_LIMIT } from '@ferretry/core-ferrets/contract';
 
 // ─── permission prompt (POST /v1/ferrets/:ferretId/permission) ───────────────────────────────────────────────────
 
@@ -33,7 +33,7 @@ export const PermissionRequestSchema = z
     harness: HarnessKeySchema,
     tool: z.string().min(1).max(120),
     action: PermissionActionSchema,
-    what: z.string().min(1).max(500).optional(),
+    what: z.string().min(1).max(REQUEST_SHOWN_LIMIT).optional(),
     detail: z.string().min(1).max(300).optional(),
     question: z.string().min(1).max(300),
     options: z.array(PermissionOptionSchema).min(2).max(9),

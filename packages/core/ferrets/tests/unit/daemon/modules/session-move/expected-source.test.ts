@@ -51,7 +51,7 @@ describe('the validated source of a Warden move', () => {
       });
       const view = sessionView('wren', { agent: 'claude-a' });
       const config = JSON.stringify({ format: 1, ...view.config });
-      const state = JSON.stringify({ format: 1, ...view.state });
+      const state = JSON.stringify({ format: 2, ...view.state });
       first.state('ferrets').plant(FerretConfigFile, config, 'wren');
       first.state('ferrets').plant(FerretStateFile, state, 'wren');
       const kernel = await first.restart();
@@ -80,7 +80,7 @@ describe('the validated source of a Warden move', () => {
     });
     const view = sessionView('wren', { agent: 'claude-c' });
     first.state('ferrets').plant(FerretConfigFile, JSON.stringify({ format: 1, ...view.config }), 'wren');
-    first.state('ferrets').plant(FerretStateFile, JSON.stringify({ format: 1, ...view.state }), 'wren');
+    first.state('ferrets').plant(FerretStateFile, JSON.stringify({ format: 2, ...view.state }), 'wren');
     const kernel = await first.restart();
     try {
       await kernel.runJob('ferrets.index-rebuild');

@@ -12,6 +12,8 @@ export interface ToolSpec {
   readonly description: string;
   readonly input: JsonSchema;
   readonly kind: ToolKind;
+  /** Its calls are asked about whatever its kind: a tool that may change something and has no kind that says so. */
+  readonly asks?: true;
 }
 
 export type ToolOutcome =

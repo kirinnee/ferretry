@@ -21,7 +21,7 @@ const build = (mode: AgentMode, offered?: boolean, placed = true) =>
     modelIds: async () => ({ ids: [] }),
     fy: async () => (placed ? FY : undefined),
     version: () => VERSION,
-    permissions: () => undefined,
+    permissions: () => 'auto',
     ...(offered === undefined ? {} : { offered }),
   });
 
@@ -49,7 +49,7 @@ describe('the offered gate', () => {
           modelIds: async () => ({ ids: [] }),
           fy: async () => (looked++, FY),
           version: () => VERSION,
-          permissions: () => undefined,
+          permissions: () => 'auto',
           offered: false,
         });
         expect(await harness.discover()).toEqual({ found: false, reason: FERRETRY_HARNESS_NOT_OFFERED });
