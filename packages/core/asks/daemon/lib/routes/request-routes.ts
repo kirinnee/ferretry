@@ -22,6 +22,7 @@ import {
   PromoteSchema,
   isOwner,
   notYourRequests,
+  MOST_ENDS_ASKED,
 } from '../../../contract/v2/index.ts';
 import type { FerretReach } from './visibility.ts';
 import { z } from 'zod';
@@ -120,6 +121,21 @@ export function requestRoutes(service: RequestsService, reads?: RequestRows, rea
       else if (reach === undefined || !(await reach.mayTouch(caller, target).catch(() => false)))
         throw new NoEffectError(404, notYourRequests(target), 'not-found');
       return jsonResponse(await service.ferretRequests(target));
+    }),
+    // How the Requests a caller names by number stand and ended, the owner's: the list, a chat and an item then say one word (`requestSaid`), also once a Request has left every list.
+    'GET /v1/requests/ends': guarded(async call => {
+      if (!isOwner(actorId(call))) throw new NoEffectError(404, 'not found', 'not-found');
+      const named = (new URL(call.request.url).searchParams.get('ids') ?? '').split(',').filter(each => each !== '');
+      if (named.length === 0 || named.length > MOST_ENDS_ASKED)
+        throw new NoEffectError(
+          400,
+          `name 1 to ${MOST_ENDS_ASKED} Request numbers in ids, separated by commas`,
+          'invalid',
+        );
+      const ids = named.map(each => AskIdSchema.safeParse(each));
+      if (ids.some(each => !each.success))
+        throw new NoEffectError(400, 'ids holds a number that is not an ask id', 'invalid');
+      return jsonResponse(await service.endsOf(ids.map(each => each.data as never)));
     }),
     'POST /v1/agendas/:id/promote': guarded(async call => {
       const body = await parseBody(call.request, PromoteSchema);

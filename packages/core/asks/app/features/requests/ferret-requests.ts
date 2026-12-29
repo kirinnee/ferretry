@@ -4,7 +4,13 @@
  * counted and left out, never half drawn. A read is QUIET (it never raises a passkey prompt).
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { type FerretRequest, FerretRequestSchema, FerretRequestsSchema } from '../../../contract/v2/index.ts';
+import {
+  type FerretRequest,
+  FerretRequestSchema,
+  FerretRequestsSchema,
+  type ShownRequest,
+  ShownRequestSchema,
+} from '../../../contract/v2/index.ts';
 
 type FerretRequestsClient = Pick<PluginClient, 'call'>;
 
@@ -34,4 +40,21 @@ export async function readFerretRequests(client: FerretRequestsClient, ferret: s
     more: FerretRequestsSchema.shape.more.safeParse(raw?.more).success && raw?.more === true,
     unreadable,
   };
+}
+
+/** How the Requests named by number stand and ended (the owner's read: `GET /v1/requests/ends`), by their numbers, also once they have left every list. */
+export async function readRequestEnds(
+  client: FerretRequestsClient,
+  ids: readonly string[],
+): Promise<readonly ShownRequest[]> {
+  if (ids.length === 0) return [];
+  const raw = (await client.call('GET /v1/requests/ends', { query: { ids: ids.join(',') }, quiet: true })) as {
+    readonly requests?: readonly unknown[];
+  };
+  const rows: ShownRequest[] = [];
+  for (const each of Array.isArray(raw?.requests) ? raw.requests : []) {
+    const parsed = ShownRequestSchema.safeParse(each);
+    if (parsed.success) rows.push(parsed.data);
+  }
+  return rows;
 }

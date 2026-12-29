@@ -94,3 +94,10 @@ export type FerretRequests = z.infer<typeof FerretRequestsSchema>;
 /** Why a ferret reads no list of another ferret's Requests: one sentence, the same for a ferret that does not exist. */
 export const notYourRequests = (ferret: string): string =>
   `${ferret} is not you or a ferret you started: you read only the Requests of yours and of those you started`;
+
+/** The most Requests one read of their ends names. */
+export const MOST_ENDS_ASKED = 20;
+
+/** The ends of the Requests asked by number (the owner's list, a chat, an item say one word): each as an item shows it. A number that is no Request is left out. */
+export const RequestEndsSchema = z.strictObject({ requests: z.array(ShownRequestSchema).max(MOST_ENDS_ASKED) });
+export type RequestEnds = z.infer<typeof RequestEndsSchema>;

@@ -14,6 +14,7 @@ import {
   EndReasonSchema,
   type FerretRequests,
   MOST_FERRET_REQUESTS,
+  type RequestEnds,
   MAX_WAITING,
   daemonMayJoin,
   type Promote,
@@ -50,8 +51,8 @@ import { planAskRow } from '../store/queries.ts';
 import { type AskDb, idNumber, idText } from '../store/rows.ts';
 import { insertAct, insertMessage, moveAsk } from '../store/statements.ts';
 import { pendingRefusal } from '../agenda-answers.ts';
-import { ferretRequestsRead } from '../hung/reads.ts';
-import { type FerretRequestDb, planFerretRequests } from '../hung/statements.ts';
+import { ferretRequestsRead, shownRead } from '../hung/reads.ts';
+import { type FerretRequestDb, planFerretRequests, planRequestEnds, type ShownDb } from '../hung/statements.ts';
 import { type TopicsService, whoOf } from '../topics/service.ts';
 import { NAME_THE_AGENDAS_TOPIC, requireNoneAllowed, topicOf } from '../topics/no-topic.ts';
 import { type ObjectDb, planObject } from '../topics/statements.ts';
@@ -481,6 +482,13 @@ export class RequestsService {
     mine.sort((a, b) => b.id - a.id);
     const read = ferretRequestsRead(mine.slice(0, MOST_FERRET_REQUESTS));
     return { requests: [...read], ...(mine.length > MOST_FERRET_REQUESTS ? { more: true as const } : {}) };
+  }
+
+  /** How the Requests `ids` stand (open, or how each ended: said, at, by) from the one `requestSaid`, whether or not they are on a list now. The owner's read; a number that is no Request is left out. */
+  async endsOf(ids: readonly AskId[]): Promise<RequestEnds> {
+    if (ids.length === 0) return { requests: [] };
+    const rows = await this.deps.store.rows<ShownDb>(planRequestEnds(ids.map(idNumber)));
+    return { requests: [...(shownRead(rows).requests ?? [])] };
   }
 
   /** The Requests waiting for the owner, soonest expiry first. */

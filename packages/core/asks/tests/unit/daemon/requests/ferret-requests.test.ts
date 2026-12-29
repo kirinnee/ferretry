@@ -4,7 +4,12 @@
  * nothing of what was asked is in a row.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { FerretRequestsSchema, notYourRequests, type RequestRaiseInput } from '../../../../contract/v2/index.ts';
+import {
+  FerretRequestsSchema,
+  notYourRequests,
+  RequestEndsSchema,
+  type RequestRaiseInput,
+} from '../../../../contract/v2/index.ts';
 import { requestRoutes } from '../../../../daemon/lib/routes/request-routes.ts';
 import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts';
 import { CHOICE, minutes, type RequestsRig, requestsRig } from './support.ts';
@@ -91,5 +96,36 @@ describe("a ferret's Requests", () => {
     const response = await read(human, 'f-none');
     expect(response.status).toBe(200);
     expect(jsonBody(response)).toEqual({ requests: [] });
+  });
+});
+
+describe('the ends of Requests by their numbers', () => {
+  const ends = (who: object, ids: string) =>
+    reached()({ method: 'GET', path: `/v1/requests/ends?ids=${ids}`, headers: who as never });
+
+  test('say open or how each ended (the same word as the one-ferret list), also when it has left every list; a number that is no Request is left out', async () => {
+    const waits = await raise('f-ends', 'Allow a read?', 'k-e-wait');
+    const yes = await raise('f-ends', 'Allow a write?', 'k-e-yes');
+    await answer(yes.id, yes.etag, 'allow');
+    const no = await raise('f-ends', 'Allow a rm?', 'k-e-no');
+    await answer(no.id, no.etag, 'deny');
+    const response = await ends(human, `${waits.id},${yes.id},${no.id},A9999999`);
+    expect(response.status).toBe(200);
+    const rows = RequestEndsSchema.parse(jsonBody(response)).requests;
+    expect(rows.map(each => [each.id, each.state, each.ended?.said])).toEqual([
+      [waits.id, 'open', undefined],
+      [yes.id, 'ended', 'yes'],
+      [no.id, 'ended', 'no'],
+    ]);
+    const list = FerretRequestsSchema.parse(jsonBody(await read(human, 'f-ends'))).requests;
+    for (const row of rows)
+      expect(list.find(each => each.id === row.id)).toMatchObject({ state: row.state, ended: row.ended });
+  });
+
+  test('are the owner’s alone, and refuse no number, too many and a thing that is no number', async () => {
+    expect((await ends(agentIn('f-ends'), 'A1')).status).toBe(404);
+    expect((await ends(human, '')).status).toBe(400);
+    expect((await ends(human, Array.from({ length: 21 }, (_, at) => `A${at + 1}`).join(','))).status).toBe(400);
+    expect((await ends(human, 'nope')).status).toBe(400);
   });
 });
