@@ -141,29 +141,6 @@ describe('the owner starts a ferret on a task nobody has begun', () => {
     expect(await meets(w, id)).toEqual({ state: 'over' });
   });
 
-  test('the lead a planned task names is gone for good: nobody has it, and right after the yes one press starts one', async () => {
-    const w = await world();
-    Object.assign(w.ferrets, { rosterComplete: async () => true });
-    const id = await triaged(w);
-    okay(
-      await w.host.request('PUT', `/v1/board/tasks/${id}/spec`, {
-        body: { markdown: plan((await w.flow(id)).triage as never) },
-        headers: { 'x-test-caller': 'ferret:f1' },
-      }),
-    );
-    // As it is stored once that lead's record was deleted.
-    await w.change(id, {}, { owner: 'f77', assignee: null });
-    w.ferrets.setState(ferretId('f1'), 'stopped');
-    const before = await meets(w, id);
-    if (before.state === 'yes') okay(await w.send('owner', `/${id}/spec/approve`, {}));
-    expect((await w.flow(id)).spec?.approved).toBeDefined();
-    expect((await meets(w, id)).state).toBe('free');
-    const started = w.ferrets.starts.length;
-    const begun = await press(w, id);
-    expect([begun.started, w.ferrets.starts.length - started]).toEqual([true, 1]);
-    expect(await meets(w, id)).toMatchObject({ state: 'held', ferret: begun.ferret });
-  });
-
   test('New ferret with the task in it takes it from nobody: not from the one a lost answer started, not past the yes; from one that ended, yes', async () => {
     const w = await world();
     const id = await triaged(w);

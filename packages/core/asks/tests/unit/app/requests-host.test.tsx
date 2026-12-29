@@ -60,11 +60,14 @@ const card = (key: string, patch: Partial<RequestCard> = {}): RequestCard => ({
   title: `Card ${key}`,
   render: ({ onDone, onRefresh }) => (
     <div data-fake-card={key}>
-      <button data-fake-done="" onClick={onDone} type="button">
+      <button data-fake-done="" onClick={() => onDone()} type="button">
         done
       </button>
       <button data-fake-refresh="" onClick={onRefresh} type="button">
         refresh
+      </button>
+      <button data-fake-press="" type="button">
+        press
       </button>
     </div>
   ),
@@ -279,7 +282,7 @@ describe('the Requests modal', () => {
         leaveAfterMs: 3_000,
         render: ({ onDone }) => (
           <div data-fake-card="a">
-            <button data-fake-done="" onClick={onDone} type="button">
+            <button data-fake-done="" onClick={() => onDone()} type="button">
               done
             </button>
             <details data-fake-details="">
@@ -937,6 +940,151 @@ describe('the Requests modal', () => {
       }
     });
 
+    it('a card that left the list with no press of this person behind it was answered elsewhere: after a moment the next one comes', async () => {
+      const world = rig([card('a'), card('b')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+        await settle();
+        expect(shown()).toBe('a');
+        // Answered on another device: A is gone from the list, nobody here pressed anything.
+        await interact(() => world.drop('a'));
+        await settle();
+        expect(shown()).toBe('a');
+        // At once: its buttons are dead and the window says why; a moment later the next card comes.
+        expect(document.body.querySelector('[data-requests-elsewhere]')?.textContent).toContain(
+          'Answered or closed elsewhere',
+        );
+        expect(document.body.querySelector('[data-requests-card-box]')?.hasAttribute('inert')).toBe(true);
+        await interact(() => clock.advance(1_000));
+        await settle();
+        expect(shown()).toBe('a');
+        await interact(() => clock.advance(600));
+        await settle();
+        expect(shown()).toBe('b');
+        expect(document.body.querySelector('[data-requests-elsewhere]')).toBeNull();
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('keeps the card answered elsewhere while half-written words stand in it, or another dialog is open over it', async () => {
+      const typed = card('a', {
+        render: () => (
+          <div data-fake-card="a">
+            <textarea data-fake-words="" defaultValue="half a sentence" />
+          </div>
+        ),
+      });
+      const world = rig([typed, card('b')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+        await settle();
+        await interact(() => world.drop('a'));
+        await settle();
+        await interact(() => clock.advance(10_000));
+        await settle();
+        expect(shown()).toBe('a');
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('a Details toggle or a finger that scrolled is no answer on its way: a card dropped after them still gives way; a ticked box holds no words', async () => {
+      const toggled = card('a', {
+        render: () => (
+          <div data-fake-card="a">
+            <button aria-expanded="false" data-fake-details="" type="button">
+              details
+            </button>
+            <input defaultChecked data-fake-tick="" type="checkbox" />
+            <details>
+              <summary data-fake-summary="">more</summary>
+              <p>the rest</p>
+            </details>
+          </div>
+        ),
+      });
+      const world = rig([toggled, card('b')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+        await settle();
+        await click(document.body.querySelector('[data-fake-details]'));
+        // The real Details of a question is a summary, not a button.
+        await click(document.body.querySelector('[data-fake-summary]'));
+        await interact(() => clock.advance(3_000));
+        await interact(() => world.drop('a'));
+        await settle();
+        await interact(() => clock.advance(2_000));
+        await settle();
+        expect(shown()).toBe('b');
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('a card an answer was pressed on stays as last read however long its answer takes, and never says it was answered elsewhere', async () => {
+      const world = rig([card('a'), card('b')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+        await settle();
+        await click(document.body.querySelector('[data-fake-press]'));
+        await interact(() => clock.advance(15_000));
+        await interact(() => world.drop('a'));
+        await settle();
+        expect(document.body.querySelector('[data-requests-elsewhere]')).toBeNull();
+        await interact(() => clock.advance(20_000));
+        await settle();
+        expect(shown()).toBe('a');
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('a press that came back as refused lets the card go: answered elsewhere after it, the card gives way', async () => {
+      const world = rig([card('a'), card('b')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+        await settle();
+        await click(document.body.querySelector('[data-fake-press]'));
+        // The press did not go through: the card asks the window to read again.
+        await click(document.body.querySelector('[data-fake-refresh]'));
+        await interact(() => world.drop('a'));
+        await settle();
+        await interact(() => clock.advance(2_000));
+        await settle();
+        expect(shown()).toBe('b');
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('closes the window when the card was answered elsewhere and none else waits', async () => {
+      const world = rig([card('a')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+        await settle();
+        await interact(() => world.drop('a'));
+        await settle();
+        await interact(() => clock.advance(6_000));
+        await settle();
+        expect(dialogs()).toBe(0);
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
     it('opens nothing by itself for a request raised after the list dropped the only open card, before its answer', async () => {
       const world = rig([card('a')]);
       const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
@@ -944,6 +1092,8 @@ describe('the Requests modal', () => {
         await settle();
         await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
         await settle();
+        // The person pressed an answer here: it is on its way from here.
+        await click(document.body.querySelector('[data-fake-press]'));
         await interact(() => world.drop('a'));
         await settle();
         await interact(() => world.raise(card('b')));
@@ -963,6 +1113,8 @@ describe('the Requests modal', () => {
         await settle();
         await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
         await settle();
+        // The person pressed an answer here: it is on its way from here.
+        await click(document.body.querySelector('[data-fake-press]'));
         await interact(() => world.drop('a'));
         await settle();
         await interact(() => clock.advance(8_000));

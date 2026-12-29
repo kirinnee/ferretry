@@ -627,38 +627,18 @@ test('U0c a revive asks for the fast mode the session is ON now (the chip’s an
   expect(f.harness.launched.at(-1)?.options?.fast).toBe(true);
 });
 
-test('a revive asks for the newest effort, tells the session what it gave, and gives none where nobody picked one', async () => {
-  const f = fixture();
-  let newest: string | undefined;
-  const given: string[] = [];
-  const started = await f.service.start({ folder: '/work', by: 'owner', options: { effort: 'high' } }, PERSON_ORIGIN);
-  expect(started.ok).toBe(true);
-  const id = started.ok ? started.value : f.id;
-  expect(f.harness.launched.at(-1)?.effort).toBe('high');
-  f.ports.session = {
-    prepare: async () => undefined,
-    carry: async () => undefined,
-    launchEffort: async () => newest,
-    effortGiven: async (_ferret: unknown, effort: string) => void given.push(effort),
-  } as never;
-  const again = async () => {
+test('a revive asks for the effort that was picked, and for none where nobody picked one', async () => {
+  const efforts = async (options: { readonly effort?: string }) => {
+    const f = fixture();
+    const started = await f.service.start({ folder: '/work', by: 'owner', options }, PERSON_ORIGIN);
+    expect(started.ok).toBe(true);
+    const id = started.ok ? started.value : f.id;
     await f.service.stop(id, 'now');
     await f.service.resume(id, undefined, { origin: PERSON_ORIGIN });
-    return f.harness.launched.at(-1);
+    return f.harness.launched.map(spec => spec.effort);
   };
-
-  newest = 'low'; // changed on the running ferret after the start
-  const low = await again();
-  expect(low?.effort).toBe('low');
-  expect(low?.options?.effort).toBe('low');
-  newest = undefined; // nothing newer on record: the start's own pick stands
-  expect((await again())?.effort).toBe('high');
-  expect(given).toEqual(['low', 'high']);
-
-  const plain = fixture();
-  const other = await plain.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
-  expect(other.ok).toBe(true);
-  expect(plain.harness.launched.at(-1)?.effort).toBeUndefined();
+  expect(await efforts({ effort: 'high' })).toEqual(['high', 'high']);
+  expect(await efforts({})).toEqual([undefined, undefined]);
 });
 
 /** What each `start.decide` was asked, and a decision that refuses fast mode the way Codex's does for an unverified model. */

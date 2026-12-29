@@ -800,35 +800,6 @@ describe('c58-16 the ferret’s own compact-at is one field of its session confi
     expect(await read()).toBe(false);
   });
 
-  test('launchEffort: the picked level, until the harness reports a newer one than the launch gave it; nothing when nobody picked', async () => {
-    const { subject, storage } = await documented();
-    const id = ferretId(FERRET);
-    const read = async () => await subject.port.launchEffort?.(id);
-    const reports = async (observedModelAt: string) =>
-      await storage.writeState(FERRET, sessionState(FERRET, { observedReasoningEffort: 'low', observedModelAt }));
-    await reports('2999-01-01T00:00:00.000Z');
-    expect(await read()).toBeUndefined();
-
-    // Picked, but no launch gave it yet (a ferret from before the level was put on the command line).
-    await storage.writeConfig(FERRET, sessionConfig(FERRET, { launchReasoningEffort: 'high' }));
-    expect(await read()).toBe('high');
-
-    await subject.port.effortGiven?.(id, 'high', '2027-01-01T00:00:00.000Z' as never);
-    expect(await configOf(storage)).toMatchObject({
-      launchReasoningEffort: 'high',
-      launchEffortAt: '2027-01-01T00:00:00.000Z',
-    });
-    expect(await read()).toBe('low');
-    await reports('2000-01-01T00:00:00.000Z');
-    expect(await read()).toBe('high');
-  });
-
-  test('launchEffort answers nothing for documents that cannot be read', async () => {
-    const kernel = await wired();
-    const { subject } = await files(kernel.roots);
-    expect(await subject.port.launchEffort?.(ferretId(FERRET))).toBeUndefined();
-  });
-
   test('a ferret with no session document is refused and none is made from nothing', async () => {
     const kernel = await wired();
     const { subject, storage } = await files(kernel.roots);

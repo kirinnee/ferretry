@@ -43,10 +43,6 @@ export function launchOptions(
   };
 }
 
-/** The recorded start options with the newest effort in place of the start's own (`relaunchEffort`); as they are when none is newer. */
-export const withEffort = (recorded: FerretDetails['options'], effort: string | undefined): FerretDetails['options'] =>
-  effort === undefined || effort === recorded?.effort ? recorded : { ...recorded, effort };
-
 /** The fast mode a launch asks for: the one a resume decided and verified, else the session's own (`live`), else none. */
 export const launchFastOf = (decided: DecidedFast | undefined, live: boolean | undefined): DecidedFast | undefined =>
   decided ?? (live === undefined ? undefined : { value: live });

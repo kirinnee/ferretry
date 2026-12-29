@@ -96,6 +96,26 @@ async function processSnapshotOf(pid: number, procRoot = '/proc'): Promise<Proce
   }
 }
 
+/** How much of a command is read. A command line can be megabytes long; what tells whose a program is stands among its first words. */
+const COMMAND_BYTES = 64 * 1024;
+
+/** The first {@link COMMAND_BYTES} of a process's command, its words apart by a space. */
+async function commandHeadOf(pid: number, procRoot: string): Promise<string> {
+  const file = await open(join(procRoot, String(pid), 'cmdline'), 'r');
+  try {
+    const bytes = Buffer.alloc(COMMAND_BYTES);
+    let filled = 0;
+    while (filled < bytes.length) {
+      const { bytesRead } = await file.read(bytes, filled, bytes.length - filled, filled);
+      if (bytesRead === 0) break;
+      filled += bytesRead;
+    }
+    return bytes.toString('utf8', 0, filled).replaceAll('\0', ' ');
+  } finally {
+    await file.close();
+  }
+}
+
 /** Enumerate identities, not bare PIDs, from an already resolved OWN scope. Every membership must match exactly. */
 export async function scopeMembersOf(
   scope: string,
@@ -153,8 +173,7 @@ export function paneProcessHost(
     ...(platform === 'linux'
       ? {
           processOf: async (pid: number) => await processSnapshotOf(pid, procRoot),
-          commandOf: async (pid: number) =>
-            (await readFile(join(procRoot, String(pid), 'cmdline'), 'utf8').catch(ifGone))?.replaceAll('\0', ' '),
+          commandOf: async (pid: number) => await commandHeadOf(pid, procRoot).catch(ifGone),
           ownedProcess: async (pid: number, ferret: string) => {
             const row = await processSnapshotOf(pid, procRoot);
             if (row === undefined) return undefined;

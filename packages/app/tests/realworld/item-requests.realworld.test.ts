@@ -288,7 +288,15 @@ test('a long command under long words, on a phone: the bottom leads to the card 
   const later = phone.locator('[data-requests-later]');
   if (await later.isVisible()) await later.click();
   const look = phone.locator('[data-dock-request] [data-request-look]');
-  await look.waitFor({ timeout: 30_000 });
+  await look.waitFor({ timeout: 30_000 }).catch(async () => {
+    const seen = await phone.evaluate(() => ({
+      dock: document.querySelector('[data-dock-request]')?.textContent ?? 'no row at the bottom',
+      card: document.querySelector('[data-item-request]')?.outerHTML.slice(0, 600) ?? 'no request on the item',
+      window: document.querySelector('[data-requests-modal]') !== null,
+    }));
+    await shot(phone, '6-not-as-meant');
+    throw new Error(`the bottom does not lead to the request: ${JSON.stringify(seen)}`);
+  });
   expect(await phone.locator('[data-dock-request] [data-right-question-answer]').count()).toBe(0);
   await shot(phone, '6-long-unseen');
   await look.click();

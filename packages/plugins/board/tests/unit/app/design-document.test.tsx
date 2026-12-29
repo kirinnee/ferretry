@@ -116,6 +116,7 @@ const world = (now: World['now'], texts: readonly string[]): World => {
     store: new DaemonBoardStore(
       fakePort({
         card: async () => ({ card }),
+        startState: async () => ({ state: 'yes', starts: 'Garden Claude' }),
         designOf: async (_daemon, _id, version) => {
           if (version !== undefined) return own.versions.get(version) ?? null;
           if (own.now instanceof Error) throw own.now;
@@ -575,6 +576,8 @@ describe('a task’s design', () => {
     const root = await show(w, { approve: 'host', onActions });
     expect(places).toHaveLength(1);
     expect(places[0]?.childNodes).toHaveLength(0);
+    // What the yes does stands over the host's buttons.
+    expect(places[0]?.previousElementSibling?.textContent).toBe('Your yes starts a ferret, with Garden Claude.');
     // Under the count and the next page, in the part that stays in sight at every width.
     expect(places[0]?.closest('.fy-work-doc__yes')?.textContent).toContain('You have read 0 of 2 pages.');
     expect(find('.fy-work-doc').dataset.foot).toBe('always');
