@@ -17,7 +17,14 @@ export interface CaptureScan {
 }
 /** The elements that show another document. */
 const FRAMES = new Set(['IFRAME', 'FRAME', 'FENCEDFRAME', 'OBJECT', 'EMBED']);
+/** An element that may show a document, by either of the names Chrome gives it. */
+interface FrameElement {
+  readonly session: CDPSession;
+  readonly node: { readonly nodeId: number } | { readonly backendNodeId: number };
+}
 const HINTS = new Set(['current-password', 'new-password', 'one-time-code']);
+const SENSITIVE =
+  '[type="password" i], [autocomplete~="current-password" i], [autocomplete~="new-password" i], [autocomplete~="one-time-code" i]';
 const MAX_NODES = 200_000;
 const MAX_RECTS = 2048;
 
@@ -75,28 +82,62 @@ export class CaptureFields {
     return this.nodes.size > 0;
   }
 
-  /** Chromium's selector search includes closed shadow roots without serializing the entire DOM/layout. */
+  /** Whether a page that is not known to hold a sensitive field has one. A frame that can not be asked refuses the answer. */
   async sensitiveNode(): Promise<boolean> {
     if (this.hasKnownNodes()) return true;
-    for (const session of await this.frameSessions()) {
+    const sessions = await this.frameSessions();
+    for (const session of sessions) {
       if (!this.searchable.has(session)) {
         await session.send('DOM.enable');
         this.searchable.add(session);
       }
-      const search = await session.send('DOM.performSearch', {
-        query:
-          '[type="password" i], [autocomplete~="current-password" i], [autocomplete~="new-password" i], [autocomplete~="one-time-code" i]',
-        includeUserAgentShadowDOM: true,
-      });
-      try {
-        if (!Number.isInteger(search.resultCount) || search.resultCount < 0)
-          throw new Error('sensitive node search incomplete');
-        if (search.resultCount > 0) return true;
-      } finally {
-        await session.send('DOM.discardSearchResults', { searchId: search.searchId });
-      }
+      if (await this.search(session, SENSITIVE, async found => found.count > 0)) return true;
     }
+    const elements = (
+      await Promise.all(
+        sessions.map(
+          async session =>
+            await this.search(session, [...FRAMES].join(', '), async ({ searchId, count }) => {
+              if (count === 0) return [];
+              const found = { searchId, fromIndex: 0, toIndex: count };
+              const { nodeIds } = await session.send('DOM.getSearchResults', found);
+              return nodeIds.map(nodeId => ({ session, node: { nodeId } }));
+            }),
+        ),
+      )
+    ).flat();
+    if (elements.length > 0) await this.allRead(await this.frames.reached(sessions), elements);
     return false;
+  }
+
+  /** Chromium's selector search includes closed shadow roots without serializing the entire DOM/layout. */
+  private async search<T>(
+    session: CDPSession,
+    query: string,
+    use: (found: { readonly searchId: string; readonly count: number }) => Promise<T>,
+  ): Promise<T> {
+    const search = await session.send('DOM.performSearch', { query, includeUserAgentShadowDOM: true });
+    try {
+      if (!Number.isInteger(search.resultCount) || search.resultCount < 0)
+        throw new Error('sensitive node search incomplete');
+      return await use({ searchId: search.searchId, count: search.resultCount });
+    } finally {
+      await session.send('DOM.discardSearchResults', { searchId: search.searchId });
+    }
+  }
+
+  /** Every element that shows a document shows one of these frames, or what the page shows is not known. */
+  private async allRead(read: ReadonlySet<string>, elements: readonly FrameElement[]): Promise<void> {
+    await Promise.all(
+      elements.map(async ({ session, node }) => {
+        const { frameId } = (
+          await session.send('DOM.describeNode', node).catch(() => {
+            throw new Error(FRAME_UNREAD);
+          })
+        ).node;
+        if (frameId !== undefined && !read.has(frameId)) throw new Error(FRAME_UNREAD);
+      }),
+    );
   }
 
   scan(): Promise<CaptureScan> {
@@ -123,7 +164,7 @@ export class CaptureFields {
     const laidFrames: number[] = [];
     /** The documents read, by their frames, and the elements whose document is not in the same answer. */
     const read = new Set<string>();
-    const unread: { readonly session: CDPSession; readonly node: number }[] = [];
+    const unread: FrameElement[] = [];
     const childTexts: string[] = [];
     let filled = false;
     let childSensitive = false;
@@ -158,7 +199,7 @@ export class CaptureFields {
           const key = `${frameId}:${nodeId}`;
           const own = session === main && document === snapshot.documents[0];
           if (FRAMES.has(word(nodes.nodeName?.[at]).toUpperCase())) {
-            if (!shown.has(at)) unread.push({ session, node: nodeId });
+            if (!shown.has(at)) unread.push({ session, node: { backendNodeId: nodeId } });
             if (own) frameNodes.push(nodeId);
             if (own && layout.has(at)) laidFrames.push(nodeId);
           }
@@ -211,12 +252,7 @@ export class CaptureFields {
         }
       }
     }
-    await Promise.all(
-      unread.map(async ({ session, node }) => {
-        const { frameId } = (await session.send('DOM.describeNode', { backendNodeId: node })).node;
-        if (frameId !== undefined && !read.has(frameId)) throw new Error(FRAME_UNREAD);
-      }),
-    );
+    await this.allRead(read, unread);
     const childRects: CaptureRect[] = [];
     if (main !== undefined && (childSensitive || childTexts.length > 0))
       for (const node of laidFrames) childRects.push(await boxOf(main, node));

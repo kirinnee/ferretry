@@ -156,12 +156,15 @@ export class PageFrames {
     return await this.branch.tree.all();
   }
 
+  /** The number of every frame these sessions reach. */
+  async reached(sessions: readonly CDPSession[]): Promise<ReadonlySet<string>> {
+    const trees = await Promise.all(sessions.map(async session => (await session.send('Page.getFrameTree')).frameTree));
+    return new Set(trees.flatMap(framesIn));
+  }
+
   /** Whether the list Playwright reads a page by names the very frames the page has: only then does such a read miss none. */
   async isListWhole(): Promise<boolean> {
-    const trees = await Promise.all(
-      (await this.sessions()).map(async session => (await session.send('Page.getFrameTree')).frameTree),
-    );
-    const here = new Set(trees.flatMap(framesIn));
+    const here = await this.reached(await this.sessions());
     const listed = this.page.frames().map(playwrightFrameIdOf);
     return listed.length === here.size && listed.every(frame => frame !== undefined && here.has(frame));
   }
