@@ -115,10 +115,11 @@ export type LimitsConfig = LimitsFile;
 // ── The numbers ──────────────────────────────────────────────────────────────────────────────────
 
 /**
- * The CPU weights this product assigns. The voice slice's is what it will be given when it starts; the
+ * The CPU weights this product assigns. The voice slice's is its share against the ferrets, inside the
+ * fleet: far above a ferret's 200, so voice gets what it asks for up to its processor cap and a busy fleet cannot make it stutter. The
  * daemon's own is NOT a constant here — its unit sets it, so the view reads it back from the kernel.
  */
-export const VOICE_CPU_WEIGHT = 200;
+export const VOICE_CPU_WEIGHT = 2_000;
 const DEFAULT_FLEET_CPU_WEIGHT = 50;
 const DEFAULT_FERRET_CPU_WEIGHT = 100;
 const DEFAULT_INTERACTIVE_CPU_WEIGHT = 200;
@@ -166,14 +167,21 @@ export interface ResolvedLimits {
 
 /**
  * Memory held back from the fleet for the daemon and the rest of the system: a FIXED 4 GiB (owner decision
- * !A419), but never more than half the budget — a small machine still has to give its ferrets something to
+ * !A419), but never more than 60 % of the budget: a small machine still has to give its ferrets something to
  * run in. It is not a share of the budget: the daemon needs the same few gigabytes on a 16 GiB laptop and a
  * 128 GiB server.
  */
 export const FLEET_RESERVE_BYTES = 4 * GIBIBYTE;
+/** What stays free even when the fleet stands at its HARD edge; on a small machine half the budget. */
+const HARD_RESERVE_BYTES = 3 * GIBIBYTE;
 
 export function reserveBytes(ceilingBytes: number): number {
-  return Math.floor(Math.min(FLEET_RESERVE_BYTES, ceilingBytes / 2));
+  return Math.floor(Math.min(FLEET_RESERVE_BYTES, ceilingBytes * 0.6));
+}
+
+/** The fleet's hard edge: budget − 3 GiB, or half of a small budget. Always above the soft one (budget − {@link reserveBytes}). */
+function fleetHardEdge(ceilingBytes: number): number {
+  return Math.floor(Math.max(ceilingBytes - HARD_RESERVE_BYTES, ceilingBytes / 2));
 }
 
 function sizeCap(value: LimitSizeText | undefined, ceilingBytes: number, fallback: Cap): Cap {
@@ -193,7 +201,8 @@ function taskCap(value: number | 'infinity' | undefined, fallback: number): Cap 
  * What a configuration means on this machine: every absent setting replaced by its computed default.
  *
  * The defaults, with R = {@link reserveBytes}: the fleet gets `CPUWeight=50`, a soft memory limit of
- * budget − R (R is a fixed 4 GiB), a hard one of budget − R/2, swap of 10 % of the budget and 16384 tasks; each ferret gets
+ * budget − R (R is a fixed 4 GiB, 60 % of a small budget), a hard one of budget − 3 GiB (half of a small budget), swap of 10 % of the
+ * budget and 16384 tasks; each ferret gets
  * a soft limit of 25 % of the budget, a hard one of 30 %, 4096 tasks and weight 100 (200 if a person
  * started it). There is no CPU quota unless one is written.
  */
@@ -210,7 +219,7 @@ export function resolveLimits(config: LimitsConfig, host: LimitsHost): ResolvedL
     }
     return high;
   };
-  const fleetMax = sizeCap(fleetIn.memoryMax, ceiling, ceiling - Math.floor(reserve / 2));
+  const fleetMax = sizeCap(fleetIn.memoryMax, ceiling, fleetHardEdge(ceiling));
   const fleetHigh = bound(sizeCap(fleetIn.memoryHigh, ceiling, ceiling - reserve), fleetMax, 'the fleet’s');
   const ferretMax = sizeCap(ferretIn.memoryMax, ceiling, Math.floor(ceiling * 0.3));
   const ferretHigh = bound(
@@ -239,6 +248,31 @@ export function resolveLimits(config: LimitsConfig, host: LimitsHost): ResolvedL
       cpuPercent: ferretIn.cpuPercent ?? null,
     },
     warnings,
+  };
+}
+
+/** What the voice host may take, inside the fleet's own allowance (docs/ferret-limits.md § Voice). */
+export interface VoiceLimits {
+  readonly cpuWeight: number;
+  /** The hard edge: past it the kernel ends the voice host, never a ferret and never the daemon. */
+  readonly memoryMaxBytes: number;
+  /** Processors at most; never fewer than the threads hearing uses (`nativeThreads`), or the sound stutters. */
+  readonly cpus: number;
+  readonly tasksMax: number;
+}
+
+/** The most voice ever needs: hearing at its peak (1.0-1.2 GB) and speaking (0.6 GB), with room (docs/voice/host.md). */
+const VOICE_MEMORY_MOST_BYTES = 2.5 * GIBIBYTE;
+const VOICE_CPUS_MOST = 4;
+const VOICE_TASKS_MAX = 512;
+
+/** 30 % of the budget (one ferret's default share) and 2.5 GiB at most; all processors but one, four at most. */
+export function voiceLimits(host: LimitsHost & { readonly cpus: number }): VoiceLimits {
+  return {
+    cpuWeight: VOICE_CPU_WEIGHT,
+    memoryMaxBytes: Math.floor(Math.min(VOICE_MEMORY_MOST_BYTES, host.memoryCeilingBytes * 0.3)),
+    cpus: Math.max(1, Math.min(VOICE_CPUS_MOST, host.cpus - 1)),
+    tasksMax: VOICE_TASKS_MAX,
   };
 }
 
