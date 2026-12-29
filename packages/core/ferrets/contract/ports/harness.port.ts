@@ -65,6 +65,11 @@ export interface HarnessQueueOptions {
    * name the app reads the send back by. One outside the protocol's grammar (`[\w-]{1,128}`) is not used; a fresh id is.
    */
   readonly sendId?: string;
+  /**
+   * Press Enter, not the harness's send-now chord: the message goes to the harness's OWN queue and is read when its turn
+   * ends (or, for Claude Code, at its next step). For a message from one who may not cut the ferret (`send-half.ts`).
+   */
+  readonly plain?: true;
 }
 
 /** How an interrupt is asked: `refuseOverPrompt` presses nothing at a pane showing a blocking prompt (see `RunnerStop`). */

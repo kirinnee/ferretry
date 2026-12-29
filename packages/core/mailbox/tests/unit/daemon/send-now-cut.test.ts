@@ -288,10 +288,10 @@ describe('--now cuts a step only downwards, and the receiver is told who cut it'
 describe('a message to a BUSY pane goes by the chord only from one who may cut', () => {
   const BUSY = { busyRefusal: true } as const;
 
-  it('should send a helper’s message to its lead WITHOUT the chord', async () => {
+  it('should send a helper’s urgent message to its lead WITHOUT the chord', async () => {
     const { send, queued } = world(BUSY);
 
-    await send.submit(LEAD, { sendId: 'n', message: 'please look', origin: AGENT, senderSessionId: WORKER });
+    await send.submit(LEAD, { sendId: 'n', message: 'please look', origin: AGENT, now: true, senderSessionId: WORKER });
 
     should(queued.length).equal(1);
     should(queued[0]?.options?.plain).equal(true);
@@ -306,10 +306,16 @@ describe('a message to a BUSY pane goes by the chord only from one who may cut',
     should(queued[0]?.options?.plain).equal(true);
   });
 
-  it('should keep the chord for a lead’s message to its helper', async () => {
+  it('should keep the chord for a lead’s urgent message to its helper', async () => {
     const { send, queued } = world(BUSY);
 
-    await send.submit(WORKER, { sendId: 'p', message: 'next, please', origin: AGENT, senderSessionId: LEAD });
+    await send.submit(WORKER, {
+      sendId: 'p',
+      message: 'next, please',
+      origin: AGENT,
+      now: true,
+      senderSessionId: LEAD,
+    });
 
     should(queued.length).equal(1);
     should(queued[0]?.options?.plain).be.undefined();

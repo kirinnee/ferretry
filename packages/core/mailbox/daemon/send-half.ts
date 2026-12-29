@@ -716,6 +716,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     text: string,
     sendId: string,
     onQueue: () => Promise<string | undefined>,
+    plain = false,
   ): Promise<QueueOutcome | undefined> => {
     try {
       await bound.deliver(text);
@@ -726,7 +727,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
       // `undefined` types nothing: a file that could not be written leaves the busy refusal standing.
       const queued = await onQueue();
       if (queued === undefined) throw error.answer;
-      const outcome = await bound.queue(queued, sendId);
+      const outcome = await bound.queue(queued, sendId, plain);
       if (outcome === undefined) throw error.answer;
       return outcome;
     }
@@ -778,10 +779,23 @@ export function buildSendHalf(deps: SendHalfDeps) {
   };
   const NOT_CUT_WORDS =
     'your message was sent the ordinary urgent way and the step was not cut: only the owner or a lead may cut a ferret, and only one below it.';
-  const cutRefusal = async (request: TypedSend, ferret: SessionId): Promise<string | undefined> => {
-    if (request.now !== true || request.senderSessionId === undefined) return undefined;
-    return (await leadsFerret(request.senderSessionId, ferret)) ? undefined : NOT_CUT_WORDS;
+  /**
+   * Whether every ferret that sent this (one, or the parts of a joined delivery) may cut the receiver: the owner's and the daemon's own
+   * sends have no sender and may. It decides the stop key of a `--now` AND whether a message to a busy pane goes by the send-now chord,
+   * which on Claude Code ends a turn that is only talking: a message from one who may not cut goes without it.
+   */
+  const sendersMayCut = async (request: TypedSend, ferret: SessionId): Promise<boolean> => {
+    const senders =
+      request.parts !== undefined && request.parts.length > 1
+        ? request.parts.map(part => part.senderReference).filter(reference => reference !== '')
+        : request.senderSessionId === undefined
+          ? []
+          : [request.senderSessionId];
+    for (const sender of senders) if (!(await leadsFerret(sender, ferret))) return false;
+    return true;
   };
+  const cutRefusal = async (request: TypedSend, ferret: SessionId): Promise<string | undefined> =>
+    request.now !== true || (await sendersMayCut(request, ferret)) ? undefined : NOT_CUT_WORDS;
   /**
    * TODAY'S `authorizeSend` REFUSAL, for every send (plain or now): a ferret holding an unanswered structured question
    * is showing a form, not a composer, and typing prose into it selects whichever option the keys land on. Nothing is
@@ -1067,13 +1081,14 @@ export function buildSendHalf(deps: SendHalfDeps) {
     // The order is always lane, then queue (the revive above takes only the queue, inside its resume), so it cannot deadlock.
     // Ferrets offering no queue (a unit fixture) leaves the lane as the only guard, as before.
     const typed = async (): Promise<SendResult> => {
-      const notCut = await cutRefusal(request, ferret);
+      const mayCut = await sendersMayCut(request, ferret);
+      const notCut = request.now === true && !mayCut ? NOT_CUT_WORDS : undefined;
       const sent = await typeOnPane(
         ferret,
         request,
         await liveLeadTarget(request, first, async () => await readTarget(ferret)),
         resume,
-        notCut === undefined,
+        mayCut,
       );
       return notCut === undefined ? sent : { ...sent, notCut };
     };
@@ -1087,6 +1102,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     request: TypedSend,
     first: SendTarget,
     resume?: MailboxResume,
+    /** Whether the sender may cut this ferret: the stop key of a `--now`, and the send-now chord of a message to a busy pane. */
     mayCut = true,
   ): Promise<SendResult> => {
     // Opened BEFORE the record: an unknown ferret or a seam that is off types nothing and keeps nothing. No caller goes
@@ -1199,12 +1215,18 @@ export function buildSendHalf(deps: SendHalfDeps) {
       ...(sent.turn === undefined ? {} : { turn: sent.turn }),
     });
     try {
-      queued = await deliverOrQueue(bound, sent.typed, request.sendId, async () => {
-        viaQueue = true;
-        const going = await queuedText(ferret, request.sendId, text, sent);
-        if (going !== undefined) busyPath = { path: going.path, busyTyped: true };
-        return going?.typed;
-      });
+      queued = await deliverOrQueue(
+        bound,
+        sent.typed,
+        request.sendId,
+        async () => {
+          viaQueue = true;
+          const going = await queuedText(ferret, request.sendId, text, sent);
+          if (going !== undefined) busyPath = { path: going.path, busyTyped: true };
+          return going?.typed;
+        },
+        !mayCut,
+      );
       // Still in the composer after the submit and queue keys: the TUI will not send it at the turn's end by itself.
       if (queued === 'typed') throw new Unconfirmed(true);
     } catch (error) {
