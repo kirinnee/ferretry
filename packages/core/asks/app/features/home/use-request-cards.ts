@@ -74,6 +74,8 @@ export function useRequestCards(
   readonly old: boolean;
   /** How many kinds of card this answer is made of: a number worked out from it holds for the same kinds only. */
   readonly kinds: number;
+  /** Some kinds are not here because their part of the app is closed on this machine: something may wait there, and trying again cannot help. */
+  readonly closed: boolean;
 } {
   const kinds = useRequestKinds(daemon);
   const [read, setRead] = useState<RequestCardsRead>({ status: 'reading' });
@@ -155,5 +157,5 @@ export function useRequestCards(
     };
   }, [kinds, enabled]);
   const old = [...held.current.values()].some(state => state.cards !== undefined && !isOfNow(state.leftAt, since));
-  return { ...read, retry, old, kinds: held.current.size };
+  return { ...read, retry, old, kinds: held.current.size, closed: kinds.some(kind => kind.closed === true) };
 }

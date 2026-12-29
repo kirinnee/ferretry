@@ -1,0 +1,157 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { implementApp } from '@ferretry/kernel/manifest';
+import type { TransportRequest } from '../../../src/client/transport.ts';
+import { DaemonList } from '../../../src/daemons/daemon-list.ts';
+import { DeviceLayoutStore } from '../../../src/layout/device-layout.ts';
+import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
+import { App } from '../../../src/shell/app.tsx';
+import { useRequestKinds } from '../../../src/shell/request-kinds.ts';
+import { ShellRuntime } from '../../../src/shell/runtime.ts';
+import { memoryStore } from '../../../src/storage/records.ts';
+import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
+import { interact, type Mounted, mount, must } from '../../support/dom.ts';
+import { CORE, FakeTransport, inventoryOf, json, surface } from '../client/fixtures.ts';
+import { entryOf, manifestOf, settle } from './frame-fixtures.tsx';
+
+/**
+ * ONE PART OF A COMPUTER IS CLOSED, the rest works. The page the person is on is a page of a part that is open, so it is the line at the top that
+ * says it, with the press that ends it, and the lists of requests that must not say "nothing waits".
+ */
+const Kinds = () => {
+  const kinds = useRequestKinds('d1');
+  return (
+    <button
+      data-testid="read"
+      onClick={event => {
+        const button = event.currentTarget;
+        void Promise.allSettled(kinds.map(async kind => await kind.list())).then(all => {
+          button.dataset.said = all
+            .map((one, at) => (kinds[at]?.closed ? `closed, ${one.status}` : one.status))
+            .join(' ');
+        });
+      }}
+      type="button"
+    >
+      read
+    </button>
+  );
+};
+const manifest = manifestOf('notes', { ui: { screens: [{ id: 'page', path: 'page' }] } });
+const half = implementApp(manifest, { build: () => ({ screens: { page: Kinds } }) });
+const surfaces = [
+  ...CORE,
+  surface('updates', { routes: ['GET /v1/update-door', 'POST /v1/update-door'] }),
+  surface('accounts'),
+  entryOf(manifest, half),
+];
+const DOOR = { door: 1, can: 'press', way: 'nix', behind: true, running: false, last: null };
+
+let view: Mounted | undefined;
+afterEach(async () => {
+  await view?.unmount();
+  view = undefined;
+  window.history.replaceState({}, '', '/');
+});
+
+async function open(
+  contracts: Record<string, { contract?: string; on?: boolean }>,
+  builds = { app: 2, daemon: 1 },
+  door: object = DOOR,
+) {
+  window.history.replaceState({}, '', '/d/d1/page');
+  const transport = new FakeTransport((request: TransportRequest) => {
+    if (request.path === '/v1/plugins') return json(inventoryOf(surfaces, contracts));
+    if (request.path === '/v1/health') return json({ protocol: 1, version: '5.0.0', build: builds.daemon });
+    if (request.path === '/v1/update-door') return json(request.method === 'POST' ? { ...door, running: true } : door);
+    return json({ error: 'none', code: 'not_found' }, 404);
+  });
+  const storage = memoryStore();
+  const daemons = new DaemonList({ storage, now: () => 1 });
+  daemons.add({ daemon: 'd1', machine: 'laptop', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
+  const runtime = new ShellRuntime({
+    appVersion: '5.0.0',
+    appBuild: builds.app,
+    surfaces,
+    daemons,
+    connect: async () => transport,
+  });
+  view = await mount(
+    <App
+      runtime={runtime}
+      themes={new ThemePreferenceStore(storage)}
+      layouts={new DeviceLayoutStore(storage)}
+      browser={{
+        matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
+        document: { documentElement: document.documentElement },
+      }}
+      scroll={new ScrollMemory(null)}
+    />,
+  );
+  await settle();
+  return transport;
+}
+
+const bar = (): HTMLElement | null => document.querySelector<HTMLElement>('[data-behind-bar]');
+const saidByKinds = async (): Promise<string | undefined> => {
+  const button = must(document.querySelector<HTMLElement>('[data-testid="read"]'), 'the open page');
+  await interact(() => button.click());
+  await settle();
+  return button.dataset.said;
+};
+
+describe('one part of a computer is closed', () => {
+  test('the computer is older: every page says so at the top, and one press there updates it', async () => {
+    const transport = await open({ accounts: { contract: 'older' } });
+    expect(bar()?.textContent).toContain('Some parts are closed. Updating takes a minute.');
+    // Which parts, and why, is behind the words: the line stands on every page and stays one row.
+    const words = must(bar()?.querySelector<HTMLElement>('[aria-expanded]'), 'the words');
+    const more = must(document.getElementById(words.getAttribute('aria-controls') ?? ''), 'the rest');
+    expect(more.hidden).toBe(true);
+    await interact(() => words.click());
+    expect(more.hidden).toBe(false);
+    expect(more.textContent).toContain('laptop is older than this app. Closed: ');
+    expect(more.textContent).toContain('A request may wait there unseen.');
+    await interact(() => words.click());
+    expect(more.hidden).toBe(true);
+    const press = [...must(bar(), 'the line').querySelectorAll('button')].find(b => b.textContent === 'Update now');
+    await interact(() => must(press, 'the button').click());
+    await settle();
+    expect(transport.paths().filter(path => path === 'POST /v1/update-door')).toHaveLength(1);
+    // What the press does now stands there by itself.
+    expect(more.hidden).toBe(false);
+    expect(more.textContent).toMatch(/Starting|Downloading|An update is running/u);
+  });
+
+  test('a computer without the press: the button shows the command', async () => {
+    await open({ accounts: { contract: 'older' } }, undefined, { ...DOOR, can: 'line' });
+    const how = [...must(bar(), 'the line').querySelectorAll('button')].find(b => b.textContent === 'How to update');
+    await interact(() => must(how, 'the button').click());
+    expect(bar()?.querySelector('.fy-behind__more:not([hidden]) code')?.textContent).toBe('fy update');
+  });
+
+  // Not a read that failed: an item waits for a list with no failed read before it says that its request was answered elsewhere.
+  test('a list of requests is told that some are closed, so it never says that nothing waits', async () => {
+    await open({ accounts: { contract: 'older' } });
+    expect(await saidByKinds()).toBe('closed, fulfilled');
+  });
+
+  test('the app is the older side: the line says to reload, and asks no door', async () => {
+    const transport = await open({ accounts: { contract: 'newer' } }, { app: 1, daemon: 2 });
+    expect(bar()?.dataset.behindBar).toBe('reload');
+    expect(bar()?.textContent).toContain('Some parts are closed until you reload.');
+    expect(transport.paths().filter(path => path.endsWith('/v1/update-door'))).toEqual([]);
+  });
+
+  test('nothing is closed, a part is only switched off, or everything is closed (that is a page of its own): no line', async () => {
+    await open({});
+    expect(bar()).toBeNull();
+    expect(await saidByKinds()).toBe('');
+    await view?.unmount();
+    await open({ accounts: { on: false } });
+    expect(bar()).toBeNull();
+    await view?.unmount();
+    await open({ gate: { contract: 'older' } });
+    expect(bar()).toBeNull();
+    expect(document.querySelector('[data-machine-stop]')).not.toBeNull();
+  });
+});

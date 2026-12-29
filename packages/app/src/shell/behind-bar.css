@@ -1,0 +1,52 @@
+/* SOME PARTS ARE CLOSED (`behind-bar.tsx`): one row on every page, its words and the press side by side; the rest folds out under them. */
+.fy-behind {
+  padding: 4px 12px;
+  border-bottom: var(--border-width) solid var(--border);
+}
+.fy-behind__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.fy-behind__words {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--err);
+  font: inherit;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+.fy-behind__row > .kt-btn {
+  flex: none;
+}
+.fy-behind__more-sign {
+  flex: none;
+  color: var(--fg-soft);
+}
+.fy-behind__words[aria-expanded='true'] .fy-behind__more-sign {
+  transform: rotate(180deg);
+}
+.fy-behind__more {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 8px;
+  color: var(--fg-soft);
+}
+.fy-behind__more[hidden] {
+  display: none;
+}
+.fy-behind__command {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

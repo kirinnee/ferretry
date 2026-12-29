@@ -655,6 +655,34 @@ describe('no window over a card in front of the person', () => {
     return null;
   };
   const held = (): boolean => seen.at(-1)?.has('A12') === true;
+  const real = REQUEST_WAITS.away;
+  beforeEach(() => {
+    REQUEST_WAITS.away = 60;
+  });
+  afterEach(() => {
+    REQUEST_WAITS.away = real;
+  });
+
+  it('a card that a growing chat pushes out and brings back brings no window; one that stays out does', async () => {
+    list([cardOf()]);
+    await here({}, card => (
+      <>
+        <Window />
+        {card}
+      </>
+    ));
+    await interact(() => sees(1));
+    const before = seen.length;
+    await interact(() => sees(0));
+    await wait(20);
+    await interact(() => sees(1));
+    await wait(90);
+    expect(seen.slice(before).every(asks => asks.has('A12'))).toBe(true);
+    await interact(() => sees(0));
+    expect(held()).toBe(true);
+    await wait(90);
+    expect(held()).toBe(false);
+  });
 
   it('holds while its answers stand in sight at the foot of a page, though the card itself is under the edge', async () => {
     list([cardOf()]);
@@ -669,6 +697,7 @@ describe('no window over a card in front of the person', () => {
     await interact(() => sees(1, 'foot'));
     expect(held()).toBe(true);
     await interact(() => sees(0, 'foot'));
+    await wait(90);
     expect(held()).toBe(false);
   });
 
@@ -684,6 +713,7 @@ describe('no window over a card in front of the person', () => {
     await interact(() => sees(1));
     expect(held()).toBe(true);
     await interact(() => sees(0.05));
+    await wait(90);
     expect(held()).toBe(false);
     await interact(() => sees(1));
     const { anywhere: _, ...silent } = cardOf();
