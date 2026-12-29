@@ -12,7 +12,8 @@
     "./contract": "./contract/index.ts",
     "./manifest": "./manifest.ts",
     "./daemon": "./daemon/index.ts",
-    "./app": "./app/index.ts"
+    "./app": "./app/index.ts",
+    "./cli": "./cli/index.ts"
   },
   "dependencies": {
     "@ferretry/app": "workspace:*",
