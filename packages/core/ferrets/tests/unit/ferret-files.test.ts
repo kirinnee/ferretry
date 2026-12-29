@@ -15,11 +15,13 @@ import {
   FerretPinsFile,
   FerretStateDocumentSchema,
   FerretStateFile,
+  FerretTagsDocumentSchema,
+  FerretTagsFile,
 } from '../../contract/index.ts';
 import { memoryStorage, sessionConfig, sessionState, T0 } from '../support/daemon/storage.ts';
 
 /**
- * The five per-ferret files the converter writes (config, state, pins, agent pins, details): each is STRICT (an unknown
+ * The per-ferret files the converter writes (config, state, pins, agent pins, details), and the tags beside them: each is STRICT (an unknown
  * key is refused, never stripped), starts at format 1, and reads through the daemon's own reader. The key lists are
  * pinned here so a key can neither appear nor vanish without this test — and the converter's key list — changing.
  */
@@ -31,6 +33,7 @@ const FILES = [
   ['state', FerretStateFile],
   ['pins', FerretPinsFile],
   ['agent-pins', AgentPinsFile],
+  ['tags', FerretTagsFile],
   ['details', FerretDetailsFile],
 ] as const;
 
@@ -202,6 +205,7 @@ describe('every body is strict: an unknown key is refused', () => {
     ['state', FerretStateDocumentSchema, state],
     ['pins', FerretPinsDocumentSchema, { pins: [] }],
     ['agent-pins', AgentPinsDocumentSchema, { pins: [] }],
+    ['tags', FerretTagsDocumentSchema, { ferrets: {} }],
     ['details', FerretDetailsSchema, { title: 'Port it' }],
   ] as const)('%s', (_name, schema, body) => {
     expect(schema.safeParse(body).success).toBe(true);
