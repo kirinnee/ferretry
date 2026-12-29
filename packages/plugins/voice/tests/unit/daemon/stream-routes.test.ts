@@ -108,6 +108,47 @@ describe('the accept step (everything said as a status before the protocol switc
     expect(again).toBeDefined();
   });
 
+  test('voice that needs its memory ends every open stream, not one that is over', async () => {
+    const registry = new StreamRegistry();
+    const accept = voiceStreamAccept(deps('ready', registry));
+    const closes: string[] = [];
+    const heard = (name: string): SocketDownstream => ({ ...downstream, close: code => void closes.push(`${name} ${code}`) });
+    const first = await (await accept(callOf('phone')))(heard('phone'));
+    await (await accept(callOf('laptop')))(heard('laptop'));
+    first.close();
+    registry.makeRoom('Voice stopped.');
+    expect(closes.filter(line => line.endsWith('4413'))).toEqual(['laptop 4413']);
+    registry.makeRoom('Voice stopped.');
+    expect(closes.filter(line => line.endsWith('4413'))).toHaveLength(1);
+  });
+
+  test('only a person presses: a call that the page opens again by itself is none, a dictation and a test always are', async () => {
+    let presses = 0;
+    const accept = voiceStreamAccept({ ...deps('ready'), pressed: () => void (presses += 1) });
+    const start = async (more: object): Promise<number> => {
+      const stream = await (await accept(callOf('phone')))(downstream);
+      stream.fromClient(JSON.stringify({ t: 'start', v: 2, codec: 'opus', class: 'clean', ...more }));
+      stream.close();
+      return presses;
+    };
+    const chat = { purpose: 'chat', ferretId: 'f-1' };
+    expect(await start({ ...chat, session: 'session-one' })).toBe(1);
+    expect(await start({ ...chat, session: 'session-one' })).toBe(1);
+    expect(await start({ ...chat, session: 'session-two' })).toBe(2);
+    // An older page names no session: nobody can say whether that was a press.
+    expect(await start(chat)).toBe(2);
+    expect(await start({ purpose: 'dictate' })).toBe(3);
+    expect(await start({ purpose: 'dictate' })).toBe(4);
+  });
+
+  test('of many sessions the oldest are forgotten, not the newest', () => {
+    const registry = new StreamRegistry();
+    const press = (session: string): boolean => registry.isPress({ purpose: 'chat', session });
+    for (let one = 0; one <= 200; one += 1) expect(press(`s${one}`)).toBe(true);
+    expect(press('s200')).toBe(false);
+    expect(press('s0')).toBe(true);
+  });
+
   test('speech not installed is 409 voice_not_ready, naming the machine', async () => {
     const accept = voiceStreamAccept(deps('not_installed'));
     const refusal = await accept(callOf('phone')).catch(error => error as ApiError);

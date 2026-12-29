@@ -338,6 +338,23 @@ describe('reading the fleet slice', () => {
     return { memory: new CgroupFleetMemory(host, undefined, root, join(root, 'proc')), slice };
   }
 
+  it('should say what the slice holds, that there is none, or that it does not say, and never take one for the other', async () => {
+    // Arrange
+    const { memory, slice } = await fleet();
+
+    // Act / Assert — there, and no number to read yet.
+    should(await memory.use()).equal('unreadable');
+    await writeFile(join(slice, 'memory.current'), `${5 * GIBIBYTE}\n`);
+    should(await memory.use()).deepEqual({ currentBytes: 5 * GIBIBYTE, maxBytes: 46 * GIBIBYTE });
+    // Not there: the folder above lists others and not this one.
+    await rm(slice, { recursive: true });
+    await mkdir(join(slice, '..', 'app.slice'), { recursive: true });
+    should(await memory.use()).be.undefined();
+    // The folder above cannot be listed either: no answer, so nothing may be taken for granted.
+    await rm(join(slice, '..'), { recursive: true });
+    should(await memory.use()).equal('unreadable');
+  });
+
   it('should read the slice’s counters and each agent scope, and nothing else under it', async () => {
     // Arrange
     const { memory } = await fleet();

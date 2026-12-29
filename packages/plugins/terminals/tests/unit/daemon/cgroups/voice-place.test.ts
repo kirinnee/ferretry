@@ -30,8 +30,9 @@ function planner(
     readonly config?: LimitsConfig;
     readonly state?: EnforcementState;
     readonly gib?: number;
-    readonly use?: () => Promise<FleetUse | undefined>;
+    readonly use?: () => Promise<FleetUse | 'unreadable' | undefined>;
     readonly refuse?: string;
+    readonly runtime?: EnforcementRuntime;
   } = {},
 ) {
   const ran: (readonly string[])[] = [];
@@ -48,10 +49,12 @@ function planner(
       },
     },
     sessions: { facts: async () => ({}) },
-    enforcement: new EnforcementRuntime(
-      async () => setup.state ?? { kind: 'cgroups', ionice: true },
-      () => 1_000_000,
-    ),
+    enforcement:
+      setup.runtime ??
+      new EnforcementRuntime(
+        async () => setup.state ?? { kind: 'cgroups', ionice: true },
+        () => 1_000_000,
+      ),
     nonce: () => 'a1',
     warn: message => warnings.push(message),
     ...(setup.use === undefined ? {} : { fleetUse: setup.use }),
@@ -173,25 +176,46 @@ describe('an edge that is lowered while ferrets run', () => {
 
     // Assert
     const fleet = ran.filter(argv => argv[4] === 'ferretry_fleet.slice');
-    should(fleet[0]).containDeep([`MemoryHigh=${lowered.memoryHigh}`, `MemoryMax=${3 * GIBIBYTE}`]);
+    should(fleet[0]).containEql(`MemoryHigh=${lowered.memoryHigh}`);
+    should(fleet[0]?.filter(word => word.startsWith('MemoryMax'))).be.empty();
     should(fleet[1]).containDeep([`MemoryHigh=${lowered.memoryHigh}`, `MemoryMax=${2 * GIBIBYTE}`]);
   });
 
   it('should keep a slice without an edge open while it holds more, and never hold back an edge that goes up', () => {
-    should(hardEdgeWaits(lowered, { currentBytes: 3 * GIBIBYTE, maxBytes: null }).memoryMax).be.null();
-    should(hardEdgeWaits(lowered, { currentBytes: 3 * GIBIBYTE, maxBytes: GIBIBYTE })).equal(lowered);
-    should(hardEdgeWaits(lowered, undefined)).equal(lowered);
-    should(hardEdgeWaits({ ...lowered, memoryMax: null }, { currentBytes: 1, maxBytes: 1 }).memoryMax).be.null();
+    should(hardEdgeWaits(lowered, { currentBytes: 3 * GIBIBYTE, maxBytes: null })).be.true();
+    should(hardEdgeWaits(lowered, { currentBytes: 3 * GIBIBYTE, maxBytes: GIBIBYTE })).be.false();
+    should(hardEdgeWaits(lowered, { currentBytes: GIBIBYTE, maxBytes: 3 * GIBIBYTE })).be.false();
+    should(hardEdgeWaits({ ...lowered, memoryMax: null }, { currentBytes: 1, maxBytes: 1 })).be.false();
   });
 
-  it('should write the edge when the use cannot be read', async () => {
-    const { subject, ran } = planner({
-      gib: 4,
-      use: async () => {
-        throw new Error('unreadable');
-      },
-    });
-    await subject.command('s1', ['claude']);
-    should(ran[0]).containDeep([...fleetSliceProperties(lowered, host(4))]);
+  it('should write the edge when there is no slice yet, and leave it alone when the slice does not say what it holds', async () => {
+    const none = planner({ gib: 4, use: async () => undefined });
+    await none.subject.command('s1', ['claude']);
+    should(none.ran[0]).containDeep([...fleetSliceProperties(lowered, host(4))]);
+    const fails = async (): Promise<never> => {
+      throw new Error('EIO');
+    };
+    for (const use of [async () => 'unreadable' as const, fails]) {
+      const { subject, ran } = planner({ gib: 4, use });
+      await subject.command('s1', ['claude']);
+      should(ran[0]).containEql(`MemoryHigh=${lowered.memoryHigh}`);
+      should(ran[0]?.filter(word => word.startsWith('MemoryMax'))).be.empty();
+    }
+  });
+
+  it('should never write or wipe what the status says of a ferret that could not be limited', async () => {
+    // Arrange
+    const runtime = new EnforcementRuntime(
+      async () => ({ kind: 'cgroups', ionice: true }),
+      () => 1_000_000,
+    );
+    runtime.recordLaunchFailure('a ferret could not be limited');
+    const { subject } = planner({ runtime });
+
+    // Act
+    await subject.voice();
+
+    // Assert
+    should(runtime.launchFailure).equal('a ferret could not be limited');
   });
 });

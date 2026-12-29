@@ -23,12 +23,17 @@ function quota(percent: number | null, cpus: number): string {
  * The properties on `<product>_fleet.slice`. `CPUQuota=` is written EMPTY when there is no quota, so
  * removing a quota from `limits.yaml` actually removes it from a slice an earlier daemon configured.
  */
-export function fleetSliceProperties(limits: ResolvedFleetLimits, host: CgroupHostFacts): readonly string[] {
+export function fleetSliceProperties(
+  limits: ResolvedFleetLimits,
+  host: CgroupHostFacts,
+  /** `false`: the hard edge in force is not touched ({@link hardEdgeWaits}). */
+  hardEdge = true,
+): readonly string[] {
   return [
     `CPUWeight=${limits.cpuWeight}`,
     `CPUQuota=${quota(limits.cpuPercent, host.cpus)}`,
     `MemoryHigh=${value(limits.memoryHigh)}`,
-    `MemoryMax=${value(limits.memoryMax)}`,
+    ...(hardEdge ? [`MemoryMax=${value(limits.memoryMax)}`] : []),
     `MemorySwapMax=${limits.swapMax === null ? 'infinity' : String(Math.max(0, Math.floor(limits.swapMax)))}`,
     `TasksMax=${value(limits.tasksMax)}`,
   ];
@@ -54,12 +59,16 @@ export interface FleetUse {
 /**
  * AN EDGE IS NEVER LOWERED UNDER USE. Writing `MemoryMax` below what the fleet holds makes the kernel end ferrets at once. So while the
  * use is at or above a lower hard edge the one in force stays (the soft edge is written at once and brings the use down), and the next
- * launch asks again.
+ * launch asks again. It does not ask who wrote the lower edge: one the owner writes waits the same way.
+ *
+ * `undefined`: no slice yet, so nothing runs in it. `'unreadable'`: it is there and does not say what it holds; then the edge waits too,
+ * for in doubt no ferret is ended.
  */
-export function hardEdgeWaits(limits: ResolvedFleetLimits, use: FleetUse | undefined): ResolvedFleetLimits {
-  if (use === undefined || limits.memoryMax === null || use.currentBytes < limits.memoryMax) return limits;
-  if (use.maxBytes !== null && use.maxBytes <= limits.memoryMax) return limits;
-  return { ...limits, memoryMax: use.maxBytes };
+export function hardEdgeWaits(limits: ResolvedFleetLimits, use: FleetUse | 'unreadable' | undefined): boolean {
+  if (use === undefined) return false;
+  if (use === 'unreadable') return true;
+  if (limits.memoryMax === null || use.currentBytes < limits.memoryMax) return false;
+  return use.maxBytes === null || use.maxBytes > limits.memoryMax;
 }
 
 /** The properties on one ferret's slice. A person's own ferret gets the heavier CPU weight. */

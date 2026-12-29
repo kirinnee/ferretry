@@ -59,15 +59,15 @@ const refusal = (frame: HelloFrame, over: Partial<HelloContext> = {}): string | 
 describe('a helper on a small computer', () => {
   const GIB = 1024 ** 3;
   test('takes an eighth of the memory at most, its soft edge in the same proportion, and stays sound', () => {
-    const small = sizedKind(TAILS, 4 * GIB);
-    expect(small.memoryMaxBytes).toBe(GIB / 2);
-    expect(small.memoryHighBytes).toBe(Math.floor((GIB / 2) * (TAILS.memoryHighBytes / TAILS.memoryMaxBytes)));
+    const small = sizedKind(TAILS, 12 * GIB);
+    expect(small.memoryMaxBytes).toBe(1.5 * GIB);
+    expect(small.memoryHighBytes).toBe(Math.floor(1.5 * GIB * (TAILS.memoryHighBytes / TAILS.memoryMaxBytes)));
     expect(unsoundKind(small)).toBeUndefined();
   });
 
-  test('keeps the measured numbers on a large one, and is never squeezed below 256 MB', () => {
+  test('keeps the measured numbers on a large one, and is never squeezed below 1 GiB, more than it was measured to use', () => {
     expect(sizedKind(TAILS, 64 * GIB)).toBe(TAILS);
-    expect(sizedKind(TAILS, GIB).memoryMaxBytes).toBe(256 * 1024 ** 2);
+    for (const computer of [2, 4, 8]) expect(sizedKind(TAILS, computer * GIB).memoryMaxBytes).toBe(GIB);
   });
 });
 

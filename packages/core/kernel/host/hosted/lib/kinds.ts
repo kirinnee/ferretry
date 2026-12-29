@@ -83,12 +83,15 @@ const WORK: HostedKind = {
 
 export const HOSTED_KINDS: readonly HostedKind[] = Object.freeze([TAILS, WORK]);
 
-/** No helper is squeezed below this: a process that cannot load is ended again and again. */
-const SMALLEST_BYTES = 256 * MIB;
+/**
+ * No helper is squeezed below this. The Tail host was measured at 717 to 750 MB in use (300 tails), and a helper that is ended again and again
+ * costs more than a large one.
+ */
+const SMALLEST_BYTES = 1024 * MIB;
 
 /**
- * The kind as it runs on a computer with this much memory: an eighth of it at most, the soft edge in the same proportion. The registry's
- * numbers are for a large computer; on 4 GB the Tail host's 2 GB would be half of everything, and it stands outside the ferrets' budget.
+ * The kind as it runs on a computer with this much memory: an eighth of it at most but 1 GiB at least, the soft edge in the same proportion. The registry's
+ * numbers are for a large computer; on 8 GB the Tail host's 2 GB would be a quarter of everything, and it stands outside the ferrets' budget.
  */
 export function sizedKind(kind: HostedKind, machineBytes: number): HostedKind {
   const most = Math.max(SMALLEST_BYTES, Math.floor(machineBytes / 8));

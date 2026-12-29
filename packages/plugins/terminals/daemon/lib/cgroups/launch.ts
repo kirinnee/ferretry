@@ -83,8 +83,8 @@ export interface CgroupLaunchPorts {
    */
   readonly locks?: FerretLocks;
   readonly now?: () => number;
-  /** What the fleet slice holds now, so its hard edge is never lowered under use; absent or `undefined`: nothing runs in it. */
-  readonly fleetUse?: () => Promise<FleetUse | undefined>;
+  /** What the fleet slice holds now, so its hard edge is never lowered under use; `undefined`: there is no such slice yet. */
+  readonly fleetUse?: () => Promise<FleetUse | 'unreadable' | undefined>;
   /** Who is ended first when memory runs out: a ferret before this daemon, with limits on or off. */
   readonly endOrder?: Pick<EndOrder, 'ferret' | 'person'>;
 }
@@ -174,21 +174,20 @@ export class CgroupLaunchPlanner {
       await this.provenScope(VOICE_SLICE, this.ports.nonce());
     } catch (error) {
       const because = failureText(error);
-      this.ports.enforcement.recordLaunchFailure(because);
+      // Not `recordLaunchFailure`: that line of the status is the ferrets' own, and voice may neither write it nor wipe it.
       await this.ports.enforcement.afterFailure();
       this.ports.warn?.(`starting voice without its limits: ${because}`);
       return open(because);
     }
-    this.ports.enforcement.recordLaunchSuccess();
     return { kind: 'slice', slice: VOICE_SLICE, memoryMaxBytes: limits.memoryMaxBytes, cpus: limits.cpus };
   }
 
   private async prepareFleet(limits: ResolvedFleetLimits): Promise<void> {
     const slice = this.ports.slice ?? FLEET_SLICE;
-    const use = await this.ports.fleetUse?.().catch(() => undefined);
+    const use = await this.ports.fleetUse?.().catch(() => 'unreadable' as const);
     await runCgroupCommand(
       this.ports.commands,
-      slicePropertyCommand(slice, fleetSliceProperties(hardEdgeWaits(limits, use), this.ports.host)),
+      slicePropertyCommand(slice, fleetSliceProperties(limits, this.ports.host, !hardEdgeWaits(limits, use))),
       `could not configure ${slice}`,
     );
   }

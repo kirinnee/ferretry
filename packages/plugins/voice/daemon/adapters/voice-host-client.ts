@@ -93,6 +93,8 @@ const END_GRACE_MS = 2_000;
 
 /** How long a new host waits for the one before it to be really gone (it is killed after {@link END_GRACE_MS}); then what waits is told. */
 const GONE_WAIT_MS = 10_000;
+/** And this long for its place to be made ready: a few calls of systemd, slow on a computer that is full. */
+const PLACE_WAIT_MS = 20_000;
 
 /** What the log says of a worker that ended by itself: these words and no others, whatever the host sent (its own go to the engine). */
 const WORKER_STOPPED = 'its worker stopped';
@@ -117,11 +119,13 @@ const SIGNALS: Readonly<Record<number, string>> = {
   11: 'SIGSEGV',
 };
 
+const OUT_OF_MEMORY = 'it was ended by the system, probably for lack of memory';
+
 /** What a host's exit says, in plain words (no signal names a person must decode alone). */
 function endedWith(code: number | null): string {
   if (code === null) return 'it was ended by the system';
   // SIGKILL (137) is not a crash of the host's own: nothing in it faulted. The system ended it, and out of memory is the usual reason.
-  if (code === 137) return 'it was ended by the system, probably for lack of memory';
+  if (code === 137) return OUT_OF_MEMORY;
   const signal = SIGNALS[code > 128 ? code - 128 : code];
   if (code > 128 && signal !== undefined) return `it crashed (${signal})`;
   return `it exited (code ${code})`;
@@ -141,6 +145,8 @@ export interface VoiceHostParts {
    * start. Asked before EACH start: the limits may have changed since the last.
    */
   readonly place?: () => Promise<string | undefined>;
+  /** The system ended the host, and memory is the usual reason: counted by `room-keeper.ts`. Told before any engine is. */
+  readonly ranOut?: () => void;
   /** How long an unused host lives (a test shortens it). */
   readonly idleMs?: number;
 }
@@ -185,7 +191,7 @@ class HostProcess {
       readonly ended: (reason: string | undefined) => void;
     },
     /** The host before this one, still ending: two never run at once, because the old one may still hold its models' memory. */
-    before?: Promise<string | undefined>,
+    before?: Promise<void>,
   ) {
     this.gone = new Promise(resolve => {
       this.setGone = () => {
@@ -193,23 +199,42 @@ class HostProcess {
         resolve();
       };
     });
-    if (before === undefined) this.start(undefined);
-    else {
-      const giveUp = parts.clock.after(milliseconds(GONE_WAIT_MS), () => this.finish('the one before it did not end'));
-      void before.then(
-        slice => {
-          giveUp();
-          // Given up on, or ended, while it waited: it never was a process.
-          if (this.over) this.setGone();
-          else this.startLate(slice);
-        },
-        (error: unknown) => {
-          giveUp();
-          this.finish(error instanceof Error ? error.message : String(error));
-          this.setGone();
-        },
-      );
+    if (before === undefined && parts.place === undefined) this.start(undefined);
+    else void this.prepare(before);
+  }
+
+  /** Waits for the host before this one to be gone, then for the place, and starts; each has its own time and its own sentence. */
+  private async prepare(before: Promise<void> | undefined): Promise<void> {
+    try {
+      if (before !== undefined) {
+        const cancel = this.within(GONE_WAIT_MS, 'the one before it did not end');
+        await before;
+        cancel();
+      }
+      // Given up on, or ended, while it waited: it never was a process.
+      if (this.over) return this.setGone();
+      const cancel = this.within(PLACE_WAIT_MS, 'this computer did not make its place ready in time');
+      let slice: string | undefined;
+      try {
+        slice = await this.parts.place?.();
+      } finally {
+        cancel();
+      }
+      if (this.over) this.setGone();
+      else this.startLate(slice);
+    } catch (error) {
+      this.finish(error instanceof Error ? error.message : String(error));
+      this.setGone();
     }
+  }
+
+  /** The process, once it was really started and until it is over or being ended: nobody looks at one that is on its way out. */
+  get pid(): number | undefined {
+    return this.over || this.wanted ? undefined : this.child?.pid;
+  }
+
+  private within(ms: number, sentence: string): () => void {
+    return this.parts.clock.after(milliseconds(ms), () => this.finish(sentence));
   }
 
   private start(slice: string | undefined): void {
@@ -564,6 +589,16 @@ export class VoiceHost {
     }
   }
 
+  /** The process that runs now, if one does. */
+  get pid(): number | undefined {
+    return this.process?.pid;
+  }
+
+  /** Ends the host that runs now, in order, and every model with it; the next use starts another. */
+  async letGo(): Promise<void> {
+    await this.process?.terminate();
+  }
+
   /** Ends the host (the daemon is stopping), and waits for one that was already ending. */
   async terminate(): Promise<void> {
     this.cancelIdle?.();
@@ -601,11 +636,13 @@ export class VoiceHost {
         },
         ended: reason => {
           if (this.process === proc) this.process = undefined;
+          // First of all: the open calls are told why before their sound finds its codec gone.
+          if (reason === OUT_OF_MEMORY) this.parts.ranOut?.();
           for (const state of [...this.channels.values()]) if (state.process === proc) this.endChannel(state, reason);
           told.resolve(reason ?? (this.stopping ? 'stopping' : 'idle'));
         },
       },
-      this.readyFor(this.last),
+      this.last === undefined || this.last.isGone ? undefined : this.last.gone,
     );
     // Said when the PROCESS is gone and its memory with it, not when it is given up (a stuck one is killed only then); never for one that was not started.
     void Promise.all([told.promise, proc.gone]).then(([reason]) => {
@@ -615,14 +652,6 @@ export class VoiceHost {
     this.process = proc;
     this.last = proc;
     return proc;
-  }
-
-  /** What a new host waits for: the one before it to be gone, then its place. `undefined`: nothing, it starts now. */
-  private readyFor(before: HostProcess | undefined): Promise<string | undefined> | undefined {
-    const { place } = this.parts;
-    const gone = before === undefined || before.isGone ? undefined : before.gone;
-    if (place === undefined) return gone?.then(() => undefined);
-    return (gone ?? Promise.resolve()).then(async () => await place());
   }
 
   /** A call missed its deadline. Bulk: that call only. Real-time: the channel ends, and the third in a row restarts the host. */
