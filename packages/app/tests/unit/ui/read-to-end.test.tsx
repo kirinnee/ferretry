@@ -304,11 +304,14 @@ describe('a text that is allowed only after its end was in sight', () => {
       await stands(60);
       await waits(STAYS * 4);
       expect([heard.includes(true), waiting.at(-1)]).toEqual([false, false]);
+      expect(box.hasAttribute('data-read-began')).toBe(false);
       // The first line in sight, the last one not: a head over the text can take the room for both at once.
       line.top = window.innerHeight - 40;
       await stands(window.innerHeight + 40);
       await waits(STAYS);
       expect(heard).not.toContain(true);
+      // The way to the end asks for this: the first line was seen.
+      expect(box.hasAttribute('data-read-began')).toBe(true);
       line.top = -30;
       await stands(60);
       await waits(STAYS * 2);

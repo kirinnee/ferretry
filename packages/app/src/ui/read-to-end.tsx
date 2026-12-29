@@ -14,7 +14,7 @@
  * The end counts once it has stayed there, with nothing over it, for `staysMs`; a text that is whole in sight comes free by itself after that time.
  */
 import { type ReactNode, useCallback, useLayoutEffect, useRef } from 'react';
-import { EDGE_NEAR, endInSight, firstLineInSight } from './last-line.ts';
+import { BEGAN_MARK, EDGE_NEAR, endInSight, firstLineInSight } from './last-line.ts';
 
 /** A text that waits is looked at this often in the time its end has to stay: what comes to lie over it, or goes, tells nobody. */
 const LOOKS = 5;
@@ -104,6 +104,7 @@ function ReadBox({
       // The page pushed a text away that nobody had touched: both its ends have to be seen anew.
       if (before && !isSeen) began.current = 0;
       if (!wasRead.current) isTouched.current = false;
+      element.toggleAttribute(BEGAN_MARK, began.current > 0);
       readHeight.current = wasRead.current ? element.scrollHeight : 0;
       if (before && wasRead.current) return;
       hears.current.onStays?.(isSeen && !wasRead.current);
