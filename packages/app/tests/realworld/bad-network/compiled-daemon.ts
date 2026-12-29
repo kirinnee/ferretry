@@ -59,14 +59,21 @@ export const startCompiledDaemon = async (options: CompiledDaemonOptions): Promi
     FY_HOME: home,
     FY_PORT: '0',
     LANG: 'C.UTF-8',
+    FY_WALK_LIMITS: process.env.FY_WALK_LIMITS ?? '',
+    XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? '',
+    DBUS_SESSION_BUS_ADDRESS: `unix:path=${process.env.XDG_RUNTIME_DIR}/bus`,
     FY_MODEL_CATALOG: 'off',
     FY_LOCAL_MODELS: 'off',
     FY_RELAY_DIRECTORY_ORIGIN: 'off',
     FY_UPDATE_CHECK: 'off',
     FYD_BACKGROUND_DELAY_SECONDS: '3600',
   };
+  const service = process.env.RIG_DAEMON_UNIT; let boots = 0; let unit = '';
   const boot = async (): Promise<{ readonly child: ReturnType<typeof Bun.spawn>; readonly url: string }> => {
-    const child = Bun.spawn([options.binary], { cwd: parent, env: environment, stdout: 'pipe', stderr: 'pipe' });
+    boots += 1; unit = `${service ?? ''}-daemon-${boots}`;
+    const child = service === undefined
+      ? Bun.spawn([options.binary], { cwd: parent, env: environment, stdout: 'pipe', stderr: 'pipe' })
+      : Bun.spawn(['systemd-run', '--user', '--wait', '--pipe', '--quiet', '--collect', `--unit=${unit}`, '-p', 'KillMode=process', '-p', 'CPUWeight=200', '-p', 'MemoryLow=4G', '-p', 'OOMPolicy=continue', '-p', 'ManagedOOMPreference=avoid', '-p', 'LimitCORE=0', '-p', `WorkingDirectory=${parent}`, ...Object.entries(environment).flatMap(([k, v]) => ['-E', `${k}=${v}`]), options.binary], { stdout: 'pipe', stderr: 'pipe' });
     let logs = '';
     let ready = false;
     const pump = async (stream: ReadableStream<Uint8Array>): Promise<void> => {
@@ -90,7 +97,8 @@ export const startCompiledDaemon = async (options: CompiledDaemonOptions): Promi
     return { child, url: `http://${run.host}:${run.port}` };
   };
   const halt = async (child: ReturnType<typeof Bun.spawn>): Promise<void> => {
-    child.kill('SIGTERM');
+    if (service === undefined) child.kill('SIGTERM');
+    else await Bun.$`systemctl --user stop ${unit}`.nothrow().quiet();
     await Promise.race([child.exited, sleep(20_000)]);
     if (child.exitCode === null) child.kill('SIGKILL');
     await child.exited;
