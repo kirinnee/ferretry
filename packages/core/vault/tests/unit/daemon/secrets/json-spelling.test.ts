@@ -74,6 +74,25 @@ for (const [held, make] of redactions)
     });
   });
 
+test('a token stored with a line break at its end is named where a text prints it without; a short rest is not', async () => {
+  for (const end of ['\n', '\r\n', '\r']) {
+    const stored = new Map([
+      ['TOKEN', `token-0123456789${end}`],
+      ['EIGHT', `8-signs-${end}`],
+      ['SHORT', `1234567${end}`],
+    ]);
+    const vault = await KeyedMatcher.build(stored);
+    for (const source of [{ matcher: async () => vault }, { values: async () => stored }])
+      await new VaultRedaction(source).read(scope => {
+        expect(scope.text('use token-0123456789 and 8-signs- now, not 1234567')).toBe(
+          'use [redacted:TOKEN] and [redacted:EIGHT] now, not 1234567',
+        );
+        expect(scope.text(`with it: 1234567${end}`)).toBe('with it: [redacted:SHORT]');
+        expect(scope.heldBack?.(`a long enough text that ends in token-012345678`)).toBe('token-012345678'.length);
+      });
+  }
+});
+
 test('two names of one value are both said, and a value that reads alike in JSON has no second entry', async () => {
   const both = await KeyedMatcher.build(
     new Map([

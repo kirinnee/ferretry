@@ -24,6 +24,7 @@ import { mergeRanges, type TextRange } from './policy.ts';
 import { encodedValuesIn } from './encoded-values.ts';
 import {
   ANCHOR_CHARS,
+  contentInText,
   fingerprintOfValues,
   jsonSpellingsOf,
   type KeyedMatch,
@@ -375,8 +376,16 @@ function numberPattern(entry: MaskValue): RegExp | undefined {
   return pattern ?? undefined;
 }
 
-/** What a text may hold of an entry: its value, and how JSON writes it where that is another text. */
-const spellingsOf = (value: string): readonly string[] => [value, ...jsonSpellingsOf(value)];
+/**
+ * What `text` may hold of a value: itself, itself without its last line break, and how JSON writes it. Those of JSON have a backslash and are
+ * no shorter than the value without that break, so they are made only for a text that could hold one.
+ */
+function spellingsOf(value: string, text: string, whole = true): readonly string[] {
+  const content = contentInText(value);
+  const spelled = content === undefined ? [value] : [value, content];
+  if (!text.includes('\\') || (whole && text.length < value.length - 2)) return spelled;
+  return [...spelled, ...jsonSpellingsOf(value)];
+}
 
 function occurrences(text: string, entry: MaskValue): TextRange[] {
   const found: TextRange[] = [];
@@ -387,7 +396,7 @@ function occurrences(text: string, entry: MaskValue): TextRange[] {
       found.push({ start: hit.index, end: hit.index + hit[0].length });
     return found;
   }
-  for (const value of spellingsOf(entry.value))
+  for (const value of spellingsOf(entry.value, text))
     for (let at = text.indexOf(value); at !== -1; at = text.indexOf(value, at + 1))
       found.push({ start: at, end: at + value.length });
   return found;
@@ -555,7 +564,7 @@ function cutValue(text: string, values: readonly MaskValue[]): Match | undefined
   const body = text.slice(0, end);
   let longest: { readonly entry: MaskValue; readonly length: number } | undefined;
   for (const entry of values)
-    for (const value of spellingsOf(entry.value))
+    for (const value of spellingsOf(entry.value, body, false))
       for (let length = Math.min(value.length - 1, body.length); length > (longest?.length ?? 0); length--)
         if (body.endsWith(value.slice(0, length))) {
           longest = { entry, length };

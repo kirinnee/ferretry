@@ -48,6 +48,7 @@
  */
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { MIN_SECRET_VALUE_LENGTH } from '../../../contract/index.ts';
 import { jsonSpelling } from './json-spelling.ts';
 
 /** Fresh for every process: a digest means nothing outside the daemon that made it and cannot be tabulated. */
@@ -97,7 +98,7 @@ interface Entry {
   readonly digest: Buffer;
   /** Another spelling of a value, not the value itself. */
   readonly form: boolean;
-  /** Found in text too: a value, and how JSON writes it. An LF-only, CRLF-only or no-trailing-break form is found in bytes alone. */
+  /** Found in text too: a value, the same without its last line break, and how JSON writes any spelling. An LF-only or CRLF-only form is found in bytes alone. */
   readonly inText: boolean;
   readonly names: string[];
 }
@@ -177,6 +178,23 @@ function above(text: string, limit: number): boolean {
   return false;
 }
 
+/** A value without its last line break. */
+const contentOf = (value: string): string =>
+  value.endsWith('\r\n')
+    ? value.slice(0, -2)
+    : value.endsWith('\n') || value.endsWith('\r')
+      ? value.slice(0, -1)
+      : value;
+
+/**
+ * A value stored with a line break at its end (a paste, an `echo` into the command that stores it) as a text prints it, without that break,
+ * or `undefined`: it has none, or the rest is shorter than any value the vault takes and would hide too much of a text.
+ */
+export function contentInText(value: string): string | undefined {
+  const content = contentOf(value);
+  return content === value || content.length < MIN_SECRET_VALUE_LENGTH ? undefined : content;
+}
+
 /**
  * The other texts a multi-line value may rest as in a file: LF-only, CRLF-only, each with and without its last break.
  * Made ONE AT A TIME, in the order a set of them would hold them (each once, never the value itself or an empty text),
@@ -184,11 +202,7 @@ function above(text: string, limit: number): boolean {
  */
 function* formsOf(value: string): Generator<string> {
   if (!hasBreak(value)) return;
-  const content = value.endsWith('\r\n')
-    ? value.slice(0, -2)
-    : value.endsWith('\n') || value.endsWith('\r')
-      ? value.slice(0, -1)
-      : value;
+  const content = contentOf(value);
   const lf = (text: string): string => text.split('\r\n').join('\n');
   const crlf = (text: string): string => lf(text).split('\n').join('\r\n');
   const made = new Set<string>([value, '']);
@@ -505,7 +519,7 @@ export class KeyedMatcher {
     const bases = new Set<string>();
     let longest = 0;
     let longestBytes = 0;
-    const add = (name: string, source: string, kind: 'value' | 'form' | 'json', value: string): void => {
+    const add = (name: string, source: string, kind: 'value' | 'form' | 'text', value: string): void => {
       const digest = digestOfText(source);
       const form = kind !== 'value';
       const inText = kind !== 'form';
@@ -564,7 +578,7 @@ export class KeyedMatcher {
       const spelled = jsonSpelling(source);
       if (spelled === undefined) return;
       longest = Math.max(longest, spelled.length);
-      add(name, spelled, 'json', value);
+      add(name, spelled, 'text', value);
     };
     let turnStart = performance.now();
     /** After each step (a digest, a form of a value): once the build has held the thread for a slice, hand it back. */
@@ -579,8 +593,9 @@ export class KeyedMatcher {
       add(name, value, 'value', value);
       addJson(name, value, value);
       await slice();
+      const content = contentInText(value);
       for (const form of formsOf(value)) {
-        add(name, form, 'form', value);
+        add(name, form, form === content ? 'text' : 'form', value);
         addJson(name, form, value);
         await slice();
       }

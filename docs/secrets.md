@@ -228,7 +228,8 @@ prefix of 12 or more characters is named whole by its 32-bit anchor alone, so a 
 per cut output) only hides more of an output that was already cut short, and a value's first 12 characters appearing
 again later in a cut output hide the rest of it; the cost is up to 11 real characters at a cut. A vault value's file verdict does not cover a value with
 U+FFFD in it, nor a multi-line value (a PEM key) in a file that mixes LF and CRLF endings.
-**A value inside JSON** is found as `JSON.stringify` writes it, in a text and in a file: a service account's key file, a tool's
+**A value stored with a line break at its end** (a paste, an `echo` into `fy secret set`) is found in a text without that break
+too, when what is left is at least as long as the shortest value the vault takes. **A value inside JSON** is found as `JSON.stringify` writes it, in a text and in a file: a service account's key file, a tool's
 own JSON, a printed configuration. Not found: a spelling longer than the longest value (16,384 characters), JSON that is
 itself a string of another JSON, and what another writer escapes that `JSON.stringify` does not (`\/`, `\u00e9`). The file verdict is
 **cooperative and cut by WORK, not by size**: a file is viewed in slices of 1 MiB (each reaching past its end by the
