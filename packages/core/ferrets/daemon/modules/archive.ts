@@ -89,7 +89,7 @@ export interface ArchiveDeps {
   /** What stands between the setting `deleteAfter` and the first ferret it deletes (`DeleteWarning`). */
   readonly warning: DeleteBrake;
   /** The archived ferrets the owner keeps, by id. */
-  readonly kept: () => Promise<Readonly<Record<string, unknown>>>;
+  readonly kept: () => Promise<ReadonlySet<string>>;
   readonly nowMs: () => number;
   /** The ferrets the owner pinned. */
   readonly pinned: () => Promise<ReadonlyMap<string, string>>;
@@ -274,7 +274,7 @@ export function ferretArchivable(deps: {
   readonly archiveOne: (id: string) => Promise<boolean>;
   readonly remove: (id: string) => Promise<RetentionOutcome>;
   /** The archived ferrets the owner keeps, by id. A rejection leaves nothing due. */
-  readonly kept: () => Promise<Readonly<Record<string, unknown>>>;
+  readonly kept: () => Promise<ReadonlySet<string>>;
 }): Archivable {
   const read = async (...[action, cutoff, limit]: Parameters<Archivable['due']>) =>
     action === 'archive'
@@ -294,10 +294,10 @@ export function ferretArchivable(deps: {
       if (action === 'archive') return await allDue(action, cutoff, limit);
       const kept = await deps.kept();
       // Asked for as many more as are kept, so old kept ones at the front never hide the ones behind them.
-      const found = await allDue(action, cutoff, limit + Object.keys(kept).length);
+      const found = await allDue(action, cutoff, limit + kept.size);
       // A purge already begun is always finished: its files are half gone.
       const goes = (id: string): boolean =>
-        !Object.hasOwn(kept, id) || deps.lineage.index.get(id as FerretId)?.purge === 'started';
+        !kept.has(id) || deps.lineage.index.get(id as FerretId)?.purge === 'started';
       return found.filter(({ id }) => goes(id)).slice(0, limit);
     },
     archive: async (id): Promise<RetentionOutcome> => {

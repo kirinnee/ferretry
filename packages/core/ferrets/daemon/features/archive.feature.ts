@@ -29,10 +29,10 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     read: async () => {
       const read = await kernel.state.read(KeptFerretsFile);
       if (!read.ok) throw new Error('kept-ferrets.json cannot be read');
-      return read.value?.kept ?? {};
+      return read.value ?? { kept: {}, letGo: {} };
     },
     write: async all => {
-      await kernel.state.write(KeptFerretsFile, { kept: all });
+      await kernel.state.write(KeptFerretsFile, all);
     },
     now: () => kernel.clock.now(),
     keepable: id => registry.lineage.isArchived(id) && !registry.lineage.isPurged(id),
@@ -50,7 +50,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   });
   let warning: DeleteWarning | undefined;
   const archive = buildArchive({
-    kept: async () => await kept.all(),
+    kept: async () => await kept.held(),
     storage: sessionStore,
     lineage: { index: registry.lineage, store: lineageStore },
     // Archived ferrets leave memory (their lineage row stays) and the change is announced, exactly as the contract says;
@@ -75,7 +75,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       held: id => registry.get(id) !== undefined,
       inUse: async id => {
         // Read before `kept` below asks it; a list that cannot be read rejects, and nothing is deleted.
-        await kept.all();
+        await kept.held();
         return await unfinished(id);
       },
       kept: id => kept.holds(id),
@@ -99,6 +99,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         },
         due: async (cutoff, limit) => await due('delete', cutoff, limit),
         kept: async id => await kept.has(id),
+        staysUntil: async id => await kept.staysUntil(id),
         describe: async id => await summary(id as FerretId),
         zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         asks: f.needs.asks,

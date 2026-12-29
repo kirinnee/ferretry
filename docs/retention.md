@@ -29,7 +29,8 @@ an item that cannot be raised, or a step that cannot be read or written (`state/
 `fy purge` never waits for it. The one yes stands for all that become due later. The brake is `DeleteWarning` in Ferrets, asked through `Archivable.mayDeleteBySetting`.
 
 **Keep.** The owner can keep an archived ferret: on that item, and for every archived one in Settings › ‹machine› › Old ferrets. It stays
-archived (a pin is another thing) and nothing deletes it, `fy purge` included, until they let go of it. The marks are
+archived (a pin is another thing) and nothing deletes it, `fy purge` included, until they let go of it **and one more day has passed**: once
+deleting has begun the next pass is a minute away, so a press by mistake is seen ("Let go: goes tomorrow, Dec 30") and taken back first. The marks are
 `state/ferrets/kept-ferrets.json`; one that cannot be read deletes nothing, and the mark is asked for in the same step that writes the
 tombstone, so a Keep pressed until then counts. "Keep all" is every one there is in the moment of the press, not only those on the screen.
 Keep asks for `fleet.use`. Letting go (`POST /v1/archived-ferrets/let-go`) and the two buttons (`POST /v1/archived-ferrets/deleting`) ask for `fleet.configure`,
