@@ -4,8 +4,8 @@ import { type ReactNode, type RefObject, useCallback } from 'react';
 /** How Board begins the paragraph, for a spec and for a design (`noteBeforeYes` in `plan-item.ts`). Only a paragraph that STARTS so is the note: a ferret's own words stand behind a list mark. */
 const NOTE = '**Before you say yes:**';
 
-export const holdsNote = (where: string | undefined): boolean =>
-  where?.split('\n\n').some(paragraph => paragraph.startsWith(NOTE)) === true;
+export const noteOf = (where: string | undefined): string | undefined =>
+  where?.split('\n\n').find(paragraph => paragraph.startsWith(NOTE));
 
 /** The card with the note in it. `onSight` says whether any of it is in sight; a browser that cannot tell says nothing, and the line stays. */
 export function NoteBeforeYes({

@@ -466,7 +466,7 @@ for (const [width, wide, column] of [
   check(`an open item is one column, the answers in the first screen, at ${width} ${wide}`, () =>
     scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
       await run.goto(`/?theme=watercolour-light&style=paint&item=1${wide}`);
-      await page.waitForSelector('.fy-ask-choice');
+      await page.waitForSelector('.fy-dock-answer');
       await settled(page);
       const seen = await page.evaluate(() => {
         const box = (selector: string) => {
@@ -475,37 +475,31 @@ for (const [width, wide, column] of [
             ? undefined
             : { left: rect.left, top: rect.top, bottom: rect.bottom, width: rect.width };
         };
-        const [background, about] = ['background', 'about'].map(part => box(`[data-ask-part="${part}"]`));
+        const now = box('.fy-now-text');
+        const [does, after] = [box('[data-now-part="answers"]'), box('[data-now-part="after"]')];
         const links = box('[data-item-below-fold="links"]');
-        const [answers, page] = [box('.fy-ask-page__answers'), box('[data-ask-page]')];
+        const [answers, page] = [box('[data-dock-place="answers"]'), box('[data-ask-page]')];
         const main = document.querySelector('.fy-main') as HTMLElement;
         const frame = getComputedStyle(main);
         const room = main.clientWidth - Number.parseFloat(frame.paddingLeft) - Number.parseFloat(frame.paddingRight);
-        const words = document.querySelector('[data-ask-part="about"] .fy-ask-part__text p')?.getBoundingClientRect();
+        const words = document.querySelector('.fy-now-text p')?.getBoundingClientRect();
         return {
-          // from the top: the cards (background, about), then the answers under the last of them, then what is looked up; all begin at one edge
-          under: [background, about, answers, links].every(
+          // from the top: its words, what each answer does, what follows, then what is looked up; all begin at one edge
+          under: [now, does, after, links].every(
             (part, at, all) => part !== undefined && (at === 0 || part.top >= (all[at - 1]?.bottom ?? Number.NaN)),
           ),
-          edges: new Set([about, background, links].map(part => Math.round(part?.left ?? -1))).size,
-          first: (answers?.bottom ?? 9_999) < window.innerHeight,
-          repeated: document.querySelector('[data-ask-part="where"]') !== null,
-          // the words stand inside their own card, which is at most 1200 px wide (the answers stand under the cards, at the cards' own left edge)
-          fullWords: (words?.width ?? 0) > 0 && (words?.right ?? 0) <= (about ? about.left + about.width : 0) + 1,
-          // the question stands whole over the answers, on a card of its own: its own ground and a border all round (no stripe at the left)
-          hasGround: (() => {
-            const need = getComputedStyle(document.querySelector('.fy-ask-need') as HTMLElement);
-            return need.backgroundColor !== 'rgba(0, 0, 0, 0)' && need.borderLeftWidth === need.borderRightWidth;
-          })(),
-          oneLeftEdge: Math.abs((about?.left ?? 0) - (answers?.left ?? 9_999)) <= 1,
-          asked: document.querySelector('.fy-ask-need__words')?.textContent,
+          edges: new Set([now, does, after, links].map(part => Math.round(part?.left ?? -1))).size,
+          // the answers are always in sight, at the bottom of the page
+          first: (answers?.bottom ?? 9_999) <= window.innerHeight && (answers?.top ?? 0) > window.innerHeight - 200,
+          repeated: document.querySelector('[data-item-card="Where we are"]') !== null,
+          fullWords: (words?.width ?? 0) > 0 && (words?.right ?? 0) <= (page ? page.left + page.width : 0) + 1,
           page: Math.abs((page?.width ?? 0) - room) < 1 ? 'all' : Math.round(page?.width ?? 0),
           // a calm head, then the row of tabs, and the first real words right under it. On a phone the number stands beside the title, so a title that
           // fills two lines without it may take a third, if the words then begin no lower than under a line for the number.
           ...(() => {
             const bottom = () => (box('.fy-ask-head')?.bottom ?? 99) - (page?.top ?? 0);
             const first = () =>
-              document.querySelector('[data-ask-part="background"] p')?.getBoundingClientRect().top ?? 999;
+              document.querySelector('.fy-now-text p')?.getBoundingClientRect().top ?? 999;
             const now = { head: bottom(), first: first() };
             const old = document.createElement('style');
             old.textContent =
@@ -542,7 +536,7 @@ for (const [width, wide, column] of [
             };
           })(),
           firstWords:
-            (document.querySelector('[data-ask-part="background"] p')?.getBoundingClientRect().top ?? 999) -
+            (document.querySelector('.fy-now-text p')?.getBoundingClientRect().top ?? 999) -
               (page?.top ?? 0) <=
             180,
           middle: Math.abs((page?.left ?? 0) * 2 + (page?.width ?? 0) - window.innerWidth) <= 1,
@@ -555,9 +549,6 @@ for (const [width, wide, column] of [
         first: true,
         repeated: false,
         fullWords: true,
-        asked: 'Where shall it stand this year?',
-        hasGround: true,
-        oneLeftEdge: true,
         page: column,
         head: true,
         noLower: true,
@@ -742,7 +733,7 @@ check(
     }),
 );
 
-// An item reads from the top: title, one to three short lines, the tabs, and "Now" at once (the owner, 2026-12-28); the answers in the first screen, also in an
+// An item reads from the top: title, one to three cards, the tabs, and "Now" at once (the owner, 2026-12-28); the answers at the bottom of the page, also in an
 // item of before with a very long wish (`item=3`), and the lines to look things up in stand folded UNDER all of it.
 for (const [width, big, item] of [
   [390, false, 4],
@@ -757,26 +748,33 @@ for (const [width, big, item] of [
     () =>
       scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
         await run.goto(`/?theme=watercolour-light&style=paint&item=${item}`);
-        await page.waitForSelector('.fy-ask-choice');
+        await page.waitForSelector('.fy-dock-answer');
         if (big) await page.evaluate(() => document.documentElement.style.setProperty('font-size', '22px'));
         await settled(page);
         const seen = await page.evaluate(() => {
           const rect = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
           // An item that has only "Now" draws no row of tabs.
           const tablist = document.querySelector('[data-item-tab]') === null ? [] : ['[role="tablist"]'];
-          const now = '[data-ask-part="now"]';
+          const now = '[data-now-part="update"]';
           const order = [
             ...['.fy-ask-head', '[data-item-overview]', ...tablist, now],
-            ...['.fy-ask-page__answers', '[data-item-below]'],
+            ...['[data-now-part="answers"]', '[data-now-part="after"]', '[data-item-below]'],
           ].map(rect);
-          const lines = [...document.querySelectorAll<HTMLElement>('.fy-item-overview__line')];
+          const cards = [...document.querySelectorAll<HTMLElement>('[data-item-card]')];
+          const answers = rect('[data-dock-place="answers"]');
           return {
             order: order.every((part, at) => part !== undefined && part.top >= (order[at - 1]?.bottom ?? part.top) - 1),
             // From the top of the page to the first word of the content.
             content: Math.round((rect(now)?.top ?? 9_999) - (rect('[data-ask-page]')?.top ?? 0)),
-            firstScreen: (rect('.fy-ask-page__answers')?.top ?? 9_999) < window.innerHeight,
-            lines: lines.length,
-            cutLine: lines.some(line => line.scrollWidth > line.clientWidth + 1),
+            // The answers stand at the bottom of the page, in sight whatever is read.
+            bottom: (answers?.bottom ?? 9_999) <= window.innerHeight && (answers?.top ?? 0) > window.innerHeight - 200,
+            cards: cards.map(card => card.dataset.itemCard),
+            // No card is cut, and none stands in another.
+            cut: cards.some(card =>
+              [card, ...card.querySelectorAll<HTMLElement>('*')].some(each => each.scrollWidth > each.clientWidth + 1 && getComputedStyle(each).display !== 'inline'),
+            ),
+            nested: document.querySelector('[data-item-card] [data-item-card], [data-item-card] [data-answer]') !== null,
+            colours: new Set(cards.map(card => getComputedStyle(card).backgroundColor)).size,
             tabs: [...document.querySelectorAll('[data-item-tab]')].map(tab => tab.getAttribute('data-item-tab')),
             folds: [...document.querySelectorAll('[data-item-below-toggle]')].map(fold => [
               fold.closest('[data-item-below-fold]')?.getAttribute('data-item-below-fold'),
@@ -784,7 +782,6 @@ for (const [width, big, item] of [
               fold.getBoundingClientRect().height >= 44,
             ]),
             all: document.querySelector('[data-now-all]') !== null,
-            segments: document.querySelectorAll('[data-item-pane] [data-seg]:not([data-seg="need"])').length,
             sideways: document.documentElement.scrollWidth > window.innerWidth,
           };
         });
@@ -792,9 +789,12 @@ for (const [width, big, item] of [
         expect(seen).toMatchObject({
           order: true,
           tabs: item === 4 ? ['item:now', 'numbers', 'spec'] : [],
-          firstScreen: true,
-          lines: item === 4 ? 2 : 1,
-          cutLine: false,
+          bottom: true,
+          cards:
+            item === 4 ? ['You wanted', 'Now', 'What I need from you'] : ['Where we are', 'What I need from you'],
+          cut: false,
+          nested: false,
+          colours: item === 4 ? 3 : 2,
           folds:
             item === 4
               ? [
@@ -805,10 +805,9 @@ for (const [width, big, item] of [
               : [['links', 'false', true]],
           // Only the item of before is long enough to be folded, and only on a phone.
           all: item === 3 && width === 390,
-          segments: 0,
           sideways: false,
         });
-        if (!big) expect(seen.content, 'the content begins near the top').toBeLessThanOrEqual(width < 640 ? 280 : 210);
+        if (!big) expect(seen.content, 'the content begins near the top').toBeLessThanOrEqual(width < 640 ? 390 : 330);
         if (item === 4) {
           await page.click('[data-item-below-fold="history"] button');
           await page.waitForSelector('[data-item-talk-entry]');
@@ -819,10 +818,10 @@ for (const [width, big, item] of [
   );
 
 // A wide page reads the answers, what is needed and the grey lines at the sizes lizzette named; a phone keeps its own.
-check('the sizes of a wide page: 15 px names, 14 px lines, the badge 13, what is needed 16, at 1280', () =>
+check('the sizes of a wide page: 15 px words on the cards and in "Now", 14 px names, the badge 13, at 1280', () =>
   scene.open({ width: 1280, height: 844, scheme: 'light' }, async (page, run) => {
     await run.goto('/?theme=watercolour-light&style=paint&item=3');
-    await page.waitForSelector('.fy-ask-choice');
+    await page.waitForSelector('.fy-dock-answer');
     await settled(page);
     const size = await page.evaluate(() => {
       const of = (selector: string) => {
@@ -830,13 +829,15 @@ check('the sizes of a wide page: 15 px names, 14 px lines, the badge 13, what is
         return element === null ? null : Math.round(Number.parseFloat(getComputedStyle(element).fontSize));
       };
       return {
-        name: of('.fy-ask-choice__label'),
+        card: of('[data-item-card] p'),
+        name: of('.fy-item-card__name'),
+        now: of('.fy-now-text p'),
+        part: of('.fy-now-part__name'),
         detail: of('.fy-ask-choice__detail'),
-        needed: of('.fy-ask-need__words'),
         mark: of('.fy-ask-choice__mark'),
       };
     });
-    expect(size).toEqual({ name: 15, detail: 14, needed: 16, mark: 13 });
+    expect(size).toEqual({ card: 15, name: 14, now: 15, part: 14, detail: 15, mark: 13 });
     expect(run.errors).toEqual([]);
   }),
 );

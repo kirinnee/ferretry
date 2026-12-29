@@ -193,8 +193,10 @@ describe('one to three answers stand on the message box', () => {
       'Home serverMy pick, my pick',
     ]);
     expect(inItem(root)).toBe(0);
-    const said = [...root.querySelectorAll('[data-ask-said] > li')].map(each => each.textContent);
-    expect(said).toEqual(['CloudCosts 3 dollars.', 'Home serverMy pickBecause it is free.']);
+    const said = [...root.querySelectorAll('[data-now-part="answers"] [data-ask-said] > li')].map(each =>
+      each.textContent?.replace(/\s+/gu, ' ').trim(),
+    );
+    expect(said).toEqual(['Cloud: Costs 3 dollars.', 'Home server My pickBecause it is free.']);
   });
 
   it('one press answers, with the words in the box, exactly once', async () => {
@@ -517,7 +519,6 @@ describe('the composer under an open ask', () => {
     const parts = [...root.querySelectorAll<HTMLElement>('[data-ask-part], [data-ask-answer], [data-answer]')];
     // The need's card stands first, its answers under the last top card (here the message box takes them: only the words of the choices stand).
     expect(parts.map(part => part.dataset.askPart ?? (part.dataset.answer === undefined ? 'need' : 'option'))).toEqual([
-      'choices',
       'about',
       'background',
       'where',
