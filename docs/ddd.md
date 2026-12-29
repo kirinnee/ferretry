@@ -56,13 +56,22 @@ plugin. So Board, Agenda and Topics do not know this plugin, and with it off no 
 | Place       | What stands there                                                                                                    |
 | ----------- | -------------------------------------------------------------------------------------------------------------------- |
 | Tag         | the context's name, on the row and the page                                                                          |
-| Page        | what the context is, its folders, what it may use, each crossing                                                     |
+| Page        | a small section on a task, a topic and an item: what the context is, its folders, what it may use, each crossing     |
 | Plan        | "Stays in Orders.", or one line for each crossing: a **new decision**, so that the owner's yes covers it             |
 | Ferret      | where it stands, what it may use, what is agreed, and how to say a crossing before the yes                           |
 | Reviewer    | the same border: a change in another context's folder that is no named crossing is a finding                          |
 
 An item with no mark of its own shows the contexts of the tasks it is about; a topic, those of its tasks. A tiny task that crosses a border stays
 tiny: its result says so.
+
+### The section on a page
+
+The section is the plugin's own panel (`app/views/mark-panel.tsx`), placed in the slot each page offers to every plugin: a task's `card.detail`,
+the topic page's `topics.notes` and the item page's `agenda.item-notes` (the last two are general notes slots under the facts at the head of the
+page, named for the page and not for this plugin). It reads `GET /v1/ddd/marks/:id` once when shown, and again when the page's stamp or subject
+changes or the page comes back into view; it never polls. It shows the tag as a pill (the sentence behind it is its name and hint) and the lines as
+plain text, a crossing in a heavier weight and no button: a person says a change in words. With no line, an unknown thing (404), an older computer
+or an error it draws nothing, not even an empty box. With the plugin off no panel is placed, so no page asks and nothing is drawn.
 
 ## What is stored
 
