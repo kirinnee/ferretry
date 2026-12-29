@@ -85,6 +85,8 @@ export const itemsRig = () => {
     rosterComplete: true,
     tellOk: true,
     asksOff: false,
+    /** A waiting watch that starts by itself: the test sets what happens to the row. */
+    startAlone: undefined as ((task: string) => Promise<boolean>) | undefined,
   };
   const told: { ferret: string; sendId: string; message: string }[] = [];
   const warnings: string[] = [];
@@ -96,6 +98,10 @@ export const itemsRig = () => {
           w => w.state === 'active' && w.approval === 'pending' && w.folder !== undefined,
         ),
       read: async task => world.watches.get(task),
+      startedAlone: async () =>
+        [...world.watches.values()].filter(w => w.alone && w.state === 'active' && w.approval === 'approved'),
+      startAlone: async task => (await world.startAlone?.(task)) ?? false,
+      turnedAway: async () => undefined,
     },
     runs: { tripped: async () => world.tripped, leadOf: async task => world.leads.get(task) },
     board: { hold: async task => world.holds.get(task) },
@@ -119,5 +125,10 @@ export const watchFacts = (over: Partial<WatchFacts> = {}): WatchFacts => ({
   folder: '/lead-folder',
   lead: 'fy-lead',
   creator: 'fy-maker',
+  alone: false,
+  generation: 1,
+  command: './check.sh',
+  everySec: 300,
+  until: undefined,
   ...over,
 });
