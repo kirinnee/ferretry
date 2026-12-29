@@ -1,4 +1,4 @@
-import { type ConfigDef, defineConfig, defineState } from '@ferretry/kernel/contract';
+import { type ConfigDef, defineConfig, defineState, MemoryBudgets } from '@ferretry/kernel/contract';
 import { STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { definePlugin, panel, renderer, route, settingsTab, socket, tool, verb } from '@ferretry/kernel/manifest';
 import { HoldsChanged, InputTargets, VaultPort } from '@ferretry/core-vault/contract';
@@ -683,6 +683,8 @@ export default definePlugin({
       { hook: JobKeeper },
       /** The shells' start folders are this plugin's: worktree removal asks them so it never removes one from under a shell. */
       { hook: TerminalRoots },
+      /** The memory the ferret limits are counted from is measured here: a request that would raise one says what holds today. */
+      { hook: MemoryBudgets },
     ],
   },
 

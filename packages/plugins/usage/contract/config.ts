@@ -89,6 +89,15 @@ export const usageLoosens: Loosens<UsageFile> = (before, after) => {
 
 export const USAGE_CONFIG = defineConfig({
   file: 'usage.yaml',
+  names: {
+    'budgets.*.daily.trigger': 'Login *: dollars in a day after which nothing new starts',
+    'budgets.*.daily.hard': 'Login *: dollars in a day after which its ferrets stop',
+    'budgets.*.weekly.trigger': 'Login *: dollars in a week after which nothing new starts',
+    'budgets.*.weekly.hard': 'Login *: dollars in a week after which its ferrets stop',
+    timeZone: 'Time zone of a day and a week',
+    publicFeed: 'Usage may be read without a login',
+  },
+  inForce: written => ({ timeZone: "this computer's own", publicFeed: false, ...written }),
   schema: UsageFileSchema,
   axis: 'configure',
   loosens: usageLoosens,

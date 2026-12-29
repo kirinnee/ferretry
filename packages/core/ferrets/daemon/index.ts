@@ -108,6 +108,7 @@ import { FerretTokenDirectory, type TokenEntry } from './lib/tokens/tokens.ts';
 import { instructionsAnswer } from './lib/agent-control/instructions.ts';
 import { LaunchEnvironmentStore, switchesOfRecord } from './lib/agent-control/launch-environment.ts';
 import { agentControlReader } from './lib/agent-control/reader.ts';
+import { owedAutoResume } from './adapters/session/auto-resume/registry-auto-resume-roster.ts';
 import { RegistryWorkFolders } from './lib/work-folders/work-folders.ts';
 import { ferretsAgendaContext } from './modules/agenda-context.ts';
 import { ferretProjects } from './modules/ferret-projects.ts';
@@ -1423,6 +1424,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       agentControl: agentControlReader(
         ferret => service.agentControl(ferret),
         ferret => registry.get(ferret)?.name,
+        ferret => registry.get(ferret)?.state,
+        ferret => owedAutoResume(registry.get(ferret)),
       ),
     },
     tools: {

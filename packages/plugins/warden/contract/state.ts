@@ -2,6 +2,7 @@ import { defineConfig, defineState } from '@ferretry/kernel/contract';
 export { LadderNudgeSchema, LadderRetrySchema, LadderRestartCountsSchema, type LadderNudge } from './ladder-state.ts';
 import { StopChainsFileSchema, StopsFileSchema } from './stops-state.ts';
 import {
+  effectiveWardenConfig,
   EpisodeKeyFileSchema,
   JevChecksFileSchema,
   RememberedFileSchema,
@@ -110,6 +111,22 @@ export const WARDEN_ONE_PRESS = defineState({
 /** `config/warden.yaml`: loosening edits (a bigger cap, a new act it may take alone, a layer on) wait for the owner. */
 export const WARDEN_CONFIG = defineConfig({
   file: 'warden.yaml',
+  names: {
+    'layers.jev': 'Jev judges what looks stuck',
+    'layers.llm': 'A model looks into what is stuck',
+    'caps.jevUsdPerDay': 'Most Jev may spend in a day, in dollars',
+    'caps.investigationUsdPerDay': 'Most looks into a problem may cost in a day, in dollars',
+    'caps.maxInvestigationsPerHour': 'Looks into a problem in an hour',
+    'autoMove.enabled': 'Move a ferret whose login has run out',
+    'autoMove.maxMovesPerHour': 'Moves of a ferret in an hour',
+    'autoMove.waitMinutes': 'Minutes to wait for jobs before a move',
+    'autoMove.minHeadroomPercent': 'Room a login must have left, in percent',
+    'revive.enabled': 'Start ferrets again after a restart',
+    intervalMinutes: 'Minutes between two rounds of the Warden',
+    unattendedMinutes: 'Minutes without a word before a ferret counts as left alone',
+    maxAssignedWardens: 'Wardens at once',
+  },
+  inForce: written => effectiveWardenConfig(written ?? {}),
   schema: WardenFileSchema,
   axis: 'configure',
   loosens: wardenLoosens,

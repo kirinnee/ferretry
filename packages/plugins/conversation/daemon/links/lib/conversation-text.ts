@@ -148,6 +148,13 @@ function spokenSource(text: string, documents: HandoffDocuments): string | undef
   return spoken === '' || spoken.startsWith('<') || NOISE.has(spoken) ? undefined : source;
 }
 
+/** A note of Ferretry's own (what became of an ask, a restart): a paragraph under its mark, sometimes handed over with a person's next message. */
+const withoutNotes = (source: string): string => {
+  const paragraphs = source.split(/\n[ \t]*\n/u);
+  const said = paragraphs.filter(paragraph => !/^\s*\[ferretry\] /u.test(paragraph));
+  return said.length === paragraphs.length ? source : said.join('\n\n');
+};
+
 /**
  * The first thing the owner said, LINES KEPT (a heading is still a heading) and cut to `max` characters: what a title is
  * made from. It is the message {@link spokenMessages} lists first, and it stays inside the daemon; it is never listed.
@@ -159,8 +166,9 @@ export function firstSpokenBrief(
 ): string | undefined {
   for (const event of events) {
     if (!isOwnerMessage(event)) continue;
-    const source = spokenSource(event.text, documents);
-    if (source !== undefined) return source.replaceAll('\r\n', '\n').slice(0, max);
+    const spoken = spokenSource(event.text, documents)?.replaceAll('\r\n', '\n');
+    const source = spoken === undefined ? '' : withoutNotes(spoken);
+    if (source.trim() !== '') return source.slice(0, max);
   }
   return undefined;
 }

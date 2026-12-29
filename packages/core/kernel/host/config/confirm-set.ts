@@ -73,7 +73,7 @@ export function confirmSetSubject(items: readonly ConfirmSetItem[]): string {
  * The order the files of a list are confirmed in: a login before what names it, components before the profiles that
  * contain them, runtimes last, so a half that stays when one fails is the harmless half.
  */
-function rankOf(path: string): number {
+export function rankOf(path: string): number {
   if (path.startsWith('logins/')) return 0;
   if (path.startsWith('profiles/')) return 2;
   if (path.startsWith('runtimes/')) return 3;
