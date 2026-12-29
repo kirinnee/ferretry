@@ -394,7 +394,8 @@ export async function openHarness(
       }
       // As `deliver`: the runner acts on this pane for each write it makes, so it is NOT wrapped in a second act here.
       // A harness that names a send-now chord is sent to with it, once, in place of Enter. A runner is told which send it is given.
-      const sendNow = chord();
+      // A message from one who may not cut the ferret (`plain`) goes with Enter, to the harness's own queue.
+      const sendNow = options?.plain === true ? undefined : chord();
       const sendId = options?.sendId;
       const queued = await written(async () =>
         sendNow === undefined && sendId === undefined
