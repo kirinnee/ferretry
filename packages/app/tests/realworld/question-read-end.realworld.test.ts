@@ -866,82 +866,69 @@ test(
 );
 
 test(
-  'three answers on a low screen, the page opened by its address and over the chat: one press on the way is enough, by a finger and by the keyboard alone',
+  'three answers on a low screen, a folded part under the text: one press on the way is enough, by Tab and Enter alone and by a finger',
   async () => {
     if (world.raiseAs === undefined) throw new Error('this world has no in-process daemon');
     const page = '[data-ask-page]';
     await phone.setViewportSize({ width: 390, height: 660 });
     const wrong: string[] = [];
     let round = 0;
-    for (const road of ['address', 'chat'] as const)
-      for (const by of ['Enter', 'finger'] as const) {
-        round += 1;
-        await phone.goto(road === 'chat' ? `${origin()}/ferrets/${TALK_FERRET}/chat` : 'about:blank');
-        await forgotten();
-        const id = await world.raiseAs(
-          'git-accounts',
-          {
-            kind: 'choice',
-            title: 'Tal wants to write in the garden book',
-            why: ['- Repository: `octo/garden`', '', '```sh', ...LONG.slice(0, 2), '```'].join('\n'),
-            options: [
-              { label: 'Allow once' },
-              { label: 'No' },
-              { label: 'For 1 hour', description: 'All of octo/garden' },
-            ],
-            about: { kind: 'ferret', ref: TALK_FERRET },
-          },
-          `three-${round}`,
-          `gh-ask:three-${round}:1`,
+    for (const [by, more] of [
+      ['Tab', ''],
+      ['finger', ''],
+      ['Tab', ', and in the other two books of the garden behind the house, which nobody has opened since the spring'],
+    ] as const) {
+      round += 1;
+      await phone.goto('about:blank');
+      await forgotten();
+      const id = await world.raiseAs(
+        'git-accounts',
+        {
+          kind: 'choice',
+          title: `Tal wants to write in the garden book${more}`,
+          why: ['- In `octo/garden`, as `@octo`', '', '```', ...LONG.slice(0, 2), '```'].join('\n'),
+          tabs: [{ name: 'More about this', body: '- Ferret: `Tal`' }],
+          options: [
+            { label: 'Allow once' },
+            { label: 'No' },
+            { label: 'For 1 hour', description: 'All of octo/garden' },
+          ],
+          about: { kind: 'ferret', ref: TALK_FERRET },
+        },
+        `three-${round}`,
+        `gh-ask:three-${round}:1`,
+      );
+      // By its address it stands over the chat of its ferret, as it does when it is opened there.
+      await openPage(id);
+      await sleep(2_500);
+      const isFree = (): Promise<boolean> =>
+        phone.evaluate(
+          part => document.querySelector<HTMLButtonElement>(`${part} [data-answer]`)?.disabled === false,
+          page,
         );
-        if (road === 'chat') {
-          await phone.locator(`[data-chat-request="${id}"] [data-read-to-end]`).first().waitFor({ timeout: 90_000 });
-          await underNoWindow();
-          await phone.evaluate(to => {
-            window.history.pushState({}, '', to);
-            window.dispatchEvent(new PopStateEvent('popstate', { state: {} }));
-          }, `/agenda/${TALK_FERRET}/${id}`);
-        } else await phone.goto(`${origin()}/agenda/${TALK_FERRET}/${id}`);
-        await phone.locator(`${page} [data-read-to-end]`).first().waitFor({ timeout: 90_000 });
-        await phone.locator(`${page} [data-answer]`).first().waitFor({ timeout: 60_000 });
-        await sleep(2_500);
-        const isFree = (): Promise<boolean> =>
-          phone.evaluate(
-            part => document.querySelector<HTMLButtonElement>(`${part} [data-answer]`)?.disabled === false,
-            page,
-          );
-        const stands = (): Promise<unknown> =>
-          phone.evaluate(part => {
-            const at = (what: string): readonly number[] => {
-              const place = document.querySelector(`${part} ${what}`)?.getBoundingClientRect();
-              return place === undefined ? [] : [Math.round(place.top), Math.round(place.bottom)];
-            };
-            return {
-              overChat: document.querySelector('.fy-overlay--over-chat') !== null,
-              sheet: at('.fy-ask-sheet'),
-              head: at('.fy-ask-head'),
-              text: at('[data-read-to-end]'),
-              end: at('[data-read-end]'),
-              scrolled: document.querySelector(`${part} .fy-ask-sheet`)?.scrollTop,
-              began: document.querySelector(`${part} [data-read-began]`) !== null,
-            };
-          }, page);
-        say(`three: ${road}, ${by}, untouched, free ${await isFree()}: ${JSON.stringify(await stands())}`);
-        await shot(phone, `three-${round}-untouched`);
-        let presses = 0;
-        for (; presses < 3 && !(await isFree()); presses += 1) {
-          if (by === 'Enter') {
-            await tabTo(`${page} [data-read-first]`);
-            await phone.keyboard.press('Enter');
-          } else await phone.locator(`${page} [data-read-first]`).click();
-          await sleep(2_000);
-        }
-        const free = await isFree();
-        say(`three: ${road}, ${by}, pressed ${presses}, free ${free}: ${JSON.stringify(await stands())}`);
-        await shot(phone, `three-${round}-pressed`);
-        if (!free || presses > 1) wrong.push(`${road}, ${by}: ${presses} presses, free ${free}`);
-        await sayNo();
+      const scrolled = (): Promise<number | undefined> =>
+        phone.evaluate(part => document.querySelector(`${part} .fy-ask-sheet`)?.scrollTop, page);
+      expect(await phone.locator('.fy-overlay--over-chat').count(), 'it stands over the chat').toBe(1);
+      const places = [await scrolled()];
+      let presses = 0;
+      for (; presses < 3 && !(await isFree()); presses += 1) {
+        // Tab stops at the folded part on its way, and the browser brings that into sight: the first line goes away, and Enter comes at once.
+        if (by === 'Tab') {
+          await tabTo(`${page} [data-read-first]`);
+          places.push(await scrolled());
+          await phone.keyboard.press('Enter');
+        } else await phone.locator(`${page} [data-read-first]`).click();
+        await sleep(2_000);
+        places.push(await scrolled());
       }
+      const free = await isFree();
+      say(
+        `three: ${by}, title of ${more.length + 37}: pressed ${presses}, free ${free}, the page at ${places.join(', ')}`,
+      );
+      await shot(phone, `three-${round}`);
+      if (!free || presses > 1) wrong.push(`${by}: ${presses} presses, free ${free}`);
+      await sayNo();
+    }
     expect(wrong).toEqual([]);
   },
   MANY_CASES_MS,
