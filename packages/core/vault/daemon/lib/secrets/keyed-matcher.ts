@@ -169,6 +169,9 @@ function rolling(read: (index: number) => number, window: number): number {
   return hash >>> 0;
 }
 
+/** The fixed text every build ends on ({@link KeyedMatcher.build}). */
+const FIXED_TEXT: ReadonlyMap<string, string> = new Map([['fixed', 'a fixed "text"\nwith a second line and é']]);
+
 /** Whether the text holds a line break. No regular expression: a successful match would keep the whole value in `RegExp.input`. */
 const hasBreak = (text: string): boolean => text.includes('\n') || text.includes('\r');
 
@@ -179,7 +182,7 @@ function above(text: string, limit: number): boolean {
 }
 
 /** A value without its last line break. */
-const contentOf = (value: string): string =>
+export const contentOf = (value: string): string =>
   value.endsWith('\r\n')
     ? value.slice(0, -2)
     : value.endsWith('\n') || value.endsWith('\r')
@@ -535,7 +538,7 @@ export class KeyedMatcher {
    * Cooperative: once the build has held the thread for {@link BUILD_SLICE_MS} it hands the event loop a turn between
    * two steps (a secret, or one other spelling of a secret).
    */
-  static async build(values: ReadonlyMap<string, string>): Promise<KeyedMatcher> {
+  static async build(values: ReadonlyMap<string, string>, endsOnFixedText = true): Promise<KeyedMatcher> {
     const text = new Domain();
     const narrow = new Domain();
     const utf8 = new Domain();
@@ -624,6 +627,8 @@ export class KeyedMatcher {
         await slice();
       }
     }
+    // Every build ends with one more build, of a fixed text, whose answer is dropped.
+    if (endsOnFixedText) await KeyedMatcher.build(FIXED_TEXT, false);
     // The engine keeps the input of the last successful match in its legacy statics; a match on nothing resets them, so
     // not even a value that some other code matched can outlive this build in `RegExp.input`.
     /(?:)/u.exec('');
