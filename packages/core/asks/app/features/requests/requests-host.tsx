@@ -85,6 +85,11 @@ const barWords = (title: string | undefined): string =>
  */
 const TAKEN_BACK_MS = 2_000;
 const LONGEST_REST_MS = 300_000;
+/** Whether no window comes for a card now: put off with Later, or it rests. */
+const isAside = (
+  now: { readonly dismissed: ReadonlySet<string>; readonly resting: ReadonlyMap<string, unknown> },
+  key: string,
+): boolean => now.dismissed.has(key) || now.resting.has(key);
 
 /** How long a window the person is on waits before it looks again whether it may leave. */
 const HELD_LOOK_MS = 1_000;
@@ -535,7 +540,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   const waiting =
     card === undefined
       ? []
-      : orderCards(cards).filter(each => each.key !== card.key && !live.current.dismissed.has(each.key));
+      : orderCards(cards).filter(each => each.key !== card.key && !isAside(live.current, each.key));
   const next = (): void => {
     // The window goes: a second tap of the same finger must not count on a card that stood under it.
     noteRequestPress();
@@ -578,7 +583,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       // Looked at again as it fires: a card or a tap that came in this very moment must never be closed for the done one.
       const now = live.current;
       const waits = orderCards(now.cards).some(
-        each => each.key !== leaveKey && each.notHere !== true && !now.dismissed.has(each.key),
+        each => each.key !== leaveKey && each.notHere !== true && !isAside(now, each.key),
       );
       if (now.currentKey !== leaveKey || now.settledKey !== leaveKey || now.pinnedAsk !== undefined || waits) return;
       // It stays while the person is on it: the pointer over it, a control reached by keyboard, or Details opened. Looked at again a moment later.

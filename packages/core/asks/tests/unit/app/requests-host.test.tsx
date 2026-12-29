@@ -2398,6 +2398,35 @@ describe('the window that comes by itself', () => {
     }
   });
 
+  it('says nothing of a card that rests: another one, answered meanwhile, counts alone and offers no Next', async () => {
+    POPUP.pauseMs = 0;
+    const world = rig([card('a')]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      setSystemTime(new Date(NOW));
+      let release = (): void => undefined;
+      await interact(() => {
+        release = holdRequestOnScreen('m', 'A1');
+      });
+      await settle();
+      await interact(() => release());
+      await settle();
+      expect(shown()).toBeNull();
+      await interact(() => world.raise(card('b')));
+      await settle();
+      expect(shown()).toBe('b');
+      expect(document.body.querySelector('[data-requests-more]')).toBeNull();
+      // Its rest is over: it is counted again.
+      await interact(() => clock.advance(4_100));
+      await settle();
+      expect(shown()).toBe('b');
+      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('1 of 2');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it('brings the card of the page into view when the page takes what a press on the line had opened, and never one that came by itself', async () => {
     POPUP.pauseMs = 0;
     const world = rig([card('a')]);
