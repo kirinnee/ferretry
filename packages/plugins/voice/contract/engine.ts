@@ -113,7 +113,7 @@ export const VoiceEngineViewSchema = z.strictObject({
   sizeBytes: z.number().int().nonnegative(),
   /** Bytes already downloaded and checked against their pinned hash. */
   doneBytes: z.number().int().nonnegative(),
-  /** Whether the models are in memory now. They are unloaded after ten idle minutes. */
+  /** Whether the models are in memory now. They are unloaded after ten idle minutes, or one minute after the last call. */
   loaded: z.boolean(),
   failure: VoiceFailureSchema.optional(),
   selfTest: VoiceEngineSelfTestSchema.optional(),

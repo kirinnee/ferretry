@@ -411,6 +411,50 @@ describe('deadlines', () => {
     await host.terminate();
   });
 
+  test('a host whose last engine left for want of use ends at once, and not before the last one', async () => {
+    const host = hostOf({ clock: fixedClock(), idleMs: 5_000 });
+    const a = open(host, 'reply');
+    const b = open(host, 'speech');
+    const { pid } = await a.call(speak('one'));
+    await a.terminate('idle');
+    expect((await b.call(speak('two'))).pid).toBe(pid);
+    await b.terminate('idle');
+    expect(await gone(pid)).toBe(true);
+    await host.terminate();
+  });
+
+  test('an engine opened in the very moment the last one leaves is answered, by a new host', async () => {
+    const host = hostOf({ clock: fixedClock(), idleMs: 5_000 });
+    const first = open(host);
+    const { pid } = await first.call(speak('hi'));
+    let heard: (stopped?: string) => void = () => undefined;
+    const stopped = new Promise<string | undefined>(resolve => {
+      heard = resolve;
+    });
+    first.onEnd(reason => heard(reason));
+    await first.terminate('idle');
+    const next = await open(host).call(speak('again'));
+    expect(next.pid).not.toBe(pid);
+    // Ended on purpose: the engine is told no reason, so it counts no stop.
+    expect(await stopped).toBeUndefined();
+    expect(alive(pid)).toBe(false);
+    await host.terminate();
+  });
+
+  test.each(['install', 'pick', 'removed', 'stuck'] as const)(
+    'a last engine let go for another reason (%s) leaves the host its idle time',
+    async why => {
+      const clock = fixedClock();
+      const host = hostOf({ clock, idleMs: 5_000 });
+      const first = open(host);
+      const { pid } = await first.call(speak('hi'));
+      await first.terminate(why);
+      await clock.advance(3_000);
+      expect((await open(host, 'speech').call(speak('next'))).pid).toBe(pid);
+      await host.terminate();
+    },
+  );
+
   describe('a use while the host before is still ending', () => {
     /** A host that went idle and was asked to end, but does not go until `release` (its SIGKILL is held too); every later host stops at once. */
     const leaving = async (failNext = false) => {
