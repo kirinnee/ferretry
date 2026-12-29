@@ -1,9 +1,10 @@
 /**
- * THE LINES THAT WAIT FOR A STOPPED FERRET. `judge` says whether a line after the owner's answer may be sent now; one that may not is kept, noted on the
- * task and, where work should go on, asked about in ONE item. `look` sends each once its ferret runs again, by whatever way.
+ * THE LINES THAT WAIT FOR THEIR FERRET. `judge` says whether a line after the owner's answer may be sent now: it may to one that
+ * runs (the lead, or whoever has the task when the lead does not run), and to a stopped one that it may start (`line-rule.ts`). One that may not is kept, noted on the task and, where work
+ * should go on, asked about in ONE item. `look` sends each as soon as it may.
  *
- * GAP: a ferret that is stopped between the look and the send (about a second), or while Asks tries a send again, is started by the line all the same.
- * Closing it needs a kind of caller of the board's own in Mailbox, which never starts a stopped ferret.
+ * GAP: a ferret that the owner stops between the answer and the send (about a second; longer while nobody can read whether it runs) is started by the line
+ * all the same.
  */
 import type { Instant } from '@ferretry/std';
 import { type HeldLine, MAX_HELD_LINE, type Task, type TaskId } from '../../../contract/index.ts';
@@ -13,16 +14,22 @@ import { type LineFacts, lineRule } from './line-rule.ts';
 
 export interface SaidLine
   extends Pick<HeldLine, 'version' | 'line' | 'sendId'>,
-    Pick<LineFacts, 'boardStarts' | 'verb'> {
+    Pick<LineFacts, 'nothingToDo' | 'verb'> {
   readonly task: Pick<Task, 'id' | 'owner'>;
   /** Said beside a line that waits already, never in its place: that one holds an answer of the owner's. */
   readonly joins?: string;
+  /** The approved task still waits on another one: a lead that does not run hears THESE words, once it is free. */
+  readonly onceFree?: string;
 }
 
 export interface LeadLinesPorts {
   readonly serial: SerialRun;
   readonly task: (id: TaskId) => Promise<Task | undefined>;
+  /** Whether the task still waits on another one. */
+  readonly waits: (task: Task) => Promise<boolean>;
   readonly lead: (ferret: string) => Promise<LineFacts['lead']>;
+  /** The live ferret that has the task, as its page says it; it throws while nobody can tell. */
+  readonly holder: (task: TaskId) => Promise<string | undefined>;
   readonly held: {
     lines(): Promise<readonly HeldLine[]>;
     /** `false`: it could not be kept, and trying again does not help. */
@@ -40,6 +47,10 @@ export interface LeadLinesPorts {
 const QUEUE = 'held-lines';
 const wordsOf = (error: unknown): string => String(error instanceof Error ? error.message : error);
 
+/** "Not now" is known by its send id, as a line about a design is: the file has no word of its own for it. */
+const NOT_NOW = /^(?:spec|design)-park-/u;
+const verbOf = (held: HeldLine): LineFacts['verb'] => (NOT_NOW.test(held.sendId) ? 'park' : held.verb);
+
 /** Whether the answer still means something: that plan is the one the task has, and nobody put the task aside. */
 const stillMeant = (task: Task | undefined, held: HeldLine): task is Task =>
   task !== undefined &&
@@ -47,43 +58,61 @@ const stillMeant = (task: Task | undefined, held: HeldLine): task is Task =>
   // A line about a design names the design's version, not the spec's.
   (held.sendId.startsWith('design-') || task.work?.spec?.version === held.version) &&
   task.work.stage !== 'done' &&
-  task.work.stage !== 'parked';
+  // "Do not go on" is over as soon as the task goes on, and every other word once it is put aside.
+  (task.work.stage === 'parked') === (verbOf(held) === 'park');
 
 export class LeadLines {
   constructor(private readonly ports: LeadLinesPorts) {}
 
-  /** `tell`: the caller sends it. `done`: it is kept or noted. */
-  async judge(said: SaidLine): Promise<'tell' | 'done'> {
+  /** The ferret the caller sends it to now; nothing when it is kept or noted. */
+  async judge(said: SaidLine): Promise<string | undefined> {
     return await this.ports.serial.run(QUEUE, async () => {
       const { id } = said.task;
       const known = await this.heldOf(id);
       // The same answer once more.
-      if (known?.sendId === said.sendId) return 'done';
+      if (known?.sendId === said.sendId) return undefined;
       if (known !== undefined && said.joins !== undefined) {
         const line = known.line.includes(said.joins) ? known.line : `${known.line}\n${said.joins}`;
         if (line.length > MAX_HELD_LINE || !(await this.ports.held.keep(id, { ...known, line })))
           await this.note(said, 'it could not be kept for its ferret: tell it yourself');
-        return 'done';
+        return undefined;
       }
-      const rule = lineRule({ ...said, lead: await this.leadOf(said.task.owner) });
+      const { lead, hears } = await this.standing(said.task);
+      const rule = lineRule({ ...said, waits: said.onceFree !== undefined, lead, newest: true });
       if (known !== undefined) await this.drop(known);
-      if (rule.do === 'tell') return 'tell';
+      if (rule.do === 'tell') return hears;
       const { verb } = said;
-      if (rule.do === 'hold' && verb !== 'park') {
-        const { version, line, sendId } = said;
-        const held: HeldLine = { task: id, version, verb, line, sendId };
+      // A "not now" that put nothing aside (another design counts) has nothing that a later look could still find true.
+      const aside = verb !== 'park' || (await this.ports.task(id))?.work.stage === 'parked';
+      if (rule.do === 'hold' && aside) {
+        const { version, sendId } = said;
+        const held: HeldLine = {
+          task: id,
+          version,
+          verb: verb === 'approve' ? verb : 'change',
+          line: said.onceFree ?? said.line,
+          sendId,
+        };
         const kept = await this.ports.held.keep(id, held);
         await this.note(
           said,
-          kept ? 'it waits until its ferret runs again' : 'it could not be kept for its ferret: tell it yourself',
+          !kept
+            ? 'it could not be kept for its ferret: tell it yourself'
+            : verb === 'park'
+              ? 'kept: its ferret reads it when it runs next'
+              : said.onceFree !== undefined
+                ? 'its ferret goes on once the task is free'
+                : rule.stop === undefined
+                  ? 'its ferret cannot be read yet: it goes to it as soon as it can'
+                  : 'it waits until its ferret runs again',
         );
         await this.askAbout(held, rule.stop, kept).catch((error: unknown) => this.later(held, error));
       } else await this.note(said, 'its ferret does not run, so it was not told');
-      return 'done';
+      return undefined;
     });
   }
 
-  /** Sends what waits to every ferret that runs again, and asks about what stands in the way of the others. */
+  /** Sends what waits to every ferret that may hear it now, and asks about what stands in the way of the others. */
   async look(): Promise<void> {
     await this.ports.serial.run(QUEUE, async () => {
       for (const held of await this.ports.held.lines())
@@ -94,10 +123,20 @@ export class LeadLines {
   private async one(held: HeldLine): Promise<void> {
     const task = await this.ports.task(held.task);
     if (!stillMeant(task, held)) return await this.drop(held);
-    const lead = await this.leadOf(task.owner);
-    const rule = lineRule({ verb: held.verb, boardStarts: false, lead });
+    // The yes to a spec that waits on another task is the yes to go on when that is done; the design's says to write the spec, which waits for nothing.
+    const specYes = held.verb === 'approve' && !held.sendId.startsWith('design-');
+    if (specYes && (await this.ports.waits(task))) return;
+    const { lead, hears } = await this.standing(task);
+    const rule = lineRule({
+      verb: verbOf(held),
+      nothingToDo: false,
+      waits: false,
+      lead,
+      newest: held.asked === undefined,
+      yesAt: specYes ? task.work.spec?.approved?.at : undefined,
+    });
     if (rule.do === 'tell') {
-      await this.ports.tell(task.owner, held.line, held.sendId);
+      await this.ports.tell(hears, held.line, held.sendId);
       return await this.drop(held);
     }
     if (rule.do === 'hold') await this.askAbout(held, rule.stop);
@@ -125,8 +164,21 @@ export class LeadLines {
     return (await this.ports.held.lines()).find(each => each.task === task);
   }
 
-  private async leadOf(ferret: string): Promise<LineFacts['lead']> {
-    return await this.ports.lead(ferret).catch(() => 'unread' as const);
+  /**
+   * Who hears the words, and whether that one runs. The lead does; when it does not run and ANOTHER live ferret has the task, that one: two on one task cost
+   * twice and work against each other. While nobody can tell who has it, nobody is started.
+   */
+  private async standing(
+    task: Pick<Task, 'id' | 'owner'>,
+  ): Promise<{ readonly lead: LineFacts['lead']; readonly hears: string }> {
+    const hears = task.owner;
+    try {
+      const lead = await this.ports.lead(task.owner);
+      const other = lead === 'running' ? undefined : await this.ports.holder(task.id);
+      return other === undefined ? { lead, hears } : { lead: 'running', hears: other };
+    } catch {
+      return { lead: 'unread', hears };
+    }
   }
 
   private async note({ task, line, sendId }: SaidLine, what: string): Promise<void> {

@@ -32,6 +32,7 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import {
   CONVERSATION_MODES_SLOT,
+  CONVERSATION_RESTING_SLOT,
   ConversationPort,
   MODES_FILE_FORMAT,
   ModesFileSchema,
@@ -1369,6 +1370,8 @@ export default definePlugin({
       panel(DECISION_ACTION_SLOT, { id: 'decision-action', order: 10 }),
       // The spec and the cards of an item's `from-work` tab (`app/views/item-work.tsx`); the slot is written as the Agenda names it.
       panel('agenda.item-work', { id: 'item-work', order: 10 }),
+      // Over the box of an item whose own ferret does not run: who has its task now (`app/views/who-has-it.tsx`).
+      panel(CONVERSATION_RESTING_SLOT, { id: 'who-has-it', order: 10 }),
     ],
     settings: [settingsTab('board', { icon: 'columns', group: 'agent-settings', label: 'Board', order: 40 })],
     renderers: [

@@ -160,7 +160,7 @@ const isNotBegun = (task: TaskView): boolean => task.assignee === null && hasNoP
  * before a word of a plan, is on nothing): every write of a ferret puts the task into its focus, a triage and a note too, so the focus
  * says there only who looked at it last.
  */
-function heldBy(task: TaskView, live: ReadonlyMap<string, TaskId | null>): string | undefined {
+export function heldBy(task: TaskView, live: ReadonlyMap<string, TaskId | null>): string | undefined {
   if (hasNoPlan(task) && (task.assignee === null || !live.has(task.assignee))) return undefined;
   if (task.assignee !== null) {
     if (live.has(task.assignee)) return task.assignee;
@@ -251,8 +251,8 @@ const noFolder = (ref: string): string =>
 /** What {@link startStateOf} asks: the reads the start itself decides with, and nothing that writes. */
 export interface StartStatePorts extends Pick<StartOnTaskPorts, 'card' | 'live' | 'folderOf'> {
   nameOf(ferret: string): Promise<string>;
-  /** Whether the task's spec or design waits for the owner's yes, and whether that yes itself starts a ferret (nobody leads the task). */
-  waitsForYes(id: TaskId): Promise<'no' | 'waits' | 'starts'>;
+  /** Whether the task's spec or design waits for the owner's yes, and what that yes starts: a new ferret (nobody leads the task), or its stopped lead again. */
+  waitsForYes(id: TaskId): Promise<'no' | 'waits' | 'starts' | { readonly wakes: string }>;
   /** Why the task cannot be handed to a ferret now (it waits on another task, its board is archived); `undefined` when it can. */
   refusal(id: TaskId): Promise<string | undefined>;
   /** The name of the runtime a start that names none takes; `undefined` when the machine has no default, or nobody can say. */
@@ -267,6 +267,7 @@ export async function startStateOf(ports: StartStatePorts, id: TaskId): Promise<
   if (ferret !== undefined) return { state: 'held', ferret, name: await ports.nameOf(ferret) };
   const yes = await ports.waitsForYes(id);
   if (yes !== 'no') {
+    if (typeof yes === 'object') return { state: 'yes', wakes: await ports.nameOf(yes.wakes) };
     const starts = yes === 'starts' ? await ports.startsOn() : undefined;
     return { state: 'yes', ...(starts === undefined ? {} : { starts }) };
   }

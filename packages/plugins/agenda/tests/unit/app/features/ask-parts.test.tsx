@@ -260,6 +260,14 @@ describe('who draws an ask’s own part', () => {
     expect(askRendererFor({ ...full(22), raiser: 'vault', raiseKey: 'loops.held:F12:g1:3' }, from)).toBeUndefined();
   });
 
+  it('draws Ferrets’ list of what is due to be deleted with its own two answers, for that item only', () => {
+    const due = { ...full(23), raiser: 'ferrets', raiseKey: 'ferrets.delete-warning:1' };
+    expect(askRendererFor(due, from)).toMatchObject({ key: 'ask:due-ferrets', slot: 'plan' });
+    expect(askFormFor('d1', due, from).planForm).toBeDefined();
+    expect(askRendererFor({ ...due, raiseKey: 'ferrets.other:1' }, from)).toBeUndefined();
+    expect(askRendererFor({ ...due, raiser: 'vault' }, from)).toBeUndefined();
+  });
+
   it('draws nothing for a Vault ask of another kind', () => {
     expect(askRendererFor({ ...full(4), type: 'task' as const, raiser: 'vault' }, from)).toBeUndefined();
   });

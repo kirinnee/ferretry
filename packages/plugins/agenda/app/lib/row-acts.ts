@@ -23,7 +23,7 @@ interface RowActs {
 const NONE: RowActs = { later: false, back: false, notNeeded: false, putAway: false };
 
 /** Raisers whose own card answers the item (`ask-renderers.tsx`); a row does not know which of their items has one, so none is acted on here. */
-const OWN_CARD: ReadonlySet<string> = new Set(['accounts', 'loops']);
+const OWN_CARD: ReadonlySet<string> = new Set(['accounts', 'loops', 'ferrets']);
 
 export const rowActs = (
   row: Pick<AskRow, 'state' | 'type' | 'waiting' | 'raiser' | 'request' | 'putAway'>,

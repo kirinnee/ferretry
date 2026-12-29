@@ -77,7 +77,8 @@ export default provideToShell(
           | 'topic-tasks'
           | 'topic-health'
           | 'decision-action'
-          | 'item-work',
+          | 'item-work'
+          | 'who-has-it',
       ) => lazyComponent<PanelProps>(async () => (await surfacesOf()).panels[id] as AppComponent<PanelProps>);
       const renderer = (key: 'reference:&' | 'reference:&board') =>
         lazyComponent<RendererProps>(async () => (await surfacesOf()).renderers[key] as AppComponent<RendererProps>);
@@ -91,6 +92,7 @@ export default provideToShell(
           'topic-health': panel('topic-health'),
           'decision-action': panel('decision-action'),
           'item-work': panel('item-work'),
+          'who-has-it': panel('who-has-it'),
         },
         settings: {
           board: lazyComponent<SettingsProps>(
