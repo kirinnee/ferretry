@@ -71,7 +71,7 @@ What goes where:
 - In a tab of the item: what they may want to look up before they answer, like the comparison or the numbers.
 - On a page of a topic: what stays true after this question is answered.
 
-Pick the form that is quickest to read. A page is Durian Markdown: headings, lists, tables, task lists, code, links.
+Pick the form that is quickest to read. A page is Durian Markdown (dh.md and dmd are the same thing): headings, lists, tables, task lists, code, links.
 
 - Two or more things compared on the same points: a table, at most 4 columns, and 3 when the cells hold words (a phone is narrow).
 - Steps in order: a numbered list.
