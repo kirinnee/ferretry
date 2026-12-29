@@ -573,6 +573,17 @@ describe('Codex rollouts: where the newest turn stands (reply streaming)', () =>
     });
   });
 
+  test('keeps four hundred characters of a long reply, a key in it named as in a short one', async () => {
+    const w = await world('sk-PLANTED');
+    await w.rollouts.launched(w.specOf('f1'));
+    await w.write(
+      'f1',
+      'rollout-a.jsonl',
+      `${header('native-a', w.agent('f1'))}${started(at(0))}${saidAt(at(1), `${'x'.repeat(395)}sk-PLANTED and more`)}`,
+    );
+    expect((await w.rollouts.replyTurn(FERRET))?.newest).toBe(`${'x'.repeat(395)}*****`);
+  });
+
   test('is read again only when the rollout moved, and a turn that has no reply yet has none landed', async () => {
     const w = await world();
     await w.rollouts.launched(w.specOf('f1'));

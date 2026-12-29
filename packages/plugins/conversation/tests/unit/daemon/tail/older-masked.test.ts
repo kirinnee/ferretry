@@ -184,6 +184,16 @@ describe('a secret is masked BEFORE any cut (review point 3)', () => {
       ])
         expect([kept, leaks(answer)]).toEqual([kept, []]);
     }
+    // The same for a tool's text that its harness's record shortened: it says so at its end, and still does.
+    for (let kept = 1; kept < SECRET.length; kept += 1)
+      for (const clipped of [{}, { clipped: 90_000 }]) {
+        const text = `${'a'.repeat(300)}${SECRET.slice(0, kept)}…[truncated]`;
+        const answer = must(
+          await wholeOf(deps([record(1, { kind: 'tool-result', text, ...clipped })]), 'oak', 'r1', masks),
+        );
+        expect([kept, leaks(answer)]).toEqual([kept, []]);
+        expect(answer.row.text).toBe(`${'a'.repeat(300)}…[truncated]`);
+      }
     // Without a way to tell what could start a secret, a shortened text is not shown at all.
     const blind = must(
       await wholeOf(deps([record(1, { text: 'plain words', clipped: 90_000 })]), 'oak', 'r1', {
