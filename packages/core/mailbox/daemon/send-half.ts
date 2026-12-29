@@ -1505,7 +1505,13 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * written to the queue, answered as the queue and the ledger say it stands (the same words a repeat of its id gets), and
    * typed by the deliverer on its turn. A daemon notice to an interactive chat keeps the direct path (R3).
    */
+  /** The answer of a send, saying — when it asked `--now` and may not cut this ferret — that the step was not cut (the queue's own answer cannot know). */
   const submit = async (ferret: SessionId, request: TypedSend): Promise<SendResult> => {
+    const notCut = await cutRefusal(request, ferret);
+    const answer = await submitMessage(ferret, request);
+    return notCut === undefined || answer.notCut !== undefined ? answer : { ...answer, notCut };
+  };
+  const submitMessage = async (ferret: SessionId, request: TypedSend): Promise<SendResult> => {
     if (request.liveLead === true || request.withNext === true) return await typeMessage(ferret, request);
     // Only the Tail host reaches a ferret on a linked computer. With it off nothing here ever could, so nothing is kept or queued.
     if (deps.tail === undefined && (await ferrets.get(ferret))?.machine !== undefined)

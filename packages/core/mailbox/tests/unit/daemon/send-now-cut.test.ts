@@ -151,6 +151,20 @@ describe('--now cuts a step only downwards, and the receiver is told who cut it'
     should((result as { notCut?: string }).notCut).containEql('not cut');
   });
 
+  it('should tell the sender of a refused cut even when its answer is the queue’s: nothing waits for the turn', async () => {
+    const { send } = world();
+
+    const answer = await send.submit(LEAD, {
+      sendId: 'l',
+      message: 'look',
+      origin: AGENT,
+      now: true,
+      senderSessionId: PEER,
+    });
+
+    should((answer as { notCut?: string }).notCut).be.a.String();
+  });
+
   it('should NOT let a peer cut another ferret', async () => {
     const { send, stops, typed } = world();
 
