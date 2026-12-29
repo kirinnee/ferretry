@@ -2310,6 +2310,38 @@ describe('the window that comes by itself', () => {
     }
   });
 
+  it('brings the card of the page into view when the page takes what a press on the line had opened, and never one that came by itself', async () => {
+    POPUP.pauseMs = 0;
+    const world = rig([card('a')]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    let shownAt = 0;
+    const takes = async (): Promise<void> => {
+      let release = (): void => undefined;
+      await interact(() => {
+        release = holdRequestOnScreen('m', 'A1', () => {
+          shownAt += 1;
+        });
+      });
+      await settle();
+      expect(shown()).toBeNull();
+      await interact(() => release());
+      await settle();
+    };
+    try {
+      await settle();
+      expect(shown()).toBe('a');
+      await takes();
+      expect(shownAt).toBe(0);
+      await openBar();
+      expect(shown()).toBe('a');
+      await takes();
+      expect(shownAt).toBe(1);
+      expect([shown(), bar() === null]).toEqual([null, false]);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it('waits for a pause in typing, and then opens', async () => {
     POPUP.pauseMs = 40;
     const world = rig([]);

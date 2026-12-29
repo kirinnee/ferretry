@@ -52,6 +52,7 @@ import {
   publishRequestCards,
   publishRequestFeed,
   noteRequestPress,
+  openRequest,
   RequestBody,
   useAnswersSince,
   useLockedDaemons,
@@ -153,6 +154,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     onScreen: new Set<string>() as ReadonlySet<string>,
     // By ask: when a page took its card from the open window, and the card's key (see TAKEN_BACK_MS).
     takenAt: new Map<string, { readonly key: string; readonly at: number }>(),
+    /** The card the person opened from the line at the top: a page that takes it brings it into view, or the press would only blink. */
+    fromBar: undefined as string | undefined,
     alive: true,
     // The card the window last showed: it stays while a page starts to draw a different request.
     shownKey: undefined as string | undefined,
@@ -364,8 +367,11 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   useEffect(() => {
     const now = live.current;
     const shown = now.shownKey === undefined ? undefined : now.kept;
-    if (shown?.ask !== undefined && shown.key === now.shownKey && onScreen.has(shown.ask))
+    if (shown?.ask !== undefined && shown.key === now.shownKey && onScreen.has(shown.ask)) {
       now.takenAt.set(shown.ask, { key: shown.key, at: Date.now() });
+      if (now.fromBar === shown.key) openRequest({ daemon, ask: shown.ask });
+      now.fromBar = undefined;
+    }
     for (const [ask, { key, at }] of [...now.takenAt]) {
       if (onScreen.has(ask)) continue;
       now.takenAt.delete(ask);
@@ -375,7 +381,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     }
     now.onScreen = onScreen;
     publish();
-  }, [onScreen, publish, remember]);
+  }, [daemon, onScreen, publish, remember]);
 
   // The registered kinds: a kind that leaves takes its cards (and, with the last one, the modal's seat) at once; one that
   // arrives is read and heard. This runs on every membership change, even down to no kinds at all.
@@ -622,6 +628,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     const target = barCards[0];
     if (target === undefined) return;
     now.dismissed.delete(target.key);
+    now.fromBar = target.key;
     remember();
     now.leftKey = undefined;
     now.kept = undefined;
