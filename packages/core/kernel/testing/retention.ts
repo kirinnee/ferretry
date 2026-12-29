@@ -29,8 +29,16 @@ export class FakeRetention {
 
   /** `kernel.retention` for the plugin named `plugin` (offers withdraw on `stop`, as the host does on plugin stop). */
   portFor(plugin: string, onStop: (fn: () => void) => void = () => {}): RetentionPort {
-    return this.registry.portFor(plugin, onStop, async caller => this.unsettledCallers.get(caller));
+    return this.registry.portFor(
+      plugin,
+      onStop,
+      async caller => this.unsettledCallers.get(caller),
+      async kind => void this.switchedOff.push(kind),
+    );
   }
+
+  /** Every kind whose deleting a plugin switched off, in order. */
+  readonly switchedOff: string[] = [];
 
   /** Callers a test says hold a begun-and-unsettled request (caller → the sentence `unsettled` answers). */
   readonly unsettledCallers = new Map<string, string>();

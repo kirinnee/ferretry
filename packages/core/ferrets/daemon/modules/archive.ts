@@ -24,7 +24,7 @@
  * THE TIMER is the kernel's: one retention job ticks every minute and asks only for what is due (an indexed query), so this
  * module owns no timer, no pass and no setting.
  */
-import type { Archivable, Log, RetentionOutcome } from '@ferretry/kernel/contract';
+import type { Archivable, Log, RetentionCandidate, RetentionOutcome } from '@ferretry/kernel/contract';
 import { epochMs, instantFromEpochMs } from '@ferretry/std';
 import { z } from 'zod';
 import {
@@ -35,7 +35,7 @@ import {
 } from '../../contract/index.ts';
 import { createSessionArchive, type SessionArchive } from '../adapters/session/archive/session-archive.ts';
 import type { DaemonStorage } from '../adapters/storage/session-storage.ts';
-import type { LineageIndex } from '../lib/registry/lineage-index.ts';
+import type { LineageIndex, LineageRow } from '../lib/registry/lineage-index.ts';
 import type { LineageStore } from '../lib/registry/lineage-store.ts';
 import type { FerretRegistry } from '../lib/registry/registry.ts';
 import type { SessionArchiveSubsystem } from '../lib/runtime/mounts/session-archive.ts';
@@ -75,6 +75,9 @@ const standing = (task: z.output<typeof ArchiveCardStandingsSchema>[number]): Op
   category: task.category !== undefined && LANES.has(task.category) ? (task.category as LaneCategory) : undefined,
 });
 
+/** Makes the kind's brake from its own `due`: whether the setting may delete on this pass. */
+export type DeleteBrake = (due: Archivable['due']) => NonNullable<Archivable['mayDeleteBySetting']>;
+
 export interface ArchiveDeps {
   readonly storage: DaemonStorage;
   /** The lineage index: who is due by end time and who has live helpers, from memory and one indexed query. */
@@ -83,6 +86,10 @@ export interface ArchiveDeps {
   readonly archived: (ids: readonly string[]) => Promise<readonly string[]>;
   /** Removes one archived ferret for good (CORE-20, `ferretRemover`): inside its own lane, re-checked, tombstoned. */
   readonly remove: (id: string) => Promise<RetentionOutcome>;
+  /** What stands between the setting `deleteAfter` and the first ferret it deletes (`DeleteWarning`). */
+  readonly warning: DeleteBrake;
+  /** The archived ferrets the owner keeps, by id. */
+  readonly kept: () => Promise<Readonly<Record<string, unknown>>>;
   readonly nowMs: () => number;
   /** The ferrets the owner pinned. */
   readonly pinned: () => Promise<ReadonlyMap<string, string>>;
@@ -190,6 +197,8 @@ export function buildArchive(deps: ArchiveDeps): MountedArchive {
   const answered = (): boolean => boards().length > 0 && agendas().length > 0;
 
   const archivable = ferretArchivable({
+    warning: deps.warning,
+    kept: deps.kept,
     lineage: deps.lineage,
     remove: deps.remove,
     archiveOne: async id => {
@@ -255,26 +264,41 @@ export function evictArchived(deps: {
  * What the kernel's retention runner drives (CORE-20): the `ferret` kind. The runner passes a CUTOFF (now minus the rule's age),
  * so `due` is ONE indexed query of the lineage and returns the ferrets whose own end time is at or before it: for
  * `archive` the autonomous, stopped, not archived ones; for `delete` the ARCHIVED ones, plus any purge begun and not
- * finished (due whatever the cutoff). `archive` takes one ferret through the same verification and commit as the pass did
+ * finished (due whatever the cutoff), without the ones the owner keeps. `archive` takes one ferret through the same verification and commit as the pass did
  * (keeps included), inside the storage's own lanes. `remove` is the purge: inside the ferret's own lane, re-checked,
  * tombstoned, then removed.
  */
 export function ferretArchivable(deps: {
+  readonly warning: DeleteBrake;
   readonly lineage: { readonly index: LineageIndex; readonly store: Pick<LineageStore, 'due' | 'dueDelete'> };
   readonly archiveOne: (id: string) => Promise<boolean>;
   readonly remove: (id: string) => Promise<RetentionOutcome>;
+  /** The archived ferrets the owner keeps, by id. A rejection leaves nothing due. */
+  readonly kept: () => Promise<Readonly<Record<string, unknown>>>;
 }): Archivable {
+  const read = async (...[action, cutoff, limit]: Parameters<Archivable['due']>) =>
+    action === 'archive'
+      ? await deps.lineage.store.due(epochMs(cutoff), limit)
+      : await deps.lineage.store.dueDelete(epochMs(cutoff), limit);
+  const candidates = (rows: readonly LineageRow[]): readonly RetentionCandidate[] =>
+    rows.flatMap(row =>
+      row.endedAtMs === undefined ? [] : [{ id: row.id as string, due: instantFromEpochMs(row.endedAtMs) }],
+    );
+  const allDue: Archivable['due'] = async (action, cutoff, limit) => {
+    const rows = await read(action, cutoff, limit);
+    return rows.ok ? candidates(rows.value) : [];
+  };
   return {
     kind: 'ferret',
     due: async (action, cutoff, limit) => {
-      const rows =
-        action === 'archive'
-          ? await deps.lineage.store.due(epochMs(cutoff), limit)
-          : await deps.lineage.store.dueDelete(epochMs(cutoff), limit);
-      if (!rows.ok) return [];
-      return rows.value.flatMap(row =>
-        row.endedAtMs === undefined ? [] : [{ id: row.id as string, due: instantFromEpochMs(row.endedAtMs) }],
-      );
+      if (action === 'archive') return await allDue(action, cutoff, limit);
+      const kept = await deps.kept();
+      // Asked for as many more as are kept, so old kept ones at the front never hide the ones behind them.
+      const found = await allDue(action, cutoff, limit + Object.keys(kept).length);
+      // A purge already begun is always finished: its files are half gone.
+      const goes = (id: string): boolean =>
+        !Object.hasOwn(kept, id) || deps.lineage.index.get(id as FerretId)?.purge === 'started';
+      return found.filter(({ id }) => goes(id)).slice(0, limit);
     },
     archive: async (id): Promise<RetentionOutcome> => {
       const row = deps.lineage.index.get(id as never);
@@ -289,5 +313,12 @@ export function ferretArchivable(deps: {
           };
     },
     remove: deps.remove,
+    // The kept ones too: the notice lists them with their Keep pressed. One whose deletion has begun is gone for everybody.
+    mayDeleteBySetting: deps.warning(async (action, cutoff, limit) => {
+      const rows = await read(action, cutoff, limit);
+      // "Nothing is due" ends the warning, so a list that cannot be read must never look like it.
+      if (!rows.ok) throw new Error('which ferrets are archived cannot be read');
+      return candidates(rows.value).filter(({ id }) => deps.lineage.index.get(id as FerretId)?.purge === undefined);
+    }),
   };
 }

@@ -101,6 +101,7 @@ const reads = (w: { readonly stranger: string }): readonly (readonly [string, st
   ['one ferret', `/v1/ferrets/${w.stranger}`],
   ['a start recovery read', '/v1/ferrets/by-request/never-sent?payload=0'],
   ['the archive', '/v1/archived-sessions'],
+  ['what is due to be deleted', '/v1/archived-ferrets'],
   ['a pin board', `/v1/ferrets/${w.stranger}/pins`],
   ['the restart status', '/v1/restarts'],
   ['the relaunch settings', `/v1/ferrets/${w.stranger}/relaunch-settings`],
