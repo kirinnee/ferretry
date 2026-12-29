@@ -3,7 +3,7 @@
  * tab "To do" lists them and ticks itself. A button does only what stood on the screen: before that it is the way there ("Read the spec").
  */
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
-import { holdsDrawing, whenEndStands } from '@ferretry/app';
+import { END_LOOKS, END_STAYS_MS, holdsDrawing, lastLineInSight, whenEndStands } from '@ferretry/app';
 import type { SpecSeen } from '../../../../contract/slots.ts';
 import type { ActState, ActsOnPage } from '../../../hooks/use-item-acts.ts';
 import type { AgendaRuntime } from '../../../lib/agenda-runtime.ts';
@@ -155,16 +155,25 @@ export function ActTextEnd({
     /** The tab: the document and this mark. */
     const tab = node.parentElement;
     let drop = (): void => undefined;
+    /** The mark is in sight, and the last line of what stands before it may still lie behind the head of the item: it is asked until it does not. */
+    const read = (): void => {
+      if (lastLineInSight(node.previousElementSibling ?? node)) {
+        onEnd(now.current);
+        return;
+      }
+      const timer = setTimeout(read, END_STAYS_MS / END_LOOKS);
+      drop = () => clearTimeout(timer);
+    };
     const sight = new IntersectionObserver(
       seen => {
         drop();
         if (seen.at(-1)?.isIntersecting !== true) return;
-        if (tab === null || !holdsDrawing(tab)) onEnd(now.current);
+        if (tab === null || !holdsDrawing(tab)) read();
         else
           drop = whenEndStands(tab, node, () => {
             // Not when it was pushed out of the sheet in this very moment: the observer says so next.
             if (node.getBoundingClientRect().top <= (sheet?.getBoundingClientRect().bottom ?? window.innerHeight))
-              onEnd(now.current);
+              read();
           });
       },
       { root: sheet, rootMargin: `0px 0px -${String(Math.max(0, foot - 8))}px 0px` },
