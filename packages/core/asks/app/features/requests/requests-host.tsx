@@ -77,8 +77,8 @@ const barWords = (title: string | undefined): string =>
   title === undefined ? 'A ferret waits' : title.replace(new RegExp(`^${ASK_REFERENCE_SIGIL_CLASS}A\\d+ · `, 'u'), '');
 
 /** A card a page took from the open window and lost again this soon is put off, as Later does: the window's own coming and going may be what moves the page,
- * and the two would take it from each other in every frame. The line at the top stands for it. */
-const TAKEN_BACK_MS = 3_000;
+ * and the two would take it from each other in every frame. The line at the top stands for it. Shorter than a page may say that a card is only coming. */
+const TAKEN_BACK_MS = 2_000;
 
 /** How long a window the person is on waits before it looks again whether it may leave. */
 const HELD_LOOK_MS = 1_000;

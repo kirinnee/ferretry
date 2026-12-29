@@ -32,7 +32,7 @@ export const unfenced = (body: string): string => {
 };
 
 /** What a person must have seen before a yes: the words, then every tab that holds what is allowed (More about this may stay folded). */
-export const allowedText = (ask: AskFull, tabs: readonly AskTabText[]): string =>
+const allowedText = (ask: AskFull, tabs: readonly AskTabText[]): string =>
   [ask.why, ...tabs.filter(tab => !isMoreTab(tab)).map(tab => `${tab.name}\n${tab.body}`)].join('\n\n');
 
 /** One question's text, whole, in the app's ONE box that says when its end was in sight. */
