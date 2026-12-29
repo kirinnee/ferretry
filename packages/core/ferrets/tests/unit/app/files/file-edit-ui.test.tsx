@@ -28,7 +28,10 @@ const scope = () => {
   return made;
 };
 
+/** The window's own width: a plain value left there would hide `setViewport` from every later file in this process. */
+let putWidthBack = (): void => undefined;
 beforeEach(() => {
+  putWidthBack = rememberOwn(window, 'innerWidth');
   sent = [];
   fixture = {
     listings: { '': { entries: [{ name: 'a.ts', type: 'file', size: 4 }] } },
@@ -45,6 +48,7 @@ beforeEach(() => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1_280 });
 });
 afterEach(() => {
+  putWidthBack();
   resetFsProbes();
   // A draft holds a page-wide 'leave?' warning while it has unsaved text: none may outlive its test.
   for (const made of scopes.splice(0)) {
