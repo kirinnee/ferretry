@@ -43,7 +43,7 @@ export interface RuntimeSwitchPane {
   /** One numbered picker row's digit, from its own closed set (never a navigation key). Rejects when it could not be pressed. */
   pickerKey(key: PickerKey): Promise<void>;
   /**
-   * Answers the harness's own confirm after a model change Ferretry just typed, for `requested` ONLY, through the runner's
+   * Answers the harness's own confirm after a model or effort change Ferretry just typed, for `requested` ONLY, through the runner's
    * guarded answer (`Runner.answerModelSwitch`). `absent` when no such confirm came, `awaiting` when a confirm
    * IS on the screen and was left unanswered. Absent member: the runner cannot.
    */

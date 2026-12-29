@@ -21,7 +21,8 @@ import {
   codexUpdateAction,
   devChannelsAction,
   modelSwitchAction,
-  modelSwitchShown,
+  switchConfirmShown,
+  switchOnScreen,
   resumeMenuAction,
   type StartupDialogAction,
   startupDialogAction,
@@ -1223,18 +1224,20 @@ describe('claude "Switch model?" screen, answered only for the model Ferretry as
 
   it('should say the screen is up for ANY model, and not for other text', () => {
     should([
-      modelSwitchShown(screen()),
-      modelSwitchShown('Switch model? is quoted in prose'),
-      modelSwitchShown(''),
-    ]).deepEqual([true, false, false]);
+      switchConfirmShown(screen()),
+      switchConfirmShown('Switch model? is quoted in prose'),
+      switchConfirmShown(''),
+    ]).deepEqual(['model', undefined, undefined]);
   });
 
   it('should NOT say the screen is up for a title quoted above a ready composer, or a confirm with anything drawn after it', () => {
     const quoted = `${screen().split('\n')[0]}\nSwitch model?\nan earlier reply\n\n> `;
     const withComposer = `${screen().trimEnd()}\n> `;
-    should([modelSwitchShown(quoted), modelSwitchShown(withComposer), modelSwitchShown('Switch model?\n> ')]).deepEqual(
-      [false, false, false],
-    );
+    should([
+      switchConfirmShown(quoted),
+      switchConfirmShown(withComposer),
+      switchConfirmShown('Switch model?\n> '),
+    ]).deepEqual([undefined, undefined, undefined]);
   });
 
   // What the TUI draws in a narrower pane: every line word-wrapped at `width`, a continuation keeping its line's indent.
@@ -1260,10 +1263,10 @@ describe('claude "Switch model?" screen, answered only for the model Ferretry as
   it('should say the confirm is up when its lead and rows wrap in a 24-, 48-, 80- or 120-column pane', () => {
     for (const width of [24, 48, 80, 120]) {
       const pane = wrappedAt(width);
-      should([width, pane.split('\n').every(line => line.length <= width), modelSwitchShown(pane)]).deepEqual([
+      should([width, pane.split('\n').every(line => line.length <= width), switchConfirmShown(pane)]).deepEqual([
         width,
         true,
-        true,
+        'model',
       ]);
     }
     // The confirm reads as a wrapped lead at 48 columns: more than one row before the first numbered row.
@@ -1276,11 +1279,11 @@ describe('claude "Switch model?" screen, answered only for the model Ferretry as
       const pane = wrappedAt(width);
       should([
         width,
-        modelSwitchShown(`${pane}\n\n> `),
-        modelSwitchShown(`${pane.trimEnd()}\n> `),
-        modelSwitchShown(`${pane.split('\n').slice(0, -2).join('\n')}\n> `),
-        modelSwitchShown(`${pane}\n  ❯ run rm -rf`),
-      ]).deepEqual([width, false, false, false, false]);
+        switchConfirmShown(`${pane}\n\n> `),
+        switchConfirmShown(`${pane.trimEnd()}\n> `),
+        switchConfirmShown(`${pane.split('\n').slice(0, -2).join('\n')}\n> `),
+        switchConfirmShown(`${pane}\n  ❯ run rm -rf`),
+      ]).deepEqual([width, undefined, undefined, undefined, undefined]);
     }
   });
 
@@ -1301,6 +1304,64 @@ describe('claude "Switch model?" screen, answered only for the model Ferretry as
       kind: 'delivered',
       outcome: 'turn-started',
     });
+  });
+});
+
+describe('claude "Change effort level?" screen, answered only for the level Ferretry asked for', () => {
+  const read = (name: string): string =>
+    readFileSync(join(import.meta.dir, '../../../fixtures/startup-dialogs', name), 'utf8');
+  const screen = (): string => read('claude-2.1.353-effort-switch.txt');
+  const frameOf = (visible: string): DeliveryFrame => ({ alive: true, dead: false, promptReady: false, visible });
+
+  it('should answer Yes (Enter on the highlighted row) for the level on screen, with the exact row it was read from', () => {
+    should(modelSwitchAction(screen(), 'low')).deepEqual({
+      kind: 'effort-switch',
+      keys: ['Enter'],
+      rows: ['❯ 1. Yes, switch to low'],
+    });
+  });
+
+  it('should answer it in a pane so narrow that the lead wraps', () => {
+    const narrow = screen().replace('slower and use more', 'slower and\n  use more');
+    should(modelSwitchAction(narrow, 'low')?.keys).deepEqual(['Enter']);
+  });
+
+  it('should answer nothing for another level, for a model, or for a level at the model’s own confirm', () => {
+    for (const requested of ['medium', 'high', 'xhigh', 'max', 'auto', 'Low', '', 'claude-opus-5-6'])
+      should(modelSwitchAction(screen(), requested)).equal(undefined);
+    const model = read('claude-2.1.353-model-switch.txt').replace('Sonnet 5.5', 'low');
+    should(modelSwitchAction(model, 'low')).equal(undefined);
+  });
+
+  it('should answer nothing when the cursor is on No, a row differs, or anything else follows the screen', () => {
+    const moved = screen().replace('❯ 1. Yes', '  1. Yes').replace('  2. No', '❯ 2. No');
+    const other = screen().replace('2. No, go back', '2. Never ask again');
+    should([moved, other, `${screen()}\n> `].map(pane => modelSwitchAction(pane, 'low'))).deepEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it('should say which confirm is up, and nothing for its title quoted above a composer', () => {
+    should(switchConfirmShown(screen())).equal('effort');
+    should(switchConfirmShown('  Change effort level?\n> ')).equal(undefined);
+  });
+
+  it('should have tmux look for this confirm’s own title in the write, and for the model’s after a model', () => {
+    should(switchOnScreen('low')).deepEqual(['Change effort level', '❯ 1. Yes']);
+    should(switchOnScreen('claude-opus-5-6')).deepEqual(['Switch model', '❯ 1. Yes']);
+  });
+
+  it('should read it as a command the TUI consumed only after an /effort, never after a /model or a message', () => {
+    const frame = frameOf(`❯ /effort low\n${screen()}`);
+    const outcomeOf = (text: string): string => {
+      const read = classifySubmit(frame, text, 'chars');
+      return read.kind === 'delivered' ? read.outcome : read.kind;
+    };
+    should(outcomeOf('/effort low')).equal('handled-local');
+    should(outcomeOf('/model claude-opus-5-6')).not.equal('handled-local');
+    should(outcomeOf('say hello')).not.equal('handled-local');
   });
 });
 
