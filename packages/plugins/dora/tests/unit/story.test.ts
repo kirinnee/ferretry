@@ -104,6 +104,7 @@ describe('who held it and what for', () => {
     expect(workAt(hold, ms(6))).toBe('finishing');
     expect(workAt({ ...hold, findsOut: true }, ms(3))).toBe('finding-out');
     expect(workAt(hold, ms(0.2))).toBe('finding-out');
+    expect(workAt(hold, ms(0.7))).toBe('building');
     expect(workAt(hold, ms(99))).toBe('other-work');
   });
 });

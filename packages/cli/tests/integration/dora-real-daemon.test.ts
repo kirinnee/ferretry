@@ -26,6 +26,8 @@ describe('the wish of a real task', () => {
       'Paint the garden door',
       '--ask',
       'a green door please',
+      '--ask-source',
+      'session:f1',
     ]);
     expect(made.code, made.err).toBe(0);
     const id = /&([A-Z]\d+)/u.exec(made.out)?.[1] ?? '';

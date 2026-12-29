@@ -122,6 +122,63 @@ describe('one wish on one clock', () => {
     expect(wish.notes.join(' ')).toContain('several tasks at the same time');
   });
 
+  test('each kind of wait has its part; a ferret that did nothing leaves the moment to nobody', async () => {
+    const wish = await read({
+      now: 20,
+      tasks: [builtTask('F1', onTime)],
+      ferrets: [lead, builder],
+      did: {
+        [BUILDER]: {
+          spans: [
+            ['ci', 1, 2],
+            ['sleep', 2, 3],
+            ['ferret', 3, 4],
+            ['you', 4, 5],
+            ['none', 5, 6],
+            ['idle', 6, 8],
+          ],
+        },
+      },
+    });
+    expect(hours(wish)).toEqual({
+      nobody: 3,
+      'waiting-ci': 1,
+      'waiting-timer': 1,
+      'waiting-ferret': 1,
+      'waiting-you': 1,
+      'not-known': 1,
+    });
+    expect(wish.ferrets[0]).toMatchObject({ workedMs: 0, spend: null });
+  });
+
+  test('a helper started while its lead held several tasks belongs to several; one started on this task is this task’s', async () => {
+    const shared = 'mhelp000-0000000e';
+    const named = 'mhelp000-0000000f';
+    const other = task('F9', {
+      laneId: 'doing',
+      lane: 'doing',
+      work: { kind: 'make', stage: 'work' },
+      assignee: BUILDER,
+      history: story([
+        { h: 0, type: 'created', laneId: 'new' },
+        moved(0, 'triage', 'work', 'ready'),
+        { h: 1, type: 'assigned', from: null, to: BUILDER },
+      ]),
+    });
+    const wish = await read({
+      now: 20,
+      tasks: [builtTask('F1', onTime), other],
+      ferrets: [lead, builder, ferret(shared, { createdAt: at(2) }), ferret(named, { createdAt: at(2), task: 'F1' })],
+      helpers: [shared, named].map(id => ({ ferret: id as FerretId, parent: BUILDER as FerretId })),
+      did: Object.fromEntries([shared, named].map(id => [id, { turns: [[3, 1_000_000]] as const }])),
+      asksBusy: true,
+    });
+    expect(wish.ferrets.map(({ id }) => id)).toContain(named);
+    expect(wish.ferrets.map(({ id }) => id)).not.toContain(shared);
+    expect([wish.spend?.usdMicros, wish.notPlaced?.usdMicros]).toEqual([1_000_000, 1_000_000]);
+    expect(wish.notes.join(' ')).toContain('Not every question');
+  });
+
   test('a helper belongs to the task it was started on, or to where its lead was; never to a task beside it', async () => {
     const mine = 'mhelp000-0000000a';
     const theirs = 'mhelp000-0000000b';

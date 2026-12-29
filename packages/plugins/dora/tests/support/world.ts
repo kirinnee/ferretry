@@ -138,6 +138,8 @@ export interface World {
   readonly asks?: readonly { readonly row: AskRow; readonly full?: unknown; readonly agenda?: unknown }[];
   readonly usageOff?: boolean;
   readonly cut?: boolean;
+  /** Asks answers "busy". */
+  readonly asksBusy?: boolean;
   /** The hour it is now. */
   readonly now: number;
 }
@@ -164,15 +166,18 @@ export const reader = (world: World): { readonly wishes: WishReader; readonly as
     },
     ferrets: { get: async id => (world.ferrets ?? []).find(each => each.id === id) },
     asks: {
-      find: async ({ in: scope }: { readonly in: string }) => ({
-        rows: (world.asks ?? []).flatMap(({ row }) =>
-          scope === `ferret:${row.from ?? ''}` || (row.about.kind === 'task' && scope === `task:${row.about.ref}`)
-            ? [row]
-            : [],
-        ),
-        next: null,
-        counts: {},
-      }),
+      find: async ({ in: scope }: { readonly in: string }) => {
+        if (world.asksBusy === true) throw new Error('busy');
+        return {
+          rows: (world.asks ?? []).flatMap(({ row }) =>
+            scope === `ferret:${row.from ?? ''}` || (row.about.kind === 'task' && scope === `task:${row.about.ref}`)
+              ? [row]
+              : [],
+          ),
+          next: null,
+          counts: {},
+        };
+      },
       show: async (id: string) => (world.asks ?? []).find(({ row }) => row.id === id)?.full,
       readAgenda: async (id: string) => (world.asks ?? []).find(({ row }) => row.id === id)?.agenda,
     } as never,
