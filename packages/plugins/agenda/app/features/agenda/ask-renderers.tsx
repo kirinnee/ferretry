@@ -124,6 +124,10 @@ export interface RendererValue {
   readonly projectId?: string;
 }
 
+/** Raisers whose card is drawn on an item that names no ferret: the machine itself asks. */
+const WITHOUT_FERRET: ReadonlySet<string | undefined> = new Set(['mcp', 'loops', 'ferrets']);
+export const drawnWithoutFerret = (raiser: string | undefined): boolean => WITHOUT_FERRET.has(raiser);
+
 /** Which owner draws this ask's own part, and with what; `undefined` for an ask the Agenda answers alone. */
 export const askRendererFor = (
   ask: Pick<AskFull, 'id' | 'title' | 'why' | 'context' | 'type' | 'raiseKey'> & {
