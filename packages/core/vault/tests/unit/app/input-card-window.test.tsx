@@ -179,6 +179,21 @@ describe('a card that takes a value, in the window', () => {
     expect(card.sent()).toBe(1);
   });
 
+  it('a card that changes while Send waits for the typing begins its half second anew: a new warning is read before a value goes', async () => {
+    const card = await opened(pageRequest());
+    await still();
+    await card.again(pageRequest({ risks: [{ level: 'amber', reason: 'Something lies over the field.' }] }));
+    await typeInto(card.box(), 'roses');
+    await press(card.box(), 'Enter');
+    await settle();
+    expect(card.sent()).toBe(0);
+    expect(card.box().value).toBe('roses');
+    await still();
+    await press(card.box(), 'Enter');
+    await settle();
+    expect(card.sent()).toBe(1);
+  });
+
   it('a login: Enter in the first of two boxes does nothing, in the last it is Send', async () => {
     const card = await opened(login());
     await typeInto(card.box(0), 'rose');
