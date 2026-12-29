@@ -84,14 +84,31 @@ describe('ferrets.text-reader', () => {
     expect(links(root)).toEqual([':zelda']);
   });
 
-  it('what is around it already keeps every kind it proves', async () => {
+  it('beside the chat of another ferret, a file and a terminal are proved at the ferret whose words they are, or not at all', async () => {
     const opened: string[] = [];
-    const { root } = await draw('see &F12', undefined, {
-      taskReferenceResolver: id => id === 'F12',
-      onTaskOpen: id => void opened.push(id),
-    } as ReferenceSurface);
-    await settleUntil(() => links(root).length > 0, 'the task to be proved', interact);
-    await interact(() => root.querySelector('a')?.click());
-    expect(opened).toEqual(['F12']);
+    // The chat of xena: every file and every terminal named in it is hers.
+    const xena = {
+      resolveFilePaths: async (paths: readonly string[]) => new Map(paths.map(path => [path, path])),
+      onCodeReferenceOpen: ({ path }: { readonly path: string }) => void opened.push(path),
+      surfaceReferenceResolver: ({ key }: { readonly key: string }) => ({
+        state: 'open',
+        daemonId: 'd1',
+        sessionId: 'f-xena',
+        surface: 'terminal',
+        key,
+      }),
+      onSurfaceOpen: ({ key }: { readonly key: string }) => void opened.push(key),
+    } as unknown as ReferenceSurface;
+    const words = ':zelda wrote @src/boats.ts and @src/gone.ts in %terminal:dev';
+    const own = await draw(words, 'f-zelda', xena);
+    await settleUntil(() => links(own.root).length > 1, 'the ferret and the file to be proved', interact);
+    // Only what zelda has: its file, not the one only xena would have, and no terminal of xena's.
+    expect(links(own.root)).toEqual([':zelda', '@src/boats.ts']);
+    await interact(() => own.root.querySelectorAll('a')[1]?.click());
+    expect(opened).toEqual([]);
+    await view?.unmount();
+    const nobodys = await draw(words, undefined, xena);
+    await settleUntil(() => links(nobodys.root).length > 0, 'the ferret to be proved', interact);
+    expect(links(nobodys.root)).toEqual([':zelda']);
   });
 });

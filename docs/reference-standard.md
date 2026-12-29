@@ -529,7 +529,8 @@ alike. A kind nobody provides stays prose. Two cost rules hold, and each has a t
 
 A page with no ferret chat of its own and no readers (a loop's page, Warden's report, a file of a project) BORROWS them: it asks for the hook
 `ferrets.text-reader` (`core/ferrets/contract/app-hooks/text-reader.provided-hook.ts`) and hands it what it draws and whose words they are. The
-ferret's files, terminals, pages and skills prove for that ferret only; without one, only what belongs to the whole machine. A new page uses
+ferret's files, terminals, pages and skills prove for that ferret only; without one, only what belongs to the whole machine. Nothing is taken from
+a chat the page stands beside: its files and terminals are another ferret's. A new page uses
 this and writes no reader of its own. The words of strangers (a pull request, an issue) get none.
 
 - **A read starts only for a text that holds its kind.** A reader asks for the reads its text needs (`useReferenceAnswers`), the

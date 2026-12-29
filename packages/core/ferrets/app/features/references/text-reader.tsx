@@ -1,7 +1,8 @@
 /**
  * THE READERS OF THE SIGNS IN A TEXT, lent to any page that has none of its own (`ferrets.text-reader`): the kinds every plugin proves
  * (`useReferenceProofs`), `:ferret` against Ferrets' one fleet reader, and `@file` in the folder of the ferret whose words they are. A press shows a
- * thing beside that ferret's chat (`useOpenBeside`). A surface that is around it already keeps every kind it proves.
+ * thing beside that ferret's chat (`useOpenBeside`). NOTHING IS TAKEN FROM A SURFACE AROUND IT: the page may stand beside the chat of another
+ * ferret, whose files and terminals are not the ones these words name.
  */
 import {
   LinkPlaceProvider,
@@ -9,7 +10,6 @@ import {
   requestSidePanel,
   useOpenBeside,
   useReferenceProofs,
-  useReferenceSurface,
   useRouter,
 } from '@ferretry/app';
 import { heldRead } from '@ferretry/kernel/manifest';
@@ -32,7 +32,6 @@ const createTextReferences = (client: FerretsClient, daemon: string) => {
     readonly children: ReactNode;
   }) {
     const { navigate } = useRouter();
-    const outer = useReferenceSurface();
     const proofs = useReferenceProofs(daemon, ferret, navigate);
     const beside = useOpenBeside(daemon, ferret);
     const fleet = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
@@ -51,9 +50,8 @@ const createTextReferences = (client: FerretsClient, daemon: string) => {
         }),
         ...proofs.props,
         referenceAnswers: proofs.answers,
-        ...outer,
       }),
-      [navigate, ferret, fleet, beside, proofs, outer],
+      [navigate, ferret, fleet, beside, proofs],
     );
     return (
       <ReferenceSurfaceProvider surface={surface}>
