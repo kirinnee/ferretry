@@ -124,6 +124,34 @@ const textOf = (value: unknown): string => (typeof value === 'string' ? value : 
 /** Where one round of a long form keeps what he half-typed: one place a machine, an item and a round. */
 export const itemDraftKey = (daemon: string, id: string, round: number): string => `${daemon}/${id}/item/${round}`;
 
+/**
+ * All that a round asks, in one word: another one is another question. His own ticks, the thread, the links and a time it was put off to are no part of it.
+ */
+export const askedOf = (
+  title: string,
+  read: {
+    readonly agenda: object;
+    readonly action: unknown;
+    readonly request?: { readonly match?: unknown } | undefined;
+  },
+): string => {
+  const { premise, whereWeAre, context } = read.agenda as Partial<AgendaRound['agenda']>;
+  const page = itemPageOf(read);
+  return JSON.stringify([
+    title,
+    premise,
+    whereWeAre,
+    context,
+    read.action,
+    read.request?.match,
+    page?.overview,
+    page?.now,
+    page?.tabs,
+    page?.steps,
+    page?.sections,
+  ]);
+};
+
 /** The round an agenda is in now: the thread's length (the first round is 1). */
 export const currentRound = (read: Pick<AgendaRound, 'agenda'>): number => read.agenda.rounds.length;
 

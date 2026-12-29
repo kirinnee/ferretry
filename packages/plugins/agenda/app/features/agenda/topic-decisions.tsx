@@ -18,6 +18,7 @@
 import { type AgendaSummaryRead, isTold, type MoreOpen } from '@ferretry/core-asks/contract/v2';
 import { Clock } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useAskedAnew } from '../../hooks/use-asked-anew.ts';
 import { useDecisionRanking } from '../../hooks/use-decision-ranking.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
@@ -25,7 +26,7 @@ import { readAsk } from '../../lib/ask-find.ts';
 import { askAge } from '../../lib/ask-time.ts';
 import { isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { AGENDA_DECISION_ACTION_SLOT, type AgendaDecisionSlotProps } from '../../../contract/slots.ts';
-import { itemPageOf } from '../../lib/item-page.ts';
+import { askedOf, itemPageOf } from '../../lib/item-page.ts';
 import { PLAN_YES, planAskOf } from '../../lib/plan-ask.ts';
 import { asksForWords } from '../../lib/change-words.ts';
 import { answerChoices, isOldAsk, rankedWaiting } from '../../lib/topic-model.ts';
@@ -223,9 +224,19 @@ function Decision({
     watch.observe(row.parentElement ?? row);
     return () => watch.disconnect();
   });
+  const anew = useAskedAnew({
+    id: summary.id,
+    asked: read === null ? undefined : askedOf(summary.title, read),
+    over: phase.kind !== 'idle',
+  });
   const press = async (key: string): Promise<void> => {
     const choice = pickable.find(each => each.key === key);
     if (read === null || choice === undefined || pressing.current) return;
+    const changed = choice === later ? undefined : anew.holds();
+    if (changed !== undefined) {
+      setPhase({ kind: 'refused', message: changed });
+      return;
+    }
     pressing.current = true;
     setPhase({ kind: 'sending', key });
     const { etag } = read;
