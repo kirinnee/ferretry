@@ -16,6 +16,7 @@ import {
   harnessConformance,
 } from '@ferretry/core-ferrets/contract/testing';
 import type { AcpApi, AcpRecord, AcpSendOutcome } from '@ferretry/plugin-acp/contract';
+import { seconds } from '@ferretry/std';
 import { MASKED, SECRET, standIn } from '../support/masking-stand-in.ts';
 import daemon from '../../daemon/index.ts';
 import { DSH_VERSION } from '../../contract/index.ts';
@@ -275,6 +276,10 @@ describe('dsh launches', () => {
     const PLUGIN = 'f1/ferretry-shell.mjs';
     const NOTE = 'f1/ferretry-shell-ready';
     const missed = () => f.host.logs.filter(line => line.message.includes('lets its shell speak'));
+    /** The look runs beside the start: a few turns of the loop and it has read the note and sleeps. */
+    const firstLook = async () => {
+      for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setImmediate(resolve));
+    };
     await f.harness.prepareHome(f.spec);
     const plugin = f.host.rootText('agent-homes', PLUGIN);
     expect(plugin).toContain('DSH_FERRETRY_SESSION');
@@ -283,15 +288,19 @@ describe('dsh launches', () => {
     f.host.putRoot('agent-homes', NOTE, 'ready\n');
     await started(f);
     expect(f.host.rootText('agent-homes', PLUGIN)).toBe(plugin as string);
-    expect(missed()).toMatchObject([{ level: 'warn', fields: { ferret: f.spec.ferret } }]);
-    // A dsh that takes the plugin leaves its word while it starts: nothing more is said.
-    const start = f.runner.start.bind(f.runner);
-    f.runner.start = async run => {
-      f.host.putRoot('agent-homes', NOTE, 'ready\n');
-      return await start(run);
-    };
+    await firstLook();
+    // The start has answered already; a dsh that loads the plugin a breath later is not called mute.
+    expect(missed()).toEqual([]);
+    f.host.putRoot('agent-homes', NOTE, 'ready\n');
+    await f.host.clock.advance(seconds(10));
+    expect(missed()).toEqual([]);
+    // One that never does is, once, after the second look.
     await started(f);
-    expect(missed()).toHaveLength(1);
+    await firstLook();
+    await f.host.clock.advance(seconds(9));
+    expect(missed()).toEqual([]);
+    await f.host.clock.advance(seconds(1));
+    expect(missed()).toMatchObject([{ level: 'warn', fields: { ferret: f.spec.ferret } }]);
     await f.host.stop();
   });
 

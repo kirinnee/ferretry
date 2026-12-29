@@ -24,6 +24,8 @@ import { runsPinnedDsh } from './lib/verify.ts';
 const DSH_MISSING = `dsh ${DSH_VERSION} is not installed: install the pinned dsh and its Node 24.23, or set their paths`;
 
 const POLL = milliseconds(1000);
+/** How long a dsh may take to load the shell's plugin after its start has answered, before the log calls it missing. */
+const SECOND_LOOK = milliseconds(10_000);
 
 const scrub = async (value: JsonValue, mask: (text: string) => Promise<string>): Promise<JsonValue> => {
   if (typeof value === 'string') return await mask(value);
@@ -63,6 +65,18 @@ export function dshHarness(
     if (node === undefined || entry === undefined) return undefined;
     return (await runsPinnedDsh(kernel, node, entry)) ? { node, entry, binary: node, version: DSH_VERSION } : undefined;
   };
+  /** dsh starts without a plugin it cannot load, so a miss is said and never silent; a slow computer gets a second look before it is one. */
+  const sayWhenMute = async (ferret: LaunchSpec['ferret']): Promise<void> => {
+    try {
+      if (await homes.shellSpeaks(ferret)) return;
+      // read-scoped: none — sleeps on the clock; reads no text
+      await kernel.clock.sleep(SECOND_LOOK);
+      if (await homes.shellSpeaks(ferret)) return;
+      kernel.log.warn('dsh did not take the plugin that lets its shell speak: fy refuses in this ferret', { ferret });
+    } catch {
+      // The daemon is stopping, or the home is gone with its ferret: there is nobody to say it of.
+    }
+  };
   const launch = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], resume?: string) => {
     if (spec.harness !== 'dsh') throw new LaunchRefusal('This launch is not for dsh');
     if (spec.credential !== undefined)
@@ -98,11 +112,8 @@ export function dshHarness(
     };
     const running = resume === undefined ? await runner.start(run) : await runner.resume(run, resume);
     if (!running.ok) return running;
-    // dsh starts without a plugin it cannot load, so a miss is said here and never silent.
-    if (!(await homes.shellSpeaks(spec.ferret)))
-      kernel.log.warn('dsh did not take the plugin that lets its shell speak: fy refuses in this ferret', {
-        ferret: spec.ferret,
-      });
+    // The start does not wait for it: whether the shell can speak is no reason to hold a ferret back.
+    void sayWhenMute(spec.ferret);
     const harnessConversation = resume ?? (await port.session(spec.ferret));
     return ok({ running: running.value, ...(harnessConversation === undefined ? {} : { harnessConversation }) });
   };
