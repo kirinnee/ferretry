@@ -250,19 +250,17 @@ function KeepList({
               These are the first {String(view.ferrets.length)} of {String(view.total)}, the ones that stopped first.
             </p>
           ) : null}
-          {/* Never where "Keep all" stood: a second tap there must not let all of them go. */}
-          {view.kept === 0 ? null : (
-            <Button
-              className="self-start"
-              disabled={busy}
-              onClick={() => press(false)}
-              size="sm"
-              type="button"
-              variant="secondary"
-            >
-              Keep none
-            </Button>
-          )}
+          {/* Never where "Keep all" stands: a second tap there must not let all of them go. It stays when none is kept, so nothing moves up under the finger. */}
+          <Button
+            className="self-start"
+            disabled={busy || view.kept === 0}
+            onClick={() => press(false)}
+            size="sm"
+            type="button"
+            variant="secondary"
+          >
+            Keep none
+          </Button>
         </div>
       )}
       <Words lines={after} />

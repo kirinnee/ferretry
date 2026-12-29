@@ -184,7 +184,8 @@ describe('the ferrets that are due to be deleted, on their notice', () => {
     await press('Keep none');
     expect(kept()).toBe(0);
     expect(button('Keep all 25').disabled).toBe(false);
-    expect(said()).not.toContain('Keep none');
+    // It stays where it is, off: what stands under it does not move up under the finger.
+    expect(button('Keep none').disabled).toBe(true);
   });
 
   it('once deleting has begun, one that is let go says when it goes, and Keep takes it back; before that it says nothing', async () => {
