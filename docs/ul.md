@@ -44,7 +44,7 @@ with an item or a task whoever leads it. A project's words are the repository's 
 `{ set: [{ term, aliases?, meaning }], remove: [names] }`, a word is taken off by any of its names, and publishes the event `ul.words-changed`
 (`{ kind, id }`, no word in it) once the write landed.
 
-`fy ul show|set|remove <A12|T12>`; words are written `"WORD|other name=meaning"`.
+`fy ul show|set|remove <^A12|T12>`: an item as it is cited in a text, a topic as it is written (a topic is kept under an ask's number, so on the wire it is A12 too); words are written `"WORD|other name=meaning"`.
 
 ## What a ferret is told
 

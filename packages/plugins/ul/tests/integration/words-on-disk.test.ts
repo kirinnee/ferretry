@@ -4,10 +4,14 @@ import { AgendaContext } from '@ferretry/core-asks/contract';
 import asks from '@ferretry/core-asks/daemon';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
-import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
+import { ApiError } from '@ferretry/kernel/contract';
+import { definePlugin, implementDaemon, type PluginClient } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
 import { type ShownWord, WORDS } from '../../contract/index.ts';
+import topics from '@ferretry/plugin-topics/daemon';
+import cli from '../../cli/index.ts';
 import ul from '../../daemon/index.ts';
+import { readFileSync } from 'node:fs';
 import { as, gateStanding } from '../support/callers.ts';
 
 const FERRET = 'f-own';
@@ -48,7 +52,7 @@ const world = async (withUl: boolean) => {
   const ferrets = new FakeFerrets();
   ferrets.add({ id: FERRET as never });
   return await testHost({
-    plugins: withUl ? [asks, standIn, ul] : [asks, standIn],
+    plugins: withUl ? [asks, topics, standIn, ul] : [asks, standIn],
     gate: gateStanding,
     fakes: { gate: new FakeGate(), ferrets },
     everyDirectory: true,
@@ -99,6 +103,76 @@ describe('the words of an item through the real Asks', () => {
     const id = await raise(host, 'Which disk do we buy?');
     expect(id).toMatch(/^A\d+$/u);
     expect((await host.request('GET', `/v1/ul/words/item/${id}`)).status).toBe(404);
+    await host.stop();
+  });
+});
+
+/** The very line a lead is told in a text, with its example id put right: `fy ul set A12 "WORD|other name=meaning"`. */
+const lineOf = (text: string, id: string): string[] => {
+  const found = readFileSync(new URL(`../../instructions/${text}.md`, import.meta.url), 'utf8').match(
+    /`fy ul set ([AT]12) "([^"]+)"`/u,
+  );
+  if (found?.[1] === undefined || found[2] === undefined) throw new Error(`no command line in ${text}.md`);
+  return [id, found[2]];
+};
+
+/** The program `fy ul`, built over the real daemon of this host: every route it names is requested as the ferret. */
+const program = (host: Awaited<ReturnType<typeof world>>) => {
+  const out: string[] = [];
+  const err: string[] = [];
+  const client = {
+    call: async (route: string, init: { params: Record<string, string>; body?: unknown }) => {
+      const [method = 'GET', path = ''] = route.split(' ');
+      const response = await host.request(
+        method,
+        path.replace(':kind', init.params.kind ?? '').replace(':id', init.params.id ?? ''),
+        {
+          ...as(`ferret/${FERRET}`),
+          ...(init.body === undefined ? {} : { body: init.body }),
+        },
+      );
+      if (response.status >= 400) throw new ApiError(response.status, response.body, 'refused');
+      return response.json();
+    },
+  } as unknown as PluginClient;
+  const half = cli.build?.({
+    client,
+    io: { out: (text: string) => out.push(text), err: (text: string) => err.push(text) },
+  } as never);
+  if (half === undefined) throw new Error('no cli half');
+  const run = async (verb: 'ul show' | 'ul set', args: string[]) =>
+    await half.verbs[verb]({ args, options: {} } as never);
+  return { run, out, err };
+};
+
+describe('fy ul through the real Asks, Topics and UL', () => {
+  test('the line of the topic text sets a word on a topic, and fy ul show prints it; the item text does the same on an item', async () => {
+    const host = await world(true);
+    const made = await host.request('POST', '/v1/topics', {
+      headers: { ...as(`ferret/${FERRET}`).headers, 'x-fy-request-id': 'topic-1' },
+      body: { topic: { title: 'Bees', premise: 'The owner asked how the bees go on.', context: '', tabs: [] } },
+    });
+    expect([made.status, made.body.slice(0, 200)]).toEqual([200, expect.any(String)]);
+    const topic = made.json<{ id: string }>().id;
+    const item = await raise(host, 'Which disk do we buy?');
+    const fy = program(host);
+
+    // A topic is written T12 and kept under the ask number A12: the line is the one the text gives, with the real number.
+    const [, topicWord = ''] = lineOf('topic', '');
+    expect(await fy.run('ul set', [`T${topic.slice(1)}`, topicWord])).toBe(0);
+    expect(await fy.run('ul show', [`#T${topic.slice(1)}`])).toBe(0);
+    expect(fy.err).toEqual([]);
+    expect(fy.out.at(-1)).toBe('WORD: meaning\n');
+    expect((await host.request('GET', `/v1/ul/words/topic/${topic}`)).json<{ words: ShownWord[] }>().words).toEqual([
+      { term: 'WORD', aliases: ['other name', 'WORDs', 'other names'], meaning: 'meaning', from: 'topic' },
+    ]);
+    expect(host.state('ul').raw(WORDS, `topic-${topic}`)).toContain('WORD');
+
+    const [, itemWord = ''] = lineOf('item', '');
+    expect(await fy.run('ul set', [item, itemWord])).toBe(0);
+    expect(await fy.run('ul show', [`^${item}`])).toBe(0);
+    expect(fy.out.at(-1)).toBe('WORD: meaning\n');
+    expect(host.state('ul').raw(WORDS, `item-${item}`)).toContain('WORD');
     await host.stop();
   });
 });
