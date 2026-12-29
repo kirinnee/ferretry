@@ -96,15 +96,17 @@ const isPlaceInSight = (place: Place, inside: Element | null, text: Element, off
   const stop = Math.min(right, last);
   // Moved out sideways.
   if (stop <= start) return false;
-  // Its middle; for a mark of no height a little over it, inside the text and never on its edge.
-  const y = Math.max(from + 1, Math.min(to - 2, bottom - top > EDGE_NEAR ? (top + bottom) / 2 : top - 2));
-  const isClear = (x: number): boolean => {
-    const hit = document.elementFromPoint(x, y);
+  // Under its top, its middle and over its foot, so half a line under a head that sticks is none; for a mark of no height a little over it, inside the text and never on its edge.
+  const heights = bottom - top > EDGE_NEAR ? [top + LINE_OFF, (top + bottom) / 2, bottom - LINE_OFF] : [top - 2];
+  const isClear = (x: number, height: number): boolean => {
+    const hit = document.elementFromPoint(x, Math.max(from + 1, Math.min(to - 2, height)));
     if (hit === null) return false;
     // A part that takes no press yet shows what holds it, and that is no cover; the page itself is what shows where a dialog has switched it off, and that is one.
     return text.contains(hit) || (hit.contains(text) && hit !== document.body && hit !== document.documentElement);
   };
-  return [Math.min(start + 2, stop), (start + stop) / 2, Math.max(stop - 2, start)].every(isClear);
+  return [Math.min(start + 2, stop), (start + stop) / 2, Math.max(stop - 2, start)].every(x =>
+    heights.every(height => isClear(x, height)),
+  );
 };
 
 /**
@@ -172,11 +174,17 @@ export const lastLineInSight = (text: Element): boolean => {
   return line === undefined ? isNothingDrawn(text) : isLineInSight(line, text);
 };
 
+/** How high the room is that a box which scrolls has for what is brought into sight: a head that sticks at its top takes some of it, and the box says so. */
+const roomIn = (box: Element): number => {
+  const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(box);
+  return box.clientHeight - (Number.parseFloat(scrollPaddingTop) || 0) - (Number.parseFloat(scrollPaddingBottom) || 0);
+};
+
 /** Whether the box this text stands in has room as a whole in all that scrolls around it: with the keyboard open a chat is much lower than the window. */
 export const boxHasRoom = (text: Element): boolean =>
   cuttersOf(text.parentElement)
     .filter(({ y }) => y)
-    .every(({ box }) => text.getBoundingClientRect().height + ROOM_LEFT <= box.clientHeight) &&
+    .every(({ box }) => text.getBoundingClientRect().height + ROOM_LEFT <= roomIn(box)) &&
   text.getBoundingClientRect().height + ROOM_LEFT <= window.innerHeight;
 
 /** Whether the first line stands whole on the screen now. */

@@ -307,6 +307,27 @@ describe('the end of a text is its last line, not the place after it', () => {
     expect(boxHasRoom(find('#text'))).toBe(false);
   });
 
+  it('a head that sticks takes its room: a box that fits only under it has none', () => {
+    draw('<p id="a">one</p>');
+    at(find('#text'), 0, 152);
+    find('#around').style.setProperty('scroll-padding-top', '100px');
+    expect(boxHasRoom(find('#text'))).toBe(true);
+    at(find('#text'), 0, 153);
+    expect(boxHasRoom(find('#text'))).toBe(false);
+  });
+
+  it('a line half under a head is not in sight, and half under the buttons neither', () => {
+    draw('<p id="a">one</p>');
+    at(find('#text'), 110, 200);
+    words(find('#a'), [120, 136]);
+    const under = (isCovered: (y: number) => boolean): boolean => {
+      over.hit = (_x, y) => (isCovered(y) ? find('#foot') : find('#text'));
+      return firstLineInSight(find('#text'));
+    };
+    expect([under(() => false), under(y => y < 121), under(y => y > 135)]).toEqual([true, true, true]);
+    expect([under(y => y < 127), under(y => y > 129)]).toEqual([false, false]);
+  });
+
   it('what is written inside a drawing is the drawing: its lower edge counts', () => {
     draw('<p id="a">one</p><svg id="b"><text id="c">far below</text></svg>');
     words(find('#a'), [110, 126]);
