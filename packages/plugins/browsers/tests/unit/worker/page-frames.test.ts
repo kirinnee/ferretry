@@ -75,9 +75,16 @@ function chrome(main: Site) {
         case 'Page.getFrameTree':
           return { frameTree: tree(site.inside ?? 0) };
         case 'DOM.describeNode':
-          return { node: { frameId: site.elements?.[Number(params.backendNodeId) - 10] } };
+          return { node: { frameId: site.elements?.[Number(params.backendNodeId ?? params.nodeId) - 10] } };
+        case 'DOM.getSearchResults':
+          return { nodeIds: site.elements?.map((_, at) => 10 + at) };
         case 'DOM.performSearch':
-          return { searchId: 'one', resultCount: site.field === undefined ? 0 : 1 };
+          return {
+            searchId: 'one',
+            resultCount: String(params.query).includes('IFRAME')
+              ? (site.elements?.length ?? 0)
+              : Number(site.field !== undefined),
+          };
         case 'DOM.getBoxModel':
           return { model: { border: [5, 5, 105, 5, 105, 55, 5, 55] } };
         case 'DOMSnapshot.captureSnapshot': {
@@ -273,6 +280,30 @@ describe('a field in a frame of another site', () => {
   it('refuses the page for a frame inside another as well', async () => {
     const on = chrome({ frame: 'main', elements: ['one'], below: [{ frame: 'one', elements: ['deep'] }] });
     expect(await refusal(on.fields.scan())).toContain('withheld: a frame of this page could not be checked');
+  });
+  it('names the frame when its element goes while it is asked', async () => {
+    const on = chrome({ frame: 'main', elements: ['one'], below: [{ frame: 'one' }] });
+    on.before(asked => {
+      if (asked === 'main DOM.describeNode') throw new Error('Could not find node with given id');
+    });
+    expect(await refusal(on.fields.scan())).toContain('withheld: a frame of this page could not be checked');
+  });
+  it('gets no answer from the look while a frame can not be asked, and one once it can', async () => {
+    for (const main of [
+      { frame: 'main', elements: [undefined, 'one'], below: [] },
+      { frame: 'main', elements: ['two'], below: [{ frame: 'two', elements: ['one'], below: [] }] },
+    ] satisfies Site[]) {
+      const on = chrome(main);
+      expect(await refusal(on.fields.sensitiveNode())).toContain('withheld: a frame of this page could not be checked');
+      const outer = [...on.root.sessions.values()][0] ?? on.root;
+      outer.attach({ frame: 'one' });
+      expect(await on.fields.sensitiveNode()).toBe(false);
+    }
+  });
+  it('costs the look of a page without frames nothing more than one search', async () => {
+    const on = chrome({ frame: 'main' });
+    expect(await on.fields.sensitiveNode()).toBe(false);
+    expect(on.asked.filter(each => /describeNode|getFrameTree|getSearchResults/u.test(each))).toEqual([]);
   });
   it('is found by the look for sensitive fields', async () => {
     for (const field of [undefined, filled]) {
