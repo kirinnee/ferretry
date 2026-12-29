@@ -127,6 +127,36 @@ describe('Hypermedia in the ferret toolbar', () => {
     expect(switchOf(root)?.getAttribute('aria-pressed')).toBe('false');
   });
 
+  it('says that it IS switched when only the answer got lost, and that it is not sure when nobody can say', async () => {
+    let stands = true;
+    let readable = true;
+    const client = fakeClient({
+      [READ_ROUTE]: () => {
+        if (!readable) throw new Error('no answer');
+        return { enabled: stands };
+      },
+      [PATCH_ROUTE]: call => {
+        stands = (call.body as { enabled: boolean }).enabled;
+        throw new Error('socket closed');
+      },
+    });
+    mounted = await mount(withClient(client, <HypermediaPanel subject="ferret-hadi" />));
+    const root = mounted.container;
+    const shows = () => switchOf(root)?.getAttribute('data-hypermedia-switch');
+    await settle(() => shows() === 'on', 'the switch to read on');
+    await interact(() => must(switchOf(root), 'the switch').click());
+    await settle(() => pageSays('answer').length === 1, 'what is true');
+    expect(pageSays()).toEqual(['A ferret: Hypermedia is off.']);
+    expect(shows()).toBe('off');
+    readable = false;
+    await interact(() => must(switchOf(root), 'the switch').click());
+    await settle(() => pageSays('refused').length === 1, 'that it is not sure');
+    expect(pageSays()).toEqual([
+      'A ferret: It is not sure whether Hypermedia was switched. Look again before you press it.',
+    ]);
+    expect(shows()).toBe('off');
+  });
+
   it('draws nothing when the toolbar names no ferret', async () => {
     const client = fakeClient();
     mounted = await mount(withClient(client, <HypermediaPanel />));
@@ -196,6 +226,9 @@ for (const fail of [false, true]) {
     await interact(() => release());
     expect(switchOf(root)?.hasAttribute('aria-busy')).toBe(false);
     expect(switchOf(root)?.querySelector('[data-spinner]')).toBeNull();
-    expect(pageSays(fail ? 'refused' : 'answer').join()).toContain(fail ? 'Switch refused' : 'Saved');
+    expect(pageSays(fail ? 'refused' : 'answer').join()).toContain(
+      // The answer got lost, and the switch stands as before: that is said, never what the line broke with.
+      fail ? 'A ferret’s Hypermedia was not switched. Try again.' : 'Saved',
+    );
   });
 }
