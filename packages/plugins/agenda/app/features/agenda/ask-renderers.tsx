@@ -18,7 +18,7 @@
  *   route). The renderer key stays the one; MCP's half dispatches on the raise key it is handed. Its other asks ("Sign in again")
  *   have no card: their own words say what to do, so nothing is claimed for them.
  *
- * - `ferrets` → `ask:due-ferrets`: the list of what is due to be deleted, with a Keep press each; Got it stays the Agenda's.
+ * - `ferrets` → `ask:due-ferrets`: the list of what is due to be deleted, with a Keep press each and the item's two buttons (its own doors).
  *
  * An ask whose raiser draws nothing keeps the page's own words and buttons: nothing extra is drawn.
  */
@@ -44,7 +44,7 @@ const RENDERERS: Readonly<Record<string, { readonly key: string; readonly slot: 
   vault: { key: INPUT_RENDERER, slot: 'input' },
   mcp: { key: 'ask:overnight-sign-ins', slot: 'details' },
   loops: { key: 'ask:loops', slot: 'plan' },
-  ferrets: { key: 'ask:due-ferrets', slot: 'details' },
+  ferrets: { key: 'ask:due-ferrets', slot: 'plan' },
 };
 
 /** The raise-key prefix of MCP's repository-files approval asks (`mcp.repo-files:<hash>`). */

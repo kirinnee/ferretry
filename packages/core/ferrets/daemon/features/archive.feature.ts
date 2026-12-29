@@ -102,6 +102,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         describe: async id => await summary(id as FerretId),
         zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         asks: f.needs.asks,
+        switchOff: async () => await kernel.retention.neverDelete('ferret'),
         nowMs: () => kernel.clock.nowMs(),
         log,
       });
@@ -129,7 +130,9 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   const archived = sessionArchiveRoutes(archive.subsystem);
 
   const due = dueFerretsRoutes({
-    list: async scope => (await warning?.list(scope)) ?? { ferrets: [], total: 0 },
+    list: async scope => (await warning?.list(scope)) ?? { ferrets: [], total: 0, kept: 0 },
+    begin: async ask => (await warning?.begin(ask)) ?? false,
+    never: async () => await warning?.never(),
     everyOne: async scope => (await warning?.everyOne(scope)) ?? [],
     set: async (ferrets, keep) => await kept.set(ferrets, keep),
   });

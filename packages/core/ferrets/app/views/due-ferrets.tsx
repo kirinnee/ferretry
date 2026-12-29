@@ -2,16 +2,17 @@
  * THE LIST ON THE NOTICE "12 ferrets are due to be deleted" (`ask:due-ferrets`), and of every archived ferret in Settings: read from the
  * daemon now and never from the notice's own old words, with a Keep press beside each and one for all. A kept ferret is deleted by nothing; a
  * second press lets go of it, by a door of its own that asks for the right deleting asks for.
- * Got it stays the Agenda's own button under it: it says that the owner has seen the list, and only then the seven days begin.
+ * Under it, on the item only, the two answers: delete them in 7 days, or never delete any. Closing the item is neither.
  */
 import { useRead } from '@ferretry/app';
-import { Button } from '@ferretry/app/ui';
+import { ActionRow, Button } from '@ferretry/app/ui';
 import type { AppComponent, RendererProps, SettingsProps } from '@ferretry/kernel/manifest';
 import { Check } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { z } from 'zod';
 import {
   DELETE_WARNING_KEY,
+  type DeletingChoice,
   type DueFerret,
   type DueFerretsView,
   DueFerretsViewSchema,
@@ -20,7 +21,7 @@ import {
 } from '../../contract/index.ts';
 import { callFailure, type FerretsClient } from '../lib/client.ts';
 
-const ValueSchema = z.object({ raiseKey: z.string(), context: z.string().optional() });
+const ValueSchema = z.object({ ask: z.string().optional(), raiseKey: z.string(), context: z.string().optional() });
 
 /** How many rows stand there before "Show all": a phone's screen, not a wall. */
 const FIRST = 10;
@@ -78,6 +79,21 @@ function Row({
   );
 }
 
+/** What the big button does, said on it: how many go, and when. */
+export function deleteWords({ total, kept }: Pick<DueFerretsView, 'total' | 'kept'>): string {
+  if (kept >= total) return 'Keep these, delete later ones';
+  if (kept > 0) return `Delete ${String(total - kept)} in 7 days`;
+  return total === 1 ? 'Delete it in 7 days' : 'Delete them in 7 days';
+}
+
+/** What the owner's answer has led to, in place of the buttons. */
+function answeredWords({ deleteAfterMs, begins }: DueFerretsView): string | undefined {
+  if (deleteAfterMs === null) return 'No ferret is deleted by age now.';
+  return begins === undefined || begins === 'asks'
+    ? undefined
+    : `The first ones go on ${day(begins)}. You can keep one until then, here or in Settings › Old ferrets.`;
+}
+
 /** When the setting deletes, and what holds it back: said over the list in Settings, where no notice says it. */
 export function whenWords({ deleteAfterMs, begins }: DueFerretsView): string {
   if (deleteAfterMs === undefined)
@@ -88,8 +104,8 @@ export function whenWords({ deleteAfterMs, begins }: DueFerretsView): string {
   const age = hours % 24 === 0 ? (hours === 24 ? '1 day' : `${String(hours / 24)} days`) : `${String(hours)} hours`;
   const rule = `Each one is deleted ${age} after it stopped, unless you keep it.`;
   if (begins === undefined) return rule;
-  return begins === 'unseen'
-    ? `${rule} The first time you get a notice, and nothing goes until 7 days after your Got it on it.`
+  return begins === 'asks'
+    ? `${rule} The first time you are asked on the agenda, and nothing goes until 7 days after your yes.`
     : `${rule} Nothing goes before ${day(begins)}.`;
 }
 
@@ -108,6 +124,7 @@ function KeepList({
   none,
   before,
   after = [],
+  ask,
 }: {
   readonly client: FerretsClient;
   readonly scope: DueScope;
@@ -115,6 +132,8 @@ function KeepList({
   readonly none: string;
   readonly before: (view: DueFerretsView | undefined) => readonly string[];
   readonly after?: readonly string[];
+  /** The item this list stands on: its two buttons are drawn while it is the one that asks. Absent in Settings. */
+  readonly ask?: string | undefined;
 }) {
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string>();
@@ -128,25 +147,31 @@ function KeepList({
       DueFerretsViewSchema.parse(await client.call<unknown>('GET /v1/archived-ferrets', { ...call, query: { scope } })),
     [client, scope],
   );
-  /** `one`: the ferret beside whose name was pressed; `undefined`: every one there is in the moment of the press. */
-  const press = (keep: boolean, one?: DueFerret): void => {
+  const send = (route: string, body: KeepFerrets | DeletingChoice, then?: (next: DueFerretsView) => void): void => {
     setBusy(true);
     setRefusal(undefined);
-    const body: KeepFerrets = { ferrets: one === undefined ? 'all' : [one.id], scope };
     client
-      .call<unknown>(keep ? 'POST /v1/archived-ferrets/keep' : 'POST /v1/archived-ferrets/let-go', { body })
+      .call<unknown>(route, { body })
       .then(answer => {
         const next = DueFerretsViewSchema.parse(answer);
         set(() => next);
-        // Deleted, or woken by a message, between the reading and the press: never said to be kept.
-        if (keep && one !== undefined && !next.ferrets.some(({ id }) => id === one.id))
-          setRefusal(`${nameOf(one)} is not in this list any more, so it was not kept.`);
+        then?.(next);
       })
       .catch((reason: unknown) => setRefusal(String(callFailure(reason)?.message ?? 'The computer did not answer.')))
       .finally(() => setBusy(false));
   };
-  const kept = view?.ferrets.filter(ferret => ferret.kept).length ?? 0;
-  const everyOne = view !== undefined && kept === view.ferrets.length;
+  /** `one`: the ferret beside whose name was pressed; `undefined`: every one there is in the moment of the press. */
+  const press = (keep: boolean, one?: DueFerret): void =>
+    send(
+      keep ? 'POST /v1/archived-ferrets/keep' : 'POST /v1/archived-ferrets/let-go',
+      { ferrets: one === undefined ? 'all' : [one.id], scope },
+      next => {
+        // Deleted, or woken by a message, between the reading and the press: never said to be kept.
+        if (keep && one !== undefined && !next.ferrets.some(({ id }) => id === one.id))
+          setRefusal(`${nameOf(one)} is not in this list any more, so it was not kept.`);
+      },
+    );
+  const everyOne = view !== undefined && view.kept >= view.total;
   const shown = view === undefined || all ? (view?.ferrets ?? []) : view.ferrets.slice(0, FIRST);
   return (
     <section
@@ -167,7 +192,7 @@ function KeepList({
         <div className="kt-panel flex min-w-0 flex-col gap-xs p-panel">
           <div className="flex min-w-0 items-center gap-sm">
             <span className="min-w-0 flex-1 text-meta text-muted" role="status">
-              {kept === 0 ? 'None is kept' : `${String(kept)} of ${String(view.ferrets.length)} kept`}
+              {view.kept === 0 ? 'None is kept' : `${String(view.kept)} of ${String(view.total)} kept`}
             </span>
             <Button disabled={busy} onClick={() => press(!everyOne)} size="sm" type="button" variant="secondary">
               {everyOne ? 'Keep none' : `Keep all ${String(view.total)}`}
@@ -188,14 +213,43 @@ function KeepList({
               These are the first {String(view.ferrets.length)} of {String(view.total)}, the ones that stopped first.
             </p>
           ) : null}
-          {refusal === undefined ? null : (
-            <p className="m-0 break-words text-meta text-warn" role="alert">
-              {refusal}
-            </p>
-          )}
         </div>
       )}
       <Words lines={after} />
+      {refusal === undefined ? null : (
+        <p className="m-0 break-words text-ui text-warn" role="alert">
+          {refusal}
+        </p>
+      )}
+      {view === undefined || ask === undefined ? null : view.ask === ask && view.begins === 'asks' ? (
+        <ActionRow
+          primary={
+            <Button
+              data-deleting="begin"
+              disabled={busy}
+              onClick={() => send('POST /v1/archived-ferrets/deleting', { choice: 'begin', ask })}
+              type="button"
+              variant="destructive"
+            >
+              {deleteWords(view)}
+            </Button>
+          }
+          secondary={
+            <Button
+              data-deleting="never"
+              disabled={busy}
+              onClick={() => send('POST /v1/archived-ferrets/deleting', { choice: 'never' })}
+              type="button"
+            >
+              Never delete any
+            </Button>
+          }
+        />
+      ) : answeredWords(view) === undefined ? null : (
+        <p className="m-0 break-words text-ui font-semibold text-fg" data-deleting="answered" role="status">
+          {answeredWords(view)}
+        </p>
+      )}
     </section>
   );
 }
@@ -208,6 +262,7 @@ export const createDueFerretsView = (client: FerretsClient) =>
     return (
       <KeepList
         after={rest}
+        ask={parsed.data.ask}
         before={() => (first === undefined ? [] : [first])}
         client={client}
         label="Ferrets due to be deleted"

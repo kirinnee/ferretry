@@ -27,8 +27,9 @@ let ended: number[] = [];
 let file: DeleteWarningState | undefined;
 let asks: AsksApiV2;
 let owner: AsksApiV2;
-let broken: 'read' | 'write' | 'raise' | 'show' | undefined;
+let broken: 'read' | 'write' | 'raise' | 'show' | 'switch' | 'close' | undefined;
 let looks = 0;
+let switched = 0;
 let kept: ReadonlySet<string> = new Set();
 
 beforeEach(() => {
@@ -40,6 +41,7 @@ beforeEach(() => {
   owner = new StubAsksV2(store, 'agenda');
   broken = undefined;
   looks = 0;
+  switched = 0;
   kept = new Set();
 });
 
@@ -70,11 +72,18 @@ const boot = (): DeleteWarning =>
         if (broken === 'show') throw new Error('the agenda does not answer');
         return await asks.show(id);
       },
-      close: async (id, close, meta) => await asks.close(id, close, meta),
+      close: async (id, close, meta) => {
+        if (broken === 'close') throw new Error('the agenda does not answer');
+        await asks.close(id, close, meta);
+      },
       raise: async (input, meta) => {
         if (broken === 'raise') throw new Error('the agenda does not answer');
         return await asks.raise(input, meta);
       },
+    },
+    switchOff: async () => {
+      if (broken === 'switch') throw new Error('retention.yaml could not be changed');
+      switched += 1;
     },
     nowMs: () => now,
     zone: ZONE,
@@ -89,10 +98,9 @@ const theNotice = async () => {
   if (row === undefined || others.length > 0) throw new Error('not one notice');
   return row.id;
 };
-let presses = 0;
-const gotIt = async (): Promise<void> => {
-  presses += 1;
-  await owner.answer(await theNotice(), { effect: 'done' }, { requestId: `got-it-${String(presses)}`, by: 'host' });
+/** The owner's yes, as the door gives it. */
+const yes = async (brake: DeleteWarning): Promise<void> => {
+  expect(await brake.begin(await theNotice())).toBe(true);
 };
 
 /** The computer runs for a week: a look a day, each by `boot` or by one instance. Answers what every look said. */
@@ -107,12 +115,12 @@ const aWeek = async (look: () => Promise<boolean>): Promise<readonly boolean[]> 
 const ONLY_THE_LAST = [false, false, false, false, false, false, true];
 
 describe('the first time the setting finds ferrets due, the owner is told and nothing goes before they saw it', () => {
-  test('one notice; Got it; seven days; then the setting works as written', async () => {
+  test('one item; the yes; seven days; then the setting works as written', async () => {
     const brake = boot();
     expect(await brake.mayDelete(MONTH)).toBe(false);
     expect(await notices()).toEqual(['2 ferrets are due to be deleted']);
     now = T0 + 2 * DAY;
-    await gotIt();
+    await yes(brake);
     expect(await brake.mayDelete(MONTH)).toBe(false);
     // As the runner asks: every minute at first, then until one millisecond is left.
     for (const later of [
@@ -136,7 +144,7 @@ describe('the first time the setting finds ferrets due, the owner is told and no
     expect(file).toEqual({ step: 'begun' });
   });
 
-  test('never seen: nothing goes, however long the computer runs, and the notice stands', async () => {
+  test('never answered: nothing goes, however long the computer runs, and the notice stands', async () => {
     const brake = boot();
     for (const days of [0, 7, 8, 30, 400]) {
       now = T0 + days * DAY;
@@ -145,13 +153,13 @@ describe('the first time the setting finds ferrets due, the owner is told and no
     expect(await notices()).toHaveLength(1);
   });
 
-  test('raised, the computer off for ten days, started again: nothing goes, the notice stands, and the week begins at Got it', async () => {
+  test('raised, the computer off for ten days, started again: nothing goes, the notice stands, and the week begins at the yes', async () => {
     await boot().mayDelete(MONTH);
     now = T0 + 10 * DAY;
     const again = boot();
     expect(await again.mayDelete(MONTH)).toBe(false);
     expect(await notices()).toHaveLength(1);
-    await gotIt();
+    await yes(again);
     expect(await again.mayDelete(MONTH)).toBe(false);
     expect(await aWeek(async () => await again.mayDelete(MONTH))).toEqual(ONLY_THE_LAST);
   });
@@ -160,7 +168,7 @@ describe('the first time the setting finds ferrets due, the owner is told and no
     await boot().mayDelete(MONTH);
     expect(await boot().mayDelete(MONTH)).toBe(false);
     expect(await notices()).toHaveLength(1);
-    await gotIt();
+    await yes(boot());
     await boot().mayDelete(MONTH);
     // Every look is a daemon of its own.
     expect(await aWeek(async () => await boot().mayDelete(MONTH))).toEqual(ONLY_THE_LAST);
@@ -170,21 +178,67 @@ describe('the first time the setting finds ferrets due, the owner is told and no
     expect(await notices()).toEqual([]);
   });
 
-  test('putting the notice away is seeing it', async () => {
+  test.each(['dismiss', 'done'] as const)(
+    'closing the item with no yes (%s) starts nothing, however long, and it asks again a week later',
+    async action => {
+      const brake = boot();
+      await brake.mayDelete(MONTH);
+      await owner.ownerAction({ action, ask: await theNotice() }, { requestId: 'away', by: 'host' });
+      expect(await brake.mayDelete(MONTH)).toBe(false);
+      expect(file?.step).toBe('away');
+      now += 6 * DAY;
+      expect([await boot().mayDelete(MONTH), await notices()]).toEqual([false, []]);
+      now += DAY;
+      const again = boot();
+      expect([await again.mayDelete(MONTH), await notices()]).toEqual([false, ['2 ferrets are due to be deleted']]);
+      expect(await aWeek(async () => await again.mayDelete(MONTH))).not.toContain(true);
+    },
+  );
+
+  test('a yes to an item that does not ask any more, or for another age, starts nothing; a repeat starts no second week', async () => {
+    const brake = boot();
+    expect(await brake.begin('A1')).toBe(false);
+    await brake.mayDelete(MONTH);
+    const first = await theNotice();
+    await brake.mayDelete(milliseconds(20 * DAY));
+    expect([await brake.begin(first), file?.step]).toEqual([false, 'told']);
+    const second = await theNotice();
+    expect(await brake.begin(second)).toBe(true);
+    const started = file;
+    now += 60_000;
+    expect([await brake.begin(second), file]).toEqual([false, started]);
+    expect((await asks.show(second))?.state).not.toBe('open');
+  });
+
+  test('Never delete any: the setting goes off, the item goes, and on again it is asked afresh', async () => {
     const brake = boot();
     await brake.mayDelete(MONTH);
-    await owner.ownerAction({ action: 'dismiss', ask: await theNotice() }, { requestId: 'away', by: 'host' });
-    expect(await brake.mayDelete(MONTH)).toBe(false);
-    expect(await notices()).toEqual([]);
+    const asked = await theNotice();
+    broken = 'switch';
+    await expect(brake.never()).rejects.toThrow('could not be changed');
+    expect([await theNotice(), file?.step]).toEqual([asked, 'told']);
+    broken = undefined;
+    await brake.never();
+    expect([switched, await notices(), file]).toEqual([1, [], undefined]);
+    expect((await brake.list('due')).deleteAfterMs).toBeNull();
+    expect(await brake.mayDelete(undefined)).toBe(false);
+    expect([await brake.mayDelete(MONTH), await notices()]).toEqual([false, ['2 ferrets are due to be deleted']]);
+  });
+
+  test('an item that cannot be closed after the yes costs nothing: the week runs all the same', async () => {
+    const brake = boot();
+    await brake.mayDelete(MONTH);
+    broken = 'close';
+    await yes(brake);
     expect(await aWeek(async () => await brake.mayDelete(MONTH))).toEqual(ONLY_THE_LAST);
   });
 
   test('a clock that leaps ahead costs one day of the week, not all of it; one that goes back costs nothing', async () => {
     const brake = boot();
     await brake.mayDelete(MONTH);
-    await gotIt();
+    await yes(brake);
     await brake.mayDelete(MONTH);
-    const left = () => (file?.step === 'seen' ? file.leftMs / DAY : file?.step);
+    const left = () => (file?.step === 'counting' ? file.leftMs / DAY : file?.step);
     now += 4 * 365 * DAY;
     expect([await brake.mayDelete(MONTH), left()]).toEqual([false, 6]);
     now -= 4 * 365 * DAY;
@@ -200,7 +254,7 @@ describe('the first time the setting finds ferrets due, the owner is told and no
   test('looks within the hour write nothing, and what they saw is counted all the same', async () => {
     const brake = boot();
     await brake.mayDelete(MONTH);
-    await gotIt();
+    await yes(brake);
     await brake.mayDelete(MONTH);
     const first = file;
     for (let minute = 1; minute < 60; minute += 1) {
@@ -210,7 +264,7 @@ describe('the first time the setting finds ferrets due, the owner is told and no
     expect(file).toBe(first);
     now += 60_000;
     await brake.mayDelete(MONTH);
-    expect(file).toMatchObject({ step: 'seen', leftMs: DELETE_WARNING_MS - 3_600_000, lookedAtMs: now });
+    expect(file).toMatchObject({ step: 'counting', leftMs: DELETE_WARNING_MS - 3_600_000, lookedAtMs: now });
   });
 
   test('a ferret that answers or puts away the notice starts no week', async () => {
@@ -256,13 +310,13 @@ describe('the first time the setting finds ferrets due, the owner is told and no
 });
 
 describe('a setting changed before it has begun deletes nothing it was not told for', () => {
-  test.each(['told', 'seen'] as const)(
+  test.each(['told', 'counting'] as const)(
     'switched off when %s: nothing goes, no notice stays, and on again it is told afresh',
     async step => {
       const brake = boot();
       await brake.mayDelete(MONTH);
-      if (step === 'seen') {
-        await gotIt();
+      if (step === 'counting') {
+        await yes(brake);
         await brake.mayDelete(MONTH);
       }
       expect(file?.step).toBe(step);
@@ -283,18 +337,18 @@ describe('a setting changed before it has begun deletes nothing it was not told 
     expect(await notices()).toEqual([]);
   });
 
-  test.each([20, 45])('changed to %d days after it was seen: told again, with a week of its own', async days => {
+  test.each([20, 45])('changed to %d days after the yes: asked again, with a week of its own', async days => {
     const age = milliseconds(days * DAY);
     const brake = boot();
     await brake.mayDelete(MONTH);
-    await gotIt();
+    await yes(brake);
     await brake.mayDelete(MONTH);
     now += 6 * DAY;
     expect(await brake.mayDelete(age)).toBe(false);
     expect(await notices()).toEqual(['2 ferrets are due to be deleted']);
     expect(file).toMatchObject({ step: 'told', afterMs: days * DAY });
     expect(await aWeek(async () => await brake.mayDelete(age))).not.toContain(true);
-    await gotIt();
+    await yes(brake);
     expect(await brake.mayDelete(age)).toBe(false);
     expect(await aWeek(async () => await brake.mayDelete(age))).toEqual(ONLY_THE_LAST);
   });
@@ -336,13 +390,11 @@ describe('what cannot be told or kept deletes nothing', () => {
   test('a notice that cannot be read starts no week', async () => {
     const brake = boot();
     await brake.mayDelete(MONTH);
-    await gotIt();
     broken = 'show';
     now = T0 + 30 * DAY;
     await expect(brake.mayDelete(MONTH)).rejects.toThrow('the agenda does not answer');
     broken = undefined;
-    expect(await brake.mayDelete(MONTH)).toBe(false);
-    expect(file).toEqual({ step: 'seen', afterMs: 30 * DAY, leftMs: DELETE_WARNING_MS, lookedAtMs: now });
+    expect([await brake.mayDelete(MONTH), file?.step]).toEqual([false, 'told']);
   });
 
   test('a crash between the file and the notice: the next start tells it, once', async () => {
@@ -360,7 +412,7 @@ describe('what cannot be told or kept deletes nothing', () => {
   test.each(['read', 'write'] as const)('a file it cannot %s deletes nothing', async kind => {
     broken = kind;
     await expect(boot().mayDelete(MONTH)).rejects.toThrow();
-    file = { step: 'seen', afterMs: 30 * DAY, leftMs: 1, lookedAtMs: T0 - DAY };
+    file = { step: 'counting', afterMs: 30 * DAY, leftMs: 1, lookedAtMs: T0 - DAY };
     await expect(boot().mayDelete(MONTH)).rejects.toThrow();
   });
 
@@ -372,6 +424,7 @@ describe('what cannot be told or kept deletes nothing', () => {
       kept: async () => false,
       describe: async () => undefined,
       asks,
+      switchOff: async () => {},
       nowMs: () => now,
       zone: ZONE,
       log: { info: () => {} },
@@ -387,7 +440,8 @@ describe('the list on the notice', () => {
     await brake.mayDelete(MONTH);
     kept = new Set(['ferret-1']);
     const { ferrets, total, deleteAfterMs, begins } = await brake.list('due');
-    expect([total, deleteAfterMs, begins]).toEqual([2, 30 * DAY, 'unseen']);
+    expect([total, deleteAfterMs, begins]).toEqual([2, 30 * DAY, 'asks']);
+    expect((await brake.list('due')).ask).toBe(await theNotice());
     expect(ferrets).toEqual([
       {
         id: 'ferret-0',
@@ -399,6 +453,7 @@ describe('the list on the notice', () => {
       },
       { id: 'ferret-1', endedAt: instantFromEpochMs(ended[1] ?? 0), kept: true },
     ] as unknown as DueFerret[]);
+    expect((await brake.list('due')).kept).toBe(1);
     kept = new Set(['ferret-0', 'ferret-1']);
     await brake.mayDelete(MONTH);
     expect(await notices()).toHaveLength(1);
@@ -409,9 +464,9 @@ describe('the list on the notice', () => {
     const again = boot();
     expect((await again.list('due')).ferrets).toHaveLength(2);
     await again.mayDelete(undefined);
-    expect(await again.list('due')).toEqual({ ferrets: [], total: 0, deleteAfterMs: null });
+    expect(await again.list('due')).toEqual({ ferrets: [], total: 0, kept: 0, deleteAfterMs: null });
     // Not known yet is never said to be off.
-    expect(await boot().list('due')).toEqual({ ferrets: [], total: 0 });
+    expect(await boot().list('due')).toEqual({ ferrets: [], total: 0, kept: 0 });
   });
 
   test('more than one answer may hold is said', async () => {
@@ -433,7 +488,7 @@ describe('the list on the notice', () => {
     expect(await brake.everyOne('archived')).toHaveLength(2);
     await brake.mayDelete(MONTH);
     expect(await brake.everyOne('due')).toHaveLength(1);
-    await gotIt();
+    await yes(brake);
     await brake.mayDelete(MONTH);
     expect((await brake.list('archived')).begins).toBe(instantFromEpochMs(T0 + DELETE_WARNING_MS));
     await aWeek(async () => await brake.mayDelete(MONTH));
@@ -456,7 +511,7 @@ describe('the words', () => {
     const input = deleteWarningInput(many(12), 30 * DAY, ZONE);
     expect(input.title).toBe('12 ferrets are due to be deleted');
     expect(input.why).toBe(
-      'Nothing goes before you press Got it, and then for 7 more days. They stopped more than 30 days ago.',
+      'Nothing goes before you press the button, and then for 7 more days. They stopped more than 30 days ago.',
     );
     const lines = (input.context ?? '').split('\n').filter(line => line.startsWith('- '));
     expect(lines).toHaveLength(11);
@@ -478,8 +533,10 @@ describe('the words', () => {
     );
     expect(context).toContain('A deleted ferret cannot be brought back.');
     expect(context).toContain("What was said stays on this computer in the agent's own files.");
-    expect(context).toContain('To delete none at all: set deleteAfter to off for ferret in config/retention.yaml');
-    expect(howToResolve).toContain('Press Keep beside the ones to save, or type `fy session pin` and the id');
+    expect(howToResolve).toContain('press Keep beside the ones to save, then Delete them in 7 days, or Never delete any.');
+    // No button of the app is the only way to say no.
+    expect(howToResolve).toContain('`fy session pin` and an id from the tab');
+    expect(howToResolve).toContain('deleteAfter: off for ferret in config/retention.yaml saves all');
   });
 
   test('one ferret, an age in hours, and a ferret whose documents cannot be read', () => {
