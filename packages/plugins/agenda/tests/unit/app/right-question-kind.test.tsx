@@ -4,10 +4,20 @@
  * in the daemon's words and the list read again, never a yes in focus).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { interact, mount, type Mounted } from '@ferretry/app/testing';
-import { RightQuestionCard, rightQuestionKind, unfenced } from '../../../app/features/requests/right-question-kind.tsx';
+import type { RequestCard } from '@ferretry/app';
+import { installManualClock, interact, mount, type Mounted, ShellContext } from '@ferretry/app/testing';
+import {
+  MOST_CARDS,
+  RightQuestionCard,
+  rightQuestionKind,
+  unfenced,
+} from '../../../app/features/requests/right-question-kind.tsx';
+import { DaemonResponseError } from '../../../app/lib/agenda-call.ts';
+import { yesSays } from '../../../app/lib/yes-says.ts';
 import { fleetIn } from '../../../app/lib/agenda-fleet.ts';
+import { CARD_WAIT_MS, YES_SETTLE_MS } from '../../../app/features/agenda/merge-question.tsx';
 import type { AskFull } from '../../../contract/index.ts';
+import { type Drawn, MERGE_KEY, MERGE_WHY, shellWithCard } from '../../support/app/merge-box.tsx';
 
 let mounted: Mounted | undefined;
 afterEach(async () => {
@@ -152,6 +162,7 @@ describe('the card', () => {
     const ask = WHOLE.A4 as AskFull;
     mounted = await mount(
       <RightQuestionCard
+        daemon="made-up"
         ask={ask}
         give={give}
         onDone={() => undefined}
@@ -179,6 +190,7 @@ describe('the card', () => {
     let done = 0;
     mounted = await mount(
       <RightQuestionCard
+        daemon="made-up"
         ask={WHOLE.A3 as AskFull}
         give={async (_ask, body) => void sent.push(body)}
         onDone={() => (done += 1)}
@@ -198,6 +210,7 @@ describe('the card', () => {
     let refreshed = 0;
     mounted = await mount(
       <RightQuestionCard
+        daemon="made-up"
         ask={WHOLE.A3 as AskFull}
         give={async () => {
           throw new Error('Only a paired device may say yes to this.');
@@ -273,6 +286,7 @@ describe('what is allowed is shown whole before it can be allowed', () => {
     await withBoxSizes(600, async () => {
       mounted = await mount(
         <RightQuestionCard
+          daemon="made-up"
           ask={WHOLE.A4 as AskFull}
           give={async () => 'sent'}
           onDone={never}
@@ -308,6 +322,7 @@ describe('what is allowed is shown whole before it can be allowed', () => {
     let refreshed = 0;
     mounted = await mount(
       <RightQuestionCard
+        daemon="made-up"
         ask={WHOLE.A4 as AskFull}
         give={async () => 'sent'}
         onDone={never}
@@ -340,10 +355,158 @@ describe('what is allowed is shown whole before it can be allowed', () => {
   });
 });
 
+describe('a question that cannot be read whole', () => {
+  type Init = { params?: Record<string, string> };
+  /** A machine where each question's whole read is scripted: a value is the ask, a function throws or returns something strange. */
+  const world = (rows: readonly unknown[], wholes: Record<string, () => unknown>) => {
+    const seen = { whole: [] as string[], tabs: [] as string[], most: 0, now: 0 };
+    const client = {
+      call: async (route: string, init?: Init) => {
+        const ask = init?.params?.ask ?? '';
+        if (route === 'GET /v1/agenda/asks') return page(rows);
+        if (route === 'GET /v1/agenda/asks/:ask') {
+          seen.whole.push(ask);
+          seen.now += 1;
+          seen.most = Math.max(seen.most, seen.now);
+          await new Promise(done => setTimeout(done, 1));
+          seen.now -= 1;
+          return (wholes[ask] ?? (() => WHOLE[ask]))();
+        }
+        if (route === 'GET /v1/agenda/asks/:ask/:child') {
+          seen.tabs.push(ask);
+          return { ...page([]), rows: [] };
+        }
+        throw new Error(`unscripted ${route}`);
+      },
+    };
+    return { client, seen };
+  };
+  const toolRow = (n: number) =>
+    row(n, { raiser: 'tools', request: 'own', type: 'permission', title: `build-bot wants tool ${n}` });
+  const toolWhole = (n: number, version = 1) => ({
+    ...toolRow(n),
+    why: `Install tool ${n}.`,
+    version,
+    raiseKey: `tools.need:p:tool${n}:1`,
+  });
+  const NINE = toolRow(9);
+  const nine = () => toolWhole(9);
+  const broken = () => {
+    throw new Error('the machine did not answer');
+  };
+
+  it('one of three never reads: three cards, two whole and one small from its row; a fourth that comes is the fourth card', async () => {
+    const rows = [MERGE, GH, TOOL];
+    const wholes = { A4: broken };
+    const first = await rightQuestionKind('made-up', world(rows, wholes).client as never, fleetIn({})).list();
+    expect(first.map(card => card.key).sort()).toEqual(['A3', 'A4', 'A8']);
+    const small = first.find(card => card.key === 'A4') as RequestCard;
+    expect(small.title).toBe('build-bot wants to run gh pr close');
+    // No `anywhere`: outside the window it is the way to its page; nothing that allows stands on it.
+    expect(small.anywhere).toBeUndefined();
+    expect(
+      first
+        .filter(card => card.anywhere === true)
+        .map(card => card.key)
+        .sort(),
+    ).toEqual(['A3', 'A8']);
+    const four = await rightQuestionKind(
+      'made-up',
+      world([...rows, NINE], { ...wholes, A9: nine }).client as never,
+      fleetIn({}),
+    ).list();
+    expect(four.map(card => card.key).sort()).toEqual(['A3', 'A4', 'A8', 'A9']);
+  });
+
+  it('the only question there is cannot be read: it stands as the small card, never as nothing', async () => {
+    const cards = await rightQuestionKind('made-up', world([TOOL], { A8: broken }).client as never, fleetIn({})).list();
+    expect(cards.map(card => card.key)).toEqual(['A8']);
+  });
+
+  it('a question of a shape this app does not know is the small card too; only "there is no such question" leaves one out', async () => {
+    const strange = () => ({ ...(WHOLE.A4 as object), type: 'a-kind-from-the-future' });
+    const gone = () => {
+      throw new DaemonResponseError(404, 'No such question.');
+    };
+    const cards = await rightQuestionKind(
+      'made-up',
+      world([MERGE, GH, TOOL], { A4: strange, A8: gone }).client as never,
+      fleetIn({}),
+    ).list();
+    expect(cards.map(card => card.key).sort()).toEqual(['A3', 'A4']);
+    expect(cards.find(card => card.key === 'A4')?.anywhere).toBeUndefined();
+  });
+
+  it('the small card says it could not be read, offers nothing that allows, and Try again reads the list again', async () => {
+    let refreshed = 0;
+    const [card] = await rightQuestionKind(
+      'made-up',
+      world([TOOL], { A8: broken }).client as never,
+      fleetIn({}),
+    ).list();
+    mounted = await mount(<>{card?.render({ onDone: never, onRefresh: () => (refreshed += 1) })}</>);
+    expect(mounted.container.textContent).toContain("Couldn't read this request. Try again.");
+    expect(mounted.container.querySelectorAll('[data-right-question-answer]')).toHaveLength(0);
+    // The way to its page stands there, so a question that never reads can still be looked at and refused.
+    expect(
+      mounted.container.querySelector<HTMLAnchorElement>('[data-right-question-page]')?.getAttribute('href'),
+    ).toContain('A8');
+    await interact(() => mounted?.container.querySelector<HTMLButtonElement>('[data-right-question-retry]')?.click());
+    expect(refreshed).toBe(1);
+  });
+
+  it('the list read asks for as many rows as the kind lists', async () => {
+    const asked: Array<Record<string, string> | undefined> = [];
+    const client = {
+      call: async (route: string, init?: { query?: Record<string, string> }) => {
+        if (route === 'GET /v1/agenda/asks') asked.push(init?.query);
+        return page([]);
+      },
+    };
+    await rightQuestionKind('made-up', client as never, fleetIn({})).list();
+    expect(asked[0]?.limit).toBe(String(MOST_CARDS));
+  });
+
+  it('only the list itself failing throws, so the host keeps what it showed', async () => {
+    const down = {
+      call: async () => {
+        throw new Error('no connection');
+      },
+    };
+    await expect(rightQuestionKind('made-up', down as never, fleetIn({})).list()).rejects.toThrow();
+  });
+
+  it('25 questions are 25 cards, a list of more than 100 is cut at 100, and they are read four at a time', async () => {
+    const many = (count: number) => {
+      const rows = Array.from({ length: count }, (_, n) => toolRow(100 + n));
+      const wholes = Object.fromEntries(rows.map((_, n) => [`A${100 + n}`, () => toolWhole(100 + n)]));
+      return world(rows, wholes);
+    };
+    const small = many(25);
+    expect(await rightQuestionKind('made-up', small.client as never, fleetIn({})).list()).toHaveLength(25);
+    const long = many(105);
+    expect(await rightQuestionKind('made-up', long.client as never, fleetIn({})).list()).toHaveLength(100);
+    expect(long.seen.most).toBeLessThanOrEqual(4);
+  });
+
+  it('a question that did not change is not read for its tabs again; one that changed is read once more', async () => {
+    let version = 1;
+    const { client, seen } = world([TOOL], { A8: () => ({ ...toolWhole(8), id: 'A8', version }) });
+    const kind = rightQuestionKind('made-up', client as never, fleetIn({}));
+    await kind.list();
+    await kind.list();
+    expect(seen.tabs).toEqual(['A8']);
+    version = 2;
+    await kind.list();
+    expect(seen.tabs).toEqual(['A8', 'A8']);
+  });
+});
+
 describe('how a yes is drawn', () => {
   const card = async (raiseKey: string) => {
     mounted = await mount(
       <RightQuestionCard
+        daemon="made-up"
         ask={{ ...(WHOLE.A4 as AskFull), raiseKey }}
         give={async () => 'sent'}
         onDone={never}
@@ -374,10 +537,233 @@ describe('how a yes is drawn', () => {
   });
 });
 
+describe('a merge in the window', () => {
+  const ASK = {
+    ...MERGE,
+    title: 'Zoe wants to merge octo/demo#7',
+    why: MERGE_WHY,
+    version: 4,
+    raiseKey: MERGE_KEY,
+    from: 'ferret-1',
+  } as unknown as AskFull;
+  const draw = async (shell: never, over: object = {}, surface?: 'item') => {
+    const sent: unknown[] = [];
+    let done = 0;
+    mounted = await mount(
+      <ShellContext.Provider value={shell}>
+        <RightQuestionCard
+          daemon="made-up"
+          ask={{ ...ASK, ...over }}
+          surface={surface}
+          give={async (_ask, body) => void sent.push(body)}
+          onDone={() => (done += 1)}
+          onRefresh={never}
+          tabs={[]}
+        />
+      </ShellContext.Provider>,
+    );
+    const { container } = mounted;
+    const buttons = () => [...container.querySelectorAll<HTMLButtonElement>('[data-right-question-answer]')];
+    return {
+      container,
+      sent,
+      done: () => done,
+      merge: () => container.querySelector<HTMLButtonElement>('[data-right-question-merge-act]'),
+      row: () => [...container.querySelectorAll('[aria-label="Your answers"] button')].map(each => each.textContent),
+      labels: () => buttons().map(button => button.getAttribute('data-right-question-answer')),
+      yes: () => buttons().find(button => button.getAttribute('data-right-question-answer') === 'Yes'),
+    };
+  };
+  let clock: ReturnType<typeof installManualClock> | undefined;
+  afterEach(() => {
+    clock?.restore();
+    clock = undefined;
+  });
+
+  it('stands on the box of Pull requests with No beside it: no Yes, and nothing said twice', async () => {
+    const drawn: Drawn[] = [];
+    const card = await draw(shellWithCard(drawn));
+    await interact(() => drawn.at(-1)?.onStands(true, true, 'ready'));
+    expect([drawn.at(-1)?.repo, drawn.at(-1)?.number]).toEqual(['octo/demo', 7]);
+    expect(card.container.querySelector('[data-right-question-merge] [data-probe-merge-card]')).not.toBeNull();
+    expect(card.labels()).toEqual(['No']);
+    expect(card.container.querySelector('[data-right-question-text]')).toBeNull();
+    expect(card.container.querySelector('[data-right-question-gate]')).toBeNull();
+  });
+
+  it('while the box offers no merge, Yes stands with what it does then, after half a second and with the words read; it goes out under the version shown', async () => {
+    clock = installManualClock();
+    const drawn: Drawn[] = [];
+    const card = await draw(shellWithCard(drawn));
+    await interact(() => drawn.at(-1)?.onStands(false, true, 'checks-running'));
+    expect(card.labels()).toEqual(['Yes', 'No']);
+    expect(card.container.querySelector('[data-right-question-beside]')?.textContent).toBe(
+      'Zoe wants to merge this. Your yes lets only this one merge through. It then merges at once, without waiting for the checks, unless GitHub requires them.',
+    );
+    expect(card.row()).toEqual(['Merge anyway', 'No']);
+    expect(card.container.querySelector('[data-right-question-text]')?.textContent).toContain('Sort the baskets');
+    expect(card.yes()?.disabled).toBe(true);
+    await interact(() => clock?.advance(YES_SETTLE_MS));
+    expect(card.yes()?.disabled).toBe(false);
+    await interact(() => card.yes()?.click());
+    expect(card.sent).toEqual([expect.objectContaining({ action: 'resolve', id: 'A3', askVersion: 4 })]);
+  });
+
+  it('that Yes waits for the words to be read to their end', async () => {
+    clock = installManualClock();
+    await withBoxSizes(600, async () => {
+      const drawn: Drawn[] = [];
+      const card = await draw(shellWithCard(drawn));
+      await interact(() => drawn.at(-1)?.onStands(false, true, 'checks-running'));
+      await interact(() => clock?.advance(YES_SETTLE_MS));
+      expect(card.yes()?.disabled).toBe(true);
+      expect(card.container.querySelector('[data-right-question-gate]')?.textContent).toBe('Read to the end first');
+    });
+  });
+
+  describe('on an item, where the answers stand at the bottom', () => {
+    const act = (over: object = {}) => ({
+      does: 'merge',
+      label: 'Merge',
+      held: false,
+      press: () => undefined,
+      ...over,
+    });
+
+    it('Merge stands in one row with No and names the pull request, held until the box offers it; one press is the merge, and then it is done', async () => {
+      const drawn: Drawn[] = [];
+      const card = await draw(shellWithCard(drawn), {}, 'item');
+      // From the first moment, so that No never moves.
+      expect(card.row()).toEqual(['Merge octo/demo#7', 'No']);
+      expect(card.merge()?.disabled).toBe(true);
+      let pressed = 0;
+      await interact(() => {
+        drawn.at(-1)?.onStands(true, true, 'ready');
+        drawn.at(-1)?.onAct?.(act({ press: () => (pressed += 1) }));
+      });
+      expect(card.merge()?.disabled).toBe(false);
+      await interact(() => card.merge()?.click());
+      expect([pressed, card.done(), card.sent.length]).toEqual([1, 0, 0]);
+      await interact(() => drawn.at(-1)?.onAct?.(act({ label: 'Merging…', held: true })));
+      expect(card.row()).toEqual(['Merging…', 'No']);
+      await interact(() => {
+        drawn.at(-1)?.onAct?.(undefined);
+        drawn.at(-1)?.onStands(true, true, 'merged');
+      });
+      expect(card.done()).toBe(1);
+    });
+
+    it('a merge made elsewhere is no press here, also after a press here that came to nothing', async () => {
+      const drawn: Drawn[] = [];
+      const card = await draw(shellWithCard(drawn), {}, 'item');
+      await interact(() => drawn.at(-1)?.onAct?.(act()));
+      await interact(() => card.merge()?.click());
+      await interact(() => drawn.at(-1)?.onAct?.(act({ label: 'Merging…', held: true })));
+      await interact(() => drawn.at(-1)?.onAct?.(act({ label: 'Try again' })));
+      expect(card.row()).toEqual(['Try again', 'No']);
+      await interact(() => drawn.at(-1)?.onStands(true, true, 'merged'));
+      expect(card.done()).toBe(0);
+    });
+
+    it('when the box cannot offer it, Yes stands where Merge stood; "Show the new version" stays in reach beside it', async () => {
+      const drawn: Drawn[] = [];
+      const card = await draw(shellWithCard(drawn), {}, 'item');
+      await interact(() => {
+        drawn.at(-1)?.onAct?.(act({ label: 'Checks running', held: true }));
+        drawn.at(-1)?.onStands(false, true, 'checks-running');
+      });
+      expect(card.row()).toEqual(['Merge anyway', 'No']);
+      await interact(() => drawn.at(-1)?.onAct?.(act({ does: 'look', label: 'Show the new version' })));
+      expect(card.row()).toEqual(['Show the new version', 'Merge anyway', 'No']);
+    });
+
+    it('in the window and in a chat the box draws its own button', async () => {
+      const drawn: Drawn[] = [];
+      const card = await draw(shellWithCard(drawn));
+      expect(card.merge()).toBeNull();
+      expect(drawn.at(-1)?.onAct).toBeUndefined();
+    });
+  });
+
+  it('a box that never says a word leaves Yes and No, as a push and a machine without Pull requests have them', async () => {
+    clock = installManualClock();
+    const silent = await draw(shellWithCard([]));
+    await interact(() => clock?.advance(CARD_WAIT_MS));
+    expect(silent.labels()).toEqual(['Yes', 'No']);
+    await mounted?.unmount();
+    const drawn: Drawn[] = [];
+    const push = await draw(shellWithCard(drawn), { why: 'Push to main of octo/demo.\n- Branch: main' });
+    expect(push.labels()).toEqual(['Yes', 'No']);
+    await mounted?.unmount();
+    expect((await draw(shellWithCard(drawn, true))).labels()).toEqual(['Yes', 'No']);
+    expect(drawn).toEqual([]);
+  });
+});
+
+describe('the plain yes says what it allows', () => {
+  const PUSH = 'No pull request: pushes to main of octo/demo.\n- A direct push, with no pull request, in octo/demo';
+  const GONE = PUSH.replace('pushes to main', 'deletes main');
+  it.each([
+    ['a GitHub command', { raiser: 'git-accounts', raiseKey: 'gh-ask:ab12:1' }, 'Allow once', 'Allow this command'],
+    [
+      'one that cannot be taken back',
+      { raiser: 'git-accounts', raiseKey: 'gh-ask:final:ab12:1' },
+      'Allow once',
+      'Allow this command',
+    ],
+    ['a yes that lasts', { raiser: 'git-accounts', raiseKey: 'gh-ask:leave:ab12:1' }, 'For 1 hour', 'For 1 hour'],
+    ['the no', { raiser: 'git-accounts', raiseKey: 'gh-ask:ab12:1' }, 'No', 'No'],
+    ['a tool', { raiser: 'tools', raiseKey: 'tool-ask:ab12' }, 'Allow once', 'Allow this tool'],
+    ['a push', { raiser: 'git-accounts', raiseKey: 'merge-press:ab12', why: PUSH }, 'Yes', 'Allow this push'],
+    [
+      'a push that deletes the branch',
+      { raiser: 'git-accounts', raiseKey: 'merge-press:ab12', why: GONE },
+      'Yes',
+      'Delete this branch',
+    ],
+    [
+      'a push to a branch with such a name',
+      { raiser: 'git-accounts', raiseKey: 'merge-press:ab12', why: PUSH.replace('to main', 'to deletes') },
+      'Yes',
+      'Allow this push',
+    ],
+    ['a merge', { raiser: 'git-accounts', raiseKey: MERGE_KEY, why: MERGE_WHY }, 'Yes', 'Yes'],
+    // Asked by an older Ferretry: its key does not say that it is about a pull request, and it is no push all the same.
+    [
+      'a merge with an older key',
+      { raiser: 'git-accounts', raiseKey: 'merge-press:ab12', why: MERGE_WHY },
+      'Yes',
+      'Yes',
+    ],
+    ['a ferret that only writes like one', { raiser: 'agent', raiseKey: 'gh-ask:ab12:1' }, 'Allow once', 'Allow once'],
+  ] as const)('%s', (_name, ask, label, says) => {
+    expect(yesSays({ why: '', ...ask }, label)).toBe(says);
+  });
+
+  it('on the button alone: what is sent, and what finds the button, stays the option of the question', async () => {
+    const sent: unknown[] = [];
+    mounted = await mount(
+      <RightQuestionCard
+        daemon="made-up"
+        ask={{ ...(WHOLE.A4 as AskFull), raiseKey: 'gh-ask:ab12:1' }}
+        give={async (_ask, body) => void sent.push(body)}
+        onDone={never}
+        onRefresh={never}
+        tabs={[]}
+      />,
+    );
+    const button = mounted.container.querySelector<HTMLButtonElement>('[data-right-question-answer="Allow once"]');
+    expect(button?.textContent).toBe('Allow this command');
+    await interact(() => button?.click());
+    expect(sent).toEqual([expect.objectContaining({ response: { kind: 'multiple-choice', choice: 'Allow once' } })]);
+  });
+});
+
 describe('the words are drawn as words', () => {
   it('Markdown in the question is drawn, not shown as stars and back-ticks; the command stays plain letters in the same box', async () => {
     mounted = await mount(
       <RightQuestionCard
+        daemon="made-up"
         ask={{ ...(WHOLE.A4 as AskFull), why: '**The command is long.**\n\n- On `acme/web`' }}
         give={async () => 'sent'}
         onDone={never}
@@ -409,6 +795,7 @@ describe('a tab that carries its own fence', () => {
     expect(unfenced('```sh\nno closing line')).toBe('```sh\nno closing line');
     mounted = await mount(
       <RightQuestionCard
+        daemon="made-up"
         ask={WHOLE.A4 as AskFull}
         give={async () => 'sent'}
         onDone={never}
@@ -426,6 +813,7 @@ describe('words that are not the daemon’s', () => {
   it('a title that is a link is looked at: the address a name hides is shown, and the yes is on only when the whole stands there', async () => {
     mounted = await mount(
       <RightQuestionCard
+        daemon="made-up"
         ask={{ ...(WHOLE.A4 as AskFull), why: 'build-bot wants to merge [Fix the login](https://somewhere.example/x)' }}
         give={async () => 'sent'}
         onDone={never}

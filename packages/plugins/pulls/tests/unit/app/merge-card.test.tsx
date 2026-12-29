@@ -1,6 +1,6 @@
 /** The merge card in the page: what a person sees at each stand, and that a press by chance, or on something that has changed, merges nothing. */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { type Authority, LinkPlaceProvider } from '@ferretry/app';
+import { type Authority, LinkPlaceProvider, STOOD_STILL } from '@ferretry/app';
 import {
   ensureDom,
   installManualClock,
@@ -13,7 +13,7 @@ import {
   WithViewPlace,
 } from '@ferretry/app/testing';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
-import { createMergeCard, NOT_THIS_PROJECT, SETTLE_MS } from '../../../app/features/merge/screen.tsx';
+import { createMergeCard, NOT_THIS_PROJECT } from '../../../app/features/merge/screen.tsx';
 import {
   MOVED_WORDS,
   NOT_THIS_DEVICE,
@@ -84,6 +84,8 @@ async function open(
     onStands?: (stands: boolean, tells: boolean, stand: string | undefined) => void;
     onAct?: (act: Act | undefined) => void;
     authority?: Authority;
+    /** GitHub's answer comes when this is through. */
+    answers?: Promise<void>;
   } = {},
 ) {
   // Nothing can be watched, so every card is near the screen. The page is made first: it brings a watcher of its own.
@@ -107,7 +109,7 @@ async function open(
   clock = installManualClock();
   opened += 1;
   clock.advance(opened * 60_000);
-  const now = { card: first, changed: (_: unknown): void => {}, answers: Promise.resolve() };
+  const now = { card: first, changed: (_: unknown): void => {}, answers: options.answers ?? Promise.resolve() };
   const sent: Sent[] = [];
   const client: PullsClient = {
     call: (async (route: string, init?: { body?: Record<string, unknown> }) => {
@@ -180,7 +182,7 @@ async function open(
       [...root.querySelectorAll('button')].filter(each => each.textContent?.trim() === label)[at],
       `the button ${label}`,
     );
-  const still = async (milliseconds = SETTLE_MS + 100) => await interact(() => clock?.advance(milliseconds));
+  const still = async (milliseconds = STOOD_STILL.ms + 100) => await interact(() => clock?.advance(milliseconds));
   return {
     now,
     sent,
@@ -207,6 +209,19 @@ const moveTo = (
 };
 
 describe('a merge card', () => {
+  it('says that it is being read while nothing can be pressed yet', async () => {
+    let answer = (): void => undefined;
+    const answers = new Promise<void>(resolve => {
+      answer = resolve;
+    });
+    const w = await open(card(), { answers });
+    await w.shows('octo/demo #7: reading it from GitHub…');
+    expect(w.root.querySelector('button')).toBeNull();
+    answer();
+    await w.shows('Merge');
+    expect(w.root.textContent).not.toContain('reading it');
+  });
+
   it('says what merges, into what, how and as whom, and merges it with one press', async () => {
     const w = await open(card());
     await w.shows('Sort the baskets');
@@ -241,7 +256,7 @@ describe('a merge card', () => {
     const w = await open(card());
     await w.shows('Merge');
     await w.press('Merge');
-    await w.still(SETTLE_MS - 100);
+    await w.still(STOOD_STILL.ms - 100);
     await w.press('Merge');
     expect(w.sent).toEqual([]);
     await w.still(200);
@@ -310,6 +325,7 @@ describe('a merge card', () => {
     async how => {
       const w = await open(card());
       await w.shows('Merge');
+      moveTo(w, { left: 20, top: 100, width: 100, height: 44 });
       await w.still();
       w.cover(how);
       await w.still(60_000);
@@ -318,7 +334,7 @@ describe('a merge card', () => {
       await w.press('Merge');
       expect(w.sent).toEqual([]);
       expect(w.root.textContent).toContain(TOO_SOON_WORDS);
-      await w.still(SETTLE_MS - 100);
+      await w.still(STOOD_STILL.ms - 100);
       await w.press('Merge');
       expect(w.sent).toEqual([]);
       await w.still();

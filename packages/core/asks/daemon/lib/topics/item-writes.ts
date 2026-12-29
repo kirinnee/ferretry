@@ -243,7 +243,7 @@ async function itemCreatedOf(
   const topicRow = topic === undefined ? undefined : await topicRowOf(ctx, topic);
   if (topicRow !== undefined && !(isOwner(by) || topicRow.raiser === by || topicRow.from_ferret === by))
     throw new AskForbiddenError(`"${by}" is neither the owner nor the lead of ${topic}`);
-  const projection = await projectedOf(ctx, item, topic);
+  const projection = await projectedOf(ctx, item, topic, by);
   const write: NewObjectWrite = {
     kind: 'agenda',
     title: item.title,
@@ -484,7 +484,13 @@ export async function replaceItem(
       const topic = idText(object.topic_id as number);
       const stored = JSON.parse(object.body_json) as StoredAgenda;
       const answered = row.state === 'answered';
-      const projection = await projectedOf(ctx, item, topic);
+      const projection = await projectedOf(
+        ctx,
+        item,
+        topic,
+        by,
+        (stored.page?.tabs ?? []).flatMap(tab => ('fromRequest' in tab ? [tab.fromRequest] : [])),
+      );
       const current = projection.rounds[0];
       const last = stored.rounds.at(-1) as AgendaRound;
       const written0 = answered ? stored.rounds.length + 1 : stored.rounds.length;
