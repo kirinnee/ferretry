@@ -22,7 +22,7 @@ const HOME = 'https://github.com/octo-fake/garden';
 /** Durian's own stylesheet, which Vite makes and a scene lacks: laid under the page's, as in the app, so tables and code look as they do there. */
 const durianStyles = async (page: Page) => {
   const owner = resolve(import.meta.dir, '../../../plugins/conversation');
-  const root = dirname(Bun.resolveSync('durian-hypermedia/package.json', owner));
+  const root = dirname(Bun.resolveSync('durian-markdown/package.json', owner));
   // The package's own script, in a child that is handed nothing but the path, as the app's build runs it.
   const script = `import { buildCss } from ${JSON.stringify(join(root, 'scripts/build-css.ts'))}; process.stdout.write(buildCss());`;
   const css = execFileSync(process.execPath, ['--eval', script], {
