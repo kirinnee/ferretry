@@ -121,6 +121,9 @@ replies stay text.
 **An Install's own test may wait.** When both installs run at once on a small computer, one test finds no room beside the other. It waits a minute at
 most, as long as another part of voice holds memory, and Cancel ends the wait. A call never waits: it is refused with its sentence.
 
+**A download is asked for too.** It loads no model, but it is saved by the voice program, which takes memory like any start of it. After voice ran out of
+memory twice within ten minutes, or while the ferrets stand at their edge, no further file is fetched: Install says why, and goes on from there.
+
 **While a model is loaded** the daemon looks once a second. It ends voice in order when two looks in a row say that ferrets and voice stand at
 97 % of their soft edge, or, without a fence, that voice holds more than its cap: every open call is told "Voice stopped so that your ferrets can
 go on." and how to start it again; over its own cap it is told that voice needed more memory than it may use. When memory runs out faster than that, the kernel ends voice alone, and the call says

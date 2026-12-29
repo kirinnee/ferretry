@@ -32,6 +32,7 @@ export default {
       command: voiceHostCommand(),
       log: hostLog,
       place: hostPlace(() => placement.current(), hostLog),
+      mayDownload: async () => await room.download(),
       ranOut: () => {
         room.endedForMemory();
         f.late.stream?.registry.makeRoom(RAN_OUT);

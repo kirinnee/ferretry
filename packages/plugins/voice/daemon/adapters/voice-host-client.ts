@@ -149,12 +149,16 @@ export interface VoiceHostParts {
   readonly place?: () => Promise<string | undefined>;
   /** The system ended the host, and memory is the usual reason: counted by `room-keeper.ts`. Told before any engine is. */
   readonly ranOut?: () => void;
+  /** Asked before a download starts or uses the host; a rejection is the one sentence why not (`room-keeper.ts`). */
+  readonly mayDownload?: () => Promise<void>;
   /** How long an unused host lives (a test shortens it). */
   readonly idleMs?: number;
 }
 
 /** What the daemon asks of the bulk lane. */
 export interface BulkPort {
+  /** Asked before a file is fetched: rejects in one sentence while the host must not be started for it. */
+  may(): Promise<void>;
   /** Whether the file is exactly its pin, and (when it is) which file was hashed: a link at the name is refused, never followed. */
   hash(file: BulkFile): Promise<{ readonly matches: boolean; readonly identity?: BulkIdentity }>;
   /**
@@ -598,6 +602,7 @@ export class VoiceHost {
   /** The bulk lane: hashing and writing model files, on a thread of the host that no real-time call waits behind. */
   get bulk(): BulkPort {
     return {
+      may: async () => await this.parts.mayDownload?.(),
       hash: async file => {
         const reply = await this.bulkCall<{ matches: boolean; identity?: BulkIdentity }>({
           kind: 'bulk.hash',

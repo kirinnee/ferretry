@@ -258,6 +258,7 @@ export async function installFiles(
   await ensureRoom(files, missing);
   for (const file of missing) {
     throwIfCancelled(signal);
+    await files.mayFetch?.();
     await files.put(file, await chunksOf(http, file, onBytes, signal));
   }
 }

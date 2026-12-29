@@ -14,6 +14,8 @@ export interface EngineFilesPort {
    * this machine already proved, whose identity (device, inode, size, change times) has not moved, is not hashed again.
    */
   verify(wanted: readonly EngineFile[]): Promise<EngineFile[]>;
+  /** Asked before each file is fetched, for the voice host saves it and takes memory of its own: rejects with `no_memory` while there is none for it. */
+  mayFetch?(): Promise<void>;
   /**
    * Saves a download as it arrives. The file is moved onto its name only when it is exactly the pin (size and SHA-256); otherwise
    * nothing is kept and this rejects with `hash_mismatch` (or `write_failed` when it could not be saved).

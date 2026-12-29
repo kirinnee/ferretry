@@ -503,6 +503,26 @@ describe('after two endings within ten minutes', () => {
     expect(await w.refusal('reply-native')).toBe('let in');
   });
 
+  test('a download starts no voice program either, until somebody presses', async () => {
+    const w = world({ bytes: 9 * GB });
+    const download = async () =>
+      await w.keeper.download().then(
+        () => 'may',
+        (error: Error & { code?: string }) => `${error.code}: ${error.message}`,
+      );
+    w.keeper.endedForMemory();
+    expect(await download()).toBe('may');
+    w.keeper.endedForMemory();
+    expect(await download()).toBe(`no_memory: ${STAYS_OFF}`);
+    w.keeper.pressed();
+    expect(await download()).toBe('may');
+    // Nor at the ferrets' edge. A reading that fails holds nothing back.
+    w.state.room = { bytes: 9 * GB, over: 'ferrets' };
+    expect(await download()).toBe(`no_memory: ${AT_THE_EDGE}`);
+    w.state.fails = true;
+    expect(await download()).toBe('may');
+  });
+
   test('two that lie further apart do not', async () => {
     const w = world({ bytes: 9 * GB });
     w.keeper.endedForMemory();

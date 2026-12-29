@@ -260,6 +260,16 @@ export class RoomKeeper {
     return (loaded.some(hears) ? 0 : HEARING) + (loaded.some(speaks) ? 0 : SPEAKING);
   }
 
+  /**
+   * A download loads no model, but it runs in the voice host, which takes memory like any start of it. So it is refused with the same words while
+   * voice stays off, and while the ferrets stand at their edge. What is saved already is kept: the next Install goes on from there.
+   */
+  async download(): Promise<void> {
+    if (this.staysOff) throw new VoiceEngineError('no_memory', STAYS_OFF);
+    const room = await this.parts.room(this.parts.hostPid()).catch(() => undefined);
+    if (room?.over === 'ferrets') throw new VoiceEngineError('no_memory', AT_THE_EDGE);
+  }
+
   /** Somebody pressed voice (never a page that opens the same call again by itself): what stopped before is forgotten, and it may try again. `call`: a call opens. */
   pressed(call = false): void {
     if (call) this.callAt = this.parts.clock.nowMs();

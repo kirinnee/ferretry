@@ -18,7 +18,7 @@ export class StateEngineFiles implements EnginePathsPort {
   constructor(
     private readonly state: StatePort,
     private readonly host: Pick<HostFactsPort, 'diskFreeBytes'>,
-    private readonly bulk: Pick<BulkPort, 'put'>,
+    private readonly bulk: Pick<BulkPort, 'put'> & Partial<Pick<BulkPort, 'may'>>,
     private readonly proofs: FileProofs,
     /** The folder under `models/` these files live in: the speech engine's by default, the reply voice's by name. */
     private readonly dir: string = ENGINE_DIR,
@@ -45,6 +45,10 @@ export class StateEngineFiles implements EnginePathsPort {
     const bad: EngineFile[] = [];
     for (const file of wanted) if (!(await this.proofs.verify(this.root, this.name(file), file))) bad.push(file);
     return bad;
+  }
+
+  async mayFetch(): Promise<void> {
+    await this.bulk.may?.();
   }
 
   async put(file: EngineFile, chunks: AsyncIterable<Uint8Array>): Promise<void> {

@@ -4,7 +4,10 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import type { StatePort } from '@ferretry/kernel/contract';
 import { fixedClock } from '@ferretry/kernel/testing';
+import type { FileProofs } from '../../../daemon/adapters/file-proofs.ts';
+import { StateEngineFiles } from '../../../daemon/adapters/state-engine-files.ts';
 import { VoiceHost, voiceHostCommand } from '../../../daemon/adapters/voice-host-client.ts';
 import { BULK_CHUNK_BYTES, PUT_WINDOW_CHUNKS } from '../../../daemon/lib/host/protocol.ts';
 import { ChildStopped, madeRoom } from '../../../daemon/lib/native/stopped.ts';
@@ -56,6 +59,25 @@ function stream(size: number, block = new Uint8Array(BULK_CHUNK_BYTES * 4).map((
 }
 
 describe('the bulk lane of the real host', () => {
+  test('the refusal of a download comes through the files as it is said, and no host is started for it', async () => {
+    let refuses = true;
+    const host = new VoiceHost({
+      spawn: spawns,
+      clock: fixedClock(),
+      command: voiceHostCommand(),
+      mayDownload: async () => {
+        if (refuses) throw new Error('Memory is short.');
+      },
+    });
+    const files = new StateEngineFiles({} as StatePort, { diskFreeBytes: async () => 1 }, host.bulk, {} as FileProofs);
+    await expect(files.mayFetch()).rejects.toThrow('Memory is short.');
+    refuses = false;
+    expect(await files.mayFetch()).toBeUndefined();
+    expect(host.pid).toBeUndefined();
+    // Nobody to ask: nothing holds a download back.
+    expect(await realHost().bulk.may()).toBeUndefined();
+  });
+
   test('a download is written and proved in the host: the file is the pin, 0600, no part left', async () => {
     const host = realHost();
     const size = 3 * MIB + 123;
