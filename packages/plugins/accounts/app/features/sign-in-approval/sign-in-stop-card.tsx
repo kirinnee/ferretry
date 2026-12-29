@@ -6,6 +6,7 @@
  * - I'LL FINISH IT hands the window to the owner; the machine checks signed-in afterwards. STOP closes it and tells the ferret.
  * - The picture is the daemon's, in memory while this request is open; it is drawn as an image and never stored here.
  */
+import { RequestAnswer } from '@ferretry/app';
 import { ActionRow, Button } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { SignInStopAnswer, SignInStopCard } from '../../../contract/routes/index.ts';
@@ -75,35 +76,37 @@ export function SignInStopCardView({ card, ferretName, onAnswer, onDone }: SignI
           {notice}
         </p>
       )}
-      <ActionRow
-        secondary={
-          <Button
-            busy={sending === 'stop'}
-            busyLabel="Stopping…"
-            className="min-h-[44px]"
-            data-sign-in-stop-stop=""
-            disabled={sending === 'finish'}
-            onClick={() => void answer('stop')}
-            type="button"
-          >
-            {STOP_STOP}
-          </Button>
-        }
-        primary={
-          <Button
-            busy={sending === 'finish'}
-            busyLabel="Opening…"
-            className="min-h-[44px]"
-            data-sign-in-stop-finish=""
-            disabled={sending === 'stop'}
-            onClick={() => void answer('finish')}
-            type="button"
-            variant="primary"
-          >
-            {STOP_FINISH}
-          </Button>
-        }
-      />
+      <RequestAnswer>
+        <ActionRow
+          secondary={
+            <Button
+              busy={sending === 'stop'}
+              busyLabel="Stopping…"
+              className="min-h-[44px]"
+              data-sign-in-stop-stop=""
+              disabled={sending === 'finish'}
+              onClick={() => void answer('stop')}
+              type="button"
+            >
+              {STOP_STOP}
+            </Button>
+          }
+          primary={
+            <Button
+              busy={sending === 'finish'}
+              busyLabel="Opening…"
+              className="min-h-[44px]"
+              data-sign-in-stop-finish=""
+              disabled={sending === 'stop'}
+              onClick={() => void answer('finish')}
+              type="button"
+              variant="primary"
+            >
+              {STOP_FINISH}
+            </Button>
+          }
+        />
+      </RequestAnswer>
     </div>
   );
 }
