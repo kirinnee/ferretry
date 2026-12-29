@@ -430,7 +430,9 @@ describe('the composer under an open ask', () => {
 
     it('stands with the whole command in the card, and the yes comes when its end was seen; a no never waits', async () => {
       restoreSizes = boxSizes(600);
-      const { root } = await open(COMMAND, TABS);
+      const { root, box } = await open(COMMAND, TABS);
+      // Send and Enter are a message to the ferret here, whatever is typed: this question is answered by a press alone.
+      expect(box.props.answerForm).toBeUndefined();
       const text = root.querySelector<HTMLElement>('.fy-ask-need__facts [data-read-to-end]') as HTMLElement;
       expect(text.textContent).toContain('gh pr edit 7 --add-label tidy');
       expect(text.textContent).toContain('In octo/demo, as @zoe-made-up.');
