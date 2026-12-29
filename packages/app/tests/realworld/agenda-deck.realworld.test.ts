@@ -613,7 +613,7 @@ test('Review on a repository approval (raised as the mcp plugin) opens its page;
   expect((await askOnMachine(title))?.state, 'still open on the machine').toBe('open');
 });
 
-test('A held change offers only Open in Settings, and that opens Settings', async () => {
+test('A held change offers only Decide, and that opens its request over the page', async () => {
   if (world.raiseAs === undefined) throw new Error('this world has no in-process daemon');
   const title = 'A held change to the machine files';
   await world.raiseAs(
@@ -630,15 +630,54 @@ test('A held change offers only Open in Settings, and that opens Settings', asyn
   await sleep(1_000);
   if (shots !== undefined) await page.screenshot({ path: shots + '/held-change-390.jpg', type: 'jpeg', quality: 80 });
   const buttons = (await page.locator('[data-ask-page] button').allInnerTexts()).map(text => text.trim());
-  expect(buttons).toContain('Open in Settings');
-  // Nothing else on the page answers: the only named buttons are the item's own title and Open in Settings.
-  expect(buttons.filter(text => text !== '' && text !== title)).toEqual(['Open in Settings']);
+  expect(buttons).toContain('Decide');
+  // Nothing else on the page answers: the only named buttons are the item's own title and Decide.
+  expect(buttons.filter(text => text !== '' && text !== title)).toEqual(['Decide']);
+  const before = page.url();
+  await page.getByRole('button', { name: 'Decide' }).click();
+  await page.locator('[data-requests-modal]').waitFor({ timeout: 30_000 });
+  if (shots !== undefined) await page.screenshot({ path: shots + '/held-decide-390.jpg', type: 'jpeg', quality: 80 });
+  expect(page.url(), 'the request stands over the page').toBe(before);
   expect((await askOnMachine(title))?.state, 'a held change stays open').toBe('open');
-  await page.getByRole('button', { name: 'Open in Settings' }).click();
-  await page.waitForURL(/settings/u, { timeout: 30_000 });
+});
+
+test('Two lines sent within 300 ms are both of the first item, in that order; the item stays and one line leads on', async () => {
+  const PICK = {
+    type: 'choice',
+    options: [
+      { id: 'green', label: 'Green' },
+      { id: 'blue', label: 'Blue' },
+    ],
+  };
+  await raiseAgenda('q1', 'Colour of the garden door', PICK);
+  await raiseAgenda('q2', 'Oil for the old gate', PICK);
+  await (await inboxRow('Colour of the garden door')).click();
+  const words = page.locator('[data-ask-page] [data-ask-reply] textarea').first();
+  await words.waitFor({ timeout: 30_000 });
   await sleep(1_500);
-  if (shots !== undefined) await page.screenshot({ path: shots + '/held-settings-390.jpg', type: 'jpeg', quality: 80 });
-  expect(page.url()).toContain('settings');
+  await words.click();
+  await page.keyboard.insertText('Green, please.');
+  const arrow = page.locator(ARROW).first();
+  await arrow.click();
+  const sent = Date.now();
+  await page.keyboard.insertText('And the frame too.');
+  await arrow.click();
+  const gap = Date.now() - sent;
+  await page.locator('[data-ask-onward]').waitFor({ timeout: 15_000 });
+  await sleep(1_500);
+  if (shots !== undefined) await page.screenshot({ path: shots + '/two-lines-390.jpg', type: 'jpeg', quality: 80 });
+  expect(await words.inputValue(), `both lines left the box (${String(gap)} ms apart)`).toBe('');
+  expect(await page.locator('[data-ask-page]').innerText()).toContain('Colour of the garden door');
+  const talk = (await world.adminCall('GET', `/v1/agendas/${ids.q1}/talk`)).text;
+  const first = talk.indexOf('Green, please.');
+  expect(first, talk.slice(0, 600)).toBeGreaterThan(-1);
+  expect(talk.indexOf('And the frame too.'), talk.slice(0, 600)).toBeGreaterThan(first);
+  expect((await askOnMachine('Oil for the old gate'))?.state, 'the other item was not answered').toBe('open');
+  await page.locator('[data-ask-onward]').click();
+  await sleep(1_500);
+  expect(await page.locator('.fy-ask-head__words').first().innerText(), 'the line led on').not.toBe(
+    'Colour of the garden door',
+  );
 });
 
 const formAction = {
