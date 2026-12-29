@@ -7,6 +7,7 @@ import type { VoiceHost } from '../adapters/voice-host-client.ts';
 import type { SpeakerEmbedder } from '../../contract/speaker.ts';
 import type { SpeechEngine } from '../lib/engine/engine.ts';
 import type { Stay } from '../lib/engine/stay.ts';
+import type { RoomKeeper } from '../lib/room/room-keeper.ts';
 import type { SpeakerEmbedding } from '../lib/speaker/embedder.ts';
 import type { NativeParts } from '../lib/native/catalog.ts';
 import type { routeReplyVoice } from '../lib/reply/router.ts';
@@ -42,6 +43,8 @@ interface LateBindings {
   stay?: Stay;
   /** The native engines' thread budget, platform and target (the `host` feature). */
   native?: NativeParts;
+  /** What voice may take of the memory it shares with the ferrets (the `host` feature). */
+  room?: RoomKeeper;
   /** The speech engine (the `engine` feature). */
   engine?: SpeechEngine;
   /** The machine's speaker embedder, which a voice stream may use to lock onto the caller's voice (the `speaker` feature). */
