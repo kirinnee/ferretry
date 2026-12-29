@@ -124,6 +124,15 @@ const yesWords = (act: ItemAct, stands: ActState['stands'], words: string): stri
   stands === 'end' ? 'Read to the end first' : stands === 'newer' ? `Read version ${String(act.version)} first` : words;
 
 /**
+ * The words the yes is about: the text of the document the Board draws before this mark, not its whole view. A design has the list of its pages beside the text,
+ * and that list scrolls by itself: a name cut off in it is no last line. What stands before the mark, where no document is drawn.
+ */
+const wordsBefore = (mark: Element): Element => {
+  const view = mark.previousElementSibling;
+  return view?.querySelector('.fy-work-doc__text')?.firstElementChild ?? view ?? mark;
+};
+
+/**
  * The end of the document of an act: its yes waits until this came into sight. It stands right under the last line, over the foot of the tab. A text that
  * waits for a yes begins at its TOP, also when a new version takes the place of the one he was at the end of: else its end would be in sight unread.
  * Where the text has a drawing the end counts once it stayed for a moment and nothing above it is on its way: a diagram that comes late pushes it down.
@@ -157,7 +166,7 @@ export function ActTextEnd({
     let drop = (): void => undefined;
     /** The mark is in sight, and the last line of what stands before it may still lie behind the head of the item: it is asked until it does not. */
     const read = (): void => {
-      if (lastLineInSight(node.previousElementSibling ?? node)) {
+      if (lastLineInSight(wordsBefore(node))) {
         onEnd(now.current);
         return;
       }

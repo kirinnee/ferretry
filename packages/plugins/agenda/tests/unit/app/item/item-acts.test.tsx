@@ -466,6 +466,43 @@ describe('one act: the bottom button', () => {
     await page.ripen();
     expect(says()).toBe('Approve the spec');
   });
+  it('asks the words of the document for their last line, not the list of pages beside them', async () => {
+    far = true;
+    const page = await open(['F1'], [act('F1')], {
+      text: (
+        <>
+          <nav>A page far down the list</nav>
+          <div className="fy-work-doc__text">
+            <p data-words="">One short line.</p>
+            <span>3 notes</span>
+          </div>
+        </>
+      ),
+    });
+    await click(page.root, '[data-answer="act:read"]');
+    await page.ripen();
+    const says = () => page.find('[data-answer="act:yes"]')?.textContent;
+    const sized = (element: Element | null | undefined, width: number): void => {
+      if (element == null) throw new Error('nothing there to give a size');
+      element.getBoundingClientRect = () =>
+        ({ width, height: 900, top: -900, bottom: 0, left: 0, right: width }) as DOMRect;
+    };
+    // The view as a whole has a size and no line of it is on the screen; the words themselves are asked first.
+    sized(page.root.querySelector('.fy-act__end')?.previousElementSibling, 300);
+    sized(page.root.querySelector('[data-words]'), 300);
+    const tellAll = async () => {
+      await interact(() => {
+        far = false;
+        for (const tell of [...watched]) tell();
+      });
+      await page.ripen();
+    };
+    await tellAll();
+    expect(says()).toBe('Read to the end first');
+    sized(page.root.querySelector('[data-words]'), 0);
+    await tellAll();
+    expect(says()).toBe('Approve the spec');
+  });
   it('a text read to its end before asks for no second reading, and the first reading is told to the board', async () => {
     far = true;
     const before = await open(['F1'], [act('F1')], { says: { read: true } });
