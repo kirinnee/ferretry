@@ -111,6 +111,29 @@ describe("a tool's text as the chat's file holds it", () => {
     }
   });
 
+  test('the same two, at every place near the end of what a record shows', async () => {
+    const digits = '482915637042';
+    const object = '{"account":"a-1","key":"k-918273645"}';
+    const redaction = vault(digits, object);
+    for (let pad = MAX_TOOL_PAYLOAD - 70; pad < MAX_TOOL_PAYLOAD; pad += 1) {
+      const front = 'x'.repeat(pad);
+      expect((await written({ front, pin: Number(digits) }, redaction)).input).not.toMatch(/"pin":4/u);
+      expect((await written({ front, login: JSON.parse(object) }, redaction)).input).not.toMatch(/"login":\{/u);
+    }
+  });
+
+  test('a long value with a short one in it, where the kept beginning ends right behind the short one', async () => {
+    const short = 'ab-12-cd';
+    const front = `LONG-${'0123456789'.repeat(1_100)}${short}`;
+    const long = `${front}${'z'.repeat(200)}`;
+    const other = 'O'.repeat(10_000);
+    const text = `${other}${'x'.repeat(PAYLOAD_BUDGET - other.length - front.length)}${long}`;
+    const { input } = await written(text, vault(long, short, other));
+    expect(input).toStartWith('[redacted:NAME_2]x');
+    expect(input).toMatch(/x…\[truncated\]$/u);
+    expect(input).not.toContain('LONG');
+  });
+
   test('a value with a quote, a backslash or a line break in it', async () => {
     const value = 'first "line"\\ of it\nsecond line of it';
     const { input } = await written({ command: `use ${value} now` }, vault(value));

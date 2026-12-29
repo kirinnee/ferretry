@@ -226,11 +226,9 @@ export function jsonSpellingsOf(value: string): readonly string[] {
   return [value, ...formsOf(value)].flatMap(form => jsonSpelling(form) ?? []);
 }
 
-/** Whether `bytes` read as latin1 are `entry`'s text: one HMAC, spent only on an anchor hit. */
-function spellsText(window: Uint8Array, entry: Entry): boolean {
-  const text = Buffer.from(window.buffer, window.byteOffset, window.byteLength).toString('latin1');
-  return timingSafeEqual(digestOfText(text), entry.digest);
-}
+/** The digest of `window` read as latin1 text: spent only on an anchor hit. */
+const digestOfLatin1 = (window: Uint8Array): Buffer =>
+  digestOfText(Buffer.from(window.buffer, window.byteOffset, window.byteLength).toString('latin1'));
 
 /**
  * How much work a scan may do before the event loop gets a turn. Work is BYTES SCANNED (a 16-bit unit read both ways
@@ -265,6 +263,32 @@ class Meter {
     if (this.work < WORK_BUDGET) return false;
     this.work = 0;
     return true;
+  }
+}
+
+/**
+ * The digests of the windows that start at ONE place, each length once: many keys begin alike and are as long as each other, so their
+ * entries ask for the same window, and a text full of that beginning costs a hash per length and not one per entry.
+ */
+class Windows {
+  private at = -1;
+  private readonly byLength = new Map<number, Buffer>();
+
+  constructor(private readonly meter: Meter) {}
+
+  /** The digest of the window of `length` units (`bytes` of them hashed) at `at`. */
+  digest(at: number, length: number, bytes: number, make: () => Buffer): Buffer {
+    if (at !== this.at) {
+      this.at = at;
+      this.byLength.clear();
+    }
+    let digest = this.byLength.get(length);
+    if (digest === undefined) {
+      this.meter.hashed(bytes);
+      digest = make();
+      this.byLength.set(length, digest);
+    }
+    return digest;
   }
 }
 
@@ -632,12 +656,12 @@ export class KeyedMatcher {
   private *textJobs(text: string, minimumLength: number, found: KeyedMatch[], meter: Meter): Generator<Job> {
     for (const anchors of this.text.all) {
       const cursor: TextCursor = { at: 0, hash: 0, started: false };
+      const windows = new Windows(meter);
       const visit = (at: number, entry: Entry): void => {
         if (!entry.inText || entry.chars < minimumLength || at + entry.length > text.length) return;
-        meter.hashed(2 * entry.length);
-        const actual = createHmac('sha256', KEY)
-          .update(text.slice(at, at + entry.length), 'utf16le')
-          .digest();
+        const actual = windows.digest(at, entry.length, 2 * entry.length, () =>
+          digestOfText(text.slice(at, at + entry.length)),
+        );
         if (timingSafeEqual(actual, entry.digest))
           for (const name of entry.names) found.push({ start: at, end: at + entry.length, name });
       };
@@ -757,20 +781,25 @@ export class KeyedMatcher {
       // UTF-8 (ASCII) and latin1: the text anchors read a byte at a time, the HMAC is of the window decoded as latin1.
       for (const anchors of this.narrow.all) {
         const cursor: Cursor = { at: 0, hash: 0, started: false };
+        const windows = new Windows(meter);
         const visit = (at: number, entry: Entry): boolean => {
           if (entry.chars < minimumLength || at + entry.length > bytes.length || skip(entry)) return false;
-          meter.hashed(entry.length);
-          return spellsText(bytes.subarray(at, at + entry.length), entry) && stopAt(entry);
+          const actual = windows.digest(at, entry.length, entry.length, () =>
+            digestOfLatin1(bytes.subarray(at, at + entry.length)),
+          );
+          return timingSafeEqual(actual, entry.digest) && stopAt(entry);
         };
         yield () => scanUnits(bytes, anchors, visit, meter, cursor);
       }
       // UTF-8 of a text with a character above U+007F: its own anchor over the bytes, the HMAC is of the bytes.
       for (const anchors of this.utf8.all) {
         const cursor: Cursor = { at: 0, hash: 0, started: false };
+        const windows = new Windows(meter);
         const visit = (at: number, entry: Entry): boolean => {
           if (entry.chars < minimumLength || at + entry.length > bytes.length || skip(entry)) return false;
-          meter.hashed(entry.length);
-          const actual = digestOfBytes(bytes.subarray(at, at + entry.length));
+          const actual = windows.digest(at, entry.length, entry.length, () =>
+            digestOfBytes(bytes.subarray(at, at + entry.length)),
+          );
           return timingSafeEqual(actual, entry.digest) && stopAt(entry);
         };
         yield () => scanUnits(bytes, anchors, visit, meter, cursor);
@@ -783,14 +812,16 @@ export class KeyedMatcher {
       if (align === 1) meter.work += units.length * 2;
       for (const anchors of this.text.all) {
         const cursor: WideCursor = { at: 0, little: 0, big: 0, started: false };
+        const byteOrder = [new Windows(meter), new Windows(meter)] as const;
         const visit = (unitAt: number, entry: Entry, bigEndian: boolean): boolean => {
           const byteAt = align + 2 * unitAt;
           const size = 2 * entry.length;
           if (entry.chars < minimumLength || byteAt + size > bytes.length || skip(entry)) return false;
-          meter.hashed(size);
-          const window = bytes.subarray(byteAt, byteAt + size);
           // A text digest is an HMAC of the text's UTF-16LE bytes, so a big-endian window is swapped on a copy first.
-          const actual = digestOfBytes(bigEndian ? Buffer.from(window).swap16() : window);
+          const actual = byteOrder[bigEndian ? 1 : 0].digest(byteAt, entry.length, size, () => {
+            const window = bytes.subarray(byteAt, byteAt + size);
+            return digestOfBytes(bigEndian ? Buffer.from(window).swap16() : window);
+          });
           return timingSafeEqual(actual, entry.digest) && stopAt(entry);
         };
         yield () => scanWideUnits(units, anchors, visit, meter, cursor);

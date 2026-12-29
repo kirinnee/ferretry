@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { MAX_SECRET_VALUE_LENGTH, type SecretName } from '../../../../contract/index.ts';
 import { jsonSpelling } from '../../../../daemon/lib/secrets/json-spelling.ts';
 import { KeyedMatcher } from '../../../../daemon/lib/secrets/keyed-matcher.ts';
@@ -59,7 +59,11 @@ for (const [held, make] of redactions)
           const wide = Buffer.from(inside(field), 'utf16le');
           for (const bytes of [Buffer.from(inside(field)), wide, Buffer.from(wide).swap16()])
             expect(await scope.holdsEncodedValue?.(bytes, 8)).toBe(true);
+          expect(await scope.secretNamesIn?.(Buffer.from(inside(field)))).toEqual([
+            field === QUOTED ? 'QUOTED' : 'KEY',
+          ]);
         }
+        expect(await scope.secretNamesIn?.(Buffer.from('nothing of it'))).toEqual([]);
         expect(await scope.holdsEncodedValue?.(Buffer.from(inside(KEY.replace('line-3', 'line-X'))), 8)).toBe(false);
       });
     });
@@ -73,6 +77,41 @@ for (const [held, make] of redactions)
       });
     });
   });
+
+test('a key of many lines is named where a text prints it without its last line break', async () => {
+  for (const [, make] of redactions)
+    await make().read(async scope => {
+      for (const text of [scope.text(`$ cat key\n${KEY.slice(0, -1)}`), await scope.textAsync?.(KEY.slice(0, -1))]) {
+        expect(text).toEndWith('[redacted:KEY]');
+        expect(text).not.toContain('FIXTURE');
+      }
+    });
+});
+
+test('many keys that begin alike: each is named, and a text full of that beginning is read in a few turns', async () => {
+  const first = KEY.slice(0, KEY.indexOf('\n') + 1);
+  const many = new Map(
+    Array.from({ length: 41 }, (_, at) => [`KEY_${at}`, KEY.replaceAll('abcdef', String(100_000 + at))] as const),
+  );
+  const matcher = await KeyedMatcher.build(many);
+  for (const [name, key] of [...many].slice(38)) {
+    expect(matcher.matches(`${first}${key} after`)).toContainEqual({
+      start: first.length,
+      end: first.length + key.length,
+      name,
+    });
+    expect(await matcher.namesIn(Buffer.from(JSON.stringify(key)))).toEqual([name]);
+    expect(await matcher.namesIn(Buffer.from(key, 'utf16le').swap16())).toEqual([name]);
+  }
+  // A turn of the event loop is handed back for every two million units of work, hashing included.
+  const turns = spyOn(Bun, 'sleep');
+  try {
+    expect(await matcher.matchesAsync(first.repeat(200))).toEqual([]);
+    expect(turns.mock.calls.length).toBeLessThan(20);
+  } finally {
+    turns.mockRestore();
+  }
+});
 
 test('a token stored with a line break at its end is named where a text prints it without; a short rest is not', async () => {
   for (const end of ['\n', '\r\n', '\r']) {
