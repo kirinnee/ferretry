@@ -37,6 +37,8 @@ export function signInStopKind(client: KindClient): RequestKind {
         return {
           key: card.ask,
           ask: card.ask,
+          // Its picture of the window can show what was typed: the chat says "Open the request" and never draws it.
+          from: card.ferret,
           pending: true,
           rank: STOP_RANK,
           raisedAt: card.raisedAt,

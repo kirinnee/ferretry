@@ -30,6 +30,8 @@ export function inputCard(client: VaultClient, request: InputRequest, agentName?
   return {
     key: request.id,
     ask: request.agendaItemId,
+    // A value is typed into this card: the chat of the ferret that asked says "Open the request" and never draws the field.
+    from: request.sessionId,
     pending: request.state === 'pending',
     rank: asksCode(request) ? 0 : 1,
     raisedAt: request.raisedAt,
