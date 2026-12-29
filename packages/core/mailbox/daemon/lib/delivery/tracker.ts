@@ -356,6 +356,12 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
         permitted == null
           ? ordinary
           : { ...(ordinary ?? { holding: false, released: false }), delivered: permitted.evidence };
+      // Before the proof gate's "not yet": the runner's word is about this very send, and a gate that cannot tell never will.
+      const proved = permitted !== null && verdict?.delivered !== undefined;
+      if (!proved && isOpenSend(record) && (await this.letGoUnsent(id, record))) {
+        await this.settle(id, record, 'timed_out', 'not_delivered');
+        return;
+      }
       if (permitted === null) {
         const queued =
           ordinary?.queuedAt !== undefined && record.fate === 'accepted'
@@ -378,10 +384,6 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
         // after the fill stopped looking (B144). Its Enter is finished here, like an open send's.
         const look = await this.unconfirmedInComposer(id, record, now);
         if (look !== undefined) next = next === undefined ? look : Math.min(next, look);
-        return;
-      }
-      if (await this.letGoUnsent(id, record)) {
-        await this.settle(id, record, 'timed_out', 'not_delivered');
         return;
       }
       if (record.path === 'channel') {
@@ -611,7 +613,9 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
    * arrived". Asked at every look, before a pane is read: the ferret may be back, and the words must not be typed by themselves.
    */
   private async letGoUnsent(id: SessionId, record: SendRecord): Promise<boolean> {
-    if (record.fate !== 'queued' || record.queueProof !== 'pane') return false;
+    // Whatever the row says of it: a runner that takes a message at once leaves it `accepted`, not `queued`. One nothing was typed for is
+    // the queue's own to type.
+    if (record.untyped === true) return false;
     const asked = this.ports.terminal.neverSent?.(id, record.sendId);
     return (await asked?.catch(() => false)) === true;
   }
