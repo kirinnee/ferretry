@@ -42,6 +42,10 @@ const NAMES = [
   'Fence post',
   'Barn door',
   'Pond edge',
+  'Mill wheel',
+  'Hedge line',
+  'Kiln brick',
+  'Boat rope',
 ];
 /** What a real ferret posts, over the real route. */
 const posted = async (path: string, body: object): Promise<string> => {

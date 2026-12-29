@@ -39,6 +39,7 @@ import { PagesComing, PagesMissing, PicturesBroken, ReadCount } from './detail/r
 import { useCommentLayer } from './detail/use-comment-layer.tsx';
 import { type PageShown, WorkDocument, type WorkDocumentPage } from './detail/work-document.tsx';
 import { ApproveSpec } from './detail/work-sections.tsx';
+import { YesStartsLine } from './detail/yes-starts-line.tsx';
 import { APPROVE_SETTLE_MS, type SpecSeen } from './spec-document.tsx';
 
 /** The page that holds what the Discovery found. No page of a design can be called this: their names have no `_`. */
@@ -393,6 +394,7 @@ function DesignReading({
                     </button>
                   )}
                   {button}
+                  {hosts ? <YesStartsLine machine={machine} store={store} task={task} /> : null}
                   {hosts ? <div className="fy-work-doc__host" ref={hostPlace} /> : null}
                 </div>
               )

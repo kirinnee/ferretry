@@ -310,7 +310,7 @@ export class HeldAgentChild implements AgentPeer {
         const line: HeldLine = { start, end: record.offset };
         this.current = line;
         this.#begin?.(line);
-        let wait: void | Promise<void> = undefined;
+        let wait: Promise<void> | undefined;
         if (text.trim() !== '') {
           const frame = decodeFrame(text);
           if (!frame.ok) this.#fault(frame.error);
@@ -340,7 +340,7 @@ export class HeldAgentChild implements AgentPeer {
   }
 
   /** `known` is false for a number that is no answer to anything of THIS life; `wait` is what a question of the agent still has to do. */
-  #dispatch(frame: AgentFrame): { readonly known: boolean; readonly wait?: void | Promise<void> } {
+  #dispatch(frame: AgentFrame): { readonly known: boolean; readonly wait?: Promise<void> } {
     const kind = kindOf(frame);
     if (kind === 'response') {
       const id = (frame as { id: string | number }).id;
@@ -359,10 +359,12 @@ export class HeldAgentChild implements AgentPeer {
     if (kind === 'request')
       return {
         known: true,
-        wait: this.events.request(
-          (frame as { id: string | number }).id,
-          (frame as { method: string }).method,
-          (frame as { params?: unknown }).params,
+        wait: Promise.resolve(
+          this.events.request(
+            (frame as { id: string | number }).id,
+            (frame as { method: string }).method,
+            (frame as { params?: unknown }).params,
+          ),
         ),
       };
     this.events.notification((frame as { method: string }).method, (frame as { params?: unknown }).params);

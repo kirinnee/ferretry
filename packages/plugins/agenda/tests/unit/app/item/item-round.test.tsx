@@ -218,7 +218,13 @@ describe('an item on the ask page', () => {
     const old = await open(saying(undefined, {}));
     const parts = order(old.root);
     expect(parts.indexOf('answers')).toBeGreaterThan(parts.indexOf('Where we are'));
-    expect(parts.indexOf('Context')).toBeLessThan(parts.indexOf('Where we are'));
+    // One without a page begins with its words, before every card.
+    expect(parts).not.toContain('Context');
+    expect(
+      old.root
+        .querySelector('[data-ask-part="background"]')
+        ?.compareDocumentPosition(old.root.querySelector('[data-ask-part="where"]') as HTMLElement),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it('says "You wanted" only of a ferret’s own item: a program’s and a Request’s line is what it is about', async () => {
@@ -315,6 +321,14 @@ describe('an item on the ask page', () => {
     expect(root.querySelector('.fy-ask-head__title')?.getAttribute('data-whole')).toBe('');
     // No card for the need: only the answers.
     expect(order(root)).toEqual(['answers']);
+  });
+
+  it('keeps the line of a ferret’s own idea though it only repeats the title: nothing else says that nobody asked for it', async () => {
+    const same = { title: 'Pick the gate colour', premise: 'Pick the gate colour.' };
+    const { root } = await open(saying(choicePage({ idea: true, need: 'Moss or plum?' }), same), {
+      title: 'Pick the gate colour',
+    });
+    expect(root.querySelector('[data-item-overview]')?.textContent).toBe('My ideaPick the gate colour.');
   });
 
   it('never loses a long wish: its first line stands over the tabs, and all of it in "Now"', async () => {

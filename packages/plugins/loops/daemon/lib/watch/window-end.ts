@@ -30,12 +30,13 @@ export const toldToBoard = (facts: EndFacts): Pick<EndFacts, 'state' | 'canProve
  * that was never reached is over, so the caller passes the moment it is asking (the clock), and a window that has not passed
  * yet is never reported ended.
  */
-export const endFacts = (spec: WatchSpec, at: Instant, stats: WatchStats): EndFacts | undefined => {
+export const endFacts = (spec: WatchSpec, at: Instant, stats: WatchStats, alone = false): EndFacts | undefined => {
   const report = windowState(spec, at, stats);
   if (report.state === 'running') return undefined;
   return {
     state: report.state,
-    canProve: report.canProve,
+    // A watch the ferret started for itself chose its own command ("true" is always quiet): it never proves a task. Only a watch a person said yes to does.
+    canProve: report.canProve && !alone,
     checks: stats.checks,
     wakes: stats.wakes,
     expected: expectedChecks(spec, stats),
