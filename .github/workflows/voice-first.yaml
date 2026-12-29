@@ -1,7 +1,7 @@
 name: The first call under the voice cap, one try
 on:
   push:
-    branches: ['nixreal/voice-google*']
+    branches: ['nixreal/voice-arm*']
 permissions:
   contents: read
 jobs:
@@ -10,11 +10,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { on: ubuntu-24.04, target: linux-x64-baseline }
           - { on: ubuntu-24.04-arm, target: linux-arm64 }
     name: 8 GiB on ${{ matrix.on }}
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 38
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash --noprofile --norc {0}
@@ -35,12 +34,8 @@ jobs:
           bash walk-first/watch.sh & W=$!
           one() { label=$1; shift; echo "=== $label $(date +%T)"; timeout 600 systemd-run --user --wait --pipe --quiet --collect --unit="first-$label" -p WorkingDirectory="$PWD" -E PATH="$PATH" -E HOME="$HOME" -E XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" -E RIG_LABEL="$label" -E FY_WALK_LIMITS=on -E RIG_BOTH=1 -E RIG_WAIT_REPLY=1 -E RIG_SHORT=1 -E RIG_IDLE_FILE=/tmp/fy-idle "$@" -E FY_VOICE_E2E_FYD="$PWD/dist/bin/fyd-${{ matrix.target }}" "$(command -v bun)" test --config=bunfig.realworld.toml --timeout 590000 packages/app/tests/realworld/zz-voice-first2.realworld.test.ts 2>&1 | grep -aE '^FIRST\||\(pass\)|\(fail\)|rror: |Cannot|not found' | cut -c1-200000; echo "rc=${PIPESTATUS[0]}"; }
           room() { sudo systemctl set-property --runtime "user-$(id -u).slice" MemoryMax=$1 MemorySwapMax=0; sleep 2; echo "THE USER MAY USE $1 of $(free -m | awk '/Mem:/{print $2}') MiB"; }
-          room 14G; one gfree -E RIG_GOOGLE=1 -E RIG_GLOCK=1
-          one gsmall -E RIG_GOOGLE=1 -E RIG_GLOCK=1 -E RIG_PICK=google-small
-          room 8G; one glock -E RIG_GOOGLE=1 -E RIG_GLOCK=1
-          one google -E RIG_GOOGLE=1 -E RIG_REFUSE=1
-          one galone -E RIG_GOOGLE=1 -E RIG_ALONE=1 -E RIG_WAIT_REPLY=0
+          room 8G; one galone -E RIG_GOOGLE=1 -E RIG_ALONE=1 -E RIG_WAIT_REPLY=0
           room 6G; one gsix -E RIG_GOOGLE=1
-          room 8G; rm -f /tmp/fy-hold /tmp/fy-room /tmp/fy-over; one where -E RIG_DICTATE=1
-          one ends -E RIG_ENDS=1
+          one gsixsmall -E RIG_GOOGLE=1 -E RIG_PICK=google-small
+          room 4G; one gfour -E RIG_GOOGLE=1
           kill $W; true

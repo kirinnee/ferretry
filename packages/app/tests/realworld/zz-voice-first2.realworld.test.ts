@@ -217,7 +217,7 @@ describe.skipIf(DAEMON === '')('listening against the microphone', () => {
     if (WAITS && process.env.RIG_LONG !== '1') setTimeout(() => void let_go(), 4_000);
     let early: Promise<string> | undefined;
     if (process.env.RIG_EARLY === '1') { await sleep(3_000); out('SAID WHILE IT WAITS, the page says: ' + (await page.evaluate(() => document.querySelector('[data-voice-mode-start]')?.getAttribute('title') ?? ''))); early = say('long'); }
-    const first = await page.waitForFunction(() => (document.querySelector('[data-voice-mode-start]')?.getAttribute('title') ?? '').includes('Listening') ? 'listening' : /[^.\n]*(?:Voice is still downloading|Voice needs about|Voice ran out|Voice stopped)[^\n]*/u.exec(document.body.innerText)?.[0], null, { timeout: 120_000 }).then(h => h.jsonValue());
+    const first = await page.waitForFunction(() => (document.querySelector('[data-voice-mode-start]')?.getAttribute('title') ?? '').includes('Listening') ? 'listening' : /[^.\n]*(?:Voice is still downloading|Voice needs|Voice ran out|Voice stopped)[^\n]*/u.exec(document.body.innerText)?.[0], null, { timeout: 120_000 }).then(h => h.jsonValue());
     out('AFTER THE PRESS, ' + (Date.now() - pressed) + ' ms: ' + String(first));
     if (first !== 'listening') {
       if (!WAITS) must('the call opens', false, String(first));
