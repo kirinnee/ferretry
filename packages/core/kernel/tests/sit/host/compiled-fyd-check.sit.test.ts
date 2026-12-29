@@ -93,3 +93,78 @@ describe.skipIf(binary === undefined && !inCi)(`compiled ${DAEMON} --check on a 
     expect(existsSync(home), 'a check creates no home').toBe(false);
   });
 });
+
+/**
+ * A PLUGIN'S CHILD LOADS ITS OWN PROGRAM AND NOT EVERY PLUGIN, and answers. Only the compiled binary can show it: there the names of
+ * the programs are compiled in (`scripts/release/compile-executable.ts`), and a child that reads the plugin registry instead still works,
+ * but holds about 240 MiB more for as long as it lives. The highest memory is read from `/proc` at its first answer, while it lives: what
+ * the system reports of an ENDED child (`maxRSS`) counts the memory of the process that started it as well, this test runner's.
+ * Linux alone: no other system was measured.
+ */
+describe.skipIf((binary === undefined && !inCi) || process.platform !== 'linux')(
+  `compiled ${DAEMON} --plugin-child (SIT)`,
+  () => {
+    const start = async (program: string) => {
+      const parent = await mkdtemp(join(tmpdir(), 'fyp-'));
+      scratch.push(parent);
+      return Bun.spawn([binary as string, '--plugin-child', program], {
+        cwd: parent,
+        env: { HOME: parent },
+        stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
+        timeout: 60_000,
+        killSignal: 'SIGKILL',
+      });
+    };
+    /** One request in the voice host's frame: `FYSH`, the payload's length, the header's length, the header (no binary part). */
+    const frame = (message: unknown): Uint8Array => {
+      const header = new TextEncoder().encode(JSON.stringify(message));
+      const lengths = new DataView(new ArrayBuffer(8));
+      lengths.setUint32(0, 4 + header.byteLength);
+      lengths.setUint32(4, header.byteLength);
+      return Buffer.concat([Buffer.from('FYSH'), new Uint8Array(lengths.buffer), header]);
+    };
+    const line = (message: unknown): Uint8Array => new TextEncoder().encode(`${JSON.stringify(message)}\n`);
+
+    for (const { program, ask, answersOn, answer } of [
+      {
+        program: 'voice-host',
+        ask: frame({ id: 7, kind: 'host.close', ch: 1 }),
+        answersOn: 3,
+        answer: '"id":7,"ok":true',
+      },
+      {
+        program: 'mcp-wrapper',
+        ask: line({ type: 'configure', upstream: 'http://127.0.0.1:9/mcp', host: '127.0.0.1', port: 0 }),
+        answersOn: 1,
+        answer: '"type":"ready"',
+      },
+    ])
+      test(`${program} answers without loading every plugin`, async () => {
+        const child = await start(program);
+        const err = new Response(child.stderr).text();
+        const answers = answersOn === 1 ? child.stdout : Bun.file(child.stdio[3] as number).stream();
+        void child.stdin.write(ask);
+        void child.stdin.flush();
+        const first = await answers.getReader().read();
+        const said = new TextDecoder().decode(first.value ?? new Uint8Array());
+        const status = said === '' ? '' : await Bun.file(`/proc/${String(child.pid)}/status`).text();
+        await child.stdin.end();
+        const code = await child.exited;
+
+        expect(said, await err).toContain(answer);
+        expect(code, await err).toBe(0);
+        const peakMiB = Number(/^VmHWM:\s+(\d+) kB$/mu.exec(status)?.[1]) / 1024;
+        console.log(`${program}: highest ${peakMiB.toFixed(1)} MiB`);
+        // Measured 2026-12-29: 121 to 127 MiB with the names compiled in, 369 to 373 with every plugin loaded.
+        expect(peakMiB).toBeGreaterThan(40);
+        expect(peakMiB).toBeLessThan(240);
+      });
+
+    test('a name that is no program of a plugin is refused', async () => {
+      const child = await start('no-such-program');
+      const [err, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+      expect(code).toBe(64);
+      expect(err).toContain('is not a program a plugin declared');
+    });
+  },
+);
