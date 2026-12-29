@@ -25,6 +25,7 @@ import {
   CODE_FROM_CHOICES,
   CODE_FROM_QUESTION,
   CODE_LAST_WORDS,
+  coversKey,
   DONE_WORDS,
   KEEP_WORDS,
   landedWords,
@@ -844,6 +845,9 @@ export function SignInCard({
                     busy={sending}
                     busyLabel="Signing in…"
                     className="min-h-[44px] w-full justify-center sm:w-auto"
+                    // The card keeps one version while its steps change. THIS button says yes to the steps it covers: other steps make it
+                    // another button, so it takes no press until it has stood still anew (`use-stood-still.ts`).
+                    data-press-version={coversKey(card)}
                     data-sign-in-with-saved=""
                     disabled={off}
                     onClick={() => void signInWithSaved()}

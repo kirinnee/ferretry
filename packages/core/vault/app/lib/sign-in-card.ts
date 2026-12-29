@@ -190,6 +190,10 @@ const LABEL_OF: Readonly<Record<SignInStepKind, string>> = {
 export const openSteps = (card: Pick<SignInCard, 'steps'>): readonly Step[] =>
   card.steps.filter(row => row.state !== 'done' && ROLES_OF[row.kind].length > 0);
 
+/** What a press on the saved account says yes to, as one text: the account and every step it covers. */
+export const coversKey = (card: Pick<SignInCard, 'steps' | 'saved'>): string =>
+  JSON.stringify([card.saved?.entry, openSteps(card).map(row => [row.origin, row.kind])]);
+
 /** The address the value for `role` goes to: the first step still to do that takes it. */
 export const originFor = (card: Pick<SignInCard, 'steps' | 'start'>, role: Role | undefined): string =>
   openSteps(card).find(row => role !== undefined && ROLES_OF[row.kind].includes(role))?.origin ??
@@ -252,7 +256,7 @@ export const SEND_WORDS = 'Send';
 
 export const KEEP_WORDS = 'Save for next time, if the sign-in works';
 /** Under the box of a code asked with everything else: it comes from an app and lives half a minute. */
-export const CODE_LAST_WORDS = 'From your app. Type it last: it changes every 30 seconds.';
+export const CODE_LAST_WORDS = 'From your app. Type it last.';
 export const SIGN_IN_WORDS = 'Sign in';
 export const TYPE_INSTEAD_WORDS = 'Type it myself';
 export const SAVED_ONLY_WORDS = 'One press, only at these addresses, only this time.';
