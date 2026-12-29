@@ -15,9 +15,12 @@ const reload = (): void => window.location.reload();
  */
 export function UpdatesBehind({
   calls,
+  words = 'This computer runs an older version than this app.',
   write = browserClipboardWriter(),
 }: {
   readonly calls: UpdateDoorCalls;
+  /** What is said above the button. */
+  readonly words?: string;
   /** The clipboard the command's copy button writes to (injected in tests, like every other copy button). */
   readonly write?: ClipboardWriter;
 }) {
@@ -34,7 +37,7 @@ export function UpdatesBehind({
   return (
     <div className="fy-shell-line fy-shell-line--warn" data-updates-behind="">
       <p className="m-0" role="status">
-        This computer runs an older version than this app.
+        {words}
       </p>
       {press ? <UpdateNow hold={hold} /> : null}
       {command ? (

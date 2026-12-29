@@ -1,12 +1,13 @@
 /**
  * Contract hashes (§9.6). The CANONICAL hash covers a package's own published surface: routes, sockets, member routes,
  * agent tools, events it publishes, hooks it offers, ask sources it registers, renderer keys, and the JSON schema of
- * every zod schema its contract exports (the bodies either side parses). The EFFECTIVE hash folds in the effective
- * hashes of every contract it consumes, transitively, so a change to Board's card payload changes Board's hash AND the
- * hash of every package that renders or calls it. Strongly connected consumers share one fold.
+ * every zod schema its contract exports (the bodies either side parses). The EFFECTIVE hash folds in the canonical hash of
+ * every contract it consumes and of every contract THOSE contract files read ({@link effectiveHashes}), so a change to
+ * Board's card payload changes Board's hash AND the hash of every package that renders or calls it.
  */
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { CORE_IDS } from '../../../packages/core/kernel/contract/index.ts';
 import type { Manifest } from '../../../packages/core/kernel/manifest/index.ts';
 import type { StartGraph } from './graph.ts';
 import type { ImportEdge } from './imports.ts';
@@ -52,9 +53,16 @@ export async function loadToJsonSchema(): Promise<ToJsonSchema> {
   return fn;
 }
 
-/** Turns declaration data (descriptors, schemas, tokens) into stable JSON. Functions become `true`. */
-export function toStableJson(value: unknown, toJsonSchema: ToJsonSchema, depth = 0): Json {
-  if (depth > 12) return '…';
+/** A declaration is a few levels deep; one deeper than this turns in a circle. */
+const DECLARATION_DEPTH = 12;
+
+/**
+ * Turns declaration data (descriptors, schemas, tokens) into stable JSON. Functions become `true`. NOTHING IS LEFT OUT FOR BEING DEEP: a part
+ * that is dropped is a change no hash shows, and the app would open on a build it cannot read. A schema is written out whole (it is a finite
+ * tree: zod writes a circle as a `$ref`), and a declaration that is too deep fails.
+ */
+export function toStableJson(value: unknown, toJsonSchema: ToJsonSchema, depth = 0, limit = DECLARATION_DEPTH): Json {
+  if (depth > limit) throw new Error(`a declaration is more than ${limit} levels deep`);
   if (value === null || value === undefined) return null;
   if (typeof value === 'function') return true;
   if (typeof value === 'string' || typeof value === 'boolean') return value;
@@ -62,17 +70,19 @@ export function toStableJson(value: unknown, toJsonSchema: ToJsonSchema, depth =
   if (typeof value === 'bigint' || typeof value === 'symbol') return String(value);
   if (value instanceof RegExp) return `/${value.source}/${value.flags}`;
   if (isZod(value)) {
+    let written: unknown;
     try {
-      return toStableJson(toJsonSchema(value, { unrepresentable: 'any', io: 'input' }), toJsonSchema, depth + 1);
+      written = toJsonSchema(value, { unrepresentable: 'any', io: 'input' });
     } catch {
       return { unrepresentable: true };
     }
+    return toStableJson(written, toJsonSchema, 0, Number.POSITIVE_INFINITY);
   }
-  if (Array.isArray(value)) return value.map(item => toStableJson(item, toJsonSchema, depth + 1));
+  if (Array.isArray(value)) return value.map(item => toStableJson(item, toJsonSchema, depth + 1, limit));
   const out: Record<string, Json> = {};
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
     if (item === undefined || key.startsWith('__')) continue;
-    out[key] = toStableJson(item, toJsonSchema, depth + 1);
+    out[key] = toStableJson(item, toJsonSchema, depth + 1, limit);
   }
   return out;
 }
@@ -180,65 +190,54 @@ export interface ContractHashes {
   readonly member?: string;
 }
 
-/** Folds canonical hashes into effective ones over the consumption graph (Tarjan SCCs, deterministic). */
+const isContract = (area: string | undefined): boolean => area === 'contract' || area === 'kernel-contract';
+
+/** Which contracts the CONTRACT FILES of each package import: a schema, or a function that reads with one, can only come from there. */
+export function contractsReadBy(edges: readonly ImportEdge[]): ReadonlyMap<string, ReadonlySet<string>> {
+  const read = new Map<string, Set<string>>();
+  for (const edge of edges) {
+    const from = edge.fromPkg.id;
+    const to = edge.toPkg?.id;
+    if (from === undefined || to === undefined || from === to) continue;
+    if (!isContract(edge.fromArea) || !isContract(edge.toArea)) continue;
+    read.set(from, (read.get(from) ?? new Set<string>()).add(to));
+  }
+  return read;
+}
+
+const CORE: ReadonlySet<string> = new Set(CORE_IDS);
+
+/**
+ * Folds canonical hashes into effective ones: a package's own, that of every contract it consumes, and that of every contract those contracts'
+ * files import, however far.
+ *
+ * NOT what a consumed package consumes for its own pages: Agenda uses Conversation, Conversation draws a card of Board, and Agenda never sees one.
+ * Folding that in closed forty packages for one new field of Board. What does reach Agenda through Conversation's contract is imported by it.
+ *
+ * A CORE PIECE FOLDS IN NO PLUGIN IT ONLY MEETS THROUGH A HOOK: what crosses there has the hook's own shape, which is the core's, and a core hash
+ * that moves closes the whole app.
+ */
 export function effectiveHashes(
   canonical: ReadonlyMap<string, string>,
   consumed: ReadonlyMap<string, ReadonlySet<string>>,
+  read: ReadonlyMap<string, ReadonlySet<string>>,
   member: ReadonlyMap<string, string> = new Map(),
 ): ReadonlyMap<string, ContractHashes> {
-  const ids = [...canonical.keys()].sort();
-  let index = 0;
-  const indices = new Map<string, number>();
-  const low = new Map<string, number>();
-  const stack: string[] = [];
-  const onStack = new Set<string>();
-  const sccOf = new Map<string, number>();
-  const sccs: string[][] = [];
-  const strong = (id: string): void => {
-    indices.set(id, index);
-    low.set(id, index);
-    index++;
-    stack.push(id);
-    onStack.add(id);
-    for (const next of [...(consumed.get(id) ?? [])].sort()) {
-      if (!canonical.has(next)) continue;
-      if (!indices.has(next)) {
-        strong(next);
-        low.set(id, Math.min(low.get(id) as number, low.get(next) as number));
-      } else if (onStack.has(next)) low.set(id, Math.min(low.get(id) as number, indices.get(next) as number));
-    }
-    if (low.get(id) === indices.get(id)) {
-      const scc: string[] = [];
-      for (;;) {
-        const top = stack.pop() as string;
-        onStack.delete(top);
-        sccOf.set(top, sccs.length);
-        scc.push(top);
-        if (top === id) break;
-      }
-      sccs.push(scc.sort());
-    }
-  };
-  for (const id of ids) if (!indices.has(id)) strong(id);
-  // Tarjan emits SCCs in reverse topological order: every dependency's SCC is finished first.
-  const sccHash: string[] = [];
-  sccs.forEach((members, at) => {
-    const external = new Set<string>();
-    for (const member of members)
-      for (const dep of consumed.get(member) ?? []) {
-        const depScc = sccOf.get(dep);
-        if (depScc !== undefined && depScc !== at) external.add(`${dep}=${sccHash[depScc]}`);
-      }
-    const own = members.map(member => `${member}=${canonical.get(member)}`);
-    sccHash[at] = sha256([...own, '|', ...[...external].sort()].join('\n'));
-  });
   const result = new Map<string, ContractHashes>();
-  for (const id of ids) {
-    const own = canonical.get(id) as string;
+  for (const [id, own] of canonical) {
+    const folded = new Set<string>();
+    const add = (other: string): void => {
+      if (folded.has(other)) return;
+      folded.add(other);
+      for (const next of read.get(other) ?? []) add(next);
+    };
+    add(id);
+    for (const other of consumed.get(id) ?? []) if (!CORE.has(id) || CORE.has(other)) add(other);
+    const lines = [...folded].filter(other => canonical.has(other)).map(other => `${other}=${canonical.get(other)}`);
     const surface = member.get(id);
     result.set(id, {
       canonical: own,
-      effective: sha256(`${own}\n${sccHash[sccOf.get(id) as number]}`),
+      effective: sha256([id, ...lines.sort()].join('\n')),
       ...(surface === undefined ? {} : { member: surface }),
     });
   }
