@@ -39,7 +39,7 @@ set -eu
 #   - when BIN_DIR is not on PATH, one line is appended to the shell's startup file ("Add it to ~/.bashrc now? [Y/n]"),
 #     and only if that file does not already hold exactly that line; fish gets `fish_add_path`.
 #   - on Linux, when lingering is known to be off for this user, `sudo loginctl enable-linger <user>` ("Keep Ferretry running after you log
-#     out? [Y/n]"), shown before the question and run before the service starts. Only a person
+#     out? [Y/n]"), shown before the question and run before anything is copied. Only a person
 #     answers it: FY_INSTALL_YES=1 and an update (scripts/release/update.sh) get the line to run, at the end.
 # The answer is read from the terminal (/dev/tty), because this script itself arrives on stdin. Enter or y is yes;
 # anything else is no, and then, like a run with no terminal, it only prints the line to run instead. FY_INSTALL_YES=1
@@ -980,7 +980,8 @@ linger_off() {
 }
 
 # Offers to turn lingering on, with the command shown first; sudo asks for its password itself, on its own terminal. Every way out that is not
-# a yes that worked leaves it off, and linger_hint then says the command at the end. It never stops the install.
+# a yes that worked leaves it off, and linger_hint then says the command at the end. No answer stops the install; Ctrl-C
+# does, with nothing changed.
 keep_running() {
   # Only a person says yes to this, since it outlives the install: FY_INSTALL_YES=1 gets the hint alone, and so does fy update, which runs this
   # script in the middle of its own work.
@@ -1315,6 +1316,10 @@ main() {
     return 0
   fi
 
+  # Before anything is copied: this may wait long for an answer or a password, and Ctrl-C there must leave everything as it was. An old daemon
+  # must not run beside new programs meanwhile.
+  [ "${INSTALL_SERVICE}" != "1" ] || keep_running
+
   keep_old_programs || true
   echo "📦 installing to ${BIN_DIR} ..."
   # A cut-short `fy update` leaves its record (.update-transaction.json) and staged (.new) and backup (.previous) files in this
@@ -1367,9 +1372,6 @@ main() {
     echo "❌ the archive had no ${DAEMON} executable, so there is no daemon to install as a service." >&2
     exit 1
   fi
-
-  # Before the service starts, so that it starts under a user manager that stays.
-  keep_running
 
   echo "🚀 installing the daemon service ..."
   # FY_DAEMON_BIN: the CLI finds the daemon only there or on PATH, and BIN_DIR is usually on neither. BIN_DIR also

@@ -635,13 +635,14 @@ describe('install.sh offers to keep Ferretry running after a logout', () => {
   const env = { BIN_DIR: '__TOOLS__' };
   const turnedOn = (result: Outcome): readonly string[] => result.calls.filter(call => call.includes('enable-linger'));
 
-  test('yes: the command is shown, asked about, run with sudo BEFORE the service, looked at again, and no hint is left', async () => {
+  test('yes: the command is shown, asked about, run with sudo BEFORE anything is copied, looked at again, and no hint is left', async () => {
     const result = await run({ stubs, env, answers: 'y\n' });
     expect(result.code).toBe(0);
     const shown = result.out.indexOf('$ sudo loginctl enable-linger "tester"');
     expect(shown).toBeGreaterThan(-1);
     expect(result.out).toContain('until:  sudo loginctl disable-linger "tester"');
     expect(result.out.indexOf(ASKED)).toBeGreaterThan(shown);
+    expect(result.out.indexOf('📦 installing to')).toBeGreaterThan(result.out.indexOf(ON));
     expect(turnedOn(result)).toEqual(['sudo loginctl enable-linger tester', 'loginctl enable-linger tester']);
     const service = result.calls.findIndex(call => call.startsWith('daemon install'));
     expect(service).toBeGreaterThan(result.calls.indexOf('loginctl enable-linger tester'));
@@ -687,6 +688,23 @@ describe('install.sh offers to keep Ferretry running after a logout', () => {
       expect(result.out).toContain(HINT);
       expect(result.calls.some(call => call.startsWith('daemon install'))).toBe(true);
     }
+  });
+
+  test('Ctrl-C at the password: the install ends with nothing copied, and the programs from before are untouched', async () => {
+    const sudo = 'kill -INT "$PPID"; exit 1';
+    const result = await run({ stubs: { ...stubs, sudo }, already: 'older', answers: 'y\n' });
+    expect(result.code).toBe(130);
+    expect(result.out).toContain(ASKED);
+    expect(result.out).not.toContain('installing to');
+    expect(fyLeftAlone(result)).toBe(true);
+    expect(result.calls.some(call => call.startsWith('daemon'))).toBe(false);
+  });
+
+  test('FY_INSTALL_SERVICE=0: there is no service to keep, so nobody is asked', async () => {
+    const result = await run({ stubs, env: { ...env, FY_INSTALL_SERVICE: '0' }, answers: 'y\n' });
+    expect(result.code).toBe(0);
+    expect(result.out).not.toContain('Keep Ferretry running');
+    expect(turnedOn(result)).toEqual([]);
   });
 
   test('root needs no sudo', async () => {
