@@ -123,6 +123,11 @@ export class BrowserCapture {
     this.frameWindow(context).invalidate();
   }
 
+  /** What was found clean was the document before. */
+  documentReplaced(page: Page): void {
+    this.frameWindow(page.context()).invalidate();
+  }
+
   private watchContext(context: BrowserContext): void {
     if (this.contextEpochs.has(context)) return;
     this.contextEpochs.set(context, 0);

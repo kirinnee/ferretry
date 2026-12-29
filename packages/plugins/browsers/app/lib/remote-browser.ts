@@ -418,11 +418,13 @@ export const remoteBrowserSocketFactory: RemoteBrowserSocketFactory = (
   return socket;
 };
 
-/** The page a text frame says has no live picture any more; `undefined` for any other text. */
-export const stoppedRemotePicture = (text: string): string | undefined => {
+/** The page a text frame says has no live picture any more, and the number of its new document when that is why; `undefined` for any other text. */
+export const stoppedRemotePicture = (
+  text: string,
+): { readonly pageId: string; readonly document: number | undefined } | undefined => {
   try {
     const parsed = BrowserStreamPictureStoppedSchema.safeParse(JSON.parse(text));
-    return parsed.success ? parsed.data.pictureStopped : undefined;
+    return parsed.success ? { pageId: parsed.data.pictureStopped, document: parsed.data.document } : undefined;
   } catch {
     return undefined;
   }

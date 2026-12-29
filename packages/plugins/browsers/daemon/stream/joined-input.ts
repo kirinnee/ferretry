@@ -11,12 +11,14 @@ export interface WaitingInput {
   readonly input: BrowserInputEvent;
   readonly page: string;
   readonly layout: PictureLayout | undefined;
+  readonly document: number | undefined;
 }
 
 /** The one input the two come to, or nothing when each must be sent. */
 export function joinedInput(waiting: WaitingInput, next: WaitingInput): BrowserInputEvent | undefined {
   const [a, b] = [waiting.input, next.input];
   if (a.kind !== 'mouse' || b.kind !== 'mouse' || a.type !== b.type) return undefined;
+  if (waiting.document !== next.document) return undefined;
   if (waiting.page !== next.page || (a.modifiers ?? 0) !== (b.modifiers ?? 0)) return undefined;
   if (waiting.layout?.width !== next.layout?.width || waiting.layout?.height !== next.layout?.height) return undefined;
   if ((a.buttons ?? 0) !== 0 || (b.buttons ?? 0) !== 0) return undefined;

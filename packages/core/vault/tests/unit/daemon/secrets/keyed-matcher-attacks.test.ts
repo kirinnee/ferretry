@@ -196,6 +196,7 @@ describe('round 2 B1: no digest of a PART of a value exists, so the search canno
     ['WIDE', 'ключ-🔐-secret-value-0123456789'],
     ['LINES', 'a\r\nb-line-two-of-the-key-AAAA\nc-line-three\n'],
     ['SHORT', 'pin-4321'],
+    ['QUOTED', 'say "hello" to C:\\key-0123456789'],
   ]);
 
   it('every entry holds exactly ONE Buffer, its full digest', async () => {
@@ -204,7 +205,7 @@ describe('round 2 B1: no digest of a PART of a value exists, so the search canno
     for (const entry of entries) {
       const buffers = Object.values(entry).filter(held => ArrayBuffer.isView(held));
       expect(buffers).toHaveLength(1);
-      expect(Object.keys(entry).sort()).toEqual(['chars', 'digest', 'form', 'length', 'names']);
+      expect(Object.keys(entry).sort()).toEqual(['chars', 'digest', 'form', 'inText', 'length', 'names']);
     }
   });
 

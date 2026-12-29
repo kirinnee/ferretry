@@ -5,7 +5,16 @@
  */
 import { expect } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -81,6 +90,11 @@ export interface Case {
   readonly stdoutIsTerminal?: boolean;
   /** Overwrite the release's checksum file with a digest that cannot match. */
   readonly corruptChecksum?: boolean;
+  /**
+   * What happens to the served release while it is downloaded: a shell line run BEFORE each download, with $N the number of the download (1, 2, ...) and
+   * $FILE the path it is of. A failing line is a line that broke.
+   */
+  readonly duringDownload?: string;
   /** Cut the archive in half AFTER its checksum was taken: an interrupted archive download. */
   readonly truncateArchive?: boolean;
   /** The interpreter; dash (Debian's `sh`) unless a case asks for bash. */
@@ -108,6 +122,8 @@ export interface Outcome {
   readonly binDir: string;
   readonly downloads: string;
   readonly home: string;
+  /** The files that were downloaded, in order; only a case with `duringDownload` counts them. */
+  readonly downloaded: readonly string[];
 }
 
 /**
@@ -142,6 +158,20 @@ export const run = async (spec: Case = {}): Promise<Outcome> => {
   for (const [name, body] of Object.entries(stubs)) {
     if (body !== null) writeExecutable(join(tools, name), body);
   }
+
+  const downloaded = join(root, 'downloaded.log');
+  if (spec.duringDownload !== undefined)
+    writeExecutable(
+      join(tools, 'curl'),
+      [
+        `PATH='${process.env.PATH ?? '/usr/bin:/bin'}'`,
+        'for each in "$@"; do case "$each" in file://*) FILE="${each#file://}" ;; esac; done',
+        `echo "\${FILE##*/}" >>"${downloaded}"`,
+        `N="$(wc -l <"${downloaded}")"; N="$((N))"`,
+        `{ ${spec.duringDownload}\n} || exit 28`,
+        `exec ${Bun.which('curl') ?? 'curl'} "$@"`,
+      ].join('\n'),
+    );
 
   // The fake release: an archive holding a stub `fy` and a stub `fyd`, and the checksum file for it.
   const archiveName = `fy_${os.toLowerCase()}_${arch === 'x86_64' ? 'amd64' : 'arm64'}.tar.gz`;
@@ -217,6 +247,7 @@ export const run = async (spec: Case = {}): Promise<Outcome> => {
       // No terminal unless a case types one: a test must never read the keyboard of whoever runs it.
       ...(spec.realPty ? {} : { FY_INSTALL_TTY: spec.answers === undefined ? join(root, 'no-such-tty') : ttyFile }),
       FY_INSTALL_POLL_SECONDS: '0',
+      FY_INSTALL_RETRY_SECONDS: '0',
       // The older cases do not ask about git, Chrome or a sign-in window: a case that does sets this to 1 (and a stub shell).
       FY_INSTALL_EXTRAS: '0',
       FY_INSTALL_FONTS_ROOT: fontsRoot,
@@ -234,6 +265,7 @@ export const run = async (spec: Case = {}): Promise<Outcome> => {
     new Response(proc.stderr).text(),
     proc.exited,
   ]);
-  const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean);
-  return { code, out, err, calls, binDir, downloads, home };
+  const lines = (file: string): readonly string[] =>
+    existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
+  return { code, out, err, calls: lines(log), binDir, downloads, home, downloaded: lines(downloaded) };
 };

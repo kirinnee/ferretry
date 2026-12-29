@@ -1,11 +1,11 @@
 /**
- * THE TYPES OF `durian-diff/diff/view` AS WE USE THEM; see `./durian-diff.d.ts` for why this stands in for the package's source. Shapes are
+ * THE TYPES OF `durian-markdown/diff/view` AS WE USE THEM; see `./durian-markdown-diff.d.ts` for why this stands in for the package's source. Shapes are
  * `src/diff/view.tsx` (DiffViewOptions) and `src/react/document.tsx` (DocumentProps) of the pinned commit, reduced to the options this app
  * passes: an option we do not name cannot be given by accident.
  */
 import type { ComponentType, ReactElement } from 'react';
-import type { DiffModel } from './durian-diff';
-import type { LinkSlotProps } from './durian-diff-react-strict';
+import type { DiffModel } from './durian-markdown-diff';
+import type { LinkSlotProps } from './durian-markdown-react-strict';
 
 export interface MediaRequest {
   url: string;

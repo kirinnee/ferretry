@@ -563,6 +563,8 @@ describe('a screen that watches the page sharply', () => {
     let frames: readonly BrowserScreencastFrame[] = [];
     await watched('/secret', PHONE, async seen => {
       await raw.locator('#secret').focus();
+      // What a person types is taken once they were shown the page.
+      await seen.base.next(() => true, 'the first masked picture', 0);
       // This used to race a pre-resize guarded shot against the new scale label.
       for (const scale of [2, 1, 3, 2, 1, 2]) {
         await client.resize(pageId, { ...PHONE, scale });

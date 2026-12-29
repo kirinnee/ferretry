@@ -1,6 +1,6 @@
 /** D — a changed line of the source that the rendered diff does not show as a change must be SAID (one rule for all: every changed line of the Code diff lies in a row that EXPLAINS it; a mark covers only what it explains). */
 import { describe, expect, it } from 'bun:test';
-import { diffDocuments } from 'durian-diff/diff';
+import { diffDocuments } from 'durian-markdown/diff';
 import { diffOptions } from '../../../../app/hypermedia/md-diff-options.ts';
 import { hiddenOf, unseenLines, unseenSentence } from '../../../../app/hypermedia/md-diff-unseen.ts';
 

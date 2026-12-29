@@ -1,6 +1,6 @@
 /** D — the one set of options for Durian's diff viewer: closed for a stranger's text AND for a ferret's change, never without `components`; every view has its own names. */
 import { describe, expect, it } from 'bun:test';
-import { diffDocuments } from 'durian-diff/diff';
+import { diffDocuments } from 'durian-markdown/diff';
 import {
   diffOptions,
   MAX_DIFF_CHARACTERS,

@@ -11,6 +11,7 @@ import { NodeSessionBrowserLauncher } from '../../../daemon/worker/launcher.ts';
 import { unprovenListenerProver } from '../../support/listener-prover.ts';
 import { launcherPorts, REAL_WORKER } from '../../support/process-workers.ts';
 import { waitFor } from '../../support/wait-for.ts';
+import { numberGoesTheWholeWay, wholeWaySite } from '../../support/whole-way.tsx';
 import { tiedSpawn } from '../../../daemon/worker/tied-command.ts';
 
 /** Whether a process answers signal 0 and is no zombie. */
@@ -42,7 +43,12 @@ it('closes a removed ferret’s browser, keeps a held page until it is let go, a
   const chrome = Bun.which('google-chrome') ?? Bun.which('chromium');
   if (chrome === null) throw new Error('this test needs a real Chrome on PATH');
   const root = await mkdtemp(join(tmpdir(), 'ferretry-ended-ferret-'));
-  const site = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('<p>ended ferret</p>') });
+  const way = wholeWaySite('<p>ended ferret</p>');
+  const site = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch: way.answer,
+  });
   const probe = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response() });
   const port = probe.port as number;
   probe.stop(true);
@@ -84,6 +90,9 @@ it('closes a removed ferret’s browser, keeps a held page until it is let go, a
     const pid = await chromePid();
     should(alive(pid)).be.true();
     should(watched(pid)).be.true();
+
+    // While a whole browser runs here anyway: what a person sees and types through all of it (its own comment says what).
+    await numberGoesTheWholeWay(service, String(site.url), way.typed);
 
     // A ferret that is idle, or one that is being replaced, is not an end: nothing closes.
     ended.changed({ ferret: 'f1', state: 'idle', change: 'state' } as never);

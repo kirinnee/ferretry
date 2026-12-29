@@ -3,13 +3,14 @@
  * daemon now and never from the notice's own old words, with a Keep press beside each and one for all. A kept ferret is deleted by nothing; a
  * second press lets go of it, by a door of its own that asks for the right deleting asks for. One that was let go stays a day more, and says so
  * once deleting has begun; a second tap of the same finger never lets go of what the first one kept.
- * Under it, on the item only, the two answers: delete them in 7 days, or never delete any. Closing the item is neither.
+ * Under it, on the item only, the two answers: delete them in 7 days, or never delete any. Closing the item is neither. What the answer has led to
+ * stands OVER the list, and is brought in sight after the press: under fourteen ferrets nobody would read it.
  */
 import { useRead } from '@ferretry/app';
 import { ActionRow, Button } from '@ferretry/app/ui';
 import type { AppComponent, RendererProps, SettingsProps } from '@ferretry/kernel/manifest';
 import { Check } from 'lucide-react';
-import { type ReactNode, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import {
   DELETE_WARNING_KEY,
@@ -107,7 +108,7 @@ export function deleteWords({ total, kept }: Pick<DueFerretsView, 'total' | 'kep
   return total === 1 ? 'Delete it in 7 days' : 'Delete them in 7 days';
 }
 
-/** What the owner's answer has led to, in place of the buttons. */
+/** What the owner's answer has led to. */
 function answeredWords({ deleteAfterMs, begins }: DueFerretsView): string | undefined {
   if (deleteAfterMs === null) return 'No ferret is deleted by age now.';
   return begins === undefined || begins === 'asks'
@@ -197,6 +198,17 @@ function KeepList({
       },
     );
   };
+  const asks = view !== undefined && ask !== undefined && view.ask === ask && view.begins === 'asks';
+  const answered = view === undefined || ask === undefined || asks ? undefined : answeredWords(view);
+  const told = useRef<HTMLParagraphElement>(null);
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asks) asked.current = true;
+    else if (asked.current && answered !== undefined) {
+      asked.current = false;
+      told.current?.scrollIntoView?.({ block: 'center' });
+    }
+  }, [asks, answered]);
   const shown = view === undefined || all ? (view?.ferrets ?? []) : view.ferrets.slice(0, FIRST);
   return (
     <section
@@ -204,6 +216,11 @@ function KeepList({
       className="flex min-w-0 flex-col gap-sm"
       data-due-ferrets={view === undefined ? undefined : scope}
     >
+      {answered === undefined ? null : (
+        <p className="m-0 break-words text-ui font-semibold text-fg" data-deleting="answered" ref={told} role="status">
+          {answered}
+        </p>
+      )}
       <Words lines={before(view)} />
       {view === undefined ? (
         <p className="m-0 text-meta text-muted" role={error === undefined ? 'status' : 'alert'}>
@@ -269,7 +286,7 @@ function KeepList({
           {refusal}
         </p>
       )}
-      {view === undefined || ask === undefined ? null : view.ask === ask && view.begins === 'asks' ? (
+      {asks ? (
         <ActionRow
           primary={
             <Button
@@ -293,11 +310,7 @@ function KeepList({
             </Button>
           }
         />
-      ) : answeredWords(view) === undefined ? null : (
-        <p className="m-0 break-words text-ui font-semibold text-fg" data-deleting="answered" role="status">
-          {answeredWords(view)}
-        </p>
-      )}
+      ) : null}
     </section>
   );
 }

@@ -446,6 +446,17 @@ describe('browser worker lines', () => {
     }
   });
 
+  it('should read which document a page shows, and nothing from a number that is none', () => {
+    const record = { type: 'screencast-document', pageId: 'p1', document: 1_798_000_000_000 };
+    should(parseWorkerLine(JSON.stringify(record))).deepEqual({
+      kind: 'document',
+      pageId: 'p1',
+      document: 1_798_000_000_000,
+    });
+    for (const wrong of [{ document: 0 }, { document: 1.5 }, { document: '7' }, { pageId: '' }])
+      should(parseWorkerLine(JSON.stringify({ ...record, ...wrong }))).deepEqual({ kind: 'ignored' });
+  });
+
   it('should pair replies with their request id and coarsen their errors', () => {
     // Act & Assert
     should(parseWorkerLine('{"id":4,"ok":true,"result":{"value":1}}')).deepEqual({

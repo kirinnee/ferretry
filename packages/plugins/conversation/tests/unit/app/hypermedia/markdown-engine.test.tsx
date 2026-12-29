@@ -15,7 +15,7 @@
  *     beside it still becomes a reference.
  */
 import { describe, expect, it } from 'bun:test';
-import type { Block, MdBlock } from 'durian-hypermedia';
+import type { Block, MdBlock } from 'durian-markdown';
 import { drawn, FENCE, installFyRenderDom, SQUARE } from './fy-render-draw.tsx';
 import { mustRead } from './must-read.ts';
 
