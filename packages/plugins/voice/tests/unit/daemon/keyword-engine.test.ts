@@ -570,6 +570,34 @@ describe('with the library and the model', () => {
     expect(test.threads[0]).toMatchObject({ terminated: true, why: 'idle' });
   });
 
+  test('hearing leaves memory: it leaves too, but never from under a stream that listens through it or is about to', async () => {
+    let land: () => void = () => undefined;
+    const test = rig({ model: true, script: { loadGate: new Promise<void>(resolve => (land = resolve)) } });
+    const opening = test.engine.open();
+    await Bun.sleep(0);
+    await test.engine.leaveWithHearing('install');
+    land();
+    const port = await opening;
+    const other = await test.engine.open();
+    port?.close();
+    port?.close();
+    await test.engine.leaveWithHearing('install');
+    expect(test.threads[0]?.terminated).toBe(false);
+    other?.close();
+    await test.engine.leaveWithHearing('install');
+    expect(test.threads[0]).toMatchObject({ terminated: true, why: 'install' });
+    expect(test.threads[0]?.requests.map(request => request.kind)).toContain('release');
+  });
+
+  test('an open that found no spotter does not hold the next one back', async () => {
+    const test = rig({ engine: true, model: false });
+    expect(await test.engine.open()).toBeUndefined();
+    await test.engine.settled();
+    (await test.engine.open())?.close();
+    await test.engine.leaveWithHearing('install');
+    expect(test.threads.map(thread => thread.terminated)).toEqual([true]);
+  });
+
   test('an unload while it loads ends that thread and hands the stream no port', async () => {
     let release: () => void = () => undefined;
     const test = rig({ model: true, script: { loadGate: new Promise<void>(resolve => (release = resolve)) } });
@@ -596,5 +624,18 @@ describe('the speech engine hands out the spotter', () => {
     const withOne = new SpeechEngine({ keywords: { open: async () => port } } as never);
     expect(await withOne.spotter()).toBe(port);
     expect(await new SpeechEngine({} as never).spotter()).toBeUndefined();
+  });
+
+  test('and tells it when hearing leaves memory, with the reason', async () => {
+    const told: (string | undefined)[] = [];
+    const engine = new SpeechEngine({
+      keywords: {
+        leaveWithHearing: async (why?: string) => {
+          told.push(why);
+        },
+      },
+    } as never);
+    await engine.unload('install');
+    expect(told).toEqual(['install']);
   });
 });

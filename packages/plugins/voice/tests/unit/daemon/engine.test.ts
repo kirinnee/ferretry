@@ -170,6 +170,7 @@ describe('the speech engine: install', () => {
       keywords: {
         open: async () => undefined,
         lacking: async () => stopWords,
+        leaveWithHearing: async () => undefined,
         fetchAgain: () => {
           stopWords = { state: 'downloading', sizeBytes: 6 };
         },

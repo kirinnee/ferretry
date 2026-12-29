@@ -404,6 +404,7 @@ function engineRig(
     detectorScript?: Script;
     detector?: boolean;
     detectorClock?: Pick<TimerClock, 'after'>;
+    keywords?: { leaveWithHearing(): Promise<void> };
   } = {},
 ) {
   const files = new Files();
@@ -435,6 +436,7 @@ function engineRig(
     catalog: CATALOG,
     native: NATIVE,
     ...(options.detector === false ? {} : { detector }),
+    ...(options.keywords === undefined ? {} : { keywords: options.keywords as never }),
   });
   return { engine, engineThreads, detectorThreads, logged };
 }
@@ -522,6 +524,22 @@ describe('the speech engine on the native build', () => {
     const test = engineRig({ detector: false });
     expect(await test.engine.detectSpeech(SECOND)).toEqual(OWN_SPANS);
     expect(test.detectorThreads).toHaveLength(0);
+  });
+
+  test('the next load waits until the stop words have left as well: they would hold the host, and with it the room', async () => {
+    let gone: () => void = () => undefined;
+    const test = engineRig({
+      keywords: { leaveWithHearing: async () => await new Promise<void>(resolve => (gone = resolve)) },
+    });
+    await test.engine.transcribe(SECOND);
+    const left = test.engine.unload('pick');
+    const next = test.engine.transcribe(SECOND);
+    await settle();
+    expect(test.engineThreads).toHaveLength(1);
+    gone();
+    await left;
+    await next;
+    expect(test.engineThreads).toHaveLength(2);
   });
 
   test('unloading the engine ends the detector thread with it', async () => {
