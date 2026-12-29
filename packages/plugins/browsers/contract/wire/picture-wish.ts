@@ -4,7 +4,7 @@
  *
  * The APP decides, because it knows the live way (direct, WebRTC, tunnel, relay) and the person's choice; the daemon only bounds the number.
  * `{"picture":"automatic","fps":15}`: a mode and the pictures a second wanted (5 to 30). A daemon that does not know the message ends the stream
- * on it, so the app sends it only after the daemon has said `{"pictureWish":1}` right behind its hello; an older app ignores that frame.
+ * on it (a key it does not know is ignored), so the app sends it only after the daemon has said `{"pictureWish":1}` right behind its hello; an older app ignores that frame.
  */
 import { z } from 'zod';
 
@@ -36,6 +36,13 @@ export const picturesAtSecond = (mode: PictureMode, way: PictureWay): number => 
   return ORDINARY_PICTURES_A_SECOND;
 };
 
+/** Whether the choice asks for every picture at the full pixels of the screen, also while the page moves: up to five times the data, so only on a fast way. */
+export const crispInMotion = (mode: PictureMode, way: PictureWay): boolean => mode === 'sharp' && way === 'fast';
+
 /** The message the viewer sends for a choice on a way. */
 export const pictureWishMessage = (mode: PictureMode, way: PictureWay): string =>
-  JSON.stringify({ picture: mode, fps: picturesAtSecond(mode, way) });
+  JSON.stringify({
+    picture: mode,
+    fps: picturesAtSecond(mode, way),
+    ...(crispInMotion(mode, way) ? { crisp: true } : {}),
+  });

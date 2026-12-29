@@ -34,6 +34,8 @@ export interface Viewer {
   heldPointer?: { readonly x: number; readonly y: number } | undefined;
   /** The time between pictures this screen wishes its page's cast to keep, once its stream said (`pictureMode`); carried to the next page it moves to. */
   castMs?: number | undefined;
+  /** Whether it wishes crisp pictures while the page moves: said, kept and carried with `castMs`. */
+  crisp?: boolean | undefined;
 }
 
 /** The machine's agent browser while it runs. Pages are in memory: they do not outlive it. */
