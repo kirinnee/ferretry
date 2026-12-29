@@ -19,6 +19,7 @@
  *     href = the item's own page.
  *   - `topic` ...... machine-wide: one read of the topic by id, only for ids a text holds. Topics' own, so it stands without the Agenda.
  *     href = its ferret's chat with that topic open beside it.
+ *   - `loop` ....... machine-wide: one read of the loop by id, only for ids a text holds (Loops). `here` opens its tab beside the chat, href = its page.
  *   - `skill` ...... per ferret: the ferret's skills catalog. No route: `open` shows the Skills tab. Never `closed`.
  *   - `terminal` ... per ferret: the live terminals (Terminals); `closed` is the tombstone, only from a read that started after the
  *     key was named (`listed-proof.ts`). `open` opens the tab.
@@ -41,6 +42,7 @@ export const REFERENCE_PROOF_KINDS = [
   'task',
   'attention',
   'topic',
+  'loop',
   'skill',
   'terminal',
   'browser',
