@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { type AsksApiV2, AskIdSchema, AskStateSchema, clipAtWord } from '@ferretry/core-asks/contract/v2';
 import type { AskRef, HeldLine, Task } from '../../contract/index.ts';
 import type { LeadStop } from '../lib/work/lead-stop.ts';
-import { allRows, boardKeyOf } from './asks.ts';
+import { allRows, boardKeyOf, leadOf } from './asks.ts';
 
 const LINES = 'lead-line:';
 /** Whether an answer is to the question about a waiting line. It offers "Got it" only, so there is nothing to apply. */
@@ -61,6 +61,8 @@ export class LineAsks {
         urgency: 1,
       },
       { requestId: requestIdOf('lead-line', key), raiseKey: key },
+      // Nobody opens the chat of a ferret that is gone.
+      stop.code === 'gone' ? undefined : leadOf(task),
     );
     return key;
   }

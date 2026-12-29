@@ -23,7 +23,7 @@ const wiringWith = (standingTopic: (() => Promise<string>) | undefined) =>
   } as unknown as UnreviewedNeeds);
 
 const item = (topic: string | undefined): UnreviewedItem => ({
-  task: { id: 'F1' as TaskId, title: 'Mend the gate' },
+  task: { id: 'F1' as TaskId, title: 'Mend the gate', owner: 'f-nova' as never },
   topic,
   about: 'Built, not reviewed',
   premise: 'It is built.',
@@ -53,12 +53,23 @@ describe('the topic of an item about finished work', () => {
 
   it('should be left out of the item when there is none, never sent empty', async () => {
     const raised: Record<string, unknown>[] = [];
+    const whose: unknown[] = [];
     const asks = new UnreviewedAsks({
-      raiseAgenda: async (input: { agenda: Record<string, unknown> }) => (raised.push(input.agenda), 'A9'),
+      raiseAgenda: async (input: { agenda: Record<string, unknown> }, _meta: unknown, ferret: unknown) => {
+        raised.push(input.agenda);
+        whose.push(ferret);
+        return 'A9';
+      },
     } as never);
     await asks.raise('no-review:F1:v1', item(undefined));
     await asks.raise('no-review:F1:v2', item('A7'));
     should(raised.map(agenda => ('topic' in agenda ? agenda.topic : 'left out'))).deepEqual(['left out', 'A7']);
+    // It is in the chat of the task's lead; a task a person holds has none.
+    await asks.raise('no-review:F1:v3', {
+      ...item('A7'),
+      task: { ...item('A7').task, owner: 'device:phone' as never },
+    });
+    should(whose).deepEqual(['f-nova', 'f-nova', undefined]);
   });
 });
 

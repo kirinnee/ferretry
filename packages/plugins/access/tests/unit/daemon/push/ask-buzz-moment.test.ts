@@ -106,6 +106,12 @@ describe('what the buzz says and where a tap opens', () => {
     });
     expect(plan({ ferret: 'f1', agendaOn: false }).url).toBe('/ferrets/f1/chat?ask=A7');
     expect(plan({ agendaOn: false }).url).toBe('/?ask=A7');
+    // It is about its ferret now; its line is named as it was before, so one that stands on a phone already still goes when it is read.
+    const decision = { ferret: 'f1', agendaOn: true };
+    expect(askBuzzWords(ask({ type: 'agenda', about: { kind: 'ferret', ref: 'f1' }, decision }))).toMatchObject({
+      tag: 'agenda-:A7',
+      url: '/agenda?ask=A7',
+    });
   });
 
   test('a machine notice has no chat: it opens the Agenda page at the ask', () => {

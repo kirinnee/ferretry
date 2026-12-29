@@ -102,8 +102,8 @@ interface Conditions {
 }
 
 /**
- * The rows whose document names one of these tasks in its links (one parameter: the ids as a JSON list). An agenda's `about` is always the
- * machine, so its tasks stand in `ask_objects.body_json` alone. The database looks into the documents and hands out rows, never a document;
+ * The rows whose document names one of these tasks in its links (one parameter: the ids as a JSON list). An agenda's `about` is the
+ * machine or a ferret, so its tasks stand in `ask_objects.body_json` alone. The database looks into the documents and hands out rows, never a document;
  * `json_each` throws on text that is not JSON, so a broken document counts as one with no links.
  */
 const NAMES_A_TASK = `EXISTS (SELECT 1 FROM ask_objects o, json_each(CASE WHEN json_valid(o.body_json) THEN o.body_json ELSE '{}' END, '$.links.tasks') linked

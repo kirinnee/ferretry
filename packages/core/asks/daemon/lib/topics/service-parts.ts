@@ -91,6 +91,8 @@ export interface StoredAgenda {
 export interface CreateOptions {
   /** It is the yes to a thing: it stands on the open item of this ferret that shows it (`hung/statements.ts`). */
   readonly offer?: { readonly ferret: string; readonly kind: string; readonly thing: string } | undefined;
+  /** The ferret whose work it is about, where a part of the program raises it. */
+  readonly about?: string | undefined;
   readonly wake?: number | undefined;
   readonly raiseKey?: string | undefined;
   readonly near?: {

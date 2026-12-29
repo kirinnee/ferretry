@@ -4,7 +4,7 @@ import type { TaskId } from '../../contract/index.ts';
 import { designItemWords } from '../lib/work/design-item.ts';
 import type { DesignAsks, DesignClose, DesignItem } from '../lib/work/design-ports.ts';
 import { designEntry } from '../lib/work/design-rules.ts';
-import { boardKeyOf } from './asks.ts';
+import { boardKeyOf, leadOf } from './asks.ts';
 import { SPEC_APPROVE, SPEC_CHANGE, SPEC_NOT_NOW } from './spec-asks.ts';
 
 /** The same act is the same request id, so a retry is a replay and never a second item. */
@@ -72,7 +72,7 @@ export class AsksDesignAsks implements DesignAsks {
         tabs,
       },
       { requestId: requestIdOf('design', key), raiseKey: key },
-      item.task.owner,
+      leadOf(item.task),
     );
   }
 

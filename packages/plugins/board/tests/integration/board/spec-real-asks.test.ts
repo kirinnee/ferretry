@@ -98,7 +98,7 @@ const boardView = (tellFails?: { left: number }, topicsOff: () => boolean = () =
       }
       return (await view.tell?.(ferret, text, sendId)) ?? 'known';
     },
-    raiseAgenda: (agenda, requestMeta) => topics.raiseAgenda('board', agenda, requestMeta),
+    raiseAgenda: (agenda, requestMeta, ferret) => topics.raiseAgenda('board', agenda, requestMeta, ferret),
     standingTopic: input => topics.standingTopic('board', input),
     topicFields: topic => fields.topicFields(topic),
     setTopicAutonomy: (topic, autonomy, proof, requestMeta) =>
@@ -1533,6 +1533,20 @@ describe('his answers on the agenda, as Asks stored them', () => {
     // On the other topic the same press is his word for the work there.
     const garden = { ...task, work: { ...task.work, topic: { ferret: 'f1', id: other } } } as Task;
     expect(await new OwnerAnswers(view).to('f1', garden)).toEqual(['Build it without a plan']);
+  });
+
+  test('his Approve on the Board’s own item about a plan is no word of his to the ferret about the task', async () => {
+    const set = await rigged([{ id: id(349), askedBy: 'person', owner: 'lead-349' }]);
+    await set.wiring.service.write(id(349), { markdown: spec() }, OWNER);
+    await set.reply(await set.agendaOf('board.spec:F349:v1'), 'approve');
+    const list = await rig.service().find('agenda', { in: 'ferret:lead-349', state: ['open', 'answered'] });
+    expect(list.rows.map(row => row.raiser)).toEqual(['board']);
+    const task = {
+      ...workTask({ stage: 'spec' }, { owner: 'lead-349' }),
+      id: id(349),
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    expect(await new OwnerAnswers(readingView()).to('lead-349', task as Task)).toEqual([]);
   });
 
   test('the first of the ten wishes: an item as a ferret writes it, his press, and the ferret’s rewrite right after it', async () => {

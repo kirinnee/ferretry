@@ -1181,6 +1181,12 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   stays with the Board's view, which reads again. Approve can be pressed only once that text stands on the page whole (`whole` of `onSpec`; [board.md](board.md)) and no newer version is known; the machine takes the yes for the version in the key alone, so one
   that comes too late is refused. On another tab the item then says
   "Open the spec first" with the way to it, and a copy on more than one tab says how many of its pages were read; neither holds the yes back. The page of an item whose spec was rewritten says so and leads to the item of the new version.
+- **Whose chat it is in.** An item the program raises about a ferret's work (the yes to a spec or a design, built work nobody looked at, a job's result, a
+  ferret that stopped) is ABOUT the ferret that leads the task (`about: { kind: 'ferret' }`), so that ferret's list, number, chat and `fy agenda show` have it.
+  It is never `from` it: who may answer goes by `from`, and the yes is the owner's alone. With no ferret to name (a day limit, a topic's autonomy, a
+  person's own task) it is about the machine. Every 30 seconds, and once at the start, an open item whose task has another lead by now is moved to that
+  ferret (`topics/whose-item.ts`): the same item and version, no second buzz, and nothing written where nothing changed. Stopping the ferret or clearing
+  its list leaves such an item open (`isProgramsItem`). **Known gap:** the items of a watch or a loop are about their task, and are in no ferret's chat yet.
 - **A step that only sends the owner to another approval is given back.** "Approve the plan on your agenda, then tick this" or "Go and approve ^A12"
   as a step of a to-do, or as the need of a Got it, is refused (`400`) with one sentence (`pointer-step.ts`): the Approve of that other item is the
   approval, and the ferret waits for its answer there.

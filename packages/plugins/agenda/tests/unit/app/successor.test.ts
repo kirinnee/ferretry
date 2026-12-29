@@ -30,6 +30,23 @@ describe('the new item an item gave way to', () => {
     expect(successorOf([older, later], closedAt)?.id as string | undefined).toBe('A3');
   });
 
+  it('is found for an item of the program that an older build wrote about no ferret', () => {
+    const plan = (n: number, over: Partial<AskRow> = {}) =>
+      row(n, {
+        raiser: 'board',
+        type: 'agenda',
+        raisedBy: 'daemon',
+        from: undefined,
+        about: { kind: 'machine' },
+        ...over,
+      });
+    const before = { ...plan(1, { state: 'dismissed' }), closeReason: 'superseded' } as const;
+    expect(successorOf([plan(2, { about: { kind: 'ferret', ref: 'f1' } })], before)?.id as string | undefined).toBe(
+      'A2',
+    );
+    expect(successorOf([plan(2, { about: { kind: 'ferret', ref: 'f1' }, raisedBy: 'agent' })], before)).toBeUndefined();
+  });
+
   it('never is the closed item itself', () => {
     expect(successorOf([watch(1)], old)).toBeUndefined();
   });

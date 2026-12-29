@@ -191,10 +191,10 @@ export interface AsksApiV2 {
     agenda: AgendaRaise,
     meta: RaiseMeta,
     /**
-     * The ferret whose work it is about. The question is then asked ON that ferret's open item, when one shows the thing (`hung.ts`: the raise key says
-     * which), now or later, and is a row of its own whenever none does.
+     * The ferret whose work it is about: the question is in that ferret's list and chat, and stays the owner's alone to answer. It is asked ON that
+     * ferret's open item, when one shows the thing (`hung.ts`: the raise key says which), now or later, and is a row of its own whenever none does.
      */
-    onItemOf?: string,
+    ferret?: string,
   ): Promise<AskId>;
   /**
    * A task, a watch or an agenda has been put on this topic: a topic that was archived is open again (nothing was deleted), and any

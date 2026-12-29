@@ -84,6 +84,7 @@ export async function createAgenda(
     readonly near?: boolean;
     readonly tabs?: AgendaRaise['tabs'];
     readonly offer?: CreateOptions['offer'];
+    readonly about?: CreateOptions['about'];
   } = {},
 ): Promise<{ readonly id: AskId; readonly etag: string }> {
   const parsed = AgendaCreateSchema.parse(input);
@@ -152,6 +153,7 @@ export async function createAgenda(
       wake: topic?.kind === 'topic' ? topic.id : undefined,
       raiseKey,
       offer: options.offer,
+      about: options.about,
       ...(near
         ? {
             near: {
@@ -189,8 +191,8 @@ export async function raiseAgenda(
   meta: RaiseMeta,
   /** The service's own `createAgenda`: the one door, so a case that wraps it sees this raise too. */
   create: CreateAgenda = (...args) => createAgenda(ctx, ...args),
-  /** The ferret whose item it stands on, when that item shows what it is the yes to. */
-  onItemOf?: string,
+  /** The ferret whose work it is about: its chat has it, and its own open item holds it when that shows what it is the yes to. */
+  ferret?: string,
 ): Promise<AskId> {
   const parsed = RaiseMetaSchema.parse(meta);
   const key = parsed.raiseKey;
@@ -202,9 +204,8 @@ export async function raiseAgenda(
   const known = await found();
   if (known !== undefined) return known;
   const { tabs, ...agenda } = AgendaRaiseSchema.parse(input);
-  const thing = onItemOf === undefined ? undefined : hungThingOf({ raiser: caller, raiseKey: key });
-  if (onItemOf !== undefined && thing === undefined)
-    throw new AskRefusedError('only the yes to a thing stands on an item: its raise key says to what', 'invalid');
+  // Only the yes to a thing can stand on an item: its raise key says to what.
+  const thing = ferret === undefined ? undefined : hungThingOf({ raiser: caller, raiseKey: key });
   try {
     return (
       await create(
@@ -216,10 +217,9 @@ export async function raiseAgenda(
         {
           plugin: true,
           tabs,
+          about: ferret,
           offer:
-            thing === undefined || onItemOf === undefined
-              ? undefined
-              : { ferret: onItemOf, kind: thing.kind, thing: thing.thing },
+            thing === undefined || ferret === undefined ? undefined : { ferret, kind: thing.kind, thing: thing.thing },
         },
       )
     ).id;
