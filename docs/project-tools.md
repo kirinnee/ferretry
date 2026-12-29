@@ -23,7 +23,8 @@ There is nothing to set up. It works where direnv is installed and **the person 
   [ferret-limits.md](ferret-limits.md)). That stops accidents, not intent.
 - **One yes passes: a worktree of a repository the person has allowed.** direnv ties a yes to the folder, so each new worktree has none. When its
   `.envrc` is letter for letter the one of the main checkout, and that one is allowed now, a ferret's `direnv allow` there goes through: it
-  is the same yes to the same words. One letter more, a clone, or a main checkout that is not allowed: refused.
+  is the same yes to the same words. One letter more, a clone, or a main checkout that is not allowed: refused. So is a repository with no main checkout
+  (a bare one with worktrees only): there the person allows each worktree.
 - A folder the person's own shell hook has already loaded is left alone.
 
 ## What is taken
