@@ -59,6 +59,7 @@ export default {
               ? await built(f.late.engine, 'speech engine').spotter()
               : undefined,
           clock: kernel.clock,
+          cpus: () => kernel.hostFacts.cpus,
           registry,
           send,
           terms: ferretId => contextFeed.terms(ferretId),
