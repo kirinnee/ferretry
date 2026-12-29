@@ -152,6 +152,7 @@ import {
 import { effectiveMode, type FerretRegistry, type FerretFilter } from '../registry/registry.ts';
 import { launchMode } from '../session/peers/fleet.ts';
 import { STOP_UNCONFIRMED, withStampedLabel } from './restart-guards.ts';
+import { type FerretMarks, ferretMarker } from '../agent-pins/view.ts';
 import { defaultHarnessKey } from './default-harness.ts';
 import { stageConversation } from './stage-conversation.ts';
 import { FILES_NOT_KEPT, type FirstMessageKept, firstMessageKept, startExplanation } from './start-explanation.ts';
@@ -400,6 +401,8 @@ export interface FerretsPorts {
   limits?(): LimitsFile | undefined;
   /** Ferret id → the instant the owner pinned it (`agent-pins.json`). */
   pinnedAt?(): Promise<ReadonlyMap<string, string>>;
+  /** Ferret id → what a reader is told of its tags (`tags.json`). */
+  tags?(): Promise<FerretMarks['tags']>;
   /** A ferret's `summary.md` (what its `signal done` wrote), or `undefined` when it has none. */
   summaryText?(ferret: FerretId): Promise<string | undefined>;
   /** A bounded text read of one file under the ferret's own fenced `work` root, or `undefined` (a refusal, a missing or non-regular file). */
@@ -840,14 +843,8 @@ export class FerretsService
   private readonly serial: Pick<SerialExecutor, 'run'>;
   /** Details writes serialize separately: lifecycle operations hold serial while writing details. */
   private readonly detailsQueue = new KeyedSerialExecutor();
-  /**
-   * The pin-marked summary made from one registry summary, so the same summary with the same pin answers the same
-   * object (R501: the fleet read reuses its body while nothing moved). Held weakly by the input summary.
-   */
-  private readonly marked = new WeakMap<
-    FerretSummary,
-    { readonly pinnedAt: string; readonly summary: FerretSummary }
-  >();
+  /** Stamps the pin and the tags: the same summary with the same marks answers the same object (R501: the fleet read reuses its body). */
+  private readonly marker = ferretMarker();
 
   /** What the members that live outside this file (`runtime-records.ts`, `compact-at.ts`, `turns.ts`, `insights.ts`) read. */
   readonly core: FerretsCore;
@@ -891,7 +888,7 @@ export class FerretsService
 
   async get(ferret: FerretId): Promise<FerretSummary | undefined> {
     const summary = this.registry.summary(ferret) ?? (await this.ports.archived?.(ferret));
-    return summary === undefined ? undefined : this.mark(summary, await this.pins());
+    return summary === undefined ? undefined : this.mark(summary, await this.marks());
   }
 
   launchFacts(ferret: FerretId) {
@@ -1029,8 +1026,8 @@ export class FerretsService
   }
 
   async list(filter?: FerretFilter): Promise<readonly FerretSummary[]> {
-    const pins = await this.pins();
-    return this.registry.list(filter).map(summary => this.mark(summary, pins));
+    const marks = await this.marks();
+    return this.registry.list(filter).map(summary => this.mark(summary, marks));
   }
 
   /**
@@ -2636,19 +2633,17 @@ export class FerretsService
       throw new ApiError(503, 'the ferret credential state cannot be read safely', 'credential_state_unavailable');
   }
 
-  /** The owner's pins; a pin list that cannot be read is "nothing pinned" (the mark is a preference). */
-  private async pins(): Promise<ReadonlyMap<string, string>> {
-    return (await this.ports.pinnedAt?.().catch(() => undefined)) ?? new Map<string, string>();
+  /** The owner's pins and the tags; one that cannot be read is "none" (each is a mark, never what anything is allowed). */
+  private async marks(): Promise<FerretMarks> {
+    const [pinned, tags] = await Promise.all([
+      this.ports.pinnedAt?.().catch(() => undefined),
+      this.ports.tags?.().catch(() => undefined),
+    ]);
+    return { pinned: pinned ?? new Map(), tags: tags ?? new Map() };
   }
 
-  private mark(summary: FerretSummary, pins: ReadonlyMap<string, string>): FerretSummary {
-    const pinnedAt = pins.get(summary.id);
-    if (pinnedAt === undefined) return summary;
-    const known = this.marked.get(summary);
-    if (known !== undefined && known.pinnedAt === pinnedAt) return known.summary;
-    const marked: FerretSummary = { ...summary, pinnedAt: pinnedAt as Instant };
-    this.marked.set(summary, { pinnedAt, summary: marked });
-    return marked;
+  private mark(summary: FerretSummary, marks: FerretMarks): FerretSummary {
+    return this.marker(summary, marks) as FerretSummary;
   }
 
   /** The label the spawn stamp forced is the record's too (`withStampedLabel`); a ferret that already says it is left alone. */
