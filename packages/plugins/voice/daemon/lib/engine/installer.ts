@@ -72,11 +72,15 @@ async function orCancelled<T>(work: Promise<T>, signal: AbortSignal | undefined)
   return await Promise.race([work, aborted]);
 }
 
-/** GET `url`, following redirects by hand (the port never follows one), each hop through the same declared-hosts guard. */
-async function get(http: HttpPort, url: string, signal?: AbortSignal): Promise<Response> {
-  let target = url;
+/**
+ * GET a file, following redirects by hand (the port never follows one), each hop through the same declared-hosts guard. That guard knows the
+ * host and lets plain http through, so a step that is not https is refused here.
+ */
+async function get(http: HttpPort, file: EngineFile, signal?: AbortSignal): Promise<Response> {
+  let target = file.url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     throwIfCancelled(signal);
+    if (!target.startsWith('https://')) throw new SourceMovedError(file);
     const response = await orCancelled(http.request(target, signal === undefined ? undefined : { signal }), signal);
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location');
@@ -107,7 +111,7 @@ async function open(
 ): Promise<Response & { readonly body: ReadableStream }> {
   let response: Response;
   try {
-    response = await get(http, file.url, signal);
+    response = await get(http, file, signal);
   } catch (error) {
     if (error instanceof VoiceEngineError) throw error;
     throwIfCancelled(signal);
