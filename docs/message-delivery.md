@@ -902,7 +902,7 @@ ended. Every later message to either waited, the Warden called both `healthy`, a
 four fixes:
 
 1. **The tracker never looked at an unconfirmed send's composer.** It skipped every send that was not open, so
-   a `landing_unconfirmed` send whose keys arrived late got no Enter. Now, from its typing on (every `busyExtensionMs` for `strandedWatchMs`, then on the B187 back-off below)
+   a `landing_unconfirmed` send whose keys arrived late got no Enter. Now, from its typing on (5 s and 15 s after it was settled, `unseenLooksMs`, then every `busyExtensionMs` for `strandedWatchMs`, then on the B187 back-off below)
    such a send's composer is looked at (while the text is not
    there), and its own text found there gets the same bounded, verified nudges. An Enter that takes re-opens it
    (`entered`) and starts the turn it carried; the transcript then proves it. A message typed as itself is now

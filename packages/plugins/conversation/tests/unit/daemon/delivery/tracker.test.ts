@@ -1886,13 +1886,37 @@ describe('B144: text of ours left unsubmitted, the ferret idle', () => {
     const world = new World(unconfirmed());
     world.evidence(new ClaudeObservedInputObserver(), []);
     world.inPane = false;
-    await world.checkAt(27_000);
+    // Settled at 25 s: looked at 5 s and 15 s after that, and only then once a minute.
+    const looks: number[] = [];
+    let ms = 27_000;
+    for (let look = 0; look < 4; look += 1) {
+      await world.checkAt(ms);
+      ms += world.scheduled.at(-1)?.delayMs as number;
+      looks.push(ms);
+    }
+    should(looks).eql([30_000, 40_000, 100_000, 160_000]);
     should(world.resubmitted).be.empty();
-    should(world.scheduled.at(-1)?.delayMs).equal(defaultSendTrackerSettings.busyExtensionMs);
 
     world.inPane = 'composer';
     world.enterTakes = true;
-    await world.checkAt(87_000);
+    await world.checkAt(ms);
+
+    should(world.resubmitted).eql(['send-1']);
+    should(world.only).match({ fate: 'accepted', submitNudges: 1 });
+    should(world.retyped).be.empty();
+  });
+
+  it('presses Enter five seconds after the fill gave up when the words are drawn by then, not a minute later', async () => {
+    const world = new World(directUnconfirmed());
+    world.inPane = false;
+    world.evidence(new ClaudeObservedInputObserver(), []);
+    await world.checkAt(8_000);
+    should(world.scheduled.at(-1)?.delayMs).equal(3_000);
+
+    world.inPane = 'composer';
+    world.enterTakes = true;
+    world.nowMs = T0 + 11_000;
+    await world.fireScheduled();
 
     should(world.resubmitted).eql(['send-1']);
     should(world.only).match({ fate: 'accepted', submitNudges: 1 });

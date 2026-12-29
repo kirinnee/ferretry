@@ -745,7 +745,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       // Gone from the composer: the flag the app and the Warden read is dropped, so neither calls it stuck.
       if (seen) await this.patch(id, record, { typedNotSent: undefined });
       this.pressedAt.delete(record.sendId);
-      return seen ? undefined : now + this.unseenLookDelay(age);
+      return seen ? undefined : now + this.unseenLookDelay(record, now);
     }
     // There: said so on the record, so the Warden reads a fresh fact rather than a guess from the turn clock.
     let current = record;
@@ -789,12 +789,15 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
   }
 
   /**
-   * How long until the next look at an unconfirmed send never yet seen in the composer, given its age: the fast
-   * cadence while its keys may still be arriving, then a wait that doubles from that cadence to the back-off
+   * How long until the next look at an unconfirmed send never yet seen in the composer: twice within seconds of its
+   * settling (`unseenLooksMs`), then by its age: the fast cadence while its keys may still be arriving, then a wait that doubles from that cadence to the back-off
    * ceiling (each look waits as long as the send has been past the fast window).
    */
-  private unseenLookDelay(age: number): number {
-    const past = age - this.settings.strandedWatchMs;
+  private unseenLookDelay(record: SendRecord, now: number): number {
+    const settled = Date.parse(record.fateAt ?? record.attemptAt ?? record.acceptedAt);
+    const soon = this.settings.unseenLooksMs.find(offset => settled + offset > now);
+    if (soon !== undefined) return settled + soon - now;
+    const past = now - this.typedSince(record) - this.settings.strandedWatchMs;
     if (past <= 0) return this.settings.busyExtensionMs;
     return Math.min(this.settings.strandedBackoffMaxMs, Math.max(this.settings.busyExtensionMs, past));
   }
