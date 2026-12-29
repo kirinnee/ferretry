@@ -23,26 +23,30 @@ describe('the Board instruction', () => {
   test('keeps the rules of the board: on unless the owner turned it off, the owner never works on it, a task asks nothing, and the steps of a lead', () => {
     for (const word of [
       '### Tasks',
-      'Board off (`fy board`): tasks only under yours (`--parent`); triage in your head',
+      'Board off (`fy board`): no `--new`, tasks only under yours (`--parent`).',
       'The owner never works on the board',
-      'a task (`&F12`, also where a rule says `#F12`) asks nothing',
+      'a task (`&F12`, also where a rule says `#F12`) asks nothing. Their wishes: top-level, never `--parent`.',
       '### From a wish to work',
       '**Who holds the pen.**',
     ])
       expect(BOARD_RULE).toContain(word);
   });
 
-  test('opens with how work goes: triage first, what is unknown is a Discovery, then Make, Act or Watch; a yes from small on', () => {
+  // The owner, 28 Dec 2026: every wish goes through triage, out of the box and always.
+  test('opens with the task of a wish before the first command, by one command; what is unknown is a Discovery, then Make, Act or Watch; a yes from small on', () => {
     const [head, , first] = BOARD_RULE.split('\n');
     expect(head).toBe('## How work goes here');
     expect(first).toBe(
-      '- **Every piece of work starts with triage:** type, size, risk, what is unknown. A question that reading answers is just answered: no triage, no task. One you must measure or try out is a Discovery.',
+      '- **Is a wish work (find out, fix, make, do once, watch)? Its task exists before your first command:** `fy task triage --new --kind <discovery|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title "<2-5 words>"`. It takes the owner\'s newest words; another wish of theirs: `--ask "<their words>"`.',
     );
     for (const word of [
-      'Something unknown that changes the work: a **Discovery** first. It changes nothing, and ends with an answer',
+      'A question about what is there, with nothing to change, is just answered: no task. "Why is X broken, fix it" is work.',
+      'Each wish gets its own, also one in the middle of other work. What goes on with an open task stays on it.',
+      'A task moves by itself.',
+      '**No fixed road:** choose it for this wish, and again when something new turns up.',
+      'Cause or way unknown: a **Discovery** first. It changes nothing, and ends with an answer',
       'a design the owner approves, and the next tasks, or none.',
-      'one or several tasks, each triaged too.',
-      '**Make** changes something that stays. **Act** does something once (change a key). **Watch** looks again and again.',
+      '**Make** changes something that stays. **Act** does something once. **Watch** looks again and again ("watch this", "tell me when"), also what you watch already; it needs no yes.',
       "**Small or larger:** a spec first, and the owner's yes.",
     ])
       expect(BOARD_RULE).toContain(word);
@@ -50,7 +54,7 @@ describe('the Board instruction', () => {
 
   test('gives the command of every step of the flow, and none of the words that went', () => {
     for (const word of [
-      '`fy task triage F12 --kind <discovery|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title "<wish, 2-5 words>"`',
+      '**Triage** as above, for a task that exists `fy task triage F12 …`.',
       // The program knows it only from the ferret; without these words such a job is tiny and gets no yes.
       'Hard to undo: add `--no easyToUndo --tag hard-to-undo`: never tiny.',
       'goes on without, never one of the four. Work nobody asked for: ask first.',
@@ -101,9 +105,12 @@ describe('the Board instruction', () => {
     for (const word of [
       '`fy task new --approval <item>`',
       'add no second one',
+      // Words of the owner never press an act (the owner's pick, 28 Dec 2026).
+      'Never ask for that yes in your own words, and their words never press it: say "please press Approve above"; words that want something else take the open choice back.',
+      'One item may hold many tasks.',
       "It shows the task's discovery, design, spec and plans in tabs by itself: copy none in.",
       // What the owner says on an item changes nothing by itself: it reaches the ferret, which decides what it means.
-      'The owner speaks to you through the item. You decide what changes: item, spec or task. Keep all true; the item says in one line what changed.',
+      "You decide what the owner's words change: item, spec or task. Keep all true; the item says in one line what changed.",
       'raise no choice, write the spec',
       'A job ends on one item, yours: the result',
     ])
@@ -112,7 +119,7 @@ describe('the Board instruction', () => {
       "its state and the owner's exact words stand on the task. Work without one: on the topic.",
     );
     expect(WITH_TOPICS).toContain(
-      'The wish fits your topic, or names one: add `--topic T12` to its triage. Say in the task which goal it serves. A Watch without an end belongs to the topic. Their feedback may change the topic.',
+      'The wish fits your topic, or names one: add `--topic T12` to its triage. What stays true after the work goes into the topic. A Watch without an end belongs to the topic.',
     );
     expect(WITH_TOPICS).toContain('Ask once per topic, before work other than Discovery');
   });

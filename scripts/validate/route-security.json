@@ -7380,6 +7380,23 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/agendas/:id/show-button",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/agent/config",
       "minimum": "none",
       "caller": "any",
@@ -7817,6 +7834,22 @@
     {
       "table": "route",
       "key": "POST /v1/board/topics/:ask/move",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/board/triage",
       "minimum": "operator",
       "caller": "any",
       "capability": {
@@ -9329,6 +9362,22 @@
         "capability": "fleet",
         "axis": "configure",
         "promptsAsUse": true
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/ferrets/hook-ask",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
       }
     },
     {

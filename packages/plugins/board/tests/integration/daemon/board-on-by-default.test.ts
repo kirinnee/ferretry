@@ -7,6 +7,7 @@ import { describe, expect, test } from 'bun:test';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import manifest from '../../../manifest.ts';
+import { triage } from '../../unit/work/fixtures.ts';
 import { as, boot } from './harness.ts';
 
 const PROJECT = '6f2c2f1e-0000-4000-8000-000000000011';
@@ -55,28 +56,37 @@ const world = async (more: { readonly archivedAt?: string } = {}) => {
     });
     await base.host.settle();
   };
+  /** The first command a wish meets: its task and its triage in one step. */
+  const wish = async (id: string) =>
+    await base.host.request('POST', '/v1/board/triage', {
+      body: { triage: triage({ size: 'small' }), title: 'Painted Gate', ask: 'Paint the gate' },
+      headers: as(`ferret:${id}`),
+    });
   const tasks = async (): Promise<number> =>
     (await base.host.request('GET', '/v1/board', { headers: as('owner') })).json<{ tasks: unknown[] }>().tasks.length;
   const turn = async (on: boolean, project = PROJECT) =>
     await base.host.request('PUT', `/v1/board/projects/${project}/switch`, { body: { on }, headers: as('owner') });
   const reads = async (project = PROJECT) =>
     await base.host.request('GET', `/v1/board/projects/${project}/switch`, { headers: as('owner') });
-  return { ...base, talk, ferret, edits, starts, tasks, turn, reads };
+  return { ...base, talk, ferret, edits, starts, wish, tasks, turn, reads };
 };
 const LONG_AGO = '2026-01-02T00:00:00.000Z';
 
 describe('a board nobody touched', () => {
-  test('is on for a project, by default, and a start there makes its task; Unfiled is off and makes none', async () => {
+  test('is on for a project, by default, and a wish there gets its task, never a start; Unfiled is off and makes none', async () => {
     const w = await world();
     expect((await w.reads()).json<object>()).toMatchObject({ on: true, setBy: 'default', setAt: null });
     expect((await w.reads('unfiled')).json<object>()).toMatchObject({ on: false, setBy: 'default' });
 
     w.ferret('loose', w.host.clock.now(), '/somewhere/else');
     await w.starts('loose', '/somewhere/else');
+    expect((await w.wish('loose')).status).not.toBe(200);
     expect(await w.tasks()).toBe(0);
 
     w.ferret('new', w.host.clock.now());
     await w.starts('new');
+    expect(await w.tasks()).toBe(0);
+    expect((await w.wish('new')).status).toBe(200);
     expect(await w.tasks()).toBe(1);
 
     // a writer or a reviewer of a round works on the round's task: no task of its own beside it

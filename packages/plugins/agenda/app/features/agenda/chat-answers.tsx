@@ -24,6 +24,7 @@ import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { choiceSent, NOT_SURE, refusedLine } from '../../lib/answer-words.ts';
 import { askAnswers } from '../../lib/ask-answer.ts';
 import { plainTitle, recommendedOf } from '../../lib/ask-view.ts';
+import { actsWait, itemActsOf } from '../../lib/item-acts.ts';
 import { itemPageOf } from '../../lib/item-page.ts';
 import { plainAnswers } from '../../lib/plain-answers.ts';
 import { composerQuoteTarget, daemonFerretScope, usePageCovered } from '../../shell.ts';
@@ -164,6 +165,8 @@ function Answers({
     (away && !sending) ||
     (agenda && (ready === undefined || !roundIsOpen(ready))) ||
     !answeredInChat(shown) ||
+    // A spec that waits on the item is read there before its yes: here is neither that yes nor a Got it that would put the item away.
+    actsWait(itemActsOf(ready)) ||
     // Everything written about an answer that is not said here: what it means, the question itself, and what happens after it.
     saysHeavy([
       ...choices.map(choice => choice.detail),

@@ -6,6 +6,8 @@ const LABELS = {
   PermissionRequest: 'permission_request',
   PreCompact: 'pre_compact',
   PostCompact: 'post_compact',
+  UserPromptSubmit: 'user_prompt_submit',
+  PreToolUse: 'pre_tool_use',
 } as const;
 type Event = keyof typeof LABELS;
 
@@ -13,7 +15,7 @@ type Event = keyof typeof LABELS;
 export const codexHash = (event: Event, command: string): string =>
   `sha256:${new Bun.CryptoHasher('sha256')
     .update(
-      `{"event_name":"${LABELS[event]}","hooks":[{"async":false,"command":${JSON.stringify(command)},"timeout":600,"type":"command"}]}`,
+      `{"event_name":"${LABELS[event]}","hooks":[{"async":false,"command":${JSON.stringify(command)},"timeout":600,"type":"command"}]${event === 'PreToolUse' ? ',"matcher":"Bash"' : ''}}`,
     )
     .digest('hex')}`;
 

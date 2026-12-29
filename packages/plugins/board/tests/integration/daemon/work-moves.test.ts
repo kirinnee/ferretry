@@ -58,8 +58,9 @@ describe('board daemon half: triage and stage moves (Work E2)', () => {
     const answer = triaged.json<Answer>();
     expect(answer.route).toBe('spec');
     expect(answer.made).toEqual([]);
-    expect(answer.task.work?.stage).toBe('triage');
-    expect(answer.task.lane).toBe('new');
+    // It needs a plan: its triage puts it at its spec, and a move there by hand is still taken and writes nothing.
+    expect(answer.task.work?.stage).toBe('spec');
+    expect(answer.task.lane).toBe('spec');
 
     for (const stage of ['spec', 'work', 'built', 'done']) {
       if (stage === 'work') {
@@ -365,18 +366,19 @@ describe('board daemon half: triage and stage moves (Work E2)', () => {
     const { host } = await boot();
     const made = await makeTask(host);
     await host.request('POST', `/v1/board/tasks/${made.id}/triage`, { body: { triage: CLEAR }, ...owner });
-    const headers = { ...as('owner'), 'x-fy-request-id': 'to-spec' };
+    const headers = { ...as('owner'), 'x-fy-request-id': 'to-built' };
     const stage = (name: string, withHeaders = owner) =>
       host.request('POST', `/v1/board/tasks/${made.id}/stage`, { body: { stage: name }, ...withHeaders });
 
-    const first = await stage('spec', { headers });
     await yes(host, made.id);
-    const again = await stage('spec', { headers });
+    const first = await stage('built', { headers });
+    await stage('done');
+    const again = await stage('built', { headers });
 
-    expect(first.json<Answer>().task.work?.stage).toBe('spec');
-    expect(again.json<Answer>().task.work?.stage).toBe('spec');
+    expect(first.json<Answer>().task.work?.stage).toBe('built');
+    expect(again.json<Answer>().task.work?.stage).toBe('built');
     expect((await host.request('GET', `/v1/board/tasks/${made.id}`, owner)).json<Answer>().task.work?.stage).toBe(
-      'work',
+      'done',
     );
   });
 
@@ -483,7 +485,7 @@ describe('board daemon half: archived boards and waits that are already there (W
     expect(moved.status).toBe(403);
     expect((await store.childrenOf([first.id as never])).length).toBe(0);
     expect((await store.get(first.id as never))?.work.stage).toBe('triage');
-    expect((await store.get(second.id as never))?.work?.stage).toBe('triage');
+    expect((await store.get(second.id as never))?.work?.stage).toBe('spec');
     state.archived = false;
     expect(
       (await host.request('POST', `/v1/board/tasks/${second.id}/stage`, { body: { stage: 'spec' }, ...owner })).status,

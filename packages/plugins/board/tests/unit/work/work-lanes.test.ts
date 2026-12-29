@@ -18,8 +18,11 @@ import {
   workBlockerDone,
   linkedUnder,
   prCoversSpec,
+  isPlanOwed,
+  isUnbegun,
 } from '../../../contract/index.ts';
-import { workBlock } from '../../support/work.ts';
+import { APPROVED_SPEC, workBlock } from '../../support/work.ts';
+import { triage } from './fixtures.ts';
 
 describe('workLaneOf', () => {
   const table = [
@@ -214,5 +217,22 @@ describe('the spec version a PR covers', () => {
     expect(prCoversSpec({}, stored(2))).toBe(false);
     // A task with no spec has no version to cover.
     expect(prCoversSpec({ specVersion: 5 }, workBlock())).toBe(true);
+  });
+});
+
+describe('a task that stands at its spec by its triage alone', () => {
+  const owed = workBlock({ stage: 'spec', triage: triage() });
+
+  test('owes its plan until a word of it is written, and only a triaged one at its spec does', () => {
+    expect(isPlanOwed({ work: owed })).toBe(true);
+    expect(isPlanOwed({ work: { ...owed, spec: APPROVED_SPEC } })).toBe(false);
+    expect(isPlanOwed({ work: workBlock({ stage: 'spec' }) })).toBe(false);
+    expect(isPlanOwed({ work: workBlock({ stage: 'triage', triage: triage() }) })).toBe(false);
+  });
+
+  test('is not begun while no ferret is on it, and stands in Spec all the same', () => {
+    expect(isUnbegun({ work: owed, assignee: null })).toBe(true);
+    expect(isUnbegun({ work: owed, assignee: 'mara' })).toBe(false);
+    expect(workLaneOfTask({ work: owed, assignee: null })).toBe('spec');
   });
 });

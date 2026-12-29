@@ -202,6 +202,8 @@ describe('what this Codex trusts', () => {
     [`${ours}:permission_request:0:0`]: 'trusted',
     [`${ours}:pre_compact:0:0`]: 'trusted',
     [`${ours}:post_compact:0:0`]: 'trusted',
+    [`${ours}:user_prompt_submit:0:0`]: 'trusted',
+    [`${ours}:pre_tool_use:0:0`]: 'trusted',
   };
 
   test.skipIf(skipSit)('the check a daemon makes before any launch carries our hooks answers yes', async () => {
@@ -227,7 +229,7 @@ describe('what this Codex trusts', () => {
   });
 
   test.skipIf(skipSit)(
-    "exactly our four: a person's hook file, a launch flag of theirs and a project's hook stay untrusted",
+    "exactly our six: a person's hook file, a launch flag of theirs and a project's hook stay untrusted",
     async () => {
       const flags = ['-c', `hooks.Stop=${tomlInline(stop('echo flag'))}`];
       const { work, home, hooks } = await hooksOf(overlay(flags), {
@@ -258,7 +260,7 @@ describe('what this Codex trusts', () => {
   test.skipIf(skipSit)(
     'an approval holds for its own text only: one character changed and Codex asks again',
     async () => {
-      // The first of the four texts in the flag is the one of `Stop`; its approval stays the old text's.
+      // The first of the six texts in the flag is the one of `Stop`; its approval stays the old text's.
       const changed = overlay().map(word => word.replace('--max-time 2', '--max-time 3'));
       expect(changed).not.toEqual(overlay());
       expect((await hooksOf(changed)).hooks).toEqual({ ...FOUR, [`${ours}:stop:0:0`]: 'modified' });
