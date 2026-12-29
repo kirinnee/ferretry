@@ -56,8 +56,8 @@ export interface BrowserViewerHost {
     page?: string,
     layout?: PictureLayout,
   ): Promise<void>;
-  /** This display's wish for the page's own picture pace, in milliseconds between two pictures (what its "Picture in Browser" choice asks for). */
-  pictureMode?(sessionId: string, viewerId: string, castMs: number): void;
+  /** This display's wish for the page's own picture pace, in milliseconds between two pictures (what its "Picture in Browser" choice asks for), and whether it wishes them crisp while the page moves. */
+  pictureMode?(sessionId: string, viewerId: string, castMs: number, crisp: boolean): void;
 }
 
 /**

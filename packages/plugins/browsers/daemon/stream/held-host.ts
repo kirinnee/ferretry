@@ -108,7 +108,8 @@ export function heldViewerHost(
       };
     },
     // The pace this screen wishes its page's cast to keep: only the caller that holds the screen is heard (the service refuses another alike).
-    pictureMode: (sessionId, viewerId, castMs) => host.setViewerPace?.(sessionId, { id: viewerId, caller }, castMs),
+    pictureMode: (sessionId, viewerId, castMs, crisp) =>
+      host.setViewerPace?.(sessionId, { id: viewerId, caller }, castMs, crisp),
     dispatchHumanInput: async (sessionId, input, viewerId, page, layout) => {
       if (!mayType) throw new ViewerInputRefused();
       await host.dispatchHumanInput(sessionId, input, { id: viewerId, caller }, page, layout);

@@ -103,6 +103,7 @@ export class BrowserViewerStream {
   private heldSince?: number;
   /** The pace the host was last told (the ordinary one before any wish: the page's cast starts there). */
   private toldCastMs = ORDINARY_PICTURE_MS;
+  private toldCrisp = false;
   private readonly maxInputMessageBytes: number;
   private readonly maxQueuedInputBytes: number;
   private readonly maxBufferedBytes: number;
@@ -411,12 +412,14 @@ export class BrowserViewerStream {
     if (chunks.length > 0) this.deliveredFrame = envelope;
   }
 
-  /** Tells the host the time between pictures this viewer wishes the page's cast to keep, only when it is another than the last told. */
+  /** Tells the host the time between pictures this viewer wishes the page's cast to keep, and whether crisp in motion, only when either is another than the last told. */
   private tellPace(): void {
     const castMs = this.pace.castMs(this.clock.now());
-    if (castMs === this.toldCastMs) return;
+    const crisp = this.pace.crisp(this.clock.now());
+    if (castMs === this.toldCastMs && crisp === this.toldCrisp) return;
     this.toldCastMs = castMs;
-    this.host.pictureMode?.(this.sessionId, this.attachment.viewerId, castMs);
+    this.toldCrisp = crisp;
+    this.host.pictureMode?.(this.sessionId, this.attachment.viewerId, castMs, crisp);
   }
 
   private scheduleRecovery(delayMs = this.recoveryPollMs): void {
