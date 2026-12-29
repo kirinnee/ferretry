@@ -125,8 +125,29 @@ export {
 export { openHeldRequest } from './shell/open-held-request.ts';
 export { type HeldFiles, publishHeldFiles } from './shell/held-files.ts';
 export {
+  REQUEST_WAITS,
+  RequestBody,
+  RequestButtons,
+  RequestHere,
+  type RequestHereProps,
+  RequestLine,
+  useGuardedHere,
+  useLiveAfter,
+} from './shell/request-card.tsx';
+export {
+  forgetStoodPress,
+  noteRequestPress,
+  STOOD_STILL,
+  type StoodStill,
+  useStoodStill,
+} from './shell/use-stood-still.ts';
+export {
   type AskRef,
   openRequest,
+  publishRequestFeed,
+  type RequestFeed,
+  type RequestSurface,
+  useRequestFeed,
   publishRequestCards,
   type RequestCard,
   type RequestCardHooks,

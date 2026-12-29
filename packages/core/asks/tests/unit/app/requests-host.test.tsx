@@ -10,6 +10,7 @@ import {
   type BackgroundViewProps,
   COMING_MS,
   expectRequestOnScreen,
+  forgetStoodPress,
   holdRequestOnScreen,
   openRequest,
   settleRequestComing,
@@ -175,6 +176,7 @@ beforeEach(() => {
   POPUP.liveAfterMs = 0;
   forgetKeysAndPresses();
   forgetPageQuiet();
+  forgetStoodPress();
   window.sessionStorage.clear();
   const date = Date.now;
   clock = installManualClock();
@@ -1697,6 +1699,36 @@ describe('a card that settles late', () => {
   });
 });
 
+describe('a card that sends the person to a page', () => {
+  it('puts the whole batch off with later(): no window, nothing answered, and the cards stay in the list', async () => {
+    const hooks = new Map<string, { onDone: () => void; later?: () => void }>();
+    const drawn = (key: string, patch: Partial<RequestCard> = {}): RequestCard =>
+      card(key, {
+        ...patch,
+        render: each => {
+          hooks.set(key, each);
+          return <div data-fake-card={key} />;
+        },
+      });
+    const world = rig([drawn('a'), drawn('c', { rank: 0 })]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      await interact(() => tappedAsks.want('m', 'A1'));
+      await settle();
+      expect(shown()).toBe('a');
+      // Open on the first card of TWO waiting: the host gives later(), and the window goes with both.
+      expect(typeof hooks.get('a')?.later).toBe('function');
+      await interact(() => hooks.get('a')?.later?.());
+      await settle();
+      expect(shown()).toBeNull();
+      expect(document.body.querySelector('[data-requests-next]')).toBeNull();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+});
+
 describe('a kind that registers after the modal has mounted', () => {
   it('keeps a cold tap pending until its kind has registered and listed, and opens that card, not the first in line', async () => {
     window.history.replaceState(null, '', '/d/m/ferrets/f/chat?ask=A1');
@@ -2065,7 +2097,7 @@ describe('the window that comes by itself', () => {
   };
   const busy = (ms: number): void => {
     const until = Date.now() + ms;
-    while (Date.now() < until) continue;
+    while (Date.now() < until);
   };
   const inertNow = (): boolean => document.body.querySelector('[data-requests-modal]')?.hasAttribute('inert') === true;
 

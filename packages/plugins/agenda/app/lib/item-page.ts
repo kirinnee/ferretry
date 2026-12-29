@@ -28,6 +28,7 @@ const TabSchema = z.object({
   body: z.string().optional(),
   fromTopic: z.string().optional(),
   fromWork: z.string().optional(),
+  fromRequest: z.string().optional(),
   task: z.string().optional(),
 });
 
@@ -69,6 +70,8 @@ export type ItemTab =
       /** What the Board calls it, for one the item shows by itself. */
       readonly name?: string;
     }
+  /** A Request that waits for him, by its number: the shell's one card draws it. */
+  | { readonly kind: 'request'; readonly id: string; readonly request: string }
   /** A tab of a kind a newer daemon wrote: the page says so instead of hiding that it exists. */
   | { readonly kind: 'unknown'; readonly id: string; readonly title?: string };
 
@@ -104,6 +107,7 @@ const tabOf = (raw: unknown): ItemTab | undefined => {
   }
   const tab = parsed.data;
   if (tab.fromTopic !== undefined) return { kind: 'topic', id: tab.id, topicTab: tab.fromTopic };
+  if (tab.fromRequest !== undefined) return { kind: 'request', id: tab.id, request: tab.fromRequest };
   if (tab.fromWork !== undefined)
     return isWorkShown(tab.fromWork) && tab.task !== undefined
       ? { kind: 'work', id: tab.id, work: tab.fromWork, task: tab.task }

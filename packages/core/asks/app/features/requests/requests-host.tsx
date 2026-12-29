@@ -50,17 +50,20 @@ import {
   type RequestKind,
   isRequestOnScreen,
   publishRequestCards,
+  publishRequestFeed,
+  noteRequestPress,
+  RequestBody,
   useAnswersSince,
   useLockedDaemons,
   useRequestKinds,
   useRequestsOnScreen,
 } from '@ferretry/app';
 import { Dialog } from '@ferretry/app/ui';
-import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { listKind } from './kind-reads.ts';
 import { chooseCard, isNamed, isStale, orderCards, TAP_WAIT } from './requests-model.ts';
 import { readClosed, writeClosed } from './requests-closed.ts';
-import { pressedHere, useLiveAfter, useTypingPause } from './popup-guards.ts';
+import { POPUP, pressedHere, useLiveAfter, useTypingPause } from './popup-guards.ts';
 import { quietThePage } from './page-tap-guard.ts';
 import { holdModalSignal, modalSeat, takeColdAsk, tappedAsks } from './requests-seat.ts';
 
@@ -97,6 +100,8 @@ function personIsOn(modal: Element, mouseMoved: boolean): boolean {
 /** One kind's own read model: what it last listed, whether a read of it is out, and whether it changed meanwhile. */
 interface KindState {
   cards: readonly RequestCard[] | undefined;
+  /** Its last read failed. */
+  failed: boolean;
   inFlight: boolean;
   dirty: boolean;
 }
@@ -153,6 +158,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     ownHere: new Set<string>(),
     // How many cards of this batch the owner has already passed (answered or Next): "2 of 3". Back to 0 when nothing waits.
     passed: 0,
+    // Reads every kind again (set below): what the other places that draw a card ask for.
+    relist: (): void => undefined,
   });
 
   /** Remembers what the owner put off in this tab (ids only), so a reload or a page change opens nothing again. */
@@ -242,6 +249,14 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
         }
       if (changed) remember();
     }
+    // Every other place that draws a card (a chat, an item, a list) draws from this very list: one reader, and a card on a page is in it too.
+    const states = now.kinds.map(kind => now.states.get(kind));
+    publishRequestFeed(daemon, {
+      cards: states.flatMap(state => state?.cards ?? []),
+      reading: states.filter(state => state?.cards === undefined && state?.failed !== true).length,
+      failed: states.filter(state => state?.failed === true).length,
+      read: () => live.current.relist(),
+    });
     // The lists of Requests learn here which of them open a card.
     publishRequestCards(
       daemon,
@@ -260,7 +275,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       const now = live.current;
       let state = now.states.get(kind);
       if (state === undefined) {
-        state = { cards: undefined, inFlight: false, dirty: false };
+        state = { cards: undefined, failed: false, inFlight: false, dirty: false };
         now.states.set(kind, state);
       }
       if (state.inFlight) {
@@ -281,6 +296,9 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
         own.inFlight = false;
         // Gone with the modal, or the kind has left meanwhile: nothing of this read is shown.
         if (!now.alive || now.states.get(kind) !== own) return;
+        const failedBefore = own.failed;
+        own.failed = list === undefined;
+        if (list === undefined && !failedBefore) publish();
         if (list !== undefined) {
           own.cards = list;
           if (tap === now.tapGen) now.reported.add(kind);
@@ -295,6 +313,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   const relist = useCallback((): void => {
     for (const kind of live.current.kinds) read(kind);
   }, [read]);
+  live.current.relist = relist;
 
   const openAsk = useCallback(
     (ask: string, atBoot: boolean): void => {
@@ -367,6 +386,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       now.alive = false;
       unsubscribe();
       publishRequestCards(daemon, []);
+      publishRequestFeed(daemon, undefined);
     };
   }, [daemon, openAsk]);
 
@@ -462,6 +482,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       ? []
       : orderCards(cards).filter(each => each.key !== card.key && !live.current.dismissed.has(each.key));
   const next = (): void => {
+    // The window goes: a second tap of the same finger must not count on a card that stood under it.
+    noteRequestPress();
     const now = live.current;
     if (card !== undefined) {
       now.dismissed.add(card.key);
@@ -628,7 +650,16 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
             </p>
           ) : null}
           {card === undefined ? null : (
-            <Fragment key={card.key}>{card.render({ onDone: () => settle(card.key), onRefresh: relist })}</Fragment>
+            <RequestBody
+              card={card}
+              key={card.key}
+              live={cardLive}
+              stillMs={POPUP.liveAfterMs}
+              onDone={() => settle(card.key)}
+              onLater={later}
+              onRefresh={relist}
+              surface="window"
+            />
           )}
         </div>
       </Dialog>

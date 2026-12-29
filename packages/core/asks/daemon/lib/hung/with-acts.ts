@@ -2,7 +2,15 @@ import type { ChangeMark, Mutation } from '@ferretry/kernel/worker-db';
 import type { Plan } from '../store/queries.ts';
 import type { AskId } from '../../../contract/v2/index.ts';
 import { idNumber, idText } from '../store/rows.ts';
-import { OFFERS, offersIn, planHeldOpen, planItemOf, planShowing, settleHung } from './statements.ts';
+import {
+  OFFERS,
+  offersIn,
+  planHeldOpen,
+  planItemOf,
+  planShowing,
+  planShowingRequest,
+  settleHung,
+} from './statements.ts';
 
 /** Several point reads of one moment ({@link AsksStorePort.together}). */
 type Together = (plans: readonly Plan[]) => Promise<readonly (readonly unknown[])[]>;
@@ -27,10 +35,13 @@ export async function withActs(
     ),
   ];
   if (touched.length === 0) return { mutation, moved: [] };
-  const [offers, ...rest] = await together([OFFERS, ...touched.flatMap(id => [planHeldOpen(id), planItemOf(id)])]);
+  const [offers, ...rest] = await together([
+    OFFERS,
+    ...touched.flatMap(id => [planHeldOpen(id), planItemOf(id), planShowingRequest(id)]),
+  ]);
   const known = (offers ?? []) as readonly { readonly key: string; readonly id: number }[];
-  const freed = touched.map((_id, at) => ids(rest[at * 2]));
-  const hosts = touched.flatMap((_id, at) => ids(rest[at * 2 + 1]));
+  const freed = touched.map((_id, at) => ids(rest[at * 3]));
+  const hosts = touched.flatMap((_id, at) => [...ids(rest[at * 3 + 1]), ...ids(rest[at * 3 + 2])]);
   const words = mutation.statements.flatMap(each =>
     (each.params ?? []).filter(param => typeof param === 'string' && param.includes('"fromWork"')),
   ) as string[];
