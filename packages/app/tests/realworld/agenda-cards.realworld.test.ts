@@ -45,14 +45,17 @@ describe('a yes that can last, one of three items', () => {
         const seen = await page.evaluate(() => ({
           answers: [...document.querySelectorAll<HTMLElement>('[data-answer]')].map(each => {
             const { top, bottom, height: tall } = each.getBoundingClientRect();
-            return { label: each.querySelector('.fy-ask-choice__label')?.textContent ?? '', top, bottom, tall };
+            return { label: each.querySelector('.fy-dock-answer__label')?.textContent ?? '', top, bottom, tall };
           }),
-          box: document.querySelector('[data-ask-reply]')?.getBoundingClientRect().top ?? 0,
+          // They stand at the bottom, right on the message box, whatever the length of the text over them.
+          text: document.querySelector('.fy-ask-sheet')?.getBoundingClientRect().bottom ?? 9_999,
+          screen: window.innerHeight,
         }));
         expect(seen.answers.map(each => each.label)).toEqual(['Allow this command', 'No', 'For 1 hour', 'For today']);
         expect(seen.answers[1]?.top, 'No stands beside the plain yes').toBe(seen.answers[0]?.top ?? -1);
         for (const each of seen.answers) {
-          expect(each.bottom, `${each.label} is above the message box`).toBeLessThanOrEqual(seen.box);
+          expect(each.top, `${each.label} is under the text`).toBeGreaterThanOrEqual(seen.text - 1);
+          expect(each.bottom, `${each.label} is on the screen`).toBeLessThanOrEqual(seen.screen);
           expect(each.tall, `${each.label} is a finger high`).toBeGreaterThanOrEqual(width === 390 ? 44 : 32);
         }
         expect(run.errors).toEqual([]);

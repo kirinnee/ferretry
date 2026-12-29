@@ -727,7 +727,7 @@ const cardSpecRound = (state: 'open' | 'answered') => ({
  * A got-it whose need is left to the page (no words of its own) draws no need card; made-up garden words.
  */
 const ITEM_KINDS = ['item-got-it', 'item-choice', 'item-form', 'item-long'] as const;
-/** `?cards=cards-spec|cards-choice|cards-news`: the three examples of the look the owner said yes to, with the cards their ferret picked. */
+/** `?cards=cards-spec|cards-choice|cards-news`: the three examples of the look the owner said yes to, with the cards their ferret picked. `cards-pick`: four answers. */
 const EXAMPLES = {
   'cards-spec': {
     title: 'Approve the spec: garden docs',
@@ -786,6 +786,29 @@ const EXAMPLES = {
         body: '| | Postgres | SQLite |\n| --- | --- | --- |\n| 50,000 orders | 2 s | 9 s |',
       },
     ],
+    tasks: [],
+    talk: 1,
+  },
+  'cards-pick': {
+    title: 'Which day for the move?',
+    overview: [
+      { label: 'Context', text: 'The shop moves to its new computer. It is closed for two hours.' },
+      { label: 'Decided before', text: 'It happens in January.' },
+    ],
+    now: 'The new computer is ready.\n\nPick the day that suits you.',
+    action: {
+      type: 'choice',
+      options: [
+        { id: 'monday', label: 'Monday', detail: 'the quietest day of the shop.' },
+        { id: 'tuesday', label: 'Tuesday', detail: 'one day later, nothing else changes.' },
+        { id: 'friday', label: 'Friday', detail: 'many people buy on this day.' },
+        { id: 'sunday', label: 'Sunday', detail: 'nobody is there to help if it fails.' },
+      ],
+      recommended: 'monday',
+      why: 'hardly anybody buys on that day.',
+    },
+    after: 'I move it on that day and tell you when it is done.',
+    tabs: [],
     tasks: [],
     talk: 1,
   },

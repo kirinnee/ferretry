@@ -87,6 +87,35 @@ describe('a text that is allowed only after its end was in sight', () => {
     await view.unmount();
   });
 
+  it('on a page the end must STAY in sight: one that is covered after a moment is not read, and the time begins anew', async () => {
+    const heard: boolean[] = [];
+    const view = await mount(<ReadToEnd onRead={isRead => heard.push(isRead)} page staysMs={40} text="a long command" />);
+    const box = must(view.container.querySelector<HTMLElement>('[data-read-to-end]'), 'the box');
+    const end = must(view.container.querySelector<HTMLElement>('[data-read-end]'), 'the end');
+    const stands = async (top: number): Promise<void> => {
+      end.getBoundingClientRect = () => new DOMRect(0, top, 300, 1);
+      await interact(() => box.dispatchEvent(new Event('scroll')));
+    };
+    const waits = (ms: number) => interact(() => new Promise<void>(resolve => setTimeout(resolve, ms)));
+    measure(box, { client: 120, scroll: 120, top: 0 });
+    await stands(100);
+    // The message box and the buttons come up and cover it.
+    await stands(window.innerHeight + 90);
+    await waits(120);
+    expect(heard).not.toContain(true);
+    await stands(100);
+    expect(heard).not.toContain(true);
+    await waits(120);
+    expect(heard.at(-1)).toBe(true);
+    // Content that grows after that is read anew, for as long.
+    measure(box, { client: 400, scroll: 400, top: 0 });
+    await stands(100);
+    expect(heard.at(-1)).toBe(false);
+    await waits(120);
+    expect(heard.at(-1)).toBe(true);
+    await view.unmount();
+  });
+
   it('belongs to one text: another text in the same box is not read until its own end was in sight', async () => {
     const heard: boolean[] = [];
     const onRead = (isRead: boolean): void => {

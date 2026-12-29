@@ -35,6 +35,11 @@ export function ReadToEnd(props: {
   readonly children?: ReactNode;
   /** The text stands at its whole height, without a frame: the page around it scrolls. */
   readonly page?: boolean;
+  /**
+   * How long (ms) the end must have STAYED in sight before it counts. For a page whose parts come one after the other: until the message box and the buttons stand,
+   * the end of a long text may be on the screen for a moment, and nobody has read it.
+   */
+  readonly staysMs?: number;
 }) {
   return <ReadBox key={props.text} {...props} />;
 }
@@ -45,6 +50,7 @@ function ReadBox({
   onRead,
   children,
   page = false,
+  staysMs = 0,
 }: {
   readonly text: string;
   /** The box's name for a screen reader. */
@@ -52,22 +58,43 @@ function ReadBox({
   readonly onRead: (isRead: boolean) => void;
   readonly children?: ReactNode;
   readonly page?: boolean;
+  readonly staysMs?: number;
 }) {
   const box = useRef<HTMLElement>(null);
   const end = useRef<HTMLSpanElement>(null);
   const wasRead = useRef(false);
   /** How tall the content was when it was read: content that grows after that (a part that loads, a picture, a block that colours itself) is not read. */
   const readHeight = useRef(0);
+  /** Who hears it may be another function at every drawing: that must not begin the time anew. */
+  const tell = useRef(onRead);
+  tell.current = onRead;
+  /** Runs while the end is in sight and has not stayed there long enough. */
+  const stays = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const look = useCallback((): void => {
     const element = box.current;
     if (element === null) return;
     const grew = wasRead.current && element.scrollHeight > readHeight.current + END_NEAR;
     if (wasRead.current && !grew) return;
     const isAtEnd = element.scrollTop + element.clientHeight >= element.scrollHeight - END_NEAR;
-    wasRead.current = isAtEnd && element.clientHeight > 0 && end.current !== null && isInSight(end.current);
+    const isSeen = isAtEnd && element.clientHeight > 0 && end.current !== null && isInSight(end.current);
+    if (!isSeen || grew) {
+      clearTimeout(stays.current);
+      stays.current = undefined;
+    }
+    if (isSeen && staysMs > 0) {
+      // Any look that finds it out of sight stops this, so what counts is time without a break.
+      stays.current ??= setTimeout(() => {
+        wasRead.current = true;
+        readHeight.current = element.scrollHeight;
+        tell.current(true);
+      }, staysMs);
+      wasRead.current = false;
+      return tell.current(false);
+    }
+    wasRead.current = isSeen;
     readHeight.current = wasRead.current ? element.scrollHeight : 0;
-    onRead(wasRead.current);
-  }, [onRead]);
+    tell.current(wasRead.current);
+  }, [staysMs]);
   useLayoutEffect(() => {
     look();
     const element = box.current;
@@ -87,6 +114,8 @@ function ReadBox({
     return () => {
       document.removeEventListener('scroll', look, { capture: true });
       window.removeEventListener('resize', look);
+      clearTimeout(stays.current);
+      stays.current = undefined;
       comes?.disconnect();
       sizes?.disconnect();
       changes?.disconnect();

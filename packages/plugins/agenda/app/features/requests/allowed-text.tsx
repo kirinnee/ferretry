@@ -10,6 +10,8 @@ import type { AskTabText } from '../../lib/ask-view.ts';
 
 /** What stands by the buttons that allow while the whole text is not in hand. */
 export const READ_FIRST_WORDS = 'Read to the end first';
+const TOO_SOON_WORDS = 'Too soon, not sent. Press again.';
+const TOO_SOON_MS = 4_000;
 export const TEXT_UNREAD_WORDS = 'The whole text could not be read. Try again.';
 
 /** The labels that give nothing: they never wait, and are drawn calm, never as the first choice. */
@@ -57,7 +59,7 @@ function Words({
   return (
     <div className="flex min-w-0 scroll-mb-6 flex-col gap-2" data-right-question-text="" ref={box}>
       {/* One box per text: a new text is a new box, so it is read again. */}
-      <ReadToEnd key={text} label="What you are asked to allow" onRead={onRead} page={page} text={text}>
+      <ReadToEnd key={text} label="What you are asked to allow" onRead={onRead} page={page} staysMs={page ? STOOD_STILL.ms : 0} text={text}>
         {/* The question's words are Markdown, drawn as the page draws them; only a command and its files stand in plain letters. */}
         <div className={`flex min-w-0 flex-col gap-2 whitespace-normal font-sans ${page ? '' : 'text-ui'}`}>
           {/* Words that are not the daemon's (a title, a reason, a description) can hide an address behind a name: the page looks at what stands there, and a yes waits for its word. */}
@@ -97,26 +99,39 @@ export interface AllowedText {
 }
 
 /** On the question's own page, at its foot: what the yes waits for, and the way there. It keeps its room, so nothing moves under a finger. */
-export const ReadFirstLine = ({
+export function ReadFirstLine({
   done,
   lead,
   again,
+  soon = 0,
 }: {
   readonly done: boolean;
   readonly lead: () => void;
   /** The whole text could not be read: a press reads it again. */
   readonly again?: (() => void) | undefined;
-}) => (
-  <button
-    className="fy-ask-need__below fy-ask-note-line"
-    data-note-line={done ? 'in-sight' : ''}
-    data-read-first=""
-    onClick={again ?? lead}
-    type="button"
-  >
-    {again === undefined ? READ_FIRST_WORDS : TEXT_UNREAD_WORDS}
-  </button>
-);
+  /** How many presses came too soon (the button had just come, or moved): the last one is said for a while. */
+  readonly soon?: number;
+}) {
+  const [told, setTold] = useState(0);
+  useEffect(() => {
+    if (soon === 0) return undefined;
+    const timer = setTimeout(() => setTold(soon), TOO_SOON_MS);
+    return () => clearTimeout(timer);
+  }, [soon]);
+  const isSoon = done && soon !== told;
+  return (
+    <button
+      aria-live="polite"
+      className="fy-ask-need__below fy-ask-note-line"
+      data-note-line={done && !isSoon ? 'in-sight' : ''}
+      data-read-first=""
+      onClick={again ?? lead}
+      type="button"
+    >
+      {isSoon ? TOO_SOON_WORDS : again === undefined ? READ_FIRST_WORDS : TEXT_UNREAD_WORDS}
+    </button>
+  );
+}
 
 /** The text of one question and whether a yes to it may be pressed. A different text is not read, whatever was seen before it. */
 export function useAllowedText(
@@ -125,35 +140,31 @@ export function useAllowedText(
   tabsRead: boolean,
   page = false,
 ): AllowedText {
-  const text = ask === undefined ? '' : allowedText(ask, tabs);
+  const words = ask === undefined ? '' : allowedText(ask, tabs);
+  // The same words asked anew (another version: a yes may reach further now) are another question: what was seen of the one before does not count.
+  const text = `${String(ask?.version)}\n${words}`;
   const [readText, setReadText] = useState<string | null>(null);
   /** Whether the page shows every sign of the question's words (a link that hides its address is shown as code instead). */
   const [whole, setWhole] = useState(false);
   const seen = readText === text;
   const ready = ask !== undefined && tabsRead && seen && whole;
-  /** On its own page nothing else guards the press: the end stood there for a moment first, as on the card. */
-  const [stoodFor, setStoodFor] = useState<string | null>(null);
-  useEffect(() => {
-    if (!page || !ready) return undefined;
-    const timer = setTimeout(() => setStoodFor(text), STOOD_STILL.ms);
-    return () => clearTimeout(timer);
-  }, [page, ready, text]);
   const box = useRef<HTMLDivElement>(null);
   const lead = useCallback((): void => box.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' }), []);
   return {
     seen,
     lead,
-    allowed: ready && (!page || stoodFor === text),
+    allowed: ready,
     words:
       ask === undefined ? null : (
         <Words
           ask={ask}
           box={box}
+          key={String(ask.version)}
           onRead={isRead => setReadText(before => (isRead ? text : before === text ? null : before))}
           onShown={setWhole}
           page={page}
           tabs={tabs}
-          text={text}
+          text={words}
         />
       ),
   };
