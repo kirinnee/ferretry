@@ -1,32 +1,19 @@
 /**
- * HOW A REQUEST THAT LEFT THE LIST ENDED, from the machine's own record of it (the whole ask, read by its number): the same reading an item gets with its
- * Requests (`ShownRequest`), so a list and an item never say two things. `undefined` while it is open, for example one that was only put off. PURE.
+ * HOW A REQUEST THAT LEFT THE LIST ENDED: the machine's own word for it (`GET /v1/requests/ends`), the same an item gets with its Requests, so a list and an
+ * item never say two things. `undefined` while it is open, for example one that was only put off, and when the machine cannot say.
  */
-import { requestSaid, type ShownRequest } from '@ferretry/core-asks/contract/v2';
-import type { AskFull } from '../../contract/index.ts';
+import { type ShownRequest, ShownRequestSchema } from '@ferretry/core-asks/contract/v2';
+import { type AgendaCall, agendaCall } from './agenda-call.ts';
 
-interface GivenAnswer {
-  readonly effect?: string;
-  readonly choice?: string;
-  readonly text?: string;
-}
+export const REQUEST_ENDS = 'GET /v1/requests/ends';
 
-const isGiven = (answer: unknown): answer is GivenAnswer => typeof answer === 'object' && answer !== null;
-
-export function endedRequest(ask: AskFull): ShownRequest | undefined {
-  if (ask.state === 'open') return undefined;
-  return {
-    id: ask.id,
-    state: 'ended',
-    ended: {
-      said: requestSaid({
-        raiser: ask.raiser ?? '',
-        raiseKey: ask.raiseKey,
-        closeReason: ask.closeReason,
-        answer: isGiven(ask.answer) ? ask.answer : undefined,
-      }),
-      at: (ask.closedAt ?? '') as NonNullable<ShownRequest['ended']>['at'],
-      ...(ask.answeredBy === undefined ? {} : { by: ask.answeredBy }),
-    },
-  };
+export async function readRequestEnd(client: AgendaCall, id: string): Promise<ShownRequest | undefined> {
+  const raw = (await agendaCall(client, REQUEST_ENDS, { query: { ids: id }, quiet: true })) as {
+    readonly requests?: readonly unknown[];
+  } | null;
+  for (const each of Array.isArray(raw?.requests) ? raw.requests : []) {
+    const read = ShownRequestSchema.safeParse(each);
+    if (read.success && read.data.id === id && read.data.ended !== undefined) return read.data;
+  }
+  return undefined;
 }
