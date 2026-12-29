@@ -199,10 +199,16 @@ export class FakeRunner implements Runner {
     this.deliveries.push({ handle, delivery });
     return delivery.text.startsWith('/') ? 'handled-local' : 'turn-started';
   }
-  async queue(handle: RunnerHandle, text: string, ferret?: FerretId): Promise<QueueOutcome> {
+  async queue(
+    handle: RunnerHandle,
+    text: string,
+    ferret?: FerretId,
+    options?: RunnerQueueOptions,
+  ): Promise<QueueOutcome> {
     this.#named('queue', ferret);
     this.#fail();
     if (!this.#owns(handle, ferret)) throw new FakeRunnerFailure({ kind: 'not_ready', why: 'exited' });
+    await options?.beforeWrite?.();
     this.queued.push({ handle, text });
     return this.queueOutcome;
   }

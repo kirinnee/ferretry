@@ -152,10 +152,10 @@ describe('Ferrets’ summary, as the chat draws it', () => {
       why: cause.explained,
     });
     // A record from before the sentence was kept, and a ferret another one started.
-    expect(
-      chatSessionOf(ferretSummary('f1', { state: 'stopped', cause: { kind: 'start_failed' }, parent: 'f0' as never }))
-        .notStarted,
-    ).toEqual({ helper: true });
+    const helper = chatSessionOf(
+      ferretSummary('f1', { state: 'stopped', cause: { kind: 'start_failed' }, parent: 'f0' as never }),
+    );
+    expect([helper.notStarted, helper.helper]).toEqual([{}, true]);
     expect('notStarted' in chatSessionOf(ferretSummary('f1', { state: 'starting' }))).toBe(false);
     for (const other of [{ kind: 'stopped' }, { kind: 'agent_crashed', exitCode: 1 }] as const)
       expect('notStarted' in chatSessionOf(ferretSummary('f1', { state: 'stopped', cause: other }))).toBe(false);

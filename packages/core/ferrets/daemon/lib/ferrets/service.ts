@@ -155,6 +155,7 @@ import { STOP_UNCONFIRMED, withStampedLabel } from './restart-guards.ts';
 import { defaultHarnessKey } from './default-harness.ts';
 import { stageConversation } from './stage-conversation.ts';
 import { FILES_NOT_KEPT, type FirstMessageKept, firstMessageKept, startExplanation } from './start-explanation.ts';
+import { type FirstMessage, handFirstMessage } from './unsent-first.ts';
 import { untypedStart, type UntypedStart } from './untyped-start.ts';
 import { chooseRunner, noteRunnerFallback } from './runner-choice.ts';
 import { runnerRefusal } from './runner-refusal.ts';
@@ -536,6 +537,10 @@ export interface FerretSessionPort extends SessionLaunchReads {
       }
     | undefined
   >;
+  /** A resume goes past a first turn that was never typed: written down before the launch, so its page can still show and send it. */
+  leaveFirstTurn?(ferret: FerretId, prompt: string): Promise<void>;
+  /** The first turn a resume left ({@link leaveFirstTurn}) and where its effect stands now; `undefined`: none was left. */
+  firstTurnLeft?(ferret: FerretId): Promise<FirstMessage | undefined>;
   /** The first turn landed: its effect is settled, so a replay of this start never types it again. */
   settleFirstTurn?(ferret: FerretId, prompt: string): Promise<void>;
   /**
@@ -642,9 +647,10 @@ interface LaunchExtras {
   readonly relocated?: StartRequest['relocated'];
   /**
    * A resume of a ferret whose start was refused (`start_failed`, no pane ever kept): its assigned task may still be owed.
-   * Only a hint — `firstTaskOwed` proves it against the record and the effect ledger before anything is typed.
+   * Only a hint — `firstTaskOwed` proves it against the record and the effect ledger before anything is typed. The message itself: a person
+   * asked for it by name ({@link ServiceResumeOptions.sendFirst}).
    */
-  readonly owesFirst?: 'refused' | 'stopped' | undefined;
+  readonly owesFirst?: 'refused' | 'stopped' | FirstMessage | undefined;
 }
 
 /** What a revive's turn is made from: the message (none: the mode's default), the ferret's mode and who asked. */
@@ -708,6 +714,9 @@ const mayHaveTyped = (error: unknown): boolean => {
 
 const AFTER_FIRST_NOT_HANDED =
   'the ferret started and has its first task, but this message was not handed to it; send it again';
+const NO_FIRST_MESSAGE = 'its first message does not wait any more: it was sent, or thrown away';
+const FIRST_NOT_NOW = 'its first message could not be typed just now, so it is still not sent; try again in a moment';
+const FIRST_UNSURE = 'nothing proved that its first message arrived; look in the chat before you send the words again';
 const STOPPED_BEFORE_TYPED = 'it was stopped before this message was typed, so nothing was typed; send it again';
 const AFTER_FIRST_TYPED =
   'the ferret started and has its first task, but this message may be waiting in its input box; look at its input box';
@@ -833,6 +842,8 @@ export class FerretsService
   /** Who hears a pane being let go, and why (a feature subscribes; see `stop-listeners.ts`). */
   readonly stopListeners = new StopListeners();
   private readonly stopFirst = new StopFirst();
+  /** Ferrets whose unsent first message is being handed over at this moment. */
+  private readonly handing = new Set<FerretId>();
   async withWorktreeMove<T>(folder: string, move: () => Promise<T>): Promise<T> {
     return await this.worktreeFolders.move(folder, move);
   }
@@ -1964,7 +1975,10 @@ export class FerretsService
     options: ServiceResumeOptions,
   ): Promise<Result<FerretId, StartFailure>> {
     const confirmRestore = options.confirmRestore;
+    // A restart ends the pane as a stop does, so it waits behind no message that is not typed yet either; its own turn may be typed.
+    const begin = options.replaceLiveTerminal === true ? this.stopFirst.ahead(ferret) : undefined;
     return await this.serial.run(ferret, async () => {
+      begin?.();
       await this.ports.ready?.();
       this.requireTokens();
       try {
@@ -2100,6 +2114,9 @@ export class FerretsService
     if (!hasLocalFolder(found)) return resumeOnMachine();
     const unconfirmed = await this.stopUnconfirmedRefusal(ferret);
     if (unconfirmed !== undefined) return failed('refused', unconfirmed);
+    const unsent = options.sendFirst === true ? await this.unsentFirst(found) : undefined;
+    if (options.sendFirst === true && unsent?.standing !== 'unclaimed') return failed('refused', NO_FIRST_MESSAGE);
+    if (unsent !== undefined && found.state !== 'stopped') return await this.handUnsentFirst(found, unsent);
     // A plain resume of a running ferret is the send shortcut: nothing to relaunch. Only a move gives it up, and then
     // the live pane is stopped first (never a second pane beside it).
     const replacing = found.state !== 'stopped';
@@ -2109,6 +2126,9 @@ export class FerretsService
     }
     // YOUR STOP STICKS: only the owner starts a ferret the owner stopped; asked before anything is written or launched.
     const reviver = reviveActorOf(options);
+    // A person's new words start the ferret by themselves: an older first message is left unsent, never typed before them.
+    const ownWords = reviver.kind === 'owner' && options.automatic !== true && (message?.trim() ?? '') !== '';
+    const leaves = options.leaveFirst === true || ownWords;
     const stuck = await this.ports.causes?.refusal(ferret, reviver);
     if (stuck !== undefined) return failed('refused', stuck);
     // Judge the target, admission and launch preconditions before stopping a live pane.
@@ -2214,13 +2234,15 @@ export class FerretsService
             bound: bound.value,
             fast: { value: fast },
             prepared,
-            ...(found.handle !== undefined || found.cause === undefined
-              ? {}
-              : found.cause.kind === 'start_failed'
-                ? { owesFirst: 'refused' as const }
-                : found.cause.kind === 'stopped'
-                  ? { owesFirst: 'stopped' as const }
-                  : {}),
+            ...(unsent !== undefined
+              ? { owesFirst: unsent }
+              : found.handle !== undefined || found.cause === undefined
+                ? {}
+                : found.cause.kind === 'start_failed' && !leaves
+                  ? { owesFirst: 'refused' as const }
+                  : found.cause.kind === 'start_failed' || found.cause.kind === 'stopped'
+                    ? { owesFirst: 'stopped' as const }
+                    : {}),
           },
         );
         if (resumed.ok) {
@@ -3133,7 +3155,7 @@ export class FerretsService
     revive: ReviveTurnRequest | undefined,
     attached: readonly OpeningFile[] = [],
     notInWardenTree?: true,
-    owesFirst?: 'refused' | 'stopped',
+    owesFirst?: LaunchExtras['owesFirst'],
   ): Promise<Result<PendingTurn | undefined, StartFailure>> {
     const session = this.ports.session;
     if (session === undefined) return ok(undefined);
@@ -3184,12 +3206,14 @@ export class FerretsService
         .then(async label => await this.carryLabel(record.id, label))
         .catch(() => undefined);
       // A start refused before it ever typed its task still owes it: it is the first turn of this launch, not a revive.
-      const owed = owesFirst === undefined ? undefined : await this.firstTaskOwed(record, owesFirst);
+      // One that was asked for by name is taken as it was found: the ledger admits it once whatever happened since.
+      const owed = typeof owesFirst === 'string' ? await this.firstTaskOwed(record, owesFirst) : owesFirst;
       if (owed !== undefined) {
         const message = revive?.message?.trim();
         return ok({
           kind: 'first',
-          ...owed,
+          prompt: owed.prompt,
+          instruction: owed.instruction,
           owed: true,
           ...(revive === undefined || !message ? {} : { afterwards: revive }),
         });
@@ -3208,13 +3232,75 @@ export class FerretsService
   }
 
   /**
-   * Whether a ferret whose start failed still holds the message it was started with, never typed: a Resume sends it, once. The same proof
-   * the resume makes, asked without doing anything; a doubt is a no. It says so too when the files of that message are gone.
+   * Whether a ferret's first message was never sent, or it is not known whether it was: what its page shows the words for. Asked without
+   * doing anything; a doubt about anything else is a no. It says so too when the files of that message are gone.
    */
   async firstMessageKept(ferret: FerretId): Promise<FirstMessageKept> {
     const record = this.registry.get(ferret);
-    if (record?.state !== 'stopped' || record.handle !== undefined || record.cause?.kind !== 'start_failed') return {};
-    return firstMessageKept((await this.firstTaskOwed(record, 'refused', () => undefined))?.prompt);
+    // While it is handed over it is neither: the page asks again when the ferret moves.
+    if (record === undefined || this.handing.has(ferret)) return {};
+    return firstMessageKept(await this.unsentFirst(record));
+  }
+
+  /** The person threw the unsent first message away: nothing types it any more, and no page shows it. False: there was none to throw away. */
+  async dropFirstMessage(ferret: FerretId): Promise<boolean> {
+    return await this.serial.run(ferret, async () => {
+      const record = this.registry.get(ferret);
+      const unsent = record === undefined ? undefined : await this.unsentFirst(record);
+      const session = this.ports.session;
+      if (unsent === undefined || session?.admitFirstTurn === undefined || session.settleFirstTurn === undefined)
+        return false;
+      await session.admitFirstTurn(ferret, unsent.prompt);
+      await session.settleFirstTurn(ferret, unsent.prompt);
+      return true;
+    });
+  }
+
+  /**
+   * The ferret's first message when it was never sent (`unclaimed`), or its sending began and was never proved (`unsettled`). Two ways to
+   * one: the ferret never ran ({@link firstTaskOwed}'s proof), or a resume went past it and wrote that down (`leaveFirstTurn`).
+   */
+  private async unsentFirst(record: FerretRecord): Promise<FirstMessage | undefined> {
+    const cause = record.cause?.kind;
+    if (record.state === 'stopped' && record.handle === undefined && (cause === 'start_failed' || cause === 'stopped')) {
+      const owed = await this.firstTaskOwed(record, 'refused', () => undefined);
+      if (owed !== undefined) return { ...owed, standing: 'unclaimed' };
+    }
+    const left = await this.ports.session?.firstTurnLeft?.(record.id).catch(() => undefined);
+    return left?.standing === 'unclaimed' || left?.standing === 'unsettled' ? left : undefined;
+  }
+
+  /** {@link handFirstMessage} for a ferret that runs; the caller holds its queue. */
+  private async handUnsentFirst(record: FerretRecord, unsent: FirstMessage): Promise<Result<FerretId, StartFailure>> {
+    const ferret = record.id;
+    const session = this.ports.session;
+    const runner = this.ports.runner(ferret);
+    const handle = record.handle as RunnerHandle | undefined;
+    if (runner === undefined || handle === undefined || record.state === 'starting')
+      return failed('refused', FIRST_NOT_NOW);
+    if (session?.admitFirstTurn === undefined || session.settleFirstTurn === undefined)
+      return failed('refused', NO_FIRST_MESSAGE);
+    const { admitFirstTurn, settleFirstTurn } = session;
+    this.handing.add(ferret);
+    try {
+      const fate = await handFirstMessage({
+        runner,
+        handle,
+        ferret,
+        text: unsent.instruction,
+        busy: record.state === 'working',
+        stopFirst: this.stopFirst,
+        stands: () => this.registry.get(ferret)?.handle === handle,
+        pause: ms => this.pause(ms),
+        admit: async () => await admitFirstTurn.call(session, ferret, unsent.prompt),
+        settle: async () => await settleFirstTurn.call(session, ferret, unsent.prompt),
+      });
+      if (fate === 'sent') return ok(ferret);
+      if (fate === 'unsure') return failed('failed', FIRST_UNSURE);
+      return failed('refused', fate === 'gone' ? NO_FIRST_MESSAGE : FIRST_NOT_NOW);
+    } finally {
+      this.handing.delete(ferret);
+    }
   }
 
   /**
@@ -3248,8 +3334,10 @@ export class FerretsService
         say('begun');
         return undefined;
       }
-      // Stopped by hand before it ever ran: today's revive stands, and the log says the task was not typed and why.
+      // Stopped by hand before it ever ran, or resumed by a person whose page shows the words: it is left, and that is written down before
+      // the launch, so the page still shows them while the ferret runs and nothing types them by itself.
       if (left === 'stopped') {
+        await this.ports.session?.leaveFirstTurn?.(record.id, found.prompt);
         say('stopped-by-hand');
         return undefined;
       }
@@ -3376,6 +3464,8 @@ export class FerretsService
     if (record.launchCount !== 1 || record.launches?.[0]?.fresh !== true) return 'not-first';
     let found: Awaited<ReturnType<typeof recovery>>;
     try {
+      // A first task that a resume left unsent was not lost: only its page sends it.
+      if ((await this.ports.session?.firstTurnLeft?.(ferret)) !== undefined) return 'not-first';
       found = await recovery.call(this.ports.session, ferret);
     } catch {
       // A read that threw: said. (A ferret that simply has no first task of its own to recover answers nothing below.)
@@ -3444,8 +3534,9 @@ export class FerretsService
     if (handle === undefined) return notTyped;
     let admission: SessionEffectAdmission | undefined;
     try {
-      // Not through `stopFirst`: a stop still waits for the first task. Called off, its words would stand nowhere on the page.
-      await runner.deliver(
+      // A stop calls it off as any message: its words stay, and the page shows them (`firstMessageKept`).
+      await this.stopFirst.deliver(
+        runner,
         handle,
         {
           text: turn.instruction,

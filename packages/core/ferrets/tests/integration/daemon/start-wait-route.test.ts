@@ -107,7 +107,21 @@ test('a helper held by the load is told why, a running ferret is told nothing, a
       kind: 'start_failed',
       explained: "the claude-code harness could not prepare this ferret's home, so it was not started",
     });
-    expect((await host.request('GET', `/v1/ferrets/${late?.id}/start-wait`)).json()).toEqual({ messageKept: true });
+    const path = `/v1/ferrets/${late?.id}`;
+    expect((await host.request('GET', `${path}/start-wait`)).json()).toEqual({ messageNotSent: true });
+
+    // It is sent by name, never with words of one's own beside it; thrown away it waits no more, and nothing is started for it.
+    const headers = { 'content-type': 'application/json' };
+    const both = await host.request('POST', `${path}/resume`, {
+      headers,
+      body: JSON.stringify({ firstMessage: true, message: 'and mine' }),
+    });
+    expect(both.status).toBe(400);
+    expect((await host.request('DELETE', `${path}/first-message`)).json()).toEqual({ dropped: true });
+    expect((await host.request('DELETE', `${path}/first-message`)).json()).toEqual({ dropped: false });
+    expect((await host.request('GET', `${path}/start-wait`)).json()).toEqual({});
+    const none = await host.request('POST', `${path}/resume`, { headers, body: JSON.stringify({ firstMessage: true }) });
+    expect(none.status).toBe(409);
   } finally {
     await host.stop();
   }

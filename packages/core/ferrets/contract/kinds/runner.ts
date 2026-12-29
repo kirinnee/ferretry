@@ -205,9 +205,11 @@ export type HarnessStopKey = (typeof HARNESS_STOP_KEYS)[number];
 export const SEND_NOW_CHORDS = [['C-x', 'C-s']] as const;
 export type SendNowChord = (typeof SEND_NOW_CHORDS)[number];
 
-/** What a queue may carry beyond its text: the chord that sends it now instead of Enter (the harness's own, closed). */
+/** What a queue may carry beyond its text: the chord that sends it now instead of Enter (the harness's own, closed), and a last step. */
 export interface RunnerQueueOptions {
   readonly sendNow?: SendNowChord;
+  /** As {@link RunnerDelivery.beforeWrite}: awaited right before the first key; one that rejects types nothing. */
+  readonly beforeWrite?: () => Promise<void>;
 }
 
 /** How a harness's turn is stopped: its key, and whether that key is harmless at an idle prompt. */
