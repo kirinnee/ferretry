@@ -1,3 +1,5 @@
+import { jsonSpellingsOf } from './keyed-matcher.ts';
+
 /** File verdicts scan encoded needles, never allocate decoded copies of a potentially 32 MiB file. */
 export function encodedValuesIn(
   bytes: Uint8Array,
@@ -19,6 +21,7 @@ export function encodedValuesIn(
         return encoding === 'utf16be' ? encoded.swap16() : encoded;
       };
       if (buffer.indexOf(encode(value)) !== -1) return true;
+      if (jsonSpellingsOf(value).some(spelled => buffer.indexOf(encode(spelled)) !== -1)) return true;
       if (value.includes('\n') && mixedBreaksIn(buffer, value, encode)) return true;
       // The line projection supplies a final line break even at EOF; preserve its trailing-CR/LF coverage.
       const content = value.replace(/\r?\n$|\r$/u, '');
