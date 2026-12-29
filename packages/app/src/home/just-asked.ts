@@ -61,7 +61,7 @@ type JustAskedClient = Pick<PluginClient, 'call'>;
 /** A refusal (the device may not read this) is not a failure to read: the status the shell puts on what it throws. */
 const refused = (failure: unknown): boolean => {
   const status = typeof failure === 'object' && failure !== null ? (failure as { status?: unknown }).status : undefined;
-  return status === 401 || status === 403 || status === 404;
+  return status === 401 || status === 403 || status === 404 || status === 410;
 };
 
 /**

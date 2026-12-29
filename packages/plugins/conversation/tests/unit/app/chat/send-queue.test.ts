@@ -641,6 +641,7 @@ describe('queueActions', () => {
     for (const [status, kind, words] of [
       [409, 'typed', 'just typed'],
       [404, 'unknown', 'no longer has'],
+      [410, 'unknown', 'no longer has'],
     ] as const) {
       const { client } = recorder(status);
       let refreshes = 0;

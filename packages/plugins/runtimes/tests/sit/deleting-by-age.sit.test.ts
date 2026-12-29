@@ -110,7 +110,13 @@ it('asked first, nothing before the yes and the week, a kept one stays, the othe
   await world.daemon.restart(async () => {
     await writeFile(stepFile(), JSON.stringify({ ...(await step()), leftMs: 1 }));
   });
-  for (const each of others) await eventually('it is deleted', async () => !(await there(each)), why, 240_000);
+  for (const each of others) {
+    await eventually('it is deleted', async () => !(await there(each)), why, 240_000);
+    expect(await world.daemon.call('GET', `/v1/ferrets/${each}`)).toMatchObject({
+      status: 410,
+      json: { code: 'ferret_purged' },
+    });
+  }
   expect(await step()).toMatchObject({ step: 'begun', afterMs: 9 * 86_400_000 });
   const purged = await world.fy('purge', '--kind', 'ferret', '--yes').done(60_000);
   expect(purged.out, purged.err).not.toContain('Deleted 1');

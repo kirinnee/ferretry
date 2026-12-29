@@ -100,7 +100,11 @@ describe('one press on a machine that is behind', () => {
     await settle();
     await store.press();
     expect(store.view()).toMatchObject({ phase: 'updating', ours: true });
-    expect(updateNowWords(store.view())).toStartWith('Downloading the new version.');
+    // Files that do not match yet are downloaded again for some minutes: the line must not look stuck, and a failure must not send to a press at once.
+    expect(updateNowWords(store.view())).toStartWith(
+      'Downloading the new version. When it has only just come out, this can take a few',
+    );
+    expect(updateNowWords({ ...store.view(), phase: 'failed' })).toContain('Wait a few minutes and press again');
   });
 
   test('an old report is never taken for the end of this press', async () => {

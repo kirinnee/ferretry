@@ -468,6 +468,7 @@ describe('verifying and swapping in a standalone release', () => {
         alongside: options.alongside,
         keys,
         syncFile: options.syncFile,
+        pause: async () => {},
         fetcher: async url => {
           urls.push(url);
           if (behaviour.fail) throw new Error('offline');
@@ -581,11 +582,15 @@ describe('verifying and swapping in a standalone release', () => {
   it('should require the archive to match the signed checksum, and the checksum to name it', async () => {
     const f = await fixture();
     f.files.set('fy_linux_amd64.tar.gz', 'changed archive');
-    should(await f.subject().stage('5.0.1', f.dir)).match({ refused: /signed checksum/u });
+    should(await f.subject().stage('5.0.1', f.dir)).match({
+      refused: /does not match its signed checksum, also after 3 downloads\. A new version may/u,
+    });
     const bare = new TextEncoder().encode('0'.repeat(64) + '  something_else.tar.gz\n');
     f.files.set('checksums.txt', bare);
     f.files.set('checksums.txt.sig', await f.signer.sign(bare));
-    should(await f.subject().stage('5.0.1', f.dir)).match({ refused: /signed checksum/u });
+    should(await f.subject().stage('5.0.1', f.dir)).match({
+      refused: /does not match its signed checksum, also after 3 downloads\. A new version may/u,
+    });
     should(f.ran).eql([]);
   });
 

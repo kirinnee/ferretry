@@ -18,6 +18,7 @@ afterEach(cleanUp);
 setDefaultTimeout(60_000);
 
 const INSTALLED = 'installer v5-preview preview service=1 pair=0 yes=0';
+const STILL = '❌ The new version is still being put up. Try again in a few minutes';
 
 describe('a computer it must not touch', () => {
   for (const [name, made, words] of [
@@ -28,8 +29,8 @@ describe('a computer it must not touch', () => {
     ['the archive cannot be downloaded', { missing: ARCHIVE }, `${ARCHIVE} could not be downloaded`],
     ['the installer cannot be downloaded', { missing: 'install.sh' }, 'install.sh could not be downloaded'],
     ['a second one from Nix has the service', { nixService: true }, 'there are two Ferretrys here'],
-    ['files of two builds at once', { brokenSum: 'preview.txt' }, 'preview.txt is not the one of its checksum'],
-    ['an installer of another build', { brokenSum: 'install.sh' }, 'install.sh is not the one of its checksum'],
+    ['files of two builds at once', { brokenSum: 'preview.txt' }, STILL],
+    ['an installer of another build', { brokenSum: 'install.sh' }, STILL],
   ] as const satisfies readonly (readonly [string, Machine, string])[])
     test(`${name}: nothing is stopped, copied or installed`, () => {
       const it = machine(made);
@@ -41,6 +42,79 @@ describe('a computer it must not touch', () => {
       expect(it.beside()).toEqual([]);
       expect(it.running()).toBe(true);
     });
+});
+
+describe('while a new version is being put up', () => {
+  const NAMES = ['checksums.txt', 'preview.txt'];
+  const ALL = [...NAMES, 'install.sh', ARCHIVE];
+
+  test('wrong once, then right: everything is downloaded again, and it is installed once', () => {
+    // The checksums of the version before stand there for the first two downloads.
+    const it = machine({
+      duringDownload:
+        '[ "$N" != 1 ] || echo old >"$D/checksums.txt"; [ "$N" != 3 ] || cp "$D/checksums.txt.right" "$D/checksums.txt"',
+    });
+    const ran = it.run();
+    expect(ran.code).toBe(0);
+    expect(ran.calls).toEqual(['fy daemon stop', 'copy', INSTALLED]);
+    expect(it.downloaded()).toEqual([...NAMES, ...NAMES, ...ALL]);
+    expect(ran.said).toContain('Downloading everything again in 20 seconds (2 of 3)');
+    expect(it.build()).toBe('fyd new');
+  });
+
+  test('a new version comes in after its number was read: the checksums come anew with the programs, never the programs alone', () => {
+    const it = machine({
+      duringDownload: `[ "$N" != 3 ] || echo old >"$D/${ARCHIVE}"; [ "$N" != 7 ] || cp "$D/${ARCHIVE}.right" "$D/${ARCHIVE}"`,
+    });
+    const ran = it.run();
+    expect(ran.code).toBe(0);
+    expect(it.downloaded()).toEqual([...NAMES, ...ALL, ...ALL]);
+    expect(ran.calls).toEqual(['fy daemon stop', 'copy', INSTALLED]);
+  });
+
+  test('three times at most in the whole update: then it says so, and the version that is there goes on running', () => {
+    const it = machine({
+      // Wrong for the number once, and for the programs ever after.
+      duringDownload: `[ "$N" != 1 ] || echo old >"$D/checksums.txt"; [ "$N" != 3 ] || cp "$D/checksums.txt.right" "$D/checksums.txt"; [ "$N" != 5 ] || echo old >"$D/${ARCHIVE}"`,
+    });
+    const ran = it.run();
+    expect(ran.code).toBe(1);
+    expect(it.downloaded()).toEqual([...NAMES, ...NAMES, ...ALL, ...ALL]);
+    expect(ran.said).toMatch(/again in 20 seconds \(2 of 3\)[^]*again in 60 seconds \(3 of 3\)/u);
+    expect(ran.said).toContain(STILL);
+    expect(ran.last).toBe('❌ NOT done. Nothing was changed.');
+    expect([ran.calls, it.beside(), it.running(), it.build()]).toEqual([[], [], true, 'fyd old']);
+  });
+
+  test('a file is taken away for a moment before the new one comes: everything is downloaded again', () => {
+    const it = machine({ duringDownload: '[ "$N" != 5 ] || exit 22' });
+    const ran = it.run();
+    expect(ran.code).toBe(0);
+    expect(it.downloaded()).toEqual([...NAMES, ...ALL.slice(0, 3), ...ALL]);
+    expect(ran.said).toContain('install.sh is not there. Downloading everything again');
+    expect(ran.calls).toEqual(['fy daemon stop', 'copy', INSTALLED]);
+  });
+
+  test('the line breaks in the middle: that is what it says, and it does not try on', () => {
+    const it = machine({ duringDownload: '[ "$N" != 2 ]' });
+    const ran = it.run();
+    expect(ran.code).toBe(1);
+    expect(ran.said).toContain('❌ preview.txt could not be downloaded');
+    expect(ran.said).not.toContain('being put up');
+    expect(it.downloaded()).toEqual(NAMES);
+    expect(ran.last).toBe('❌ NOT done. Nothing was changed.');
+  });
+
+  test('what stands there after the second look is older than this one: nothing is stopped', () => {
+    const it = machine({
+      duringDownload:
+        '[ "$N" != 3 ] || { echo stamp=5 >"$D/preview.txt"; (cd "$D" && { grep -v preview.txt checksums.txt.right; sha256sum preview.txt; } >checksums.txt); }',
+    });
+    const ran = it.run({ FY_UPDATE_STAMP: String(STAMP - 1) });
+    expect(ran.code).toBe(1);
+    expect(ran.said).toContain('❌ the version that is there now is older than the one you have');
+    expect([ran.calls, it.running(), it.build()]).toEqual([[], true, 'fyd old']);
+  });
 });
 
 describe('installed with the install line', () => {
