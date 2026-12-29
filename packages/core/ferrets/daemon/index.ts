@@ -416,7 +416,11 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   sessionStore.onRetained(async ids => {
     for (const id of ids) await revive(id as unknown as FerretId);
   });
-  const { resolve: addressOf, reviveForWrite } = archivedAccess({
+  const {
+    resolve: addressOf,
+    refuseUnknown,
+    reviveForWrite,
+  } = archivedAccess({
     registry,
     archive: { addressed: reference => sessionStore.archivedAddressed(reference) },
     retain: async ferret => await sessionStore.retainSession(ferret as unknown as SessionId),
@@ -1121,7 +1125,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     }
     if (resolution.kind === 'ambiguous')
       throw new ApiError(409, ambiguousAgentAddressMessage(resolution.name, resolution.candidates), 'ambiguous_name');
-    throw new ApiError(404, `no ferret ${raw}`, 'not-found');
+    return refuseUnknown(raw);
   };
 
   /**

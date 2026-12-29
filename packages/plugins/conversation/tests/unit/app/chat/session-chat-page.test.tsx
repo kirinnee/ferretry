@@ -1130,6 +1130,25 @@ describe('the issue line', () => {
     expect(place?.props.props).toEqual({ tasks: ['F3'], yes: true });
   });
 
+  test('a ferret that was read, ended, and was then deleted under an open item: no word that sending starts it, only that nothing can be sent', () => {
+    const base = {
+      client: fakeClient({}),
+      daemonId: 'alpha',
+      entries: [],
+      ask: { id: 'A6', tasks: ['F3'] },
+      session: ferretView('shared', { state: { status: 'stopped' } }),
+    };
+    const page = render(<SessionChatPage {...base} />);
+    mounted.push(page);
+    const lines = (name: string): string[] =>
+      page.root.findAll(node => typeof node.type === 'string' && node.props[name] !== undefined).map(textOf);
+    expect([lines('data-ask-ferret-ended').length, lines('data-composer-unread').length]).toEqual([1, 0]);
+    run(() => page.update(<SessionChatPage {...base} deleted />));
+    expect(lines('data-ask-ferret-ended')).toEqual([]);
+    expect(lines('data-composer-unread')).toEqual(['This ferret was deleted, so nothing can be sent to it.']);
+    expect(page.root.findAllByType(PanelSlot).some(slot => slot.props.slot === CONVERSATION_RESTING_SLOT)).toBe(false);
+  });
+
   test('says over the box of an item what Send does with a ferret that is not running, and nowhere else', () => {
     const base = { client: fakeClient({}), daemonId: 'alpha', entries: [], ask: { id: 'A6' } };
     const at = (status: 'completed' | 'stopped' | 'starting' | 'running') =>

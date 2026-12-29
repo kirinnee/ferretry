@@ -63,7 +63,7 @@ describe('the lineage index is the only archive record', () => {
     await again.stop();
   });
 
-  test('a purge is final across a restart: reads and writes answer 404 (gone), nothing revives the ferret, and nothing can make a boot skip reading the index', async () => {
+  test('a purge is final across a restart: reads and writes answer 410 (deleted), nothing revives the ferret, and nothing can make a boot skip reading the index', async () => {
     const { h } = await archiveWorld({ afterHours: 24 });
     const id = await startFerret(h, 'aniya');
     await finishFerret(h, id);
@@ -77,14 +77,14 @@ describe('the lineage index is the only archive record', () => {
     expect(removed).toEqual({ done: true });
     // A purged ferret is no longer in the archive (its tombstone shares the row), and it answers 410 at once.
     expect(await ids(h)).toEqual([]);
-    expect((await h.request('GET', `/v1/ferrets/${id}`)).status).toBe(404);
-    expect((await h.request('POST', `/v1/ferrets/${id}/resume`, { body: {} })).status).toBe(404);
+    expect((await h.request('GET', `/v1/ferrets/${id}`)).status).toBe(410);
+    expect((await h.request('POST', `/v1/ferrets/${id}/resume`, { body: {} })).status).toBe(410);
 
     await pass(h, HOUR_MS);
     const again = await h.restart();
     // There is no purge mark and no flag to delete by hand: the boot always reads the index and finds the tombstone.
-    expect((await again.request('GET', `/v1/ferrets/${id}`)).status).toBe(404);
-    expect((await again.request('POST', `/v1/ferrets/${id}/resume`, { body: {} })).status).toBe(404);
+    expect((await again.request('GET', `/v1/ferrets/${id}`)).status).toBe(410);
+    expect((await again.request('POST', `/v1/ferrets/${id}/resume`, { body: {} })).status).toBe(410);
     expect(await ids(again)).toEqual([]);
     await again.stop();
   });
