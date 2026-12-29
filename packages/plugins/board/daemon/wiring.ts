@@ -110,6 +110,9 @@ import { type LeadLinesWiring, leadLinesWiring } from './lead-lines-wiring.ts';
 import { specWiring } from './spec-wiring.ts';
 import { designStoreOf, designWiring } from './design-wiring.ts';
 import { startWiring } from './start-wiring.ts';
+import { nobodyLeads, yesStarts } from './yes-starts.ts';
+import { writeStamp } from './lib/board/working-index.ts';
+import { stoppedLead } from './adapters/stopped-lead.ts';
 import { reviewStandingOf } from './lib/work/review-marks.ts';
 import { unseenRead } from './lib/work/unseen.ts';
 import { type AskFirst, askFirstWiring } from './ask-first-wiring.ts';
@@ -504,13 +507,33 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
     note,
   });
+  const leadNow = async (ferret: string) => await stoppedLead(ferrets, ferret);
+  const boardStarts = (): boolean => kernel.config.file(defs.config)?.work.dispatch === 'on';
+  // The owner's yes to a task nobody leads is its start.
+  const startsOnYes = yesStarts({
+    lead: leadNow,
+    start: async (id, key) => await start(id, { kind: 'owner' }, key),
+    tell: leadLines.tell,
+    noteOnce: async (id, text, requestId) => {
+      const request = { action: 'note', text } as const;
+      if ((await store.answered(writeStamp({ kind: 'daemon' }, requestId, { id, request }))) !== undefined)
+        return false;
+      await note(id, text, requestId);
+      return true;
+    },
+    holder: async id => {
+      const ferret = (await store.get(id))?.assignee ?? undefined;
+      return ferret !== undefined && (await leadNow(ferret)) === 'running' ? ferret : undefined;
+    },
+    note,
+  });
   // The spec (E3'): its three writes, the asks they raise and what the owner's answer to them comes to.
   const specs = specWiring({
     ports: workPorts,
     host: service,
     ...{ asks, projectName, note },
     // What the owner decided about a plan is told to the task's lead; with the board's own dispatch on, the lead is told the board starts it.
-    dispatching: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
+    dispatching: boardStarts,
     ...(needs.rounds === undefined ? {} : { rounds: needs.rounds }),
     noRounds: async task => (await unreviewed.rounds(task)).kind === 'none',
     effects: {
@@ -519,6 +542,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     },
     tell: leadLines.tell,
     lines: leadLines.lines,
+    yesStarts: startsOnYes,
   });
   const work = new WorkService(
     workPorts,
@@ -548,6 +572,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     ...{ asks, note },
     tell: leadLines.tell,
     lines: leadLines.lines,
+    yesStarts: startsOnYes,
     warn: diagnostics.warn,
     mint: () => kernel.ids.mint('design'),
   });
@@ -603,9 +628,17 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     runtimes: needs.runtimes ?? (() => undefined),
     waitsForYes: async id => {
       const owner = { kind: 'owner' } as const;
-      if ((await specs.service.approvalState(id, owner)).state === 'waiting-owner') return true;
+      // A yes to a task that waits on another one starts nobody.
+      const starts = async (): Promise<'waits' | 'starts'> => {
+        const task = await store.get(id);
+        if (task === undefined || !(await nobodyLeads(leadNow, task))) return 'waits';
+        return (await waitingOn(task, workPorts)).length === 0 ? 'starts' : 'waits';
+      };
+      if ((await specs.service.approvalState(id, owner)).state === 'waiting-owner')
+        return boardStarts() ? 'waits' : await starts();
       const design = await designs.service.view(id, owner);
-      return design?.state === 'waits' && design.canApprove;
+      if (design?.state !== 'waits' || !design.canApprove) return 'no';
+      return (await store.get(id))?.work.kind === 'find-out' ? 'waits' : await starts();
     },
     log: kernel.log,
   });

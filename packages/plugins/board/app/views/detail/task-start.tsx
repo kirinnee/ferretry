@@ -19,6 +19,10 @@ import { newFerretPath } from '../../lib/paths.ts';
 
 const START_ROUTE = 'POST /v1/board/tasks/:taskId/start';
 
+/** Said before the yes: what it does, and with whom. */
+const yesWords = (starts: string | undefined): string =>
+  starts === undefined ? 'It waits for your yes.' : `It waits for your yes. Your yes starts a ferret, with ${starts}.`;
+
 export interface TaskStartProps {
   readonly store: DaemonBoardStore;
   readonly machine: DaemonConnection;
@@ -41,7 +45,7 @@ export function TaskStart({ store, machine, task, state, onNavigate, onAnswered 
   if (free === null)
     return (
       <p className="fy-board-start__why" data-start={state.state}>
-        {state.state === 'waits' ? state.why : 'It waits for your yes.'}
+        {state.state === 'waits' ? state.why : yesWords(state.state === 'yes' ? state.starts : undefined)}
       </p>
     );
   const control = place === null ? null : controlState(place.authorityOf(START_ROUTE));

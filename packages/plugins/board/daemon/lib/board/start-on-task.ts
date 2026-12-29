@@ -251,8 +251,8 @@ const noFolder = (ref: string): string =>
 /** What {@link startStateOf} asks: the reads the start itself decides with, and nothing that writes. */
 export interface StartStatePorts extends Pick<StartOnTaskPorts, 'card' | 'live' | 'folderOf'> {
   nameOf(ferret: string): Promise<string>;
-  /** Whether the task's spec or design waits for the owner's yes. */
-  waitsForYes(id: TaskId): Promise<boolean>;
+  /** Whether the task's spec or design waits for the owner's yes, and whether that yes itself starts a ferret (nobody leads the task). */
+  waitsForYes(id: TaskId): Promise<'no' | 'waits' | 'starts'>;
   /** Why the task cannot be handed to a ferret now (it waits on another task, its board is archived); `undefined` when it can. */
   refusal(id: TaskId): Promise<string | undefined>;
   /** The name of the runtime a start that names none takes; `undefined` when the machine has no default, or nobody can say. */
@@ -265,7 +265,11 @@ export async function startStateOf(ports: StartStatePorts, id: TaskId): Promise<
   if (closed(task)) return { state: 'over' };
   const ferret = heldBy(task, await ports.live());
   if (ferret !== undefined) return { state: 'held', ferret, name: await ports.nameOf(ferret) };
-  if (await ports.waitsForYes(id)) return { state: 'yes' };
+  const yes = await ports.waitsForYes(id);
+  if (yes !== 'no') {
+    const starts = yes === 'starts' ? await ports.startsOn() : undefined;
+    return { state: 'yes', ...(starts === undefined ? {} : { starts }) };
+  }
   const why = await ports.refusal(id);
   if (why !== undefined) return { state: 'waits', why };
   const folder = await ports.folderOf(task);
@@ -289,7 +293,7 @@ export async function takenBefore(
   const holder = heldBy(task, new Map([...(await ports.live())].filter(([ferret]) => ferret !== own)));
   if (holder !== undefined)
     return `${await ports.nameOf(holder)} has ${ref}, and a second ferret on it would do the same work: write to that one, or stop it first.`;
-  return (await ports.waitsForYes(id)) ? `${ref} waits for your yes: read its plan first.` : undefined;
+  return (await ports.waitsForYes(id)) !== 'no' ? `${ref} waits for your yes: read its plan first.` : undefined;
 }
 
 export async function startOnTask(
