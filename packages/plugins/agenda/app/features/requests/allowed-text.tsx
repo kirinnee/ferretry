@@ -2,7 +2,7 @@
  * WHAT A YES LETS THROUGH IS SEEN FIRST, to its last line: the question's own words and every tab that holds what is allowed. One part for the card of a
  * request and for the question's own page, so both hold the same yes for the same reason.
  */
-import { boxHasRoom, leadTo, Markdown, ShownWhole, STOOD_STILL } from '@ferretry/app';
+import { boxHasRoom, leadOn, Markdown, ShownWhole, STOOD_STILL } from '@ferretry/app';
 import { ReadToEnd } from '@ferretry/app/ui';
 import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import type { AskFull } from '../../../contract/index.ts';
@@ -184,14 +184,15 @@ export function useAllowedText(
   const lead = useCallback((): void => {
     const read = box.current?.querySelector<HTMLElement>('[data-read-to-end]') ?? null;
     if (read === null) return;
-    const side = leadTo(read);
     // In a box of its own the keyboard goes with it: the line that was pressed goes away.
     if (!page) read.focus({ preventScroll: true });
     // A box that has room on the screen is shown whole, and stays where it is when it is: nothing moves under the finger then.
     // In one step there: a chat takes the slow last pixels of a smooth way near its end for a reader who came back, and goes to its end again.
-    read.scrollIntoView?.({
-      block: !page && boxHasRoom(read) ? 'nearest' : side,
-      behavior: page ? 'smooth' : 'instant',
+    leadOn(read, (side, isTry) => {
+      read.scrollIntoView?.({
+        block: !page && boxHasRoom(read) ? 'nearest' : side,
+        behavior: page && !isTry ? 'smooth' : 'instant',
+      });
     });
   }, [page]);
   return {

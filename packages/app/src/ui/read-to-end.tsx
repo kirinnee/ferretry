@@ -134,14 +134,21 @@ function ReadBox({
     const touched = (): void => {
       if (wasRead.current) isTouched.current = true;
     };
+    /** A press or a key looks first: a slow page may not have looked since the text slid away, and that press is not one on a text in sight. */
+    const pressed = (): void => {
+      look();
+      touched();
+    };
     const scrolled = ({ target }: Event): void => {
       // Another part of the page (a talk beside it) scrolls by itself.
       if (target instanceof Node && target.contains(element)) touched();
       look();
     };
     document.addEventListener('scroll', scrolled, { capture: true, passive: true });
-    document.addEventListener('pointerdown', touched, { capture: true, passive: true });
-    document.addEventListener('keydown', touched, { capture: true, passive: true });
+    document.addEventListener('pointerdown', pressed, { capture: true, passive: true });
+    document.addEventListener('keydown', pressed, { capture: true, passive: true });
+    // A screen reader and a voice press without either.
+    document.addEventListener('click', pressed, { capture: true, passive: true });
     document.addEventListener('visibilitychange', asked);
     window.addEventListener('resize', asked);
     const comes =
@@ -156,8 +163,9 @@ function ReadBox({
     return () => {
       clearInterval(every);
       document.removeEventListener('scroll', scrolled, { capture: true });
-      document.removeEventListener('pointerdown', touched, { capture: true });
-      document.removeEventListener('keydown', touched, { capture: true });
+      document.removeEventListener('pointerdown', pressed, { capture: true });
+      document.removeEventListener('keydown', pressed, { capture: true });
+      document.removeEventListener('click', pressed, { capture: true });
       document.removeEventListener('visibilitychange', asked);
       window.removeEventListener('resize', asked);
       comes?.disconnect();

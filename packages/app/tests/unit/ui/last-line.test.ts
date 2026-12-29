@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
-import { boxHasRoom, endInSight, firstLineInSight, lastLineInSight, leadTo } from '../../../src/ui/last-line.ts';
+import {
+  boxHasRoom,
+  endInSight,
+  firstLineInSight,
+  lastLineInSight,
+  leadOn,
+  leadTo,
+} from '../../../src/ui/last-line.ts';
 import '../../support/dom.ts';
 
 /** This page has no layout of its own: every part stands where a row puts it, and the words of a part in the rows it is given. */
@@ -180,6 +187,45 @@ describe('the end of a text is its last line, not the place after it', () => {
     // Its first line was seen before: only the end is left.
     find('#text').setAttribute('data-read-began', '');
     expect([leadTo(find('#text')), find('#box').scrollTop]).toEqual(['end', 700]);
+  });
+
+  it('a press on the way always changes something: where one side moves nothing it goes to the other', () => {
+    draw('<p id="a">one</p><p id="b">two</p>');
+    at(find('#text'), 110, 310);
+    words(find('#a'), [112, 128]);
+    words(find('#b'), [290, 306]);
+    const around = find('#around');
+    /** Where each side brings the scroll; the end is asked for first, the first line is in sight. */
+    const goes = (places: { start: number; end: number }) => {
+      const went: unknown[] = [];
+      around.scrollTop = 50;
+      leadOn(find('#text'), (side, isTry) => {
+        went.push([side, isTry, around.scrollTop]);
+        around.scrollTop = places[side];
+      });
+      return { went, stands: around.scrollTop };
+    };
+    // Nothing scrolls: there is nothing to try.
+    Object.defineProperty(around, 'scrollHeight', { configurable: true, value: 300 });
+    expect(goes({ start: 0, end: 90 }).went).toEqual([['end', false, 50]]);
+    Object.defineProperty(around, 'scrollHeight', { configurable: true, value: 900 });
+    expect(goes({ start: 0, end: 90 })).toEqual({
+      went: [
+        ['end', true, 50],
+        ['end', false, 50],
+      ],
+      stands: 90,
+    });
+    expect(goes({ start: 0, end: 50 })).toEqual({
+      went: [
+        ['end', true, 50],
+        ['start', true, 50],
+        ['start', false, 50],
+      ],
+      stands: 0,
+    });
+    // It can go nowhere: it stays with the side that is missing.
+    expect(goes({ start: 50, end: 50 }).went.at(-1)).toEqual(['end', false, 50]);
   });
 
   it('a box has room where it fits with 48 pixels to spare in what scrolls around it, not only in the window', () => {
