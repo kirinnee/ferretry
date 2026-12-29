@@ -35,6 +35,12 @@ export const PULLS_CODES = {
   noAccount: 'pulls_no_account',
   notFound: 'pulls_not_found',
   denied: 'pulls_denied',
+  /** GitHub no longer accepts the account's sign-in (401): connecting the account again helps. */
+  signedOut: 'pulls_signed_out',
+  /** The organization has not allowed Ferretry (a 403 that names the organization's own rule): only an owner of it can. */
+  orgBlocked: 'pulls_org_blocked',
+  /** The organization asks for single sign-on and this account's sign-in is not allowed for it yet: allowing it there is the cure. */
+  ssoNeeded: 'pulls_sso_needed',
   github: 'pulls_github_error',
   refused: 'pulls_refused',
 } as const;

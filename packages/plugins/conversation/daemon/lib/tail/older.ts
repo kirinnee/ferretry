@@ -58,6 +58,9 @@ export interface StoredMasks {
 /** The log's own mark between the head and the tail of a text it shortened (the writer's format). */
 const CUT = '\n…\n';
 
+/** The mark at the end of a tool's text that its harness's record shortened: the text goes on, and nobody here knows how. */
+const GOES_ON = '…[truncated]';
+
 /** The longest tail of a stored text that is asked about: more than any secret is long, and under the redaction's own limit. */
 const HELD_WINDOW = 32 * 1024;
 
@@ -103,17 +106,20 @@ async function maskedWithin(text: string, from: number, to: number, masks: Store
 /**
  * A stored text with every secret masked. The log's own cut (`clipped`) can fall inside a secret, which no mask can then match, so a
  * text it shortened loses what could be the start of a secret before each cut and what could be the end of one after it: the end of
- * every part (the held-back tail) and the start of every part that follows a cut (the head-and-tail format).
+ * every part (the held-back tail) and the start of every part that follows a cut (the head-and-tail format). So does one that says
+ * at its end that it goes on.
  */
 async function maskedText(text: string, shortened: boolean, masks: StoredMasks): Promise<string> {
-  if (!shortened) return await masks.text(text);
+  const mark = text.endsWith(GOES_ON) ? GOES_ON : '';
+  if (!shortened && mark === '') return await masks.text(text);
   const parts: string[] = [];
-  const pieces = text.split(CUT);
+  const whole = text.slice(0, text.length - mark.length);
+  const pieces = shortened ? whole.split(CUT) : [whole];
   for (const [index, part] of pieces.entries()) {
     const from = index === 0 ? 0 : leadingOf(part, masks);
     parts.push(await maskedWithin(part, from, part.length - heldOf(part, masks), masks));
   }
-  return parts.join(CUT);
+  return parts.join(CUT) + mark;
 }
 
 /** A stored record with every word masked, the text included (see {@link maskedText}). */

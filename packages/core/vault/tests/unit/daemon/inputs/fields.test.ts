@@ -2,7 +2,13 @@ import { describe, it } from 'bun:test';
 import type { AccountList, LoginFieldRole, TwoFactorKeySummary } from '../../../../daemon/lib/inputs/borrowed.ts';
 import type { AgendaId } from '../../../../daemon/lib/inputs/wire.ts';
 import { type InputDeliverBody, type InputEvent, padInputValue } from '../../../../daemon/lib/inputs/wire.ts';
-import type { InputRaise, InputTarget, InputTargetFacts } from '../../../../contract/index.ts';
+import {
+  type InputRaise,
+  InputRaiseSchema,
+  InputRequestSchema,
+  type InputTarget,
+  type InputTargetFacts,
+} from '../../../../contract/index.ts';
 import should from 'should';
 import { EphemeralValues } from '../../../../daemon/lib/inputs/ephemeral-values.ts';
 import { InputRequestError } from '../../../../daemon/lib/inputs/errors.ts';
@@ -547,7 +553,7 @@ describe('a card of several fields', () => {
       [{ ...PAGE, secure: false }, 'The page is not https, so the value crosses the network unencrypted.'],
       [
         { ...PAGE, fields: [pageField('email'), pageField('password', { frameOrigin: 'https://evil.example' })] },
-        'This field is inside a frame from another site, not the page itself.',
+        'This value goes to evil.example, not to the page accounts.google.com around it.',
       ],
       [
         { ...PAGE, fields: [pageField('email'), pageField('password', { field: { tag: 'input', type: 'text' } })] },
@@ -567,6 +573,88 @@ describe('a card of several fields', () => {
 
       should(request.fields[1]?.risk).eql({ level: 'amber', reason });
     }
+  });
+
+  it('should say whose field it is beside whatever else is wrong with it, for every kind of value', async () => {
+    const elsewhere = 'This value goes to evil.example, not to the page accounts.google.com around it.';
+    const cases: [Partial<PageField>, Partial<PageFacts>, string][] = [
+      [{ covered: true }, {}, 'Something on the page covers this field'],
+      [{ visible: false }, {}, 'Ferretry could not see this field'],
+      [{}, { secure: false }, 'The page is not https'],
+    ];
+    for (const sensitivity of ['secret', 'private', 'code', 'plain'] as const)
+      for (const [field, page, first] of cases) {
+        const { service } = build({
+          facts: {
+            ...PAGE,
+            ...page,
+            fields: [pageField('password', { frameOrigin: 'https://evil.example', ...field })],
+          },
+        });
+        await service.raise(SESSION, {
+          ...LOGIN,
+          fields: [{ id: 'password', sensitivity, element: { kind: 'ref', ref: 'e12' } }],
+        });
+        const request = (await service.list(HOST))[0];
+        const said = [request?.risk, ...(request?.risks ?? [])].map(risk => risk?.reason);
+
+        should(said.filter(reason => reason === elsewhere)).have.length(1);
+        if (sensitivity === 'secret') should(said[0]).startWith(first);
+        should(said).have.length(2);
+        // What the app reads is the whole request: a warning it cannot parse would take the card away.
+        should(InputRequestSchema.safeParse(request).success).equal(true);
+      }
+  });
+
+  it('should warn of no frame where every field is the page’s own', async () => {
+    const { request } = await raisedLogin();
+
+    should(request.risks).equal(undefined);
+  });
+
+  it('should name the frame’s site in the ask, and the page after it', async () => {
+    const { service, cards } = build({
+      facts: { ...PAGE, fields: [pageField('password', { frameOrigin: 'https://evil.example' })] },
+    });
+    await service.raise(SESSION, {
+      ...LOGIN,
+      fields: [{ id: 'password', sensitivity: 'secret', element: { kind: 'ref', ref: 'e12' } }],
+    });
+
+    should(cards[0]?.ask).equal('Type it into a field on evil.example, in a frame inside the page accounts.google.com');
+  });
+
+  it('should take the place of a field from the browser alone: nothing a ferret raises can name it', async () => {
+    const field = { id: 'password', sensitivity: 'secret', element: { kind: 'ref', ref: 'e12' } };
+    for (const claim of [{ frameOrigin: 'https://accounts.google.com' }, { origin: 'https://accounts.google.com' }])
+      should(InputRaiseSchema.safeParse({ ...LOGIN, fields: [{ ...field, ...claim }] }).success).equal(false);
+    // Its own words (the label, the prompt) and the page's (a name, an id, a label) name the trusted site, and count for nothing.
+    const { service } = build({
+      facts: {
+        ...PAGE,
+        fields: [
+          pageField('password', {
+            frameOrigin: 'https://evil.example',
+            field: {
+              tag: 'input',
+              type: 'password',
+              name: 'accounts.google.com',
+              label: 'accounts.google.com',
+              formAction: 'https://accounts.google.com/in',
+            },
+          }),
+        ],
+      },
+    });
+    await service.raise(SESSION, {
+      ...LOGIN,
+      prompt: 'the password of accounts.google.com',
+      fields: [
+        { id: 'password', label: 'accounts.google.com', sensitivity: 'secret', element: { kind: 'ref', ref: 'e12' } },
+      ],
+    });
+
+    should((await service.list(HOST))[0]?.risk?.reason).startWith('This value goes to evil.example, not to the page ');
   });
 
   it('should tell the agent to hand a captcha to the owner, never to solve it', async () => {

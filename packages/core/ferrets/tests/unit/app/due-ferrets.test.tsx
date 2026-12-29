@@ -1,5 +1,6 @@
 /** The list on the notice "N ferrets are due to be deleted": which ones, Keep beside each and for all, and what a refusal says. */
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import type { ComponentType } from 'react';
 import {
   createDueFerretsView,
@@ -276,6 +277,28 @@ describe('the ferrets that are due to be deleted, on their notice', () => {
     });
     expect(root.querySelectorAll('button[data-deleting]')).toHaveLength(0);
     expect(said()).toContain('The first ones go on Jan 4, 2027.');
+  });
+
+  it('the day stands over the list and is brought in sight once, after the press alone', async () => {
+    const brought: Element[] = [];
+    const putBack = rememberOwn(HTMLElement.prototype, 'scrollIntoView');
+    HTMLElement.prototype.scrollIntoView = function () {
+      brought.push(this);
+    };
+    try {
+      const { root, press } = await draw(12);
+      expect(brought).toHaveLength(0);
+      await press('Delete them in 7 days');
+      const day = root.querySelector('[data-deleting="answered"]');
+      const list = root.querySelector('[data-due-ferret]');
+      if (day === null || list === null) throw new Error('the day and the list');
+      expect(day.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+      expect(brought).toEqual([day]);
+      await press('Keep Willow0');
+      expect(brought).toHaveLength(1);
+    } finally {
+      putBack();
+    }
   });
 
   it('Never delete any switches it off and says so', async () => {

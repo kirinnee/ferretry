@@ -656,6 +656,11 @@ What is different is how the daemon looks and types, and what it holds back afte
 - The input's flags come from those facts: http, a field in a frame from another site, a `secret` into a field
   that is not `type=password`, a field that cannot be seen: amber. Only a password input on a secure page
   is green.
+- **Where a field is** has one owner, `packages/core/vault/contract/field-place.ts`: the input's headline, its row Into, the
+  line over a code, the ask and the warnings all read it. A field in a frame of another site is named by that site first and
+  the page around it second; a frame without an address "does not say its site". Beside the site stands how a value travels
+  there: https, "on this computer" (http to this machine) or not https. The warning about another site is on every such input,
+  as `risk` or in `risks`.
 - **A picture of the fields** is taken at raise, before anything is typed, and kept in RAM for the input
   (`GET /v1/ferrets/:ferretId/input-requests/:requestId/shot`, owner only; `request.pictured` says there is one). The
   input draws each field's box on it from the browser's facts. It is let go when the request ends.
