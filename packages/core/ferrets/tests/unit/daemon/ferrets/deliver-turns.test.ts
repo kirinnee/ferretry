@@ -713,10 +713,11 @@ describe('M3 a resume tells its caller what it typed for the message (ResumeOpti
     expect(told).toEqual([]);
   });
 
-  test('M3 a line that was typed and whose Enter nothing confirms is told too; one that was never typed is not', async () => {
+  test('M3 a line that was typed and whose Enter nothing confirms, or that may have been typed, is told too; one that was never typed is not', async () => {
     for (const [failure, tells] of [
       [{ kind: 'unconfirmed', stranded: true }, true],
       [{ kind: 'unconfirmed', stranded: false }, true],
+      [undefined, true],
       [{ kind: 'composer_occupied' }, false],
       [{ kind: 'not_ready', why: 'exited' }, false],
     ] as const) {
