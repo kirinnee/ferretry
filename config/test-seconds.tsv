@@ -3483,7 +3483,6 @@ unit	0.2	packages/plugins/conversation/tests/unit/app/hypermedia/fy-render-arriv
 unit	0.2	packages/plugins/conversation/tests/unit/app/hypermedia/fy-render-fence-decisions.test.tsx
 unit	0.2	packages/plugins/conversation/tests/unit/app/hypermedia/fy-render-host.test.tsx
 unit	0.1	packages/plugins/conversation/tests/unit/app/hypermedia/fy-render-r1.test.tsx
-unit	0.1	packages/plugins/conversation/tests/unit/app/hypermedia/glossary-term.test.tsx
 unit	0.0	packages/plugins/conversation/tests/unit/app/hypermedia/held-fences.test.tsx
 unit	0.2	packages/plugins/conversation/tests/unit/app/hypermedia/hypermedia-prose.test.tsx
 unit	0.0	packages/plugins/conversation/tests/unit/app/hypermedia/markdown-engine.test.tsx
@@ -3499,7 +3498,6 @@ unit	0.0	packages/plugins/conversation/tests/unit/app/hypermedia/url-policy.test
 unit	0.0	packages/plugins/conversation/tests/unit/app/hypermedia/voice-line-reading.test.tsx
 unit	0.1	packages/plugins/conversation/tests/unit/app/hypermedia/voice-lines.test.tsx
 unit	0.0	packages/plugins/conversation/tests/unit/app/hypermedia/with-references.test.ts
-unit	0.0	packages/plugins/conversation/tests/unit/app/hypermedia/with-terms.test.ts
 unit	0.0	packages/plugins/conversation/tests/unit/app/lazy-piece.test.tsx
 unit	0.7	packages/plugins/conversation/tests/unit/app/links/continue-conversation.test.tsx
 unit	0.0	packages/plugins/conversation/tests/unit/app/links/conversations-api.test.ts
@@ -7405,7 +7403,11 @@ int	2.8	packages/plugins/conversation/tests/integration/app/fy-render-fragment.s
 int	1.7	packages/plugins/conversation/tests/integration/app/fy-render-frame.visual.test.ts
 int	4.5	packages/plugins/conversation/tests/integration/app/fy-render-html.security.test.ts
 int	7.5	packages/plugins/conversation/tests/integration/app/fy-render-sandbox.security.test.ts
-int	26.5	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
+int	9.0	packages/plugins/conversation/tests/integration/app/hypermedia-csp-format-1.visual.test.ts
+int	9.0	packages/plugins/conversation/tests/integration/app/hypermedia-csp-format-2.visual.test.ts
+int	9.0	packages/plugins/conversation/tests/integration/app/hypermedia-csp-parts-1.visual.test.ts
+int	9.0	packages/plugins/conversation/tests/integration/app/hypermedia-csp-parts-2.visual.test.ts
+int	12.0	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
 int	6.3	packages/plugins/conversation/tests/integration/app/hypermedia-fy-render.visual.test.ts
 int	1.5	packages/plugins/conversation/tests/integration/app/image-viewer.visual.test.ts
 int	2.1	packages/plugins/conversation/tests/integration/app/large-media.visual.test.ts

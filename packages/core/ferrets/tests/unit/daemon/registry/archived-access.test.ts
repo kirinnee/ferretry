@@ -96,6 +96,22 @@ describe('a purged ferret is gone for every door (CORE-20)', () => {
     expect(w.calls).toEqual([]);
   });
 
+  test('an address nobody is known by: the id of a deleted ferret says that it was deleted, any other that there is none', () => {
+    const w = world();
+    w.registry.lineage.setPurge(id('gone-1'), 'done');
+    expect(w.access.resolve('gone-1')).toEqual({ kind: 'unknown' });
+    const answer = (reference: string): unknown => {
+      try {
+        return w.access.refuseUnknown(reference);
+      } catch (error) {
+        return error;
+      }
+    };
+    for (const reference of ['gone-1', ':gone-1'])
+      expect(answer(reference)).toMatchObject({ status: 410, code: 'ferret_purged' });
+    expect(answer('ghost')).toMatchObject({ status: 404, code: 'not-found', message: 'no ferret ghost' });
+  });
+
   test('a purge that begins while the ferret is being brought back wins: the write answers 410, never half-alive', async () => {
     const registry = new FerretRegistry();
     registry.lineage.set({

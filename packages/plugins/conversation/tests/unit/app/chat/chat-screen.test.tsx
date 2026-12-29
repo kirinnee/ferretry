@@ -448,6 +448,23 @@ describe('a ferret the chat cannot read still gets its page (degrade, never blan
     expect(view.container.querySelector('[data-session-state]')?.getAttribute('data-session-state')).toBe('failed');
   });
 
+  test('a deleted ferret’s chat says that it was deleted: no word of checking again, and no box', async () => {
+    const client = daemon(() => '');
+    client.on(VIEW, () => {
+      throw new DaemonCallError(410, 'ferret_purged', 'ferret shared was deleted by retention');
+    });
+    const view = await open(client, 'shared');
+    await waitFor(() => view.container.querySelector('[data-session-deleted]') !== null, 'the words');
+
+    expect(view.container.querySelector('[data-session-deleted]')?.textContent).toBe(
+      "This ferret was deleted and cannot be brought back. Ferretry did not touch the agent's own files, where the talk may still be.",
+    );
+    expect(view.container.textContent).not.toContain('keeps checking');
+    expect(view.container.textContent).not.toContain('could not be read');
+    expect(view.container.querySelector('[data-session-error]')?.textContent).toBe('');
+    expect(view.container.querySelector('[data-session-input] [data-placeholder]')).toBeNull();
+  });
+
   test('on a locked machine it says so and has the unlock, instead of opening without an end', async () => {
     const client = daemon(() => '');
     client.on(VIEW, async () => await new Promise(() => undefined));

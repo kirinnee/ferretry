@@ -1,6 +1,6 @@
 /** Where a merge card may stand: a ferret's own paragraph, and none of the places it puts other people's words. */
 import { describe, expect, it } from 'bun:test';
-import { type Document, parse } from 'durian-hypermedia';
+import { type Document, parse } from 'durian-markdown';
 import { configureDurian } from '../../../../app/hypermedia/durian.ts';
 import { MERGE_CARD_BLOCK, withMergeCards } from '../../../../app/hypermedia/with-merge-cards.ts';
 import { withReferences } from '../../../../app/hypermedia/with-references.ts';

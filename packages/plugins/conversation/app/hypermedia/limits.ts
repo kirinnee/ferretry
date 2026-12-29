@@ -1,3 +1,5 @@
+import { REFERENCE_LIST_LIMITS } from '../../contract/cited-references.ts';
+
 /**
  * THE SIZE A MESSAGE MAY BE AND STILL BE PARSED AS HYPERMEDIA. Durian's own cap is 1 MB; its Markdown reader (markdown-it since 0.6.2, linear in the text) is still
  * the dearest part of a parse, and the transcript tail the daemon hands the app is 512 KiB, so a message over 300,000 bytes is a log pasted whole, not prose
@@ -18,6 +20,16 @@ export const MESSAGE_LIMITS = { maxInputBytes: MAX_MESSAGE_BYTES } as const;
  * the text it is ({@link exceedsParserBudget}), never as that error.
  */
 export const PARSER_LIMITS = { maxInputBytes: 1_000_000 } as const;
+/**
+ * The step caps of a read. Durian counts one step for every character it offers to each reader of marks in prose (the word list, the
+ * citations) and draws them from the budget of a chart's formulas, 300,000 a page, so a long text would lose its marks half way. No
+ * formula of a message is ever evaluated (a chart is held as code), so what these bound is that count alone: a text at
+ * {@link PARSER_LIMITS} read by every one of them, and a full word list prepared.
+ */
+const MARK_STEP_LIMITS = { maxEvalSteps: 1_000_000, maxPageEvalSteps: 6_000_000 } as const;
+
+/** Everything a read lays over Durian's caps for text nobody reviewed, the word list's own aside (`prose-words.ts`). */
+export const READ_LIMITS = { ...PARSER_LIMITS, ...REFERENCE_LIST_LIMITS, ...MARK_STEP_LIMITS } as const;
 // Durian's other caps are NOT here: this file runs on the page's main thread and may not import Durian. `parse-message.ts` (in
 // the worker) lays this over Durian's `UNTRUSTED_LIMITS`, the caps for text nobody reviewed.
 

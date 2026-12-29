@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { ACP_TRANSCRIPTS } from '../../contract/index.ts';
+import { MAX_SECRET_VALUE_LENGTH } from '@ferretry/core-vault/contract';
+import { ACP_TRANSCRIPTS, type AcpRecord } from '../../contract/index.ts';
 import { FERRET, until, world, type World } from '../support/world.ts';
 
 /** `AcpApi.recordFile`: the file the Tail's roster reads for a ferret on this runner. */
@@ -29,5 +30,28 @@ describe('which record file the Tail reads', () => {
 
     await w.runner.stop(started.value.handle, 'now');
     expect(await w.runner.recordFile(FERRET)).toBe(w.state.pathOf(ACP_TRANSCRIPTS, old));
+  });
+});
+
+describe('the records of a ferret as they are shown', () => {
+  test('a tool text that goes on is shown without its last characters, every other record as it is; the file stays', async () => {
+    const w = await world();
+    worlds.push(w);
+    expect(await w.runner.records(FERRET, 10)).toEqual([]);
+    const file = w.transcripts.nameOf(FERRET, 'sess-0');
+    const at = '2026-05-01T10:00:00.000Z';
+    const kept = 'line of a tool\n'.repeat(2_000);
+    const lines: AcpRecord[] = [
+      { v: 1, at, kind: 'tool', id: 't', input: `${kept}…[truncated]` },
+      { v: 1, at, kind: 'tool-update', id: 't', output: 'short' },
+    ];
+    await w.transcripts.append(file, lines);
+    const written = await w.transcripts.records(file, 10);
+    expect(written).toEqual(lines);
+
+    const [call, update] = await w.runner.records(FERRET, 10);
+    expect(call).toEqual({ ...lines[0], input: `${kept.slice(0, -MAX_SECRET_VALUE_LENGTH)}…[truncated]` } as AcpRecord);
+    expect(update).toEqual(lines[1]);
+    expect(await w.transcripts.records(file, 10)).toEqual(written);
   });
 });

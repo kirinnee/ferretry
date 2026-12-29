@@ -17,7 +17,7 @@ const scene = visualScene({
 /** Durian's own sheet, which only the Vite build makes: with it the block looks as it does in the app. It goes FIRST, as there. */
 const durianCss = async (): Promise<string> => {
   const plugin = createRequire(new URL('../../../plugins/conversation/package.json', import.meta.url));
-  const root = dirname(plugin.resolve('durian-hypermedia/package.json'));
+  const root = dirname(plugin.resolve('durian-markdown/package.json'));
   const { buildCss } = (await import(join(root, 'scripts/build-css.ts'))) as { buildCss: () => string };
   return buildCss();
 };

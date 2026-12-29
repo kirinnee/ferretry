@@ -22,7 +22,15 @@
 import { secretMask } from '../../../contract/index.ts';
 import { mergeRanges, type TextRange } from './policy.ts';
 import { encodedValuesIn } from './encoded-values.ts';
-import { ANCHOR_CHARS, fingerprintOfValues, type KeyedMatch, type KeyedMatcher } from './keyed-matcher.ts';
+import { firstEscaped } from './json-spelling.ts';
+import {
+  ANCHOR_CHARS,
+  contentInText,
+  fingerprintOfValues,
+  jsonSpellingsOf,
+  type KeyedMatch,
+  type KeyedMatcher,
+} from './keyed-matcher.ts';
 
 /**
  * The most characters the SYNCHRONOUS `text`, `cells` and `lines` take (joined). They cannot hand the event loop back, and an
@@ -369,6 +377,20 @@ function numberPattern(entry: MaskValue): RegExp | undefined {
   return pattern ?? undefined;
 }
 
+/**
+ * What `text` may hold of a value: itself, itself without its last line break, and how JSON writes it. Those of JSON are made only for a text
+ * that could hold one: it has a backslash and, where it is asked for `whole` ones, the value's beginning up to the first character JSON
+ * writes another way.
+ */
+function spellingsOf(value: string, text: string, whole: boolean): readonly string[] {
+  const content = contentInText(value);
+  const spelled = content === undefined ? [value] : [value, content];
+  if (!text.includes('\\')) return spelled;
+  const plain = firstEscaped(value);
+  if (plain === -1 || (whole && !text.includes(value.slice(0, plain)))) return spelled;
+  return [...spelled, ...jsonSpellingsOf(value)];
+}
+
 function occurrences(text: string, entry: MaskValue): TextRange[] {
   const found: TextRange[] = [];
   const pattern = numberPattern(entry);
@@ -378,8 +400,9 @@ function occurrences(text: string, entry: MaskValue): TextRange[] {
       found.push({ start: hit.index, end: hit.index + hit[0].length });
     return found;
   }
-  for (let at = text.indexOf(entry.value); at !== -1; at = text.indexOf(entry.value, at + 1))
-    found.push({ start: at, end: at + entry.value.length });
+  for (const value of spellingsOf(entry.value, text, true))
+    for (let at = text.indexOf(value); at !== -1; at = text.indexOf(value, at + 1))
+      found.push({ start: at, end: at + value.length });
   return found;
 }
 
@@ -544,14 +567,13 @@ function cutValue(text: string, values: readonly MaskValue[]): Match | undefined
   while (end > 0 && text.charCodeAt(end - 1) === 0xfffd) end--;
   const body = text.slice(0, end);
   let longest: { readonly entry: MaskValue; readonly length: number } | undefined;
-  for (const entry of values) {
-    const { value } = entry;
-    for (let length = Math.min(value.length - 1, body.length); length > (longest?.length ?? 0); length--)
-      if (body.endsWith(value.slice(0, length))) {
-        longest = { entry, length };
-        break;
-      }
-  }
+  for (const entry of values)
+    for (const value of spellingsOf(entry.value, body, false))
+      for (let length = Math.min(value.length - 1, body.length); length > (longest?.length ?? 0); length--)
+        if (body.endsWith(value.slice(0, length))) {
+          longest = { entry, length };
+          break;
+        }
   return longest === undefined
     ? undefined
     : { start: body.length - longest.length, end: text.length, entry: longest.entry };

@@ -214,6 +214,12 @@ export class SharpSettle<T> {
     this.drain();
   }
 
+  /** The page itself went to another document: its picture is sent also when it looks the same, for the screens took the last one away. */
+  documentReplaced(): void {
+    this.shown = undefined;
+    this.documentChanged();
+  }
+
   /** A new document may render the same JPEG, but its clean scan and native history belong to the preceding document. */
   documentChanged(): void {
     this.generation += 1;
