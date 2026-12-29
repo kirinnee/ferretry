@@ -10,7 +10,8 @@ import {
   ACP_TRANSCRIPTS,
   MAX_RECORD_TEXT,
 } from '../../contract/index.ts';
-import { maskDeepAsync, scopeText } from '../lib/scrub.ts';
+import { finishedRecord, goesOn, shownRecord } from '../lib/payload.ts';
+import { maskDeepAsync, payloadMask, scopeText } from '../lib/scrub.ts';
 
 /** How much of the end of a transcript one read takes: a turn's records are near the end. */
 const TAIL_BYTES = 1024 * 1024;
@@ -348,11 +349,12 @@ export class TranscriptFiles {
     held.drained = undefined;
   }
 
-  /** The record masked whole; `undefined` when the masker cannot be used (nothing is then written: fail closed). */
+  /** The record masked whole, a tool's text finished; `undefined` when the masker cannot be used (nothing is then written: fail closed). */
   async #mask(record: AcpRecord): Promise<AcpRecord | undefined> {
     try {
       return await this.redaction.read(async scope => {
-        const masked = (await maskDeepAsync(record, scopeText(scope))) as AcpRecord;
+        const whole = await finishedRecord(record, payloadMask(scope));
+        const masked = (await maskDeepAsync(whole, scopeText(scope))) as AcpRecord;
         // These ids were derived from the original in the runner, before either scrubber: never redact the opaque key again.
         return 'id' in record ? ({ ...masked, id: record.id } as AcpRecord) : masked;
       });
@@ -428,6 +430,18 @@ export class TranscriptFiles {
     await (this.#chains.get(name) ?? Promise.resolve());
     const read = await this.state.tail(ACP_TRANSCRIPTS, { maxBytes: TAIL_BYTES, name }).catch(() => undefined);
     return read === undefined ? [] : read.records.slice(-limit);
+  }
+
+  /** {@link records} for whoever shows them. The file is not touched. */
+  async shown(name: string, limit: number): Promise<readonly AcpRecord[]> {
+    const records = await this.records(name, limit);
+    if (!records.some(goesOn)) return records;
+    return await this.redaction.read(async scope => {
+      const mask = payloadMask(scope);
+      const shown: AcpRecord[] = [];
+      for (const record of records) shown.push(await shownRecord(record, mask));
+      return shown;
+    });
   }
 
   /**
