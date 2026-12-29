@@ -38,10 +38,21 @@ export function archivedAccess(deps: {
         .map(entry => ({ id: entry.id, name: entry.name, status: 'stopped' })),
     );
   };
-  const reviveForWrite = async (ferret: FerretId, method: string): Promise<void> => {
-    // A ferret the purge took is gone for every door, reads and writes alike, and says so (CORE-20).
+  /** A ferret the purge took is gone for every door, reads and writes alike, and says so (CORE-20). */
+  const refusePurged = (ferret: FerretId): void => {
     if (deps.registry.lineage.isPurged(ferret))
       throw new ApiError(410, `ferret ${ferret} was deleted by retention`, 'ferret_purged');
+  };
+  /**
+   * What a door answers for an address `resolve` knows nobody by: the id of a deleted ferret says so, any other says there is none. Only its
+   * whole id does: its names went with its documents, and a name may be another ferret's by now.
+   */
+  const refuseUnknown = (reference: string): never => {
+    refusePurged((reference.startsWith(':') ? reference.slice(1) : reference) as FerretId);
+    throw new ApiError(404, `no ferret ${reference}`, 'not-found');
+  };
+  const reviveForWrite = async (ferret: FerretId, method: string): Promise<void> => {
+    refusePurged(ferret);
     if (method === 'GET' || method === 'HEAD') return;
     if (deps.registry.get(ferret) !== undefined || !deps.registry.lineage.isArchived(ferret)) return;
     // The session store's own record first; a session whose documents cannot be read keeps its archive flag (its next write
@@ -49,10 +60,9 @@ export function archivedAccess(deps: {
     await deps.retain(ferret).catch(() => undefined);
     await deps.revive(ferret);
     // A purge that began while the ferret was being brought back wins: the write finds it gone, loudly, never half-alive.
-    if (deps.registry.lineage.isPurged(ferret))
-      throw new ApiError(410, `ferret ${ferret} was deleted by retention`, 'ferret_purged');
+    refusePurged(ferret);
   };
-  return { resolve, reviveForWrite };
+  return { resolve, refuseUnknown, reviveForWrite };
 }
 
 /**

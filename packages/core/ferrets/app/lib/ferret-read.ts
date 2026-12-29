@@ -78,13 +78,14 @@ export function useFerret(client: LiveFerretsClient, subject: string | undefined
 
 /**
  * {@link useFerret} for a surface that holds a person's work (an open dialog, half-typed words, a paused restart): a RE-read that
- * fails keeps the ferret as last read, so a moment without signal does not take the surface away. A ferret that is gone (404) is
- * gone, and a first read that fails is a failure as ever.
+ * fails keeps the ferret as last read, so a moment without signal does not take the surface away. A ferret that is gone (404, or
+ * 410 when it was deleted) is gone, and a first read that fails is a failure as ever.
  */
 export function useHeldFerret(client: LiveFerretsClient, subject: string | undefined): UseFerret {
   const { read, reload } = useFerret(client, subject);
   const held = useRef<{ readonly subject: string | undefined; readonly read: FerretRead } | null>(null);
   if (read.kind === 'ready') held.current = { subject, read };
-  const keeps = read.kind === 'failed' && read.failure.status !== 404 && held.current?.subject === subject;
+  const gone = read.kind === 'failed' && (read.failure.status === 404 || read.failure.status === 410);
+  const keeps = read.kind === 'failed' && !gone && held.current?.subject === subject;
   return { read: keeps && held.current !== null ? held.current.read : read, reload };
 }
