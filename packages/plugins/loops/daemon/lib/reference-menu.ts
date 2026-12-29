@@ -1,3 +1,4 @@
+import { cap } from '@ferretry/core-gate/contract';
 import {
   type ReferenceCatalogEntry,
   type ReferenceCatalogInput,
@@ -25,8 +26,12 @@ const entryOf = (loop: LoopRow): ReferenceCatalogEntry => ({
  *
  * A query narrows by id or name, case ignored. `half` is the loops half, which exists only while the `rounds` plugin asks for it: with it
  * off there are no loops to offer, and the menu is empty, never an error. Only ids, names and states leave; nothing of a loop's goal or file.
+ *
+ * The demand is the one `GET /v1/loops` declares (`fleet` use), because this reads the same list; Conversation asks it of the caller before
+ * `entries` runs, so a device narrowed off the fleet is refused here exactly as it is on the route, and learns no loop name.
  */
 export const loopReferenceProvider = (half: () => Pick<LoopsApi, 'list'> | undefined): ReferenceCatalogProvider => ({
+  demand: cap('fleet', 'use'),
   entries: async (input: ReferenceCatalogInput): Promise<readonly ReferenceCatalogEntry[]> => {
     const api = half();
     if (api === undefined) return [];

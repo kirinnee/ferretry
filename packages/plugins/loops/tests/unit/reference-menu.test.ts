@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { cap } from '@ferretry/core-gate/contract';
 import type { Log } from '@ferretry/kernel/contract';
 import { HookEngine } from '@ferretry/kernel/host';
 import { definePlugin } from '@ferretry/kernel/manifest';
@@ -10,6 +11,7 @@ import {
 } from '@ferretry/plugin-conversation/contract';
 import type { LoopRow, LoopsApi, Page } from '../../contract/index.ts';
 import { loopReferenceProvider } from '../../daemon/lib/reference-menu.ts';
+import rounds from '../../../rounds/manifest.ts';
 import manifest from '../../manifest.ts';
 
 const silent: Log = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {}, child: () => silent };
@@ -61,6 +63,13 @@ describe('the `~` loop menu (reference.catalog)', () => {
       { token: 'L8', label: 'Paused by hand', detail: 'off' },
     ]);
     for (const entry of entries) expect(ReferenceCatalogEntrySchema.safeParse(entry).success).toBe(true);
+  });
+
+  test('it declares the demand the loops list route declares (GET /v1/loops: fleet use), so a device off the fleet learns no name', () => {
+    const route = rounds.actions.routes.find(each => each.key === 'GET /v1/loops');
+    expect(route?.capability).toBeDefined();
+    expect(loopReferenceProvider(() => listing(LOOPS)).demand).toEqual(route?.capability as never);
+    expect(loopReferenceProvider(() => listing(LOOPS)).demand).toEqual(cap('fleet', 'use'));
   });
 
   test('a query narrows by id or name, case ignored', async () => {
