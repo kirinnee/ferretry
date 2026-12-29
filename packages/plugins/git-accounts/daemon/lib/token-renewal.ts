@@ -24,12 +24,17 @@ const RefreshAnswer = z.object({
   error: z.string().max(100).optional(),
 });
 
-/** What a renewal came to: `none` there was no refresh key to use; `refused` the sign-in is over (sign in again); `unreachable` nothing is known. */
+/**
+ * What a renewal came to: `none` there was no refresh key to use; `refused` the sign-in is over (sign in again); `unreachable` GitHub gave no
+ * answer (or a 5xx, a 429): nothing is known; `unknown` GitHub ANSWERED with another error (a client id changed since the sign-in, an app
+ * that was deleted): the pair cannot be used and the caller has to look at the key itself.
+ */
 export type Renewed =
   | { readonly kind: 'renewed'; readonly access: string }
   | { readonly kind: 'none' }
   | { readonly kind: 'refused' }
-  | { readonly kind: 'unreachable' };
+  | { readonly kind: 'unreachable' }
+  | { readonly kind: 'unknown' };
 
 export interface TokenRenewalDeps {
   readonly http: GithubHttp;
@@ -45,6 +50,8 @@ export const renewBefore = (lifeMs: number | undefined): number =>
 
 export class TokenRenewal {
   readonly #flights = new Map<GitAccountId, Promise<Renewed>>();
+  /** The refresh key GitHub refused for each account: not asked with again until the pair changes. */
+  readonly #dead = new Map<GitAccountId, string>();
   #renewed: (id: GitAccountId) => void = () => undefined;
 
   constructor(private readonly deps: TokenRenewalDeps) {}
@@ -60,22 +67,27 @@ export class TokenRenewal {
     if (credential === undefined) return undefined;
     if (credential.refresh === undefined || credential.accessEndsAt === undefined) return credential.access;
     if (credential.accessEndsAt - renewBefore(credential.lifeMs) > this.deps.nowMs()) return credential.access;
-    const renewed = await this.renew(id, provider);
+    const renewed = await this.renew(id, provider, credential.refresh);
     return renewed.kind === 'renewed' ? renewed.access : credential.access;
   }
 
-  /** One renewal at a time for the account: a caller that comes while one is out waits for that one. */
-  renew(id: GitAccountId, provider: GitProvider): Promise<Renewed> {
+  /**
+   * One renewal at a time for the account: a caller that comes while one is out waits for that one. `seen` is the refresh key the caller read: when
+   * another stands now (a renewal ended between its read and its call) the stored key is answered and the new pair is not renewed again.
+   */
+  renew(id: GitAccountId, provider: GitProvider, seen?: string): Promise<Renewed> {
     const running = this.#flights.get(id);
     if (running !== undefined) return running;
-    const flight = this.#renew(id, provider).finally(() => this.#flights.delete(id));
+    const flight = this.#renew(id, provider, seen).finally(() => this.#flights.delete(id));
     this.#flights.set(id, flight);
     return flight;
   }
 
-  async #renew(id: GitAccountId, provider: GitProvider): Promise<Renewed> {
+  async #renew(id: GitAccountId, provider: GitProvider, seen: string | undefined): Promise<Renewed> {
     const before = await this.deps.book.credential(id).catch(() => undefined);
     if (before?.refresh === undefined) return { kind: 'none' };
+    if (seen !== undefined && before.refresh !== seen) return { kind: 'renewed', access: before.access };
+    if (this.#dead.get(id) === before.refresh) return { kind: 'refused' };
     let response: GithubResponse;
     try {
       response = await this.deps.http.request({
@@ -93,8 +105,13 @@ export class TokenRenewal {
     const parsed = RefreshAnswer.safeParse(response.body);
     if (response.status >= 500 || !parsed.success) return { kind: 'unreachable' };
     const answer = parsed.data;
-    if (answer.access_token === undefined)
-      return answer.error === 'bad_refresh_token' ? { kind: 'refused' } : { kind: 'unreachable' };
+    if (answer.access_token === undefined) {
+      if (answer.error === 'bad_refresh_token') {
+        this.#dead.set(id, before.refresh);
+        return { kind: 'refused' };
+      }
+      return response.status === 429 || answer.error === undefined ? { kind: 'unreachable' } : { kind: 'unknown' };
+    }
     const now = this.deps.nowMs();
     const next: Credential = {
       access: answer.access_token,
@@ -115,6 +132,7 @@ export class TokenRenewal {
         return current === undefined ? { kind: 'refused' } : { kind: 'renewed', access: current.access };
       }
     } catch {
+      this.#dead.set(id, before.refresh);
       return { kind: 'refused' };
     }
     this.#renewed(id);

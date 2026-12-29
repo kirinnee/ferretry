@@ -172,7 +172,8 @@ export class AccountBook {
    */
   async swap(id: GitAccountId, from: string, next: Credential): Promise<'swapped' | 'superseded'> {
     const current = await this.credential(id);
-    if (current?.refresh !== from) return 'superseded';
+    // An account removed in this very moment leaves nothing to write under (its record is looked at right before the write).
+    if (current?.refresh !== from || (await this.find(id)) === undefined) return 'superseded';
     await this.tokens.put(id as SealedName, sealCredential(next));
     return 'swapped';
   }

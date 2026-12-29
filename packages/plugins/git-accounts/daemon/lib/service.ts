@@ -202,28 +202,33 @@ export class GitAccountsService {
   async #confirmRefusal(id: GitAccountId, epochSeen: number): Promise<void> {
     let epoch = epochSeen;
     try {
-      let token = await this.book.token(id);
+      const token = await this.book.token(id);
       if (token === undefined || epoch !== this.#epochOf(id)) return;
-      const renewed =
-        this.renewal === undefined ? ({ kind: 'none' } as const) : await this.renewal.renew(id, providerOfId(id));
-      // No answer says nothing (nobody knows whether the pair was used). Only a refused renewal ends the sign-in, at once: the key cannot come back.
-      if (renewed.kind === 'unreachable') return;
-      if (renewed.kind === 'refused') {
-        if (epoch === this.#epochOf(id)) this.#markRefused(id);
+      const url = forgeFor(providerOfId(id)).userUrl;
+      // The key as it is, first: a lone 401 must not end the old key under every command that runs (a renewal does).
+      const again = await this.http.request({ method: 'GET', url, bearer: token });
+      if (epoch !== this.#epochOf(id)) return;
+      if (again.status < 400) {
+        this.#refused.delete(id);
+        this.#told(id, false);
         return;
       }
-      if (renewed.kind === 'renewed') {
-        token = renewed.access;
-        epoch = this.#epochOf(id);
+      if (again.status !== 401) return;
+      // Refused twice. A key with a renewal key is renewed ONCE and GitHub is asked with the new key.
+      const renewed =
+        this.renewal === undefined ? ({ kind: 'none' } as const) : await this.renewal.renew(id, providerOfId(id));
+      // No answer says nothing (nobody knows whether the pair was used). A renewal key GitHub refuses ends the sign-in at once; an ANSWER that
+      // is another error (a client id changed, an app deleted) leaves the second 401 standing: the key itself is what ended.
+      if (renewed.kind === 'unreachable' || epoch !== this.#epochOf(id)) return;
+      if (renewed.kind !== 'renewed') {
+        this.#markRefused(id);
+        return;
       }
-      const again = await this.http.request({
-        method: 'GET',
-        url: forgeFor(providerOfId(id)).userUrl,
-        bearer: token,
-      });
+      epoch = this.#epochOf(id);
+      const renewedLook = await this.http.request({ method: 'GET', url, bearer: renewed.access });
       if (epoch !== this.#epochOf(id)) return;
-      if (again.status === 401) this.#markRefused(id);
-      else if (again.status < 400) {
+      if (renewedLook.status === 401) this.#markRefused(id);
+      else if (renewedLook.status < 400) {
         this.#refused.delete(id);
         this.#told(id, false);
       }
