@@ -1406,6 +1406,8 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   - **Held for the owner stays held.** A step back of a task the rounds stopped is parked with the hold and goes on at that stage after the owner's answer; nothing goes forward before it.
   - **The question about its plan goes with it.** Back before `spec` it is taken back (while the owner is just answering, nothing moves); at `spec` again it is asked again, never about a version
     the owner did not say yes to. An approved plan is not rewritten on the side: that is `fy task supersede`.
+    A task that is **dropped**, by whomever, takes its open question back too, about its plan and about its design (`daemon/adapters/dropped-asks.ts`): the item says that the task was dropped, and why. What a
+    stop left open is taken back once after the next start.
   - **A new triage after that makes a task bigger, never smaller**, once it had a plan or was at work: not its size, risk, tags or kind, and it does not become an emergency. Smaller is the owner's to say.
   - **A tiny task parked at work** goes on, unless the owner wrote about one of the four since its triage: then it gets a plan first (`spec`).
   - Declared gaps: a story longer than the board reads (60 moves) counts an old yes to a deed as used; words about one of the four that arrive while a tiny task is simply at work stop nothing yet; the

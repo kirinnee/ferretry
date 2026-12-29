@@ -55,34 +55,30 @@ const world = async () => {
     base
       .everyAsk()
       .filter(ask => ask.raiseKey?.startsWith(`board.${kind}:${id}:`) === true)
-      .map(ask => ({ state: ask.state, reason: ask.closeReason, note: ask.closeNote }));
+      .map(ask => ({ state: ask.state, reason: ask.closeReason }));
   const drop = async (id: string, who = 'owner') =>
     await post(`/v1/board/tasks/${id}`, { action: 'drop', reason: WHY }, who);
   return { ...base, post, waiting, asked, drop };
 };
-const OPEN = { state: 'open', reason: undefined, note: undefined };
+const OPEN = { state: 'open', reason: undefined };
+const GONE = { state: 'dismissed', reason: 'superseded' };
 
 describe('a task dropped while its plan waits for the yes', () => {
-  test.each(['owner', `ferret:${LEAD}`])(
-    'its question goes and the item says why, dropped by %s; another task’s stays',
-    async who => {
-      const w = await world();
-      const [gone, stays] = [await w.waiting(), await w.waiting()];
-      expect([w.asked(gone), w.asked(stays)]).toEqual([[OPEN], [OPEN]]);
+  test.each(['owner', `ferret:${LEAD}`])('its question goes, dropped by %s; another task’s stays', async who => {
+    const w = await world();
+    const [gone, stays] = [await w.waiting(), await w.waiting()];
+    expect([w.asked(gone), w.asked(stays)]).toEqual([[OPEN], [OPEN]]);
 
-      await w.drop(gone, who);
+    await w.drop(gone, who);
 
-      const [closed] = w.asked(gone);
-      expect(closed).toMatchObject({ state: 'dismissed', reason: 'superseded' });
-      expect(closed?.note).toBe(`The task was dropped, so nothing is asked any more: ${WHY}`);
-      expect(w.asked(stays)).toEqual([OPEN]);
-    },
-  );
+    expect(w.asked(gone)).toEqual([GONE]);
+    expect(w.asked(stays)).toEqual([OPEN]);
+  });
 
   test('its ferret brings it back to its plan: the owner is asked again, once', async () => {
     const w = await world();
     const id = await w.waiting();
-    await w.drop(id);
+    await w.drop(id, `ferret:${LEAD}`);
 
     await w.post(
       `/v1/board/tasks/${id}/stage`,
@@ -104,7 +100,7 @@ describe('a task dropped while its plan waits for the yes', () => {
 
     await w.host.runJob('board-dropped-asks');
 
-    expect(w.asked(gone)[0]).toMatchObject({ state: 'dismissed', reason: 'superseded' });
+    expect(w.asked(gone)).toEqual([GONE]);
     expect(w.asked(stays)).toEqual([OPEN]);
   });
 });

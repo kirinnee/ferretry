@@ -19,6 +19,7 @@ import {
   triageDepth,
 } from '../../../contract/index.ts';
 import { AnswerFeed, type FeedOutcome } from '../../../daemon/adapters/answer-feed.ts';
+import { DroppedAsks } from '../../../daemon/adapters/dropped-asks.ts';
 import { entryOfKey } from '../../../daemon/adapters/asks.ts';
 import { isLineEntry } from '../../../daemon/adapters/line-asks.ts';
 import { KeyedSerial } from '../../../daemon/lib/projects/serial.ts';
@@ -528,6 +529,31 @@ describe('how the owner’s answer to a spec reads in the topic Log (review 4042
     await drain();
     expect(await wiring.service.arrived(id(36), LEAD)).toContain('write the next version');
     expect(await open('spec:F36:')).toBe(0);
+  });
+
+  test('a dropped task: no press starts it, its question goes with the reason on it, and a task that is back is asked anew', async () => {
+    const { world, wiring, reply, drain, agendaOf, view } = await rigged([{ id: id(37), askedBy: 'person' }]);
+    await wiring.service.write(id(37), { markdown: spec() }, OWNER);
+    const before = world.store.cards.get(id(37))!;
+    const agenda = await agendaOf('board.spec:F37:v1');
+    await world.board.act(id(37), { action: 'drop', reason: 'No, keep them after all.' }, OWNER);
+    // Pressed before the board took the question back: refused, and nothing moves.
+    await expect(reply(agenda, 'approve')).rejects.toThrow('not waiting for a yes any more');
+    await drain();
+    expect(world.store.cards.get(id(37))?.work?.stage).toBe('dropped');
+
+    const asks = new DroppedAsks(view, async task => world.store.cards.get(task), String);
+    await asks.look();
+    expect(await rig.service().show(agenda as never)).toMatchObject({
+      state: 'dismissed',
+      closeReason: 'superseded',
+      closeNote: 'The task was dropped, so nothing is asked any more: No, keep them after all.',
+    });
+
+    world.store.cards.set(id(37), before);
+    const LEAD = { kind: 'ferret', ferret: 'lead' } as const;
+    expect(await wiring.service.arrived(id(37), LEAD)).toContain('The owner is asked about its plan');
+    expect((await boardView().find({ keyPrefix: 'board.spec:F37:', state: ['open'] })).rows).toHaveLength(1);
   });
 
   test('the board hearing the same answer again changes nothing: the first outcome stands', async () => {
