@@ -4,10 +4,12 @@
  * in the daemon's words and the list read again, never a yes in focus).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { interact, mount, type Mounted } from '@ferretry/app/testing';
+import { installManualClock, interact, mount, type Mounted, ShellContext } from '@ferretry/app/testing';
 import { RightQuestionCard, rightQuestionKind, unfenced } from '../../../app/features/requests/right-question-kind.tsx';
 import { fleetIn } from '../../../app/lib/agenda-fleet.ts';
+import { CARD_WAIT_MS, YES_SETTLE_MS } from '../../../app/features/agenda/merge-question.tsx';
 import type { AskFull } from '../../../contract/index.ts';
+import { type Drawn, MERGE_KEY, MERGE_WHY, shellWithCard } from '../../support/app/merge-box.tsx';
 
 let mounted: Mounted | undefined;
 afterEach(async () => {
@@ -152,6 +154,7 @@ describe('the card', () => {
     const ask = WHOLE.A4 as AskFull;
     mounted = await mount(
       <RightQuestionCard
+        daemon="made-up"
         ask={ask}
         give={give}
         onDone={() => undefined}
@@ -179,6 +182,7 @@ describe('the card', () => {
     let done = 0;
     mounted = await mount(
       <RightQuestionCard
+        daemon="made-up"
         ask={WHOLE.A3 as AskFull}
         give={async (_ask, body) => void sent.push(body)}
         onDone={() => (done += 1)}
@@ -198,6 +202,7 @@ describe('the card', () => {
     let refreshed = 0;
     mounted = await mount(
       <RightQuestionCard
+        daemon="made-up"
         ask={WHOLE.A3 as AskFull}
         give={async () => {
           throw new Error('Only a paired device may say yes to this.');
@@ -273,6 +278,7 @@ describe('what is allowed is shown whole before it can be allowed', () => {
     await withBoxSizes(600, async () => {
       mounted = await mount(
         <RightQuestionCard
+          daemon="made-up"
           ask={WHOLE.A4 as AskFull}
           give={async () => 'sent'}
           onDone={never}
@@ -308,6 +314,7 @@ describe('what is allowed is shown whole before it can be allowed', () => {
     let refreshed = 0;
     mounted = await mount(
       <RightQuestionCard
+        daemon="made-up"
         ask={WHOLE.A4 as AskFull}
         give={async () => 'sent'}
         onDone={never}
@@ -344,6 +351,7 @@ describe('how a yes is drawn', () => {
   const card = async (raiseKey: string) => {
     mounted = await mount(
       <RightQuestionCard
+        daemon="made-up"
         ask={{ ...(WHOLE.A4 as AskFull), raiseKey }}
         give={async () => 'sent'}
         onDone={never}
@@ -374,10 +382,173 @@ describe('how a yes is drawn', () => {
   });
 });
 
+describe('a merge in the window', () => {
+  const ASK = {
+    ...MERGE,
+    title: 'Zoe wants to merge octo/demo#7',
+    why: MERGE_WHY,
+    version: 4,
+    raiseKey: MERGE_KEY,
+    from: 'ferret-1',
+  } as unknown as AskFull;
+  const draw = async (shell: never, over: object = {}, surface?: 'item') => {
+    const sent: unknown[] = [];
+    let done = 0;
+    mounted = await mount(
+      <ShellContext.Provider value={shell}>
+        <RightQuestionCard
+          daemon="made-up"
+          ask={{ ...ASK, ...over }}
+          surface={surface}
+          give={async (_ask, body) => void sent.push(body)}
+          onDone={() => (done += 1)}
+          onRefresh={never}
+          tabs={[]}
+        />
+      </ShellContext.Provider>,
+    );
+    const { container } = mounted;
+    const buttons = () => [...container.querySelectorAll<HTMLButtonElement>('[data-right-question-answer]')];
+    return {
+      container,
+      sent,
+      done: () => done,
+      merge: () => container.querySelector<HTMLButtonElement>('[data-right-question-merge-act]'),
+      row: () => [...container.querySelectorAll('[aria-label="Your answers"] button')].map(each => each.textContent),
+      labels: () => buttons().map(button => button.getAttribute('data-right-question-answer')),
+      yes: () => buttons().find(button => button.getAttribute('data-right-question-answer') === 'Yes'),
+    };
+  };
+  let clock: ReturnType<typeof installManualClock> | undefined;
+  afterEach(() => {
+    clock?.restore();
+    clock = undefined;
+  });
+
+  it('stands on the box of Pull requests with No beside it: no Yes, and nothing said twice', async () => {
+    const drawn: Drawn[] = [];
+    const card = await draw(shellWithCard(drawn));
+    await interact(() => drawn.at(-1)?.onStands(true, true, 'ready'));
+    expect([drawn.at(-1)?.repo, drawn.at(-1)?.number]).toEqual(['octo/demo', 7]);
+    expect(card.container.querySelector('[data-right-question-merge] [data-probe-merge-card]')).not.toBeNull();
+    expect(card.labels()).toEqual(['No']);
+    expect(card.container.querySelector('[data-right-question-text]')).toBeNull();
+    expect(card.container.querySelector('[data-right-question-gate]')).toBeNull();
+  });
+
+  it('while the box offers no merge, Yes stands with what it does then, after half a second and with the words read; it goes out under the version shown', async () => {
+    clock = installManualClock();
+    const drawn: Drawn[] = [];
+    const card = await draw(shellWithCard(drawn));
+    await interact(() => drawn.at(-1)?.onStands(false, true, 'checks-running'));
+    expect(card.labels()).toEqual(['Yes', 'No']);
+    expect(card.container.querySelector('[data-right-question-beside]')?.textContent).toBe(
+      'Zoe wants to merge this. Only this one merge goes through. Yes merges now, without waiting for the checks, unless GitHub requires them.',
+    );
+    expect(card.container.querySelector('[data-right-question-text]')?.textContent).toContain('Sort the baskets');
+    expect(card.yes()?.disabled).toBe(true);
+    await interact(() => clock?.advance(YES_SETTLE_MS));
+    expect(card.yes()?.disabled).toBe(false);
+    await interact(() => card.yes()?.click());
+    expect(card.sent).toEqual([expect.objectContaining({ action: 'resolve', id: 'A3', askVersion: 4 })]);
+  });
+
+  it('that Yes waits for the words to be read to their end', async () => {
+    clock = installManualClock();
+    await withBoxSizes(600, async () => {
+      const drawn: Drawn[] = [];
+      const card = await draw(shellWithCard(drawn));
+      await interact(() => drawn.at(-1)?.onStands(false, true, 'checks-running'));
+      await interact(() => clock?.advance(YES_SETTLE_MS));
+      expect(card.yes()?.disabled).toBe(true);
+      expect(card.container.querySelector('[data-right-question-gate]')?.textContent).toBe('Read to the end first');
+    });
+  });
+
+  describe('on an item, where the answers stand at the bottom', () => {
+    const act = (over: object = {}) => ({
+      does: 'merge',
+      label: 'Merge',
+      held: false,
+      press: () => undefined,
+      ...over,
+    });
+
+    it('Merge stands in one row with No and names the pull request, held until the box offers it; one press is the merge, and then it is done', async () => {
+      const drawn: Drawn[] = [];
+      const card = await draw(shellWithCard(drawn), {}, 'item');
+      // From the first moment, so that No never moves.
+      expect(card.row()).toEqual(['Merge octo/demo#7', 'No']);
+      expect(card.merge()?.disabled).toBe(true);
+      let pressed = 0;
+      await interact(() => {
+        drawn.at(-1)?.onStands(true, true, 'ready');
+        drawn.at(-1)?.onAct?.(act({ press: () => (pressed += 1) }));
+      });
+      expect(card.merge()?.disabled).toBe(false);
+      await interact(() => card.merge()?.click());
+      expect([pressed, card.done(), card.sent.length]).toEqual([1, 0, 0]);
+      await interact(() => drawn.at(-1)?.onAct?.(act({ label: 'Merging…', held: true })));
+      expect(card.row()).toEqual(['Merging…', 'No']);
+      await interact(() => {
+        drawn.at(-1)?.onAct?.(undefined);
+        drawn.at(-1)?.onStands(true, true, 'merged');
+      });
+      expect(card.done()).toBe(1);
+    });
+
+    it('a merge made elsewhere is no press here, also after a press here that came to nothing', async () => {
+      const drawn: Drawn[] = [];
+      const card = await draw(shellWithCard(drawn), {}, 'item');
+      await interact(() => drawn.at(-1)?.onAct?.(act()));
+      await interact(() => card.merge()?.click());
+      await interact(() => drawn.at(-1)?.onAct?.(act({ label: 'Merging…', held: true })));
+      await interact(() => drawn.at(-1)?.onAct?.(act({ label: 'Try again' })));
+      expect(card.row()).toEqual(['Try again', 'No']);
+      await interact(() => drawn.at(-1)?.onStands(true, true, 'merged'));
+      expect(card.done()).toBe(0);
+    });
+
+    it('when the box cannot offer it, Yes stands where Merge stood; "Show the new version" stays in reach beside it', async () => {
+      const drawn: Drawn[] = [];
+      const card = await draw(shellWithCard(drawn), {}, 'item');
+      await interact(() => {
+        drawn.at(-1)?.onAct?.(act({ label: 'Checks running', held: true }));
+        drawn.at(-1)?.onStands(false, true, 'checks-running');
+      });
+      expect(card.row()).toEqual(['Yes', 'No']);
+      await interact(() => drawn.at(-1)?.onAct?.(act({ does: 'look', label: 'Show the new version' })));
+      expect(card.row()).toEqual(['Show the new version', 'Yes', 'No']);
+    });
+
+    it('in the window and in a chat the box draws its own button', async () => {
+      const drawn: Drawn[] = [];
+      const card = await draw(shellWithCard(drawn));
+      expect(card.merge()).toBeNull();
+      expect(drawn.at(-1)?.onAct).toBeUndefined();
+    });
+  });
+
+  it('a box that never says a word leaves Yes and No, as a push and a machine without Pull requests have them', async () => {
+    clock = installManualClock();
+    const silent = await draw(shellWithCard([]));
+    await interact(() => clock?.advance(CARD_WAIT_MS));
+    expect(silent.labels()).toEqual(['Yes', 'No']);
+    await mounted?.unmount();
+    const drawn: Drawn[] = [];
+    const push = await draw(shellWithCard(drawn), { why: 'Push to main of octo/demo.\n- Branch: main' });
+    expect(push.labels()).toEqual(['Yes', 'No']);
+    await mounted?.unmount();
+    expect((await draw(shellWithCard(drawn, true))).labels()).toEqual(['Yes', 'No']);
+    expect(drawn).toEqual([]);
+  });
+});
+
 describe('the words are drawn as words', () => {
   it('Markdown in the question is drawn, not shown as stars and back-ticks; the command stays plain letters in the same box', async () => {
     mounted = await mount(
       <RightQuestionCard
+        daemon="made-up"
         ask={{ ...(WHOLE.A4 as AskFull), why: '**The command is long.**\n\n- On `acme/web`' }}
         give={async () => 'sent'}
         onDone={never}
@@ -409,6 +580,7 @@ describe('a tab that carries its own fence', () => {
     expect(unfenced('```sh\nno closing line')).toBe('```sh\nno closing line');
     mounted = await mount(
       <RightQuestionCard
+        daemon="made-up"
         ask={WHOLE.A4 as AskFull}
         give={async () => 'sent'}
         onDone={never}
@@ -426,6 +598,7 @@ describe('words that are not the daemon’s', () => {
   it('a title that is a link is looked at: the address a name hides is shown, and the yes is on only when the whole stands there', async () => {
     mounted = await mount(
       <RightQuestionCard
+        daemon="made-up"
         ask={{ ...(WHOLE.A4 as AskFull), why: 'build-bot wants to merge [Fix the login](https://somewhere.example/x)' }}
         give={async () => 'sent'}
         onDone={never}

@@ -8,13 +8,18 @@
  * never by a word inside the raise) and DRAWS each with the buttons the question carries, the whole text, and how far each button reaches.
  * A press goes out the way every answer of this device goes: the same answer door, under the version this card SHOWED, so a question that has
  * been rewritten or has ended is refused and says so, and the daemon takes a yes that gives a right from a paired device alone.
+ *
+ * A MERGE is pressed on the box of Pull requests, as on the question's own page and by the same rules (`merge-question.tsx`): Merge or Yes, never
+ * both offered at once from the start, never neither. A push has no box and keeps its words with Yes and No.
  */
 import {
   type BackgroundViewProps,
+  LinkPlaceProvider,
   Markdown,
   RequestButtons,
   type RequestCard,
   type RequestKind,
+  type RequestSurface,
   ShownWhole,
   useRegisterRequestKind,
 } from '@ferretry/app';
@@ -28,6 +33,7 @@ import { ME_REQUESTS_QUERY, readAsk, readAskPage, readAskTabs } from '../../lib/
 import { type AskTabText, plainTitle } from '../../lib/ask-view.ts';
 import { daemonId } from '../../lib/machine.ts';
 import { yesWords } from '../../lib/yes-end.ts';
+import { mergeWordsBeside, useMergeQuestion } from '../agenda/merge-question.tsx';
 
 /** After a code and the grants, before the held settings: a ferret is held up by it. */
 const RIGHT_RANK = 0.6;
@@ -46,6 +52,8 @@ const refusedWords = (failure: unknown): string =>
 export type GiveAnswer = (ask: AskFull, body: AnswerBody) => Promise<unknown>;
 
 interface CardProps {
+  readonly daemon: string;
+  readonly surface?: RequestSurface | undefined;
   readonly ask: AskFull;
   readonly tabs: readonly AskTabText[];
   /** False: the tabs could not be read, and the question's whole text stands in them (a long command): nothing can be allowed over it. */
@@ -126,7 +134,13 @@ function Words({
 }
 
 /** One right question: its words, then each button the question carries with what that button reaches. */
-export function RightQuestionCard({ ask, tabs, tabsRead = true, give, onDone, onRefresh }: CardProps) {
+export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface, give, onDone, onRefresh }: CardProps) {
+  // On an item the answers stand at its bottom, away from the box: Merge stands there with No, in one row. Everywhere else the box draws its own button.
+  const merge = useMergeQuestion(daemon, ask, true, surface === 'item' ? { onMerged: onDone } : undefined);
+  const mergeAct = merge.act;
+  /** While the box offers the merge it says all of it, read from GitHub; a Yes needs the question's own words, read to their end. */
+  const wordsStand = !merge.holdsYes || tabs.some(tab => !isMoreTab(tab));
+  const beside = !merge.holdsYes && merge.tells ? mergeWordsBeside(ask.title, ask.why, merge.stand)?.line : undefined;
   const [sending, setSending] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const text = allowedText(ask, tabs);
@@ -136,7 +150,7 @@ export function RightQuestionCard({ ask, tabs, tabsRead = true, give, onDone, on
   /** Whether the page shows every sign of the question's words (a link that hides its address is shown as code instead). */
   const [whole, setWhole] = useState(false);
   const now = useRef(Date.now()).current;
-  const answers = askAnswers(ask);
+  const answers = askAnswers(ask).filter(answer => !merge.holdsYes || answer.label !== 'Yes');
   const right = { raiser: ask.raiser, raiseKey: ask.raiseKey };
   const details = new Map((ask.options ?? []).map(option => [option.label, yesWords(right, option, now)]));
   /** A button that allows waits for the whole text to be read AND seen to its end; the one that gives nothing never waits. */
@@ -159,14 +173,28 @@ export function RightQuestionCard({ ask, tabs, tabsRead = true, give, onDone, on
   };
   return (
     <div className="flex min-w-0 flex-col gap-3" data-right-question={ask.id}>
-      <Words
-        ask={ask}
-        onShown={setWhole}
-        onRead={isRead => setReadText(before => (isRead ? text : before === text ? null : before))}
-        tabs={tabs}
-        text={text}
-      />
-      {tabsRead ? null : (
+      {merge.card === undefined ? null : (
+        <LinkPlaceProvider ferret={ask.from}>
+          <div className="min-w-0" data-right-question-merge="">
+            {merge.card}
+          </div>
+        </LinkPlaceProvider>
+      )}
+      {beside === undefined ? null : (
+        <p className="m-0 min-w-0 break-words text-ui" data-right-question-beside="">
+          {beside}
+        </p>
+      )}
+      {wordsStand ? (
+        <Words
+          ask={ask}
+          onShown={setWhole}
+          onRead={isRead => setReadText(before => (isRead ? text : before === text ? null : before))}
+          tabs={tabs}
+          text={text}
+        />
+      ) : null}
+      {tabsRead || !wordsStand ? null : (
         <div className="flex min-w-0 flex-wrap items-center gap-2" data-right-question-unread="">
           <p className="m-0 min-w-0 break-words text-ui text-err" role="alert">
             {TEXT_UNREAD_WORDS}
@@ -176,13 +204,27 @@ export function RightQuestionCard({ ask, tabs, tabsRead = true, give, onDone, on
           </Button>
         </div>
       )}
-      {tabsRead && !seen ? (
+      {wordsStand && tabsRead && !seen ? (
         <p className="m-0 min-w-0 text-cell text-muted" data-right-question-gate="">
           {READ_FIRST_WORDS}
         </p>
       ) : null}
       <RequestButtons>
         <ul aria-label="Your answers" className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
+          {mergeAct === undefined ? null : (
+            <li className="min-w-0">
+              <Button
+                className="min-h-[44px] w-full justify-start text-left"
+                data-right-question-merge-act=""
+                disabled={mergeAct.held}
+                onClick={mergeAct.press}
+                type="button"
+                variant="primary"
+              >
+                {mergeAct.label}
+              </Button>
+            </li>
+          )}
           {answers.map(answer => {
             const gives = NO_LABELS.includes(answer.label);
             const tone = answerTone(right, answer.label);
@@ -195,7 +237,7 @@ export function RightQuestionCard({ ask, tabs, tabsRead = true, give, onDone, on
                   data-right-question-answer={answer.label}
                   data-right-question-strong={answer === strong && tone !== 'danger' ? '' : undefined}
                   data-right-question-tone={tone}
-                  disabled={sending !== null || (!gives && !allowed)}
+                  disabled={sending !== null || (!gives && !allowed) || (merge.yesWaits && answer.label === 'Yes')}
                   onClick={() => void press(answer.key, () => give(ask, answer.body('')))}
                   type="button"
                   variant={tone === 'danger' ? 'destructive' : answer === strong ? 'primary' : 'secondary'}
@@ -263,6 +305,8 @@ export function rightQuestionKind(
             render: hooks => (
               <RightQuestionCard
                 ask={ask}
+                daemon={daemon}
+                surface={hooks.surface}
                 give={give}
                 onDone={hooks.onDone}
                 onRefresh={hooks.onRefresh}

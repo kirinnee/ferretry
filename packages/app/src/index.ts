@@ -131,6 +131,7 @@ export {
   RequestHere,
   type RequestHereProps,
   RequestLine,
+  useGuardedHere,
   useLiveAfter,
 } from './shell/request-card.tsx';
 export {

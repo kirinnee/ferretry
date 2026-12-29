@@ -63,6 +63,9 @@ interface Row {
 }
 const RowPlace = createContext<Row | undefined>(undefined);
 
+/** Whether this stands in a card whose every press is guarded already ({@link RequestBody}): a part of it with a guard of its own leaves it to the card. */
+export const useGuardedHere = (): boolean => useContext(RowPlace) !== undefined;
+
 /** A kind's row of answers: in the card, or where the page that draws the card asked for it. Every press that answers belongs in here. */
 export function RequestButtons({ children }: { readonly children: ReactNode }) {
   const row = useContext(RowPlace);

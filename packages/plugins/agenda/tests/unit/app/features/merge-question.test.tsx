@@ -9,7 +9,7 @@ import {
   type Mounted,
   ShellContext,
 } from '@ferretry/app/testing';
-import type { ReactNode } from 'react';
+import { MERGE_QUESTION_KEY, pullMark } from '@ferretry/core-asks/contract/v2';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import {
   CARD_WAIT_MS,
@@ -18,6 +18,7 @@ import {
   YES_SETTLE_MS,
 } from '../../../../app/features/agenda/merge-question.tsx';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
+import { type Drawn, MERGE_KEY as KEY, MERGE_WHY as WHY, shellWithCard } from '../../../support/app/merge-box.tsx';
 import { mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
 import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
@@ -33,51 +34,6 @@ afterEach(async () => {
   clock = undefined;
 });
 const pass = async (milliseconds: number): Promise<void> => await interact(() => clock?.advance(milliseconds));
-
-const KEY = 'merge-press:0123456789abcdef01234567:x:once';
-/** As Git accounts writes it (`merge-consent/resolver.ts`). */
-const WHY = [
-  '“Sort the baskets” in octo/demo#7. Only this one merge goes through.',
-  '- Pull request: octo/demo#7',
-  '- Ferret: `ferret-1`',
-  '- Title: “Sort the baskets”',
-].join('\n');
-
-interface Drawn {
-  readonly repo: string;
-  readonly number: number;
-  readonly onStands: (stands: boolean, tells?: boolean, stand?: string) => void;
-}
-
-const shellWithCard = (drawn: Drawn[], blocked = false) =>
-  ({
-    runtime: {
-      surfaces: [{ id: 'pulls', manifest: { ui: { renderers: [{ key: 'reference:%merge' }] } } }],
-      uiHidden: () => false,
-      appHook: (): unknown => undefined,
-      subscribe: () => () => undefined,
-      version: () => 0,
-      titleOf: (plugin: string) => plugin,
-      blockedLine: () => (blocked ? 'Pull requests is off' : undefined),
-      pluginOff: () => false,
-      waiting: () => false,
-      connection: () => ({ kind: 'connected' }),
-      reach: () => ({}),
-      place: () => null,
-      half: () => ({
-        kind: 'ready',
-        renderers: {
-          'reference:%merge': ({ value }: { readonly value: Drawn }): ReactNode => {
-            drawn.push(value);
-            return <div data-probe-merge-card={`${value.repo}#${value.number}`} />;
-          },
-        },
-      }),
-    },
-    views: { screens: new Map() },
-    routes: { href: () => undefined },
-    plan: { panels: () => [] },
-  }) as never;
 
 const answers = (root: ParentNode): HTMLButtonElement[] => [
   ...root.querySelectorAll<HTMLButtonElement>('.fy-ask-page__answers button'),
@@ -198,8 +154,21 @@ describe('the question of a waiting merge', () => {
     expect(labels(await open({}, shellWithCard([], true)))).toEqual(expect.arrayContaining(['Yes', 'No']));
   });
 
+  it('a box that another plugin offers is not drawn: Yes and No stay', async () => {
+    const drawn: Drawn[] = [];
+    expect(labels(await open({}, shellWithCard(drawn, false, 'added')))).toEqual(expect.arrayContaining(['Yes', 'No']));
+    expect(drawn).toEqual([]);
+  });
+
   it('a direct push, and anyone who only writes like Git accounts, keeps Yes and No and has no card', async () => {
-    for (const over of [{ raiseKey: 'push-press:x' }, { raiser: 'gate' }, { raiser: undefined, raisedBy: 'agent' }]) {
+    const ofAnother = { raiseKey: `${MERGE_QUESTION_KEY}${pullMark('octo/demo', 8)}x:once` };
+    for (const over of [
+      { raiseKey: 'push-press:x' },
+      { raiser: 'gate' },
+      { raiser: undefined, raisedBy: 'agent' },
+      // The words name 7 and the question is about 8: no box, so 7 is never shown for a question about 8.
+      ofAnother,
+    ]) {
       const drawn: Drawn[] = [];
       const root = await open(over, shellWithCard(drawn));
       expect(drawn).toEqual([]);

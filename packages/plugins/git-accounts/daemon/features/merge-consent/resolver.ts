@@ -27,11 +27,12 @@ import {
   clipAtWord,
   MERGE_QUESTION_KEY,
   ferretInTitle,
+  pullMark,
   type RaiseInput,
 } from '@ferretry/core-asks/contract/v2';
 import { type GrantRequest, type ReviewProof, UNREAD } from '../../lib/merge-grant/review-proof.ts';
 import type { TopicGrant } from '../../lib/merge-grant/topic-grant.ts';
-import { mergeIdentity, pullMark, pushIdentity } from './claims.ts';
+import { mergeIdentity, pushIdentity } from './claims.ts';
 import type {
   GitAccountId,
   GitApiAnswer,
