@@ -23,10 +23,11 @@ describe('the settings of a native engine', () => {
     expect(await readdir(dir), 'nothing half written is left').toEqual([SETTINGS_FILE]);
   });
 
-  test('say in onnxruntime’s own words that no thread waits by spinning', () => {
+  test('say in onnxruntime’s own words that no thread waits by spinning, and that memory is given back', () => {
     expect(RESTING.split('\n')).toEqual([
       'SessionConfig.session.intra_op.allow_spinning=0',
       'SessionConfig.session.inter_op.allow_spinning=0',
+      'EnableCpuMemArena=0',
       '',
     ]);
   });

@@ -1,5 +1,6 @@
 import { jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
 import type { ReplySpeakerApi, VoiceEngineApi } from '../../../contract/index.ts';
+import type { Stay } from '../engine/stay.ts';
 import type { VoiceStreamDeps } from './accept.ts';
 import { codeOf } from './refusals.ts';
 
@@ -10,6 +11,8 @@ export interface WarmDeps {
   readonly log: VoiceStreamDeps['log'];
   /** Somebody pressed: voice that was kept off for lack of memory may try again. */
   readonly pressed?: () => void;
+  /** Told that a call begins to open. */
+  readonly stay?: Pick<Stay, 'opening'>;
 }
 
 /**
@@ -19,7 +22,7 @@ export interface WarmDeps {
  * is installing or removing it lets no load in (the engines ask at the moment a load would begin), and a press that comes while a load is
  * running asks for no second one.
  */
-export function warmRoutes({ engine, reply, log, pressed }: WarmDeps) {
+export function warmRoutes({ engine, reply, log, pressed, stay }: WarmDeps) {
   const load = async (what: 'speech' | 'reply', run: () => Promise<unknown>): Promise<void> => {
     try {
       await run();
@@ -34,6 +37,7 @@ export function warmRoutes({ engine, reply, log, pressed }: WarmDeps) {
       const loading = (await engine.view()).state === 'ready';
       if (loading && !running) {
         running = true;
+        stay?.opening();
         void Promise.all([
           load('speech', () => engine.warm()),
           load('reply', async () => {

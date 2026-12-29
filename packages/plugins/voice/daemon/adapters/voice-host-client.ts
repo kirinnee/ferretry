@@ -99,7 +99,7 @@ const PLACE_WAIT_MS = 20_000;
 /** What the log says of a worker that ended by itself: these words and no others, whatever the host sent (its own go to the engine). */
 const WORKER_STOPPED = 'its worker stopped';
 
-/** A host with no engine open and no bulk work this long ends (its memory is the system's again). */
+/** A host with no engine open and no bulk work this long ends (its memory is the system's again). Not waited for when its last engine left for want of use. */
 const HOST_IDLE_MS = 30_000;
 
 /** The channel the bulk lane's calls are counted under (never a real-time miss). */
@@ -455,8 +455,10 @@ interface ChannelState {
  *   misses in a row, across engines, restart the whole host. A bulk call's miss ends only that call.
  * - A host that dies (a fault, the system's out-of-memory kill) ends every channel at once, each with the same sentence, and
  *   the next use starts a new host. The daemon is not touched.
- * - A host with nothing open for {@link HOST_IDLE_MS} is ended, so an idle machine holds none; a use while it is still ending
- *   waits for a new one.
+ * - A host with nothing open is ended, so an idle machine holds none: AT ONCE when its last engine left because nobody used it, after
+ *   {@link HOST_IDLE_MS} otherwise (an Install or another pick loads the next engine right behind the old one). At once, because an engine that
+ *   leaves gives back only a part of its memory: a load into the same host came on top of 1.4 GB that the ones before had left there (measured,
+ *   three loads: 2.1, 2.6, 3.1 GB). A use while it is still ending waits for a new one.
  * - WHAT IS LET GO IS SAID, once each: every engine (which one, why, after how many seconds, how many are still open) and every host. A host
  *   that stays is then explained by the log: the engine with no such line is the one that holds it.
  * - NEVER TWO AT ONCE. However a host ends, the next one is started only when it has really exited (the old one may still hold hundreds
@@ -694,23 +696,26 @@ export class VoiceHost {
     });
     // An engine that ended its own channel hears it too (with no reason): it clears what it held for it.
     for (const listener of state.ended) listener(reason);
-    this.maybeIdle();
+    this.maybeIdle(reason === undefined && state.why === 'idle');
   }
 
   private secondsSince(ms: number): number {
     return Math.round((this.parts.clock.nowMs() - ms) / 100) / 10;
   }
 
-  private maybeIdle(): void {
+  /** Nothing is open any more: the host ends, `atOnce` or after its idle time. */
+  private maybeIdle(atOnce = false): void {
     if (this.channels.size > 0 || this.bulkBusy > 0 || this.process === undefined || this.cancelIdle !== undefined)
       return;
     const proc = this.process;
-    this.cancelIdle = this.parts.clock.after(milliseconds(this.parts.idleMs ?? HOST_IDLE_MS), () => {
+    const end = (): void => {
       this.cancelIdle = undefined;
       if (this.channels.size > 0 || this.bulkBusy > 0 || this.process !== proc) return;
       // Let go of FIRST: it needs a moment to end, and a use in that moment waits for a new host instead of being told "it stopped".
       this.process = undefined;
       void proc.terminate();
-    });
+    };
+    if (atOnce) end();
+    else this.cancelIdle = this.parts.clock.after(milliseconds(this.parts.idleMs ?? HOST_IDLE_MS), end);
   }
 }

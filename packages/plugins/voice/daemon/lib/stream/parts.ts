@@ -51,8 +51,8 @@ export interface StreamParts extends ContextPart {
   readonly spotter?: () => Promise<KeywordPort | undefined>;
   /** What a turn that is only a noise is judged by; absent in a suite, where every turn is sent. */
   readonly shortWords?: ShortWordsPart | undefined;
-  /** The start record arrived; told before anything loads for it. */
-  readonly started?: (start: StreamStart) => void;
+  /** Called once when the start record was read, before anything loads for it. */
+  readonly onStart?: (start: StreamStart) => void;
   /** Called once when the stream is over, whatever ended it. */
   readonly onEnd: () => void;
   readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };

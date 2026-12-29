@@ -5,6 +5,7 @@ import { StateVerifiedMemo } from '../adapters/state-verified-memo.ts';
 import { hostPlace } from '../adapters/host-place.ts';
 import { VoiceHost, voiceHostCommand } from '../adapters/voice-host-client.ts';
 import { nativeTargetFor, nativeThreads, type NativeParts } from '../lib/native/catalog.ts';
+import { Stay } from '../lib/engine/stay.ts';
 import { RAN_OUT, RoomKeeper } from '../lib/room/room-keeper.ts';
 import type { VoiceFeature } from './types.ts';
 
@@ -65,6 +66,7 @@ export default {
     f.late.host = host;
     f.late.room = room;
     f.late.proofs = proofs;
+    f.late.stay = new Stay();
     return undefined;
   },
 } satisfies VoiceFeature;

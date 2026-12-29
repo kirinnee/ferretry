@@ -6,11 +6,13 @@ import type { EngineFile } from '../engine/catalog.ts';
  * two threads make a sentence only just as fast as it is spoken (real-time factor 0.91), three make it in 0.64 of that and four in 0.56.
  * So: three threads from four processors, four from eight, and from sixteen a quarter of the machine as before, never more than
  * eight. Two or three processors keep two (one on two): the daemon and hearing keep their cores. Speech keeps its own budget.
+ * ON INTEL AND AMD (`x64`) TWO THREADS from four to seven processors, by the rule of hearing (`nativeThreads`): two of them are mostly one core, and there two
+ * threads were the faster ones (0.39 to 0.77 s for six words, 0.45 to 0.90 with three). Where each processor is a core after all it is about 0.15 s more.
  */
-export function replyNativeThreads(cores: number): number {
+export function replyNativeThreads(cores: number, arch: string): number {
   const available = Math.max(1, Math.floor(cores));
   const quarter = Math.max(2, Math.floor(available / 4));
-  const wanted = available >= 8 ? Math.max(4, quarter) : available >= 4 ? 3 : quarter;
+  const wanted = available >= 8 ? Math.max(4, quarter) : available >= 4 && arch !== 'x64' ? 3 : quarter;
   return Math.max(1, Math.min(8, available - 1, wanted));
 }
 

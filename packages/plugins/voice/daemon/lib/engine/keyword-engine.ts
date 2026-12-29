@@ -1,11 +1,11 @@
 import type { Clock } from '@ferretry/kernel/contract';
-import { minutes, seconds } from '@ferretry/std';
+import { type Duration, minutes, seconds } from '@ferretry/std';
 import type { KeywordHit, KeywordPort } from '../stream/keyword-spotter.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { reasonOf } from '../native/install.ts';
 import { MAX_CONSECUTIVE_STOPS, StopLedger, wasStopped } from '../native/stopped.ts';
 import { KWS_FILES, type EngineFile } from './catalog.ts';
-import { IDLE_UNLOAD } from './engine.ts';
+import { IDLE_UNLOAD } from './stay.ts';
 import { installFiles } from './installer.ts';
 import type { EnginePathsPort, HttpPort, KeywordThread, LetGo } from './ports.ts';
 
@@ -27,6 +27,8 @@ const MAX_FEED_FAILURES = 3;
 export interface KeywordEngineParts {
   readonly http: HttpPort;
   readonly clock: Pick<Clock, 'after'>;
+  /** How long it stays in memory after a use, asked at each one (`stay.ts`). Absent: {@link IDLE_UNLOAD}. */
+  readonly idle?: () => Duration;
   /** The speech engine's folder: the native library (addon and its two shared libraries) is read from there. Nothing is written to it. */
   readonly engineFiles: EnginePathsPort;
   /** This feature's own folder: the keyword model. */
@@ -261,10 +263,15 @@ export class KeywordEngine {
     cancel?.();
   }
 
+  /** Nothing used it just now: it leaves after `after` from here (`stay.ts`). */
+  rest(after: Duration): void {
+    if (this.loaded !== undefined) this.touch(after);
+  }
+
   /** @internal Each audio call keeps the spotter loaded. */
-  touch(): void {
+  touch(after: Duration = this.parts.idle?.() ?? IDLE_UNLOAD): void {
     this.cancelIdle?.();
-    this.cancelIdle = this.parts.clock.after(IDLE_UNLOAD, () => {
+    this.cancelIdle = this.parts.clock.after(after, () => {
       this.cancelIdle = undefined;
       this.parts.log.info('voice.keywords.idle_unload');
       void this.unload('idle');

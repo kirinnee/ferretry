@@ -30,7 +30,7 @@ What is still drawn beside the composer, and only when it is needed: **a notice*
 - **Pressing it** is `app/components/begin-talk.ts`, the same function the notice's **Retry** runs. It reads `GET /v1/voice/engine`:
   speech **ready** → voice mode starts, and the call tells the machine once to load its models (`POST /v1/voice/warm`, voice.use, answers
   202 and never an error the person sees; it ends with the call): the stream opens only after the browser has its answer about the microphone, and the load must not
-  wait for that; unused, the models leave memory after their 10 idle minutes; **not installed** → **Talk starts the install** (`POST /v1/voice/engine/install`, owner decision
+  wait for that; unused, the models leave memory a minute later (`host.md`, "Memory"); **not installed** → **Talk starts the install** (`POST /v1/voice/engine/install`, owner decision
   D2, 2026-12-12) and the notice above the composer (`app/components/speech-install-offer.tsx`) shows the size (about 700 MB) and the machine's
   progress, then **starts voice mode by itself** the moment speech is ready; an install that **failed** says why and offers Try again; the
   machine **cannot be reached** → one sentence ("<machine> cannot be reached. Voice mode listens on your machine only, so nothing was
