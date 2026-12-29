@@ -6,7 +6,12 @@ const said = (
   input: Record<string, unknown>,
   page = 'p1',
   layout: WaitingInput['layout'] = { width: 390, height: 700 },
-): WaitingInput => ({ input: { kind: 'mouse', x: 10, y: 20, ...input } as BrowserInputEvent, page, layout });
+): WaitingInput => ({
+  input: { kind: 'mouse', x: 10, y: 20, ...input } as BrowserInputEvent,
+  page,
+  layout,
+  document: 7,
+});
 const wheel = (deltaY: number, more: Record<string, unknown> = {}) => said({ type: 'mouseWheel', deltaY, ...more });
 const move = (x: number, more: Record<string, unknown> = {}) => said({ type: 'mouseMoved', x, ...more });
 
@@ -36,6 +41,8 @@ describe('what is joined to the input that waits', () => {
       said(input, 'p1', { width: 391, height: 700 }),
       said(input, 'p1', { width: 390, height: 701 }),
       { ...w, layout: undefined },
+      { ...w, document: 8 },
+      { ...w, document: undefined },
       move(10),
     ];
     for (const other of apart) expect(joinedInput(w, other)).toBeUndefined();
