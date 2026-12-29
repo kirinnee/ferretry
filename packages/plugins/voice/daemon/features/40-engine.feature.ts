@@ -77,6 +77,7 @@ export default {
         warn: (message, fields) => engineLog.warn(message, fields),
       },
     });
+    void keywords.report();
     kernel.lifecycle.onStop(() => void Promise.all([engine.unload('stopping'), keywords.unload('stopping')]));
     f.late.engine = engine;
     return { routes: engineRoutes(engine), port: { engine } };

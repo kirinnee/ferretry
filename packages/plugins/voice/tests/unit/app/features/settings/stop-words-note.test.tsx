@@ -1,0 +1,108 @@
+/**
+ * A machine whose speech is ready but that lacks the model that hears "stop" at once says so in Settings, and offers it. It runs the real
+ * Voice mode settings over a fake machine; the poll is the real one, once a second.
+ */
+import { afterEach, describe, expect, it } from 'bun:test';
+import { LiveVoiceSettingsProvider } from '../../../../../app/hooks/use-live-voice-settings.ts';
+import { VoiceModeSettings } from '../../../../../app/features/settings/voice-mode-settings.tsx';
+import { LiveVoiceSettingsStore } from '../../../../../app/lib/voice-chat/live-settings.ts';
+import { daemonConnection } from '../../../../../app/shell-voice.ts';
+import { interact, type Mounted, mount } from '../../../../support/app/dom.ts';
+import { pageClock } from '../../../../support/app/page-clock.ts';
+
+const { wait } = pageClock();
+let mounted: Mounted | null = null;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+});
+
+type Lacking = 'downloading' | 'missing' | 'failed' | undefined;
+const daemon = daemonConnection({ daemonId: 'daemon-a', baseUrl: 'http://127.0.0.1:1', deviceId: 'token-a' });
+const engine = (state: Lacking) => ({
+  machine: 'Studio Mac',
+  label: 'Parakeet',
+  loaded: false,
+  state: 'ready',
+  sizeBytes: 100_000_000,
+  doneBytes: 100_000_000,
+  ...(state === undefined ? {} : { stopWords: { state, sizeBytes: 6_038_918 } }),
+});
+
+/** A machine that answers each read, and each press, from the script (the last one repeats; `Error`: that read fails). */
+const open = async (script: readonly (Lacking | Error)[]): Promise<string[]> => {
+  const posts: string[] = [];
+  let at = 0;
+  const client = {
+    request: async (path: string, schema: { parse: (value: unknown) => unknown }, options?: { method?: string }) => {
+      if (options?.method === 'POST') posts.push(path);
+      if (!path.startsWith('/v1/voice/engine')) throw new Error(`no ${path}`);
+      const next = script[Math.min(at, script.length - 1)];
+      at += 1;
+      if (next instanceof Error) throw next;
+      return schema.parse(engine(next));
+    },
+  };
+  mounted = await mount(
+    <LiveVoiceSettingsProvider store={new LiveVoiceSettingsStore(null)}>
+      <VoiceModeSettings connection={daemon} createClient={async () => client as never} />
+    </LiveVoiceSettingsProvider>,
+  );
+  await wait(30);
+  return posts;
+};
+const note = (): Element | null => mounted?.container.querySelector('[data-voice-stop-words]') ?? null;
+const state = (): string | null => note()?.getAttribute('data-voice-stop-words') ?? null;
+const button = (): HTMLButtonElement | null =>
+  mounted?.container.querySelector('[data-voice-stop-words-fetch]') ?? null;
+
+describe('the stop words’ model on Settings › Voice', () => {
+  it('a machine that has it says nothing', async () => {
+    await open([undefined]);
+    expect(mounted?.container.querySelector('[data-voice-engine-ready]')).not.toBeNull();
+    expect(note()).toBeNull();
+    expect(button()).toBeNull();
+  });
+
+  it('a failed download is an alert that says what still works; Try again downloads, and the note goes when it is there', async () => {
+    const posts = await open(['failed', 'downloading', 'downloading', undefined]);
+    expect(note()?.getAttribute('role')).toBe('alert');
+    expect(note()?.textContent).toContain('could not be downloaded');
+    expect(note()?.textContent).toContain('still works, only a little later');
+    expect(button()?.textContent).toContain('Try again');
+    await interact(() => button()?.click());
+    await wait(30);
+    expect(posts).toEqual(['/v1/voice/engine/stop-words?detail=1&stopWords=1']);
+    expect(state()).toBe('downloading');
+    expect(button()).toBeNull();
+    await wait(1100);
+    expect(state()).toBe('downloading');
+    await wait(1100);
+    expect(note()).toBeNull();
+  }, 10_000);
+
+  it('a download that fails again says so again', async () => {
+    await open(['failed', 'downloading', 'failed']);
+    await interact(() => button()?.click());
+    await wait(1200);
+    expect(state()).toBe('failed');
+    expect(button()?.disabled).toBe(false);
+  }, 10_000);
+
+  it('one that was never fetched is offered with its size', async () => {
+    await open(['missing']);
+    expect(note()?.textContent).toContain('is not on Studio Mac yet');
+    expect(button()?.textContent).toContain('Download (6 MB)');
+  });
+
+  it('a machine that stops answering while it downloads: the page says so, and Check again goes on', async () => {
+    await open(['downloading', new Error('a'), new Error('b'), new Error('c'), undefined]);
+    await wait(3300);
+    expect(state()).toBe('lost');
+    expect(mounted?.container.querySelector('[data-voice-engine-lost]')).toBeNull();
+    const again = [...(mounted?.container.querySelectorAll('button') ?? [])].find(b => b.textContent === 'Check again');
+    await interact(() => again?.click());
+    await wait(1200);
+    expect(note()).toBeNull();
+  }, 10_000);
+});
