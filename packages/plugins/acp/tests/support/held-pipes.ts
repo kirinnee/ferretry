@@ -78,6 +78,11 @@ export class FakeHeldPipes implements HeldPipesApi {
     return run !== undefined && run.end === undefined;
   }
 
+  /** All the agent of a ferret has written so far, whether a daemon was there or not. */
+  wrote(ferret: FerretId): string {
+    return this.#runs.get(ferret)?.out.toString('utf8') ?? '';
+  }
+
   /** The agent of a ferret, ended behind the daemon's back (a restart that came after it ended). */
   endBehindBack(ferret: FerretId): void {
     this.#runs.get(ferret)?.child.kill('SIGKILL');
