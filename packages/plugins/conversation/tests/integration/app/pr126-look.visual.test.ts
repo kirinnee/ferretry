@@ -13,7 +13,7 @@ describe('pr126 look', () => {
           scene.open({ width, scheme }, async (page, run) => {
             await mkdir(out, { recursive: true });
             await run.goto(`/?theme=studio-${scheme}&compact=${width < 600 ? 1 : 0}`);
-            const box = page.locator('textarea').first();
+            const box = page.locator('.fy-composer-input-layer textarea, .fy-composer-input-layer [contenteditable="true"]').first();
             await box.waitFor();
             await box.click();
             await page.keyboard.type(text);
