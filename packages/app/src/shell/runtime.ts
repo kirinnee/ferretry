@@ -550,15 +550,15 @@ export class ShellRuntime {
   }
 
   /**
-   * Whether this app and the machine are different builds in SOME parts: those are closed (`different`), the rest works. A machine that is
-   * closed as a whole (a core piece) has its own full page and is not this. Opens no connection.
+   * The titles of the parts that are closed because this app and the machine are different builds (`different`) while the rest works. A machine
+   * that is closed as a whole (a core piece) has its own full page: none here. Opens no connection.
    */
-  partsClosed(daemon: string): boolean {
+  partsClosed(daemon: string): readonly string[] {
     const connection = this.#connections.get(daemon);
-    if (connection?.kind !== 'connected' || this.wholeDaemonLine(daemon) !== undefined) return false;
-    return this.surfaces.some(entry => {
+    if (connection?.kind !== 'connected' || this.wholeDaemonLine(daemon) !== undefined) return [];
+    return this.surfaces.flatMap(entry => {
       const standing = connection.client.standing(entry.id);
-      return standing.state === 'blocked' && standing.reason === 'different';
+      return standing.state === 'blocked' && standing.reason === 'different' ? [this.titleOf(entry.id)] : [];
     });
   }
 

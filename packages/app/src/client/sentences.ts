@@ -106,6 +106,9 @@ export function wholeDaemonSentence(remedy: Remedy): string {
 export const DEVICE_NOT_ACCEPTED_SENTENCE =
   'This machine no longer accepts this browser — it was removed, or went unused for too long. Pair it again to keep using it.';
 
+/** Where the way out is: every page of a computer with a closed part has it (`shell/behind-bar.tsx`), and this is said on pages of other computers too. */
+const UPDATE_AT_THE_TOP = 'see Update at the top of its pages.';
+
 /** The one line for a blocked package, or `undefined` when it is allowed. */
 export function blockedLine(
   title: string,
@@ -131,12 +134,12 @@ export function blockedLine(
     case 'different': {
       const base =
         remedy === 'update-daemon'
-          ? `Update this daemon to use ${title}: run ${UPDATE_DAEMON_COMMAND} on that computer.`
+          ? `${title} is closed until this computer is updated: ${UPDATE_AT_THE_TOP}`
           : `Reload the app to use ${title}.`;
       if (standing.via === undefined) return base;
       const via = titleOf(standing.via);
       return remedy === 'update-daemon'
-        ? `${title} needs ${via}, which needs an update: run ${UPDATE_DAEMON_COMMAND} on that computer.`
+        ? `${title} needs ${via}, which is closed until this computer is updated: ${UPDATE_AT_THE_TOP}`
         : `${title} needs ${via}, which needs a reload of the app.`;
     }
   }

@@ -30,9 +30,6 @@
   margin-top: 8px;
   min-width: 0;
 }
-.fy-behind .fy-updatesbehind__command {
-  margin-top: 0;
-}
 .fy-updatesbehind__command code {
   overflow-wrap: anywhere;
 }

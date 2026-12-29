@@ -359,7 +359,9 @@ describe('the app shell', () => {
       />,
     );
     await settle();
-    expect(view.container.textContent).toContain('Update this daemon to use Board: run fy update on that computer.');
+    expect(view.container.textContent).toContain(
+      'Board is closed until this computer is updated: see Update at the top of its pages.',
+    );
     expect(view.container.textContent).not.toContain('`');
     expect(built).toBe(0);
     await view.unmount();
@@ -410,7 +412,7 @@ describe('the app shell', () => {
       go('/d/d1/board');
       const { view } = await open({ board: 'h-board-next' }, { door: 'press' });
       const page = view.container.querySelector<HTMLElement>('.fy-main') as HTMLElement;
-      expect(page.textContent).toContain('Update this daemon to use Board');
+      expect(page.textContent).toContain('Board is closed until this computer is updated');
       expect(page.querySelector('[data-updates-behind]')).toBeNull();
       expect(button(page)).toBeUndefined();
       expect(button(view.container.querySelector<HTMLElement>('[data-behind-bar]') as HTMLElement)).toBeDefined();

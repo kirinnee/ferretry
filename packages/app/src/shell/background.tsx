@@ -54,7 +54,9 @@ export function BackgroundViews() {
       <PasskeyBar />
       <CrowdedBar />
       {daemons.map(paired =>
-        runtime.partsClosed(paired.daemon) ? <ClosedRequests key={paired.daemon} daemon={paired.daemon} /> : null,
+        runtime.partsClosed(paired.daemon).length > 0 ? (
+          <ClosedRequests key={paired.daemon} daemon={paired.daemon} />
+        ) : null,
       )}
       <BehindBar />
     </>

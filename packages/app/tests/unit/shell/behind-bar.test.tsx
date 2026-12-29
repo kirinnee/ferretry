@@ -53,12 +53,16 @@ afterEach(async () => {
   window.history.replaceState({}, '', '/');
 });
 
-async function open(contracts: Record<string, { contract?: string; on?: boolean }>, builds = { app: 2, daemon: 1 }) {
+async function open(
+  contracts: Record<string, { contract?: string; on?: boolean }>,
+  builds = { app: 2, daemon: 1 },
+  door: object = DOOR,
+) {
   window.history.replaceState({}, '', '/d/d1/page');
   const transport = new FakeTransport((request: TransportRequest) => {
     if (request.path === '/v1/plugins') return json(inventoryOf(surfaces, contracts));
     if (request.path === '/v1/health') return json({ protocol: 1, version: '5.0.0', build: builds.daemon });
-    if (request.path === '/v1/update-door') return json(request.method === 'POST' ? { ...DOOR, running: true } : DOOR);
+    if (request.path === '/v1/update-door') return json(request.method === 'POST' ? { ...door, running: true } : door);
     return json({ error: 'none', code: 'not_found' }, 404);
   });
   const storage = memoryStore();
@@ -98,12 +102,31 @@ const saidByKinds = async (): Promise<string | undefined> => {
 describe('one part of a computer is closed', () => {
   test('the computer is older: every page says so at the top, and one press there updates it', async () => {
     const transport = await open({ accounts: { contract: 'older' } });
-    expect(bar()?.textContent).toContain('laptop needs an update: some parts are closed');
-    expect(bar()?.textContent).toContain('a request may wait there unseen');
+    expect(bar()?.textContent).toContain('Some parts are closed. An update takes about a minute.');
+    // Which parts, and why, is behind the words: the line stands on every page and stays one row.
+    const words = must(bar()?.querySelector<HTMLElement>('[aria-expanded]'), 'the words');
+    const more = must(document.getElementById(words.getAttribute('aria-controls') ?? ''), 'the rest');
+    expect(more.hidden).toBe(true);
+    await interact(() => words.click());
+    expect(more.hidden).toBe(false);
+    expect(more.textContent).toContain('laptop is older than this app. Closed: ');
+    expect(more.textContent).toContain('A request may wait there unseen.');
+    await interact(() => words.click());
+    expect(more.hidden).toBe(true);
     const press = [...must(bar(), 'the line').querySelectorAll('button')].find(b => b.textContent === 'Update now');
     await interact(() => must(press, 'the button').click());
     await settle();
     expect(transport.paths().filter(path => path === 'POST /v1/update-door')).toHaveLength(1);
+    // What the press does now stands there by itself.
+    expect(more.hidden).toBe(false);
+    expect(more.textContent).toMatch(/Starting|Downloading|An update is running/u);
+  });
+
+  test('a computer without the press: the button shows the command', async () => {
+    await open({ accounts: { contract: 'older' } }, undefined, { ...DOOR, can: 'line' });
+    const how = [...must(bar(), 'the line').querySelectorAll('button')].find(b => b.textContent === 'How to update');
+    await interact(() => must(how, 'the button').click());
+    expect(bar()?.querySelector('.fy-behind__more:not([hidden]) code')?.textContent).toBe('fy update');
   });
 
   // Not a read that failed: an item waits for a list with no failed read before it says that its request was answered elsewhere.
@@ -115,7 +138,7 @@ describe('one part of a computer is closed', () => {
   test('the app is the older side: the line says to reload, and asks no door', async () => {
     const transport = await open({ accounts: { contract: 'newer' } }, { app: 1, daemon: 2 });
     expect(bar()?.dataset.behindBar).toBe('reload');
-    expect(bar()?.textContent).toContain('This app does not match laptop');
+    expect(bar()?.textContent).toContain('Some parts are closed until you reload.');
     expect(transport.paths().filter(path => path.endsWith('/v1/update-door'))).toEqual([]);
   });
 

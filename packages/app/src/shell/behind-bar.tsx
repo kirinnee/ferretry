@@ -1,19 +1,132 @@
+import { type ReactNode, useEffect, useId, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
+import { UPDATE_DAEMON_COMMAND } from '../client/sentences.ts';
+import { daemonTitle } from '../daemons/daemon-list.ts';
 import { useOptionalRouter } from '../router/router.tsx';
+import { browserClipboardWriter, CopyButton } from '../ui/copy-button.tsx';
 import { Button } from '../ui/primitives.tsx';
 import { useBanner } from './banner-queue.ts';
 import { useRuntimeVersion, useShell } from './context.tsx';
-import { daemonTitle } from '../daemons/daemon-list.ts';
 import { routeDaemon } from './nav-targets.ts';
 import { useOverlayDaemon } from './overlay-layers.tsx';
 import { type RequestKind, useRegisterRequestKind } from './request-kinds.ts';
-import { UpdatesBehind } from './updates-behind.tsx';
+import {
+  sendsToTerminal,
+  UpdateNowButton,
+  type UpdateDoorCalls,
+  updateNowWords,
+  useUpdateDoor,
+} from './update-now.tsx';
+import './behind-bar.css';
 
 const reload = (): void => window.location.reload();
+
+interface RowProps {
+  /** Few enough for two short rows beside the button on a phone: the line stands on every page. */
+  readonly words: string;
+  readonly act: ReactNode;
+  /** What a press on the words shows. */
+  readonly more: ReactNode;
+  readonly isOpen: boolean;
+  readonly onOpen: () => void;
+}
+
+function Row({ words, act, more, isOpen, onOpen }: RowProps) {
+  const id = useId();
+  return (
+    <>
+      <div className="fy-behind__row">
+        <button aria-controls={id} aria-expanded={isOpen} className="fy-behind__words" onClick={onOpen} type="button">
+          <span role="status">{words}</span>
+          <ChevronDown aria-hidden="true" className="fy-behind__more-sign" size={16} />
+        </button>
+        {act}
+      </div>
+      <div className="fy-behind__more" hidden={!isOpen} id={id}>
+        {more}
+      </div>
+    </>
+  );
+}
+
+/** The computer is the older side: the press its update door answers across builds, or the command where there is no press. */
+function ComputerBehind({ calls, why }: { readonly calls: UpdateDoorCalls; readonly why: ReactNode }) {
+  const hold = useUpdateDoor(calls);
+  const { view } = hold;
+  const [opened, setOpened] = useState(false);
+  const updated = view.phase === 'done';
+  useEffect(() => {
+    if (updated) reload();
+  }, [updated]);
+  const press = view.door?.can === 'press';
+  const command = (!press && view.phase !== 'looking') || sendsToTerminal(view);
+  // What the press does now has to be seen, whoever pressed it.
+  const tells = press && (view.phase !== 'open' || view.door?.behind !== true || view.note !== undefined);
+  const isOpen = opened || tells;
+  const open = (): void => setOpened(now => !now);
+  return (
+    <Row
+      act={
+        press ? (
+          <UpdateNowButton hold={hold} />
+        ) : command ? (
+          <Button onClick={open} variant="primary">
+            How to update
+          </Button>
+        ) : null
+      }
+      isOpen={isOpen}
+      more={
+        <>
+          {press ? (
+            <p className="m-0" role="status">
+              {updateNowWords(view)}
+            </p>
+          ) : null}
+          {view.note === undefined ? null : (
+            <p className="m-0" role="alert">
+              {view.note}
+            </p>
+          )}
+          {command ? (
+            <div className="fy-behind__command">
+              <span>On that computer, run</span>
+              <code>{UPDATE_DAEMON_COMMAND}</code>
+              <CopyButton label="Copy command" text={UPDATE_DAEMON_COMMAND} write={browserClipboardWriter()} />
+            </div>
+          ) : null}
+          {why}
+        </>
+      }
+      onOpen={open}
+      words={
+        press ? 'Some parts are closed. An update takes about a minute.' : 'Some parts are closed until an update.'
+      }
+    />
+  );
+}
+
+function AppBehind({ why }: { readonly why: ReactNode }) {
+  const [isOpen, setOpen] = useState(false);
+  return (
+    <Row
+      act={
+        <Button onClick={reload} variant="primary">
+          Reload
+        </Button>
+      }
+      isOpen={isOpen}
+      more={why}
+      onOpen={() => setOpen(now => !now)}
+      words="Some parts are closed until you reload."
+    />
+  );
+}
 
 /**
  * SOME PARTS OF THIS COMPUTER ARE CLOSED, because this app and the computer are different builds. The rest works, so without a line at the top
  * nobody would learn it who does not open one of those parts: a ferret could wait there for a yes that no window shows. One line on every page
- * of that computer (an item over a page is about ITS computer) says it, with the one press that ends it.
+ * of that computer (an item over a page is about ITS computer) says it, with the one press that ends it; which parts, and why, is behind its words.
  */
 export function BehindBar() {
   const { runtime } = useShell();
@@ -26,29 +139,24 @@ export function BehindBar() {
   // Until the computer has said its version nothing tells which side is older, and the wrong remedy would show for a moment. Settings ›
   // Updates has the same line in its own page.
   const said = client?.daemonVersion !== undefined && !(route?.kind === 'daemon-settings' && route.tab === 'updates');
-  const closed = said && daemon !== undefined && runtime.partsClosed(daemon);
-  const { turn } = useBanner(daemon, 'behind', closed);
-  if (!closed || !turn || daemon === undefined || client === undefined) return null;
+  const closed = said && daemon !== undefined ? runtime.partsClosed(daemon) : [];
+  const { turn } = useBanner(daemon, 'behind', closed.length > 0);
+  if (closed.length === 0 || !turn || daemon === undefined || client === undefined) return null;
   const paired = runtime.daemons.get(daemon);
-  const machine = paired === undefined ? 'This computer' : daemonTitle(paired);
-  if (runtime.remedy(daemon) === 'update-daemon')
-    return (
-      <div className="fy-behind" data-behind-bar="update">
-        <UpdatesBehind
-          key={daemon}
-          calls={client.forPackage('updates')}
-          words={`${machine} needs an update: some parts are closed, and a request may wait there unseen.`}
-        />
-      </div>
-    );
+  const machine = paired === undefined ? 'this computer' : daemonTitle(paired);
+  const isOlder = runtime.remedy(daemon) === 'update-daemon';
+  const why = (
+    <p className="m-0">
+      {`${isOlder ? `${machine} is older than this app.` : `This app does not match ${machine}.`} Closed: ${closed.join(', ')}. A request may wait there unseen.`}
+    </p>
+  );
   return (
-    <div className="fy-shell-line fy-shell-line--warn" data-behind-bar="reload">
-      <p className="m-0" role="status">
-        {`This app does not match ${machine}: some parts are closed, and a request may wait there unseen.`}
-      </p>
-      <Button variant="primary" onClick={reload}>
-        Reload
-      </Button>
+    <div className="fy-behind" data-behind-bar={isOlder ? 'update' : 'reload'}>
+      {isOlder ? (
+        <ComputerBehind calls={client.forPackage('updates')} key={daemon} why={why} />
+      ) : (
+        <AppBehind key={daemon} why={why} />
+      )}
     </div>
   );
 }
