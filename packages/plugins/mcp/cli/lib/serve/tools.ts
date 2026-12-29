@@ -906,6 +906,32 @@ const CONFIG_TOOLS: readonly McpToolDefinition[] = [
   },
 ];
 
+/** `plugin_ask` (docs/config-files.md "A ferret asks for a plugin"): it changes nothing; a person says yes or no on the request. */
+const PLUGIN_ASK_TOOLS: readonly McpToolDefinition[] = [
+  {
+    name: 'plugin_ask',
+    description:
+      'Ask the owner to turn plugins on or off. Nothing changes until they say yes; you are told their answer, so go on meanwhile. One open ask at a time; after a no, do not ask again.',
+    inputSchema: object(
+      {
+        ids: {
+          type: 'array',
+          items: { type: 'string' },
+          minItems: 1,
+          maxItems: 5,
+          description: 'The plugins by id, as fy plugin list shows them. Several wishes of yours are ONE ask.',
+        },
+        to: { type: 'string', enum: ['on', 'off'] },
+        why: {
+          type: 'string',
+          description: 'Why you need it, in plain words the owner reads: at most 280 characters, no links.',
+        },
+      },
+      ['ids', 'to', 'why'],
+    ),
+  },
+];
+
 /**
  * The `lessons.suggest` tool (docs/learning.md): how a ferret files a lesson for the owner to
  * review. The daemon derives the session from the credential alone and attaches the evidence — the
@@ -1192,6 +1218,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
   ...ADDED_BRIDGE_TOOLS,
   ...TERMINAL_AND_BROWSER_TOOLS,
   ...CONFIG_TOOLS,
+  ...PLUGIN_ASK_TOOLS,
   ...LESSON_TOOLS,
   ...FERRET_SETTINGS_TOOLS,
   ...SEARCH_TOOLS,

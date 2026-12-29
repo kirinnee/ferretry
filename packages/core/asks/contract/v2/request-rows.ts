@@ -26,7 +26,8 @@ const REQUEST_KEYS: Readonly<Record<string, readonly string[]>> = {
   // Approve on your phone, a device code, a sign-in's plan, a password change, an SSH key.
   accounts: ['accounts.*'],
   // A setting the machine holds until the owner allows it, or one approval for all that one ferret changed.
-  kernel: ['config-held:*', 'config-held-set:*'],
+  // And a plugin a ferret asks to have turned on or off.
+  kernel: ['config-held:*', 'config-held-set:*', 'plugin-ask:*'],
   // A login that ended: always a Request, one for each login.
   logins: ['logins.login-ended:*'],
   // EVERY YES IS A REQUEST (owner, 28 Dec 2026, 1:18 PM: "its login AND perms -- all are requests ... they route to requests"): a ferret that

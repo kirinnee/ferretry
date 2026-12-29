@@ -65,6 +65,12 @@ export const ConfigChanged = defineEvent(
   }),
 );
 
+/** What ferrets asked to have turned on or off moved (`GET /v1/plugins/asks`): how many wait. No name, no reason. */
+export const PluginAsksChanged = defineEvent(
+  'kernel.plugin-asks-changed',
+  z.strictObject({ open: z.number().int().min(0).max(1000) }),
+);
+
 /**
  * The feature name `GET /v1/health` lists so that a `fy` released before 5.0 never opens the host's admin token against
  * this daemon. Such a `fy`, in a ferret's pane, presents the ferret's own `fys_` credential only to a daemon whose health

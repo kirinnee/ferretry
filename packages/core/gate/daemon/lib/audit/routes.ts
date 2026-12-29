@@ -884,4 +884,17 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     event: 'fleet.configured',
     detail: { action: 'agent-config' },
   },
+  {
+    method: 'POST',
+    path: '/v1/tools/kernel/plugin_ask',
+    event: 'fleet.configured',
+    detail: { action: 'plugin-ask' },
+  },
+  // The person's answer to one: its yes is the switch `POST /v1/plugins/switch` records.
+  {
+    method: 'POST',
+    path: '/v1/plugins/asks/answer',
+    event: 'fleet.configured',
+    detail: { action: 'plugin-ask-answer' },
+  },
 ];

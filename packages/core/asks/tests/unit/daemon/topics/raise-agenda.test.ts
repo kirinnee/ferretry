@@ -216,6 +216,10 @@ test('a held change is opened, never answered: a choice is refused and the ask s
     ...meta(),
     raiseKey: 'config-held:0a1b2c3d4e5f60718293a4b5',
   });
+  const plugin = await topics.raiseAgenda('kernel', agenda(made.id, 'Turn on Board?'), {
+    ...meta(),
+    raiseKey: 'plugin-ask:0a1b2c3d4e5f60718293a4b5',
+  });
   const plain = await topics.raiseAgenda('kernel', agenda(made.id, 'Another kernel ask'), {
     ...meta(),
     raiseKey: 'kernel.other:1',
@@ -236,6 +240,16 @@ test('a held change is opened, never answered: a choice is refused and the ask s
     'Open Settings › Files',
   );
   expect((await read(held)).state).toBe('open');
+  await refused(
+    topics.answerAgenda(
+      'asks',
+      plugin,
+      { etag: (await read(plugin)).etag, reply: { type: 'choice', choice: 'ask' } },
+      { ...meta(), by: 'host' },
+    ),
+    'Open the request',
+  );
+  expect((await read(plugin)).state).toBe('open');
   await topics.answerAgenda(
     'asks',
     plain,

@@ -17,8 +17,9 @@ import {
 import { KERNEL, PutSchema, readFile, waitingSentences, writtenSentence } from './config.ts';
 import { daemonUrlPinned } from '../address.ts';
 import { optionOn } from '../argv.ts';
-import { inPane, PERSON_ONLY_REFUSAL } from '../credential.ts';
+import { inPane } from '../credential.ts';
 import type { Manifest } from '@ferretry/kernel/manifest';
+import { z } from 'zod';
 import { fitsSeveral, nameWithId, pluginsNamed } from '../plugin-names.ts';
 import { manifestsOf } from '../registry.ts';
 import type { ShellContext, ShellVerb } from '../shell-context.ts';
@@ -375,19 +376,35 @@ async function writePlugins(
   }
 }
 
+const AskedSchema = z.looseObject({ text: z.string().min(1) });
+
+/** `fy plugin on|off <id> --why "…"` in a ferret's own pane: the ask, by the ferret's own credential. Nothing is switched here. */
+async function askForPlugin(ctx: ShellContext, id: string, to: 'on' | 'off'): Promise<number> {
+  const why = ctx.invocation.options.why;
+  if (typeof why !== 'string' || why.trim() === '')
+    throw new ShellError(
+      `Only the owner turns a plugin ${to}. Ask for it, with the reason in plain words: ${ctx.world.identity.binary} plugin ${to} ${pluginWord(id)} --why "<reason>"`,
+      EXIT.usage,
+    );
+  const answer = AskedSchema.parse(await ctx.client(KERNEL).tool('plugin_ask', { ids: [id], to, why }));
+  ctx.world.io.out(`${answer.text}\n`);
+  return EXIT.ok;
+}
+
 /** `fy plugin off <id>` / `on <id>`: the checks a person needs said plainly, then the one write of `config/plugins.yaml`. */
 async function switchPlugin(ctx: ShellContext, to: 'on' | 'off'): Promise<number> {
   const binary = ctx.world.identity.binary;
-  // A ferret's pane may not turn plugins on or off, nor restart the daemon through this verb: refused before anything is read. A word
-  // that fits two plugins is said there too (from what this program knows itself), so the ferret hands the owner the right command.
+  // A ferret's pane may not turn plugins on or off, nor restart the daemon through this verb: it ASKS (`plugin_ask`), and a person decides.
+  // A word that fits two plugins is said there too (from what this program knows itself).
   const pane = inPane(ctx.world.environment);
   const typed = ctx.invocation.args[0];
   const id =
     typed === undefined
       ? undefined
       : await chosen(ctx, typed, to, async () => (pane ? undefined : await (await ctx.deps()).inventory.current()));
-  if (pane) throw new ShellError(PERSON_ONLY_REFUSAL, EXIT.failure);
-  if (id === undefined) throw new ShellError(`usage: ${binary} plugin ${to} <id>`, EXIT.usage);
+  if (id === undefined)
+    throw new ShellError(`usage: ${binary} plugin ${to} <id>${pane ? ' --why "<reason>"' : ''}`, EXIT.usage);
+  if (pane) return await askForPlugin(ctx, id, to);
   const entry = ctx.world.registry.plugins.find(candidate => candidate.id === id);
   if (entry === undefined) throw new ShellError(`no plugin "${id}" in this ${binary} (see \`${binary} plugin list\`)`);
   const inventory = await (await ctx.deps()).inventory.current();

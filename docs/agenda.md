@@ -1105,6 +1105,8 @@ A held edit no longer waits for a ferret to tell the owner. The daemon raises ON
   as everywhere. It is told by who raised it (`kernel`) and its raise-key prefix (`config-held:`), never by its title
   (`app/lib/held-change.ts`, one function for all three). GAP: an older open page or the command line can still answer the item
   (the answer changes nothing); the machine does not refuse it, because the kernel's port has no source to refuse with.
+- **A plugin a ferret asks for** (`plugin-ask:`) is the kernel's other Request of this shape: opened, never answered here, and an answer
+  is refused ([config-files.md](config-files.md#a-ferret-asks-for-a-plugin)).
 - **When Asks is off,** nothing is raised, and a ferret's `config_write` answer keeps telling it to ask the owner itself.
 
 Declared gaps: the Request's own text keeps the sentences and author it was raised with when the owner's own save keeps it (the
