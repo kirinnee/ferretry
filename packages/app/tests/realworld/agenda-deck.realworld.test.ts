@@ -230,8 +230,13 @@ const closeBanners = async (): Promise<void> => {
   }
 };
 
-/** "Answer quickly" stands as a button in the Inbox's one line. */
-const sortQuickly = async (): Promise<void> => {
+/**
+ * "Answer quickly" stands as a button in the Inbox's one line. The deck takes the list ONCE, when it opens, and a page just loaded may still
+ * show the list this device kept: an item raised a moment ago (`raised`, its title) must stand in the list first, or it waits behind the last card.
+ */
+const sortQuickly = async (raised?: string): Promise<void> => {
+  if (raised !== undefined)
+    await page.locator('.fy-ask-row__title', { hasText: raised }).first().waitFor({ timeout: 30_000 });
   await page.locator('[data-answer-quickly]:visible').click();
 };
 
@@ -424,7 +429,7 @@ test('an item rewritten in the middle of a drag is not put off', async () => {
   await raise('r', 'Fruit for the picnic', opts('Apples', 'Pears', 'Plums'));
   await page.goto(agendaUrl());
   await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
-  await sortQuickly();
+  await sortQuickly('Fruit for the picnic');
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   await sleep(2_000);
   for (let step = 0; step < 8 && (await title()) !== 'Fruit for the picnic'; step += 1) {
@@ -504,7 +509,7 @@ test('Later works on an agenda round (a choice and a got-it); Undo wakes it; Cha
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await page.goto(agendaUrl());
   await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
-  await sortQuickly();
+  await sortQuickly('The tent is booked');
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   await sleep(2_000);
   for (const [key, name] of [
