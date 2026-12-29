@@ -249,43 +249,32 @@ describe('Screencasts — a picture of another size than the page has', () => {
     expect(r.pictures()).toEqual(['own', 'back']);
   });
 
-  it('is not sent however many come in a moment, as when a ferret takes one screenshot after another', async () => {
+  it('is not sent however often it comes: the page is given its size again each time, and then the word is that the picture stopped', async () => {
     const r = rig();
     r.tab.shown = true;
     await r.watch();
-    for (let n = 1; n < 9; n += 1) {
+    await r.picture('own', 1, 1, OWN);
+    const before = r.tab.resizes;
+    for (let n = 2; n < 11; n += 1) {
+      expect(r.stops()).toEqual([]);
       await r.picture('narrow', n, n, NARROW);
-      r.clock.now += 200;
+      await r.fire();
     }
-    expect(r.pictures()).toEqual([]);
-    await r.picture('own', 9, 9, OWN);
+    expect(r.tab.resizes - before).toBe(8);
     expect(r.pictures()).toEqual(['own']);
-  });
-
-  it('is sent when it stays: then it is the size the page has', async () => {
-    const r = rig();
-    r.tab.shown = true;
-    await r.watch();
-    for (let n = 1; n < 4; n += 1) {
-      expect(r.pictures()).toEqual([]);
-      await r.fire();
-      await r.picture('narrow', n, n, NARROW);
-      r.clock.now += 1_000;
-    }
-    await r.picture('narrow too', 4, 4, NARROW);
-    expect(r.pictures()).toEqual(['narrow', 'narrow too']);
-  });
-
-  it('ends in the word that the picture stopped when it is another one each time', async () => {
-    const r = rig();
-    r.tab.shown = true;
-    await r.watch();
-    for (let n = 1; n < 10; n += 1) {
-      await r.picture('odd', n, n, { deviceWidth: 300 + n, deviceHeight: 700 });
-      await r.fire();
-    }
-    expect(r.pictures()).toEqual([]);
     expect(r.stops()).toHaveLength(1);
+    // The page's own size still shows, whenever it comes.
+    await r.picture('back', 11, 11, OWN);
+    expect(r.pictures()).toEqual(['own', 'back']);
+  });
+
+  it("is sent as the page's own when Chrome only rounded it", async () => {
+    const r = rig();
+    r.tab.shown = true;
+    await r.watch();
+    await r.picture('rounded', 1, 1, { deviceWidth: 389.4, deviceHeight: 701 });
+    expect(r.pictures()).toEqual(['rounded']);
+    expect(r.events.filter(event => event.type === 'screencast-frame')).toMatchObject([{ width: 390, height: 700 }]);
   });
 });
 
