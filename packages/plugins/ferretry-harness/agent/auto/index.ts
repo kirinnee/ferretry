@@ -8,6 +8,7 @@ import { type AutoMeta, type AutoRule, MAX_AUTO_FOLDERS } from '../../contract/i
 import { linkedAt, really, reallyNamed } from './adapters/disk.ts';
 import { changesKept, Loss, onlyBuilt } from './adapters/kept.ts';
 import { isGoneWith, isThere, landsAt, Made, newPiece } from './adapters/made.ts';
+import { Outside } from './adapters/outside.ts';
 import { linksIn, names, rootsOf } from './adapters/patterns.ts';
 import { innerWorktree, plainPush, siblingHolding } from './adapters/repository.ts';
 import { type Call, judgeCall } from './lib/call.ts';
@@ -28,7 +29,13 @@ import {
   writing,
 } from './lib/places.ts';
 
-export type AutoLook = (call: Call) => Promise<AutoMeta['auto']>;
+export interface AutoLook {
+  (call: Call): Promise<AutoMeta['auto']>;
+  /** A person said yes to this very call, and it has not run yet. */
+  readonly allowed?: (call: Call) => Promise<void>;
+  /** A call that was let go has ended. */
+  readonly ended?: () => Promise<void>;
+}
 
 export interface AutoOptions {
   /** The ferret's folder. */
@@ -56,6 +63,7 @@ function ruleAt(act: Relied['act'], real: string, place: Place): AutoRule | unde
 
 export function createAuto(options: AutoOptions): AutoLook {
   const made = new Made();
+  const outside = new Outside();
   const loaded = new Set<string>();
   const said: Place = {
     folder: options.cwd,
@@ -87,6 +95,7 @@ export function createAuto(options: AutoOptions): AutoLook {
     ...(await start),
     // Both spellings: a command may use the name it was given or the real one.
     folders: [said.folder, ...more],
+    made: outside.paths,
     loaded: [...loaded],
   });
 
@@ -266,9 +275,10 @@ export function createAuto(options: AutoOptions): AutoLook {
     return { ...verdict, relies: [...verdict.relies, ...finds] };
   };
 
-  return async call => {
+  const answers = async (call: Call): Promise<AutoMeta['auto']> => {
     const more: string[] = [];
     await made.looksAgain();
+    for (const gone of await outside.looksAgain()) made.forget(gone);
     for (;;) {
       const place = await placeNow(more);
       const folders = new Set(more);
@@ -288,4 +298,18 @@ export function createAuto(options: AutoOptions): AutoLook {
       more.push(sibling);
     }
   };
+  /** What the call writes, wherever that lies; nothing when it asks for another reason too, or moves what may not be the ferret's. */
+  const writesOf = async (call: Call): Promise<readonly string[]> => {
+    const place = await placeNow([]);
+    if (judgeCall(call, place).rule !== 'write-outside') return [];
+    const { rule, relies } = judgeCall(call, { ...place, made: ['/'] });
+    if (rule !== undefined || relies.some(({ act, from }) => act === 'move' || (act === 'write' && from !== undefined)))
+      return [];
+    return relies.filter(({ act, path }) => act === 'write' && !isPattern(path)).map(({ path }) => path);
+  };
+
+  return Object.assign(answers, {
+    allowed: async (call: Call): Promise<void> => await outside.hopes(await writesOf(call)),
+    ended: async (): Promise<void> => made.add(await outside.ended()),
+  });
 }

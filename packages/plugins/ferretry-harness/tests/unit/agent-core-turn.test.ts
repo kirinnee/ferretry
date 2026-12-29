@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import should from 'should';
 import { AUTO_RULES } from '../../contract/index.ts';
-import type { ModelMessage, ToolHost } from '../../contract/index.ts';
+import type { AutoMeta, ModelMessage, ToolHost } from '../../contract/index.ts';
+import type { Call } from '../../agent/auto/lib/call.ts';
 import {
   callTool,
   cleanup,
@@ -161,6 +162,45 @@ describe('prompt → tool → answer', () => {
     should(w.updates().find(update => update.status === 'failed')?.rawOutput).containEql(
       'did not allow this tool call. It may show a key or a sign-in.',
     );
+  });
+
+  it('tells the look of a yes to a call it asked for, before that runs, and when it has ended', async () => {
+    const told: string[] = [];
+    const tools = fakeTools([spec('bash', 'execute')], async (_, input) => {
+      told.push(`runs ${(input as { command: string }).command}`);
+      return { ok: true, text: 'done' };
+    });
+    const w = open(
+      world({
+        model: fakeModel([
+          callTool('bash', { command: 'free' }),
+          callTool('bash', { command: 'yes' }),
+          callTool('bash', { command: 'no' }),
+          say('ok'),
+        ]),
+        tools,
+        permission: frame => (frame.params.toolCall.rawInput.command === 'no' ? 'reject_once' : 'allow_once'),
+        autoFor: () =>
+          Object.assign(
+            async (call: Call): Promise<AutoMeta['auto']> =>
+              (call.input as { command: string }).command === 'free'
+                ? { goes: true, folders: [] }
+                : { asks: 'write-outside' },
+            {
+              allowed: async (call: Call): Promise<void> =>
+                void told.push(`yes to ${(call.input as { command: string }).command}`),
+              // What it remembers is a help: a failure stops nothing.
+              ended: async (): Promise<void> => {
+                told.push('ended');
+                throw new Error('no disk');
+              },
+            },
+          ),
+      }),
+    );
+    await prompt(w, await start(w), 'go');
+    should(told).eql(['runs free', 'ended', 'yes to yes', 'runs yes', 'ended']);
+    should(w.updates().filter(update => update.status === 'completed').length).equal(2);
   });
 
   it('keeps one look for all turns of a session, from the moment it opens', async () => {

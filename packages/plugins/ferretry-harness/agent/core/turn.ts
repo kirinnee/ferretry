@@ -428,9 +428,8 @@ async function runTool(deps: TurnDeps, call: ToolCall, signal: AbortSignal): Pro
   if (call.invalid !== undefined) return finish(false, `the call was not made: ${call.invalid}`);
   if (signal.aborted) return finish(false, TOOL_CANCELLED);
   // A look that fails says nothing it could go by.
-  const auto = await deps
-    .auto?.({ name: call.name, kind: toolKind, input: call.input })
-    .catch((): AutoMeta['auto'] => ({ asks: 'unread' }));
+  const looked = { name: call.name, kind: toolKind, input: call.input };
+  const auto = await deps.auto?.(looked).catch((): AutoMeta['auto'] => ({ asks: 'unread' }));
   if (signal.aborted) return finish(false, TOOL_CANCELLED);
   if (needsAsk(spec) || (auto !== undefined && 'asks' in auto)) {
     const answer = await deps.ask(
@@ -445,6 +444,9 @@ async function runTool(deps: TurnDeps, call: ToolCall, signal: AbortSignal): Pro
     );
     if (answer === 'cancelled' || signal.aborted) return finish(false, TOOL_CANCELLED);
     if (answer.error !== undefined || !allowed(answer.result)) return finish(false, rejected(answer.result, auto));
+    // What it remembers of a yes is a help: without it the next question comes, and nothing is lost.
+    if (auto !== undefined && 'asks' in auto) await deps.auto?.allowed?.(looked).catch(() => undefined);
+    if (signal.aborted) return finish(false, TOOL_CANCELLED);
   }
   // From here on the tool may have an effect: this line is on disk before it runs.
   log.emit({ kind: 'tool-start', id: call.id }, true);
@@ -454,6 +456,7 @@ async function runTool(deps: TurnDeps, call: ToolCall, signal: AbortSignal): Pro
   } catch (error) {
     outcome = { ok: false, text: signal.aborted ? TOOL_CANCELLED : `the tool failed: ${oneSentence(error)}` };
   }
+  await deps.auto?.ended?.().catch(() => undefined);
   finish(outcome.ok, outcome.text, outcome.ok ? outcome.app : undefined);
 }
 

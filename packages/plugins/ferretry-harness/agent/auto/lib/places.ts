@@ -17,6 +17,8 @@ export interface Place {
   readonly stateHome?: string | undefined;
   /** The folders for things thrown away; the first is where `mktemp` makes its own. */
   readonly scratch: readonly string[];
+  /** What this ferret made elsewhere after a person said yes (`adapters/outside.ts`). */
+  readonly made?: readonly string[] | undefined;
   /** Files this ferret loaded from the web earlier: starting one is starting a stranger. */
   readonly loaded?: readonly string[] | undefined;
   /** The one file in Ferretry's home a ferret is told to edit (free mode's transcript), when it has one. */
@@ -51,9 +53,9 @@ export const absolute = (path: string, cwd: string): string => {
 export const folderOf = (path: string, place: Place): string | undefined =>
   [place.folder, ...(place.folders ?? [])].find(folder => within(path, folder));
 
-/** In the ferret's folder, or in a folder for things thrown away. */
+/** In the ferret's folder, in a folder for things thrown away, or in something it made elsewhere. */
 export const own = (path: string, place: Place): boolean =>
-  folderOf(path, place) !== undefined || place.scratch.some(folder => within(path, folder));
+  folderOf(path, place) !== undefined || [...place.scratch, ...(place.made ?? [])].some(folder => within(path, folder));
 
 /** The folder itself, or one that holds it: what it is called by stays where it is. */
 export const holdsFolder = (path: string, place: Place): boolean =>
@@ -165,14 +167,21 @@ const MADE = new Set(
 
 /** Whether the path is one of those folders, or lies in one, below `root`. */
 export const isBuilt = (path: string, root: string): boolean =>
+  within(path, root) &&
   path
     .slice(root.length + 1)
     .split('/')
     .some(piece => MADE.has(piece) || /^\.[\w-]*cache$/u.test(piece));
 
-/** The folder for things thrown away that holds the path, when it is no part of the ferret's own work: everybody's things lie there. */
-export const sharedFolder = (path: string, place: Place): string | undefined =>
-  folderOf(path, place) === undefined ? place.scratch.find(folder => within(path, folder)) : undefined;
+/**
+ * The folder that holds the path where everybody's things lie, when it is no part of the ferret's own work: one for things thrown away, or the one
+ * in which it made something of its own.
+ */
+export const sharedFolder = (path: string, place: Place): string | undefined => {
+  if (folderOf(path, place) !== undefined) return undefined;
+  const made = place.made?.find(each => within(path, each));
+  return made === undefined ? place.scratch.find(folder => within(path, folder)) : posix.dirname(made);
+};
 
 /** What git leaves lying about when it is stopped, and lists of files made beside its own. */
 const GIT_REST = /\/\.git\/(?:worktrees\/[^/]+\/)?(?:[\w.-]*index[\w.-]*|[\w./-]*\.lock)$/u;
