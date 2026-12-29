@@ -200,18 +200,45 @@ export const endInSight = (mark: Element, text: Element, began: boolean): boolea
 /** Stands on the text as long as its first line counts as seen. */
 export const BEGAN_MARK = 'data-read-began';
 
+type Side = 'start' | 'end';
+
 /**
- * Where the way to the end leads: to the first line as long as that was not seen, and to the last one then.
+ * Where the way to the end leads: to the first line as long as that was not seen, and to the last one then; or to the `side` that is asked for.
  * What scrolls inside the text is brought there at once; the text itself is moved by who asks.
  */
-export const leadTo = (text: Element): 'start' | 'end' => {
-  const last = lineOf(text, 'last');
+export const leadTo = (text: Element, side?: Side): Side => {
   const first = lineOf(text, 'first');
   const isFirstMissing = !text.hasAttribute(BEGAN_MARK) && first !== undefined && !isLineInSight(first, text);
-  const side = isFirstMissing ? 'start' : 'end';
-  const line = isFirstMissing ? first : last;
+  const to = side ?? (isFirstMissing ? 'start' : 'end');
+  const line = to === 'start' ? first : lineOf(text, 'last');
   for (const { box, y } of cuttersOf(line?.inside ?? null)) {
-    if (y && text.contains(box)) box.scrollTop = side === 'end' ? box.scrollHeight : 0;
+    if (y && text.contains(box)) box.scrollTop = to === 'end' ? box.scrollHeight : 0;
   }
-  return side;
+  return to;
+};
+
+/**
+ * Brings a text to the side `leadTo` names, by `go`. A press on the way always changes something: where that side is already where it can be, the way goes to
+ * the other one, so nobody presses a line that does nothing.
+ */
+export const leadOn = (text: Element, go: (side: Side, isTry: boolean) => void): void => {
+  const moving: Element[] = [];
+  // From the last line outwards: a box inside the text can scroll too.
+  for (let box: Element | null = lineOf(text, 'last')?.inside ?? text; box !== null; box = box.parentElement) {
+    if (box.scrollHeight > box.clientHeight + EDGE_NEAR) moving.push(box);
+  }
+  const stood = moving.map(box => box.scrollTop);
+  /** Tried at once and put back before anything is drawn. */
+  const moves = (side: Side): boolean => {
+    leadTo(text, side);
+    go(side, true);
+    const isMoved = moving.some((box, nth) => Math.abs(box.scrollTop - (stood[nth] ?? 0)) > 1);
+    for (const [nth, box] of moving.entries()) box.scrollTop = stood[nth] ?? 0;
+    return isMoved;
+  };
+  const side = leadTo(text);
+  const other = side === 'start' ? 'end' : 'start';
+  const to = moving.length > 0 && !moves(side) && moves(other) ? other : side;
+  leadTo(text, to);
+  go(to, false);
 };
