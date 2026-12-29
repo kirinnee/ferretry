@@ -10,6 +10,7 @@ import { useRuntimeVersion, useShell } from './context.tsx';
 import { routeDaemon } from './nav-targets.ts';
 import { useOverlayDaemon } from './overlay-layers.tsx';
 import { type RequestKind, useRegisterRequestKind } from './request-kinds.ts';
+import { useTellsOfUpdate } from './update-away.ts';
 import {
   sendsToTerminal,
   UpdateNowButton,
@@ -53,9 +54,18 @@ function Row({ words, act, more, isOpen, onOpen }: RowProps) {
  * The computer is the older side: the press its update door answers across builds, or the command where there is no press. After the update the
  * closed parts open by themselves; the page is never loaded here, for it is a page in use (a call, a message half written).
  */
-function ComputerBehind({ calls, why }: { readonly calls: UpdateDoorCalls; readonly why: ReactNode }) {
+function ComputerBehind({
+  calls,
+  daemon,
+  why,
+}: {
+  readonly calls: UpdateDoorCalls;
+  readonly daemon: string;
+  readonly why: ReactNode;
+}) {
   const hold = useUpdateDoor(calls);
   const { view } = hold;
+  useTellsOfUpdate(daemon, view.phase === 'updating' && !view.slow);
   const [opened, setOpened] = useState(false);
   const press = view.door?.can === 'press';
   const command = (!press && view.phase !== 'looking') || sendsToTerminal(view);
@@ -150,7 +160,7 @@ export function BehindBar() {
   return (
     <div className="fy-behind" data-behind-bar={isOlder ? 'update' : 'reload'}>
       {isOlder ? (
-        <ComputerBehind calls={client.forPackage('updates')} key={daemon} why={why} />
+        <ComputerBehind calls={client.forPackage('updates')} daemon={daemon} key={daemon} why={why} />
       ) : (
         <AppBehind key={daemon} why={why} />
       )}
