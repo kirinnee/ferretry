@@ -27,7 +27,7 @@ export const SAID_WORDS: Readonly<Record<RequestSaid, string>> = {
  */
 export const nameTheFerret = (title: string, name: string | undefined): string => {
   const who = name?.trim() ?? '';
-  return who === '' ? title : title.replace(/^A ferret (?=(?:needs|wants|signs|waits|asks)\b)/u, `${who} `);
+  return who === '' ? title : title.replace(/^A ferret (?=(?:needs|wants|signs|waits|asks)\b)/u, () => `${who} `);
 };
 
 /** A Request as an item shows it: its number and how it stands. Its words are read where the reader may read the Request itself. */

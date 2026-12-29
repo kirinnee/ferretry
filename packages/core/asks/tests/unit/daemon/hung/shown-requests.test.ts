@@ -204,5 +204,7 @@ describe('when it is over', () => {
     expect(nameTheFerret('Tal needs a password', 'Khyree')).toBe('Tal needs a password');
     expect(nameTheFerret('Is a ferret needs a thing', 'Khyree')).toBe('Is a ferret needs a thing');
     expect(nameTheFerret('A ferret farm needs a password', 'Khyree')).toBe('A ferret farm needs a password');
+    // A name is text, never a pattern: a dollar sign and an ampersand come out as typed.
+    expect(nameTheFerret('A ferret needs a password', 'Pa$&$1')).toBe('Pa$&$1 needs a password');
   });
 });
