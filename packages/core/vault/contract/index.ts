@@ -71,6 +71,15 @@ export * from './secure-copy.ts';
 export * from './store.ts';
 export * from './code-box.ts';
 export * from './targets.ts';
+export {
+  fieldPlaces,
+  goalWords,
+  insideWords,
+  type PageFieldPlace,
+  placeWarnings,
+  placeWords,
+  siteWords,
+} from './field-place.ts';
 
 export * from './owner-reveal.ts';
 export * from './app-hooks.ts';

@@ -154,6 +154,28 @@ describe('raising a paste', () => {
       .and.containEql(' characters, from https://vercel.com.');
   });
 
+  it('should say whose field a copy goes into, once, with what is known of the copy after it', async () => {
+    const page = githubPageFacts();
+    if (page.kind !== 'page') throw new Error('a page');
+    const facts = { ...page, fields: page.fields.map(field => ({ ...field, frameOrigin: 'https://pay.example' })) };
+    const w = world({ withSealed: true, facts });
+    w.copy({ from: { kind: 'browser', origin: 'https://vercel.com' }, exposure: { transcript: 'found' } });
+    await w.service.raise(SESSION_ID, {
+      target: { kind: 'page', key: 'app' },
+      prompt: 'paste the token',
+      fields: [{ id: 'pass', sensitivity: 'secret', element: { kind: 'selector', selector: '#password' } }],
+      submit: 'owner-default',
+      source: { kind: 'sealed', name: 'vercel' },
+    });
+    const { risk, risks } = await w.pending();
+
+    should(w.cards[0]?.ask).containEql('into a field on pay.example, in a frame inside the page github.com. It is ');
+    should(risk?.reason)
+      .startWith('This value goes to pay.example, not to the page github.com around it. ')
+      .and.containEql('The ferret saw this value before it was sealed');
+    should(risks).equal(undefined);
+  });
+
   it('should flag a copy the ferret had already seen, whatever else the terminal says', async () => {
     const w = world({ withSealed: true, facts: { ...VERCEL, recognisedConsumer: true } });
     w.copy({ exposure: { transcript: 'found' } });
