@@ -15,7 +15,7 @@ import {
 import { DaemonResponseError } from '../../../app/lib/agenda-call.ts';
 import { yesSays } from '../../../app/lib/yes-says.ts';
 import { fleetIn } from '../../../app/lib/agenda-fleet.ts';
-import { CARD_WAIT_MS, YES_SETTLE_MS } from '../../../app/features/agenda/merge-question.tsx';
+import { CARD_WAIT_MS, useMergeQuestion, YES_SETTLE_MS } from '../../../app/features/agenda/merge-question.tsx';
 import type { AskFull } from '../../../contract/index.ts';
 import { type Drawn, MERGE_KEY, MERGE_WHY, shellWithCard } from '../../support/app/merge-box.tsx';
 
@@ -749,8 +749,13 @@ describe('a merge in the window', () => {
   it('a box that never says a word leaves Yes and No, as a push and a machine without Pull requests have them', async () => {
     clock = installManualClock();
     const silent = await draw(shellWithCard([]));
+    // GitHub never answers: "No" is live from the first moment, and the wait for the box ends by itself.
+    expect(silent.labels()).toEqual(['No']);
+    const no = () => mounted?.container.querySelector<HTMLButtonElement>('[data-right-question-answer="No"]');
+    expect(no()?.disabled).toBe(false);
     await interact(() => clock?.advance(CARD_WAIT_MS));
     expect(silent.labels()).toEqual(['Yes', 'No']);
+    expect(no()?.disabled).toBe(false);
     await mounted?.unmount();
     const drawn: Drawn[] = [];
     const push = await draw(shellWithCard(drawn), { why: 'Push to main of octo/demo.\n- Branch: main' });
@@ -758,6 +763,26 @@ describe('a merge in the window', () => {
     await mounted?.unmount();
     expect((await draw(shellWithCard(drawn, true))).labels()).toEqual(['Yes', 'No']);
     expect(drawn).toEqual([]);
+  });
+
+  it('a merge question reads only until its box spoke or its time is over: a card on an item is never held for good', async () => {
+    clock = installManualClock();
+    const reads: boolean[] = [];
+    const Probe = () => {
+      reads.push(
+        useMergeQuestion('made-up', { id: 'A1', raiser: 'git-accounts', raiseKey: MERGE_KEY, why: MERGE_WHY }, true)
+          .reads,
+      );
+      return null;
+    };
+    mounted = await mount(
+      <ShellContext.Provider value={shellWithCard([])}>
+        <Probe />
+      </ShellContext.Provider>,
+    );
+    expect(reads.at(-1)).toBe(true);
+    await interact(() => clock?.advance(CARD_WAIT_MS));
+    expect(reads.at(-1)).toBe(false);
   });
 });
 
