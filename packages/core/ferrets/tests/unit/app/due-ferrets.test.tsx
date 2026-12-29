@@ -278,6 +278,28 @@ describe('the ferrets that are due to be deleted, on their notice', () => {
     expect(said()).toContain('The first ones go on Jan 4, 2027.');
   });
 
+  it('the day stands over the list and is brought in sight once, after the press alone', async () => {
+    const brought: Element[] = [];
+    const real = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function () {
+      brought.push(this);
+    };
+    try {
+      const { root, press } = await draw(12);
+      expect(brought).toHaveLength(0);
+      await press('Delete them in 7 days');
+      const day = root.querySelector('[data-deleting="answered"]');
+      const list = root.querySelector('[data-due-ferret]');
+      if (day === null || list === null) throw new Error('the day and the list');
+      expect(day.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+      expect(brought).toEqual([day]);
+      await press('Keep Willow0');
+      expect(brought).toHaveLength(1);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = real;
+    }
+  });
+
   it('Never delete any switches it off and says so', async () => {
     const { press, calls, said, root } = await draw(3);
     await press('Never delete any');
