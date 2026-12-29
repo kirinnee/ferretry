@@ -121,7 +121,7 @@ describe('a refused start gets its first message once, when it finally starts', 
     expect(await readFile(turnFile(w, ID, 2), 'utf8')).toContain('Also check the readme.');
   });
 
-  test('a stop pressed while the first task still waits for a screen: nothing is typed, and the next Resume types it once', async () => {
+  test('a stop pressed while the first task still waits for a screen: nothing is typed; a Resume is then an ordinary one, as after any stop by hand', async () => {
     const w = await world();
     const looking = Promise.withResolvers<void>();
     const deliver = w.runner.deliver.bind(w.runner);
@@ -137,8 +137,12 @@ describe('a refused start gets its first message once, when it finally starts', 
     expect(w.registry.get(ID)?.cause?.kind).toBe('stopped');
 
     w.runner.deliver = deliver;
-    expect((await resume(w)).ok).toBe(true);
-    expect(typed(w)).toEqual([first(w)]);
+    expect(typed(w)).toEqual([]);
+    // The rule that was there: who stops a ferret before it ran has taken its task back, and says anew what it shall do.
+    expect((await resume(w, 'Do this instead.')).ok).toBe(true);
+    expect(typed(w)).toHaveLength(1);
+    expect(typed(w)[0]).toContain(turnFile(w, ID, 2));
+    expect(await readFile(turnFile(w, ID, 2), 'utf8')).toContain('Do this instead.');
   });
 
   test('a stop pressed while the task is typed: the message behind it is not typed, and its sender is told', async () => {

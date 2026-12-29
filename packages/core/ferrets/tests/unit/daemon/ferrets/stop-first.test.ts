@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { PERSON_ORIGIN, type RunnerDelivery } from '../../../../contract/index.ts';
+import { type FerretId, PERSON_ORIGIN, type RunnerDelivery } from '../../../../contract/index.ts';
+import { IDS, world } from '../../../support/daemon/deliver-turns-world.ts';
 import { additivesFixture } from './additives-fixture.ts';
 
 /** A ferret that runs, with a pane that shows no prompt until `ready` is called (a typing waits for one). */
@@ -110,18 +111,30 @@ describe('a stop never waits behind a typing that has not begun', () => {
     expect(f.looks).toEqual([]);
   });
 
-  test('a message that started the ferret again and waits for its first screen is called off too', async () => {
-    const f = await waiting();
-    await f.service.stop(f.id, 'now');
-    const resumed = f.service.resume(f.id, 'go on', { origin: PERSON_ORIGIN });
-    await f.looking;
-    await f.service.stop(f.id, 'now');
+  test('a message that started the ferret again and waits for its first screen is called off too, and says so', async () => {
+    const w = await world();
+    const id = IDS[0] as FerretId;
+    expect((await w.service.start({ folder: '/work', by: 'owner', prompt: 'the task' }, PERSON_ORIGIN)).ok).toBe(true);
+    await w.service.stop(id, 'now');
+    const before = w.runner.deliveries.length;
+    const looking = Promise.withResolvers<void>();
+    w.runner.deliver = async () => {
+      looking.resolve();
+      return await new Promise<never>(() => {});
+    };
+    const carried: string[] = [];
+    const resumed = w.service.resume(id, 'go on', {
+      origin: PERSON_ORIGIN,
+      onCarried: typed => void carried.push(typed.text),
+    });
+    await looking.promise;
+    await w.service.stop(id, 'now');
     expect(await resumed).toMatchObject({
       ok: false,
-      error: { reason: expect.stringContaining('it was stopped before') },
+      error: { reason: 'it was stopped before this message was typed, so nothing was typed; send it again' },
     });
-    expect(f.registry.get(f.id)?.state).toBe('stopped');
-    expect(f.typed).toEqual([]);
-    expect(f.looks).toHaveLength(1);
+    expect(w.registry.get(id)?.state).toBe('stopped');
+    expect(carried).toEqual([]);
+    expect(w.runner.deliveries).toHaveLength(before);
   });
 });
