@@ -52,5 +52,8 @@ test('settings: the files by name while the title is one line, else counted; a l
   expect(words(settings('limits.yaml', 'harness-claude-code.yaml')).title).toBe('Change 2 settings files?');
   const long = `claude-code/settings/${'w'.repeat(60)}.yaml`;
   expect(words(settings(long)).title).toBe('Change a settings file?');
-  expect(words(settings(long)).context).toContain(long);
+  expect(words(settings(long)).context).toContain(`\`${long}\``);
+  const own = 'claude-code/hooks/on-stop.yaml';
+  expect(words(settings(own)).title).toBe('Change a settings file?');
+  expect(words(settings(own)).context).toContain(`\`${own}\``);
 });

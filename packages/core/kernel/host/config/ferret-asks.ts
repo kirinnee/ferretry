@@ -148,10 +148,12 @@ const itemWords = (
 ): { title: string; more: string; what: string } => {
   if (row.wish === 'settings') {
     const files = pathsOf(row.changes);
+    // "Hook" is no word for a title (a notice says it plainly), so such a file is counted; the text below names it.
+    const named = files.some(path => path.includes('/hooks/')) ? 0 : ITEM_TITLE_LENGTH - 'Change ?'.length;
     return {
-      title: `${changeWords(files.map(settingsFileTitle), ITEM_TITLE_LENGTH - 'Change ?'.length)}?`,
+      title: `${changeWords(files.map(settingsFileTitle), named)}?`,
       more: '',
-      what: `Changes ${files.join(', ')}.`,
+      what: `Changes ${files.map(file => `\`${file}\``).join(', ')}.`,
     };
   }
   const title = `Turn ${row.to} ${names(row.asked)}?`;
