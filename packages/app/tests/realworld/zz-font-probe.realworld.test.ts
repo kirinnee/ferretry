@@ -208,6 +208,12 @@ test('the font of a table and the controls, in the real app', async () => {
           .waitFor({ timeout: 90_000 })
           .catch(() => undefined);
         await page.waitForTimeout(2500);
+        const edNext = page.locator('.dh-doc button', { hasText: /Next/ }).nth(1);
+        if ((await edNext.count()) > 0) {
+          await edNext.scrollIntoViewIfNeeded().catch(() => undefined);
+          await edNext.click().catch(() => undefined);
+          await page.waitForTimeout(800);
+        }
         await page
           .locator('.dh-doc .seg')
           .first()
