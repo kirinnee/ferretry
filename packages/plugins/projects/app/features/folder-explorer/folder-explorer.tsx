@@ -333,8 +333,14 @@ export function FolderExplorer(props: FolderExplorerProps) {
 
       {up === null && (
         <p className="m-0 text-meta text-faint" data-explorer-fence="">
-          Outside <span className="mono break-all text-muted">{home}</span> a device needs the right to change files
-          here.
+          {home === '/' ? (
+            'This is the top of this computer: no folder is above it.'
+          ) : (
+            <>
+              Outside <span className="mono break-all text-muted">{home}</span> a device needs the right to change files
+              here.
+            </>
+          )}
         </p>
       )}
 
@@ -398,9 +404,12 @@ export function FolderExplorer(props: FolderExplorerProps) {
 
       {onChoose !== undefined && (
         // The foot has the sheet's own ground over the whole width (the host's panel padding is bled over), so a row never
-        // shows under or beside the button; the last row scrolls free above it.
+        // shows under or beside the button; the last row scrolls free above it. A sticky box stops at its scroller's padding
+        // edge, so a host whose scroller has bottom padding (the window) names it in --explorer-foot-room and the foot is pinned
+        // that far lower (flush with the window's foot); a host may also bleed less at the sides (--explorer-foot-bleed) to keep
+        // the window's drawn side lines clear. A host with neither (the phone's sheet) is as it was.
         <div
-          className="sticky bottom-0 z-10 -mx-[var(--pad-panel,0px)] -mb-[var(--pad-panel,0px)] flex bg-surface px-[var(--pad-panel,0px)] pb-[var(--pad-panel,0px)] pt-2"
+          className="sticky bottom-[calc(var(--explorer-foot-room,0px)*-1)] z-10 -mx-[var(--explorer-foot-bleed,var(--pad-panel,0px))] -mb-[var(--pad-panel,0px)] flex bg-surface px-[var(--explorer-foot-bleed,var(--pad-panel,0px))] pb-[var(--pad-panel,0px)] pt-2"
           data-explorer-foot=""
         >
           <Button
