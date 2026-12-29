@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { RESTART_AND_FERRETS } from '@ferretry/std';
 import { RunRecordDaemonHealth } from '../../src/adapters/daemon/health.ts';
 import { DaemonController, DaemonResetRefusedError } from '../../src/lib/daemon/controller.ts';
 import { resolveDaemonLayout } from '../../src/lib/daemon/layout.ts';
@@ -403,7 +404,7 @@ describe('fy daemon restart', () => {
   test('V-0237 says ferrets keep running when some are mid-turn, and goes ahead', async () => {
     const h = await harness({ midTurn: [2] });
     await h.controller.restart();
-    expect(h.out.text).toContain('2 ferrets are mid-turn; they keep running through the restart');
+    expect(h.out.text).toContain(`2 ferrets are mid-turn. ${RESTART_AND_FERRETS}`);
     expect(h.out.text).toContain('ok: fyd restarted');
   });
 

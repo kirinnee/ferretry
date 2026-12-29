@@ -27,3 +27,4 @@ export * from './start-walk.ts';
 export * from './package-managers.ts';
 export * from './key-address.ts';
 export * from './picture-bytes.ts';
+export * from './restart-words.ts';

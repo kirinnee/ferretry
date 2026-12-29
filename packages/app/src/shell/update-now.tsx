@@ -1,3 +1,4 @@
+import { RESTART_AND_FERRETS } from '@ferretry/std';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Button } from '../ui/primitives.tsx';
 import { UPDATE_DAEMON_COMMAND } from '../client/sentences.ts';
@@ -58,7 +59,7 @@ export function updateNowWords(view: UpdateDoorView, onStopPage = false): string
         : 'Starting. If this device asks, confirm that it is you.';
     case 'open':
       return view.door?.behind === true
-        ? 'It keeps a copy of your data first. Ferretry stops for about a minute, and your ferrets go on running.'
+        ? `It keeps a copy of your data first. Ferretry stops for about a minute. ${RESTART_AND_FERRETS}`
         : view.door?.behind === false
           ? onStopPage
             ? 'The button shows here in a few minutes.'
