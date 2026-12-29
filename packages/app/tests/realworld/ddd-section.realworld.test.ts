@@ -79,8 +79,8 @@ describe.skipIf(!on)('the context section in the shipped app', () => {
         const setup = await context.newPage();
         await pair(siteOrigin, setup, computer, out);
         await setup.close();
-        const marked = await makeTask(computer, 'Let a customer change the delivery day');
-        const plain = await makeTask(computer, 'Tidy the stockroom shelves');
+        const marked = await makeTask(computer, 'Change the delivery day');
+        const plain = await makeTask(computer, 'Tidy stockroom shelves');
         // The mark is a small file of the daemon's own state: as a ferret's `fy ddd set` would leave it (docs/ddd.md).
         await mkdir(join(computer.daemon.home, 'state', 'ddd', 'marks'), { recursive: true });
         await Bun.write(join(computer.daemon.home, 'state', 'ddd', 'marks', `${marked}.json`), JSON.stringify(MARK));
