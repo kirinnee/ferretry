@@ -31,6 +31,9 @@ let broken: 'read' | 'write' | 'raise' | 'show' | 'switch' | 'close' | undefined
 let looks = 0;
 let switched = 0;
 let kept: ReadonlySet<string> = new Set();
+/** Let go, and staying one more day. */
+let stays: ReadonlySet<string> = new Set();
+const UNTIL = instantFromEpochMs(T0 + DAY);
 
 beforeEach(() => {
   now = T0;
@@ -43,6 +46,7 @@ beforeEach(() => {
   looks = 0;
   switched = 0;
   kept = new Set();
+  stays = new Set();
 });
 
 /** A daemon's own instance: a new one is a restart. */
@@ -64,6 +68,7 @@ const boot = (): DeleteWarning =>
         .map((time, at) => ({ id: `ferret-${String(at)}`, due: instantFromEpochMs(time) }));
     },
     kept: async id => kept.has(id),
+    staysUntil: async id => (stays.has(id) ? UNTIL : undefined),
     describe: async id =>
       id === 'ferret-0' ? { name: 'zelda', title: 'Mend the gate', folder: '/w/garden' } : undefined,
     asks: {
@@ -473,6 +478,7 @@ describe('what cannot be told or kept deletes nothing', () => {
       write: async () => {},
       due: async () => [{ id: 'half', due: instantFromEpochMs(T0 - DAY) }],
       kept: async () => false,
+      staysUntil: async () => undefined,
       describe: async () => undefined,
       asks,
       switchOff: async () => {},
@@ -505,6 +511,8 @@ describe('the list on the notice', () => {
       { id: 'ferret-1', endedAt: instantFromEpochMs(ended[1] ?? 0), kept: true },
     ] as unknown as DueFerret[]);
     expect((await brake.list('due')).kept).toBe(1);
+    stays = new Set(['ferret-0']);
+    expect((await brake.list('due')).ferrets.map(each => each.staysUntil)).toEqual([UNTIL, undefined]);
     kept = new Set(['ferret-0', 'ferret-1']);
     await brake.mayDelete(MONTH);
     expect(await notices()).toHaveLength(1);

@@ -104,7 +104,7 @@ function mount(
 ) {
   const built = buildArchive({
     warning: () => async after => after !== undefined,
-    kept: async () => ({}),
+    kept: async () => new Set(),
     storage: w.storage,
     lineage: w.lineage.lineage,
     archived: w.lineage.archived,
@@ -522,7 +522,7 @@ describe('the ferret kind the retention runner drives', () => {
   const kindOver = (
     lineage: ReturnType<typeof memoryLineage>,
     archiveOne: (id: string) => Promise<boolean> = async () => true,
-    kept: () => Promise<Readonly<Record<string, unknown>>> = async () => ({}),
+    kept: () => Promise<ReadonlySet<string>> = async () => new Set(),
     warning: DeleteBrake = () => async after => after !== undefined,
   ) =>
     ferretArchivable({
@@ -571,7 +571,7 @@ describe('the ferret kind the retention runner drives', () => {
     const kind = kindOver(
       lineage,
       undefined,
-      async () => ({ 'kept-1': true, 'kept-2': true }),
+      async () => new Set(['kept-1', 'kept-2']),
       due => {
         listed = due;
         return async () => true;
@@ -617,7 +617,7 @@ describe('the ferret kind the retention runner drives', () => {
     lineage.ended('half-1', T0 - 100 * HOUR);
     lineage.index.setPurge(fid('half-1'), 'started');
     const cutoff = iso(T0 - 72 * HOUR) as never;
-    const kept = kindOver(lineage, undefined, async () => ({ 'half-1': true }));
+    const kept = kindOver(lineage, undefined, async () => new Set(['half-1']));
     expect((await kept.due('delete', cutoff, 10)).map(each => each.id)).toEqual(['half-1']);
     const unread = kindOver(lineage, undefined, async () => {
       throw new Error('kept-ferrets.json cannot be read');
