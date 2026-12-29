@@ -65,6 +65,18 @@ export const chooseVoice = (
   return best;
 };
 
+/** {@link chooseVoice} among the voices that stay on this device: what reads when nobody chose this device. A picked remote voice is passed over. */
+export const chooseLocalVoice = (
+  voices: readonly SpeakerVoice[],
+  language: string,
+  pickedId?: string,
+): SpeakerVoice | null =>
+  chooseVoice(
+    voices.filter(voice => voice.local),
+    language,
+    pickedId,
+  );
+
 const VENDORS = ['Google', 'Microsoft', 'Amazon', 'Apple', 'IBM'] as const;
 
 /** Who gets the text when a voice sends it away: a well-known maker named by the voice, else "its maker". */

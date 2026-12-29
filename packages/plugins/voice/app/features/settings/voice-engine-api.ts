@@ -7,6 +7,7 @@ import {
   ReplyVoiceViewSchema,
   type VoiceEngineView,
   VOICE_DETAIL_QUERY,
+  VOICE_PACE_QUERY,
   VOICE_STOP_WORDS_QUERY,
   VoiceEngineViewSchema,
 } from '../../../contract/index.ts';
@@ -40,16 +41,17 @@ export const fetchStopWords = async (client: VoiceEngineClient): Promise<VoiceEn
   await client.request(`${ENGINE_PATH}/stop-words${ASK_ENGINE}`, VoiceEngineViewSchema, { method: 'POST' });
 
 const REPLY_PATH = '/v1/voice/reply-voice';
+const ASK_REPLY = `${ASK}&${VOICE_PACE_QUERY}=1`;
 
 /** The reply voice (Kokoro) on the machine: the same three calls as the engine, on its own route. */
 export const readReplyVoice = async (client: VoiceEngineClient): Promise<ReplyVoiceView> =>
-  await client.request(`${REPLY_PATH}${ASK}`, ReplyVoiceViewSchema, { quiet: true });
+  await client.request(`${REPLY_PATH}${ASK_REPLY}`, ReplyVoiceViewSchema, { quiet: true });
 
 export const installReplyVoice = async (client: VoiceEngineClient): Promise<ReplyVoiceView> =>
-  await client.request(`${REPLY_PATH}/install${ASK}`, ReplyVoiceViewSchema, { method: 'POST' });
+  await client.request(`${REPLY_PATH}/install${ASK_REPLY}`, ReplyVoiceViewSchema, { method: 'POST' });
 
 export const cancelReplyVoice = async (client: VoiceEngineClient): Promise<ReplyVoiceView> =>
-  await client.request(`${REPLY_PATH}/cancel${ASK}`, ReplyVoiceViewSchema, { method: 'POST' });
+  await client.request(`${REPLY_PATH}/cancel${ASK_REPLY}`, ReplyVoiceViewSchema, { method: 'POST' });
 
 export const removeReplyVoice = async (client: VoiceEngineClient): Promise<ReplyVoiceView> =>
-  await client.request(`${REPLY_PATH}${ASK}`, ReplyVoiceViewSchema, { method: 'DELETE' });
+  await client.request(`${REPLY_PATH}${ASK_REPLY}`, ReplyVoiceViewSchema, { method: 'DELETE' });
