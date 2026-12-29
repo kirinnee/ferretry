@@ -5,7 +5,8 @@ import { bunSpawn } from '@ferretry/kernel/host';
 import { ferretSliceName } from '../../../../daemon/lib/cgroups/index.ts';
 import { paneProcessHost } from '../../../../daemon/adapters/tmux/pane-process-host.ts';
 import { SessionStop } from '../../../../daemon/adapters/tmux/session-stop.ts';
-import type { PaneProcessHost } from '../../../../daemon/adapters/tmux/tmux-runner.ts';
+import { LimitsPlacement } from '../../../../daemon/adapters/cgroups/index.ts';
+import { type PaneProcessHost, TmuxRunner } from '../../../../daemon/adapters/tmux/tmux-runner.ts';
 
 /**
  * THE STOP OF A FERRET WHOSE AGENT HAS NO WINDOW (every agent held over a pipe): the same rule and the same guards as in a window. The
@@ -60,22 +61,19 @@ function machine(rows: readonly Row[]) {
       gone(pid);
     },
   } as unknown as PaneProcessHost;
-  const daemon = () =>
-    new SessionStop(
-      {
-        processes: host,
-        tmux: { execute: async () => window.answer },
-        scopes: {
-          scopeOf: async (session: string) => kept.get(session),
-          recordScope: async (session: string, scope: string | undefined) =>
-            void (scope === undefined ? kept.delete(session) : kept.set(session, scope)),
-        },
-        log: { warn: (line: string) => said.push(line) },
-        treeEnd: { stepMs: 0, pollMs: 1 },
-      } as never,
-      async () => undefined,
-    );
-  return { live, signals, said, kept, window, host, gone, daemon, stop: daemon() };
+  const options = {
+    processes: host,
+    tmux: { execute: async () => window.answer },
+    scopes: {
+      scopeOf: async (session: string) => kept.get(session),
+      recordScope: async (session: string, scope: string | undefined) =>
+        void (scope === undefined ? kept.delete(session) : kept.set(session, scope)),
+    },
+    log: { warn: (line: string) => said.push(line) },
+    treeEnd: { stepMs: 0, pollMs: 1 },
+  } as never;
+  const daemon = () => new SessionStop(options, async () => undefined);
+  return { options, live, signals, said, kept, window, host, gone, daemon, stop: daemon() };
 }
 const ended = (w: ReturnType<typeof machine>) =>
   w.signals.map(one => Number(one.split(':')[1])).toSorted((a, b) => a - b);
@@ -226,6 +224,15 @@ describe('the stop of a ferret without a window', () => {
     w.window.answer = { code: 0, stdout: '1\n', stderr: '' };
     await w.stop.endWithAgent('own', async () => w.gone(10));
     expect(ended(w)).toEqual([12]);
+  });
+
+  it('should be reached by the port that places an agent, through the runner of the windows', async () => {
+    const w = machine([row(10), row(12), row(20, 1, at(OTHER))]);
+    const port = new LimitsPlacement({ command: async (_ferret, command) => command }, new TmuxRunner(w.options));
+    await port.began('own' as never, { pid: 10, command: launch(OWN) });
+    await port.end('own' as never, async () => w.gone(10));
+    expect(ended(w)).toEqual([12]);
+    expect([...w.live.keys()]).toEqual([20]);
   });
 
   it('should only end the agent where no program can be read', async () => {
