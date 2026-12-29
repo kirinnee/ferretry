@@ -1,0 +1,50 @@
+// Run in the run folder on a server: the real voice settings over a made-up machine, every state of the stop words, one sheet.
+const D = 'packages/plugins/voice/tests/integration/app/';
+let s = await Bun.file(D + 'fixtures/voice-settings-shell-scene.tsx').text();
+const r = (a: string, b: string) => { if (s.split(a).length !== 2) throw new Error(a.slice(0, 60)); s = s.replace(a, () => b); };
+r("import manifest from '../../../../manifest.ts';", "import manifest from '../../../../manifest.ts';\nimport { VoiceModeSettings } from '../../../../app/features/settings/voice-mode-settings.tsx';\nimport { LiveVoiceSettingsProvider } from '../../../../app/hooks/use-live-voice-settings.ts';\nimport { LiveVoiceSettingsStore } from '../../../../app/lib/voice-chat/live-settings.ts';");
+r("        <VoiceBody />\n", "        <LiveVoiceSettingsProvider store={live}><div className=\"fy-vs\"><VoiceModeSettings connection={THIS_DAEMON} createClient={async () => modeClient} /></div></LiveVoiceSettingsProvider>\n");
+r("const noop = (): void => undefined;\n", `const noop = (): void => undefined;
+const live = new LiveVoiceSettingsStore(null);
+const stopWords = params.get('stop');
+const ready = { state: 'ready', machine: 'Studio Mac', sizeBytes: 759_000_000, doneBytes: 759_000_000, loaded: false };
+const modeClient = { onFileChanged: () => noop, request: async (path: string, schema: { parse(value: unknown): unknown }) => {
+  const at = path.split('?')[0];
+  if (at === '/v1/voice/engine') return schema.parse({ ...ready, label: 'Parakeet', runtime: { kind: 'native', threads: 4, sentence: 'Speech runs on Studio Mac with the fast engine.' }, ...(stopWords === null ? {} : { stopWords: { state: stopWords, sizeBytes: 6_038_918 } }) });
+  if (at === '/v1/voice/reply-voice') return schema.parse({ ...ready, label: 'Kokoro', sizeBytes: 393_000_000, doneBytes: 393_000_000 });
+  throw new Error('made up');
+} } as never;
+`);
+await Bun.write(D + 'fixtures/zz-stop-scene.tsx', s);
+await Bun.write(D + 'zz-stop.visual.test.ts', `import { it, setDefaultTimeout } from 'bun:test';
+import { readFile } from 'node:fs/promises';
+import { settled, visualScene } from '@ferretry/app/testing/browser';
+setDefaultTimeout(240_000);
+const scene = visualScene({ entry: 'fixtures/zz-stop-scene.tsx', from: import.meta.dir, shots: 'STOP' });
+const DIR = process.env.FY_STOP_SHOTS_DIR + '/';
+const STATES = ['failed', 'moved', 'no_disk', 'missing', 'downloading'];
+it('sheet', async () => {
+  const cells: string[] = [];
+  for (const [width, mode] of [[390, 'light'], [390, 'dark'], [1280, 'light'], [1280, 'dark']] as const) for (const state of STATES)
+    await scene.open({ width, scheme: mode }, async (page, run) => {
+      await run.goto('/d/ws/settings/voice/voice?theme=watercolour-' + mode + '&stop=' + state);
+      const row = page.locator('[data-setting-row="Speech on this machine"]').first();
+      await row.waitFor({ timeout: 20_000 }).catch(async () => { console.log('PICERR', state, run.errors.join(' | ').slice(0, 600), (await page.locator('body').innerText()).slice(0, 500)); });
+      await settled(page);
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth); if (wide > 0) console.log('PICWIDE', width, state, wide);
+      if (state === 'failed') await run.shot(page, 'page-' + width + '-' + mode);
+      await row.screenshot({ path: DIR + state + '-' + width + '-' + mode + '.png' });
+      console.log('PIC', width, mode, state, JSON.stringify(await row.innerText()).slice(0, 420));
+    });
+  for (const [width, mode] of [[390, 'light'], [390, 'dark'], [1280, 'light'], [1280, 'dark']] as const) {
+    const shown = await Promise.all(STATES.map(async state => '<figure style="margin:0"><figcaption>' + state + '</figcaption><img style="width:' + (width === 390 ? 350 : 700) + 'px" src="data:image/png;base64,' + (await readFile(DIR + state + '-' + width + '-' + mode + '.png')).toString('base64') + '"></figure>'));
+    cells.push('<h2>' + width + ' ' + mode + '</h2><div style="display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start">' + shown.join('') + '</div>');
+  }
+  await scene.open({ width: 1280 }, async page => {
+    await page.setViewportSize({ width: 1900, height: 1200 });
+    await page.setContent('<body style="font:14px sans-serif;background:#999;margin:16px">' + cells.join('') + '</body>');
+    await page.waitForFunction(() => [...document.images].every(i => i.complete && i.naturalWidth > 0));
+    await page.screenshot({ path: DIR + 'sheet.jpg', type: 'jpeg', quality: 72, fullPage: true });
+  });
+});
+`);
