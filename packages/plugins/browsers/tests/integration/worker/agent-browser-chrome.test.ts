@@ -141,6 +141,9 @@ describe('the machine agent browser, in a real Chrome', () => {
           'owner',
         );
 
+        // Nobody types into a page before its picture is there: what comes earlier is dropped, on purpose.
+        await waitFor(() => personFrames.length > 0, 'the person to see the page');
+
         // Act — at the same time: the person types a password, the agent navigates and types.
         await Promise.all([
           (async () => {
