@@ -110,7 +110,8 @@ describe('a very long Now', () => {
   });
 
   it('one that holds a merge box is never folded; where no box may stand the token is a word like any other', async () => {
-    const says = `${SAYS}\n\n%merge:octo-fake/garden#7`;
+    // Not the last paragraph: that one is what is asked, and stands over the answers.
+    const says = SAYS.replace('Pick a door.', '%merge:octo-fake/garden#7\n\nPick a door.');
     const boxed = await draw(40, CHOICE, {}, { says, cards: true });
     expect(boxed.press()).toBeNull();
     expect(boxed.text()?.hasAttribute('data-folded')).toBe(false);
