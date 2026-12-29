@@ -175,6 +175,12 @@ describe('the ended notice', () => {
     expect(await w.items()).toHaveLength(0);
   });
 
+  it('an ended login whose ferrets could not be counted is LOUD: not known is not none', async () => {
+    const w = world([dead({ waiting: undefined })]);
+    await w.notices.reconcile();
+    expect((await w.items())[0]?.urgency).toBe(ENDED_BLOCKING_URGENCY);
+  });
+
   it('writes nothing when a pass changes nothing', async () => {
     const store = new StubAsksV2Store();
     const w = world([dead()], store.view('logins'));

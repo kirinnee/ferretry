@@ -46,6 +46,7 @@ const SIGNED_OUT_RANK = 0.9;
 const RowSchema = z.looseObject({
   id: z.string().regex(/^A[1-9][0-9]*$/u),
   title: z.string().optional(),
+  type: z.string().optional(),
   raiser: z.string().optional(),
   at: z.string(),
 });

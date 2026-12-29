@@ -41,10 +41,10 @@ describe('signed-out GitHub accounts in the window', () => {
     const list = await cards(
       client(
         [
-          { id: 'A1', raiser: 'git-accounts', at: AT },
-          { id: 'A2', raiser: 'git-accounts', at: AT },
+          { id: 'A1', raiser: 'git-accounts', type: 'notice', at: AT },
+          { id: 'A2', raiser: 'git-accounts', type: 'notice', at: AT },
           { id: 'A3', raiser: 'logins', at: AT },
-          { id: 'A4', raiser: 'git-accounts', at: AT },
+          { id: 'A4', raiser: 'git-accounts', type: 'notice', at: AT },
         ],
         {
           A1: whole(),
@@ -58,14 +58,27 @@ describe('signed-out GitHub accounts in the window', () => {
     expect(list[0]).toMatchObject({ pending: true, raisedAsNotice: true, title: 'GitHub @octo needs signing in' });
   });
 
+  it('a merge question whose read fails is no card of this kind: only a notice is a signed-out account', async () => {
+    const list = await cards(
+      client(
+        [
+          { id: 'A1', raiser: 'git-accounts', type: 'yesno', at: AT },
+          { id: 'A2', raiser: 'git-accounts', type: 'notice', at: AT },
+        ],
+        { A2: whole() },
+      ),
+    );
+    expect(list.map(card => card.ask)).toEqual(['A2']);
+  });
+
   it('skips a row it cannot read', () => {
-    expect(gitAccountRows({ rows: [{ id: 'A1', raiser: 'git-accounts', at: AT }, { bad: 1 }] })).toEqual([
-      { id: 'A1', at: AT },
-    ]);
+    expect(
+      gitAccountRows({ rows: [{ id: 'A1', raiser: 'git-accounts', type: 'notice', at: AT }, { bad: 1 }] }),
+    ).toEqual([{ id: 'A1', at: AT }]);
   });
 
   it('draws the daemon words and one button, and nothing to type', async () => {
-    const [card] = await cards(client([{ id: 'A1', raiser: 'git-accounts', at: AT }], { A1: whole() }));
+    const [card] = await cards(client([{ id: 'A1', raiser: 'git-accounts', type: 'notice', at: AT }], { A1: whole() }));
     expect(card?.anywhere).toBe(true);
     const html = renderToStaticMarkup(card?.render({ onDone: () => undefined, onRefresh: () => undefined }) as never);
     expect(html).toContain('GitHub @octo needs signing in');
@@ -76,8 +89,9 @@ describe('signed-out GitHub accounts in the window', () => {
 
   it('the button opens the GitHub sign-in page and then leaves the card', async () => {
     const calls: string[] = [];
-    const [card] = await cards(client([{ id: 'A1', raiser: 'git-accounts', at: AT }], { A1: whole() }), () =>
-      calls.push('open'),
+    const [card] = await cards(
+      client([{ id: 'A1', raiser: 'git-accounts', type: 'notice', at: AT }], { A1: whole() }),
+      () => calls.push('open'),
     );
     const element = card?.render({ onDone: () => calls.push('done'), onRefresh: () => undefined }) as ReactElement<{
       onOpen: () => void;
@@ -97,8 +111,8 @@ describe('signed-out GitHub accounts in the window', () => {
 
   it('one ask that cannot be read stands as a small card and hides no other; every read failing (the line is down) throws; an ask that is gone is left out', async () => {
     const wholes = { A1: whole() };
-    const second = { id: 'A2', raiser: 'git-accounts', at: AT };
-    const listed = [{ id: 'A1', raiser: 'git-accounts', at: AT }, second];
+    const second = { id: 'A2', raiser: 'git-accounts', type: 'notice', at: AT };
+    const listed = [{ id: 'A1', raiser: 'git-accounts', type: 'notice', at: AT }, second];
     const failing = {
       call: async (route: string, init?: { params?: { ask?: string } }): Promise<unknown> => {
         if (route === 'GET /v1/agenda/asks') return { rows: listed };
@@ -130,8 +144,8 @@ describe('signed-out GitHub accounts in the window', () => {
 
   it('an ask of a shape this build cannot read stands as a small card, and the next one still draws: two asks, one strange = two cards', async () => {
     const listed = [
-      { id: 'A1', raiser: 'git-accounts', at: AT },
-      { id: 'A2', raiser: 'git-accounts', at: AT },
+      { id: 'A1', raiser: 'git-accounts', type: 'notice', at: AT },
+      { id: 'A2', raiser: 'git-accounts', type: 'notice', at: AT },
     ];
     const list = await gitSignedOutKind(
       client(listed, { A1: { nonsense: true }, A2: whole() }) as never,
@@ -146,7 +160,7 @@ describe('signed-out GitHub accounts in the window', () => {
   it('Open puts the whole batch off when the host gives later(), and only marks the card done when it does not (yet)', async () => {
     const calls: string[] = [];
     const [card] = await gitSignedOutKind(
-      client([{ id: 'A1', raiser: 'git-accounts', at: AT }], { A1: whole() }) as never,
+      client([{ id: 'A1', raiser: 'git-accounts', type: 'notice', at: AT }], { A1: whole() }) as never,
       () => calls.push('open'),
     ).list();
     if (card === undefined) throw new Error('no card');
