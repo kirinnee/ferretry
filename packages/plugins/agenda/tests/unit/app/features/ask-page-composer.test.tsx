@@ -1179,7 +1179,17 @@ describe('the composer under an open ask', () => {
     });
     const items = [
       { over: CHOICE },
-      { over: { type: 'permission', raiser: 'tools' } as never, waits: true },
+      { over: { type: 'permission', raiser: 'tools', why: 'The old disk is full.' } as never, waits: true },
+      {
+        over: {
+          type: 'choice',
+          raiser: 'git-accounts',
+          raiseKey: 'gh-ask:ab12:1',
+          why: 'The old disk is full.',
+          options: [{ label: 'Allow once' }, { label: 'No' }],
+        } as never,
+        waits: true,
+      },
       {
         over: { type: 'agenda' } as never,
         before: (table: ReturnType<typeof tableOf>) => {
