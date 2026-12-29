@@ -86,7 +86,6 @@ function whereWords(target: string | undefined, cluster?: string): string {
 
 /** The question as Asks takes it. Everything of the ferret's (the command, a file) is code; the lines before it are the daemon's own. */
 export function raiseOf(facts: QuestionFacts): RaiseInput {
-  const who = facts.ferretName === undefined ? 'A ferret' : clip(facts.ferretName, 24);
   const command = [facts.program, ...facts.args].map(argText).join(' ');
   const lines: string[] = [
     `**Allowing this lets the ferret ${DEED[facts.kind]}.**\n`,

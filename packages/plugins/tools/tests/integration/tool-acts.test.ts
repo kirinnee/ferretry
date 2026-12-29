@@ -280,6 +280,10 @@ describe('a ferret runs kubectl on a real host', () => {
     const other = kubectl(host, 'scale', 'deploy/pump', '--replicas=2');
     const question = await openQuestion(store);
     const both = Promise.all([one, other]);
+    // Press only when BOTH runs wait on this one question: a second that came after the press would ask anew and prove nothing.
+    await new Promise(resolve => setTimeout(resolve, 1_500));
+    const asked = [...store.asks.values()].filter(ask => String(ask.full.raiseKey ?? '').startsWith('tool-ask:'));
+    expect(asked).toHaveLength(1);
     await press(store, question.id, 'Allow once');
     // The run that did not get the yes asks anew and would wait on the person for its whole wait: it is answered No, so the row ends.
     const second = await Promise.race([
@@ -335,7 +339,7 @@ describe('a ferret runs kubectl on a real host', () => {
     const question = await openQuestion(store);
     await hosts.pop()?.stop();
     // A host that stopped does not answer the run that was parked on it (its wait ended with the clock): the row does not wait for it.
-    void waiting;
+    waiting.catch(() => undefined);
     const again = await boot2(store);
     await press(store, question.id, 'Allow once');
     // The press ran nothing: the command is the ferret's to try again, and the yes is waiting for exactly it.
