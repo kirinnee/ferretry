@@ -130,9 +130,7 @@ const BOARD_CONFIG = defineConfig({
     'github.watch': 'Tasks follow their pull requests on GitHub',
     'work.capacity.machine.maxRunning': 'Most ferrets the board runs at the same time',
     'work.capacity.machine.usdPerDay': 'Most the board may spend in a day, in dollars (not set: no limit)',
-    'work.capacity.defaultProject.maxRunning': 'Most ferrets at the same time in one project',
-    'work.capacity.projects.*.maxRunning': 'Most ferrets at the same time in one project',
-    'work.capacity.projects.*.usdPerDay': 'Most one project may spend in a day, in dollars (not set: no limit)',
+    'work.capacity.defaultProject.maxRunning': 'Most ferrets at the same time in each project',
     'work.minCostUsd': 'What a task is expected to cost at least, in dollars',
   },
 }) as ConfigDef;

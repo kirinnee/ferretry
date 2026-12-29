@@ -75,16 +75,6 @@ export const PullsConfigDef = defineConfig({
   schema: PullsConfigSchema,
   axis: 'configure',
   loosens: neverLoosens,
-  names: {
-    'projects.*.watch': 'Watch the pull requests of one project',
-    'projects.*.notify.ciFailed': 'Tell me when checks fail, in one project',
-    'projects.*.notify.ciPassed': 'Tell me when checks pass, in one project',
-    'projects.*.notify.reviewRequested': 'Tell me when my review is asked for, in one project',
-    'projects.*.notify.changesRequested': 'Tell me when changes are asked for, in one project',
-    'projects.*.notify.approved': 'Tell me when one is approved, in one project',
-    'projects.*.notify.comment': 'Tell me about comments, in one project',
-    'projects.*.notify.closed': 'Tell me when one is closed, in one project',
-  },
 }) as unknown as ConfigFileDef<PullsConfig>;
 
 /** Who made a project's watch what it is: the daemon's default (a linked account), or the owner's own choice. */

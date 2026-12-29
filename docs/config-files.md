@@ -581,10 +581,11 @@ setting by its names from the outside in, and the value; no value takes it away)
   ([Agents](#agents)), by that exact path, and in them never what agents may control, the Warden's switch, judgement,
   own acts and keys, the limits as a whole, the agenda's reminder, or the choices about saved sign-ins (`GUARDED_SETTINGS`). And, asked
   about but never written by a ferret, single settings of files its tools may not name (`ASKABLE_SETTINGS`): the limits of loops, watches and
-  terminals, Board's limits, Tidy, web search, creative tools, the writing text, pull request notices, when things are archived, and
+  terminals, Board's limits, Tidy, web search, creative tools, the writing text, when things are archived, and
   layouts and themes. That is a list of what **may** be asked: a file or a setting nobody put there is never askable, and a test fails until it
   is sorted. Left out on purpose are the switch and the file of a single loop, the environment of terminals, shells, when things are deleted, the
-  price above which a creative tool asks first, and the board starting ferrets by itself. What goes for good, costs money or reaches every
+  price above which a creative tool asks first, the board starting ferrets by itself, and every setting of a single project (Board's limits of one,
+  pull request notices), because the Request can only show the project's number. What goes for good, costs money or reaches every
   ferret is said above the lines, and the writing text is shown whole, as it is and as it would be (at most 4,000 characters each).
 - **No nagging.** One open ask per ferret (up to five plugins, or twenty settings), ten on the machine, and after a No no ferret may ask
   for the same plugin or setting for 24 hours; the refusal says until when. The person's own change is not touched by that.

@@ -208,7 +208,6 @@ const FILE_TITLES: Readonly<Record<string, string>> = {
   'search.yaml': 'Web search settings',
   'create.yaml': 'Creative tools settings',
   'writing.yaml': 'Writing settings',
-  'pulls.yaml': 'Pull request notices',
   'retention.yaml': 'Archive settings',
   'layout.yaml': 'Layout settings',
   layouts: 'Layout <name>',
@@ -274,8 +273,8 @@ const PLACES = [['nav'], ['side'], ['top'], ['composer.tools'], ['panels'], ['de
 /**
  * ASKED ABOUT, NEVER WRITTEN: the files no ferret may write, of which it may ask for exactly these settings and what is under them (`*`: any one
  * name). This is a list of what MAY be asked: a file or a setting that nobody put here is never askable, so a new one is decided on purpose
- * (`packages/cli/tests/unit/setting-asks-table.test.ts` is red until it is sorted). Left out on purpose: whatever names a program, a folder or an address, and whatever says
- * what may happen without a question. A folder of files stands under its own name.
+ * (`packages/cli/tests/unit/setting-asks-table.test.ts` is red until it is sorted). Left out on purpose: whatever names a program, a folder or an address, whatever says
+ * what may happen without a question, and the settings of ONE project: the request can only show its number, and nobody can tell from that which one it is. A folder of files stands under its own name.
  */
 export const ASKABLE_SETTINGS: Readonly<Record<string, readonly (readonly string[])[]>> = {
   'loops.yaml': [['usdPerDay'], ['runsPerDay'], ['concurrentRuns'], ['startsPerMinute'], ['queueMax']],
@@ -284,8 +283,6 @@ export const ASKABLE_SETTINGS: Readonly<Record<string, readonly (readonly string
     ['work', 'capacity', 'machine', 'maxRunning'],
     ['work', 'capacity', 'machine', 'usdPerDay'],
     ['work', 'capacity', 'defaultProject', 'maxRunning'],
-    ['work', 'capacity', 'projects', '*', 'maxRunning'],
-    ['work', 'capacity', 'projects', '*', 'usdPerDay'],
     ['work', 'minCostUsd'],
   ],
   'terminals.yaml': [['perFerret'], ['global']],
@@ -298,10 +295,6 @@ export const ASKABLE_SETTINGS: Readonly<Record<string, readonly (readonly string
   'search.yaml': [['providers'], ['dailyCap']],
   'create.yaml': [['fal', 'key'], ['elevenlabs', 'key'], ['heygen', 'key'], ['limits', 'dailyUsd'], ['timeZone']],
   'writing.yaml': [['prompt']],
-  'pulls.yaml': [
-    ['projects', '*', 'watch'],
-    ['projects', '*', 'notify', '*'],
-  ],
   'retention.yaml': [['kinds', '*', 'archiveAfter']],
   'layout.yaml': [['layout'], ['theme'], ...PLACES.map(place => ['overrides', ...place])],
   layouts: [['id'], ...PLACES],
