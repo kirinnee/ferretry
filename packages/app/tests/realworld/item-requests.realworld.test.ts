@@ -231,7 +231,7 @@ test('one Request: its card under the words, its own buttons at the bottom; a pr
   for (const page of [phone, desk]) {
     await page.locator(`[data-item-request="${asked}"][data-item-request-state="ended"]`).waitFor({ timeout: 60_000 });
     expect(await page.locator(`[data-item-request="${asked}"]`).innerText()).toMatch(
-      /^Allowed · you · \d+:\d\d [AP]M$/u,
+      /^Allowed · you · \d+:\d\d [AP]M \S+$/u,
     );
     expect(await page.locator('[data-dock-request] button').count()).toBe(0);
     await shot(page, '2-answered');

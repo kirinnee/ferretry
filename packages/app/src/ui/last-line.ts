@@ -195,6 +195,9 @@ export const endInSight = (mark: Element, text: Element, began: boolean): boolea
   return first === undefined || !fitsOnScreen(first, last);
 };
 
+/** Stands on the text as long as its first line counts as seen. */
+export const BEGAN_MARK = 'data-read-began';
+
 /**
  * Where the way to the end leads: to the last line; in a text that fits, for one who has that before the eyes already, to the first line, which is what is still missing then.
  * What scrolls inside the text is brought there at once; the text itself is moved by who asks.
@@ -203,6 +206,7 @@ export const leadTo = (text: Element): 'start' | 'end' => {
   const last = lineOf(text, 'last');
   const first = lineOf(text, 'first');
   const isFirstMissing =
+    !text.hasAttribute(BEGAN_MARK) &&
     first !== undefined &&
     last !== undefined &&
     fitsOnScreen(first, last) &&
