@@ -262,6 +262,19 @@ describe('a further line', () => {
   });
 });
 
+describe('Send on an item the ferret rewrites', () => {
+  it('waits for the notes of the new version, and sends nothing before they are read', async () => {
+    const { send, type, sent, table } = await open();
+    table.world.daemon.routes = { 'GET /v1/agenda/asks/:ask/:child': () => new Promise(() => undefined) };
+    table.world.daemon.asks.A1 = full(1, { from: FERRET, type: 'agenda', title: 'The garden door', version: 2 });
+    await interact(table.world.changed);
+    await spin();
+    await type('Green, please.');
+    expect(send).toThrow('Still reading the ferret’s notes. Try again in a moment.');
+    expect(sent()).toEqual([]);
+  });
+});
+
 describe('the item a press led to', () => {
   it('takes no Send for half a second, then as ever', async () => {
     clock = installManualClock();
