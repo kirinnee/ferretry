@@ -96,35 +96,27 @@ export interface AllowedText {
   readonly lead: () => void;
 }
 
-/**
- * On the question's own page, at its foot: what the yes waits for, and the way there. It keeps its room, so nothing moves under a finger; the page's own line
- * (`children`: how many answers stand below) takes that room once the end was seen.
- */
+/** On the question's own page, at its foot: what the yes waits for, and the way there. It keeps its room, so nothing moves under a finger. */
 export const ReadFirstLine = ({
   done,
   lead,
   again,
-  children = null,
 }: {
   readonly done: boolean;
-  readonly children?: ReactNode;
   readonly lead: () => void;
   /** The whole text could not be read: a press reads it again. */
   readonly again?: (() => void) | undefined;
-}) =>
-  done && children !== null ? (
-    <div className="flex min-h-[var(--control-h)] flex-none items-center justify-center">{children}</div>
-  ) : (
-    <button
-      className="fy-ask-need__below fy-ask-note-line"
-      data-note-line={done ? 'in-sight' : ''}
-      data-read-first=""
-      onClick={again ?? lead}
-      type="button"
-    >
-      {again === undefined ? READ_FIRST_WORDS : TEXT_UNREAD_WORDS}
-    </button>
-  );
+}) => (
+  <button
+    className="fy-ask-need__below fy-ask-note-line"
+    data-note-line={done ? 'in-sight' : ''}
+    data-read-first=""
+    onClick={again ?? lead}
+    type="button"
+  >
+    {again === undefined ? READ_FIRST_WORDS : TEXT_UNREAD_WORDS}
+  </button>
+);
 
 /** The text of one question and whether a yes to it may be pressed. A different text is not read, whatever was seen before it. */
 export function useAllowedText(

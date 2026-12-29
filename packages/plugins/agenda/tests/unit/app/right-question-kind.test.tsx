@@ -11,7 +11,7 @@ import {
   RightQuestionCard,
   rightQuestionKind,
 } from '../../../app/features/requests/right-question-kind.tsx';
-import { READ_FIRST_WORDS, ReadFirstLine, unfenced } from '../../../app/features/requests/allowed-text.tsx';
+import { unfenced } from '../../../app/features/requests/allowed-text.tsx';
 import { DaemonResponseError } from '../../../app/lib/agenda-call.ts';
 import { yesSays } from '../../../app/lib/yes-says.ts';
 import { fleetIn } from '../../../app/lib/agenda-fleet.ts';
@@ -771,33 +771,6 @@ describe('a merge in the window', () => {
     await interact(() => clock?.advance(CARD_WAIT_MS));
     expect(reads.at(-1)).toBe(false);
   });
-});
-
-it('the line at the foot of a page leads to the end, then gives its room to how many answers stand below', async () => {
-  let led = 0;
-  const lead = () => {
-    led += 1;
-  };
-  mounted = await mount(
-    <ReadFirstLine done={false} lead={lead}>
-      <i data-below="" />
-    </ReadFirstLine>,
-  );
-  const line = mounted.container.querySelector<HTMLButtonElement>('[data-read-first]');
-  await interact(() => line?.click());
-  expect([led, line?.textContent, mounted.container.querySelector('[data-below]')]).toEqual([
-    1,
-    READ_FIRST_WORDS,
-    null,
-  ]);
-  await mounted.unmount();
-  mounted = await mount(
-    <ReadFirstLine done lead={lead}>
-      <i data-below="" />
-    </ReadFirstLine>,
-  );
-  expect(mounted.container.querySelector('[data-below]')).not.toBeNull();
-  expect(mounted.container.querySelector('[data-read-first]')).toBeNull();
 });
 
 describe('the plain yes says what it allows', () => {

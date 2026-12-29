@@ -1784,15 +1784,7 @@ export function AskPage({
         </button>
       </div>
     );
-  const answersLine = answersBelow === undefined || askedLine !== null ? null : <AnswersBelow below={answersBelow} />;
-  /** Why the yes is off, wherever it stands. It keeps its room once the end was seen, so no answer moves under a finger. */
-  const belowLine = waitsForEnd ? (
-    <ReadFirstLine again={tabs.state === 'failed' ? tabs.again : undefined} done={allowed.allowed} lead={allowed.lead}>
-      {answersLine}
-    </ReadFirstLine>
-  ) : (
-    answersLine
-  );
+  const belowLine = answersBelow === undefined || askedLine !== null ? null : <AnswersBelow below={answersBelow} />;
   const footAnswers =
     atFoot === null
       ? null
@@ -1808,6 +1800,14 @@ export function AskPage({
           </div>,
           atFoot,
         );
+  /** Why the yes is off, wherever it stands. It keeps its room once the end was seen, so no answer moves under a finger. */
+  const readFirst = waitsForEnd ? (
+    <ReadFirstLine
+      again={tabs.state === 'failed' ? tabs.again : undefined}
+      done={allowed.allowed}
+      lead={allowed.lead}
+    />
+  ) : null;
 
   const number =
     subject.type === 'topic'
@@ -2118,6 +2118,7 @@ export function AskPage({
           {askedLine}
           {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
           {requestFoot}
+          {readFirst}
           {onBox ? (
             <DockAnswers
               key={answersKey}
@@ -2136,6 +2137,7 @@ export function AskPage({
           {askedLine}
           {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
           {requestFoot}
+          {readFirst}
         </div>
       )}
     </section>
