@@ -331,9 +331,18 @@ test('a long command under long words, on a phone: the bottom leads to the card 
   await phone.locator('[data-dock-request] [data-right-question-gate]').waitFor({ timeout: 30_000 });
   const yes = phone.locator('[data-dock-request] [data-right-question-answer="Allow once"]');
   expect(await yes.isDisabled()).toBe(true);
-  await phone.locator('[data-item-request] [data-read-to-end]').evaluate(box => {
-    box.scrollTop = box.scrollHeight;
-  });
+  // The card came with its end; the page's own head may lie over the first line of the command. So the line over the buttons is pressed, as a person does: to the first line, then to the end.
+  const way = phone.locator('[data-dock-request] button[data-right-question-gate]');
+  let presses = 0;
+  for (; presses < 3 && (await yes.isDisabled()); presses += 1) {
+    await way.click();
+    await yes
+      .and(phone.locator(':enabled'))
+      .waitFor({ timeout: 1_500 })
+      .catch(() => undefined);
+  }
+  say(`the way was pressed ${presses} times`);
+  expect(presses, 'the way was pressed').toBeGreaterThan(0);
   await yes.and(phone.locator(':enabled')).waitFor({ timeout: 30_000 });
   // For five seconds a page that nobody touched may still push a text away that was read; after them it stays read, also in a lower window.
   await sleep(5_700);
