@@ -912,10 +912,10 @@ describe('what the board asks Ferrets for when he starts a ferret on a task', ()
 });
 
 describe('what a start would meet', () => {
-  const reads = (ports: StartOnTaskPorts, more: { yes?: boolean; why?: string; bare?: boolean } = {}) => ({
+  const reads = (ports: StartOnTaskPorts, more: { yes?: 'waits' | 'starts'; why?: string; bare?: boolean } = {}) => ({
     ...ports,
     nameOf: async (ferret: string) => `${ferret} by name`,
-    waitsForYes: async () => more.yes === true,
+    waitsForYes: async () => more.yes ?? 'no',
     refusal: async () => more.why,
     startsOn: async () => (more.bare === true ? undefined : 'Garden Claude'),
   });
@@ -939,20 +939,23 @@ describe('what a start would meet', () => {
 
   it('should leave a task that waits for the owner’s yes, or on another task, without a start, and one a ferret has to it', async () => {
     const { ports, alive } = world({ owner: 'lead', assignee: 'mara', work: sorted });
-    should(await startStateOf(reads(ports, { yes: true }), ID)).eql({ state: 'yes' });
+    should(await startStateOf(reads(ports, { yes: 'waits' }), ID)).eql({ state: 'yes' });
+    // Nobody leads it: that yes starts one, and the page says with what. With no runtime to take it promises nothing.
+    should(await startStateOf(reads(ports, { yes: 'starts' }), ID)).eql({ state: 'yes', starts: 'Garden Claude' });
+    should(await startStateOf(reads(ports, { yes: 'starts', bare: true }), ID)).eql({ state: 'yes' });
     should(await startStateOf(reads(ports, { why: 'it waits on &F9' }), ID)).eql({
       state: 'waits',
       why: 'it waits on &F9',
     });
 
     alive.set('mara', null);
-    should((await startStateOf(reads(ports, { yes: true, why: 'it waits on &F9' }), ID)).state).equal('held');
+    should((await startStateOf(reads(ports, { yes: 'waits', why: 'it waits on &F9' }), ID)).state).equal('held');
   });
 
   it('should keep a new ferret of the owner’s own choice from a task a live ferret has, or that waits for his yes', async () => {
     const { ports, alive } = world({ owner: 'lead', assignee: 'mara', work: sorted });
     should(await takenBefore(reads(ports), ID)).equal(undefined);
-    should(await takenBefore(reads(ports, { yes: true }), ID)).match(/waits for your yes/u);
+    should(await takenBefore(reads(ports, { yes: 'waits' }), ID)).match(/waits for your yes/u);
 
     alive.set('mara', null);
     should(await takenBefore(reads(ports), ID)).match(/^mara by name has &F\d+, .*stop it first\.$/u);
