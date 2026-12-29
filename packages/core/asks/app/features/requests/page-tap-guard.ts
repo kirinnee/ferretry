@@ -1,31 +1,39 @@
 /**
  * THE SECOND TAP UNDER A CLOSING WINDOW. A person who taps Allow twice (or holds Enter) sends the second press to whatever stands under the
  * window the moment the first answer closes it: Merge, Approve, Allow on a card in a chat, any button of the page. So when the Requests window
- * goes, by a press or by itself, the page takes no tap, and no Enter or Space, for half a second ({@link PAGE_QUIET_MS}). A window that opens
- * again at once is not the page: a press inside it is its own business (its own half second, `popup-guards.ts`).
+ * goes, by a press or by itself, the page takes no new tap, and no Enter or Space, for half a second ({@link PAGE_QUIET_MS}). A window that
+ * opens again at once is not the page: a press inside it is its own business (its own half second, `popup-guards.ts`).
  *
- * Enter or Space HELD down through that half second keeps repeating after it: those repeats are swallowed too, until the key comes up.
+ * ONLY A NEW PRESS IS STOPPED, never the end of one the page already had: the window is not modal and the page behind it is in use (a button held
+ * to talk, a card or a panel edge being dragged). A letting go (and the click after it) is stopped only when its pressing down was stopped too,
+ * by pointer; a key coming up only when its going down was stopped. One whose down the page heard goes through.
+ *
+ * Enter or Space HELD down through the half second keeps repeating after it: those repeats are swallowed too, until the key comes up.
+ * SPACE IN A FIELD THAT TAKES TEXT is a letter, not a press: it goes through (Enter there stays stopped, it could send the message).
  *
  * The quiet time is a span of the page's own clock (`from` to `until`), never a timer that must fire to end it: a window that closes while the
  * clock is replaced (a test) cannot leave the page deaf, and a clock that went back before `from` is a new clock: the page takes everything.
  */
 
-/** How long after the window went the page takes nothing. */
+/** How long after the window went the page takes no new press. */
 export const PAGE_QUIET_MS = 500;
 
-const TAPS = [
-  'pointerdown',
-  'pointerup',
-  'mousedown',
-  'mouseup',
-  'click',
-  'dblclick',
-  'touchstart',
-  'touchend',
-] as const;
+const DOWNS = new Set(['pointerdown', 'mousedown', 'touchstart']);
+const UPS = new Set(['pointerup', 'pointercancel', 'mouseup', 'touchend', 'touchcancel']);
+const TAPS = [...DOWNS, ...UPS, 'click', 'dblclick'] as const;
 const KEYS = new Set(['Enter', ' ', 'Spacebar']);
 
-const quiet = { from: 0, until: 0, installed: false, held: new Set<string>() };
+const quiet = {
+  from: 0,
+  until: 0,
+  installed: false,
+  /** Keys whose going down was stopped. */
+  heldKeys: new Set<string>(),
+  /** Pointers whose pressing down was stopped (by pointerId). */
+  stoppedPointers: new Set<number>(),
+  /** The latest press began while the page was quiet and was stopped: what follows it (mouse and touch events, the click) is stopped too. */
+  pressStopped: false,
+};
 
 const isQuiet = (): boolean => {
   const now = performance.now();
@@ -35,31 +43,54 @@ const isQuiet = (): boolean => {
 const inWindow = (target: EventTarget | null): boolean =>
   target instanceof Element && target.closest('[data-requests-modal]') !== null;
 
+const takesText = (target: EventTarget | null): boolean =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement);
+
 const stop = (event: Event): void => {
   event.preventDefault();
   event.stopImmediatePropagation();
 };
 
 const onTap = (event: Event): void => {
-  if (isQuiet() && !inWindow(event.target)) stop(event);
+  if (inWindow(event.target)) return;
+  const pointerId = (event as PointerEvent).pointerId;
+  const byPointer = event.type.startsWith('pointer') && typeof pointerId === 'number';
+  if (DOWNS.has(event.type)) {
+    if (!isQuiet()) {
+      if (event.type === 'pointerdown' && byPointer) quiet.stoppedPointers.delete(pointerId);
+      if (event.type === 'pointerdown' || event.type === 'mousedown') quiet.pressStopped = false;
+      return;
+    }
+    if (byPointer) quiet.stoppedPointers.add(pointerId);
+    quiet.pressStopped = true;
+    stop(event);
+    return;
+  }
+  // A letting go, or the click after it: stopped only when the pressing down was.
+  const stopped = byPointer ? quiet.stoppedPointers.has(pointerId) : quiet.pressStopped;
+  if (!stopped) return;
+  if (byPointer && UPS.has(event.type)) quiet.stoppedPointers.delete(pointerId);
+  if (event.type === 'click') quiet.pressStopped = false;
+  stop(event);
 };
 
 const onKey = (event: Event): void => {
   const key = (event as KeyboardEvent).key;
   if (!KEYS.has(key) || inWindow(event.target)) return;
+  if (key !== 'Enter' && takesText(event.target)) return;
   if (event.type === 'keyup') {
-    // Space clicks on its key-up: during the quiet time that click must not happen.
-    if (isQuiet()) stop(event);
-    quiet.held.delete(key);
+    // Space clicks on its key-up: only a key whose going down was stopped is stopped coming up.
+    if (quiet.heldKeys.delete(key)) stop(event);
     return;
   }
   if (isQuiet()) {
-    quiet.held.add(key);
+    quiet.heldKeys.add(key);
     stop(event);
     return;
   }
   // After the quiet time: a key that went down during it and is still held only repeats.
-  if (quiet.held.has(key) && (event as KeyboardEvent).repeat) stop(event);
+  if (quiet.heldKeys.has(key) && (event as KeyboardEvent).repeat) stop(event);
 };
 
 function install(): void {
@@ -69,7 +100,7 @@ function install(): void {
   for (const type of ['keydown', 'keyup'] as const) document.addEventListener(type, onKey, true);
 }
 
-/** The Requests window has just gone: the page under it takes nothing for {@link PAGE_QUIET_MS}. Called again, the half second starts anew. */
+/** The Requests window has just gone: the page under it takes no new press for {@link PAGE_QUIET_MS}. Called again, the half second starts anew. */
 export function quietThePage(): void {
   install();
   quiet.from = performance.now();
@@ -80,5 +111,7 @@ export function quietThePage(): void {
 export function forgetPageQuiet(): void {
   quiet.from = 0;
   quiet.until = 0;
-  quiet.held.clear();
+  quiet.heldKeys.clear();
+  quiet.stoppedPointers.clear();
+  quiet.pressStopped = false;
 }

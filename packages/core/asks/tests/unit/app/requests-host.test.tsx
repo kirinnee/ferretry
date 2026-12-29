@@ -147,6 +147,20 @@ const openBar = async (): Promise<void> => {
   await interact(() => (document.body.querySelector('[data-requests-bar-open]') as HTMLElement | null)?.click());
   await settle();
 };
+/** A pointer event of one finger or mouse (the guard reads `pointerId`). */
+const pointer = (type: string, pointerId: number): Event => {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'pointerId', { value: pointerId });
+  return event;
+};
+/** One whole tap on the page: down, up, and the click after it. `down`/`up` leave one out: a press the page already had, or one it still has. */
+const tapOn = async (target: HTMLElement, id: number, parts: { down?: boolean; up?: boolean } = {}): Promise<void> => {
+  if (parts.down !== false) await interact(() => target.dispatchEvent(pointer('pointerdown', id)));
+  if (parts.up !== false) {
+    await interact(() => target.dispatchEvent(pointer('pointerup', id)));
+    await interact(() => target.click());
+  }
+};
 const bar = (): Element | null => document.body.querySelector('[data-requests-bar]');
 const notNow = (): Element | null => document.body.querySelector('[aria-label="Later"]');
 const dialogs = (): number => document.body.querySelectorAll('[role="dialog"]').length;
@@ -363,13 +377,13 @@ describe('the Requests modal', () => {
       await settle();
       expect(shown()).toBeNull();
       const page = must(document.body.querySelector<HTMLElement>('[data-page-button]'), 'the page button');
-      await click(page);
+      await tapOn(page, 1);
       expect(taps).toBe(0);
       const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
       await interact(() => page.dispatchEvent(enter));
       expect(enter.defaultPrevented).toBe(true);
       await interact(() => clock.advance(PAGE_QUIET_MS + 50));
-      await click(page);
+      await tapOn(page, 2);
       expect(taps).toBe(1);
       // A key that was held down through the quiet time only repeats after it: still nothing, until it comes up.
       await interact(() => clock.advance(1));
@@ -380,6 +394,92 @@ describe('the Requests modal', () => {
       const fresh = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
       await interact(() => page.dispatchEvent(fresh));
       expect(fresh.defaultPrevented).toBe(false);
+    } finally {
+      forgetPageQuiet();
+      await mounted.unmount();
+    }
+  });
+
+  it('a letting go is stopped only when its pressing down was: a press the page already had reaches it after the window goes', async () => {
+    setSystemTime(new Date(NOW));
+    forgetPageQuiet();
+    const world = rig([card('a')]);
+    let ups = 0;
+    let taps = 0;
+    const mounted = await mount(
+      <>
+        <button data-page-button="" onClick={() => (taps += 1)} onPointerUp={() => (ups += 1)} type="button">
+          Talk
+        </button>
+        <Machine daemon="m" kind={world.kind} />
+      </>,
+    );
+    try {
+      await settle();
+      await openBar();
+      const page = must(document.body.querySelector<HTMLElement>('[data-page-button]'), 'the page button');
+      // The person holds the page's button; the window goes (answered on another device); they let go inside the half second.
+      await tapOn(page, 7, { up: false });
+      await click(document.body.querySelector('[data-fake-done]'));
+      world.drop('a');
+      await settle();
+      await click(document.body.querySelector('[data-requests-next]'));
+      await settle();
+      expect(shown()).toBeNull();
+      await tapOn(page, 7, { down: false });
+      expect(ups).toBe(1);
+      expect(taps).toBe(1);
+      // A press that began AND ended inside the half second is nothing, and its up does not reach the page either.
+      await tapOn(page, 8);
+      expect(ups).toBe(1);
+      expect(taps).toBe(1);
+      // A key that went down before the window went comes up through the quiet time; one that went down inside it does not.
+      const keyup = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
+      await interact(() => page.dispatchEvent(keyup));
+      expect(keyup.defaultPrevented).toBe(false);
+      const down = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+      await interact(() => page.dispatchEvent(down));
+      expect(down.defaultPrevented).toBe(true);
+      const up = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
+      await interact(() => page.dispatchEvent(up));
+      expect(up.defaultPrevented).toBe(true);
+    } finally {
+      forgetPageQuiet();
+      await mounted.unmount();
+    }
+  });
+
+  it('a Space in a field that takes text is a letter and goes through; Enter there stays stopped, and Space on a button does too', async () => {
+    setSystemTime(new Date(NOW));
+    forgetPageQuiet();
+    const world = rig([card('a')]);
+    const mounted = await mount(
+      <>
+        <input data-page-field="" />
+        <textarea data-page-area="" />
+        <button data-page-button="" type="button">
+          Merge
+        </button>
+        <Machine daemon="m" kind={world.kind} />
+      </>,
+    );
+    try {
+      await settle();
+      await openBar();
+      await click(document.body.querySelector('[data-fake-done]'));
+      world.drop('a');
+      await settle();
+      await click(document.body.querySelector('[data-requests-next]'));
+      await settle();
+      const key = async (target: Element | null, name: string): Promise<boolean> => {
+        const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true });
+        await interact(() => must(target, 'the target').dispatchEvent(event));
+        return event.defaultPrevented;
+      };
+      expect(await key(document.body.querySelector('[data-page-field]'), ' ')).toBe(false);
+      expect(await key(document.body.querySelector('[data-page-area]'), ' ')).toBe(false);
+      expect(await key(document.body.querySelector('[data-page-field]'), 'Enter')).toBe(true);
+      expect(await key(document.body.querySelector('[data-page-button]'), ' ')).toBe(true);
     } finally {
       forgetPageQuiet();
       await mounted.unmount();
