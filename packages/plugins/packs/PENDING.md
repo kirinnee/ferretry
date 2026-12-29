@@ -76,8 +76,6 @@ Each line names the seam it waits on and who owns it. Nothing here is stood in f
 - **Settings › Pack mode** reads and saves `packs.yaml` through the kernel's `GET`/`PUT /v1/config/file`
   (`app/lib/config-files-client.ts`), as Runtimes does for a profile file; a loosening edit comes back held and the tab says
   it waits for the owner's confirmation. It never confirms: that is the owner's act elsewhere.
-- **One ferret's own switch**: no read of a single ferret's Pack switch exists, so the panel's switch shows ON until the
-  daemon has answered on that page.
 - **CSS**: `app/components/pack-call.css` (theme roles only) is loaded by the shell with the Packs views.
 
 ## What is masked (not a gap; stated so a reader does not assume more)
