@@ -29,6 +29,14 @@ export function wordsRead(text: string): number {
   return spaced + Math.ceil(east / 2);
 }
 
+/** What no page shows yet is not taken from a ferret: its words would be lost without a sentence. `undefined` when the lines over the tabs are whole. */
+export function linesProblem({ overview }: Pick<ItemDocument, 'overview'>): string | undefined {
+  if (overview === undefined) return 'overview is 1 to 3 lines of {label, text}';
+  return overview.some(line => line.more !== undefined)
+    ? 'a line of overview is {label, text}: no page shows its `more` yet, so say it in now or in a tab'
+    : undefined;
+}
+
 /** The sentence for an item whose first tab is too long; `undefined` when it fits. */
 export function firstTabProblem(item: Pick<ItemDocument, 'now'>): string | undefined {
   const total = wordsRead(item.now);

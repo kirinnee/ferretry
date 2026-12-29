@@ -68,7 +68,8 @@ function itemFor(seed: number): Record<string, unknown> {
     g.next() < 0.1 ? `${'x'.repeat(2_390)}\n\nPick` : [...told, `Pick ${words(g, g.int(1, 20))}`].join('\n\n');
   const overview = ['You wanted', 'Now', 'What it is'].slice(0, g.int(1, 3)).map(label => ({
     label,
-    text: g.next() < 0.1 ? 'x'.repeat(90) : words(g, g.int(1, 6)).slice(0, 90).trim() || 'x',
+    text: g.next() < 0.1 ? 'x'.repeat(240) : words(g, g.int(1, 6)).slice(0, 240).trim() || 'x',
+    ...(g.next() < 0.2 ? { more: words(g, g.int(1, 30)) } : {}),
   }));
   const tabs =
     g.next() < 0.3
@@ -211,6 +212,17 @@ describe('an item projects to the plain version of the build before it', () => {
     expect(ItemPageBodySchema.parse(page)).toEqual(page);
   });
 
+  test('an item with no lines, and one whose line holds the words of a person, are stored and read back; so is one of before', () => {
+    const base = { topic: 'A1', title: 'The gate', type: 'got-it', tabs: NOT_NEEDED, after: 'Nothing more.', now: 'It shuts.' };
+    const bare = projectItem(ItemDocumentSchema.parse(base), CONTEXT);
+    expect({ premise: bare.premise, overview: bare.page.overview }).toEqual({ premise: 'The gate', overview: [] });
+    const before = { label: 'Where we are', text: 'The fence is new.' };
+    const line = { label: 'What I need from you', text: `${'The gate shuts. '.repeat(14)}Look.`, more: 'shut the gate\nplease' };
+    const page = projectItem(ItemDocumentSchema.parse({ ...base, overview: [before, line] }), CONTEXT).page;
+    expect(page.overview).toEqual([before, line]);
+    for (const each of [bare.page, page]) expect(ItemPageBodySchema.parse(each)).toEqual(each);
+  });
+
   test('an item stored before is printed in the two parts of today, whole and ready to be written back', () => {
     const agenda = {
       title: 'The gate',
@@ -324,13 +336,17 @@ describe('what a ferret is refused for, in a sentence that names the field and t
     return parsed.success ? 'ACCEPTED' : parsed.error.issues.map(issue => issue.message).join(' | ');
   };
   test('a missing, empty or over-long part', () => {
-    expect(problem({ overview: undefined })).toContain('overview is 1 to 3 lines of {label, text}');
+    expect(problem({ overview: undefined })).toBe('ACCEPTED');
+    expect(problem({ overview: 'a gate' })).toContain('overview is 1 to 3 lines of {label, text}');
     expect(problem({ overview: [] })).toContain('overview is empty: write 1 to 3 lines');
     const line = (label: string, text = 'x') => ({ label, text });
     expect(problem({ overview: [line('A'), line('B'), line('C'), line('D')] })).toContain('at most 3 lines');
     expect(problem({ overview: [line('Now'), line('now')] })).toContain('its own label');
     expect(problem({ overview: ['You wanted: a gate'] })).toContain('a line of overview is {label, text}');
-    expect(problem({ overview: [line('A', 'x'.repeat(91))] })).not.toBe('ACCEPTED');
+    expect(problem({ overview: [line('A'.repeat(24), 'x'.repeat(240))] })).toBe('ACCEPTED');
+    expect(problem({ overview: [line('A'.repeat(25))] })).not.toBe('ACCEPTED');
+    expect(problem({ overview: [line('A', 'x'.repeat(241))] })).not.toBe('ACCEPTED');
+    expect(problem({ overview: [{ ...line('A'), more: 'x'.repeat(1_001) }] })).not.toBe('ACCEPTED');
     expect(problem({ now: undefined })).toContain('now is missing: write what it is');
     expect(problem({ now: ' ' })).toContain('now is empty: write what it is');
     expect(problem({ now: 'x'.repeat(2_401) })).toContain('now is over 2400 characters: put the rest in a tab');

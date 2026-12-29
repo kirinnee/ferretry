@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { WRITING_GUIDE } from '../../../../cli/lib/guide.ts';
-import { FIRST_TAB_WORDS, firstTabProblem, wordsRead } from '../../../../daemon/lib/topics/first-tab-words.ts';
+import { FIRST_TAB_WORDS, firstTabProblem, linesProblem, wordsRead } from '../../../../daemon/lib/topics/first-tab-words.ts';
 
 const words = (count: number): string => Array.from({ length: count }, () => 'boat').join(' ');
 
@@ -18,6 +18,13 @@ describe('the first tab of an item is short', () => {
     expect(wordsRead('- one\n- two — three')).toBe(3);
     // A sign in the middle of a line is no quote.
     expect(wordsRead('it is > 5 now')).toBe(4);
+  });
+
+  test('an item says its lines, and none of them holds words no page shows', () => {
+    const line = { label: 'Now', text: 'It shuts' };
+    expect(linesProblem({ overview: [line] })).toBeUndefined();
+    expect(linesProblem({ overview: undefined })).toBe('overview is 1 to 3 lines of {label, text}');
+    expect(linesProblem({ overview: [line, { ...line, more: 'shut it' }] })).toContain('no page shows its `more` yet');
   });
 
   test('two letters of a script without spaces are about one word', () => {
