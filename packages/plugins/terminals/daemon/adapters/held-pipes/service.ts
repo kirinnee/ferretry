@@ -245,6 +245,13 @@ export class HeldPipes implements HeldPipesApi {
   alive(ferret: FerretId): Promise<boolean> {
     return this.#serial(ferret, () => this.#alive(ferret));
   }
+  /** A DELETED ferret's folder goes, in its own queue and never while its agent runs or cannot be proved gone. `false`: it is still there. */
+  forget(ferret: FerretId): Promise<boolean> {
+    return this.#serial(
+      ferret,
+      async () => !(await this.#blocksLaunch(ferret)) && (await this.deps.files.removeFerret(ferret)),
+    );
+  }
   async #alive(ferret: FerretId): Promise<boolean> {
     const { files, proof } = this.deps;
     const generation = await files.current(ferret);

@@ -155,7 +155,7 @@ export function PermissionCard({
           {noAllowRow ? request.question : request.action === 'other' ? DENY_ONLY_QUESTION : DENY_ONLY_SENTENCE}
         </p>
       ) : null}
-      <div className="fy-prompt-card__options">
+      <div className="fy-prompt-card__options" data-press-of={request.id}>
         {offeredOptions(request).map(option => {
           const label = requestOptionWords(request, option);
           return (
@@ -163,6 +163,7 @@ export function PermissionCard({
               className="!inline-block !h-auto max-w-full !whitespace-normal [&>span]:mr-2"
               data-kind={option.kind}
               data-permission-option={option.number}
+              data-press-at-once={option.kind === 'deny' ? '' : undefined}
               disabled={busy}
               busy={phase === 'sending' && active === option.number}
               key={option.number}
@@ -187,6 +188,7 @@ export function PermissionCard({
           <Button
             className="!inline-block !h-auto max-w-full !whitespace-normal"
             data-permission-open-terminal=""
+            data-press-at-once=""
             onClick={() => announcePanelReveal({ daemon, ferret, panel: 'terminals.console' })}
             type="button"
           >
@@ -219,7 +221,7 @@ export function DialogCard({
     >
       <p id={headingId}>{harnessDialogSentence(agentName, dialog)}</p>
       {dialog.body === undefined ? null : <p>{dialog.body}</p>}
-      <div className="fy-prompt-card__options">
+      <div className="fy-prompt-card__options" data-press-of={dialog.id}>
         {dialog.options.map(option => (
           <Button
             className="!inline-block !h-auto max-w-full !whitespace-normal [&>span]:mr-2"
@@ -245,6 +247,7 @@ export function DialogCard({
           <Button
             className="!inline-block !h-auto max-w-full !whitespace-normal [&>span]:mr-2"
             data-dialog-escape=""
+            data-press-at-once=""
             disabled={busy}
             busy={phase === 'sending' && active === 'escape'}
             onClick={() =>

@@ -2,8 +2,8 @@
  * What a plugin asks the owner on an agenda object (Board: the yes to a plan, a result to read), with Agenda OFF: seen and answered on "Waiting on
  * you", in the chat of the ferret that works on the task, and on the task's page, over the real Asks daemon half. With Agenda ON, none is drawn or read.
  */
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
-import { LinkPlaceProvider, type OwnPages } from '@ferretry/app';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
+import { forgetStoodPress, LinkPlaceProvider, type OwnPages, STOOD_STILL } from '@ferretry/app';
 import {
   interact,
   type Mounted,
@@ -22,7 +22,14 @@ import type { AgendaAction, AgendaRaise, OpenQuestions } from '../../../contract
 import { CHOICE, world } from './support.ts';
 
 let mounted: Mounted | undefined;
+const stoodStill = STOOD_STILL.ms;
+// A card takes a press at once here; the row about a press by chance gives it its time back.
+beforeEach(() => {
+  STOOD_STILL.ms = 0;
+  forgetStoodPress();
+});
 afterEach(async () => {
+  STOOD_STILL.ms = stoodStill;
   await mounted?.unmount();
   mounted = undefined;
 });
@@ -157,6 +164,40 @@ describe('what a task asks, with Agenda off', () => {
     expect((await w.asks.show(id as never))?.answer).toMatchObject({ choice: 'change', text: 'Show the week too.' });
     expect(shown(root)).toEqual([]);
     expect(root.textContent).toContain('Nothing is waiting on you.');
+  });
+
+  it('takes no answer that was meant for other words: a new card holds half a second, a changed one its first press', async () => {
+    const w = await board();
+    const id = await w.ask('Is the gate ready?', 'F12', { type: 'got-it' });
+    const { call } = w.client;
+    let etag: string | undefined;
+    const answered: unknown[] = [];
+    let tell = (): void => undefined;
+    w.client.subscribe = (_event, told) => {
+      tell = () => told({} as never);
+      return () => undefined;
+    };
+    w.client.call = (async (route, init) => {
+      if (route === 'POST /v1/agendas/:id/answer') answered.push(init?.body);
+      const got = await call(route, init);
+      if (route !== 'GET /v1/questions' || etag === undefined) return got;
+      const { questions, more } = got as unknown as OpenQuestions;
+      return { more, questions: questions.map(each => ({ ...each, read: { ...each.read, etag } })) };
+    }) as typeof call;
+    const root = await draw(<TaskQuestionsPanel client={w.client} daemon="alpha" task="F12" />);
+    STOOD_STILL.ms = 60_000;
+    const said = () => root.querySelector('[data-press-said]')?.textContent;
+    await press(root, 'Got it');
+    expect([answered, said()]).toEqual([[], 'Too soon, not sent. Press again.']);
+
+    STOOD_STILL.ms = 0;
+    etag = `${id}-changed`;
+    await interact(() => tell());
+    await settle();
+    await press(root, 'Got it');
+    expect([answered, said()]).toEqual([[], 'Not sent: this changed while you had it open. Look again, then press.']);
+    await press(root, 'Got it');
+    expect(answered).toEqual([{ etag, reply: { type: 'got-it' } }]);
   });
 
   it('is asked and answered on no topic too, with Topics off', async () => {

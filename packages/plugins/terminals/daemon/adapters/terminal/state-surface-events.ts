@@ -194,6 +194,18 @@ export class StateTerminalPanes {
     return removed;
   }
 
+  /** The ferrets `terminals.json` still names, by their control history or (as `sessionOf` names it) their launch scope, with no pane registered. */
+  async withoutPane(sessionOf: (ferret: string) => string): Promise<readonly string[]> {
+    const read = await this.state.read(this.file);
+    if (!read.ok) throw new Error(read.error.sentence);
+    const { panes, events, scopes } = read.value ?? EMPTY;
+    const prefix = sessionOf('');
+    const scoped = Object.keys(scopes ?? {}).filter(name => name.startsWith(prefix));
+    return [...new Set([...Object.keys(events), ...scoped.map(name => name.slice(prefix.length))])].filter(
+      ferret => panes[ferret] === undefined,
+    );
+  }
+
   async of(ferret: string): Promise<RegisteredTerminalPane | undefined> {
     const read = await this.state.read(this.file);
     if (!read.ok) throw new Error(read.error.sentence);
