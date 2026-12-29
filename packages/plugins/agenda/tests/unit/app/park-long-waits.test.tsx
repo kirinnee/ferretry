@@ -64,3 +64,29 @@ it('a look that comes every 100 ms is parked too, a shorter one comes, and the t
     clock.restore();
   }
 });
+
+it('timers of a row that are taken away before or after the parking ends leave the real ones, never parked ones', () => {
+  const before = [globalThis.setTimeout, globalThis.setInterval];
+  // Put in before the parking and taken away before it ends: the parking does not bring that clock back.
+  const first = installManualClock();
+  const releaseFirst = parkWaits();
+  first.restore();
+  releaseFirst();
+  expect([globalThis.setTimeout, globalThis.setInterval]).toEqual(before);
+  // Put in while it parks and taken away after it ended: what comes back then parks nothing.
+  const clock = installManualClock();
+  const release = parkWaits();
+  const own = [globalThis.setTimeout, globalThis.setInterval] as const;
+  release();
+  let waits = 0;
+  const every = own[1](() => (waits += 1), 100);
+  own[0](() => (waits += 10), 400);
+  try {
+    clock.advance(450);
+    expect(waits).toBe(14);
+  } finally {
+    clearInterval(every);
+    clock.restore();
+  }
+  expect([globalThis.setTimeout, globalThis.setInterval]).toEqual(before);
+});

@@ -8,24 +8,31 @@ const LONGEST_REAL_MS = 50;
  * Parks every wait longer than a row may spend: it never ends by itself. Gives back what ends the parking. A parked saving never
  * comes, and `use-kept.ts` starts no other while one is on its way, so what waits is written before the real timers are back:
  * else the next file that waits for a saving on its own clock would never see it.
+ *
+ * A row may put timers of its own over the parked ones and take them away before or after the parking ends. So both ways leave the real ones: what somebody else
+ * put there meanwhile is not touched, and a parked timer that is put back late parks nothing any more. Left behind, it held every later file of the process.
  */
 export const parkWaits = (): (() => void) => {
   const real = globalThis.setTimeout;
   const realEvery = globalThis.setInterval;
+  let isParking = true;
   // A parked wait is still a handle that can be cleared.
-  globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) =>
-    Number(ms) > LONGEST_REAL_MS
+  const parked = ((run: () => void, ms?: number, ...rest: unknown[]) =>
+    isParking && Number(ms) > LONGEST_REAL_MS
       ? real(() => undefined, 0)
       : real(run, ms, ...(rest as []))) as unknown as typeof setTimeout;
   // A look that comes again and again (`shell/use-stood-still.ts`, every 100 ms) comes due in a row that a busy machine makes long.
-  globalThis.setInterval = ((run: () => void, ms?: number, ...rest: unknown[]) =>
-    Number(ms) > LONGEST_REAL_MS
+  const parkedEvery = ((run: () => void, ms?: number, ...rest: unknown[]) =>
+    isParking && Number(ms) > LONGEST_REAL_MS
       ? real(() => undefined, 0)
       : realEvery(run, ms, ...(rest as []))) as unknown as typeof setInterval;
+  globalThis.setTimeout = parked;
+  globalThis.setInterval = parkedEvery;
   return () => {
     flushKept();
-    globalThis.setTimeout = real;
-    globalThis.setInterval = realEvery;
+    isParking = false;
+    if (globalThis.setTimeout === parked) globalThis.setTimeout = real;
+    if (globalThis.setInterval === parkedEvery) globalThis.setInterval = realEvery;
   };
 };
 
