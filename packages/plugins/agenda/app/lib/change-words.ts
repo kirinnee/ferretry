@@ -19,6 +19,8 @@ export const MAX_CHANGE_WORDS = 2048;
 
 /** The label of the box. */
 export const CHANGE_LABEL = 'What should change?';
+/** Said in place of the box when its words are of an earlier visit: the item keeps its room, and nothing typed is lost out of sight. */
+export const BEGAN_WORDS = 'You began to write what should change.';
 /** What is said above Send while the box is empty. */
 export const WITHOUT_WORDS = 'Without words, the ferret will ask you what to change.';
 

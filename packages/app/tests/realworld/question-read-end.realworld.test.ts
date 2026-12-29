@@ -269,3 +269,122 @@ test('in the Requests window the box of a long command is read to its end too; a
     await card.waitFor({ state: 'detached', timeout: 30_000 });
   }
 });
+
+/** Every answer at the bottom of the question's own page: its words, and whether a press on it would count. */
+const answers = (): Promise<{ readonly says: string; readonly free: boolean }[]> =>
+  phone.evaluate(() =>
+    [...document.querySelectorAll<HTMLButtonElement>('[data-ask-page] [data-answer]')].map(each => ({
+      says: each.textContent?.trim() ?? '',
+      free: !each.disabled,
+    })),
+  );
+const stateOf = async (id: string): Promise<{ readonly state?: string }> =>
+  JSON.parse((await world.adminCall('GET', `/v1/agenda/asks/${id}`)).text) as { state?: string };
+/** How many answers the machine took for this question. */
+const answersOf = async (id: string): Promise<number> => {
+  const text = (await world.adminCall('GET', `/v1/ferrets/${TALK_FERRET}/agenda`)).text;
+  const all = JSON.parse(text) as Record<
+    'items' | 'resolved',
+    { id: string; history?: { kind: string }[] }[] | undefined
+  >;
+  const item = [...(all.items ?? []), ...(all.resolved ?? [])].find(each => each.id === id);
+  return item?.history?.filter(each => each.kind === 'replied').length ?? 0;
+};
+/** Which answer lies where the finger lies, if any. */
+const under = (at: { readonly x: number; readonly y: number }): Promise<string | null> =>
+  phone.evaluate(
+    place => document.elementFromPoint(place.x, place.y)?.closest('[data-answer]')?.textContent?.trim() ?? null,
+    at,
+  );
+
+test('a permission and a long command with four answers: each yes waits for the end, one press is one answer, and the finger that led to the end lies on none', async () => {
+  if (world.raiseAs === undefined) throw new Error('this world has no in-process daemon');
+  const why = ['- Repository: `octo/garden`', '- Ferret: `Tal`', '', ...LONG].join('\n\n');
+  const about = { kind: 'ferret', ref: TALK_FERRET } as const;
+  const rows = [
+    {
+      id: await world.raiseAs(
+        'create',
+        {
+          kind: 'permission',
+          title: 'Spend $0.40 on a picture?',
+          why,
+          howToResolve: 'Approve to let the ferret make it, or reject to refuse.',
+          about,
+        },
+        'ask-permission',
+        'create.spend:garden-1',
+      ),
+      name: 'permission',
+      yes: ['Spend $0.40'],
+      press: 'Spend $0.40',
+    },
+    {
+      id: await world.raiseAs(
+        'git-accounts',
+        {
+          kind: 'choice',
+          title: 'Tal wants to write in the garden book four',
+          why,
+          options: [
+            { label: 'Allow once' },
+            { label: 'No' },
+            { label: 'For 1 hour', description: 'Also what comes later in the garden book in octo/garden.' },
+            { label: 'For today', description: 'The same, until midnight on its computer.' },
+          ],
+          about,
+        },
+        'ask-four',
+        'gh-ask:four:1',
+      ),
+      name: 'four',
+      yes: ['Allow this command', 'For 1 hour', 'For today'],
+      press: 'For 1 hour',
+    },
+  ];
+  for (const { id, name, yes, press } of rows) {
+    await forgotten();
+    await openPage(id);
+    await putOff();
+    await phone.reload();
+    await phone.locator('[data-ask-page] [data-answer]').first().waitFor({ timeout: 90_000 });
+    await sleep(1_500);
+    await shot(phone, `${name}-held`);
+    const held = await answers();
+    say(`${name}, untouched: ${JSON.stringify(held)}`);
+    expect(held.filter(each => yes.includes(each.says))).toEqual(yes.map(says => ({ says, free: false })));
+    expect(held.filter(each => !yes.includes(each.says)).every(each => each.free)).toBe(true);
+    // The way to the end, by a finger; it stays where it was, and what comes under it is no answer.
+    const way = await phone.locator('[data-read-first]').boundingBox();
+    if (way === null) throw new Error('no line leads to the end');
+    const finger = { x: way.x + way.width / 2, y: way.y + way.height / 2 };
+    await phone.touchscreen.tap(finger.x, finger.y);
+    for (
+      let tries = 0;
+      !(await answers()).filter(each => yes.includes(each.says)).every(each => each.free);
+      tries += 1
+    ) {
+      expect(await under(finger)).toBeNull();
+      if (tries > 50) {
+        await shot(phone, `${name}-never-free`);
+        throw new Error(`no yes came free: ${JSON.stringify(await answers())}`);
+      }
+      await sleep(100);
+    }
+    expect(await under(finger)).toBeNull();
+    await shot(phone, `${name}-free`);
+    expect((await stateOf(id)).state).toBe('open');
+    await sleep(800);
+    await phone.locator('[data-ask-page] [data-answer]').filter({ hasText: press }).first().click();
+    for (let tries = 0; (await stateOf(id)).state === 'open'; tries += 1) {
+      if (tries > 40) {
+        await shot(phone, `${name}-never-came`);
+        const says = await phone.evaluate(() => document.querySelector('[data-ask-page]')?.textContent?.slice(-400));
+        throw new Error(`the yes never came to the machine: ${says}`);
+      }
+      await sleep(500);
+    }
+    say(`${name}, answered: ${JSON.stringify(await stateOf(id)).slice(0, 900)}`);
+    expect(await answersOf(id)).toBe(1);
+  }
+});

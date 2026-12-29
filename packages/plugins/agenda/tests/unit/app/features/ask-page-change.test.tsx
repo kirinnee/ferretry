@@ -12,6 +12,7 @@ import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { flushKept, KEPT_STORAGE_KEY } from '../../../../app/hooks/use-kept.ts';
 import { agendaInPlace } from '../../../../app/lib/agenda-reply.ts';
 import {
+  BEGAN_WORDS,
   alreadyAnswered,
   asksForWords,
   CHANGE_LABEL,
@@ -329,7 +330,7 @@ describe('Change on the Board’s plan and spec question', () => {
     expect(root.querySelector('[data-ask-change-held]')).toBeNull();
   });
 
-  it('keeps a cancelled box closed after a reload and an open one open, and takes the caret only when Change was pressed', async () => {
+  it('an open box of an earlier visit is one line that opens it, whole; a cancelled one stays closed', async () => {
     const table = setup();
     let root = await open(table);
     await click(root, '[data-answer="change"]');
@@ -337,13 +338,18 @@ describe('Change on the Board’s plan and spec question', () => {
     flushKept();
     await leave();
     root = await open(table);
+    expect(box(root)).toBeNull();
+    expect(root.querySelector('[data-ask-change-began]')?.textContent).toBe(`${BEGAN_WORDS} Show it`);
+    await click(root, '[data-ask-change-show]');
+    expect(root.querySelector('[data-ask-change-began]')).toBeNull();
     expect(box(root)?.value).toBe('make the lid round');
-    expect(document.activeElement).not.toBe(box(root));
+    expect(document.activeElement).toBe(box(root));
     await click(root, '[data-ask-change-cancel]');
     flushKept();
     await leave();
     root = await open(table);
     expect(box(root)).toBeNull();
+    expect(root.querySelector('[data-ask-change-began]')).toBeNull();
     await click(root, '[data-answer="change"]');
     expect(box(root)?.value).toBe('make the lid round');
     expect(document.activeElement).toBe(box(root));
@@ -424,7 +430,7 @@ describe('Change on the Board’s plan and spec question', () => {
     expect(asksForWords({}, 'change')).toBe(false);
   });
 
-  it('keeps the words across a reload, with the box open as it was', async () => {
+  it('keeps the words across a reload, and still asks before Approve leaves them unsent', async () => {
     const table = setup();
     let root = await open(table);
     await click(root, '[data-answer="change"]');
@@ -432,8 +438,11 @@ describe('Change on the Board’s plan and spec question', () => {
     flushKept();
     await leave();
     root = await open(table);
-    expect(box(root)?.value).toBe('make the lid round');
+    await click(root, '[data-answer="approve"]');
     expect(answers(table)).toHaveLength(0);
+    expect(root.querySelector('[data-ask-change-held]')).not.toBeNull();
+    await click(root, '[data-ask-change-back]');
+    expect(box(root)?.value).toBe('make the lid round');
   });
 
   it('says by how much words are too long, sends nothing and cuts nothing', async () => {
