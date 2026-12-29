@@ -195,7 +195,11 @@ export class PasswordChanges {
     if (held === undefined) return { kind: 'no-request' };
     this.#held.delete(id);
     await this.deps.asks
-      .close(held.card.ask, 'withdrawn', choice === 'yes' ? 'The owner said yes.' : 'The owner said not now.')
+      .close(
+        held.card.ask,
+        choice === 'yes' ? 'approved' : 'refused',
+        choice === 'yes' ? 'The owner said yes.' : 'The owner said not now.',
+      )
       .catch(() => undefined);
     const { askedBy } = held.card;
     const ferret = askedBy.kind === 'ferret' ? askedBy.ferret : undefined;
