@@ -82,7 +82,7 @@ An input is the first **Request** the app shows in the one **Requests modal**, a
   `ask` (`A7`), when it was raised, for a code when it runs out (`runsOutAt`), a heading and how to draw itself. Asks never reads inside one, and Vault
   never reads the queue.
 - **Order.** One queue, the oldest first and a new Request always at the end, whatever it is about. The open one is never
-  replaced or moved by a new one. A code keeps its place too: while it waits behind another card, the window says how long it
+  replaced or moved by a new one. A code keeps its place too: while it waits behind another request, the window says how long it
   has left ("Also waiting: …, 4 min left") and **Open** beside it opens it at once. A Request past
   `pending` (delivering, delivered, refused, expired, cancelled) stays on screen while it is the one shown, so it can say
   what happened, and is never offered next.
