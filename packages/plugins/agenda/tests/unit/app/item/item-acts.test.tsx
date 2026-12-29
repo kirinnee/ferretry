@@ -51,8 +51,19 @@ const settle = async (): Promise<void> => {
 const halves = new Map<unknown, () => void>();
 /** The moment the end of a text with a drawing has to stay in sight, ended the same way. */
 const stays = new Map<unknown, () => void>();
+/** The looks at the last line while the yes waits: a test says when one goes by. */
+const looks = new Map<unknown, () => void>();
 beforeEach(() => {
-  const { setTimeout: later, clearTimeout: drop } = globalThis;
+  const { setTimeout: later, clearTimeout: drop, setInterval: every, clearInterval: end } = globalThis;
+  globalThis.setInterval = ((run: () => void, ms?: number, ...rest: unknown[]) => {
+    if (ms !== END_STAYS_MS / END_LOOKS) return every(run, ms, ...(rest as []));
+    const handle = {};
+    looks.set(handle, run);
+    return handle;
+  }) as unknown as typeof setInterval;
+  globalThis.clearInterval = ((handle: ReturnType<typeof setInterval>) => {
+    if (!looks.delete(handle)) end(handle);
+  }) as typeof clearInterval;
   globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => {
     const handle = later(run, ms, ...(rest as []));
     if (ms === 500) halves.set(handle, run);
@@ -67,6 +78,9 @@ beforeEach(() => {
   // `parkLongWaits` (above) keeps the real setTimeout and gives it back after each row; given back here, its parked one would stay for the files after this one.
   giveBack = () => {
     globalThis.clearTimeout = drop;
+    globalThis.setInterval = every;
+    globalThis.clearInterval = end;
+    looks.clear();
     halves.clear();
     stays.clear();
   };
@@ -440,6 +454,116 @@ describe('one act: the bottom button', () => {
     await pass(END_LOOKS - 1);
     expect(says()).toBe('Read to the end first');
     await pass(1);
+    expect(says()).toBe('Approve the spec');
+  });
+  it('the end in sight is not enough while the last line before it is not: it is asked until it is', async () => {
+    far = true;
+    const page = await open(['F1'], [act('F1')]);
+    await click(page.root, '[data-answer="act:read"]');
+    await page.ripen();
+    const says = () => page.find('[data-answer="act:yes"]')?.textContent;
+    const text = page.root.querySelector('.fy-act__end')?.previousElementSibling;
+    if (text == null) throw new Error('no text before the end');
+    // It has a size, and none of its lines is on the screen.
+    text.getBoundingClientRect = () =>
+      ({ width: 300, height: 900, top: -900, bottom: 0, left: 0, right: 300 }) as DOMRect;
+    await interact(() => {
+      far = false;
+      for (const tell of [...watched]) tell();
+    });
+    await page.ripen();
+    expect(says()).toBe('Read to the end first');
+    text.getBoundingClientRect = () => new DOMRect();
+    await interact(() => {
+      for (const run of [...stays.values()]) run();
+    });
+    await page.ripen();
+    expect(says()).toBe('Approve the spec');
+  });
+  it('asks the words of the document for their last line, not the list of pages beside them', async () => {
+    far = true;
+    const page = await open(['F1'], [act('F1')], {
+      text: (
+        <>
+          <nav>A page far down the list</nav>
+          <div className="fy-work-doc__text">
+            <p data-words="">One short line.</p>
+            <span>3 notes</span>
+          </div>
+        </>
+      ),
+    });
+    await click(page.root, '[data-answer="act:read"]');
+    await page.ripen();
+    const says = () => page.find('[data-answer="act:yes"]')?.textContent;
+    const sized = (element: Element | null | undefined, width: number): void => {
+      if (element == null) throw new Error('nothing there to give a size');
+      element.getBoundingClientRect = () =>
+        ({ width, height: 900, top: -900, bottom: 0, left: 0, right: width }) as DOMRect;
+    };
+    // The view as a whole has a size and no line of it is on the screen; the words themselves are asked first.
+    sized(page.root.querySelector('.fy-act__end')?.previousElementSibling, 300);
+    sized(page.root.querySelector('[data-words]'), 300);
+    const tellAll = async () => {
+      await interact(() => {
+        far = false;
+        for (const tell of [...watched]) tell();
+      });
+      await page.ripen();
+    };
+    await tellAll();
+    expect(says()).toBe('Read to the end first');
+    sized(page.root.querySelector('[data-words]'), 0);
+    await tellAll();
+    expect(says()).toBe('Approve the spec');
+  });
+  it('the last line counts from any one look, for the end under a tall view may never stand on the screen beside it', async () => {
+    far = true;
+    const page = await open(['F1'], [act('F1')], {
+      text: (
+        <div className="fy-work-doc__text">
+          <p data-words="">One short line.</p>
+        </div>
+      ),
+    });
+    await click(page.root, '[data-answer="act:read"]');
+    await page.ripen();
+    const says = () => page.find('[data-answer="act:yes"]')?.textContent;
+    const words = page.root.querySelector('[data-words]');
+    if (words === null) throw new Error('no words');
+    const goesBy = (height: number): void => {
+      words.getBoundingClientRect = () =>
+        ({ width: 300, height, top: -900, bottom: 0, left: 0, right: 300 }) as DOMRect;
+    };
+    const lookOnce = async () =>
+      await interact(() => {
+        expect(looks.size).toBe(1);
+        for (const run of looks.values()) run();
+      });
+    // A look goes by with the line in sight, and the end is still far below.
+    await lookOnce();
+    expect(says()).toBe('Read to the end first');
+    // Text that came after that look was not seen.
+    goesBy(40);
+    const tellAll = async () => {
+      await interact(() => {
+        far = false;
+        for (const tell of [...watched]) tell();
+      });
+      await page.ripen();
+    };
+    await tellAll();
+    expect(says()).toBe('Read to the end first');
+    // The line comes into sight once, goes behind the head again, and then the end is reached.
+    words.getBoundingClientRect = () => ({ width: 0, height: 40, top: 0, bottom: 40, left: 0, right: 0 }) as DOMRect;
+    far = true;
+    await interact(() => {
+      for (const tell of [...watched]) tell();
+    });
+    await lookOnce();
+    goesBy(40);
+    expect(says()).toBe('Read to the end first');
+    await tellAll();
     expect(says()).toBe('Approve the spec');
   });
   it('a text read to its end before asks for no second reading, and the first reading is told to the board', async () => {
