@@ -1202,6 +1202,10 @@ went", so `send()` threw before it told the tracker. The deliverer saw a ledger 
 4. **The deliverer asks the tracker about a hand-over left `accepted`.** See the deliverer above. The ask is
    not awaited: the tracker's look takes the send lock while the deliverer holds the queue's. A stopping
    daemon asks nothing, so no look can start typing after the tracker has been disarmed.
+5. **A first typing by the tracker is looked for soon.** An `untyped` send the tracker types keeps its attempt number, so
+   its next look was its far deadline (60 s) and not `firstCheckMs` (2 s), and the queue held the next message until then
+   unless a reader asked for the ledger first. It now gets the soon look a send typed again gets. One timer is kept per
+   ferret, and a look asked for while another runs is no longer replaced by that look's own later one: the sooner stays.
 
 The Warden's `inbox_stuck` ([B148](#b148-a-ferret-whose-inbox-is-stuck)) is the detector for whatever still gets past these.
 

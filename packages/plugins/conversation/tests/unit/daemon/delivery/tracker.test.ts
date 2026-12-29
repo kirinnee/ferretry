@@ -2658,6 +2658,59 @@ describe("typing a person's send that nothing was typed for yet", () => {
     should(world.events).not.containEql('control.send_unaccounted');
   });
 
+  it('looks for a message it typed for the first time after seconds, so the next message does not wait a minute for it', async () => {
+    const { firstCheckMs, untypedLookMs } = defaultSendTrackerSettings;
+    const world = new World(record({ untyped: true }));
+
+    await world.checkAt(untypedLookMs);
+
+    should(world.retyped).eql(['send-1']);
+    should(world.only).match({ fate: 'accepted', attempt: 1 });
+    should(world.scheduled.at(-1)?.delayMs).equal(firstCheckMs);
+
+    world.evidence(new ClaudeObservedInputObserver(), [claude.user(world.only.message, untypedLookMs + 50)]);
+    world.nowMs = T0 + untypedLookMs + firstCheckMs;
+    await world.fireScheduled();
+
+    should(world.only.fate).equal('delivered');
+    should(world.retyped).eql(['send-1']);
+  });
+
+  it('keeps a look asked for while a look runs, though the running look wants a later one', async () => {
+    const { firstCheckMs } = defaultSendTrackerSettings;
+    const world = new World(record({}));
+    world.evidence(new ClaudeObservedInputObserver(), []);
+    world.onRead = () => {
+      world.onRead = undefined;
+      world.tracker.track(ID);
+      world.nowMs += 500;
+    };
+
+    await world.checkAt(10_000);
+    should(world.scheduled.at(-1)?.delayMs).equal(firstCheckMs - 500);
+
+    // Once that look has run, the next one is the send's own again.
+    world.nowMs = T0 + 10_000 + firstCheckMs;
+    await world.fireScheduled();
+    should(world.scheduled.at(-1)?.delayMs).equal(60_000 - 10_000 - firstCheckMs);
+  });
+
+  it('keeps the look asked for when the running look fails, and never one that is past', async () => {
+    const { busyExtensionMs, firstCheckMs, untypedLookMs } = defaultSendTrackerSettings;
+    const world = new World(record({ untyped: true }));
+    world.nowMs = T0 + untypedLookMs;
+    world.tracker.track(ID);
+    world.onRead = () => world.records.clear();
+    world.retypeFails = true;
+
+    await should(world.checkAt(untypedLookMs + 500)).be.rejected();
+    should(world.scheduled.at(-1)?.delayMs).equal(firstCheckMs - 500);
+
+    world.records.set('send-1', record({ untyped: true }));
+    await should(world.checkAt(untypedLookMs + firstCheckMs + 500)).be.rejected();
+    should(world.scheduled.at(-1)?.delayMs).equal(busyExtensionMs);
+  });
+
   it('waits out a draft in the way or a failed retype rather than settling it', async () => {
     const world = new World(record({ untyped: true }));
     world.retypeFails = true;

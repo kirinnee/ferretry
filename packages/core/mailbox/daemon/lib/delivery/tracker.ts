@@ -174,6 +174,8 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
   private readonly debtLooks = new Map<SessionId, number>();
   /** When this process last pressed Enter for an unconfirmed send seen late in the composer, by send id (B187). */
   private readonly pressedAt = new Map<string, number>();
+  /** When the look somebody asked for (`track`) is due, per session, until its timer fires. */
+  private readonly askedAt = new Map<SessionId, number>();
   /** Set by a disarm: nothing is scheduled, and no scheduled look fires, until `arm` runs again. */
   private disarmed = false;
 
@@ -183,13 +185,25 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
   ) {}
 
   track(id: SessionId): void {
+    if (this.disarmed) return;
+    this.askedAt.set(id, Date.parse(this.ports.clock.now()) + this.settings.firstCheckMs);
     this.scheduleLook(id, this.settings.firstCheckMs);
+  }
+
+  /**
+   * A look's own next look. One timer is kept per session, so this one REPLACES a look asked for while the look ran — a
+   * message it typed asks for one — and that one is then kept when it is the sooner.
+   */
+  private scheduleNext(id: SessionId, delayMs: number): void {
+    const asked = (this.askedAt.get(id) ?? 0) - Date.parse(this.ports.clock.now());
+    this.scheduleLook(id, asked > 0 ? Math.min(delayMs, asked) : delayMs);
   }
 
   /** The one place a look is scheduled, so a disarmed tracker cannot be restarted by a look still in flight. */
   private scheduleLook(id: SessionId, delayMs: number): void {
     if (this.disarmed) return;
     this.ports.scheduler.schedule(id, delayMs, () => {
+      this.askedAt.delete(id);
       if (!this.disarmed) void this.check(id).catch(() => undefined);
     });
   }
@@ -232,7 +246,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     try {
       await this.ports.serial.run(id, async () => await this.checkLocked(id));
     } catch (error) {
-      this.scheduleLook(id, this.settings.busyExtensionMs);
+      this.scheduleNext(id, this.settings.busyExtensionMs);
       throw error;
     }
   }
@@ -290,7 +304,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       if (!this.disarmed) {
         const debtDelay = this.debtDelay(id, owed);
         const delay = lookDelay === undefined ? debtDelay : Math.min(lookDelay, debtDelay ?? lookDelay);
-        if (delay !== undefined) this.scheduleLook(id, delay);
+        if (delay !== undefined) this.scheduleNext(id, delay);
       }
     }
   }
@@ -406,15 +420,15 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
         }
         return;
       }
-      // A send this look re-typed is looked at again soon, like any fresh transport.
+      // A send this look typed is looked at again soon, like any fresh transport. Its FIRST typing keeps the attempt's number.
+      const typedNow = after.attempt !== current.attempt || (current.untyped === true && after.untyped !== true);
       const due = deadlineOf(after, this.settings);
       const composerLook = hold === 'composer' ? this.composerLookAt(after, now) : undefined;
-      const at =
-        after.attempt !== current.attempt
-          ? now + this.settings.firstCheckMs
-          : composerLook === undefined
-            ? due
-            : Math.min(due, composerLook);
+      const at = typedNow
+        ? now + this.settings.firstCheckMs
+        : composerLook === undefined
+          ? due
+          : Math.min(due, composerLook);
       next = next === undefined ? at : Math.min(next, at);
     };
     for (const record of watched) {
