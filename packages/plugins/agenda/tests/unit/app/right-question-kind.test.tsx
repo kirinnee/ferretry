@@ -817,6 +817,7 @@ describe('the plain yes says what it allows', () => {
     expect(button?.textContent).toBe('Allow this command');
     await interact(() => button?.click());
     expect(sent).toEqual([expect.objectContaining({ response: { kind: 'multiple-choice', choice: 'Allow once' } })]);
+    expect(mounted.container.querySelector('[data-right-question-sent]')?.textContent).toBe('Sent: Allow this command');
   });
 });
 

@@ -250,6 +250,7 @@ export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface,
             {answers.map(answer => {
               const gives = NO_LABELS.includes(answer.label);
               const tone = answerTone(right, answer.label);
+              const says = yesSays(ask, answer.label, beside?.yes);
               return (
                 <li className="min-w-0" key={answer.key}>
                   <Button
@@ -260,11 +261,11 @@ export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface,
                     data-right-question-strong={answer === strong && tone !== 'danger' ? '' : undefined}
                     data-right-question-tone={tone}
                     disabled={sending !== null || (!gives && !allowed) || (merge.yesWaits && answer.label === 'Yes')}
-                    onClick={() => void press(answer.key, answer.label, () => give(ask, answer.body('')))}
+                    onClick={() => void press(answer.key, says, () => give(ask, answer.body('')))}
                     type="button"
                     variant={tone === 'danger' ? 'destructive' : answer === strong ? 'primary' : 'secondary'}
                   >
-                    {yesSays(ask, answer.label, beside?.yes)}
+                    {says}
                   </Button>
                   {details.get(answer.label) === undefined ? null : (
                     <p
