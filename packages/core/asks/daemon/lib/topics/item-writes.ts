@@ -11,7 +11,6 @@ import {
   type TickResult,
   type AgendaRead,
   type ItemDocument,
-  aboutLine,
   MAX_PART,
   NOT_NEEDED,
   doneStepsOf,
@@ -355,7 +354,7 @@ export async function finishAgenda(
     title: read.agenda.title,
     type: 'got-it' as const,
     // What the item was about stays said over it; the rest belonged to the question.
-    overview: overviewKept(read),
+    ...overviewKept(read),
     now: where,
     tabs: words.length > MAX_PART ? [{ id: 'result', title: 'What came out', body: words }] : NOT_NEEDED,
     after: 'Nothing is asked of you: it is finished.',
@@ -373,7 +372,7 @@ export async function finishAgenda(
 
 const overviewKept = (read: AgendaRead) => {
   const { overview } = itemWords({ ...read.agenda, page: read.page });
-  return overview.length === 0 ? [aboutLine(read.agenda.title)] : [...overview];
+  return overview.length === 0 ? {} : { overview: [...overview] };
 };
 
 /** What a ferret does with an item the owner answered: the same words wherever the same question is refused. */

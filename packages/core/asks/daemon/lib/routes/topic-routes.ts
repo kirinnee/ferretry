@@ -37,7 +37,7 @@ import { refuseTopicWhileOff, type TopicsOn } from '../topics-off.ts';
 import { type RefuseRaise, raiseRefusal, wordsOfAgenda, wordsOfItem } from '../background-raise.ts';
 import { NO_SUB_FERRETS, type SubFerretDirectory } from '../sub-ferret/index.ts';
 import { contextTooPoor, SentBack } from '../topics/context-cold.ts';
-import { firstTabProblem, linesProblem } from '../topics/first-tab-words.ts';
+import { firstTabProblem } from '../topics/first-tab-words.ts';
 import { APPEND_HINT, onlyAppended } from '../topics/append-only.ts';
 import { headerProblem } from '../topics/header-limit.ts';
 import type { TopicsService } from '../topics/service.ts';
@@ -110,8 +110,8 @@ export function topicRoutes(
   /** The first tab of every item is short, and one that asks can be read by somebody with no clue: held for a FERRET's own write as the headers are. */
   const contextHeld = (by: string, item: ItemCreate['item']): void => {
     if (!checks || isOwner(by)) return;
-    const refused = linesProblem(item) ?? firstTabProblem(item);
-    if (refused !== undefined) throw new NoEffectError(400, refused, 'invalid');
+    const long = firstTabProblem(item);
+    if (long !== undefined) throw new NoEffectError(400, long, 'invalid');
     // A poor one goes back ONCE, with the sentence of what is missing; the same item again goes through (never held: urgent, a sign-in, a password).
     const poor = contextTooPoor(item);
     if (poor !== undefined && sentBack.first(`${by}|${item.title}`)) throw new NoEffectError(400, poor, 'invalid');
