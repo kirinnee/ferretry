@@ -20,7 +20,8 @@ const AFTER_THE_STOP = 'after-the-stop';
 
 /** A model that only counts: how often each word is in the conversation it was shown, over every run of the harness. */
 class CountingModel extends ScriptedModel {
-  readonly #runs: string[][] = [];
+  /** Each run of the harness: the messages it was shown (`sent`), and what arrived with them (`shown`). */
+  readonly #runs: { sent: readonly string[]; shown: readonly string[] }[] = [];
   /** How long an answer takes: a message sent meanwhile meets a busy pane. */
   thinkMs = 200;
 
@@ -37,16 +38,26 @@ class CountingModel extends ScriptedModel {
       const read = file === undefined ? undefined : await readFile(file, 'utf8').catch(() => undefined);
       shown.push(read ?? message);
     }
-    const newest = this.#runs.at(-1)?.length ?? 0;
-    if (shown.length >= newest) this.#runs[Math.max(0, this.#runs.length - 1)] = shown;
-    else if (this.forgets) this.#runs.push(shown);
+    const run = this.#runOf(messages);
+    if (run !== undefined) Object.assign(run, { sent: messages, shown });
+    else if (this.#runs.length === 0 || this.forgets) this.#runs.push({ sent: messages, shown });
     await Bun.sleep(this.thinkMs);
     return { say: 'noted' };
   }
 
+  /**
+   * The run that goes on with these messages. One that forgets goes on when all it was shown stands at their beginning: the first list of another
+   * ferret can be as long, and must not take its place.
+   */
+  #runOf(messages: readonly string[]) {
+    if (this.forgets) return this.#runs.findLast(run => run.sent.every((message, at) => message === messages[at]));
+    const newest = this.#runs.at(-1);
+    return newest !== undefined && messages.length >= newest.sent.length ? newest : undefined;
+  }
+
   /** How often the word itself reached the model: two copies inside one message are two. */
   times(word: string): number {
-    return this.#runs.flat().reduce((sum, text) => sum + text.split(word).length - 1, 0);
+    return this.#runs.flatMap(run => run.shown).reduce((sum, text) => sum + text.split(word).length - 1, 0);
   }
 }
 
@@ -201,6 +212,8 @@ export function eachMessageRows({
 
     it('an archived ferret is deleted by `fy purge`, which says what stays; a live one is untouched', async () => {
       const kept = await world.ferret('LEAD-2', 'stay');
+      // Heard first: a second ferret's words must not hide what reached the one before it.
+      await eventually('the other ferret is heard', () => model.times('LEAD-2-GO') > 0, why);
       await world.daemon.call('POST', `/v1/ferrets/${ferret}/stop`, {});
       await eventually(
         'stopped',
