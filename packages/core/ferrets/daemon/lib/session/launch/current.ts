@@ -165,7 +165,8 @@ export function currentLaunchFast(config: SessionConfig, state: SessionState): b
 /**
  * The reasoning effort the session is on: the newest choice. A level that was picked stands until the harness reports another one
  * AFTER Ferretry really gave it the picked one (`launchEffortAt`); with no such moment on record the pick stands, because the report
- * may be the default of a harness that never got it. Where nothing was picked, the report since the last decision.
+ * may be the default of a harness that never got it. Where nothing was picked, the report since the last decision. (Claude Code's
+ * own report of its effort is not read yet, so for it the pick always stands: docs/launch-settings.md.)
  */
 export function currentLaunchEffort(config: SessionConfig, state: SessionState): string | undefined {
   const { launchReasoningEffort: picked, launchEffortAt: given } = config;
