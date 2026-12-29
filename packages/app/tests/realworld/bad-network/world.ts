@@ -251,6 +251,7 @@ export const startWorld = async (options: {
       daemonId: identity.daemonId,
       boardItems,
       talk,
+      ...{ harnessDir: harness?.dir },
       setProfile: profile => {
         siteShaper.setProfile(profile);
         daemonShaper.setProfile(profile);
