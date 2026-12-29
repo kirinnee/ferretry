@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { noticeWordFaults, StubAsksV2, StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
-import { epochMs, type Instant, instantFromEpochMs, milliseconds } from '@ferretry/std';
+import { type Duration, epochMs, type Instant, instantFromEpochMs, milliseconds } from '@ferretry/std';
 import {
   DELETE_WARNING_KEY,
   DeleteWarningSchema,
@@ -141,7 +141,7 @@ describe('the first time the setting finds ferrets due, the owner is asked and n
     now = T0 + 2 * DAY + DELETE_WARNING_MS;
     expect(await brake.mayDelete(MONTH)).toBe(true);
     expect(await notices()).toEqual([]);
-    expect(file).toEqual({ step: 'begun' });
+    expect(file).toEqual({ step: 'begun', afterMs: 30 * DAY });
   });
 
   test('never answered: nothing goes, however long the computer runs, and the notice stands', async () => {
@@ -368,11 +368,60 @@ describe('a setting changed before it has begun deletes nothing it was not told 
     const brake = boot();
     await brake.mayDelete(undefined);
     await brake.mayDelete(undefined);
-    file = { step: 'begun' };
+    file = { step: 'begun', afterMs: 30 * DAY };
     const begun = boot();
     expect(await begun.mayDelete(MONTH)).toBe(true);
     expect(await begun.mayDelete(undefined)).toBe(false);
     expect(looks).toBe(0);
+  });
+});
+
+describe('a yes is for the age it was given for: a pile nobody has looked at never goes', () => {
+  beforeEach(() => {
+    file = { step: 'begun', afterMs: 30 * DAY };
+  });
+  /** Asked again, a week of its own after the yes, and only then it goes. */
+  const askedAfresh = async (brake: DeleteWarning, age: Duration): Promise<void> => {
+    expect(await brake.mayDelete(age)).toBe(false);
+    expect(await notices()).toHaveLength(1);
+    expect(await aWeek(async () => await brake.mayDelete(age))).not.toContain(true);
+    await yes(brake);
+    expect(await aWeek(async () => await brake.mayDelete(age))).toEqual(ONLY_THE_LAST);
+    expect(file).toEqual({ step: 'begun', afterMs: age as number });
+  };
+
+  test('off for half a year, then on again: asked, and nothing goes before the yes and its week', async () => {
+    const brake = boot();
+    expect(await brake.mayDelete(MONTH)).toBe(true);
+    expect(await brake.mayDelete(undefined)).toBe(false);
+    expect(file).toBeUndefined();
+    now += 180 * DAY;
+    await askedAfresh(boot(), MONTH);
+  });
+
+  test('Never pressed after it had begun is forgotten too, also with no pass in between', async () => {
+    const brake = boot();
+    expect(await brake.mayDelete(MONTH)).toBe(true);
+    await brake.never();
+    expect([switched, file]).toEqual([1, undefined]);
+    await askedAfresh(brake, MONTH);
+  });
+
+  test('a shorter age is asked', async () => {
+    await askedAfresh(boot(), milliseconds(7 * DAY));
+  });
+
+  test('a longer age goes on and is the one to go by from then on: back to the old one is asked', async () => {
+    const brake = boot();
+    expect(await brake.mayDelete(milliseconds(45 * DAY))).toBe(true);
+    expect(file).toEqual({ step: 'begun', afterMs: 45 * DAY });
+    expect(await notices()).toEqual([]);
+    await askedAfresh(brake, MONTH);
+  });
+
+  test('a longer age that cannot be written down deletes nothing', async () => {
+    broken = 'write';
+    await expect(boot().mayDelete(milliseconds(45 * DAY))).rejects.toThrow('disk full');
   });
 });
 

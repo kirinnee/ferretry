@@ -50,7 +50,7 @@ export interface Archivable {
   readonly kind: string;
   /**
    * A BRAKE on deleting by the SETTING, for a kind that has one: asked on every pass with the kind's `deleteAfter` (`undefined` when it is
-   * off), and the pass deletes only on `true`. A throw deletes nothing. `fy purge` never asks: there a person has just said it.
+   * off), and the pass deletes only on `true`, and only while the setting stays as it was asked for. A throw deletes nothing. `fy purge` never asks: there a person has just said it.
    */
   mayDeleteBySetting?(deleteAfter: Duration | undefined): Promise<boolean>;
   due(action: RetentionAction, cutoff: Instant, limit: number): Promise<readonly RetentionCandidate[]>;

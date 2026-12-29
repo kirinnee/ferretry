@@ -57,12 +57,12 @@ const rules = (kinds: Record<string, { archiveAfter?: string; deleteAfter?: stri
 
 function runner(
   offers: readonly Archivable[],
-  yaml: RetentionYaml | undefined,
+  yaml: RetentionYaml | undefined | (() => RetentionYaml),
   options: { pacer?: Pacer; now?: () => number; log?: Log } = {},
 ) {
   return new RetentionRunner({
     offers: () => offers.map((archivable): RetentionOffer => ({ plugin: 'test', archivable })),
-    rules: () => yaml,
+    rules: () => (typeof yaml === 'function' ? yaml() : yaml),
     nowMs: options.now ?? (() => NOW),
     pacer: options.pacer ?? open,
     yieldToLoop: async () => {},
@@ -94,6 +94,37 @@ describe('the runner archives by the cutoff, never by now', () => {
     await runner([archivable], rules({ task: { archiveAfter: '72h', deleteAfter: '30d' } })).tick();
     expect(calls.remove).toEqual(['gone-soon']);
     expect(items).toEqual([]);
+  });
+
+  test.each(['off', '20d', '60d'])('deleteAfter changed to %s while a pass deletes: not one more goes', async changed => {
+    let deleteAfter = '30d';
+    const { archivable, calls } = plugin('ferret', [old('a', 5000, true), old('b', 4000, true), old('c', 3000, true)]);
+    const kind: Archivable = {
+      ...archivable,
+      remove: async id => {
+        deleteAfter = changed;
+        return await archivable.remove(id);
+      },
+    };
+    await runner([kind], () => rules({ ferret: { archiveAfter: '72h', deleteAfter } })).tick();
+    expect(calls.remove).toEqual(['a']);
+  });
+
+  test('switched off while the brake is asked: nothing goes; a purge by hand goes on whatever the setting', async () => {
+    let deleteAfter = '30d';
+    const { archivable, calls } = plugin('ferret', [old('a', 5000, true), old('b', 4000, true)]);
+    const kind: Archivable = {
+      ...archivable,
+      mayDeleteBySetting: async () => {
+        deleteAfter = 'off';
+        return true;
+      },
+    };
+    const run = runner([kind], () => rules({ ferret: { archiveAfter: '72h', deleteAfter } }));
+    await run.tick();
+    expect(calls.remove).toEqual([]);
+    await run.purge('ferret', 0);
+    expect(calls.remove).toEqual(['a', 'b']);
   });
 
   describe('a kind with a brake', () => {

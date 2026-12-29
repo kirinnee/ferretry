@@ -197,7 +197,7 @@ describe('the ferrets that are due to be deleted, on their notice', () => {
     [{}, 'The computer has just started.'],
     [{ deleteAfterMs: 86_400_000 }, 'Each one is deleted 1 day after it stopped, unless you keep it.'],
     [{ deleteAfterMs: 36 * 3_600_000 }, 'deleted 36 hours after'],
-    [{ deleteAfterMs: 30 * 86_400_000, begins: 'asks' }, 'nothing goes until 7 days after your yes.'],
+    [{ deleteAfterMs: 30 * 86_400_000, begins: 'asks' }, 'First you are asked on the agenda, and nothing goes until 7 days after your yes.'],
     [{ deleteAfterMs: 30 * 86_400_000, begins: '2027-01-04T18:00:00.000Z' }, 'Nothing goes before Jan 4, 2027.'],
   ])('when: %p', (setting, words) => {
     expect(whenWords({ ferrets: [], total: 0, kept: 0, ...setting } as DueFerretsView)).toContain(words);

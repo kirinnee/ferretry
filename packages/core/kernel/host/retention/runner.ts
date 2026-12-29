@@ -102,6 +102,8 @@ export class RetentionRunner {
             rule.deleteAfter as number,
             RETENTION_TICK_PAGES * RETENTION_PAGE,
             signal,
+            undefined,
+            () => retentionRule(this.deps.rules(), kind).deleteAfter === rule.deleteAfter,
           );
           if (report.deleted > 0) this.deps.deletedBySetting?.(report);
           if (report.more && report.skipped.length === 0 && report.deleted === 0) return;
@@ -230,13 +232,14 @@ export class RetentionRunner {
     return true;
   }
 
-  /** Removes up to `max` due items of one kind and counts what happened. */
+  /** Removes up to `max` due items of one kind and counts what happened. `stands` is asked before each one: a setting changed meanwhile ends it. */
   private async removePass(
     archivable: Archivable,
     ageMs: number,
     max: number,
     signal?: AbortSignal,
     deadlineMs?: number,
+    stands: () => boolean = () => true,
   ): Promise<PurgeReport> {
     const skipped: { id: string; why: string; sentence: string }[] = [];
     let deleted = 0;
@@ -261,7 +264,7 @@ export class RetentionRunner {
       for (const candidate of fresh.slice(0, RETENTION_PAGE)) {
         if (deleted + skipped.length + gone >= max || aborted(signal) || !this.paced())
           return { kind: archivable.kind, deleted, skipped, gone, more: true };
-        if (deadlineMs !== undefined && this.deps.nowMs() >= deadlineMs)
+        if (!stands() || (deadlineMs !== undefined && this.deps.nowMs() >= deadlineMs))
           return { kind: archivable.kind, deleted, skipped, gone, more: true };
         const outcome = await this.act(archivable, 'delete', candidate.id);
         if (outcome.done) deleted += 1;
