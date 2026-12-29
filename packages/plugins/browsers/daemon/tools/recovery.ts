@@ -100,6 +100,22 @@ export interface LoginRecoveryPorts {
   readonly browser: RecoveryBrowser;
   readonly act: ActRunner;
   readonly raise: (ferret: string, raise: InputRaise) => Promise<RecoveryRaised>;
+  /**
+   * THE WHOLE SIGN-IN AS ONE REQUEST (the third door into the Vault's run): for a saved account that is Ask first, on the ferret's own
+   * page, the Vault's one request in place of a card for this step alone. The recovery lends its turn (`live`) and releases it once.
+   * Nothing back: no run opened, and the card is raised as it always was.
+   */
+  readonly whole?: (ask: {
+    readonly ferret: string;
+    readonly page: string;
+    readonly signIn: string;
+    readonly identity: string;
+    readonly origin: string;
+    readonly live?: () => boolean;
+  }) => Promise<
+    | { readonly request: string; readonly sentence: string; readonly settled: Promise<'answered' | 'refused'> }
+    | undefined
+  >;
   readonly sleep: (ms: number) => Promise<void>;
   /**
    * Whether this ferret was STARTED in secure browser mode, as the daemon holds it (Ferrets' record, never the call's arguments).
@@ -564,6 +580,31 @@ export class LoginRecovery {
         const handed = await page.handOver(snapshot);
         const say = `Sign-in recovery reached another step at ${facts.host} that needs the owner. The request already open is this recovery's one request, so no second one was raised. The page was handed to the owner; wait for them.`;
         return handed === undefined ? { say } : { say, until: handed.handedBack };
+      }
+      // THE WHOLE SIGN-IN AS ONE REQUEST: only on the ferret's own page (never the machine's window), nothing carded or handed in this run,
+      // and the page at the address the ferret opened. Any refusal opens nothing, and the card below is raised as it always was.
+      if (
+        act.whole === true &&
+        ask.cleared === undefined &&
+        !run.carded &&
+        !run.handed &&
+        origin === ask.origin &&
+        this.ports.whole !== undefined
+      ) {
+        const whole = await this.ports
+          .whole({
+            ferret: ask.sessionId,
+            page: ask.page,
+            signIn: act.signIn,
+            identity: ask.identity,
+            origin: ask.origin,
+            ...(run.turn.live === undefined ? {} : { live: run.turn.live }),
+          })
+          .catch(() => undefined);
+        if (whole !== undefined) {
+          run.carded = true;
+          return { say: whole.sentence, until: whole.settled, request: whole.request };
+        }
       }
       const raised = await this.ports.raise(ask.sessionId, this.card(ask, facts, act));
       delete run.destination;
