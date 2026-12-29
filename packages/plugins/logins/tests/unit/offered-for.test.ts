@@ -25,7 +25,7 @@ test('it never invents an agent and never narrows a login that drives one agent'
 
 const WITH_OPENCODE = ['claude-code', 'codex', 'opencode', 'dsh'] as const;
 
-test('OpenCode is not offered for a maker whose preset has no opencode half: DeepSeek, MiniMax, Kimi, OpenRouter, Qwen, Mistral', () => {
+test('OpenCode is not offered for a login of these makers that holds no opencode half (one at another address than its maker’s own)', () => {
   for (const catalog of ['deepseek', 'minimax', 'kimi', 'openrouter', 'qwen', 'mistral-codex'])
     expect(offeredFor({ harnesses: WITH_OPENCODE, catalog, opencodeHalf: false })).toEqual([
       'claude-code',
@@ -52,7 +52,7 @@ test('Anthropic and OpenAI stay as they are: their own agent only, whatever the 
   expect(offeredFor({ harnesses: WITH_OPENCODE, catalog: 'openai', opencodeHalf: false })).toEqual(['codex']);
 });
 
-// Every maker of the table whose preset has no opencode part gives OpenCode no key it reads: OpenCode is not offered for it, beside another tool.
+// Every maker of the table whose preset has no opencode part (Together, DeepInfra, FriendliAI, Anthropic, OpenAI) gives OpenCode no key it reads: OpenCode is not offered for it, beside another tool.
 // (a maker that is only offered to its own agent is not offered OpenCode either, so the walk reads what is offered, not the set.)
 // The three cloud makers are judged by the cloud's own account and are offered every tool today: named here, not walked.
 const CLOUDS: ReadonlySet<string> = new Set(['azure-openai', 'microsoft-foundry-api-key', 'amazon-bedrock-api-key']);
@@ -69,5 +69,5 @@ test('a maker of the table with no opencode part is never offered OpenCode: the 
   expect(checked).toContain('friendli');
   expect(checked).toContain('deepinfra');
   expect(checked).toContain('together');
-  expect(checked.length).toBeGreaterThanOrEqual(9);
+  expect(checked.length).toBeGreaterThanOrEqual(5);
 });

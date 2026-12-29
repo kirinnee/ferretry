@@ -233,6 +233,100 @@ it('types nothing when the account changes in the page at the last moment of the
   expect(seen.requests).toEqual([]);
 });
 
+// The field is asked after the write whether it arrived. One page in a page: the outer one moves the focus, or the inner one does, in the
+// moment between the last look and the write; then pages that take the text and do something of their own with it.
+it('answers typed only for a field that got the text, in the page, in a frame of its site and in one of another', async () => {
+  const inner = '<input id="next" type="password"><input id="after"><p id="said"></p>';
+  const page = await browser.newPage();
+  try {
+    const run = async (where: string, prepare: string, moment: string, from: 'page' | 'frame') => {
+      const own = `http://127.0.0.1:${String(site.port)}`;
+      fixture = inner;
+      if (where === 'page') await page.goto(own);
+      else {
+        await page.goto(own);
+        await page.evaluate(
+          async src =>
+            await new Promise(done => {
+              document.body.innerHTML = '<input id="outer"><iframe></iframe>';
+              const frame = document.querySelector('iframe')!;
+              frame.onload = done;
+              frame.src = src;
+            }),
+          where === 'same site' ? `${own}/` : `http://localhost:${String(site.port)}/`,
+        );
+      }
+      const target = where === 'page' ? page.mainFrame() : page.frames()[1]!;
+      await target.evaluate(prepare);
+      const raced = <T extends object>(session: T): InputCdpSession => ({
+        send: async (method, params) => {
+          if (method === 'Input.insertText' && moment !== '')
+            await (from === 'page' ? page.mainFrame() : target).evaluate(moment);
+          return await (session as unknown as InputCdpSession).send(method, params);
+        },
+      });
+      const base = subjectOf(page, raced(await page.context().newCDPSession(page)));
+      const subject: InputSubject = {
+        ...base,
+        page: { ...base.page, locator: selector => inputLocatorOf(target.locator(selector)) },
+        cdp: { ...base.cdp, frame: async frame => raced(await page.context().newCDPSession(frame as never)) },
+      };
+      const seen = await observeInputFields(subject, [{ id: 'next', target: { kind: 'selector', selector: '#next' } }]);
+      if (!seen.ok) throw new Error('fixture field not observed');
+      const answer = await typeInputFields(subject, seen.facts, [{ field: 'next', text: 'fixture-value' }], false);
+      return [answer, (await target.locator('#next').inputValue()).length];
+    };
+    const outer = 'document.querySelector("#outer").focus()';
+    const after = 'document.querySelector("#after").focus()';
+    for (const where of ['page', 'same site', 'other site']) {
+      expect([where, 'plain', ...(await run(where, '', '', 'frame'))]).toEqual([where, 'plain', 'typed', 13]);
+      expect([where, 'next box', ...(await run(where, '', after, 'frame'))]).toEqual([
+        where,
+        'next box',
+        'uncertain',
+        0,
+      ]);
+      if (where !== 'page')
+        expect([where, 'outer box', ...(await run(where, '', outer, 'page'))]).toEqual([
+          where,
+          'outer box',
+          'uncertain',
+          0,
+        ]);
+    }
+    const next = 'document.querySelector("#next")';
+    // The page empties the box as it reads it, refuses the text and keeps it itself, stops the events on their way, or had the same text there.
+    expect(await run('page', `${next}.addEventListener("input", () => { ${next}.value = "" })`, '', 'page')).toEqual([
+      'typed',
+      0,
+    ]);
+    expect(
+      await run('page', `${next}.addEventListener("beforeinput", event => event.preventDefault())`, '', 'page'),
+    ).toEqual(['typed', 0]);
+    expect(
+      await run(
+        'page',
+        'for (const name of ["beforeinput", "input"]) addEventListener(name, event => event.stopImmediatePropagation(), true)',
+        '',
+        'page',
+      ),
+    ).toEqual(['typed', 13]);
+    expect(await run('page', `${next}.value = "fixture-value"`, '', 'page')).toEqual(['typed', 13]);
+    // It groups what it gets, cuts it at its longest, or spreads it over boxes and moves on.
+    const setTo = (value: string) => `${next}.addEventListener("input", () => { ${next}.value = ${value} })`;
+    expect(await run('page', setTo(`${next}.value.replace(/(.{4})/g, "$1 ")`), '', 'page')).toEqual(['typed', 16]);
+    expect(await run('page', `${next}.maxLength = 4`, '', 'page')).toEqual(['typed', 4]);
+    const spread = `${next}.addEventListener("input", () => { const all = ${next}.value; ${next}.value = all[0]; const more = document.querySelector("#after"); more.value = all.slice(1); more.focus(); })`;
+    expect(await run('page', spread, '', 'page')).toEqual(['typed', 1]);
+    // The page leaves with the last figure, as a page with a code does.
+    expect((await run('page', `${next}.addEventListener("input", () => location.reload())`, '', 'page'))[0]).toBe(
+      'typed',
+    );
+  } finally {
+    await page.close();
+  }
+}, 30_000);
+
 it('sends nothing when the account changes in the page at the last moment of the submit', async () => {
   const seen = await race('submit');
   expect(seen.raced).toBe(true);

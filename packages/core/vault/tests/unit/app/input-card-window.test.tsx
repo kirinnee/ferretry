@@ -170,6 +170,59 @@ describe('a card that takes a value, in the window', () => {
     expect(card.sent()).toBe(1);
   });
 
+  it('a login at another address: what is pasted there does not go at once, though Send stood greyed all the time', async () => {
+    const card = await opened(login());
+    await still();
+    const moved = login();
+    const steps = [{ origin: 'https://other.example', kind: 'login', state: 'now' }];
+    await card.again({ ...moved, signIn: { ...moved.signIn, steps } } as unknown as InputRequest);
+    await typeInto(card.box(0), 'rose');
+    await typeInto(card.box(1), 'fern');
+    await press(card.box(1), 'Enter');
+    await settle();
+    expect(card.sent()).toBe(0);
+    await still();
+    await press(card.box(1), 'Enter');
+    await settle();
+    expect(card.sent()).toBe(1);
+  });
+
+  it('a value that is pasted and sent at once goes, once the card stood there', async () => {
+    const card = await opened(terminalRequest());
+    await still();
+    await typeInto(card.box(), 'roses');
+    await press(card.box(), 'Enter');
+    await settle();
+    expect(card.sent()).toBe(1);
+  });
+
+  const seenAt = (origin: string): InputRequest => {
+    const request = pageRequest();
+    return { ...request, observed: { ...request.observed, origin } } as InputRequest;
+  };
+  it.each([
+    ['a new warning', () => pageRequest({ risks: [{ level: 'amber', reason: 'Something lies over the field.' }] })],
+    ['another site', () => seenAt('https://other.example')],
+  ])(
+    '%s while Send waits for the typing begins its half second anew: it is read before a value goes',
+    async (_name, next) => {
+      const card = await opened(pageRequest());
+      await still();
+      await card.again(next());
+      await typeInto(card.box(), 'roses');
+      await press(card.box(), 'Enter');
+      await settle();
+      expect(card.sent()).toBe(0);
+      expect(card.box().value).toBe('roses');
+      // Its end is read anew first, and then its Send stands still.
+      await still();
+      await still();
+      await press(card.box(), 'Enter');
+      await settle();
+      expect(card.sent()).toBe(1);
+    },
+  );
+
   it('a login: Enter in the first of two boxes does nothing, in the last it is Send', async () => {
     const card = await opened(login());
     await typeInto(card.box(0), 'rose');
