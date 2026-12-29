@@ -40,6 +40,7 @@ import type { AccountBook } from './accounts.ts';
 import type { GhLaunch } from './gh-locator.ts';
 import { GH_REFUSED_SIGN_IN, ghHelpArgs, splitGhFormat } from './gh-format.ts';
 import { MarkedAgain } from './marked-again.ts';
+import type { TokenRenewal } from './token-renewal.ts';
 import { fitLeftOnProvider } from './left-on-provider.ts';
 
 const MAX_BODY_BYTES = GITHUB_DOOR_BODY_MAX_CHARS;
@@ -86,7 +87,10 @@ export class GitAccountsService {
     private readonly passes: AskPasses = new AskPasses(),
     /** The kernel clock's `after`: with it a marked account is asked again over time; without it (a unit's service) only at once. */
     after?: (ms: number, fn: () => void) => () => void,
+    /** Renews a key that ends (an OAuth app's 8-hour keys); without it (a unit's service) the key stored is the key used. */
+    private readonly renewal?: TokenRenewal,
   ) {
+    this.renewal?.watch(id => this.#newEpoch(id));
     this.#again = new MarkedAgain({
       after: after ?? (() => () => undefined),
       look: id => this.lookAgain(id),
@@ -184,26 +188,42 @@ export class GitAccountsService {
     if (this.#refused.has(id)) this.#look(id, this.#epochOf(id));
   }
 
+  #markRefused(id: GitAccountId): void {
+    this.#refused.add(id);
+    this.#told(id, true);
+  }
+
   /** Resolves once every second look now out has ended (what a caller needs before it reads what was heard). */
   async settled(): Promise<void> {
     await Promise.all([...this.#confirming.values()]);
   }
 
   /** The second look at a 401: `GET /user` with the token as it is now. Only a second 401 signs the account out; a good answer closes it; anything else says nothing. */
-  async #confirmRefusal(id: GitAccountId, epoch: number): Promise<void> {
+  async #confirmRefusal(id: GitAccountId, epochSeen: number): Promise<void> {
+    let epoch = epochSeen;
     try {
-      const token = await this.book.token(id);
+      let token = await this.book.token(id);
       if (token === undefined || epoch !== this.#epochOf(id)) return;
+      const renewed =
+        this.renewal === undefined ? ({ kind: 'none' } as const) : await this.renewal.renew(id, providerOfId(id));
+      // No answer says nothing (nobody knows whether the pair was used). Only a refused renewal ends the sign-in, at once: the key cannot come back.
+      if (renewed.kind === 'unreachable') return;
+      if (renewed.kind === 'refused') {
+        if (epoch === this.#epochOf(id)) this.#markRefused(id);
+        return;
+      }
+      if (renewed.kind === 'renewed') {
+        token = renewed.access;
+        epoch = this.#epochOf(id);
+      }
       const again = await this.http.request({
         method: 'GET',
         url: forgeFor(providerOfId(id)).userUrl,
         bearer: token,
       });
       if (epoch !== this.#epochOf(id)) return;
-      if (again.status === 401) {
-        this.#refused.add(id);
-        this.#told(id, true);
-      } else if (again.status < 400) {
+      if (again.status === 401) this.#markRefused(id);
+      else if (again.status < 400) {
         this.#refused.delete(id);
         this.#told(id, false);
       }
@@ -392,8 +412,16 @@ export class GitAccountsService {
   async run(id: GitAccountId, spec: GitRunSpec): Promise<GitRunResult> {
     const epoch = this.#epochOf(id);
     const result = await this.#run(id, spec);
+    if (result.exitCode === 0 || !GH_REFUSED_SIGN_IN.test(result.stderr)) return result;
+    // The key was renewed while this command ran: GitHub ended the old one under it. That is nobody's sign-out, and the command may have done part of its work.
+    if (epoch !== this.#epochOf(id))
+      return {
+        ...result,
+        stderr:
+          'The sign-in was renewed while this command ran, so GitHub stopped it. It may have done part of its work: check, then run it again if needed.\n',
+      };
     // `gh` met a 401 for this account's token: it counts as any 401 does (a second look before the mark).
-    if (result.exitCode !== 0 && GH_REFUSED_SIGN_IN.test(result.stderr)) this.#noteStatus(id, 401, epoch);
+    this.#noteStatus(id, 401, epoch);
     return result;
   }
 
@@ -584,7 +612,7 @@ export class GitAccountsService {
     const forge = forgeFor(account.provider);
     const registered = [{ key: account.keys.signing, base: forge.keyPaths.gpg }];
     // Stop local signing before remote I/O. The lock keeps the snapshot and the capability consistent with creates.
-    const token = await this.book.token(id);
+    const token = await this.#fresh(id);
     for (const { key, base } of registered) {
       if (key === undefined) continue;
       if (key.hostKeyId === undefined) {
@@ -626,9 +654,14 @@ export class GitAccountsService {
     return account;
   }
 
+  /** The key to use now: renewed first when it ends soon (one renewal at a time for each account, written before it is given out). */
+  async #fresh(id: GitAccountId): Promise<string | undefined> {
+    return this.renewal === undefined ? await this.book.token(id) : await this.renewal.fresh(id, providerOfId(id));
+  }
+
   async #tokenOf(id: GitAccountId): Promise<string> {
     await this.#accountOf(id);
-    const token = await this.book.token(id);
+    const token = await this.#fresh(id);
     if (token === undefined)
       throw new ApiError(
         409,

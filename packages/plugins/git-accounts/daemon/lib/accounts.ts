@@ -16,6 +16,7 @@ import {
   type GitProvider,
 } from '../../contract/index.ts';
 import { AccountLocks } from './account-locks.ts';
+import { type Credential, openCredential, sealCredential } from './credential.ts';
 
 export interface AccountFacts {
   readonly id: GitAccountId;
@@ -53,11 +54,15 @@ export class AccountBook {
    * `keepExisting`: an account already filed is refused (409 `already_connected`), decided INSIDE the lock so two connects
    * of one user cannot both pass the check.
    */
-  upsert(facts: AccountFacts, token: string, options: { readonly keepExisting?: boolean } = {}): Promise<GitAccount> {
+  upsert(
+    facts: AccountFacts,
+    token: string | Credential,
+    options: { readonly keepExisting?: boolean } = {},
+  ): Promise<GitAccount> {
     return this.locks.run(facts.id, () => this.#upsertLocked(facts, token, options.keepExisting === true));
   }
 
-  async #upsertLocked(facts: AccountFacts, token: string, keepExisting: boolean): Promise<GitAccount> {
+  async #upsertLocked(facts: AccountFacts, token: string | Credential, keepExisting: boolean): Promise<GitAccount> {
     const account = await this.find(facts.id);
     if (keepExisting && account !== undefined)
       throw new ApiError(
@@ -73,7 +78,7 @@ export class AccountBook {
       );
     const name = facts.id as SealedName;
     const before = await this.tokens.get(name);
-    await this.tokens.put(name, token);
+    await this.tokens.put(name, sealCredential(typeof token === 'string' ? { access: token } : token));
     try {
       return await this.#record(facts);
     } catch (error) {
@@ -152,7 +157,24 @@ export class AccountBook {
 
   /** The token, for the one caller that puts it on a request to the provider's API. Never returned from a route. */
   async token(id: GitAccountId): Promise<string | undefined> {
-    return await this.tokens.get(id as SealedName);
+    return (await this.credential(id))?.access;
+  }
+
+  /** The sealed credential whole (the access key and, when there is one, the renewal key and the instants both end). Never returned from a route. */
+  async credential(id: GitAccountId): Promise<Credential | undefined> {
+    const sealed = await this.tokens.get(id as SealedName);
+    return sealed === undefined ? undefined : openCredential(sealed);
+  }
+
+  /**
+   * Replaces the credential of an account that is still on the renewal key `from`, in ONE write of both halves. A person who signed in
+   * again meanwhile (or an account removed) holds another pair: that one stands and `superseded` is answered.
+   */
+  async swap(id: GitAccountId, from: string, next: Credential): Promise<'swapped' | 'superseded'> {
+    const current = await this.credential(id);
+    if (current?.refresh !== from) return 'superseded';
+    await this.tokens.put(id as SealedName, sealCredential(next));
+    return 'swapped';
   }
 
   /** Forgets the sealed token first, then the record: a record with no token is harmless, a token with no record is not. */

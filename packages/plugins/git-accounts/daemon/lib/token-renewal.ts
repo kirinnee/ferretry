@@ -1,0 +1,123 @@
+/**
+ * Renewing a key that ends ("Expiring access tokens": an OAuth app's key lives 8 hours and comes with a refresh key). One place hands the key
+ * out (`fresh`) and one place renews (`renew`):
+ * - ONE renewal at a time for each account: twenty callers at once share it, because the refresh key counts ONCE;
+ * - the new pair is written in ONE sealed write BEFORE anybody gets the new key; a write that fails is a refused renewal (the old pair is dead at
+ *   GitHub the moment it answered), said as "sign in again";
+ * - only `bad_refresh_token` is the end of the sign-in: no answer, an outage or anything else says nothing, and the old pair is tried again later;
+ * - a classic key (no refresh key) is left as it is. No client secret is used: the device flow has none, and none is needed to renew.
+ */
+import { z } from 'zod';
+import type { GitAccountId, GitProvider } from '../../contract/index.ts';
+import { forgeFor } from '../forges/index.ts';
+import type { AccountBook } from './accounts.ts';
+import type { Credential } from './credential.ts';
+import type { GithubHttp, GithubResponse } from './github-http.ts';
+
+const TEN_MINUTES_MS = 10 * 60_000;
+
+const RefreshAnswer = z.object({
+  access_token: z.string().min(1).max(1024).optional(),
+  refresh_token: z.string().min(1).max(1024).optional(),
+  expires_in: z.number().int().positive().optional(),
+  refresh_token_expires_in: z.number().int().positive().optional(),
+  error: z.string().max(100).optional(),
+});
+
+/** What a renewal came to: `none` there was no refresh key to use; `refused` the sign-in is over (sign in again); `unreachable` nothing is known. */
+export type Renewed =
+  | { readonly kind: 'renewed'; readonly access: string }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'refused' }
+  | { readonly kind: 'unreachable' };
+
+export interface TokenRenewalDeps {
+  readonly http: GithubHttp;
+  readonly book: Pick<AccountBook, 'credential' | 'swap'>;
+  /** The OAuth app's client id for a provider, from this machine's settings. */
+  readonly clientId: (provider: GitProvider) => string;
+  readonly nowMs: () => number;
+}
+
+/** The time before the end at which a key is renewed: the smaller of ten minutes and a tenth of the key's life (a 120 s key at 108 s). */
+export const renewBefore = (lifeMs: number | undefined): number =>
+  lifeMs === undefined ? TEN_MINUTES_MS : Math.min(TEN_MINUTES_MS, Math.floor(lifeMs / 10));
+
+export class TokenRenewal {
+  readonly #flights = new Map<GitAccountId, Promise<Renewed>>();
+  #renewed: (id: GitAccountId) => void = () => undefined;
+
+  constructor(private readonly deps: TokenRenewalDeps) {}
+
+  /** Told after each renewal that was written: the token this account is on has moved. */
+  watch(renewed: (id: GitAccountId) => void): void {
+    this.#renewed = renewed;
+  }
+
+  /** The key to use now: renewed first when it ends soon; the key as it is when it does not, has no renewal key, or could not be renewed. */
+  async fresh(id: GitAccountId, provider: GitProvider): Promise<string | undefined> {
+    const credential = await this.deps.book.credential(id);
+    if (credential === undefined) return undefined;
+    if (credential.refresh === undefined || credential.accessEndsAt === undefined) return credential.access;
+    if (credential.accessEndsAt - renewBefore(credential.lifeMs) > this.deps.nowMs()) return credential.access;
+    const renewed = await this.renew(id, provider);
+    return renewed.kind === 'renewed' ? renewed.access : credential.access;
+  }
+
+  /** One renewal at a time for the account: a caller that comes while one is out waits for that one. */
+  renew(id: GitAccountId, provider: GitProvider): Promise<Renewed> {
+    const running = this.#flights.get(id);
+    if (running !== undefined) return running;
+    const flight = this.#renew(id, provider).finally(() => this.#flights.delete(id));
+    this.#flights.set(id, flight);
+    return flight;
+  }
+
+  async #renew(id: GitAccountId, provider: GitProvider): Promise<Renewed> {
+    const before = await this.deps.book.credential(id).catch(() => undefined);
+    if (before?.refresh === undefined) return { kind: 'none' };
+    let response: GithubResponse;
+    try {
+      response = await this.deps.http.request({
+        method: 'POST',
+        url: forgeFor(provider).accessTokenUrl,
+        form: {
+          client_id: this.deps.clientId(provider),
+          grant_type: 'refresh_token',
+          refresh_token: before.refresh,
+        },
+      });
+    } catch {
+      return { kind: 'unreachable' };
+    }
+    const parsed = RefreshAnswer.safeParse(response.body);
+    if (response.status >= 500 || !parsed.success) return { kind: 'unreachable' };
+    const answer = parsed.data;
+    if (answer.access_token === undefined)
+      return answer.error === 'bad_refresh_token' ? { kind: 'refused' } : { kind: 'unreachable' };
+    const now = this.deps.nowMs();
+    const next: Credential = {
+      access: answer.access_token,
+      ...(answer.refresh_token === undefined ? {} : { refresh: answer.refresh_token }),
+      ...(answer.expires_in === undefined
+        ? {}
+        : { accessEndsAt: now + answer.expires_in * 1000, lifeMs: answer.expires_in * 1000 }),
+      ...(answer.refresh_token_expires_in === undefined
+        ? {}
+        : { refreshEndsAt: now + answer.refresh_token_expires_in * 1000 }),
+    };
+    try {
+      // ONE write of both halves, before anybody is given the new key. GitHub ended the old pair when it answered: a write that fails
+      // leaves nothing good, so it is the end of the sign-in (the person signs in again), never a silent return to the old key.
+      const written = await this.deps.book.swap(id, before.refresh, next);
+      if (written === 'superseded') {
+        const current = await this.deps.book.credential(id);
+        return current === undefined ? { kind: 'refused' } : { kind: 'renewed', access: current.access };
+      }
+    } catch {
+      return { kind: 'refused' };
+    }
+    this.#renewed(id);
+    return { kind: 'renewed', access: next.access };
+  }
+}
