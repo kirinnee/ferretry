@@ -591,9 +591,28 @@ describe('the row of answers', () => {
     expect(page.find('footer [data-no]')).toBe(no);
   });
 
-  it('draws the yes at once when the end is in sight from the start, and counts a press when both half seconds are over: not one after the other', async () => {
+  /** The window's card; `next` puts another version in its place. */
+  const inWindow = async () => {
+    let next = (_card: RequestCard): void => undefined;
+    const Shown = ({ at }: { readonly at: HTMLElement | null }) => {
+      const [card, setCard] = useState<RequestCard>(twoAnswers());
+      next = setCard;
+      const nothing = () => undefined;
+      return <RequestBody buttonsAt={at} card={card} live onDone={nothing} onRefresh={nothing} surface="window" />;
+    };
+    const page = await here({}, () => <Dock>{place => <Shown at={place} />}</Dock>);
+    return { ...page, next: (card: RequestCard) => next(card) };
+  };
+
+  it('draws no yes early on a page that may still build under its card: it would stand for a blink and go again', async () => {
     list([twoAnswers()]);
     const page = await docked();
+    await interact(() => sees(1));
+    expect([page.find('[data-yes]'), page.find('footer [data-request-look]') !== null]).toEqual([null, true]);
+  });
+
+  it('draws the yes of the window at once when the end is in sight from the start, and counts a press when both half seconds are over: not one after the other', async () => {
+    const page = await inWindow();
     await interact(() => sees(1));
     expect([page.find('footer [data-yes]') !== null, page.find('[data-request-look]')]).toEqual([true, null]);
     await page.press('footer [data-yes]');
@@ -605,8 +624,7 @@ describe('the row of answers', () => {
   });
 
   it('takes the yes back when the end leaves the sight before, and then draws it only once the end was seen: nothing swings', async () => {
-    list([twoAnswers()]);
-    const page = await docked();
+    const page = await inWindow();
     const stands = (): string => (page.find('footer [data-yes]') === null ? 'the way' : 'the yes');
     const seen: string[] = [];
     for (const share of [1, 0, 1, 0, 1]) {
@@ -616,13 +634,11 @@ describe('the row of answers', () => {
     expect(seen).toEqual(['the yes', 'the way', 'the way', 'the way', 'the way']);
     await wait(90);
     expect(stands()).toBe('the yes');
-    // Another version begins anew.
-    await interact(() => list([{ ...twoAnswers(), version: '2' }]));
+    // Another version begins anew, and may be longer: nothing is drawn early for it.
+    await interact(() => page.next({ ...twoAnswers(), version: '2' }));
     expect(stands()).toBe('the way');
-    await interact(() => sees(1));
-    expect(stands()).toBe('the yes');
-    await page.press('footer [data-yes]');
-    expect(answered).toEqual([]);
+    await wait(90);
+    expect([stands(), answered]).toEqual(['the yes', []]);
   });
 
   it('takes a No before the end was seen', async () => {

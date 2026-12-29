@@ -352,8 +352,9 @@ function useInFront(box: RefObject<HTMLElement | null>, wanted: boolean, inWindo
  * not enough: while a page still builds, the card can stand in sight until the words above it come and push it down. Never how MUCH of the card: a long one
  * on a low screen would never be enough.
  *
- * `counting`: the end stands in front since the card came, and its moment is not over. The answers may be DRAWN then, and still count for nothing: so their own
- * half second (`use-stood-still.ts`) runs beside this one and not after it. Once for each version: answers may need more room than the way to the
+ * `counting`, in the window only: the end stands in front since the card came, and its moment is not over. The answers may be DRAWN then, and still count for
+ * nothing: so their own half second (`use-stood-still.ts`) runs beside this one and not after it. The window comes whole; a page still builds under its card,
+ * and there the yes would stand for a blink and go again; so would it where another version takes the place of the first. Once: answers may need more room than the way to the
  * request, and that can push the end out of sight. Then the way stands there until the end was seen, and nothing swings to and fro.
  */
 function useEndSeen(card: RefObject<HTMLElement | null>, wanted: boolean, version: string, inWindow: boolean) {
@@ -365,6 +366,7 @@ function useEndSeen(card: RefObject<HTMLElement | null>, wanted: boolean, versio
   const reads = readers > 0;
   const [countingFor, setCountingFor] = useState<string | undefined>();
   const lostFor = useRef<string | undefined>(undefined);
+  const cameWith = useRef(version);
   useEffect(() => {
     // What was read in may have pushed the end down, and that is told a moment later: nothing is drawn early for it.
     if (reads) lostFor.current = version;
@@ -376,12 +378,13 @@ function useEndSeen(card: RefObject<HTMLElement | null>, wanted: boolean, versio
       else setSeenFor(version);
     };
     let timer = setTimeout(count, STOOD_STILL.ms);
-    if (lostFor.current !== version && !isLoading()) setCountingFor(version);
+    const isFresh = inWindow && cameWith.current === version && lostFor.current !== version;
+    if (isFresh && !isLoading()) setCountingFor(version);
     return () => {
       clearTimeout(timer);
       setCountingFor(undefined);
     };
-  }, [card, inFront, reads, version]);
+  }, [card, inFront, reads, version, inWindow]);
   useEffect(() => {
     if (!inFront) return undefined;
     return () => {
