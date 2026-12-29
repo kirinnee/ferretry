@@ -13,85 +13,91 @@ const F = '`'.repeat(3);
 const TABLE = `## The week in numbers\n\n| Day | Builds | Passed | Failed | Median seconds | Slowest file | Machine | Notes |\n|---|--:|--:|--:|--:|---|---|---|\n| Monday | 41 | 39 | 2 | 212 | conversation-parts.test.ts | test-2 | two timeouts under load |\n| Tuesday | 38 | 38 | 0 | 198 | chat-history.visual.test.ts | test-3 | clean |\n\nThe table scrolls sideways on a phone.`;
 const TERMINAL = `## Terminal\n\nA made-up session.\n\n${F}terminal\n$ scaffold create acme/hello ./hello-app\n? Project name? hello-app\n? License? MIT\n$ cd hello-app\n$ scaffold build\n✔ Built hello-app\n${F}`;
 const CODE = `## Code\n\n${F}ts\nexport const expired = (savedAt: number, now: number): boolean =>\n  now - savedAt > EIGHT_HOURS_IN_MILLISECONDS;\n${F}`;
-const ALL = `${TABLE}\n\n${TERMINAL}\n\n${CODE}`;
+const EDITOR =
+  "## Editor\n\nA small IDE: the file tree on the left and one file pane. Files come from a repo at the page's pin, or are made up right here with `@file`. Each `@step` is an edit: `+` adds a line, `-` removes one, a space keeps one; `@@ <file>` picks the file.\n\n```editor\n@file src/index.ts (open)\nimport { greet } from './greet';\n\nconsole.log(greet('hello-app'));\n@file src/greet.ts\nexport function greet(name: string) {\n  return 'Hi ' + name;\n}\n@step Greet with an exclamation mark\n@@ src/greet.ts\n export function greet(name: string) {\n-  return 'Hi ' + name;\n+  return 'Hi ' + name + '!';\n }\n@step Pass the license too\n@@ src/index.ts\n-console.log(greet('hello-app'));\n+console.log(greet('hello-app'), 'MIT');\n```\n";
+const TIER =
+  '## Tier list\n\nA tier list ranks items in rows, best first. Write one line per tier: its name, a colon, then its items with commas between them. A short note goes in brackets after an item; the page shows it when a reader taps or hovers the item. An LLM reads the same lines.\n\n```tierlist title="Databases for a small team"\nS: Postgres (does almost everything), SQLite (no server to run)\nA: MySQL, "Redis, as a cache" (fast, but memory is dear)\nB: MongoDB, DynamoDB\nC: Cassandra (great at scale, hard to run small)\nD: A spreadsheet\n```\n';
+const ALL = `${TABLE}\n\n${TERMINAL}\n\n${CODE}\n\n${EDITOR}\n\n${TIER}`;
 const say = (value: unknown): void => console.log(`PROBE ${process.env.WHO} ${JSON.stringify(value)}`);
 
 const read = (page: Page): Promise<unknown> =>
   page.evaluate(() => {
-    const fam = (el: Element | null): unknown => {
+    const short = (el: Element | null): unknown => {
       if (el === null) return null;
       const s = getComputedStyle(el);
       const r = el.getBoundingClientRect();
       return {
         h: Math.round(r.height * 10) / 10,
         w: Math.round(r.width),
-        tag: el.tagName.toLowerCase(),
-        cls: String(el.getAttribute('class')).slice(0, 40),
-        family: s.fontFamily.slice(0, 90),
-        weight: s.fontWeight,
-        size: s.fontSize,
+        fam: s.fontFamily.slice(0, 12),
+        wt: s.fontWeight,
+        fs: s.fontSize,
       };
     };
-    const doc = document.querySelector('.dh-doc');
     const button = (label: RegExp): Element | null =>
       [...document.querySelectorAll('.dh-doc button')].find(b => label.test((b.textContent ?? '').trim())) ?? null;
+    const ctx = document.createElement('canvas').getContext('2d') as CanvasRenderingContext2D;
+    const rgb = (value: string, over?: string): [number, number, number] => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = over ?? '#fff';
+      ctx.fillRect(0, 0, 1, 1);
+      ctx.fillStyle = value;
+      ctx.fillRect(0, 0, 1, 1);
+      const d = ctx.getImageData(0, 0, 1, 1).data;
+      return [d[0] ?? 0, d[1] ?? 0, d[2] ?? 0];
+    };
+    const lum = (c: [number, number, number]): number => {
+      const f = (v: number): number => {
+        const x = v / 255;
+        return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+    };
+    const ratio = (a: [number, number, number], b: [number, number, number]): number => {
+      const x = lum(a);
+      const y = lum(b);
+      return Math.round(((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)) * 100) / 100;
+    };
+    const surface = getComputedStyle(document.body).backgroundColor;
+    const tiers = [...document.querySelectorAll('.dh-doc .tl-label')].map(el => {
+      const s = getComputedStyle(el);
+      const bg = rgb(s.backgroundColor, surface);
+      const fg = rgb(s.color, s.backgroundColor);
+      return {
+        t: (el.textContent ?? '').trim().slice(0, 2),
+        bg: bg.join(','),
+        fg: fg.join(','),
+        contrast: ratio(fg, bg),
+      };
+    });
+    const tr = document.querySelector('.dh-doc tbody tr');
     return {
-      doc: fam(doc),
-      cell: fam(document.querySelector('.dh-doc td')),
-      header: fam(document.querySelector('.dh-doc th')),
-      back: fam(button(/Back/)),
-      play: fam(button(/Play/)),
-      next: fam(button(/Next/)),
-      copy: fam(document.querySelector('.fy-code-copy')),
-      rows: (() => {
-        const table = document.querySelector('.dh-doc table');
-        if (table === null) return null;
-        const wrap = table.parentElement;
-        const tr = table.querySelector('tbody tr');
-        const ts = getComputedStyle(table);
-        return {
-          table: {
-            w: Math.round(table.getBoundingClientRect().width),
-            display: ts.display,
-            layout: ts.tableLayout,
-            minWidth: ts.minWidth,
-            widthCss: ts.width,
-          },
-          wrap:
-            wrap === null
-              ? null
-              : {
-                  cls: String(wrap.getAttribute('class')).slice(0, 40),
-                  w: Math.round(wrap.getBoundingClientRect().width),
-                  overflowX: getComputedStyle(wrap).overflowX,
-                },
-          cells:
-            tr === null
-              ? []
-              : [...tr.children].map(td => {
-                  const r = td.getBoundingClientRect();
-                  const c = getComputedStyle(td);
-                  return {
-                    text: (td.textContent ?? '').slice(0, 16),
-                    w: Math.round(r.width),
-                    h: Math.round(r.height),
-                    lh: c.lineHeight,
-                    pad: c.paddingTop + '/' + c.paddingBottom,
-                    ws: c.whiteSpace,
-                    wb: c.wordBreak,
-                  };
-                }),
-        };
-      })(),
-      sliders: document.querySelectorAll('.dh-doc input[type=range]').length,
-      vars:
-        doc === null
+      cell: short(document.querySelector('.dh-doc td')),
+      head: short(document.querySelector('.dh-doc th')),
+      back: short(button(/Back/)),
+      play: short(button(/Play/)),
+      next: short(button(/Next/)),
+      speed: short(button(/^1.$/)),
+      copy: short(document.querySelector('.fy-code-copy')),
+      pills: [...document.querySelectorAll('.dh-doc .dh-pill > button, .dh-doc .seg button')].map(b => short(b)),
+      sliders: [...document.querySelectorAll('.dh-doc input[type=range]')].map(i => short(i)),
+      tiers,
+      cells:
+        tr === null
+          ? []
+          : [...tr.children].map(
+              td =>
+                `${(td.textContent ?? '').slice(0, 10)}:${Math.round(td.getBoundingClientRect().width)}x${Math.round(td.getBoundingClientRect().height)}`,
+            ),
+      table: (() => {
+        const t = document.querySelector('.dh-doc table');
+        return t === null
           ? null
           : {
-              data: getComputedStyle(doc).getPropertyValue('--font-data').slice(0, 80),
-              sans: getComputedStyle(doc).getPropertyValue('--font-sans').slice(0, 80),
-              prose: getComputedStyle(doc).getPropertyValue('--font-prose').slice(0, 80),
-            },
+              w: Math.round(t.getBoundingClientRect().width),
+              box: Math.round((t.parentElement as Element).getBoundingClientRect().width),
+            };
+      })(),
     };
   });
 
@@ -202,7 +208,15 @@ test('the font of a table and the controls, in the real app', async () => {
           .waitFor({ timeout: 90_000 })
           .catch(() => undefined);
         await page.waitForTimeout(2500);
-        say({ place, wide, found: await page.locator('.dh-doc').count(), read: await read(page) });
+        say({ place, wide, mode: 'light', found: await page.locator('.dh-doc').count(), read: await read(page) });
+        if (place === 'chat') {
+          await page.emulateMedia({ colorScheme: 'dark' });
+          await page.waitForTimeout(800);
+          const dark = (await read(page)) as { tiers: unknown };
+          say({ place, wide, mode: 'dark', tiers: dark.tiers });
+          await page.emulateMedia({ colorScheme: 'light' });
+          await page.waitForTimeout(500);
+        }
         await page.screenshot({ path: join(shots, `${process.env.WHO}--${place}-${wide}.png`), fullPage: false });
         if (wide === 390) say({ place, wide, presses: await presses(page) });
       }
