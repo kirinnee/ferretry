@@ -123,12 +123,19 @@ const rig = (state: { value: string } = { value: 'running' }) => {
   const player = createReplyPlayer(context, async () => decoder);
   const mic: MicSource = { start: async () => undefined, setMuted: () => undefined, stop: () => undefined };
   const sent: string[] = [];
+  let gone = false;
   let listeners!: PluginSocketListeners;
   const handle = openVoiceStream(
     {
       socket: (_route: string, _params: unknown, given: PluginSocketListeners) => {
         listeners = given;
-        return { send: frame => void (typeof frame === 'string' && sent.push(frame)), close: () => undefined };
+        return {
+          send: frame => {
+            if (gone) throw new Error('the socket is gone');
+            if (typeof frame === 'string') sent.push(frame);
+          },
+          close: () => undefined,
+        };
       },
     },
     { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test', reply: 'machine' },
@@ -142,6 +149,9 @@ const rig = (state: { value: string } = { value: 'running' }) => {
     player,
     handle,
     sent,
+    breakSend: () => {
+      gone = true;
+    },
     played: () => {
       const frames = sent.filter(text => text.startsWith('{"t":"played"')).map(text => decodeLineFrame(text));
       return frames.at(-1);
@@ -163,6 +173,15 @@ const rig = (state: { value: string } = { value: 'running' }) => {
 };
 
 describe('the page tells the machine what the person heard', () => {
+  test('a socket that is already gone says nothing and Stop still ends the call', async () => {
+    const r = rig();
+    r.handle.speak('A line.');
+    await r.arrive(0, 5, true);
+    r.breakSend();
+    expect(() => r.handle.stop()).not.toThrow();
+    expect(r.played()).toBeUndefined();
+  });
+
   test('sound sent early and played whole is no hole, and the page says 0 holes at the end of the call', async () => {
     const r = rig();
     r.handle.speak('A line.');
