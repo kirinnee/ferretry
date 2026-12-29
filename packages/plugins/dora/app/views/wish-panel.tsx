@@ -12,6 +12,7 @@ import { DoraEndpoints, type Wish, type WishFerret, type WishPart } from '../../
 import {
   backLine,
   closedLine,
+  costText,
   lengthText,
   moneyText,
   PART_LOOKS,
@@ -73,7 +74,7 @@ function Parts({ wish }: { readonly wish: Wish }): ReactNode {
             <Swatch part={part} />
             <span>
               {PART_LOOKS[part].word}
-              {spend === null ? null : <small>{moneyText(spend)}</small>}
+              {spend === null ? null : <small>{costText(spend)}</small>}
             </span>
             <span className="fy-wish__n">
               {lengthText(ms)}
@@ -133,7 +134,7 @@ function FerretRow({ ferret }: { readonly ferret: WishFerret }): ReactNode {
           {known}
         </small>
       </span>
-      <span className="fy-wish__n">{ferret.spend === null ? 'not known' : moneyText(ferret.spend)}</span>
+      <span className="fy-wish__n">{costText(ferret.spend)}</span>
     </li>
   );
 }
