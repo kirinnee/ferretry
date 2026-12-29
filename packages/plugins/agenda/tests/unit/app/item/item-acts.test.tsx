@@ -14,6 +14,7 @@ import {
 } from '@ferretry/app/testing';
 import { forgetStoodPress, publishRequestFeed, RequestButtons, type RequestCard, STOOD_STILL } from '@ferretry/app';
 import { useEffect } from 'react';
+import { NEW_WORDS } from '../../../../app/hooks/use-words-stood.ts';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { isAgendaItemWorkSlotProps, type SpecSeen } from '../../../../contract/slots.ts';
 import { click, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
@@ -537,6 +538,7 @@ describe('a Request on an item', () => {
   });
   afterEach(() => {
     STOOD_STILL.ms = 500;
+    NEW_WORDS.ms = 5_000;
     publishRequestFeed(daemon, undefined);
   });
   const card = (ask: string): RequestCard => ({
@@ -665,6 +667,39 @@ describe('a Request on an item', () => {
     const later = over('A13', 'late');
     await two.stands([over('A12'), { ...later, ended: { ...later.ended, at: '2026-12-10T01:00:00.000Z' } }]);
     expect([answered, two.pressed]).toEqual([['A12', 'A12', 'A12'], []]);
+  });
+
+  it('the words changed right before his press, also while the finger was down: the answer goes, the item stays for him; once they stood a while, one press is for both', async () => {
+    const page = await show([waits('A12')]);
+    await page.stands([waits('A12')], { etag: 'A9.v2' });
+    await click(page.root, '[data-dock-request] [data-allow]');
+    expect(answered).toEqual(['A12']);
+    await page.stands([over('A12')], { etag: 'A9.v2' });
+    expect(page.pressed).toEqual([]);
+    expect(page.find('[data-answer]')?.textContent).toContain('Got it');
+    await leave();
+    NEW_WORDS.ms = 30;
+    const read = await show([waits('A12')]);
+    await read.stands([waits('A12')], { etag: 'A9.v2' });
+    await new Promise(done => setTimeout(done, 60));
+    await click(read.root, '[data-dock-request] [data-allow]');
+    await read.stands([over('A12')], { etag: 'A9.v2' });
+    expect(read.pressed).toHaveLength(1);
+  });
+
+  it('words that came while the page was in the background begin to count when he is back', async () => {
+    NEW_WORDS.ms = 30;
+    const page = await show([waits('A12')]);
+    let sight = 'hidden';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => sight });
+    await page.stands([waits('A12')], { etag: 'A9.v2' });
+    await new Promise(done => setTimeout(done, 60));
+    sight = 'visible';
+    await interact(() => document.dispatchEvent(new Event('visibilitychange')));
+    await click(page.root, '[data-dock-request] [data-allow]');
+    Reflect.deleteProperty(document, 'visibilityState');
+    await page.stands([over('A12')], { etag: 'A9.v2' });
+    expect([answered, page.pressed]).toEqual([['A12'], []]);
   });
 
   it('one alone: its card stands under "Now", its own buttons at the bottom, no Got it beside them, no tab of its own', async () => {
