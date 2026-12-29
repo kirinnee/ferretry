@@ -31,6 +31,7 @@ const USE_WRITES = [
   'POST /v1/ferrets/:ferretId/stop',
   'POST /v1/ferrets/:ferretId/resume',
   'POST /v1/ferrets/:ferretId/rename',
+  'DELETE /v1/ferrets/:ferretId/first-message',
   'POST /v1/ferrets/:ferretId/signal',
   'POST /v1/ferrets/:ferretId/pin',
   'POST /v1/ferrets/:ferretId/unpin',
