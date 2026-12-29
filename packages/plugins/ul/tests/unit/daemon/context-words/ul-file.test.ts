@@ -138,7 +138,6 @@ describe('reading one word list', () => {
       ],
       ['an alias inside the anchor it names', `a: &a [*a]\n${withWord}`],
       ['a flood of directive lines', `${'%\n'.repeat(2000)}---\n${withWord}`],
-      ['a tag it cannot use', `language: !custom\n  w:\n    desc: d\n`],
       ['a key written twice', `language:\n  w:\n    desc: a\n  w:\n    desc: b\n`],
       ['nesting past the bound', `${'['.repeat(400)}${']'.repeat(400)}\n${withWord}`],
     ])('%s', (_name, text) => {
@@ -147,6 +146,11 @@ describe('reading one word list', () => {
       expect(performance.now() - started).toBeLessThan(1_000);
       expect(read.words).toEqual([]);
       expect(read.line).toMatch(/^This project’s word list /);
+    });
+
+    test('a tag the reader cannot use is read as the plain value it is written as, never resolved: the words hold', () => {
+      const read = readUlFile('language: !custom\n  w:\n    desc: d\n', 'p');
+      expect(read.words.map(word => word.term)).toEqual(['w']);
     });
 
     test('a few aliases that reuse a block stay inside the budget and the words hold', () => {
