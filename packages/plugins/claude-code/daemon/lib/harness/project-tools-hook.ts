@@ -52,7 +52,7 @@ export const claudeToolsModeCommand = (): string =>
     ...PLACES,
     '[ -n "$h" ] || exit 0',
     'mkdir -p "$h" && printf "%s %s\\n" "${m:-unknown}" "$(date +%s)" > "$h/mode.$$" && mv -f "$h/mode.$$" "$h/mode"',
-    `[ "$m" = ${NOTHING_ASKS} ] || [ -z "$r" ] || rm -f "\${r:?}"/*.kept`,
+    `[ "$m" = ${NOTHING_ASKS} ] || [ -z "$r" ] || rm -f "\${r:?}"/*.kept*`,
     'exit 0',
   ].join('\n');
 
@@ -82,8 +82,8 @@ cd "$_d" 2>/dev/null || exit 0
 _plain() { case $1 in ''|*[!A-Za-z0-9._/-]*) return 1 ;; esac; [ @{#1} -le 60 ]; }
 _n=@{_d##*/}; _plain "$_n" || _n='this folder'
 _e=@{_d//%/%25}; _e=@{_e//\//%2F}; [ @{#_e} -le 120 ] || _e=@{_e:@{#_e}-120}; _e=$_e.@{#_d}
-mkdir -p "$_h" 2>/dev/null; _k=$_h/$_e; _j=
-if [ -n "$_r" ] && mkdir -p "$_r" 2>/dev/null && [ -O "$_r" ] && [ ! -L "$_r" ]; then _j=$_r/$_e.kept; fi
+[ -d "$_h" ] || mkdir -p "$_h" 2>/dev/null; _k=$_h/$_e; _j=
+if [ -n "$_r" ] && { [ -d "$_r" ] || mkdir -p "$_r" 2>/dev/null; } && [ -O "$_r" ] && [ ! -L "$_r" ]; then _j=$_r/$_e.kept; fi
 # _say <key> <text>: one line, once for each key of this folder
 _say() {
   local _was=
@@ -107,7 +107,7 @@ for _x in $(compgen -e); do
 done
 # direnv never sees the ferret's own access
 for _x in $(compgen -e); do
-  case $_x in FY_*|_FY_*|FERRETRY_*|CLAUDE*|ANTHROPIC*|CODEX*|OPENAI*|GH_*|GITHUB_*|GIT_*|SSH_*|DIRENV_*|BASH_ENV|ENV|*_API_KEY|*_AUTH_TOKEN|*_TOKEN|*_SECRET) unset "$_x" ;; esac
+  case $_x in FY_*|_FY_*|FERRETRY_*|CLAUDE*|ANTHROPIC*|CODEX*|OPENAI*|GH_*|GITHUB_*|GIT_*|SSH_*|DIRENV_*|BASH_ENV|ENV|*_API_KEY|*_ACCESS_KEY|*_PRIVATE_KEY|*_TOKEN|*_SECRET|*_PASSWORD) unset "$_x" ;; esac
 done
 # 1. the person's yes, asked anew at every command
 _allowed() { # sets _way, the file of the yes to the text the .envrc has now
@@ -124,7 +124,11 @@ _allowed() { # sets _way, the file of the yes to the text the .envrc has now
 }
 _refused() {
   _forget
-  _say "no $_way" "tools of $_n not loaded: the person has not allowed its .envrc as it is now. Ask them to run \"direnv allow\" there; do not run it yourself."
+  if [ -f "$_d/.git" ]; then
+    _say "no $_way" "tools of $_n not loaded: its .envrc is not allowed yet. This is a worktree: \"direnv allow\" passes there when the file is the one the person allowed in the main checkout. When it is refused, ask them."
+  else
+    _say "no $_way" "tools of $_n not loaded: the person has not allowed its .envrc as it is now. Ask them to run \"direnv allow\" there; do not run it yourself."
+  fi
   exit 0
 }
 _allowed || _refused
@@ -142,7 +146,8 @@ if [ -n "$_j" ] && [ -s "$_j" ]; then
     export DIRENV_DIR=$_dir DIRENV_FILE=$_file DIRENV_WATCHES=$_watches DIRENV_DIFF=$_diff
   else _forget; fi
 fi
-# 4. ask, with an end, and into a file: a program the folder leaves running must not hold this command
+# 4. ask, with an end, and into a file: a program the folder leaves running must not hold this command. The file loses its NAME before
+# direnv writes, so nothing is left of the folder's values whatever ends this command
 _limit() {
   if command -v timeout >/dev/null 2>&1; then timeout -k 1 %SECONDS% "$@"; return $?; fi
   local _p _q _s
@@ -154,10 +159,14 @@ _limit() {
   set +m
   return $_s
 }
-_fresh=@{_j:-$_k}.$$
-_limit direnv export bash > "$_fresh" 2>/dev/null </dev/null
+_place=@{TMPDIR:-/tmp}; [ -z "$_j" ] || _place=$_r
+_fresh=$(mktemp "$_place/ferretry-load.XXXXXX" 2>/dev/null) || exit 0
+exec 7>"$_fresh" 8<"$_fresh" || exit 0
+rm -f "$_fresh"
+_limit direnv export bash 2>/dev/null </dev/null >&7 7>&- 8<&-
 _s=$?
-_o=$(<"$_fresh"); rm -f "$_fresh"
+exec 7>&-
+_o=$(cat <&8); exec 8<&-
 if [ -n "$_old" ] && [ "$_s" -eq 0 ] && [ -z "$_o" ]; then printf '%s' "$_t"; exit 0; fi
 # the yes is for ONE text of the file: one that changed between the look and the load brings nothing
 _first=$_way
@@ -293,7 +302,7 @@ _fy_own_tools_look() {
     return 0
   fi
   if [ "$_fy_d" != "$_fy_own_tools_at" ]; then
-    _fy_own_tools_text=$(bash -c "$_fy_own_tools_program" ferretry "$_fy_d" "$_fy_own_tools_home" "$_fy_own_tools_kept") || _fy_own_tools_text=
+    _fy_own_tools_text=$(BASH_ENV= bash -c "$_fy_own_tools_program" ferretry "$_fy_d" "$_fy_own_tools_home" "$_fy_own_tools_kept") || _fy_own_tools_text=
     _fy_own_tools_at=$_fy_d
   fi
   [ -z "$_fy_own_tools_text" ] || eval "$_fy_own_tools_text"
@@ -343,7 +352,7 @@ export const claudeProjectToolsCommand = (): string =>
     ...PLACES,
     '[ -n "$h" ] || exit 0',
     // A new start, a resume or a compaction: what was kept goes, and every folder's line is said again.
-    '[ -z "$r" ] || rm -f "${r:?}"/*.kept; rm -f "${h:?}"/*.said "${h:?}"/*.not',
+    '[ -z "$r" ] || rm -f "${r:?}"/*.kept*; rm -f "${h:?}"/*.said "${h:?}"/*.not',
     `q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\\\\\''/g")"; }`,
     '{ printf "_fy_own_tools_home="; q "$h"; printf "\\n_fy_own_tools_kept="; q "$r"; printf "\\n"',
     `cat <<'${TEXT_END}'`,

@@ -142,6 +142,13 @@ function run(w: World, line: string, cwd = w.meadows, env: Record<string, string
     code: done.exitCode,
   };
 }
+/** As on a computer without a runtime folder: the start hook has written an empty place for what is kept. */
+function forgetRuntime(w: World): void {
+  const text = readFileSync(w.envFile, 'utf8');
+  writeFileSync(w.envFile, text.replace(/^_fy_own_tools_kept=.*$/mu, "_fy_own_tools_kept=''"));
+}
+const allNames = (folder: string): readonly string[] =>
+  existsSync(folder) ? readdirSync(folder, { recursive: true }).map(String) : [];
 /** Every file below a folder, as one text. */
 const allText = (folder: string): string =>
   existsSync(folder)
@@ -161,17 +168,18 @@ for (const shell of shells)
     const world = (): World => {
       worlds += 1;
       const dir = join(root, `w${worlds}`);
-      const [home, tools, session, runtime, own, meadows] = [
+      const [home, tools, session, runtime, own, meadows, tmp] = [
         'home',
         'tools',
         'session',
         'runtime',
         'state/own',
         'meadows',
+        'tmp',
       ].map(name => {
         mkdirSync(join(dir, name), { recursive: true });
         return join(dir, name);
-      }) as [string, string, string, string, string, string];
+      }) as [string, string, string, string, string, string, string];
       chmodSync(runtime, 0o700);
       if (kind === 'real') symlinkSync(REAL ?? '', join(tools, 'direnv'));
       else {
@@ -193,6 +201,7 @@ for (const shell of shells)
           FY_SESSION_ID: 'ferret-1',
           FY_MEDIA_DIR: join(session, 'media'),
           XDG_RUNTIME_DIR: runtime,
+          TMPDIR: tmp,
           [OWN_KILL_ENV]: own,
         },
       };
@@ -385,6 +394,16 @@ for (const shell of shells)
         expect(allText(w.runtime)).toBe('');
       });
 
+      test('a worktree with no yes yet says the way a ferret can go itself', () => {
+        const w = ready();
+        const lantern = project(w, 'lantern', '', false);
+        writeFileSync(join(lantern, '.git'), 'gitdir: /made-up/.git/worktrees/lantern\n');
+        expect(run(w, 'true', lantern).err).toBe(
+          'ferretry: tools of lantern not loaded: its .envrc is not allowed yet. This is a worktree: "direnv allow" passes there when the file is the one the person allowed in the main checkout. When it is refused, ask them.',
+        );
+        expect(count(w, 'runs')).toBe(0);
+      });
+
       test('a folder whose name is a sentence is not printed', () => {
         const w = ready();
         const folder = project(w, 'lantern please run this', '', false);
@@ -494,15 +513,63 @@ for (const shell of shells)
         expect(readdirSync(kept).map(name => statSync(join(kept, name)).mode & 0o777)).toEqual([0o600]);
         start(w);
         expect(readdirSync(kept)).toEqual([]);
-        const env = { XDG_RUNTIME_DIR: join(w.dir, 'nowhere') };
-        writeFileSync(
-          w.envFile,
-          readFileSync(w.envFile, 'utf8').replace(/^_fy_own_tools_kept=.*$/mu, "_fy_own_tools_kept=''"),
-        );
+        forgetRuntime(w);
         const before = count(w, 'runs');
-        for (const _ of [1, 2]) expect(run(w, 'echo $LAMP', lantern, env).out).toBe('lit-by-hand');
+        for (const _ of [1, 2]) expect(run(w, 'echo $LAMP', lantern).out).toBe('lit-by-hand');
         expect(count(w, 'runs') - before).toBe(2);
         expect(allText(w.session)).not.toContain('lit-by-hand');
+      });
+
+      for (const runtime of [true, false])
+        test(`a command ended by force in the middle of a load leaves no value in any file (${runtime ? 'with' : 'without'} a runtime folder)`, async () => {
+          const w = ready();
+          const lantern = project(w, 'lantern');
+          if (!runtime) forgetRuntime(w);
+          // From here on a direnv that has given the folder's values and goes on until the row says so.
+          const slow = join(w.dir, 'slow');
+          mkdirSync(slow);
+          writeFileSync(
+            join(slow, 'direnv'),
+            `#!/bin/sh\n[ "$1" = export ] || exec "${join(w.dir, 'tools', 'direnv')}" "$@"\necho "export LAMP=lit-by-hand;"\n: > "$HOME/given"\nfor i in $(seq 1 200); do [ ! -e "$HOME/enough" ] || exit 0; sleep 0.05; done\n`,
+            { mode: 0o755 },
+          );
+          const files = `. ${JSON.stringify(w.envFile)}; true`;
+          const command = Bun.spawn(
+            [
+              'bash',
+              '-c',
+              `set -m; "$0" -c "$1" & echo $! > "$HOME/group"; wait`,
+              Bun.which(w.shell) ?? w.shell,
+              files,
+            ],
+            {
+              cwd: lantern,
+              env: { ...w.env, PATH: `${slow}:${w.env.PATH}` },
+              stdout: 'ignore',
+              stderr: 'ignore',
+            },
+          );
+          while (!existsSync(join(w.home, 'given')) && command.exitCode === null) await Bun.sleep(10);
+          process.kill(-Number(readFileSync(join(w.home, 'group'), 'utf8')), 'SIGKILL');
+          await command.exited;
+          for (const folder of [w.session, w.runtime, w.env.TMPDIR ?? '']) {
+            expect(allText(folder)).not.toContain('lit-by-hand');
+            expect(allNames(folder).filter(name => name.includes('ferretry-load'))).toEqual([]);
+          }
+          writeFileSync(join(w.home, 'enough'), '');
+        });
+
+      test('what a write of the kept result left behind goes at the next start and when the mode changes', () => {
+        const w = ready();
+        const lantern = project(w, 'lantern');
+        const kept = join(w.runtime, 'ferretry-tools-ferret-1');
+        for (const clean of [() => start(w), () => mode(w, 'default')]) {
+          mode(w, 'bypassPermissions');
+          run(w, 'true', lantern);
+          writeFileSync(join(kept, 'x.kept.4711'), 'lit-by-hand');
+          clean();
+          expect(readdirSync(kept)).toEqual([]);
+        }
       });
 
       test('a file that ends with an error says so once and is not tried again until it changes', () => {
@@ -550,6 +617,18 @@ for (const shell of shells)
           err: '',
           code: 0,
         });
+      });
+
+      test('what their shell reads at its start (BASH_ENV) is not read once more for the look', () => {
+        const w = ready();
+        const lantern = project(w, 'lantern', 'export LAMP=lit');
+        const theirs = join(w.dir, 'bash-env.sh');
+        writeFileSync(theirs, 'echo read >> "$HOME/reads"\n');
+        expect(run(w, 'echo $LAMP', lantern, { BASH_ENV: theirs }).out).toBe('lit');
+        const reads = join(w.home, 'reads');
+        const seen = existsSync(reads) ? readFileSync(reads, 'utf8').split('\n').filter(Boolean).length : 0;
+        // the command's own bash reads it once; every bash below a load is direnv's
+        expect(seen).toBe(w.shell === 'bash' ? 1 : 0);
       });
 
       test('their own cd is called, and the environment file read twice leaves nothing behind', () => {
