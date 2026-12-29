@@ -14,7 +14,7 @@ import { scopeBelongsTo } from './pane-process-host.ts';
 import {
   ferretTmuxSession,
   isFerretSession,
-  isServerEmpty,
+  isSessionAbsent,
   type PaneFacts,
   type TmuxRunnerOptions,
 } from './tmux-runner.ts';
@@ -114,8 +114,7 @@ export class SessionStop {
         ? await this.options.tmux.execute(['list-panes', '-s', ...target, '-F', '#{pane_dead}'])
         : present;
     if (panes.code === 0) return panes.stdout.split('\n').some(line => line.trim() === '0');
-    if (/can't find (?:session|window)/iu.test(panes.stderr)) return false;
-    if (isServerEmpty(panes.stderr) || isTmuxServerAbsent(panes.stderr)) return false;
+    if (isSessionAbsent(panes.stderr)) return false;
     throw new Error(
       `could not read whether ${session} runs in a window (${panes.stderr.trim() || `tmux exited ${String(panes.code)}`}), so it was not stopped`,
     );
@@ -178,11 +177,7 @@ export class SessionStop {
       );
     });
     if (present.code !== 0) {
-      if (
-        /can't find session/iu.test(present.stderr) ||
-        isServerEmpty(present.stderr) ||
-        isTmuxServerAbsent(present.stderr)
-      ) {
+      if (isSessionAbsent(present.stderr)) {
         await this.endProcesses(session, await this.nameSession(session, ferret), ferret);
         return;
       }
@@ -204,10 +199,9 @@ export class SessionStop {
           stderr: error instanceof Error ? error.message : String(error),
         }));
       // A failed read is not proof that no pane is live: it says nothing, and the answer to nothing is not a kill.
-      // `can't find window` IS an answer (the session ended between the check and the read: already stopped). `list-panes` says it so while
-      // another session runs, for its target is a window; `has-session` and `kill-session` say `can't find session`.
+      // That the session is not there IS an answer (it ended between the check and the read: already stopped).
       if (panes.code !== 0) {
-        if (/can't find (?:session|window)/iu.test(panes.stderr) || isTmuxServerAbsent(panes.stderr)) {
+        if (isSessionAbsent(panes.stderr)) {
           await this.endProcesses(session, doomed, ferret);
           return;
         }
@@ -258,12 +252,7 @@ export class SessionStop {
         stderr: error instanceof Error ? error.message : String(error),
       }));
     // Only an ANSWER that the session or the server is not there means "no panes". Any other failure leaves its programs unnamed.
-    if (
-      listed.code !== 0 &&
-      !/can't find (?:session|window)/iu.test(listed.stderr) &&
-      !isServerEmpty(listed.stderr) &&
-      !isTmuxServerAbsent(listed.stderr)
-    )
+    if (listed.code !== 0 && !isSessionAbsent(listed.stderr))
       throw new Error(
         `could not read the panes of ${session} (${listed.stderr.trim() || `tmux exited ${String(listed.code)}`}), so it was not stopped; it may still be running`,
       );
