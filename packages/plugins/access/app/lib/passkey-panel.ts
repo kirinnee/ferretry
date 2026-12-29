@@ -126,6 +126,7 @@ const REFUSAL_SENTENCES: Readonly<Record<StepUpRefusal, (origin: string) => stri
     'This device needs a new key before it can confirm, and it makes one with the next confirmation. Try again.',
   'not-at-machine': () => 'Only the owner at the machine can open a passkey window, and this browser is not that.',
   'unknown-device': () => 'This machine does not know this device, so no passkey window can be opened for it.',
+  'no-minute': () => 'No passkey stood in the last minute, so the passkey is asked.',
 };
 
 /** The one plain sentence for a failed registration or read — never a status code; a thrown browser error ends it with its own name and message. */

@@ -1,4 +1,5 @@
-import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
+import { publishHeldFiles, requestOpens } from '@ferretry/app';
+import { interact, mount, must, noteClientDaemon, settleUntil } from '@ferretry/app/testing';
 import type { AppHalf, PluginClient } from '@ferretry/kernel/manifest';
 import { describe, expect, test } from 'bun:test';
 import type { ReactNode } from 'react';
@@ -249,7 +250,7 @@ describe('Settings › Writing', () => {
     await type(editor, `New with ${SECRET_REF}.`);
     state.putAnswer = { text: 'Old words.', held: ['adds a secret reference'], inEffect: false };
     await click(button(view.container, 'Save'));
-    await waitFor(() => textOf(view.container).includes('is held until you confirm it'), 'the held notice');
+    await waitFor(() => textOf(view.container).includes('An edit of writing.yaml is held'), 'the held notice');
     // The words are in the file, waiting: leaving loses nothing. What is typed after them is not.
     expect(unsaved(view.container)).toBeFalse();
     await type(editor, 'And more.');
@@ -265,14 +266,36 @@ describe('Settings › Writing', () => {
   test('an edit held by someone else is named, without claiming the owner’s own save is held', async () => {
     const { state, client } = daemon({ held: ['adds a secret reference'] });
     const { view, editor } = await open(client);
-    await waitFor(() => textOf(view.container).includes('is held until you confirm it'), 'the held notice');
+    await waitFor(() => textOf(view.container).includes('An edit of writing.yaml is held'), 'the held notice');
     expect(textOf(view.container)).not.toContain('Your save is that edit');
     await type(editor, 'Mine.');
     state.putAnswer = { text: 'Mine.', held: ['adds a secret reference'] };
     await click(button(view.container, 'Save'));
     await waitFor(() => textOf(view.container).includes('Saved.'), 'Saved');
-    expect(textOf(view.container)).toContain('is held until you confirm it');
+    expect(textOf(view.container)).toContain('An edit of writing.yaml is held');
     expect(textOf(view.container)).not.toContain('Your save is that edit');
+    await view.unmount();
+  });
+
+  test('a held edit draws one line and Decide, which opens the window; after the answer the page reads again and the draft stays', async () => {
+    const { state, client } = daemon({ held: ['adds a secret reference'] });
+    noteClientDaemon(client, 'w-m');
+    const { view, editor } = await open(client);
+    await waitFor(() => textOf(view.container).includes('An edit of writing.yaml is held'), 'the held notice');
+    expect(textOf(view.container)).not.toContain('Files panel');
+    await interact(() => publishHeldFiles('w-m', new Map([['writing.yaml', 'A4']])));
+    await type(editor, 'Mine, typed on.');
+    await click(button(view.container, 'Decide'));
+    expect(requestOpens.take('w-m')).toBe('A4');
+    const reads = state.calls.filter(call => call.route === 'GET /v1/writing').length;
+    state.document = { ...state.document, held: [] };
+    await interact(() => publishHeldFiles('w-m', new Map()));
+    await waitFor(
+      () => state.calls.filter(call => call.route === 'GET /v1/writing').length > reads,
+      'the page to read again',
+    );
+    expect(view.container.querySelector('[data-held-decide]')).toBeNull();
+    expect(editor.value).toBe('Mine, typed on.');
     await view.unmount();
   });
 

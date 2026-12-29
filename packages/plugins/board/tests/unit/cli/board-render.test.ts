@@ -143,7 +143,7 @@ describe('renderBoard', () => {
     should(text.split('\n')).eql([
       header,
       '',
-      'New (1)',
+      'Triage (1)',
       `  &F1  ${title('Rename the widget')}  denisha  idle  no PR`,
       '',
       'Doing (1)',
@@ -265,7 +265,7 @@ describe('renderBoard', () => {
     const lines = text.split('\n');
     should(lines[0]).startWith('all projects — 3 tasks');
     should(lines.filter(line => line.startsWith('# '))).eql(['# Ferretry', '# Other', '# unfiled']);
-    should(lines).containEql('Ready (1)').and.containEql('New (1)');
+    should(lines).containEql('Ready (1)').and.containEql('Triage (1)');
     should(lines.indexOf('# Ferretry')).be.below(lines.indexOf('# Other'));
   });
 
@@ -275,7 +275,7 @@ describe('renderBoard', () => {
 
     // Assert
     should(text.split('\n')[0]).startWith('this board — 1 tasks');
-    should(text).containEql('New (1)');
+    should(text).containEql('Triage (1)');
   });
 });
 
@@ -299,7 +299,7 @@ describe('renderBoardMarkdown', () => {
     should(text.split('\n')).eql([
       '# Ferretry — 2 tasks · 0 closed hidden · 0 stale · 0 orphaned · 0 active',
       '',
-      '## New (1)',
+      '## Triage (1)',
       '',
       '| Task | Title | Who | Activity | PR |',
       '| --- | --- | --- | --- | --- |',
@@ -324,7 +324,7 @@ describe('renderBoardMarkdown', () => {
     // Assert
     const lines = text.split('\n');
     should(lines[0]).startWith('# all projects — 2 tasks');
-    should(lines).containEql('## Ferretry').and.containEql('### New (1)');
+    should(lines).containEql('## Ferretry').and.containEql('### Triage (1)');
     should(lines).containEql('## Other').and.containEql('### Discovery (1)');
   });
 
@@ -450,7 +450,7 @@ describe('renderCard', () => {
     // Assert
     should(lines).containEql('Children — 2 children, 1 active');
     should(lines).containEql('  &F11  Child F11  (Doing, active)');
-    should(lines).containEql('  &F12  Child F12  (New, active)');
+    should(lines).containEql('  &F12  Child F12  (Triage, active)');
   });
 
   it('should say children are not on this board when the roll-up counts some that were not fetched', () => {
@@ -556,7 +556,7 @@ describe('renderCard', () => {
 
     // Assert
     should(lines).containEql('History');
-    should(lines).containEql(`    1  ${AT}  denisha  created in New`);
+    should(lines).containEql(`    1  ${AT}  denisha  created in Triage`);
     should(lines).containEql(`    2  ${AT}  owner  note: started`);
     should(lines).containEql(`    3  ${AT}  owner  note: from chat`);
     should(lines).containEql(`    4  ${AT}  daemon  blocked: vendor`);
@@ -575,7 +575,7 @@ describe('renderCard', () => {
 
     // Assert
     const lines = text.split('\n');
-    should(lines[1]).equal('lane      New  ·  dropped');
+    should(lines[1]).equal('lane      Triage  ·  dropped');
     should(lines).containEql('dropped   superseded');
     for (const absent of [
       'summary',

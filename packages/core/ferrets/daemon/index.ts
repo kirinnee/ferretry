@@ -532,6 +532,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     storage: sessionStore,
     clock: { now: () => kernel.clock.now() },
     sleep: async delay => await kernel.clock.sleep(delay),
+    modelPickedAt: ferret => late.modelPickedAt?.(ferret),
     // The requested label and parent: lineage uses them only for a ferret with no session document yet.
     fleet: () =>
       registry.list().map(ferret => {

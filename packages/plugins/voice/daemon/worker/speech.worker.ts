@@ -36,6 +36,7 @@ import { spansFromProbabilities, VAD_CHUNK } from '../lib/engine/spans.ts';
 import { heardWords } from '../lib/engine/heard-words.ts';
 import type { HeardWord } from '../../contract/index.ts';
 import { collectNative, type Handle, loadAddon, type NativeAddon, track } from './native-addon.ts';
+import { restingCpu } from './resting-threads.ts';
 
 interface SherpaModule {
   FS_createPath(parent: string, path: string, canRead: boolean, canWrite: boolean): void;
@@ -164,6 +165,7 @@ async function loadNative(request: Extract<SpeechRequest, { kind: 'load'; engine
   const started = performance.now();
   const before = process.memoryUsage().rss;
   const addon: NativeAddon = loadAddon(request.addon);
+  const provider = await restingCpu(request.addon);
   const recognizer: Handle = track(
     addon.createOfflineRecognizer({
       featConfig: { sampleRate: SPEECH_SAMPLE_RATE, featureDim: FEATURE_DIM },
@@ -172,7 +174,7 @@ async function loadNative(request: Extract<SpeechRequest, { kind: 'load'; engine
         modelType: 'nemo_transducer',
         tokens: request.paths.tokens,
         numThreads: request.threads,
-        provider: 'cpu',
+        provider,
         debug: 0,
       },
       decodingMethod: 'greedy_search',

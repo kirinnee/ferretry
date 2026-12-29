@@ -6,9 +6,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { TopicMark } from '../shell.ts';
-import { ModePatchResultSchema, ModeReadingSchema } from '@ferretry/plugin-conversation/contract';
-
-const why = (reason: unknown): string => (reason instanceof Error ? reason.message : String(reason));
+import { ModeReadingSchema, pressMode } from '@ferretry/plugin-conversation/contract';
 
 export function createTopicsModePanel(client: PluginClient) {
   return function TopicsModePanel({ subject }: PanelProps) {
@@ -34,18 +32,19 @@ export function createTopicsModePanel(client: PluginClient) {
     const flip = useCallback(
       (next: boolean): void => {
         if (subject === undefined) return;
-        client
-          .call('PATCH /v1/ferrets/:ferretId/topics-mode', {
-            params: { ferretId: subject },
-            body: { enabled: next },
-            headers: { 'x-fy-request-id': crypto.randomUUID() },
-          })
-          .then(answer => {
-            const result = ModePatchResultSchema.parse(answer);
-            setOn(result.enabled);
-            setLine(result.note);
-          })
-          .catch((reason: unknown) => setLine(`Topics was not switched: ${why(reason)}`));
+        const params = { ferretId: subject };
+        void pressMode('Topics', next, {
+          write: () =>
+            client.call('PATCH /v1/ferrets/:ferretId/topics-mode', {
+              params,
+              body: { enabled: next },
+              headers: { 'x-fy-request-id': crypto.randomUUID() },
+            }),
+          read: () => client.call('GET /v1/ferrets/:ferretId/topics-mode', { params }),
+        }).then(({ enabled, says }) => {
+          if (enabled !== undefined) setOn(enabled);
+          setLine(says);
+        });
       },
       [subject],
     );

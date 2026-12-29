@@ -17,7 +17,7 @@ import {
 } from '@ferretry/app/testing';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
 import type { FunctionComponent } from 'react';
-import type { DesignPart, DesignView, TaskView } from '../../../contract/index.ts';
+import type { DesignPart, DesignView, TaskStartState, TaskView } from '../../../contract/index.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
 import { END_SEEN_MS } from '../../../app/hooks/use-end-seen.ts';
@@ -86,6 +86,8 @@ interface World {
   readonly shows: (task: TaskView) => void;
   broken: Set<string>;
   refuse: boolean;
+  /** What starts the task. */
+  start: TaskStartState;
   readonly versions: Map<number, DesignView>;
 }
 
@@ -107,6 +109,7 @@ const world = (now: World['now'], texts: readonly string[]): World => {
     hold: false,
     broken: new Set(),
     refuse: false,
+    start: { state: 'yes', starts: 'Garden Claude' },
     versions: new Map(),
     release: async () =>
       await interact(async () => {
@@ -116,6 +119,7 @@ const world = (now: World['now'], texts: readonly string[]): World => {
     store: new DaemonBoardStore(
       fakePort({
         card: async () => ({ card }),
+        startState: async () => own.start,
         designOf: async (_daemon, _id, version) => {
           if (version !== undefined) return own.versions.get(version) ?? null;
           if (own.now instanceof Error) throw own.now;
@@ -568,6 +572,20 @@ describe('a task’s design', () => {
     expect(find('.fy-work-doc').dataset.docPage).toBe('b');
   });
 
+  it('says over the host’s buttons that the yes starts the stopped lead again, and nothing while a live ferret has the task', async () => {
+    for (const [start, said] of [
+      [{ state: 'yes', wakes: 'Mara' }, 'Your yes starts Mara again.'],
+      [{ state: 'held', ferret: 'f-nova', name: 'Nova' }, undefined],
+    ] as const) {
+      const w = world(design(1, { a: 'a' }), ['a']);
+      w.start = start as TaskStartState;
+      const root = await show(w, { approve: 'host', onActions: () => undefined });
+      expect(root.querySelector('.fy-work-doc__host')).not.toBeNull();
+      expect(root.querySelector('[data-yes-starts]')?.textContent).toBe(said as never);
+      await view?.unmount();
+    }
+  });
+
   it('offers its host an empty place at its foot while the version waits, and takes it back with itself', async () => {
     const places: (HTMLElement | null)[] = [];
     const onActions = (place: HTMLElement | null): void => void places.push(place);
@@ -575,6 +593,8 @@ describe('a task’s design', () => {
     const root = await show(w, { approve: 'host', onActions });
     expect(places).toHaveLength(1);
     expect(places[0]?.childNodes).toHaveLength(0);
+    // What the yes does stands over the host's buttons.
+    expect(places[0]?.previousElementSibling?.textContent).toBe('Your yes starts a ferret, with Garden Claude.');
     // Under the count and the next page, in the part that stays in sight at every width.
     expect(places[0]?.closest('.fy-work-doc__yes')?.textContent).toContain('You have read 0 of 2 pages.');
     expect(find('.fy-work-doc').dataset.foot).toBe('always');
@@ -1002,6 +1022,17 @@ describe('the design on the page of its task', () => {
     await settle();
     expect(window.location.search).toBe('');
     expect(tabsOf(document).open).toBe('history');
+  });
+
+  it('opens on any tab its address names, and on its own choice for one it has not got', async () => {
+    const at = { task: specTask() as TaskView };
+    expect((await page(world(null, []), { ...at, search: '?tab=history' })).open).toBe('history');
+    await openTab(document, 'spec');
+    await settle();
+    expect(window.location.search).toBe('');
+    expect(tabsOf(document).open).toBe('spec');
+    await view?.unmount();
+    expect((await page(world(null, []), { ...at, search: '?tab=plans' })).open).toBe('spec');
   });
 
   it('beside a chat reads no address and writes none', async () => {

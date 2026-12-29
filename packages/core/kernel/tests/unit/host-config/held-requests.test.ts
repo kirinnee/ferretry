@@ -483,6 +483,9 @@ describe('who made it', () => {
     expect(h.asks.raised[0]?.context).toContain('Made by the ferret :wren (named by its session credential).');
     expect(h.raiser.about(edit('voice.yaml', 'e1'))).toEqual({
       ask: 'A1',
+      ferretName: 'wren',
+      ferret: 'f-wren',
+      alone: true,
       madeByLine: 'Made by the ferret :wren (named by its session credential).',
     });
   });
@@ -763,6 +766,9 @@ describe('a waiting edit that is changed (the same file, another etag): a new et
     expect(h.asks.asks[0]?.ended).toBeUndefined();
     expect(h.raiser.about(edit('voice.yaml', 'e2'))).toEqual({
       ask: 'A1',
+      ferretName: 'wren',
+      ferret: 'f-wren',
+      alsoOwnSave: true,
       madeByLine:
         'Made by the ferret :wren (named by its session credential), and your own save. Waiting before your save: “raises the limit from 5 to 50”.',
     });
@@ -772,6 +778,25 @@ describe('a waiting edit that is changed (the same file, another etag): a new et
     h.move('voice.yaml', 'valid');
     await settle();
     expect(h.asks.asks.map(ask => ask.ended)).toEqual(['resolved']);
+  });
+
+  test('alone: only an edit whose write is known and over nothing is said alone; the window folds its line only then', async () => {
+    const alone = async (writers: readonly HeldWriter[]): Promise<boolean | undefined> => {
+      const h = harness();
+      h.raiser.start();
+      await settle();
+      for (const [index, by] of writers.entries()) await heldBy(h, by, `e${String(index + 1)}`);
+      return h.raiser.about(edit('voice.yaml', `e${String(writers.length)}`)).alone;
+    };
+    // One ferret's write, or one own save, over nothing.
+    expect(await alone([{ ferret: 'f-wren' }])).toBe(true);
+    expect(await alone([{ owner: true }])).toBe(true);
+    // The person's own save twice; a ferret over a ferret; a ferret over the person's save; the person over a ferret.
+    expect(await alone([{ owner: true }, { owner: true }])).toBeUndefined();
+    expect(await alone([{ ferret: 'f-wren' }, { ferret: 'f-wren' }])).toBeUndefined();
+    expect(await alone([{ owner: true }, { ferret: 'f-wren' }])).toBeUndefined();
+    expect(await alone([{ ferret: 'f-wren' }, { owner: true }, { ferret: 'f-wren' }])).toBeUndefined();
+    expect(await alone([{ ferret: 'f-wren' }, { owner: true }])).toBeUndefined();
   });
 
   test('the owner’s own save over a change nobody claimed is never called only theirs, and says what waited before it', async () => {
@@ -796,6 +821,8 @@ describe('a waiting edit that is changed (the same file, another etag): a new et
     await heldBy(h, { owner: true }, 'e1', ['turns voice on']);
     await heldBy(h, { owner: true }, 'e2', ['turns voice on', 'turns work on']);
     expect(h.raiser.about(edit('voice.yaml', 'e2')).madeByLine).toBe('Made by your own save.');
+    // The person's own save and no ferret's: the window opens at once where they pressed.
+    expect(h.raiser.about(edit('voice.yaml', 'e2')).ownSave).toBe(true);
   });
 
   test('with the agenda off the line is as true: nothing was raised, and the earlier change is still said', async () => {

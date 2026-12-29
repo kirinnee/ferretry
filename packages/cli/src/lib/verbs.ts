@@ -18,7 +18,7 @@ interface ShellVerbLine {
 const JSON_OPTION = { flag: '--json', help: 'print the answer as JSON' } as const;
 const DRY_RUN = { flag: '--dry-run', help: 'show what would change and change nothing' } as const;
 const YES = { flag: '-y, --yes', help: 'skip the question and go ahead' } as const;
-const PLUGIN_ID: VerbArgDecl = { name: 'id', help: 'the plugin id (see `plugin list`)' };
+const PLUGIN_ID: VerbArgDecl = { name: 'id', help: 'the plugin: its name on screen or its id (see `plugin list`)' };
 const NO_RESTART = {
   flag: '--no-restart',
   help: 'only write config/plugins.yaml; the daemon picks it up at its next restart',

@@ -280,17 +280,17 @@ async function liveWorld() {
 }
 
 describe('Warden reads the current launch through the composed Ferrets port', () => {
-  it('ranks a newer pane model and carries its effort despite the stale start summary', async () => {
+  it('ranks a newer pane model despite the stale start summary, and carries the picked effort, not the one the pane reports', async () => {
     const w = await liveWorld();
     w.switched();
     should((await w.ferrets.get(ferretId('f1')))?.model).equal('exact-model');
-    should(await w.port.launchFacts(ferretId('f1'))).eql({ model: 'pane-model', effort: 'high' });
+    should(await w.port.launchFacts(ferretId('f1'))).eql({ model: 'pane-model', effort: 'low' });
     await w.sweep();
     const [ask] = await w.proposals();
     should(ask?.title).containEql('claude-c-wrapper');
     await w.approve(ask!.ref);
     should(w.ferrets.moves.map(move => [move.runtime, move.options.keep])).eql([
-      ['claude-c-wrapper', { model: 'pane-model', effort: 'high' }],
+      ['claude-c-wrapper', { model: 'pane-model', effort: 'low' }],
     ]);
   });
 
@@ -323,7 +323,7 @@ describe('Warden reads the current launch through the composed Ferrets port', ()
     should(w.ferrets.moves).eql([]);
     w.switched();
     await w.approve(ask!.ref, 'approve-readable');
-    should(w.ferrets.moves[0]?.options.keep).eql({ model: 'pane-model', effort: 'high' });
+    should(w.ferrets.moves[0]?.options.keep).eql({ model: 'pane-model', effort: 'low' });
   });
 
   it('names a ready login in the failed-move notice using the live model', async () => {

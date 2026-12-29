@@ -23,6 +23,7 @@ import type { SpecService } from './lib/work/spec-service.ts';
 import type { WorkHost, WorkPorts, WorkService } from './lib/work/stage-service.ts';
 import type { SpecApplied } from './spec-wiring.ts';
 import type { TellLead } from './tell-lead.ts';
+import type { YesStarts } from './yes-starts.ts';
 
 export const DESIGNS_DB_WORKER_URL = new URL('./adapters/store/designs-db.worker.ts', import.meta.url);
 
@@ -49,6 +50,8 @@ export interface DesignWiringPorts {
   readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision'>;
   readonly tell: TellLead | undefined;
   readonly lines: Pick<LeadLines, 'judge'>;
+  /** Starts a ferret on a task nobody leads, whose spec is next. */
+  readonly yesStarts?: YesStarts;
   readonly note: (task: TaskId, text: string, requestId: string) => Promise<void>;
   readonly warn: (message: string) => void;
   readonly mint: () => string;
@@ -64,7 +67,7 @@ const sendIdOf = (told: DesignTold): string => {
   if (told.verb === 'comments') return `design-comments-${told.task.id}-${told.requestId ?? ''}`;
   return answered?.[1] === undefined
     ? `design-${told.verb}-${told.task.id}-v${String(told.version)}`
-    : `design-answer-${answered[1]}`;
+    : `design-${told.verb === 'park' ? 'park-' : ''}answer-${answered[1]}`;
 };
 
 const sentence = (words: string): string => (/[.!?…]$/u.test(words) ? words : `${words}.`);
@@ -128,6 +131,13 @@ export function designWiring(wiring: DesignWiringPorts) {
       );
       return 'noted';
     };
+    // A design that is the result, one that came later, and a task that could not go on have nothing to start.
+    const goesOn =
+      event.verb === 'approve' &&
+      event.later !== true &&
+      event.holds === undefined &&
+      event.task.work.kind !== 'find-out';
+    if (goesOn && (await wiring.yesStarts?.(event.task, line, sendId)) === true) return 'told';
     if (wiring.tell === undefined || !FerretIdSchema.safeParse(lead).success) return await kept('');
     try {
       const said = {
@@ -135,7 +145,8 @@ export function designWiring(wiring: DesignWiringPorts) {
         version: event.version,
         line,
         sendId,
-        boardStarts: false,
+        // The design of a job that only finds out is its result: the task is done with the yes.
+        nothingToDo: event.verb === 'approve' && event.task.work.kind === 'find-out',
         // A comment asks for something to change, so it waits and is sent as such an answer does.
         verb: event.verb === 'comments' ? ('change' as const) : event.verb,
         ...(event.verb === 'comments'
@@ -144,8 +155,9 @@ export function designWiring(wiring: DesignWiringPorts) {
             }
           : {}),
       };
-      if ((await wiring.lines.judge(said)) !== 'tell') return 'waits';
-      await wiring.tell(lead, line, sendId);
+      const hears = await wiring.lines.judge(said);
+      if (hears === undefined) return 'waits';
+      await wiring.tell(hears, line, sendId);
       return 'told';
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);

@@ -5,12 +5,14 @@
  * their lanes; an unknown or unreadable task is one sentence. Every name is invented.
  */
 
-import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { PENDING_PROSE_ATTRIBUTE } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, settleUntil, WithViewPlace } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { createElement, type FunctionComponent, type ReactElement } from 'react';
-import { ROUNDS_STOPS, specBytes, type TaskView } from '../../../contract/index.ts';
+import { ROUNDS_STOPS, specBytes, type TaskStartState, type TaskView } from '../../../contract/index.ts';
+import { END_SEEN_MS } from '../../../app/hooks/use-end-seen.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
@@ -19,11 +21,16 @@ import type { BoardRuntime } from '../../../app/views/runtime.ts';
 import { APPROVE_SETTLE_MS } from '../../../app/views/spec-document.tsx';
 import manifest from '../../../manifest.ts';
 import { boardAnswer, boardTask, fakeEnvironment, fakePort, flush, PROJECT, servedBoard } from './board-support.ts';
-import { specState, specTask } from './work-detail-support.ts';
+import { specState, specTask, withoutSight } from './work-detail-support.ts';
 
 let view: Mounted | null = null;
 ensureDom();
+let sightBack: () => void = () => undefined;
+beforeEach(() => {
+  sightBack = withoutSight();
+});
 afterEach(async () => {
+  sightBack();
   await view?.unmount();
   view = null;
   localStorage.clear();
@@ -65,6 +72,8 @@ interface World {
   readonly tasks: Map<string, TaskView>;
   readonly approvals: { readonly id: string; readonly version: number | undefined }[];
   readonly state: { current: Record<string, unknown> | null };
+  /** What the owner's yes meets (`GET .../start`). */
+  readonly start: { current: TaskStartState };
   /** What `approveSpec` answers: a refusal when set. */
   refuse: { current: boolean };
 }
@@ -74,6 +83,7 @@ const world = (tasks: TaskView[], fail: Set<string> = new Set(), designed?: stri
   const approvals: World['approvals'] = [];
   const state: World['state'] = { current: specState() };
   const refuse = { current: false };
+  const start: World['start'] = { current: { state: 'yes' } };
   const environment = fakeEnvironment();
   const port = fakePort({
     projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/x' }] as never,
@@ -83,6 +93,7 @@ const world = (tasks: TaskView[], fail: Set<string> = new Set(), designed?: stri
       return found === undefined ? null : { card: found };
     },
     designOf: async (_daemon, id) => (id === designed ? ({ task: id, version: 1 } as never) : null),
+    startState: async () => start.current,
     specState: async () => (state.current === null ? null : (state.current as never)),
     approveSpec: async (_daemon, id, version) => {
       approvals.push({ id, version });
@@ -95,7 +106,7 @@ const world = (tasks: TaskView[], fail: Set<string> = new Set(), designed?: stri
     },
     ...servedBoard(async () => boardAnswer([...byId.values()], { projectId: PROJECT })),
   });
-  return { store: new DaemonBoardStore(port, environment), environment, tasks: byId, approvals, state, refuse };
+  return { store: new DaemonBoardStore(port, environment), environment, tasks: byId, approvals, state, start, refuse };
 };
 
 // ONE component per world: a re-render with new props must keep the tab mounted, as the shell does.
@@ -142,6 +153,37 @@ const beat = (w: World) =>
 
 const approve = (root: HTMLElement) => root.querySelector<HTMLButtonElement>('.fy-work-approve button');
 
+/** A browser that tells what is in sight: `end` says whether the end of the text is, for as long as it has to be. */
+const withSight = () => {
+  const putBack = rememberOwn(globalThis, 'IntersectionObserver');
+  const watching = new Set<(seen: boolean) => void>();
+  (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = class {
+    private readonly tell: (seen: boolean) => void;
+    constructor(hear: (entries: readonly { readonly isIntersecting: boolean }[]) => void) {
+      this.tell = seen => hear([{ isIntersecting: seen }]);
+    }
+    observe(): void {
+      watching.add(this.tell);
+    }
+    disconnect(): void {
+      watching.delete(this.tell);
+    }
+  };
+  jest.useFakeTimers();
+  return {
+    end: async (inSight: boolean) =>
+      await interact(async () => {
+        for (const tell of [...watching]) tell(inSight);
+        jest.advanceTimersByTime(END_SEEN_MS);
+        await flush();
+      }),
+    restore: () => {
+      jest.useRealTimers();
+      putBack();
+    },
+  };
+};
+
 describe('the spec tab', () => {
   it('draws the version, the text and the Approve of the task page, which makes the same call with the version shown', async () => {
     const w = world([withSpec(2, V2)]);
@@ -156,6 +198,78 @@ describe('the spec tab', () => {
       interact,
     );
     expect(w.approvals).toEqual([{ id: 'F1', version: 2 }]);
+  });
+
+  it('the yes waits for the end of the text and says so, for each version anew', async () => {
+    const { end, restore } = withSight();
+    try {
+      const w = world([withSpec(2, V2)]);
+      const root = await show(w, { task: 'F1', kind: 'spec' });
+      const says = () => [approve(root)?.textContent?.trim(), approve(root)?.disabled];
+      expect(says()).toEqual(['Read to the end first', true]);
+      await interact(() => approve(root)?.click());
+      await end(false);
+      expect(says()).toEqual(['Read to the end first', true]);
+      await end(true);
+      expect(says()).toEqual(['Approve version 2', false]);
+      expect(w.approvals).toEqual([]);
+
+      w.tasks.set('F1', withSpec(3, V3));
+      w.state.current = specState({ version: 3 });
+      await changed(w, 'F1');
+      await interact(() => root.querySelector<HTMLButtonElement>('[data-newer] button')?.click());
+      await interact(async () => {
+        await flush();
+        jest.advanceTimersByTime(APPROVE_SETTLE_MS);
+      });
+      expect(says()).toEqual(['Read to the end first', true]);
+      await end(true);
+      expect(says()).toEqual(['Approve version 3', false]);
+    } finally {
+      restore();
+    }
+  });
+
+  it('a text that was only opened is not called read; one that was read to its end is, and its yes stands open at once', async () => {
+    const { end, restore } = withSight();
+    try {
+      const open = async (markdown = V2, daemon?: string) => {
+        await view?.unmount();
+        const root = await show(world([withSpec(2, markdown)]), { task: 'F1', kind: 'spec' }, daemon);
+        return {
+          again: root.querySelector('[data-again]')?.textContent,
+          says: [approve(root)?.textContent?.trim(), approve(root)?.disabled],
+        };
+      };
+      const unread = { again: undefined, says: ['Read to the end first', true] };
+      expect(await open()).toEqual(unread);
+      expect(await open()).toEqual(unread);
+      await end(true);
+      expect(await open()).toEqual({ again: 'You read this version here before.', says: ['Approve version 2', false] });
+      // Another text under the same number, and the same task on another machine: nobody read those.
+      expect((await open(V3)).says).toEqual(unread.says);
+      expect(await open(V2, 'daemon/desktop')).toEqual(unread);
+    } finally {
+      restore();
+    }
+  });
+
+  it('an item that saw the end itself says so to the board, and hears of a text that was read before', async () => {
+    const told: { readonly version: number; readonly read?: boolean; readonly onEnd?: () => void }[] = [];
+    const item = { task: 'F1', kind: 'spec', approve: 'host', onSpec: (seen: never) => void told.push(seen) };
+    await show(world([withSpec(2, V2)]), item);
+    expect(told.at(-1)).toMatchObject({ version: 2, read: false });
+    await interact(() => told.at(-1)?.onEnd?.());
+    expect(told.at(-1)).toMatchObject({ version: 2, read: true });
+    await view?.unmount();
+    told.length = 0;
+    const root = await show(world([withSpec(2, V2)]), item);
+    expect(told.at(-1)).toMatchObject({ version: 2, read: true });
+    expect(root.querySelector('[data-again]')).not.toBeNull();
+    // The next version was read by nobody.
+    await view?.unmount();
+    await show(world([withSpec(3, V3)]), item);
+    expect(told.at(-1)).toMatchObject({ version: 3, read: false });
   });
 
   it('takes no press while the text does not stand on the page whole, and takes it once it does', async () => {
@@ -322,13 +436,12 @@ describe('the spec tab', () => {
     expect(marked.join(' ')).toContain('A square lid.');
   });
 
-  it('says "first time" only the first time: the same version opened again says it was read here before', async () => {
+  it('says "first time" only the first time', async () => {
     const first = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec' });
     expect(first.querySelector('[data-first]')).not.toBeNull();
     await view?.unmount();
     const again = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec' });
     expect(again.querySelector('[data-first]')).toBeNull();
-    expect(again.querySelector('[data-again]')?.textContent).toBe('You read this version here before.');
     expect(again.textContent).not.toContain('First time');
   });
 
@@ -366,25 +479,26 @@ describe('the spec tab', () => {
   });
 
   it('tells its host which version is on screen, the newest one, and whether a yes to the one on screen would be taken', async () => {
+    const unread = { read: false, onEnd: expect.any(Function) };
     const seen: unknown[] = [];
     const w = world([withSpec(2, V2)]);
     const root = await show(w, { task: 'F1', kind: 'spec', approve: 'host', onSpec: (at: unknown) => seen.push(at) });
-    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 2, canApprove: true, whole: true });
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 2, canApprove: true, whole: true, ...unread });
     w.tasks.set('F1', withSpec(3, V3));
     w.state.current = specState({ version: 3 });
     await changed(w, 'F1');
     // The text the reader has is still version 2, which the board has left: nothing can be approved until version 3 is read.
-    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 3, canApprove: false, whole: true });
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 3, canApprove: false, whole: true, ...unread });
     jest.useFakeTimers();
     try {
       await interact(() => root.querySelector<HTMLButtonElement>('[data-newer] button')?.click());
       await interact(() => flush());
       // A moment after the text changed under the reader a press is still not taken, here as in the panel's own button.
-      expect(seen.at(-1)).toEqual({ task: 'F1', version: 3, newest: 3, canApprove: false, whole: true });
+      expect(seen.at(-1)).toEqual({ task: 'F1', version: 3, newest: 3, canApprove: false, whole: true, ...unread });
       await interact(async () => {
         jest.advanceTimersByTime(APPROVE_SETTLE_MS);
       });
-      expect(seen.at(-1)).toEqual({ task: 'F1', version: 3, newest: 3, canApprove: true, whole: true });
+      expect(seen.at(-1)).toEqual({ task: 'F1', version: 3, newest: 3, canApprove: true, whole: true, ...unread });
     } finally {
       jest.useRealTimers();
     }
@@ -417,6 +531,34 @@ describe('the spec tab', () => {
     });
     expect(root.textContent).toContain('The text of version 2 is not on this read.');
     expect(seen).toEqual([]);
+  });
+
+  it('says over the host’s own buttons that the yes starts a ferret, and with what, and nothing where it starts nobody', async () => {
+    const onActions = (): void => undefined;
+    const w = world([withSpec(2, V2)]);
+    w.start.current = { state: 'yes', starts: 'Garden Claude' };
+    const root = await show(w, { task: 'F1', kind: 'spec', approve: 'host', onActions });
+    const line = root.querySelector('[data-yes-starts]');
+    expect(line?.textContent).toBe('Your yes starts a ferret, with Garden Claude.');
+    expect(line?.nextElementSibling?.classList.contains('fy-work-doc__host')).toBe(true);
+    await view?.unmount();
+    // Its lead only stopped: the yes starts that one again.
+    const wakes = world([withSpec(2, V2)]);
+    wakes.start.current = { state: 'yes', wakes: 'Mara' };
+    const again = await show(wakes, { task: 'F1', kind: 'spec', approve: 'host', onActions });
+    expect(again.querySelector('[data-yes-starts]')?.textContent).toBe('Your yes starts Mara again.');
+    await view?.unmount();
+    // Another live ferret has the task and gets the yes: nobody is started.
+    const held = world([withSpec(2, V2)]);
+    held.start.current = { state: 'held', ferret: 'f-nova' as never, name: 'Nova' };
+    const theirs = await show(held, { task: 'F1', kind: 'spec', approve: 'host', onActions });
+    expect(theirs.querySelector('.fy-work-doc__host')).not.toBeNull();
+    expect(theirs.querySelector('[data-yes-starts]')).toBeNull();
+    await view?.unmount();
+    // A lead hears the yes: it starts nobody, and the item says nothing of it.
+    const led = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec', approve: 'host', onActions });
+    expect(led.querySelector('.fy-work-doc__host')).not.toBeNull();
+    expect(led.querySelector('[data-yes-starts]')).toBeNull();
   });
 
   it('offers its host a place at the foot of the text while the version waits, and takes it back when a newer one comes', async () => {

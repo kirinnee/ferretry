@@ -10,7 +10,7 @@
  */
 
 import { SettingGroup, useMachineAway, useRead } from '@ferretry/app';
-import { browserClipboardWriter, CopyButton, Loading } from '@ferretry/app/ui';
+import { browserClipboardWriter, CopyButton, Loading, WaitsForYourOk } from '@ferretry/app/ui';
 import { CircleAlert, Gauge, ShieldCheck } from 'lucide-react';
 import type { LimitsPanelView } from '../../../contract/index.ts';
 import type { TerminalsApi } from '../../lib/plugin-client.ts';
@@ -21,6 +21,15 @@ export const limitsBadge = (view: LimitsPanelView): { readonly text: string; rea
   if (view.enforcement === 'cgroups') return { text: 'enforced', good: true };
   if (view.enforcement === 'priority') return { text: 'priority only', good: true };
   return { text: 'not enforced', good: false };
+};
+
+/** The sentence under the badge: only what is true of this computer now. */
+const topLine = (view: LimitsPanelView): string => {
+  if (!view.switchedOn)
+    return 'Limits are switched off: ferrets may take all of this computer. If its memory fills up, Ferretry may not answer until some is free again.';
+  return view.noMemoryLimit === undefined
+    ? 'Ferrets are kept below what you can really spend, so this machine’s daemon stays quick to answer even when the ferrets are busy. A guard against accidents, not a lock.'
+    : 'Limits are on, but this computer cannot keep them.';
 };
 
 /** The lines under "What is in force"; the ones the block above already says are not said twice. */
@@ -37,7 +46,9 @@ function NoMemoryLimit({ it }: { readonly it: NonNullable<LimitsPanelView['noMem
     <div className="mb-8 flex min-w-0 flex-col gap-4 px-1" data-no-memory-limit="">
       <div>
         <p className="m-0 text-ui font-semibold leading-base text-fg">Ferrets have no memory limit on this computer.</p>
-        <p className="m-0 mt-1 break-words text-meta leading-base text-muted">{it.because}</p>
+        <p className="m-0 mt-1 break-words text-meta leading-base text-muted">
+          {it.because.charAt(0).toUpperCase() + it.because.slice(1)}
+        </p>
       </div>
       <div>
         <p className="m-0 text-cell leading-base text-fg">{it.say}</p>
@@ -74,11 +85,7 @@ function LimitsCard({ view }: { readonly view: LimitsPanelView }) {
           {badge.text}
         </span>
       </div>
-      <p className="mb-8 mt-1 px-1 text-cell leading-base text-muted">
-        {view.noMemoryLimit === undefined
-          ? 'Ferrets are kept below what you can really spend, so this machine’s daemon stays quick to answer even when the ferrets are busy.'
-          : 'Limits are on, but this computer cannot keep them.'}
-      </p>
+      <p className="mb-8 mt-1 px-1 text-cell leading-base text-muted">{topLine(view)}</p>
       {view.noMemoryLimit === undefined ? null : <NoMemoryLimit it={view.noMemoryLimit} />}
       {lines.length === 0 ? null : (
         <SettingGroup label="What is in force">
@@ -119,9 +126,11 @@ function LimitsCard({ view }: { readonly view: LimitsPanelView }) {
         </div>
       )}
       <p className="m-0 px-1 text-meta leading-base text-muted">
-        To change a limit, edit <code className="font-mono text-fg">{view.file}</code> in Settings › Files. A change
-        that tightens a limit applies at once; one that raises a limit, or switches limits off, waits for you to confirm
-        it. Ferrets already running keep the limits they started with.
+        To change a limit, edit <code className="font-mono text-fg">{view.file}</code> in Settings › Files.
+      </p>
+      <p className="m-0 px-1 text-meta leading-base text-muted">
+        A change that tightens a limit applies at once; one that raises a limit, or switches limits off, waits for your
+        OK first. Ferrets already running keep the limits they started with.
       </p>
     </section>
   );
@@ -138,7 +147,13 @@ export function LimitsSurface({
   const { value: view, error, refresh } = useRead(call => api.limits(call), [api]);
   // Away: the shell's line says so and no loader turns; what was read stays, and is read again behind it when the machine is back.
   const away = useMachineAway(daemon, () => void refresh());
-  if (view !== undefined) return <LimitsCard view={view} />;
+  if (view !== undefined)
+    return (
+      <>
+        <WaitsForYourOk daemon={daemon} file="limits.yaml" onAnswered={() => void refresh()} />
+        <LimitsCard view={view} />
+      </>
+    );
   if (error === undefined) return away ? null : <Loading kind="panel" label="Reading ferret limits…" />;
   return (
     <section aria-label="Ferret limits unavailable" className="kt-panel p-panel" role="status">

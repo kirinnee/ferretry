@@ -15,6 +15,7 @@ import {
   type SweepMemoryStore,
 } from '../../../daemon/lib/board/index.ts';
 import { boardTask, withLane, FakeSessions, liveSession, NOW, rosterOf } from './support.ts';
+import { triage } from '../work/fixtures.ts';
 
 const NOW_MS = Date.parse(NOW);
 const MINUTE = 60_000;
@@ -89,6 +90,24 @@ describe('the nudge words', () => {
     should(nudgeMessage({ id: 'F412' }, 3 * HOUR, 'Doing')).equal(
       '&F412 has had no activity for 3h in Doing. Note why, block it, or drop it.',
     );
+  });
+});
+
+describe('a reminder on a task that is triaged and that nobody has begun', () => {
+  const work = { kind: 'make', stage: 'spec', triage: triage() } as const;
+  /** Whether the lead hears of it again, `since` after the last reminder. */
+  const again = (since: number, assignee: string | null) =>
+    planSweep(
+      { ...EMPTY_SWEEP_MEMORY, nudged: { F1: ago(since) } },
+      board(view({ id: 'F1', assignee, work }, { activity: 'stale' })),
+      everyone,
+      NOW,
+    ).nudges.map(each => each.ferret);
+
+  it('should come again after three days, not every two hours; with a ferret on it, every two hours', () => {
+    should(again(3 * HOUR, null)).eql([]);
+    should(again(73 * HOUR, null)).eql(['lead']);
+    should(again(3 * HOUR, 'child')).eql(['child']);
   });
 });
 

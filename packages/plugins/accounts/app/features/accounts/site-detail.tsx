@@ -17,10 +17,11 @@ import {
 } from '../../../contract/routes/index.ts';
 import { Check, Pencil, Plus, Trash2, X } from '../../shell.tsx';
 import { type ReactNode, useState } from 'react';
-import { ActionButton, Button } from '@ferretry/app/ui';
+import { ActionButton, Button, WaitsForYourOk } from '@ferretry/app/ui';
 import {
   accountTitle,
   DEFAULT_ONLY_ORDERS,
+  ACCOUNTS_FILE,
   DEFAULTS_PENDING_WORDS,
   type DefaultsRead,
   defaultKeysOf,
@@ -58,6 +59,10 @@ export interface SiteDetailProps {
   readonly tab: SiteTab;
   readonly onTab: (tab: SiteTab) => void;
   readonly onClosed: () => void;
+  /** The machine, for the change of its defaults that waits; absent where the page cannot say. */
+  readonly daemon?: string | undefined;
+  /** Reads the accounts again, once a change that waited is answered. */
+  readonly onAnswered?: (() => void) | undefined;
   /** Present only when this machine reports standing sign-in rules. */
   readonly rules?: RulesBinding | undefined;
 }
@@ -391,7 +396,17 @@ function SeenTab({ signIn }: SiteDetailProps): ReactNode {
 
 // ── Defaults ─────────────────────────────────────────────────────────────────────────────────────────
 
-function DefaultsTab({ signIn, account, accounts, defaults, ops, busy, error }: SiteDetailProps): ReactNode {
+function DefaultsTab({
+  signIn,
+  account,
+  accounts,
+  defaults,
+  ops,
+  busy,
+  error,
+  daemon,
+  onAnswered,
+}: SiteDetailProps): ReactNode {
   const keys = defaultKeysOf(signIn.place);
   const file = defaults.kind === 'read' ? defaults.file : undefined;
   const scoped = file === undefined ? [] : scopedLinesFor(file, account.id, keys);
@@ -402,6 +417,7 @@ function DefaultsTab({ signIn, account, accounts, defaults, ops, busy, error }: 
       <p className="m-0 text-cell text-muted" data-accounts-defaults-note="">
         {DEFAULT_ONLY_ORDERS}
       </p>
+      <WaitsForYourOk daemon={daemon} file={ACCOUNTS_FILE} onAnswered={onAnswered} />
       {defaults.kind === 'pending' ? (
         <p className="m-0 text-cell text-warn" data-accounts-defaults-pending="" role="status">
           {DEFAULTS_PENDING_WORDS}

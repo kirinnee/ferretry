@@ -24,7 +24,12 @@ const firstLine = (text: string): string => (text.trim().split('\n')[0] ?? '').s
  * sign-in still works), and the few values set here. Nothing here may widen that by hand, and no token
  * (`GH_TOKEN`, `GITHUB_TOKEN`, `hosts.yml`) is ever read or passed: `gh` finds its own sign-in.
  */
-const GH_ENVIRONMENT = { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' } as const;
+const GH_ENVIRONMENT = {
+  GH_PROMPT_DISABLED: '1',
+  GH_NO_UPDATE_NOTIFIER: '1',
+  GH_TELEMETRY: 'false',
+  NO_COLOR: '1',
+} as const;
 
 /**
  * The host's own `gh` CLI, run as a child with the host's own sign-in. Nothing here reads, passes or keeps a token:

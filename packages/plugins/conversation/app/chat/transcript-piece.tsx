@@ -1,5 +1,6 @@
 import { memo } from 'react';
-import type { AgentRunMark, TranscriptItem } from './transcript-entries.ts';
+import { type AgentRunMark, screenIdOf, type TranscriptItem } from './transcript-entries.ts';
+import { ChatRequestsAfter } from './chat-requests-view.tsx';
 import { TranscriptRow } from './transcript-row.tsx';
 import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
@@ -50,6 +51,7 @@ export const TranscriptPiece = memo(
         <RowSlot entry={item.entry} slot={CONVERSATION_ROW_SLOT} />
         {item.entry.rest === undefined || item.entry.event !== undefined ? null : <RecordRest id={item.entry.rest} />}
         {item.entry.kind === 'notice' ? <ConversationGap id={item.entry.id} /> : null}
+        <ChatRequestsAfter id={screenIdOf(item.entry)} />
       </>
     );
   },

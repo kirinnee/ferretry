@@ -33,6 +33,7 @@ import { workModeRoutes, workModeService, workOnFor } from './work-mode.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS, cardWaits } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
 import { topicRoutes } from './routes/topics.ts';
+import { triageNewRoutes } from './routes/triage-new.ts';
 import { workRoutes, workSubsystem } from './routes/work.ts';
 import { designCommentRoutes } from './routes/design-comments.ts';
 import { designRoutes } from './routes/designs.ts';
@@ -114,6 +115,7 @@ export default implementDaemon(manifest, {
       asks: ctx.needs.asks,
       ferrets: ctx.needs.ferrets,
       projects: () => ctx.uses.projects.current(),
+      runtimes: () => ctx.uses.runtimes.current(),
       conversation: () => ctx.uses.conversation.current(),
       // `card.moving`: takers say yes or no to a task changing lanes, asked by the service at its one write, whatever
       // moved the task; the first no wins, with its reason.
@@ -153,6 +155,7 @@ export default implementDaemon(manifest, {
         await service.act(id, request, caller, requestId),
       skip: (request: Parameters<typeof service.skip>[0], caller: BoardCaller) => service.skip(request, caller),
       start: world.start,
+      startState: world.startState,
     };
 
     const api: BoardApi = {
@@ -359,6 +362,9 @@ export default implementDaemon(manifest, {
       message => kernel.log.warn(message),
     );
 
+    const works = workSubsystem(world.work, world.spec, world.answers);
+    const newTask = world.askFirst.newTask(works.triage);
+
     const writeProgress: ToolHandler = async (call, input) => {
       const asked = TaskProgressToolInputSchema.safeParse(input);
       if (!asked.success) return { text: 'task_progress takes a task and any of now, doneSoFar, next', isError: true };
@@ -374,7 +380,8 @@ export default implementDaemon(manifest, {
       routes: {
         ...boardRoutes(acting),
         ...workModeRoutes(workMode, ctx.needs.ferrets, () => undefined),
-        ...workRoutes(workSubsystem(world.work, world.spec, world.answers)),
+        ...workRoutes(works),
+        ...triageNewRoutes(newTask),
         ...designRoutes(world.designs),
         ...designCommentRoutes(world.designComments),
         ...findRoutes({
@@ -413,6 +420,8 @@ export default implementDaemon(manifest, {
         // The session archive (Ferrets): every task's owner, assignee, drop and lane category, read afresh each pass.
         // Off until the owner names an age; a read that fails keeps every ferret live.
         'session.archive-keeps': () => [{ id: 'board', item: boardArchiveKeeps(service) }],
+        // Beside a message that goes in, and before a commit, a push or a pull request: the wish gets its task first.
+        'ferret.work-rule': () => [{ id: 'board', item: world.askFirst.rule }],
         // What a launch's compaction texts say of the ferret's task (core's frame, Board's words), only while Board is on.
         'launch.parts': () => boardLaunchParts(kernel, stateOf('planning-skill')),
         // A turn ended (Conversation): the turn-end check.

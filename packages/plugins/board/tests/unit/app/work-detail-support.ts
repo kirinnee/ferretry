@@ -1,4 +1,5 @@
 /** Fixtures for a Work task's detail: a task with a work block, and what its loops answer, each parsed with the owning schema. */
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { specBytes } from '../../../contract/index.ts';
 import { interact, must } from '@ferretry/app/testing';
 import { boardTask } from './board-support.ts';
@@ -87,3 +88,10 @@ export const specState = (over: Record<string, unknown> = {}) => ({
   reasons: [{ code: 'owner-idea', text: 'the owner asked for it' }],
   ...over,
 });
+
+/** A window that cannot say what is in sight: nothing waits there for the end of a text, so a row can ask about the yes itself. Gives the way back. */
+export const withoutSight = (): (() => void) => {
+  const putBack = rememberOwn(globalThis, 'IntersectionObserver');
+  (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = undefined;
+  return putBack;
+};

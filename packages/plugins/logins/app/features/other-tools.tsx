@@ -10,6 +10,7 @@
  *
  * {@link ToolTiles} draws every one of them on the page itself, right under Claude Code and Codex, in tool order: none is behind a
  * fold (the fold keeps only the API keys and providers).
+ * - A tool whose own plugin signs in AND that takes a key (Kiro) draws that panel first; "Use a key instead" in it opens its providers.
  * - A tool no provider is made for (OpenCode takes any key login) says so: the providers below are its logins.
  */
 import { PanelSlot, daemonSettingsHref, useOptionalRouter, useSlotHasUsablePanels } from '@ferretry/app';
@@ -108,18 +109,23 @@ function ProviderToolTile({
   );
 }
 
-/** A tool whose own CLI holds the machine's one sign-in (Google Antigravity): its own sign-in panel and a link on to its runtime. */
+/**
+ * A tool whose own CLI holds the machine's one sign-in (Google Antigravity): its own sign-in panel and a link on to its runtime. With
+ * `onUseKey` the tool takes a key too (Kiro): its panel offers it, and makes the runtime itself.
+ */
 function MachineToolTile({
   tool,
   daemon,
   router,
+  onUseKey,
 }: {
+  readonly onUseKey?: () => void;
   readonly tool: RegisteredTool;
   readonly daemon: string | undefined;
   readonly router: ReturnType<typeof useOptionalRouter>;
 }) {
   // The one plain line of how this tool gets its login, the same words every tool row uses (login-way.ts).
-  const way = loginWayOf({ machine: true, accepts: tool.accepts });
+  const way = loginWayOf({ machine: true, ownSignIn: tool.ownSignIn, accepts: tool.accepts });
   const to = daemon === undefined ? undefined : addRuntimeHref(daemon, tool.key);
   // A tool that is not on the machine shows the install card (Runtimes fills the slot) and nothing else; its own sign-in is drawn once it is here.
   // With no card placed there is nothing to wait for, so the sign-in stands as it always did.
@@ -135,7 +141,9 @@ function MachineToolTile({
       <div className={TILE_STATIC} data-other-tool-button={tool.key}>
         <span className="text-row font-semibold text-fg">{tool.label}</span>
         <span className="text-cell leading-base text-muted" data-other-tool-note={tool.key}>
-          {`${way.words}, once for the whole machine: there is no login to add here.`}
+          {onUseKey === undefined
+            ? `${way.words}, once for the whole machine: there is no login to add here.`
+            : `${way.words}.`}
         </span>
         {daemon === undefined || !cardPlaced ? null : (
           <div className="w-full min-w-0" data-other-tool-install={tool.key}>
@@ -159,10 +167,11 @@ function MachineToolTile({
               daemon={daemon}
               slot="settings"
               include={ref => ref.plugin === tool.key && ref.id === 'sign-in'}
+              {...(onUseKey === undefined ? {} : { props: { onUseKey } })}
             />
           </div>
         )}
-        {to === undefined || !signInShown ? null : (
+        {to === undefined || !signInShown || onUseKey !== undefined ? null : (
           <a
             className="min-h-control text-cell font-semibold text-accent underline"
             href={to}
@@ -210,6 +219,14 @@ export function ToolTiles({
               {signIn(tool.key)}
             </div>
           </li>
+        ) : tool.ownSignIn === true ? (
+          <MachineToolTile
+            key={tool.key}
+            tool={tool}
+            daemon={daemon}
+            router={router}
+            onUseKey={() => (providersOfTool(catalog, tool.key).length > 0 ? onPick(tool.key) : onShowProviders())}
+          />
         ) : tool.machine === true ? (
           <MachineToolTile key={tool.key} tool={tool} daemon={daemon} router={router} />
         ) : (

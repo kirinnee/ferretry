@@ -35,11 +35,18 @@ describe('retention.yaml', () => {
   });
 
   test('durations come out in milliseconds, and off is absent', () => {
-    expect(retentionRule(file({ ferret: { archiveAfter: '72h', deleteAfter: '30d' } }), 'ferret')).toEqual({
+    expect(retentionRule(file({ task: { archiveAfter: '72h', deleteAfter: '30d' } }), 'task')).toEqual({
       archiveAfter: milliseconds(72 * 3_600_000),
       deleteAfter: milliseconds(30 * 24 * 3_600_000),
     });
     expect(retentionRule(file({ ferret: { archiveAfter: 'off' } }), 'ferret')).toEqual({});
+  });
+
+  test('a ferret follows its deleteAfter like every kind: what comes first is the brake of the kind, not this rule', () => {
+    expect(retentionRule(file({ ferret: { archiveAfter: '72h', deleteAfter: '30d' } }), 'ferret')).toEqual({
+      archiveAfter: milliseconds(72 * 3_600_000),
+      deleteAfter: milliseconds(30 * 24 * 3_600_000),
+    });
   });
 
   test('deleteAfter must be longer than archiveAfter, and needs an archive time', () => {
@@ -66,6 +73,16 @@ describe('what loosens is deleting', () => {
     expect(
       retentionLoosens(file({ ferret: { deleteAfter: '60d' } }), file({ ferret: { deleteAfter: '30d' } })),
     ).toHaveLength(1);
+  });
+  test('for ferrets it says that the owner is told first and that the talk stays; for another kind it does not', () => {
+    const stays = "What was said stays on this computer in the agent's own files.";
+    const sooner = retentionLoosens(file({ ferret: { deleteAfter: '60d' } }), file({ ferret: { deleteAfter: '30d' } }));
+    expect(retentionLoosens(none, file({ ferret: { deleteAfter: '30d' } }))[0]).toEndWith(stays);
+    expect(sooner[0]).toEndWith(stays);
+    expect(sooner[0]).toContain(
+      'First you are told which ones, and nothing goes until 7 days after you said yes there',
+    );
+    expect(retentionLoosens(none, file({ task: { deleteAfter: '30d' } }))[0]).not.toContain('What was said');
   });
   test('turning it off, lengthening it and any archiveAfter edit are not held', () => {
     expect(

@@ -117,6 +117,24 @@ describe('what a pane refuses', () => {
     should(refusals[0]).match({ message: /requires a live harness pane/u });
   });
 
+  it('should say in words that a ferret hangs at Claude’s own switch question, and only when that is the bottom of the pane', () => {
+    const question = [
+      '❯ /effort high',
+      '  Change effort level?',
+      '  Your next response will be slower and use more tokens',
+      '  ❯ 1. Yes, switch to high',
+      '    2. No, go back',
+      '  enter to confirm · esc to cancel',
+    ].join('\n');
+    const said = (visible: string) =>
+      paneRefusal({ alive: true, dead: false, promptReady: false, visible })?.message ?? '';
+
+    should(said(question)).match(/asks “Change effort level\?”.*press Enter there to switch to high, or Esc/u);
+    should(said(question.replace('Change effort level?', 'Switch model?'))).match(/asks “Switch model\?”/u);
+    should(said(`${question}\n● Working on it`)).match(/waiting at an idle prompt/u);
+    should(paneRefusal({ alive: true, dead: false, promptReady: true, visible: question })).be.undefined();
+  });
+
   it('should refuse a pane that is not at an idle prompt', () => {
     // Act / Assert
     should(paneRefusal({ alive: true, dead: false, promptReady: false })).match({

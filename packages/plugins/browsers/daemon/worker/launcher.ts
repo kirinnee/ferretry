@@ -585,8 +585,8 @@ class LeasedBrowser implements BrowserAutomation {
     this.worker.startScreencast(pageId, viewport, listener, stopped);
   stopScreencast: BrowserAutomation['stopScreencast'] = (pageId, listener) =>
     this.worker.stopScreencast(pageId, listener);
-  setScreencastPace: NonNullable<BrowserAutomation['setScreencastPace']> = (pageId, listener, castMs) =>
-    this.worker.setScreencastPace(pageId, listener, castMs);
+  setScreencastPace: NonNullable<BrowserAutomation['setScreencastPace']> = (pageId, listener, castMs, crisp) =>
+    this.worker.setScreencastPace(pageId, listener, castMs, crisp);
   dispatchInput: BrowserAutomation['dispatchInput'] = (pageId, input) => this.worker.dispatchInput(pageId, input);
   async close(): Promise<void> {
     await this.stop();

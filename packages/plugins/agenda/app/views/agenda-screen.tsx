@@ -15,7 +15,7 @@ import { AskStepsContext } from '../features/agenda/ask-steps.tsx';
 import { PlacesPage } from '../features/places/places-page.tsx';
 import { useItemOpened } from '../hooks/use-item-opened.tsx';
 import { useItemSteps } from '../hooks/use-item-steps.ts';
-import { useNextItem } from '../hooks/use-next-item.ts';
+import { onwardTo, useNextItem } from '../hooks/use-next-item.ts';
 import { useRequestWay } from '../hooks/use-request-way.ts';
 import { AgendaClientContext } from '../lib/agenda-client-context.tsx';
 import type { AgendaFleet } from '../lib/agenda-fleet.ts';
@@ -51,10 +51,10 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
     const steps = useItemSteps(runtime, asked ?? '', undefined, goTo);
     const onAnswering = useCallback(() => {
       const row = next();
-      return () => {
+      return onwardTo(row, () => {
         if (row === undefined) back();
         else navigate(placeHref(links.ask(daemon, boardOf(row), row.id), place), { replace: true });
-      };
+      });
     }, [next, back, navigate, links]);
     const ofRequest = useRequestWay(daemon);
     const openCard = useCallback(

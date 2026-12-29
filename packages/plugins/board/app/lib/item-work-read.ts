@@ -7,6 +7,9 @@
  *
  * `noteRead` is the one call: it records that `read` is now on screen and answers the older text it should be compared with, which is the
  * last DIFFERENT, OLDER version this device read (so a reload of the same version keeps showing the same changes).
+ *
+ * `noteEnd` records that the END of that very text was in sight. Only then does the tab say "you read this version", and only then does its yes
+ * stand open at once the next time.
  */
 
 import { localKey } from '@ferretry/app';
@@ -19,6 +22,8 @@ export interface SpecRead {
 interface Entry {
   readonly read: SpecRead;
   readonly before: SpecRead | null;
+  /** The end of `read` was in sight; absent while it was only opened. */
+  readonly end?: true;
 }
 
 /** The part of `Storage` this file uses, so a suite passes a map and a device without storage passes nothing. */
@@ -46,9 +51,9 @@ const entryOf = (raw: string | null): Entry | null => {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== 'object' || parsed === null) return null;
-    const { read, before } = parsed as { read?: unknown; before?: unknown };
+    const { read, before, end } = parsed as { read?: unknown; before?: unknown; end?: unknown };
     if (!isRead(read)) return null;
-    return { read, before: isRead(before) ? before : null };
+    return { read, before: isRead(before) ? before : null, ...(end === true ? { end } : {}) };
   } catch {
     return null;
   }
@@ -100,13 +105,14 @@ const keep = (keeper: ReadKeeper, key: string): void => {
 /**
  * What this device knew of the spec when it was drawn, so the tab only says what is true:
  *  - `first`   it never read this task's spec here;
- *  - `again`   it read THIS version here before (`before` is the older copy it was compared with then, if there was one);
+ *  - `again`   THIS version was opened here before (`before` is the older copy it was compared with then, if there was one), and with `end` this
+ *              very text was read to its end;
  *  - `newer`   it read an older version here: `before` is that copy;
  *  - `none`    nothing is known (no storage, no machine, a record it cannot read, or a version older than the one read): the tab says nothing.
  */
 export type ReadNote =
   | { readonly kind: 'first' }
-  | { readonly kind: 'again'; readonly before: SpecRead | null }
+  | { readonly kind: 'again'; readonly before: SpecRead | null; readonly end?: true }
   | { readonly kind: 'newer'; readonly before: SpecRead }
   | { readonly kind: 'none' };
 
@@ -133,7 +139,8 @@ export const noteRead = (
     } catch {
       // A refused store costs only the order of the kept tasks.
     }
-    return { kind: 'again', before: entry.before };
+    const whole = entry.end === true && entry.read.markdown === read.markdown;
+    return { kind: 'again', before: entry.before, ...(whole ? { end: true } : {}) };
   }
   // An older version than the one already read (a spec that went back) says nothing and overwrites nothing.
   if (entry !== null && entry.read.version > read.version) return NONE;
@@ -149,4 +156,17 @@ export const noteRead = (
   }
   if (entry === null) return mayHaveBeenRead ? NONE : { kind: 'first' };
   return { kind: 'newer', before: entry.read };
+};
+
+/** The end of this very text was in sight here. A device that keeps nothing, or holds another text by now, is asked to read it again next time. */
+export const noteEnd = (keeper: ReadKeeper | null, daemon: string | undefined, task: string, read: SpecRead): void => {
+  if (keeper === null || daemon === undefined || daemon === '') return;
+  const key = keyOf(daemon, task);
+  try {
+    const entry = entryOf(keeper.getItem(key));
+    if (entry?.read.version !== read.version || entry.read.markdown !== read.markdown) return;
+    keeper.setItem(key, JSON.stringify({ ...entry, end: true }));
+  } catch {
+    // Not kept: the next visit asks for the end once more.
+  }
 };

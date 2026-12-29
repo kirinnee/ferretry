@@ -60,7 +60,7 @@ export const GH_QUESTION: QuestionKind = {
   openMs: GH_ASK_HOURS * 3_600_000,
   answerMs: GH_YES_MINUTES * 60_000,
   tells: true,
-  late: 'This question expired. The ferret asks again when it still needs it.',
+  late: 'Nobody answered this question in time, so it expired. The ferret asks again when it still needs it.',
 };
 
 /** One command as the runner settled it: who asks, as which account, and the command with its repository named. */
@@ -500,7 +500,7 @@ export class GhAsk {
     ].join('\n');
     // What nobody needs before the press stands behind its own name, under the buttons.
     const more = [
-      `- **Allow once** lets only this one command through, within ${GH_YES_MINUTES} minutes. **No** lets nothing through.`,
+      `- A yes lets only this one command through, within ${GH_YES_MINUTES} minutes. **No** lets nothing through.`,
       ...(leave === undefined ? [] : leaveLines(leave, long, code(repo))),
       `- Ferret: ${code(command.ferret)}`,
       `- Stands at Ask me: ${row}`,
@@ -538,7 +538,7 @@ const wordsOf = (command: AskedCommand): QuestionWords => {
   const what = `gh ${command.argv[0]} ${command.argv[1]}`;
   return {
     noAgenda: `"${what}" needs the person's yes, and there is no agenda here to ask on. They can do it on GitHub.`,
-    expired: 'That question expired. Run the command again to ask anew.',
+    expired: 'Nobody answered that question in time, so it expired. Run the command again to ask anew.',
     closed: 'The person closed this question without an answer. Ask them before trying again.',
     notOwner: 'Only the person can allow this.',
     waiting: ask =>

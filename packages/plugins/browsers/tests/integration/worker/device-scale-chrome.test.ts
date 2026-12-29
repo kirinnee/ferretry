@@ -21,6 +21,8 @@ import { cdpTap } from '../../support/cdp-tap.ts';
  *   - a viewport that would pass the pixel cap is drawn at a lower scale, never refused;
  *   - a real change is told from the redraw of the worker's own screenshot, the viewer is left on the last picture, sharp, and then nothing
  *     follows; a page that holds or held a password field is drawn masked in every frame.
+ *   - a filled password field that a scroll, or the pointer alone, brings onto a page shows in no picture (all kinds of bringing it, by wheel and
+ *     by finger: tests/realworld/worker/scroll-brings-a-field.realworld.test.ts).
  * WHEN a picture is taken is proven on a fake clock, for every timing: tests/unit/worker/sharp-settle.test.ts.
  *
  * Synthetic page; every listener is on an OS-chosen loopback port and no request leaves the machine.
@@ -64,6 +66,12 @@ const MOVING_SECRET_PAGE = `<!doctype html><title>Moving secret</title><body sty
  if(n%3===0){const extra=document.createElement('input');extra.id='extra';extra.type='password';extra.value='synthetic-revealed-secret';extra.style.top='320px';document.body.append(extra);
  const mark=document.createElement('div');mark.id='extra-mark';mark.className='mark';mark.style.top='320px';document.body.append(mark);}
 });</script></body>`;
+
+/** The `n`-th `event` brings a filled password field, green so that a picture of it is told at once. */
+const BRINGS_A_FIELD = (event: 'scroll' | 'mousemove', n: number): string =>
+  `<!doctype html><title>Brings</title><body style="margin:0;background:#fff;height:9000px">
+<script>let n=0;addEventListener('${event}',()=>{n+=1;if(n===${String(n)})document.body.insertAdjacentHTML('beforeend',
+'<div><form><input type=password value=synthetic-brought-secret style="position:fixed;left:30px;top:40px;width:240px;height:40px;border:0;padding:0;background:#00d000"></form></div>')})</script></body>`;
 
 const PAGE = `<!doctype html><title>Scale</title><body style="margin:0;background:#fff">
 <div style="position:absolute;left:${String(HAIRLINE.left)}px;top:${String(HAIRLINE.top)}px;width:${String(HAIRLINE.width)}px;height:1px;background:#000"></div>
@@ -161,6 +169,44 @@ async function open(path = '/scale'): Promise<void> {
   await raw.bringToFront();
 }
 
+/** A worker of its own: what one has learned of the browser's fields stays with it. */
+const connectWorker = async (): Promise<BrowserWorkerClient> =>
+  await BrowserWorkerClient.connect({
+    start: REAL_WORKER().start,
+    clock: wallClock(),
+    endpoint: wire.endpoint,
+    stageDirectory: join(root, 'stage'),
+    environment: { HOME: process.env.HOME, PATH: process.env.PATH },
+    frameIntervalMs: 0,
+  });
+
+/** How many of these pictures show the green of a field that is not covered. */
+async function showingGreen(frames: readonly BrowserScreencastFrame[]): Promise<number> {
+  return await decoder.evaluate(
+    async all => {
+      let showing = 0;
+      for (const data of all) {
+        const image = new Image();
+        image.src = `data:image/jpeg;base64,${data}`;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('no decoder');
+        ctx.drawImage(image, 0, 0);
+        const pixels = ctx.getImageData(0, 0, image.width, image.height).data;
+        let green = 0;
+        for (let at = 0; at < pixels.length; at += 4)
+          if ((pixels[at] ?? 0) < 90 && (pixels[at + 1] ?? 0) > 150 && (pixels[at + 2] ?? 0) < 90) green += 1;
+        if (green > 30) showing += 1;
+      }
+      return showing;
+    },
+    frames.map(frame => frame.dataBase64),
+  );
+}
+
 async function click(at: { readonly x: number; readonly y: number }): Promise<void> {
   const mouse = { kind: 'mouse', button: 'left', clickCount: 1, x: at.x, y: at.y } as const;
   await client.dispatchInput(pageId, { ...mouse, type: 'mousePressed', buttons: 1 });
@@ -183,6 +229,8 @@ describe('a screen that watches the page sharply', () => {
             '/secret': SECRET_PAGE,
             '/moving-secret': MOVING_SECRET_PAGE,
             '/moving': MOVING_PAGE,
+            '/scroll-brings': BRINGS_A_FIELD('scroll', 15),
+            '/pointer-brings': BRINGS_A_FIELD('mousemove', 15),
             '/guarded-moving': MOVING_PAGE.replace(
               '<script>',
               '<input id=secret type=password style="position:absolute;left:30px;top:40px;width:240px;height:40px;border:0;padding:0"><script>',
@@ -204,14 +252,7 @@ describe('a screen that watches the page sharply', () => {
     decodingBrowser = await chromium.launch({ executablePath, headless: true, args });
     decoder = await decodingBrowser.newPage();
     wire = await cdpTap(cdp);
-    client = await BrowserWorkerClient.connect({
-      start: REAL_WORKER().start,
-      clock: wallClock(),
-      endpoint: wire.endpoint,
-      stageDirectory: join(root, 'stage'),
-      environment: { HOME: process.env.HOME, PATH: process.env.PATH },
-      frameIntervalMs: 0,
-    });
+    client = await connectWorker();
   }, 60_000);
 
   afterAll(async () => {
@@ -448,7 +489,33 @@ describe('a screen that watches the page sharply', () => {
 
   // FROM HERE ON the browser context is marked sensitive for good, and every page in it is drawn from the guard's own screenshots (the slow,
   // safe path), so the tests above must not run after these.
-  it('guards a page from the moment a password field was in it, although it was nested in a block that is gone again', async () => {
+  it('guards a page from the moment a password field was in it: one a scroll or the pointer brings, and one nested in a block that is gone again', async () => {
+    const shared = client;
+    for (const [path, type] of [
+      ['/scroll-brings', 'mouseWheel'],
+      ['/pointer-brings', 'mouseMoved'],
+    ] as const) {
+      client = await connectWorker();
+      try {
+        await watched(path, PHONE, async seen => {
+          await seen.base.next(() => true, 'the first picture', 0);
+          const before = seen.arrivals.length;
+          for (let n = 0; n < 18; n += 1) {
+            // A page that scrolls keeps moving on the screen: nothing secret is on it so far
+            if (n === 14 && type === 'mouseWheel') expect(seen.arrivals.length - before).toBeGreaterThan(1);
+            const at = { x: type === 'mouseMoved' ? 40 + n : 40, y: 300 };
+            await client.dispatchInput(pageId, { kind: 'mouse', type, ...at, buttons: 0, deltaX: 0, deltaY: 12 });
+          }
+          const covered = async (last: BrowserScreencastFrame) =>
+            (await inspect(last.dataBase64, 'image/jpeg', { x: 150, from: 45, to: 75 })).ink > 27;
+          await ends(seen, 'the covered field', covered, 100);
+          expect(await showingGreen(seen.base.all())).toBe(0);
+        });
+      } finally {
+        await client.close();
+        client = shared;
+      }
+    }
     await watched('/moving', { ...PHONE, scale: 2 }, async seen => {
       await seen.base.next(each => scaleOf(each) === 1, 'a native picture: this page is not guarded yet', 0);
       await seen.base.next(each => scaleOf(each) === 2, 'its first sharp picture', 0);

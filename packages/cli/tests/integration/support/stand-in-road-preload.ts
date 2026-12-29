@@ -31,7 +31,8 @@ const gh = Bun.which('gh') ?? '';
 const LOCATOR = `export const ghLocator = () => async () => ({
   program: ${JSON.stringify(gh)}, path: ${JSON.stringify(process.env['PATH'] ?? '')}, verify: async () => true,
   formatter: async () => { throw new Error('no formatter on this road'); },
-});`;
+});
+export const trustedGh = () => async () => true;`;
 const FAST: readonly (readonly [string, string])[] = [
   ['POLL_OPEN_MS = 60_000', 'POLL_OPEN_MS = 400'],
   ['POLL_IDLE_MS = 10 * 60_000', 'POLL_IDLE_MS = 400'],

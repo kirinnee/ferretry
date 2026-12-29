@@ -1,49 +1,46 @@
 /**
- * WHY THE MESSAGE BOX UNDER AN OPEN ITEM IS SHUT, and how to go on: the item's ferret has finished, or was stopped. On the ferret's own
- * page its state and Resume stand in the header; an item shows neither, so it says so here and leads there. Beside buttons it says no more
- * than is true of them: an answer that goes to this ferret starts it again; what a plugin does with its answer is not known here.
+ * WHAT SEND DOES UNDER AN OPEN ITEM WHOSE FERRET IS NOT RUNNING. On the ferret's own page its state and Resume stand in the header; an item shows
+ * neither, so one line over its open message box says it. The person's own words start the ferret again, once: as the answer of its own item
+ * (Asks' delivery) and as a message (Mailbox: only the owner's own new send starts a stopped ferret). Nothing here starts anything itself.
  */
 
-import { daemonHomeHref } from '@ferretry/app';
-import { RouteLink } from '@ferretry/app/ui';
+/** Where the ferret stands: it said its work was done, somebody stopped it, it could not start, or it is starting now. */
+export type FerretRest = 'finished' | 'stopped' | 'not-started' | 'starting';
 
-/** The words between the ferret's state and the link, by who gets an answer pressed on the item. */
-const THEN = {
-  ferret: '. Your answer above starts it again; to write to it, ',
-  plugin: '. To write to it, ',
-  none: ', so it takes no messages now. To write to it, ',
-} as const;
+/** The machine's sentences are written to follow a colon; the stop at the end is this line's own. */
+const bare = (why: string): string => why.replace(/[.\s]+$/u, '');
 
 export function EndedUnderAsk({
-  daemon,
-  ferret,
   name,
-  finished,
-  answersGoTo,
-  onNavigate,
+  rest,
+  why,
+  sendStarts,
 }: {
-  readonly daemon: string;
-  readonly ferret: string;
   /** What the ferret is called. */
   readonly name: string;
-  /** It said its work was done; otherwise it was stopped. */
-  readonly finished: boolean;
-  /** Who gets an answer pressed on the item; `none` when it has no button to press. */
-  readonly answersGoTo: keyof typeof THEN;
-  readonly onNavigate?: (to: string) => void;
+  readonly rest: FerretRest;
+  /** Why it could not start, in the machine's own sentence, when it kept one. */
+  readonly why?: string | undefined;
+  /** What is sent from the box goes to this ferret. An answer that goes to a part of the program does not, and nothing is said of what that does. */
+  readonly sendStarts: boolean;
 }) {
+  const said =
+    rest === 'starting'
+      ? `Starting ${name}.`
+      : rest === 'not-started'
+        ? `${name} could not start${why === undefined ? '' : `: ${bare(why)}`}.`
+        : `${name} ${rest === 'finished' ? 'has finished' : 'is stopped'}.`;
+  const then = !sendStarts
+    ? ''
+    : rest === 'starting'
+      ? ' What you send goes to it once it runs.'
+      : rest === 'not-started'
+        ? ' What you send tries to start it again.'
+        : ' What you send starts it again.';
   return (
-    <p className="m-0 px-3 py-1.5 text-sm text-fg" data-ask-ferret-ended="" role="status">
-      {name} {finished ? 'has finished' : 'is stopped'}
-      {THEN[answersGoTo]}
-      <RouteLink
-        className="font-semibold underline underline-offset-2"
-        to={`${daemonHomeHref(daemon)}/ferrets/${encodeURIComponent(ferret)}/chat`}
-        {...(onNavigate === undefined ? {} : { onNavigate })}
-      >
-        open its chat
-      </RouteLink>{' '}
-      and press Resume.
+    <p className="m-0 px-1 py-1 text-sm text-fg" data-ask-ferret-ended={rest} role="status">
+      {said}
+      {then}
     </p>
   );
 }

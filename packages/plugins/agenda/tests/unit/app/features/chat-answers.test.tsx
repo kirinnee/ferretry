@@ -219,6 +219,21 @@ describe('the answers on the chat’s box', () => {
     ]);
   });
 
+  it('are not there while a spec on the item waits for its yes: no Got it puts the item away', async () => {
+    const item = question(1, { type: 'agenda', title: 'The shop page is slow', options: undefined });
+    const world = worldOf([item]);
+    const { agendas } = world.table.world.daemon;
+    const act = { id: 'A3', kind: 'spec', thing: 'F1', version: 1, asked: 1, title: 'Approve the spec: The map' };
+    const GOT_IT = { type: 'got-it', options: undefined, recommended: undefined };
+    agendas.A1 = roundOf({ hung: [{ ...act, state: 'open' }] }, GOT_IT);
+    const root = await draw(world);
+    expect(root.querySelector('[data-chat-answers]')).toBeNull();
+    agendas.A1 = roundOf({ hung: [{ ...act, state: 'ended', ended: { said: 'yes', words: 'Approve' } }] }, GOT_IT);
+    world.list({ ...item, version: 5 });
+    await spin();
+    expect(root.querySelector('[data-answer="got-it"]')).not.toBeNull();
+  });
+
   it('open the item from the question’s line, and answer nothing by it', async () => {
     const world = worldOf([question()]);
     const root = await draw(world);

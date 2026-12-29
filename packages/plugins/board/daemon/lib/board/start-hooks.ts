@@ -16,11 +16,16 @@ const DAEMON_WORKER_LABELS: ReadonlySet<string> = new Set(['ferretry-learning', 
 export async function admitNamedTask(
   tasks: Pick<FerretTasks, 'startOn'> & Partial<Pick<FerretTasks, 'newUnderRefusal'>>,
   input: Pick<StartDecideInput, 'card' | 'by' | 'parent'>,
+  /** Whether the lead may hand work over at all (`ferret.work-rule`); absent, or no answer: it may. */
+  rule?: { readonly handOver: (ferret: string) => Promise<string | undefined> },
 ): Promise<HookDecision> {
   // `fy new` with no task named, run by a lead whose own task is the owner's untriaged ask: that ask is triaged first, so no
   // helper is launched under it (its task would be the agent's by its own record and take the quick path round the rule).
   if (input.card === undefined && (input.by === 'ferret' || input.by === 'pack') && input.parent !== undefined) {
-    const reason = await tasks.newUnderRefusal?.(input.parent).catch(() => undefined);
+    const lead = input.parent;
+    const reason =
+      (await tasks.newUnderRefusal?.(lead).catch(() => undefined)) ??
+      (await rule?.handOver(lead).catch(() => undefined));
     return reason === undefined ? ALLOW : { allow: false, reason };
   }
   if (input.card === undefined || input.by === 'board' || input.by === 'resume') return ALLOW;
@@ -56,7 +61,7 @@ export async function ferretStartedTask(ports: FerretStartedPorts, started: Ferr
         diagnostics.warn(`stopping ${started.ferret}: ${reason}`);
         await ferrets.stop(started.ferret, 'now', reason);
       };
-      const handed = await tasks.startOn(started.parent, started.card as TaskId);
+      const handed = await tasks.startOn(started.parent, started.card as TaskId, true, started.ferret);
       if (handed.delegation === undefined)
         return await stop(handed.refusal ?? `task ${started.card} cannot be handed over`);
       const taken = await tasks.takeOver(handed.delegation, started.ferret, stop);
@@ -65,6 +70,9 @@ export async function ferretStartedTask(ports: FerretStartedPorts, started: Ferr
       return;
     }
     if (started.brief === undefined) return;
+    // The owner's own start makes no task: the first message may be a question. The ferret triages what is work in it
+    // (docs/board.md "Every wish gets its task"), and a task handed to a helper is still made here.
+    if (started.by === 'owner' && started.parent === undefined) return;
     // The ferret's own title (`--name`) names its task before the brief's first words do; its callsign never does.
     const title = (await Promise.resolve(ferrets.get?.(started.ferret as never)).catch(() => undefined))?.title;
     const opened = await tasks.open({

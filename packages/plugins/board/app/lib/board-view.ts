@@ -11,19 +11,20 @@ import { laneWords } from './discovery-links.ts';
 
 export type BoardTaskOf = BoardModel['cards'][number];
 
-export const BOARD_VIEWS = ['kanban', 'list', 'tree', 'dependencies', 'archive'] as const;
+export const BOARD_VIEWS = ['kanban', 'list', 'table', 'tree', 'dependencies', 'archive'] as const;
 export type BoardViewId = (typeof BOARD_VIEWS)[number];
-/** The three views that are visits, not the way a device reads its board: they sit under "More views", quieter than Board | List. */
 /** The header counts of a view: the List draws Done as a group with its number, so it never also says "N done hidden" (the Board keeps it). */
 export const headCountsIn = (counts: BoardCounts, view: BoardViewId): BoardCounts =>
   view === 'list' ? { ...counts, closedHidden: 0 } : counts;
 
+/** The three views that are visits, not the way a device reads its board: they sit under "More views", quieter than Board | List | Table. */
 export const OTHER_BOARD_VIEWS = ['tree', 'dependencies', 'archive'] as const;
 export type OtherBoardViewId = (typeof OTHER_BOARD_VIEWS)[number];
 
 export const BOARD_VIEW_LABEL: Readonly<Record<BoardViewId, string>> = {
   kanban: 'Board',
   list: 'List',
+  table: 'Table',
   tree: 'Tree',
   dependencies: 'Dependencies',
   archive: 'Archive',
@@ -33,6 +34,7 @@ export const BOARD_VIEW_LABEL: Readonly<Record<BoardViewId, string>> = {
 export const BOARD_VIEW_HINT: Readonly<Record<BoardViewId, string>> = {
   kanban: 'Each project is a row; its lanes are the steps a task moves through',
   list: 'Every task in one list',
+  table: 'One line for each task that goes on: its name, its type and its status',
   tree: 'Tasks nested under the task they belong to',
   dependencies: 'Which task waits on which',
   archive: 'Closed and dropped tasks',

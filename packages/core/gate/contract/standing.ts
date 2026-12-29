@@ -183,7 +183,11 @@ export interface StoredStepUpProof {
  * act is claimed only through {@link ClaimStoredProof}. A staged login's `loosen-config` also names its immutable id.
  */
 export interface ClaimFreshStepUp {
-  (act?: MachineSkippableStepUpAct, subject?: string): boolean;
+  /**
+   * `options.minute`: this claim is the person's own yes (the confirm of a held change, a loosening act they pressed), so the
+   * minute of a recent passkey may stand in for the proof. A direct save and an act-less claim never say it.
+   */
+  (act?: MachineSkippableStepUpAct, subject?: string, options?: { readonly minute?: boolean }): boolean;
   <A extends Exclude<EveryCallerStepUpAct, StoredProofStepUpAct>>(act: A, subject: StepUpSubjectOf<A>): boolean;
 }
 

@@ -272,8 +272,24 @@
   }
 }
 
+/* A merge card stands in the text like a paragraph, not as far apart as a chart. Its "Open the changes" is a button, so the link rules below leave it. */
+.fy-hm .dh-doc .part-fy-merge-card {
+  margin-block: var(--flow-paragraph);
+}
+
+.fy-hm .dh-doc a.kt-btn {
+  color: var(--fg);
+}
+
+/* The "#" that links to a heading shows while a mouse is over it. A finger has no "over": a tap on the heading would leave it standing there. */
+@media (hover: none) {
+  .fy-hm .dh-doc .h-anchor {
+    display: none;
+  }
+}
+
 /* ---- links, inline code, quotes, tables: the app's markdown slots, so a style shapes them ---- */
-.fy-hm .dh-doc a:not(.h-anchor) {
+.fy-hm .dh-doc a:not(.h-anchor, .kt-btn) {
   background: var(--md-link-bg);
   border-radius: var(--md-link-radius);
   color: var(--accent-strong, var(--accent));
@@ -283,7 +299,7 @@
   text-decoration-color: color-mix(in srgb, var(--accent) 42%, transparent);
 }
 
-.fy-hm .dh-doc a:not(.h-anchor):hover {
+.fy-hm .dh-doc a:not(.h-anchor, .kt-btn):hover {
   color: var(--accent-strong, var(--accent));
   text-decoration-color: var(--accent);
 }

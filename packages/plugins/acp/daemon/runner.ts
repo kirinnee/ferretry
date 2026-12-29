@@ -2,6 +2,8 @@ import {
   type AcpMcpServer,
   type AttachRefusal,
   type DeliveryOutcome,
+  type HandOver,
+  handsOver,
   type HarnessScreenReader,
   type QueueOutcome,
   type Runner,
@@ -40,6 +42,7 @@ import {
   CLOSE_GRACE_MS,
   MAX_QUEUED_PROMPTS,
   NewSessionResultSchema,
+  type PermissionParams,
   PromptResultSchema,
   type RpcFailure as ExtensionFailure,
   RESTART_CUT_OFF,
@@ -131,10 +134,29 @@ export interface AcpDeps {
    */
   readonly place?: (ferret: FerretId, command: readonly string[]) => Promise<Result<readonly string[], string>>;
   /**
+   * The end of all an agent started (Terminals' Placement port, one rule with a ferret in a window). Absent, a stop ends the agent and
+   * its process group alone.
+   */
+  readonly ends?: {
+    readonly began: (
+      ferret: FerretId,
+      agent: { readonly pid: number; readonly command?: readonly string[] },
+    ) => Promise<void>;
+    readonly end: (ferret: FerretId, endAgent: () => Promise<void>) => Promise<void>;
+  };
+  /**
    * Holds each agent in a holder of its own that outlives the daemon (Terminals' held pipes) and the journals of their runs. Absent,
    * or where this host cannot hold pipes, an agent is a child of the daemon as it always was.
    */
   readonly held?: HeldDeps;
+  /**
+   * The word of whoever keeps a ferret's work (Ferrets' `workRule`, docs/board.md "Every wish gets its task"): what the agent reads beside
+   * a prompt, and why a command that hands work over may not run yet. Bounded by its owner; no answer says nothing and holds nothing.
+   */
+  readonly rule?: {
+    readonly note: (ferret: FerretId) => Promise<string | undefined>;
+    readonly handOver: (ferret: FerretId, acts: readonly HandOver[]) => Promise<string | undefined>;
+  };
   /** A yes nobody gave (the agent went on with a question Ferretry did not answer): one line in the security log, names and ids only. */
   readonly audit?: (event: { readonly ferret: FerretId; readonly requestId: string }) => void;
 }
@@ -167,6 +189,10 @@ export interface Live {
   readonly scrub: Scrubber;
   readonly correlateTool: (id: string) => string;
   readonly queue: string[];
+  /** What was refused by the work rule in this prompt: when it ends with the rule still unmet, the ferret is told once, in a prompt of its own. */
+  refused: readonly HandOver[] | undefined;
+  /** Nothing is told by itself until the next prompt: the one running now is that telling, or a person pressed Stop. */
+  told: boolean;
   /** While the pending-turn marker is being kept, ahead of the prompt: a cancel must not overtake the prompt it cancels. */
   sending: Promise<void> | undefined;
   /**
@@ -203,6 +229,29 @@ export interface Live {
 /** A delivery failure the contract names (`runnerDeliveryFailure` reads it): nothing was sent. */
 const notReady = (why: 'busy' | 'dialog' | 'exited'): Error =>
   Object.assign(new Error(`the agent is not ready: ${why}`), { deliveryFailure: { kind: 'not_ready', why } });
+
+/** Stands before a prompt that Ferretry itself sends, as before every message that is not the owner's. */
+const OUR_WORD = '[message from Ferretry, not from the owner]';
+
+/** A block of a prompt for the agent alone: a person's words are never mixed with it. */
+const forAgentOnly = (text: string) =>
+  ({
+    type: 'text',
+    text: `<system-reminder>\n${text}\n</system-reminder>`,
+    annotations: { audience: ['assistant'] },
+  }) as const;
+
+/** What a call asks to run, when it hands work over: read off the command an agent names in its input. */
+const handOversOf = (params: PermissionParams): readonly HandOver[] => {
+  const input = params.toolCall.rawInput;
+  if (typeof input !== 'object' || input === null) return [];
+  const { command, cmd } = input as { readonly command?: unknown; readonly cmd?: unknown };
+  const said = command ?? cmd;
+  if (typeof said === 'string') return handsOver(said);
+  return Array.isArray(said) && said.every(word => typeof word === 'string')
+    ? handsOver(said as readonly string[])
+    : [];
+};
 
 /** How long a loaded session's replay must be quiet before the agent counts as live, and the most a start waits for that. */
 const LOAD_SETTLE_MS = 150;
@@ -534,6 +583,8 @@ export class AcpRunner implements Runner, AcpApi {
       scrub: scrubber(secretValues(opened.value)),
       correlateTool: toolIds.correlate,
       queue: [],
+      refused: undefined,
+      told: false,
       sending: undefined,
       replaying: false,
       replayed: 0,
@@ -556,6 +607,7 @@ export class AcpRunner implements Runner, AcpApi {
     live.child = live.keeper ?? new AgentChild(handle as ChildHandle, this.#events(live), clock);
     const child = live.child;
     await this.deps.children.record(spec.ferret, child.pid);
+    await this.deps.ends?.began(spec.ferret, { pid: child.pid, command: placedCommand }).catch(() => undefined);
     const deadline = milliseconds(STARTUP_DEADLINE_MS);
     const initialized = await child.call(
       'initialize',
@@ -655,12 +707,15 @@ export class AcpRunner implements Runner, AcpApi {
     }
   }
 
-  /** A start that did not come up: the child is ended and the reason is the method and an error CODE, never the agent's words. */
-  #failed(
+  /**
+   * A start that did not come up: the child is ended with all it started already, and the reason is the method and an error CODE, never the
+   * agent's words.
+   */
+  async #failed(
     live: Live,
     method: string,
     failure: { readonly kind: string; readonly code?: number },
-  ): Result<RunningFerret, StartRefusal> {
+  ): Promise<Result<RunningFerret, StartRefusal>> {
     this.deps.log.warn('an ACP agent did not come up', {
       ferret: live.ferret,
       method,
@@ -668,7 +723,11 @@ export class AcpRunner implements Runner, AcpApi {
       // An agent picks its own numbers: only a code the protocol defines is named, so none can carry a value Ferretry handed it.
       ...(failure.code === undefined ? {} : { code: codeLabel(failure.code) }),
     });
-    live.child?.kill('SIGKILL');
+    const { child } = live;
+    await this.#endAll(live.ferret, async () => child?.kill('SIGKILL')).catch(() => {
+      this.deps.log.warn('not all that an ACP agent started was ended with it', { ferret: live.ferret });
+      child?.kill('SIGKILL');
+    });
     return err('failed');
   }
 
@@ -834,6 +893,19 @@ export class AcpRunner implements Runner, AcpApi {
       },
       respond: (rpcId, result) => live().child?.respond(rpcId, result) ?? false,
       respondError: (rpcId, code, message) => live().child?.respondError(rpcId, code, message) ?? false,
+      rule: params => {
+        const acts = handOversOf(params);
+        const { rule } = this.deps;
+        if (acts.length === 0 || rule === undefined) return undefined;
+        const now = live();
+        return rule.handOver(now.ferret, acts).then(
+          refusal => {
+            if (refusal !== undefined) now.refused = acts;
+            return refusal;
+          },
+          () => undefined,
+        );
+      },
       hold: async (rpcId, params) =>
         await this.deps.redaction.read(scope =>
           holdRequest(
@@ -997,11 +1069,13 @@ export class AcpRunner implements Runner, AcpApi {
   }
 
   /** Sends one prompt and, when it ends, the next held one. The first lines run before any await: the phase is `busy` at once. */
-  async #prompt(live: Live, text: string): Promise<void> {
+  async #prompt(live: Live, text: string, ours = false): Promise<void> {
     const child = live.child;
     if (child === undefined || live.sessionId === undefined) return;
     // A new prompt ends whatever a restart cut off: the cached reading of it goes with it.
     this.#interrupts.delete(live.ferret);
+    live.refused = undefined;
+    live.told = ours;
     this.#record(live, { t: 'prompt-begun', at: this.deps.clock.now() });
     // `sending` stays set until the prompt is WRITTEN (or given up): a Stop in between waits for it and cancels after, never before.
     let wrote: () => void = () => undefined;
@@ -1025,7 +1099,15 @@ export class AcpRunner implements Runner, AcpApi {
     // Written BEFORE the prompt is sent: a restart that cuts this turn off finds it, however long the transcript has grown.
     if (live.transcript !== undefined)
       await this.deps.pending.mark(live.ferret, live.transcript, this.deps.clock.now());
-    const params = { sessionId: live.sessionId, prompt: [{ type: 'text', text }] };
+    // Asked as the prompt goes, a held one too: what was true when it was queued may be settled since. Only the person's words are kept
+    // and recorded; the word beside them is for the agent alone, a block of its own that says so (ACP's `annotations.audience`). A command
+    // of the agent's own ("/compact") goes alone: a word behind it could be read as its argument.
+    const alone = live.told || text.trimStart().startsWith('/');
+    const note = alone ? undefined : await this.deps.rule?.note(live.ferret).catch(() => undefined);
+    const params = {
+      sessionId: live.sessionId,
+      prompt: [{ type: 'text', text }, ...(note === undefined ? [] : [forAgentOnly(note)])],
+    };
     // A held agent: the run says "a prompt of this number and size is on its way" BEFORE a byte of it is written.
     const id = live.keeper?.nextId();
     if (live.steps !== undefined && id !== undefined) {
@@ -1098,7 +1180,18 @@ export class AcpRunner implements Runner, AcpApi {
     await this.deps.pending.clear(live.ferret);
     if (!answered.ok) return;
     const next = live.queue.shift();
-    if (next !== undefined && live.view.phase === 'idle') await this.#prompt(live, next);
+    if (next !== undefined && live.view.phase === 'idle') return await this.#prompt(live, next);
+    const { refused } = live;
+    live.refused = undefined;
+    // Some agents tell their model only that a call was refused. One that ended its prompt with the rule still unmet hears why, once; a
+    // Stop, or a person's next prompt, says nothing more: the word beside that prompt says it.
+    const ended = PromptResultSchema.safeParse(answered.value);
+    if (refused === undefined || live.told || !ended.success || ended.data.stopReason === 'cancelled') return;
+    const word = await this.deps.rule?.handOver(live.ferret, refused).catch(() => undefined);
+    // Looked at once more right before: a Stop, a delivery or an end may have come while the rule was read.
+    if (word === undefined || live.told || this.#closing || live.view.phase !== 'idle') return;
+    if (live.delivering || live.configuring || live.queue.length > 0) return;
+    await this.#prompt(live, `${OUR_WORD}\n${word}`, true);
   }
 
   async deliver(handle: RunnerHandle, delivery: RunnerDelivery, ferret?: FerretId): Promise<DeliveryOutcome> {
@@ -1300,6 +1393,9 @@ export class AcpRunner implements Runner, AcpApi {
 
   /** `session/cancel`; a request still held is answered cancelled, as the protocol requires. */
   #cancel(live: Live): void {
+    // A person stopped it: whatever way the agent ends this turn, Ferretry sends nothing after it by itself.
+    live.refused = undefined;
+    live.told = true;
     if (live.sending !== undefined) {
       void live.sending.then(() => this.#cancel(live));
       return;
@@ -1341,14 +1437,42 @@ export class AcpRunner implements Runner, AcpApi {
       (ferret === undefined || ferret === stuck)
     ) {
       // Exactly this agent, proved by the holder; only then is it let go.
-      if ((await endExact(this.deps.held?.pipes(), stuck)) !== 'stuck') {
+      await this.#endAll(stuck, async () => {
+        if ((await endExact(this.deps.held?.pipes(), stuck)) === 'stuck')
+          throw new Error('the agent could not be proved ended, so it was not stopped; it may still be running');
         await this.deps.held?.journals.forget(stuck).catch(() => undefined);
         this.#held.stuck.delete(stuck);
-      }
+      });
       return;
     }
     const child = live?.child;
-    if (live === undefined || child === undefined || (ferret !== undefined && live.ferret !== ferret)) return;
+    if (live === undefined) {
+      // The agent went while no daemon looked: nothing of it is left to end but what it started, in the group on record.
+      const gone = ferretOfHandle(handle);
+      if (
+        gone !== undefined &&
+        (ferret === undefined || ferret === gone) &&
+        ![...this.#owned].some(one => one.ferret === gone)
+      )
+        await this.#endAll(gone, async () => undefined);
+      return;
+    }
+    if (child === undefined || (ferret !== undefined && live.ferret !== ferret)) return;
+    await this.#endAll(live.ferret, async () => await this.#endAgent(live, child, how));
+    // A held agent that is still there was not proved ended: it stays named, and a second Stop tries again.
+    if (live.keeper !== undefined && live.view.phase !== 'exited') return;
+    this.#byHandle.delete(handle);
+    if (this.#byFerret.get(live.ferret) === live) this.#byFerret.delete(live.ferret);
+  }
+
+  /** Ends the agent, and with it all it started. It throws when something still runs: the agent then stays named, for the next Stop. */
+  async #endAll(ferret: FerretId, endAgent: () => Promise<void>): Promise<void> {
+    if (this.deps.ends === undefined) await endAgent();
+    else await this.deps.ends.end(ferret, endAgent);
+  }
+
+  /** The agent alone, politely or at once. */
+  async #endAgent(live: Live, child: AgentPeer, how: 'polite' | 'now'): Promise<void> {
     const { clock } = this.deps;
     const exited = (): boolean => live.view.phase === 'exited';
     if (how === 'polite' && !exited()) {
@@ -1370,10 +1494,6 @@ export class AcpRunner implements Runner, AcpApi {
     }
     // A stop is done when the agent's last records are in its file: whoever stopped it (a route switch) reads the file next.
     await bounded(live.ended, clock, SETTLE_WRITES_MS);
-    // A held agent that is still there was not proved ended: it stays named, and a second Stop tries again.
-    if (live.keeper !== undefined && !exited()) return;
-    this.#byHandle.delete(handle);
-    if (this.#byFerret.get(live.ferret) === live) this.#byFerret.delete(live.ferret);
   }
 
   async attach(

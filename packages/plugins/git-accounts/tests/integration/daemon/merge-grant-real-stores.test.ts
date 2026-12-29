@@ -70,7 +70,10 @@ let boardDb: BoardDbRig;
 let home = '';
 
 beforeAll(async () => {
-  asksDb = await asksRig({ now: () => new Date().toISOString() });
+  asksDb = await asksRig({
+    now: () => new Date().toISOString(),
+    tellers: new Set(['vault', 'accounts', 'board', 'git-accounts']),
+  });
   boardDb = await boardDbRig();
   home = await mkdtemp(join(tmpdir(), 'fy-merge-grant-'));
 });
@@ -402,5 +405,27 @@ describe('a ferret’s merge, decided over the real Board, Asks, Loops and state
     );
     expect((await made.api.mergeGate?.(URL_12))?.unit.map(ref => ref.id)).toContain('F13');
     expect(await consent.decide(target())).toMatchObject({ allowed: true, source: { kind: 'topic-grant' } });
+
+    // What a merge card says of the review: the judge's pass is of one head only.
+    const pull = { repo: 'o/r', number: 12 };
+    expect(await consent.reviewed({ ...pull, headSha: HEAD_A })).toBe(true);
+    expect(await consent.reviewed({ ...pull, headSha: HEAD_B })).toBe(false);
+    // One that no task holds was never to be reviewed here, so nothing is said of it.
+    expect(await consent.reviewed({ repo: 'o/r', number: 99, headSha: HEAD_A })).toBeUndefined();
+
+    // The person merges on the card: the question that stands open closes, and the ferret that asked and the one of the card hear it, once each.
+    expect(await mergeQuestions()).toHaveLength(1);
+    for (let press = 0; press < 2; press += 1)
+      await consent.mergedByPerson({ ...pull, headSha: HEAD_A, ferret: 'fy-card' });
+    expect(await mergeQuestions()).toEqual([]);
+    const leased = await asksDb.db().claim(100, 60_000);
+    if (!leased.ok) throw new Error('the outbox could not be read');
+    const said = leased.value.effects.filter(row => row.effectId.startsWith('tell:git-accounts:merged:'));
+    expect(said.map(row => (JSON.parse(row.payload) as { ferret: string }).ferret).toSorted()).toEqual([
+      'fy-card',
+      LEAD,
+    ]);
+    expect(said[0]?.payload).toContain('The person merged o/r#12 themselves.');
+    expect(await consent.decide(target())).toMatchObject({ allowed: true });
   });
 });

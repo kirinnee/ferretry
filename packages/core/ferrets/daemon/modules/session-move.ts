@@ -17,6 +17,7 @@ import { SessionConfigSchema, SessionStateSchema, type SessionView } from '../li
 import { SessionMoveError, type SessionMoveSubsystem } from '../lib/runtime/mounts/session-move.ts';
 import { sessionMoveContribution } from '../lib/runtime/mounts/session-move.ts';
 import type { RelaunchDrift } from './relaunch-settings.ts';
+import { withoutOlderModelReport } from '../lib/session/launch/index.ts';
 import { type LoginMoveNeeds, moveToLogin } from './move-login.ts';
 import { type RestartContext, type RestartNeeds, restartInPlace } from './restart-in-place.ts';
 import type { SessionDirectorySubsystem } from '../lib/session/directory/subsystem.ts';
@@ -76,6 +77,7 @@ export interface SessionMoveNeeds {
   readonly transcripts: MoveTranscriptTail;
   /** Terminals: the registered pane's identity. */
   readonly paneIdentity: SessionMoveParts['paneIdentity'];
+  readonly modelPickedAt?: SessionMoveParts['modelPickedAt'];
   /** The agent's own runner, asked for an agent with no log (an ACP agent): busy or not answering is refused, as a model change is. */
   readonly agentState?: SessionMoveParts['agentState'];
 }
@@ -86,6 +88,8 @@ export type SessionMoveProvides = SessionMoveSubsystem;
 /** The collaborators a move needs. Grouped because positional arguments in the order the flow happens to use them is a call site nobody can check. */
 interface SessionMoveParts {
   readonly storage: DaemonStorage;
+  /** When a model was last picked in Ferretry on this running ferret (`withoutOlderModelReport`). */
+  readonly modelPickedAt?: (id: SessionId) => string | undefined;
   /** Where a refusal that could not be journalled is said. */
   readonly log: Pick<Log, 'warn'>;
   readonly sessions: SessionDirectorySubsystem;
@@ -206,7 +210,7 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
       throw new SessionMoveError('unusable', `the documents for session ${id} do not satisfy the protocol`);
     // The pane is the ferret's own, reached through its runner by the registry's handle: the session document no longer
     // carries a terminal address (a 5.0 ferret has none), so nothing here parses one.
-    return { config: config.data, state: state.data };
+    return { config: config.data, state: withoutOlderModelReport(state.data, parts.modelPickedAt?.(id)) };
   };
 
   /** The view of a session this mount just moved. A document it cannot read back is a wiring fault. */
@@ -369,6 +373,7 @@ export const sessionMoveModule: SessionMoveModule = {
       transcripts: needs.transcripts,
       paneIdentity: needs.paneIdentity,
       ...(needs.agentState === undefined ? {} : { agentState: needs.agentState }),
+      ...(needs.modelPickedAt === undefined ? {} : { modelPickedAt: needs.modelPickedAt }),
       // Its own queue: a move holds its lock across a pane kill and a relaunch, and must not
       // make every unrelated document write in the process wait behind it.
       serial: new KeyedSerialExecutor(),

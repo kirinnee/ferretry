@@ -6,6 +6,7 @@ import {
   type TaskId,
   MAX_TASK_BRIEF_LENGTH,
   UNFILED_PROJECT_ID,
+  workSpecOf,
 } from '../../../contract/index.ts';
 import should from 'should';
 import { WorkService } from '../../../daemon/lib/work/stage-service.ts';
@@ -74,6 +75,8 @@ interface Options {
   readonly course?: FerretTasksPorts['course'];
   /** Whether the ferret only answered a question. */
   readonly plainAnswer?: FerretTasksPorts['plainAnswer'];
+  /** Why the owner's start may not take a task (absent: nobody looks). */
+  readonly takenBefore?: FerretTasksPorts['takenBefore'];
   /** Whether Loops is on (absent: on). */
 }
 
@@ -129,6 +132,7 @@ const build = (options: Options = {}) => {
     ...(options.course === undefined ? {} : { course: options.course }),
     ...(options.plainAnswer === undefined ? {} : { plainAnswer: options.plainAnswer }),
     ...(options.unreviewed === undefined ? {} : { unreviewed: options.unreviewed }),
+    ...(options.takenBefore === undefined ? {} : { takenBefore: options.takenBefore }),
   };
   return { subject: new FerretTasks(tasksPorts), ports, focus, warnings, work };
 };
@@ -217,7 +221,7 @@ describe('a fy new under the owner’s untriaged ask', () => {
 });
 
 describe('a session started with a brief', () => {
-  it('should get its own card, asked by the owner, focused, and left in New with a note to triage it first (his own ask takes no quick start)', async () => {
+  it('should get its own card, asked by the owner, focused, and left in Triage with a note to triage it first (his own ask takes no quick start)', async () => {
     // Arrange
     const { subject, ports, focus } = build();
 
@@ -887,6 +891,33 @@ describe('a session started with a brief', () => {
     });
   });
 
+  it('should take a task from nobody by the owner’s own start, and never ask that of a lead that hands its task down', async () => {
+    // Arrange
+    const asked: (string | undefined)[][] = [];
+    const { subject, ports } = build({
+      cards: [boardTask({ id: 'F9', owner: 'lead' })],
+      takenBefore: async (id, own) => {
+        asked.push([id, own]);
+        return own === undefined ? 'Mara has &F9' : undefined;
+      },
+    });
+
+    // Act
+    const refused = await subject.startOn(undefined, 'F9');
+    const itsOwn = await subject.startOn(undefined, 'F9', true, 'child');
+    const handedDown = await subject.startOn('lead', 'F9');
+
+    // Assert
+    should(refused).eql({ refusal: 'Mara has &F9', notes: [] });
+    should(itsOwn.delegation).match({ id: 'F9', byOwner: true });
+    should(handedDown.delegation).match({ id: 'F9', lead: 'lead' });
+    should(asked).eql([
+      ['F9', undefined],
+      ['F9', 'child'],
+    ]);
+    should(ports.store.writes).be.empty();
+  });
+
   describe('a fy start --card that cannot be honoured', () => {
     const stopper = () => {
       const stopped: string[] = [];
@@ -1372,7 +1403,7 @@ describe("a ferret's done on the board", () => {
     should(warnings).be.empty();
   });
 
-  it('should tell the owner of a task of his that is still in New and never triaged: its done moves nothing, never silent', async () => {
+  it('should tell the owner of a task of his that is still in Triage and never triaged: its done moves nothing, never silent', async () => {
     // Arrange
     const told: { ferret: string; message: string; key: string }[] = [];
     const ask = { text: 'fix the footer link', source: 'owner' };
@@ -1388,7 +1419,7 @@ describe("a ferret's done on the board", () => {
     // Assert
     should(told).have.length(1);
     should(told[0]?.ferret).equal('lead');
-    should(told[0]?.message).containEql('&F2 is still in New');
+    should(told[0]?.message).containEql('&F2 is still in Triage');
     should(told[0]?.message).containEql('fy task triage F2 --kind');
   });
 
@@ -1597,7 +1628,7 @@ describe("a ferret's done on the board", () => {
     should(warnings).containEql('could not say that &F2 was not reviewed: the ferret is gone');
   });
 
-  it('should tell the lead of a child held in New under his untriaged ask, and nobody when the child is already at work', async () => {
+  it('should tell the lead of a child held in Triage under his untriaged ask, and nobody when the child is already at work', async () => {
     // Arrange
     const told: { ferret: string; message: string; key: string }[] = [];
     const ask = { text: 'fix the footer link', source: 'owner' };
@@ -1632,7 +1663,7 @@ describe("a ferret's done on the board", () => {
 
     // Assert
     should(told).have.length(1);
-    should(told[0]?.message).containEql('&F2 is still in New');
+    should(told[0]?.message).containEql('&F2 is still in Triage');
     should(told[0]?.message).containEql('fy task triage F1 --kind');
     should(running).be.empty();
   });
@@ -1761,7 +1792,7 @@ describe("a ferret's done on the board", () => {
     await subject.signalled('child', 'shipped it');
 
     // Assert
-    should(warnings).containEql('could not say that &F2 is still in New: the ferret is gone');
+    should(warnings).containEql('could not say that &F2 is still in Triage: the ferret is gone');
   });
 
   it('should word it as "say done again" for the ferret that said done itself, and the lead acting on a held child finishes it, not its own ask', async () => {
@@ -1793,7 +1824,7 @@ describe("a ferret's done on the board", () => {
     should(stored(ports, 'F1').work.stage).equal('work');
   });
 
-  it('should not tell a task that waits in discovery, spec or plans, and say "needs its spec" to one triaged and still in New', async () => {
+  it('should not tell a task that waits in discovery, plans or with its plan written, and say "needs its spec" to one triaged that has none', async () => {
     // Arrange
     const told: { ferret: string; message: string; key: string }[] = [];
     const ask = { text: 'fix the footer link', source: 'owner' };
@@ -1806,7 +1837,10 @@ describe("a ferret's done on the board", () => {
           owner: 'lead',
           assignee: stage,
           ask,
-          work: { kind: 'make', stage, triage: triage({ size: 'small' }) },
+          work: {
+            ...{ kind: 'make', stage, triage: triage({ size: 'small' }) },
+            ...(stage === 'spec' ? { spec: workSpecOf({ version: 1, markdown: '# A plan' }) } : {}),
+          },
         }),
       ),
     });

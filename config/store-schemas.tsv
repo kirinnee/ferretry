@@ -30,9 +30,9 @@ agenda:seen.json	json	1	0	16f320c853bb853835f02703df91f6b41b8a186f044edc3ffd64e7
 asks:asks.sqlite	sqlite	1	39	f3f25a8419af4bd0f4be18c79f12085cbcad5bf24b3bcb2fbb35cd6d432db713	initial
 asks:asks.sqlite#ask_acts.answer_json	column	1	0	fd9baa8c6eaa1254fc250e2194241f33c82574bf22ad46c9b5cc87e7b7186b30	wider
 asks:asks.sqlite#ask_objects.answering	uncovered	0	0	-	an interface only (PendingAnswer): no schema on either side
-asks:asks.sqlite#ask_objects.body_json	column	1	0	df18636249af9cfea4d80b2c575a82c68787decdb3c2ad7fb110b1f4b1096a25	wider
+asks:asks.sqlite#ask_objects.body_json	column	1	0	c38b7bcc4affb9b126f0e2595ab5d905bad1e56b433eee0962fe28be5bec48c2	wider
 asks:asks.sqlite#ask_requests.request_json	column	1	0	f9961bf0dd1c8bb0cee57325e974a059a2303b16dd04d83b7864ebafed45c0b4	initial
-asks:asks.sqlite#ask_versions.content_json	column	1	0	a2c640d5815be677413f819e2c12079cf691b2df8d0bc76c084f071c693c70ae	wider
+asks:asks.sqlite#ask_versions.content_json	column	1	0	35d049e325e90db19dcc885c922d8e7efa1bb6af53d77ba9479f128a19fcd4a7	wider
 asks:asks.sqlite#asks.answer_json	column	1	0	fd9baa8c6eaa1254fc250e2194241f33c82574bf22ad46c9b5cc87e7b7186b30	wider
 asks:asks.sqlite#asks.fields_json	column	1	0	1578e3d702ab84501093f066dc172b59ea468bd1c3214301394c673e29b31ff4	initial
 asks:asks.sqlite#asks.options_json	column	1	0	6fae93d1b891211698c7b87990e22c89a49b0c87d7bb0f426de87374f5026563	initial
@@ -40,7 +40,7 @@ asks:rules/*.json	json	1	0	0723b5b2ccc35b356459292fd4aa82dae3daa2973fdf20717e0ef
 board:answers.json	json	1	0	95663b64bb5c6957b9ed0ee3723ed38b5cf93f5f611d874a68afa68d17b59e23	initial
 board:board.sqlite	sqlite	1	41	dcbc3b33036ed0ec01056e350ce843ab91948d0f4321264bca782a3071ed68ca	initial
 board:board.sqlite#card_events.data	column	1	0	f42a8db8424b92de4ab689c1c7cf2be9783186498187786921763e4adfef3fa6	initial
-board:board.sqlite#tasks.body	column	1	0	943ca8cf98c4cf3ad1a0808548a0d829790b03821ea6b2213e6b2964fe8690a0	wider
+board:board.sqlite#tasks.body	column	1	0	f04e6d981a8c8dbfa3630e8d86d6a290adb002f8e5c12689a74500542ab2502b	wider
 board:boards/*.json	json	1	0	952a604846e12c040cf871b2f08e7d14b52da38000eae29756344dc6aad0f07c	initial
 board:default-on.json	json	1	0	b86fafd3dee6829ef64fd435c980975564429f87430d51b344c936133fc38362	initial
 board:designs.sqlite	sqlite	1	6	f507496bf6d756322b153dc9b68d1588350ea461edecd76294b67e1df69451ea	initial
@@ -110,7 +110,9 @@ ferrets:*/waiting.json	json	1	0	db7e5fb6264c889521a94fd7fa2a7b54f8cebc2c663c1ce0
 ferrets:agent-pins.json	json	1	0	59e3fd5f17bd31119f379345c981c1c88a900812510200ee3f98bd03b6315ca8	initial
 ferrets:auto-resume-summary.json	json	1	0	7c54c4e24361d97c51df4a359fde7513d0950f517094923e46fbfdd14963fa35	initial
 ferrets:auto-resume.json	json	1	0	c982e4169267be107cde07c1ebaf0a681dce645c7ea0eff18b4015043215aaeb	initial
+ferrets:delete-warning.json	json	1	0	4fe09727393ada22fdd763f7ca185a297d969fd1d08adfdfe6ad3479601839f0	initial
 ferrets:health.jsonl	jsonl	1	0	59dc170fe3179e5646d530bc4094e4f631ab6d2a13e59c02a3efd9d1336df7dd	initial
+ferrets:kept-ferrets.json	json	1	0	fd330a1a0f2e7313513e523065dc6005153b9709fd08bd141ce955ddb1eb5e48	initial
 ferrets:limits-applied.json	uncovered	0	0	-	declared, but no code reads or writes it through the def: no shape to protect
 ferrets:lineage.sqlite	sqlite	1	3	2aea24a9becb3b5ebb37e61473fcd8506f4dd84ed5b616f95aece8719caf46f8	initial
 ferrets:monitor-tick.json	uncovered	0	0	-	rewritten at every tick, nothing kept; written from a JSON text, read by no schema
@@ -145,6 +147,7 @@ kernel:fence-departed.json	json	1	0	b787ddedb8316498c0c18d7e7c340fc750b40c68f304
 kernel:held-makers.json	json	1	0	c2040344c06455adf4a34dfed476708b7f508a6f2475eff7cb8a8f8a0f55d99e	initial
 kernel:plugins-accepted.json	json	1	0	e552ce1fd64c5e85c3a11e5f28831ba03e3f6cf820de89e789d44f6327373b7a	initial
 kernel:receipts.db	sqlite	1	0	fcc08f2ae18c03f6eb9b169372c78d05cf0322bc442c6eaf16eb6f229c7d4e2e	initial
+kiro:sign-in-pressed.json	json	1	0	aad59a488ec3f10ad2943a94fa9b8ca22a3776cf1f976aa1b5e646b3464d3a6f	initial
 launch-ledger:launches.sqlite	sqlite	0	4	52d2766922ba18a61bf702f0e251434b1b9447441113954214ec9d3d941857b6	initial
 lessons:digests/*.json	json	1	0	ab731968378014a0a72551788ad600fe92ba2ea8ec70fe66077fbbbe500e9e34	initial
 lessons:dismissed.json	json	1	0	f1cf21e2836bda21176b311936eed2efa9a26c45fc7cc41324a5c2d4206e528c	initial

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import { isPictureMode, MAX_PICTURES_A_SECOND, MIN_PICTURES_A_SECOND } from '../../../contract/wire/picture-wish.ts';
 import {
   BEHIND_HOLD_MS,
+  CRISP_HOLD_MS,
   ORDINARY_PICTURE_MS,
   PicturePace,
   pictureWishOfMessage,
@@ -20,6 +21,14 @@ describe('pictureWishOfMessage', () => {
   it('reads a mode and the pictures a second', () => {
     expect(pictureWishOfMessage(bytes('{"picture":"smooth","fps":30}'))).toEqual({ mode: 'smooth', fps: 30 });
     expect(pictureWishOfMessage(bytes('{"picture":"save","fps":5}'))).toEqual({ mode: 'save', fps: 5 });
+  });
+  it('reads the wish for crisp pictures in motion, and only the plain yes', () => {
+    expect(pictureWishOfMessage(bytes('{"picture":"sharp","fps":15,"crisp":true}'))).toEqual({
+      mode: 'sharp',
+      fps: 15,
+      crisp: true,
+    });
+    expect(pictureWishOfMessage(bytes('{"picture":"sharp","fps":15,"crisp":1}'))).toEqual({ mode: 'sharp', fps: 15 });
   });
   it('bounds the number from 5 to 30, and takes 15 when none or an odd one is given', () => {
     expect(fpsOf('{"picture":"smooth","fps":120}')).toBe(MAX_PICTURES_A_SECOND);
@@ -67,6 +76,18 @@ describe('PicturePace', () => {
     expect(pace.castMs(1_500)).toBe(SLOW_PICTURE_MS);
     expect(pace.intervalMs(1_000 + BEHIND_HOLD_MS - 1)).toBe(SLOW_PICTURE_MS);
     expect(pace.intervalMs(1_000 + BEHIND_HOLD_MS)).toBe(34);
+  });
+  it('asks for crisp pictures in motion while the way takes them, and again only after ten quiet seconds', () => {
+    const pace = new PicturePace();
+    expect(pace.crisp(0)).toBe(false);
+    pace.set({ mode: 'sharp', fps: 15 });
+    expect(pace.crisp(0)).toBe(false);
+    pace.set({ mode: 'sharp', fps: 15, crisp: true });
+    expect(pace.crisp(0)).toBe(true);
+    pace.behind(1_000);
+    expect(pace.crisp(1_000 + BEHIND_HOLD_MS)).toBe(false);
+    expect(pace.crisp(1_000 + CRISP_HOLD_MS - 1)).toBe(false);
+    expect(pace.crisp(1_000 + CRISP_HOLD_MS)).toBe(true);
   });
   it('never makes Save data faster or slower than it asked, behind or not', () => {
     const pace = new PicturePace();

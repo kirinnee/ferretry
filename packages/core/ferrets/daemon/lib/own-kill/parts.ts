@@ -7,6 +7,7 @@ import {
   type LaunchPart,
   type LaunchPartSource,
 } from '../../../contract/index.ts';
+import { OWN_DIRENV_NAME, ownDirenvScript } from './direnv-script.ts';
 import { ownFyGoneScript, ownFyScript } from './fy-script.ts';
 import { killLookScript } from './look.ts';
 import { ownKillScript, type OwnKillSeams } from './script.ts';
@@ -15,7 +16,7 @@ const PLUGIN = 'ferrets';
 /** The two names, one text (the file tells itself apart by the name it is called by). */
 export const OWN_KILL_PAIR = ['pkill', 'killall'] as const;
 /**
- * Everything the folder holds, and nothing else: the pair and the client this daemon belongs to, so a ferret never runs another one
+ * What the folder holds on every computer (and a `direnv` of ours where a real one is: `direnv-script.ts`): the pair and the client this daemon belongs to, so a ferret never runs another one
  * first. The client's name is the identity's (`kernel.identity.binaries.client`), never written by hand, so a renamed product or a
  * preview with another name stays right.
  */
@@ -50,6 +51,8 @@ export interface OwnKillPorts {
   readonly clientProgram: () => Promise<string | undefined>;
   /** The client's binary name (the identity's), which is also the name of the third file. Read when asked, never at registration. */
   readonly clientName: () => string;
+  /** Whether a real `direnv` is on the daemon's search path, asked at every launch. Only then a file of ours stands before it. */
+  readonly direnvPresent?: () => Promise<boolean>;
   /**
    * The daemon's own search path, or `undefined`/empty when it cannot be read. A part that puts a folder first on `PATH` makes the
    * ferret's start SET a `PATH`; with no daemon path to put behind it the ferret would get the bare system one and may not find
@@ -129,11 +132,17 @@ export function ownKillLaunchParts(ports: OwnKillPorts): OwnKillSource {
       // A file of ours that stands there would point at a path that may be gone: it says so instead. Without one, none is written.
       if (client !== undefined && (await ports.present([client]))) fy = ownFyGoneScript();
     }
-    const names = fy === undefined || client === undefined ? [...OWN_KILL_PAIR] : ownKillNames(client);
-    const whole = `${text}\n--fy--\n${fy ?? ''}`;
+    const direnv =
+      (await ports.direnvPresent?.()) === true && client !== OWN_DIRENV_NAME ? ownDirenvScript() : undefined;
+    const names = [
+      ...(fy === undefined || client === undefined ? OWN_KILL_PAIR : ownKillNames(client)),
+      ...(direnv === undefined ? [] : [OWN_DIRENV_NAME]),
+    ];
+    const whole = `${text}\n--fy--\n${fy ?? ''}\n--direnv--\n${direnv ?? ''}`;
     if (published === whole && (await ports.present(names))) return;
     for (const name of OWN_KILL_PAIR) await ports.publish(name, text, 0o755);
     if (fy !== undefined && client !== undefined) await ports.publish(client, fy, 0o755);
+    if (direnv !== undefined) await ports.publish(OWN_DIRENV_NAME, direnv, 0o755);
     published = whole;
   };
   const guarded = async (message: string): Promise<boolean> => {

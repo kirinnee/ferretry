@@ -342,3 +342,47 @@ describe('a github watch that can never be read is refused at the start, and nob
     expect(await r.store.get('F1')).toBeUndefined();
   });
 });
+
+describe('what is told and checked about a watch that began on its own', () => {
+  test('a yes that is stale by the time it is written begins nothing: the watch stays waiting', async () => {
+    const r = await rig({
+      wrap: store => Object.assign(Object.create(store) as WatchStore, { approve: async () => 'stale' as const }),
+    });
+    r.setMode('ask');
+    await r.service.start(FERRET, 'q1', 'F1', { spec: within() });
+    r.setMode('free');
+    expect(await r.service.startAlone('F1')).toBe(false);
+    expect(await standing(r, 'F1')).toEqual({ approved: false, by: null });
+  });
+
+  test('the quiet line is raised only for watches that stand approved on their own: not a person’s yes, not a waiting one', async () => {
+    const r = await rig();
+    await r.service.start(FERRET, 'q1', 'F1', { spec: within() });
+    await r.service.start(OWNER, 'q2', 'F2', { spec: within() });
+    r.setMode('ask');
+    await r.service.start(FERRET, 'q3', 'F3', { spec: within() });
+    const told = await r.service.startedAlone();
+    expect(told.map(each => each.task)).toEqual(['F1']);
+    expect(told[0]).toMatchObject({ alone: true, approval: 'approved', command: spec().probe.target });
+  });
+
+  test('a check about to launch is dropped when its lead is not alive or its mode no longer runs unasked, and goes on otherwise', async () => {
+    const r = await rig();
+    await r.service.start(FERRET, 'q1', 'F1', { spec: within() });
+    const row = (await r.store.get('F1'))!;
+    const approved = {
+      task: 'F1',
+      spec: row.spec,
+      lead: row.lead,
+      folder: r.folderOf()!,
+      generation: row.generation,
+      alone: true,
+    } as never;
+    expect(await r.timer.stillApproved(approved, r.folderOf()!)).toBe(true);
+    r.setAlive('waiting');
+    expect(await r.timer.stillApproved(approved, r.folderOf()!)).toBe(false);
+    r.setAlive('alive');
+    r.setMode('ask');
+    expect(await r.timer.stillApproved(approved, r.folderOf()!)).toBe(false);
+  });
+});

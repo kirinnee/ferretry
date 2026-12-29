@@ -41,11 +41,11 @@ export interface WorkLane {
 }
 
 /**
- * In board order. A lane that waits on nobody working (New, Ready, Parked) is `backlog`, so the "orphaned" and "stale"
+ * In board order. The first one reads as its stage does, Triage; its stored id stays `new`. A lane that waits on nobody working (Triage, Ready, Parked) is `backlog`, so the "orphaned" and "stale"
  * checks, which look at active lanes only, never fire on it.
  */
 export const WORK_LANES: readonly WorkLane[] = [
-  { id: 'new', name: 'New', category: 'backlog' },
+  { id: 'new', name: 'Triage', category: 'backlog' },
   { id: 'discovery', name: 'Discovery', category: 'active' },
   { id: 'spec', name: 'Spec', category: 'active' },
   { id: 'ready', name: 'Ready', category: 'backlog' },
@@ -245,6 +245,17 @@ export const workLaneOfTask = (task: {
     proving: task.work.proof !== undefined,
     onRounds: task.onRounds,
   });
+
+/** Triaged, moved to its spec, and nobody has written a word of the plan yet. */
+export const isPlanOwed = ({ work }: { readonly work: WorkBlock }): boolean =>
+  work.stage === 'spec' && work.triage !== undefined && work.spec === undefined;
+
+/**
+ * Whether nobody has begun a task that stands in Spec: its plan is owed and no ferret is on it. Its triage put it there, so it waits as one in
+ * Triage does: nobody holds it, and its clock is Triage's. Its lane stays Spec.
+ */
+export const isUnbegun = (task: { readonly work: WorkBlock; readonly assignee: string | null }): boolean =>
+  task.assignee === null && isPlanOwed(task);
 
 /** The spec version a PR linked NOW is linked under: the stored spec's, none for a task with no spec. */
 export const linkedUnder = (work: WorkBlock): { readonly specVersion?: number } =>

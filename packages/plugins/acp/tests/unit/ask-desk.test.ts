@@ -10,6 +10,7 @@ import {
   WENT_ON_WITHOUT_YES,
 } from '../../daemon/lib/ask-desk.ts';
 import type { AskLine } from '../../daemon/lib/ask-line.ts';
+import { EXTENSION_ASK_PREFIX } from '../../daemon/lib/extension.ts';
 import { holdRequest } from '../../daemon/lib/permission.ts';
 import type { SessionEvent } from '../../daemon/lib/session.ts';
 
@@ -44,6 +45,8 @@ interface Rig {
     extensionsInFlight: number;
   };
   readonly fail: { step: boolean; hold: boolean };
+  /** What the work rule says to a call now; `undefined`: it looks at none. */
+  readonly rule: { says: ((asked: PermissionParams) => Promise<string | undefined> | undefined) | undefined };
   /** How many times the step port was CALLED (before it waits for anything). */
   readonly calls: { step: number };
   /** While `on` is false the port writes nothing (a detach is letting go) and says so. */
@@ -64,6 +67,7 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
     extensionsInFlight: 0,
   };
   const fail = { step: false, hold: false };
+  const rule: Rig['rule'] = { says: undefined };
   const calls = { step: 0 };
   const written = { on: true };
   const gate: Rig['gate'] = { step: undefined, hold: undefined };
@@ -95,6 +99,7 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
       log.push(`${written.on ? 'error' : 'unwritten error'} ${rpcId} ${code}`);
       return written.on;
     },
+    rule: asked => rule.says?.(asked),
     hold: async (rpcId, asked) => {
       await gate.hold;
       if (fail.hold) throw new Error('masker');
@@ -104,7 +109,7 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
     audit: detail => void audits.push(detail.requestId),
     log: sink,
   };
-  return { desk: new AskDesk(ports, saved), ports, log, steps, audits, state, fail, calls, written, gate };
+  return { desk: new AskDesk(ports, saved), ports, log, steps, audits, state, fail, rule, calls, written, gate };
 };
 
 const settle = async (desk: AskDesk): Promise<void> => {
@@ -141,6 +146,92 @@ const hold = (r: Rig, what: 'step' | 'hold'): { release: () => void; fail: () =>
 const tick = async (): Promise<void> => {
   await Bun.sleep(5);
 };
+
+describe('the work rule is asked before anybody else', () => {
+  const NO = 'Triage the wish first.';
+  const refused = (outcome: string): string => `{"outcome":${outcome},"_meta":{"ferretry.dev":{"rule":"${NO}"}}}`;
+
+  test.each(['ask', 'allow-once'] as const)(
+    'a call it refuses gets the agent’s own no with our sentence (%s): no card, no yes',
+    async mode => {
+      const r = rig();
+      r.state.permissions = mode;
+      r.rule.says = async () => NO;
+      await ask(r, 1);
+      expect(r.log).toEqual([`respond 1 ${refused('{"outcome":"selected","optionId":"no"}')}`, 'step chose ']);
+      expect(r.steps[0]).toMatchObject({ event: { t: 'chose', tool: 'Run t1', label: 'Deny', auto: true }, own: true });
+      expect(r.desk.head).toBeUndefined();
+    },
+  );
+
+  test('an agent that offers no refusal hears a cancel with the same sentence', async () => {
+    const r = rig();
+    r.rule.says = async () => NO;
+    await ask(r, 1, 't1', { options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }] } as never);
+    expect(r.log[0]).toBe(`respond 1 ${refused('{"outcome":"cancelled"}')}`);
+  });
+
+  test('with nothing to say the call goes its old way; one it does not look at is allowed in the same instant', async () => {
+    const r = rig();
+    r.state.permissions = 'allow-once';
+    r.rule.says = async () => undefined;
+    await ask(r, 1);
+    expect(r.log[0]).toBe(`respond 1 ${selected}`);
+    r.rule.says = () => undefined;
+    void r.desk.request(2, 'session/request_permission', params('t2'));
+    expect(r.log.at(-1)).toBe(`respond 2 ${selected}`);
+  });
+
+  test('the mode counts as it is AFTER the rule was read: an owner who asked to be asked meanwhile is asked', async () => {
+    const r = rig();
+    r.state.permissions = 'allow-once';
+    r.rule.says = async () => {
+      r.state.permissions = 'ask';
+      return undefined;
+    };
+    await ask(r, 1);
+    expect(r.desk.head?.requestId).toBe('card-1');
+  });
+
+  test('a Stop while it is read lets nothing out but a cancel, and an agent that ended hears nothing', async () => {
+    for (const word of [NO, undefined]) {
+      const r = rig();
+      r.state.permissions = 'allow-once';
+      let say = (_: string | undefined): void => undefined;
+      r.rule.says = () => new Promise(resolve => (say = resolve));
+      void r.desk.request(1, 'session/request_permission', params('t1'));
+      r.desk.cancelAll();
+      say(word);
+      await settle(r.desk);
+      expect(r.log).toEqual([`respond 1 ${cancelled}`, 'step closed ']);
+    }
+    const gone = rig();
+    gone.rule.says = async () => {
+      gone.state.exited = true;
+      return NO;
+    };
+    await ask(gone, 1);
+    expect(gone.log).toEqual([]);
+  });
+
+  test('a no that was not written is not recorded: the line is read again after the join', async () => {
+    const r = rig();
+    r.rule.says = async () => NO;
+    r.written.on = false;
+    await expect(r.desk.request(1, 'session/request_permission', params('t1'))).rejects.toBeInstanceOf(
+      AnswerNotWritten,
+    );
+    expect(r.steps).toEqual([]);
+  });
+
+  test('a call an MCP App makes is a person’s own, and never asked about', async () => {
+    const r = rig();
+    r.state.extensionsInFlight = 1;
+    r.rule.says = async () => NO;
+    await ask(r, 1, `${EXTENSION_ASK_PREFIX}1`);
+    expect(r.desk.head?.requestId).toBe('card-1');
+  });
+});
 
 describe('a question comes in', () => {
   test('it becomes a card, and the step that records it carries the line', async () => {

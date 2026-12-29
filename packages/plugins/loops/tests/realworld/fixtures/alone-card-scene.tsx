@@ -1,11 +1,9 @@
 /**
- * The browser entry for the quiet line of a watch its ferret started for itself (`AloneCard`): the app's OWN style entry and the card's own stylesheet,
+ * The browser entry for the quiet line of a watch its ferret started for itself (`AloneCard`): the page's styles come from the scene builder (the app's own),
  * a fake client with made-up words, and nothing else. ?theme=<family>-<mode>  ?style=<pack>  ?long=1 draws a long command.
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { createRoot } from 'react-dom/client';
-import '../../../../../app/src/styles/index.css';
-import '../../../../../app/src/ui/design-system.css';
 import { AloneCard } from '../../../app/features/ask-cards/alone-card.tsx';
 
 const params = new URLSearchParams(window.location.search);

@@ -3,6 +3,8 @@ import { implementApp } from '@ferretry/kernel/manifest';
 import { createElement } from 'react';
 import manifest from '../manifest.ts';
 import { ConnectPanel } from './features/connect/connect-panel.tsx';
+import { GhProgramLine } from './features/gh-program/gh-program.tsx';
+import { GitSignedOutRequestSource } from './features/sign-in-request/sign-in-request-kind.tsx';
 import { createSignedOutPanel } from './features/home/signed-out-panel.tsx';
 import { createLeavesPanel } from './features/leaves/leaves.tsx';
 import { accountsTab, githubTab } from './surfaces.tsx';
@@ -29,10 +31,13 @@ export default provideToShell(
     }),
   }),
   {
+    // The Requests window Asks owns draws this machine's signed-out GitHub accounts (a view that draws nothing).
+    background: { 'sign-in-requests': GitSignedOutRequestSource },
     hooks: {
       // Built once per daemon over this plugin's own client, so `panel` is one component for as long as that client lasts.
       [CONNECT_ACCOUNT_HOOK]: ({ client }) => ({
         projectKeyStatus: (project: string, accounts: readonly string[]) => projectKeyStatus(client, project, accounts),
+        ghProgram: () => createElement(GhProgramLine, { client }),
         panel: ({
           connected,
           onConnected,

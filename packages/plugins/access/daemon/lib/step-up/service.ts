@@ -302,7 +302,7 @@ export class StepUpService {
         this.#unlockedUntil(subject.deviceId, settings) > now)
     )
       return true;
-    return this.deps.registry.held(subject, now);
+    return this.deps.registry.held(subject, now) || this.#minuteLives(subject, now, undefined);
   }
 
   /**
@@ -325,6 +325,7 @@ export class StepUpService {
     bound?: string,
     notAfterMs?: number,
     spentAtAdmission?: boolean,
+    minute?: boolean,
   ): boolean;
   /**
    * An act every caller must prove takes only a proof proved for it AND bound to `bound` (the staged save it is for):
@@ -337,18 +338,43 @@ export class StepUpService {
     bound?: string,
     notAfterMs?: number,
     spentAtAdmission = false,
+    minute = false,
   ): boolean {
     const now = this.deps.clock.nowMs();
-    if (act !== undefined && !stepUpSkippableAtMachine(act))
+    if (act !== undefined && !stepUpSkippableAtMachine(act)) {
       return bound !== undefined && !stepUpKeepsProof(act) && this.deps.registry.claimFresh(subject, now, act, bound);
-    return this.deps.registry.claimFresh(
-      subject,
-      now,
-      act as MachineSkippableStepUpAct | undefined,
-      bound,
-      notAfterMs,
-      spentAtAdmission,
-    );
+    }
+    if (
+      this.deps.registry.claimFresh(
+        subject,
+        now,
+        act as MachineSkippableStepUpAct | undefined,
+        bound,
+        notAfterMs,
+        spentAtAdmission,
+      )
+    )
+      return true;
+    // THE MINUTE: a named act that rides on it, and for `loosen-config` only the person's own yes (the confirm of a held
+    // change, a loosening act they pressed: `minute`), never a direct save and never an act-less claim.
+    // An act-less claim rides only where its route says it is the person's own press (`minute`): the judge's direct save and the
+    // widening of a device never say it.
+    if (act === undefined) return minute && this.#minuteLives(subject, now, undefined, notAfterMs);
+    if (act === STEP_UP_ACTS.loosenConfig && !minute) return false;
+    return this.#minuteLives(subject, now, act, notAfterMs);
+  }
+
+  /** The minute, and the unlock under it: a device whose unlock ended holds no minute. */
+  #minuteLives(subject: StepUpSubject, now: number, act: StepUpAct | undefined, notAfterMs?: number): boolean {
+    const settings = this.deps.settings?.();
+    if (
+      settings !== undefined &&
+      settings.unlockOnOpen &&
+      this.#unlockAsked(subject.deviceId) &&
+      this.#unlockedUntil(subject.deviceId, settings) <= now
+    )
+      return false;
+    return this.deps.registry.minuteCovers(subject, now, act, notAfterMs);
   }
 
   /**
@@ -589,6 +615,25 @@ export class StepUpService {
     return await this.#assertionOptions(caller, origin, 'step-up', stamped.stamp, challenge);
   }
 
+  /**
+   * THE MINUTE'S YES for an act bound to one staged subject (owner order 2026-12-28, point 170): the person has just said yes, with the
+   * words of the refusal in front of them, to exactly `bound` (the route resolved it for THIS device, as it does for a challenge).
+   * Inside the minute of a recent passkey that buys the same bound proof a passkey would, spent only on that subject and only
+   * once; outside it, or for an act that always asks or keeps its proof, nothing is granted and the passkey is asked as before.
+   */
+  async minuteConfirm(
+    caller: StepUpCaller,
+    act: SpentProofStepUpAct,
+    bound: string,
+  ): Promise<StepUpOutcome<StepUpGranted>> {
+    const device = caller.device;
+    if (device === undefined) return refuse('not-a-device');
+    const now = this.deps.clock.nowMs();
+    if (stepUpSkippableAtMachine(act) || stepUpKeepsProof(act) || bound === '' || !this.#minuteLives(device, now, act))
+      return refuse('no-minute');
+    return { ok: true, value: { expiresAt: instant(this.deps.registry.grantBound(device, now, act, bound)) } };
+  }
+
   /** Options for a confirmation on opening: the same ceremony, its own challenge. */
   async unlockOptions(caller: StepUpCaller, origin: string): Promise<StepUpOutcome<StepUpOptions>> {
     return await this.#assertionOptions(caller, origin, 'unlock');
@@ -612,6 +657,7 @@ export class StepUpService {
     this.#unlockedAt.set(device.deviceId, now);
     await this.#persistUnlocks();
     this.deps.registry.grant(device, now, false);
+    this.deps.registry.touchMinute(device, now);
     const settings = this.deps.settings?.();
     const unlockedUntil = instant(settings === undefined ? now : this.#unlockedUntil(device.deviceId, settings));
     return { ok: true, value: done.rotated ? { unlockedUntil, keyRotated: true } : { unlockedUntil } };
@@ -674,6 +720,8 @@ export class StepUpService {
         : proved?.kind === 'bound'
           ? this.deps.registry.grantBound(device, now, proved.act, proved.bound)
           : this.deps.registry.grant(device, now, true, proved?.act, proved?.bound);
+    // A true passkey, verified by this daemon just now: the minute starts again from here (an act that rode it never does).
+    this.deps.registry.touchMinute(device, now);
     const expiresAt = instant(until);
     return { ok: true, value: done.rotated ? { expiresAt, keyRotated: true } : { expiresAt } };
   }

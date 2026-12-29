@@ -67,6 +67,7 @@ export function eventOfRecord(harness: TranscriptHarness, record: HarnessTailRec
           ...(record.model === undefined ? {} : { model: record.model }),
           ...(record.reasoningEffort === undefined ? {} : { reasoningEffort: record.reasoningEffort }),
           ...(record.serviceTier === undefined ? {} : { serviceTier: record.serviceTier }),
+          ...(record.setEffort === undefined ? {} : { setEffort: record.setEffort }),
         },
       };
     case 'compaction':

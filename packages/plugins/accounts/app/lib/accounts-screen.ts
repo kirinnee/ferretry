@@ -194,9 +194,12 @@ export function scopedLinesFor(
 export const DEFAULT_ONLY_ORDERS =
   'A default only decides which account a sign-in item lists first. Nothing signs in until you tap it.';
 
+/** The file the defaults and the docker sign-in switch are in, under `config/`. */
+export const ACCOUNTS_FILE = 'accounts.yaml';
+
 /** Said in place of the lines when the defaults file on disk is a held change, which is not in effect. */
 export const DEFAULTS_PENDING_WORDS =
-  'A change to this file is waiting for your confirmation (Settings › Config files); what is listed here may not be in effect.';
+  'A change to the defaults waits for your OK, so what is listed here may not be in effect.';
 
 // ── Look-alikes ──────────────────────────────────────────────────────────────────────────────────────────
 

@@ -1474,3 +1474,5 @@ export const withAgendas = (view: AsksApiV2): AsksApiV2 =>
       return typeof value === 'function' ? value.bind(target) : value;
     },
   });
+
+export { itemFile } from './item-file.ts';

@@ -8,12 +8,17 @@ import {
   TaskStartRefused,
   ferretStartOf,
   sessionTitleOf,
+  startedPast,
   startOnTask,
   startOnTaskBrief,
+  startStateOf,
+  takenBefore,
   type NewFerretOnTask,
   type StartOnTaskPorts,
 } from '../../../daemon/lib/board/index.ts';
 import { boardTask, OTHER_PROJECT, PROJECT } from './support.ts';
+import { APPROVED_SPEC } from '../../support/work.ts';
+import { triage } from '../work/fixtures.ts';
 
 const ID = 'F1' as TaskId;
 const OWNER = { kind: 'owner' } as const;
@@ -194,7 +199,11 @@ describe('starting a ferret on a card', () => {
 
   it("should answer a card with no assignee its live owner's ferret holds, unless it is unclaimed in the backlog", async () => {
     // Arrange
-    const working = world({ owner: 'lead', assignee: null, laneId: 'spec' });
+    const working = world({
+      owner: 'lead',
+      assignee: null,
+      work: { kind: 'make', stage: 'spec', spec: APPROVED_SPEC },
+    });
     const backlog = world({ owner: 'lead', assignee: null, laneId: 'new' });
     working.alive.set('lead', null);
     backlog.alive.set('lead', null);
@@ -208,9 +217,139 @@ describe('starting a ferret on a card', () => {
     should(free.started).be.true();
   });
 
-  it('should answer a card some other live ferret has as its focus with that ferret', async () => {
+  it('should start one on a task that is only triaged, though its lead is alive: nobody has begun it', async () => {
+    const work = { kind: 'make', stage: 'spec', triage: triage() } as const;
+    const { ports, started, alive } = world({ owner: 'lead', assignee: null, work });
+    alive.set('lead', null);
+
+    should(await startOnTask(ports, ID, OWNER)).eql({ card: 'F1', ferret: 'new-1', started: true });
+    should(started).have.length(1);
+  });
+
+  it.each([
+    ['its lead triaged it and sits idle', { lead: ID }],
+    ['its lead is at another task', { lead: 'F2' as TaskId }],
+    ['another ferret only wrote a note on it', { lead: null, helper: ID }],
+  ] as const)('should start one on a task nobody has begun: %s', async (_case, focus) => {
+    const triaged = { kind: 'make', stage: 'spec', triage: triage() } as const;
+    for (const work of [triaged, { kind: 'make', stage: 'triage' }, { kind: 'make', stage: 'spec' }] as const) {
+      const { ports, started, alive } = world({ owner: 'lead', assignee: null, work });
+      for (const [ferret, on] of Object.entries(focus)) alive.set(ferret, on);
+
+      should(await startOnTask(ports, ID, OWNER)).eql({ card: 'F1', ferret: 'new-1', started: true });
+      should(started).have.length(1);
+    }
+  });
+
+  it('should start one for two presses at once, and name it to the second', async () => {
+    const work = { kind: 'make', stage: 'spec', triage: triage() } as const;
+    const { ports, started, alive } = world({ owner: 'lead', assignee: null, work });
+    alive.set('lead', ID);
+
+    const answers = await Promise.all([
+      startOnTask(ports, ID, OWNER, 'click-1'),
+      startOnTask(ports, ID, OWNER, 'click-2'),
+    ]);
+
+    should(answers).eql([
+      { card: 'F1', ferret: 'new-1', started: true },
+      { card: 'F1', ferret: 'new-1', started: false },
+    ]);
+    should(started).have.length(1);
+  });
+
+  it('should start one at the second press when the first never launched, or ended before a word of a plan', async () => {
+    const work = { kind: 'make', stage: 'spec', triage: triage() } as const;
+    let press = 0;
+    const failing = world(
+      { owner: 'lead', assignee: null, work },
+      {
+        start: async () => {
+          press += 1;
+          failing.edit({ assignee: `new-${String(press)}` });
+          return press === 1
+            ? { ferret: 'new-1', status: 'failed', reason: 'no quota' }
+            : { ferret: 'new-2', status: 'started' };
+        },
+      },
+    );
+    failing.alive.set('lead', ID);
+    const first = await startOnTask(failing.ports, ID, OWNER).catch((error: unknown) => error);
+    should(first).be.instanceOf(BoardError);
+    should(await startOnTask(failing.ports, ID, OWNER)).eql({ card: 'F1', ferret: 'new-2', started: true });
+
+    const ended = world({ owner: 'lead', assignee: null, work });
+    ended.alive.set('lead', ID);
+    await startOnTask(ended.ports, ID, OWNER);
+    // Alive, it holds the task though it has written nothing yet.
+    should(await startOnTask(ended.ports, ID, OWNER)).eql({ card: 'F1', ferret: 'new-1', started: false });
+    ended.alive.delete('new-1');
+    should(await startOnTask(ended.ports, ID, OWNER)).eql({ card: 'F1', ferret: 'new-2', started: true });
+    should(ended.started[1]?.prompt).containEql('Its last ferret has finished');
+  });
+
+  it('should tell the lead of a task nobody had begun once who has it now, and nobody else', async () => {
+    const work = { kind: 'make', stage: 'spec', triage: triage() } as const;
+    const told: string[] = [];
+    const tellLead = async (lead: string, ferret: string) => void told.push(`${lead} hears of ${ferret}`);
+    const alone = world({ owner: 'lead', assignee: null, work }, { tellLead });
+    const begun = world({ owner: 'lead', assignee: 'gone', laneId: 'doing' }, { tellLead });
+    begun.alive.set('lead', null);
+
+    await startOnTask(alone.ports, ID, OWNER);
+    await startOnTask(begun.ports, ID, OWNER);
+    should(told).eql([]);
+
+    const led = world({ owner: 'lead', assignee: null, work }, { tellLead });
+    led.alive.set('lead', ID);
+    await startOnTask(led.ports, ID, OWNER, 'click-1');
+    await startOnTask(led.ports, ID, OWNER, 'click-1');
+    await startOnTask(led.ports, ID, OWNER, 'click-2');
+    should(told).eql(['lead hears of new-1']);
+
+    // Its plan is approved and nobody took it: the lead was told to go on, so it must hear that somebody else does.
+    const ready = world(
+      { owner: 'lead', assignee: null, laneId: 'ready', work: { ...work, stage: 'work' } },
+      { tellLead },
+    );
+    ready.alive.set('lead', null);
+    should((await startOnTask(ready.ports, ID, OWNER)).started).be.true();
+    should(told).have.length(2);
+    should(startedPast({ id: ID }, 'Mara')).equal(
+      'The owner started Mara on &F1. That ferret has it now: leave its plan and its work to it.',
+    );
+  });
+
+  it('should start none on a triaged task a live ferret is on, nor on one whose plan its live lead has written', async () => {
+    const work = { kind: 'make', stage: 'spec', triage: triage() } as const;
+    const taken = world({ owner: 'lead', assignee: 'mara', work });
+    taken.alive.set('lead', null);
+    taken.alive.set('mara', null);
+    const planned = world({ owner: 'lead', assignee: null, work: { ...work, spec: APPROVED_SPEC } });
+    planned.alive.set('lead', null);
+
+    should(await startOnTask(taken.ports, ID, OWNER)).eql({ card: 'F1', ferret: 'mara', started: false });
+    should(await startOnTask(planned.ports, ID, OWNER)).eql({ card: 'F1', ferret: 'lead', started: false });
+  });
+
+  it('should say in the brief where a task that nothing moves yet stands: in Triage, or at its spec with no plan', async () => {
+    const heldIn = async () => 'It needs its spec and a yes.';
+    const owed = world({ work: { kind: 'make', stage: 'spec', triage: triage() } }, { heldIn });
+    const untriaged = world({}, { heldIn });
+
+    await startOnTask(owed.ports, ID, OWNER);
+    await startOnTask(untriaged.ports, ID, OWNER);
+
+    should(owed.started[0]?.prompt).containEql(
+      'it stands at its spec, its plan is not written and nothing moves it yet. It needs its spec and a yes.',
+    );
+    should(owed.started[0]?.prompt).not.containEql('stays in Triage');
+    should(untriaged.started[0]?.prompt).containEql('it stays in Triage and nothing moves it yet. It needs');
+  });
+
+  it('should answer a card at work some other live ferret has as its focus with that ferret', async () => {
     // Arrange
-    const { ports, started, alive } = world({ assignee: 'gone' });
+    const { ports, started, alive } = world({ assignee: 'gone', laneId: 'doing' });
     alive.set('helper', ID);
 
     // Act
@@ -614,6 +753,29 @@ describe('the brief of a ferret started on a card', () => {
     should(brief).containEql('`fy task note`');
   });
 
+  it('should say that nobody has begun it and who triaged it, or that its last ferret is gone', () => {
+    const sorted = (actor: object) =>
+      boardTask({
+        assignee: null,
+        work: { kind: 'make', stage: 'spec', triage: triage() },
+        history: [
+          {
+            ...{ seq: 1, at: '2026-10-30T10:00:00.000Z', actor, lane: 'new', type: 'triaged' },
+            ...{ kind: 'make', size: 'small', risk: 'low', route: 'spec', made: [] },
+          },
+        ] as never,
+      }) as unknown as TaskView;
+    const opening = (task: TaskView) => startOnTaskBrief(task, 'fy').split('\n')[0];
+
+    should(opening(sorted({ kind: 'ferret', name: 'mara', ferret: 'lead' }))).equal(
+      'The owner asked you to take over task &F1. Nobody has begun it yet; mara only triaged it. Read what is there, then begin.',
+    );
+    should(opening(sorted({ kind: 'owner' }))).equal(
+      'The owner asked you to take over task &F1. Nobody has begun it yet. Read what is there, then begin.',
+    );
+    should(opening(boardTask({ laneId: 'doing' }) as unknown as TaskView)).containEql('Its last ferret has finished');
+  });
+
   it('should carry the owner’s clarifications and name the ferrets in the history it shows', () => {
     // Arrange
     const row = boardTask({
@@ -746,5 +908,74 @@ describe('what the board asks Ferrets for when he starts a ferret on a task', ()
 
     should(request).not.have.property('name');
     should(request).not.have.property('options');
+  });
+});
+
+describe('what a start would meet', () => {
+  const reads = (
+    ports: StartOnTaskPorts,
+    more: { yes?: 'waits' | 'starts' | { readonly wakes: string }; why?: string; bare?: boolean } = {},
+  ) => ({
+    ...ports,
+    nameOf: async (ferret: string) => `${ferret} by name`,
+    waitsForYes: async () => more.yes ?? 'no',
+    refusal: async () => more.why,
+    startsOn: async () => (more.bare === true ? undefined : 'Garden Claude'),
+  });
+  const sorted = { kind: 'make', stage: 'spec', triage: triage() } as const;
+
+  it('should say who has the task by the rule of the start itself, and the same before and after one', async () => {
+    const { ports, alive } = world({ owner: 'lead', assignee: null, work: sorted });
+    alive.set('lead', ID);
+    should(await startStateOf(reads(ports), ID)).eql({
+      state: 'free',
+      folder: '/work/board',
+      runtime: 'Garden Claude',
+    });
+    // No default runtime: a start could only fail, so none is named.
+    should(await startStateOf(reads(ports, { bare: true }), ID)).eql({ state: 'free', folder: '/work/board' });
+
+    const { ferret } = await startOnTask(ports, ID, OWNER);
+
+    should(await startStateOf(reads(ports), ID)).eql({ state: 'held', ferret, name: `${ferret} by name` });
+  });
+
+  it('should leave a task that waits for the owner’s yes, or on another task, without a start, and one a ferret has to it', async () => {
+    const { ports, alive } = world({ owner: 'lead', assignee: 'mara', work: sorted });
+    should(await startStateOf(reads(ports, { yes: 'waits' }), ID)).eql({ state: 'yes' });
+    // Nobody leads it: that yes starts one, and the page says with what. With no runtime to take it promises nothing.
+    should(await startStateOf(reads(ports, { yes: 'starts' }), ID)).eql({ state: 'yes', starts: 'Garden Claude' });
+    should(await startStateOf(reads(ports, { yes: 'starts', bare: true }), ID)).eql({ state: 'yes' });
+    // Its lead only stopped: that yes starts it again, and the page says which one.
+    should(await startStateOf(reads(ports, { yes: { wakes: 'lead' } }), ID)).eql({
+      state: 'yes',
+      wakes: 'lead by name',
+    });
+    should(await startStateOf(reads(ports, { why: 'it waits on &F9' }), ID)).eql({
+      state: 'waits',
+      why: 'it waits on &F9',
+    });
+
+    alive.set('mara', null);
+    should((await startStateOf(reads(ports, { yes: 'waits', why: 'it waits on &F9' }), ID)).state).equal('held');
+  });
+
+  it('should keep a new ferret of the owner’s own choice from a task a live ferret has, or that waits for his yes', async () => {
+    const { ports, alive } = world({ owner: 'lead', assignee: 'mara', work: sorted });
+    should(await takenBefore(reads(ports), ID)).equal(undefined);
+    should(await takenBefore(reads(ports, { yes: 'waits' }), ID)).match(/waits for your yes/u);
+
+    alive.set('mara', null);
+    should(await takenBefore(reads(ports), ID)).match(/^mara by name has &F\d+, .*stop it first\.$/u);
+    // The ferret that very start made never stands in its own way.
+    should(await takenBefore(reads(ports), ID, 'mara')).equal(undefined);
+  });
+
+  it('should say why a task filed nowhere cannot be started, and that a finished one is over', async () => {
+    const nowhere = world({ assignee: null, projectId: '6f2c2f1e-0000-4000-8000-0000000000aa' as never });
+    const said = await startStateOf(reads(nowhere.ports), ID);
+    should(said.state).equal('waits');
+    should((said as { why: string }).why).containEql('not filed under a project folder');
+    should(await startStateOf(reads(world({ laneId: 'done' }).ports), ID)).eql({ state: 'over' });
   });
 });

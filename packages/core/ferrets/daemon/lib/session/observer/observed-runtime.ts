@@ -108,6 +108,21 @@ export function projectObservedModel(events: readonly TranscriptEvent[]): Observ
   };
 }
 
+/** A level set in the pane by the harness's own command, and when. */
+export interface SetEffort {
+  readonly level: string;
+  readonly at: string;
+}
+
+/** The newest level a command set in this tail, or nothing. One with no instant proves nothing: it may be older than the launch. */
+export function projectSetEffort(events: readonly TranscriptEvent[]): SetEffort | undefined {
+  const event = events.findLast(each => each.kind === 'settings' && stated(each.settings.setEffort) !== undefined);
+  if (event?.kind !== 'settings') return undefined;
+  const level = stated(event.settings.setEffort);
+  const at = instant(event.timestamp);
+  return level === undefined || at === undefined ? undefined : { level, at };
+}
+
 /**
  * The state patch an observation implies, or nothing at all. Empty when nothing is new, so a look does not
  * rewrite the document every tick; `observedModelAt` moves with the newest evidence of any field, and

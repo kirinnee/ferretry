@@ -13,7 +13,7 @@ const requestIdOf = (verb: string, key: string): string =>
 
 const NOT_KEPT = ', and write it what you decided, because your answer could not be kept for it';
 
-/** The one question about a ferret that is stopped while the owner's answer waits for it. It shows the way; nothing starts by it. */
+/** The one question about a ferret that is gone, or stopped by somebody whose stop the answer does not take back. It shows the way; nothing starts by it. */
 export class LineAsks {
   constructor(private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close'>) {}
 

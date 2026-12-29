@@ -1,5 +1,5 @@
 import { SessionConfigSchema, SessionStateSchema } from '../protocol/session.ts';
-import { currentLaunchEffort, currentLaunchModel } from '../session/launch/index.ts';
+import { currentLaunchEffort, currentLaunchModel, withoutOlderModelReport } from '../session/launch/index.ts';
 import { parseSessionId, type SessionId } from '../session-id.ts';
 import { FerretIdSchema } from '../../../contract/ids.ts';
 import type { FerretId } from '../../../contract/index.ts';
@@ -40,6 +40,7 @@ export async function launchFacts(
     readState(id: SessionId): Promise<unknown>;
   },
   ferret: string,
+  modelPickedAt?: (ferret: string) => string | undefined,
 ): Promise<{ readonly model: string; readonly effort?: string } | undefined> {
   try {
     // Public ids are path-safe too, but may contain uppercase letters unlike legacy stored ids.
@@ -48,7 +49,11 @@ export async function launchFacts(
     const config = SessionConfigSchema.safeParse(await storage.readConfig(id));
     const state = SessionStateSchema.safeParse(await storage.readState(id));
     if (!config.success || !state.success) return undefined;
-    const model = currentLaunchModel(config.data, state.data, () => true);
+    const model = currentLaunchModel(
+      config.data,
+      withoutOlderModelReport(state.data, modelPickedAt?.(ferret)),
+      () => true,
+    );
     if (model === undefined) return undefined;
     const effort = currentLaunchEffort(config.data, state.data);
     return { model, ...(effort === undefined ? {} : { effort }) };

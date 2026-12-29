@@ -30,6 +30,8 @@ function hooksOf(args: readonly string[]): readonly unknown[] {
     PermissionRequest: 'permission_request',
     PreCompact: 'pre_compact',
     PostCompact: 'post_compact',
+    UserPromptSubmit: 'user_prompt_submit',
+    PreToolUse: 'pre_tool_use',
   };
   return Object.entries(labels).flatMap(([event, label]) =>
     (hooks[event] ?? []).map((group, at) => {

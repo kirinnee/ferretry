@@ -313,6 +313,7 @@ export class RecipeAsksAdapter implements RecipeAgendaPort {
 /** The words a phone card closes with, by why it closed (v2 takes a reason and a note, not v1's "answered"). */
 const PHONE_CLOSE: Readonly<Record<PhoneApprovalClose, { readonly reason: CloseReason; readonly note: string }>> = {
   answered: { reason: 'withdrawn', note: 'The sign-in went through.' },
+  refused: { reason: 'refused', note: 'The owner refused it.' },
   expired: { reason: 'expired', note: 'The approval ran out of time.' },
   withdrawn: { reason: 'withdrawn', note: 'The approval ended.' },
   'source-gone': { reason: 'source-gone', note: 'The approval did not survive a restart.' },

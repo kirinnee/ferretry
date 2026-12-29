@@ -68,7 +68,7 @@ describe('a Work board', () => {
   it('draws the nine fixed lanes in board order, empty ones too', () => {
     const model = mergeBoardAt([data([laned('F1', 'doing')])], NO_BOARD_FILTERS);
     expect(model.groups[0]?.lanes.map(lane => lane.name)).toEqual([
-      'New',
+      'Triage',
       'Discovery',
       'Spec',
       'Ready',
@@ -113,7 +113,7 @@ describe('a Work board', () => {
       'backlog',
     ]);
     expect(phoneLanes(model.groups[0] as never, true).map(lane => lane.name)).toEqual([
-      'New',
+      'Triage',
       'Discovery',
       'Spec',
       'Ready',
@@ -163,7 +163,7 @@ describe('a Work board', () => {
       ],
       NO_BOARD_FILTERS,
     );
-    // 2 read + 5 unread in the page that feeds Doing; Todo was read and has no more pages, so New is what it shows.
+    // 2 read + 5 unread in the page that feeds Doing; Todo was read and has no more pages, so Triage is what it shows.
     expect(laneOf(paged, 'doing')?.total).toBe(7);
     expect(laneOf(paged, 'doing')?.more).toBe(true);
     expect(laneOf(paged, 'new')?.total).toBe(0);
@@ -189,7 +189,7 @@ describe('a Work board', () => {
         ],
         NO_BOARD_FILTERS,
       );
-    // Only the Doing page was read: the New chip still says what the daemon holds, with or without the read set.
+    // Only the Doing page was read: the Triage chip still says what the daemon holds, with or without the read set.
     for (const model of [phone(new Set([laneKeyOf(PROJECT, 'doing')])), phone(undefined)]) {
       const chips = phoneLanes(model.groups[0] as never, true);
       expect(chips.find(chip => chip.id === 'new')?.count).toBe(3);
@@ -280,12 +280,12 @@ describe('what a Work task face says', () => {
   const segmentsOf = (task: TaskView) =>
     taskSegments(task, { names, now: NOW, category: 'active', machine: null }).map(segment => segment.key);
 
-  it('names its kind and stage right after the id', () => {
+  it('names its kind and stage first', () => {
     const task = laned('F1', 'doing', make('work'));
     const segments = taskSegments(task, { names, now: NOW, category: 'active', machine: null });
-    expect(segments.slice(0, 3).map(segment => segment.key)).toEqual(['ref', 'kind', 'stage']);
-    expect(segments[1]).toMatchObject({ text: 'Make', tone: 'accent' });
-    expect(segments[2]).toMatchObject({ text: 'work' });
+    expect(segments.slice(0, 2).map(segment => segment.key)).toEqual(['kind', 'stage']);
+    expect(segments[0]).toMatchObject({ text: 'Make', tone: 'accent' });
+    expect(segments[1]).toMatchObject({ text: 'work' });
   });
 
   it('says where the work of an answered Discovery goes on, never plain done, for as long as a task that came from it is open', () => {
@@ -352,6 +352,6 @@ describe('what a Work task face says', () => {
   });
 
   it('adds nothing to a task with no badges', () => {
-    expect(segmentsOf(laned('F1', 'new'))).toEqual(['ref', 'kind', 'stage', 'activity', 'people']);
+    expect(segmentsOf(laned('F1', 'new'))).toEqual(['kind', 'stage', 'activity', 'people']);
   });
 });

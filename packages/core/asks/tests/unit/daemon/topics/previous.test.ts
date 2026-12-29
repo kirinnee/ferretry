@@ -179,7 +179,7 @@ describe('the version a rewrite replaced is never pruned by the rewrite itself',
     expect(before).toMatchObject({ etag: put.etag, of: now.etag, topic: second });
   });
 
-  test('an agenda: the same, and its version rows stay bounded to twenty', async () => {
+  test('an agenda: the same, and twenty of its versions stay whole, the older ones keep their words', async () => {
     const topic = jsonBody(
       await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC, newItem: { reason: 'fixture' } }),
     ) as { id: string };
@@ -216,8 +216,14 @@ describe('the version a rewrite replaced is never pruned by the rewrite itself',
     }
     const rows = await rig
       .db()
-      .read<{ v: number }>('SELECT v FROM ask_versions WHERE ask_id = ? ORDER BY v', [Number(made.id.slice(1))]);
-    expect(rows.ok && rows.value.length).toBe(20);
+      .read<{ whole: number }>(
+        "SELECT json_type(content_json, '$.said') IS NULL AS whole FROM ask_versions WHERE ask_id = ? ORDER BY v",
+        [Number(made.id.slice(1))],
+      );
+    if (!rows.ok) throw rows.error;
+    expect(rows.value.filter(row => row.whole === 1)).toHaveLength(20);
+    // Made once and written 27 times: none of what it said is gone.
+    expect(rows.value).toHaveLength(28);
     expect((await read(`/v1/agendas/${made.id}/previous`)).agenda.rounds[0].after).toBe('Round 23.');
   });
 });

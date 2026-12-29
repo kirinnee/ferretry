@@ -92,8 +92,13 @@ export interface ProjectShellRig {
    */
   logged(...words: readonly string[]): Promise<readonly string[]>;
   startOn(runtime: string): Promise<{ status: number; id: string; text: string }>;
-  /** What the pane wrote, as `NAME=value` (NAMES and PATH included). */
+  /**
+   * What the pane wrote, as `NAME=value` (NAMES and PATH included), once its signal is through: `DONE` holds the words the daemon
+   * recorded for it, and is absent when the signal ended no ferret (`SIGNAL_RC` and `SIGNAL_OUT` then say what the pane's `fy` answered).
+   */
   probed(id: string): Promise<Record<string, string>>;
+  /** Whether the pane's program ran on after its `fy signal done`: it is given two seconds to write its next line. */
+  wentOn(id: string): Promise<boolean>;
   stop(): Promise<void>;
 }
 
@@ -128,7 +133,8 @@ tools="$(sed -n 's/.*"command": *"\\([^"]*\\)".*/\\1/p' "$cfg" 2>/dev/null | hea
   echo "NAMES=$(env | cut -d= -f1 | sort | tr '\\n' ' ')"
 } >"$out.tmp" 2>&1
 mv "$out.tmp" "$out"
-# The signal ends the ferret, and the pane with it, so it is asked from a process of its own and answers into a file of its own.
+# The signal ends the ferret with every program below its pane, this one too, before the answer comes: that it landed stands in the
+# daemon's record. The file is written when the signal did NOT end the ferret, or when a program went on after it (\`wentOn\`).
 setsid sh -c 'r="$(timeout 20 fy signal done probe 2>&1)"; rc=$?; { echo "SIGNAL_RC=$rc"; echo "SIGNAL_OUT=$(printf %s "$r" | head -1)"; } >"$0.sig.tmp"; mv "$0.sig.tmp" "$0.sig"' "$out" </dev/null >/dev/null 2>&1 &
 exec ${real} "$@"
 `,
@@ -224,13 +230,16 @@ exec ${real} "$@"
       while (Date.now() < until) {
         const text = await readFile(path.join(probes, id), 'utf8').catch(() => undefined);
         const signal = await readFile(path.join(probes, `${id}.sig`), 'utf8').catch(() => undefined);
-        if (text !== undefined && signal !== undefined)
-          return Object.fromEntries(
-            `${text}\n${signal}`
+        const result = (await daemon.call('GET', `/v1/ferrets/${id}/result`)).json;
+        const done = result?.finished === true ? String(result.summary ?? '').trim() : undefined;
+        if (text !== undefined && (signal !== undefined || done !== undefined))
+          return Object.fromEntries([
+            ...`${text}\n${signal ?? ''}`
               .split('\n')
               .filter(line => line.includes('='))
               .map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),
-          );
+            ...(done === undefined ? [] : [['DONE', done]]),
+          ]);
         await Bun.sleep(100);
       }
       const sock = path.join(daemon.home, 'state/terminals/tmux.sock');
@@ -243,6 +252,10 @@ exec ${real} "$@"
       throw new Error(
         `the pane of ${id} never wrote what it sees\n${seen.stdout.toString()}\n${panes.stdout.toString()}\n${daemon.logs().slice(-2000)}`,
       );
+    },
+    wentOn: async id => {
+      await Bun.sleep(2_000);
+      return existsSync(path.join(probes, `${id}.sig`));
     },
     stop: async () => await daemon.stop(),
   };
