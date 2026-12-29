@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, type Mounted, WithAppHooks } from '@ferretry/app/testing';
+import { ensureDom, type Mounted, WithAppHooks, WithViewPlace } from '@ferretry/app/testing';
 import { TopicPage } from '../../../app/features/topic-page.tsx';
 import { mountShell } from '../../support/app/topic-mount.tsx';
 import { topicRead, topicWorld } from '../../support/app/topic-world.ts';
@@ -22,12 +22,14 @@ const draw = async (provided: Record<string, unknown>) => {
   world.topic = topicRead({ goal: 'Beans all summer.' });
   mounted = await mountShell(
     <WithAppHooks provided={provided}>
-      <TopicPage
-        now={Date.parse('2026-12-18T12:00:00.000Z')}
-        onBack={() => undefined}
-        runtime={world.runtime}
-        topic="A1"
-      />
+      <WithViewPlace place={{ daemon: 'd1' } as never}>
+        <TopicPage
+          now={Date.parse('2026-12-18T12:00:00.000Z')}
+          onBack={() => undefined}
+          runtime={world.runtime}
+          topic="A1"
+        />
+      </WithViewPlace>
     </WithAppHooks>,
   );
   return mounted.container as HTMLElement;

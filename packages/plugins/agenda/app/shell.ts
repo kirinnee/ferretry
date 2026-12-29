@@ -62,6 +62,7 @@ export {
   AddressesStay,
   PanelSlot,
   ShownWhole,
+  type ShownText,
   ShownTextProvider,
   WorkProse,
   type ReferenceSurface,

@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, type Mounted, WithAppHooks } from '@ferretry/app/testing';
+import { ensureDom, type Mounted, WithAppHooks, WithViewPlace } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
 import { mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
@@ -39,7 +39,9 @@ const open = async (provided: Record<string, unknown>) => {
   world.daemon.asks.A1 = full(1, { type: 'yesno' });
   mounted = await mountShell(
     <WithAppHooks provided={provided}>
-      <AskPage ask="A1" onBack={() => {}} runtime={tableOf(world).runtime} />
+      <WithViewPlace place={{ daemon: 'd1' } as never}>
+        <AskPage ask="A1" onBack={() => {}} runtime={tableOf(world).runtime} />
+      </WithViewPlace>
     </WithAppHooks>,
   );
   await spin();

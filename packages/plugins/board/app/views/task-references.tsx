@@ -2,6 +2,8 @@ import {
   LinkPlaceProvider,
   ReferenceSurfaceProvider,
   requestSidePanel,
+  type ShownText,
+  ShownTextProvider,
   useAppHook,
   useOpenBeside,
   useReferenceProofs,
@@ -46,6 +48,7 @@ export function TaskReferences({
   tasks,
   onNavigate,
   ferret,
+  shown,
   children,
 }: {
   readonly store: DaemonBoardStore;
@@ -55,6 +58,8 @@ export function TaskReferences({
   readonly onNavigate: (to: string) => void;
   /** The ferret that owns the task: with it the ferret's own skills, terminals and pages prove too, and open beside its chat. */
   readonly ferret?: string | undefined;
+  /** What the words below show, for the words that explain them (read once for the page). */
+  readonly shown?: ShownText | undefined;
   readonly children: ReactNode;
 }) {
   const proves = useTaskReferenceProof(store, connection, tasks);
@@ -108,7 +113,9 @@ export function TaskReferences({
   );
   return (
     <ReferenceSurfaceProvider surface={surface}>
-      <LinkPlaceProvider ferret={ferret}>{children}</LinkPlaceProvider>
+      <LinkPlaceProvider ferret={ferret}>
+        <ShownTextProvider shown={shown}>{children}</ShownTextProvider>
+      </LinkPlaceProvider>
     </ReferenceSurfaceProvider>
   );
 }

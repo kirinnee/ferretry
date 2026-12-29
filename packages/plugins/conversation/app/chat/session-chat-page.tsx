@@ -282,6 +282,15 @@ const DELETED_WORDS =
 /** One shared empty ledger, so a page given none does not rebuild the slot's props on every render. */
 const NO_SENDS: readonly LedgerSendRecord[] = [];
 
+/** Where the chat's words stand: a link to GitHub opens our own page for this ferret's project, and the words that explain its messages are the project's (read once for the chat). */
+function ChatPlace({ ferret, children }: { readonly ferret: string; readonly children: ReactNode }) {
+  return (
+    <LinkPlaceProvider ferret={ferret}>
+      <ShownTextProvider shown={{ ferret }}>{children}</ShownTextProvider>
+    </LinkPlaceProvider>
+  );
+}
+
 export function SessionChatPage({
   daemonId,
   session,
@@ -893,51 +902,48 @@ export function SessionChatPage({
     // Every Markdown reader inside the conversation reads references through this one surface.
     <ReferenceSurfaceProvider surface={references}>
       {/* A link to GitHub in this chat's words opens our own page, for a repository of this ferret's project. */}
-      <LinkPlaceProvider ferret={ferretId}>
+      <ChatPlace ferret={ferretId}>
         <HandoffSourceProvider source={handoffs}>
           {/* One blob cache for every picture on the page, so the full-screen viewer reuses what the thumbnails hold. */}
           <AttachmentGalleryProvider>
-            {/* What this chat shows, for the words that explain it (the project of this ferret's folder): read once for the chat. */}
-            <ShownTextProvider shown={{ ferret: ferretId }}>
-              <RowSlotProvider daemon={daemonId} ferret={ferretId}>
-                {/* `overflow-clip`, not `-hidden`: a hidden box is still a scroll container. Under an ask the box is the composer alone, and its
-                  menus open above it, so nothing is clipped. */}
-                <main
-                  className={cn('flex min-h-0 min-w-0 flex-col', askId === undefined && 'h-full overflow-clip')}
-                  data-daemon={daemonId}
-                  {...(embedded ? { 'data-embedded': '' } : {})}
-                  data-session={ferretId}
-                >
-                  {/* What the header and its notices say is about the transcript, which an open ask does not draw. */}
-                  {askId === undefined ? (
-                    <div className="contents" inert={headCovered}>
-                      {header}
-                    </div>
-                  ) : null}
-                  {/* The chat and the `ferret.side` panels: side by side wide; on a phone one at a time behind chips and "+". */}
-                  {embedded || session.movedTo !== undefined ? (
-                    chat
-                  ) : (
-                    <FerretWorkspace
-                      {...(paneless ? { paneless: true } : {})}
-                      {...(agentProcess === undefined ? {} : { agentProcess })}
-                      canControl={canControl}
-                      chat={
-                        <>
-                          <FilesPanelBridge ferretId={ferretId} target={showFiles} />
-                          {chat}
-                        </>
-                      }
-                      daemon={daemonId}
-                      subject={ferretId}
-                    />
-                  )}
-                </main>
-              </RowSlotProvider>
-            </ShownTextProvider>
+            <RowSlotProvider daemon={daemonId} ferret={ferretId}>
+              {/* `overflow-clip`, not `-hidden`: a hidden box is still a scroll container. Under an ask the box is the composer alone, and its
+                menus open above it, so nothing is clipped. */}
+              <main
+                className={cn('flex min-h-0 min-w-0 flex-col', askId === undefined && 'h-full overflow-clip')}
+                data-daemon={daemonId}
+                {...(embedded ? { 'data-embedded': '' } : {})}
+                data-session={ferretId}
+              >
+                {/* What the header and its notices say is about the transcript, which an open ask does not draw. */}
+                {askId === undefined ? (
+                  <div className="contents" inert={headCovered}>
+                    {header}
+                  </div>
+                ) : null}
+                {/* The chat and the `ferret.side` panels: side by side wide; on a phone one at a time behind chips and "+". */}
+                {embedded || session.movedTo !== undefined ? (
+                  chat
+                ) : (
+                  <FerretWorkspace
+                    {...(paneless ? { paneless: true } : {})}
+                    {...(agentProcess === undefined ? {} : { agentProcess })}
+                    canControl={canControl}
+                    chat={
+                      <>
+                        <FilesPanelBridge ferretId={ferretId} target={showFiles} />
+                        {chat}
+                      </>
+                    }
+                    daemon={daemonId}
+                    subject={ferretId}
+                  />
+                )}
+              </main>
+            </RowSlotProvider>
           </AttachmentGalleryProvider>
         </HandoffSourceProvider>
-      </LinkPlaceProvider>
+      </ChatPlace>
     </ReferenceSurfaceProvider>
   );
 }

@@ -54,6 +54,7 @@ import {
   pagePanelId,
   pageTabId,
   useQuoteSource,
+  type ShownText,
   ShownTextProvider,
 } from '../shell.ts';
 import { TopicTabBody } from './topic-tab-body.tsx';
@@ -100,12 +101,15 @@ function TopicFrame({
   daemon,
   id,
   state,
+  shown,
   onBack,
   children,
 }: {
   readonly daemon: string | undefined;
   readonly id: string;
   readonly state?: string;
+  /** What the page shows, for the words that explain its texts (read once for the page). */
+  readonly shown?: ShownText;
   readonly onBack: (() => void) | undefined;
   readonly children: ReactNode;
 }) {
@@ -119,7 +123,7 @@ function TopicFrame({
             Back
           </Button>
         )}
-        {children}
+        <ShownTextProvider shown={shown}>{children}</ShownTextProvider>
       </Box>
     </div>
   );
@@ -153,21 +157,18 @@ export function TopicPage({ runtime, topic: id, onBack, onList, tab: wanted = nu
       </TopicFrame>
     );
   return (
-    // What this page shows, for the words that explain it (read once; the topic's own page never names who keeps them).
-    <ShownTextProvider shown={{ topic: id, stamp: `${state.value.etag}|${state.value.updatedAt}` }}>
-      <ReadyTopic
-        chosen={chosen}
-        id={id}
-        key={`${runtime.daemon}:${id}`}
-        now={now}
-        onBack={onBack}
-        onList={onList}
-        pick={pick}
-        reload={reload}
-        runtime={runtime}
-        topic={state.value}
-      />
-    </ShownTextProvider>
+    <ReadyTopic
+      chosen={chosen}
+      id={id}
+      key={`${runtime.daemon}:${id}`}
+      now={now}
+      onBack={onBack}
+      onList={onList}
+      pick={pick}
+      reload={reload}
+      runtime={runtime}
+      topic={state.value}
+    />
   );
 }
 
@@ -264,7 +265,7 @@ function ReadyTopic({
     return pageTabId(base, pageAddress(pageToOpen(group, inside ? openPage : read.get(group.name)).id));
   };
   return (
-    <TopicFrame daemon={daemon} id={id} onBack={onBack} state={topic.state}>
+    <TopicFrame daemon={daemon} id={id} onBack={onBack} shown={{ topic: id, stamp }} state={topic.state}>
       <header className="fy-topic__head">
         <TitleLine onList={onList}>
           <div className="fy-topic__headline">

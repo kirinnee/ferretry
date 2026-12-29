@@ -139,6 +139,7 @@ function LoadedTask(props: BoardDetailProps & { readonly id: TaskId }) {
         connection={machine.connection}
         ferret={state.task.assignee ?? state.task.owner ?? undefined}
         onNavigate={onNavigate}
+        shown={{ task: state.task.id }}
         store={store}
       >
         <TaskPage key={id} {...props} task={state.task} />

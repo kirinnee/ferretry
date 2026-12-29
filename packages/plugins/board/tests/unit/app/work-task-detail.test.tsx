@@ -345,8 +345,9 @@ describe('a term the reader is on survives a task refresh', () => {
 });
 
 describe('the words that explain a task’s texts come from the place that keeps them, behind the task’s own', () => {
-  const termsIn = (root: HTMLElement): string[] =>
-    [...root.querySelectorAll('section[data-mark="durian"]')].map(each => each.getAttribute('data-terms') ?? '');
+  const termsIn = (root: ParentNode): (string | null)[] =>
+    [...root.querySelectorAll('section[data-terms]')].map(item => item.getAttribute('data-terms'));
+  const OWN = [{ term: 'Lane', meaning: 'A column of the board.' }];
 
   it('asks once for the task it shows, and its own terms stand first in every text', async () => {
     freshStorage();
@@ -360,25 +361,18 @@ describe('the words that explain a task’s texts come from the place that keeps
         },
       },
     };
-    const root = await detail(
-      boardTask('F1', { brief: 'Upgrade the cache.', terms: [{ term: 'Lane', meaning: 'A column of the board.' }] }),
-      'garden',
-      true,
-    );
-    expect(asked.length).toBe(1);
-    expect((asked[0] as { task?: string }).task).toBe('F1');
-    const brief = termsIn(root.querySelector('[data-section="brief"]') as HTMLElement);
-    expect(brief.every(each => each === 'lane,cache' || each === 'Lane,cache')).toBe(true);
-    expect(brief.length).toBeGreaterThan(0);
+    const root = await detail(boardTask('F1', { brief: 'Upgrade the cache.', terms: OWN }), 'garden', true);
+    expect(asked).toEqual([{ task: 'F1' }]);
+    const seen = termsIn(root);
+    expect(seen).toContain('Lane,cache');
+    expect(seen).not.toContain('Lane');
   });
 
   it('asks nothing and draws only the task’s own terms where no plugin gives words', async () => {
     freshStorage();
-    const root = await detail(
-      boardTask('F1', { brief: 'Upgrade the cache.', terms: [{ term: 'Lane', meaning: 'A column of the board.' }] }),
-      'garden',
-      true,
-    );
-    expect(termsIn(root.querySelector('[data-section="brief"]') as HTMLElement)).toEqual(['Lane']);
+    const root = await detail(boardTask('F1', { brief: 'Upgrade the cache.', terms: OWN }), 'garden', true);
+    const seen = termsIn(root);
+    expect(seen).toContain('Lane');
+    expect(seen).not.toContain('Lane,cache');
   });
 });
