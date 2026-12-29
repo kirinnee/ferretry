@@ -154,6 +154,38 @@ test('with fleet.configure turned off for the whole machine nobody is let in by 
   expect(String(refused.decision.response.body)).not.toContain(LIMITED_DEVICE_WORDS);
 });
 
+/** What can cost a file for good: the purge itself, and letting go of a ferret the owner kept. A Got it is an answer door above. */
+for (const key of ['POST /v1/retention/purge', 'POST /v1/archived-ferrets/let-go'] as const)
+  test(`${key}: a --limited device and a ferret are refused, a full device and the host are let in`, async () => {
+    const route = await declaredRoute(key);
+    expect(route.capability).toMatchObject({ capability: 'fleet', axis: 'configure' });
+    // Not as an answer door: the purge's own strength, a passkey for each act where the owner switched that on.
+    expect(route.capability?.grantOnly).toBeUndefined();
+    const w = world();
+    w.enrol('full', FULL_DEVICE_GRANTS);
+    w.enrol('limited', LIMITED_DEVICE_GRANTS);
+    expect(admit(w, route, { device: 'limited' }).outcome).toBe('403 grant_device_not_granted');
+    expect(admit(w, route, { bearer: FERRET_TOKEN, arrival: local(true) }).outcome).toStartWith('403');
+    expect(admit(w, route, { device: 'full' }).outcome).toBe('admitted');
+    expect(admit(w, route, { bearer: ADMIN, arrival: local() }).outcome).toBe('admitted');
+  });
+
+test('Keep only saves: a --limited device may press it and read the list; a ferret may read it and press nothing', async () => {
+  const w = world();
+  w.enrol('limited', LIMITED_DEVICE_GRANTS);
+  const [read, keep] = [
+    await declaredRoute('GET /v1/archived-ferrets'),
+    await declaredRoute('POST /v1/archived-ferrets/keep'),
+  ];
+  const ferret = { bearer: FERRET_TOKEN, arrival: local(true) };
+  expect([admit(w, read, { device: 'limited' }).outcome, admit(w, keep, { device: 'limited' }).outcome]).toEqual([
+    'admitted',
+    'admitted',
+  ]);
+  expect(admit(w, read, ferret).outcome).toBe('admitted');
+  expect(admit(w, keep, ferret).outcome).toStartWith('403');
+});
+
 test('a --limited device still reads the agenda and still chats: those doors name no answer', async () => {
   const w = world();
   w.enrol('limited', LIMITED_DEVICE_GRANTS);

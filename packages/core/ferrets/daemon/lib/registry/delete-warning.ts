@@ -1,5 +1,6 @@
 import {
   type AskFull,
+  AskIdSchema,
   type AsksApiV2,
   clipAtWord,
   isOwner,
@@ -7,18 +8,27 @@ import {
   RaiseKeySchema,
   reconcileOneOff,
 } from '@ferretry/core-asks/contract/v2';
-import type { Log, RetentionCandidate } from '@ferretry/kernel/contract';
+import { FERRET_TALK_STAYS, type Log, type RetentionCandidate } from '@ferretry/kernel/contract';
 import { type Duration, type Instant, instantFromEpochMs } from '@ferretry/std';
-import type { DeleteWarningState, FerretSummary } from '../../../contract/index.ts';
+import {
+  DELETE_WARNING_KEY,
+  type DeleteWarningState,
+  DUE_FERRETS_MAX,
+  type DueFerret,
+  type DueFerretsView,
+  type DueScope,
+  type FerretId,
+  type FerretSummary,
+} from '../../../contract/index.ts';
 
 /** How long the owner has, from the moment they have seen the notice, before the first ferret goes. */
 export const DELETE_WARNING_MS = 7 * 24 * 60 * 60_000;
-/** How many due ferrets are counted and listed; past it the notice says "more than". */
-export const DELETE_WARNING_COUNT = 1_000;
+/** The most of that week one look may count: a clock that leaps ahead, or a computer that was off for a month, costs one day of it. */
+const LOOK_COUNTS_MS = 24 * 60 * 60_000;
+/** How much passes before the count is written again. */
+const COUNT_EVERY_MS = 60 * 60_000;
 /** How many the notice names on its first page; the rest stand in the tab. */
 const NAMED = 10;
-/** The notices of this home's warning, one key per telling. */
-export const DELETE_WARNING_KEY = 'ferrets.delete-warning';
 const TAB = 'All of them';
 /** Under what an item's tabs may hold together. */
 const TAB_LENGTH = 190_000;
@@ -26,21 +36,14 @@ const TAB_LENGTH = 190_000;
 const DAY_MS = 24 * 60 * 60_000;
 const HOUR_MS = 60 * 60_000;
 
-/** What the notice says of one ferret: a name alone says nothing after a month. */
-export interface DueFerret {
-  readonly id: string;
-  readonly name?: string;
-  readonly title?: string;
-  readonly folder?: string;
-  readonly endedAtMs: number;
-}
-
 export interface DeleteWarningDeps {
   /** What was written, `undefined` when nothing was, and a rejection when it cannot be read (then nothing is deleted). */
   readonly read: () => Promise<DeleteWarningState | undefined>;
   /** Writes the step; `undefined` forgets the warning (the setting is off, or nothing is due any more). */
   readonly write: (state: DeleteWarningState | undefined) => Promise<void>;
+  /** What is archived and ended before `cutoff`, the kept ones too, without those whose deletion has begun. */
   readonly due: (cutoff: Instant, limit: number) => Promise<readonly RetentionCandidate[]>;
+  readonly kept: (id: string) => Promise<boolean>;
   /** An archived ferret as its own documents say it; `undefined` when they cannot be read. It never brings the ferret back. */
   readonly describe: (id: string) => Promise<Pick<FerretSummary, 'name' | 'title' | 'folder'> | undefined>;
   readonly asks: Pick<AsksApiV2, 'find' | 'show' | 'raise' | 'close'>;
@@ -56,26 +59,26 @@ function ageWords(ms: number): string {
   return `${String(count)} ${unit}${count === 1 ? '' : 's'}`;
 }
 
-const dayWords = (ms: number, zone: string): string =>
-  new Date(ms).toLocaleDateString('en-US', { timeZone: zone, month: 'short', day: 'numeric', year: 'numeric' });
+const dayWords = (at: Instant, zone: string): string =>
+  new Date(at).toLocaleDateString('en-US', { timeZone: zone, month: 'short', day: 'numeric', year: 'numeric' });
 
-/** Its folder's last two names (`work/garden`): the project, also for a copy of it. In backticks, as every path is. */
+/** Its folder's last two names (`work/garden`): the project, also for a copy of it. */
 const folderWords = (folder: string): string =>
-  `\`${folder.replaceAll('`', '').split('/').filter(Boolean).slice(-2).join('/')}\``;
+  folder.replaceAll('`', '').split('/').filter(Boolean).slice(-2).join('/');
 
 /** `Zelda: Mend the gate, in \`work/garden\`, stopped Nov 3, 2026`. */
 function ferretLine(ferret: DueFerret, zone: string): string {
   const name = ferret.name === undefined ? 'A ferret' : ferret.name.charAt(0).toUpperCase() + ferret.name.slice(1);
   const title = ferret.title === undefined ? '' : `: ${clipAtWord(ferret.title, 80)}`;
-  const folder = ferret.folder === undefined ? '' : `, in ${folderWords(ferret.folder)}`;
-  return `${name}${title}${folder}, stopped ${dayWords(ferret.endedAtMs, zone)}`;
+  const folder = ferret.folder === undefined ? '' : `, in \`${ferret.folder}\``;
+  return `${name}${title}${folder}, stopped ${dayWords(ferret.endedAt, zone)}`;
 }
 
 /** Every one with its id, which is what a command takes. */
 function wholeList(due: readonly DueFerret[], zone: string): string {
   const lines: string[] = [];
   let length = 0;
-  for (const ferret of due.slice(0, DELETE_WARNING_COUNT)) {
+  for (const ferret of due.slice(0, DUE_FERRETS_MAX)) {
     const line = `- ${ferretLine(ferret, zone)} (\`${ferret.id}\`)`;
     length += line.length + 1;
     if (length > TAB_LENGTH) break;
@@ -89,8 +92,8 @@ function wholeList(due: readonly DueFerret[], zone: string): string {
 export function deleteWarningInput(due: readonly DueFerret[], afterMs: number, zone: string): RaiseInput {
   const count = due.length;
   const ferrets =
-    count > DELETE_WARNING_COUNT
-      ? `More than ${String(DELETE_WARNING_COUNT)} ferrets are`
+    count > DUE_FERRETS_MAX
+      ? `More than ${String(DUE_FERRETS_MAX)} ferrets are`
       : count === 1
         ? '1 ferret is'
         : `${String(count)} ferrets are`;
@@ -104,16 +107,13 @@ export function deleteWarningInput(due: readonly DueFerret[], afterMs: number, z
       `Your setting deletes a stopped ferret after ${age}. It never worked until now, so old ferrets have piled up.`,
       '',
       ...due.slice(0, NAMED).map(ferret => `- ${ferretLine(ferret, zone)}`),
-      ...(more > 0 ? [`- and ${count > DELETE_WARNING_COUNT ? 'many' : String(more)} more, in the tab "${TAB}"`] : []),
+      ...(more > 0 ? [`- and ${count > DUE_FERRETS_MAX ? 'many' : String(more)} more, in the tab "${TAB}"`] : []),
       '',
-      'The ferret and everything said in it are then gone for good.',
-      'After the 7 days the setting works as you wrote it, without asking again.',
+      `After the 7 days each one goes ${age} after it stopped, also the ones that come later, unless you keep it. You can keep one any time in Settings › Old ferrets.`,
+      'To delete none at all: set deleteAfter to off for ferret in config/retention.yaml, or tell a ferret to do it. After a changed time you are told again.',
+      `A deleted ferret cannot be brought back. ${FERRET_TALK_STAYS}`,
     ].join('\n'),
-    howToResolve: [
-      'To delete them: press Got it.',
-      `To keep one: pin it, with \`fy session pin\` and its id from the tab "${TAB}".`,
-      'To keep all: set deleteAfter to off for ferret in config/retention.yaml, or tell a ferret to do it. After a longer time you are told again.',
-    ].join('\n'),
+    howToResolve: `Press Keep beside the ones to save, or type \`fy session pin\` and the id from the tab "${TAB}". Then press Got it.`,
     tabs: [{ name: TAB, body: wholeList(due, zone) }],
     urgency: 2,
     about: { kind: 'machine' },
@@ -140,11 +140,16 @@ function answerOf(ask: AskFull | undefined): 'open' | 'seen' | 'lost' {
 export class DeleteWarning {
   /** The last step read or written, so a pass costs no file: `undefined` until the first look. */
   #known: { readonly state: DeleteWarningState | undefined } | undefined;
+  /** The setting as the last pass had it: what the page's list is made for. `undefined` before the first pass since the start. */
+  #asked: { readonly afterMs: number | undefined } | undefined;
+  /** What the listed ones were called, by id and end: archived documents do not change, and every press answers the whole list. */
+  #words = new Map<string, Pick<DueFerret, 'name' | 'title' | 'folder'>>();
 
   constructor(private readonly deps: DeleteWarningDeps) {}
 
   /** Whether the runner may delete by `deleteAfter` now. `undefined` is a setting that is off. */
   async mayDelete(deleteAfter: Duration | undefined): Promise<boolean> {
+    this.#asked = { afterMs: deleteAfter };
     this.#known ??= { state: await this.deps.read() };
     const { state } = this.#known;
     if (state?.step === 'begun') return deleteAfter !== undefined;
@@ -156,16 +161,16 @@ export class DeleteWarning {
     if (state === undefined || state.step === 'telling' || state.afterMs !== afterMs)
       return await this.#tell(due, afterMs, nowMs);
     if (state.step === 'told') {
-      const answer = answerOf(await this.deps.asks.show(state.ask));
+      const answer = answerOf(await this.deps.asks.show(AskIdSchema.parse(state.ask)));
       if (answer === 'open') return false;
       if (answer === 'lost') return await this.#tell(due, afterMs, nowMs);
-      await this.#write({ step: 'seen', afterMs, startsAtMs: nowMs + DELETE_WARNING_MS });
+      await this.#write({ step: 'seen', afterMs, leftMs: DELETE_WARNING_MS, lookedAtMs: nowMs });
       this.deps.log.info('the owner has seen which ferrets are due to be deleted: nothing goes for a week', {
         afterMs,
       });
       return false;
     }
-    if (nowMs < state.startsAtMs) return false;
+    if (!(await this.#weekOver(state, nowMs))) return false;
     await this.#write({ step: 'begun' });
     this.deps.log.info('deleting ferrets by age begins: the week the owner was given is over', {
       due: due.length,
@@ -174,18 +179,91 @@ export class DeleteWarning {
     return true;
   }
 
+  /** Counts what passed since the last look, never more than a day of it, and nothing when the clock went back. */
+  async #weekOver(state: Extract<DeleteWarningState, { step: 'seen' }>, nowMs: number): Promise<boolean> {
+    const passed = nowMs - state.lookedAtMs;
+    const counted = Math.min(Math.max(passed, 0), LOOK_COUNTS_MS);
+    if (counted >= state.leftMs) return true;
+    if (passed < 0 || passed >= COUNT_EVERY_MS)
+      await this.#write({ ...state, leftMs: state.leftMs - counted, lookedAtMs: nowMs });
+    return false;
+  }
+
+  /** The archived ferrets of one scope, each with whether it is kept, and when the setting begins. `due` is empty while it is off. */
+  async list(scope: DueScope): Promise<DueFerretsView> {
+    const [all, afterMs, state] = await Promise.all([this.#all(scope), this.#afterMs(), this.deps.read()]);
+    const begins =
+      state?.step === 'begun'
+        ? undefined
+        : state?.step === 'seen'
+          ? instantFromEpochMs(state.lookedAtMs + state.leftMs)
+          : 'unseen';
+    return {
+      ferrets: await this.#described(all.slice(0, DUE_FERRETS_MAX)),
+      total: all.length,
+      ...(afterMs === undefined ? {} : { deleteAfterMs: afterMs }),
+      ...(typeof afterMs === 'number' && begins !== undefined ? { begins } : {}),
+    };
+  }
+
+  /** Every ferret of the scope as it is now: what "all" means in the moment of a press. */
+  async everyOne(scope: DueScope): Promise<readonly FerretId[]> {
+    return (await this.#all(scope)).map(({ id }) => id as FerretId);
+  }
+
+  async #all(scope: DueScope): Promise<readonly RetentionCandidate[]> {
+    const nowMs = this.deps.nowMs();
+    if (scope === 'archived') return await this.#due(nowMs, Number.MAX_SAFE_INTEGER);
+    const afterMs = await this.#afterMs();
+    return typeof afterMs !== 'number' ? [] : await this.#due(nowMs - afterMs, Number.MAX_SAFE_INTEGER);
+  }
+
+  /** `null`: the setting is off; `undefined`: no pass has said it since the start, and the owner was told no age. */
+  async #afterMs(): Promise<number | null | undefined> {
+    return this.#asked === undefined ? await this.#toldAge() : (this.#asked.afterMs ?? null);
+  }
+
+  /** The age the owner was told, for the minute after a start in which no pass has said the setting yet. */
+  async #toldAge(): Promise<number | undefined> {
+    const state = await this.deps.read();
+    return state === undefined || state.step === 'begun' ? undefined : state.afterMs;
+  }
+
+  async #described(due: readonly RetentionCandidate[]): Promise<DueFerret[]> {
+    const ferrets: DueFerret[] = [];
+    const words = new Map<string, Pick<DueFerret, 'name' | 'title' | 'folder'>>();
+    for (const { id, due: endedAt } of due) {
+      const key = `${id} ${endedAt}`;
+      const said = this.#words.get(key) ?? (await this.#said(id));
+      if (said !== undefined) words.set(key, said);
+      ferrets.push({ id: id as FerretId, ...said, endedAt, kept: await this.deps.kept(id) });
+    }
+    this.#words = words;
+    return ferrets;
+  }
+
+  async #said(id: string): Promise<Pick<DueFerret, 'name' | 'title' | 'folder'> | undefined> {
+    const summary = await this.deps.describe(id);
+    if (summary === undefined) return undefined;
+    const { name, title, folder } = summary;
+    const where = folder === undefined ? '' : folderWords(folder);
+    return {
+      ...(name === undefined ? {} : { name }),
+      ...(title === undefined ? {} : { title }),
+      ...(where === '' ? {} : { folder: where }),
+    };
+  }
+
   /** What is due by its own time: a purge a crash left half done is listed whatever its age, and is no news. */
-  async #due(cutoffMs: number): Promise<readonly RetentionCandidate[]> {
-    const found = await this.deps.due(instantFromEpochMs(cutoffMs), DELETE_WARNING_COUNT + 1);
+  async #due(cutoffMs: number, limit = DUE_FERRETS_MAX + 1): Promise<readonly RetentionCandidate[]> {
+    const found = await this.deps.due(instantFromEpochMs(cutoffMs), limit);
     return found.filter(each => Date.parse(each.due) <= cutoffMs);
   }
 
   /** Always answers `false`: telling is never the pass that deletes. */
   async #tell(found: readonly RetentionCandidate[], afterMs: number, nowMs: number): Promise<false> {
     await this.#write({ step: 'telling', afterMs });
-    const due: DueFerret[] = [];
-    for (const { id, due: ended } of found)
-      due.push({ ...(await this.deps.describe(id)), id, endedAtMs: Date.parse(ended) });
+    const due = await this.#described(found);
     const ask = await this.#notice({
       key: RaiseKeySchema.parse(`${DELETE_WARNING_KEY}:${String(nowMs)}`),
       input: deleteWarningInput(due, afterMs, this.deps.zone),

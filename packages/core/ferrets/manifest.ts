@@ -2,7 +2,7 @@ import { AgendaContext, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { Bearers, GatePort, HostRevoked } from '@ferretry/core-gate/contract';
 import { SecretScopes, VaultPort } from '@ferretry/core-vault/contract';
 import { type ConfigDef, FILE_GIT_READS, SyncObjects, WORKTREE_GIT_READS } from '@ferretry/kernel/contract';
-import { definePlugin, panel, screen } from '@ferretry/kernel/manifest';
+import { definePlugin, panel, renderer, screen, settingsTab } from '@ferretry/kernel/manifest';
 import {
   ArchiveKeeps,
   AutoResumeDecide,
@@ -74,6 +74,10 @@ export default definePlugin({
   // contributes its runtime picker to; neither half imports the other. The header is panels on `ferret.toolbar`, the
   // file browser a panel on `ferret.side`; the screen that hosts them (Conversation's chat) mounts the slots.
   ui: {
+    // The list on the notice "N ferrets are due to be deleted", with a Keep press each (Agenda mounts it).
+    renderers: [renderer('ask', { source: 'due-ferrets' })],
+    // The same list for every archived ferret, the next to go first: a later one can be kept too.
+    settings: [settingsTab('old-ferrets', { icon: 'archive', group: 'machine', label: 'Old ferrets', order: 63 })],
     screens: [
       screen('ferrets', { path: 'ferrets', nav: { label: 'Ferrets', icon: 'list', order: 5 } }),
       screen('new-ferret', { path: 'new', title: 'New ferret' }),

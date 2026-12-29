@@ -50,7 +50,7 @@ class CountingModel extends ScriptedModel {
 }
 
 /** Moves a stopped ferret's end ten days back, with no daemon running: old enough to be archived and deleted. */
-async function age(daemon: FreshDaemon, id: string): Promise<void> {
+export async function age(daemon: FreshDaemon, id: string): Promise<void> {
   const base = path.join(daemon.home, 'state/ferrets');
   const today = new Date().toISOString().slice(0, 10);
   const then = new Date(Date.now() - 10 * DAY_MS).toISOString().slice(0, 10);

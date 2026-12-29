@@ -2,13 +2,17 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { noticeWordFaults, StubAsksV2, StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { epochMs, type Instant, instantFromEpochMs, milliseconds } from '@ferretry/std';
-import { DeleteWarningSchema, type DeleteWarningState } from '../../../../contract/index.ts';
 import {
-  DELETE_WARNING_COUNT,
   DELETE_WARNING_KEY,
+  DeleteWarningSchema,
+  type DeleteWarningState,
+  DUE_FERRETS_MAX,
+  type DueFerret,
+  type FerretId,
+} from '../../../../contract/index.ts';
+import {
   DELETE_WARNING_MS,
   DeleteWarning,
-  type DueFerret,
   deleteWarningInput,
 } from '../../../../daemon/lib/registry/delete-warning.ts';
 
@@ -25,6 +29,7 @@ let asks: AsksApiV2;
 let owner: AsksApiV2;
 let broken: 'read' | 'write' | 'raise' | 'show' | undefined;
 let looks = 0;
+let kept: ReadonlySet<string> = new Set();
 
 beforeEach(() => {
   now = T0;
@@ -35,6 +40,7 @@ beforeEach(() => {
   owner = new StubAsksV2(store, 'agenda');
   broken = undefined;
   looks = 0;
+  kept = new Set();
 });
 
 /** A daemon's own instance: a new one is a restart. */
@@ -55,6 +61,7 @@ const boot = (): DeleteWarning =>
         .slice(0, limit)
         .map((time, at) => ({ id: `ferret-${String(at)}`, due: instantFromEpochMs(time) }));
     },
+    kept: async id => kept.has(id),
     describe: async id =>
       id === 'ferret-0' ? { name: 'zelda', title: 'Mend the gate', folder: '/w/garden' } : undefined,
     asks: {
@@ -88,6 +95,17 @@ const gotIt = async (): Promise<void> => {
   await owner.answer(await theNotice(), { effect: 'done' }, { requestId: `got-it-${String(presses)}`, by: 'host' });
 };
 
+/** The computer runs for a week: a look a day, each by `boot` or by one instance. Answers what every look said. */
+const aWeek = async (look: () => Promise<boolean>): Promise<readonly boolean[]> => {
+  const said: boolean[] = [];
+  for (let day = 1; day <= 7; day += 1) {
+    now += DAY;
+    said.push(await look());
+  }
+  return said;
+};
+const ONLY_THE_LAST = [false, false, false, false, false, false, true];
+
 describe('the first time the setting finds ferrets due, the owner is told and nothing goes before they saw it', () => {
   test('one notice; Got it; seven days; then the setting works as written', async () => {
     const brake = boot();
@@ -96,7 +114,19 @@ describe('the first time the setting finds ferrets due, the owner is told and no
     now = T0 + 2 * DAY;
     await gotIt();
     expect(await brake.mayDelete(MONTH)).toBe(false);
-    for (const later of [60_000, DAY, DELETE_WARNING_MS - 1]) {
+    // As the runner asks: every minute at first, then until one millisecond is left.
+    for (const later of [
+      60_000,
+      30 * 60_000,
+      60 * 60_000,
+      DAY,
+      2 * DAY,
+      3 * DAY,
+      4 * DAY,
+      5 * DAY,
+      6 * DAY,
+      DELETE_WARNING_MS - 1,
+    ]) {
       now = T0 + 2 * DAY + later;
       expect([later, await brake.mayDelete(MONTH)]).toEqual([later, false]);
     }
@@ -123,10 +153,7 @@ describe('the first time the setting finds ferrets due, the owner is told and no
     expect(await notices()).toHaveLength(1);
     await gotIt();
     expect(await again.mayDelete(MONTH)).toBe(false);
-    now += DELETE_WARNING_MS - 1;
-    expect(await again.mayDelete(MONTH)).toBe(false);
-    now += 1;
-    expect(await again.mayDelete(MONTH)).toBe(true);
+    expect(await aWeek(async () => await again.mayDelete(MONTH))).toEqual(ONLY_THE_LAST);
   });
 
   test('a restart neither tells it twice nor starts the week again', async () => {
@@ -135,11 +162,9 @@ describe('the first time the setting finds ferrets due, the owner is told and no
     expect(await notices()).toHaveLength(1);
     await gotIt();
     await boot().mayDelete(MONTH);
-    now = T0 + 6 * DAY;
-    expect(await boot().mayDelete(MONTH)).toBe(false);
+    // Every look is a daemon of its own.
+    expect(await aWeek(async () => await boot().mayDelete(MONTH))).toEqual(ONLY_THE_LAST);
     expect(await notices()).toEqual([]);
-    now = T0 + DELETE_WARNING_MS;
-    expect(await boot().mayDelete(MONTH)).toBe(true);
     now += 90 * DAY;
     expect(await boot().mayDelete(MONTH)).toBe(true);
     expect(await notices()).toEqual([]);
@@ -151,8 +176,60 @@ describe('the first time the setting finds ferrets due, the owner is told and no
     await owner.ownerAction({ action: 'dismiss', ask: await theNotice() }, { requestId: 'away', by: 'host' });
     expect(await brake.mayDelete(MONTH)).toBe(false);
     expect(await notices()).toEqual([]);
-    now = T0 + DELETE_WARNING_MS;
-    expect(await brake.mayDelete(MONTH)).toBe(true);
+    expect(await aWeek(async () => await brake.mayDelete(MONTH))).toEqual(ONLY_THE_LAST);
+  });
+
+  test('a clock that leaps ahead costs one day of the week, not all of it; one that goes back costs nothing', async () => {
+    const brake = boot();
+    await brake.mayDelete(MONTH);
+    await gotIt();
+    await brake.mayDelete(MONTH);
+    const left = () => (file?.step === 'seen' ? file.leftMs / DAY : file?.step);
+    now += 4 * 365 * DAY;
+    expect([await brake.mayDelete(MONTH), left()]).toEqual([false, 6]);
+    now -= 4 * 365 * DAY;
+    expect([await brake.mayDelete(MONTH), left()]).toEqual([false, 6]);
+    // The computer was off for a month: the owner had no app to press Keep in.
+    now += 30 * DAY;
+    expect([await boot().mayDelete(MONTH), left()]).toEqual([false, 5]);
+    const again = boot();
+    const said = await aWeek(async () => await again.mayDelete(MONTH));
+    expect(said.slice(0, 5)).toEqual([false, false, false, false, true]);
+  });
+
+  test('looks within the hour write nothing, and what they saw is counted all the same', async () => {
+    const brake = boot();
+    await brake.mayDelete(MONTH);
+    await gotIt();
+    await brake.mayDelete(MONTH);
+    const first = file;
+    for (let minute = 1; minute < 60; minute += 1) {
+      now += 60_000;
+      await brake.mayDelete(MONTH);
+    }
+    expect(file).toBe(first);
+    now += 60_000;
+    await brake.mayDelete(MONTH);
+    expect(file).toMatchObject({ step: 'seen', leftMs: DELETE_WARNING_MS - 3_600_000, lookedAtMs: now });
+  });
+
+  test('a ferret that answers or puts away the notice starts no week', async () => {
+    const brake = boot();
+    await brake.mayDelete(MONTH);
+    const id = await theNotice();
+    const ferret = 'mxko2u9z-1234abcd';
+    const refused = (act: Promise<unknown>) =>
+      act.then(
+        () => 'taken',
+        () => 'refused',
+      );
+    expect(await refused(owner.answer(id, { effect: 'done' }, { requestId: 'f-1', by: ferret }))).toBe('refused');
+    expect(await refused(owner.ownerAction({ action: 'dismiss', ask: id }, { requestId: 'f-2', by: ferret }))).toBe(
+      'refused',
+    );
+    now = T0 + 30 * DAY;
+    expect(await brake.mayDelete(MONTH)).toBe(false);
+    expect([await notices(), file?.step]).toEqual([['2 ferrets are due to be deleted'], 'told']);
   });
 
   test('a notice that ended without the owner is told again and starts no week', async () => {
@@ -212,16 +289,14 @@ describe('a setting changed before it has begun deletes nothing it was not told 
     await brake.mayDelete(MONTH);
     await gotIt();
     await brake.mayDelete(MONTH);
-    now = T0 + DELETE_WARNING_MS;
+    now += 6 * DAY;
     expect(await brake.mayDelete(age)).toBe(false);
     expect(await notices()).toEqual(['2 ferrets are due to be deleted']);
     expect(file).toMatchObject({ step: 'told', afterMs: days * DAY });
-    now += DELETE_WARNING_MS;
-    expect(await brake.mayDelete(age)).toBe(false);
+    expect(await aWeek(async () => await brake.mayDelete(age))).not.toContain(true);
     await gotIt();
     expect(await brake.mayDelete(age)).toBe(false);
-    now += DELETE_WARNING_MS;
-    expect(await brake.mayDelete(age)).toBe(true);
+    expect(await aWeek(async () => await brake.mayDelete(age))).toEqual(ONLY_THE_LAST);
   });
 
   test('changed while the notice still stands: one notice, the new one', async () => {
@@ -267,7 +342,7 @@ describe('what cannot be told or kept deletes nothing', () => {
     await expect(brake.mayDelete(MONTH)).rejects.toThrow('the agenda does not answer');
     broken = undefined;
     expect(await brake.mayDelete(MONTH)).toBe(false);
-    expect(file).toEqual({ step: 'seen', afterMs: 30 * DAY, startsAtMs: now + DELETE_WARNING_MS });
+    expect(file).toEqual({ step: 'seen', afterMs: 30 * DAY, leftMs: DELETE_WARNING_MS, lookedAtMs: now });
   });
 
   test('a crash between the file and the notice: the next start tells it, once', async () => {
@@ -285,7 +360,7 @@ describe('what cannot be told or kept deletes nothing', () => {
   test.each(['read', 'write'] as const)('a file it cannot %s deletes nothing', async kind => {
     broken = kind;
     await expect(boot().mayDelete(MONTH)).rejects.toThrow();
-    file = { step: 'seen', afterMs: 30 * DAY, startsAtMs: T0 - 1 };
+    file = { step: 'seen', afterMs: 30 * DAY, leftMs: 1, lookedAtMs: T0 - DAY };
     await expect(boot().mayDelete(MONTH)).rejects.toThrow();
   });
 
@@ -294,6 +369,7 @@ describe('what cannot be told or kept deletes nothing', () => {
       read: async () => undefined,
       write: async () => {},
       due: async () => [{ id: 'half', due: instantFromEpochMs(T0 - DAY) }],
+      kept: async () => false,
       describe: async () => undefined,
       asks,
       nowMs: () => now,
@@ -305,14 +381,75 @@ describe('what cannot be told or kept deletes nothing', () => {
   });
 });
 
+describe('the list on the notice', () => {
+  test('what is due now, as its documents say it, and which of them are kept; a kept one keeps the notice standing', async () => {
+    const brake = boot();
+    await brake.mayDelete(MONTH);
+    kept = new Set(['ferret-1']);
+    const { ferrets, total, deleteAfterMs, begins } = await brake.list('due');
+    expect([total, deleteAfterMs, begins]).toEqual([2, 30 * DAY, 'unseen']);
+    expect(ferrets).toEqual([
+      {
+        id: 'ferret-0',
+        name: 'zelda',
+        title: 'Mend the gate',
+        folder: 'w/garden',
+        endedAt: instantFromEpochMs(ended[0] ?? 0),
+        kept: false,
+      },
+      { id: 'ferret-1', endedAt: instantFromEpochMs(ended[1] ?? 0), kept: true },
+    ] as unknown as DueFerret[]);
+    kept = new Set(['ferret-0', 'ferret-1']);
+    await brake.mayDelete(MONTH);
+    expect(await notices()).toHaveLength(1);
+  });
+
+  test('in the first minute after a start it is made for the age the owner was told; off, it is empty', async () => {
+    await boot().mayDelete(MONTH);
+    const again = boot();
+    expect((await again.list('due')).ferrets).toHaveLength(2);
+    await again.mayDelete(undefined);
+    expect(await again.list('due')).toEqual({ ferrets: [], total: 0, deleteAfterMs: null });
+    // Not known yet is never said to be off.
+    expect(await boot().list('due')).toEqual({ ferrets: [], total: 0 });
+  });
+
+  test('more than one answer may hold is said', async () => {
+    ended = Array.from({ length: DUE_FERRETS_MAX + 1 }, (_, at) => T0 - 50 * DAY + at);
+    const brake = boot();
+    await brake.mayDelete(MONTH);
+    const { ferrets, total } = await brake.list('due');
+    expect([ferrets.length, total]).toEqual([DUE_FERRETS_MAX, DUE_FERRETS_MAX + 1]);
+    // "All" is every one, also those one answer does not list.
+    expect(await brake.everyOne('due')).toHaveLength(DUE_FERRETS_MAX + 1);
+  });
+
+  test('every archived one, also what is not due yet and with the setting off; and when it begins', async () => {
+    ended = [T0 - 50 * DAY, T0 - 2 * DAY];
+    const brake = boot();
+    await brake.mayDelete(undefined);
+    expect(await brake.list('archived')).toMatchObject({ total: 2, deleteAfterMs: null });
+    expect(await brake.everyOne('due')).toEqual([]);
+    expect(await brake.everyOne('archived')).toHaveLength(2);
+    await brake.mayDelete(MONTH);
+    expect(await brake.everyOne('due')).toHaveLength(1);
+    await gotIt();
+    await brake.mayDelete(MONTH);
+    expect((await brake.list('archived')).begins).toBe(instantFromEpochMs(T0 + DELETE_WARNING_MS));
+    await aWeek(async () => await brake.mayDelete(MONTH));
+    expect(await brake.list('archived')).not.toHaveProperty('begins');
+  });
+});
+
 describe('the words', () => {
   const many = (count: number): readonly DueFerret[] =>
     Array.from({ length: count }, (_, at) => ({
-      id: `mxko2u9z-${(at + 0x1000_0000).toString(16)}`,
+      id: `mxko2u9z-${(at + 0x1000_0000).toString(16)}` as FerretId,
       name: `willow${String(at)}`,
       title: 'Sort the seed list by month',
-      folder: '/home/someone/work/garden',
-      endedAtMs: Date.parse('2026-11-04T04:00:00.000Z'),
+      folder: 'work/garden',
+      endedAt: instantFromEpochMs(Date.parse('2026-11-04T04:00:00.000Z')),
+      kept: false,
     }));
 
   test('which ones: the first ten by name, title, folder and day, how many more, and all of them with their ids in the tab', () => {
@@ -336,26 +473,34 @@ describe('the words', () => {
   test('it never ran, it cannot be undone, and how to keep one or all', () => {
     const { context, howToResolve } = deleteWarningInput(many(2), 30 * DAY, ZONE);
     expect(context).toContain('It never worked until now');
-    expect(context).toContain('The ferret and everything said in it are then gone for good.');
-    expect(howToResolve).toContain('To keep one: pin it, with `fy session pin` and its id');
-    expect(howToResolve).toContain('set deleteAfter to off for ferret in config/retention.yaml');
+    expect(context).toContain(
+      'After the 7 days each one goes 30 days after it stopped, also the ones that come later, unless you keep it. You can keep one any time in Settings › Old ferrets.',
+    );
+    expect(context).toContain('A deleted ferret cannot be brought back.');
+    expect(context).toContain("What was said stays on this computer in the agent's own files.");
+    expect(context).toContain('To delete none at all: set deleteAfter to off for ferret in config/retention.yaml');
+    expect(howToResolve).toContain('Press Keep beside the ones to save, or type `fy session pin` and the id');
   });
 
   test('one ferret, an age in hours, and a ferret whose documents cannot be read', () => {
-    const { title, why, context } = deleteWarningInput([{ id: 'x', endedAtMs: T0 }], 36 * 3_600_000, ZONE);
+    const { title, why, context } = deleteWarningInput(
+      [{ id: 'mxko2u9z-10000000' as FerretId, endedAt: instantFromEpochMs(T0), kept: false }],
+      36 * 3_600_000,
+      ZONE,
+    );
     expect(title).toBe('1 ferret is due to be deleted');
     expect(why).toContain('It stopped more than 36 hours ago.');
     expect(context).toContain('- A ferret, stopped Dec 28, 2026');
   });
 
-  test.each([1, 11, DELETE_WARNING_COUNT + 1])(
+  test.each([1, 11, DUE_FERRETS_MAX + 1])(
     '%d ferrets with long titles fit an item, and its words are plain',
     async count => {
       const long = many(count).map(ferret => ({ ...ferret, title: 'Water the `long` bed '.repeat(40) }));
       const input = deleteWarningInput(long, 30 * DAY, ZONE);
       expect(noticeWordFaults(input)).toEqual([]);
       await asks.raise(input, { requestId: `fits-${String(count)}` });
-      if (count > DELETE_WARNING_COUNT) {
+      if (count > DUE_FERRETS_MAX) {
         expect(input.title).toBe('More than 1000 ferrets are due to be deleted');
         expect(input.tabs?.[0]?.body.split('\n').at(-1)).toBe('- and more, ended later than these');
       }

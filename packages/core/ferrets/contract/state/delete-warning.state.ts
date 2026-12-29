@@ -13,8 +13,11 @@ export const DeleteWarningSchema = z.discriminatedUnion('step', [
   z.strictObject({ step: z.literal('telling'), afterMs: AgeMs }),
   /** The notice `ask` is out, for this age: nothing goes, however long, until the owner has seen it. */
   z.strictObject({ step: z.literal('told'), afterMs: AgeMs, ask: z.string().min(1) }),
-  /** The owner has seen it: nothing goes before `startsAtMs`, and only for the age they were told. */
-  z.strictObject({ step: z.literal('seen'), afterMs: AgeMs, startsAtMs: z.number().int() }),
+  /**
+   * The owner has seen it: nothing goes while `leftMs` of the week is left, and only for the age they were told. `lookedAtMs`: up to when it is
+   * counted. It is no end time, because a clock that leaps ahead would reach one at once.
+   */
+  z.strictObject({ step: z.literal('seen'), afterMs: AgeMs, leftMs: AgeMs, lookedAtMs: z.number().int() }),
   /** The week is over: from here the setting works as written. */
   z.strictObject({ step: z.literal('begun') }),
 ]);
