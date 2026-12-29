@@ -4,8 +4,8 @@
 that time went, what it cost, who worked on it and how often it came back. It is on by itself; off, a task's page is as before. The wire
 shape and its rules are `contract/wish.ts`.
 
-**It measures nothing and stores nothing.** It adds up what others already hold, once when the task's page is opened (the closed
-line says the length and the cost):
+**It measures nothing and stores nothing.** It adds up what others already hold, when the section is opened and
+never before (it reads transcripts). Closed again, its line keeps the length and the cost that were read:
 
 | What                                                  | From                                                            |
 | ----------------------------------------------------- | --------------------------------------------------------------- |

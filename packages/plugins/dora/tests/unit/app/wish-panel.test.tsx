@@ -88,16 +88,27 @@ const open = async (client: Pick<PluginClient, 'call'>) => {
 };
 
 describe('the section on a task’s page', () => {
-  test('closed it already says the length and the cost, read once; with no task it is not there', async () => {
+  test('closed it asks for nothing and says no figure; opened it asks once, and closed again it keeps both numbers', async () => {
     const { client, asked } = daemon([wish]);
     const Panel = createWishPanel(client);
     mounted = await mount(<Panel subject="F7" />);
     await flush();
+    const box = mounted.container;
+    const line = () => box.querySelector('[data-fold-summary]')?.textContent;
+    expect(asked).toHaveLength(0);
+    expect(line()).toBeUndefined();
+    expect(box.textContent).toContain('From your words to your yes');
+    await press(box.querySelector('[data-fold-toggle]'));
     expect(asked).toHaveLength(1);
-    expect(mounted.container.querySelector('[data-fold-summary]')?.textContent).toBe('1 day 4 h, at least $12.40');
-    expect(mounted.container.querySelector('.fy-wish__length')).toBeNull();
-    expect(mounted.container.textContent).toContain('From your words to your yes');
-    await mounted.unmount();
+    expect(box.querySelector('.fy-wish__length')?.textContent).toBe('1 day 4 h');
+    await press(box.querySelector('[data-fold-toggle]'));
+    expect(asked).toHaveLength(1);
+    expect(box.querySelector('.fy-wish__length')).toBeNull();
+    expect(line()).toBe('1 day 4 h, at least $12.40');
+  });
+
+  test('with no task it is not there', async () => {
+    const Panel = createWishPanel(daemon([wish]).client);
     mounted = await mount(<Panel />);
     expect(mounted.container.textContent).toBe('');
   });

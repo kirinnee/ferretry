@@ -1,10 +1,10 @@
 /**
  * "FROM YOUR WORDS TO YOUR YES", a section of a task's page (`card.detail`): how long the wish took, where the time went, what it cost and
- * who worked on it. One `Fold`, closed until it is opened; its closed line already says the length and the cost, so the answer is read once
- * when the page is. It is worked out by the daemon (`contract/wish.ts`); this only draws it. Where a limit cut the read short the next read
- * goes on, and only an open section asks for it.
+ * who worked on it. One `Fold`, closed until it is opened. The answer reads the ferrets' transcripts, so it is
+ * asked for while the section is open and never before; closed again, the line keeps the length and the cost that were read. The daemon
+ * works it out (`contract/wish.ts`); this only draws it. Where a limit cut the read short the next read goes on.
  */
-import { type Read, useOptionalRouter, useRead, viewerMoment } from '@ferretry/app';
+import { useOptionalRouter, useRead, viewerMoment } from '@ferretry/app';
 import { Fold, FoldPage, RouteLink } from '@ferretry/app/ui';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
@@ -191,13 +191,26 @@ function Body({ wish }: { readonly wish: Wish }): ReactNode {
   );
 }
 
-/** Mounted only while the section is open, and says so. */
-function Opened({ read, onOpen }: { readonly read: Read<Wish>; readonly onOpen: (open: boolean) => void }): ReactNode {
+type Api = ReturnType<typeof endpointsClient<typeof DoraEndpoints>>;
+
+/** Mounted only while the section is open, so the whole answer is read only then. */
+function Opened({
+  api,
+  task,
+  onRead,
+}: {
+  readonly api: Api;
+  readonly task: string;
+  readonly onRead: (wish: Wish) => void;
+}): ReactNode {
+  const read = useRead(async ({ signal }) => await api.wish({ params: { taskId: task }, signal }), [api, task], {
+    every: wish => (wish?.status === 'partial' ? READ_ON_MS : undefined),
+  });
+  const wish = read.value;
   useEffect(() => {
-    onOpen(true);
-    return () => onOpen(false);
-  }, [onOpen]);
-  if (read.value !== undefined) return <Body wish={read.value} />;
+    if (wish !== undefined) onRead(wish);
+  }, [wish, onRead]);
+  if (wish !== undefined) return <Body wish={wish} />;
   if (read.error === undefined) return <p className="fy-wish__cap">Reading…</p>;
   return (
     <div role="alert">
@@ -211,20 +224,17 @@ function Opened({ read, onOpen }: { readonly read: Read<Wish>; readonly onOpen: 
 
 function WishSection({ client, task }: { readonly client: Client; readonly task: string }): ReactNode {
   const api = useMemo(() => endpointsClient(DoraEndpoints, client), [client]);
-  const [open, setOpen] = useState(false);
-  const read = useRead(async ({ signal }) => await api.wish({ params: { taskId: task }, signal }), [api, task], {
-    every: wish => (open && wish?.status === 'partial' ? READ_ON_MS : undefined),
-  });
+  const [seen, setSeen] = useState<Wish>();
   return (
     <FoldPage page="task-detail">
       <Fold
         className="fy-wish"
         id="wish-time"
         level={3}
-        summary={read.value === undefined ? undefined : closedLine(read.value)}
+        summary={seen === undefined ? undefined : closedLine(seen)}
         title="From your words to your yes"
       >
-        <Opened onOpen={setOpen} read={read} />
+        <Opened api={api} onRead={setSeen} task={task} />
       </Fold>
     </FoldPage>
   );
