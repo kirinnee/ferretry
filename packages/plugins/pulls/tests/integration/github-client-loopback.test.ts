@@ -204,7 +204,7 @@ describe('the failures a caller sees', () => {
 
     expect(!missing.ok && missing.error).toMatchObject({ code: PULLS_CODES.notFound, status: 404 });
     expect(!forbidden.ok && forbidden.error).toMatchObject({ code: PULLS_CODES.denied, status: 403 });
-    expect(!unauthorised.ok && unauthorised.error).toMatchObject({ code: PULLS_CODES.denied, status: 401 });
+    expect(!unauthorised.ok && unauthorised.error).toMatchObject({ code: PULLS_CODES.signedOut, status: 401 });
     expect(!broken.ok && broken.error).toMatchObject({ code: PULLS_CODES.github, status: 500 });
     expect(!refused.ok && refused.error.code).toBe(PULLS_CODES.refused);
     expect(!gone.ok && gone.error.code).toBe(PULLS_CODES.refused);

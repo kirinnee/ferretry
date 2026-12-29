@@ -80,6 +80,38 @@ describe('conditional reads', () => {
   });
 });
 
+describe('the three refusals GitHub gives', () => {
+  const refusal = async (status: number, message: string) => {
+    const w = world();
+    w.github.fail('/repos/acme/vault/pulls', status, {}, message);
+    const read = await w.client.get(w.reading('/repos/acme/vault/pulls'));
+    return !read.ok ? read.error : undefined;
+  };
+
+  test('a 401 is signed out, a plain 403 and a 404 are cannot-see, a 403 naming the organization is the organization; never GitHub’s text', async () => {
+    const signedOut = await refusal(401, 'Bad credentials');
+    const forbidden = await refusal(403, 'Resource not accessible by personal access token');
+    const missing = await refusal(404, 'Not Found');
+    const org = await refusal(403, 'the acme organization has enabled OAuth App access restrictions');
+    expect(signedOut).toMatchObject({ code: PULLS_CODES.signedOut, status: 401 });
+    expect(forbidden).toMatchObject({ code: PULLS_CODES.denied, status: 403 });
+    expect(missing).toMatchObject({ code: PULLS_CODES.notFound, status: 404 });
+    expect(org).toMatchObject({ code: PULLS_CODES.orgBlocked, status: 403 });
+    expect(signedOut?.message).toContain('Connect the account again');
+    expect(forbidden?.message).toContain('cannot see acme/vault');
+    expect(forbidden?.message).not.toContain('Connect the account again');
+    expect(org?.message).toContain('acme has not allowed Ferretry');
+    expect(org?.message).toContain('github.com/organizations/acme/settings/oauth_application_policy');
+    const sso = await refusal(403, 'Resource protected by organization SAML enforcement.');
+    expect(sso).toMatchObject({ code: PULLS_CODES.ssoNeeded, status: 403 });
+    expect(sso?.message).toContain('then connect the account again');
+    expect(sso?.message).toContain('Configure SSO');
+    expect(JSON.stringify([signedOut, forbidden, missing, org])).not.toMatch(
+      /Bad credentials|Not Found|not accessible|restrictions/u,
+    );
+  });
+});
+
 describe('answers that are not a body', () => {
   test('a refusal is denied, a server error is a GitHub error, a 304 with nothing cached is an error; none carries GitHub’s text', async () => {
     const w = world();
