@@ -54,7 +54,7 @@ before its harness ran, while the daemon's own scope probe passed.
 |                 | `MemoryMax`     | 30 % of the budget               |
 |                 | `TasksMax`      | 4096                             |
 |                 | `CPUWeight`     | 100 (200 if a person started it) |
-| voice           | `MemoryMax`     | 30 % of the budget, 2.5 GiB most |
+| voice           | `MemoryMax`     | 30 % of the budget (35 % of 4 GiB), 2.5 GiB most |
 |                 | `MemorySwapMax` | 0                                |
 |                 | `CPUQuota`      | all processors but one, 4 most   |
 |                 | `CPUWeight`     | 2000 (among the ferrets)         |
@@ -62,12 +62,16 @@ before its harness ran, while the daemon's own scope probe passed.
 
 | Computer | Ferrets and voice, soft / hard | Of that, voice at most | Left at the hard edge |
 | -------- | ------------------------------ | ---------------------- | --------------------- |
-| 4 GiB    | 1.6 / 2 GiB                    | 1.2 GiB                | 2 GiB                 |
+| 4 GiB    | 1.6 / 2 GiB                    | 1.4 GiB                | 2 GiB                 |
 | 8 GiB    | 4 / 5 GiB                      | 2.4 GiB                | 3 GiB                 |
 | 16 GiB   | 12 / 13 GiB                    | 2.5 GiB                | 3 GiB                 |
 
-A computer with 4 GiB hears **or** speaks: hearing alone needs about 1.2 GB, speaking 0.8. The smaller listening
-(0.4 GB) beside speaking just fits.
+**What one call takes** (measured 2026-12-29 through the real slices on GitHub's 4-processor computers, native hearing, what the group is charged at its
+highest): hearing alone 1176 MiB on ARM and 999 on Intel; with speaking and the stop words 1804 and 1700. That is 73 % of voice's edge on 8 GiB. Google's
+hearing and the voice lock are not in these numbers.
+
+A computer with 4 GiB hears, and its replies stay text: hearing asks for 1.3 GB, speaking for 0.8. While voice hears there, about 0.45 GiB is left for
+ferrets below the soft edge; when they need more, voice is ended, not they.
 
 **What is left on 4 GiB is tight.** Of the 2 GiB that ferrets and voice can never take, the two helpers may take 1 GiB each at their own edges. In use
 they hold far less at a time (the Tail host 0.7 GiB with 300 tails); both at their edge at once would leave the daemon nothing of its own.
@@ -93,7 +97,7 @@ daemon once, `docs/design/voice-modes.md` D3 b; changed on 2026-12-28.)
 edge and below the ferrets' **soft** edge, never the computer's free memory. Old files and file names the kernel can drop count as free, files
 that running programs have mapped do not. Without a
 fence it is voice's own cap, and on Linux what the computer (or the container around the daemon) still has. A model that does not fit is
-not started, and the call ends with one sentence: "Voice needs about 1.2 GB and 0.6 GB is free for it. Nothing was started." and what
+not started, and the call ends with one sentence: "Voice needs about 1.3 GB and 0.6 GB is free for it. Nothing was started." and what
 a person can do about it. When only the reply voice does not fit, the call goes on as text and one sentence says why. The
 device's own voice never takes over in the middle ([One voice, always](voice/reply-voice.md)); `reply-out.ts` is the one place that says why
 there is no speaking (`reply_voice_no_room`). No ferret is ever stopped for voice.

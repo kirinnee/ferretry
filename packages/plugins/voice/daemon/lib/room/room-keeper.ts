@@ -6,13 +6,14 @@ import { VoiceEngineError } from '../../../contract/index.ts';
 const GB = 1e9;
 
 /**
- * What each model takes at its PEAK, with what loading it needs beside it (measured 2026-12-28 on 4 processors, docs/voice/host.md; the
- * WebAssembly ones are estimates on the safe side). The host's own part is asked for with the first of them.
+ * What each model takes at its PEAK, with what loading it needs beside it and some air (`native` and `reply-native` measured 2026-12-29 on
+ * 4 processors, docs/ferret-limits.md § Voice: 1233 MB for hearing with the host, 1892 MB with speaking and the stop words). Google's was not measured and
+ * asks for as much; the WebAssembly ones are estimates on the safe side. The host's own part is asked for with the first of them.
  */
 export const MODEL_NEEDS = {
-  google: 1.1 * GB,
+  google: 1.2 * GB,
   'google-small': 0.4 * GB,
-  native: 1.1 * GB,
+  native: 1.2 * GB,
   wasm: 1.6 * GB,
   'reply-native': 0.8 * GB,
   'reply-wasm': 1 * GB,

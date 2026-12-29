@@ -137,7 +137,10 @@ describe('the place of the voice host', () => {
 
 describe('what ferrets and voice may take together', () => {
   for (const [gib, soft, hard, voice] of [
-    [4, 1.6, 2, 1.2],
+    [3, 1.2, 1.5, 1.05],
+    [4, 1.6, 2, 1.4],
+    [4.5, 1.8, 2.25, 1.4],
+    [5, 2, 2.5, 1.5],
     [8, 4, 5, 2.4],
     [16, 12, 13, 2.5],
     [48, 44, 45, 2.5],

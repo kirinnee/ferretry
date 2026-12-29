@@ -60,11 +60,11 @@ describe('before a model is loaded', () => {
     expect(await w.refusal('google')).toBe('let in');
     const tight = world({ bytes: needs - 1 });
     expect(await tight.refusal('google')).toBe(`no_memory: ${doesNotFit('google', needs, needs - 1)}`);
-    expect(doesNotFit('google', 1.2 * GB, 0.6 * GB)).toBe(
-      'Voice needs about 1.2 GB and 0.6 GB is free for it. Nothing was started. Stop a ferret you do not need and try again, or choose the smaller listening (“Google, small”, English only) in Settings, Voice, Voice mode. It also stays on this computer.',
+    expect(doesNotFit('google', 1.3 * GB, 0.6 * GB)).toBe(
+      'Voice needs about 1.3 GB and 0.6 GB is free for it. Nothing was started. Stop a ferret you do not need and try again, or choose the smaller listening (“Google, small”, English only) in Settings, Voice, Voice mode. It also stays on this computer.',
     );
     // The smaller one would not fit either: it is not named.
-    expect(doesNotFit('google', 1.2 * GB, 0.4 * GB)).toEndWith('Stop a ferret you do not need and try again.');
+    expect(doesNotFit('google', 1.3 * GB, 0.4 * GB)).toEndWith('Stop a ferret you do not need and try again.');
     // Nothing smaller to choose: only what helps is said.
     expect(doesNotFit('google-small', 0.5 * GB, 0.2 * GB)).toEndWith('Stop a ferret you do not need and try again.');
   });
@@ -73,10 +73,10 @@ describe('before a model is loaded', () => {
     const w = world({ bytes: 1.5 * GB });
     const [hearing, speaking] = await Promise.all([w.refusal('google'), w.refusal('reply-native')]);
     expect(hearing).toBe('let in');
-    expect(speaking).toStartWith('no_memory: Voice needs about 0.8 GB and 0.3 GB is free');
+    expect(speaking).toStartWith('no_memory: Voice needs about 0.8 GB and 0.2 GB is free');
 
     // Room for both: what the first has already taken of its share is not counted a second time.
-    const wide = world({ bytes: 2.1 * GB });
+    const wide = world({ bytes: 2.2 * GB });
     await wide.keeper.take('google');
     wide.state.pid = 7;
     wide.state.room = { bytes: 1.2 * GB };
