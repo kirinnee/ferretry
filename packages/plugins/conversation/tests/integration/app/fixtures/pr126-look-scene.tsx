@@ -20,6 +20,13 @@ const CATALOGS: Record<string, { token: string; label: string; detail?: string; 
     { token: 'A31', label: 'Harvest plan for the north field', detail: 'open' },
     { token: 'A9', label: 'Harbour crane inspection', detail: 'waiting' },
   ],
+  '+': [
+    { token: 'harbour', label: 'Harbour works', detail: 'project' },
+    { token: 'harvest', label: 'Harvest planner', detail: 'project' },
+  ],
+  '%terminal': [{ token: 'harbour-shell', label: 'harbour-shell', detail: 'terminal' }],
+  '%browser': [{ token: 'harbour-docs', label: 'Harbour docs', detail: 'page' }],
+  '%phone': [{ token: 'har-phone', label: 'Hari’s phone', detail: 'phone' }],
   '~': [
     { token: 'L4', label: 'Nightly sweep', detail: 'on' },
     { token: 'L7', label: 'Nightly backup check', detail: 'paused' },
