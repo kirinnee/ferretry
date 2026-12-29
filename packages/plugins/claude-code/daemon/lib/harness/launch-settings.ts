@@ -34,6 +34,8 @@ export interface LaunchSettingsInputs {
   readonly runtime?: string;
   /** The login the launch signed in as: kept in the record so a later relaunch can tell it is on the same login. */
   readonly login?: string;
+  /** The address a signed-in login names itself: it is in `settings`, and a token launch pins it in place of the maker's. */
+  readonly loginAddress?: string;
 }
 
 /** A SHA-256 of the value's one canonical spelling. Throws a fixed sentence: the canonical refusal may name a key. */

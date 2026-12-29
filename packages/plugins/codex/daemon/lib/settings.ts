@@ -84,7 +84,7 @@ export function omittedMcpNames(
 
 /** Home, argv and the settings record share one read; copied specs retain their launch's parts identity. */
 export function launchSettingsSnapshot(
-  read: (runtime: string | undefined) => Promise<ReadonlyMap<string, SettingsItem>>,
+  read: (runtime: string | undefined, login?: string) => Promise<ReadonlyMap<string, SettingsItem>>,
   report: (ferret: LaunchSpec['ferret'], names: ReadonlySet<string>) => void,
   warn: (ferret: LaunchSpec['ferret'], names: readonly string[]) => void,
 ): ((spec: LaunchSpec) => Promise<ReadonlyMap<string, SettingsItem>>) & { forget(spec: LaunchSpec): void } {
@@ -92,7 +92,7 @@ export function launchSettingsSnapshot(
   const readLaunch = (spec: LaunchSpec): Promise<ReadonlyMap<string, SettingsItem>> => {
     let snapshot = launches.get(spec.parts);
     if (snapshot === undefined) {
-      snapshot = read(spec.runtime).then(items => {
+      snapshot = read(spec.runtime, spec.login).then(items => {
         const frozen = structuredClone(new Map(items));
         const omitted = new Set(omittedMcpNames(spec.parts, frozen));
         report(spec.ferret, omitted);
@@ -117,7 +117,7 @@ export function launchSettingsSnapshot(
 }
 
 interface SettingsOwner {
-  readonly settingsNow: (runtime: string | undefined) => Promise<ReadonlyMap<string, SettingsItem>>;
+  readonly settingsNow: (runtime: string | undefined, login?: string) => Promise<ReadonlyMap<string, SettingsItem>>;
   readonly kernel: { readonly log: Pick<Log, 'warn'>; readonly state: Pick<StatePort, 'read'> };
 }
 const launchSettings = new WeakMap<
@@ -149,7 +149,7 @@ export function bindLaunchSettings(harness: object, owner: SettingsOwner): void 
 }
 
 export const settingsForLaunch = (owner: SettingsOwner, spec: LaunchSpec): Promise<ReadonlyMap<string, SettingsItem>> =>
-  launchSettings.get(owner)?.read(spec) ?? owner.settingsNow(spec.runtime);
+  launchSettings.get(owner)?.read(spec) ?? owner.settingsNow(spec.runtime, spec.login);
 
 /** A later start/resume is a new launch even when a caller reuses its spec. The inventory keeps the last report. */
 export const finishLaunchSettings = (owner: object, spec: LaunchSpec): void => {

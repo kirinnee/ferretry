@@ -51,9 +51,11 @@ import type { AdapterHost } from './adapters/ports.ts';
 import { refuseBeforeWriting, runtimesConfigFiles } from './adapters/runtimes-config-files.ts';
 import { fleetMounts, harnessMounts, rootHostFiles } from './adapters/root-host-files.ts';
 import { SkillLinks } from './adapters/skill-link.ts';
-import { loginsLaunchStores, loginsModelCatalogs } from './adapters/model-sources.ts';
+import { loginsLaunchStores, loginsModelCatalogs, loginsStoreKinds } from './adapters/model-sources.ts';
+import { openWindows } from './adapters/open-windows.ts';
 import { fileFleetSetupDeps } from './adapters/setup-files.ts';
 import { unavailableSharedHistory } from './adapters/shared-history-unavailable.ts';
+import { harnessWords } from '../contract/harness-words.ts';
 import { hostFolderOf, supportedKinds } from './lib/harness-kind.ts';
 import { hostCodexHome } from './lib/account/credentials.ts';
 import type { AccountModel } from './lib/account/schema.ts';
@@ -417,7 +419,7 @@ export function fleetHost(
 export function fileAssembly(
   ctx: {
     readonly loginsOfOtherTools?: () => ReadonlySet<string>;
-    readonly kernel: Pick<KernelPorts, 'roots' | 'paths' | 'clock' | 'log' | 'identity'> &
+    readonly kernel: Pick<KernelPorts, 'roots' | 'paths' | 'clock' | 'log' | 'identity' | 'hostFacts' | 'processes'> &
       Pick<KernelPorts, 'state'> &
       Partial<Pick<KernelPorts, 'spawn'>> & {
         readonly config: Pick<ConfigPort, 'writeAll' | 'collection' | 'file' | 'etag'>;
@@ -425,7 +427,7 @@ export function fileAssembly(
     readonly needs: {
       readonly logins: FleetCatalogServiceDeps['credentials'] &
         Parameters<typeof fileFleetSetupDeps>[0]['logins'] &
-        Pick<LoginsApi, 'environmentTemplates' | 'modelSources' | 'launchStores'>;
+        Pick<LoginsApi, 'environmentTemplates' | 'modelSources' | 'launchStores' | 'signInKinds'>;
       readonly loginChanges: FleetCatalogServiceDeps['loginChanges'];
       /** Logins' door for an imported harness `env` (r9 A8): only Runtimes is handed one that writes. */
       readonly loginEnvImport?: FleetSetupServiceDeps['loginEnvImport'];
@@ -536,6 +538,13 @@ export function fileAssembly(
     }),
     // Where Logins keeps each Ferretry-kept login, read live: how a person-run wrapper is signed in (the ferret launch hook's own projection).
     loginStores: loginsLaunchStores(ctx.needs.logins),
+    signInKinds: loginsStoreKinds(ctx.needs.logins),
+    fyProgram: async () => await ctx.kernel.hostFacts.launchedClient().catch(() => undefined),
+    windows: openWindows(endedSeams(ctx.kernel, publication), kits, harness => {
+      const word = harnessWords(harness)?.commandWord ?? harness;
+      const file = commands.which(harness);
+      return file === undefined ? [word] : [word, file.slice(file.lastIndexOf('/') + 1)];
+    }),
     configWriter: writeAllConfigWriter(ctx.kernel.config, configDirectory),
     locate: harness => commands.which(harness),
     toolSilent: harness => {
@@ -551,6 +560,7 @@ export function fileAssembly(
     claudeStatusline: claudeStatuslineFor(CLIENT_NAME),
     configDirectory,
     publication,
+    kits: () => harnessKits(hook => ctx.hooks.provider(hook, PROFILE_COMPONENTS_KEY)),
     say: sentence => {
       ctx.kernel.log.warn(sentence);
     },

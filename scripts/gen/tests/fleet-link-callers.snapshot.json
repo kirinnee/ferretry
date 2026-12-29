@@ -48,6 +48,7 @@
     "packages/plugins/runtimes/daemon/adapters/file-provisioner.ts": [
       "FileFleetProvisioner.apply",
       "FileFleetProvisioner.constructor",
+      "FileFleetProvisioner.homeStanding",
       "FileFleetProvisioner.preview",
       "FileFleetProvisioner: class"
     ]

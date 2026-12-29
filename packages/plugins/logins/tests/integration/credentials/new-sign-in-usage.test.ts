@@ -81,6 +81,7 @@ async function world(logins: Record<string, unknown>, signsIn?: () => Promise<vo
     { harnessFiles: ['.credentials.json', 'auth.json'], ownerHome: () => userHome },
   );
   const asked: string[] = [];
+  const hosts = new Set<string>();
   let said = 0;
   const posted: HousekeepingRequest[] = [];
   const daemon = buildLoginsDaemon();
@@ -116,6 +117,7 @@ async function world(logins: Record<string, unknown>, signsIn?: () => Promise<vo
     gate: new StandInAdmission(() => standing),
     clock,
     fetch: url => {
+      hosts.add(url.host);
       const answer = ANSWERS[url.pathname];
       if (answer === undefined) return new Response('', { status: 404 });
       asked.push(url.pathname);
@@ -138,7 +140,7 @@ async function world(logins: Record<string, unknown>, signsIn?: () => Promise<vo
   const callAs = (next: typeof standing) => {
     standing = next;
   };
-  return { host, clock, callAs, put, putAtHome, asked, saidBefore: () => said, until, usage, announced };
+  return { host, clock, callAs, put, putAtHome, asked, hosts, saidBefore: () => said, until, usage, announced };
 }
 
 describe('the quota of a new sign-in', () => {
@@ -168,6 +170,26 @@ describe('the quota of a new sign-in', () => {
       await w.until(() => w.announced('work') === 1, 'the word that the numbers are in');
       expect(w.asked).toEqual(['/api/oauth/usage']);
       expect(await w.usage('work')).toMatchObject({ fiveHour: { usedPercent: 42 }, weekly: { usedPercent: 11 } });
+    } finally {
+      await w.host.stop();
+    }
+  });
+
+  test('a login that names an address of its own is still read, and renewed, at its maker', async () => {
+    const w = await world({});
+    const address = 'https://gateway.example';
+    try {
+      await w.put('work/.credentials.json', { claudeAiOauth: { ...CLAUDE.claudeAiOauth, expiresAt: NOW - 1_000 } });
+      await w.put('codex/auth.json', CODEX);
+      w.host.setConfig('logins', {
+        work: { harness: 'claude-code', store: 'ferretry', address },
+        codex: { harness: 'codex', store: 'ferretry', address },
+      });
+      await w.until(() => w.announced('codex') === 1, 'the word that the numbers are in');
+      await w.host.request('POST', '/v1/logins/work/check', { body: {} });
+      await w.until(() => w.hosts.size > 1, 'both makers');
+      expect([...w.hosts].filter(host => host.includes('gateway.example'))).toEqual([]);
+      expect([...w.hosts].every(host => /(?:^|\.)(?:anthropic|claude|chatgpt|openai)\.com$/u.test(host))).toBe(true);
     } finally {
       await w.host.stop();
     }

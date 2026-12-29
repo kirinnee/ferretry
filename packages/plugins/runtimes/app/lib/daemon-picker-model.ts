@@ -50,6 +50,8 @@ export interface AccountPickerOption {
   readonly modelCatalog?: PickerAccount['modelCatalog'];
   readonly available: boolean;
   readonly unavailableReason: string | null;
+  /** What of its profile is not used with its login, when something is not. */
+  readonly leftOut?: string;
   /** The cached quota row joined by `wrapper`, or `null` when the feed has none. */
   readonly quota: UsageAccountView | null;
   /** The login's status joined by `credentialId`, or `null` while it is unread. */
@@ -134,6 +136,7 @@ const accountPickerOption = (
   ...(account.modelCatalog === undefined ? {} : { modelCatalog: account.modelCatalog }),
   available: account.available,
   unavailableReason: account.unavailableReason,
+  ...(account.leftOut === undefined ? {} : { leftOut: account.leftOut }),
   // By LOGIN, never by the runtime's name: a row measures a login, two runtimes on one login share its quota, and a runtime that
   // happens to be named like some other login must not be shown that login's.
   quota: usage.find(row => row.agent === account.credentialId) ?? null,

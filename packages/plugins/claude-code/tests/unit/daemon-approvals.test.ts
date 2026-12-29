@@ -43,7 +43,7 @@ function half(): { readonly claudeCode: ClaudeCodeApi; readonly harness: Harness
     manifest,
     needs: {},
     // Runtimes is a use: the harness asks it which components a launch selects; here it is off, so nothing is selected.
-    uses: { runtimes: { current: () => undefined } },
+    uses: { runtimes: { current: () => undefined }, logins: { current: () => undefined } },
     hooks: {} as never,
     kernel: {
       roots,

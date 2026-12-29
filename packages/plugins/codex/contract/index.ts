@@ -115,7 +115,10 @@ export const CodexUpdateFinished = defineEvent(
 
 // ─── state (§9.2) ────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** Codex's own per-ferret home format. Ferretry writes inside it and never reads its sign-in files. */
+/**
+ * Codex's own per-ferret home format. Ferretry writes inside it and never reads its sign-in files: what a login's store holds, a key or an
+ * account, only Logins reads, and answers in one word (`LoginsApi.signInKinds`).
+ */
 export const CODEX_AGENT_HOMES = defineState({
   name: 'agentHomes',
   path: 'agent-homes/*',

@@ -10,6 +10,7 @@ import type {
   MachineAuthority,
   MachineView,
   RuntimeCatalog,
+  RuntimeSettled,
   RuntimeView,
   SetupScan,
   StackView,
@@ -190,6 +191,7 @@ export interface FakeAnswers {
   components: () => ComponentCatalog;
   profiles: () => LayeredProfileCatalog;
   runtimes: () => RuntimeCatalog;
+  settle: () => RuntimeSettled;
   stage: (change: AccountChange) => AccountChangeView;
   apply: () => AccountChangeOutcome;
   scan: () => SetupScan;
@@ -205,6 +207,7 @@ class FakeGateway implements IRuntimesGateway {
       components: () => ({ format: 'present', kinds: [] }),
       profiles: () => ({ format: 'present', profiles: [] }),
       runtimes: () => ({ format: 'present', runtimes: [] }),
+      settle: () => ({ outcome: 'settled' }),
       stage: change => changeView(change),
       apply: () => committed(),
       scan: () => scan(),
@@ -236,6 +239,9 @@ class FakeGateway implements IRuntimesGateway {
   }
   runtimes() {
     return this.#record('runtimes', [], this.answers.runtimes);
+  }
+  settle(name: string, pid: number) {
+    return this.#record('settle', [name, pid], this.answers.settle);
   }
   stage(change: AccountChange) {
     return this.#record('stage', [change], () => this.answers.stage(change));

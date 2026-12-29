@@ -34,7 +34,7 @@
  * Pure: bodies are read by the caller, an id is minted by an injected function, the clock is a string.
  */
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
-import type { LoginLaunchStore } from '@ferretry/plugin-logins/contract';
+import type { LoginLaunchStore, StoreKind } from '@ferretry/plugin-logins/contract';
 import { looksSecret, namesCredential } from '@ferretry/std/credential-words';
 import type { z } from 'zod';
 import type { CompactAtSchema, RuntimesHarnessKit } from '../../../contract/index.ts';
@@ -82,6 +82,16 @@ import {
   credentialLaunchEnvironment,
   resolveCredentialStore,
 } from './credentials.ts';
+import {
+  type BesideLogin,
+  besideLogin,
+  type HomePair,
+  homePairOf,
+  settleFirst,
+  kindOfLogin,
+  waitingMarkOf,
+} from './one-pair.ts';
+import { notUsedSentence } from '../../../contract/left-key.ts';
 import { pinGoneSentence } from './derived-runtimes.ts';
 import { type BudgetHolds, binaryNameOf, runtimeDisable } from './disabled-runtime.ts';
 import {
@@ -188,6 +198,10 @@ export interface MaterialiseInput {
    * learn the store, so a person-run wrapper is signed in where a ferret is. Absent: no `ferretry` login is reachable.
    */
   readonly loginStores?: readonly LoginLaunchStore[];
+  /** What the store of each signed-in login holds, by login id (`LoginsApi.signInKinds`). One nobody answered for is unclear. */
+  readonly signInKinds?: Readonly<Record<string, StoreKind>>;
+  /** `fy` by its full path, for the question a launch file asks before it starts; absent, its name. */
+  readonly fyProgram?: string;
 }
 
 /** One reason a runtime, or the fleet, cannot be planned. */
@@ -209,6 +223,7 @@ export class FleetMaterialiseError extends Error {
 
 /** One runtime as the rest of the plan needs it. */
 interface PlannedRuntime {
+  readonly beside?: BesideLogin;
   readonly name: string;
   readonly id: string;
   readonly harness: HarnessKind;
@@ -325,6 +340,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
   const now = Date.parse(input.generatedAt);
   const binary = binaryNameOf(input.fyCommand);
   const planned: PlannedRuntime[] = [];
+  const homes: FleetWriteOperation[] = [];
   const homeOwners = new Map<string, string>();
   for (const name of runtimeNames) {
     const runtime = model.runtimes[name];
@@ -392,7 +408,10 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
       });
       continue;
     }
-    const resolved = resolution.resolved;
+    // An address of the profile never takes the login's key with it: what does not count beside this login is left out here, once.
+    const kind = kindOfLogin(input.signInKinds, runtime.credential);
+    const { resolved, beside } = besideLogin(resolution.resolved, credential, kit, kind);
+    const first = settleFirst(resolution.resolved, credential, kit);
     if (!resolved.availability.available) {
       reasons.push(
         resolved.availability.reason === 'empty'
@@ -522,7 +541,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
 
     // An unavailable runtime for want of its kit writes nothing into its home.
     if (kitMissing === undefined)
-      operations.push(
+      homes.push(
         ...configDirectoryOperations({
           home,
           codexCatalog,
@@ -541,6 +560,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
               ),
             kit,
           ),
+          ...(beside === undefined ? {} : { onePair: homePairOf({ harness, home, wrapper }, beside, resolved) }),
           overlay: fixed?.claudeSettingsOverlay,
           codexRules: fixed?.codexRules,
           layout,
@@ -586,6 +606,19 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
         harnessCommand: input.harnessCommands?.[harness],
         kit,
         signInLink: codexWrapperLink(home, store),
+        ...(first === undefined
+          ? {}
+          : {
+              settle: {
+                first,
+                wrapper,
+                settingsFile: joinPath(home, adapted.settings.dest),
+                mark: waitingMarkOf(home),
+                stateHome: layout.stateHome,
+                fy: input.fyProgram ?? input.fyCommand,
+              },
+            }),
+        notice: notUsedSentence({ profile: runtime.profile, login: runtime.credential, beside }),
         refusal: wrapperBlocked,
       }),
       mode: EXECUTABLE_MODE,
@@ -610,11 +643,14 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
       ...(Object.keys(plainLaunchEnv).length === 0 ? {} : { launchEnv: sorted(plainLaunchEnv) }),
       ...(blocked === undefined ? {} : { blocked }),
       ...(autoRefusal === undefined ? {} : { autoRefusal }),
+      ...(beside === undefined ? {} : { beside }),
     });
   }
 
   const commandNames = commandOperations(input, planned, operations, problems);
   if (problems.length > 0) throw new FleetMaterialiseError(problems);
+  // Every launch file before any home: one an older Ferretry wrote does not ask whether its home changes under it.
+  operations.push(...homes);
 
   operations.push({
     kind: 'prune',
@@ -651,6 +687,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
         secretEnv: runtime.secretEnv,
         ...(runtime.launchEnv === undefined ? {} : { launchEnv: runtime.launchEnv }),
         ...(runtime.autoRefusal === undefined ? {} : { autoRefusal: runtime.autoRefusal }),
+        ...(runtime.beside === undefined ? {} : { beside: runtime.beside }),
       };
     }),
     runtimes: planned.map(runtime => ({
@@ -684,6 +721,8 @@ interface ConfigDirectoryInput {
   readonly entries: readonly AdaptedEntry[];
   readonly absent: readonly string[];
   readonly settings: ReturnType<typeof adaptProfile>['settings'];
+  /** What of the home's settings does not count beside the login; absent for a harness with no such rule. */
+  readonly onePair?: HomePair;
   readonly claudeJson: SettingsObject | undefined;
   /** The machine's MCP servers the profile in effect does not have, as they would be written. */
   readonly priorServers: Readonly<Record<string, SettingsObject>>;
@@ -762,6 +801,7 @@ function configDirectoryOperations(input: ConfigDirectoryInput): readonly FleetW
     mode: PRIVATE_FILE_MODE,
     // The harness writes its own keys there (`/effort`), and a re-apply must not reset them.
     preserveExisting: true,
+    ...(input.onePair === undefined ? {} : { onePair: input.onePair, record }),
   });
   if (input.claudeJson !== undefined) {
     operations.push({

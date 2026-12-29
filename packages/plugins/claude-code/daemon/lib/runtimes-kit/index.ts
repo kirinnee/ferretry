@@ -9,6 +9,7 @@ import { claudeExtrasKit } from './extras.ts';
 import { claudeFixedLayerKit } from './fixed-layer.ts';
 import { claudeImportKit } from './import.ts';
 import { claudeMcpKit } from './mcp.ts';
+import { claudeOnePairKit } from './one-pair.ts';
 import { claudeWordsKit } from './words.ts';
 import { claudeWrapperKit } from './wrapper.ts';
 
@@ -19,5 +20,6 @@ export const claudeRuntimesKit: RuntimesHarnessKit = {
   ...claudeWrapperKit,
   ...claudeImportKit,
   ...claudeExtrasKit,
+  ...claudeOnePairKit,
   ...claudeWordsKit,
 };
