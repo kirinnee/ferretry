@@ -8,9 +8,16 @@
  * something (the built command against the strict fake `kiro-cli`) belongs in the integration tier.
  */
 import { dirname } from 'node:path';
-import { definePort, type KernelPorts, type Redaction } from '@ferretry/kernel/contract';
+import {
+  type ChildHandle,
+  definePort,
+  type KernelPorts,
+  type Redaction,
+  type RouteHandler,
+} from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost, fixedClock } from '@ferretry/kernel/testing';
+import { ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import {
   Harnesses,
   StartDecide,
@@ -107,9 +114,12 @@ function fakeRuntimes(options: {
   channels?: Record<string, 'typed' | 'protocol'>;
   catalogFails?: boolean;
   asked?: 'default' | 'typed' | 'protocol';
+  spending?: readonly string[];
 }) {
-  if (options.channels === undefined && options.catalogFails !== true) return undefined;
+  if (options.channels === undefined && options.catalogFails !== true && options.spending === undefined)
+    return undefined;
   return {
+    list: async () => (options.spending ?? []).map(login => ({ harness: 'kiro', login })),
     catalog: async () => {
       if (options.catalogFails === true) throw new Error('the catalog is not readable');
       return Object.entries(options.channels ?? {}).map(([name, resolved]) => ({
@@ -137,11 +147,14 @@ export async function fixture(
     redaction?: Redaction;
     signIn?: 'host';
     hostDataHome?: string;
-    whoami?: 'signed-in' | 'signed-out' | 'throws';
+    /** A function is asked at every `whoami`: a sign-in may come in between. */
+    whoami?: 'signed-in' | 'signed-out' | 'throws' | (() => 'signed-in' | 'signed-out' | 'throws' | 'no-answer');
     /** A file that still says the old `acp: true` line: it is dropped on read, never obeyed. */
     staleAcpLine?: boolean;
     /** What the runtimes catalog says each runtime's channel resolved to; `undefined` is no Runtimes half at all. */
     channels?: Record<string, 'typed' | 'protocol'>;
+    /** The logins the Kiro runtimes of this machine spend (`kiro`: its own sign-in). */
+    spending?: readonly string[];
     /** The runtimes catalog read fails. */
     catalogFails?: boolean;
     asked?: 'default' | 'typed' | 'protocol';
@@ -154,6 +167,10 @@ export async function fixture(
     noMcp?: boolean;
     session?: string | undefined;
     permissionMode?: 'auto' | 'skip';
+    /** Answers the one long-lived child of the sign-in (`script`). */
+    start?: (program: string, args: readonly string[], options: unknown) => ChildHandle;
+    /** What Gate's judge says of a loosening write; `hold` is a caller who may not. */
+    judge?: 'apply' | 'hold';
   } = {},
 ) {
   const acp = fakeAcp({
@@ -163,7 +180,13 @@ export async function fixture(
   const clock = fixedClock('2026-12-02T08:00:00Z');
   const calls: { program: string; args: readonly string[]; env: unknown; discardOutput: boolean }[] = [];
   // The half is captured as it is built, so a test can call what it contributes through a hook (`mcp.harness-trust`).
-  const taken: { half?: { hooks?: Record<string, unknown> } } = {};
+  const taken: {
+    half?: {
+      hooks?: Record<string, unknown>;
+      routes?: Record<string, RouteHandler>;
+      beforeListen?: () => Promise<void>;
+    };
+  } = {};
   const capturing = {
     ...daemon,
     build: (ctx: never) => {
@@ -176,6 +199,14 @@ export async function fixture(
     plugins: [harnessOwner, capturing],
     clock,
     ...(options.redaction === undefined ? {} : { redaction: options.redaction }),
+    ...(options.start === undefined ? {} : { start: options.start }),
+    ...(options.judge === undefined
+      ? {}
+      : {
+          gate: Object.assign(new StandInAdmission(() => ownerStanding()), {
+            judgeConfigWrite: () => options.judge ?? 'hold',
+          }),
+        }),
     uses: {
       logins: { launchRefusal: async () => options.refusal },
       acp: options.noAcp === true ? undefined : acp.api,
@@ -201,9 +232,11 @@ export async function fixture(
       // The machine facts the install-folder search reads, fixed so the test does not depend on this machine.
       if (program === 'uname') return { exitCode: 0, signal: null, stdout: 'Linux\n', stderr: '' };
       if (args[0] === 'whoami') {
-        if (options.whoami === 'throws') throw new Error('spawn kiro-cli ENOENT');
+        const said = typeof options.whoami === 'function' ? options.whoami() : options.whoami;
+        if (said === 'throws') throw new Error('spawn kiro-cli ENOENT');
+        if (said === 'no-answer') return { exitCode: null, signal: 'SIGTERM', stdout: '', stderr: '' };
         // What the real `kiro-cli whoami` prints names the account; nothing here may ever read it.
-        return options.whoami === 'signed-out'
+        return said === 'signed-out'
           ? { exitCode: 1, signal: null, stdout: '', stderr: 'Not logged in' }
           : { exitCode: 0, signal: null, stdout: 'Logged in as someone@example.com', stderr: '' };
       }
@@ -231,7 +264,18 @@ export async function fixture(
     const answer = taken.half?.hooks?.['mcp.harness-trust'] as (() => Source[]) | undefined;
     return answer === undefined ? [] : answer();
   };
-  return { host, probe, harness, spec, calls, clock, acp, runner, trustSources };
+  /** One route of the half as the dispatcher calls it after admission, by the caller `who`. */
+  const route = async (key: string, who: object, body?: unknown) => {
+    const handler = taken.half?.routes?.[key];
+    if (handler === undefined) throw new Error(`no route ${key}`);
+    const answer = await handler({
+      request: { text: async () => JSON.stringify(body ?? {}) },
+      params: new Map(),
+      ...who,
+    } as never);
+    return { status: answer.status, body: JSON.parse(String(answer.body)) as Record<string, unknown> };
+  };
+  return { host, probe, harness, spec, calls, clock, acp, runner, trustSources, route, half: () => taken.half };
 }
 
 /** Starts or resumes the world's spec through the harness, and hands back the RunSpec the runner was given. */
