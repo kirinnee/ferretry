@@ -141,9 +141,11 @@ export class UpdateDoorStore {
   }
 
   async #look(): Promise<void> {
-    if (!this.#open || this.#view.phase === 'asking' || this.#view.phase === 'done') return;
+    // Held apart from the phase after the answer: a press can come in between.
+    const asked = this.#view.phase;
+    if (!this.#open || asked === 'asking' || asked === 'done') return;
     // Asked again at the front.
-    if (this.#view.phase !== 'updating' && this.#view.phase !== 'looking' && this.ports.hidden()) return;
+    if (asked !== 'updating' && asked !== 'looking' && this.ports.hidden()) return;
     this.#looks += 1;
     const look = this.#looks;
     this.#lookedAt = this.ports.now();
