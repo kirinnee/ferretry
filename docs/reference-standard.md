@@ -94,6 +94,7 @@ alone says what such a link stands for (`ReferenceSurface.pageLink`): it opens t
 | `/name` or `$name`              | A skill                 | `/summary`, `$summary`         | **Lowercase only**; both sigils mean the same skill                                                                                                          |
 | `%terminal:<key>`               | A live terminal         | `%terminal:dev`                | The terminal's name, or the daemon's id; session-scoped                                                                                                      |
 | `%browser:<key>`                | A live browser page     | `%browser:app`                 | The page's name, or the worker's page id; session-scoped                                                                                                     |
+| `%phone:<key>`                  | A phone on a worker     | `%phone:pixel-8`               | The phone's name as a word, or its id; opens beside this ferret's chat                                                                                       |
 | `%attachment:<id>/<name>`       | A file sent in the chat | `%attachment:att_1f…/spec.pdf` | The folder and name it was delivered under; session-scoped; proved by this chat's own list of stored files                                                   |
 | `%pull:<owner>/<repo>#<number>` | A GitHub pull request   | `%pull:octo/demo#7`            | github.com only; a place in it may follow, see below                                                                                                         |
 
@@ -160,6 +161,14 @@ chip that says "This file is not on this computer"; it is a tombstone only from 
 named (`listed-proof.ts`). **GAPs:** a file another device sent is listed after the next read (a reload, or the feed coming
 back), not at once; the list has icons and no thumbnails; `@` does not yet complete a file by part of its name (the +
 menu's list does).
+
+### A phone is named by its name
+
+`%phone:pixel-8` is the phone a linked worker lists as "Pixel 8": its name in small letters, everything else a dash. Where two phones share a name each is
+written by its id (`%phone:emulator-5554`), and a key two phones answer to names neither (`phoneOfKey`, `packages/plugins/devices/contract/phone-key.ts`).
+The phones are this machine's, the tab they open in is the ferret's. A phone is listed only while it runs, so one that is not listed is **plain text, never
+struck through**: it may be back in a minute. Nobody announces a phone that comes or goes, so the list is read once for a text that names one, when the
+connection comes back, and again at the press. A ferret has no command for phones yet: the sign is for what people and ferrets write to each other.
 
 ### The attention sigil is `^`, and `!A3` is no reference
 
@@ -240,7 +249,37 @@ This works in prose and inside code. In prose Markdown eats the backslash, exact
 everywhere else; inside code the backslash is part of the code and keeps rendering, because code is
 never rewritten.
 
-## 4. What each click opens
+## 4. What a reference looks like, and what each click opens
+
+**A proved reference has an icon before it**, in every text it is a link in. One table says which
+(`packages/app/src/references/reference-kinds.ts`) and one component draws it for both readers
+(`packages/app/src/references/reference-link.tsx`), so one thing never has two icons.
+
+| Kind                | Icon               | Drawn          | Written                    |
+| ------------------- | ------------------ | -------------- | -------------------------- |
+| A ferret            | a paw              | `:zelda`       | `:zelda`                   |
+| A file              | a sheet            | `@src/a.ts:12` | `@src/a.ts:12`             |
+| A task              | a ticked box       | `&F12`         | `&F12`                     |
+| An agenda item      | an inbox           | `^A3`          | `^A3`                      |
+| A topic             | layers             | `#T12`         | `#T12`                     |
+| A loop              | two turning arrows | `~L4`          | `~L4`                      |
+| A project           | a folder           | `+harbour`     | `+harbour`                 |
+| A skill             | a wand             | `/summary`     | `/summary`                 |
+| A pull request      | GitHub's branches  | `demo#7`       | `%pull:octo/demo#7`        |
+| A terminal          | a prompt           | `dev`          | `%terminal:dev`            |
+| A browser page      | a globe            | `shop`         | `%browser:shop`            |
+| A phone             | a phone            | `pixel-8`      | `%phone:pixel-8`           |
+| A file sent in chat | a paper clip       | `prices.pdf`   | `%attachment:…/prices.pdf` |
+
+- **The icon says the kind**, so a terminal, a page, a phone and a pull request show only their name. The rest of the token stays in the page's text at no
+  size: what is copied, quoted and searched is the token as it was written (a sent file's is its name). A screen reader hears "terminal dev".
+- **One colour**, the link's. The icon is as high as the letters, makes no line higher, and never stands alone at a line's end: a short name stays
+  with it whole, a path at least to its first folder.
+- **In code there is no icon** and nothing is left out: code shows its letters (section 7). A token that is not proved has none either.
+- **In a text that a person approves** (`AddressesStay`) every letter of the token stays in sight; the icon only says its kind.
+- **While it is typed** the message box keeps the token's letters, because what stands there is what is sent; the chips over the box have the icon.
+
+What a press opens:
 
 | Reference    | Click opens                                                                                                       |
 | ------------ | ----------------------------------------------------------------------------------------------------------------- |
@@ -255,13 +294,14 @@ never rewritten.
 | `/skill`     | The Skills tab of this ferret's workspace (the catalog is read again first; a skill that went away opens nothing) |
 | `%terminal:` | That exact terminal instance's workspace tab, opened if it is not open                                            |
 | `%browser:`  | That page's workspace tab, opened if it is not open, with the page in view                                        |
+| `%phone:`    | That phone's tab beside the chat; the phone is opened there first when it is not open                             |
 
 **The line travels the whole way.** A proved `@file:40` or `@file:40-60` is handed to `ferrets.file-open` as `open(ferretId, path, { line, endLine? })` (`openReferencedFile`, one opener for the chat and an agenda item), through the open request to the Files tab's `selectionFromReference`, which marks the lines and scrolls them into view (a Markdown file shows its numbered source while lines are selected; the clear-line button is the way back to the formatted view). The third argument is optional both ways: an older provider ignores it and opens the file at the top, an older caller sends none. `?file=<path>&line=<n>&endLine=<m>` in an address does the same. A file that is being edited keeps its editor and its text: the lines are remembered and marked when the edit ends.
 
 **The lines of a `%pull:` too.** A press opens the pull request's Files, unfolds the file, draws it as far as the lines, brings them to the middle and marks them for a few seconds; what comes in
 later above them does not push them away, and a person who scrolls is left alone. An unchanged line named by its old number is found under its new one. Lines, or a file, that the change does not
 hold any more are said in words at that file (or over the files), at once. A press on a quote takes the quoted words along, in memory only: where the lines hold none of them, a sentence
-under them says so. In a person's own message, whose words are shown as they were typed, a `%pull:` and an `%attachment:` are the only references drawn as links.
+under them says so. A person's own message, whose words are shown as they were typed, has the same links as every other: its line breaks and marks stay, its signs lead somewhere.
 
 The `^attention` reference kind keeps its name in the grammar and in the proof table below; it points at the
 agenda (renamed in a later release).
@@ -412,6 +452,7 @@ What "proved" means per kind:
 | `project`    | The handle (or an old one) is in **this machine's** project list, read once per machine and shared by every surface; archived links and says so; a deleted or unknown handle stays text; a device that may not read projects learns nothing and sees text |
 | `skill`      | The name is in THIS ferret's own skills catalog (never another ferret's)                                                                                                                                                                                  |
 | `surface`    | THIS ferret's terminal listing (Terminals) or browser status (Browsers) holds that shell or page right now; a settled list that lacks it proves it gone                                                                                                   |
+| `phone`      | A linked worker lists it right now (Devices); one that is not listed stays text                                                                                                                                                                           |
 | `attachment` | THIS ferret's list of stored files holds that `<id>/<name>`; a settled list that lacks it, or lists it as not on this computer, proves it gone; the chip shows the file's own name (see §2)                                                               |
 
 **A `&task` click opens the task, not a sheet.** The task detail is the Board's own route, so the link
@@ -480,7 +521,7 @@ still share a shell. No listing at all still proves nothing, and stays prose. In
 
 **How the chat gets these proofs.** The owner of each kind PROVES it and Conversation OFFERS the hook, one name per kind because a hook
 name has exactly one provider: `conversation.reference-proof.task` (Board), `.attention` (Agenda), `.topic` (Topics), `.skill` (Skills), `.terminal`
-(Terminals), `.browser` (Browsers), `.pull` (Pulls) and `.project` (Projects). The shape (`ReferenceProof`: scope, subscribe, watch, prove, href, open,
+(Terminals), `.browser` (Browsers), `.phone` (Devices), `.pull` (Pulls) and `.project` (Projects). The shape (`ReferenceProof`: scope, subscribe, watch, prove, href, open,
 for a proof that reads one thing per key, want, and for a thing that can be shown beside the text, here: it is asked before the address and
 says whether it showed it, as a topic named in a chat opens in that chat's Topics tab) is `packages/app/src/references/reference-proof.ts`; the chat gathers the
 proofs a machine provides in `useReferenceProofs` (`+project` too: its read, its archived look and its alias to the current handle go
@@ -583,7 +624,7 @@ The grammar is meant to be extended in one place, not forked. To add a kind:
    canonical answer back, as `file` and `agent` do.
 3. Add its arm to `formatReference`, `referenceHref`, `parseReferenceHref`, `referenceIdentity`,
    `resolveReference`, `revalidateReference` and `referenceTitle`. TypeScript's exhaustiveness will
-   list them for you.
+   list them for you. Give it its row in `reference-kinds.ts`: an icon no other kind has, and its word.
 4. Add its opener to the per-session surface, which both readers draw from (the chat's is
    `packages/plugins/conversation/app/chat/reference-surface.ts`). A kind with no opener stays prose,
    which is the correct intermediate state to ship. A kind an owner proves adds a `conversation.reference-proof.<kind>` hook (one name, one provider) and one mapping in

@@ -138,6 +138,12 @@
 .fy-message-user > p {
   margin-top: 0;
 }
+/* A sign in the person's own words is the same link as in every other message, so it is not told by its colour alone. */
+.fy-message-user > p a[data-fy-reference] {
+  color: var(--accent-strong, var(--accent));
+  text-decoration: var(--md-link-decoration);
+  text-decoration-color: color-mix(in srgb, var(--accent) 42%, transparent);
+}
 /* A send still on its way carries its controls (`LedgerControls`) inside this same bubble. They were
    drawn for an unpadded shell and inset themselves; here the bubble's own padding is the inset. */
 .fy-message-user > .mx-panel {

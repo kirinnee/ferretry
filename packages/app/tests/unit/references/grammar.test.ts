@@ -725,6 +725,12 @@ describe('surface references', () => {
       });
     });
 
+    test('should parse a phone token, and find it in a sentence', () => {
+      // Assert
+      should(parseReferenceToken('%phone:pixel-8')).deepEqual({ kind: 'surface', surface: 'phone', key: 'pixel-8' });
+      should(findReferences('try it on %phone:pixel-8.').map(match => match.raw)).deepEqual(['%phone:pixel-8']);
+    });
+
     test('should case-fold the surface kind but never the owner-issued key', () => {
       // Assert
       should(parseReferenceToken('%TERMINAL:AB12')).deepEqual({
