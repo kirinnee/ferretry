@@ -950,6 +950,16 @@ button.fy-receipt {
   margin: 0;
   padding: 0 4px 4px;
 }
+/* "also typing" comes and goes while another device types: it is laid over the lower edge of the chat, never in the column, so nothing above the box moves a pixel (a finger already on a card's answer would meet another thing). */
+.fy-composer-presence--over {
+  background: var(--fy-surface);
+  bottom: 100%;
+  left: 0;
+  padding-top: 2px;
+  pointer-events: none;
+  position: absolute;
+  right: 0;
+}
 .fy-composer-presence__dot {
   background: var(--fy-accent);
   border-radius: var(--radius-dot, 9999px);

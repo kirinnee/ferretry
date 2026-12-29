@@ -1682,7 +1682,7 @@ export function Composer({
       </label>
       {unkept ?? appNote.element}
       {typingHint === null ? null : (
-        <p className="fy-composer-presence" data-composer-presence="" role="status">
+        <p className="fy-composer-presence fy-composer-presence--over" data-composer-presence="" role="status">
           <span aria-hidden="true" className="fy-composer-presence__dot" />
           {typingHint}
         </p>
