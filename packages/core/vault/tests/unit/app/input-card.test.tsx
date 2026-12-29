@@ -3,6 +3,7 @@
  * The only values here are the obvious fakes in `input-fixtures.ts`.
  */
 import { describe, expect, it, spyOn } from 'bun:test';
+import { useState } from 'react';
 import { InputCard } from '../../../app/features/input/input-card.tsx';
 import { padInputValue } from '../../../contract/index.ts';
 import { click, press, settle, typeInto } from '../../support/app/dom-form.ts';
@@ -159,6 +160,37 @@ describe('the input card holds a typed value only in its field', () => {
     } finally {
       await mounted.unmount();
     }
+  });
+
+  it('does not say that nobody waits any more while its own Send is on the way: the list says "delivering" before the answer comes', async () => {
+    const hold = held();
+    const rig = recordingClient(async () => {
+      await hold.gate;
+      return DELIVERED;
+    });
+    let tell = (_state: ReturnType<typeof terminalRequest>): void => undefined;
+    const Listed = () => {
+      const [request, setRequest] = useState(terminalRequest());
+      tell = setRequest;
+      return <InputCard client={rig.client} now={NOW} onDone={() => undefined} request={request} />;
+    };
+    const mounted = await mount(<Listed />);
+    try {
+      const says = () => mounted.container.querySelector('[data-input-blocked]')?.textContent;
+      await typeInto(field(mounted.container), FAKE_VALUE);
+      await click(q(mounted.container, '[data-input-send]'));
+      await interact(() => tell({ ...terminalRequest(), state: 'delivering' }));
+      expect([says(), q(mounted.container, '[data-input-send]').textContent]).toEqual([undefined, 'Sending…']);
+      hold.release();
+      await settle();
+      expect(mounted.container.textContent).toContain('Sent to %terminal:dev.');
+    } finally {
+      await mounted.unmount();
+    }
+    // Sent from another device: here nobody pressed, so the words are true.
+    const other = await card({ ...terminalRequest(), state: 'delivering' });
+    expect(q(other.mounted.container, '[data-input-blocked]').textContent).toContain('no longer waiting');
+    await other.mounted.unmount();
   });
 
   it('I6 clears the field when a refused send leaves the card open, so a retry asks for the value again', async () => {
