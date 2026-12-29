@@ -130,11 +130,12 @@ export interface BuzzWords {
 export const NOTICE_BUZZ_URGENCY = 2;
 
 /**
- * The tag an ask's buzz goes out under: its own, so opening the ask can take down exactly that line on every device. An item the program raised names NO ferret in it: it may get its ferret, or another one, after it has buzzed, and
- * its line must still be found when it is read or answered.
+ * The tag an ask's buzz goes out under: its own, so opening the ask can take down exactly that line on every device. What the program asks (an item, or
+ * a question about a task) names NO ferret in it: it may get its ferret, or another one, after it has buzzed, and its line must still be found when it is
+ * read or answered.
  */
-export const askLineTag = (ask: Pick<AskRow, 'id' | 'raisedBy' | 'type'>, ferret: string): string =>
-  `agenda-${isProgramsItem(ask) ? '' : ferret}:${ask.id}`;
+export const askLineTag = (ask: Pick<AskRow, 'id' | 'raisedBy' | 'type' | 'about' | 'from'>, ferret: string): string =>
+  `agenda-${isProgramsItem(ask) || (ask.from === undefined && ask.about.kind === 'task') ? '' : ferret}:${ask.id}`;
 
 /**
  * Where a buzz about an ask opens, RELATIVE TO THE MACHINE'S OWN PAGES. A ferret's ask opens that ferret's chat AT the ask

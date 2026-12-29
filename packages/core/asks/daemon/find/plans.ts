@@ -11,6 +11,7 @@ import {
 } from '../../contract/v2/index.ts';
 import { type Plan, searchedId } from '../lib/store/queries.ts';
 import { GOT_IT_ROUNDS, ROW_COLUMNS, SAID_AT } from '../lib/store/rows.ts';
+import { chatOfSql, IN_CHAT_SQL } from '../lib/chats/statements.ts';
 import { HUNG_ROW_SQL, openActsSql } from '../lib/hung/statements.ts';
 
 /**
@@ -53,7 +54,13 @@ export const MESSAGES_PER_READ = rowsWithinCap(MESSAGE_ROW_WORST_BYTES);
 export const VERSIONS_PER_READ = rowsWithinCap(VERSION_ROW_WORST_BYTES);
 
 /** The list columns, whether it is a Got it, and the head of `why` that a masked summary is built from. */
-export const FIND_COLUMNS = `${ROW_COLUMNS}, ${GOT_IT_ROUNDS}, ${SAID_AT}, ${openActsSql('asks.id')} AS open_acts, ${HUNG_ROW_SQL} AS on_item, ${headOf('why')} AS why_head`;
+export const FIND_COLUMNS = `${ROW_COLUMNS}, ${GOT_IT_ROUNDS}, ${SAID_AT}, ${openActsSql('asks.id')} AS open_acts, ${HUNG_ROW_SQL} AS on_item, ${chatOfSql('asks.id')} AS chat, ${headOf('why')} AS why_head`;
+
+/** The same two facts of one item, for `show`. */
+export const planItemFacts = (id: number): Plan => ({
+  sql: `SELECT ${GOT_IT_ROUNDS}, ${openActsSql('asks.id')} AS open_acts FROM asks WHERE id = ? LIMIT 1`,
+  params: [id],
+});
 
 /** Where a walk stands inside one state's range: the last row served. */
 export interface Keyset {
@@ -172,11 +179,11 @@ function scopeConditions(query: AskFindParsed, caller: string, now: string, forD
     const kind = scope.slice(0, colon);
     const ref = scope.slice(colon + 1);
     if (kind === 'ferret') {
-      // The ferret's own asks and the asks ABOUT it: two index ranges (asks_ferret, asks_about), never one OR.
+      // The ferret's own asks, the asks ABOUT it and those about a task that stand in its chat: three index ranges, never one OR.
       where.push(
-        "id IN (SELECT id FROM asks WHERE from_ferret = ? UNION SELECT id FROM asks WHERE about_kind = 'ferret' AND about_ref = ?)",
+        `id IN (SELECT id FROM asks WHERE from_ferret = ? UNION SELECT id FROM asks WHERE about_kind = 'ferret' AND about_ref = ? UNION ${IN_CHAT_SQL})`,
       );
-      params.push(ref, ref);
+      params.push(ref, ref, ref, ref);
     } else {
       where.push('about_kind = ? AND about_ref = ?');
       params.push(kind, ref);

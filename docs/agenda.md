@@ -1187,7 +1187,10 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   It is never `from` it: who may answer goes by `from`, and the yes is the owner's alone. With no ferret to name (a day limit, a topic's autonomy, a
   person's own task) it is about the machine. Every 30 seconds, and once at the start, an open item whose task has another lead by now is moved to that
   ferret (`topics/whose-item.ts`): the same item and version, no second buzz, and nothing written where nothing changed. Stopping the ferret or clearing
-  its list leaves such an item open (`isProgramsItem`). **Known gap:** the items of a watch or a loop are about their task, and are in no ferret's chat yet.
+  its list leaves such an item open (`isProgramsItem`). **What a watch or a loop asks**
+  is about its TASK and stays so (the gates of a task go by it), and stands in the chat of the ferret that leads the task: the row says so as `chat`
+  (`chats/statements.ts`: two lines of the key ledger, no column; an older program reads none of them). `chat` is for seeing alone and gives no right. A
+  notice, which only tells, stands in no chat by this, and such a question does not keep a ferret that died from being started again.
 - **A step that only sends the owner to another approval is given back.** "Approve the plan on your agenda, then tick this" or "Go and approve ^A12"
   as a step of a to-do, or as the need of a Got it, is refused (`400`) with one sentence (`pointer-step.ts`): the Approve of that other item is the
   approval, and the ferret waits for its answer there.
