@@ -269,7 +269,11 @@
     {
       "name": "shard-10",
       "job": "d",
-      "prefixes": ["packages/plugins/claude-code/"]
+      "prefixes": [
+        "packages/plugins/claude-code/",
+        "packages/plugins/conversation/tests/integration/app/hypermedia-csp-parts-1.visual.test.ts",
+        "packages/plugins/conversation/tests/integration/app/hypermedia-csp-parts-2.visual.test.ts"
+      ]
     },
     {
       "name": "shard-11",
@@ -306,8 +310,6 @@
         "packages/plugins/conversation/tests/integration/app/fy-render-sandbox.security.test.ts",
         "packages/plugins/conversation/tests/integration/app/hypermedia-csp-format-1.visual.test.ts",
         "packages/plugins/conversation/tests/integration/app/hypermedia-csp-format-2.visual.test.ts",
-        "packages/plugins/conversation/tests/integration/app/hypermedia-csp-parts-1.visual.test.ts",
-        "packages/plugins/conversation/tests/integration/app/hypermedia-csp-parts-2.visual.test.ts",
         "packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts",
         "packages/plugins/conversation/tests/integration/app/hypermedia-fy-render.visual.test.ts",
         "packages/plugins/conversation/tests/integration/app/image-viewer.visual.test.ts",
