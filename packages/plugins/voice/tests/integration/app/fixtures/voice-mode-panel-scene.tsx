@@ -8,6 +8,8 @@
  * "half a thought" and a Send button, so the page can prove the SAME box (draft intact) is there the whole time. A fake microphone sends silent units (loud ones once `window.__loud` is set: the person
  * talking); nothing here records audio. `speaking`: `window.__read()` hands a reply to the page's read-aloud controller and the
  * fake machine answers each line it is sent with a quiet tone, at the speed it plays, until it is hushed.
+ * `&lock=unavailable|ask` (with `talk=lines`): the speaker lock cannot run, or asks who spoke. `&line=no_memory|too_slow|hear|resume`: which line stands
+ * above the composer beside it. The computer then has a long name.
  * `window.__fake` records what the machine was sent.
  */
 import { createRoot } from 'react-dom/client';
@@ -24,6 +26,8 @@ import { createReadAloud } from '../../../../app/lib/voice-chat/read-aloud.ts';
 import { publishLinkMode } from '@ferretry/plugin-connections/contract';
 import { VoiceModeButton } from '../../../../app/components/voice-mode-button.tsx';
 import { VoiceModeSlot } from '../../../../app/components/voice-mode-panel.tsx';
+import { registerSpeakerLock } from '../../../../app/features/speaker-lock/speaker-lock.tsx';
+import { silentVoice } from '../../../../app/lib/voice-chat/silent-voice.ts';
 import { createVoiceModeStore, useVoiceMode } from '../../../../app/lib/voice-mode/voice-mode-store.ts';
 import type { MicSource } from '../../../../app/lib/stream/voice-stream.ts';
 
@@ -34,6 +38,9 @@ const talk = params.get('talk') ?? 'hearing';
 const phone = params.get('phone') === '1';
 /** A desktop-layout composer in a narrow box (a side pane): the row cannot hold the field and the voice controls together. */
 const narrow = params.get('narrow') === '1';
+/** `talk=lines`: the note or the question of the speaker lock, and the line that stands with it. */
+const lock = params.get('lock');
+const line = params.get('line');
 /** How long a (pretend) upload takes. */
 const UPLOAD_MS = 300;
 if (talk === 'slow') publishLinkMode({ linkMode: () => 'saver', subscribe: () => () => undefined });
@@ -56,6 +63,8 @@ const fake = {
   /** What each hush said about where the person's ears were (`null`: nothing, a reading only replaced). */
   cuts: [] as ({ id: number; samples: number } | null)[],
   sent: [] as string[],
+  /** The person's presses on a line above the composer, by name. */
+  pressed: [] as string[],
   /** What the stand-in composer sent: the typed words and the names of the files on its tray. */
   composed: [] as { words: string; files: string[] }[],
   /** How many sounds the page's player has scheduled on its own audio context so far (decoding is async and can be slow on a loaded runner). */
@@ -108,7 +117,17 @@ let replying = false;
 let machineTurn = 0;
 const snapshot = (patch: Partial<StreamSnapshot>, packets: readonly Uint8Array[] = []): Uint8Array => {
   machineTurn = Math.max(machineTurn, patch.turn ?? machineTurn);
-  const told = { turn: machineTurn, ...patch };
+  const why = line === 'no_memory' || line === 'too_slow' ? line : undefined;
+  const told: Partial<StreamSnapshot> = {
+    turn: machineTurn,
+    ...(lock === 'unavailable'
+      ? { speaker: { lock } }
+      : lock === 'ask'
+        ? { speaker: { lock: 'learning', ask: 1 } }
+        : {}),
+    ...patch,
+  };
+  if (replying && why !== undefined) return downUnit({ ...told, reply: 'absent', replyWhy: why }, packets, PANEL_CLASS);
   return downUnit(replying ? { ...told, reply: 'ready' } : told, packets, PANEL_CLASS);
 };
 
@@ -135,7 +154,9 @@ const words = (text: string, final: boolean, turn = 1) => ({
 });
 
 const mic: MicSource = {
-  start: async onUnit => {
+  start: async (onUnit, _class, _failed, onState) => {
+    if (line === 'resume')
+      setTimeout(() => onState?.({ paused: true, failure: 'Another app has the microphone.' }), 600);
     const timer = setInterval(() => {
       fake.units += 1;
       // Like the real microphone: a muted one makes silence whatever is said in the room.
@@ -156,12 +177,13 @@ const mic: MicSource = {
   setMuted: muted => {
     fake.micMuted = muted;
   },
+  resume: async () => void fake.pressed.push('resume'),
   stop: () => undefined,
 };
 
 const view = {
   state: talk === 'notinstalled' ? 'not_installed' : 'ready',
-  machine: 'Studio Mac',
+  machine: talk === 'lines' ? 'Studio Mac in the back room' : 'Studio Mac',
   label: 'Parakeet TDT 0.6B v3 (int8) with Silero voice detection',
   sizeBytes: 698_905_830,
   doneBytes: talk === 'notinstalled' ? 0 : 698_905_830,
@@ -223,7 +245,8 @@ const client = {
           return;
         }
         if (started) {
-          // After the start record, a text frame is a line to speak or a hush.
+          // After the start record, a text frame is an answer to the lock's question, a line to speak or a hush.
+          if (frame.includes('"t":"speaker"')) return void fake.pressed.push('answer');
           const line = decodeLineFrame(frame);
           if (line.t === 'hush') {
             fake.hushes += 1;
@@ -296,6 +319,8 @@ const client = {
 };
 
 const store = createVoiceModeStore();
+if (lock !== null) registerSpeakerLock(store);
+if (line === 'hear') silentVoice.set(() => void fake.pressed.push('hear'));
 /** The device's own voice is silent here: the proof is the machine's. */
 const controller = createReadAloud({
   speaker: {
@@ -496,7 +521,7 @@ function Scene() {
         }}
       >
         <div style={{ flex: 1 }}>
-          <p>Ferret: I will look at the build.</p>
+          <p data-scene-message="">Ferret: I will look at the build.</p>
         </div>
         {talk === 'stopped' ? <TalkSentence /> : null}
         <div className="fy-chat-input" style={{ width: narrow ? 360 : undefined }}>
