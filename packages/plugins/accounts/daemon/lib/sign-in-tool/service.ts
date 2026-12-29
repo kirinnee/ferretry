@@ -343,6 +343,10 @@ export class SignInTool {
         if (ran?.status === 'waiting') return { status: 'waiting', request: ran.request, window: 'machine' };
         if (ran?.status === 'stopped' && ran.savedAt !== undefined)
           return await this.#goOn(ferret, call, host, ran, own);
+        // The run could not be opened for another reason (the profile's turn is busy, no window): its own words, not those of the route. A page with no
+        // sign-in step (`noStep`) goes on with today's road.
+        if (ran?.status === 'stopped' && ran.noStep !== true && !routeCleared)
+          return stopped(host, 'run', ran.why.slice(0, 600) || RUN_WORDS);
       }
     }
     // A chain that must run is run by the machine along the graph's route: when that is not the cleared one, nothing is asked or opened.
