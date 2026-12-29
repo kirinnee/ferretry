@@ -159,7 +159,7 @@ export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface,
               ) : null}
               <ul aria-label="Your answers" className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
                 {look === undefined ? null : (
-                  <li className="min-w-0" key="look">
+                  <li className="grid min-w-0" key="look">
                     {look}
                   </li>
                 )}
