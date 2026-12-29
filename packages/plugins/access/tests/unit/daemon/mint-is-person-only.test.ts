@@ -6,6 +6,7 @@ import { PAIRING_MINT_PATH } from '@ferretry/std/pairing-screen';
 import { PAIRING_CODE_PATH } from '../../../app/features/settings/add-device-api.ts';
 import { PAIRING_CODE_PATH as CLI_PAIRING_CODE_PATH } from '../../../cli/lib/pair/gateway.ts';
 import daemon from '../../../daemon/index.ts';
+import { PairAskAnswerSchema } from '../../../contract/index.ts';
 import manifest from '../../../manifest.ts';
 
 /**
@@ -41,8 +42,12 @@ describe('minting a pairing code is a person’s alone', () => {
     }
   });
 
-  test('Access offers no agent tool at all, so no tool can return a mint', () => {
-    expect('agentTools' in manifest.actions).toBe(false);
+  test('Access offers one agent tool, pair_ask, whose answer has no field a mint could ride in', () => {
+    expect(manifest.actions.agentTools.map(tool => tool.name)).toEqual(['pair_ask']);
+    expect(PairAskAnswerSchema.safeParse({ phase: 'made', sentence: 'x', code: 'ABCD-2345' }).success).toBe(false);
+    expect(
+      PairAskAnswerSchema.safeParse({ phase: 'made', sentence: 'x', pairUrl: 'https://x.test/pair' }).success,
+    ).toBe(false);
   });
 
   test('every route under the mint path is a person route', () => {

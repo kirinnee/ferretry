@@ -2311,6 +2311,7 @@ route	GET /v1/onboarding/tools
 route	GET /v1/pack
 route	GET /v1/pack/inventory
 route	GET /v1/pack/routing/jobs/:jobId
+route	GET /v1/pair/asks
 route	GET /v1/pair/code/:pairingId
 route	GET /v1/pair/devices
 route	GET /v1/pair/identity
@@ -2475,6 +2476,7 @@ route	GET /v1/writing
 route	input_wait
 route	instructions
 route	lessons_suggest
+route	pair_ask
 route	PATCH /v1/:pluginId/*rest
 route	PATCH /v1/accounts/:id/factors/:factor
 route	PATCH /v1/daemon/update/settings
@@ -2747,6 +2749,7 @@ route	POST /v1/pack/recommend
 route	POST /v1/pack/routing/accept
 route	POST /v1/pack/routing/clean-up
 route	POST /v1/pack/routing/undo
+route	POST /v1/pair/asks/answer
 route	POST /v1/pair/code
 route	POST /v1/pair/redirect
 route	POST /v1/passkeys
