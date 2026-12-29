@@ -164,9 +164,13 @@ export function deriveAnalyticsSessionRecord(
     session.usage === null || session.usage === undefined || (folded !== undefined && folded !== null)
       ? null
       : snapshotAnalyticsUsagePricing({ ...session.usage, createdAt: session.createdAt }, pricingCatalog);
-  // The token counts' own reason is the finer one, unless they could name no single model.
+  // The token counts' own reason is the finer one, unless they could name no single model, or miss only the lifetimes of the cache
+  // writes: the fold read those request by request, and it says that a price is what is missing.
   const pricing: AnalyticsUsagePricingSnapshot | null =
-    missing !== undefined && (counted?.kind !== 'unpriced' || counted.reason === 'missing_pricing_model')
+    missing !== undefined &&
+    (counted?.kind !== 'unpriced' ||
+      counted.reason === 'missing_pricing_model' ||
+      counted.reason === 'missing_anthropic_cache_write_split')
       ? { kind: 'unpriced', identity: normalizeAnalyticsModelIdentity(missing.model), reason: missing.reason }
       : counted;
   const tokens = tokenFields(session.usage);

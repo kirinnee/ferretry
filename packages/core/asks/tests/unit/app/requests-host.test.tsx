@@ -4,6 +4,7 @@
  * observed the moment it opens; one modal at a time app-wide; a locked machine says so; and nothing secret is drawn.
  * Vault's own kind (code first, the input form) is proved in Vault's tests: the two meet only through the shell's seam.
  */
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import {
   type BackgroundViewProps,
@@ -297,6 +298,7 @@ describe('the Requests modal', () => {
   it('holds the window only for a mouse that MOVED over it after the answer, never for one that only lies there or a finger', async () => {
     setSystemTime(new Date(NOW));
     const realMatches = Element.prototype.matches;
+    const putMatchesBack = rememberOwn(Element.prototype, 'matches');
     try {
       for (const [pointerType, leaves] of [
         ['mouse', false],
@@ -330,7 +332,7 @@ describe('the Requests modal', () => {
         }
       }
     } finally {
-      Element.prototype.matches = realMatches;
+      putMatchesBack();
     }
   });
 

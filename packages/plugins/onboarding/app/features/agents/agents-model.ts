@@ -238,7 +238,7 @@ export function hostToolsOf(models: Readonly<Record<string, ToolModel>> | null):
 
 /** The ONE plain line of how this tool gets its login ("Signs in with your Claude account", "Uses an API key you add"): Logins' words, read from the tool's own facts. */
 const wayWords = (harness: Harness): string =>
-  loginWayOf({ machine: harness.signIn === 'machine', accepts: harness.accepts }).words;
+  loginWayOf({ machine: harness.signIn === 'machine', ownSignIn: harness.ownSignIn, accepts: harness.accepts }).words;
 
 /** A sentence that names a place on disk (`/home/…`, `~/…`, `C:\…`) is never shown to a person here. */
 const namesAPath = (words: string): boolean => /(^|[\s"'(=])~?\/[\w.-]|\b[A-Za-z]:\\/u.test(words);
