@@ -12,6 +12,7 @@ import {
   REQUEST_WAITS,
   RequestBody,
   RequestButtons,
+  RequestEnd,
   type RequestCard,
   RequestHere,
   type RequestHereProps,
@@ -46,7 +47,7 @@ const wait = (ms: number): Promise<void> =>
   });
 
 let answered: string[] = [];
-type Seen = 'card' | 'end' | 'foot';
+type Seen = 'card' | 'end' | 'named' | 'foot';
 let sights: ((share: number, only?: Seen) => void)[] = [];
 /** The card, its end and its answers at the foot of a page come into sight, or only one of them. */
 const sees = (share: number, only?: Seen): void => {
@@ -78,7 +79,9 @@ beforeEach(() => {
     }
     observe(element: Element): void {
       this.#what = element.hasAttribute('data-request-end')
-        ? 'end'
+        ? element.getAttribute('data-request-end') === 'kind'
+          ? 'named'
+          : 'end'
         : element.hasAttribute('data-request-here')
           ? 'card'
           : 'foot';
@@ -682,6 +685,36 @@ describe('the row of answers', () => {
     isLoaded = true;
     await wait(70);
     expect(page.find('footer [data-yes]')).not.toBeNull();
+  });
+
+  it('is read up to the place its kind names, and to its own end once that place is gone', async () => {
+    let shows = (_on: boolean): void => undefined;
+    const Named = ({ children }: { readonly children: ReactNode }) => {
+      const [on, setOn] = useState(true);
+      shows = setOn;
+      return (
+        <>
+          <div className="relative">What it asks for.{on ? <RequestEnd /> : null}</div>
+          <p>A folded picture.</p>
+          {children}
+        </>
+      );
+    };
+    const card = cardOf();
+    list([{ ...card, render: props => <Named>{card.render(props)}</Named> }]);
+    const page = await docked();
+    await interact(() => sees(1, 'named'));
+    await wait(90);
+    expect(page.find('footer [data-yes]')).not.toBeNull();
+    await mounted?.unmount();
+    const other = await docked();
+    await interact(() => shows(false));
+    await interact(() => sees(1, 'named'));
+    await wait(90);
+    expect(other.find('footer [data-yes]')).toBeNull();
+    await interact(() => sees(1, 'end'));
+    await wait(90);
+    expect(other.find('footer [data-yes]')).not.toBeNull();
   });
 
   it('stops a yes that a kind draws before the end was seen', async () => {
