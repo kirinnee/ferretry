@@ -12,7 +12,7 @@
  *     submitted anything (what the real one does there is not measured).
  *
  * A test may also ask for a RESTLESS start (`GET http://127.0.0.1:<port>/restless`): from the first letter typed on, its prompt moves up and down
- * for a second and a half, as a program does that is still drawing its first screen (Codex 0.170 draws its prompt again a row lower).
+ * for a second and a half or until its first turn is drawn, as a program does that is still drawing its first screen (Codex 0.170 draws its prompt again a row lower).
  *
  * What it says and runs is decided by the test: `POST http://127.0.0.1:<port>/` with the messages so far. Arguments: the port, then
  * Claude's own.
@@ -69,7 +69,12 @@ async function runHooks(event: string, about: Record<string, unknown>, source?: 
   }
 }
 
-const draw = (text: string): void => void process.stdout.write(`\u001B[2J\u001B[H${text}`);
+/** Whether the first screen still moves ({@link moves}). The next whole draw ends it: moving on would push that draw off the screen. */
+let moving = false;
+const draw = (text: string): void => {
+  moving = false;
+  process.stdout.write(`\u001B[2J\u001B[H${text}`);
+};
 
 async function turn(message: string, submitted: boolean): Promise<void> {
   messages.push(message);
@@ -123,7 +128,8 @@ if (restless) await Bun.spawn(['stty', '-icanon'], { stdin: 'inherit' }).exited;
 /** Rows come in at the top and go again, one at a time: what is typed stays where it is on its own row, and that row moves. */
 async function moves(): Promise<void> {
   const until = Date.now() + 1_500;
-  for (let step = 0; Date.now() < until || step % 20 !== 0; step += 1) {
+  moving = true;
+  for (let step = 0; moving && (Date.now() < until || step % 20 !== 0); step += 1) {
     const down = step % 20 < 10;
     process.stdout.write(`\u001B7\u001B[H\u001B[${down ? 'L' : 'M'}\u001B8\u001B[${down ? 'B' : 'A'}`);
     // As fast as a timer goes: two looks a few milliseconds apart must not find the prompt on the same row.
