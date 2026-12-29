@@ -764,6 +764,11 @@ export class WorkService {
     });
     if ('twin' in checked) return checked.twin;
     const standing = await this.requireTask(id);
+    if (!ferret && standing.dropped !== null)
+      throw new BoardError(
+        'invalid',
+        `${formatTaskRef(standing)} was dropped: bring it back first (fy task bring-back ${id})`,
+      );
     const onHisWord = await this.beforeMove?.(id, request, caller);
     // The owner had taken this very work already, so it is there as their act: nothing is left to move.
     const moved = ferret && standing.work.stage !== request.stage ? await this.ports.store.get(id) : undefined;
@@ -890,7 +895,7 @@ export class WorkService {
     if (undone !== undefined) await this.tellWaiting(next.task, request.reason);
     // What waited in Triage under it begins with it.
     if (next.task.work.stage === 'work' && standsAt(standing) !== 'work') await this.startHeldUnder(next.task);
-    // The drop took its questions back. Only a ferret brings a task back, and only one that a ferret dropped (`stage-correction.ts`).
+    // The drop took its questions back. Here a ferret takes its own drop back (`stage-correction.ts`); a person brings a task back with the Board's own action.
     const back = standing.dropped !== null && next.task.dropped === null;
     const design = back ? await this.plans?.back?.(id, caller) : undefined;
     const asked = ferret && next.task.work.stage === 'spec' ? await this.plans?.arrived(id, caller) : undefined;
