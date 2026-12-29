@@ -3,6 +3,7 @@
  * in plain words and names exactly how to approve it, then checks again when asked.
  */
 import { afterEach, expect, test } from 'bun:test';
+import { publishHeldFiles, requestOpens } from '@ferretry/app';
 import { installManualClock, interact, type ManualClock, type Mounted, mount, must } from '@ferretry/app/testing';
 import { createElement } from 'react';
 import {
@@ -13,9 +14,7 @@ import type { TunnelSetResult, TunnelSwitchState } from '../../../app/lib/tunnel
 import {
   TUNNEL_APPROVE_AT_MACHINE,
   TUNNEL_APPROVE_COMMAND,
-  TUNNEL_APPROVE_IN_APP,
   TUNNEL_HELD_DETAIL,
-  TUNNEL_HELD_TITLE,
   TUNNEL_OFF_SENTENCE,
   type TunnelStatusView,
 } from '../../../contract/index.ts';
@@ -51,12 +50,12 @@ function card(options: { turnOn: () => Promise<TunnelSetResult>; recheck: () => 
     onChange: () => undefined,
     availability: {
       webrtc: true,
-      tunnel: tunnelSwitchOffer(known(OFF), options.turnOn, options.recheck),
+      tunnel: tunnelSwitchOffer(known(OFF), options.turnOn, options.recheck, { daemon: 'tunnel-machine' }),
     },
   });
 }
 
-test('a held "Turn on" says the change waits for the owner and exactly how to approve it, and is not an error', async () => {
+test('a held "Turn on" is not an error: one Decide opens its Request, the command is for the machine, and no settings page is named', async () => {
   const mounted = await mount(
     card({
       turnOn: async () => ({ kind: 'held', view: OFF, sentences: ['the tunnel is turned on'] }),
@@ -66,12 +65,15 @@ test('a held "Turn on" says the change waits for the owner and exactly how to ap
   await click(button(mounted, 'Turn on'));
 
   const text = mounted.container.textContent ?? '';
-  expect(text).toContain(TUNNEL_HELD_TITLE);
+  expect(text).toContain('The tunnel is not on yet');
   expect(text).toContain(TUNNEL_HELD_DETAIL);
-  expect(text).toContain(TUNNEL_APPROVE_IN_APP);
   expect(text).toContain(TUNNEL_APPROVE_AT_MACHINE);
-  // The exact approval path: the screen and the command, the command in code.
-  expect(TUNNEL_APPROVE_IN_APP).toContain('Settings › Files');
+  expect(text).not.toContain('Settings ›');
+  await interact(() => publishHeldFiles('tunnel-machine', new Map([['connections.yaml', 'A3']])));
+  expect(mounted.container.querySelectorAll('[data-held-decide]')).toHaveLength(1);
+  await click(button(mounted, 'Decide'));
+  expect(requestOpens.take('tunnel-machine')).toBe('A3');
+  await interact(() => publishHeldFiles('tunnel-machine', undefined));
   expect(mounted.container.querySelector('code')?.textContent).toBe('fy config confirm connections.yaml');
   expect(TUNNEL_APPROVE_COMMAND).toBe('fy config confirm connections.yaml');
   expect(mounted.container.querySelector('[data-tunnel-held]')).not.toBeNull();

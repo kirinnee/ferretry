@@ -35,6 +35,13 @@ export interface RequestCard {
   readonly rank: number;
   /** ISO instant the card was raised. */
   readonly raisedAt: string;
+  /**
+   * The request is the PERSON'S OWN change (a switch they pressed): its window opens at once, but only on the device where they pressed
+   * (a press in the last seconds); on their other devices it waits in the list.
+   */
+  readonly own?: true;
+  /** What the card is about, as a version (an etag): the half second of dead buttons starts again when it changes. Absent: the key says it. */
+  readonly version?: string;
   /** The heading words. */
   readonly title: string;
   /** A card older than this many ms is {@link observe}d the moment it opens. Absent: never. */

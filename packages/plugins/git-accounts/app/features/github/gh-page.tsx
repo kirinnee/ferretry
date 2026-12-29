@@ -9,8 +9,8 @@
  * Honest about what is not built yet: a row without a question refuses the ferret at "Ask me", and the page says so at the top. What
  * stands allowed for a while comes first, with "Take back". Merge has its own gate and no choice here yet.
  */
-import { useAction, useRead } from '@ferretry/app';
-import { ConfirmToSee, isStepUpRefusal, Loading, SegmentedChoice } from '@ferretry/app/ui';
+import { daemonOfClient, useAction, useRead } from '@ferretry/app';
+import { ConfirmToSee, isStepUpRefusal, Loading, SegmentedChoice, WaitsForYourOk } from '@ferretry/app/ui';
 import { endpointsClient } from '@ferretry/kernel/manifest';
 import { useMemo, useState } from 'react';
 import {
@@ -118,7 +118,7 @@ export function GhPage({ client }: GhPageProps) {
       // A person's own looser press asks for the passkey BEFORE it writes, so it normally comes back applied; a held answer means
       // something else already waited in the file, and the page draws what the answer says is in effect.
       if (answer.outcome === 'pending')
-        setNote('That is looser, so it waits for your confirmation. Nothing changed for ferrets yet.');
+        setNote('That is looser, so it waits for your OK. Nothing changed for ferrets yet.');
     } catch (cause) {
       // A row that moved since the page was read is read again, and said so; nothing was written.
       const code = typeof cause === 'object' && cause !== null && 'code' in cause ? cause.code : undefined;
@@ -131,39 +131,6 @@ export function GhPage({ client }: GhPageProps) {
       );
       await read.refresh();
     }
-  });
-
-  const confirm = useAction(async () => {
-    if (view === undefined) return;
-    try {
-      const answer = (await client.call('POST /v1/config/confirm', {
-        body: { path: GH_ACTS_FILE, etag: view.etag },
-      })) as {
-        readonly confirmed?: boolean;
-        readonly reason?: string;
-      };
-      // `confirmed: false` is not a yes: say why, or that the waiting change is another one now.
-      setNote(
-        answer.confirmed === true ? null : (answer.reason ?? 'The waiting change is another one now. Look again.'),
-      );
-    } catch (cause) {
-      setNote(explainFailure(cause));
-    }
-    await read.refresh();
-  });
-  const discard = useAction(async () => {
-    if (view === undefined) return;
-    try {
-      const answer = (await client.call('POST /v1/config/discard', {
-        body: { path: GH_ACTS_FILE, etag: view.etag },
-      })) as {
-        readonly discarded?: boolean;
-      };
-      setNote(answer.discarded === true ? null : 'The waiting change is another one now. Look again.');
-    } catch (cause) {
-      setNote(explainFailure(cause));
-    }
-    await read.refresh();
   });
 
   if (read.error !== undefined && isStepUpRefusal(read.error))
@@ -187,7 +154,7 @@ export function GhPage({ client }: GhPageProps) {
     );
   if (view === undefined) return <Loading kind="page" label="Reading what ferrets may do on GitHub…" />;
 
-  const busy = press.busy || confirm.busy || discard.busy;
+  const busy = press.busy;
   return (
     <section
       className="kt-panel flex flex-col gap-3 p-panel"
@@ -221,31 +188,8 @@ export function GhPage({ client }: GhPageProps) {
           config/git-accounts.yaml does not check. The version before it stands, and no row is looser than it was.
         </p>
       ) : null}
-      {view.waiting.length === 0 ? null : (
-        <div
-          className="flex flex-col gap-2 rounded-md border border-border p-3"
-          role="status"
-          data-testid="gh-acts-waiting"
-        >
-          <p className="m-0 text-ui text-fg">
-            Waiting for you. Confirm puts ALL of the waiting file into effect, not only these:
-          </p>
-          <ul className="m-0 pl-4 text-cell leading-base text-muted">
-            {view.waiting.map(sentence => (
-              <li key={sentence}>{sentence}</li>
-            ))}
-          </ul>
-          <div className="flex gap-2">
-            <button className="kt-btn kt-btn-primary" disabled={busy} onClick={() => void confirm.run()} type="button">
-              Confirm
-            </button>
-            <button className="kt-btn" disabled={busy} onClick={() => void discard.run()} type="button">
-              Discard
-            </button>
-          </div>
-          <p className="m-0 text-cell leading-base text-faint">Discard drops everything that waits in the file.</p>
-        </div>
-      )}
+      {/* What waits is decided in the Requests window (Allow or No); this page draws one line and reads again after the answer. */}
+      <WaitsForYourOk daemon={daemonOfClient(client)} file={GH_ACTS_FILE} onAnswered={() => void read.refresh()} />
       {note === null ? null : (
         <p className="m-0 text-ui text-muted" role="status" data-testid="gh-acts-note">
           {note}
