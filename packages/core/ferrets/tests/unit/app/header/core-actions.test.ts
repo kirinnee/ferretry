@@ -26,6 +26,7 @@ const context = (state: FerretState, overrides: Partial<CoreActionContext> = {})
   askStop: () => undefined,
   resume: async () => undefined,
   renderRename: () => null,
+  renderTags: () => null,
   ...overrides,
 });
 
@@ -38,6 +39,7 @@ describe('FERRET_ACTION_IDS', () => {
   it('names every id the core actions, and other surfaces, address by', () => {
     expect(Object.values(FERRET_ACTION_IDS)).toEqual([
       'rename',
+      'tags',
       'copy-id',
       'pin',
       'move-login',

@@ -30,6 +30,9 @@
  * no ferret ever vanishes into a collapsed branch it cannot be found in. A branch opens by itself while it holds the
  * open ferret or one that waits on the owner. The counts are unchanged: a child counts as the ferret it is.
  *
+ * TAGS. While the device holds the list to one tag, only the ferrets that carry it are listed and counted, and the open one,
+ * as everywhere. The line "Only <tag>" stands above the list for as long as that lasts.
+ *
  * FOLDER MODE. While the focus names a group, only that group's ferrets are drawn (Pinned and Needs you included: a
  * focus is the reader's word that nothing else matters now). A focus on a folder no project covers and no ferret is in
  * is STALE (`scopeIsStale`) and the list asks Projects to drop it, once the registry has been read (`known`).
@@ -148,6 +151,17 @@ export const openingFilter = (
   if (chosen !== null && chosen !== undefined) return { mode: chosen, showStopped };
   const { counts } = listTallies(ferrets, { ...DEFAULT_LIST_FILTER, showStopped }, keep, needing);
   return { mode: counts.interactive === 0 && counts.all > 0 ? 'all' : DEFAULT_LIST_FILTER.mode, showStopped };
+};
+
+/** The tags on these ferrets with how many carry each, the most carried first. */
+export const tagTallies = (
+  ferrets: readonly ListedFerret[],
+): readonly { readonly tag: string; readonly count: number }[] => {
+  const counts = new Map<string, number>();
+  for (const { tags = [] } of ferrets) for (const tag of tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+  return [...counts]
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((left, right) => right.count - left.count || left.tag.localeCompare(right.tag));
 };
 
 /** One folder's ferrets. */
@@ -299,11 +313,16 @@ export const showAllOffer = (filter: FerretListFilter, view: ListTallies): numbe
   filter.mode !== 'all' && view.counts[filter.mode] === 0 ? view.counts.all : 0;
 
 /** What an empty list says: which kind found nothing, and how many stopped ferrets the tick would add. */
-export const emptyMessage = (filter: FerretListFilter, hiddenStopped: number): string => {
+export const emptyMessage = (
+  filter: FerretListFilter,
+  hiddenStopped: number,
+  onlyTag: string | null = null,
+): string => {
   const kind = filter.mode === 'auto' ? 'agent ' : '';
   const of = filter.mode === 'interactive' ? ' of yours' : '';
   if (hiddenStopped > 0)
     return `No live ${kind}ferrets${of} — ${hiddenStopped} stopped. Switch on Show stopped in the ⋯ menu.`;
+  if (onlyTag !== null) return `No ${kind}ferrets${of} with the tag ${onlyTag}.`;
   return filter.mode === 'all' ? 'No ferrets are running.' : `No ${kind}ferrets${of}.`;
 };
 
