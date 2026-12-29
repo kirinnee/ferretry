@@ -135,7 +135,10 @@ describe('the guide teaches the parts the app draws', () => {
 
 describe('the parts in a file', () => {
   it('shows one whole file, which `fy render check` passes as a file', () => {
-    const file = EXAMPLES.filter(each => firstWord(each.info) === 'md' && !isHeld(each));
+    // The other whole message of the guide is the one that cites sources: it is a message, not a file.
+    const file = EXAMPLES.filter(
+      each => firstWord(each.info) === 'md' && !isHeld(each) && !each.body.includes('references'),
+    );
     expect(file).toHaveLength(1);
     expect(checkMessage((file[0] as Example).body, 'file')).toEqual([]);
   });
@@ -163,8 +166,11 @@ describe('every example of the guide passes `fy render check` and draws', () => 
       // A held example is a host block that keeps its source: no container part, no animation part.
       if (isHeld(example)) expect(types).toEqual(['host']);
       else {
-        expect(drawnParts(example)).not.toEqual([]);
-        for (const part of drawnParts(example)) expect(types).toContain(part as never);
+        // Mermaid is a host block of ours, not a part of Durian's; a whole message that cites sources also holds the references list.
+        const expected = drawnParts(example).map(part => (part === 'mermaid' ? 'host' : part));
+        if (firstWord(example.info) === 'md' && example.body.includes('references')) expected.push('references');
+        expect(expected).not.toEqual([]);
+        for (const part of expected) expect(types).toContain(part as never);
       }
     });
 
@@ -179,9 +185,12 @@ describe('every example of the guide passes `fy render check` and draws', () => 
         expect(container.querySelector('.dh-doc .tabs, .dh-doc .accordion, [data-fy-animation], .scn')).toBeNull();
       } else if (word === 'mermaid')
         expect(container.querySelector('.dh-doc [data-fy-render-type="mermaid"]')).not.toBeNull();
-      else
-        for (const part of drawnParts(example))
+      else {
+        for (const part of drawnParts(example).filter(each => each !== 'mermaid'))
           expect(container.querySelector(`.dh-doc [data-dh-part="${part}"]`)).not.toBeNull();
+        if (word === 'md' && example.body.includes('references'))
+          expect(container.querySelector('.dh-doc .cite-mark, .dh-doc .refs-item')).not.toBeNull();
+      }
       await unmount();
     });
   }

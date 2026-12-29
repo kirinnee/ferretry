@@ -1,6 +1,6 @@
 import type { MarkdownDiffProps } from '@ferretry/app';
-import type { DiffOptions } from 'durian-diff/diff';
-import type { DiffViewOptions } from 'durian-diff/diff/view';
+import type { DiffOptions } from 'durian-markdown/diff';
+import type { DiffViewOptions } from 'durian-markdown/diff/view';
 import { DiffLink } from './md-diff-link.tsx';
 import { hypermediaUrlPolicy } from './url-policy.ts';
 

@@ -15,7 +15,9 @@
  * Usage: `bun hypermedia-split-build.ts --out <absolute-dir> --entry <absolute-scene> [--first <absolute-module>]`.
  */
 import { mkdir } from 'node:fs/promises';
-import { isAbsolute, relative, resolve } from 'node:path';
+import { isAbsolute, relative } from 'node:path';
+import { durianBun } from '../../../../app/vite-durian.ts';
+
 const argument = (name: string): string => {
   const at = Bun.argv.indexOf(name);
   const value = at === -1 ? undefined : Bun.argv[at + 1];
@@ -25,7 +27,6 @@ const argument = (name: string): string => {
 
 const out = argument('--out');
 const entry = argument('--entry');
-const conversation = resolve(import.meta.dir, '../../../..');
 
 /**
  * Vite's asset queries (`x.wasm?url`) are the bundler's own: a scene runs no on-device engine, so each is an empty URL. The ONE
@@ -45,16 +46,6 @@ const viteAssetUrls: Bun.BunPlugin = {
   },
 };
 
-/** `durian-hypermedia` arrives as source under the `bun` condition; a browser-target build does not read it (see `build-scene.ts`). */
-const durianSource: Bun.BunPlugin = {
-  name: 'durian-hypermedia-source',
-  setup(build) {
-    build.onResolve({ filter: /^durian-hypermedia(?:\/[a-z/-]+)?$/u }, args => ({
-      path: Bun.resolveSync(args.path, conversation),
-    }));
-  },
-};
-
 await mkdir(out, { recursive: true });
 const result = await Bun.build({
   entrypoints: [entry],
@@ -63,7 +54,7 @@ const result = await Bun.build({
   format: 'esm',
   splitting: true,
   throw: false,
-  plugins: [viteAssetUrls, durianSource],
+  plugins: [viteAssetUrls, durianBun.source],
   // Vite replaces `import.meta.env.DEV` at build time; Bun leaves `import.meta.env` undefined in a browser bundle, so the Trusted Types
   // check (`isSpeechWorkerScriptUrl`, c931338349) threw on the Durian worker's URL and every message fell back to plain text.
   // A release build is not a dev server: both are the release values.
