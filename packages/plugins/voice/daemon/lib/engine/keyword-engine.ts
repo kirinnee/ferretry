@@ -88,13 +88,19 @@ export class KeywordEngine {
   private failure: string | undefined;
   private readonly stops = new StopLedger();
   private streams = 0;
+  /** Streams that listen through it, or are about to. */
+  private users = 0;
 
   constructor(private readonly parts: KeywordEngineParts) {}
 
   /** A port for one stream's audio, or `undefined` when this machine has no spotter ready (a download still running counts as not ready). */
   async open(): Promise<KeywordPort | undefined> {
+    this.users += 1;
     const loaded = await this.ensureLoaded();
-    if (loaded === undefined) return undefined;
+    if (loaded === undefined) {
+      this.users -= 1;
+      return undefined;
+    }
     this.touch();
     this.streams += 1;
     return new ThreadPort(this, this.streams, loaded, this.parts.log);
@@ -157,6 +163,19 @@ export class KeywordEngine {
     if (loaded === undefined) return;
     await this.release(loaded.thread);
     await loaded.thread.terminate(why);
+  }
+
+  /**
+   * The speech engine left memory: this leaves too, unless a stream still listens through it. On its own it would keep the voice host, and with
+   * it what the other models left behind, so that the next call finds no room on a small computer.
+   */
+  async leaveWithHearing(why?: LetGo): Promise<void> {
+    if (this.users === 0) await this.unload(why);
+  }
+
+  /** @internal A stream has closed its port. */
+  left(): void {
+    this.users -= 1;
   }
 
   private get files(): readonly EngineFile[] {
@@ -385,5 +404,6 @@ class ThreadPort implements KeywordPort {
     if (this.closed) return;
     void this.reset();
     this.closed = true;
+    this.engine.left();
   }
 }
