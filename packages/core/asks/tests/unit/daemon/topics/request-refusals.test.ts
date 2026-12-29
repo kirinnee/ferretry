@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { agentIn } from '../routes/support.ts';
 import { CHOICE, bodyOf, minutes, type RequestsRig, requestsRig } from '../requests/support.ts';
@@ -46,7 +47,7 @@ describe('a Request is not an ordinary item: what a ferret cannot do to it', () 
     const made = await requestOn('k-put-refused');
     const put = await r.send('PUT', `/v1/agendas/${made.id}`, agentIn(FERRET), {
       etag: made.etag,
-      item: {
+      item: itemFile({
         topic: made.topic,
         title: 'Allow it?',
         type: 'got-it',
@@ -55,7 +56,7 @@ describe('a Request is not an ordinary item: what a ferret cannot do to it', () 
         need: 'not-needed',
         tabs: 'not-needed',
         after: 'It will be done.',
-      },
+      }),
     });
     expect(put.status).toBe(400);
     expect(JSON.stringify(put.body)).toContain('carries request fields');

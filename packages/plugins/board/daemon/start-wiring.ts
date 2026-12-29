@@ -7,10 +7,13 @@ import { ProjectIdSchema, type ProjectsApi } from '@ferretry/plugin-projects/con
 import type { TaskId, TaskRef, TaskStartResponse } from '../contract/index.ts';
 import type { SqliteFerretFocus } from './adapters/store/focus-store.ts';
 import {
+  type AlertAbout,
   type BoardCaller,
   type BoardService,
+  type FerretNames,
   ferretStartOf,
   ownerDelegation,
+  startedPast,
   startOnTask,
   type StartOnTaskPorts,
   TaskStartRefused,
@@ -30,17 +33,19 @@ export interface StartWiringNeeds {
   readonly serial: KeyedSerial;
   readonly ferrets: FerretsApi;
   readonly projects: () => ProjectsApi | undefined;
+  readonly names: Pick<FerretNames, 'nameOf'>;
+  readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
   readonly log: { readonly warn: (message: string) => void };
 }
 
 export const startWiring = (needs: StartWiringNeeds) => {
-  const { service, stack, work, focus, serial, ferrets, projects, log } = needs;
+  const { service, stack, work, focus, serial, ferrets, projects, names, tell, log } = needs;
   const startResults = new Map<string, TaskStartResponse>();
   const startPorts: StartOnTaskPorts = {
     card: async id => await service.card(id),
     heldIn: async id => {
       const held = await service.heldInNew(id);
-      // A task only assigned waits on nothing: the first turn speaks of New only when his ask is not triaged yet or needs its spec.
+      // A task only assigned waits on nothing: the first turn speaks of Triage only when his ask is not triaged yet or needs its spec.
       return held?.kind === 'waits' ? undefined : held?.sentence;
     },
     mergeTargetOf: async id => await stack.mergeTarget(id),
@@ -83,7 +88,7 @@ export const startWiring = (needs: StartWiringNeeds) => {
         });
       await focus.setFocus(ferret, { id: task.id } as TaskRef, task.title, { anchor: true });
       // His Start IS the work starting, as a start by a ferret is: a task nobody triaged takes the quick path (his own untriaged ask
-      // stays in New and the ferret is told). Best effort: the ferret is already running on the task.
+      // stays in Triage and the ferret is told). Best effort: the ferret is already running on the task.
       await work.quickStart(task.id, { kind: 'ferret', ferret }).catch(() => null);
       return { ferret, status: 'started' as const };
     },
@@ -92,6 +97,14 @@ export const startWiring = (needs: StartWiringNeeds) => {
       startResults.set(key, result);
       if (startResults.size > KEPT_START_KEYS) startResults.delete(startResults.keys().next().value as string);
     },
+    // Only a word: a lead that stopped since is not started for it.
+    tellLead: async (lead, ferret, task) =>
+      await names
+        .nameOf(ferret)
+        .then(name =>
+          tell(lead, startedPast(task, name), `started:${task.id}:${ferret}`, { task: task.id, start: false }),
+        )
+        .catch((error: unknown) => log.warn(`the lead of ${task.id} was not told of its start: ${String(error)}`)),
     stop: async (ferret, reason) => {
       log.warn(`stopping ferret ${ferret}: ${reason}`);
       await ferrets.stop(FerretIdSchema.parse(ferret), 'now');

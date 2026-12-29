@@ -1,6 +1,6 @@
 /**
- * SOLE OWNER of the `fy-board-view-v1` browser-storage key: which of the two ways to read the board (the Board's lanes or
- * the List) this device last chose on the board page.
+ * SOLE OWNER of the `fy-board-view-v1` browser-storage key: which of the three ways to read the board (the Board's lanes,
+ * the List or the Table) this device last chose on the board page.
  *
  * One device-wide choice, not per project and not per machine: it is a property of the reader's screen. A device that has
  * NEVER chosen holds `null`, and the page then starts the List on a phone and the Board on a wide screen (`boardViewIn`).
@@ -15,12 +15,13 @@ import { BOARD_VIEWS, type BoardViewId } from './board-view.ts';
 /** The sole browser-storage key for the board page's view. */
 export const BOARD_VIEW_KEY = 'fy-board-view-v1';
 
-/** The two ways to read the board that the head's switch offers; Tree, Dependencies and Archive are visits, never remembered. */
-export type BoardBase = 'kanban' | 'list';
+/** The three ways to read the board that the head's switch offers; Tree, Dependencies and Archive are visits, never remembered. */
+export const BOARD_BASES = ['kanban', 'list', 'table'] as const;
+export type BoardBase = (typeof BOARD_BASES)[number];
 
-/** Anything but the two known words is "never chosen": a stale or hand-edited value resets cleanly. */
+/** Anything but the three known words is "never chosen": a stale or hand-edited value resets cleanly. */
 export const parseBoardBase = (raw: string | null | undefined): BoardBase | null =>
-  raw === 'kanban' || raw === 'list' ? raw : null;
+  BOARD_BASES.find(base => base === raw) ?? null;
 
 /** The view an address names, or null: an unknown `?view=` names nothing, and never decides for the page. */
 export const askedBoardView = (value: string | null): BoardViewId | null =>

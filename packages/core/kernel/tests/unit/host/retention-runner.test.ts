@@ -58,7 +58,7 @@ const rules = (kinds: Record<string, { archiveAfter?: string; deleteAfter?: stri
 function runner(
   offers: readonly Archivable[],
   yaml: RetentionYaml | undefined,
-  options: { pacer?: Pacer; now?: () => number } = {},
+  options: { pacer?: Pacer; now?: () => number; log?: Log } = {},
 ) {
   return new RetentionRunner({
     offers: () => offers.map((archivable): RetentionOffer => ({ plugin: 'test', archivable })),
@@ -66,7 +66,7 @@ function runner(
     nowMs: options.now ?? (() => NOW),
     pacer: options.pacer ?? open,
     yieldToLoop: async () => {},
-    log: silent,
+    log: options.log ?? silent,
   });
 }
 
@@ -88,12 +88,30 @@ describe('the runner archives by the cutoff, never by now', () => {
 
   test('delete never runs by default, only by deleteAfter', async () => {
     const items = [old('gone-soon', 5000, true)];
-    const { archivable, calls } = plugin('ferret', items);
-    await runner([archivable], rules({ ferret: { archiveAfter: '72h' } })).tick();
+    const { archivable, calls } = plugin('task', items);
+    await runner([archivable], rules({ task: { archiveAfter: '72h' } })).tick();
     expect(calls.remove).toEqual([]);
-    await runner([archivable], rules({ ferret: { archiveAfter: '72h', deleteAfter: '30d' } })).tick();
+    await runner([archivable], rules({ task: { archiveAfter: '72h', deleteAfter: '30d' } })).tick();
     expect(calls.remove).toEqual(['gone-soon']);
     expect(items).toEqual([]);
+  });
+
+  test('deleteAfter does not even ask for ferrets to delete and the log says why once; a purge by hand deletes them', async () => {
+    const items = [old('due-for-long', 5000, true)];
+    const { archivable, calls } = plugin('ferret', items);
+    const said: string[] = [];
+    const log = { ...silent, warn: (message: string) => said.push(message) } as unknown as Log;
+    await runner([archivable], rules({ ferret: { archiveAfter: '72h' } }), { log }).tick();
+    expect(said).toEqual([]);
+    calls.due.length = 0;
+    const run = runner([archivable], rules({ ferret: { archiveAfter: '72h', deleteAfter: '30d' } }), { log });
+    await run.tick();
+    await run.tick();
+    expect(said).toEqual(['deleteAfter is set but deletes nothing of this kind yet; it is deleted only by hand']);
+    expect(calls.due).toEqual(['archive:100', 'archive:100']);
+    expect(calls.remove).toEqual([]);
+    await run.purge('ferret', 0);
+    expect(calls.remove).toEqual(['due-for-long']);
   });
 });
 
@@ -113,8 +131,8 @@ describe('the runner stays under the pacer and never starves', () => {
       inUse: true,
     }));
     items.push(old('free', 4000, true));
-    const { archivable, calls } = plugin('ferret', items);
-    const run = runner([archivable], rules({ ferret: { archiveAfter: '72h', deleteAfter: '30d' } }), {
+    const { archivable, calls } = plugin('task', items);
+    const run = runner([archivable], rules({ task: { archiveAfter: '72h', deleteAfter: '30d' } }), {
       now: () => clock,
     });
     await run.tick();
@@ -216,8 +234,8 @@ describe('fy purge: the dry run lists, --yes deletes archived only', () => {
 describe('cost is the due items, never the history (M6)', () => {
   test('10,000 archived and nothing due: one due call per kind and action, no act', async () => {
     const items = Array.from({ length: 10_000 }, (_, index) => old(`h-${index}`, 1 + (index % 20), true));
-    const { archivable, calls } = plugin('ferret', items);
-    await runner([archivable], rules({ ferret: { archiveAfter: '72h', deleteAfter: '30d' } })).tick();
+    const { archivable, calls } = plugin('task', items);
+    await runner([archivable], rules({ task: { archiveAfter: '72h', deleteAfter: '30d' } })).tick();
     expect(calls.due).toEqual(['archive:100', 'delete:100']);
     expect(calls.archive).toEqual([]);
     expect(calls.remove).toEqual([]);

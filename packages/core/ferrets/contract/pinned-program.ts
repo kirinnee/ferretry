@@ -5,6 +5,8 @@ import { type DownloadProgress, installPinnedArchive, type PinnedArchive } from 
 /** One pinned archive for one machine kind; `target` is `<linux|darwin>-<x64|arm64>`, what {@link pickRelease} derives from `uname -sm`. */
 export interface PinnedRelease extends PinnedArchive {
   readonly target: string;
+  /** Where the program is inside THIS archive, when that differs from machine to machine; it is installed under the program's own `member`. */
+  readonly member?: string;
 }
 
 /** What a plugin pins about one program shipped in a release archive; its own `release.ts` is the only owner of these values. */
@@ -15,7 +17,7 @@ export interface PinnedProgram {
   readonly label: string;
   readonly version: string;
   readonly releases: readonly PinnedRelease[];
-  /** The one program inside every archive. */
+  /** The one program inside every archive (a release may name its own place), and the name it is installed under. */
   readonly member: string;
 }
 
@@ -95,7 +97,7 @@ export async function installPinnedProgram(
   const done = await installPinnedArchive(kernel, {
     label: pinned.label,
     pin: release,
-    member: pinned.member,
+    member: release.member ?? pinned.member,
     destination,
     candidate: { path: candidatePath.value, ...gate },
     ...(onBytes === undefined ? {} : { onBytes }),

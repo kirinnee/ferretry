@@ -129,7 +129,7 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
         expect(status.tops.length, 'the row under the box is one line').toBeLessThanOrEqual(2);
         expect(status.height, "the row under the box is 32 px (the dock's fourth place)").toBeLessThanOrEqual(34);
         expect(status.maxRight, 'nothing is cut at the right').toBeLessThanOrEqual(status.right + 0.5);
-        expect(status.number, 'the agenda number stands in the row').toMatch(/^\d{2}\+?$/);
+        expect(status.number, 'the agenda number stands in the row').toMatch(/^(\d|9\+)$/);
         process.stdout.write(
           `STATUSROW ${cell.name}: height ${Math.round(status.height)} px, number ${status.number}\n`,
         );

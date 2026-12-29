@@ -104,7 +104,7 @@ describe('board manifest', () => {
       expect(person.has(key)).toBe(true);
     expect([...person].filter(key => key.includes('/plans'))).toEqual([]);
   });
-  test('it takes start.decide, sitrep.lines, turn.ended, ferret.started (D2 #12), ferret.done (a ferret’s signal done) and Conversation’s search.sources and reference.catalog (&), Ferrets’ ferret.changed (a ferret’s archive archives its steps) and session.archive-keeps, Asks’ agenda.context (board) and topic.activity (board), Ferrets’ launch.parts (the compaction lines), uses Conversation and Usage, and offers card.moving, board.round-roles and board.work-dispatch', () => {
+  test('it takes start.decide, sitrep.lines, turn.ended, ferret.started (D2 #12), ferret.done (a ferret’s signal done) and Conversation’s search.sources and reference.catalog (&), Ferrets’ ferret.changed (a ferret’s archive archives its steps) session.archive-keeps and ferret.work-rule (what it hears beside a message and before a commit), Asks’ agenda.context (board) and topic.activity (board), Ferrets’ launch.parts (the compaction lines), uses Conversation and Usage, and offers card.moving, board.round-roles and board.work-dispatch', () => {
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
       'start.decide',
       'sitrep.lines',
@@ -115,6 +115,7 @@ describe('board manifest', () => {
       'search.sources',
       'reference.catalog',
       'session.archive-keeps',
+      'ferret.work-rule',
       'agenda.context',
       'topic.activity',
       'launch.parts',
@@ -127,6 +128,10 @@ describe('board manifest', () => {
       'board.loop-now',
     ]);
     expect(Object.keys(manifest.uses ?? {})).toEqual(['projects', 'conversation', 'usage']);
+  });
+  test('a wish made and triaged in one step is audited as any act on a task', () => {
+    const audit = manifest.actions.routes.find(route => route.key === 'POST /v1/board/triage')?.audit;
+    expect(audit !== undefined && 'record' in audit && String(audit.record)).toBe('task.acted');
   });
   test('state files are the cards database, the boards, since when they are on by default, the sweep, the lines for stopped ferrets, the answers cursor, the review marks, the loop answers, the watch, the planning skill and the designs, all format 1', () => {
     expect(manifest.data.state.map(file => [file.path, file.format])).toEqual([

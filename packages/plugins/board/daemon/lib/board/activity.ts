@@ -24,7 +24,7 @@ import {
   waitsOnWorld,
 } from '../../../contract/index.ts';
 import { effectiveAssignee } from './authority.ts';
-import { blockedBy, taskCategory } from './graph.ts';
+import { blockedBy, restCategory } from './graph.ts';
 import { MAX_LINEAGE_DEPTH } from './lineage.ts';
 import type { ActivityDeriver, ActivityInputs, BoardClock, LoopNowReader, TaskActivityFacts } from './ports.ts';
 import { prHistory } from '../../../contract/pr-selection.ts';
@@ -140,9 +140,9 @@ export const strongSignalAt = (session: FerretLiveness): string | undefined => {
   return latest;
 };
 
-/** The stale threshold of the lane a task stands in, in milliseconds; `null` when it is never stale. */
+/** The stale threshold of a task, in milliseconds: its lane's, or that of Triage while nobody has begun it; `null` when it is never stale. */
 export const taskStaleAfterMs = (task: Task): number | null => {
-  const minutes = STALE_AFTER_MINUTES[taskCategory(task)];
+  const minutes = STALE_AFTER_MINUTES[restCategory(task)];
   return minutes === null ? null : minutes * 60_000;
 };
 
@@ -219,7 +219,7 @@ export const deriveActivities = (
     // An UNASSIGNED task still in the backlog is nobody's work yet: it falls to its owner only as a default,
     // so the owner being alive keeps nothing under a parent alive. Counted, a lead's live session hid every
     // task whose ferret had finished behind one Todo child it had not handed out (&F240, 2026-10-31).
-    const unclaimed = task.assignee === null && taskCategory(task) === 'backlog';
+    const unclaimed = task.assignee === null && restCategory(task) === 'backlog';
     let live = !unclaimed && presenceOf(roster, effectiveAssignee(task)) !== 'dead';
     for (const child of inputs.index.children(task.id)) {
       if (child.dropped !== null) continue;
@@ -258,7 +258,7 @@ const stateOf = (
   walk: (task: Task) => Walked,
 ): TaskActivity => {
   const held = inputs.rounds?.has(task.id) === true;
-  const category = taskCategory(task, held);
+  const category = restCategory(task, held);
   if (task.dropped !== null || category === 'closed') return 'idle';
   // A round run holds its task: whoever the assignee is, the task is being worked, so it is never orphaned and never stale while it runs.
   if (own.active || held) return 'active';

@@ -9,13 +9,20 @@
  */
 import type { ReactNode } from 'react';
 
-export function DockWorkPlace({ children }: { readonly children?: ReactNode }) {
+export function DockWorkPlace({
+  children,
+  answers = true,
+}: {
+  readonly children?: ReactNode;
+  /** False while the item itself stands open over the chat: its answers are there. */
+  readonly answers?: boolean;
+}) {
   return (
     <>
       <div className="fy-dock-work" data-dock-place="work">
         {children}
       </div>
-      <div data-dock-place="chat-answers" />
+      {answers ? <div data-dock-place="chat-answers" /> : null}
     </>
   );
 }

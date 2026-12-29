@@ -16,7 +16,6 @@ import {
   insideCodeBlock,
   LiveMarkdownEditor,
   type LocationDraft,
-  Markdown,
   PanelSlot,
   useSlotHasPanels,
   type ReferenceSurface,
@@ -31,6 +30,7 @@ import { Button, escapeCloses, readInputModality, Spinner, useInputModality, use
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { ArrowUp, Plus, Zap } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { type ComposerAccount, type ComposerToolsProps, transformTextIndex } from '../../contract/index.ts';
 import { LazyImageViewer } from '../image-viewer-piece.ts';
 import { useOptionalConversationClient } from '../client.ts';
@@ -38,6 +38,7 @@ import { useAnswerExtras } from './answer-extras.ts';
 import { type FormFields, useAppDraftNote } from './app-draft-note.tsx';
 import { useChatFiles } from '../files/chat-files-menu.tsx';
 import { uploadAttachment as uploadFerretAttachment } from './attachment-upload.ts';
+import { ChipReference } from './chip-reference.tsx';
 import { type ComposerApi, composerApi } from './composer-api.ts';
 import { addMenuActions, ComposerAddMenu } from './composer-add-menu.tsx';
 import { isEndPanel, isStatusPanel } from './composer-status-panels.ts';
@@ -193,6 +194,12 @@ export interface ComposerProps {
   readonly draftSlot?: string;
   /** The whole title of the item these words answer: the box wears the item's sign (item-sign.tsx). */
   readonly answering?: string;
+  /**
+   * This box is not the one on the screen (the words go to the chat now, `chat/item-box.ts`). What stands in it never goes with an answer unseen:
+   * the press brings the box back (`onWanted`) and says so, and the next press sends it.
+   */
+  readonly outOfSight?: boolean | undefined;
+  readonly onWanted?: (() => void) | undefined;
   /** Told when a send went: what the owner wrote and what the transport made of it (see {@link ComposerSent}). */
   readonly onSent?: (sent: ComposerSent) => void;
   /**
@@ -391,12 +398,7 @@ function ComposerReferenceStrip({
             data-composer-reference={reference.raw}
             key={`${reference.start}:${reference.raw}`}
           >
-            {/* A div, not a span: the shared renderer emits block content, and a
-              paragraph inside an inline element is markup the browser repairs
-              by moving it somewhere the reader did not put it. */}
-            <div className="mono min-w-0 truncate [&_p]:m-0 [&_p]:inline">
-              <Markdown text={reference.raw} {...surface} />
-            </div>
+            <ChipReference raw={reference.raw} reference={reference.reference} surface={surface} />
             {/* Two quotes of one thing carry the same reference: their first words tell which is which. Short on a phone, so two chips share a row. */}
             {words === '' ? null : (
               <span
@@ -494,6 +496,8 @@ export function Composer({
   draftStore = documentDraftStore,
   draftSlot,
   answering,
+  outOfSight = false,
+  onWanted,
   account,
   onSent,
   onSending,
@@ -842,6 +846,19 @@ export function Composer({
   useSayWaiting(scopeKey, !isDetached && (draft.trim() !== '' || extras.holds));
 
   const appNote = useAppDraftNote(draft, setDraft);
+  const sight = useRef({ away: false, wanted: onWanted });
+  sight.current = { away: outOfSight, wanted: onWanted };
+  const target = useMemo(
+    () => ({
+      ...extras.target,
+      unseen: () => {
+        if (!sight.current.away || (draftRef.current.trim() === '' && !extras.target.holdsMore())) return undefined;
+        sight.current.wanted?.();
+        return 'You wrote something for this item. It is in the box again: press once more to send both.';
+      },
+    }),
+    [extras.target],
+  );
 
   // The quote target for its own (daemon, session): two panes can belong to different daemons, so quoting never takes "whatever is visible".
   useEffect(
@@ -851,8 +868,11 @@ export function Composer({
         : registerComposerQuoteTarget({
             ...scope,
             draft: () => draftRef.current,
-            ...extras.target,
+            ...target,
             replaceDraft: appNote.around(next => {
+              // Words for a box that is out of sight are typed on there: it stands on the screen before it takes the caret.
+              const { away, wanted } = sight.current;
+              if (away && wanted !== undefined) flushSync(wanted);
               // A quote or an "Add to chat" delivery is a reader who is about to TYPE: in normal mode their next letter would be a command,
               // so every programmatic draft delivery returns to insert (the same rule dictation follows below).
               setVim(initialVimState);
@@ -876,7 +896,7 @@ export function Composer({
               }
             }),
           }),
-    [scope, setDraft, isDetached, appNote.around, extras.target],
+    [scope, setDraft, isDetached, appNote.around, target],
   );
 
   useEffect(() => {

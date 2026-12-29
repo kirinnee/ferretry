@@ -104,6 +104,11 @@ so no daemon travels with it. It is **inert until proved**: Pulls proves it for 
 account can read, the same rule as a link to GitHub. The number itself is not looked up, so drawing one asks GitHub nothing. Any other repository stays plain text.
 `octo/demo#7` alone is no reference: only the sign makes it one.
 
+**`%merge:octo/demo#7` is a merge box: the person merges on it.** Alone in a paragraph of a ferret's own message or its own agenda item, Pull requests draws
+it: title, branches, files, checks and the button, everything read from GitHub by the daemon and nothing worded by the ferret. Anywhere else (in a
+sentence, a quote, a list, a table, a tab, a fence, code, a file, a page, a comment of a stranger) it is what `%pull:octo/demo#7` is, and it never
+names a file. A surface draws merge boxes only when it says that a text is the ferret's own (`mergeCards`); a text still arriving draws none.
+
 Both skill sigils are accepted because the harnesses differ: Claude invokes a skill as `/name` and
 Codex as `$name`. Whichever you type is what the reader keeps seeing — a reference is never rewritten
 into "the canonical form" behind your back.
@@ -255,7 +260,8 @@ never rewritten.
 
 **The lines of a `%pull:` too.** A press opens the pull request's Files, unfolds the file, draws it as far as the lines, brings them to the middle and marks them for a few seconds; what comes in
 later above them does not push them away, and a person who scrolls is left alone. An unchanged line named by its old number is found under its new one. Lines, or a file, that the change does not
-hold any more are said in words at that file (or over the files), at once.
+hold any more are said in words at that file (or over the files), at once. A press on a quote takes the quoted words along, in memory only: where the lines hold none of them, a sentence
+under them says so. In a person's own message, whose words are shown as they were typed, a `%pull:` and an `%attachment:` are the only references drawn as links.
 
 The `^attention` reference kind keeps its name in the grammar and in the proof table below; it points at the
 agenda (renamed in a later release).

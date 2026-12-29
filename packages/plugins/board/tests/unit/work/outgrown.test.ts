@@ -46,16 +46,16 @@ const refusal = async (asked: Promise<unknown>): Promise<BoardError> => {
 };
 
 describe('a tiny task at work that is triaged larger', () => {
-  it('should stand at triage again on its way to a plan, still held by its ferret, with what happened in its story', async () => {
+  it('should stand at its spec, on its way to a plan, still held by its ferret, with what happened in its story', async () => {
     const { work, task } = await atWork();
 
     const answer = await work.triage(F1, { triage: LARGER }, LEAD);
 
     expect(answer).toMatchObject({ grew: true, route: 'spec' });
-    expect(task().work).toMatchObject({ stage: 'triage', triage: { size: 'medium', risk: { level: 'medium' } } });
+    expect(task().work).toMatchObject({ stage: 'spec', triage: { size: 'medium', risk: { level: 'medium' } } });
     expect(task().work.triage?.quick).toBeUndefined();
     expect(task().assignee).toBe('lead');
-    expect(task().history.slice(-2)).toMatchObject([
+    expect(task().history.slice(-3)).toMatchObject([
       {
         type: 'staged',
         from: 'work',
@@ -63,6 +63,7 @@ describe('a tiny task at work that is triaged larger', () => {
         reason: 'it turned out larger than tiny: it gets a plan now, and what was changed stays',
       },
       { type: 'triaged', size: 'medium', route: 'spec' },
+      { type: 'staged', from: 'triage', to: 'spec' },
     ]);
   });
 
@@ -74,7 +75,7 @@ describe('a tiny task at work that is triaged larger', () => {
     await refusal(work.move(F1, { stage: 'done', reason: 'it is built' }, LEAD));
     await board.signalDone('lead', 'it is built');
 
-    expect(task().work.stage).toBe('triage');
+    expect(task().work.stage).toBe('spec');
   });
 
   it('should never be a way to something smaller, or to the same: the task stays at work', async () => {
@@ -88,7 +89,7 @@ describe('a tiny task at work that is triaged larger', () => {
 
     await work.triage(F1, { triage: LARGER }, LEAD);
     expect((await refusal(work.triage(F1, { triage: TINY }, LEAD))).message).toContain('bigger, never smaller');
-    expect(task().work).toMatchObject({ stage: 'triage', triage: { size: 'medium' } });
+    expect(task().work).toMatchObject({ stage: 'spec', triage: { size: 'medium' } });
   });
 
   it('should be open to whoever may triage it and to nobody else', async () => {
@@ -98,7 +99,7 @@ describe('a tiny task at work that is triaged larger', () => {
     expect(helped.task().work.stage).toBe('work');
 
     await helped.work.triage(F1, { triage: LARGER }, OWNER);
-    expect(helped.task().work.stage).toBe('triage');
+    expect(helped.task().work.stage).toBe('spec');
   });
 
   it('should go back also when helpers have parts of it, which stay as they are', async () => {
@@ -111,7 +112,7 @@ describe('a tiny task at work that is triaged larger', () => {
 
     await work.triage(F1, { triage: LARGER }, LEAD);
 
-    expect(task().work.stage).toBe('triage');
+    expect(task().work.stage).toBe('spec');
     expect(store.cards.get('F2' as TaskId)?.work.stage).toBe('work');
   });
 
@@ -166,7 +167,7 @@ describe('a tiny task at work that is triaged larger', () => {
     expect(task().work.stage).toBe('work');
 
     await work.triage(F1, { triage: triage({ size: 'small' }) }, LEAD);
-    expect(task().work.stage).toBe('triage');
+    expect(task().work.stage).toBe('spec');
   });
 
   it('should drop a done that was kept for the tiny task: it is no word for the larger one', async () => {

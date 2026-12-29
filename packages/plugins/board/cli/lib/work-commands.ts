@@ -18,6 +18,7 @@ import {
   WORK_REASON_MAX,
   type WorkMoveResponse,
   type WorkStageRequestInput,
+  type WorkTriageNewRequestInput,
   type WorkTriageRequestInput,
   WorkStageRequestSchema,
   WorkTriageRequestSchema,
@@ -35,6 +36,7 @@ import { watchNext } from './watch-next.ts';
 /** What the Work controller needs from the daemon: the two writes. */
 interface WorkGateway {
   triage(id: string, request: WorkTriageRequestInput): Promise<WorkMoveResponse>;
+  triageNew(request: WorkTriageNewRequestInput): Promise<WorkMoveResponse>;
   stage(id: string, request: WorkStageRequestInput): Promise<WorkMoveResponse>;
   answer(id: string, request: WorkAnswerRequestInput): Promise<WorkMoveResponse>;
   unknown(id: string, request: WorkUnknownRequestInput): Promise<WorkMoveResponse>;
@@ -47,6 +49,11 @@ export class ClientWorkGateway implements WorkGateway {
     return readWorkMove(
       await this.client.call<unknown>('POST /v1/board/tasks/:taskId/triage', { params: { taskId: id }, body: request }),
     );
+  }
+
+  /** The task is made from the owner's own words and triaged in one step. */
+  async triageNew(request: WorkTriageNewRequestInput) {
+    return readWorkMove(await this.client.call<unknown>('POST /v1/board/triage', { body: request }));
   }
 
   async answer(id: string, request: WorkAnswerRequestInput) {
@@ -72,6 +79,8 @@ export class ClientWorkGateway implements WorkGateway {
 }
 
 export interface TriageFlags {
+  /** With no id: the words of the wish the new task is made from. */
+  readonly ask?: string | undefined;
   readonly json?: boolean | undefined;
   readonly file?: string | undefined;
   readonly kind?: string | undefined;
@@ -254,7 +263,12 @@ const planFirst = ({ card, route, made, grew }: WorkMoveResponse, binary: string
     made.length === 0;
   // The plan is written NOW, in this very turn, with the whole commands: a ferret told only "the plan comes first" ended its turn with nothing written.
   const file = `/tmp/plan-${card.id}.md`;
-  const now = `Write the plan now, in this same turn: \`${binary} task stage ${card.id} spec --reason "the plan comes before the code"\`, then \`${binary} task spec --template ${kind} > ${file}\`, fill that file in, then \`${binary} task spec ${card.id} --file ${file}\`. If it needs the owner's yes, the Board asks for it by itself. The answer to the last command says which: approved means go on with it now.`;
+  // A triage moves it to its spec by itself; only a task something else kept in Triage (a design to be agreed first) is moved by hand.
+  const move =
+    card.work.stage === 'spec'
+      ? ''
+      : `\`${binary} task stage ${card.id} spec --reason "the plan comes before the code"\`, then `;
+  const now = `Write the plan now, in this same turn: ${move}\`${binary} task spec --template ${kind} > ${file}\`, fill that file in, then \`${binary} task spec ${card.id} --file ${file}\`. If it needs the owner's yes, the Board asks for it by itself. The answer to the last command says which: approved means go on with it now.`;
   const first =
     grew === true
       ? 'It is not tiny any more, so it gets a plan. What you changed stays: leave it where it is, change no file more, and say in the plan what is there already.'
@@ -300,8 +314,11 @@ export interface WorkDeps {
 export class WorkController {
   constructor(private readonly deps: WorkDeps) {}
 
-  async triage(idText: string, flags: TriageFlags): Promise<void> {
-    const ref = requireTaskRef(idText);
+  /** With no id (`--new`) the task is made too, in the same step. */
+  async triage(idText: string | undefined, flags: TriageFlags): Promise<void> {
+    const ref = idText === undefined ? undefined : requireTaskRef(idText);
+    if (ref !== undefined && flags.ask !== undefined)
+      refuse('--ask names the words of a NEW task: use it with --new and no id');
     // An empty --title is none: a triage is never refused for want of a name.
     const title = (flags.title ?? '').trim();
     const long = taskTitleIssue(title);
@@ -312,7 +329,10 @@ export class WorkController {
         : triageRequestFromText(await this.deps.files.readText(flags.file), flags.file);
     const request = title === '' ? record : { ...record, title };
     const response = await explainingRefusals(async () => {
-      return await this.deps.gateway.triage(ref.id, request);
+      if (ref !== undefined) return await this.deps.gateway.triage(ref.id, request);
+      const { lessRisk, loop: _loop, ...first } = request;
+      if (lessRisk !== undefined) refuse('--less-risk is for a task that came out of a Discovery, never for a new one');
+      return await this.deps.gateway.triageNew({ ...first, ...(flags.ask === undefined ? {} : { ask: flags.ask }) });
     });
     if (flags.json === true) return this.deps.output.success(asJson(workWire(response)));
     const made = response.made.length === 0 ? '' : `; made ${response.made.map(formatTaskRef).join(', ')}`;

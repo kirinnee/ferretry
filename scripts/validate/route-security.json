@@ -503,6 +503,22 @@
     },
     {
       "table": "route",
+      "key": "DELETE /v1/kiro/sign-in",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "DELETE /v1/layouts/:layoutId",
       "minimum": "operator",
       "caller": "person",
@@ -1441,6 +1457,14 @@
     {
       "table": "route",
       "key": "GET /v1/agendas/:id/previous",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/agendas/:id/talk",
       "minimum": "operator",
       "caller": "any",
       "noStore": true,
@@ -3558,6 +3582,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/git-accounts/gh-program",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/git-accounts/merge-consent/:project",
       "minimum": "operator",
       "caller": "person",
@@ -3674,6 +3714,38 @@
       "caller": "any",
       "noStore": true,
       "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/kiro/sign-in",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/kiro/sign-in/look",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
     },
     {
       "table": "route",
@@ -4617,6 +4689,22 @@
     {
       "table": "route",
       "key": "GET /v1/pulls/:project/:repo/:number/files",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "filesystem",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "filesystem",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/pulls/:project/:repo/:number/merge-box",
       "minimum": "operator",
       "caller": "person",
       "capability": {
@@ -7356,6 +7444,23 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/agendas/:id/show-button",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/agent/config",
       "minimum": "none",
       "caller": "any",
@@ -7793,6 +7898,22 @@
     {
       "table": "route",
       "key": "POST /v1/board/topics/:ask/move",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/board/triage",
       "minimum": "operator",
       "caller": "any",
       "capability": {
@@ -9309,6 +9430,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/ferrets/hook-ask",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/ferrets/hook-event",
       "minimum": "operator",
       "caller": "any",
@@ -9461,6 +9598,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/git-accounts/gh-program",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/git-accounts/gh/run",
       "minimum": "operator",
       "caller": "any",
@@ -9532,6 +9685,22 @@
       "privilegedOnly": true,
       "noStore": true,
       "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/kiro/sign-in",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
     },
     {
       "table": "route",
@@ -12224,6 +12393,14 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/step-up/minute",
+      "minimum": "operator",
+      "caller": "person",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "POST /v1/step-up/options",
       "minimum": "operator",
       "caller": "person",
@@ -13289,6 +13466,22 @@
       "guard": "none",
       "demand": {
         "capability": "secrets",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
+      "key": "PUT /v1/kiro/sign-in/use",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
         "axis": "configure"
       }
     },

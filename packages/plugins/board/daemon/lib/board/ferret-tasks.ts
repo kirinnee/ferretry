@@ -195,7 +195,7 @@ export interface OpenedTask {
   /** The board's name as the owner reads it. */
   readonly project?: string;
   readonly notes: readonly string[];
-  /** Said to the new ferret: its task is the owner's own ask and stays in New until it is triaged (the sentence names the command). */
+  /** Said to the new ferret: its task is the owner's own ask and stays in Triage until it is triaged (the sentence names the command). */
   readonly triage?: string;
 }
 
@@ -586,7 +586,7 @@ export class FerretTasks {
   }
 
   /**
-   * Why a `fy new` by `lead` must wait: the task the lead is anchored on is itself still in New under the owner's own ask that nobody
+   * Why a `fy new` by `lead` must wait: the task the lead is anchored on is itself still in Triage under the owner's own ask that nobody
    * triaged. The sentence names the triage command and the way for other work. `undefined` when it may go on (no anchor, an anchor at
    * work or past it, a triaged ask, an agent's task).
    */
@@ -599,7 +599,7 @@ export class FerretTasks {
       : `${held.sentence} Work that is not part of it goes under another task of yours: \`${this.ports.bin} new --task <other task>\`, or \`${this.ports.bin} task focus <other task>\` first and then \`${this.ports.bin} new\`.`;
   }
 
-  /** What a start says of a task that stays in New (the one answer {@link BoardService.heldInNew} gives), else `undefined`. */
+  /** What a start says of a task that stays in Triage (the one answer {@link BoardService.heldInNew} gives), else `undefined`. */
   private async heldSaid(card: Task): Promise<string | undefined> {
     return (await this.ports.board.heldInNew(card.id).catch(() => undefined))?.sentence;
   }
@@ -629,7 +629,7 @@ export class FerretTasks {
   }
 
   /**
-   * A done on a task that is still in New moves nothing: say so to the ferret that signalled it or, for a
+   * A done on a task that is still in Triage moves nothing: say so to the ferret that signalled it or, for a
    * helper's task, to its owner, so it is never silent. Never rejects.
    */
   private async stillNew(ferret: string, task: Task, wakes: boolean): Promise<void> {
@@ -639,14 +639,14 @@ export class FerretTasks {
       const to = task.owner === ferret ? ferret : task.owner;
       await this.ports.tell(
         to,
-        `${formatTaskRef(task)} is still in New, so ${ferret}'s done moves nothing${held.kind === 'spec' ? '' : ' yet'}. ${held.sentence}${this.doneAgain(held.kind, task, to === ferret)}`,
+        `${formatTaskRef(task)} ${task.work.stage === 'spec' ? 'has no plan yet' : 'is still in Triage'}, so ${ferret}'s done moves nothing${held.kind === 'spec' ? '' : ' yet'}. ${held.sentence}${this.doneAgain(held.kind, task, to === ferret)}`,
         `still-new-${task.id}-${held.kind}`,
         // The ferret that said done has ended its launch by that very done: this notice is what wakes it to triage the task, so it
         // starts an ended ferret again (never one the owner or the Warden stopped: then it is a note on the task).
         { task: task.id, start: wakes },
       );
     } catch (error) {
-      this.ports.diagnostics.warn(`could not say that ${formatTaskRef(task)} is still in New: ${said(error)}`);
+      this.ports.diagnostics.warn(`could not say that ${formatTaskRef(task)} is still in Triage: ${said(error)}`);
     }
   }
 

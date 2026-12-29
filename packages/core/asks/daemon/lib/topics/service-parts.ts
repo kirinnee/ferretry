@@ -89,6 +89,8 @@ export interface StoredAgenda {
 
 /** What a creation carries beyond its words: a raise key, a topic to wake, and a ferret's near check (its sentence when a near one is open, and the reason it is a different one). */
 export interface CreateOptions {
+  /** It is the yes to a thing: it stands on the open item of this ferret that shows it (`hung/statements.ts`). */
+  readonly offer?: { readonly ferret: string; readonly kind: string; readonly thing: string } | undefined;
   readonly wake?: number | undefined;
   readonly raiseKey?: string | undefined;
   readonly near?: {

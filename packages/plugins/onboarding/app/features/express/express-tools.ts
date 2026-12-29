@@ -88,6 +88,10 @@ export function installLine(plan: ToolsPlan | undefined): string | undefined {
     : system;
 }
 
+/** The press is the Nix step: Nix has to be installed here (it fits, it is not there, it is not half there). */
+export const nixStepNeeded = (plan: ToolsPlan | undefined, view: ToolsView | undefined): boolean =>
+  plan !== undefined && plan.via === 'nix' && !plan.nixThere && plan.halfNix === undefined && view?.nix !== undefined;
+
 /** The sentence under the password page's title. */
 export const passwordWords = (computer: string, plan: ToolsPlan): string =>
   plan.via === 'nix' && !plan.nixThere

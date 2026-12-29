@@ -634,6 +634,12 @@ const boardAnswer = (request: TransportRequest): unknown => {
 const COUNTS_THREE = new URLSearchParams(globalThis.location?.search ?? '').get('counts') === 'three';
 /** `?asks=<n>`: only that many open items, all needing the owner (the number under the box says n, one item opens at once). */
 const ASKS_ONLY = Number(new URLSearchParams(globalThis.location?.search ?? '').get('asks') ?? '');
+/** `?asksOf=<ferret>`: the list of ONE ferret holds only its own items, as a real machine answers. Absent: every ferret's list is the whole one. */
+const ASKS_OF = new URLSearchParams(globalThis.location?.search ?? '').get('asksOf');
+const asksOfAnother = (request: TransportRequest): boolean => {
+  const place = String(request.query?.in ?? '');
+  return ASKS_OF !== null && place.startsWith('ferret:') && place !== `ferret:${ASKS_OF}`;
+};
 const ASK_ROWS = Array.from({ length: ASKS_ONLY > 0 ? ASKS_ONLY : COUNTS_THREE ? 45 : 30 }, (_, index) => ({
   id: `A${index + 1}`,
   ref: `^A${index + 1}`,
@@ -2378,7 +2384,7 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
   'GET /v1/agenda/asks': (request: TransportRequest) => ({
     v: 1,
     entity: 'ask',
-    rows: request.query?.cursor === undefined && !tonightAnswered ? ASK_ROWS : [],
+    rows: request.query?.cursor === undefined && !tonightAnswered && !asksOfAnother(request) ? ASK_ROWS : [],
     next: null,
     version: 1,
     indexedAt: ago(1),

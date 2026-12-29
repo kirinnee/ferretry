@@ -15,6 +15,7 @@ import { useFileLinks } from './use-file-links.ts';
 import { useDurianReading, useWarmedDurianReader } from './use-durian-reading.ts';
 import { useWideTables } from './use-wide-tables.ts';
 import { fileUrlPolicy, hypermediaUrlPolicy } from './url-policy.ts';
+import { withMergeCards } from './with-merge-cards.ts';
 import { REFERENCE_INLINE } from './with-references.ts';
 import { VoicePieces } from './voice-pieces.tsx';
 
@@ -103,6 +104,8 @@ export interface HypermediaProseProps {
   readonly fileKey?: string;
   /** The text is of strangers (see `ProseProps`): what stands for it until it is read, and when it cannot be. */
   readonly strangers?: ProseProps['strangers'];
+  /** A ferret's own words: `%merge:owner/repo#7` alone in a paragraph is a card (`with-merge-cards.ts`). Not while the text is still arriving. */
+  readonly mergeCards?: boolean;
 }
 
 const HypermediaDocument = memo(function HypermediaDocument({
@@ -113,6 +116,7 @@ const HypermediaDocument = memo(function HypermediaDocument({
   plugins,
   fileKey,
   strangers,
+  mergeCards = false,
 }: HypermediaProseProps) {
   const { mode, shape, header } = useSyncExternalStore(subscribeToLook, readLook, serverLook);
   // The message is read in the Durian worker, never on this thread (`durian-reader.ts`): its plain text is drawn until the
@@ -122,7 +126,13 @@ const HypermediaDocument = memo(function HypermediaDocument({
   // own in place (`useId` is unique per mounted message and stable across its re-renders; keep only what an id may hold).
   const idPrefix = `dh-${useId().replace(/[^\w-]/gu, '')}-`;
   const { inlines, rich: read } = useGlossaryDocument(reading, idPrefix, terms, INLINES);
-  const { rich, box, line } = usePluginProse(read, plugins, arriving);
+  // Before any plugin changes a word: no plugin's text makes a card. A token still being written would name another pull request.
+  const cards = mergeCards && !arriving && strangers === undefined && fileKey === undefined;
+  const carded = useMemo(
+    () => (cards && read !== null ? { ...read, doc: withMergeCards(read.doc) } : read),
+    [cards, read],
+  );
+  const { rich, box, line } = usePluginProse(carded, plugins, arriving);
   const message = useRef<HTMLDivElement | null>(null);
   useWideTables(message, rich?.doc);
   // One box, two that need it: the plugins' "seen on screen", and the tables.

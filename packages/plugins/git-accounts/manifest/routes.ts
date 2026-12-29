@@ -279,6 +279,26 @@ export const GIT_ACCOUNT_ROUTES = [
       none: 'row names and their words (Off, Ask me, On), an etag and sentences about what waits; never a token or a key',
     },
   }),
+  route('GET /v1/git-accounts/gh-program', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.actsRead,
+    noStore: true,
+    audit: { skip: 'a read of whether one program is on this computer' },
+    guard: { none: 'whether gh is on this computer, or how far its download is, or one sentence why it did not work' },
+  }),
+  // Ferretry fetches it by itself already; the press only ends the pause after a failure.
+  route('POST /v1/git-accounts/gh-program', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.actsRead,
+    noStore: true,
+    audit: {
+      skip: 'the one pinned release of gh is fetched now, not after the pause; nothing is chosen and nothing is granted',
+    },
+    guard: { none: 'the same facts as the read' },
+    naturallyIdempotent: 'one download at a time: a press while one runs, or with gh in its place, starts nothing',
+  }),
   route('GET /v1/git-accounts/gh-leaves', {
     minimum: 'operator',
     caller: 'person',

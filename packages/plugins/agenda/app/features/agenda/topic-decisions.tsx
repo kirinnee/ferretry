@@ -25,7 +25,7 @@ import { readAsk } from '../../lib/ask-find.ts';
 import { askAge } from '../../lib/ask-time.ts';
 import { isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { AGENDA_DECISION_ACTION_SLOT, type AgendaDecisionSlotProps } from '../../../contract/slots.ts';
-import { itemPageOf, partShown } from '../../lib/item-page.ts';
+import { itemPageOf } from '../../lib/item-page.ts';
 import { PLAN_YES, planAskOf } from '../../lib/plan-ask.ts';
 import { asksForWords } from '../../lib/change-words.ts';
 import { answerChoices, isOldAsk, rankedWaiting } from '../../lib/topic-model.ts';
@@ -278,12 +278,9 @@ function Decision({
           Answering this frees {frees} {frees === 1 ? 'task' : 'tasks'}.
         </p>
       )}
-      {read === null || !partShown(page, 'where') ? null : (
-        <WorkProse docKey={`agenda:${summary.id}:where`} text={read.agenda.whereWeAre} />
+      {read === null ? null : (
+        <WorkProse docKey={`agenda:${summary.id}:now`} text={page === undefined ? read.agenda.whereWeAre : page.now} />
       )}
-      {openIt === undefined && page !== undefined && partShown(page, 'need') && page.need !== undefined ? (
-        <WorkProse docKey={`agenda:${summary.id}:need`} text={page.need} />
-      ) : null}
       {openIt === undefined && held === false && action?.type === 'choice' ? (
         <p className="fy-topic__why" data-why="">
           Recommended: {action.options.find(option => option.id === action.recommended)?.label}. {action.why}

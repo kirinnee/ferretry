@@ -12,6 +12,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { itemFile } from '../../../packages/core/asks/contract/testing/item-file.ts';
 
 const NEW = resolve(import.meta.dir, '../../..');
 const OLD = resolve(process.argv[2] ?? '');
@@ -189,7 +190,7 @@ const TOPIC_BODY = {
   },
 };
 
-const common = {
+const common = itemFile({
   topic: 'A1',
   about: 'The shed frame needs three small jobs before the roof goes on.',
   where: 'The base is level and the frame boards are cut.',
@@ -199,7 +200,7 @@ const common = {
     { id: 'plan-ref', 'from-topic': 'plan' },
   ],
   after: 'Then the roof boards are ordered.',
-};
+});
 
 const ITEMS: Record<string, Record<string, unknown>> = {
   todo: {
@@ -244,18 +245,18 @@ const ITEMS: Record<string, Record<string, unknown>> = {
     ],
   },
   'got-it': { ...common, title: 'Delivery on Friday', type: 'got-it' },
-  // parts left out
-  'todo-left-out': {
+  // nothing said but what to do
+  'todo-left-out': itemFile({
     topic: 'A1',
     title: 'One job, nothing else said',
     type: 'todo',
-    about: 'not-needed',
-    where: 'not-needed',
+    about: 'The laptop waits for its update.',
+    where: 'The update is loaded.',
     need: 'Restart the laptop.',
     tabs: 'not-needed',
     steps: [{ id: 'restart', text: 'Restart the laptop' }],
     after: 'Then the update is finished.',
-  },
+  }),
 };
 
 const names = ONE ? ['todo'] : Object.keys(ITEMS);

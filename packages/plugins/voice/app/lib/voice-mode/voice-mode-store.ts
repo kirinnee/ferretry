@@ -12,6 +12,7 @@
  * so a machine that cannot be reached, or a stream that is lost, ends in a notice with Retry (or a reconnect), never in this
  * phone's own speech.
  */
+import { holdDeviceBusy } from '@ferretry/app';
 import { useSyncExternalStore } from 'react';
 import type { LiveSink } from './live-lines.ts';
 import {
@@ -48,6 +49,8 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
   const listeners = new Set<() => void>();
   /** Bumped by each claim and each started call: an older claim is no longer the latest. */
   let latest = 0;
+  /** Held while any ferret is in a call, so that nothing opens by itself over it. Every start and every end comes through `set`. */
+  let freeDevice: (() => void) | undefined;
   const stillLatest = (mine: number) => () => mine === latest;
   const set = (ferretId: string, next: VoiceModeState): void => {
     if (next.active && states.get(ferretId)?.active !== true) latest += 1;
@@ -55,6 +58,11 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
     if (next === OFF) copy.delete(ferretId);
     else copy.set(ferretId, next);
     states = copy;
+    if ([...copy.values()].some(state => state.active)) freeDevice ??= holdDeviceBusy('call');
+    else {
+      freeDevice?.();
+      freeDevice = undefined;
+    }
     for (const listener of [...listeners]) listener();
   };
   return {

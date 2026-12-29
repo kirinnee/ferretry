@@ -1,5 +1,5 @@
 /**
- * ONE TASK, DRAWN: a short top that is always there (title, stage, who, then the premise, the context and the ask as small cards, each only
+ * ONE TASK, DRAWN: a short top that is always there (title, stage, who, then the ask, the premise and the context as small cards, each only
  * when there is one, and a question that waits for the reader), and under it one tab for each thing the task has (`lib/task-tabs.ts` says which
  * and which is open first). Spec, plans, discovery and result are documents, drawn whole (`work-document.tsx`).
  *
@@ -8,16 +8,24 @@
 import { PanelSlot, usePluginOffered, useViewPlace } from '@ferretry/app';
 import { ItemNumber, PageTabs, pagePanelId, pageTabId, SegmentCard, TextLink } from '@ferretry/app/ui';
 import { Link, MessageSquare } from 'lucide-react';
-import { type ReactNode, useId, useMemo, useState } from 'react';
-import { discoveriesOf, formatTaskRef, type TaskView, writtenProgressParts } from '../../../contract/index.ts';
+import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
+import {
+  discoveriesOf,
+  formatTaskRef,
+  kindWord,
+  type TaskView,
+  writtenProgressParts,
+} from '../../../contract/index.ts';
 import { taskNumberFacts } from '../../lib/number-facts.ts';
 import { livePrs } from '../../../contract/pr-selection.ts';
 import { designIn, useDesign } from '../../hooks/use-design.ts';
-import { useDesignAsked } from '../../hooks/use-doc-place.ts';
+import { useTabAsked } from '../../hooks/use-doc-place.ts';
 import { useTaskAsks } from '../../hooks/use-task-asks.ts';
 import { useTaskFamily } from '../../hooks/use-task-family.ts';
 import { activityText, hasLinks, laneCategoryOf, laneNameOf, written } from '../../lib/board-detail.ts';
+import { taskAsker } from '../../lib/board-human.ts';
 import { runningOn } from '../../lib/board-model.ts';
+import { WORK_KIND_HINT } from '../../lib/board-work-lanes.ts';
 import { taskFerretNamer } from '../../lib/board-present.ts';
 import type { DaemonId } from '../../lib/machine.ts';
 import { agendaAskPath, ferretPath, taskPagePath } from '../../lib/paths.ts';
@@ -96,7 +104,10 @@ function TaskHead({
             facts={taskNumberFacts(task)}
             kind="task"
             text={formatTaskRef({ id: task.id })}
-          />
+          />{' '}
+          <span className="fy-board-detail__kind" data-kind={task.work.kind} title={WORK_KIND_HINT[task.work.kind]}>
+            {kindWord(task.work.kind)}
+          </span>
         </h2>
         <div className="fy-board-detail__tools">
           <button
@@ -165,6 +176,8 @@ export function TaskPage({
   projectName,
   onNavigate,
   tab: beside = false,
+  openOn,
+  onOpenedOn,
 }: BoardDetailProps & { readonly task: TaskView }): ReactNode {
   const names = useMemo(() => taskFerretNamer(task, liveNames), [task, liveNames]);
   const { daemonId } = machine.connection;
@@ -185,9 +198,20 @@ export function TaskPage({
 
   const design = useDesign(store, machine.connection, task);
   const read = designIn(design);
-  const { asked, leave } = useDesignAsked(!beside);
+  const { asked, leave } = useTabAsked(!beside);
+  // Beside a chat a press can ask for one tab of it (`openOn`): each press is taken once and then let go, so the reader's own pick after it stands.
+  const [picked, setPicked] = useState<string | undefined>(openOn?.tab);
+  const [taken, setTaken] = useState(openOn);
+  if (taken !== openOn) {
+    setTaken(openOn);
+    if (openOn !== undefined) setPicked(openOn.tab);
+  }
+  useEffect(() => {
+    if (openOn !== undefined) onOpenedOn?.();
+  }, [openOn, onOpenedOn]);
   // One that cannot be read has its tab too: it says so there, and never looks like a task without a design.
-  const designed = design.kind === 'here' || design.kind === 'failed' || (asked && design.kind === 'reading');
+  const designed =
+    design.kind === 'here' || design.kind === 'failed' || ((asked ?? picked) === 'design' && design.kind === 'reading');
 
   const triage = useMemo(() => triageView(task.work), [task.work]);
   const texts = useMemo(
@@ -199,6 +223,7 @@ export function TaskPage({
     [task, children],
   );
   const from = discoveriesOf(task.work);
+  const mine = taskAsker(task) === 'person';
   const next = task.work.next ?? NO_ORDER;
   const nextTasks = (
     <NextTasks ids={next} machine={machine.connection} now={now} onNavigate={onNavigate} store={store} />
@@ -235,12 +260,13 @@ export function TaskPage({
       task.work.kind === 'find-out',
     );
   // The first tab is chosen once: a task that moves on while it is read never changes the page under the reader.
-  const [picked, setPicked] = useState<TaskTabKey>(first);
-  const wanted = asked || (picked === 'discovery' && designed) ? 'design' : picked;
-  const current = keys.includes(wanted) ? wanted : first();
+  const [begun] = useState(first);
+  const chosen = picked ?? begun;
+  const wanted = asked ?? (chosen === 'discovery' && designed ? 'design' : chosen);
+  const current = keys.find(key => key === wanted) ?? first();
   const pick = (key: TaskTabKey): void => {
     setPicked(key);
-    if (key !== 'design') leave();
+    if (key !== asked) leave();
   };
   const base = useId();
 
@@ -384,6 +410,24 @@ export function TaskPage({
             </SegmentCard>
           </div>
         )}
+        <div data-section="ask">
+          <SegmentCard
+            label={mine ? 'From your ask' : 'Ask'}
+            note={
+              <AskOrigin
+                mine={mine}
+                names={names}
+                now={now}
+                onOpenSession={sessionId => onNavigate(ferretPath(daemonId, sessionId))}
+                task={task}
+              />
+            }
+            short
+            segment="wanted"
+          >
+            <AskSection names={names} renderProse={draw} task={task} />
+          </SegmentCard>
+        </div>
         {written(task.premise) ? (
           <div data-section="premise">
             <SegmentCard label="Premise" short segment="based">
@@ -398,23 +442,6 @@ export function TaskPage({
             </SegmentCard>
           </div>
         ) : null}
-        <div data-section="ask">
-          <SegmentCard
-            label="Ask"
-            note={
-              <AskOrigin
-                names={names}
-                now={now}
-                onOpenSession={sessionId => onNavigate(ferretPath(daemonId, sessionId))}
-                task={task}
-              />
-            }
-            short
-            segment="wanted"
-          >
-            <AskSection names={names} renderProse={draw} task={task} />
-          </SegmentCard>
-        </div>
       </div>
       <PageTabs
         base={base}

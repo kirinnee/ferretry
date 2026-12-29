@@ -450,6 +450,8 @@ describe('listing, removing and the port', () => {
       'knownHostsFile',
       'list',
       'mergePull',
+      'mergeReviewed',
+      'mergedByPerson',
       'picture',
       'recordKeys',
       'run',
@@ -883,6 +885,7 @@ describe('gh runs as an account, narrowed (review HIGH 1)', () => {
     expect(env.GH_PROMPT_DISABLED).toBe('1');
     expect([env.GH_PAGER, env.PAGER]).toEqual(['cat', 'cat']);
     expect(env.GH_NO_UPDATE_NOTIFIER).toBe('1');
+    expect(env.GH_TELEMETRY).toBe('false');
     expect(env.GH_HOST).toBe('github.com');
     const refuser = env.EDITOR as string;
     for (const name of ['GH_EDITOR', 'GIT_EDITOR', 'EDITOR', 'VISUAL', 'BROWSER', 'GH_BROWSER'])

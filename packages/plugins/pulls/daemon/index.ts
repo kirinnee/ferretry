@@ -108,6 +108,8 @@ export default implementDaemon(manifest, {
       run: async () => await webhooks.drain(),
     });
 
+    const checks = checksPort({ github, projects: needs.projects });
+
     return {
       // G3 U5: Tidy asks which PR each worktree branch had. P10: the push helper, the `gh` shim and the in-app actions
       // call `poke` the moment they act, so a look at that repository is brought forward.
@@ -115,7 +117,7 @@ export default implementDaemon(manifest, {
         pulls: {
           ...branchPullsPort({ github, projects: needs.projects, nowMs: () => kernel.clock.nowMs() }),
           // E8: the round judge's required checks and per-check results, read by commit.
-          ...checksPort({ github, projects: needs.projects }),
+          ...checks,
           // PJ-7: the timing of every check on a head, for Warden's CI-wait watch.
           ...ciRunsPort({ github, projects: needs.projects, nowMs: () => kernel.clock.nowMs() }),
           poke: async request => await watch.service.poke(request),
@@ -134,6 +136,7 @@ export default implementDaemon(manifest, {
             redaction: kernel.redaction,
             projects: needs.projects,
             accounts: needs.gitAccounts,
+            checksOn: checks.checksOn,
             ferret: {
               ferrets: () => uses.ferrets.current(),
               projects: needs.projects,

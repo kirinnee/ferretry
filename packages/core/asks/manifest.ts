@@ -111,6 +111,7 @@ export default definePlugin({
       route('GET /v1/agendas', read),
       route('GET /v1/agendas/:id', read),
       route('GET /v1/agendas/:id/previous', read),
+      route('GET /v1/agendas/:id/talk', read),
       route('PUT /v1/agendas/:id', {
         ...read,
         capability: ANSWER_RIGHT,
@@ -136,6 +137,12 @@ export default definePlugin({
       route('GET /v1/questions', read),
       route('POST /v1/agendas/:id/promote', {
         ...read,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
+      }),
+      // The button of an act that rests while its ferret reads what the person wrote on the item (`contract/v2/hung.ts`).
+      route('POST /v1/agendas/:id/show-button', {
+        ...read,
+        capability: ANSWER_RIGHT,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
       }),
       route('POST /v1/requests/:id/end', {

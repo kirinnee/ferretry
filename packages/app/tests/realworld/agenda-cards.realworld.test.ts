@@ -35,7 +35,9 @@ describe('a yes that can last, one of three items', () => {
   ] as const)
     it(`shows all four answers at ${width} px without a scroll, No beside Allow once`, () =>
       scene.open({ width, height, scheme: 'dark' }, async (page, run) => {
-        await run.goto('/d/ws/agenda/zoe/A1?asks=3&cards=gh-while');
+        // From the Inbox, where the item has the whole screen; over its ferret's chat it stands under the chat's head, and a row counts the answers below.
+        await run.goto('/d/ws/agenda?asks=3&cards=gh-while');
+        await page.locator('[data-ask="A1"] .fy-ask-row__open').first().click({ timeout: 60_000 });
         await page.waitForSelector('[data-answer]', { timeout: 60_000 });
         await page.waitForSelector('[data-ask-steps]', { timeout: 20_000 });
         await settled(page, { within: 30_000 });
@@ -101,7 +103,13 @@ describe('the cards of an agenda item', () => {
                   ?.getAttribute('data-ask-part'),
               };
             });
-            expect(facts.edges.length, 'there are cards').toBeGreaterThan(0);
+            // An item that asks nothing is its words alone, on the sheet: no card at all.
+            if (kind === 'said' || kind === 'item-got-it')
+              expect(
+                await page.locator('[data-ask-part="now"], [data-ask-part="about"], [data-ask-part="where"]').count(),
+                'its words',
+              ).toBeGreaterThan(0);
+            else expect(facts.edges.length, 'there are cards').toBeGreaterThan(0);
             for (const edge of facts.edges) {
               expect(edge.left, `${edge.name}: a border all round, no stripe`).toBe(edge.right);
               expect(edge.ground, `${edge.name}: its own ground`).not.toBe('rgba(0, 0, 0, 0)');
@@ -218,19 +226,21 @@ describe('the cards of an agenda item', () => {
               expect(air.afterColour, 'what happens after is in the colour of the words').toBe(air.wordsColour);
             expect(run.errors).toEqual([]);
             if (kind === 'said') {
-              const toggle = page.locator('[data-said-before-toggle]');
-              expect(await toggle.innerText()).toBe('Said before, 2');
-              expect(await page.locator('[data-said-before-list]').count(), 'closed').toBe(0);
+              // The earlier answers stand under "History", folded under the content: its number is the talk's, and nothing is read until it is opened.
+              const toggle = page.locator('[data-item-below-fold="history"] [data-item-below-toggle]');
+              expect(((await toggle.textContent()) ?? '').replace(/\s+/gu, '')).toMatch(/^History[1-9]\d*$/u);
+              expect(await toggle.getAttribute('aria-expanded')).toBe('false');
+              expect(await page.locator('[data-item-talk]').count(), 'closed').toBe(0);
               expect(await toggle.evaluate(each => each.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
               await toggle.scrollIntoViewIfNeeded();
               await run.shot(page, `said-shut-${width}-${scheme}`);
               await toggle.click();
-              await page.waitForSelector('[data-said-before-list] [data-ask-part="yours"]', { timeout: 10_000 });
-              expect(await page.locator('[data-said-before-list] [data-ask-part="yours"]').count()).toBe(2);
+              await page.waitForSelector('[data-item-talk] [data-ask-part="yours"]', { timeout: 10_000 });
+              expect(await page.locator('[data-item-talk] [data-ask-part="yours"]').count()).toBeGreaterThanOrEqual(2);
               // The press is seen to have done something: the first answer is in view, above the buttons and the message box.
               await page.waitForTimeout(400);
               const first = await page.evaluate(() => {
-                const card = document.querySelector('[data-said-before-list] [data-ask-part="yours"]');
+                const card = document.querySelector('[data-item-talk] [data-ask-part="yours"]');
                 const box = card?.getBoundingClientRect();
                 return box === undefined ? null : { top: box.top, height: box.height, view: window.innerHeight };
               });

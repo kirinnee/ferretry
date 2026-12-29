@@ -9,7 +9,7 @@ import {
   queuedMessageInstruction,
   turnFileInstruction,
 } from '../../../../core/mailbox/contract/index.ts';
-import { openHandoff, withoutPictures } from '../../agent/core/handoff.ts';
+import { openHandoff, withNote, withoutPictures } from '../../agent/core/handoff.ts';
 import { type ErrorKind, type ModeDriver, type ModelMessage, ProviderError } from '../../contract/index.ts';
 import { cleanup, fakeModel, fakeTools, plainDriver, say, world, type World } from '../support/agent-world.ts';
 
@@ -36,6 +36,48 @@ function session() {
   };
   return { root, own, put, folders: ['turns', 'channel', 'attachments'].map(folder => join(own, folder)) };
 }
+
+describe('a word beside the prompt, for the model alone', () => {
+  const note = { type: 'text', text: 'Triage it first.', annotations: { audience: ['assistant'] } };
+  const heard = async (prompt: readonly unknown[], handoffs: readonly string[]) => {
+    const model = fakeModel([say('ok')]);
+    const w = world({ model, tools: fakeTools([], async () => ({ ok: true, text: '' })), handoffs });
+    worlds.push(w);
+    await w.call('initialize', {});
+    const made = await w.call('session/new', { cwd: w.home, mcpServers: [] });
+    const answer = await w.call('session/prompt', { sessionId: made.result.sessionId, prompt });
+    const shown = w.updates().filter(update => update.sessionUpdate === 'user_message_chunk');
+    return { answer, model: model.requests[0]?.messages.at(-1), shown: shown.map(update => update.content.text) };
+  };
+
+  it('is read by the model behind the person’s words, and the chat shows those words only', async () => {
+    const { model, shown } = await heard([{ type: 'text', text: 'Add a search box.' }, note], []);
+    should(model).eql({ role: 'user', content: 'Add a search box.\n\nTriage it first.' });
+    should(shown).eql(['Add a search box.']);
+  });
+
+  it('does not hide the file a prompt points at, nor its pictures', async () => {
+    const s = session();
+    const turn = s.put('turns/turn-001.md', 'Plant beans.');
+    const opened = await heard([{ type: 'text', text: turnFileInstruction(turn) }, note], s.folders);
+    should(opened.model).eql({ role: 'user', content: 'Plant beans.\n\nTriage it first.' });
+    const picture: ModelMessage = { role: 'user', content: [{ type: 'text', text: 'see' }] };
+    should(withNote('see', picture, 'w')).eql({
+      role: 'user',
+      content: [
+        { type: 'text', text: 'see' },
+        { type: 'text', text: 'w' },
+      ],
+    });
+    should(withNote('see', undefined, '')).equal(undefined);
+  });
+
+  it('alone is no prompt, and a block for the person too is the person’s', async () => {
+    should((await heard([note], [])).answer.error.message).equal('the prompt has no text');
+    const both = { ...note, annotations: { audience: ['user', 'assistant'] } };
+    should((await heard([both], [])).shown).eql(['Triage it first.']);
+  });
+});
 
 describe('the file a prompt points at', () => {
   it('is opened from the ferret’s own folders, for both of the daemon’s own sentences', () => {

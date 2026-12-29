@@ -1,57 +1,40 @@
 /**
- * What `fy agenda guide` prints: how to write a context and a page for the owner. It is read when a ferret writes one, never at its start
+ * What `fy agenda guide` prints: how to write an item and a page for the owner. It is read when a ferret writes one, never at its start
  * (`plugins/agenda/instructions/agenda.md` names the command), so it may be longer than a start text.
  */
 export const WRITING_GUIDE = `# Writing for the owner
 
 They read it cold, often on a phone, days later, with other work in their head. Nothing you know from this chat is known to them.
 
-## The fields of an item
+## The words of an item
 
-The first tab holds four fields, in this order and with this name, and together about 80 words:
+Two fields, both always there:
 
-- \`context\`, "Context": what somebody has to know first who knows nothing of it.
-- \`about\`, "What you wanted": their wish, in one short line.
-- \`where\`, "Where we are": the answer, or how far it is.
-- \`need\`, "What I need from you": the one thing they do now, in one sentence that the title does not already say. \`null\` when you ask nothing (a Got it): then there is no box.
+- \`overview\`: 1 to 3 short lines that stand over the tabs, each \`{label, text}\`. You pick the ones that count: "You wanted" (their wish, in their words), "Now" (how far it is), "What it is", "My idea" (nobody asked for it). A label has up to 16 characters, a text up to 90.
+- \`now\`: the first tab, about 80 words. One text for somebody who knows nothing of it, in this order:
+  1. What this thing is, and what it is for.
+  2. What happened until now: the answer, or how far it is.
+  3. Why it comes up now.
+  4. An empty line, then the LAST paragraph: the one thing they do now, in one sentence that the title does not already say. An item that asks always ends so; a Got it only tells.
 
-Only the context and the question are always there. \`about\` and \`where\` only when they need them to answer. More words are refused: shorten, or put it in a tab.
+The lines and \`now\` do not say the same: a line is the short form for somebody who only looks.
 
-In the tab "More":
+\`after\` is one sentence: what you do the moment they answer. \`null\` when nothing follows. The steps of a to-do have the tab "To do" by themselves.
 
-- \`basis\`, "Based on": what your answer or your pick rests on.
-- \`after\`, "What happens after your answer": one sentence, what you do the moment they answer.
-
-The steps of a to-do have the tab "To do".
-
-Every field may be left out when it does not apply: write \`null\` (or the word not-needed). Never repeat the title in a field, never invent words to fill one: a left-out field is not drawn.
-
-## Short boxes, and where the questions go
-
-Each box is ONE sentence, two at most (the context: three). The page shows two lines at 1280 and three at 390 and folds the rest behind "More". Details go into a tab.
-Never put a form, a list of questions, the options or the steps into \`need\` or any other box: they are the item's own fields (\`options\`, \`fields\`, \`sections\`, \`steps\`) and stand
-in the whole width. \`need\` says what is asked ("Pick the colour of the gate"), and the box then says "3 questions below" by itself.
-
-Your own tabs stand beside the first one: put the one they need most first. No tab says again what a field says.
-
-## The context of an item
-
-For somebody who knows nothing of it. 2 to 3 short sentences, about 35 words, in this order:
-
-1. What this thing is, and what it is for.
-2. What happened until now.
-3. Why it comes up now.
+Never put a form, a list of questions, the options or the steps into \`now\`: they are the item's own fields (\`options\`, \`fields\`, \`sections\`, \`steps\`) and stand under it in the whole width.
+More than about 80 words are refused: shorten, or put it in a tab. Your own tabs stand beside the first one: put the one they need most first. No tab says again what \`now\` says.
 
 Bad, only you understand it:
-  context: "P95 in r3 is still over the gate, B did not help."
+  now: "P95 in r3 is still over the gate, B did not help."
 
 Good, anybody can answer after it:
-  context: "Your shop page shows a map. On phones it takes six seconds to open, and you wanted two. Smaller pictures brought it to three, so only the map is left."
+  overview: [{label: "You wanted", text: "The shop page opens in two seconds on a phone"}, {label: "Now", text: "Three seconds, only the map is left"}]
+  now: "Your shop page shows a map. On phones it took six seconds to open, and you wanted two. Smaller pictures brought it to three, so only the map is left.\\n\\nPick what happens to the map."
 
 - Every name, short form and number says what it is, or stays out.
-- It does not repeat the question or the answer.
+- It does not repeat the title.
 - Test: could a friend who has never seen this project answer now?
-- A context that reads thin ("as discussed", only codes, one line) comes back to you once with one sentence saying what is missing. Write it again, or send the same item once more and it goes through.
+- A \`now\` that reads thin ("as discussed", only codes, one line) comes back to you once with one sentence saying what is missing. Write it again, or send the same item once more and it goes through.
 
 ## A page: a tab of an item, or a page of a topic
 
@@ -97,6 +80,7 @@ A page draws those, \`tierlist\`, \`alignment\`, \`editor\`, and \`fy-render\` b
 ## Tabs and subtabs
 
 - The first tab holds the answer. A second one is for what they look up. "tabs: not-needed" is often right. At most about 5 tabs.
+- A spec or a design they must approve: show it, one tab for each: \`{id: spec, from-work: spec, task: F12}\`. Its Approve stands there (of a single one it is the button at the bottom), so the item is a \`got-it\` and you ask for no yes yourself. When they wrote on the item instead of pressing, answer by writing the item again: that brings the button back.
 - One tab, one purpose: "Costs", "How it works". A page of a topic may hold pages below it, one level: title them \`Plan\`, \`Plan / Costs\`, \`Plan / Risks\` (a slash with a space on both sides). Only when 3 or more pages are parts of one thing, never for one lone page. An item's own tabs stay flat.
 
 ## Links

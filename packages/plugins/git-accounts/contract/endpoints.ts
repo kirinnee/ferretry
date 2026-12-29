@@ -11,6 +11,7 @@ import {
 } from './backup.ts';
 import { GhLeavesSchema } from './gh-ask.ts';
 import { GhActSaveAnswerSchema, GhActSaveSchema, GhActsViewSchema } from './gh-page.ts';
+import { GhProgramSchema } from './gh-program.ts';
 import { GhRunAnswerSchema, GhRunRequestSchema, MAX_GH_REQUEST_BYTES } from './gh.ts';
 import { MergeConsentStatusSchema, MergeGrantsAnswerSchema } from './merge.ts';
 import {
@@ -122,6 +123,12 @@ export const GitGhEndpoints = endpoints({
     maxBytes: MAX_GH_REQUEST_BYTES,
     response: GhRunAnswerSchema,
   }),
+});
+
+/** The `gh` Ferretry runs on this computer, and the person's "Try again" when Ferretry could not fetch its own. */
+export const GhProgramEndpoints = endpoints({
+  program: endpoint('GET /v1/git-accounts/gh-program', { response: GhProgramSchema }),
+  again: endpoint('POST /v1/git-accounts/gh-program', { response: GhProgramSchema }),
 });
 
 /** The SSH helper's three questions. An argv is at most 32 words of 4096 characters. */

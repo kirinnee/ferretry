@@ -11,7 +11,7 @@
 import { ChoiceList, type ChoiceListOption } from '@ferretry/app';
 import { ConfirmToSee, ExternalLink } from '@ferretry/app/ui';
 import { Check, TriangleAlert } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ComponentType, useCallback, useEffect, useRef, useState } from 'react';
 import type { ProjectKeyStatus, ProjectRepo, ProjectsConnectAccount } from '../../../../contract/index.ts';
 import { type ProjectsClient, reasonOf } from '../../../lib/client.ts';
 import { type GitAccountRow, setProjectAccounts } from '../../create-project/accounts-api.ts';
@@ -192,6 +192,7 @@ export function GithubSection({ setup, accounts, connectAccount, wait, keyNotice
   const { chosen, link, saved, projectKey } = setup;
   const [more, setMore] = useState(false);
   const list = accounts.accounts;
+  const GhProgram = connectAccount?.ghProgram as ComponentType | undefined;
 
   const connectCard = (onConnected: (accountId: string) => void) => (
     <ConnectCard provided={connectAccount} connected={list?.length ?? 0} onConnected={onConnected} />
@@ -296,6 +297,7 @@ export function GithubSection({ setup, accounts, connectAccount, wait, keyNotice
               : 'The project key is being made…'}
         </p>
       )}
+      {saved !== undefined && GhProgram !== undefined && <GhProgram />}
       {saved !== undefined ? (
         <p className="m-0 text-meta text-faint" data-github-check-line="">
           {CHECK_LINE}

@@ -31,9 +31,10 @@ const topicOf = (out: string): string => /#(T[1-9][0-9]*)\b/u.exec(out)?.[1] ?? 
 
 const ITEM = (extra: string) => `type: got-it
 ${extra}title: "Where to park the car"
-about: "Parking near the old town."
-where: "The garage by the river has room."
-need: "Press Got it."
+overview:
+  - {label: You wanted, text: "Parking near the old town."}
+now: |
+  The garage by the river has room.
 tabs: not-needed
 after: "Nothing more."
 `;

@@ -729,7 +729,7 @@ describe('GitHubWatcher: nudges and refiling', () => {
     should(failing.warnings).deepEqual(['GitHub watcher: could not nudge anyone about &F1: session gone']);
   });
 
-  it('should nudge when a PR merges on a task that is still in New and never triaged (never silent), whoever asked for it', async () => {
+  it('should nudge when a PR merges on a task that is still in Triage and never triaged (never silent), whoever asked for it', async () => {
     const merged = repoAnswer({ prs: { 940: prNode(940, { state: 'MERGED' }) }, releases: [] });
     const his = rig({
       cards: [withLinks([link(940, { state: 'open', polledAt: NOW })], { laneId: 'new' })],
@@ -908,6 +908,56 @@ describe('GitHubWatcher: a Work task whose build waits on a green merge', () => 
     should(subject.stored().links.prs[0]?.state).equal('merged');
     should(subject.stored().work?.stage).equal('built');
   });
+
+  it.each(['in one batch', 'each by itself'])(
+    'should tell a ferret why its task stays only of a merge that is new, none of the old ones after a start (%s)',
+    async how => {
+      // Arrange: four tasks whose plan names a check of its own; three were merged before this start, the fourth merges after it
+      const own = workSpecOf({ version: 1, markdown: '## Built check\n\n- run: the suite\n' });
+      const block = { work: { kind: 'make' as const, stage: 'work' as const, triage: triage(), spec: own } };
+      const numbered = (number: number) => mergedLink({ url: prUrl(number), number, headRefName: `feat/pr-${number}` });
+      let merged = false;
+      const poll = () =>
+        repoAnswer({
+          prs: Object.fromEntries(
+            [940, 941, 942, 943].map(number => [
+              number,
+              number === 943 && !merged
+                ? prNode(number, { state: 'OPEN', rollup: 'PENDING' })
+                : prNode(number, { state: 'MERGED', rollup: 'SUCCESS' }),
+            ]),
+          ),
+          releases: [],
+        });
+      const subject = rig({
+        cards: [
+          work([numbered(940)], { id: 'F1', ...block }),
+          work([numbered(941)], { id: 'F2', ...block }),
+          work([numbered(942)], { id: 'F3', ...block }),
+          work([link(943)], { id: 'F4', ...block }),
+        ],
+        gh: new FakeGh((repo, args) => poll()(repo) ?? args),
+        ...(how === 'in one batch' ? { board: (service: BoardService) => batching(service) } : {}),
+      });
+
+      // Act / Assert
+      await subject.watcher.tick();
+      should(subject.nudges).deepEqual([]);
+      merged = true;
+      for (let look = 0; look < 3; look += 1) {
+        subject.clock.ms += POLL_OPEN_MS * 2;
+        await subject.watcher.tick();
+      }
+      should(subject.warnings).deepEqual([]);
+      should(subject.nudges.map(nudge => nudge.reason)).deepEqual(['merged-at-work']);
+      should(subject.nudges[0]?.message).startWith('&F4: Merged with green checks.');
+      const noted = ['F1', 'F2', 'F3', 'F4'].map(
+        id => subject.stored(id).history.filter(event => event.type === 'note').length,
+      );
+      should(noted).deepEqual([0, 0, 0, 1]);
+      should(subject.stored('F4').work.stage).equal('work');
+    },
+  );
 
   it('should build the task from a cache that already shows the merge green, though the poll changed nothing', async () => {
     // Arrange

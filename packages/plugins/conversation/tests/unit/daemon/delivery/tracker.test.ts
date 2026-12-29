@@ -2691,6 +2691,21 @@ describe("typing a person's send that nothing was typed for yet", () => {
     should(world.retyped).eql(['owner-1', 'agent-1']);
   });
 
+  it.each([
+    ['23 hours', 23, { fate: 'accepted' }, ['send-1']],
+    ['25 hours', 25, { fate: 'timed_out', unaccountedReason: 'not_delivered', retryable: true }, []],
+  ] as const)(
+    'a send left untyped for %s: typed within a day, said as not delivered after it',
+    async (_, hours, now, typed) => {
+      const world = new World(record({ untyped: true, owner: 'mailbox' }));
+
+      await world.checkAt(hours * 3_600_000);
+
+      should(world.only).containEql(now);
+      should(world.retyped).eql([...typed]);
+    },
+  );
+
   it('says a send never typed by the hold ceiling was not delivered, and lets the person retry it', async () => {
     const world = new World(record({ untyped: true }));
     world.withhold = 'unreadable';

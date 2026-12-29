@@ -60,7 +60,7 @@ const productionBuild = async (options: object): Promise<readonly Output[]> => {
 export const buildWorkerChunk = async (entry: string): Promise<string> => {
   const output = await productionBuild({
     root: conversation,
-    plugins: [durianBuild.plugin, durianBuild.workerPlugin],
+    plugins: [durianBuild.plugin, diffPackageLeftOut, durianBuild.workerPlugin],
     build: {
       write: false,
       minify: true,
@@ -113,6 +113,7 @@ export const buildViteScene = async (
     root: conversation,
     plugins: [
       durianBuild.plugin,
+      diffPackageLeftOut,
       noVoiceEngine,
       {
         // The package is `sideEffects`-free (the stylesheet import is kept by the Durian plugin); this one scene file RUNS (it mounts the page), so the build is
@@ -155,4 +156,13 @@ export const buildViteScene = async (
     styles: output.filter(file => file.type === 'asset' && file.fileName.endsWith('.css')).map(file => file.fileName),
     scripts: ['first.js', 'scene.js'],
   };
+};
+
+/**
+ * The diff viewer's package (`durian-diff/*`) is a lazy chunk the SHELL's own build makes (`packages/app/scripts/vite-durian-diff.ts`); a
+ * plugin-only build that reaches the viewer leaves it out as an external module, so what it measures is the rest of the page.
+ */
+export const diffPackageLeftOut = {
+  name: 'diff-package-left-out',
+  resolveId: (source: string) => (source.startsWith('durian-diff/') ? { id: source, external: true } : null),
 };

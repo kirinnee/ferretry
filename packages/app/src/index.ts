@@ -111,6 +111,8 @@ export {
   useOverlayOwnChat,
   useOverlayRoute,
   useOwnOverlayHead,
+  PageCoveredProvider,
+  useNothingHere,
   usePageCovered,
 } from './shell/overlay-layers.tsx';
 export { PageStripPlace, usePageStripPlace } from './shell/page-strip.tsx';
@@ -191,6 +193,18 @@ export { type Read, type ReadCall, useRead } from './hooks/use-read.ts';
 export { type ReadTickets, readTickets, useReadTickets } from './hooks/read-tickets.ts';
 export { type BackgroundRead, type RereadClient, type RereadSource, useReread, whenEvent } from './hooks/use-reread.ts';
 
+// ─── a call or a dictation that runs, so that nothing opens by itself over it ───────────────────────────────────────
+export { holdDeviceBusy, useDeviceBusy } from './busy/device-busy.ts';
+// ─── "your answer did not count", said wherever the person is (one function writes the words) ──────────────────────
+export {
+  dismissNotCounted,
+  type NotCounted,
+  type NotCountedBy,
+  type NotCountedKind,
+  notCountedWords,
+  tellNotCounted,
+} from './notices/not-counted.tsx';
+
 // ─── layout, slots, theme (§5.2, §5.3) ────────────────────────────────────────────────────────────────────────────
 export type { OwnerLayout } from './layout/daemon-layout.ts';
 export { LAYOUTS_PLUGIN } from './layout/daemon-layout.ts';
@@ -264,6 +278,7 @@ export {
   showTaskHere,
   showTopicHere,
   taskBesideAddress,
+  taskPageAddress,
   topicAddress,
   usePanelRevealMark,
 } from './shell/panel-reveal.ts';
@@ -429,6 +444,7 @@ export {
   useAddressesStay,
   type LinkPlace,
   LinkPlaceProvider,
+  useLinkPlace,
   type OwnPage,
   type OwnPages,
 } from './links/own-pages.tsx';
@@ -488,6 +504,7 @@ export {
   TableViewPreferenceStore,
   type TableViewStorage,
 } from './prose/table-view-preference.ts';
+export { MarkdownDiffView, type MarkdownDiffProps, type MarkdownDiffProvision } from './prose/markdown-diff.tsx';
 export { type ProseProps, type ProseTerm, ProseView } from './prose/prose-view.tsx';
 export { type LiveOnPage, ShownWhole } from './prose/shown-whole.tsx';
 export { useProseFocusTarget, WorkProse } from './prose/work-prose.tsx';
@@ -584,7 +601,7 @@ export {
 } from './shared/viewer-time.ts';
 
 // ─── mounting other plugins' views, and addressing screens ────────────────────────────────────────────────────────
-export { RendererView } from './shell/renderer-view.tsx';
+export { RendererView, useRendererDraws } from './shell/renderer-view.tsx';
 // The two pages onboarding's setup flow draws from the shell: name this machine, and this device's appearance.
 export { type NameDecision, NameThisMachine } from './shell/name-machine.tsx';
 export { DeviceAppearance } from './shell/device-appearance.tsx';

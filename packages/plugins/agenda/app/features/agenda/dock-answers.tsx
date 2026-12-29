@@ -5,10 +5,11 @@
  * ONE ROW exactly as wide as the box, equal parts, every answer filled alike (the badge alone says which one is recommended), 44 px high,
  * a label up to two lines, else all stand under each other. One exception: a yes that cannot be taken back is drawn as a danger, its no calm.
  *
+ * {@link DockAct} is the one exception to the next line: a spec or a design on the item, whose button waits until it was read here.
  * Never here: what ALLOWS something (a permission, a Request's yes, a yes with a word to type), more than three, and anything that needs
  * more than one press. Those stay in the item, beside the words they are about.
  */
-import { useLayoutEffect, useRef } from 'react';
+import { type ReactNode, useLayoutEffect, useRef } from 'react';
 import { Button } from '../../shell.ts';
 import type { AskChoice } from './ask-need.tsx';
 
@@ -20,6 +21,22 @@ export interface DockAnswersProps {
 
 /** A label may take this many lines in its button before ALL the answers stand under each other, each the whole width. */
 const MOST_LINES = 2;
+
+/** THE ACT OF THE ITEM IS ITS BOTTOM BUTTON (owner, 28 Dec 2026), with the line that says why it is off or what came of it. */
+export function DockAct({
+  act,
+  busy,
+}: {
+  readonly act: { readonly choices: readonly AskChoice[]; readonly pressed: string | null; readonly line: ReactNode };
+  readonly busy: boolean;
+}) {
+  return (
+    <div data-dock-act="">
+      {act.line}
+      {act.choices.length === 0 ? null : <DockAnswers choices={act.choices} disabled={busy} pressed={act.pressed} />}
+    </div>
+  );
+}
 
 export function DockAnswers({ choices, pressed, disabled }: DockAnswersProps) {
   const row = useRef<HTMLFieldSetElement | null>(null);

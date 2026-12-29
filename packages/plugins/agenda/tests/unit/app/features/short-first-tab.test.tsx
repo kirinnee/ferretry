@@ -110,16 +110,19 @@ test('an item from before the rule stands whole on the first tab, however long i
   const around = `${CONTEXT} ${'The beds by the wall get no water after noon. '.repeat(12).trim()}`;
   expect([around, ABOUT, WHERE, NEED].join(' ').split(' ').length).toBeGreaterThan(140);
   const root = await draw(question(around));
-  const first = root.querySelector('[data-item-pane="item:overview"]') as HTMLElement;
+  const first = root.querySelector('[data-item-pane="item:now"]') as HTMLElement;
   expect(first.hidden).toBe(false);
-  for (const [name, words] of Object.entries({ around, about: ABOUT, where: WHERE, need: NEED }))
-    expect({ name, drawn: first.textContent?.includes(words) }).toEqual({ name, drawn: true });
+  // What the item wanted may stand in the line over the tabs; what the line cannot hold stands whole in "Now". The rest stands in "Now" whole.
+  for (const [name, words] of Object.entries({ around, about: ABOUT, where: WHERE, need: NEED })) {
+    const holder = name === 'about' ? root : first;
+    expect({ name, drawn: holder.textContent?.includes(words) }).toEqual({ name, drawn: true });
+  }
 });
 
-test('of a plain question "Based on" stands in the tab "More"', async () => {
+test('of a plain question "Based on" stands in "Now" with the rest, and there is no tab "More"', async () => {
   const root = await draw(question());
-  expect(root.querySelector('[data-item-pane="item:more"]')?.textContent).toContain(BASIS);
-  expect(readBeforeTheButton(root, BASIS)).toBe(false);
+  expect(root.querySelector('[data-item-pane="item:now"]')?.textContent).toContain(BASIS);
+  expect(root.querySelector('[data-item-pane="item:more"]')).toBeNull();
 });
 
 test('what a press ALLOWS is read at its button, and there is no tab "More" to look for it in', async () => {

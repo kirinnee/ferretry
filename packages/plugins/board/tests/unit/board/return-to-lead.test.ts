@@ -16,6 +16,7 @@ import {
 } from '../../../daemon/lib/board/index.ts';
 import { lineageThrough } from '../../../daemon/lib/board/return-to-lead.ts';
 import { boardTask, FakeSessions, liveSession, MemoryBoardStore, NOW, rosterOf, withLane, world } from './support.ts';
+import { triage } from '../work/fixtures.ts';
 
 /**
  * A FINISHED HELPER'S TASK GOES BACK TO ITS LEAD: the lead above an ended ferret, the lineage a return rests on, the
@@ -115,6 +116,15 @@ describe('the sweep returning an ended ferret’s task', () => {
   it('should plan to return a helper’s task with a PR to the live lead above the ended ferrets', () => {
     const plan = planSweep(EMPTY_SWEEP_MEMORY, swept(idle(helperWithPr())), chain, NOW);
     should(plan.returns).eql([{ id: 'F2', lead: 'lead', from: 'grandchild' }]);
+  });
+
+  it('should leave a triaged task nobody has begun where it is, and return one the ended ferret was on', () => {
+    const work = { kind: 'make', stage: 'spec', triage: triage() } as const;
+    const returns = (assignee: string | null) =>
+      planSweep(EMPTY_SWEEP_MEMORY, swept(idle(boardTask({ id: 'F2', owner: 'child', assignee, work }))), chain, NOW)
+        .returns;
+    should(returns(null)).eql([]);
+    should(returns('child')).eql([{ id: 'F2', lead: 'lead', from: 'child' }]);
   });
 
   it('should not return a sub-card the ferret holds for itself', () => {

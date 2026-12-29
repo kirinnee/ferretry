@@ -17,6 +17,7 @@ import {
   filesystemConfigure,
 } from '@ferretry/plugin-projects/contract';
 import {
+  GH_FILE_HOSTS,
   GhAsksState,
   GIT_ACCOUNT_KEYS,
   GIT_ACCOUNT_TOKENS,
@@ -195,14 +196,31 @@ export default definePlugin({
   },
 
   permissions: {
-    // `downloads`: agents' stable sockets and known_hosts. `agent-homes`: exact managed shim/config directory scopes.
+    // `downloads`: agents' stable sockets and known_hosts, and the `gh` Ferretry brings. `agent-homes`: exact managed shim/config directory scopes.
     roots: ['downloads', 'agent-homes', 'imports'],
     // The copy of a repository writes into a person's folder through a held, write-pinned folder (the clone's own right).
     writePins: [{ root: 'imports', capability: filesystemConfigure.capability }],
     setMode: true,
     // `gh` runs as an account, with its token in that child's environment alone (`GitAccountsApi.run`).
+    // `uname` names the CPU for Ferretry's own `gh`, `tar` unpacks its verified archive from stdin.
     // `ps` lists the processes once at boot, so an agent an earlier unclean run left behind can be ended (`sweep.ts`).
-    spawn: ['gh', 'git', 'jq', 'gojq', 'ssh-agent', 'ssh-add', 'ps', 'gpg', 'curl', 'mkdir', 'mv', 'find', 'rmdir'],
+    spawn: [
+      'gh',
+      'git',
+      'jq',
+      'gojq',
+      'ssh-agent',
+      'ssh-add',
+      'ps',
+      'gpg',
+      'curl',
+      'mkdir',
+      'mv',
+      'find',
+      'rmdir',
+      'tar',
+      'uname',
+    ],
     // Which `gh` gets a token (B10 SEC): the daemon's PATH minus any folder in the state home, resolved by the kernel, and an answer
     // inside the state home is refused. Nothing is executed to find out, and no PATH value is ever returned to a caller.
     hostFacts: true,
@@ -212,6 +230,7 @@ export default definePlugin({
     cliEnvReads: ['HOME', 'TMPDIR', 'PATH', 'GH_CONFIG_DIR', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN'],
     // The device flow and the profile read (github.com), the profile and key calls (api.github.com): nowhere else.
     // A job's log (`jobLog`): GitHub answers with one redirect to a signed address on a GitHub Actions blob host, read WITHOUT the token.
-    network: ['github.com', 'api.github.com', ...GIT_JOB_LOG_HOSTS],
+    // Ferretry's own `gh`: the release page and the two file hosts it sends to, with no token.
+    network: ['github.com', 'api.github.com', ...GIT_JOB_LOG_HOSTS, ...GH_FILE_HOSTS],
   },
 });

@@ -80,6 +80,11 @@ export default implementDaemon(manifest, {
           })
           .catch(() => undefined);
       },
+      // Every wish gets its task (docs/board.md): whoever keeps a ferret's work says it, and without them nothing is said and nothing held.
+      rule: {
+        note: async ferret => await uses.ferrets.current()?.workRule?.(ferret, 'prompt'),
+        handOver: async (ferret, acts) => await uses.ferrets.current()?.mayHandOver?.(ferret, acts),
+      },
       harnesses: () => directory,
       spawn: kernel.spawn,
       clock: kernel.clock,

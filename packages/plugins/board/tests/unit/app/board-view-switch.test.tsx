@@ -159,9 +159,9 @@ describe('Board | List', () => {
     expect(more.getAttribute('aria-haspopup')).toBe('menu');
   });
 
-  it('the same two-part switch in the phone bar', async () => {
+  it('the same three-part switch in the phone bar', async () => {
     const { root } = await draw({ phone: true });
-    expect(root.querySelectorAll('.fy-board__phone-bar [data-view-tab]')).toHaveLength(2);
+    expect(root.querySelectorAll('.fy-board__phone-bar [data-view-tab]')).toHaveLength(3);
   });
 });
 

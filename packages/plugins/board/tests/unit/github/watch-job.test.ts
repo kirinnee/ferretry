@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { milliseconds } from '@ferretry/std';
 import should from 'should';
-import { type Task, type PrLink, UNFILED_PROJECT_ID } from '../../../contract/index.ts';
+import { type Task, type PrLink, UNFILED_PROJECT_ID, workSpecOf } from '../../../contract/index.ts';
 import { BoardService, type FerretRoster, NO_HELPERS } from '../../../daemon/lib/board/index.ts';
 import {
   BOOT_REFILE_DELAY_MS,
@@ -14,6 +14,7 @@ import {
   type WatchSleep,
 } from '../../../daemon/lib/github/index.ts';
 import { boardTask, liveSession, MemoryBoardStore, NOW, PROJECT, world } from '../board/support.ts';
+import { triage } from '../work/fixtures.ts';
 import { answer, prNode, prUrl, REPO } from './support.ts';
 
 const merged: PrLink = {
@@ -58,6 +59,7 @@ const rig = (options: RigOptions = {}) => {
   const hold: { until?: Promise<void> } = {};
   const warnings: string[] = [];
   const sent: { ferret: string; message: string }[] = [];
+  const starts: (boolean | undefined)[] = [];
   const withheld: string[] = [];
   const projects = { projects: async () => [{ id: PROJECT, name: 'Ferretry', path: '/p' }] as never };
   const copies = {
@@ -69,8 +71,9 @@ const rig = (options: RigOptions = {}) => {
   const watch = githubWatchJob({
     alerts: {
       mode: async () => options.mode,
-      send: async (ferret, message) => {
+      send: async (ferret, message, about) => {
         sent.push({ ferret, message });
+        starts.push(about?.start);
       },
       remind: async (ferret, message) => {
         sent.push({ ferret, message });
@@ -130,7 +133,20 @@ const rig = (options: RigOptions = {}) => {
     await new Promise<void>(resolve => {
       slept = resolve;
     });
-  return { clock, store, watch, jobs: watch.jobs(sleep), ticks, hold, sleeps, nextSleep, warnings, sent, withheld };
+  return {
+    clock,
+    store,
+    watch,
+    jobs: watch.jobs(sleep),
+    ticks,
+    hold,
+    sleeps,
+    nextSleep,
+    warnings,
+    sent,
+    starts,
+    withheld,
+  };
 };
 
 describe('the GitHub watch job: its cadence', () => {
@@ -295,6 +311,21 @@ describe('the GitHub watch job: where an alert goes', () => {
     await subject.watch.watcher.tick();
 
     should(subject.sent.map(each => each.ferret)).deepEqual(['lead']);
+  });
+
+  it('should start no ferret that has ended only to say that its task stays at work after a merge', async () => {
+    const plan = workSpecOf({ version: 1, markdown: '## Built check\n\n- run: the suite\n' });
+    const atWork = {
+      ...closedUnmerged(),
+      work: { kind: 'make', stage: 'work', triage: triage(), spec: plan },
+    } as Task;
+    const green = answer({ prs: { 940: prNode(940, { state: 'MERGED', rollup: 'SUCCESS' }) } });
+    const subject = rig({ cards: [atWork], ghAnswer: green, mode: 'auto' });
+
+    await subject.watch.watcher.tick();
+
+    should(subject.sent.map(each => each.message)).match([/^&F1: Merged with green checks\./u]);
+    should(subject.starts).deepEqual([false]);
   });
 
   it('should hold the alert back from an interactive ferret, and warn when the board cannot show it', async () => {

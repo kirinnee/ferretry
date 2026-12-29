@@ -15,7 +15,7 @@ import { useFsResource } from './files-resource.ts';
 import { fileRefusal } from './files-tab-model.ts';
 import { Failed, Loading, Note } from './files-views.tsx';
 import { type FilesScope, scopeKey } from './scope.ts';
-import { WorkProse } from './seams.tsx';
+import { MarkdownDiffView, WorkProse } from './seams.tsx';
 import type { FsFile } from './wire.ts';
 
 /** Code or Rendered, over a change that shows no lines. */
@@ -91,6 +91,79 @@ function MarkdownSide({
   );
 }
 
+/** The two sides of a changed Markdown file, each drawn on its own, Before beside After where there is room. */
+const BeforeAfter = ({
+  beside,
+  path,
+  revision,
+  scope,
+}: {
+  readonly beside: boolean;
+  readonly path: string;
+  readonly revision: number;
+  readonly scope: FilesScope;
+}) => (
+  <div className={beside ? 'grid grid-cols-2 divide-x divide-border-soft' : 'grid divide-y divide-border-soft'}>
+    {(['old', 'new'] as const).map(side => (
+      <MarkdownSide
+        key={side}
+        label={side === 'old' ? 'Before' : 'After'}
+        path={path}
+        revision={revision}
+        scope={scope}
+        side={side}
+      />
+    ))}
+  </div>
+);
+
+/** What one side of the change holds as text for the viewer: its words, nothing (the file is not there on that side), or `null` (not yet, or not readable as text). */
+function useSideText(scope: FilesScope, path: string, side: PictureSide, revision: number): string | undefined | null {
+  const key = `drawn:${side}:${scopeKey(scope)}:${path}:${String(revision)}`;
+  const { data } = useFsResource<FsFile | 'absent'>(
+    key,
+    useCallback(
+      (signal, press) => orAbsent(fsApi.file(scope, path, side === 'old' ? 'head' : undefined, signal, press)),
+      [scope, path, side],
+    ),
+  );
+  if (data === null) return null;
+  if (data === 'absent') return undefined;
+  if (fileRefusal(data) !== null) return null;
+  return data.redacted ? inertMasks(data.content ?? '') : (data.content ?? '');
+}
+
+/**
+ * A changed Markdown file: Durian's own diff viewer once both sides are read as plain text, drawn for a ferret's change (it may hold what a
+ * ferret read in a stranger's page: nothing is fetched, no part runs, a link says where it goes). While a side is being read, when one cannot be
+ * shown (too large, not readable) and until the viewer is here, each side stands on its own with its own notes, as it always did.
+ */
+function MarkdownChange({
+  beside,
+  path,
+  revision,
+  scope,
+}: {
+  readonly beside: boolean;
+  readonly path: string;
+  readonly revision: number;
+  readonly scope: FilesScope;
+}) {
+  const oldText = useSideText(scope, path, 'old', revision);
+  const newText = useSideText(scope, path, 'new', revision);
+  const fallback = <BeforeAfter beside={beside} path={path} revision={revision} scope={scope} />;
+  if (oldText === null || newText === null || (oldText === undefined && newText === undefined)) return fallback;
+  return (
+    <MarkdownDiffView
+      fallback={fallback}
+      mode={beside ? 'split' : 'unified'}
+      newText={newText}
+      oldText={oldText}
+      trust="own"
+    />
+  );
+}
+
 /**
  * What a ferret changed in a Markdown file or a picture, drawn: as the last commit has it and as it is on disk now, beside each other where
  * there is room. Read by the file routes the plain view uses, with the same gates.
@@ -126,18 +199,7 @@ export const DrawnChange = ({
       {isPicturePath(path) ? (
         <PictureSides after={path} before={path} read={read} split={beside} />
       ) : (
-        <div className={beside ? 'grid grid-cols-2 divide-x divide-border-soft' : 'grid divide-y divide-border-soft'}>
-          {(['old', 'new'] as const).map(side => (
-            <MarkdownSide
-              key={side}
-              label={side === 'old' ? 'Before' : 'After'}
-              path={path}
-              revision={revision}
-              scope={scope}
-              side={side}
-            />
-          ))}
-        </div>
+        <MarkdownChange beside={beside} path={path} revision={revision} scope={scope} />
       )}
     </div>
   );

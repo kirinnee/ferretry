@@ -212,6 +212,15 @@ export default definePlugin({
         audit: { skip: 'the key swap writes its own device.key-rotated line (ids only, never a key)' },
         guard: { none: 'a replacement public key and its signature; the answer is an instant' },
       }),
+      route('POST /v1/step-up/minute', {
+        minimum: 'operator',
+        caller: 'person',
+        noStore: true,
+        naturallyIdempotent:
+          'grants the one single-use proof for the one subject named: a repeat grants the same proof again, and it is spent once',
+        audit: { record: AUDIT.stepUpMinute },
+        guard: GUARD_NONE,
+      }),
       route('POST /v1/step-up/options', {
         minimum: 'operator',
         caller: 'person',
