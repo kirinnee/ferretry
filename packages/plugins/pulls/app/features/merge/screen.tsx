@@ -28,8 +28,11 @@ export const SETTLE_MS = 500;
 const LOOK_MS = 100;
 /** A card that is open and in sight is read again this often; the daemon's own word comes first. */
 const BEAT_MS = 45_000;
-/** Less than this is no move: a pixel of rounding, a font arriving. */
-const MOVED_PX = 4;
+/**
+ * Up to this is no move: a font arriving, or the look's own play with a button, which goes from two pixels up under a mouse to three down when it is
+ * held. A button is far higher than this, so hardly anything else can have come under the finger.
+ */
+const MOVED_PX = 8;
 
 export const NOT_THIS_PROJECT = 'It is not a pull request of this project, so it cannot be merged from here.';
 const NO_PROJECT = 'Ferretry could not read which project this is, so it cannot be merged from here.';
@@ -83,7 +86,8 @@ const whatOf = (card: MergeCard): string =>
   JSON.stringify([card.headSha, card.baseRef, card.method, card.account.id, card.checks?.failed ?? 0]);
 
 /**
- * Whether a press may count now: the card has stood still, as it is, for {@link SETTLE_MS}. Where the page draws the button (`placed`) only what
+ * Whether a press may count now: the button has stood still, as it is and with nothing over it, for {@link SETTLE_MS}. A window that closes on the
+ * first tap of two leaves the second to what lay under it, and that is no yes. Where the page draws the button (`placed`) only what
  * it would merge counts, for the button is not in the box.
  */
 function useStoodStill(
@@ -93,18 +97,26 @@ function useStoodStill(
   placed: boolean,
 ): () => boolean {
   const since = useRef(Number.POSITIVE_INFINITY);
-  const at = useRef<{ readonly left: number; readonly top: number } | undefined>(undefined);
+  const at = useRef<{ readonly x: number; readonly y: number } | undefined>(undefined);
   const look = useCallback((): void => {
     const shown = box.current;
     if (shown === null) return;
     // The button itself: a line that comes inside the box moves it, and the box stays where it is.
-    const { left, top } = (shown.querySelector('[data-merge-card-button]') ?? shown).getBoundingClientRect();
-    const was = at.current;
-    if (was !== undefined && (placed || (Math.abs(top - was.top) <= MOVED_PX && Math.abs(left - was.left) <= MOVED_PX)))
+    const button = shown.querySelector('[data-merge-card-button]') ?? shown;
+    const { left, top, width, height } = button.getBoundingClientRect();
+    // Its middle: a look may draw a held button a little smaller, and only its edges move then.
+    const [x, y] = [left + width / 2, top + height / 2];
+    if (!placed && !button.contains(document.elementFromPoint(x, y))) {
+      // Covered or out of sight: its time starts anew when it is on top again.
+      at.current = undefined;
+      since.current = Number.POSITIVE_INFINITY;
       return;
+    }
+    const was = at.current;
+    if (was !== undefined && (placed || (Math.abs(y - was.y) <= MOVED_PX && Math.abs(x - was.x) <= MOVED_PX))) return;
     // Kept from here on, so many small moves are one move.
     since.current = performance.now();
-    at.current = { left, top };
+    at.current = { x, y };
   }, [box, placed]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: another thing to merge under the same button starts the time anew, though it is read nowhere inside.
   useEffect(() => {
