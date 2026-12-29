@@ -11,6 +11,8 @@ import { type ApiRequest, headersFrom, queryFrom } from '@ferretry/kernel/contra
 import { config, runInCall, scopedLog, state } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
+import { pluginAsks } from '../../../../kernel/host/config/plugin-asks.ts';
+import { memoryPluginAsks } from '../../../../kernel/host/config/plugin-asks-state.ts';
 import { pluginSwitchRoute } from '../../../../kernel/host/config/plugin-switch-route.ts';
 import { PluginsConfig } from '../../../../kernel/plugin.ts';
 import { toBase64Url } from '../../../../../plugins/access/daemon/lib/proof/binary.ts';
@@ -113,20 +115,34 @@ async function machine(options: { readonly seed?: string; readonly skipsPasskey?
     home: '/home/fy',
     binary: 'fy',
   };
+  const switching = {
+    ...sources,
+    manifests: () => [
+      { id: 'board', title: 'Board', core: false },
+      { id: 'agenda', title: 'Agenda', core: false },
+      { id: 'voice', title: 'Voice', core: false },
+    ],
+    running: () => false,
+  };
+  const asks = pluginAsks({
+    ...switching,
+    store: memoryPluginAsks(),
+    asks: () => undefined,
+    ferrets: () => undefined,
+    nowMs: () => NOW_MS,
+    after: () => () => undefined,
+    changed: () => undefined,
+    onPluginsFile: () => () => undefined,
+    log: scopedLog(() => {}, 'test'),
+  });
   const handlers = {
     ...config.configRoutes(sources),
-    ...pluginSwitchRoute({
-      ...sources,
-      manifests: () => [
-        { id: 'board', title: 'Board', core: false },
-        { id: 'agenda', title: 'Agenda', core: false },
-        { id: 'voice', title: 'Voice', core: false },
-      ],
-      running: () => false,
-    }),
+    ...pluginSwitchRoute(switching),
+    'POST /v1/plugins/asks/answer': async (call: { readonly request: ApiRequest }) =>
+      await asks.answer(JSON.parse(await call.request.text())),
   };
   const post = async (
-    path: '/v1/plugins/switch' | '/v1/config/confirm',
+    path: '/v1/plugins/switch' | '/v1/config/confirm' | '/v1/plugins/asks/answer',
     body: unknown,
     who: 'phone' | 'host' = 'phone',
   ) => {
@@ -164,7 +180,7 @@ async function machine(options: { readonly seed?: string; readonly skipsPasskey?
     return { status: response.status, json: JSON.parse(response.body) as Record<string, unknown> };
   };
   const inEffect = () => files.port('kernel').file(PluginsConfig);
-  return { files, fs, unlock, prove, post, postAsFerretInside, inEffect };
+  return { files, fs, unlock, prove, post, postAsFerretInside, inEffect, asks };
 }
 
 const BOARD_ON = { id: 'board', to: 'on' } as const;
@@ -229,4 +245,42 @@ test('a FERRET that reaches POST /v1/plugins/switch is refused by the route’s 
   expect(m.fs.snapshot().get(DISK)).toBe(before);
   expect(m.inEffect()).toEqual({ plugins: { voice: 'off' } });
   expect(m.files.writer().held()).toEqual([]);
+});
+
+test('the yes to a FERRET’S ask takes the passkey of the switch, for off as for on, and one passkey is one yes', async () => {
+  const m = await machine({ seed: 'plugins:\n  voice: off\n' });
+  await m.unlock();
+  const answer = async (to: 'on' | 'off', word: 'yes' | 'no' = 'yes') => {
+    const [ask] = await m.asks.list();
+    expect(ask).toMatchObject({ phase: 'open', to });
+    return await m.post('/v1/plugins/asks/answer', { id: ask?.id, etag: ask?.etag, answer: word });
+  };
+  await m.asks.ask({ ids: ['voice'], to: 'on', why: 'I read my answers aloud' }, FERRET);
+  expect(m.fs.snapshot().get(DISK)).toBe('plugins:\n  voice: off\n');
+  const asked = await answer('on');
+  expect(asked.status).toBe(403);
+  expect(asked.json).toMatchObject({
+    code: 'grant_step_up_required',
+    demand: { capability: 'fleet', axis: 'configure', act: STEP_UP_ACTS.loosenConfig },
+  });
+  expect(m.inEffect()).toEqual({ plugins: { voice: 'off' } });
+  await m.prove(STEP_UP_ACTS.loosenConfig);
+  expect((await answer('on')).json).toMatchObject({ outcome: 'allowed' });
+  expect(m.inEffect()).toEqual({ plugins: { voice: 'on' } });
+  expect(m.files.writer().held()).toEqual([]);
+});
+
+test('an ask to turn one OFF waits for a passkey too, where the person’s own switch would not; a No wants none', async () => {
+  const m = await machine({ seed: 'plugins:\n  voice: on\n' });
+  await m.unlock();
+  await m.asks.ask({ ids: ['voice'], to: 'off', why: 'Nobody listens' }, FERRET);
+  const [ask] = await m.asks.list();
+  const body = { id: ask?.id, etag: ask?.etag };
+  const yes = await m.post('/v1/plugins/asks/answer', { ...body, answer: 'yes' });
+  expect(yes).toMatchObject({ status: 403, json: { code: 'grant_step_up_required' } });
+  expect(m.inEffect()).toEqual({ plugins: { voice: 'on' } });
+  expect((await m.post('/v1/plugins/asks/answer', { ...body, answer: 'no' })).json).toMatchObject({
+    outcome: 'refused',
+  });
+  expect(m.inEffect()).toEqual({ plugins: { voice: 'on' } });
 });

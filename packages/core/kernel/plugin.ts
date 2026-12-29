@@ -5,6 +5,9 @@ import {
   DoctorChecks,
   defineConfig,
   neverLoosens,
+  PLUGIN_ASK_TOOL,
+  PluginAskInputSchema,
+  PluginAsksChanged,
   PluginsChanged,
   policyRef,
   RetentionConfigFile,
@@ -170,6 +173,25 @@ export default definePlugin({
         guard: {
           none: 'plugin ids and their on/off state, and what waits for the owner; never a file’s text or a value',
         },
+      }),
+      // What ferrets asked to have turned on or off, and the person's answer to one. The answer is judged per file as the switch above
+      // is, and its yes is that very switch; a passkey is asked for every yes from a paired device.
+      route('GET /v1/plugins/asks', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: FLEET_USE,
+        noStore: true,
+        audit: { skip: 'a read of what waits for the owner' },
+        guard: 'secrets',
+      }),
+      route('POST /v1/plugins/asks/answer', {
+        naturallyIdempotent: 'an ask is answered once: a repeat finds it gone and changes nothing',
+        minimum: 'operator',
+        caller: 'person',
+        capability: FLEET_USE,
+        noStore: true,
+        audit: { record: FLEET_CONFIGURED },
+        guard: { none: 'what became of the ask and whether a restart is needed' },
       }),
       // Simple mode's confirm: the plugins turning it on would stop and the ones it keeps (the CLI prints the same list).
       route('GET /v1/plugins/simple', {
@@ -360,6 +382,16 @@ export default definePlugin({
         input: AgentConfigCallSchemas.config_write,
         summary: AGENT_CONFIG_TOOLS.config_write,
       }),
+      // A ferret asks, a person decides (docs/config-files.md). Not behind "Ferretry settings": an ask changes nothing.
+      tool(PLUGIN_ASK_TOOL.name, {
+        minimum: 'authenticated',
+        caller: 'any',
+        privilegedOnly: true,
+        audit: { record: FLEET_CONFIGURED },
+        guard: { none: 'plugin titles and what became of the ask' },
+        input: PluginAskInputSchema,
+        summary: PLUGIN_ASK_TOOL.summary,
+      }),
     ],
     sockets: [
       // The plugin event bus (`PluginClient.subscribe`): one { name, payload } frame per event the caller may see.
@@ -468,7 +500,10 @@ export default definePlugin({
       }),
     ],
   },
-  data: { publishes: [PluginsChanged, ConfigChanged], config: [PluginsConfig, HostConfigFile, RetentionConfigFile] },
+  data: {
+    publishes: [PluginsChanged, ConfigChanged, PluginAsksChanged],
+    config: [PluginsConfig, HostConfigFile, RetentionConfigFile],
+  },
   hooks: {
     offers: [{ hook: Carriers }, { hook: SessionModes }, { hook: DoctorChecks }, { hook: SyncObjects }],
   },

@@ -23,6 +23,7 @@ import { NodeGzip } from './adapters/node-gzip.ts';
 import { updateHostFor } from './adapters/update-host.ts';
 import { createConfigFiles } from './config/index.ts';
 import { heldMakersFile, heldMakersStore } from './config/held-makers.ts';
+import { pluginAsksFile, pluginAsksStore } from './config/plugin-asks-state.ts';
 import type { ConfigJudge, HostAdapters, HostConfig, PluginStateHandle } from './host.ts';
 import { type LogSink, scopedLog } from './log.ts';
 import { nodeExecutableProbe } from './adapters/executable.ts';
@@ -205,6 +206,7 @@ export function configService(
       secretReferences: plugin => service.secretReferences(plugin),
       credentialRecordReferences: plugin => service.credentialRecordReferences(plugin),
       heldMakers: () => heldMakersStore(createStatePort({ home, pluginId: 'kernel', files: [heldMakersFile], fs })),
+      pluginAsks: () => pluginAsksStore(createStatePort({ home, pluginId: 'kernel', files: [pluginAsksFile], fs })),
       writer: () => service.writer(),
       status: () => service.status(),
       acknowledge: (path, text) => service.acknowledge(path, text),

@@ -53,6 +53,9 @@ import type { ConfigStatus } from './config/service.ts';
 import { type ConfigFileMove, configChangedPayload } from './config/state-change.ts';
 import { CONFIG_FILE_READ, configFrameShown } from './config/bus-frame.ts';
 import type { heldMakersStore } from './config/held-makers.ts';
+import { pluginAsks } from './config/plugin-asks.ts';
+import { memoryPluginAsks, type PluginAsksStore } from './config/plugin-asks-state.ts';
+import { PLUGINS_FILE } from './config/plugin-switch-route.ts';
 import { HeldRequestAsksPort, heldRequests } from './config/held-requests.ts';
 import { SET_MAX_WAIT_MS, SET_QUIET_MS } from './config/held-sets.ts';
 import { claimedOwnSaves, configWriteJudge } from './config/own-save.ts';
@@ -66,6 +69,7 @@ import {
   type DoctorCheck,
   type DoctorFinding,
   DoctorChecks,
+  PluginAsksChanged,
   PluginsChanged,
 } from '../contract/kernel.ts';
 import { KERNEL_REFUSALS } from '../contract/refusals.ts';
@@ -249,6 +253,8 @@ export interface HostConfig {
   credentialRecordReferences?(plugin: string): ReadonlySet<string>;
   /** Who made each held file, kept across a restart (`state/kernel/held-makers.json`). Absent: kept nowhere, each file is asked about alone after a restart. */
   heldMakers?(): ReturnType<typeof heldMakersStore>;
+  /** What ferrets asked to have turned on or off, kept across a restart (`state/kernel/plugin-asks.json`). Absent: kept in memory only. */
+  pluginAsks?(): PluginAsksStore;
 }
 
 /**
@@ -923,6 +929,30 @@ async function bootLocked(
     ...(config.heldMakers === undefined ? {} : { makers: config.heldMakers() }),
     log,
   });
+  // What a ferret asks to have turned on or off waits beside the files, for a person's yes on the request.
+  const switching = {
+    manifests: () => manifests,
+    running: (id: string) => inventory().find(entry => entry.id === id)?.on,
+  };
+  const asksForPlugins = pluginAsks({
+    ...switching,
+    writer: () => configWriter,
+    admission: () => bound.admission,
+    home,
+    binary: options.binaries?.client ?? PRODUCT_BINARIES.client,
+    held,
+    store: config.pluginAsks?.() ?? memoryPluginAsks(),
+    asks: () => boundValue(HeldRequestAsksPort),
+    ferrets: () => boundValue(AgentControlPort),
+    nowMs: () => clock.nowMs(),
+    after: (ms, fn) => clock.after(milliseconds(ms), fn),
+    changed: open => events.publish(PluginAsksChanged, { open }),
+    onPluginsFile: listener =>
+      config.onStateChange?.((_plugin, move) => {
+        if (move.path === PLUGINS_FILE) listener();
+      }) ?? (() => undefined),
+    log,
+  });
   // A renamed machine: every open app re-reads the inventory, which carries the name.
   own(config.port('kernel').watch(HostConfigFile, () => events.publish(PluginsChanged, { generation: 1 })));
   const jobs = new JobRunner(clock, log, plugin => records.get(plugin)?.status === 'serving', {
@@ -1550,10 +1580,8 @@ async function bootLocked(
     },
     sync: { hooks },
     snapshot: () => frozen as PostBuildSnapshot,
-    switching: {
-      manifests: () => manifests,
-      running: id => inventory().find(entry => entry.id === id)?.on,
-    },
+    switching,
+    pluginAsks: asksForPlugins,
     config: {
       writer: () => configWriter,
       admission: () => bound.admission,
@@ -1928,6 +1956,7 @@ async function bootLocked(
   hosted.start();
   phase = 'started';
   own(held.start());
+  own(asksForPlugins.start());
   serving = true;
   events.publish(PluginsChanged, { generation: 1 });
   // 9. Stop in reverse.
