@@ -71,7 +71,7 @@ interface CardProps {
   /** False: the tabs could not be read, and the question's whole text stands in them (a long command): nothing can be allowed over it. */
   readonly tabsRead?: boolean;
   readonly give: GiveAnswer;
-  readonly onDone: () => void;
+  readonly onDone: (only?: 'yes') => void;
   readonly onRefresh: () => void;
 }
 
@@ -148,7 +148,7 @@ function Words({
 /** One right question: its words, then each button the question carries with what that button reaches. */
 export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface, give, onDone, onRefresh }: CardProps) {
   // On an item the answers stand at its bottom, away from the box: Merge stands there with No, in one row. Everywhere else the box draws its own button.
-  const merge = useMergeQuestion(daemon, ask, true, surface === 'item' ? { onMerged: onDone } : undefined);
+  const merge = useMergeQuestion(daemon, ask, true, surface === 'item' ? { onMerged: () => onDone('yes') } : undefined);
   const mergeAct = merge.act;
   /** While the box offers the merge it says all of it, read from GitHub; a Yes needs the question's own words, read to their end. */
   const wordsStand = !merge.holdsYes || tabs.some(tab => !isMoreTab(tab));
@@ -189,7 +189,8 @@ export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface,
   return (
     <div className="flex min-w-0 flex-col gap-3" data-right-question={ask.id}>
       {merge.card === undefined ? null : (
-        <LinkPlaceProvider ferret={ask.from}>
+        // The daemon says of its own question whom it is ABOUT, not from whom it is.
+        <LinkPlaceProvider ferret={ferretOf(ask)}>
           <div className="min-w-0" data-right-question-merge="">
             {merge.card}
           </div>
@@ -249,6 +250,7 @@ export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface,
             {answers.map(answer => {
               const gives = NO_LABELS.includes(answer.label);
               const tone = answerTone(right, answer.label);
+              const says = yesSays(ask, answer.label, beside?.yes);
               return (
                 <li className="min-w-0" key={answer.key}>
                   <Button
@@ -259,11 +261,11 @@ export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface,
                     data-right-question-strong={answer === strong && tone !== 'danger' ? '' : undefined}
                     data-right-question-tone={tone}
                     disabled={sending !== null || (!gives && !allowed) || (merge.yesWaits && answer.label === 'Yes')}
-                    onClick={() => void press(answer.key, answer.label, () => give(ask, answer.body('')))}
+                    onClick={() => void press(answer.key, says, () => give(ask, answer.body('')))}
                     type="button"
                     variant={tone === 'danger' ? 'destructive' : answer === strong ? 'primary' : 'secondary'}
                   >
-                    {yesSays(ask, answer.label, beside?.yes)}
+                    {says}
                   </Button>
                   {details.get(answer.label) === undefined ? null : (
                     <p

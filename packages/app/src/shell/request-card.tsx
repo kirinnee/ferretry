@@ -104,7 +104,7 @@ export function RequestBody({
   readonly buttonsAt?: HTMLElement | null | undefined;
   /** A press on one of its buttons counted, before anything came of it. */
   readonly onPress?: (() => void) | undefined;
-  readonly onDone: () => void;
+  readonly onDone: (only?: 'yes') => void;
   readonly onRefresh: () => void;
   readonly onLater?: (() => void) | undefined;
 }) {
@@ -247,8 +247,8 @@ export interface RequestHereProps {
   readonly onPage?: (() => void) | undefined;
   /** A press on this very card counted. Its answer can take seconds (a merge), so what stood around it is noted now and not at `onAnswered`. */
   readonly onPressed?: (() => void) | undefined;
-  /** It was answered HERE, by a press on this very card. */
-  readonly onAnswered?: (() => void) | undefined;
+  /** It was answered HERE, by a press on this very card. `yes`: only if the machine's record says yes. */
+  readonly onAnswered?: ((only?: 'yes') => void) | undefined;
   /** Told whether a card with answers stands here now, so a page knows whether its own buttons may. */
   readonly onStands?: ((stands: boolean) => void) | undefined;
 }
@@ -384,9 +384,9 @@ export function RequestHere({
         key={version}
         {...(left ? { live: false } : {})}
         onPress={onPressed}
-        onDone={() => {
+        onDone={only => {
           setDoneFor(requestVersion(card));
-          onAnswered?.();
+          onAnswered?.(only);
           refresh();
         }}
         onRefresh={refresh}

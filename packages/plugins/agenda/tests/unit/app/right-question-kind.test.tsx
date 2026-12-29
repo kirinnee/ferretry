@@ -571,7 +571,9 @@ describe('a merge in the window', () => {
     why: MERGE_WHY,
     version: 4,
     raiseKey: MERGE_KEY,
-    from: 'ferret-1',
+    // As the daemon writes it: about the ferret, and from nobody.
+    from: undefined,
+    about: { kind: 'ferret', ref: 'ferret-1' },
   } as unknown as AskFull;
   const draw = async (shell: never, over: object = {}, surface?: 'item') => {
     const sent: unknown[] = [];
@@ -612,7 +614,11 @@ describe('a merge in the window', () => {
     const card = await draw(shellWithCard(drawn));
     await interact(() => drawn.at(-1)?.onStands(true, true, 'ready'));
     expect([drawn.at(-1)?.repo, drawn.at(-1)?.number]).toEqual(['octo/demo', 7]);
-    expect(card.container.querySelector('[data-right-question-merge] [data-probe-merge-card]')).not.toBeNull();
+    expect(
+      card.container
+        .querySelector('[data-right-question-merge] [data-probe-merge-card]')
+        ?.getAttribute('data-probe-place'),
+    ).toBe('ferret-1');
     expect(card.labels()).toEqual(['No']);
     expect(card.container.querySelector('[data-right-question-text]')).toBeNull();
     expect(card.container.querySelector('[data-right-question-gate]')).toBeNull();
@@ -690,6 +696,34 @@ describe('a merge in the window', () => {
       expect(card.row()).toEqual(['Try again', 'No']);
       await interact(() => drawn.at(-1)?.onStands(true, true, 'merged'));
       expect(card.done()).toBe(0);
+    });
+
+    it('the box that goes while its merge is on its way was answered here; without a press, or after one that came to nothing, it was not', async () => {
+      const goes = async (after: (drawn: Drawn[], card: Awaited<ReturnType<typeof draw>>) => Promise<void>) => {
+        const drawn: Drawn[] = [];
+        const card = await draw(shellWithCard(drawn), {}, 'item');
+        await interact(() => drawn.at(-1)?.onAct?.(act()));
+        await after(drawn, card);
+        await mounted?.unmount();
+        mounted = undefined;
+        return card.done();
+      };
+      const sent = async (drawn: Drawn[], card: Awaited<ReturnType<typeof draw>>) => {
+        await interact(() => card.merge()?.click());
+        await interact(() => drawn.at(-1)?.onAct?.(act({ label: 'Merging…', held: true })));
+      };
+      expect(await goes(sent)).toBe(1);
+      expect(await goes(async () => undefined)).toBe(0);
+      const refused = async (drawn: Drawn[], card: Awaited<ReturnType<typeof draw>>) => {
+        await sent(drawn, card);
+        await interact(() => drawn.at(-1)?.onAct?.(act({ label: 'Try again' })));
+      };
+      expect(await goes(refused)).toBe(0);
+      const heard = async (drawn: Drawn[], card: Awaited<ReturnType<typeof draw>>) => {
+        await sent(drawn, card);
+        await interact(() => drawn.at(-1)?.onStands(true, true, 'merged'));
+      };
+      expect(await goes(heard)).toBe(1);
     });
 
     it('when the box cannot offer it, Yes stands where Merge stood; "Show the new version" stays in reach beside it', async () => {
@@ -783,6 +817,7 @@ describe('the plain yes says what it allows', () => {
     expect(button?.textContent).toBe('Allow this command');
     await interact(() => button?.click());
     expect(sent).toEqual([expect.objectContaining({ response: { kind: 'multiple-choice', choice: 'Allow once' } })]);
+    expect(mounted.container.querySelector('[data-right-question-sent]')?.textContent).toBe('Sent: Allow this command');
   });
 });
 

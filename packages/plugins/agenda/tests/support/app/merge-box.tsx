@@ -1,4 +1,5 @@
 /** A question of a waiting merge as Git accounts writes it, and a shell in which Pull requests draws its merge box: a stand-in that only notes what it was given. */
+import { useLinkPlace } from '@ferretry/app';
 import { MERGE_QUESTION_KEY, pullMark } from '@ferretry/core-asks/contract/v2';
 import type { ReactNode } from 'react';
 
@@ -23,6 +24,17 @@ export interface Drawn {
   ) => void;
 }
 
+/** Whose words the box stands in: with nobody, Pull requests does not know the project and draws no pull request. */
+function ProbeBox({ value }: { readonly value: Drawn }): ReactNode {
+  const place = useLinkPlace();
+  return (
+    <div
+      data-probe-merge-card={`${value.repo}#${value.number}`}
+      data-probe-place={place !== null && 'ferret' in place ? place.ferret : undefined}
+    />
+  );
+}
+
 /** `from`: the plugin that offers the box. */
 export const shellWithCard = (drawn: Drawn[], blocked = false, from = 'pulls') =>
   ({
@@ -44,7 +56,7 @@ export const shellWithCard = (drawn: Drawn[], blocked = false, from = 'pulls') =
         renderers: {
           'reference:%merge': ({ value }: { readonly value: Drawn }): ReactNode => {
             drawn.push(value);
-            return <div data-probe-merge-card={`${value.repo}#${value.number}`} />;
+            return <ProbeBox value={value} />;
           },
         },
       }),

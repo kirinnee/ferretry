@@ -17,7 +17,8 @@ export type RequestSurface = 'window' | 'chat' | 'item' | 'list';
 
 /** What a card hands its own drawing: it is finished (sent, refused or cancelled), or wants the list read again. */
 export interface RequestCardHooks {
-  readonly onDone: () => void;
+  /** `yes`: the press was a yes whose answer had not come back when the card went (a merge): it is done only if the machine's record says yes. */
+  readonly onDone: (only?: 'yes') => void;
   readonly onRefresh: () => void;
   /**
    * Puts the WHOLE batch off as the window's own "Later" does, so a card that sends the person to a page (Open) leaves that page in
