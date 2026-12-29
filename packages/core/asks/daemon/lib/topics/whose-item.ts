@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import type { Statement } from '@ferretry/kernel/worker-db';
 import type { AskId } from '../../../contract/v2/index.ts';
 import { REQUEST_ROW_SQL } from '../../../contract/v2/request-rows.ts';
+import { planTaskAsks, putInChat } from '../chats/statements.ts';
 import type { AsksStorePort } from '../store/ports.ts';
 import type { Plan } from '../store/queries.ts';
 import { idText } from '../store/rows.ts';
@@ -30,9 +32,31 @@ export const planProgramsItems: Plan = {
  * known ferret leads leaves its item as it is, and so does a board that cannot say it now: it is asked again. Where nothing changed nothing is written
  * and nobody is told, so an open page reads nothing anew.
  */
-export async function itemsToTheirFerrets({ store, publish, ferretsOf, sessions }: WhoseItemDeps): Promise<number> {
+export async function itemsToTheirFerrets(deps: WhoseItemDeps): Promise<number> {
+  const items = await goAlong(deps, planProgramsItems, ({ id, ferret }, lead) => [
+    {
+      sql: "UPDATE asks SET about_kind = 'ferret', about_ref = ? WHERE id = ? AND state = 'open' AND about_ref IS ?",
+      params: [lead, id, ferret],
+      expectChanges: 1,
+    },
+  ]);
+  // What a watch or a loop asks is about the TASK and stays so: only the chat it stands in is written.
+  return items + (await goAlong(deps, planTaskAsks, ({ id }, lead) => putInChat(id, lead)));
+}
+
+interface OfTask {
+  readonly id: number;
+  readonly ferret: string | null;
+  readonly task: string;
+}
+
+async function goAlong(
+  { store, publish, ferretsOf, sessions }: WhoseItemDeps,
+  plan: Plan,
+  write: (row: OfTask, lead: string) => readonly Statement[],
+): Promise<number> {
   let moved = 0;
-  for (const row of await store.rows<{ id: number; ferret: string | null; task: string }>(planProgramsItems)) {
+  for (const row of await store.rows<OfTask>(plan)) {
     const [lead] = await ferretsOf(row.task).catch(() => []);
     if (lead === undefined || lead === row.ferret || !(await sessions.has(lead).catch(() => false))) continue;
     const done = await store.commit({
@@ -42,13 +66,7 @@ export async function itemsToTheirFerrets({ store, publish, ferretsOf, sessions 
         digest: `${String(row.id)} ${lead}`,
         result: '{}',
       },
-      statements: [
-        {
-          sql: "UPDATE asks SET about_kind = 'ferret', about_ref = ? WHERE id = ? AND state = 'open' AND about_ref IS ?",
-          params: [lead, row.id, row.ferret],
-          expectChanges: 1,
-        },
-      ],
+      statements: [...write(row, lead)],
       changes: [{ entity: 'ask', id: idText(row.id), tombstone: false }],
     });
     // Answered or moved in this very moment: the next look sees what it is now.

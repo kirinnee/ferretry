@@ -106,6 +106,8 @@ describe('what an ask offers', () => {
     expect(boardOf(row(1, { from: 'f1' }))).toBe('f1');
     expect(boardOf(row(1, { from: undefined, about: { kind: 'ferret', ref: 'f2' } }))).toBe('f2');
     expect(boardOf(row(1, { from: undefined, about: { kind: 'task', ref: 'F1' } }))).toBe('machine-agenda');
+    // What a watch or a loop asks about a task stands in the chat of its ferret, so its page has that ferret's message box.
+    expect(boardOf(row(1, { from: undefined, about: { kind: 'task', ref: 'F1' }, chat: 'f3' }))).toBe('f3');
     expect(isMachineAsk(row(1, { from: undefined, about: { kind: 'ferret', ref: 'f2' } }))).toBe(false);
   });
 });
