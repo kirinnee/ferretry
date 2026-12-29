@@ -171,6 +171,7 @@ export const startWorld = async (options: {
       });
     // The talking ferret's pane runs a stand-in `claude`: the daemon is built (and later asked to start the ferret) with ONLY
     // the fake harness folder on its PATH, which its own test-mode guard requires.
+    if (harness !== undefined) for (const tool of ['systemd-run', 'systemctl', 'ionice', 'choom', 'nice']) await Bun.$`ln -sf ${Bun.which(tool) ?? '/bin/false'} ${harness.dir}/${tool}`.nothrow();
     const daemon =
       options.daemonBinary !== undefined
         ? await startCompiledDaemon({

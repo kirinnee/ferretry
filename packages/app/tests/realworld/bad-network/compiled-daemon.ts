@@ -59,6 +59,8 @@ export const startCompiledDaemon = async (options: CompiledDaemonOptions): Promi
     FY_HOME: home,
     FY_PORT: '0',
     LANG: 'C.UTF-8',
+    XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? '',
+    DBUS_SESSION_BUS_ADDRESS: `unix:path=${process.env.XDG_RUNTIME_DIR}/bus`,
     FY_MODEL_CATALOG: 'off',
     FY_LOCAL_MODELS: 'off',
     FY_RELAY_DIRECTORY_ORIGIN: 'off',
