@@ -30,11 +30,17 @@ export const useEndSeen = (
     let drop = (): void => undefined;
     let inside = false;
     let watch: IntersectionObserver | undefined;
-    /** How much of the window's foot is covered at the place of the end; 0 when the end stands free. The strip under the foot is no place to read either. */
+    /**
+     * How much of the window's foot is covered at the place of the end; 0 when the end stands free. The strip under a foot that stays in sight is no place to
+     * read either; buttons that do not stay (a design's in a wide view, beside the version) stand over the text and cover nothing.
+     */
     const covered = (): number => {
-      const lid = over?.current?.getBoundingClientRect();
+      const bar = over?.current ?? null;
+      if (bar === null) return 0;
+      const lid = bar.getBoundingClientRect();
       const spot = mark.getBoundingClientRect();
-      return lid === undefined || spot.bottom <= lid.top + 1 ? 0 : window.innerHeight - lid.top;
+      const stays = (): boolean => getComputedStyle(bar.closest('.fy-work-doc__actions') ?? bar).position === 'sticky';
+      return spot.bottom <= lid.top + 1 || (spot.top >= lid.bottom && !stays()) ? 0 : window.innerHeight - lid.top;
     };
     const seen = (): void => {
       const foot = covered();

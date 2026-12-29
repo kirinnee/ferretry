@@ -909,12 +909,25 @@ describe('what is new for the reader', () => {
     await eyes.end(true);
     expect(w.read).toEqual([]);
     expect(eyes.margins().at(-1)).toBe(`0px 0px -${String(window.innerHeight - 700)}px 0px`);
-    // Pushed on, into the strip under the foot: that is no place to read either.
+    // Pushed on, into the strip under a foot that stays in sight: that is no place to read either.
+    find('.fy-work-doc__actions').style.position = 'sticky';
     at(find('.fy-work-doc__end'), 801, 802);
     await eyes.end(true);
     expect(w.read).toEqual([]);
     // Scrolled on: it stands above the foot now.
     at(find('.fy-work-doc__end'), 600, 601);
+    await eyes.end(true);
+    expect(w.read).toEqual(['a:a']);
+  });
+
+  it('reads an end under buttons that stand beside the version: those are no foot', async () => {
+    const w = world(design(2, { a: 'a', b: 'b' }), ['a', 'b']);
+    await show(w);
+    const at = (element: HTMLElement, top: number, bottom: number): void => {
+      element.getBoundingClientRect = () => ({ top, bottom }) as DOMRect;
+    };
+    at(find('.fy-work-doc__actions'), 100, 140);
+    at(find('.fy-work-doc__end'), 500, 501);
     await eyes.end(true);
     expect(w.read).toEqual(['a:a']);
   });
