@@ -93,7 +93,7 @@ export function ShownTextProvider({
 const nameKey = (name: string): string => name.trim().toLowerCase();
 
 /** Both lists as one, each name once in any case: a word whose name is taken goes, another name that is taken goes alone. */
-export const joinedWords = (own: readonly ProseTerm[], given: readonly ProseTerm[]): readonly ProseTerm[] => {
+const joinedWords = (own: readonly ProseTerm[], given: readonly ProseTerm[]): readonly ProseTerm[] => {
   const taken = new Set(own.flatMap(word => [word.term, ...(word.aliases ?? [])]).map(nameKey));
   const take = (name: string): boolean => !taken.has(nameKey(name)) && taken.add(nameKey(name)) !== undefined;
   const more = given.filter(word => take(word.term));

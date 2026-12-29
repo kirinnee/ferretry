@@ -22,7 +22,7 @@ const FROM: Readonly<Record<ShownWord['from'], string>> = {
 };
 
 /** What a page shows, as the route names it: the one id it names. `undefined`: it names none, and nothing is read. */
-export const subjectOf = (shown: UlShown): { readonly kind: ShownKind; readonly id: string } | undefined => {
+const subjectOf = (shown: UlShown): { readonly kind: ShownKind; readonly id: string } | undefined => {
   for (const kind of ['item', 'topic', 'task', 'ferret'] as const) {
     const id = shown[kind];
     if (id !== undefined && id !== '') return { kind, id };
