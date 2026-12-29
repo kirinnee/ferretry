@@ -2,7 +2,7 @@
  * WHAT A YES LETS THROUGH IS SEEN FIRST, to its last line: the question's own words and every tab that holds what is allowed. One part for the card of a
  * request and for the question's own page, so both hold the same yes for the same reason.
  */
-import { boxHasRoom, leadOn, Markdown, ShownWhole, STOOD_STILL } from '@ferretry/app';
+import { boxHasRoom, leadOn, Markdown, onceFirstCounts, ShownWhole, STOOD_STILL } from '@ferretry/app';
 import { ReadToEnd } from '@ferretry/app/ui';
 import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import type { AskFull } from '../../../contract/index.ts';
@@ -183,21 +183,38 @@ export function useAllowedText(
   /** The same without waiting for a drawing: a press looks first, and what that look said counts for this very press. */
   const staysNow = useRef(false);
   const box = useRef<HTMLDivElement>(null);
+  const go = useCallback(
+    (read: HTMLElement): void => {
+      // In a box of its own the keyboard goes with it: the line that was pressed goes away.
+      if (!page) read.focus({ preventScroll: true });
+      // A box that has room on the screen is shown whole, and stays where it is when it is: nothing moves under the finger then.
+      // In one step there: a chat takes the slow last pixels of a smooth way near its end for a reader who came back, and goes to its end again.
+      leadOn(read, (side, isTry) => {
+        read.scrollIntoView?.({
+          block: !page && boxHasRoom(read) ? 'nearest' : side,
+          behavior: page && !isTry ? 'smooth' : 'instant',
+        });
+      });
+    },
+    [page],
+  );
+  /** Ends the wait for the first line (`onceFirstCounts`). */
+  const waits = useRef<(() => void) | undefined>(undefined);
   const lead = useCallback((): void => {
     const read = box.current?.querySelector<HTMLElement>('[data-read-to-end]') ?? null;
     // The end is in sight and only has to stay there: a press moves nothing, else a quick second one would lead away from it again.
     if (read === null || staysNow.current) return;
-    // In a box of its own the keyboard goes with it: the line that was pressed goes away.
-    if (!page) read.focus({ preventScroll: true });
-    // A box that has room on the screen is shown whole, and stays where it is when it is: nothing moves under the finger then.
-    // In one step there: a chat takes the slow last pixels of a smooth way near its end for a reader who came back, and goes to its end again.
-    leadOn(read, (side, isTry) => {
-      read.scrollIntoView?.({
-        block: !page && boxHasRoom(read) ? 'nearest' : side,
-        behavior: page && !isTry ? 'smooth' : 'instant',
-      });
+    waits.current?.();
+    // A quick second press: the first line stands there and does not count yet. The way goes on by itself then, and never back and forth.
+    waits.current = onceFirstCounts(read, () => {
+      waits.current = undefined;
+      go(read);
     });
-  }, [page]);
+    if (waits.current === undefined) go(read);
+  }, [go]);
+  // Another question, or the page closed: nothing moves any more.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `text` is the trigger, nothing in the body reads it
+  useEffect(() => () => waits.current?.(), [text]);
   return {
     seen,
     stays,
