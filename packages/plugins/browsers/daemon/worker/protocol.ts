@@ -287,6 +287,8 @@ export type WorkerEvent =
   | { readonly kind: 'page-changed'; readonly pageId: string }
   /** The page's picture could not be started again and is not asked for any more by itself. */
   | { readonly kind: 'picture-stopped'; readonly pageId: string }
+  /** The number of the document the page shows: every picture after this record is of it, until the next one. */
+  | { readonly kind: 'document'; readonly pageId: string; readonly document: number }
   | {
       readonly kind: 'frame';
       readonly frame: BrowserScreencastFrame;
@@ -370,6 +372,13 @@ export function parseWorkerLine(line: string): WorkerEvent {
     case 'screencast-stopped': {
       const pageId = pageIdentity(message['pageId']);
       return pageId === undefined ? IGNORED : { kind: 'picture-stopped', pageId };
+    }
+    case 'screencast-document': {
+      const pageId = pageIdentity(message['pageId']);
+      const document = message['document'];
+      return pageId === undefined || typeof document !== 'number' || !Number.isSafeInteger(document) || document < 1
+        ? IGNORED
+        : { kind: 'document', pageId, document };
     }
     default:
       break;

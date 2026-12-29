@@ -99,7 +99,7 @@ class FakeHost implements BrowserViewerHost {
   failNextDispatch = false;
   onFrame?: (frame: BrowserScreencastFrame) => void;
   onTerminal?: (signal: ViewerTerminalSignal) => void;
-  onPictureStopped?: (pageId: string) => void;
+  onPictureStopped?: (pageId: string, document?: number) => void;
   /** Set by a row that wants to hear the pace the cast should keep. */
   pictureMode?: (sessionId: string, viewerId: string, castMs: number, crisp: boolean) => void;
   /** Emitted during the attach round trip, before the stream object exists. */
@@ -107,6 +107,7 @@ class FakeHost implements BrowserViewerHost {
     readonly frame?: BrowserScreencastFrame;
     readonly terminal?: ViewerTerminalSignal;
     readonly stopped?: string;
+    readonly document?: number;
   };
   /** The viewer id this host minted on attach, and the one each input was dispatched for. */
   readonly minted = 'minted-viewer-1';
@@ -115,16 +116,19 @@ class FakeHost implements BrowserViewerHost {
   readonly dispatchedFor: (string | undefined)[] = [];
   /** The size of the picture each input said it was made over (`undefined` when it named none). */
   readonly dispatchedLayout: ({ readonly width: number; readonly height: number } | undefined)[] = [];
+  /** The number of the document that picture showed (`undefined` when it named none). */
+  readonly dispatchedDocument: (number | undefined)[] = [];
 
   attachViewer(
     _sessionId: string,
     onFrame: (frame: BrowserScreencastFrame) => void,
     onTerminal: (signal: ViewerTerminalSignal) => void,
-    onPictureStopped?: (pageId: string) => void,
+    onPictureStopped?: (pageId: string, document?: number) => void,
   ): Promise<ViewerAttachment> {
     this.onPictureStopped = onPictureStopped;
     this.onFrame = onFrame;
     this.onTerminal = onTerminal;
+    if (this.early?.document !== undefined) onPictureStopped?.('page-1', this.early.document);
     if (this.early?.frame) onFrame(this.early.frame);
     if (this.early?.stopped !== undefined) onPictureStopped?.(this.early.stopped);
     if (this.early?.terminal) onTerminal(this.early.terminal);
@@ -142,10 +146,12 @@ class FakeHost implements BrowserViewerHost {
     viewerId: string,
     page?: string,
     layout?: { readonly width: number; readonly height: number },
+    document?: number,
   ): Promise<void> {
     this.dispatchedAs.push(viewerId);
     this.dispatchedFor.push(page);
     this.dispatchedLayout.push(layout);
+    this.dispatchedDocument.push(document);
     if (this.failNextDispatch) {
       this.failNextDispatch = false;
       return Promise.reject(new Error('page detached'));
@@ -486,6 +492,37 @@ describe('browser viewer stream — downstream frames', () => {
     should(clock.armed).be.false();
   });
 
+  it('should say the number of a new document before any picture of it, also over a transport that dropped the word at first', async () => {
+    const { host, downstream, clock } = await connect();
+    host.onFrame?.(frame());
+    clock.advance(ORDINARY_PICTURE_MS);
+    downstream.result = 0;
+
+    // Act: the word is dropped once, and its picture is there before the retry.
+    host.onPictureStopped?.('page-1', 7);
+    host.onFrame?.(frame());
+    downstream.result = undefined;
+    clock.advance(16);
+
+    // Assert
+    const said = '{"pictureStopped":"page-1","document":7}';
+    should(downstream.texts.map(each => each.text).at(-1)).equal(said);
+    should(downstream.texts.at(-1)?.after).equal(1);
+    should(downstream.sent).have.length(2);
+    host.onPictureStopped?.('page-1');
+    should(downstream.texts.map(each => each.text).at(-1)).equal('{"pictureStopped":"page-1"}');
+  });
+
+  it('should say the number again when the transport dropped it and nothing else is waiting', async () => {
+    const { host, downstream, clock } = await connect();
+    downstream.result = 0;
+    host.onPictureStopped?.('page-1', 7);
+    downstream.result = undefined;
+    clock.advance(16);
+    should(downstream.texts).have.length(2);
+    should(clock.armed).be.false();
+  });
+
   it('should say it to a viewer who joins while the picture is stopped, over an older frame but not over a newer one', async () => {
     const host = new FakeHost();
     host.early = { frame: frame(), stopped: 'page-1' };
@@ -804,6 +841,29 @@ describe('browser viewer stream — upstream input', () => {
     // Assert
     should(host.dispatchedLayout).deepEqual([{ width: 390, height: 844 }, undefined, undefined, undefined]);
     should(host.dispatched).have.length(4);
+  });
+
+  it('should hand the host the number of the document an input was made over, and nothing when it names none or nonsense', async () => {
+    const { host, stream } = await connect();
+    for (const document of [7, undefined, '7', 7.5]) {
+      stream.fromClient(message({ kind: 'insertText', text: 'a', document }));
+      await stream.settled;
+    }
+    should(host.dispatchedDocument).deepEqual([7, undefined, undefined, undefined]);
+    should(host.dispatched).have.length(4);
+  });
+
+  it('should tell a viewer who joins which document the page holds, and only then show it', async () => {
+    for (const early of [
+      { document: 7, frame: frame() },
+      { document: 7, stopped: 'page-1' },
+    ]) {
+      const host = new FakeHost();
+      host.early = early;
+      const { downstream } = await connect({ host });
+      should(downstream.texts[0]).deepEqual({ text: '{"pictureStopped":"page-1","document":7}', after: 0 });
+      should([downstream.texts.length, downstream.sent.length]).deepEqual('frame' in early ? [1, 1] : [2, 0]);
+    }
   });
 
   it('B1 should be the viewer the host minted on attach, and type as that viewer alone', async () => {

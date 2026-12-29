@@ -713,6 +713,34 @@ describe('M3 a resume tells its caller what it typed for the message (ResumeOpti
     expect(told).toEqual([]);
   });
 
+  test('M3 a line that was typed and whose Enter nothing confirms, or that may have been typed, is told too; one that was never typed is not', async () => {
+    for (const [failure, tells] of [
+      [{ kind: 'unconfirmed', stranded: true }, true],
+      [{ kind: 'unconfirmed', stranded: false }, true],
+      [undefined, true],
+      [{ kind: 'composer_occupied', draft: '' }, false],
+      [{ kind: 'not_ready', why: 'exited' }, false],
+    ] as const) {
+      const w = await world();
+      const id = await started(w, 'Build the thing.');
+      await w.service.stop(id as never, 'now');
+      w.runner.deliver = async () => {
+        throw Object.assign(new Error('fixture'), { deliveryFailure: failure });
+      };
+      const told: unknown[] = [];
+
+      const resumed = await w.service.resume(id as never, 'Again.', {
+        origin: PERSON_ORIGIN,
+        onCarried: typed => void told.push(typed),
+      });
+
+      // The resume says what it always said; who carries the message knows what lies in the box.
+      expect(resumed.ok).toBe(false);
+      const file = turnFile(w, id, 2);
+      expect(told).toEqual(tells ? [{ text: turnFileInstruction(file), turn: 2, file }] : []);
+    }
+  });
+
   test('M3 a caller whose answer throws never changes the resume', async () => {
     const w = await world();
     const id = await started(w);

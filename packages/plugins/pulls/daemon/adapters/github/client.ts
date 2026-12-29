@@ -6,7 +6,15 @@ import {
   type GitAccountsApi,
   type GitApiAnswer,
 } from '@ferretry/plugin-git-accounts/contract';
-import { GithubBodySchema, PULLS_CODES, type PullsCode, type RateResource } from '../../../contract/index.ts';
+import {
+  codeOfRefusal,
+  GithubBodySchema,
+  PULLS_CODES,
+  refusedSentence,
+  whyRefused,
+  type PullsCode,
+  type RateResource,
+} from '../../../contract/index.ts';
 import type { PullsCache } from '../../lib/cache/store.ts';
 import { RateBudget } from './budget.ts';
 import { nextPagePath } from './link.ts';
@@ -135,7 +143,7 @@ export class GithubClient {
       });
     }
     if (answer.status !== 200) {
-      const failure = this.#failure(reading.account, 'rest', answer.status);
+      const failure = this.#failure(reading.account, 'rest', answer.status, answer.body, reading.path);
       return err(answer.status === 404 && saysUnprotected(answer.body) ? { ...failure, unprotected: true } : failure);
     }
     // The seam turns text it cannot parse into `null`; a 200 with no usable body is not an answer and is never kept.
@@ -184,7 +192,7 @@ export class GithubClient {
     if (paused !== undefined) return err(paused);
     const call = await this.#call(account, 'graphql', { method: 'POST', path: '/graphql', body: { query, variables } });
     if (!call.ok) return call;
-    if (call.value.status !== 200) return err(this.#failure(account, 'graphql', call.value.status));
+    if (call.value.status !== 200) return err(this.#failure(account, 'graphql', call.value.status, call.value.body));
     const body = call.value.body as { data?: unknown; errors?: unknown } | undefined;
     if (
       body === undefined ||
@@ -256,18 +264,20 @@ export class GithubClient {
     return ok(answer);
   }
 
-  /** A status that is not an answer. A 403 or 429 that used up the allowance reads as `paused`, not as "denied". */
-  #failure(account: GitAccountId, resource: RateResource, status: number): ReadFailure {
+  /**
+   * A status that is not an answer. A 403 or 429 that used up the allowance reads as `paused`, not as "refused". A 401, 403 or
+   * 404 is one of three different refusals (`whyRefused`), each with its own code and words; GitHub's text is read, never passed on.
+   */
+  #failure(account: GitAccountId, resource: RateResource, status: number, body?: unknown, path?: string): ReadFailure {
     const paused = this.#paused(account, resource);
     if (paused !== undefined) return paused;
-    if (status === 404)
-      return {
-        code: PULLS_CODES.notFound,
-        status,
-        message: 'GitHub does not have that, or this account cannot see it',
-      };
-    if (status === 401 || status === 403 || status === 429)
-      return { code: PULLS_CODES.denied, status, message: 'GitHub refused that request' };
+    const why = whyRefused(status, body);
+    if (why !== undefined) {
+      const code = codeOfRefusal(why, status);
+      const named = /^\/repos\/([^/?#]+)\/([^/?#]+)/u.exec(path ?? '');
+      const repo = named?.[1] === undefined || named[2] === undefined ? undefined : { owner: named[1], name: named[2] };
+      return { code, status, message: refusedSentence(code, repo) ?? 'GitHub refused that request' };
+    }
     return { code: PULLS_CODES.github, status, message: 'GitHub answered with an error' };
   }
 }

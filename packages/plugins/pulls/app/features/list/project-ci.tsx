@@ -32,6 +32,7 @@ import {
 } from './project-ci-model.ts';
 import { projectPagePath } from '../../lib/paths.ts';
 import { needsOf, openTotal } from '../overview/overview-model.ts';
+import { RefusedRepos } from './refused-repos.tsx';
 import { useStoredOverview } from './use-stored-overview.ts';
 
 interface Props {
@@ -88,10 +89,15 @@ export function ProjectRuns({
           Couldn’t refresh ({reading.stale}). This is the last list that was read.
         </p>
       )}
+      {view?.unreadable !== undefined && <RefusedRepos refused={view.unreadable} scope="runs" />}
       {tab === undefined || tab.mains.length === 0 ? (
-        <p className="m-0 text-meta text-muted" data-runs-empty="">
-          No repository is watched here yet.
-        </p>
+        <>
+          <p className="m-0 text-meta text-muted" data-runs-empty={view?.unreadable === undefined ? 'none' : 'refused'}>
+            {view?.unreadable === undefined
+              ? 'No repository is watched here yet.'
+              : 'No repository could be read, so there are no runs to show.'}
+          </p>
+        </>
       ) : (
         <>
           <h2 className="m-0 text-title font-semibold text-fg">On main</h2>

@@ -3,6 +3,7 @@ import type { CDPSession, Page } from 'playwright-core';
 import type { BrowserCapture, CaptureFrameEvent } from './capture/index.ts';
 import { AckPacer } from './ack-pacer.ts';
 import { CastRearm } from './cast-rearm.ts';
+import type { PageDocuments } from './page-documents.ts';
 import { SharpSettle, type SharpSettlePorts } from './sharp-settle.ts';
 
 interface Viewport {
@@ -22,6 +23,7 @@ interface ScreencastPorts {
   readonly now: () => number;
   readonly timers: SharpSettlePorts<CaptureFrameEvent>['timers'];
   readonly capture: BrowserCapture;
+  readonly documents: PageDocuments;
   readonly id: (page: Page) => string;
   readonly session: (page: Page) => Promise<CDPSession>;
   readonly viewport: (id: string) => Viewport;
@@ -35,6 +37,12 @@ interface ScreencastPorts {
  * clock being set back, and starts a new line instead: dropping everything after it would freeze the picture for good.
  */
 const OVERTAKEN_STAMP_S = 2;
+/** A new document no picture of which has gone out by then is asked for. */
+const NEW_DOCUMENT_MS = 2_000;
+
+/** The size Chrome says a picture has, or the page's own when it says none or only rounded it. */
+const sizeOf = (said: unknown, own: number): number =>
+  typeof said === 'number' && Math.abs(said - own) > 1 ? said : own;
 
 /** Chrome/session plumbing; all scheduling and held-frame decisions belong to one SharpSettle per cast. */
 export class Screencasts {
@@ -90,12 +98,39 @@ export class Screencasts {
     this.casts.get(id)?.frames.documentChanged();
   }
 
+  /** The page's main frame shows another document: every screen is told so before the first picture of it. */
+  documentReplaced(page: Page): void {
+    const id = this.ports.id(page);
+    this.ports.documents.replaced(id, this.watched(id));
+    // A picture of the document before that is still being checked is refused, whatever Chrome tells of the two first.
+    this.ports.capture.documentReplaced(page);
+    this.casts.get(id)?.frames.documentReplaced();
+    if (!this.watched(id)) return;
+    this.tellDocument(id);
+    // Chrome may have nothing more to send by itself. Asked for, the picture comes or the screens hear that it stopped. Only for a document
+    // that stays: a page that goes on by itself again and again gets no fresh asks each time.
+    const document = this.ports.documents.number(id);
+    this.ports.timers.set(() => {
+      const { documents } = this.ports;
+      if (this.watched(id) && documents.number(id) === document && documents.isUnseen(id)) {
+        this.rearm.renew(id);
+        this.rearm.withheld(page, id, this.epochs.get(id) ?? 0);
+      }
+    }, NEW_DOCUMENT_MS);
+  }
+
+  private tellDocument(id: string): void {
+    this.ports.send({ type: 'screencast-document', pageId: id, document: this.ports.documents.number(id) });
+  }
+
   async start(page: Page, viewport: Viewport): Promise<void> {
     const id = this.ports.id(page);
     const before = this.starting.get(id);
     // A first start that fails is its viewer's failure alone. One that was to replace a picture has somebody waiting for it.
     const own = { watched: this.watched(id) || (before?.watched === true && !before.left), left: false };
     this.starting.set(id, own);
+    // Whoever joins is told before the first picture; one who knows is not told again (`client.ts`).
+    this.tellDocument(id);
     try {
       await this.begin(page, id, viewport);
     } finally {
@@ -135,10 +170,8 @@ export class Screencasts {
       send: (pixels, sharp, event) => {
         const current = this.ports.viewport(id);
         // Native events are CSS-sized. A guarded or sharp picture is a screenshot of the CURRENT viewport, not the triggering event's.
-        const width =
-          !sharp && typeof event?.metadata?.deviceWidth === 'number' ? event.metadata.deviceWidth : current.width;
-        const height =
-          !sharp && typeof event?.metadata?.deviceHeight === 'number' ? event.metadata.deviceHeight : current.height;
+        const width = sharp ? current.width : sizeOf(event?.metadata?.deviceWidth, current.width);
+        const height = sharp ? current.height : sizeOf(event?.metadata?.deviceHeight, current.height);
         this.ports.send({
           type: 'screencast-frame',
           pageId: id,
@@ -148,6 +181,7 @@ export class Screencasts {
           ...(sharp && current.scale !== undefined ? { scale: current.scale } : {}),
         });
         this.rearm.settled(id);
+        this.ports.documents.seen(id);
       },
       withheld: () => this.rearm.withheld(page, id, epoch ?? 0),
       timers: this.ports.timers,
@@ -165,6 +199,11 @@ export class Screencasts {
       // Acknowledged once, when the cast's pace allows: no Chrome ID survives in a held event or reaches a viewer.
       if (typeof event.sessionId === 'number') acks.arrived(event.sessionId);
       if (typeof event.data !== 'string') return;
+      // Of a guarded page Chrome's picture is only the sign of a change: what is sent is a screenshot at the page's own size.
+      if (!capture.paintsOwnPixels(page) && this.isOdd(id, event.metadata)) {
+        this.rearm.withheld(page, id, epoch ?? 0);
+        return;
+      }
       // Chrome makes several jpegs at once and hands each over when IT is done, so a small picture taken later can arrive before a big one
       // taken earlier. The older one is then not the page any more: it is acknowledged (above) and dropped, never taken for a new change.
       const stamp = event.metadata?.timestamp;
@@ -211,6 +250,19 @@ export class Screencasts {
       if (this.casts.get(id) === cast) await this.end(id, false);
       throw error;
     }
+  }
+
+  /**
+   * Chrome draws a page at another size for the moment of a ferret's screenshot, and a picture of the cast can come out of that moment. It is not
+   * what the page looks like, so another is asked for, which gives the page its size again. When none of that size comes, the screens hear that
+   * the picture stopped.
+   */
+  private isOdd(id: string, metadata: CaptureFrameEvent['metadata']): boolean {
+    const own = this.ports.viewport(id);
+    return (
+      sizeOf(metadata?.deviceWidth, own.width) !== own.width ||
+      sizeOf(metadata?.deviceHeight, own.height) !== own.height
+    );
   }
 
   async stop(id: string): Promise<void> {

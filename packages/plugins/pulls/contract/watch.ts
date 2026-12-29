@@ -268,6 +268,13 @@ export const PullsChanged = defineEvent(
   }),
 );
 
+export const WatchedUnreadSchema = z.strictObject({
+  repo: RepoRefSchema,
+  /** Why the first look did not answer: a code of ours (`refusedWords` says it), never GitHub's text. */
+  code: z.string().max(60),
+});
+export type WatchedUnread = z.infer<typeof WatchedUnreadSchema>;
+
 export const WatchProjectViewSchema = z.strictObject({
   project: WatchProjectIdSchema,
   watch: z.boolean(),
@@ -288,8 +295,8 @@ export const WatchProjectViewSchema = z.strictObject({
    * is paced to GitHub's limit). Absent when none: the list is whole. The screen says "read N of M, the rest follows".
    */
   waiting: z.number().int().positive().max(MAX_WATCHED_REPOS).optional(),
-  /** Repositories whose first look failed (renamed, deleted, no access): not "still to come". The screen says they could not be read. */
-  unreadable: z.number().int().positive().max(MAX_WATCHED_REPOS).optional(),
+  /** Repositories whose first look failed (renamed, deleted, no access): not "still to come". Each is named with why (a code of ours), so the screen says which one and what to do. */
+  unreadable: z.array(WatchedUnreadSchema).min(1).max(MAX_WATCHED_REPOS).optional(),
 });
 export type WatchProjectView = z.infer<typeof WatchProjectViewSchema>;
 

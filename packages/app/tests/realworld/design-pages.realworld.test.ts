@@ -393,7 +393,7 @@ test('in its item the answers stay in sight while the pages are read', async () 
     expect(await tabs.nth(0).getAttribute('aria-selected')).toBe('true');
     expect(await answers.isDisabled(), 'no yes to what was not opened').toBe(true);
     await page.locator('[data-plan-open]').click();
-    expect(await tabs.nth(2).getAttribute('aria-selected')).toBe('true');
+    await tabs.nth(2).and(page.locator('[aria-selected="true"]')).waitFor({ timeout: 15_000 });
     await tabs.nth(2).evaluate(tab => tab.scrollIntoView({ block: 'center' }));
     expect(await tabs.nth(2).isVisible(), 'the tabs are on the screen').toBe(true);
     for (const colorScheme of ['dark', 'light'] as const) {
@@ -648,7 +648,8 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     expect(await tab('Now').getAttribute('aria-selected')).toBe('true');
     const approve = page.locator('[data-answer="approve"]');
     await page.locator('[data-plan-open]').click();
-    expect(await tab('Spec').getAttribute('aria-selected')).toBe('true');
+    // The page turns to it a drawing after the press.
+    await tab('Spec').and(page.locator('[aria-selected="true"]')).waitFor({ timeout: 15_000 });
     await approve.and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
     await tab('Spec').evaluate(each => each.scrollIntoView({ block: 'center' }));
     await pictures('spec-asks');
@@ -684,6 +685,15 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     await page.locator('[data-note-line="in-sight"]').waitFor({ state: 'attached' });
     expect(await lead.isVisible()).toBe(false);
     expect(await card.evaluate(each => each === document.activeElement)).toBe(true);
+    // The page glides there: measured once it stands, two looks of a tenth of a second at one place.
+    await card.evaluate(async each => {
+      for (let at = Number.NaN, looks = 0; looks < 100; looks += 1) {
+        const now = each.getBoundingClientRect().top;
+        if (now === at) return;
+        at = now;
+        await new Promise(done => setTimeout(done, 100));
+      }
+    });
     const [note, still] = [await red.boundingBox(), await approve.boundingBox()];
     expect(note?.y ?? 0, `the note is in sight at ${width}`).toBeGreaterThan(0);
     expect((note?.y ?? 9_999) + (note?.height ?? 0)).toBeLessThanOrEqual(still?.y ?? 0);

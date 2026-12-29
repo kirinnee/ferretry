@@ -699,6 +699,12 @@ export type FirstTaskRecovery =
 /** What a resume did about the first task a refused start left owed (closed words: never the task, never a path). */
 export type OwedFirstTask = 'typed' | 'failed' | 'begun' | 'doubt' | 'stopped-by-hand' | 'ran-before';
 
+/** Whether a delivery that failed may have typed its line: it was not confirmed, or failed in no known way (a terminal that broke after the first key). Every other kind proves that nothing was typed. */
+const mayHaveTyped = (error: unknown): boolean => {
+  const kind = runnerDeliveryFailure(error)?.kind;
+  return kind === undefined || kind === 'unconfirmed';
+};
+
 const AFTER_FIRST_NOT_HANDED =
   'the ferret started and has its first task, but this message was not handed to it; send it again';
 const AFTER_FIRST_TYPED =
@@ -3263,19 +3269,18 @@ export class FerretsService
   ): Promise<Result<FerretId, StartFailure>> {
     const handle = this.registry.get(ferret)?.handle as RunnerHandle | undefined;
     if (handle === undefined) return failed('failed', AFTER_FIRST_NOT_HANDED);
-    // Only a `not_ready` refusal proves that nothing was typed; `unconfirmed`, or a failure of no known kind, may have typed it.
-    const said = (error: unknown) => {
-      const kind = runnerDeliveryFailure(error)?.kind;
-      return failed(
-        'failed',
-        kind === undefined || kind === 'unconfirmed' ? AFTER_FIRST_TYPED : AFTER_FIRST_NOT_HANDED,
-      );
+    const told = () => tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
+    // The line may lie in the box: whoever carries the message watches for exactly it, and nobody is to send it again blindly.
+    const left = () => {
+      told();
+      return failed('failed', AFTER_FIRST_TYPED);
     };
+    const said = (error: unknown) => (mayHaveTyped(error) ? left() : failed('failed', AFTER_FIRST_NOT_HANDED));
     if (runner.queue !== undefined) {
       try {
         const outcome = await runner.queue(handle, turn.instruction, ferret);
-        if (outcome === 'typed') return failed('failed', AFTER_FIRST_TYPED);
-        tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
+        if (outcome === 'typed') return left();
+        told();
         return ok(ferret);
       } catch (error) {
         if (runnerDeliveryFailure(error)?.kind !== 'not_ready') return said(error);
@@ -3293,7 +3298,7 @@ export class FerretsService
     } catch (error) {
       return said(error);
     }
-    tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
+    told();
     return ok(ferret);
   }
 
@@ -3325,6 +3330,9 @@ export class FerretsService
       tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
     } catch (error) {
       this.ports.untyped?.(untypedStart(ferret, error).fields);
+      // Perhaps typed, and still in the box with no Enter: whoever carries the message watches for exactly this line.
+      if (handle !== undefined && mayHaveTyped(error))
+        tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
       return failed(
         'failed',
         'the ferret was relaunched, but its new turn could not be typed into its pane; stop and resume it to hand it a turn again',

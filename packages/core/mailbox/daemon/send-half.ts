@@ -851,7 +851,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * stopped relaunches it with the message as its first turn (every other message is refused first, `neverRevives`). The row is accepted as `revive` BEFORE the relaunch (the same id twice is one message), Ferrets
    * writes the message to the next numbered turn document and types the pointer at it, and tells this send what it typed
    * (`onCarried`): that pointer, not the message, is what the transcript will record, so the row is settled to look for
-   * it (and for that turn) from then on. A relaunch Ferrets refuses, or one that carried nothing, typed nothing: the row
+   * it (and for that turn) from then on. A relaunch that told of nothing it typed typed nothing: the row
    * is taken back and the id starts over.
    */
   const reviveLocked = async (ferret: SessionId, request: TypedSend): Promise<SendResult> => {
@@ -881,6 +881,9 @@ export function buildSendHalf(deps: SendHalfDeps) {
       matchText: told.typed.text,
       turn: told.typed.turn,
       attemptAt: kernel.clock.now(),
+      // The new pane has the line and nothing shows that its Enter took: from here it is watched, and finished, as any
+      // line of ours that was left in the box of a ferret at work.
+      ...(resumed?.ok === true ? {} : { path: 'turn-file' as const }),
     });
     return { ferret, disposition: 'revived', sendId: request.sendId, fate: 'accepted' };
   };
