@@ -908,6 +908,7 @@ describe('settling a hand-over from the send ledger', () => {
     should(movesFrom(typing, 'delivered')).eql([{ state: 'delivered' }, { state: 'read' }]);
     should(movesFrom(delivered, 'delivered')).eql([{ state: 'read' }]);
     should(movesFrom(delivered, 'unaccounted')).eql([]);
+    should(movesFrom(delivered, 'timed_out')).eql([{ state: 'failed', failure: 'it never reached the agent' }]);
     should(movesFrom(message('a', 'human'), 'delivered')).eql([]);
   });
 

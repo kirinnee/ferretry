@@ -117,8 +117,7 @@ export function eachMessageRows({
     let ferret = '';
     let sent = 0;
 
-    const send = async (word: string): Promise<void> => {
-      const sendId = `${name}-${word}`;
+    const send = async (word: string, sendId = `${name}-${word}`): Promise<void> => {
       const answer = await world.daemon.call(
         'POST',
         `/v1/ferrets/${ferret}/send`,
@@ -223,33 +222,36 @@ export function eachMessageRows({
       await eachOnce([AFTER_THE_STOP]);
     });
 
-    it('a message that a stop called off, sent once more, arrives once and with nothing but its own words', async () => {
+    it('a message that a stop called off, twice over, and that is sent again each time arrives once and with nothing but its own words', async () => {
       const state = async () => (await world.daemon.call('GET', `/v1/ferrets/${ferret}`)).json?.state;
       const stop = async () => await world.daemon.call('POST', `/v1/ferrets/${ferret}/stop`, {});
       await stop();
       await eventually('stopped', async () => (await state()) === 'stopped', why);
-      // It starts the ferret and waits for the first screen; the stop comes before its first key.
-      const first = world.daemon.call(
-        'POST',
-        `/v1/ferrets/${ferret}/send`,
-        { message: `Note ${CALLED_OFF}.`, sendId: `off-${name}` },
-        `off-${name}`,
-      );
-      let answered = 'the send has not answered';
-      void first.then(answer => (answered = `the send answered ${String(answer.status)}: ${answer.text}`));
-      await eventually(
-        'it is starting',
-        async () => (await state()) !== 'stopped',
-        () => `${answered}\n${why()}`,
-      );
-      await stop();
-      const refused = await first;
-      expect(refused.status, refused.text).toBeGreaterThanOrEqual(400);
-      expect(refused.text).toContain('nothing was typed; send it again');
-      await eventually('stopped again', async () => (await state()) === 'stopped', why);
-      expect(model.heard(`Note ${CALLED_OFF}.`)).toBe(false);
+      // The message, then "Send again" under the id the page works out from the first (`queue/not-sent.ts`). Each starts the ferret and waits
+      // for the first screen; each time the stop comes before its first key.
+      for (const sendId of [`off-${name}`, `off-${name}-again-1`]) {
+        const pressed = world.daemon.call(
+          'POST',
+          `/v1/ferrets/${ferret}/send`,
+          { message: `Note ${CALLED_OFF}.`, sendId },
+          sendId,
+        );
+        let answered = 'the send has not answered';
+        void pressed.then(answer => (answered = `the send answered ${String(answer.status)}: ${answer.text}`));
+        await eventually(
+          'it is starting',
+          async () => (await state()) !== 'stopped',
+          () => `${answered}\n${why()}`,
+        );
+        await stop();
+        const refused = await pressed;
+        expect(refused.status, refused.text).toBeGreaterThanOrEqual(400);
+        expect(refused.text).toContain('nothing was typed; send it again');
+        await eventually('stopped again', async () => (await state()) === 'stopped', why);
+        expect(model.heard(`Note ${CALLED_OFF}.`)).toBe(false);
+      }
 
-      await send(CALLED_OFF);
+      await send(CALLED_OFF, `off-${name}-again-2`);
       await arrived([CALLED_OFF]);
       await idle();
       await eachOnce([CALLED_OFF]);

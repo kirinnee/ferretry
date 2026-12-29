@@ -207,6 +207,8 @@ export type SendNowChord = (typeof SEND_NOW_CHORDS)[number];
 
 /** What a queue may carry beyond its text: the chord that sends it now instead of Enter (the harness's own, closed). */
 export interface RunnerQueueOptions {
+  /** The send the words are, for a runner that keeps a queue of its own (see `Runner.neverSent`). */
+  readonly sendId?: string;
   readonly sendNow?: SendNowChord;
 }
 
@@ -432,6 +434,13 @@ export interface Runner {
    * what licenses typing a message again. Reads only.
    */
   heldAt?(handle: RunnerHandle, text: string, ferret?: FerretId): Promise<RunnerHeldAt | undefined>;
+  /**
+   * Additive (send path): whether this runner took the send into its own queue (`queue` answered `held`, with its `sendId`) and
+   * let it go UNSENT because the agent ended. Asked after the end, so by the ferret and never by a handle; by the id and never by the
+   * words, for two messages may say the same. `true` is proof that the agent never had it, so every doubt is `false`: a runner that
+   * has started anew, a send it was since given again. Reads only. Absent: the runner cannot say.
+   */
+  neverSent?(ferret: FerretId, sendId: string): Promise<boolean>;
   /**
    * Additive (send path, today's `TmuxSendTerminal.clearComposer`): erases `text` from the composer ONLY when the
    * composer holds exactly that and nothing else, one `C-u` at a time, reading the composer before each key; a person's
