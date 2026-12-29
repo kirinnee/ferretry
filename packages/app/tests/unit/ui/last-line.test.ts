@@ -197,6 +197,9 @@ describe('the end of a text is its last line, not the place after it', () => {
     expect([leadTo(find('#text')), find('#box').scrollTop]).toEqual(['end', 700]);
     words(find('#a'), [60, 76]);
     expect([leadTo(find('#text')), find('#box').scrollTop]).toEqual(['start', 0]);
+    // Its first line was seen before: only the end is left.
+    find('#text').setAttribute('data-read-began', '');
+    expect([leadTo(find('#text')), find('#box').scrollTop]).toEqual(['end', 700]);
   });
 
   it('what is written inside a drawing is the drawing: its lower edge counts', () => {
