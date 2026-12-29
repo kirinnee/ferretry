@@ -74,6 +74,7 @@ describe('what the owner was asked', () => {
         [askRow('A1', 2, { type: 'notice' }), { closedAt: at(3), answeredBy: 'host' }, agenda(['F1'])],
         [askRow('A2', 4), { closedAt: at(5), answeredBy: LEAD }, agenda(['F1'])],
         [askRow('A3', 6), {}, agenda(['F1'])],
+        [askRow('A4', 7, { type: 'notice' }), {}, agenda(['F1'], [replied(8, LEAD)])],
       ]),
       of,
     );

@@ -80,9 +80,15 @@ interface OnIt {
 /** The ended wishes remembered: their clock stands, so only the first look at one reads its ferrets. */
 const REMEMBERED = 100;
 
+interface Looked {
+  readonly wish: Wish;
+  /** Everything it asked for was answered in full, so an ended one can be remembered. */
+  readonly sure: boolean;
+}
+
 export class WishReader {
   readonly #ended = new Map<TaskId, { readonly story: string; readonly wish: Wish }>();
-  readonly #reading = new Map<TaskId, Promise<Wish>>();
+  readonly #reading = new Map<TaskId, Promise<Looked>>();
 
   constructor(private readonly deps: WishDeps) {}
 
@@ -97,11 +103,11 @@ export class WishReader {
     const known = this.#ended.get(id);
     if (known?.story === story) return known.wish;
     const joined = this.#reading.get(id);
-    if (joined !== undefined) return await joined;
+    if (joined !== undefined) return (await joined).wish;
     const reading = this.#read(id, found).finally(() => this.#reading.delete(id));
     this.#reading.set(id, reading);
-    const wish = await reading;
-    if ((wish.end.kind === 'yes' || wish.end.kind === 'dropped') && wish.status === 'read') {
+    const { wish, sure } = await reading;
+    if ((wish.end.kind === 'yes' || wish.end.kind === 'dropped') && sure) {
       this.#ended.delete(id);
       if (this.#ended.size >= REMEMBERED) this.#ended.delete(this.#ended.keys().next().value as TaskId);
       this.#ended.set(id, { story, wish });
@@ -109,7 +115,7 @@ export class WishReader {
     return wish;
   }
 
-  async #read(id: TaskId, found: TaskFamily): Promise<Wish> {
+  async #read(id: TaskId, found: TaskFamily): Promise<Looked> {
     const { board, nowMs } = this.deps;
     const now = nowMs();
     const { task } = found;
@@ -161,7 +167,7 @@ export class WishReader {
     for (const text of new Set((read ?? []).flatMap(({ note }) => (note === undefined ? [] : [note]))))
       notes.push(text);
 
-    return {
+    const wish: Wish = {
       v: 1,
       task: id,
       computedAt: instant(now),
@@ -179,6 +185,8 @@ export class WishReader {
       status: (read ?? []).some(({ status }) => status === 'partial') ? 'partial' : 'read',
       notes: notes.slice(0, WISH_LIMITS.notes),
     };
+    const sure = !asked.short && read !== undefined && read.every(({ status }) => status === 'read');
+    return { wish, sure };
   }
 
   /** The holds of these tasks. A part that is over is held by nobody after its end; the task itself is asked about over all of `whole`. */

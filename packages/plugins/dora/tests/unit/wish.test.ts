@@ -227,6 +227,27 @@ describe('one wish on one clock', () => {
   });
 });
 
+test('a ferret’s reply in an item about the task is not the yes', async () => {
+  const agenda = { agenda: { links: { tasks: ['F1'] }, rounds: [{ reply: { at: at(7), by: LEAD } }] } };
+  const wish = await read({
+    now: 20,
+    tasks: [builtTask('F1', onTime)],
+    ferrets: [lead, builder],
+    asks: [{ row: askRow('A1', 6), full: { closedAt: at(7) }, agenda }],
+  });
+  expect(wish.end).toEqual({ at: at(8), kind: 'done' });
+});
+
+test('an ended wish that was read badly is not remembered', async () => {
+  const ended = { now: 20, tasks: [builtTask('F1', onTime)], ferrets: [lead, builder], asks: [yes] };
+  for (const bad of [{ usageOff: true }, { did: { [BUILDER]: { status: 'unreadable' as const } } }]) {
+    const { wishes } = reader({ ...ended, ...bad });
+    const first = await wishes.read(F1);
+    expect(first.end.kind).toBe('yes');
+    expect(await wishes.read(F1)).not.toBe(first);
+  }
+});
+
 test('a wish that has its yes is read once, two looks at one moment are one read, and one that runs is read again', async () => {
   const ended = reader({ now: 20, tasks: [builtTask('F1', onTime)], ferrets: [lead, builder], asks: [yes] });
   const first = await ended.wishes.read(F1);

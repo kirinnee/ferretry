@@ -32,7 +32,7 @@ Without Usage only the clock is known: the time a ferret held the task is "not k
   apart, never shared out, and its money is not in the sum. A helper belongs to the task it was started on, else to where its lead was.
 - **Nothing missing is 0.** A price nobody knows is "not known", a sum with a hole is "at least", a transcript that is gone is "not known".
 
-A wish that ended with a yes, or was dropped, is remembered (the newest 100), so its ferrets are read once.
+A wish that ended with a yes, or was dropped, is remembered (the newest 100) once everything about it was read in full, so its ferrets are read once.
 
 `GET /v1/dora/tasks/:taskId` is a person's read (it crosses lineages; a ferret reads its own in Time). It shares Time's gate and read
 limits, so it can answer `time_busy`; a read a limit cut says `partial` and the next one goes on.
