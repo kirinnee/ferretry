@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { type FerretId, type FerretRecord, PERSON_ORIGIN, type RunnerDelivery } from '../../../../contract/index.ts';
-import { FakeRunnerFailure } from '../../../../contract/testing/index.ts';
+import { FakeRunner, FakeRunnerFailure } from '../../../../contract/testing/index.ts';
+import { StopFirst } from '../../../../daemon/lib/ferrets/stop-first.ts';
+import { handFirstMessage } from '../../../../daemon/lib/ferrets/unsent-first.ts';
 import { turnFileInstruction } from '../../../../daemon/lib/protocol/turn-handoff.ts';
 import { IDS, turnFile, world, type World } from '../../../support/daemon/deliver-turns-world.ts';
 
@@ -22,7 +24,7 @@ const resume = async (w: World) => await w.service.resume(ID, undefined, { origi
 const send = async (w: World) => await w.service.resume(ID, undefined, { origin: PERSON_ORIGIN, sendFirst: true });
 const say = async (w: World, message: string) => await w.service.resume(ID, message, { origin: PERSON_ORIGIN });
 const kept = async (w: World) => await w.service.firstMessageKept(ID);
-const now = (w: World, state: 'idle' | 'working') => w.registry.put({ ...(w.registry.get(ID) as FerretRecord), state });
+const now = (w: World, state: 'idle' | 'working' | 'starting') => w.registry.put({ ...(w.registry.get(ID) as FerretRecord), state });
 const reason = (result: Awaited<ReturnType<typeof send>>) => (result.ok ? undefined : result.error.reason);
 
 /** A pane that shows no prompt for the first typing: `asked` once it waits, `act` meanwhile, then the runner is as before. */
@@ -56,7 +58,7 @@ describe('a first message that was not sent', () => {
   test('a stop does not wait for the first screen: nothing is typed, whoever started it is told so, and the words are kept as not sent', async () => {
     const w = await world();
     const started = await whileItWaits(w, async () => await w.service.stop(ID, 'now'));
-    expect(reason(started)).toContain('it was stopped before its first message was typed');
+    expect(reason(started)).toContain('it was stopped or restarted before its first message was typed');
     expect(w.registry.get(ID)).toMatchObject({ state: 'stopped', cause: { kind: 'stopped' } });
     expect(typed(w)).toEqual([]);
     expect(await kept(w)).toEqual(NOT_SENT);
@@ -144,6 +146,18 @@ describe('a first message that was not sent', () => {
     expect(typed(w)).toEqual([first(w)]);
   });
 
+  test('while it is only starting nothing is typed into it: the message is still not sent, and goes once it runs', async () => {
+    const w = await stoppedFirst();
+    await resume(w);
+    now(w, 'starting');
+    expect(reason(await send(w))).toContain('still not sent');
+    expect([...typed(w), ...queued(w)]).toEqual([]);
+    expect(await kept(w)).toEqual(NOT_SENT);
+    now(w, 'idle');
+    expect((await send(w)).ok).toBe(true);
+    expect(typed(w)).toEqual([first(w)]);
+  });
+
   test('one whose sending began and was never proved is never sent again, and can be thrown away', async () => {
     const w = await stoppedFirst();
     await resume(w);
@@ -208,6 +222,36 @@ describe('a first message that was not sent', () => {
     expect(await kept(w)).toEqual({});
   });
 
+  test('a restart that could not start it again, and a move, leave the first typing alone: it is finished', async () => {
+    for (const extra of [{}, { target: { harness: 'claude-code' } as never }]) {
+      const w = await world();
+      const screen = Promise.withResolvers<void>();
+      const asked = Promise.withResolvers<void>();
+      const deliver = w.runner.deliver.bind(w.runner);
+      w.runner.deliver = async (...args) => {
+        asked.resolve();
+        await screen.promise;
+        return await deliver(...args);
+      };
+      const started = w.service.start({ folder: '/work', by: 'owner', prompt: TASK }, PERSON_ORIGIN);
+      await asked.promise;
+      const { harness } = w.ports;
+      (w.ports as { harness: unknown }).harness = () => undefined;
+      const restarted = w.service.resume(ID, undefined, {
+        origin: PERSON_ORIGIN,
+        actor: 'daemon',
+        replaceLiveTerminal: true,
+        ...extra,
+      });
+      await Bun.sleep(5);
+      (w.ports as { harness: unknown }).harness = harness;
+      screen.resolve();
+      expect((await started).ok).toBe(true);
+      expect(typed(w)[0]).toBe(first(w));
+      await restarted;
+    }
+  });
+
   test('a ferret that has none is sent none, and nothing is started for it', async () => {
     const w = await world();
     await w.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
@@ -216,4 +260,27 @@ describe('a first message that was not sent', () => {
     expect(reason(await send(w))).toBe(GONE);
     expect(w.runner.starts).toBe(starts);
   });
+});
+
+test('the ledger has the last word right before the first key: one that it does not admit is not typed, at the prompt or into the queue', async () => {
+  for (const busy of [false, true])
+    for (const standing of ['settled', 'unsettled', 'conflict'] as const) {
+      const runner = new FakeRunner();
+      let settled = 0;
+      const fate = await handFirstMessage({
+        runner,
+        handle: runner.adoptable(ID),
+        ferret: ID,
+        text: 'the first message',
+        busy,
+        stopFirst: new StopFirst(),
+        stands: () => true,
+        pause: async () => {},
+        admit: async () => standing,
+        settle: async () => {
+          settled += 1;
+        },
+      });
+      expect([fate, runner.deliveries.length, runner.queued.length, settled]).toEqual(['gone', 0, 0, 0]);
+    }
 });

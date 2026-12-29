@@ -131,7 +131,7 @@ describe('a stop never waits behind a typing that has not begun', () => {
     await w.service.stop(id, 'now');
     expect(await resumed).toMatchObject({
       ok: false,
-      error: { reason: 'it was stopped before this message was typed, so nothing was typed; send it again' },
+      error: { reason: 'it was stopped or restarted before this message was typed, so nothing was typed; send it again' },
     });
     expect(w.registry.get(id)?.state).toBe('stopped');
     expect(carried).toEqual([]);

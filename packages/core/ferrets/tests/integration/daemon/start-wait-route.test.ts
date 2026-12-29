@@ -28,7 +28,8 @@ import { START_QUEUE_JOB } from '../../../daemon/lib/ferrets/start-queue-tick.ts
 const fakePlugin = (id: string) => ({ id, title: id, version: '5.0.0', api: 5 as const, core: false, kinds: [] });
 const NO_FLEET = { ...FULL_DEVICE_GRANTS, fleet: { use: false, configure: false } };
 const standingFor = (request: ApiRequest): CallStanding =>
-  request.headers.get('x-test-caller') === 'device:no-fleet' ? deviceStanding('phone', NO_FLEET) : ownerStanding();
+  request.headers.get('x-test-caller') === 'device:no-fleet' ? deviceStanding('phone', NO_FLEET)
+    : ownerStanding(request.headers.get('x-test-caller') === 'app' ? 'ui' : 'cli');
 
 test('a helper held by the load is told why, a running ferret is told nothing, and a device that may not read ferrets is refused', async () => {
   let hold = true;
@@ -97,9 +98,11 @@ test('a helper held by the load is told why, a running ferret is told nothing, a
     expect((await host.request('GET', `/v1/ferrets/${waiting.value}/start-wait`)).json()).toEqual({});
 
     // A start that failed: its message is kept, and the answer is that one yes, never the message.
-    harness.prepareHome = async () => {
+    const { prepareHome } = harness;
+    const broken = async () => {
       throw new Error('made up');
     };
+    harness.prepareHome = broken;
     const known = new Set((await port.list()).map(each => each.id));
     expect((await port.start({ folder: '/work/late', by: 'owner', prompt: 'water it' }, PERSON_ORIGIN)).ok).toBe(false);
     const late = (await port.list()).find(each => !known.has(each.id));
@@ -125,6 +128,28 @@ test('a helper held by the load is told why, a running ferret is told nothing, a
       body: JSON.stringify({ firstMessage: true }),
     });
     expect(none.status).toBe(409);
+
+    // Stopped before its first message went out, then resumed: a terminal is told that it runs without its task, the app shows the words.
+    for (const [caller, told] of [
+      ['terminal', 'its first message was never sent'],
+      ['app', undefined],
+    ] as const) {
+      harness.prepareHome = broken;
+      const before = new Set((await port.list()).map(each => each.id));
+      await port.start({ folder: `/work/${caller}`, by: 'owner', prompt: 'water it' }, PERSON_ORIGIN);
+      const id = (await port.list()).find(each => !before.has(each.id))?.id;
+      await host.request('POST', `/v1/ferrets/${id}/stop`, { headers, body: '{}' });
+      harness.prepareHome = prepareHome;
+      const resumed = await host.request('POST', `/v1/ferrets/${id}/resume`, {
+        headers: { ...headers, 'x-test-caller': caller },
+        body: '{}',
+      });
+      expect(resumed.status).toBe(200);
+      const { notice } = resumed.json() as { notice?: string };
+      if (told === undefined) expect(notice).toBeUndefined();
+      else expect(notice).toContain(told);
+      expect((await host.request('GET', `/v1/ferrets/${id}/start-wait`)).json()).toEqual({ messageNotSent: true });
+    }
   } finally {
     await host.stop();
   }

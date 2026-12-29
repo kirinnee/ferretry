@@ -38,6 +38,11 @@ export class StopFirst {
     return this.#stops.has(ferret);
   }
 
+  /** Whether a typing of this ferret has not begun yet. */
+  waits(ferret: FerretId): boolean {
+    return this.#waiting.has(ferret);
+  }
+
   /** Runs `stop` (which queues by itself) with the ferret marked as being stopped, from this very call on. */
   async stop<T>(ferret: FerretId, stop: () => Promise<T>): Promise<T> {
     this.#stops.set(ferret, (this.#stops.get(ferret) ?? 0) + 1);

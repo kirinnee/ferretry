@@ -717,10 +717,10 @@ const AFTER_FIRST_NOT_HANDED =
   'the ferret started and has its first task, but this message was not handed to it; send it again';
 const NO_FIRST_MESSAGE = 'its first message does not wait any more: it was sent, or thrown away';
 const FIRST_CALLED_OFF =
-  'it was stopped before its first message was typed, so nothing was typed; the message is kept on its page';
+  'it was stopped or restarted before its first message was typed; the words are kept on its page until they are sent';
 const FIRST_NOT_NOW = 'its first message could not be typed just now, so it is still not sent; try again in a moment';
 const FIRST_UNSURE = 'nothing proved that its first message arrived; look in the chat before you send the words again';
-const STOPPED_BEFORE_TYPED = 'it was stopped before this message was typed, so nothing was typed; send it again';
+const STOPPED_BEFORE_TYPED = 'it was stopped or restarted before this message was typed, so nothing was typed; send it again';
 const AFTER_FIRST_TYPED =
   'the ferret started and has its first task, but this message may be waiting in its input box; look at its input box';
 
@@ -1980,8 +1980,13 @@ export class FerretsService
     options: ServiceResumeOptions,
   ): Promise<Result<FerretId, StartFailure>> {
     const confirmRestore = options.confirmRestore;
-    // A restart ends the pane as a stop does, so it waits behind no message that is not typed yet either; its own turn may be typed.
-    const begin = options.replaceLiveTerminal === true ? this.stopFirst.ahead(ferret) : undefined;
+    // A restart ends the pane as a stop does, so it waits behind no message that is not typed yet either; its own turn may be typed. One
+    // that could not start again calls nothing off, for the ferret is to run on; nor does a move, whose target is judged only in the queue.
+    const cuts =
+      options.replaceLiveTerminal === true && options.target === undefined && this.stopFirst.waits(ferret)
+        ? (await this.startable(ferret)).ok
+        : false;
+    const begin = cuts ? this.stopFirst.ahead(ferret) : undefined;
     return await this.serial.run(ferret, async () => {
       begin?.();
       await this.ports.ready?.();
@@ -3298,11 +3303,10 @@ export class FerretsService
     const session = this.ports.session;
     const runner = this.ports.runner(ferret);
     const handle = record.handle as RunnerHandle | undefined;
-    if (runner === undefined || handle === undefined || record.state === 'starting')
+    const { admitFirstTurn, settleFirstTurn } = session ?? {};
+    const reachable = runner !== undefined && handle !== undefined && record.state !== 'starting';
+    if (!reachable || admitFirstTurn === undefined || settleFirstTurn === undefined)
       return failed('refused', FIRST_NOT_NOW);
-    if (session?.admitFirstTurn === undefined || session.settleFirstTurn === undefined)
-      return failed('refused', NO_FIRST_MESSAGE);
-    const { admitFirstTurn, settleFirstTurn } = session;
     this.handing.add(ferret);
     try {
       const fate = await handFirstMessage({
