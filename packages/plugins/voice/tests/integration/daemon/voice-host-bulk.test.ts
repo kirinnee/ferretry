@@ -118,6 +118,63 @@ describe('the bulk lane of the real host', () => {
 });
 
 describe('an open download keeps the host alive (M3)', () => {
+  /** A download whose network stalls after the first chunk until `release`, on a host that also has an engine open. */
+  const stalledBeside = () => {
+    const clock = fixedClock();
+    const host = new VoiceHost({ spawn: spawns, clock, command: voiceHostCommand(), idleMs: 5_000 });
+    const openEngine = async () => {
+      const engine = host.channel<{ kind: string; addon?: string }, { ok: true }>('speech', 'speech engine');
+      await engine.call({ kind: 'probe', addon: '/nonexistent' }).catch(() => undefined);
+      return engine;
+    };
+    const { sha256, chunks } = stream(MIB);
+    const gate = Promise.withResolvers<void>();
+    const slow = (async function* () {
+      let first = true;
+      for await (const chunk of chunks) {
+        yield chunk;
+        if (first) await gate.promise;
+        first = false;
+      }
+    })();
+    const download = () => host.bulk.put({ dir: root, name: 'speech/model', bytes: MIB, sha256 }, slow);
+    return { host, clock, openEngine, download, release: gate.resolve };
+  };
+
+  test('an Install’s proof that ends during a download: the host stays for the download, and ends with it at once', async () => {
+    const { host, clock, openEngine, download, release } = stalledBeside();
+    const proof = await openEngine();
+    const pid = spawns.pids.at(-1) ?? 0;
+    const done = download();
+    await proof.terminate('tested');
+    await clock.advance(20_000);
+    expect(alive(pid)).toBe(true);
+    release();
+    await done;
+    expect((await stat(join(root, 'speech/model'))).size).toBe(MIB);
+    // No idle time runs: the clock stands still from here.
+    for (let tries = 0; tries < 100 && alive(pid); tries += 1) await Bun.sleep(20);
+    expect(alive(pid)).toBe(false);
+    await host.terminate();
+  }, 60_000);
+
+  test('an engine opened during that download keeps the host, and what lets IT go decides', async () => {
+    const { host, clock, openEngine, download, release } = stalledBeside();
+    const proof = await openEngine();
+    const pid = spawns.pids.at(-1) ?? 0;
+    const done = download();
+    await proof.terminate('tested');
+    const next = await openEngine();
+    release();
+    await done;
+    await next.terminate('pick');
+    await clock.advance(3_000);
+    await openEngine();
+    expect(alive(pid)).toBe(true);
+    expect(spawns.pids.at(-1)).toBe(pid);
+    await host.terminate();
+  }, 60_000);
+
   test('the idle timer does not end the host while the daemon waits on the network between two chunks', async () => {
     const clock = fixedClock();
     const host = new VoiceHost({ spawn: spawns, clock, command: voiceHostCommand(), idleMs: 5_000 });

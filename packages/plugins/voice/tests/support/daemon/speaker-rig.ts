@@ -61,8 +61,15 @@ export class FakeEmbedder implements SpeakerEmbedder {
   hangFrom: number | undefined;
   /** An embed longer than one window (stage 2's stretch) throws; the windows embed as usual. */
   failStretch = false;
+  /** How often the stream asked, and what its wait for a download hangs on. */
+  asked = 0;
+  download: Promise<void> = Promise.resolve();
   async available(): Promise<SpeakerAvailability> {
+    this.asked += 1;
     return this.availability;
+  }
+  async settled(): Promise<void> {
+    await this.download;
   }
   async embed(samples: Float32Array): Promise<Float32Array> {
     this.calls.push(samples.length / 16_000);
