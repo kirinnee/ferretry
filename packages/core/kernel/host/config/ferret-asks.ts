@@ -11,7 +11,7 @@
  * - WHO: the ferret comes from its session credential. One open ask per ferret, {@link MAX_OPEN} on the machine, and after a no nobody's
  *   ferret may ask for the same for a day. The person's own switch in Settings is never touched by any of this.
  * - AN ASK LEAVES BY ITSELF when the person made the change by hand, when its ferret has ended or is gone, and when it no longer means what
- *   was shown (another plugin would now come along). The card says why, and a ferret that is still there is told.
+ *   was shown (another plugin would now come along). The card says why, and its ferret is told: at once, or when it runs again.
  * - A RESTART is the person's press; nothing here restarts anything. An allowed ask stays as a card until the plugins run or it is put off.
  */
 import { createHash } from 'node:crypto';
@@ -73,6 +73,10 @@ export const REFUSED_FOR_MS = 24 * 60 * 60 * 1000;
 export const LOOK_AGAIN_MS = 60_000;
 /** A ferret that is not there this long after it was first missed has ended: its ask leaves. */
 const AWAY_MS = 45_000;
+/** One that is owed its return (the computer started again; ferrets come back a few at a time) is waited for this long. */
+export const RETURN_MS = 30 * 60_000;
+/** How long a word is kept for a ferret that is stopped. */
+const OWED_MS = 7 * 24 * 60 * 60 * 1000;
 /** How long an ask that left by itself is still listed, so the card that shows it can say why. */
 const GONE_LISTED_MS = 10 * 60_000;
 const MAX_GONE = 40;
@@ -309,12 +313,19 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
       : (asks as HeldRequestAsks & Required<Pick<HeldRequestAsks, 'raiseRequest' | 'endRequest'>>);
   };
 
-  /** Sends every word still owed; one that does not go stays owed for the next look. A ferret that has ended is told nothing (a word would start it again). */
+  /**
+   * Sends every word still owed; one that does not go stays owed for the next look. A ferret that is stopped is told when it runs again, never now (a word
+   * would start it); one that is gone is told nothing.
+   */
   const tellOwed = async (): Promise<void> => {
     const left: FerretAsksState['owed'] = [];
     for (const word of state.owed) {
       const stands = sources.ferrets()?.standingOf?.(word.ferret as FerretId);
-      if (stands === 'ended' || stands === 'gone') continue;
+      if (stands === 'gone' || word.untilMs <= sources.nowMs()) continue;
+      if (stands === 'ended' || stands === 'returning') {
+        left.push(word);
+        continue;
+      }
       try {
         const asks = sources.asks();
         if (asks?.tell === undefined) left.push(word);
@@ -344,6 +355,7 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
               ferret: row.ferret,
               text: told,
               sendId: `kernel.ferret-ask:${row.id}:${row.phase === 'restart' ? 'runs' : 'end'}`,
+              untilMs: sources.nowMs() + OWED_MS,
             },
           ];
     await save({
@@ -488,13 +500,15 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
         if (!(await settingsFit(row))) continue;
       } else if (!(await pluginsFit(row, file))) continue;
       const stands = sources.ferrets()?.standingOf?.(row.ferret as FerretId);
-      if (stands === 'ended' || stands === 'gone') {
+      if (stands !== undefined && stands !== 'here') {
         const since = missing.get(row.id);
-        if (since !== undefined && sources.nowMs() - since >= AWAY_MS) {
+        if (since !== undefined && sources.nowMs() - since >= (stands === 'returning' ? RETURN_MS : AWAY_MS)) {
           await leave(
             row,
             `The ferret that asked ${stands === 'gone' ? 'is gone' : 'has ended'}. Nothing was changed.`,
-            undefined,
+            stands === 'gone'
+              ? undefined
+              : `Your ask for ${row.wish === 'plugins' ? names(row.asked) : pathsOf(row.changes).join(', ')} was taken back while you were stopped, and nothing was changed. Ask anew if you still need it.`,
           );
           continue;
         }

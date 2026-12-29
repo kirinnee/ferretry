@@ -59,6 +59,8 @@ const StateSchema = z.strictObject({
         ferret: z.string().min(1).max(128),
         text: z.string().min(1).max(1000),
         sendId: z.string().min(1).max(200),
+        /** Until when it is kept for a ferret that is stopped: after that the word is old. */
+        untilMs: z.number().int(),
       }),
     )
     .max(80),

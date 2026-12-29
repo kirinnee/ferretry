@@ -391,10 +391,10 @@ export interface AgentControlReader {
    */
   callsignOf?(ferret: FerretId): string | undefined;
   /**
-   * Whether the ferret is still there: `ended` (stopped, its record kept), `gone` (no live record: archived or deleted). What a ferret
-   * asked of the owner leaves with it. Absent on a reader that cannot say: nothing leaves for this reason.
+   * Whether the ferret is still there: `returning` (its terminal went away, a restart of the computer for one, and it is owed its return),
+   * `ended` (stopped, its record kept), `gone` (no live record: archived or deleted). What a ferret asked of the owner leaves with it. Absent on a reader that cannot say: nothing leaves for this reason.
    */
-  standingOf?(ferret: FerretId): 'here' | 'ended' | 'gone';
+  standingOf?(ferret: FerretId): 'here' | 'returning' | 'ended' | 'gone';
 }
 
 export const AgentControlPort = defineBoundPort<AgentControlReader>('agent-control', 'ferrets');

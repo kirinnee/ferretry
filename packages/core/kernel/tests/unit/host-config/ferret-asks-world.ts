@@ -97,7 +97,7 @@ export async function world(options: Options = {}) {
   const subjects: string[] = [];
   const told: { ferret: string; text: string; sendId: string }[] = [];
   const dismissed = new Set<string>();
-  const standing: Record<string, 'here' | 'ended' | 'gone'> = { [WREN]: 'here', [HERON]: 'here' };
+  const standing: Record<string, 'here' | 'returning' | 'ended' | 'gone'> = { [WREN]: 'here', [HERON]: 'here' };
   const state = { nowMs: options.nowMs ?? Date.parse('2026-12-29T18:00:00Z'), tellFails: false, changes: 0 };
   const timers = new Set<() => void>();
   const asks: HeldRequestAsks = {

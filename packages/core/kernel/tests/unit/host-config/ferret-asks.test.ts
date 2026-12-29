@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { errorResponse } from '../../../contract/http.ts';
-import { LOOK_AGAIN_MS, MAX_OPEN, plainWhy, REFUSED_FOR_MS } from '../../../host/config/ferret-asks.ts';
+import { LOOK_AGAIN_MS, MAX_OPEN, plainWhy, REFUSED_FOR_MS, RETURN_MS } from '../../../host/config/ferret-asks.ts';
 import { type FerretAsksState, memoryFerretAsks } from '../../../host/config/ferret-asks-state.ts';
 import { PluginsConfig } from '../../../plugin.ts';
 import { ALL_OFF, DISK, HERON, MANIFESTS, MINE, refusal, say, tick, WREN, world } from './ferret-asks-world.ts';
@@ -246,7 +246,7 @@ describe('an ask leaves by itself, and says why', () => {
     w.stop();
   });
 
-  test('its ferret ended or is gone: only after a while, and nobody is told (a word would start it again)', async () => {
+  test('its ferret ended or is gone: only after a while, and nobody is told then (a word would start it again)', async () => {
     for (const [stands, words] of [
       ['ended', 'has ended'],
       ['gone', 'is gone'],
@@ -261,6 +261,48 @@ describe('an ask leaves by itself, and says why', () => {
       expect(w.told).toEqual([]);
       w.stop();
     }
+  });
+
+  test('a ferret that comes back after a restart of the computer keeps its ask, however late its turn is', async () => {
+    const w = await world();
+    await w.wish(['board']);
+    w.standing[WREN] = 'returning';
+    for (let minute = 0; minute < 6; minute += 1) await w.later(LOOK_AGAIN_MS);
+    expect((await w.one()).phase).toBe('open');
+    w.standing[WREN] = 'here';
+    await w.later(LOOK_AGAIN_MS);
+    expect((await w.one()).phase).toBe('open');
+    // One that never comes back does not hold it for ever.
+    w.standing[WREN] = 'returning';
+    for (let spent = 0; spent <= RETURN_MS + LOOK_AGAIN_MS; spent += LOOK_AGAIN_MS) await w.later(LOOK_AGAIN_MS);
+    expect(await w.one()).toMatchObject({ phase: 'gone', says: expect.stringContaining('has ended') });
+    w.stop();
+  });
+
+  test('a ferret that was stopped is told when it runs again that its ask was taken back, once; an old word is not kept', async () => {
+    const w = await world();
+    await w.wish(['board']);
+    w.standing[WREN] = 'ended';
+    await w.later(1_000);
+    await w.later(LOOK_AGAIN_MS);
+    expect((await w.one()).phase).toBe('gone');
+    await w.later(LOOK_AGAIN_MS);
+    expect(w.told).toEqual([]);
+    w.standing[WREN] = 'here';
+    await w.later(LOOK_AGAIN_MS);
+    await w.later(LOOK_AGAIN_MS);
+    expect(w.told.map(each => each.text)).toEqual([
+      'Your ask for Board was taken back while you were stopped, and nothing was changed. Ask anew if you still need it.',
+    ]);
+    await w.wish(['board']);
+    w.standing[WREN] = 'ended';
+    await w.later(1_000);
+    await w.later(LOOK_AGAIN_MS);
+    await w.later(8 * 24 * 60 * LOOK_AGAIN_MS);
+    w.standing[WREN] = 'here';
+    await w.later(LOOK_AGAIN_MS);
+    expect(w.told).toHaveLength(1);
+    w.stop();
   });
 
   test('a ferret that was away for a moment (a restart) keeps its ask', async () => {

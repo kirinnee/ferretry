@@ -585,11 +585,11 @@ setting by its names from the outside in, and the value; no value takes it away)
 - **It leaves by itself,** and says why: the person made the change by hand, its ferret ended or is gone, it would now take another plugin
   along, the setting itself moved, or another change waits in the same file. Put away in the agenda, it counts as a No.
 - **A daemon that stops between the yes and the write** reads the files when it is back: the ask is open again, or allowed, or it says that
-  a part may be done. A word to the ferret that could not be sent is sent later, once.
+  a part may be done. A word to the ferret that could not be sent is sent later, once; a ferret that was stopped hears it when it runs again, within a week.
 
 Declared gaps: a file the agent's tools cannot name cannot be asked for either, and a whole file cannot be removed by an ask. Several files are
 written one after another: when one moves at that very moment the others stay written, and both the person and the ferret are told which.
-The ask of an ended ferret leaves about a minute after it ended.
+The ask of an ended ferret leaves about a minute after it ended; one that comes back after a restart of the computer is waited for, up to half an hour.
 
 ## Default accounts
 
