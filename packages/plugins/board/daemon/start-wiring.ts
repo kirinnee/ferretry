@@ -20,6 +20,7 @@ import {
   startStateOf,
   takenBefore,
   type StartOnTaskPorts,
+  type StartStatePorts,
   TaskStartRefused,
 } from './lib/board/index.ts';
 import type { KeyedSerial } from './lib/projects/index.ts';
@@ -39,8 +40,8 @@ export interface StartWiringNeeds {
   readonly projects: () => ProjectsApi | undefined;
   readonly names: Pick<FerretNames, 'nameOf'>;
   readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
-  /** Whether the task's spec or design waits for the owner's yes, and whether that yes itself starts a ferret. */
-  readonly waitsForYes: (id: TaskId) => Promise<'no' | 'waits' | 'starts'>;
+  /** Whether the task's spec or design waits for the owner's yes, and what that yes starts. */
+  readonly waitsForYes: StartStatePorts['waitsForYes'];
   readonly runtimes: () => Pick<RuntimesApi, 'default' | 'catalog'> | undefined;
   readonly log: { readonly warn: (message: string) => void };
 }

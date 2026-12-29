@@ -1614,22 +1614,23 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   ferret that has the task hears the line. It is written on the task before the start, once per decision, so the same yes again starts no second one, also after a restart and when that ferret has ended. The task's page and the item on the agenda say it before the yes ("Your yes starts a ferret, with …").
   Only the owner's own yes does this: never one a ferret or a topic's "decide on your own" gave, never with `work.dispatch` on, and never for a task that still waits on another one (once that
   is done, its page has the button). A start that is refused leaves the yes standing, writes the reason on the task, and the button is there.
-- **An answer does not start a ferret somebody stopped** (`lib/work/line-rule.ts`, `lead-stop.ts`). A line through `tell` speaks as the owner, and that starts a stopped ferret and lifts
-  any stop. So the board looks first whether it runs:
+- **A yes and a change start the stopped ferret again, once; "not now" starts nobody** (`lib/work/line-rule.ts`, `lead-stop.ts`). A line through `tell` speaks as the owner, and that starts a stopped
+  ferret and lifts any stop. So the board looks first whether it runs, and who stopped it:
 
-  | The owner's answer                      | It runs | It ended by itself       | Stopped by the owner or the Warden, or nobody can tell |
-  | --------------------------------------- | ------- | ------------------------ | ------------------------------------------------------ |
-  | yes, and the ferret goes on; or changes | told    | told, and that starts it | the words wait, a note on the task, ONE question       |
-  | yes, and the board starts the work      | told    | a note on the task       | a note on the task                                     |
-  | not now                                 | told    | a note on the task       | a note on the task                                     |
+  | The owner's answer                                    | It runs | It ended by itself, or the owner stopped it | Stopped by the Warden (a limit), or nobody can tell by whom |
+  | ----------------------------------------------------- | ------- | ------------------------------------------- | ----------------------------------------------------------- |
+  | yes, and the ferret goes on; changes; design comments | told    | told, and that starts it                    | the words wait, a note on the task, ONE question            |
+  | yes, with nothing left for that ferret to do          | told    | a note on the task                          | a note on the task                                          |
+  | not now                                               | told    | kept, and read when it runs next            | kept, and read when it runs next                            |
 
-  The words that wait (`state/board/held-lines.json`, `lib/work/lead-lines.ts`) go out once, as soon as the ferret runs again by whatever way; a newer plan, a newer answer or a task that is over
-  drops them. The question starts nothing: it shows the way by the ferret's own page. One the owner closed does not come back for the same stop; another answer of theirs asks again. While the
-  ferrets are not all read yet (right after a start, or with a damaged record) nobody is called gone: the words wait, with the note on the task. If the file itself is damaged it stays as it is and nothing is kept: the
-  answer still counts, the note and the question say that it could not be kept, and the owner writes the ferret a line. GAP: such a wait has no question, however long it lasts;
-  a ferret stopped between the look and the send (about a
-  second), or while Asks tries a send again, is started all the same; and the board's other messages (reminders, notices) still speak as the owner. Both need a kind of caller of the board's own
-  in Mailbox.
+  "Nothing left to do": the board itself starts the approved work, or the design was the result of a job that only finds out. The words that wait
+  (`state/board/held-lines.json`, `lib/work/lead-lines.ts`) go out once, as soon as the ferret runs again by whatever way; a newer plan, a newer answer or a task that is over
+  drops them, and a kept "not now" is dropped once the task goes on. While the ferrets are not all read yet (right after a start, or with a damaged record) nobody is called gone: the words wait, and
+  then start a ferret the owner had stopped, as an answer given now does. The question starts nothing: it shows the way by the ferret's own page. One the owner closed does not come back
+  for the same stop; another answer of theirs asks again. If the file itself is damaged it stays as it is and nothing is kept: the
+  answer still counts, the note and the question say that it could not be kept, and the owner writes the ferret a line. Before the press the task's page says "Your yes starts Mara again.", and
+  the item says it over its message box, by the same rule (`wakes` in `GET /v1/board/tasks/:taskId/start`). GAP: a wait for a ferret that cannot be read has no question, however long it lasts;
+  and a ferret the owner stops between the answer and the send (about a second; longer while nobody can read whether it runs) is started all the same.
 
 - **A spec is written while the task stands at `spec`**, whole, and every write is the next version. It is refused naming each
   section the triage depth asks for that is missing (`validateSpec`). The text that stands lives in `work_specs`, and EVERY version is
@@ -2330,6 +2331,10 @@ another**, the page opens New ferret with the task in it: the ferret started the
 ("Mara has &F12 …"), so is one whose plan waits for the owner's yes, and both are judged again when the task is assigned.
 To give the task to another ferret, stop the one that has it first. A press on Start that got no answer may have started one,
 so the page then offers only **Try again**, which is the same press.
+
+An agenda item of a ferret that no longer runs says over its message box who has the task the item is about ("Mara has this task now.",
+with the way to that chat), when that is another ferret: what is sent from the box starts the item's own ferret again, beside Mara.
+It is read by the same route, only for an item about one task, and says nothing while that ferret runs or nobody else has the task.
 
 - **It starts a NEW ferret on the task**, never the old assignee: that one may be gone, may have been started for
   another repository, or may carry a focus the task has left. The client sends only the task id; the daemon decides

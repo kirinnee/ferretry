@@ -83,7 +83,7 @@ const sendIdOf = (told: SpecTold): string => {
   const answered = told.requestId === undefined ? null : FEED_REQUEST.exec(told.requestId);
   return answered?.[1] === undefined
     ? `spec-${told.verb}-${told.task.id}-v${String(told.version)}`
-    : `spec-answer-${answered[1]}`;
+    : `spec-${told.verb === 'park' ? 'park-' : ''}answer-${answered[1]}`;
 };
 
 /** What the yes also did to other tasks, and what it left out and why: one sentence, or nothing when the plan touched no other task. */
@@ -180,7 +180,7 @@ export function specWiring(wiring: SpecWiringPorts) {
       return;
     }
     try {
-      if ((await wiring.lines.judge({ ...event, line, boardStarts, sendId: sendIdOf(event) })) === 'tell')
+      if ((await wiring.lines.judge({ ...event, line, nothingToDo: boardStarts, sendId: sendIdOf(event) })) === 'tell')
         await tell(lead, line, sendIdOf(event));
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);

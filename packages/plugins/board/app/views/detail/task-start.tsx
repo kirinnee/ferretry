@@ -16,13 +16,15 @@ import { formatTaskRef, type TaskStartState, type TaskView } from '../../../cont
 import type { DaemonBoardStore } from '../../lib/board-store.ts';
 import type { DaemonConnection } from '../../lib/machine.ts';
 import { newFerretPath } from '../../lib/paths.ts';
-import { yesStartsWords } from './yes-starts-line.tsx';
+import { yesStartsWords, yesWakesWords } from './yes-starts-line.tsx';
 
 const START_ROUTE = 'POST /v1/board/tasks/:taskId/start';
 
 /** Said before the yes: what it does, and with whom. */
-const yesWords = (starts: string | undefined): string =>
-  starts === undefined ? 'It waits for your yes.' : `It waits for your yes. ${yesStartsWords(starts)}`;
+const yesWords = ({ starts, wakes }: Extract<TaskStartState, { state: 'yes' }>): string => {
+  if (wakes !== undefined) return `It waits for your yes. ${yesWakesWords(wakes)}`;
+  return starts === undefined ? 'It waits for your yes.' : `It waits for your yes. ${yesStartsWords(starts)}`;
+};
 
 export interface TaskStartProps {
   readonly store: DaemonBoardStore;
@@ -46,7 +48,7 @@ export function TaskStart({ store, machine, task, state, onNavigate, onAnswered 
   if (free === null)
     return (
       <p className="fy-board-start__why" data-start={state.state}>
-        {state.state === 'waits' ? state.why : yesWords(state.state === 'yes' ? state.starts : undefined)}
+        {state.state === 'yes' ? yesWords(state) : state.state === 'waits' ? state.why : null}
       </p>
     );
   const control = place === null ? null : controlState(place.authorityOf(START_ROUTE));

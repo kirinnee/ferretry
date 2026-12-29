@@ -912,7 +912,10 @@ describe('what the board asks Ferrets for when he starts a ferret on a task', ()
 });
 
 describe('what a start would meet', () => {
-  const reads = (ports: StartOnTaskPorts, more: { yes?: 'waits' | 'starts'; why?: string; bare?: boolean } = {}) => ({
+  const reads = (
+    ports: StartOnTaskPorts,
+    more: { yes?: 'waits' | 'starts' | { readonly wakes: string }; why?: string; bare?: boolean } = {},
+  ) => ({
     ...ports,
     nameOf: async (ferret: string) => `${ferret} by name`,
     waitsForYes: async () => more.yes ?? 'no',
@@ -943,6 +946,11 @@ describe('what a start would meet', () => {
     // Nobody leads it: that yes starts one, and the page says with what. With no runtime to take it promises nothing.
     should(await startStateOf(reads(ports, { yes: 'starts' }), ID)).eql({ state: 'yes', starts: 'Garden Claude' });
     should(await startStateOf(reads(ports, { yes: 'starts', bare: true }), ID)).eql({ state: 'yes' });
+    // Its lead only stopped: that yes starts it again, and the page says which one.
+    should(await startStateOf(reads(ports, { yes: { wakes: 'lead' } }), ID)).eql({
+      state: 'yes',
+      wakes: 'lead by name',
+    });
     should(await startStateOf(reads(ports, { why: 'it waits on &F9' }), ID)).eql({
       state: 'waits',
       why: 'it waits on &F9',

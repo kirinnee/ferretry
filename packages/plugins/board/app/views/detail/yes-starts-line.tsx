@@ -7,6 +7,9 @@ import type { DaemonConnection } from '../../lib/machine.ts';
 
 export const yesStartsWords = (runtime: string): string => `Your yes starts a ferret, with ${runtime}.`;
 
+/** With a stopped lead the yes starts that one again. */
+export const yesWakesWords = (name: string): string => `Your yes starts ${name} again.`;
+
 /** Over the buttons of a host that says the yes itself (an agenda item); nothing where the yes starts nobody. */
 export function YesStartsLine({
   store,

@@ -111,6 +111,7 @@ import { specWiring } from './spec-wiring.ts';
 import { designStoreOf, designWiring } from './design-wiring.ts';
 import { startWiring } from './start-wiring.ts';
 import { nobodyLeads, yesStarts } from './yes-starts.ts';
+import { yesWakes } from './lib/work/line-rule.ts';
 import { writeStamp } from './lib/board/working-index.ts';
 import { stoppedLead } from './adapters/stopped-lead.ts';
 import { reviewStandingOf } from './lib/work/review-marks.ts';
@@ -628,10 +629,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     runtimes: needs.runtimes ?? (() => undefined),
     waitsForYes: async id => {
       const owner = { kind: 'owner' } as const;
-      // A yes to a task that waits on another one starts nobody.
-      const starts = async (): Promise<'waits' | 'starts'> => {
+      // With nobody as its lead the yes starts a new ferret, unless the task waits on another one; a stopped lead is started again.
+      const starts = async () => {
         const task = await store.get(id);
-        if (task === undefined || !(await nobodyLeads(leadNow, task))) return 'waits';
+        if (task === undefined) return 'waits';
+        if (!(await nobodyLeads(leadNow, task)))
+          return yesWakes(await leadNow(task.owner).catch(() => 'unread' as const)) ? { wakes: task.owner } : 'waits';
         return (await waitingOn(task, workPorts)).length === 0 ? 'starts' : 'waits';
       };
       if ((await specs.service.approvalState(id, owner)).state === 'waiting-owner')

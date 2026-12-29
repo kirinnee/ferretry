@@ -67,7 +67,7 @@ const sendIdOf = (told: DesignTold): string => {
   if (told.verb === 'comments') return `design-comments-${told.task.id}-${told.requestId ?? ''}`;
   return answered?.[1] === undefined
     ? `design-${told.verb}-${told.task.id}-v${String(told.version)}`
-    : `design-answer-${answered[1]}`;
+    : `design-${told.verb === 'park' ? 'park-' : ''}answer-${answered[1]}`;
 };
 
 const sentence = (words: string): string => (/[.!?…]$/u.test(words) ? words : `${words}.`);
@@ -145,7 +145,8 @@ export function designWiring(wiring: DesignWiringPorts) {
         version: event.version,
         line,
         sendId,
-        boardStarts: false,
+        // The design of a job that only finds out is its result: the task is done with the yes.
+        nothingToDo: event.verb === 'approve' && event.task.work.kind === 'find-out',
         // A comment asks for something to change, so it waits and is sent as such an answer does.
         verb: event.verb === 'comments' ? ('change' as const) : event.verb,
         ...(event.verb === 'comments'

@@ -82,6 +82,26 @@ describe('the owner’s yes to a plan nobody leads', () => {
     expect((await meets(w, id)).state).toBe('free');
   });
 
+  test('with a lead that ended the page says so, the yes goes to that one, once, and starts no other', async () => {
+    const told: Told = new Map();
+    const w = await world(told);
+    const id = await planned(w, 'f1');
+    Object.assign(w.ferrets, {
+      causes: async () => ({
+        kind: 'read',
+        causes: [{ at: '2020-01-01T00:00:00.000Z', act: 'stop', actor: { kind: 'owner' }, bootId: 'b1' }],
+      }),
+    });
+    expect(await meets(w, id)).toEqual({ state: 'yes', wakes: expect.any(String) });
+    okay(await yes(w, id));
+    await yes(w, id);
+    await w.host.settle();
+    expect(w.ferrets.starts).toHaveLength(0);
+    expect([...told.values()]).toMatchObject([
+      { ferret: 'f1', line: expect.stringContaining('The owner approved the spec of') },
+    ]);
+  });
+
   test('with a lead that runs the yes tells it, and starts nobody', async () => {
     const told: Told = new Map();
     const w = await world(told);

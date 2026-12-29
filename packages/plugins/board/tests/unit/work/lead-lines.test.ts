@@ -13,6 +13,10 @@ const WARDEN = {
   ended: 'stopped',
   causes: { kind: 'read', causes: [{ at: NOW, act: 'stop', actor: { kind: 'warden' }, bootId: 'b1' }] },
 } as never;
+const BY_OWNER = {
+  ended: 'stopped',
+  causes: { kind: 'read', causes: [{ at: NOW, act: 'stop', actor: { kind: 'owner' }, bootId: 'b1' }] },
+} as never;
 const task = {
   ...workTask({ kind: 'make', stage: 'work' }, { owner: 'lead-1' }),
   id: 'F2',
@@ -21,7 +25,12 @@ const at = (version: number, over: object = {}): Task =>
   ({ ...task, work: { ...task.work, spec: { version, bytes: 1 }, ...over } }) as unknown as Task;
 
 const played = () => {
-  const set = { lead: WARDEN as LineFacts['lead'], task: at(1) as Task | undefined, askFails: 0, tellFails: 0 };
+  const set = {
+    lead: WARDEN as LineFacts['lead'],
+    task: at(1) as Task | undefined,
+    askFails: 0,
+    tellFails: 0,
+  };
   const seen = {
     told: [] as string[],
     notes: [] as string[],
@@ -77,7 +86,7 @@ const played = () => {
       verb: 'approve',
       line: 'go on with it.',
       sendId: 'spec-answer-a1',
-      boardStarts: false,
+      nothingToDo: false,
       ...over,
     });
   return { set, seen, held, lines, say, damage };
@@ -127,6 +136,39 @@ describe('a line for a stopped ferret', () => {
     expect(p.seen.told).toHaveLength(1);
   });
 
+  test('one the owner stopped is told at once by a yes and a change: nothing is kept, noted or asked', async () => {
+    const p = played();
+    p.set.lead = BY_OWNER;
+    for (const verb of ['approve', 'change'] as const) expect(await p.say({ verb })).toBe('tell');
+    expect(await p.held.lines()).toEqual([]);
+    expect([p.seen.notes, p.seen.asked]).toEqual([[], []]);
+  });
+
+  test('an answer given while nobody can read whether it runs starts one the owner had stopped, once, and none the Warden stopped', async () => {
+    for (const [lead, told, asked] of [
+      [BY_OWNER, ['lead-1 spec-answer-a1: go on with it.'], []],
+      [WARDEN, [], ['warden']],
+    ] as const) {
+      const p = played();
+      p.set.lead = 'unread';
+      expect(await p.say()).toBe('done');
+      expect(p.seen.notes).toEqual(['go on with it. (its ferret cannot be read yet: it goes to it as soon as it can)']);
+      p.set.lead = lead;
+      for (let look = 0; look < 3; look += 1) await p.lines.look();
+      expect(p.seen.told).toEqual([...told]);
+      expect(p.seen.asked).toEqual([...asked]);
+    }
+  });
+
+  test('once the owner was asked about a stop, a stop of their own starts nobody either: that one is asked about', async () => {
+    const p = played();
+    await p.say();
+    p.set.lead = BY_OWNER;
+    for (let look = 0; look < 3; look += 1) await p.lines.look();
+    expect(p.seen.told).toEqual([]);
+    expect(p.seen.asked).toEqual(['warden', 'your-stop']);
+  });
+
   test('comments join a line that waits, once, and do not take its place; one too long to keep is said on the task', async () => {
     const p = played();
     await p.say();
@@ -161,13 +203,45 @@ describe('a line for a stopped ferret', () => {
     expect(p.seen.closed).toEqual(['key-1-warden', 'key-2-warden']);
   });
 
-  test('parked: noted, and what waited before it is forgotten', async () => {
+  const PARK = { verb: 'park', line: 'do not go on.', sendId: 'spec-park-answer-a2' } as const;
+
+  test('"not now" starts nobody and asks nothing: it takes the place of what waited, and is read when its ferret runs next', async () => {
+    for (const lead of [WARDEN, BY_OWNER, { ended: 'completed', causes: { kind: 'absent' } } as never]) {
+      const p = played();
+      await p.say();
+      p.set.lead = lead;
+      p.set.task = at(1, { stage: 'parked' });
+      expect(await p.say(PARK)).toBe('done');
+      for (let look = 0; look < 3; look += 1) await p.lines.look();
+      expect(p.seen.told).toEqual([]);
+      expect(p.seen.notes.at(-1)).toBe('do not go on. (kept: its ferret reads it when it runs next)');
+      expect(p.seen.asked).toEqual(['warden']);
+      expect(p.seen.closed).toEqual(['key-1-warden']);
+      p.set.lead = 'running';
+      for (let look = 0; look < 3; look += 1) await p.lines.look();
+      expect(p.seen.told).toEqual(['lead-1 spec-park-answer-a2: do not go on.']);
+    }
+  });
+
+  test('"not now" is forgotten once the task goes on, and is only a note where nothing was put aside or its ferret is gone', async () => {
     const p = played();
-    await p.say();
-    expect(await p.say({ verb: 'park', line: 'do not go on.', sendId: 'spec-answer-a2' })).toBe('done');
+    p.set.task = at(1, { stage: 'parked' });
+    await p.say(PARK);
+    expect(await p.held.lines()).toHaveLength(1);
+    p.set.task = at(1);
+    p.set.lead = 'running';
+    await p.lines.look();
+    expect([p.seen.told, await p.held.lines()]).toEqual([[], []]);
+    p.set.lead = WARDEN;
+    await p.say(PARK);
+    p.set.task = at(1, { stage: 'parked' });
+    p.set.lead = { ended: 'gone', causes: { kind: 'absent' } };
+    await p.say({ ...PARK, sendId: 'spec-park-answer-a3' });
     expect(await p.held.lines()).toEqual([]);
-    expect(p.seen.notes).toHaveLength(2);
-    expect(p.seen.asked).toEqual(['warden']);
+    expect(p.seen.notes.slice(1)).toEqual([
+      'do not go on. (its ferret does not run, so it was not told)',
+      'do not go on. (its ferret does not run, so it was not told)',
+    ]);
   });
 
   test('a task that is gone, dropped, done, parked or at a newer plan: the words are dropped, not told', async () => {

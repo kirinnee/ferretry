@@ -957,88 +957,39 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
 
   // Each cell of the rule: who stopped it and what the owner said. `told`: how many lines went out (each starts a ferret that does not run); `items`: how
   // many questions the owner has; `waits`: whether the words go out once it runs again.
+  const TOLD = { board: false, told: 1, items: 0, waits: false } as const;
+  const KEPT = { board: false, told: 0, items: 0, waits: true } as const;
+  const ASKED = { board: false, told: 0, items: 1, waits: true } as const;
+  const UNKNOWN = { ended: 'stopped', causes: { kind: 'unavailable' } } as const;
+  const GONE = { ended: 'gone', causes: { kind: 'absent' } } as const;
+  const BOARD_STARTS = { board: true, told: 0, items: 0, waits: false } as const;
   const CELLS = [
-    { n: 300, name: 'runs, yes', ferret: 'running', choice: 'approve', told: 1, items: 0, waits: false },
+    { n: 300, name: 'runs, yes', ferret: 'running', choice: 'approve', ...TOLD },
+    { n: 301, name: 'ended by itself, yes', ferret: ENDED, choice: 'approve', ...TOLD },
+    { n: 302, name: 'ended by itself, changes', ferret: ENDED, choice: 'change', ...TOLD },
+    { n: 303, name: 'ended by itself, not now', ferret: ENDED, choice: 'not-now', ...KEPT },
+    { n: 304, name: 'ended, the board starts the work', ferret: ENDED, choice: 'approve', ...BOARD_STARTS },
+    { n: 305, name: 'stopped by the owner, yes', ferret: BY_OWNER, choice: 'approve', ...TOLD },
+    { n: 306, name: 'stopped by the owner, changes', ferret: BY_OWNER, choice: 'change', ...TOLD },
+    { n: 307, name: 'stopped by the owner, not now', ferret: BY_OWNER, choice: 'not-now', ...KEPT },
+    { n: 308, name: 'stopped by the Warden, yes', ferret: BY_WARDEN, choice: 'approve', ...ASKED },
+    { n: 309, name: 'nobody can tell who stopped it, yes', ferret: UNKNOWN, choice: 'approve', ...ASKED },
+    { n: 310, name: 'gone for good, yes', ferret: GONE, choice: 'approve', ...ASKED },
     {
-      n: 301,
-      name: 'ended by itself, yes: started, as before',
-      ferret: ENDED,
-      choice: 'approve',
-      told: 1,
-      items: 0,
-      waits: false,
-    },
-    {
-      n: 302,
-      name: 'ended by itself, changes: started, as before',
-      ferret: ENDED,
-      choice: 'change',
-      told: 1,
-      items: 0,
-      waits: false,
-    },
-    { n: 303, name: 'ended by itself, not now', ferret: ENDED, choice: 'not-now', told: 0, items: 0, waits: false },
-    {
-      n: 304,
-      name: 'ended by itself, and the board starts the work',
-      ferret: ENDED,
-      choice: 'approve',
-      board: true,
-      told: 0,
-      items: 0,
-      waits: false,
-    },
-    { n: 305, name: 'stopped by the owner, yes', ferret: BY_OWNER, choice: 'approve', told: 0, items: 1, waits: true },
-    {
-      n: 306,
-      name: 'stopped by the owner, changes',
+      n: 311,
+      name: 'stopped by the owner, the board starts the work',
       ferret: BY_OWNER,
-      choice: 'change',
-      told: 0,
-      items: 1,
-      waits: true,
-    },
-    {
-      n: 307,
-      name: 'stopped by the owner, not now',
-      ferret: BY_OWNER,
-      choice: 'not-now',
-      told: 0,
-      items: 0,
-      waits: false,
-    },
-    {
-      n: 308,
-      name: 'stopped by the Warden, yes',
-      ferret: BY_WARDEN,
       choice: 'approve',
-      told: 0,
-      items: 1,
-      waits: true,
+      ...BOARD_STARTS,
     },
-    {
-      n: 309,
-      name: 'nobody can tell who stopped it, yes',
-      ferret: { ended: 'stopped', causes: { kind: 'unavailable' } },
-      choice: 'approve',
-      told: 0,
-      items: 1,
-      waits: true,
-    },
-    {
-      n: 310,
-      name: 'gone for good, yes',
-      ferret: { ended: 'gone', causes: { kind: 'absent' } },
-      choice: 'approve',
-      told: 0,
-      items: 1,
-      waits: true,
-    },
+    { n: 312, name: 'stopped by the Warden, changes', ferret: BY_WARDEN, choice: 'change', ...ASKED },
+    { n: 313, name: 'stopped by the Warden, not now', ferret: BY_WARDEN, choice: 'not-now', ...KEPT },
+    { n: 314, name: 'runs, not now', ferret: 'running', choice: 'not-now', ...TOLD },
   ];
   for (const { n, name, ferret, choice, board, told, items, waits } of CELLS)
     test(`${name}: ${String(told)} line, ${String(items)} question`, async () => {
       const task = id(n);
-      const set = await raised(task, `lead-${String(n)}`, { dispatching: board === true, ferret: ferret as never });
+      const set = await raised(task, `lead-${String(n)}`, { dispatching: board, ferret: ferret as never });
       await set.reply(set.agenda, choice, choice === 'change' ? 'make it smaller' : undefined);
       await set.drain();
       for (let look = 0; look < 3; look += 1) await set.lead.look();
@@ -1175,7 +1126,7 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     await set.drain();
     for (let look = 0; look < 3; look += 1) await set.lead.look();
     expect([await lineItems(set, task), await toldAbout(task)]).toEqual([[], []]);
-    set.options.ferret = { ended: 'stopped', causes: causes({ kind: 'owner' }, NOW) };
+    set.options.ferret = { ended: 'stopped', causes: causes({ kind: 'owner' }, '2026-12-19T18:00:00.000Z') };
     await set.lead.look();
     expect(await lineItems(set, task)).toHaveLength(1);
   });
@@ -1266,6 +1217,18 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     other.options.loading = false;
     await other.lead.look();
     expect((await lineItems(other, id(325))).map(each => each.context.includes('the Warden'))).toEqual([true]);
+  });
+
+  test('an answer given over a restart starts the ferret the owner had stopped before it, once', async () => {
+    const task = id(326);
+    const set = await raised(task, 'lead-326', { ferret: BY_OWNER as never, loading: true });
+    await set.reply(set.agenda, 'approve');
+    await set.drain();
+    expect([await lineItems(set, task), await toldAbout(task)]).toEqual([[], []]);
+    set.options.loading = false;
+    for (let look = 0; look < 3; look += 1) await set.lead.look();
+    expect(await lineItems(set, task)).toEqual([]);
+    expect(await toldAbout(task)).toHaveLength(1);
   });
 
   test('a newer plan makes the old words untrue: they are not told, and their question is closed', async () => {
