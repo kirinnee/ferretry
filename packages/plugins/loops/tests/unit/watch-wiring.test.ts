@@ -67,6 +67,7 @@ async function wired(
     ferrets: { get: async () => ({}) as never, resolve: async () => ({ kind: 'unknown' }) } as never,
     conversation: () => api as never,
     placement: () => undefined,
+    runtimes: () => undefined,
     started: task => void started.push(task),
     changed: () => undefined,
     decisions: () => options.decisions,
