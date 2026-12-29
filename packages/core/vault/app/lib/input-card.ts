@@ -17,9 +17,15 @@ import {
   type InputRisk,
   type InputSettledSlotProps,
   type InputSavedOffer,
+  fieldPlaces,
+  goalWords,
   inputValueProblem,
+  insideWords,
   padInputValue,
   pageHostOf,
+  type PageFieldPlace,
+  placeWords,
+  siteWords,
   type SecretScope,
   SecretNameSchema,
 } from '../../contract/index.ts';
@@ -530,6 +536,46 @@ export const replacesSecret = (request: InputRequest): boolean =>
 export const allowWords = (request: InputRequest): string =>
   replacesSecret(request) ? 'Replace secret' : request.target.kind === 'secret' ? 'Save secret' : 'Allow paste';
 
+type PageSeen = Extract<NonNullable<InputRequest['observed']>, { readonly kind: 'page' }>;
+
+/** Where on the page the fields of this card are, each place once. */
+const pagePlaces = (request: InputRequest, seen: PageSeen): readonly PageFieldPlace[] =>
+  fieldPlaces(
+    seen,
+    request.fields.map(field => field.id),
+  );
+
+const WAY_WORDS = { https: 'https', here: 'on this computer', open: 'not https' } as const;
+
+/** Who asks on a page, for the card's headline: the site each field belongs to, how a value travels there, and the page around a frame. */
+export function pageAsks(
+  request: InputRequest,
+  seen: PageSeen,
+): { readonly sites: readonly string[]; readonly way?: string; readonly inside: readonly string[] } {
+  const places = pagePlaces(request, seen);
+  const ways = new Set(places.map(place => place.way));
+  // One word for all of them, so it is the weakest; where one of them is not known there is none.
+  const way = ways.has('open')
+    ? 'open'
+    : ways.has(undefined)
+      ? undefined
+      : (['https', 'here'] as const).find(each => ways.has(each));
+  return {
+    sites: [...new Set(places.map(siteWords))],
+    ...(way === undefined ? {} : { way: WAY_WORDS[way] }),
+    inside: places.flatMap(place => {
+      const words = insideWords(place);
+      return words === undefined ? [] : [places.length > 1 ? `${siteWords(place)} is ${words}` : words];
+    }),
+  };
+}
+
+/** The page's whole address, as ever; for a field in a frame of another site, that site first and the page after it. */
+const intoWords = (request: InputRequest, seen: PageSeen): string => {
+  const places = pagePlaces(request, seen);
+  return places.every(place => place.inside === undefined) ? `a field on ${seen.origin}` : goalWords(places);
+};
+
 /** The two ends of a paste card: where its copy came from, and what the daemon saw reading the destination. */
 export function pasteRoute(request: InputRequest): { readonly from: string; readonly to: string } | undefined {
   const source = request.source;
@@ -548,7 +594,7 @@ export function pasteRoute(request: InputRequest): { readonly from: string; read
           ? `the secret ${facts.name}${secretScopeWords(facts)}${facts.exists ? ' (replacing its value)' : ' (new)'}`
           : facts.kind === 'secrets'
             ? 'the secret store'
-            : `a field on ${facts.origin}`;
+            : intoWords(request, facts);
   return { from, to };
 }
 
@@ -665,16 +711,11 @@ export const sentWords = (request: InputRequest): string => `Sent to ${targetRef
 export const isCodeCard = (request: InputRequest): boolean =>
   request.source === undefined && request.fields.length === 1 && request.fields.every(f => f.sensitivity === 'code');
 
-/** Where the code is wanted, as a person reads it: the page's host, else the target's own name (`%terminal:dev`). */
-const codeSite = (request: InputRequest): string => {
-  const seen = request.observed;
-  if (seen?.kind !== 'page') return targetRef(request);
-  try {
-    return new URL(seen.origin).host.toLowerCase();
-  } catch {
-    return seen.origin;
-  }
-};
+/** Where the code is wanted, as a person reads it: the site its box belongs to, else the target's own name (`%terminal:dev`). */
+const codeSite = (request: InputRequest): string =>
+  request.observed?.kind === 'page'
+    ? pagePlaces(request, request.observed).map(placeWords).join(' and ')
+    : targetRef(request);
 
 /** The account the code is for, when the daemon matched one: the one-tap choice, else the only match, else the sign-in. */
 const codeAccount = (request: InputRequest): string | undefined => {
