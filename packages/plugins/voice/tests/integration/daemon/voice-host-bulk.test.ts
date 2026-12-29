@@ -70,6 +70,97 @@ describe('the bulk lane of the real host', () => {
     await host.terminate();
   }, 60_000);
 
+  test('a chunk gives its memory back as soon as the host has all of it, not when the collector comes', async () => {
+    const host = realHost();
+    const size = 8 * MIB;
+    const { sha256, chunks } = stream(size);
+    const seen: Uint8Array[] = [];
+    let mostHeld = 0;
+    const watched = (async function* () {
+      for await (const chunk of chunks) {
+        seen.push(chunk);
+        yield chunk;
+        mostHeld = Math.max(
+          mostHeld,
+          seen.reduce((sum, each) => sum + each.byteLength, 0),
+        );
+      }
+    })();
+    await host.bulk.put({ dir: root, name: 'speech/model', bytes: size, sha256 }, watched);
+    expect((await stat(join(root, 'speech/model'))).size).toBe(size);
+    expect(seen).toHaveLength(size / (4 * BULK_CHUNK_BYTES));
+    expect(seen.map(chunk => chunk.byteLength)).toEqual(seen.map(() => 0));
+    // While it runs: never more than the window and the chunks at its two ends.
+    expect(mostHeld).toBeLessThanOrEqual((PUT_WINDOW_CHUNKS + 8) * BULK_CHUNK_BYTES);
+    await host.terminate();
+  }, 60_000);
+
+  test('chunks that share one buffer are left alone, and so is one the runtime cannot let go: the file is the pin all the same', async () => {
+    const host = realHost();
+    const whole = new Uint8Array(6 * BULK_CHUNK_BYTES).map((_, at) => (at * 7) % 253);
+    const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+    const pin = { bytes: whole.byteLength, sha256: digest(whole) };
+    const cut = (async function* () {
+      for (let at = 0; at < 6; at += 2) yield whole.subarray(at * BULK_CHUNK_BYTES, (at + 2) * BULK_CHUNK_BYTES);
+    })();
+    await host.bulk.put({ dir: root, name: 'speech/shared', ...pin }, cut);
+    expect(digest(whole)).toBe(pin.sha256);
+    expect(digest(await readFile(join(root, 'speech/shared')))).toBe(pin.sha256);
+
+    const stubborn = whole.slice();
+    Object.defineProperty(stubborn.buffer, 'transfer', { value: undefined });
+    const one = (async function* () {
+      yield stubborn;
+    })();
+    await host.bulk.put({ dir: root, name: 'speech/stubborn', ...pin }, one);
+    expect(digest(stubborn)).toBe(pin.sha256);
+    expect(digest(await readFile(join(root, 'speech/stubborn')))).toBe(pin.sha256);
+    await host.terminate();
+  }, 60_000);
+
+  test('a host that ends while a chunk is on its way: the download is said to be broken, the chunk still has its bytes, and the next try is whole', async () => {
+    const host = realHost();
+    const size = 2 * MIB;
+    const { sha256, chunks } = stream(size);
+    const sent: { chunk: Uint8Array; copy: Uint8Array }[] = [];
+    const dying = (async function* () {
+      for await (const chunk of chunks) {
+        if (sent.length === 1) process.kill(spawns.pids.at(-1) ?? 0, 'SIGKILL');
+        sent.push({ chunk, copy: chunk.slice() });
+        yield chunk;
+      }
+    })();
+    await expect(host.bulk.put({ dir: root, name: 'speech/model', bytes: size, sha256 }, dying)).rejects.toBeInstanceOf(
+      ChildStopped,
+    );
+    expect(await stat(join(root, 'speech/model')).catch(() => 'not there')).toBe('not there');
+    // The one that was on its way when the host ended was never let go.
+    const late = sent.at(-1);
+    expect(late?.chunk).toEqual(late?.copy as Uint8Array);
+    const again = stream(size);
+    await host.bulk.put({ dir: root, name: 'speech/model', bytes: size, sha256: again.sha256 }, again.chunks);
+    expect((await stat(join(root, 'speech/model'))).size).toBe(size);
+    await host.terminate();
+  }, 60_000);
+
+  test('a network that drops while chunks are on their way ends in its own error, and nothing is kept', async () => {
+    const host = realHost();
+    const { sha256, chunks } = stream(2 * MIB);
+    const dropping = (async function* () {
+      let count = 0;
+      for await (const chunk of chunks) {
+        yield chunk;
+        count += 1;
+        if (count === 4) throw new Error('the network dropped');
+      }
+    })();
+    await expect(host.bulk.put({ dir: root, name: 'speech/model', bytes: 2 * MIB, sha256 }, dropping)).rejects.toThrow(
+      /network dropped/u,
+    );
+    expect(await readdir(join(root, 'speech'))).toEqual([]);
+    await host.terminate();
+  }, 60_000);
+
   test('a download that is not the pin is refused and nothing is kept, and a stream that throws part way aborts the part', async () => {
     const host = realHost();
     const size = MIB;
@@ -217,7 +308,7 @@ describe('a download is sent with a bounded window (backpressure)', () => {
     const chunks = (async function* () {
       for (let at = 0; at < chunkCount; at += 1) {
         pulled += 1;
-        yield block;
+        yield block.slice();
       }
     })();
     await host.bulk.put({ dir: root, name: 'speech/model', bytes: chunkCount * BULK_CHUNK_BYTES, sha256: 'x' }, chunks);

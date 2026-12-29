@@ -146,8 +146,9 @@ export interface BulkPort {
   hash(file: BulkFile): Promise<{ readonly matches: boolean; readonly identity?: BulkIdentity }>;
   /**
    * Writes `chunks` as the file (verified against its pin, atomically); says which file now holds the name. Rejects when it is not the pin.
-   * A chunk is written to the host as the caller yielded it, not copied: do not change its bytes after yielding it (a download body's
-   * chunks are fresh each time). At most PUT_WINDOW_CHUNKS of 64 KiB are on the way unanswered, so the memory held is bounded.
+   * A chunk is written to the host as the caller yielded it, not copied, and from then on it is the lane's: its memory is given back as soon
+   * as the host has all of it ({@link letGo}), so do not use it after yielding it (a download body's chunks are fresh each time). At most
+   * PUT_WINDOW_CHUNKS of 64 KiB are on the way unanswered, so the memory held is bounded.
    */
   put(file: BulkFile, chunks: AsyncIterable<Uint8Array>): Promise<BulkIdentity>;
 }
@@ -399,6 +400,21 @@ interface ChannelState {
 }
 
 /**
+ * Gives a used chunk's memory back NOW. Left to the garbage collector it stays: the collector's patience grows with everything the program
+ * holds, so a daemon of some hundred MB let hundreds of MB of a fast download lie about, for many seconds after its last byte. Only a chunk
+ * that is the whole of its buffer is let go: another one may share its memory with the next. Where the runtime cannot, the collector does it.
+ */
+function letGo(chunk: Uint8Array): void {
+  const { buffer } = chunk;
+  if (!(buffer instanceof ArrayBuffer) || chunk.byteLength !== buffer.byteLength) return;
+  try {
+    buffer.transfer(0);
+  } catch {
+    // A runtime without `transfer`, or memory something still reads: it stays until the collector comes, as before.
+  }
+}
+
+/**
  * THE DAEMON'S END OF THE VOICE HOST: ONE child process for the whole machine, started at the first use, that holds every
  * engine, each on a CHANNEL of its own ({@link channel}). It is only a thin client: frames in, frames out, a deadline and a size
  * cap on every call; no audio, no model and no hash is handled on the daemon's thread.
@@ -534,14 +550,21 @@ export class VoiceHost {
     const inFlight: Promise<unknown>[] = [];
     try {
       for await (const chunk of chunks) {
+        const parts: Promise<unknown>[] = [];
         for (let at = 0; at < chunk.byteLength; at += BULK_CHUNK_BYTES) {
           const data = chunk.subarray(at, Math.min(chunk.byteLength, at + BULK_CHUNK_BYTES));
           const sent = this.bulkCall({ kind: 'bulk.put.chunk', put: begun.put, data });
           // An unanswered chunk that fails is seen at the next wait, never as an unhandled rejection.
           sent.catch(() => undefined);
+          parts.push(sent);
           inFlight.push(sent);
           if (inFlight.length >= PUT_WINDOW_CHUNKS) await inFlight.shift();
         }
+        // Only when EVERY part of it is answered. One that fails (the host ended, a deadline) may still lie in the pipe: nothing is let go then.
+        Promise.all(parts).then(
+          () => letGo(chunk),
+          () => undefined,
+        );
       }
       await Promise.all(inFlight);
       const ended = await this.bulkCall<{ identity: BulkIdentity }>({ kind: 'bulk.put.end', put: begun.put });
