@@ -545,6 +545,13 @@ export {
 export { MarkdownDiffView, type MarkdownDiffProps, type MarkdownDiffProvision } from './prose/markdown-diff.tsx';
 export { type ProseProps, type ProseTerm, ProseView } from './prose/prose-view.tsx';
 export { type LiveOnPage, ShownWhole } from './prose/shown-whole.tsx';
+export {
+  PROSE_WORDS_HOOK,
+  type ProseWords,
+  type ShownText,
+  ShownTextProvider,
+  useShownWords,
+} from './prose/shown-words.tsx';
 export { useProseFocusTarget, WorkProse } from './prose/work-prose.tsx';
 export {
   type HeadingRequest,
