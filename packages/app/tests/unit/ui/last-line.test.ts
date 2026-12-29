@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { endInSight, firstLineInSight, lastLineInSight, leadTo } from '../../../src/ui/last-line.ts';
+import '../../support/dom.ts';
 
 /** This page has no layout of its own: every part stands where a row puts it, and the words of a part in the rows it is given. */
 const rowsOf = new WeakMap<Element, readonly DOMRect[]>();
@@ -88,7 +89,7 @@ describe('the end of a text is its last line, not the place after it', () => {
   });
 
   it('a box that holds all it has cuts nothing off, so it says nothing about the room', () => {
-    draw('<div id="box" style="overflow:auto"><p id="a">one</p><p id="b">two</p></div>');
+    draw('<div id="box" style="overflow-x:auto;overflow-y:auto"><p id="a">one</p><p id="b">two</p></div>');
     at(find('#text'), 60, 200);
     at(find('#box'), 60, 190);
     at(find('#mark'), 195, 196);
@@ -115,7 +116,7 @@ describe('the end of a text is its last line, not the place after it', () => {
     at(find('#text'), 110, 200);
     at(find('#mark'), 190, 191);
     words(find('#a'), [120, 136]);
-    expect(seen()).toBe(true);
+    expect(seen(true)).toBe(true);
     for (const isCovered of [(x: number) => x < 12, (x: number) => x > 200]) {
       over.hit = x => (isCovered(x) ? find('#foot') : find('#text'));
       expect(lastLineInSight(find('#text'))).toBe(false);
@@ -140,7 +141,7 @@ describe('the end of a text is its last line, not the place after it', () => {
 
   it('words for a screen reader and empty lines are no line; the lowest words are, wherever they stand, a name that can be pressed too', () => {
     draw(
-      '<p id="low">low</p><p id="b">two</p><div id="heard" style="overflow:hidden"><p id="d">heard</p></div><p id="e"> \n </p><button id="c">:birch</button>',
+      '<p id="low">low</p><p id="b">two</p><div id="heard" style="overflow-x:hidden;overflow-y:hidden"><p id="d">heard</p></div><p id="e"> \n </p><button id="c">:birch</button>',
     );
     words(find('#low'), [500, 516]);
     words(find('#b'), [200, 216]);
@@ -167,7 +168,9 @@ describe('the end of a text is its last line, not the place after it', () => {
   });
 
   it('of a picture in a box that hides the rest, what the box leaves counts; words that are folded away do not', () => {
-    draw('<p id="a">one</p><div id="box" style="overflow:hidden"><img id="b" alt=""></div><p id="c">folded</p>');
+    draw(
+      '<p id="a">one</p><div id="box" style="overflow-x:hidden;overflow-y:hidden"><img id="b" alt=""></div><p id="c">folded</p>',
+    );
     words(find('#a'), [-600, -584]);
     at(find('#text'), -610, 392);
     at(find('#box'), 80, 380);
@@ -180,7 +183,7 @@ describe('the end of a text is its last line, not the place after it', () => {
   });
 
   it('the way to the end moves what scrolls inside the text as well', () => {
-    draw('<div id="box" style="overflow:auto"><p id="a">one</p><p id="b">two</p></div>');
+    draw('<div id="box" style="overflow-x:auto;overflow-y:auto"><p id="a">one</p><p id="b">two</p></div>');
     at(find('#box'), 110, 300);
     at(find('#text'), 110, 310);
     Object.defineProperty(find('#box'), 'scrollHeight', { configurable: true, value: 700 });
