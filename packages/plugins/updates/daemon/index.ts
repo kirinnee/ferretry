@@ -112,7 +112,12 @@ export default implementDaemon(manifest, {
       routes: {
         ...updateRoutes(service, configDoorOf(kernel.config), ready, {
           clientName: names.client,
-          launch: async () => await port.launchRestart(),
+          launch: async () => {
+            const outcome = await port.launchRestart();
+            if (outcome.kind !== 'started')
+              kernel.log.warn('the daemon could not start its own restart', { why: outcome.reason });
+            return outcome;
+          },
         }),
         ...previewRoutes(preview, ready),
         ...copiesRoutes(port, ready),
