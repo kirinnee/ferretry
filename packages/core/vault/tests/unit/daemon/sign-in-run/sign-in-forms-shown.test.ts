@@ -139,6 +139,33 @@ describe('a run that worked keeps the form it typed into as shown', () => {
     should(t.shown).eql([{ signIn: 'si_1', origin: AUTH }]);
   });
 
+  it('should write only the sign-in that was pressed when two accounts sign in at the address', async () => {
+    const other = { ...account, id: 'HOME_SAM', label: 'Home', username: 'other-made-up-name' };
+    const t = build({
+      accounts: [account, other],
+      signIns: [signIn(), { ...signIn(), id: 'si_2', account: 'HOME_SAM' }],
+      fills,
+      observer: true,
+    });
+    await (await savedRun(t)).end('worked', {});
+
+    should(t.shown).eql([{ signIn: 'si_1', origin: ORIGIN }]);
+  });
+
+  it('should write only the sign-in of the account that was saved when another account signs in at the address', async () => {
+    const other = { ...account, id: 'HOME_SAM', label: 'Home', username: 'other-made-up-name' };
+    // The other account is in the listing from the second read on, so the run itself was a plain one.
+    const t = build({
+      accountsFrom: { call: 2, accounts: [other], signIns: [{ ...signIn(), id: 'si_2', account: 'HOME_SAM' }] },
+      followSave: true,
+      observer: true,
+    });
+    await typedRun(t);
+    should((await saveAnswer(t, 'save')).saved).equal(true);
+
+    should(t.shown).eql([{ signIn: `si_${t.saves[0]?.id}`, origin: ORIGIN }]);
+  });
+
   it('should leave a code-only form out, and write nothing when the run has no observer', async () => {
     const withCode = build({
       accounts: [account],

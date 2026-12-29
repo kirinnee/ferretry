@@ -229,8 +229,12 @@ export function build(
               const kept = options.followSave === true ? saves.at(0) : undefined;
               if (kept !== undefined)
                 return {
-                  accounts: [{ id: kept.id, label: kept.label, fields: { password: true }, factors: [] }],
+                  accounts: [
+                    ...(later?.accounts ?? []),
+                    { id: kept.id, label: kept.label, fields: { password: true }, factors: [] },
+                  ],
                   signIns: [
+                    ...(later?.signIns ?? []),
                     {
                       id: `si_${kept.id}`,
                       account: kept.id,
