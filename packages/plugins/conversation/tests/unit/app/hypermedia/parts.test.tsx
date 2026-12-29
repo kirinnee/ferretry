@@ -245,17 +245,64 @@ describe('a page that asks to draw illustrations', () => {
     await unmount();
   });
 
-  it('keeps it as source in a text of strangers, also when the page asks', async () => {
+  const strange = async (text: string, illustrations: true | 'diagrams', strangers = true) => {
     const tree = inShell(
       <ReferenceSurfaceProvider surface={noDoor()}>
-        <ProvidedProse illustrations strangers={{ standIn: <em>by itself</em> }} text={diagram} />
+        <ProvidedProse
+          illustrations={illustrations}
+          {...(strangers ? { strangers: { standIn: <em>by itself</em> } } : {})}
+          text={text}
+        />
       </ReferenceSurfaceProvider>,
     ) as ReactNode;
-    const { container, unmount } = await mount(tree as never);
+    const mounted = await mount(tree as never);
     await interact(() => Promise.resolve());
+    return mounted;
+  };
+
+  it('keeps it as source in a text of strangers, also when the page asks', async () => {
+    const { container, unmount } = await strange(diagram, true);
     expect(container.querySelector('.fy-hm-mermaid-source code')).not.toBeNull();
     expect(container.querySelector('[data-fy-render-type]')).toBeNull();
     await unmount();
+  });
+
+  it('draws a diagram and a chart, and nothing else, in a text that anybody may have written', async () => {
+    const chart = fence(
+      'fy-render',
+      'type: chart',
+      'alt: a bar',
+      '---',
+      '{kind: bar, x: [a], series: [{name: s, data: [1]}]}',
+    );
+    const others = [
+      fence('fy-render', 'type: svg', 'alt: a box', '---', '<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>'),
+      fence('fy-render', 'type: html', 'alt: a button', '---', '<b>Approve</b>'),
+      fence(
+        'fy-render',
+        'type: lottie',
+        'alt: moves',
+        '---',
+        '{"v":"5.7.0","fr":30,"ip":0,"op":30,"w":10,"h":10,"layers":[]}',
+      ),
+      picture,
+    ];
+    for (const strangers of [true, false]) {
+      for (const [text, type] of [
+        [diagram, 'mermaid'],
+        [chart, 'chart'],
+      ] as const) {
+        const { container, unmount } = await strange(text, 'diagrams', strangers);
+        expect(container.querySelector('[data-fy-render-type]')?.getAttribute('data-fy-render-type')).toBe(type);
+        await unmount();
+      }
+      for (const text of others) {
+        const { container, unmount } = await strange(text, 'diagrams', strangers);
+        expect(container.querySelector('[data-fy-render-type], img')).toBeNull();
+        expect(container.textContent).toContain('type: ');
+        await unmount();
+      }
+    }
   });
 
   it('keeps a mermaid fence as source on a page that did not ask', async () => {

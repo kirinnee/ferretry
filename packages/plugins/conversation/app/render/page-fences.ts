@@ -36,12 +36,20 @@ export function pageRefusesBlock(block: FyRenderParsedBlock): boolean {
 
 const chatDoor = fyRenderFences();
 
-/** The door Conversation lends a page (`ProvidedProse`, when the surface asks for illustrations). Module-level: it must be stable. */
-export const PAGE_FENCES: ReferenceFences = {
+const door = (refuses: (block: FyRenderParsedBlock) => boolean): ReferenceFences => ({
   draw: argument => {
     const body = fyRenderFenceBody(argument.node);
     const parsed = body === null ? null : parseFyRender(body);
-    if (parsed?.ok !== true || pageRefusesBlock(parsed.block)) return null;
+    if (parsed?.ok !== true || refuses(parsed.block)) return null;
     return chatDoor.draw(argument);
   },
-};
+});
+
+/** The door Conversation lends a page (`ProvidedProse`, when the surface asks for illustrations). Module-level: it must be stable. */
+export const PAGE_FENCES: ReferenceFences = door(pageRefusesBlock);
+
+/**
+ * THE DOOR OF A TEXT THAT ANYBODY MAY HAVE WRITTEN (a file of a project, a pull request's text): a diagram and a chart, and nothing else. Both are made
+ * of words and numbers by our own renderers, in our own colours. No markup and no picture of the author's: one could look like a part of the app.
+ */
+export const DIAGRAM_FENCES: ReferenceFences = door(block => block.type !== 'mermaid' && block.type !== 'chart');
