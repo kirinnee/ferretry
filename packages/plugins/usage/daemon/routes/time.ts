@@ -17,6 +17,7 @@ import type { FoldReads, FoldReadsDeps } from '../lib/context/fold-reads.ts';
 import type { TimeWindow } from '../lib/time/assemble.ts';
 import { TimeFoldCache } from '../lib/time/cache.ts';
 import { TimeAnalyzer } from '../lib/time/analyzer.ts';
+import { TimeBetweenReader } from '../lib/time/between.ts';
 import { TimeCallsAnalyzer } from '../lib/time/calls-analyzer.ts';
 import { TimePackAnalyzer } from '../lib/time/pack.ts';
 import { TimePackCallsAnalyzer } from '../lib/time/pack-calls.ts';
@@ -134,6 +135,7 @@ export function buildTime(deps: {
   readonly pack: RouteHandler;
   readonly calls: RouteHandler;
   readonly packCalls: RouteHandler;
+  readonly between: TimeBetweenReader;
 } {
   const { kernel, ferrets, conversation } = deps;
   const events: FoldReadsDeps['events'] = async (ferret, options) => {
@@ -178,5 +180,10 @@ export function buildTime(deps: {
     pack: timePackHandler(pack, ferrets),
     calls: timeCallsHandler(calls, ferrets),
     packCalls: timePackCallsHandler(packCalls, ferrets),
+    between: new TimeBetweenReader({
+      analyzer,
+      get: async ferret => await ferrets.get(ferret),
+      nowMs: () => kernel.clock.nowMs(),
+    }),
   };
 }

@@ -14,7 +14,9 @@
  * event that was read, and a last stretch the events cannot explain (the scheduler parks or lifts a task with only a note), is
  * a segment of lane `null`, which a reader says as "not known".
  */
-import { type CardStage, type TaskEvent, type WorkLaneId, workLaneOf } from '@ferretry/plugin-board/contract';
+import type { TaskEvent } from './wire.ts';
+import { type WorkLaneId, workLaneOf } from './work-lanes.ts';
+import type { CardStage } from './work/phases.ts';
 
 export interface LaneSegment {
   /** `null`: nobody recorded where the task was. */

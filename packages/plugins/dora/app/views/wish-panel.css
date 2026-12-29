@@ -1,0 +1,101 @@
+.fy-wish {
+  min-width: 0;
+}
+.fy-wish h4 {
+  margin: var(--gap-lg) 0 var(--gap-xs);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+.fy-wish__length {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
+}
+.fy-wish__money {
+  margin: 0;
+  font-weight: var(--weight-medium);
+}
+.fy-wish__cap {
+  margin: var(--gap-xs) 0 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.fy-wish__strip {
+  display: flex;
+  height: 20px;
+  margin-top: var(--gap-md);
+  overflow: hidden;
+  border: 1px solid var(--divider-color);
+  border-radius: 4px;
+}
+.fy-wish__strip span {
+  flex-basis: 0;
+  min-width: 0;
+}
+.fy-wish__rows,
+.fy-wish__ferrets,
+.fy-wish__notes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fy-wish__rows li,
+.fy-wish__ferrets li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--gap-sm);
+  min-height: 44px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--divider-color);
+}
+.fy-wish__rows li {
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+}
+.fy-wish small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-wish__n {
+  text-align: right;
+  white-space: nowrap;
+}
+.fy-wish__notes li {
+  padding: 4px 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.fy-wish__more {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.fy-wish__sw {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+.fy-wish [data-look='work'] {
+  background-color: var(--c);
+}
+.fy-wish [data-look='wait'] {
+  background-color: var(--c);
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 3px,
+    color-mix(in srgb, var(--bg) 62%, transparent) 3px 6px
+  );
+}
+.fy-wish__sw[data-look='empty'] {
+  border: 1px solid var(--c);
+}

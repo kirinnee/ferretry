@@ -2150,6 +2150,7 @@ route	GET /v1/devices/:worker/:phone/stream
 route	GET /v1/devices/:worker/:phone/tree
 route	GET /v1/diagnostics/profile/:id
 route	GET /v1/doctor
+route	GET /v1/dora/tasks/:taskId
 route	GET /v1/events
 route	GET /v1/feed
 route	GET /v1/ferrets
