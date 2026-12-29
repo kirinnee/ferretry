@@ -36,6 +36,8 @@ const ConfigPendingSchema = z.looseObject({
   ownSave: z.boolean().optional(),
   /** The ferret that made it, by callsign (or short id). */
   ferretName: NonEmpty.optional(),
+  /** The session id of that ferret, so its chat can draw the card where it asked. */
+  ferret: NonEmpty.optional(),
   alsoOwnSave: z.boolean().optional(),
   alsoOutside: z.boolean().optional(),
   alone: z.boolean().optional(),

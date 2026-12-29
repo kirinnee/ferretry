@@ -26,6 +26,7 @@ import {
   type BackgroundViewProps,
   daemonSettingsHref,
   publishHeldFiles,
+  RequestButtons,
   type RequestCard,
   type RequestKind,
   useOptionalRouter,
@@ -227,33 +228,35 @@ export function HeldChangeCard({
         </span>
       ) : null}
       {/* Sticky: on a short screen (a phone with its keyboard open) the buttons stay in sight while the text scrolls under them. */}
-      <span
-        className="sticky bottom-0 z-10 flex min-w-0 flex-wrap items-center gap-2 border-t border-border-soft bg-surface py-2"
-        data-held-change-actions=""
-      >
-        {noAllow ? null : (
+      <RequestButtons>
+        <span
+          className="sticky bottom-0 z-10 flex min-w-0 flex-wrap items-center gap-2 border-t border-border-soft bg-surface py-2"
+          data-held-change-actions=""
+        >
+          {noAllow ? null : (
+            <Button
+              type="button"
+              variant="primary"
+              className="min-h-[44px]"
+              data-held-change-allow=""
+              disabled={busy || !mayDecide}
+              onClick={() => decide('allow')}
+            >
+              {doing.status === 'busy' && doing.act === 'allow' ? 'Allowing…' : 'Allow'}
+            </Button>
+          )}
           <Button
             type="button"
-            variant="primary"
+            {...(noAllow ? { variant: 'primary' as const } : {})}
             className="min-h-[44px]"
-            data-held-change-allow=""
+            data-held-change-refuse=""
             disabled={busy || !mayDecide}
-            onClick={() => decide('allow')}
+            onClick={() => decide('refuse')}
           >
-            {doing.status === 'busy' && doing.act === 'allow' ? 'Allowing…' : 'Allow'}
+            {doing.status === 'busy' && doing.act === 'refuse' ? 'Saying no…' : 'No'}
           </Button>
-        )}
-        <Button
-          type="button"
-          {...(noAllow ? { variant: 'primary' as const } : {})}
-          className="min-h-[44px]"
-          data-held-change-refuse=""
-          disabled={busy || !mayDecide}
-          onClick={() => decide('refuse')}
-        >
-          {doing.status === 'busy' && doing.act === 'refuse' ? 'Saying no…' : 'No'}
-        </Button>
-      </span>
+        </span>
+      </RequestButtons>
     </section>
   );
 }
@@ -389,6 +392,9 @@ export function heldChangeCard(
     ...(pending.ask === undefined ? {} : { ask: pending.ask }),
     pending: true,
     ...(pending.ownSave === true ? { own: true as const } : {}),
+    // No field, value or code: it may be drawn whole in the asking ferret's chat, on its item and in a list.
+    anywhere: true as const,
+    ...(pending.ferret === undefined ? {} : { from: pending.ferret }),
     // The key already holds the version (path and etag): a new text under a finger is a new card.
     version: pending.etag,
     rank: 1,
