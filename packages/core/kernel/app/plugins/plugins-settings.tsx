@@ -304,7 +304,8 @@ function PluginRowView({
     >
       {note.length === 0 ? null : (
         <p
-          className="m-0 pb-3 pl-[calc(var(--pad-panel)+2.5rem)] pr-1 text-meta leading-base text-muted"
+          // A row with no line of its own under the name draws its state words close under it, not a row's height away.
+          className={`m-0 pb-3 pl-[calc(var(--pad-panel)+2.5rem)] pr-1 text-meta leading-base text-muted${row.purpose === undefined ? ' -mt-3' : ''}`}
           data-plugin-note=""
         >
           {note.join(' ')}
