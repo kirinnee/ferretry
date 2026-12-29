@@ -13,8 +13,11 @@
  *
  * The end counts once it has stayed there, with nothing over it, for `staysMs`; a text that is whole in sight comes free by itself after that time.
  */
-import { type ReactNode, useCallback, useLayoutEffect, useRef } from 'react';
-import { EDGE_NEAR, endInSight, firstLineInSight } from './last-line.ts';
+import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { BEGAN_MARK, EDGE_NEAR, endInSight, firstLineInSight } from './last-line.ts';
+
+/** Pixels, two lines and a little: a text that lacks no more than this in its box gets that room, for nobody sees that so little is hidden. The taller box is 16rem and this. */
+const LITTLE = 48;
 
 /** A text that waits is looked at this often in the time its end has to stay: what comes to lie over it, or goes, tells nobody. */
 const LOOKS = 5;
@@ -78,10 +81,14 @@ function ReadBox({
   const isTouched = useRef(false);
   /** Where the end stood at the clock's look before (at first: when it was drawn): while it still moves, the time has not begun. */
   const stood = useRef(Number.NaN);
+  const [roomier, setRoomier] = useState(false);
   const look = useCallback(
     (isTick = false): void => {
       const element = box.current;
       if (element === null) return;
+      const lacks = element.scrollHeight - element.clientHeight;
+      // Room only: whether the end is in sight is measured again after it, by the same rule.
+      if (!page && element.clientHeight > 0 && lacks > 0 && lacks <= LITTLE) setRoomier(true);
       const grew = wasRead.current && element.scrollHeight > readHeight.current + EDGE_NEAR;
       const isSettled = staysMs <= 0 || isTouched.current || looks.current >= LOOKS + LOOKS_AFTER;
       if (wasRead.current && !grew && isSettled) return;
@@ -104,12 +111,13 @@ function ReadBox({
       // The page pushed a text away that nobody had touched: both its ends have to be seen anew.
       if (before && !isSeen) began.current = 0;
       if (!wasRead.current) isTouched.current = false;
+      element.toggleAttribute(BEGAN_MARK, began.current > 0);
       readHeight.current = wasRead.current ? element.scrollHeight : 0;
       if (before && wasRead.current) return;
       hears.current.onStays?.(isSeen && !wasRead.current);
       hears.current.onRead(wasRead.current);
     },
-    [staysMs],
+    [staysMs, page],
   );
   useLayoutEffect(() => {
     look();
@@ -126,14 +134,21 @@ function ReadBox({
     const touched = (): void => {
       if (wasRead.current) isTouched.current = true;
     };
+    /** A press or a key looks first: a slow page may not have looked since the text slid away, and that press is not one on a text in sight. */
+    const pressed = (): void => {
+      look();
+      touched();
+    };
     const scrolled = ({ target }: Event): void => {
       // Another part of the page (a talk beside it) scrolls by itself.
       if (target instanceof Node && target.contains(element)) touched();
       look();
     };
     document.addEventListener('scroll', scrolled, { capture: true, passive: true });
-    document.addEventListener('pointerdown', touched, { capture: true, passive: true });
-    document.addEventListener('keydown', touched, { capture: true, passive: true });
+    document.addEventListener('pointerdown', pressed, { capture: true, passive: true });
+    document.addEventListener('keydown', pressed, { capture: true, passive: true });
+    // A screen reader and a voice press without either.
+    document.addEventListener('click', pressed, { capture: true, passive: true });
     document.addEventListener('visibilitychange', asked);
     window.addEventListener('resize', asked);
     const comes =
@@ -148,8 +163,9 @@ function ReadBox({
     return () => {
       clearInterval(every);
       document.removeEventListener('scroll', scrolled, { capture: true });
-      document.removeEventListener('pointerdown', touched, { capture: true });
-      document.removeEventListener('keydown', touched, { capture: true });
+      document.removeEventListener('pointerdown', pressed, { capture: true });
+      document.removeEventListener('keydown', pressed, { capture: true });
+      document.removeEventListener('click', pressed, { capture: true });
       document.removeEventListener('visibilitychange', asked);
       window.removeEventListener('resize', asked);
       comes?.disconnect();
@@ -164,7 +180,7 @@ function ReadBox({
       className={
         page
           ? 'm-0 min-w-0 whitespace-pre-wrap break-words'
-          : 'm-0 max-h-64 min-w-0 overflow-auto whitespace-pre-wrap break-words rounded-control border border-border bg-surface-2 p-2 font-mono text-cell leading-base text-fg'
+          : `m-0 ${roomier ? 'max-h-[calc(16rem+48px)]' : 'max-h-64'} min-w-0 overflow-auto whitespace-pre-wrap break-words rounded-control border border-border bg-surface-2 p-2 font-mono text-cell leading-base text-fg`
       }
       data-read-to-end=""
       ref={box}

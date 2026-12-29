@@ -12,7 +12,7 @@ const LINE_OFF = 2;
 const PARTS = 40;
 /** Of a picture this much of its edge is asked for: the whole of a tall one never fits. */
 const PICTURE_EDGE = 24;
-/** A text fits when this much room is left beside it: the way to the end leaves a gap under it, and nobody may be sent where it can not be read. */
+/** A box has room when this much is left beside it: the way to the end leaves a gap under it. */
 const ROOM_LEFT = 48;
 
 const PICTURES = 'img, svg, canvas, video, iframe, object';
@@ -113,12 +113,12 @@ const isPlaceInSight = (place: Place, inside: Element | null, text: Element, off
  */
 const lineOf = (text: Element, which: 'first' | 'last'): Line | undefined => {
   let found: Line | undefined;
-  const take = (place: DOMRect, inside: Element): void => {
+  const take = (place: DOMRect, inside: Element, isDrawn: () => boolean): void => {
     if (place.width <= 1 || place.height <= 1) return;
     const isFurther =
       found === undefined || (which === 'last' ? place.bottom > found.place.bottom : place.top < found.place.top);
     // What only a screen reader is given (words, or a table beside a chart) stands in a box of one pixel.
-    if (isFurther && !cuttersOf(inside).some(({ box }) => isTiny(box))) found = { place, inside };
+    if (isFurther && isDrawn()) found = { place, inside };
   };
   const parts = document.createTreeWalker(text, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   const next = (): Node | null => (which === 'last' ? parts.previousNode() : parts.nextNode());
@@ -135,11 +135,17 @@ const lineOf = (text: Element, which: 'first' | 'last'): Line | undefined => {
       continue;
     // Folded away, or hidden: it has a size and is not drawn.
     if (inside.checkVisibility?.({ visibilityProperty: true }) === false) continue;
+    /** Asked once for each piece of words, however many rows it has. */
+    let drawn: boolean | undefined;
+    const isDrawn = (): boolean => {
+      drawn ??= !cuttersOf(inside).some(({ box }) => isTiny(box));
+      return drawn;
+    };
     if (at instanceof Element) {
       if (!at.matches(PICTURES)) continue;
       const { left: x, top, bottom, width } = leftOf(at, text);
       const edge = Math.min(bottom - top, PICTURE_EDGE);
-      take(new DOMRect(x, which === 'last' ? bottom - edge : top, width, edge), at.parentElement ?? text);
+      take(new DOMRect(x, which === 'last' ? bottom - edge : top, width, edge), at.parentElement ?? text, isDrawn);
     } else {
       const written = at.textContent ?? '';
       if (written.trim() === '') continue;
@@ -148,7 +154,7 @@ const lineOf = (text: Element, which: 'first' | 'last'): Line | undefined => {
       const stop = written.trimEnd().length;
       words.setStart(at, which === 'last' ? Math.max(begin, stop - SIGNS) : begin);
       words.setEnd(at, which === 'last' ? stop : Math.min(stop, begin + SIGNS));
-      for (const row of words.getClientRects()) take(row, inside);
+      for (const row of words.getClientRects()) take(row, inside, isDrawn);
     }
     left -= 1;
   }
@@ -166,14 +172,12 @@ export const lastLineInSight = (text: Element): boolean => {
   return line === undefined ? isNothingDrawn(text) : isLineInSight(line, text);
 };
 
-/** Whether the whole text, from its first line to its last, can stand on the screen at once. */
-const fitsOnScreen = (first: Line, last: Line): boolean => {
-  const room = cuttersOf(last.inside)
-    // A box that holds all it has cuts nothing off.
-    .filter(({ box, y }) => y && box.scrollHeight > box.clientHeight + EDGE_NEAR)
-    .reduce((least, { box }) => Math.min(least, box.clientHeight), window.innerHeight);
-  return last.place.bottom - first.place.top + ROOM_LEFT <= room;
-};
+/** Whether the box this text stands in has room as a whole in all that scrolls around it: with the keyboard open a chat is much lower than the window. */
+export const boxHasRoom = (text: Element): boolean =>
+  cuttersOf(text.parentElement)
+    .filter(({ y }) => y)
+    .every(({ box }) => text.getBoundingClientRect().height + ROOM_LEFT <= box.clientHeight) &&
+  text.getBoundingClientRect().height + ROOM_LEFT <= window.innerHeight;
 
 /** Whether the first line stands whole on the screen now. */
 export const firstLineInSight = (text: Element): boolean => {
@@ -182,36 +186,59 @@ export const firstLineInSight = (text: Element): boolean => {
 };
 
 /**
- * Whether the end of a text is what a person has before the eyes: the mark after it and its last line. `began`: its first line was in sight before. A text that
- * fits on the screen asks for that too. Before, and not at the same moment: a head that stays over the text can take the room for both at once, and then
- * the yes would never come; scrolled up and down again it always does.
+ * Whether the end of a text is what a person has before the eyes: the mark after it and its last line. `began`: its first line was in sight before; every text
+ * asks for that, a long one too. Before, and not at the same moment: a head that stays over the text can take the room for both at once, and then the yes would
+ * never come; scrolled up and down again it always does.
  */
 export const endInSight = (mark: Element, text: Element, began: boolean): boolean => {
   if (!isPlaceInSight(mark.getBoundingClientRect(), mark.parentElement, text, EDGE_NEAR)) return false;
   const last = lineOf(text, 'last');
   if (last === undefined) return isNothingDrawn(text);
-  if (!isLineInSight(last, text)) return false;
-  const first = began ? undefined : lineOf(text, 'first');
-  return first === undefined || !fitsOnScreen(first, last);
+  return isLineInSight(last, text) && (began || lineOf(text, 'first') === undefined);
+};
+
+/** Stands on the text as long as its first line counts as seen. */
+export const BEGAN_MARK = 'data-read-began';
+
+type Side = 'start' | 'end';
+
+/**
+ * Where the way to the end leads: to the first line as long as that was not seen, and to the last one then; or to the `side` that is asked for.
+ * What scrolls inside the text is brought there at once; the text itself is moved by who asks.
+ */
+export const leadTo = (text: Element, side?: Side): Side => {
+  const first = lineOf(text, 'first');
+  const isFirstMissing = !text.hasAttribute(BEGAN_MARK) && first !== undefined && !isLineInSight(first, text);
+  const to = side ?? (isFirstMissing ? 'start' : 'end');
+  const line = to === 'start' ? first : lineOf(text, 'last');
+  for (const { box, y } of cuttersOf(line?.inside ?? null)) {
+    if (y && text.contains(box)) box.scrollTop = to === 'end' ? box.scrollHeight : 0;
+  }
+  return to;
 };
 
 /**
- * Where the way to the end leads: to the last line; in a text that fits, for one who has that before the eyes already, to the first line, which is what is still missing then.
- * What scrolls inside the text is brought there at once; the text itself is moved by who asks.
+ * Brings a text to the side `leadTo` names, by `go`. A press on the way always changes something: where that side is already where it can be, the way goes to
+ * the other one, so nobody presses a line that does nothing.
  */
-export const leadTo = (text: Element): 'start' | 'end' => {
-  const last = lineOf(text, 'last');
-  const first = lineOf(text, 'first');
-  const isFirstMissing =
-    first !== undefined &&
-    last !== undefined &&
-    fitsOnScreen(first, last) &&
-    isLineInSight(last, text) &&
-    !isLineInSight(first, text);
-  const side = isFirstMissing ? 'start' : 'end';
-  const line = isFirstMissing ? first : last;
-  for (const { box, y } of cuttersOf(line?.inside ?? null)) {
-    if (y && text.contains(box)) box.scrollTop = side === 'end' ? box.scrollHeight : 0;
+export const leadOn = (text: Element, go: (side: Side, isTry: boolean) => void): void => {
+  const moving: Element[] = [];
+  // From the last line outwards: a box inside the text can scroll too.
+  for (let box: Element | null = lineOf(text, 'last')?.inside ?? text; box !== null; box = box.parentElement) {
+    if (box.scrollHeight > box.clientHeight + EDGE_NEAR) moving.push(box);
   }
-  return side;
+  const stood = moving.map(box => box.scrollTop);
+  /** Tried at once and put back before anything is drawn. */
+  const moves = (side: Side): boolean => {
+    leadTo(text, side);
+    go(side, true);
+    const isMoved = moving.some((box, nth) => Math.abs(box.scrollTop - (stood[nth] ?? 0)) > 1);
+    for (const [nth, box] of moving.entries()) box.scrollTop = stood[nth] ?? 0;
+    return isMoved;
+  };
+  const side = leadTo(text);
+  const other = side === 'start' ? 'end' : 'start';
+  const to = moving.length > 0 && !moves(side) && moves(other) ? other : side;
+  leadTo(text, to);
+  go(to, false);
 };
