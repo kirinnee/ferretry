@@ -306,12 +306,19 @@ describe('a yes is bound to the card the owner saw', () => {
     ]);
   });
 
-  it('should close a yes with words that say it was answered', async () => {
-    const { grants, notes } = world();
-    asked(await grants.need('f1', chain('work', GOOGLE)));
-    await grants.answer(who(GOOGLE), seen(), true, false);
-    should(notes).eql(['Answered: you said yes.']);
-  });
+  it.each([
+    [true, 'Answered: you said yes.', 'approved'],
+    [false, 'Answered: you said no.', 'refused'],
+  ] as const)(
+    'should close as the answer it got (%s), in words and as the reason other places read',
+    async (yes, note, reason) => {
+      const { grants, notes, store } = world();
+      asked(await grants.need('f1', chain('work', GOOGLE)));
+      await grants.answer(who(GOOGLE), seen(), yes, false);
+      should(notes).eql([note]);
+      should([...store.asks.values()].map(ask => (ask.full as { closeReason?: string }).closeReason)).eql([reason]);
+    },
+  );
 });
 
 describe('an answer is serialised and confirmed', () => {

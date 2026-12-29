@@ -5,6 +5,7 @@ import { SSH_GRANT_CAP_MS, type SshGrantAsksPort, SshGrants } from '../../../dae
 function fakeAsks(options: { refuse?: boolean } = {}) {
   const open = new Map<string, number>();
   const closed: string[] = [];
+  const answered: string[] = [];
   const raised: string[] = [];
   let next = 0;
   const asks: SshGrantAsksPort = {
@@ -19,14 +20,15 @@ function fakeAsks(options: { refuse?: boolean } = {}) {
       closed.push(`${id}:${reason}`);
       open.delete(id);
     },
-    closeIfRevision: async (id, revision) => {
+    closeIfRevision: async (id, revision, reason) => {
       if (open.get(id) !== revision) return false;
+      answered.push(reason);
       open.delete(id);
       return true;
     },
     read: async id => (open.has(id) ? { revision: open.get(id) as number, raisedAt: `t${id}` } : undefined),
   };
-  return { asks, open, closed, raised };
+  return { asks, open, closed, answered, raised };
 }
 
 const need = { ferret: 'ferret-a', account: 'DEPLOY', server: 'ss_00000001', target: 'deploy@box' };
@@ -45,6 +47,16 @@ describe('the Ask-first yes for an SSH key', () => {
     expect(await grants.need(need)).toMatchObject({ kind: 'asked' });
     const card = (await grants.cards())[0];
     expect(await grants.answer(card!.ask, card!.revision, true)).toBe('granted');
+  });
+
+  test('its card closes as the yes or the no it got, which is what every other place says of it', async () => {
+    const f = fakeAsks();
+    const grants = new SshGrants({ asks: f.asks, nowMs: () => 0 });
+    await grants.need(need);
+    await grants.answer('ask-0', 1, false);
+    await grants.need(need);
+    await grants.answer('ask-1', 1, true);
+    expect(f.answered).toEqual(['refused', 'approved']);
   });
 
   test('invalidating an old failed lease cannot remove a newer approval or another ferret’s approval', async () => {
