@@ -60,7 +60,15 @@ const sshes = (card: unknown) => only(sshGrantKind(machine('GET /v1/ssh-grants',
 const answers = (route: string, list: unknown, answer: unknown) =>
   ({
     call: async (asked: string) =>
-      asked === route ? list : asked === 'GET /v1/ferrets' ? [] : asked.startsWith('POST') ? answer : {},
+      asked === route
+        ? list
+        : asked === 'GET /v1/ferrets'
+          ? []
+          : asked.startsWith('POST')
+            ? answer instanceof Error
+              ? Promise.reject(answer)
+              : answer
+            : {},
   }) as never;
 const answered = {
   'sign-in-grant': (answer: unknown) =>
@@ -133,6 +141,20 @@ describe('Accounts’ requests outside the window', () => {
       expect([done, mounted.container.querySelectorAll('button').length]).toEqual([1, 0]);
       expect(mounted.container.querySelector('[role="status"]')?.textContent).toBe(words);
       expect(card.leaveAfterMs).toBe(3_000);
+    },
+  );
+
+  it.each(['sign-in-grant', 'ssh-grant', 'password-change'] as const)(
+    '%s: why a press did not go through stands beside the buttons, and both stay',
+    async name => {
+      const card = await answered[name](new Error('The machine did not answer.'));
+      mounted = await mount(<>{card.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
+      await settle();
+      await click(must(mounted.container.querySelector(`[data-${name}-yes]`), 'the yes'));
+      await settle();
+      const words = must(mounted.container.querySelector('[data-answer-notice]'), 'the words');
+      expect(words.textContent).toBe('The machine did not answer.');
+      expect(words.previousElementSibling?.querySelectorAll('button')).toHaveLength(2);
     },
   );
 

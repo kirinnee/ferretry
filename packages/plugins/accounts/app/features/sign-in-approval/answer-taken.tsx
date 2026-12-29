@@ -7,3 +7,10 @@ export const AnswerTaken = ({ words }: { readonly words: string }) => (
     {words}
   </p>
 );
+
+/** Why a press did not go through: what `RequestButtons` `says`, so it stands beside the buttons wherever they are. */
+export const AnswerNotice = ({ words }: { readonly words: string }) => (
+  <p className="m-0 min-w-0 break-words text-ui text-err" data-answer-notice="" role="alert">
+    {words}
+  </p>
+);

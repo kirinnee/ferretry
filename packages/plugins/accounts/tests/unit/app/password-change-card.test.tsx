@@ -195,7 +195,7 @@ describe('the card', () => {
       await click(query(mounted.container, '[data-password-change-yes]'));
       await settle();
       expect(answers(world)).toHaveLength(0);
-      expect(must(query(mounted.container, '[data-password-change-notice]'), 'notice').textContent).toBe(
+      expect(must(query(mounted.container, '[data-answer-notice]'), 'notice').textContent).toBe(
         'The passkey was not confirmed, so nothing was changed.',
       );
       expect(done.done).toBe(0);
@@ -224,7 +224,7 @@ describe('the card', () => {
     try {
       await click(query(mounted.container, '[data-password-change-yes]'));
       await settle();
-      expect(must(query(mounted.container, '[data-password-change-notice]'), 'notice').textContent).toContain('gone');
+      expect(must(query(mounted.container, '[data-answer-notice]'), 'notice').textContent).toContain('gone');
       expect(done.done).toBe(0);
     } finally {
       await mounted.unmount();
