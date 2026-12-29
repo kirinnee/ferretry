@@ -1,8 +1,13 @@
+import { milliseconds } from '@ferretry/std';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { KIRO, KIRO_CONFIG, HarnessConfigSchema } from '../contract/index.ts';
 import { kiroHarness, KIRO_NEEDS_REPO_GATE } from './harness.ts';
-import { KIRO_HOST_SIGNED_OUT, KIRO_HOST_TAKES_NO_LOGIN, KIRO_NO_SIGN_IN } from './lib/sign-in.ts';
+import { KIRO_HOST_TAKES_NO_LOGIN, KIRO_NO_SIGN_IN, KIRO_SIGN_IN_RUNS } from './lib/sign-in.ts';
+import { spawnKiroSignIn } from './lib/sign-in-child.ts';
+import { KiroSignInFlow } from './lib/sign-in-flow.ts';
+import { kiroSignInRoutes } from './lib/sign-in-routes.ts';
+import { KiroSignInSetting } from './lib/sign-in-setting.ts';
 
 export default implementDaemon(manifest, {
   build(ctx) {
@@ -15,10 +20,51 @@ export default implementDaemon(manifest, {
       undefined,
       () => ctx.uses.mcp.current() !== undefined,
     );
+    const { kernel } = ctx;
+    const program = async () => {
+      const found = await harness.discover();
+      return found.found ? { binary: found.binary, version: found.version } : undefined;
+    };
+    const after = (ms: number, run: () => void) => kernel.clock.after(milliseconds(ms), run);
+    const pause = async (ms: number) => await new Promise<void>(resolve => void after(ms, resolve));
+    const setting = new KiroSignInSetting(kernel, config);
+    const signIn = new KiroSignInFlow({
+      program,
+      spawn: async (binary, onOutput) =>
+        spawnKiroSignIn(kernel, await harness.signInEnvironment(), pause)(binary, onOutput),
+      ask: harness.askSignedIn,
+      signedIn: harness.noteSignedIn,
+      setting,
+      nowMs: () => kernel.clock.nowMs(),
+      after,
+      warn: (message, fields) => kernel.log.warn(message, fields),
+    });
+    kernel.lifecycle.onStop(async () => await signIn.shutdown());
     return {
+      routes: kiroSignInRoutes({
+        flow: signIn,
+        setting,
+        look: async () => {
+          const [signedIn, found, runtimes] = await Promise.all([
+            harness.lookAtSignIn(),
+            program(),
+            // Only for a sentence in the panel, so a list that cannot be read leaves it out.
+            (async () => await ctx.uses.runtimes.current()?.list())().catch(() => undefined),
+          ]);
+          const keys = runtimes?.some(runtime => runtime.harness === KIRO && runtime.login !== KIRO) === true;
+          return {
+            signedIn,
+            ...(found === undefined ? {} : { program: found.binary }),
+            ...(keys ? { keyRuntimes: true as const } : {}),
+          };
+        },
+      }),
       // How this harness's ferrets' questions are met, told to the ACP runner before it listens: it asks this at each question of an agent
       // it joined again after a restart (a run file never holds it), so a setting changed meanwhile counts and none said means ask.
       beforeListen: async () => {
+        // A sign-in that was under way when the last daemon ended (a crash, a restart) did not end well: its setting goes back first.
+        if (!(await setting.takeBack().catch(() => false)))
+          kernel.log.warn('Kiro’s sign-in setting could not be taken back');
         ctx.uses.acp
           .current()
           ?.permissionsFor?.('kiro', () => (config().permissionMode === 'skip' ? 'allow-once' : 'ask'));
@@ -38,8 +84,9 @@ export default implementDaemon(manifest, {
             return { allow: false, reason: 'Kiro does not offer Ferretry fast mode', code: 'unservable_model' };
           // This machine's own sign-in: no login record, and kiro-cli itself says whether it is there.
           if (config().signIn === 'host') {
+            if (signIn.runningFor !== undefined) return { allow: false, reason: KIRO_SIGN_IN_RUNS };
             if (input.login !== undefined) return { allow: false, reason: KIRO_HOST_TAKES_NO_LOGIN };
-            return (await harness.signedInOnHost()) ? { allow: true } : { allow: false, reason: KIRO_HOST_SIGNED_OUT };
+            return (await harness.signedInOnHost()) ? { allow: true } : { allow: false, reason: KIRO_NO_SIGN_IN };
           }
           const logins = ctx.uses.logins.current();
           if (input.login === undefined || logins === undefined) return { allow: false, reason: KIRO_NO_SIGN_IN };

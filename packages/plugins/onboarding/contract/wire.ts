@@ -94,6 +94,8 @@ export const HarnessViewSchema = z.strictObject({
    * carries an account, a path or an address (`yes` / `no` / `unknown`: it cannot say, e.g. a keyring). Absent: no look was possible or it was slow.
    */
   signedIn: z.enum(['yes', 'no', 'unknown']).optional(),
+  /** The tool's own plugin signs in from the app (its `sign-in` panel, `HarnessRuntimeDescriptor.ownSignIn`), whether its ferrets spend that sign-in or a key now. */
+  ownSignIn: z.literal(true).optional(),
   /**
    * Whether the tool is on this machine, from its own cached `discover()` (never taken on this request). ABSENT means "still
    * checking": the first answer after the daemon starts the read, and a later one carries it. `found: true` names the

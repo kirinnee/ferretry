@@ -293,3 +293,46 @@ describe('Add a login: the Antigravity sign-in waits for the install card, unles
     await view.unmount();
   });
 });
+
+describe('Add a login: a tool whose own plugin signs in and that takes a key too (Kiro)', () => {
+  it('draws that plugin’s panel first; "Use a key instead" in it opens the Kiro key, and no runtime link is needed', async () => {
+    window.history.pushState({}, '', '/d/box/settings/logins');
+    const base = catalog();
+    const client = scripted({
+      'GET /v1/logins/presets': {
+        ...base,
+        tools: [...(base.tools ?? []), { key: 'kiro', label: 'Kiro', ownSignIn: true, accepts: ['api-key'] }],
+      },
+      'GET /v1/logins': loginList(login()),
+      'GET /v1/grants': OPEN,
+    });
+    const panel = {
+      plugin: 'kiro',
+      id: 'sign-in',
+      view: (given: Readonly<Record<string, unknown>>) => (
+        <button type="button" data-fake-kiro-key="" onClick={given.onUseKey as () => void} />
+      ),
+    };
+    const view = await mount(
+      <WithSlotPanels slots={{ settings: [panel] }}>
+        <RouterProvider>
+          <AddLoginPanel client={client} />
+        </RouterProvider>
+      </WithSlotPanels>,
+    );
+    await settle();
+    expect(view.container.querySelector('[data-other-tool-note="kiro"]')?.textContent).toBe(
+      'Signs in with your own account, or uses an API key.',
+    );
+    expect(view.container.querySelector('a[data-other-tool-action="kiro"]')).toBeNull();
+    await interact(() =>
+      must(
+        view.container.querySelector<HTMLElement>('[data-other-tool-sign-in="kiro"] [data-fake-kiro-key]'),
+        'key',
+      ).click(),
+    );
+    await settle();
+    expect(view.container.innerHTML).toContain('kiro-api-key');
+    await view.unmount();
+  });
+});
