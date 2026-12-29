@@ -124,7 +124,7 @@ describe('useSessionBrowser', () => {
     await runAsync(async () => {
       answered = await seen.current.act({ action: 'new-page' });
     });
-    run(() => seen.current.activatePage('PAGE1'));
+    run(() => void seen.current.act({ action: 'activate-page', pageId: 'PAGE1' }));
     await settle();
 
     // Assert

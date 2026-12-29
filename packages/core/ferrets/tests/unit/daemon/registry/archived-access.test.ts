@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { FerretId, FerretRecord } from '../../../../contract/index.ts';
 import { T0 } from '../../../../contract/testing/index.ts';
-import { archivedAccess } from '../../../../daemon/lib/registry/archived-access.ts';
+import { archivedAccess, revivingService } from '../../../../daemon/lib/registry/archived-access.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 
 const id = (value: string): FerretId => value as FerretId;
@@ -65,6 +65,21 @@ describe('how an archived ferret is reached', () => {
     await w.access.reviveForWrite(id('gone-1'), 'POST');
     expect(w.calls).toEqual(['retain gone-1', 'revive gone-1']);
     expect(w.registry.get(id('gone-1'))).toBeDefined();
+  });
+
+  test('what an open page asks again and again brings nothing back; taking the turns to write does; a deleted one refuses both', async () => {
+    const w = world();
+    const service = revivingService(
+      { prompt: async (ferret: FerretId) => `prompt ${ferret}`, turns: async (ferret: FerretId) => `turns ${ferret}` },
+      w.access.reviveForWrite,
+    );
+    expect(await service.prompt(id('gone-1'))).toBe('prompt gone-1');
+    expect(w.calls).toEqual([]);
+    expect(await service.turns(id('gone-1'))).toBe('turns gone-1');
+    expect(w.calls).toEqual(['retain gone-1', 'revive gone-1']);
+    w.registry.lineage.setPurge(id('gone-1'), 'done');
+    for (const ask of [service.prompt, service.turns])
+      await expect(ask(id('gone-1'))).rejects.toMatchObject({ code: 'ferret_purged' });
   });
 
   test('a ferret that is held, or was never archived, is left alone by a write', async () => {
