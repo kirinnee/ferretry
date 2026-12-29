@@ -33,7 +33,16 @@ async function waitFor<T>(what: string, read: () => Promise<T>, done: (value: T)
     await Bun.sleep(300);
     value = await read();
   }
-  expect(done(value), `${what}: ${JSON.stringify(value)}\n${daemon.logs().slice(-2500)}`).toBe(true);
+  // The closed reason of every failed try of the lock-maker is in the log: it is printed first, ahead of the tail of the log.
+  const tries = daemon
+    .logs()
+    .split('\n')
+    .filter(line => line.includes('a shell lock could not be'))
+    .join('\n');
+  expect(
+    done(value),
+    `${what}: ${JSON.stringify(value)}\nlock tries:\n${tries || '(none logged)'}\n${daemon.logs().slice(-2500)}`,
+  ).toBe(true);
   return value;
 }
 
