@@ -436,7 +436,7 @@ the script's own cgroup, never from an environment variable. What it leaves, it 
 went out, none failed and nothing was left; with no match it is silent and 1, like the real one (`killall` says
 `<name>: no process found`, silent with `-q`).
 
-**How they come first.** Three small `sh` files (`pkill`, `killall`, and `fy`: see below) in one folder inside the state home (`state/agent-homes/own-kill`, never on the daemon's
+**How they come first.** Three small `sh` files (`pkill`, `killall`, and `fy`: see below; and where a real direnv is installed a fourth, `direnv`: [project-tools.md](project-tools.md)) in one folder inside the state home (`state/agent-homes/own-kill`, never on the daemon's
 own `PATH`), written by Ferrets at boot (so a daemon restarted from inside a ferret has a fresh number in them) and at a launch when
 their text changed or a file is gone, and put first on every pane's `PATH` by a launch part. For
 Claude a `SessionStart` hook also appends two shell functions (`function pkill { …; }`, written that way because an alias of

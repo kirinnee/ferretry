@@ -484,6 +484,7 @@ describe('who made it', () => {
     expect(h.raiser.about(edit('voice.yaml', 'e1'))).toEqual({
       ask: 'A1',
       ferretName: 'wren',
+      ferret: 'f-wren',
       alone: true,
       madeByLine: 'Made by the ferret :wren (named by its session credential).',
     });
@@ -766,6 +767,7 @@ describe('a waiting edit that is changed (the same file, another etag): a new et
     expect(h.raiser.about(edit('voice.yaml', 'e2'))).toEqual({
       ask: 'A1',
       ferretName: 'wren',
+      ferret: 'f-wren',
       alsoOwnSave: true,
       madeByLine:
         'Made by the ferret :wren (named by its session credential), and your own save. Waiting before your save: “raises the limit from 5 to 50”.',

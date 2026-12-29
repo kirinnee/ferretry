@@ -15,7 +15,7 @@ interface ReaderDeps {
 /**
  * The notice pass's input: each login's counter, label and `ended` level, a token login's issue time and how many live
  * ferrets are on it. (The core summary carries no `login_ended` status yet, the core mark is not acted on; every live ferret on an
- * ended login is the set that mark will cover, so it is counted by login.) Ferrets off, or a Ferrets read that fails, counts as none waiting (and names no `waiters`) and never throws.
+ * ended login is the set that mark will cover, so it is counted by login.) Ferrets off, or a Ferrets read that fails, leaves the count out (not known is not none: the item is raised loud) and names no `waiters`, and never throws.
  * `signedInAt` is left absent: no source gives a Claude subscription sign-in's time yet.
  */
 export function loginNoticeReader(deps: ReaderDeps): LoginNoticeReader {
@@ -30,7 +30,8 @@ export function loginNoticeReader(deps: ReaderDeps): LoginNoticeReader {
         ...(login.signInCounter === undefined ? {} : { signInCounter: login.signInCounter }),
         ...(login.ended === undefined ? {} : { ended: login.ended }),
         ...(login.sharedWithTerminal ? { terminal: true as const } : {}),
-        ...(login.ended === undefined ? {} : { waiting: waiting?.get(login.id)?.length ?? 0 }),
+        // Not counted (Ferrets off, or its read failed) leaves `waiting` out, and out is LOUD (`endedUrgency`): only a counted 0 is quiet.
+        ...(login.ended === undefined || waiting === undefined ? {} : { waiting: waiting.get(login.id)?.length ?? 0 }),
         ...(login.ended === undefined || waiting === undefined ? {} : { waiters: waiting.get(login.id) ?? [] }),
         ...(deps.tokenIssuedAt(login.id) === undefined ? {} : { tokenIssuedAt: deps.tokenIssuedAt(login.id) }),
       }));

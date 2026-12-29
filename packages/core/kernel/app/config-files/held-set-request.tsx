@@ -13,7 +13,7 @@
  * - ONE REFUSAL NEVER STOPS THE OTHERS: the answer says per file what became of it; what is left stays on the page.
  * The page belongs to the set, not to one file's item: a file that joins changes this list, never the key of the card.
  */
-import { NavIcon, type RequestCard, useOptionalRouter } from '@ferretry/app';
+import { NavIcon, RequestButtons, type RequestCard, useOptionalRouter } from '@ferretry/app';
 import { Button, RouteLink } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { KernelClient } from '../lib/client.ts';
@@ -98,6 +98,8 @@ export function HeldSetCard({
     markOf(file) !== undefined && !looked.has(`${file.path}@${file.etag}`);
   const ticked = files.filter(file => !cannot(file) && !blocked(file) && !unticked.has(file.path));
   const busy = doing.status === 'busy';
+  /** A file may hold more than the card names, and a refuse drops all of it: then it waits for the end of the card as the yes does. */
+  const refuseAtOnce = files.every(file => file.alone === true);
   const maker = makerName(files.find(file => file.madeByLine !== undefined)?.madeByLine);
   const onTop = files.filter(file => !fileIsKnownHarmless(file.changes, file.removal));
   const rest = files.filter(file => fileIsKnownHarmless(file.changes, file.removal));
@@ -224,29 +226,54 @@ export function HeldSetCard({
       {group('Can cost money or give a right', onTop, true)}
       {group(onTop.length === 0 ? undefined : 'Also needs your yes', rest, false)}
       {warnings.length === 0 ? null : <ConfigIssueList issues={warnings} />}
-      <span className="flex min-w-0 flex-wrap items-center gap-2">
-        <Button
-          type="button"
-          variant="primary"
-          className="min-h-[44px]"
-          data-held-set-allow=""
-          disabled={busy || ticked.length === 0}
-          onClick={() => run('allow')}
-        >
-          {doing.status === 'busy' && doing.act === 'allow'
-            ? 'Allowing…'
-            : `Approve ${String(ticked.length)} ${ticked.length === 1 ? 'change' : 'changes'}`}
-        </Button>
-        <Button
-          type="button"
-          className="min-h-[44px]"
-          data-held-set-refuse=""
-          disabled={busy || ticked.length === 0}
-          onClick={() => run('refuse')}
-        >
-          {doing.status === 'busy' && doing.act === 'refuse' ? 'Refusing…' : `Refuse ${String(ticked.length)}`}
-        </Button>
-      </span>
+      <RequestButtons
+        says={
+          doing.status === 'left' ? (
+            <ul className="m-0 flex list-disc flex-col gap-0.5 pl-6" role="alert" data-held-set-left="">
+              {doing.lines.map(line => (
+                <li key={line} className="break-words text-cell leading-base text-err">
+                  {line}
+                </li>
+              ))}
+            </ul>
+          ) : doing.status === 'failed' ? (
+            <span role="alert" className="min-w-0 break-words text-cell leading-base text-err" data-held-set-failed="">
+              {doing.sentence}
+            </span>
+          ) : null
+        }
+      >
+        {look => (
+          <span className="flex min-w-0 flex-wrap items-center gap-2">
+            {look ?? (
+              <Button
+                type="button"
+                variant="primary"
+                className="min-h-[44px]"
+                data-held-set-allow=""
+                disabled={busy || ticked.length === 0}
+                onClick={() => run('allow')}
+              >
+                {doing.status === 'busy' && doing.act === 'allow'
+                  ? 'Allowing…'
+                  : `Approve ${String(ticked.length)} ${ticked.length === 1 ? 'change' : 'changes'}`}
+              </Button>
+            )}
+            {look && !refuseAtOnce ? null : (
+              <Button
+                type="button"
+                className="min-h-[44px]"
+                data-held-set-refuse=""
+                data-request-at-once={refuseAtOnce ? '' : undefined}
+                disabled={busy || ticked.length === 0}
+                onClick={() => run('refuse')}
+              >
+                {doing.status === 'busy' && doing.act === 'refuse' ? 'Refusing…' : `Refuse ${String(ticked.length)}`}
+              </Button>
+            )}
+          </span>
+        )}
+      </RequestButtons>
       <p className="m-0 break-words text-cell leading-snug text-fg-muted">
         One touch approves what is ticked. The rest keeps waiting.
         {reviewTo === undefined ? null : (
@@ -269,20 +296,6 @@ export function HeldSetCard({
           </>
         )}
       </p>
-      {doing.status === 'left' ? (
-        <ul className="m-0 flex list-disc flex-col gap-0.5 pl-6" role="alert" data-held-set-left="">
-          {doing.lines.map(line => (
-            <li key={line} className="break-words text-cell leading-base text-err">
-              {line}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {doing.status === 'failed' ? (
-        <span role="alert" className="min-w-0 break-words text-cell leading-base text-err" data-held-set-failed="">
-          {doing.sentence}
-        </span>
-      ) : null}
     </section>
   );
 }
@@ -296,6 +309,8 @@ export function heldSetCard(input: {
   readonly set: string;
   readonly files: readonly ConfigPending[];
   readonly raisedAt: string;
+  /** The asking ferret's session id: its chat knows the card is there (and offers to open it: the tick boxes are drawn in the window only). */
+  readonly from?: string;
   readonly markOf: (file: ConfigPending) => Mark;
   readonly warnings: readonly ConfigIssue[];
   readonly reviewTo?: string;
@@ -317,6 +332,7 @@ export function heldSetCard(input: {
   return {
     key: `config-held-set:${input.set}`,
     ...(ask === undefined ? {} : { ask }),
+    ...(input.from === undefined ? {} : { from: input.from }),
     pending: true,
     rank: 1,
     raisedAt: input.raisedAt,

@@ -34,6 +34,7 @@ import { createFerretTasks } from './ferret-tasks.tsx';
 import { itemWork } from './item-work.tsx';
 import { specGate } from './spec-gate.tsx';
 import { topicTasks, topicHealthLine } from './topic-tasks.tsx';
+import { whoHasIt } from './who-has-it.tsx';
 import { useLocationSearch } from './location.ts';
 import { taskProse } from './prose.tsx';
 import { TaskLine } from './task-line.tsx';
@@ -222,6 +223,7 @@ export interface BoardSurfaces {
     readonly 'topic-health': AppComponent<PanelProps>;
     readonly 'decision-action': AppComponent<PanelProps>;
     readonly 'item-work': AppComponent<PanelProps>;
+    readonly 'who-has-it': AppComponent<PanelProps>;
   };
   readonly settings: { readonly board: AppComponent<SettingsProps> };
   readonly renderers: {
@@ -245,6 +247,7 @@ export const createSurfaces = (client: PluginClient): BoardSurfaces => {
         const callsigns = useCallsigns(useFerrets(runtime));
         return useMemo(() => ferretNamer(callsigns), [callsigns]);
       }),
+      'who-has-it': whoHasIt(runtime),
     },
     settings: { board: createBoardSettings(client) },
     renderers: {

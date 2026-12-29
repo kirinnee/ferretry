@@ -542,6 +542,19 @@ describe('the spec tab', () => {
     expect(line?.textContent).toBe('Your yes starts a ferret, with Garden Claude.');
     expect(line?.nextElementSibling?.classList.contains('fy-work-doc__host')).toBe(true);
     await view?.unmount();
+    // Its lead only stopped: the yes starts that one again.
+    const wakes = world([withSpec(2, V2)]);
+    wakes.start.current = { state: 'yes', wakes: 'Mara' };
+    const again = await show(wakes, { task: 'F1', kind: 'spec', approve: 'host', onActions });
+    expect(again.querySelector('[data-yes-starts]')?.textContent).toBe('Your yes starts Mara again.');
+    await view?.unmount();
+    // Another live ferret has the task and gets the yes: nobody is started.
+    const held = world([withSpec(2, V2)]);
+    held.start.current = { state: 'held', ferret: 'f-nova' as never, name: 'Nova' };
+    const theirs = await show(held, { task: 'F1', kind: 'spec', approve: 'host', onActions });
+    expect(theirs.querySelector('.fy-work-doc__host')).not.toBeNull();
+    expect(theirs.querySelector('[data-yes-starts]')).toBeNull();
+    await view?.unmount();
     // A lead hears the yes: it starts nobody, and the item says nothing of it.
     const led = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec', approve: 'host', onActions });
     expect(led.querySelector('.fy-work-doc__host')).not.toBeNull();

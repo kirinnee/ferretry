@@ -451,6 +451,7 @@ describe('listing, removing and the port', () => {
       'list',
       'mergePull',
       'mergeReviewed',
+      'mergedAtGithub',
       'mergedByPerson',
       'picture',
       'recordKeys',

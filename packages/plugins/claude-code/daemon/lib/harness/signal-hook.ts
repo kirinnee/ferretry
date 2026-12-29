@@ -39,6 +39,7 @@ import {
   taskAskCommand,
   type FerretSignalKind,
 } from '@ferretry/core-ferrets/contract';
+import { CLAUDE_PROJECT_TOOLS_HOOKS } from './project-tools-hook.ts';
 import { turnDoneCommand } from './turn-done-hook.ts';
 
 /** The route the report goes to: a ferret's own, whatever its id (`POST /v1/ferrets/hook-event`). */
@@ -367,7 +368,13 @@ type Hooks = Readonly<Record<string, readonly unknown[]>>;
  */
 export function withSignalHooks<Printed extends Hooks>(printed: Printed, askable = false): Hooks {
   const recorded = askable ? CLAUDE_CALL_RECORD_HOOKS.PreToolUse : [];
-  const added: Hooks = { ...CLAUDE_SIGNAL_HOOKS, PreToolUse: [...recorded, ...CLAUDE_SIGNAL_HOOKS.PreToolUse] };
+  // A project's own tools: only in a launch where nothing asks (`project-tools-hook.ts`), after our own `pkill` part.
+  const tools: Hooks = askable ? {} : CLAUDE_PROJECT_TOOLS_HOOKS;
+  const added: Hooks = {
+    ...CLAUDE_SIGNAL_HOOKS,
+    SessionStart: [...CLAUDE_SIGNAL_HOOKS.SessionStart, ...(tools.SessionStart ?? [])],
+    PreToolUse: [...recorded, ...CLAUDE_SIGNAL_HOOKS.PreToolUse, ...(tools.PreToolUse ?? [])],
+  };
   const events = new Set([...Object.keys(printed), ...Object.keys(added)]);
   return Object.fromEntries([...events].map(event => [event, [...(printed[event] ?? []), ...(added[event] ?? [])]]));
 }

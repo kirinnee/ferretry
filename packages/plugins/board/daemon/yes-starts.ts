@@ -2,8 +2,8 @@
  * THE OWNER'S YES IS THE START of a task nobody is on. A yes tells the task's lead to go on; with no lead at all, or one whose record is gone, that
  * line reached nobody and nothing began. Then the yes makes the very start the task's page has a button for (`start-on-task.ts`: its rules, its one
  * step per task, its refusals). A START COSTS MONEY, so it is written on the task before it is made, once per decision and kept across restarts: the same yes read again
- * starts nobody, also when the first ferret has ended since. A daemon that stops between the two started nobody, and the button is there. A lead that only stopped is the
- * rule of the lines (`line-rule.ts`): one that ended by itself is woken, one the owner stopped is asked about.
+ * starts nobody, also when the first ferret has ended since. A daemon that stops between the two started nobody, and the button is there. A lead that only stopped is
+ * the rule of the lines (`line-rule.ts`): that one is started again or waited for, and never a second one.
  */
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import type { Task, TaskId } from '../contract/index.ts';

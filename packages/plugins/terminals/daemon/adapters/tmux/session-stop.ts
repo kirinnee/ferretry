@@ -204,9 +204,10 @@ export class SessionStop {
           stderr: error instanceof Error ? error.message : String(error),
         }));
       // A failed read is not proof that no pane is live: it says nothing, and the answer to nothing is not a kill.
-      // `can't find session` IS an answer (the session ended between the check and the read: already stopped).
+      // `can't find window` IS an answer (the session ended between the check and the read: already stopped). `list-panes` says it so while
+      // another session runs, for its target is a window; `has-session` and `kill-session` say `can't find session`.
       if (panes.code !== 0) {
-        if (/can't find session/iu.test(panes.stderr) || isTmuxServerAbsent(panes.stderr)) {
+        if (/can't find (?:session|window)/iu.test(panes.stderr) || isTmuxServerAbsent(panes.stderr)) {
           await this.endProcesses(session, doomed, ferret);
           return;
         }
@@ -259,7 +260,7 @@ export class SessionStop {
     // Only an ANSWER that the session or the server is not there means "no panes". Any other failure leaves its programs unnamed.
     if (
       listed.code !== 0 &&
-      !/can't find session/iu.test(listed.stderr) &&
+      !/can't find (?:session|window)/iu.test(listed.stderr) &&
       !isServerEmpty(listed.stderr) &&
       !isTmuxServerAbsent(listed.stderr)
     )

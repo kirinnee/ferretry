@@ -58,6 +58,7 @@ import {
   useLockedDaemons,
   useRequestKinds,
   useRequestsOnScreen,
+  useRequestsMustWait,
 } from '@ferretry/app';
 import { Dialog } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -77,8 +78,8 @@ const barWords = (title: string | undefined): string =>
   title === undefined ? 'A ferret waits' : title.replace(new RegExp(`^${ASK_REFERENCE_SIGIL_CLASS}A\\d+ · `, 'u'), '');
 
 /** A card a page took from the open window and lost again this soon is put off, as Later does: the window's own coming and going may be what moves the page,
- * and the two would take it from each other in every frame. The line at the top stands for it. */
-const TAKEN_BACK_MS = 3_000;
+ * and the two would take it from each other in every frame. The line at the top stands for it. Shorter than a page may say that a card is only coming. */
+const TAKEN_BACK_MS = 2_000;
 
 /** How long a window the person is on waits before it looks again whether it may leave. */
 const HELD_LOOK_MS = 1_000;
@@ -442,7 +443,9 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   const settled = card !== undefined && settledKey === card.key;
   // A tap on a locked machine has no card to show yet: the notice alone is drawn, so the tap is never met by nothing.
   const noticeOnly = card === undefined && locked && tappedWait !== undefined;
-  // EVERY request opens by itself (owner order, Dec 28), but only after a pause in typing; one the person put off (Later) never again.
+  // EVERY request opens by itself (owner order, Dec 28), but only after a pause in typing, and never over a page that must be finished first (a new device's
+  // passkey); one the person put off (Later) never again.
+  const mustWait = useRequestsMustWait();
   const paused = useTypingPause(card !== undefined && card.pending);
   const madeHere = (each: RequestCard): boolean => {
     if (each.own !== true || live.current.ownHere.has(each.key)) return true;
@@ -454,7 +457,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     card === undefined ||
     card.key === askedKey ||
     card.key === live.current.shownKey ||
-    (paused && card.pending && !live.current.dismissed.has(card.key) && madeHere(card));
+    (paused && !mustWait && card.pending && !live.current.dismissed.has(card.key) && madeHere(card));
   const wants = (card !== undefined && mayOpen) || noticeOnly;
 
   // Join the queue while there is something to show; leave when there is not (a passive effect, so a closing card has
@@ -468,6 +471,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   // The window went (a press, Later, or by itself): the page under it takes no tap for half a second, so a second tap meant for Allow never
   // lands on a button of the page.
   const wasOpen = useRef(false);
+  /** Where the answers of the card stand: at the foot of the window, once it is drawn. */
+  const [answersAt, setAnswersAt] = useState<HTMLElement | null>(null);
   useEffect(() => {
     if (wasOpen.current && !open) quietThePage();
     wasOpen.current = open;
@@ -671,21 +676,30 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
         closeLabel="Later"
         footer={
           card === undefined ? undefined : (
-            <div className="flex w-full items-center justify-between gap-3">
-              <p className="m-0 text-meta text-muted" data-requests-more="">
-                {live.current.passed + waiting.length === 0
-                  ? ''
-                  : `${live.current.passed + 1} of ${live.current.passed + waiting.length + 1}`}
-              </p>
-              {settled ? (
-                <button className="kt-btn" data-requests-next="" data-variant="primary" onClick={next} type="button">
-                  {waiting.length === 0 ? 'Close' : 'Next'}
-                </button>
-              ) : (
-                <button className="kt-btn" data-requests-later="" onClick={later} type="button">
-                  Later
-                </button>
-              )}
+            <div className="flex w-full min-w-0 flex-col gap-3">
+              {/* The card's own row of answers (`RequestButtons`), under the part that scrolls: No is in reach however long the request is. */}
+              <div
+                className="max-h-[40dvh] min-w-0 overflow-y-auto empty:hidden"
+                data-requests-answers=""
+                inert={answeredElsewhere}
+                ref={setAnswersAt}
+              />
+              <div className="flex w-full items-center justify-between gap-3">
+                <p className="m-0 text-meta text-muted" data-requests-more="">
+                  {live.current.passed + waiting.length === 0
+                    ? ''
+                    : `${live.current.passed + 1} of ${live.current.passed + waiting.length + 1}`}
+                </p>
+                {settled ? (
+                  <button className="kt-btn" data-requests-next="" data-variant="primary" onClick={next} type="button">
+                    {waiting.length === 0 ? 'Close' : 'Next'}
+                  </button>
+                ) : (
+                  <button className="kt-btn" data-requests-later="" onClick={later} type="button">
+                    Later
+                  </button>
+                )}
+              </div>
             </div>
           )
         }
@@ -720,6 +734,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
           {card === undefined ? null : (
             <div data-requests-card-box="" inert={answeredElsewhere}>
               <RequestBody
+                buttonsAt={answersAt}
                 card={card}
                 key={card.key}
                 live={cardLive}
@@ -728,7 +743,6 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
                   // Only a real button can be an answer on its way: a Details summary, a link, a tick box or a menu is not.
                   if (button.tagName !== 'BUTTON') return;
                   if (button.hasAttribute('aria-expanded') || button.hasAttribute('aria-haspopup')) return;
-                  if (button.hasAttribute('data-request-look')) return;
                   live.current.pressedKey = card.key;
                 }}
                 onDone={() => settle(card.key)}

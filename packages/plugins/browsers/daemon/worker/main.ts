@@ -104,6 +104,7 @@ import { TARGET_POLL_MS, TargetWatch } from './target-watch.ts';
 import { inspectedAround } from './capture/around.ts';
 import { BrowserCapture, withheldPageStatus } from './capture/index.ts';
 import { castMsParam } from './ack-pacer.ts';
+import { PassingRuns, passesOver } from './passing-input.ts';
 import { Screencasts } from './screencasts.ts';
 import { browserPageId } from '../pages/page-id.ts';
 
@@ -180,6 +181,7 @@ const queues = new Map<string, Promise<unknown>>();
 const viewports = new Map<string, Viewport>();
 /** Where the person's pointer last was on each page, so a bare press can be preceded by its arrival. */
 const pointers = new Map<string, PointerPosition>();
+const passing = new PassingRuns();
 let global: Promise<unknown> = Promise.resolve();
 /** What each page is holding, logging and emulating — all of it forgotten with the page. */
 const dialogs = new PageDialogs();
@@ -593,6 +595,7 @@ function registerPage(page: Page): void {
     viewports.delete(id);
     void casts.stop(id);
     pointers.delete(id);
+    passing.forget(id);
     dialogs.drop(id);
     consoles.delete(id);
     networks.delete(id);
@@ -1046,17 +1049,21 @@ async function input(page: Page, value: unknown): Promise<void> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('browser input is required');
   const session = await pageSession(page);
   const id = pageId(page);
-  casts.touched(id);
   const received = value as BrowserInputEvent;
+  const passes = passesOver(received) && casts.watched(id) && (await capture.passable(page));
+  // A run of these is one input to the cast; everything else is one each.
+  const told = !passes || passing.begins(id, Date.now());
+  if (told) casts.touched(id);
   const last = pointers.get(id);
   const next = pointerAfter(last, received);
   if (next !== undefined) pointers.set(id, next);
   // Every event is SENT before any reply is awaited: input is never queued, so awaiting the arrival first
   // would let the next event — this press's own release — reach Chrome ahead of the press.
-  await capture.write(page, async () => {
+  const send = async () => {
     await Promise.all(pointerSequence(last, received).map(event => dispatch(session, event)));
-  });
-  casts.changed(id);
+  };
+  await (passes ? capture.pass(page, send) : capture.write(page, send));
+  if (told) casts.changed(id);
 }
 
 async function dispatch(session: CDPSession, event: BrowserInputEvent): Promise<void> {

@@ -8,7 +8,7 @@
  * the offer showing it stays until the person presses a button that moves on ("Not now", or "Continue" once the passkey is
  * added), so it never leaves a button the person could still press.
  */
-import { StepPageFrame } from '@ferretry/app';
+import { StepPageFrame, useRequestsWait } from '@ferretry/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { usePasskeysSkipped } from '../../lib/passkey-skipped.ts';
@@ -64,6 +64,7 @@ export function PairedNext({
   useEffect(() => {
     if (!offerable) move();
   }, [offerable, move]);
+  useRequestsWait(offerable);
   const settled = useCallback(
     (outcome: FirstPasskeyOutcome) => {
       if (outcome === 'none') move();

@@ -45,6 +45,10 @@ export interface AgendaConversationProps {
   readonly answersGoTo?: 'ferret' | 'plugin';
   /** The ask is closed: the box says "Reply to <ferret>". */
   readonly closed?: true;
+  /** The one task the ask is about. */
+  readonly task?: string;
+  /** The ask is the yes to that task's plan. */
+  readonly yes?: true;
 }
 
 export function isAgendaConversationProps(props: unknown): props is AgendaConversationProps {
@@ -131,6 +135,8 @@ function ItemConversation(props: AgendaConversationProps): ReactNode {
     answersGoTo,
     closed,
     fields,
+    task,
+    yes,
   } = props;
   const screen = (
     <ChatScreen
@@ -148,6 +154,8 @@ function ItemConversation(props: AgendaConversationProps): ReactNode {
         ...(typeof asked === 'number' ? { asked } : {}),
         ...(answersGoTo === 'ferret' || answersGoTo === 'plugin' ? { answersGoTo } : {}),
         ...(closed === true ? { closed } : {}),
+        ...(typeof task === 'string' ? { task } : {}),
+        ...(yes === true ? { yes } : {}),
         ...(shared === undefined ? {} : { oneBox: shared.oneBox }),
       }}
       embedded

@@ -5,6 +5,7 @@
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { RequestBody, type RequestCard, type RequestKind } from '@ferretry/app';
+import { unseenFoot } from '@ferretry/app/testing';
 import { useState } from 'react';
 import { passwordChangeKind } from '../../../app/features/sign-in-approval/password-change-kind.tsx';
 import { signInRequestKind } from '../../../app/features/sign-in-approval/request-kind.tsx';
@@ -60,7 +61,15 @@ const sshes = (card: unknown) => only(sshGrantKind(machine('GET /v1/ssh-grants',
 const answers = (route: string, list: unknown, answer: unknown) =>
   ({
     call: async (asked: string) =>
-      asked === route ? list : asked === 'GET /v1/ferrets' ? [] : asked.startsWith('POST') ? answer : {},
+      asked === route
+        ? list
+        : asked === 'GET /v1/ferrets'
+          ? []
+          : asked.startsWith('POST')
+            ? answer instanceof Error
+              ? Promise.reject(answer)
+              : answer
+            : {},
   }) as never;
 const answered = {
   'sign-in-grant': (answer: unknown) =>
@@ -97,7 +106,7 @@ describe('Accounts’ requests outside the window', () => {
     ['a password change', () => changes(change), 'data-password-change'],
     ['the use of an SSH key', () => sshes(ssh), 'data-ssh-grant'],
   ] as const)(
-    '%s stands whole, under the ferret that asked, its two answers where the page wants them',
+    '%s stands whole, under the ferret that asked; where the page wants its answers only No stands until its end was seen',
     async (_, read, name) => {
       const card = await read();
       expect([card.anywhere, card.from]).toEqual([true, FERRET]);
@@ -105,7 +114,10 @@ describe('Accounts’ requests outside the window', () => {
       await settle();
       const { container } = mounted;
       expect([...container.querySelectorAll('footer button')].map(each => each.textContent)).toHaveLength(2);
-      expect(container.querySelector(`footer [${name}-yes]`)).not.toBeNull();
+      expect(container.querySelector('footer [data-request-look]')).not.toBeNull();
+      expect(container.querySelector(`[${name}-yes]`)).toBeNull();
+      const foot = await unseenFoot(card);
+      expect([foot.look, foot.atOnce.length, foot.other]).toEqual([true, 1, []]);
       // No press, no field and no picture is left in the card itself.
       expect(container.querySelectorAll('main :is(button, input, textarea, select, img)')).toHaveLength(0);
     },
@@ -133,6 +145,20 @@ describe('Accounts’ requests outside the window', () => {
       expect([done, mounted.container.querySelectorAll('button').length]).toEqual([1, 0]);
       expect(mounted.container.querySelector('[role="status"]')?.textContent).toBe(words);
       expect(card.leaveAfterMs).toBe(3_000);
+    },
+  );
+
+  it.each(['sign-in-grant', 'ssh-grant', 'password-change'] as const)(
+    '%s: why a press did not go through stands beside the buttons, and both stay',
+    async name => {
+      const card = await answered[name](new Error('The machine did not answer.'));
+      mounted = await mount(<>{card.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
+      await settle();
+      await click(must(mounted.container.querySelector(`[data-${name}-yes]`), 'the yes'));
+      await settle();
+      const words = must(mounted.container.querySelector('[data-answer-notice]'), 'the words');
+      expect(words.textContent).toBe('The machine did not answer.');
+      expect(words.previousElementSibling?.querySelectorAll('button')).toHaveLength(2);
     },
   );
 

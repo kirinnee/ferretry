@@ -18,7 +18,7 @@ export interface StoppedLead {
   readonly causes: CausesRead;
 }
 
-/** Why no answer starts it: a word that never changes, and when it was stopped, since a second stop is another trouble. */
+/** Who stopped it, for the rule and for the question: a word that never changes, and when it was stopped, since a second stop is another trouble. */
 export interface LeadStop {
   readonly code: string;
   readonly why: string;

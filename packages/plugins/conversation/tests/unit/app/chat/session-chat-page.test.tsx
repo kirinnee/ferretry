@@ -16,7 +16,11 @@ import { ensureDom, render, run, runAsync, WithAppHooks } from '@ferretry/app/te
 import { FERRETS_FILE_OPEN_HOOK, FerretsChanged, type FerretLiveActivity } from '@ferretry/core-ferrets/contract';
 import type { ComponentProps, ReactElement } from 'react';
 import type { ReactTestInstance } from 'react-test-renderer';
-import { CONVERSATION_ABOVE_COMPOSER_SLOT, CONVERSATION_COMPOSER_SLOT } from '../../../../contract/index.ts';
+import {
+  CONVERSATION_ABOVE_COMPOSER_SLOT,
+  CONVERSATION_COMPOSER_SLOT,
+  CONVERSATION_RESTING_SLOT,
+} from '../../../../contract/index.ts';
 import { HandoffSourceProvider } from '../../../../app/chat/handoff-message.tsx';
 import { unreadChatSession } from '../../../../app/chat/chat-session.ts';
 import { AboutAskChip } from '../../../../app/chat/about-ask-chip.tsx';
@@ -1086,6 +1090,41 @@ describe('the issue line', () => {
     const words = draw({ ask: { id: 'A6', answersGoTo: 'ferret' }, session });
     expect(words.root.findByType(Composer).props.onFormSend).toBeUndefined();
     expect(words.root.findByType(Composer).props.api).toBeDefined();
+  });
+
+  test('lends a place beside that line for who has the item’s task now: only for a ferret that does not run, and an item about one task', () => {
+    const base = { client: fakeClient({}), daemonId: 'alpha', entries: [] };
+    const at = (status: 'stopped' | 'running') => ferretView('shared', { state: { status } });
+    const lent = (ask: { id: string; task?: string } | undefined, status: 'stopped' | 'running') => {
+      const page = render(<SessionChatPage {...base} {...(ask === undefined ? {} : { ask })} session={at(status)} />);
+      mounted.push(page);
+      return page.root
+        .findAllByType(PanelSlot)
+        .flatMap(slot => (slot.props.slot === CONVERSATION_RESTING_SLOT ? [slot.props] : []));
+    };
+    expect(lent({ id: 'A6', task: 'F3' }, 'stopped')).toMatchObject([{ props: { task: 'F3' }, subject: 'shared' }]);
+    expect(lent({ id: 'A6', task: 'F3' }, 'running')).toEqual([]);
+    expect(lent({ id: 'A6' }, 'stopped')).toEqual([]);
+    expect(lent(undefined, 'stopped')).toEqual([]);
+  });
+
+  test('over the item of a plan the chat says only that its ferret does not run: what starts it is said in that place', () => {
+    const page = render(
+      <SessionChatPage
+        ask={{ id: 'A6', task: 'F3', yes: true, answersGoTo: 'plugin' }}
+        client={fakeClient({})}
+        daemonId="alpha"
+        entries={[]}
+        session={ferretView('shared', { config: { teammate: 'nova' }, state: { status: 'stopped' } })}
+      />,
+    );
+    mounted.push(page);
+    const line = page.root.find(
+      node => typeof node.type === 'string' && node.props['data-ask-ferret-ended'] !== undefined,
+    );
+    expect(textOf(line)).toBe('Nova is stopped.');
+    const place = page.root.findAllByType(PanelSlot).find(slot => slot.props.slot === CONVERSATION_RESTING_SLOT);
+    expect(place?.props.props).toEqual({ task: 'F3', yes: true });
   });
 
   test('says over the box of an item what Send does with a ferret that is not running, and nowhere else', () => {

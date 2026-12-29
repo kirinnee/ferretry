@@ -26,7 +26,7 @@ import {
   stepWords,
 } from '../../lib/sign-in-grant-card.ts';
 import { ShieldCheck } from '../../shell.tsx';
-import { AnswerTaken } from './answer-taken.tsx';
+import { AnswerNotice, AnswerTaken } from './answer-taken.tsx';
 
 export interface SignInGrantCardProps {
   readonly card: SignInGrantCard;
@@ -134,40 +134,40 @@ export function SignInGrantCardView({
           {cannotAsk ? PASSKEY_MISSING_WORDS : PASSKEY_WORDS}
         </p>
       ) : null}
-      {notice === null ? null : (
-        <p className="m-0 text-ui text-err" data-sign-in-grant-notice="" role="alert">
-          {notice}
-        </p>
-      )}
       {taken === null ? (
-        <RequestButtons>
-          <ActionRow
-            secondary={
-              <Button
-                busy={sending === 'no'}
-                busyLabel="Sending…"
-                data-sign-in-grant-no=""
-                disabled={sending === 'yes'}
-                onClick={() => void answer(false)}
-                type="button"
-              >
-                {GRANT_NO}
-              </Button>
-            }
-            primary={
-              <Button
-                busy={sending === 'yes'}
-                busyLabel={passkey ? 'Confirming…' : 'Sending…'}
-                data-sign-in-grant-yes=""
-                disabled={cannotAsk || sending === 'no'}
-                onClick={() => void answer(true)}
-                type="button"
-                variant="primary"
-              >
-                {GRANT_YES}
-              </Button>
-            }
-          />
+        <RequestButtons says={notice === null ? null : <AnswerNotice words={notice} />}>
+          {look => (
+            <ActionRow
+              secondary={
+                <Button
+                  busy={sending === 'no'}
+                  busyLabel="Sending…"
+                  data-sign-in-grant-no=""
+                  data-request-at-once=""
+                  disabled={sending === 'yes'}
+                  onClick={() => void answer(false)}
+                  type="button"
+                >
+                  {GRANT_NO}
+                </Button>
+              }
+              primary={
+                look ?? (
+                  <Button
+                    busy={sending === 'yes'}
+                    busyLabel={passkey ? 'Confirming…' : 'Sending…'}
+                    data-sign-in-grant-yes=""
+                    disabled={cannotAsk || sending === 'no'}
+                    onClick={() => void answer(true)}
+                    type="button"
+                    variant="primary"
+                  >
+                    {GRANT_YES}
+                  </Button>
+                )
+              }
+            />
+          )}
         </RequestButtons>
       ) : (
         <AnswerTaken words={taken} />
