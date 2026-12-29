@@ -66,9 +66,9 @@ export interface AgendaConversationSlotProps {
   readonly answersGoTo?: 'ferret' | 'plugin';
   /** The ask is closed: nothing is answered any more, so the box says "Reply to <ferret>" and not "Answer this item". Absent: the ask is open. */
   readonly closed?: true;
-  /** The one task the ask is about (`F12`), for what is said over the box of a ferret that does not run. Absent: it is about none, or several. */
-  readonly task?: string | undefined;
-  /** The ask is the owner's yes to a plan of that task: what the yes does to a ferret that does not run is the Board's to say, beside the box. */
+  /** The tasks the ask is about (`F12`), for what is said over the box of a ferret that does not run. Absent or empty: it is about none. */
+  readonly tasks?: readonly string[] | undefined;
+  /** The ask is the owner's yes to a plan of its one task: what the yes does to a ferret that does not run is the Board's to say, beside the box. */
   readonly yes?: true;
 }
 
