@@ -115,7 +115,8 @@ export function eachMessageRows({
     let harness: ScriptedHarness;
     let world: OverWorld;
     let ferret = '';
-    let sent = 0;
+    /** The id of every message that was taken. */
+    const sent = new Set<string>();
 
     const send = async (word: string, sendId = `${name}-${word}`): Promise<void> => {
       const answer = await world.daemon.call(
@@ -125,7 +126,7 @@ export function eachMessageRows({
         sendId,
       );
       expect([200, 202], `${word}: ${answer.text}`).toContain(answer.status);
-      sent += 1;
+      sent.add(sendId);
     };
     const why = (): string => world.daemon.logs().slice(-3_000);
     const arrived = async (words: readonly string[]): Promise<void> => {
@@ -149,8 +150,8 @@ export function eachMessageRows({
         sendId: string;
         fate: string;
       }[];
-      const mine = rows.filter(row => row.sendId.startsWith(`${name}-`));
-      expect(mine).toHaveLength(sent);
+      const mine = rows.filter(row => sent.has(row.sendId) || row.sendId.startsWith(`${name}-`));
+      expect(mine).toHaveLength(sent.size);
       open = mine.filter(row => row.fate !== 'delivered');
       return open.length;
     };
