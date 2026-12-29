@@ -138,7 +138,8 @@ const list = (words: readonly string[]): string =>
   words.length < 2 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
 
 /** Whether the owner's value for this row went to the site: it was sent (done), or sent and refused (asked again). */
-const typedRow = (row: Step): boolean => row.state === 'done' || row.problem !== undefined;
+const typedRow = (row: Step): boolean =>
+  row.state === 'done' || (row.problem !== undefined && row.problem !== 'saved_unusable');
 
 /** "Stopped. Your username was typed there; the password was not." What Stop says, from the rows the card shows. Never a value. */
 export function stoppedWords(card: Pick<SignInCard, 'steps'>): string {
@@ -168,6 +169,7 @@ export function wrongWords(card: Pick<SignInCard, 'steps' | 'changed'>): string 
   if (card.changed === true) return 'The site has changed. Ferretry asks step by step now. Nothing more was typed.';
   const row = card.steps.find(each => each.state === 'now' && each.problem !== undefined);
   if (row === undefined) return undefined;
+  if (row.problem === 'saved_unusable') return 'The saved account could not be used here. Type it yourself.';
   return row.problem === 'too_old'
     ? 'This code was too old. Type a new one.'
     : `The site did not take the ${NAME_OF[row.kind]}. Type it again.`;
@@ -186,11 +188,32 @@ const LABEL_OF: Readonly<Record<SignInStepKind, string>> = {
   person: 'your turn',
 };
 
+/** The steps still to do that take a value, in order: what a press on a saved account covers, each at its own address. */
+export const openSteps = (card: Pick<SignInCard, 'steps'>): readonly Step[] =>
+  card.steps.filter(row => row.state !== 'done' && ROLES_OF[row.kind].length > 0);
+
+/** What a press on the saved account says yes to, as one text: the account and every step it covers. */
+export const coversKey = (card: Pick<SignInCard, 'steps' | 'saved'>): string =>
+  JSON.stringify([card.saved?.entry, openSteps(card).map(row => [row.origin, row.kind])]);
+
+/** The address the value for `role` goes to: the first step still to do that takes it. */
+export const originFor = (card: Pick<SignInCard, 'steps' | 'start'>, role: Role | undefined): string =>
+  openSteps(card).find(row => role !== undefined && ROLES_OF[row.kind].includes(role))?.origin ??
+  nowRow(card)?.origin ??
+  card.start;
+
+/** Whether every value of this step stands in a box already (every field at once): then it needs no "comes next" line. */
+export const askedAlready = (row: Step, asked: readonly string[]): boolean =>
+  ROLES_OF[row.kind].length > 0 && ROLES_OF[row.kind].every(role => asked.includes(role));
+
 /** The line under the head, in the link colour: which step this is. */
-export function stepWords(card: Pick<SignInCard, 'steps' | 'phase'>): string {
+export function stepWords(card: Pick<SignInCard, 'steps' | 'phase' | 'mode' | 'saved'>): string {
   if (card.phase === 'save') return 'Signed in';
   const at = card.steps.findIndex(each => each.state === 'now');
   if (at < 0 || card.phase === 'typing') return 'Signing in';
+  if (card.phase === 'ask' && card.saved !== undefined) return 'Saved account';
+  // Only the first question asks for everything; a later one (a code that waited too long) is one step again.
+  if (card.phase === 'ask' && card.mode === 'all' && at === 0) return 'All steps at once';
   const row = card.steps[at];
   return row === undefined ? 'Signing in' : `Step ${at + 1}: ${LABEL_OF[row.kind]}`;
 }
@@ -232,6 +255,17 @@ export const PERSON_WORDS =
 export const STOP_WORDS = 'Stop';
 export const SEND_WORDS = 'Send';
 
+// ─── every field at once, and a saved account ──────────────────────────────────────────────────────────────────────────
+
+export const KEEP_WORDS = 'Save for next time, if the sign-in works';
+/** Under the box of a code asked with everything else: it comes from an app and lives half a minute. */
+export const CODE_LAST_WORDS = 'From your app. Type it last.';
+export const SIGN_IN_WORDS = 'Sign in';
+export const TYPE_INSTEAD_WORDS = 'Type it myself';
+export const SAVED_ONLY_WORDS = 'One press, only at these addresses, only this time.';
+export const SAVED_CODE_MADE = 'made by Ferretry';
+export const SAVED_CODE_ASKED = 'asked when the site wants it';
+
 // ─── the Save question ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 export const SAVE_TITLE = 'Save this account to sign in faster next time?';
@@ -244,6 +278,8 @@ export const CODE_FROM_CHOICES = [
   ['email', 'Email'],
   ['sms', 'SMS'],
 ] as const;
+/** The owner ticked "Save for next time", the sign-in worked and the save did not. */
+export const SAVE_FAILED_WORDS = 'You are signed in, but Ferretry could not save the account. Nothing was saved.';
 export const TOO_LATE_WORDS = 'Too late: nothing was saved.';
 
 /** "A ferret pressed "Not now" after your password." The button's own words as plain text, or "a button" when it had none. */

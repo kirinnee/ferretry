@@ -340,6 +340,8 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     switchOf: core.switchOf,
     nowMs: () => kernel.clock.nowMs(),
   });
+  // A saved account's one press may be the whole sign-in only where the owner would be asked for it: the grants' own reading.
+  core.whole.current = async ask => await justInTime.askedFirst(ask.ferret, ask.profile, ask.signIn, ask.account);
   // THE sign_in TOOL (W1-13): the first caller of the just-in-time grant's `need`. A ferret's cap is memory only.
   const signInCap = new CallCap(SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS, () => kernel.clock.nowMs());
   // DEVICE CODES (W3-2): RAM only; reads a ferret's terminal through the Vault's look, raises one ask a code.
@@ -391,8 +393,16 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
       const browser = ctx.uses.browsers.current()?.signIn;
       if (browser?.fresh === undefined)
         return { status: 'stopped', why: 'Browsers is not available, so the machine cannot open a window to sign in.' };
-      return await browser.fresh({ ferret: ask.ferret as FerretId, profile: ask.profile, url: ask.url });
+      return await browser.fresh({
+        ferret: ask.ferret as FerretId,
+        profile: ask.profile,
+        url: ask.url,
+        ...(ask.signIn === undefined ? {} : { signIn: ask.signIn }),
+      });
     },
+    // The one-request road for a saved account reads these two facts each time: the strength in effect and any live grant.
+    strength: core.signInApproval,
+    covered: (ferret, chain) => justInTime.covers(ferret, chain),
   });
   // CHANGE A PASSWORD (W4-1b): the owner's one yes, then the machine's own window. A ferret can only ask (the tool); the values reach
   // Browsers only as closures that type once, and the account keeps the old password current until a fresh sign-in proves the new.

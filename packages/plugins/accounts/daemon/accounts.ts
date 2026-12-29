@@ -56,7 +56,7 @@ import { type SignInApprovalStrength, signInApprovalStrength } from '../contract
 import { SignInApprovalAsks } from './lib/sign-in-approval/asks.ts';
 import { PROVIDER_LOGIN_HOSTS } from './lib/provider-hosts.ts';
 import { ProfileLoginLock } from './lib/profile-login-lock.ts';
-import { IdentityRecovery } from './lib/recovery.ts';
+import { IdentityRecovery, type WholeSignInPort } from './lib/recovery.ts';
 import { ChainAuthority } from './lib/sign-in-grants/chain.ts';
 import type { SignInStops } from './lib/sign-in-stop/service.ts';
 import { AUDIT } from '../contract/policy.ts';
@@ -113,6 +113,8 @@ export interface AccountsCore {
   readonly chain: ChainAuthority;
   /** The stopped-sign-in requests (W1-17): the guide raises through it once half b has built it. */
   readonly stops: { current: SignInStops | undefined };
+  /** Whether a saved account's one press may be the whole sign-in (the just-in-time grants answer it once half b has built them). */
+  readonly whole: { current: WholeSignInPort | undefined };
 }
 
 /** The input an `account_hint` call takes (today's `account.hint` arm): a page by name, or a site. */
@@ -404,9 +406,11 @@ export function buildAccounts(
   // Told to Browsers once everything is up (W-124 U7): which identity a site lives in, and the next step of a login page.
   const chain = new ChainAuthority();
   const stops: { current: SignInStops | undefined } = { current: undefined };
+  const whole: { current: WholeSignInPort | undefined } = { current: undefined };
   const recovery = new IdentityRecovery({
     links,
     accounts,
+    whole: async ask => (await whole.current?.(ask)) === true,
     chainCovered: async ask => await chain.covers(ask),
     stopped: async ask => await stops.current?.raise(ask),
     signedIn: async ask => identities.signedIn(ask),
@@ -463,6 +467,7 @@ export function buildAccounts(
     retireTurnedDown: async () => await defaults.retireTurnedDown(),
     chain,
     stops,
+    whole,
     ...(vault === undefined ? {} : { vault }),
   };
   return {
