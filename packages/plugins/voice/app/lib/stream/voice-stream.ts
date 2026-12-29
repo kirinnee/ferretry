@@ -13,6 +13,7 @@ import {
   type SpeakerLevel,
   STREAM_CLOSES,
   StreamProtocolError,
+  type PlayedCounts,
   type StreamSnapshot,
   type StreamStart,
   type StreamState,
@@ -27,6 +28,7 @@ import {
   encodeClaimFrame,
   encodeInterruptedFrame,
   encodeLevelFrame,
+  encodePlayedFrame,
   encodeSpeakerFrame,
   encodeUplinkUnit,
   fitSpeakText,
@@ -60,6 +62,15 @@ export interface ReplyPlayer extends ReplyRoute {
   failed?(): boolean;
   /** How many pieces of sound were actually scheduled to play since this player was made; 0 means nothing was ever heard, whatever else was said. */
   scheduled?(): number;
+  /**
+   * What the person heard of the holes in the reply since `countFromNow`, in numbers (`play-counts.ts`): the machine's line of counts at the
+   * end of a call is made of it. A player that does not count leaves it out, and the machine then says "not known".
+   */
+  playCounts?(): PlayedCounts;
+  /** A stream opened: counts start over, because the machine counts from its own start. */
+  countFromNow?(): void;
+  /** The page sent line `line` to the machine to be spoken: a pause between two lines begins no earlier than this, never in the person's own talk. */
+  lineAsked?(line: number): void;
   close(): void;
 }
 
@@ -386,6 +397,7 @@ export function openVoiceStream(
   /** Sends one line to be spoken; its first sound is timed from now, when it really left. */
   const sendLine = (id: number, text: string): void => {
     sentAt.set(id, now());
+    options.player?.lineAsked?.(id);
     transmit(encodeSpeakFrame({ t: 'speak', id, text }));
   };
 
@@ -427,6 +439,7 @@ export function openVoiceStream(
       transmit(JSON.stringify({ ...start, timeline: 1, behind: 1 }));
       whenRouteReady(options.player, () => {
         opened = !ended;
+        if (opened) options.player?.countFromNow?.();
         if (opened && wantedLevel !== undefined && wantedLevel !== startedLevel)
           transmit(encodeLevelFrame({ t: 'level', level: wantedLevel }));
         for (const line of opened ? held.splice(0) : []) sendLine(line.id, line.text);
@@ -513,10 +526,22 @@ export function openVoiceStream(
       ? open()
       : socketAfter(mic.ask(), open, micFailed, () => finish(undefined, 'The connection could not be opened'));
 
+  /** Tells the machine what the person heard so far (numbers only, a total that replaces the one before), for the line of counts at the end of the call. */
+  const sendPlayed = (): void => {
+    const counts = options.player?.playCounts?.();
+    if (counts === undefined || !wantsReply || !opened) return;
+    try {
+      transmit(encodePlayedFrame(counts));
+    } catch {
+      // The socket was already gone: the machine says "not known".
+    }
+  };
+
   const hush = (person: boolean, said?: TextCut): void => {
     if (ended) return;
     const cut = person ? (said ?? options.player?.position() ?? { id: 0, samples: 0 }) : undefined;
     options.player?.stop();
+    sendPlayed();
     hushedBelow = nextLine;
     sentAt.clear();
     began.clear();
@@ -588,6 +613,7 @@ export function openVoiceStream(
     stop: () => {
       if (ended) return;
       // The machine hears "end" in a unit of its own, then the close: it stops listening at once and frees its place.
+      sendPlayed();
       try {
         transmit(encodeUplinkUnit(linkClass, { packet: new Uint8Array(0), control: 'end', echo }));
       } catch {
@@ -598,6 +624,7 @@ export function openVoiceStream(
     },
     reopen: () => {
       if (ended) return;
+      sendPlayed();
       socket.close(STREAM_CLOSES.reopening.code, STREAM_CLOSES.reopening.reason);
       finish(STREAM_CLOSES.reopening.code, STREAM_CLOSES.reopening.reason);
     },

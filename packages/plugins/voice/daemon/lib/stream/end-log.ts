@@ -22,6 +22,9 @@ export function logStreamEnd(parts: Pick<StreamParts, 'log' | 'clock' | 'streamI
   });
 }
 
+/** What a hole count says when the page did not tell it, or did not hear the call whole (a phone that slept, a page closed in the call). */
+export const NOT_KNOWN = 'not known';
+
 /** Where a call ran: the way it arrived and the processors of the machine. Optional, for a stream that is not told. */
 export interface CallWhere {
   readonly way: string;
@@ -30,7 +33,8 @@ export interface CallWhere {
 
 /**
  * ONE LINE OF COUNTS at the end of a call that had the machine's voice speak (`call-counts.ts`): gaps, longest gap, first sound, engine,
- * speed, way, processors. Numbers and fixed names only, never a word of the talk or a name.
+ * speed, pace, way, processors. Numbers and fixed names only, never a word of the talk or a name or an id. The holes are what the PAGE heard
+ * (it counts them as it plays); when it did not say, or did not hear the call whole, each says `not known`, never 0.
  */
 export function logCallCounts(
   parts: Pick<StreamParts, 'log' | 'streamId'>,
@@ -45,11 +49,12 @@ export function logCallCounts(
     engine: counts.engine,
     speed: counts.speed,
     firstSoundMs: counts.firstSoundMs,
-    gaps: counts.gaps,
-    longestGapMs: counts.longestGapMs,
-    gapMs: counts.gapMs,
-    pauses: counts.pauses,
-    pauseMs: counts.pauseMs,
+    pace: counts.pace,
+    gaps: counts.heard?.gaps ?? NOT_KNOWN,
+    longestGapMs: counts.heard?.longestGapMs ?? NOT_KNOWN,
+    gapMs: counts.heard?.gapMs ?? NOT_KNOWN,
+    pauses: counts.heard?.pauses ?? NOT_KNOWN,
+    pauseMs: counts.heard?.pauseMs ?? NOT_KNOWN,
     way: where?.way ?? 'unknown',
     cpus: where?.cpus ?? 0,
   });

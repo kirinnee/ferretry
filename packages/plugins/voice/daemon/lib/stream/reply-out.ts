@@ -276,12 +276,7 @@ export class ReplyOut {
     const ran = this.runs.at(-1);
     const samples = parts.reduce((sum, part) => sum + part.samples, 0);
     const ends = parts.at(-1);
-    if (ends !== undefined && ends.id < OWN_LINE_ID_BASE)
-      this.tally.sound(now, ran === undefined || ran.hushed ? undefined : ran.end, {
-        id: ends.id,
-        last: ends.last,
-        samples,
-      });
+    if (ends !== undefined && ends.id < OWN_LINE_ID_BASE) this.tally.sound(now, samples);
     this.extendRun(samples);
     const run = this.runs.at(-1);
     if (run === undefined) return;
@@ -571,6 +566,11 @@ export class ReplyOut {
       this.drop(frame.id);
       return;
     }
+    if (frame.t === 'played') {
+      // What the person heard of the holes, in numbers: it only goes into the line of counts at the end of the call.
+      this.tally.played(frame);
+      return;
+    }
     this.wake();
     const refusal = this.refusalFor();
     if (refusal !== undefined) {
@@ -657,7 +657,6 @@ export class ReplyOut {
       for (const listener of [...this.cutListeners]) listener();
     }
     this.hushes += 1;
-    this.tally.hushed();
     this.host.log.info('voice.stream.hush', {
       stream: this.host.streamId,
       cut: cut !== undefined,
@@ -804,7 +803,7 @@ export class ReplyOut {
       if (this.host.ended() || hushes !== this.hushes) return;
       if (this.dropped.has(id)) return;
       const samples = toInt16(made.samples);
-      this.tally.piece(made.speakMs, (samples.length / SECOND) * 1000, made.engine);
+      this.tally.piece(made.speakMs, (samples.length / SECOND) * 1000, made.engine, made.pace);
       // Milliseconds and counts only: what was said never reaches a log.
       this.host.log.info('voice.stream.spoke', {
         stream: this.host.streamId,

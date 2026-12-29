@@ -51,6 +51,8 @@ export interface ReplySpeech {
   readonly speakMs: number;
   /** Which engine made them (`native` or `wasm`), for the stream's end-of-call counts. Optional: a voice that does not say leaves it out. */
   readonly engine?: string;
+  /** How many times normal speed it was made at (1 is normal), for the same counts. Optional: a voice that does not say leaves it out. */
+  readonly pace?: number;
 }
 
 /** The reply voice seen from the daemon: the voice stream and the routes. */
