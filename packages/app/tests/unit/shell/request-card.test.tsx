@@ -223,6 +223,34 @@ describe('a press', () => {
     expect(page.find('[data-request-too-soon]')).toBeNull();
   });
 
+  it('says that nothing was sent until the next letter is typed in it, or another version comes', async () => {
+    const withBox = (version: string) =>
+      cardOf({
+        version,
+        render: () => (
+          <RequestButtons>
+            <input data-word="" />
+            <button data-yes="" type="button">
+              Send
+            </button>
+          </RequestButtons>
+        ),
+      });
+    list([withBox('1')]);
+    const page = await here();
+    const said = () => page.find('[data-request-too-soon]') !== null;
+    await page.press('[data-yes]');
+    await wait(5_000);
+    expect(said()).toBe(true);
+    await interact(() => page.find('[data-word]')?.dispatchEvent(new Event('input', { bubbles: true })));
+    expect(said()).toBe(false);
+    await interact(() => list([withBox('2')]));
+    await page.press('[data-yes]');
+    expect(said()).toBe(true);
+    await interact(() => list([withBox('3')]));
+    expect(said()).toBe(false);
+  });
+
   it('says it too when the card moved the button away under the finger, for then no button gets the click', async () => {
     list([cardOf()]);
     const page = await here();

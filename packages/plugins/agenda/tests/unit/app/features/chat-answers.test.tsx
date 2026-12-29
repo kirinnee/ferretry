@@ -494,6 +494,43 @@ describe('one press, one answer', () => {
     expect(refusedWords(root), 'the next press takes the old reason away').toBeUndefined();
   });
 
+  it('asked something else after an answer that was refused: that press sends nothing either', async () => {
+    const world = worldOf([question(1, { type: 'agenda', options: undefined })]);
+    world.table.world.daemon.agendas.A1 = roundOf();
+    const root = await draw(world);
+    await interact(() => clock.advance(5_000));
+    await click(root, answer('tonight'));
+    await world.say(0, { status: 403, code: 'forbidden', message: 'This device may not answer.' });
+    // The answers left at the press and are back now, so their time began anew.
+    await interact(() => clock.advance(5_000));
+    const asked = roundOf({ etag: 'etag-2' });
+    world.table.world.daemon.agendas.A1 = { ...asked, agenda: { ...asked.agenda, premise: 'Sell it?' } };
+    world.list(question(1, { type: 'agenda', options: undefined, version: 2 }));
+    await spin(30);
+    await interact(() => clock.advance(8_000));
+    await click(root, answer('tonight'));
+    expect(world.sent).toHaveLength(1);
+    expect(refusedWords(root)).toContain('This changed while you had it open. Look again, then answer.');
+  });
+
+  it('asked something else since it was drawn: the first press sends nothing and says why, the next one counts', async () => {
+    const world = worldOf([question(1, { type: 'agenda', options: undefined })]);
+    world.table.world.daemon.agendas.A1 = roundOf();
+    const root = await draw(world);
+    await interact(() => clock.advance(5_000));
+    const asked = roundOf({ etag: 'etag-2' });
+    world.table.world.daemon.agendas.A1 = { ...asked, agenda: { ...asked.agenda, premise: 'Sell it?' } };
+    world.list(question(1, { type: 'agenda', options: undefined, version: 2 }));
+    await spin(30);
+    await interact(() => clock.advance(8_000));
+    await click(root, answer('tonight'));
+    expect(world.sent).toEqual([]);
+    expect(refusedWords(root)).toContain('This changed while you had it open. Look again, then answer.');
+    await interact(() => clock.advance(600));
+    await click(root, answer('tonight'));
+    expect(world.sent[0]?.body).toEqual({ etag: 'etag-2', reply: { type: 'choice', choice: 'tonight' } });
+  });
+
   it('refused: the buttons are back, and it says why', async () => {
     const world = worldOf([question()]);
     const root = await draw(world);

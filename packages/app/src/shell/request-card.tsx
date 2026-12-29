@@ -188,7 +188,6 @@ export function RequestButtons({
 // ─── the card ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const PRESSED = 'button, a, summary, [role="button"], input, select, textarea';
-const TOO_SOON_MS = 4_000;
 /** One line on a phone. */
 const TOO_SOON_WORDS = 'Too soon, not sent. Press again.';
 
@@ -198,6 +197,7 @@ export function RequestBody({
   surface,
   live: given,
   stillMs,
+  early = 0,
   buttonsAt,
   onPress,
   onDone,
@@ -208,6 +208,8 @@ export function RequestBody({
   readonly surface: RequestSurface;
   readonly live?: boolean;
   readonly stillMs?: number;
+  /** Counts the presses on it that its host held back itself, because it had just come: the card says so. */
+  readonly early?: number;
   readonly buttonsAt?: HTMLElement | null | undefined;
   /** A press on one of its buttons counted, before anything came of it (the button, so a host can tell an answer from a Details toggle). */
   readonly onPress?: ((button: Element) => void) | undefined;
@@ -242,12 +244,16 @@ export function RequestBody({
     setRows(now => now + 1);
     return () => setRows(now => now - 1);
   }, []);
+  /** Presses that sent nothing since the last one that counted. The words stay until the next press that counts, the next letter typed, or another version. */
   const [soon, setSoon] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another version is another request.
+  useEffect(() => setSoon(0), [what]);
+  const typed = useCallback((): void => setSoon(0), []);
+  const told = useRef(early);
   useEffect(() => {
-    if (soon === 0) return undefined;
-    const timer = setTimeout(() => setSoon(0), TOO_SOON_MS);
-    return () => clearTimeout(timer);
-  }, [soon]);
+    if (early !== told.current) setSoon(last => last + 1);
+    told.current = early;
+  }, [early]);
   const slipped = useSlippedPress(() => setSoon(last => last + 1));
   /** Nothing can be pressed on it (it has just come, or the machine lists it no more): also no press by a program or a key that passes `inert`. The window keeps its own count. */
   const alive = useRef(live);
@@ -307,6 +313,7 @@ export function RequestBody({
       data-request-body={card.key}
       data-request-surface={surface}
       onClickCapture={guard}
+      onInputCapture={typed}
       onPointerDownCapture={touch}
     >
       <div inert={isOver || (isWindow && !live)} ref={body}>

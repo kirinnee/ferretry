@@ -61,7 +61,7 @@ import {
   useRequestsMustWait,
 } from '@ferretry/app';
 import { Dialog } from '@ferretry/app/ui';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type MouseEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { listKind } from './kind-reads.ts';
 import { chooseCard, isNamed, isStale, orderCards, TAP_WAIT } from './requests-model.ts';
 import { readClosed, writeClosed } from './requests-closed.ts';
@@ -531,12 +531,33 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
 
   // A card that has just been drawn takes no press for half a second: its content is inert until then.
   const cardLive = useLiveAfter(open && card !== undefined ? `${card.key}@${card.version ?? ''}` : undefined);
+  const content = useRef<HTMLDivElement | null>(null);
   const guard = useCallback(
     (node: HTMLDivElement | null) => {
+      content.current = node;
       node?.toggleAttribute('inert', !cardLive);
     },
     [cardLive],
   );
+  /** Presses on a button that takes none yet: it looks alive, so the card says that nothing was sent. */
+  const [early, setEarly] = useState(0);
+  const pressedEarly = (event: MouseEvent): void => {
+    if (cardLive || answeredElsewhere) return;
+    const isUnder = [...(content.current?.querySelectorAll('button') ?? [])].some(button => {
+      const { left, right, top, bottom } = button.getBoundingClientRect();
+      return event.clientX >= left && event.clientX < right && event.clientY >= top && event.clientY < bottom;
+    });
+    if (isUnder) setEarly(count => count + 1);
+  };
+  /** Later stands where Next stood: the second tap on Next puts nothing off. */
+  const nextAt = useRef(Number.NEGATIVE_INFINITY);
+  const [soonFor, setSoonFor] = useState<string | undefined>();
+  const laterTooSoon = card !== undefined && soonFor === card.key;
+  const pressLater = (): void => {
+    const isEarly = performance.now() - nextAt.current < POPUP.liveAfterMs;
+    setSoonFor(isEarly ? card?.key : undefined);
+    if (!isEarly) later();
+  };
   const waiting =
     card === undefined
       ? []
@@ -544,6 +565,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   const next = (): void => {
     // The window goes: a second tap of the same finger must not count on a card that stood under it.
     noteRequestPress();
+    nextAt.current = performance.now();
+    setSoonFor(undefined);
     const now = live.current;
     if (card !== undefined) {
       now.dismissed.add(card.key);
@@ -719,16 +742,25 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
               />
               <div className="flex w-full items-center justify-between gap-3">
                 <p className="m-0 text-meta text-muted" data-requests-more="">
-                  {live.current.passed + waiting.length === 0
-                    ? ''
-                    : `${live.current.passed + 1} of ${live.current.passed + waiting.length + 1}`}
+                  {laterTooSoon
+                    ? 'Too soon, nothing was put off. Press again.'
+                    : live.current.passed + waiting.length === 0
+                      ? ''
+                      : `${live.current.passed + 1} of ${live.current.passed + waiting.length + 1}`}
                 </p>
                 {settled ? (
-                  <button className="kt-btn" data-requests-next="" data-variant="primary" onClick={next} type="button">
+                  <button
+                    className="kt-btn"
+                    data-requests-next=""
+                    data-variant="primary"
+                    key="next"
+                    onClick={next}
+                    type="button"
+                  >
                     {waiting.length === 0 ? 'Close' : 'Next'}
                   </button>
                 ) : (
-                  <button className="kt-btn" data-requests-later="" onClick={later} type="button">
+                  <button className="kt-btn" data-requests-later="" key="later" onClick={pressLater} type="button">
                     Later
                   </button>
                 )}
@@ -742,53 +774,57 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
         title={card === undefined ? 'This machine is locked' : card.title}
         width="34rem"
       >
-        <div
-          data-requests-live={live.current.alive && cardLive ? '' : undefined}
-          data-requests-modal=""
-          data-requests-modal-card={card?.key}
-          ref={guard}
-        >
-          {locked ? (
-            <p className="m-0 mb-3 text-ui leading-base text-warn" data-requests-locked="" role="status">
-              This machine is locked, so what you see here may be out of date
-              {card === undefined ? ' and cannot be read yet' : ''}. Choose “Later”, then press Unlock at the top of
-              this machine’s page.
-            </p>
-          ) : null}
-          {answeredElsewhere ? (
-            <p
-              className="m-0 mb-3 text-ui font-semibold leading-base text-muted"
-              data-requests-elsewhere=""
-              role="status"
-            >
-              Answered or closed elsewhere.
-            </p>
-          ) : null}
-          {card === undefined ? null : (
-            <div data-requests-card-box="" inert={answeredElsewhere}>
-              <RequestBody
-                buttonsAt={answersAt}
-                card={card}
-                key={card.key}
-                live={cardLive}
-                stillMs={POPUP.liveAfterMs}
-                onPress={button => {
-                  // Only a real button can be an answer on its way: a Details summary, a link, a tick box or a menu is not.
-                  if (button.tagName !== 'BUTTON') return;
-                  if (button.hasAttribute('aria-expanded') || button.hasAttribute('aria-haspopup')) return;
-                  live.current.pressedKey = card.key;
-                }}
-                onDone={() => settle(card.key)}
-                onLater={later}
-                onRefresh={() => {
-                  // The card came back from a press that did not go through (refused, or the passkey was dismissed): nothing is on its way.
-                  if (live.current.pressedKey === card.key) live.current.pressedKey = undefined;
-                  relist();
-                }}
-                surface="window"
-              />
-            </div>
-          )}
+        {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: it only says that a press on a button that takes none yet sent nothing; no key gets to such a button */}
+        <div onClick={pressedEarly}>
+          <div
+            data-requests-live={live.current.alive && cardLive ? '' : undefined}
+            data-requests-modal=""
+            data-requests-modal-card={card?.key}
+            ref={guard}
+          >
+            {locked ? (
+              <p className="m-0 mb-3 text-ui leading-base text-warn" data-requests-locked="" role="status">
+                This machine is locked, so what you see here may be out of date
+                {card === undefined ? ' and cannot be read yet' : ''}. Choose “Later”, then press Unlock at the top of
+                this machine’s page.
+              </p>
+            ) : null}
+            {answeredElsewhere ? (
+              <p
+                className="m-0 mb-3 text-ui font-semibold leading-base text-muted"
+                data-requests-elsewhere=""
+                role="status"
+              >
+                Answered or closed elsewhere.
+              </p>
+            ) : null}
+            {card === undefined ? null : (
+              <div data-requests-card-box="" inert={answeredElsewhere}>
+                <RequestBody
+                  buttonsAt={answersAt}
+                  card={card}
+                  early={early}
+                  key={card.key}
+                  live={cardLive}
+                  stillMs={POPUP.liveAfterMs}
+                  onPress={button => {
+                    // Only a real button can be an answer on its way: a Details summary, a link, a tick box or a menu is not.
+                    if (button.tagName !== 'BUTTON') return;
+                    if (button.hasAttribute('aria-expanded') || button.hasAttribute('aria-haspopup')) return;
+                    live.current.pressedKey = card.key;
+                  }}
+                  onDone={() => settle(card.key)}
+                  onLater={later}
+                  onRefresh={() => {
+                    // The card came back from a press that did not go through (refused, or the passkey was dismissed): nothing is on its way.
+                    if (live.current.pressedKey === card.key) live.current.pressedKey = undefined;
+                    relist();
+                  }}
+                  surface="window"
+                />
+              </div>
+            )}
+          </div>
         </div>
       </Dialog>
     </>

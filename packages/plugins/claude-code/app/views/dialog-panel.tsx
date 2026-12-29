@@ -4,7 +4,7 @@
  * dialogs, and nothing otherwise. The card (`./prompt-cards.tsx`) answers through the existing dialog route.
  */
 
-import { useHarnessPromptCards, useReportHarnessPromptCard } from '@ferretry/app';
+import { SurePresses, useHarnessPromptCards, useReportHarnessPromptCard } from '@ferretry/app';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
 import type { ClaudeCodeClient } from '../lib/client.ts';
 import { DialogCard } from './prompt-cards.tsx';
@@ -20,13 +20,15 @@ export const createPanel = (client: ClaudeCodeClient): AppComponent<PanelProps> 
       useHarnessPromptCards(subject).shows('login', 'sign-in') && stoppedOn.dialog?.kind === 'login-ended';
     if (subject === undefined || stoppedOn.dialog === undefined || elsewhere) return null;
     return (
-      <DialogCard
-        agentName={agentName}
-        client={client}
-        dialog={stoppedOn.dialog}
-        ferret={subject}
-        key={stoppedOn.dialog.id}
-        onSettled={refresh}
-      />
+      <SurePresses>
+        <DialogCard
+          agentName={agentName}
+          client={client}
+          dialog={stoppedOn.dialog}
+          ferret={subject}
+          key={stoppedOn.dialog.id}
+          onSettled={refresh}
+        />
+      </SurePresses>
     );
   };
