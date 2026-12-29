@@ -11,6 +11,7 @@ import {
   StateTerminalPanes,
   type TerminalsStateFile,
 } from '../../../../daemon/adapters/terminal/state-surface-events.ts';
+import { keptInTerminalsFile } from '../../../../daemon/adapters/terminal/deleted-ferrets.ts';
 import { endedFerretOf, pruneEndedPanes } from '../../../../daemon/adapters/terminal/prune-ended-panes.ts';
 import { SurfaceControl } from '../../../../daemon/lib/agent-tools/control.ts';
 import { SURFACE_EVENT_TYPES } from '../../../../contract/index.ts';
@@ -238,6 +239,46 @@ describe('a ferret that ended is heard from its change', () => {
     await endedFerretOf(w.panes, summaryOf('working'))({ ferret: 'f1', state: 'working' });
 
     should(await w.panes.of('f1')).deepEqual(paneOf(1));
+  });
+});
+
+describe('what terminals.json still names of a ferret with no pane', () => {
+  const sessionOf = (ferret: string) => `fy-${ferret}`;
+
+  it('should name a stopped ferret by its control history or its launch scope, and never one whose pane is registered', async () => {
+    const w = await world();
+    should(await w.panes.withoutPane(sessionOf)).deepEqual([]);
+    await w.panes.recordScope('fy-f1', 'ferretry-agent-f1-1.scope');
+    await w.panes.recordScope('webterm-9', 'made-up.scope');
+    await w.events.publish('f2', SURFACE_EVENT_TYPES.takeover, { by: 'local' });
+    await open(w, 3);
+    await w.panes.recordScope('fy-f3', 'ferretry-agent-f3-1.scope');
+
+    should(await w.panes.withoutPane(sessionOf)).deepEqual(['f2', 'f1']);
+
+    // The pass over deleted ferrets: while a helper runs in the scope, or nobody can say, the scope's name stays.
+    const member = { pid: 4242, start: 1, root: 4242 };
+    const answers: (() => Promise<readonly (typeof member)[]>)[] = [
+      async () => Promise.reject(new Error('made-up fault')),
+      async () => [member],
+      async () => [],
+    ];
+    const place = keptInTerminalsFile({
+      panes: w.panes,
+      host: { scopeMembers: async () => (await answers.shift()?.()) ?? [] },
+      sessionOf,
+    });
+    should(await place.ferrets()).deepEqual(['f2', 'f1']);
+    await place.forget('f1').should.be.rejectedWith('made-up fault');
+    should(await place.forget('f1')).be.false();
+    should(await w.panes.scopeOf('fy-f1')).equal('ferretry-agent-f1-1.scope');
+    should(await place.forget('f1')).be.true();
+    should(await place.forget('f2')).be.true();
+    should(await w.panes.withoutPane(sessionOf)).deepEqual([]);
+    should(await w.panes.scopeOf('fy-f1')).be.undefined();
+    should(await w.events.history('f2')).deepEqual([]);
+    should(await w.panes.of('f3')).deepEqual(paneOf(3));
+    should(await w.panes.scopeOf('fy-f3')).equal('ferretry-agent-f3-1.scope');
   });
 });
 

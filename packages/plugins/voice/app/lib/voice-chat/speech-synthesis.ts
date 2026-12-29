@@ -25,6 +25,7 @@
 
 import { speechCutOfWords, type TextCut } from '../../../contract/index.ts';
 import type { SpeakerEvent, SpeakerPort, SpeakerVoice, SpeakRequest, SpokenWord, StopReason } from './ports.ts';
+import { LIVE_VOICE_SETTINGS_KEY, parseLiveVoiceSettings } from './live-settings.ts';
 import { chunkForSpeech } from './speech-chunks.ts';
 import { chooseVoice, clampSpeechRate } from './voice-choice.ts';
 import { estimateCharEnd, wordEndAt } from './word-clock.ts';
@@ -199,7 +200,7 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
       };
     },
     voices: () => (synth === null ? [] : synth.getVoices().map(asVoice)),
-    unlock: () => {
+    unlock: refused => {
       if (synth === null || unlocked) return;
       unlocked = true;
       try {
@@ -208,6 +209,7 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
         synth.speak(silent);
       } catch {
         unlocked = false;
+        refused?.();
       }
     },
     speak: (request: SpeakRequest, onEvent) => {
@@ -368,4 +370,35 @@ export function browserSpeaker(): SpeakerPort {
     synth,
     createUtterance: text => new SpeechSynthesisUtterance(text) as unknown as UtteranceLike,
   });
+}
+
+/** The page's one speaker that a tap let in, and the browser's voice it is for; kept only where there is a voice to let in. */
+let tapped: { readonly synth: unknown; readonly speaker: SpeakerPort } | undefined;
+
+/** Whether the person chose this device's own voice for the replies, read from its own record (one that cannot be read: not chosen). */
+function deviceReads(): boolean {
+  try {
+    return parseLiveVoiceSettings(globalThis.localStorage.getItem(LIVE_VOICE_SETTINGS_KEY)).replyOnPhone;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Lets this device's own voice begin LATER, by itself: called inside the tap that starts a call, because iOS lets speech start only
+ * from one (`unlock`), and the reply comes long after it. The browser remembers it for the page, whichever speaker says the reply.
+ *
+ * ONLY WHERE THIS DEVICE WAS CHOSEN TO READ. Safari has an open report that speech cuts other sound of the page off
+ * (https://bugs.webkit.org/show_bug.cgi?id=218815), and the computer's voice is such a sound, made in the same tap: a silent word for
+ * everybody could take the reply from the many who hear the computer.
+ */
+export function unlockDeviceVoice(refused?: () => void): void {
+  if (!deviceReads()) return;
+  const synth = globalThis.speechSynthesis;
+  if (tapped === undefined || tapped.synth !== synth) {
+    const speaker = browserSpeaker();
+    if (!speaker.supported) return;
+    tapped = { synth, speaker };
+  }
+  tapped.speaker.unlock(refused);
 }

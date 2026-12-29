@@ -342,7 +342,9 @@ Free voices **built into the device** (`speechSynthesis`): no paid or cloud voic
 - **Chrome stops long speech** after about fifteen seconds, so each sentence is spoken as short pieces, one at a time
   (`speech-chunks.ts`); the captions still move one sentence at a time.
 - **iOS** only lets speech start from a tap. Read aloud starts inside the tap itself, and `SpeakerPort.unlock()` (a silent, zero-volume
-  space, once) is there for the later slices that speak without a fresh tap.
+  space, once) lets it begin later without a fresh tap: the Talk button (and its Retry and Resume) calls it inside the tap
+  (`unlockDeviceVoice`) when this device was chosen to read the replies, so they are heard. Everybody else's tap says nothing: Safari may
+  cut the page's other sound off when speech begins, and the computer's voice is such a sound. Not tried on a real iPhone.
 
 ### Privacy
 

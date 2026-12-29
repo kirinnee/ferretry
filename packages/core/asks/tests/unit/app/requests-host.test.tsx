@@ -2539,6 +2539,56 @@ describe('the window that comes by itself', () => {
     }
   });
 
+  it('says that a press on a button of a card that has just come sent nothing', async () => {
+    POPUP.pauseMs = 0;
+    POPUP.liveAfterMs = 500;
+    const world = rig([card('a')]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    const said = () => document.body.querySelector('[data-request-too-soon]')?.textContent;
+    // Nothing inside an inert part gets the press: it comes to what is around it.
+    const pressAt = (x: number) =>
+      interact(() =>
+        document.body
+          .querySelector('[data-requests-modal]')
+          ?.parentElement?.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: 10 })),
+      );
+    try {
+      await settle();
+      const button = document.body.querySelector<HTMLElement>('[data-requests-modal] button');
+      if (button === null) throw new Error('the card has no button');
+      button.getBoundingClientRect = () =>
+        ({ left: 0, right: 90, top: 0, bottom: 44, width: 90, height: 44 }) as DOMRect;
+      await pressAt(200);
+      expect(said()).toBeUndefined();
+      await pressAt(10);
+      expect(said()).toBe('Too soon, not sent. Press again.');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('puts nothing off with the second tap on Next, says so, and puts off with the press after it', async () => {
+    POPUP.pauseMs = 0;
+    POPUP.liveAfterMs = 500;
+    const world = rig([card('a'), card('b')]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    const line = () => document.body.querySelector('[data-requests-more]')?.textContent;
+    try {
+      await settle();
+      await interact(() => clock.advance(600));
+      await click(document.body.querySelector('[data-fake-done]'));
+      await interact(() => clock.advance(600));
+      await click(document.body.querySelector('[data-requests-next]'));
+      await click(document.body.querySelector('[data-requests-later]'));
+      expect([shown(), line()]).toEqual(['b', 'Too soon, nothing was put off. Press again.']);
+      await interact(() => clock.advance(600));
+      await click(document.body.querySelector('[data-requests-later]'));
+      expect(shown()).toBeNull();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it('counts "1 of 3", then "2 of 3" after one is passed, and Later puts every waiting card off', async () => {
     POPUP.pauseMs = 0;
     const world = rig([card('a'), card('b'), card('c')]);
