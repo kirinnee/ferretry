@@ -1,8 +1,10 @@
 /** Settings › GitHub: the rows a ferret would meet, one press at a time, over a scripted daemon (fake data, no network). */
 import { afterEach, describe, expect, it } from 'bun:test';
+import { publishHeldFiles, requestOpens } from '@ferretry/app';
+import { noteClientDaemon } from '@ferretry/app/testing';
 import { GhPage } from '../../../app/features/github/gh-page.tsx';
 import { GH_ROWS, type GhActsView, type GhRow } from '../../../contract/index.ts';
-import { buttonNamed, click, mount, settle } from '../../support/app-dom.ts';
+import { buttonNamed, click, interact, mount, settle } from '../../support/app-dom.ts';
 import { stepUpRefusal } from '../../support/scripted-github.ts';
 
 const mounts: Array<{ unmount: () => Promise<void> }> = [];
@@ -34,6 +36,7 @@ function world(first: Partial<GhActsView> = {}, then: (body: Record<string, stri
       return { confirmed: true };
     },
   };
+  noteClientDaemon(client, 'gh-m');
   return { client: client as never, calls };
 }
 
@@ -169,22 +172,23 @@ describe('a press', () => {
 });
 
 describe('a file that waits or is broken', () => {
-  it('shows ALL that waits above Confirm, confirms the etag it came with, and says Discard drops it all', async () => {
-    const setup = world({
-      etag: 'e9',
-      waiting: ['"Release" goes from Ask me to On', 'a different GitHub OAuth app would be asked'],
-    });
+  it('draws one line and Decide while the file waits: Decide opens the window, the page confirms nothing, and it reads again after the answer', async () => {
+    const setup = world({ etag: 'e9', waiting: ['"Release" goes from Ask me to On'] });
     const root = await open(setup);
-    const waiting = root.querySelector('[data-testid="gh-acts-waiting"]') as HTMLElement;
-    expect(waiting.textContent).toContain('ALL of the waiting file');
-    expect(waiting.textContent).toContain('a different GitHub OAuth app');
-    expect(waiting.textContent).toContain('Discard drops everything that waits');
-    await click(buttonNamed(root, 'Confirm'));
+    await interact(async () => publishHeldFiles('gh-m', new Map([['git-accounts.yaml', 'A3']])));
+    const line = root.querySelector('[data-held-decide]') as HTMLElement;
+    expect(line.textContent).toContain('Waiting for your OK');
+    expect(root.querySelector('[data-testid="gh-acts-waiting"]')).toBeNull();
+    expect(() => buttonNamed(root, 'Confirm')).toThrow();
+    expect(() => buttonNamed(root, 'Discard')).toThrow();
+    await click(buttonNamed(root, 'Decide'));
+    expect(requestOpens.take('gh-m')).toBe('A3');
+    const reads = setup.calls.filter(call => call.route === 'GET /v1/git-accounts/gh-acts').length;
+    await interact(async () => publishHeldFiles('gh-m', new Map()));
     await settle();
-    expect(setup.calls.find(call => call.route === 'POST /v1/config/confirm')?.init?.body).toEqual({
-      path: 'git-accounts.yaml',
-      etag: 'e9',
-    });
+    expect(root.querySelector('[data-held-decide]')).toBeNull();
+    expect(setup.calls.filter(call => call.route === 'GET /v1/git-accounts/gh-acts').length).toBeGreaterThan(reads);
+    expect(setup.calls.some(call => call.route === 'POST /v1/config/confirm')).toBe(false);
   });
 
   it('offers no looser word while the file does not check, and names the file', async () => {
@@ -203,27 +207,5 @@ describe('a file that waits or is broken', () => {
     expect(rowOf(root, 'work').textContent).toContain('Closed');
     // The looks stand as they start and may still be turned Off, never looser.
     expect(wordsOf(root, 'read')).toEqual(['Off', 'On']);
-  });
-});
-
-describe('confirm and discard that did not take', () => {
-  it('says the reason when the daemon answers confirmed: false with one, else that the waiting change is another one now', async () => {
-    for (const [answer, words] of [
-      [{ confirmed: false, reason: 'You cannot allow this here.' }, 'You cannot allow this here.'],
-      [{ confirmed: false }, 'The waiting change is another one now. Look again.'],
-    ] as const) {
-      const setup = world({ waiting: ['"Labels" goes from Off to On for ferrets on GitHub'] });
-      const call = (setup.client as unknown as { call: (route: string, init?: unknown) => Promise<unknown> }).call;
-      const root = await open({
-        client: {
-          call: async (route: string, init?: unknown) =>
-            route === 'POST /v1/config/confirm' ? answer : call(route, init),
-        } as never,
-        calls: setup.calls,
-      });
-      await click(buttonNamed(root, 'Confirm'));
-      await settle();
-      expect(root.querySelector('[data-testid="gh-acts-note"]')?.textContent).toBe(words);
-    }
   });
 });

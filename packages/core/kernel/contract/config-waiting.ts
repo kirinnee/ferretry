@@ -8,9 +8,10 @@
  * which one it was; a value is named only where it is what the owner approves (an amount, a percent, a host), never a secret.
  *
  * RULE: nobody is sent to a confirm command for something they were not shown. Confirming a file puts ALL of it into
- * effect, the waiting lines of somebody else included, so every sentence here either names WHAT waits before it names a
- * way to confirm, or sends the reader to LOOK first (Settings › Files in the app; `config confirm` with no file in a
- * terminal, which lists it). No sentence here names the command WITH a file.
+ * effect, the waiting lines of somebody else included. In the APP a sentence only says WHAT waits: the page draws
+ * `<WaitsForYourOk>` beside it, whose Decide opens the Request that shows the whole change, and no sentence sends a person to
+ * a settings page to say yes. In a TERMINAL it names what waits first and then `config confirm` with no file, which lists it;
+ * no sentence here names the command WITH a file.
  */
 
 import { terminalLine } from './terminal-line.ts';
@@ -21,20 +22,18 @@ const plainList = (sentences: readonly string[]): string =>
 
 /**
  * What a form says when it was only told that the save is held, with no sentence of what waits to show: it never says
- * "this change waits" (it may be somebody else's), and it sends the reader to look before anything is confirmed.
+ * "this change waits" (it may be somebody else's).
  */
-export const HELD_SAVE_WORDS =
-  'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.';
+export const HELD_SAVE_WORDS = 'Not in effect yet: something in this file waits for your OK.';
 
 /**
- * The waiting sentences the daemon gave (`pending.changes`), THEN the ways out: look at it in Settings › Files (confirming
- * puts all of it into effect), or take it out of the file. `joined` is true when the person's own change waits with a
+ * The waiting sentences the daemon gave (`pending.changes`). `joined` is true when the person's own change waits with a
  * change that was already waiting (a tightening is always joined: it never waits alone). Never a value.
  */
 export const waitingChangeWords = (sentences: readonly string[], joined = false): string =>
   sentences.length === 0
     ? HELD_SAVE_WORDS
-    : `A change is waiting: ${plainList(sentences)}.${joined ? ' Your change waits with it.' : ''} Look at it in Settings › Files; confirming puts ALL of it into effect. Or take it out of the file and save again.`;
+    : `A change is waiting for your OK: ${plainList(sentences)}.${joined ? ' Your change waits with it.' : ''}`;
 
 /**
  * A terminal's version: what did not happen, WHAT waits (when known) and only then the commands. The first command is
@@ -72,12 +71,12 @@ export const waitingInTerminal = (input: {
 /**
  * The person's OWN save IS in effect while somebody else's change still waits in the same file (a field save: only the
  * named field was sent, so the waiting change was neither put into effect nor discarded). Said right after "saved", so the
- * one thing left to do is not hidden. WHAT waits comes first; confirming puts ALL of it into effect.
+ * one thing left to do is not hidden.
  */
 export const savedBesideWaitingWords = (sentences: readonly string[]): string =>
   sentences.length === 0
     ? 'Saved, and in effect.'
-    : `Saved, and in effect. A change is still waiting: ${plainList(sentences)}. Look at it in Settings › Files; confirming puts ALL of it into effect. Or take it out of the file and save again.`;
+    : `Saved, and in effect. Another change still waits for your OK: ${plainList(sentences)}.`;
 
 /** What a field save took out of a waiting change because it named the same field: the person's newer word won. Never a value. */
 export const replacedWaitingWords = (sentences: readonly string[]): string =>

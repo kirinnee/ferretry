@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'bun:test';
-import { ScreenHrefProvider, useRouter } from '@ferretry/app';
+import { publishHeldFiles, requestOpens, ScreenHrefProvider, useRouter } from '@ferretry/app';
 import { type ReactNode, useState } from 'react';
-import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
+import {
+  interact,
+  type Mounted,
+  mount,
+  must,
+  noteClientDaemon,
+  RouterProvider,
+  settleUntil,
+} from '@ferretry/app/testing';
 import type { PullsClient } from '../../../app/lib/client.ts';
 import { EVENT_ORDER } from '../../../app/features/list/model.ts';
 import { PullsList } from '../../../app/features/list/pulls-list.tsx';
@@ -323,19 +331,29 @@ describe('the PRs screen', () => {
     await mounted.unmount();
   });
 
-  it('shows a daemon-held change as waiting, never as done', async () => {
-    const mounted = await mount(
-      news(
-        fake(() => overview(view()), [], {
-          held: ['Turning this on is held for the owner.'],
-          view: { project: PROJECT, watch: true, notify: {} },
-        }),
-      ),
-    );
+  it('shows a daemon-held change as one line and Decide, never as done, and reads again after the answer', async () => {
+    const calls: Call[] = [];
+    const client = fake(() => overview(view()), calls, {
+      held: ['Turning this on is held for the owner.'],
+      view: { project: PROJECT, watch: true, notify: {} },
+    });
+    noteClientDaemon(client, 'pulls-m');
+    const mounted = await mount(news(client));
     await shown(mounted, '[data-pulls-notify-event="ciPassed"]');
     await click(must(mounted.container.querySelector('[data-pulls-notify-event="ciPassed"]'), 'box'));
-    await settleUntil(() => mounted.container.querySelector('[role="status"]') !== null, 'held line', interact);
-    expect(mounted.container.textContent).toContain('Waiting for you to confirm on the machine');
+    await interact(async () => publishHeldFiles('pulls-m', new Map([['pulls.yaml', 'A9']])));
+    expect(mounted.container.querySelector('[data-held-decide]')?.textContent).toContain('Waiting for your OK');
+    expect(mounted.container.textContent).not.toContain('confirm on the machine');
+    await click(must(mounted.container.querySelector('[data-held-decide-button]'), 'Decide'));
+    expect(requestOpens.take('pulls-m')).toBe('A9');
+    const reads = calls.filter(call => call.route === 'GET /v1/pulls/watch').length;
+    await interact(async () => publishHeldFiles('pulls-m', new Map()));
+    await settleUntil(
+      () => calls.filter(call => call.route === 'GET /v1/pulls/watch').length > reads,
+      'a new read',
+      interact,
+    );
+    expect(mounted.container.querySelector('[data-held-decide]')).toBeNull();
     await mounted.unmount();
   });
 

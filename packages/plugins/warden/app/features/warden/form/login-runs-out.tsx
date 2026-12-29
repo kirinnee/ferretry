@@ -35,10 +35,7 @@ export function MoveToAnotherLogin({
   const named = moving.targets.length > 0;
   const agents = runtimes;
   return (
-    <Section
-      title="When a login runs out"
-      note="An agent that turns this on, or lets it stop jobs, waits for you to confirm."
-    >
+    <Section title="When a login runs out" note="An agent that turns this on, or lets it stop jobs, waits for your OK.">
       <Rows>
         <div
           className="flex min-w-0 items-start justify-between gap-3"

@@ -72,7 +72,7 @@ import {
 import { pacificMoment } from '../../lib/ask-time.ts';
 import { openNumberFacts } from '../../lib/number-facts.ts';
 import { answerEnd, answerTone, askReference, saysHeavy, topicReference } from '@ferretry/core-asks/contract/v2';
-import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
+import { isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { backAt } from '../../lib/later-times.ts';
 import { yesWords } from '../../lib/yes-end.ts';
 import { laterUntil, useSortPreferences } from '../../lib/sort-preferences.ts';
@@ -98,6 +98,7 @@ import {
   daemonFerretScope,
   AddressesStay,
   ItemNumber,
+  openRequest,
   PageStripPlace,
   PanelSlot,
   LinkPlaceProvider,
@@ -280,7 +281,6 @@ export function AskPage({
   const overOwnChat = useOverlayOwnChat();
   // The Enter that opened this item, or answered the one before it, sends nothing here.
   const pauseEnter = useEnterPause(id, true);
-  const { navigate } = useRouter();
   const names = useSyncExternalStore(runtime.names.subscribe, runtime.names.getSnapshot, runtime.names.getSnapshot);
   useEffect(() => {
     void runtime.names.read(runtime.client);
@@ -929,13 +929,13 @@ export function AskPage({
   /** Only an item a FERRET raised for itself draws illustrations in its own tabs; the program's ("Approve the spec") shows a code block as code. */
   const ferretsOwn = shown !== undefined && ownTabsDraw(shown, readyRound?.request);
   const confirmTyped = confirming.etag === readyRound?.etag ? confirming.typed : '';
-  /** A held configuration change is opened, never answered here: one button, to its card in Settings › Files. */
+  /** A held configuration change is opened, never answered here: one button, which opens its Request over the page. */
   const heldChange =
     open && subject !== undefined && isHeldChange({ raiser: subject.raiser, raiseKey: shown?.raiseKey });
   // A "Got it" is no answer to something that waits for a yes: while one does, the item has no button of its own. Nor has a question that rests.
   const actFirst = readyRound?.rests === true || (readyRound?.action.type === 'got-it' && actsWait(acts));
   const choices: readonly AskChoice[] = heldChange
-    ? [{ key: 'open-held', label: OPEN_HELD_LABEL, onPress: () => navigate(heldChangeHref(daemon)) }]
+    ? [{ key: 'open-held', label: OPEN_HELD_LABEL, onPress: () => openRequest({ daemon, ask: subject.id }) }]
     : readyRound !== undefined && open
       ? itemAnswers || actFirst
         ? []
