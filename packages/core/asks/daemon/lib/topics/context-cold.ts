@@ -11,7 +11,7 @@ type Reading = Pick<ItemDocument, 'type' | 'title' | 'overview' | 'now' | 'optio
 /** What the item says before it says what they do: all of `now` but its last paragraph. */
 const contextOf = (now: string): string => paragraphs(now).slice(0, -1).join('\n\n');
 const askedIn = ({ title, overview, now }: Pick<Reading, 'title' | 'overview' | 'now'>): string =>
-  `${title} ${overview.map(line => line.text).join(' ')} ${needOf(now) ?? ''}`;
+  `${title} ${(overview ?? []).map(line => line.text).join(' ')} ${needOf(now) ?? ''}`;
 
 /** Words after which a reader who was not there understands nothing: they point at a place only the writer has seen. */
 const POINTS_AWAY =

@@ -176,10 +176,10 @@ describe('an item is written by a ferret', () => {
     const topic = await topicOf(lead, 'Items here');
     const line = (text: string) => ({ label: 'You wanted', text });
     for (const [overview, says] of [
-      [[line(long(91))], '90'],
+      [[line(long(241))], '240'],
       [Array.from({ length: 4 }, (_, at) => ({ label: `Line ${String(at)}`, text: 'Short.' })), '3'],
       [[], '1'],
-      [[{ label: 'A label that is far too long', text: 'Short.' }], '16'],
+      [[{ label: 'A label that is far too long', text: 'Short.' }], '24'],
     ] as const) {
       const refused = await send(strict, 'POST', '/v1/agendas', lead, {
         item: { ...item(topic, 'Too wordy a line'), overview },
