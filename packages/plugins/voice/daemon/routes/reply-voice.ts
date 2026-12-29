@@ -7,10 +7,11 @@ import {
 } from '../../contract/index.ts';
 import { replyAnswer } from '../lib/engine/old-page.ts';
 
-/** The reply voice (Kokoro): its install state, install and removal; and ElevenLabs as the optional reply voice. */
+/** The reply voice (Kokoro): its install state, install and removal; and ElevenLabs as the optional reply voice. `pressed`: Install is a person's press, so voice that was kept off for lack of memory may load for its proof (`room-keeper.ts`). */
 export function replyVoiceRoutes(
   reply: Pick<ReplyVoiceApi, 'view' | 'install' | 'cancelInstall' | 'remove'>,
   elevenlabs: { status(): Promise<ElevenLabsStatus>; voices(): Promise<ElevenLabsVoices> },
+  pressed?: () => void,
 ): {
   readonly 'GET /v1/voice/reply-voice': RouteHandler;
   readonly 'POST /v1/voice/reply-voice/install': RouteHandler;
@@ -21,7 +22,10 @@ export function replyVoiceRoutes(
 } {
   return {
     'GET /v1/voice/reply-voice': async call => jsonResponse(replyAnswer(await reply.view(), call)),
-    'POST /v1/voice/reply-voice/install': async call => jsonResponse(replyAnswer(await reply.install(), call), 202),
+    'POST /v1/voice/reply-voice/install': async call => {
+      pressed?.();
+      return jsonResponse(replyAnswer(await reply.install(), call), 202);
+    },
     // The person's Cancel: answers once the install has really stopped and what it saved is gone (a working voice is kept).
     'POST /v1/voice/reply-voice/cancel': async call => jsonResponse(replyAnswer(await reply.cancelInstall(), call)),
     'DELETE /v1/voice/reply-voice': async call => {

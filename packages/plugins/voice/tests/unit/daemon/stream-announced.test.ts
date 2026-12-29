@@ -28,4 +28,17 @@ describe('the ON marker record: one claim per session, renewed by every spoken t
     registry.releaseAnnounced('f', 's1');
     expect(registry.claimAnnounced('f', 's1', 2)).toBe(true);
   });
+
+  test('one stream that cannot be told keeps neither the others from hearing it nor voice from ending', () => {
+    const registry = new StreamRegistry();
+    const told: string[] = [];
+    registry.opened({
+      madeRoom: () => {
+        throw new Error('this one is broken');
+      },
+    });
+    registry.opened({ madeRoom: sentence => void told.push(sentence) });
+    registry.makeRoom('Voice stopped.');
+    expect(told).toEqual(['Voice stopped.']);
+  });
 });
