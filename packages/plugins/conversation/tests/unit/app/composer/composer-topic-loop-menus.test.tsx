@@ -360,6 +360,23 @@ describe('Enter sends unless the reader chose a row', () => {
       },
     );
 
+    test.each(['#fff', '~zz'])(
+      '%j matches no topic or loop, so no menu is there at all (not "Nothing matches yet"), and Enter sends',
+      async text => {
+        const sent: string[] = [];
+        const view = composerFor(`ferret-none-${text.length}-${text}-${String(phone)}`, sent, phone);
+        type(view, text);
+        // Let the catalog read answer: an answer with no row must leave nothing on the screen.
+        for (let tick = 0; tick < 6; tick += 1)
+          await runAsync(async () => new Promise<void>(done => setTimeout(done, 5)));
+        expect(view.root.findAllByProps({ className: 'fy-ac-pop' })).toHaveLength(0);
+        expect(JSON.stringify(view.toJSON())).not.toContain('Nothing matches yet');
+        expect(textarea(view).props['aria-expanded']).not.toBe(true);
+        await press(view, 'Enter');
+        expect(sent).toEqual([text]);
+      },
+    );
+
     test.each(['a#b', 'a~b'])('%j mid-word opens no menu and Enter sends it', async text => {
       const sent: string[] = [];
       const view = composerFor(`ferret-mid-${text}-${String(phone)}`, sent, phone);
