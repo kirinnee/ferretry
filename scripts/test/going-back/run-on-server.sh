@@ -1,8 +1,10 @@
 #!/bin/bash
 set -u
+# The release before this one: a change of what an item stores is walked back to it.
+BEFORE="${FY_GOING_BACK_TO:-335d93a51c8e8c478899687dc22b09b7db310889}"
 OLD="$HOME/runs/gb-old-$$"
-git fetch -q origin 0cea98bb65 2>&1 | tail -1
-git worktree add -q --detach "$OLD" 0cea98bb65 || {
+git fetch -q origin "$BEFORE" 2>&1 | tail -1
+git worktree add -q --detach "$OLD" "$BEFORE" || {
   echo "NO OLD CHECKOUT"
   exit 5
 }
