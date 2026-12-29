@@ -261,7 +261,7 @@ describe('Screencasts — a picture of another size than the page has', () => {
       await r.picture('narrow', n, n, NARROW);
       await r.fire();
     }
-    expect(r.tab.resizes - before).toBe(8);
+    expect(r.tab.resizes - before).toBe(9);
     expect(r.pictures()).toEqual(['own']);
     expect(r.stops()).toHaveLength(1);
     // The page's own size still shows, whenever it comes.
@@ -448,12 +448,12 @@ describe('Screencasts — a page that goes to another document', () => {
     }
     expect(r.stops()).toHaveLength(1);
     await r.withheldFrame();
-    expect(r.pending()).toEqual([]);
+    expect(r.pending()).toEqual([10_000]);
     // A page that goes on by itself is asked for no more often than that.
     r.casts.documentReplaced(r.page);
     r.casts.documentReplaced(r.page);
     await r.withheldFrame();
-    expect(r.pending()).toEqual([2_000, 2_000]);
+    expect(r.pending()).toEqual([10_000, 2_000, 2_000]);
     await r.fire();
     expect(r.pending()).toEqual([250]);
     for (let n = 0; n < 9; n += 1) {
@@ -540,10 +540,11 @@ describe('Screencasts', () => {
       waits.push(...r.pending());
       await r.fire();
     }
-    // Assert: eight asks in all, the withheld frame's own included, then nothing more by itself
-    expect(waits).toEqual([250, 500, 750, 1_000, 1_250, 1_500, 1_750, 2_000]);
-    expect(r.tab.resizes - before).toBe(8);
-    expect(r.pending()).toEqual([]);
+    // Assert: eight quick asks in all, the withheld frame's own included, then seldom
+    expect(waits.slice(0, 8)).toEqual([250, 500, 750, 1_000, 1_250, 1_500, 1_750, 2_000]);
+    expect(waits.slice(8)).toEqual([10_000, 10_000, 10_000, 10_000]);
+    expect(r.tab.resizes - before).toBe(12);
+    expect(r.pending()).toEqual([10_000]);
     expect(r.ended).toEqual([]);
     // The viewer still watches: a resize brings the picture back, and only their leaving lets the guard sleep
     expect(r.casts.watched('page-1')).toBe(true);
@@ -576,7 +577,11 @@ describe('Screencasts', () => {
     expect(r.pending()).toEqual([250]);
     for (let n = 0; n < 12; n += 1) await r.fire();
     expect(r.stops()).toHaveLength(2);
-    expect(r.pending()).toEqual([]);
+    // What kept it back is over: the picture is there again by itself.
+    expect(r.pending()).toEqual([10_000]);
+    r.tab.broken = false;
+    await r.fire();
+    expect(r.casts.has('page-1')).toBe(true);
   });
 
   it('says it when every frame it asked for was withheld, and a picture that comes starts the count again', async () => {

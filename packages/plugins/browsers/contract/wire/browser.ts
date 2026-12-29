@@ -493,7 +493,7 @@ export const BrowserStreamHelloSchema = z.object({ viewer: BrowserViewerIdSchema
 export type BrowserStreamHello = z.infer<typeof BrowserStreamHelloSchema>;
 
 /**
- * The other text frame: this page's live picture stopped and is not asked for again by itself. The last picture is old from here on, until
+ * The other text frame: this page's live picture stopped, and is asked for only seldom by itself. The last picture is old from here on, until
  * the next one arrives (that is the only thing that ends it) — a resize of the page asks for it again. The page and the fact, nothing else.
  *
  * With `document` it says why: the page holds ANOTHER DOCUMENT now, and this is its number. Whatever picture stands is of the one before, and
