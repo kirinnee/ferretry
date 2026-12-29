@@ -383,7 +383,9 @@ export function bunSpawn(
       stdout: child.stdout ?? emptyStream(),
       stderr: child.stderr ?? emptyStream(),
       write: chunk => {
-        child.stdin.write(chunk);
+        // A child that ends before it has read everything says so by its end (`exited`): the broken pipe of a write that still waits is no
+        // error of its own, and nobody could catch it.
+        Promise.resolve(child.stdin.write(chunk)).catch(() => undefined);
       },
       kill: signal => {
         const name = (signal ?? 'SIGTERM') as NodeJS.Signals;
