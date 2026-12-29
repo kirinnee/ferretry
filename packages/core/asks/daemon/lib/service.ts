@@ -555,6 +555,44 @@ export class AsksService {
     });
   }
 
+  /**
+   * One more line of the owner on a ferret's own item ({@link AgendaMoreSchema}): kept with the item and told to the ferret by the answer's own
+   * outbox, never by a message of the chat, which would arrive before an answer that still waits there. It moves nothing on the item.
+   */
+  async addWords(caller: string, ref: AskRef, words: string, meta: RequestMeta): Promise<void> {
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const by = actorOf(caller, meta.by, 'answer');
+    await this.#act(
+      by,
+      requestId,
+      'more',
+      ref,
+      { words },
+      {
+        authorize: row => {
+          requireOwner(by, 'A line on an answered item');
+          if (row.raised_by !== 'agent' || row.from_ferret === null)
+            throw new AskRefusedError('no ferret reads words on this item: they stay yours', 'invalid');
+        },
+        decide: row => {
+          const at = this.#deps.clock.now();
+          return {
+            statements: [insertMessage(row.id, by, words, at)],
+            changes: [mark(row.id)],
+            outbox: [
+              {
+                effectId: `more:${receiptKey(ref, requestId)}`,
+                kind: 'deliver',
+                // `at`: a stop that came after these words is not undone by them (the drainer compares it), as for a `tell`.
+                payload: JSON.stringify({ ferret: row.from_ferret, text: `^${idText(row.id)} ${words}`, at }),
+              },
+            ],
+          };
+        },
+      },
+    );
+  }
+
   /** An agenda's `later` reply: {@link AsksService.snooze} with the same `check` inside the ask's queue as {@link AsksService.answerAgenda}. */
   async snoozeAgenda(
     caller: string,
