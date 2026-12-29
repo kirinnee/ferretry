@@ -163,11 +163,21 @@ export function currentLaunchFast(config: SessionConfig, state: SessionState): b
 }
 
 /**
- * The reasoning effort a relaunch should ask for: the harness's report when it is newer than the
- * last decision, else the effort the session was launched on.
+ * The reasoning effort the session is on: the newest choice. A level that was picked stands until the harness reports another one
+ * AFTER Ferretry really gave it the picked one (`launchEffortAt`); with no such moment on record the pick stands, because the report
+ * may be the default of a harness that never got it. Where nothing was picked, the report since the last decision.
  */
 export function currentLaunchEffort(config: SessionConfig, state: SessionState): string | undefined {
-  if (state.observedReasoningEffort !== undefined && observedSinceDecision(config, state))
-    return state.observedReasoningEffort;
-  return config.launchReasoningEffort;
+  const { launchReasoningEffort: picked, launchEffortAt: given } = config;
+  const { observedReasoningEffort: reported, observedModelAt: at } = state;
+  if (picked === undefined) return observedSinceDecision(config, state) ? reported : undefined;
+  if (reported === undefined || given === undefined || at === undefined) return picked;
+  return Date.parse(at) > Date.parse(given) ? reported : picked;
 }
+
+/**
+ * The effort a relaunch asks for: the newest choice, and NOTHING where nobody picked one. A report alone is the model's own
+ * default as often as it is a choice, and a relaunch must not turn a default into a choice.
+ */
+export const relaunchEffort = (config: SessionConfig, state: SessionState): string | undefined =>
+  config.launchReasoningEffort === undefined ? undefined : currentLaunchEffort(config, state);

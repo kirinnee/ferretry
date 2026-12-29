@@ -8,6 +8,7 @@ import {
   movedModelSource,
   pickedModelSource,
   plannedModelSource,
+  relaunchEffort,
   relaunchModelSource,
 } from '../../../../../daemon/lib/session/launch/index.ts';
 import { launchConfig, launchState } from './support.ts';
@@ -71,17 +72,35 @@ describe('currentLaunchModel', () => {
 });
 
 describe('currentLaunchEffort', () => {
-  it('should prefer a reported effort newer than the decision, else the launch effort', () => {
-    // Arrange
-    const config = launchConfig({ launchReasoningEffort: 'medium' });
+  const GIVEN = '2027-01-15T08:00:00.000Z';
 
-    // Act / Assert
-    should(currentLaunchEffort(config, launchState({ observedReasoningEffort: 'max', observedModelAt: LATER }))).equal(
-      'max',
-    );
+  it('should take the newest choice: the level typed into the terminal after Ferretry gave the picked one', () => {
+    const config = launchConfig({ launchReasoningEffort: 'medium', launchEffortAt: GIVEN });
+
+    for (const read of [currentLaunchEffort, relaunchEffort]) {
+      should(read(config, launchState({ observedReasoningEffort: 'max', observedModelAt: LATER }))).equal('max');
+      should(read(config, launchState({ observedReasoningEffort: 'max', observedModelAt: EARLIER }))).equal('medium');
+      should(read(config, launchState({ observedReasoningEffort: 'max' }))).equal('medium');
+      should(read(config, launchState())).equal('medium');
+    }
+  });
+
+  it('should keep the pick of a ferret whose harness was never given it, whatever default that harness reports', () => {
+    const config = launchConfig({ launchReasoningEffort: 'high' });
+    const state = launchState({ observedReasoningEffort: 'medium', observedModelAt: LATER });
+
+    should(currentLaunchEffort(config, state)).equal('high');
+    should(relaunchEffort(config, state)).equal('high');
+  });
+
+  it('should ask for no level on a relaunch where nobody picked one, and carry the reported one on a move', () => {
+    const state = launchState({ observedReasoningEffort: 'medium', observedModelAt: LATER });
+
+    should(relaunchEffort(launchConfig(), state)).be.undefined();
+    should(currentLaunchEffort(launchConfig(), state)).equal('medium');
     should(
-      currentLaunchEffort(config, launchState({ observedReasoningEffort: 'max', observedModelAt: EARLIER })),
-    ).equal('medium');
+      currentLaunchEffort(launchConfig(), launchState({ observedReasoningEffort: 'max', observedModelAt: EARLIER })),
+    ).be.undefined();
     should(currentLaunchEffort(launchConfig(), launchState())).be.undefined();
   });
 });

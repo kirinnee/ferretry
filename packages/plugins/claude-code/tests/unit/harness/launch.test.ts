@@ -6,6 +6,7 @@ import {
   CLAUDE_STRICT_MCP_FLAG,
   homeText,
   launchCommand,
+  launchEffort,
   settingsDocument,
   settingsFlags,
   channelsOn,
@@ -318,6 +319,43 @@ describe('launchCommand', () => {
       '--model',
       'claude-opus-5-5',
     ]);
+  });
+});
+
+describe('launchEffort: the level on the command line, for Claude reads none from the home (measured)', () => {
+  const item = (settings: Record<string, unknown>, flags?: readonly string[]) =>
+    new Map([['mine', { settings, ...(flags === undefined ? {} : { flags }) }]]) as never;
+
+  it('is the level that was picked, before the one of the person’s own settings', () => {
+    should(launchEffort('High', new Map())).equal('high');
+    should(launchEffort('max', item({ effortLevel: 'low' }))).equal('max');
+    should(launchEffort('high', item({}, ['--effort', 'low']))).equal('high');
+  });
+
+  it('is the person’s own level where nothing was picked, and nothing where nobody said one', () => {
+    should(launchEffort(undefined, item({ effortLevel: 'xhigh' }))).equal('xhigh');
+    should(launchEffort(' ', item({ effortLevel: 'low' }))).equal('low');
+    should(launchEffort(undefined, item({ effortLevel: 3 }))).be.undefined();
+    should(launchEffort(undefined, new Map())).be.undefined();
+  });
+
+  it('leaves the --effort flag of a settings item alone where nothing was picked', () => {
+    for (const flags of [['--effort', 'max'], ['--effort=max']])
+      should(launchEffort(undefined, item({ effortLevel: 'low' }, flags))).be.undefined();
+  });
+
+  it('stands before the model, after every flag of the settings items', () => {
+    const argv = launchCommand({
+      binary: '/opt/bin/claude',
+      home: '/h',
+      permissionMode: 'auto',
+      conversation: { kind: 'new', id: 'c-1' },
+      flags: ['--effort', 'low'],
+      effort: 'max',
+      model: 'claude-opus-5-5',
+    });
+    should(argv.slice(-4)).eql(['--effort', 'max', '--model', 'claude-opus-5-5']);
+    should(argv.filter(word => word.startsWith('--effort'))).eql(['--effort=low', '--effort']);
   });
 });
 

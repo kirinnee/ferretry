@@ -167,7 +167,13 @@ export async function moveToLogin(
     // The session document names where the ferret now runs and how that was chosen. The effort and fast mode are the
     // previous login's launch record and are dropped with it: the target starts on the effort the plan carried, or its own.
     restamp: retained => {
-      const { model: _model, launchReasoningEffort: _effort, launchFast: _fast, ...rest } = retained;
+      const {
+        model: _model,
+        launchReasoningEffort: _effort,
+        launchEffortAt: _given,
+        launchFast: _fast,
+        ...rest
+      } = retained;
       return {
         ...rest,
         agent: target,

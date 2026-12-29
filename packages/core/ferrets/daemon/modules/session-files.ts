@@ -45,7 +45,7 @@ import { resolveWardenLineage } from '../lib/session/provenance/lineage.ts';
 import { SessionProvenanceStamper } from '../lib/session/provenance/stamper.ts';
 import type { SessionSpawnRequest } from '../lib/session/provenance/types.ts';
 import { SessionConfigSchema, SessionStateSchema } from '../lib/protocol/session.ts';
-import { currentLaunchFast } from '../lib/session/launch/index.ts';
+import { currentLaunchFast, relaunchEffort } from '../lib/session/launch/index.ts';
 import { launchFacts } from '../lib/ferrets/launch-facts.ts';
 import { clearedByClock } from '../lib/session/signal/wait-clearing.ts';
 import { markedHealth } from '../lib/ferrets/health-mark.ts';
@@ -230,6 +230,19 @@ export class SessionFiles {
         const config = SessionConfigSchema.safeParse(await this.deps.storage.readConfig(id).catch(() => undefined));
         const state = SessionStateSchema.safeParse(await this.deps.storage.readState(id).catch(() => undefined));
         return config.success && state.success ? currentLaunchFast(config.data, state.data) : undefined;
+      },
+      launchEffort: async ferret => {
+        const id = parseSessionId(ferret);
+        const config = SessionConfigSchema.safeParse(await this.deps.storage.readConfig(id).catch(() => undefined));
+        const state = SessionStateSchema.safeParse(await this.deps.storage.readState(id).catch(() => undefined));
+        return config.success && state.success ? relaunchEffort(config.data, state.data) : undefined;
+      },
+      effortGiven: async (ferret, effort, at) => {
+        await this.deps.storage.updateConfig(parseSessionId(ferret), current => ({
+          ...(current as Readonly<Record<string, unknown>>),
+          launchReasoningEffort: effort,
+          launchEffortAt: at,
+        }));
       },
       // Records (or drops) the ferret's own choice: the one field changes, every other keeps its value, and the storage
       // writes the document atomically. A missing or damaged config is refused by the storage, never rebuilt from nothing.
