@@ -29,6 +29,7 @@ export * from './newer-file.ts';
 export * from './terminal-line.ts';
 export * from './unreachable.ts';
 export * from './visible-controls.ts';
+export * from './ferret-ask.ts';
 export * from './plugin-switch.ts';
 export * from './policy.ts';
 export * from './program-folders.ts';

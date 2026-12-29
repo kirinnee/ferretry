@@ -8,6 +8,7 @@ import { ConfigFilesSurface } from './config-files/panel.tsx';
 import { DoctorSettings } from './doctor/doctor-settings.tsx';
 import { HostChecks } from './doctor/host-checks.tsx';
 import { NameSettings } from './name-settings.tsx';
+import { FerretAskSource } from './config-files/ferret-ask-request.tsx';
 import { PluginsSettings } from './plugins/plugins-settings.tsx';
 import { SimpleSettings } from './simple-settings.tsx';
 
@@ -19,7 +20,8 @@ import { SimpleSettings } from './simple-settings.tsx';
  * builds per daemon.
  *
  * It also gives the one Requests modal (Asks owns it) a card for every held configuration change, with Allow and Refuse:
- * a background view, once per paired machine, that registers the `config-held` request kind through the shell's seam.
+ * a background view, once per paired machine, that registers the `config-held` request kind through the shell's seam,
+ * and beside it the `ferret-ask` kind: a plugin or a setting a ferret asks for.
  */
 export default provideToShell(
   implementApp(manifest, {
@@ -35,5 +37,5 @@ export default provideToShell(
     }),
   }),
   // "Configuration files" in the command bar, as today's settings search offered it.
-  { commands: configFilesCommands, background: { 'held-changes': HeldChangeSource } },
+  { commands: configFilesCommands, background: { 'held-changes': HeldChangeSource, 'ferret-asks': FerretAskSource } },
 );

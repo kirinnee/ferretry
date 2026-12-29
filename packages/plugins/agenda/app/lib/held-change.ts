@@ -10,12 +10,18 @@
 const HELD_RAISER = 'kernel';
 /** Every held-change raise key starts with this (kernel/host/config/held-requests.ts `HELD_KEY_PREFIX`). */
 const HELD_KEY_PREFIX = 'config-held:';
+/** A plugin or a setting a ferret asks for (the kernel's `FERRET_ASK_KEY_PREFIX`): decided on its request alone, for the same reason. */
+const FERRET_ASK_PREFIX = 'ferret-ask:';
 
 /** One pure answer for the page, the rows and the deck. */
 export const isHeldChange = (ask: {
   readonly raiser?: string | undefined;
   readonly raiseKey?: string | undefined;
-}): boolean => ask.raiser === HELD_RAISER && (ask.raiseKey === undefined || ask.raiseKey.startsWith(HELD_KEY_PREFIX));
+}): boolean =>
+  ask.raiser === HELD_RAISER &&
+  (ask.raiseKey === undefined ||
+    ask.raiseKey.startsWith(HELD_KEY_PREFIX) ||
+    ask.raiseKey.startsWith(FERRET_ASK_PREFIX));
 
 /** What the one button says. */
 export const OPEN_HELD_LABEL = 'Decide';
