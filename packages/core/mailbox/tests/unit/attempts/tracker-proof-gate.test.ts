@@ -580,6 +580,31 @@ for (const fate of ['accepted', 'unaccounted'] as const)
     expect(w.retyped).toEqual([]);
   });
 
+test('a message the runner held and let go unsent is proven not sent at the next look, and never typed again', async () => {
+  const w = world();
+  const held = { fate: 'queued', queueProof: 'pane' } as const;
+  w.rows.set('a', row('a', held));
+  w.rows.set('b', row('b', held));
+  // Only accepted: whatever a runner says, nothing shows it was ever in its queue.
+  w.rows.set('c', row('c'));
+  w.reading({ readable: true, inputs: [] });
+  const asked: string[] = [];
+  Object.assign(w.ports.terminal, {
+    neverSent: async (_id: string, sendId: string) => {
+      asked.push(sendId);
+      if (sendId === 'b') throw new Error('invented: the runner is off');
+      return true;
+    },
+  });
+  await w.tracker.check(id);
+  expect(asked).toEqual(['a', 'b']);
+  expect(w.rows.get('a')).toMatchObject({ fate: 'timed_out', unaccountedReason: 'not_delivered' });
+  expect(w.rows.get('b')?.fate).toBe('queued');
+  expect(w.rows.get('c')?.fate).toBe('accepted');
+  // All three are past their time and stand nowhere. The other two take the ordinary road.
+  expect(w.retyped).toEqual(['b', 'c']);
+});
+
 test('a revive whose final pane read fails remains uncertain and is never relaunched or retyped', async () => {
   const w = world();
   w.rows.set('a', row('a', { path: 'revive' }));

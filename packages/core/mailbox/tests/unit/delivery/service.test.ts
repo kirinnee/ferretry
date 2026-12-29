@@ -237,6 +237,10 @@ class FakeTerminal implements SendTerminal {
     return this.held.get(text);
   }
 
+  async neverSent(): Promise<boolean> {
+    return false;
+  }
+
   async clearComposer(): Promise<ComposerClearOutcome> {
     this.calls.push('clearComposer');
     return this.clearOutcome;
@@ -1254,6 +1258,23 @@ describe('re-attempting a send under its original id', () => {
       should(ledger.only()).match({ fate: 'accepted', attempt: before.attempt, busyTyped: true });
       // Nothing was attempted, so nothing is journalled as a retry.
       should(retries(repository)).be.empty();
+    });
+
+    it('never queues it again behind a running turn either: the way it went is enough, also without the mark', async () => {
+      for (const path of ['native-inline', 'native-file'] as const) {
+        const { service, terminal } = await settled('accepted', { path }, [
+          pane({ promptReady: false, activeWork: true }),
+        ]);
+        terminal.notReady = busy;
+
+        const withheld = await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+
+        should(withheld).be.instanceof(SendRetypeWithheld);
+        should((withheld as SendRetypeWithheld).reason).equal('busy');
+        // The queue was called once, for the first send; nothing more has gone since.
+        should(terminal.typed).be.empty();
+        should(terminal.calls.filter(call => call === 'queue')).have.length(1);
+      }
     });
 
     it('does not journal a retry the pane refused before its first key, and puts the record back', async () => {

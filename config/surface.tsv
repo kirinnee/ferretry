@@ -85,6 +85,8 @@ flag	account site recipe set --file
 flag	account site recipe show --json
 flag	account site rm --yes
 flag	account site rm -y
+flag	account ways forget --json
+flag	account ways ls --json
 flag	agenda --after
 flag	agenda --ferret
 flag	agenda --json
@@ -578,6 +580,8 @@ flag	daemon setup -y
 flag	daemon simple --no-restart
 flag	daemon status --json
 flag	daemon which --json
+flag	ddd --json
+flag	ddd set --cross
 flag	device grant --configure
 flag	device grant --no-configure
 flag	device grant --no-use
@@ -1117,8 +1121,10 @@ flag	plugin new --client
 flag	plugin new --daemon
 flag	plugin new --json
 flag	plugin off --no-restart
+flag	plugin off --why
 flag	plugin off --with-dependents
 flag	plugin on --no-restart
+flag	plugin on --why
 flag	plugin on --with-needs
 flag	plugin rm --json
 flag	pr logs --job
@@ -1986,6 +1992,7 @@ route	browser_wait_for
 route	change_password
 route	channel_claim
 route	channel_poll
+route	config_ask
 route	config_read
 route	config_validate
 route	config_write
@@ -1997,6 +2004,7 @@ route	DELETE /v1/accounts/:id/factors/seed/:stage
 route	DELETE /v1/accounts/:id/ssh-servers/:server
 route	DELETE /v1/accounts/:id/switch/codes
 route	DELETE /v1/accounts/imports/:id
+route	DELETE /v1/accounts/sign-in-ways
 route	DELETE /v1/accounts/sign-ins/:signIn
 route	DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity
 route	DELETE /v1/antigravity/sign-in
@@ -2006,6 +2014,7 @@ route	DELETE /v1/copy-rules/:ruleId
 route	DELETE /v1/copy-rules/stages/:stage
 route	DELETE /v1/ferrets/:ferretId/attachments/:attachmentId/unlock
 route	DELETE /v1/ferrets/:ferretId/attachments/uploads/:uploadId
+route	DELETE /v1/ferrets/:ferretId/first-message
 route	DELETE /v1/ferrets/:ferretId/job-attachments/:attachmentId
 route	DELETE /v1/ferrets/:ferretId/queue/:messageId
 route	DELETE /v1/ferrets/:ferretId/terminals/:terminalId
@@ -2084,6 +2093,7 @@ route	GET /v1/accounts/imports
 route	GET /v1/accounts/look-alike
 route	GET /v1/accounts/seed-stages/:stage
 route	GET /v1/accounts/sign-in-trees
+route	GET /v1/accounts/sign-in-ways
 route	GET /v1/accounts/switches
 route	GET /v1/agenda/asks
 route	GET /v1/agenda/asks/:ask
@@ -2134,6 +2144,7 @@ route	GET /v1/chatgpt-signin/logins/:login
 route	GET /v1/chatgpt-signin/sign-in/:flowId
 route	GET /v1/claude-code/update
 route	GET /v1/codex/update
+route	GET /v1/config/asks
 route	GET /v1/config/file
 route	GET /v1/config/status
 route	GET /v1/connector
@@ -2145,6 +2156,8 @@ route	GET /v1/copy-saves
 route	GET /v1/copy-saves/:saveId
 route	GET /v1/daemon/update
 route	GET /v1/daemon/update/copies
+route	GET /v1/ddd/contexts
+route	GET /v1/ddd/marks/:id
 route	GET /v1/device-codes
 route	GET /v1/devices
 route	GET /v1/devices/:worker/:phone/stream
@@ -2496,6 +2509,7 @@ route	PATCH /v1/security
 route	PATCH /v1/usage/budget
 route	PATCH /v1/usage/pricing
 route	PATCH /v1/warden/config
+route	plugin_ask
 route	plugin_tool_call
 route	plugin_tools_list
 route	POST /hooks/github
@@ -2577,6 +2591,7 @@ route	POST /v1/chatgpt-signin/sign-in
 route	POST /v1/chatgpt-signin/sign-in/:flowId
 route	POST /v1/claude-code/update
 route	POST /v1/codex/update
+route	POST /v1/config/asks/answer
 route	POST /v1/config/confirm
 route	POST /v1/config/confirm-set
 route	POST /v1/config/discard
@@ -2930,6 +2945,7 @@ route	PUT /v1/board/tasks/:taskId/spec
 route	PUT /v1/config/file
 route	PUT /v1/connector
 route	PUT /v1/copy-rules/settings
+route	PUT /v1/ddd/marks/:id
 route	PUT /v1/ferrets/:ferretId/agenda/:id
 route	PUT /v1/ferrets/:ferretId/fs/file
 route	PUT /v1/git-accounts/:id/backup/:owner
@@ -3001,6 +3017,8 @@ verb	account site recipe decline
 verb	account site recipe set
 verb	account site recipe show
 verb	account site rm
+verb	account ways forget
+verb	account ways ls
 verb	agenda
 verb	agenda add
 verb	agenda all
@@ -3143,6 +3161,9 @@ verb	daemon tunnel
 verb	daemon uninstall
 verb	daemon update
 verb	daemon which
+verb	ddd
+verb	ddd remove
+verb	ddd set
 verb	device grant
 verb	device ls
 verb	device revoke

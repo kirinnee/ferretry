@@ -9,7 +9,7 @@
  *   the daemon told this app (an approval, an account list), never the ask's text. A fact that cannot be read now (the
  *   machine wants the owner's unlock) leaves its part out: the line still names the ferret, and the card inside says why.
  * - WITH AGENDA OFF there is no such list: phone approvals and device codes are read from Accounts' own routes (`without-agenda.tsx`).
- * - A PHONE APPROVAL and A DEVICE CODE are rank 0 (they run out within minutes, like a typed code); a recipe or a key can wait (rank 1).
+ * - A PHONE APPROVAL and A DEVICE CODE say when they run out (within minutes); a recipe or a key can wait.
  *
  * The client is the shell's BACKGROUND client for this machine: it never raises a passkey prompt by itself. Task plans and
  * rule suggestions stay on the ask page; so does everything the Agenda answers alone.
@@ -46,7 +46,6 @@ import {
   type RequestFacts,
   type RequestRow,
   requestCardOf,
-  requestRank,
 } from '../../lib/sign-in-request.ts';
 import type { AccountsClient } from '../../shell.tsx';
 import { listDeviceCodes, listPhoneApprovals, readAccounts, readSeedStage } from '../accounts/accounts-api.ts';
@@ -74,7 +73,7 @@ interface Listed {
 /** What the facts reads found, each only when it could be read. */
 interface Found {
   readonly names: ReadonlyMap<string, string>;
-  readonly approvals: readonly { readonly id: string; readonly facts: RequestFacts }[];
+  readonly approvals: readonly { readonly id: string; readonly facts: RequestFacts; readonly expiresAt: string }[];
   /** The device codes the daemon holds (none for a device that may not read them); absent when the read failed. */
   readonly codes: readonly DeviceCode[] | undefined;
   readonly accounts: AccountList | undefined;
@@ -170,7 +169,7 @@ export function signInRequestKind(client: KindClient, addKey?: AccountsPasskeys[
         client.call(FERRETS_ROUTE, { quiet: true }).then(ferretNames, () => new Map<string, string>()),
         wants('phone-approval')
           ? listPhoneApprovals(client, { quiet: true }).then(
-              list => list.approvals.map(each => ({ id: each.id, facts: phoneFacts(each) })),
+              list => list.approvals.map(each => ({ id: each.id, facts: phoneFacts(each), expiresAt: each.expiresAt })),
               () => [],
             )
           : [],
@@ -199,6 +198,11 @@ export function signInRequestKind(client: KindClient, addKey?: AccountsPasskeys[
               ? await readSeedStage(client, undefined, each.ref.stage, { quiet: true }).catch(() => undefined)
               : undefined;
           const facts = factsOf(each, found, stage);
+          const { ref } = each;
+          const runsOutAt =
+            ref.kind === 'phone-approval'
+              ? approvals.find(approval => approval.id === ref.id)?.expiresAt
+              : codeOf(ref)?.expiresAt;
           return {
             key: each.row.ask,
             ask: each.row.ask,
@@ -206,7 +210,7 @@ export function signInRequestKind(client: KindClient, addKey?: AccountsPasskeys[
             ...(ferretOf(each.row) === undefined ? {} : { from: ferretOf(each.row) as string }),
             pending: true,
             ...(each.row.type === 'notice' ? { raisedAsNotice: true as const } : {}),
-            rank: requestRank(each.ref.kind),
+            ...(runsOutAt === undefined ? {} : { runsOutAt }),
             raisedAt: each.row.at,
             title: each.ref.kind === 'device-code' ? deviceCodeTitle(codeOf(each.ref)) : REQUEST_TITLE[each.ref.kind],
             // A refused approval says so in its own words; the window then goes by itself.

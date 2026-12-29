@@ -60,6 +60,8 @@ class World {
   readonly deliveries: Array<{ delivery: QueueDelivery; during: readonly QueuedMessage[] }> = [];
   readonly scheduled: number[] = [];
   readonly fates = new Map<string, SendFate>();
+  /** The sends the ledger holds as never typed. */
+  readonly untyped = new Set<string>();
   target: SendTarget = { id: ID, status: 'running', mode: 'auto', turn: 4, harness: 'claude' };
   pane: SendPaneObservation | 'unreadable' = pane();
   launching = false;
@@ -126,6 +128,7 @@ class World {
             this.onFate();
             return this.fates.get(messageId);
           },
+          neverTyped: async (_id, id) => this.untyped.has(id),
           clearOwnDraft: async () => {
             this.clears += 1;
             return this.ownDraft();
@@ -317,6 +320,116 @@ describe('handing over a queue', () => {
 
     should(world.handed).eql(['a', 'b']);
     should(world.state('a')?.state).equal('delivered');
+  });
+
+  it('should let the message after a stop past one that was never proved, and still settle that one when its proof comes', async () => {
+    const world = new World(message('notice', 'daemon'));
+    world.answers.push({ kind: 'unproven' });
+    await world.deliverer.enqueued(ID);
+    world.fates.set('notice', 'accepted');
+    world.log.push({
+      v: 1,
+      kind: 'enqueued',
+      at: new Date(T0).toISOString() as Instant,
+      message: message('owner', 'human', 1),
+    });
+    await world.deliverer.enqueued(ID);
+    should(world.handed).eql(['notice']);
+
+    world.target = { ...world.target, status: 'stopped' };
+    await world.deliverer.changed(ID);
+    should(world.handed).eql(['notice', 'owner']);
+    should(world.state('notice')?.state).equal('unconfirmed');
+
+    // Started again, and still no proof: it holds the next one no more than it held that one.
+    world.target = { ...world.target, status: 'running' };
+    world.log.push({
+      v: 1,
+      kind: 'enqueued',
+      at: new Date(T0).toISOString() as Instant,
+      message: message('third', 'human', 2),
+    });
+    await world.deliverer.enqueued(ID);
+    should(world.handed).eql(['notice', 'owner', 'third']);
+
+    world.fates.set('notice', 'delivered');
+    await world.deliverer.changed(ID);
+    should(world.handed).eql(['notice', 'owner', 'third']);
+    should(world.state('notice')?.state).equal('read');
+  });
+
+  it('should never call a message nothing was typed for unconfirmed after a stop: it failed, and says to send it again', async () => {
+    const alone = new World(message('a', 'human'), message('next', 'human', 1));
+    const turn = new World(
+      message('a', 'agent', 0, { label: 'action' }),
+      message('b', 'agent', 1, { label: 'action' }),
+    );
+    turn.nowMs = T0 + 600_000;
+    for (const world of [alone, turn]) {
+      world.answers.push({ kind: 'unproven' });
+      await world.deliverer.enqueued(ID);
+      world.fates.set('a', 'accepted');
+      world.untyped.add('a');
+      world.target = { ...world.target, status: 'stopped' };
+      await world.deliverer.changed(ID);
+      should(world.state('a')?.state).equal('typing');
+
+      // The tracker's own look ends it, as it always did.
+      world.fates.set('a', 'timed_out');
+      await world.deliverer.changed(ID);
+      should(world.state('a')?.state).equal('failed');
+    }
+    should(alone.state('a')?.failure).equal('it never reached the agent; send it again');
+    should(alone.handed).eql(['a', 'next']);
+    should(turn.state('b')?.state).equal('failed');
+  });
+
+  it('should say to send it again when a message marked unconfirmed at a stop is proven absent later', async () => {
+    const world = new World(message('a', 'human'));
+    world.answers.push({ kind: 'unproven' });
+    await world.deliverer.enqueued(ID);
+    world.fates.set('a', 'accepted');
+    world.target = { ...world.target, status: 'stopped' };
+    await world.deliverer.changed(ID);
+    should(world.state('a')?.state).equal('unconfirmed');
+
+    world.target = { ...world.target, status: 'running' };
+    world.fates.set('a', 'timed_out');
+    await world.deliverer.changed(ID);
+    should(world.state('a')).containEql({ state: 'failed', failure: 'it never reached the agent; send it again' });
+  });
+
+  it('should hold the next message behind an unproved one after a stop nobody could confirm, or a look that failed', async () => {
+    for (const unsure of ['kill_failed', 'unreadable'] as const) {
+      const world = new World(message('a', 'human'), message('b', 'human', 1));
+      world.answers.push({ kind: 'unproven' });
+      await world.deliverer.enqueued(ID);
+      world.fates.set('a', 'accepted');
+
+      if (unsure === 'unreadable') world.pane = 'unreadable';
+      else world.target = { ...world.target, status: unsure };
+      await world.deliverer.changed(ID);
+
+      should(world.handed).eql(['a']);
+      should(world.state('a')?.state).equal('typing');
+    }
+  });
+
+  it('should mark every message of one combined turn when the ferret stops before its proof', async () => {
+    const world = new World(
+      message('a', 'agent', 0, { label: 'action' }),
+      message('b', 'agent', 1, { label: 'action' }),
+    );
+    world.nowMs = T0 + 600_000;
+    world.answers.push({ kind: 'unproven' });
+    await world.deliverer.enqueued(ID);
+    should(world.deliveries[0]?.delivery.members).have.length(2);
+    world.fates.set('a', 'accepted');
+
+    world.target = { ...world.target, status: 'stopped' };
+    await world.deliverer.changed(ID);
+
+    should([world.state('a')?.state, world.state('b')?.state]).eql(['unconfirmed', 'unconfirmed']);
   });
 
   it('should put a refused message back with the reason, and never fail it', async () => {
@@ -747,6 +860,7 @@ describe('handing over a queue', () => {
       transport: {
         handOver: async () => ({ kind: 'landed' }),
         fate: async () => undefined,
+        neverTyped: async () => false,
         clearOwnDraft: async () => ({ kind: 'foreign' }),
         recheck: async () => undefined,
       },
@@ -794,6 +908,7 @@ describe('settling a hand-over from the send ledger', () => {
     should(movesFrom(typing, 'delivered')).eql([{ state: 'delivered' }, { state: 'read' }]);
     should(movesFrom(delivered, 'delivered')).eql([{ state: 'read' }]);
     should(movesFrom(delivered, 'unaccounted')).eql([]);
+    should(movesFrom(delivered, 'timed_out')).eql([{ state: 'failed', failure: 'it never reached the agent' }]);
     should(movesFrom(message('a', 'human'), 'delivered')).eql([]);
   });
 

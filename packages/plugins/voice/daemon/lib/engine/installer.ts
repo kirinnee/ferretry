@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { VoiceEngineError } from '../../../contract/index.ts';
 import { ENGINE_FILES, type EngineFile } from './catalog.ts';
 import type { EngineFilesPort, HttpPort } from './ports.ts';
@@ -9,7 +8,7 @@ const MAX_REDIRECTS = 5;
 export const CANCELLED_SENTENCE = 'You cancelled the install. Nothing half-downloaded was kept.';
 
 /** The refusal an Install ends on when it was cancelled: its own code, so it is never read as a fault. */
-const cancelledError = (): VoiceEngineError => new VoiceEngineError('cancelled', CANCELLED_SENTENCE);
+export const cancelledError = (): VoiceEngineError => new VoiceEngineError('cancelled', CANCELLED_SENTENCE);
 
 /** Ends the step it is called from when the Install was cancelled (a step boundary is where a cancel is seen). */
 export function throwIfCancelled(signal: AbortSignal | undefined): void {
@@ -133,7 +132,7 @@ async function open(
  * it overruns, and `onBytes` is told each chunk's size. Their size and SHA-256 are checked where they are written (the bulk
  * lane), so a file that is not the pin is never kept.
  */
-async function chunksOf(
+export async function chunksOf(
   http: HttpPort,
   file: EngineFile,
   onBytes: (received: number) => void,
@@ -162,49 +161,6 @@ async function chunksOf(
       throw new VoiceEngineError('download_failed', `${file.label} stopped downloading part way.`, { cause: error });
     }
   })();
-}
-
-/**
- * Downloads ONE pinned file into memory, hashing as it arrives (only for a file that is not a model: Google's wheel, which is
- * unzipped in memory). The buffer is allocated at the pinned size, so a
- * server that sends more is refused as soon as it overruns and the file never needs a second copy. Only bytes whose
- * size AND SHA-256 equal the pin are returned.
- */
-export async function download(
-  http: HttpPort,
-  file: EngineFile,
-  onBytes: (received: number) => void,
-  signal?: AbortSignal,
-): Promise<Uint8Array> {
-  const response = await open(http, file, signal);
-  const bytes = new Uint8Array(file.bytes);
-  const hash = createHash('sha256');
-  let received = 0;
-  try {
-    for await (const chunk of until(response.body, signal)) {
-      throwIfCancelled(signal);
-      if (received + chunk.byteLength > file.bytes)
-        throw new VoiceEngineError(
-          'hash_mismatch',
-          `${file.label} is not the file this version expects, so it was thrown away.`,
-        );
-      bytes.set(chunk, received);
-      hash.update(chunk);
-      received += chunk.byteLength;
-      onBytes(chunk.byteLength);
-    }
-    throwIfCancelled(signal);
-  } catch (error) {
-    if (error instanceof VoiceEngineError) throw error;
-    throwIfCancelled(signal);
-    throw new VoiceEngineError('download_failed', `${file.label} stopped downloading part way.`, { cause: error });
-  }
-  if (received !== file.bytes || hash.digest('hex') !== file.sha256)
-    throw new VoiceEngineError(
-      'hash_mismatch',
-      `${file.label} is not the file this version expects, so it was thrown away.`,
-    );
-  return bytes;
 }
 
 /** Room left on the disk after the files are saved, so Install never fills it. */
@@ -258,6 +214,7 @@ export async function installFiles(
   await ensureRoom(files, missing);
   for (const file of missing) {
     throwIfCancelled(signal);
+    await files.mayFetch?.();
     await files.put(file, await chunksOf(http, file, onBytes, signal));
   }
 }

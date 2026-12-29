@@ -107,7 +107,6 @@ const cardOf = (patch: Partial<RequestCard> = {}): RequestCard => ({
   ask: 'A12',
   pending: true,
   anywhere: true,
-  rank: 1,
   raisedAt: '2026-12-28T10:00:00.000Z',
   version: '1',
   title: 'Tal wants to push the garden',

@@ -60,7 +60,6 @@ const cardOf = (each: AskRow, over: Partial<RequestCard> = {}): RequestCard => (
   ask: each.id,
   pending: true,
   anywhere: true,
-  rank: 1,
   raisedAt: each.at,
   version: '1',
   title: each.title,

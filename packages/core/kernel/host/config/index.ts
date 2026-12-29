@@ -31,3 +31,4 @@ export { configWriteJudge } from './own-save.ts';
 export { CONFIG_FILE_READ, configFrameShown } from './bus-frame.ts';
 export type { HeldRequestAsks, HeldRequestInput, HeldRequests } from './held-requests.ts';
 export { HELD_KEY_PREFIX, heldRequestOf, heldRequests } from './held-requests.ts';
+export { ferretAskRequestOf } from './ferret-asks.ts';

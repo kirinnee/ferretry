@@ -1,5 +1,6 @@
 import type { CDPSession, Page } from 'playwright-core';
 import type { BrowserInputFacts, BrowserInputValue } from '../../target/lib/contracts.ts';
+import { boxText } from './box-text.ts';
 import { documentsIn, PageFrames } from './frames.ts';
 import { SECRET_FIELDS, hiddenKind } from './hints.ts';
 import {
@@ -63,6 +64,8 @@ export class CaptureFields {
   private figures = false;
   /** The documents that hold a native field with a value, and those fields. */
   private readonly holders = new Map<string, Set<string>>();
+  /** What stands in the hidden fields of this page, as the last look found it and the one before: a page is read between two looks. */
+  private standing: readonly [ReadonlySet<string>, ReadonlySet<string>] = [new Set(), new Set()];
   private readonly searchable = new WeakSet<CDPSession>();
   private pending = Promise.resolve();
   private readonly frames: PageFrames;
@@ -142,6 +145,11 @@ export class CaptureFields {
     if (!this.figures) return undefined;
     if (isCardNumberBegun(value)) return 'card';
     return isCodeIn(value, [attributes.get('name'), attributes.get('id')], label) ? 'code' : undefined;
+  }
+
+  /** Whether this stands in a hidden field of the page, whatever its length. */
+  standsInField(text: string): boolean {
+    return this.standing.some(values => values.has(text));
   }
 
   protectedInput(): boolean {
@@ -229,6 +237,7 @@ export class CaptureFields {
     const read = new Set<string>();
     const unread: FrameElement[] = [];
     const childTexts: string[] = [];
+    const standing = new Set<string>();
     /** The documents that are there. */
     const present = new Set<string>();
     let filled = false;
@@ -355,6 +364,7 @@ export class CaptureFields {
             this.contextValues.secrets.observe(key, value);
             if (value) this.protection.mark();
           }
+          if ((native || card !== undefined) && boxText(value) !== '') standing.add(boxText(value));
           if (value !== '') filled = true;
           // Nothing to hide yet, and whoever fills the form has to see it.
           else if (!isSecret) continue;
@@ -372,6 +382,7 @@ export class CaptureFields {
       }
     }
     await this.allRead(read, unread);
+    this.standing = [standing, this.standing[0]];
     for (const [holder, fields] of this.holders) {
       if (present.has(holder) || (holder.endsWith(':') && read.has(holder.slice(0, -1)))) continue;
       for (const field of fields) {

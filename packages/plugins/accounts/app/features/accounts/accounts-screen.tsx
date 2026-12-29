@@ -1,4 +1,5 @@
 import { AccountExportSheet } from './account-export.tsx';
+import { SignInWaysPanel } from './sign-in-ways-panel.tsx';
 /**
  * SETTINGS › ACCOUNTS: the sign-ins and 2FA keys a machine holds, grouped by the site they sign in at.
  *
@@ -295,6 +296,7 @@ function ListView({
       <AddAccountForm accounts={list.accounts} busy={busy} ops={ops} onOpen={onOpen} />
       <DockerSignInPanel client={client} />
       <ImportPanel client={client} onSaved={onRefresh} />
+      <SignInWaysPanel client={client} />
     </div>
   );
 }

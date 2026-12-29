@@ -1,10 +1,12 @@
 import { DEFAULT_VOICE_CONFIG, VOICE_CONFIG } from '../../contract/index.ts';
 import { StateEngineFiles } from '../adapters/state-engine-files.ts';
+import { StateReplyPace } from '../adapters/state-reply-pace.ts';
 import { StateReplySpend } from '../adapters/state-reply-spend.ts';
 import type { ReplyThread } from '../lib/engine/ports.ts';
 import { REPLY_DIR, replyNativeThreads } from '../lib/reply/catalog.ts';
 import { ElevenLabsReplyVoice } from '../lib/reply/elevenlabs.ts';
 import { ReplyVoiceEngine } from '../lib/reply/engine.ts';
+import { ReplyPace } from '../lib/reply/pace.ts';
 import { routeReplyVoice } from '../lib/reply/router.ts';
 import { replyVoiceRoutes } from '../routes/reply-voice.ts';
 import { type VoiceFeature, built } from './types.ts';
@@ -33,8 +35,13 @@ export default {
       machine: () => kernel.identity.daemonName,
       // Read at each line: a change in Settings is heard from the next sentence, and the file's absence or the key's is 1.0.
       speed: () => (kernel.config.file(VOICE_CONFIG) ?? DEFAULT_VOICE_CONFIG).replyVoice.speed ?? 1,
+      room: async (model, test) => await built(f.late.room, 'room keeper').take(model, false, test),
       native: { ...native, threads: () => replyNativeThreads(kernel.hostFacts.cpus, process.arch) },
       start: () => host.channel('reply', 'reply voice') as ReplyThread,
+      // Too slow to speak is measured and remembered, so the next call is read by the device's own voice from its first word.
+      pace: new ReplyPace(new StateReplyPace(kernel.state), () => kernel.clock.nowMs(), {
+        info: (message, fields) => replyLog.info(message, fields),
+      }),
       log: {
         info: (message, fields) => replyLog.info(message, fields),
         warn: (message, fields) => replyLog.warn(message, fields),
@@ -60,6 +67,6 @@ export default {
       kokoro: reply,
       elevenlabs,
     });
-    return { routes: replyVoiceRoutes(reply, elevenlabs) };
+    return { routes: replyVoiceRoutes(reply, elevenlabs, () => built(f.late.room, 'room keeper').pressed()) };
   },
 } satisfies VoiceFeature;

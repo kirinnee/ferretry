@@ -227,6 +227,22 @@
     },
     {
       "table": "route",
+      "key": "DELETE /v1/accounts/sign-in-ways",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "DELETE /v1/accounts/sign-ins/:signIn",
       "minimum": "operator",
       "caller": "person",
@@ -356,6 +372,22 @@
       "caller": "any",
       "noStore": true,
       "guard": "secrets"
+    },
+    {
+      "table": "route",
+      "key": "DELETE /v1/ferrets/:ferretId/first-message",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
     },
     {
       "table": "route",
@@ -1393,6 +1425,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/accounts/sign-in-ways",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/accounts/switches",
       "minimum": "operator",
       "caller": "person",
@@ -2085,6 +2133,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/config/asks",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "secrets",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/config/file",
       "minimum": "operator",
       "caller": "any",
@@ -2258,6 +2322,22 @@
         "capability": "fleet",
         "axis": "use"
       }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/ddd/contexts",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/ddd/marks/:id",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
     },
     {
       "table": "route",
@@ -8186,6 +8266,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/config/asks/answer",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/config/confirm",
       "minimum": "operator",
       "caller": "person",
@@ -13550,6 +13646,14 @@
     },
     {
       "table": "route",
+      "key": "PUT /v1/ddd/marks/:id",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "PUT /v1/ferrets/:ferretId/agenda/:id",
       "minimum": "operator",
       "caller": "any",
@@ -14590,6 +14694,14 @@
     },
     {
       "table": "tool",
+      "key": "config_ask",
+      "minimum": "authenticated",
+      "caller": "any",
+      "privilegedOnly": true,
+      "guard": "none"
+    },
+    {
+      "table": "tool",
       "key": "config_read",
       "minimum": "authenticated",
       "caller": "any",
@@ -14759,6 +14871,14 @@
       "key": "lessons_suggest",
       "minimum": "authenticated",
       "caller": "any",
+      "guard": "none"
+    },
+    {
+      "table": "tool",
+      "key": "plugin_ask",
+      "minimum": "authenticated",
+      "caller": "any",
+      "privilegedOnly": true,
       "guard": "none"
     },
     {

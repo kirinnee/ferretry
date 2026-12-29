@@ -354,3 +354,32 @@ class SecretRedactorSource {
     return await KeyedMatcher.build(new Map(Object.entries(this.values)));
   }
 }
+
+describe('a build ends on a fixed text of its own', () => {
+  const FIXED = 'a fixed "text"\nwith a second line and é';
+  const probes = [
+    'see twenty-chars-value-x1 here',
+    'abc twenty-chars-va',
+    `before ${FIXED} after`,
+    FIXED,
+    'abc a fixed "text"',
+  ];
+
+  it('hands out the same as a build without it, and nothing of that text', async () => {
+    for (const values of [new Map<string, string>(), new Map([['ONE', 'twenty-chars-value-x1']])]) {
+      const covered = await KeyedMatcher.build(values);
+      const bare = await KeyedMatcher.build(values, false);
+      expect(covered.valueDigests).toEqual(bare.valueDigests);
+      for (const probe of probes) {
+        expect(covered.matches(probe), probe).toEqual(bare.matches(probe));
+        expect(covered.cut(probe), probe).toEqual(bare.cut(probe));
+      }
+      // The fixed text is not held back, not masked, and not a part of the fingerprint.
+      expect(covered.matches(FIXED)).toEqual([]);
+      expect(covered.cut('abc a fixed "text"')).toBeUndefined();
+    }
+    expect(
+      (await KeyedMatcher.build(new Map([['ONE', 'twenty-chars-value-x1']]))).cut('abc twenty-chars-va')?.start,
+    ).toBe(4);
+  });
+});

@@ -189,6 +189,7 @@ import {
 } from '../host/permissions.ts';
 import { configOwnedKinds, itemReach } from '../host/items.ts';
 import { scratchPort } from '../host/scratch.ts';
+import { allowSlices } from '../host/slices.ts';
 import { type DetachedCall, detachedAsked, detachedHandle, detachedRefusal } from '../host/detached.ts';
 import { PinRegistry } from '../host/pins.ts';
 import { mayWritePin, mintRootPin } from '../host/pin-authority.ts';
@@ -2701,7 +2702,7 @@ async function start(world: World): Promise<TestHost> {
           return { path, label: `${manifest.id}/${def.name}` };
         },
       ),
-      spawn: {
+      spawn: allowSlices(manifest.id, manifest.permissions?.slices, {
         async run(program, args, spawnOptions) {
           args = Object.freeze([...args]);
           if (detachedAsked(spawnOptions))
@@ -2778,7 +2779,7 @@ async function start(world: World): Promise<TestHost> {
             `${manifest.id}: the test host does not start long-lived ${program}; fake the port that does`,
           );
         },
-      },
+      }),
       fetch: fetchPort,
       scratch: options.scratch ?? scratchPort('fy-test-'),
       websocket: {

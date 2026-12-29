@@ -18,7 +18,7 @@ export class StateEngineFiles implements EnginePathsPort {
   constructor(
     private readonly state: StatePort,
     private readonly host: Pick<HostFactsPort, 'diskFreeBytes'>,
-    private readonly bulk: Pick<BulkPort, 'put'>,
+    private readonly bulk: Pick<BulkPort, 'put'> & Partial<Pick<BulkPort, 'may'>>,
     private readonly proofs: FileProofs,
     /** The folder under `models/` these files live in: the speech engine's by default, the reply voice's by name. */
     private readonly dir: string = ENGINE_DIR,
@@ -47,6 +47,10 @@ export class StateEngineFiles implements EnginePathsPort {
     return bad;
   }
 
+  async mayFetch(): Promise<void> {
+    await this.bulk.may?.();
+  }
+
   async put(file: EngineFile, chunks: AsyncIterable<Uint8Array>): Promise<void> {
     try {
       const written = await this.bulk.put(
@@ -72,11 +76,6 @@ export class StateEngineFiles implements EnginePathsPort {
         );
       throw new VoiceEngineError('write_failed', `${file.label} could not be saved on this machine.`, { cause: error });
     }
-  }
-
-  async write(file: Pick<EngineFile, 'role'>, bytes: Uint8Array): Promise<void> {
-    await this.state.write(MODELS_STATE, bytes, this.name(file));
-    await this.proofs.forget(this.name(file));
   }
 
   async remove(file: Pick<EngineFile, 'role'>): Promise<void> {
