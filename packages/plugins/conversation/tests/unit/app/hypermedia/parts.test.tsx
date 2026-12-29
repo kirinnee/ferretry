@@ -278,6 +278,8 @@ describe('a page that asks to draw illustrations', () => {
     const second = await strange(`${diagram}\n\n${diagram}`, 'diagrams', false);
     expect(drawn(second.container)).toBe(0);
     expect(second.container.querySelector('[data-diagram-waits="diagram"] code')?.textContent).toContain('A --> B');
+    // The picture comes where it was pressed.
+    expect(second.container.querySelector('[data-diagram-waits]')?.firstElementChild?.tagName).toBe('BUTTON');
     await interact(() => (second.container.querySelector('[data-diagram-waits] button') as HTMLButtonElement).click());
     expect([drawn(second.container), second.container.querySelectorAll('[data-diagram-waits]').length]).toEqual([1, 1]);
     await second.unmount();

@@ -36,14 +36,15 @@ function OneOfAFew({
     };
   }, []);
   if (drawn) return children;
+  // The button stands over the code: the picture comes where it was pressed. Under a long code it would come above the screen, as if nothing had happened.
   return (
     <div data-diagram-waits={what}>
-      <pre className="fy-hm-mermaid-source">
-        <code>{source}</code>
-      </pre>
       <button className="kt-btn" onClick={() => setDrawn(true)} type="button">
         Draw this {what}
       </button>
+      <pre className="fy-hm-mermaid-source">
+        <code>{source}</code>
+      </pre>
     </div>
   );
 }
