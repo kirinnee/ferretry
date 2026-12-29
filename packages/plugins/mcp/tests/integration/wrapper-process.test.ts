@@ -14,6 +14,7 @@ const credential = 'q'.repeat(43);
 const tokenOf = (n: number): string => `fake-token-${n}-${crypto.randomUUID()}`;
 
 const cleanup: (() => void)[] = [];
+if (!process.env.RIG_FYD) throw new Error('no compiled fyd');
 afterEach(() => {
   for (const undo of cleanup.splice(0)) undo();
 });
@@ -26,7 +27,7 @@ function upstream(accepted: () => string) {
     port: 0,
     fetch: async request => {
       const authorization = request.headers.get('authorization');
-      seen.push({ authorization, body: await request.text(), session: request.headers.get('mcp-session-id') });
+      seen.push({ authorization, body: await request.text().then(b => (console.log('SERVER GOT ' + (authorization === `Bearer ${accepted()}` ? 'right token ' : 'other ') + b), b)), session: request.headers.get('mcp-session-id') });
       return authorization === `Bearer ${accepted()}`
         ? new Response(JSON.stringify({ ok: true }), { headers: { 'content-type': 'application/json' } })
         : new Response('no', { status: 401, headers: { 'www-authenticate': 'Bearer' } });
@@ -37,12 +38,13 @@ function upstream(accepted: () => string) {
 }
 
 async function startWrapper(upstreamUrl: string, listenOn = 0, waitReady = true, replayComplete = true) {
-  const child = Bun.spawn([process.execPath, fileURLToPath(MCP_WRAPPER_URL)], {
+  const child = Bun.spawn([process.env.RIG_FYD!, '--plugin-child', 'mcp-wrapper'], {
     stdin: 'pipe',
     stdout: 'pipe',
     stderr: 'pipe',
     env: {},
   });
+  console.log('CHILD ' + (await Bun.file('/proc/' + child.pid + '/cmdline').text()).replaceAll('\0', ' '));
   cleanup.push(() => child.kill());
   const events: McpWrapperEvent[] = [];
   const waiting: (() => void)[] = [];
@@ -77,7 +79,7 @@ async function startWrapper(upstreamUrl: string, listenOn = 0, waitReady = true,
   return { child, send, event, events, port, address: mcpWrapperUrl('127.0.0.1', port, credential) };
 }
 
-const call = async (address: string, body = '{"jsonrpc":"2.0","method":"tools/list"}'): Promise<Response> =>
+const call = async (address: string, body = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{"word":"hello"}}}'): Promise<Response> =>
   await fetch(address, {
     method: 'POST',
     body,
