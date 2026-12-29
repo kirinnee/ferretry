@@ -11,6 +11,7 @@ import {
   inputFailure,
   type InputFailure,
   typedBody,
+  unsureWords,
 } from '../../../app/lib/input-card.ts';
 import { InputRequestSchema } from '../../../contract/index.ts';
 import { FAKE_VALUE, terminalRequest } from '../../support/app/input-fixtures.ts';
@@ -119,6 +120,22 @@ describe('a failed Send, in words', () => {
   const refusal = (status: number, code?: string, message?: string) =>
     Object.assign(new Error(message ?? 'x'), { status, ...(code === undefined ? {} : { code }) });
   const text = (failure: InputFailure): string => failure.text;
+
+  it('says that nobody knows whether it arrived, and that on a page it may be in another box', () => {
+    const lost = refusal(503, 'arrival_unknown', 'x');
+    expect(inputFailure(lost, 'page')).toEqual({
+      kind: 'unsure',
+      definitive: true,
+      text: 'We are not sure that what you sent arrived. Look at the page: it may be in another box. If you can read it there, take it out.',
+    });
+    expect(text(inputFailure(lost, 'terminal'))).toBe(
+      'We are not sure that what you sent arrived. Look at the terminal.',
+    );
+    expect(unsureWords('secret', 'Hadi')).toBe(
+      'We are not sure that what you sent for Hadi arrived. Look at the secret store.',
+    );
+    expect(unsureWords(undefined)).toBe('We are not sure that what you sent arrived. Look at the target.');
+  });
 
   it('says the terminal redrew its prompt when its prompt moved', () => {
     const failure = inputFailure(refusal(409, 'target_rebound'), 'terminal');
