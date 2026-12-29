@@ -165,7 +165,7 @@ describe('a reply voice answer for a page that did not ask for the newer fields'
         expect(JSON.stringify(old)).not.toContain(RAW);
         const asked = JSON.parse((await handler(call(true))).body);
         expect(ReplyVoiceViewSchema.parse(asked)).toEqual(view);
-        const { waiting: _waiting, ...known } = view;
+        const { waiting: _waiting, tooSlow: _tooSlow, ...known } = view;
         expect(JSON.parse((await handler(between)).body)).toEqual(known);
       });
     }
