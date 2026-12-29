@@ -150,6 +150,8 @@ describe('stopping a watch', () => {
       github: undefined,
       resolveFerret: async () => ({ kind: 'ferret', id: 'fy-lead' as never }),
       folderOf: r.folderOf,
+      leadMode: async () => 'ask' as const,
+      taskIsOwnedBy: async () => true,
       abort: () => undefined,
       started: () => undefined,
     });

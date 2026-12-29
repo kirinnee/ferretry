@@ -4,7 +4,8 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { filterMenuItems } from '../../../src/ui/context-menu.tsx';
-import { type NewTabChoice, type PhoneTab } from '../../../src/shell/ferret-workspace-model.ts';
+import type { NewTabChoice, PhoneTab } from '../../../src/shell/ferret-workspace-model.ts';
+import { PageCoveredProvider } from '../../../src/shell/overlay-layers.tsx';
 import { newTabItems, SideTabRow } from '../../../src/shell/side-tab-row.tsx';
 import { statusOf } from '../../../src/shell/tab-glyphs.tsx';
 import { interact, mount, must } from '../../support/dom.ts';
@@ -44,6 +45,21 @@ const render = (extra: Partial<Parameters<typeof SideTabRow>[0]> = {}) => (
     {...extra}
   />
 );
+
+describe('the tabs under an open item', () => {
+  it('are out of use on a phone, where a press there only closes the item, and in use beside a wide chat', async () => {
+    const inert = async (covered: boolean, grid: boolean): Promise<boolean> => {
+      const view = await mount(<PageCoveredProvider value={covered}>{render({ grid })}</PageCoveredProvider>);
+      const row = view.container.querySelector('[data-side-tab-row]');
+      const answer = row?.hasAttribute('inert') === true;
+      await view.unmount();
+      return answer;
+    };
+    expect(await inert(true, true), 'a phone, an item open').toBe(true);
+    expect(await inert(false, true), 'a phone, no item').toBe(false);
+    expect(await inert(true, false), 'beside a wide chat').toBe(false);
+  });
+});
 
 describe('what a tab says it is doing', () => {
   it('reads what the panel reported, ended, or the instance’s own inUse; never a guess', () => {

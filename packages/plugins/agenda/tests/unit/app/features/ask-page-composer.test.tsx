@@ -346,7 +346,7 @@ describe('the composer under an open ask', () => {
     const { ends, said, halves } = await drawn('gh-ask:leave:1');
     expect(said).toHaveLength(4);
     // The plain yes and the no share one line, so that all four are seen at once on a phone.
-    expect(halves).toEqual(['Allow once', 'No']);
+    expect(halves).toEqual(['Allow this command', 'No']);
     expect(ends.some(end => said[2]?.includes(end))).toBe(true);
     expect(said[3]).toBe('For todayThe same, until midnight.');
     const short = await drawn('gh-ask:1');

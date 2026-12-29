@@ -111,9 +111,12 @@ const PHONE = {
 
 /** What `raiseAs` needs to raise one ask. */
 interface RaiseAsInput {
-  readonly kind: 'permission' | 'task';
+  readonly kind: 'permission' | 'task' | 'choice';
   readonly title: string;
   readonly why: string;
+  readonly options?: readonly { readonly label: string }[];
+  /** Left out: this machine. */
+  readonly about?: { readonly kind: 'ferret'; readonly ref: string };
 }
 
 export const startWorld = async (options: {
@@ -268,7 +271,7 @@ export const startWorld = async (options: {
                 raise(input: unknown, meta: unknown): Promise<unknown>;
               };
               const ref = await port.raise(
-                { ...input, about: { kind: 'machine' }, raisedBy: 'daemon' },
+                { about: { kind: 'machine' }, ...input, raisedBy: 'daemon' },
                 { requestId, raiseKey },
               );
               return typeof ref === 'string' ? ref : JSON.stringify(ref);

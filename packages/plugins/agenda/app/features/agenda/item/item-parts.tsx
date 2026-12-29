@@ -137,6 +137,9 @@ export interface ItemPartsProps {
   readonly renderAct?:
     | ((tab: { readonly work: string; readonly task: string }, seen: SpecSeen | null) => ReactNode)
     | undefined;
+  /** A Request the item shows in a tab of its own (`item-requests.tsx`), and what that tab is called. Absent: the one Request stands under "Now". */
+  readonly renderRequest?: ((request: string) => ReactNode) | undefined;
+  readonly requestName?: ((request: string) => string) | undefined;
   /** How many lines of "To do" still wait: its tab says so. */
   readonly todoLeft?: number | undefined;
   /** The item is the yes to a plan: the tab of that plan stands open, drawn by the Board where it can show the very version asked about. */
@@ -174,11 +177,13 @@ const workTitle = (tab: Extract<ItemTab, { kind: 'work' }>): string =>
 const titleOf = (tab: ItemTab, topicTabTitle: ItemPartsProps['topicTabTitle']): string =>
   tab.kind === 'own'
     ? tab.title
-    : tab.kind === 'work'
-      ? workTitle(tab)
-      : tab.kind === 'unknown'
-        ? (tab.title ?? 'More')
-        : (topicTabTitle?.(tab.topicTab) ?? tab.topicTab);
+    : tab.kind === 'request'
+      ? 'Request'
+      : tab.kind === 'work'
+        ? workTitle(tab)
+        : tab.kind === 'unknown'
+          ? (tab.title ?? 'More')
+          : (topicTabTitle?.(tab.topicTab) ?? tab.topicTab);
 
 /** The tab of a document whose item holds no copy of it. */
 const DOCUMENT = {
@@ -423,6 +428,8 @@ export function ItemParts({
   renderAsked,
   renderAct,
   workName,
+  renderRequest,
+  requestName,
   todoLeft = 0,
   plan,
   onActions,
@@ -448,7 +455,10 @@ export function ItemParts({
     [],
   );
   const documents = boardHere && task !== undefined && had?.task === task ? had.documents : [];
-  const written = page !== undefined && partShown(page, 'tabs') ? page.tabs : [];
+  const written =
+    page !== undefined && partShown(page, 'tabs')
+      ? page.tabs.filter(each => each.kind !== 'request' || renderRequest !== undefined)
+      : [];
   // The Board's view shows the whole document in one tab, so only the first page of the item's own copy keeps its place in the row.
   const copies = plan === undefined ? [] : written.filter(isPlanCopy);
   const byPanel =
@@ -520,7 +530,7 @@ export function ItemParts({
   );
   // A ferret may call a tab of its own "Spec": then the real one says whose it is.
   const nameOf = (each: ItemTab): string =>
-    (each.kind === 'work' ? workName?.(each) : undefined) ??
+    (each.kind === 'work' ? workName?.(each) : each.kind === 'request' ? requestName?.(each.request) : undefined) ??
     (each.kind === 'work' && each.name !== undefined && taken.includes(each.name.toLowerCase())
       ? `${each.name} of ${each.task}`
       : titleOf(each, topicTabTitle));
@@ -681,6 +691,8 @@ export function ItemParts({
           <p className="fy-item__line" data-item-unknown="" role="status">
             Update the app to see this page.
           </p>
+        ) : tab.kind === 'request' ? (
+          <Fragment key={`${read.id}:${tab.id}`}>{renderRequest?.(tab.request)}</Fragment>
         ) : tab.kind === 'topic' ? (
           // One key per item and tab: a choice made inside one topic page (a view's Table, say) is never carried to the next.
           <Fragment key={`${read.id}:${tab.id}`}>{renderTopicTab(tab.topicTab)}</Fragment>

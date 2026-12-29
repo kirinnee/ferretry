@@ -3808,7 +3808,7 @@ changed to Off while a run waits is seen. Ask me asks the person (below), or is 
 - **What this does not stop:** a ferret's shell runs as the same user, so a `gh` started by its full path with the person's own sign-in
   on that computer, or the person's own SSH key, is outside Ferretry's `gh` and outside these rows, today and after.
 
-**The question at Ask me.** A ferret's command whose row stands at Ask me goes to the person as one agenda question with `Allow once` and
+**The question at Ask me.** A ferret's command whose row stands at Ask me goes to the person as one agenda question with `Allow this command` and
 `No`. Asked for: `workflow run|enable|disable`, `release create|edit|delete|delete-asset`, `variable set|delete`, `secret delete`,
 `label delete` and `issue delete`; and the everyday ones: `pr create|edit|comment|review|close|reopen|ready|update-branch|lock|unlock`,
 `issue create|edit|comment|close|reopen|lock|unlock|pin|unpin`, `run rerun|cancel` and `label create|edit`. Refused at Ask me, with a sentence: `release upload`, `cache delete`, gists, GitHub projects, a new
@@ -3822,7 +3822,7 @@ repository, `secret set`, and `gh api` (the sentence names the plain command: on
   to its hash together with what GitHub had then: the commit of the branch or tag, the release and its files, the value and time of a
   variable, the label, the issue. It is read again right before the send; a difference is a new question. What a ferret wrote, and every name
   from GitHub, stands in code it cannot close, with unseen signs written out.
-- **What nobody can take back stands first** ("This cannot be undone.", "Seen by everybody, at once."), and its `Allow once` is drawn as a danger, `No`
+- **What nobody can take back stands first** ("This cannot be undone.", "Seen by everybody, at once."), and its `Allow this command` is drawn as a danger, `No`
   calm. A workflow says first that what it publishes or costs cannot be taken back, and keeps the ordinary button: the run itself can be stopped,
   and most workflows are tests, so a red button at each of them would soon mean nothing. The page knows it by the raise key (`right-questions.ts` in Asks), never by the words. A swipe or a key never answers a question.
 - **The question stays open for up to 24 hours**, and closes when its ferret ends or takes it back (`gh ask` lists a ferret's open questions,
@@ -3835,7 +3835,7 @@ repository, `secret set`, and `gh api` (the sentence names the plain command: on
 - What is kept is one small file per ferret (`state/git-accounts/gh-asks/`): hashes, the question's number and whether it was used, never the
   command. A question with the long buttons also keeps the row, the repository, the account, the project and who can see the repository. A yes counts only
   through it. A file that cannot be read is no question: the person is asked anew.
-- **"For 1 hour" and "For today"** stand under `Allow once` and `No` where a later command can do little harm. They let the shown command through, and until
+- **"For 1 hour" and "For today"** stand under `Allow this command` and `No` where a later command can do little harm. They let the shown command through, and until
   they end also what the same ferret does later in the same row, project, account and repository. "Today" ends at the next midnight on that computer's clock,
   told on the page as the hour of the device that reads it when the two stand in different zones
   (not offered in the last hour before it). Only the commands of a closed list have them (`LEAVABLE`, `gh-ask/leave.ts`): the everyday ones, without
