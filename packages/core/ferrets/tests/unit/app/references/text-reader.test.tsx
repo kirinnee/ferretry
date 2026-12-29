@@ -3,7 +3,13 @@
  * in the folder of the ferret whose words they are, and a press goes where the chat's own goes.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { Markdown, type ReferenceSurface, ReferenceSurfaceProvider, useReferenceSurface } from '@ferretry/app';
+import {
+  Markdown,
+  type ReferenceSurface,
+  ReferenceSurfaceProvider,
+  ScreenHrefProvider,
+  useReferenceSurface,
+} from '@ferretry/app';
 import { RouterProvider, settleUntil } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { createTextReader } from '../../../../app/features/references/text-reader.tsx';
@@ -38,7 +44,9 @@ const draw = async (text: string, ferret?: string, around?: ReferenceSurface) =>
   const lent = createTextReader(client, 'd1').render({ ferret, children: <Words text={text} /> }) as ReactNode;
   view = await mount(
     <RouterProvider>
-      {around === undefined ? lent : <ReferenceSurfaceProvider surface={around}>{lent}</ReferenceSurfaceProvider>}
+      <ScreenHrefProvider href={(daemon, _plugin, screen, params) => `/d/${daemon}/${screen}/${params?.ferret ?? ''}`}>
+        {around === undefined ? lent : <ReferenceSurfaceProvider surface={around}>{lent}</ReferenceSurfaceProvider>}
+      </ScreenHrefProvider>
     </RouterProvider>,
   );
   return { root: view.container as HTMLElement, calls };

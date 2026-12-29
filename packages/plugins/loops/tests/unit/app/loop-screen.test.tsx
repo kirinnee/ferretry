@@ -86,12 +86,23 @@ describe('the page of a loop', () => {
     };
     const runtime = {
       surfaces: [],
+      listedSurfaces: () => [],
+      version: () => 0,
+      pluginOff: () => false,
+      waiting: () => false,
+      titleOf: (plugin: string) => plugin,
+      blockedLine: () => undefined,
+      deviceSync: () => undefined,
       standing: () => ({ state: 'allowed' }),
       subscribe: () => () => undefined,
       appHook: (_daemon: string, name: string) => (name === 'ferrets.text-reader' ? reader : undefined),
     };
     const { client } = loopClient([loopRow()], [runRow(2, { report: null }), runRow(1)]);
-    const root = await draw(client, 'L4', { runtime, plan: { panels: () => [], named: () => undefined } });
+    const root = await draw(client, 'L4', {
+      runtime,
+      plan: { panels: () => [], named: () => undefined },
+      views: { screens: new Map() },
+    });
     expect(root.textContent).toContain('Two prices were old.');
     expect(new Set(asked)).toEqual(new Set([undefined, 'f-abc123']));
   });
