@@ -1153,14 +1153,6 @@ export function createDirectReferenceProviders(
 // ─── surfaces ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * The one thing a row must not leave unsaid. A reader choosing between two shells is choosing whether to type into
- * one an agent is driving; the owner's `detail` says who opened each, and one it has no record for reads as
- * unrecorded — never as "you opened this".
- */
-const SURFACE_PROVENANCE_NOTICE =
-  'Ownership is what the daemon recorded when the terminal was opened; one it has no record for reads as unrecorded.';
-
-/**
  * The catalogs of the "Open here" list: every kind of the one table that is on the surfaces rung (terminal, browser page and phone) whose
  * `%<kind>` catalog the daemon's contract lists. Nothing here names a kind: a catalog that arrives (the phones') is in the list the
  * moment the contract lists its prefix, and until then the daemon is not asked for a prefix it would refuse.
@@ -1194,7 +1186,6 @@ const surfaceCandidates = (
         group: 'Surfaces',
         // Small, named, ferret-owned sets stay above anything fuzzier.
         rankPriority: 1,
-        badge: surface,
         // Each kind wears its own icon from the one table: a terminal, a page and a phone are told apart at a glance.
         icon: REFERENCE_KINDS[surface].icon,
         replacement,
@@ -1227,10 +1218,11 @@ const openHereAnswers =
       candidates,
       filterQuery: query,
       contextLabel: OPEN_HERE_LABEL,
+      // The owner's `detail` already says who opened each ("opened by you"); no second box says it again.
       notice:
         candidates.length === 0
           ? 'This ferret has no open terminal to address yet. Open one from the Terminal pane.'
-          : SURFACE_PROVENANCE_NOTICE,
+          : undefined,
     };
   };
 
