@@ -287,7 +287,8 @@ describe('joinQueue', () => {
     } as const;
     const own = message({ state: 'failed', text: 'look at this', attachmentIds: ['att_1'], by: { kind: 'owner' } });
     const bobs = message({ id: 'm2', state: 'failed', text: 'and the words of bob', sender: 'agent', from: 'f2' });
-    for (const row0 of [{ fate: 'timed_out' as const }, { fate: 'accepted' as const, withdrawn: true }]) {
+    const fates: Partial<LedgerSendRecord>[] = [{ fate: 'timed_out' }, { fate: 'accepted', withdrawn: true }];
+    for (const row0 of fates) {
       const [first, second] = joinQueue([row({ ...turn, ...row0 })], [own, bobs]);
       expect(first).toMatchObject({
         fate: 'timed_out',
