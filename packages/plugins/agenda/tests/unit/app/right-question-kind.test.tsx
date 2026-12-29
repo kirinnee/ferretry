@@ -316,8 +316,9 @@ describe('what is allowed is shown whole before it can be allowed', () => {
       const led: unknown[] = [];
       box.scrollIntoView = how => led.push(how);
       box.style.overflowY = 'auto';
-      // Where nothing is laid out no line has a place: these words get one, so there is an end to go to.
-      const putBack = rememberOwn(Range.prototype, 'getClientRects');
+      // Where nothing is laid out no line has a place: the box and these words get one, so there is an end to go to.
+      const putBack = [rememberOwn(Range.prototype, 'getClientRects'), rememberOwn(box, 'getBoundingClientRect')];
+      box.getBoundingClientRect = () => new DOMRect(0, 850, 300, 100);
       Range.prototype.getClientRects = () => [new DOMRect(8, 900, 200, 16)] as unknown as DOMRectList;
       const line = mounted.container.querySelector<HTMLButtonElement>('button[data-right-question-gate]');
       // Its first line was not seen yet: there first.
@@ -326,7 +327,7 @@ describe('what is allowed is shown whole before it can be allowed', () => {
       const first = box.scrollTop;
       box.setAttribute('data-read-began', '');
       await interact(() => line?.click());
-      putBack();
+      for (const back of putBack) back();
       expect(first).toBe(0);
       // The box has room on the screen, so it is shown whole and not pushed to an edge.
       expect(led).toEqual(Array.from({ length: 2 }, () => ({ block: 'nearest', behavior: 'instant' })));

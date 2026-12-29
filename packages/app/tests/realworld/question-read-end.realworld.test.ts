@@ -720,13 +720,29 @@ const readsRight = async (
   return wrong;
 };
 
-test('in the chat by Enter alone: the line over the buttons leads to the first line, then to the end, and the chat stays where it led', async () => {
+/** Where the chat around that request stands. */
+const chatAt = (where: string): Promise<number> =>
+  phone.evaluate(part => {
+    let around = document.querySelector(part)?.parentElement ?? null;
+    while (around !== null && !/auto|scroll/u.test(getComputedStyle(around).overflowY)) around = around.parentElement;
+    return Math.round(around?.scrollTop ?? -1);
+  }, where);
+
+test('in the chat the line over the buttons leads to the first line, then to the end, by Enter alone and by a press, and the chat stays where it led', async () => {
   if (world.raiseAs === undefined) throw new Error('this world has no in-process daemon');
   await phone.setViewportSize({ width: 390, height: 660 });
   await forgotten();
   await phone.goto(`${origin()}/ferrets/${TALK_FERRET}/chat`);
   await sleep(6_000);
-  for (const lines of [2, 24]) {
+  // With two answers the first line stands so near the chat's end that the chat could take the way for a reader who came back.
+  for (const [count, lines, by] of [
+    [4, 2, 'Enter'],
+    [4, 24, 'Enter'],
+    [2, 2, 'Enter'],
+    [2, 24, 'Enter'],
+    [2, 2, 'press'],
+    [2, 24, 'press'],
+  ] as const) {
     nth += 1;
     const title = `garden book number ${String(nth).padStart(3, '0')}`;
     await phone.evaluate(lookOn, title);
@@ -736,7 +752,7 @@ test('in the chat by Enter alone: the line over the buttons leads to the first l
         kind: 'choice',
         title: `Tal wants to write in the ${title}`,
         why: ['- Repository: `octo/garden`', '- Ferret: `Tal`', '', '```sh', ...LONG.slice(0, lines), '```'].join('\n'),
-        options: ANSWERS,
+        options: ANSWERS.slice(0, count),
         about: { kind: 'ferret', ref: TALK_FERRET },
       },
       `lines-${nth}`,
@@ -750,12 +766,20 @@ test('in the chat by Enter alone: the line over the buttons leads to the first l
     const way = phone.locator(`${where} button[data-right-question-gate]`);
     let presses = 0;
     for (; presses < 4 && (await stood()).free === null; presses += 1) {
-      await way.focus();
-      await phone.keyboard.press('Enter');
-      await sleep(2_000);
-      say(`enter: ${lines} lines, press ${presses + 1}: ${JSON.stringify(await stood())}`);
+      if (by === 'press') await way.click();
+      else {
+        await way.focus();
+        await phone.keyboard.press('Enter');
+      }
+      await sleep(250);
+      const led = await chatAt(where);
+      await sleep(1_750);
+      say(
+        `way: ${count} answers, ${lines} lines, ${by} ${presses + 1}: ${JSON.stringify([led, await chatAt(where), await stood()])}`,
+      );
+      expect(await chatAt(where)).toBe(led);
     }
-    await shot(phone, `enter-${lines}`);
+    await shot(phone, `way-${count}-${lines}-${by}`);
     expect((await stood()).free).toMatchObject({ first: true });
     expect(presses).toBeLessThanOrEqual(2);
     // It stays: the line is gone from over the buttons, the chat changed its size, and the last line still stands there.
@@ -795,18 +819,27 @@ test('in the chat no yes is free before the lines themselves stood on the screen
   expect(wrong).toEqual([]);
 });
 
-test('on its own page the same, and a text that only just has room there under a high head is no dead end', async () => {
+test('on its own page the same', async () => {
   await lookFromTheStart();
   const wrong: string[] = [];
-  await phone.setViewportSize({ width: 390, height: 660 });
   // The wide screen lays this page out twice, and the text slides then.
   await phone.setViewportSize({ width: 1280, height: 800 });
   for (const count of [2, 4]) wrong.push(...(await readsRight('page', count, 24)));
   await phone.setViewportSize({ width: 390, height: 660 });
+  for (const [count, lines] of [
+    [4, 2],
+    [4, 24],
+    [2, 24],
+  ] as const)
+    wrong.push(...(await readsRight('page', count, lines)));
+  expect(wrong).toEqual([]);
+});
+
+test('on its own page a text that only just has room there under a high head is no dead end', async () => {
+  await lookFromTheStart();
+  const wrong: string[] = [];
+  await phone.setViewportSize({ width: 390, height: 660 });
   for (const [count, lines, spare] of [
-    [4, 2, undefined],
-    [4, 24, undefined],
-    [2, 24, undefined],
     [4, 6, 30],
     [4, 6, 50],
     [2, 6, 60],
