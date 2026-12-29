@@ -1,0 +1,214 @@
+name: A connected account whose keys end, one try
+on:
+  push:
+    branches: [nixreal/acct-renew-34]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    uses: ./.github/workflows/rolling-preview.yaml
+    with:
+      sha: 2c0dd8f0a806ecddeb07ed5a15466b2d25faa6e7
+  try:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [ubuntu-24.04-arm, ubuntu-24.04]
+        part: [one, two, lives, ends]
+    name: Part ${{ matrix.part }} on ${{ matrix.on }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 70
+    env:
+      FY_RELAY_DIRECTORY_ORIGIN: 'off'
+      PART: ${{ matrix.part }}
+      SITE: https://github.com/kirinnee/ferretry/releases/download/v5-preview
+    steps:
+      - name: A user service manager, the relay off
+        run: |
+          sudo loginctl enable-linger "$USER"
+          sleep 3
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >>"$GITHUB_ENV"
+          echo "$HOME/.local/bin" >>"$GITHUB_PATH"
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          mkdir -p ~/.config/environment.d
+          echo 'FY_RELAY_DIRECTORY_ORIGIN=off' >~/.config/environment.d/fy.conf
+          systemctl --user set-environment FY_RELAY_DIRECTORY_ORIGIN=off
+      - name: The files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          command -v tmux || { sudo apt-get update -qq; sudo apt-get install -y -qq tmux >/dev/null; }
+          for p in 30:52452737354 33:${{ github.run_id }}; do gh run download ${p#*:} -R kirinnee/ferretry -n rolling-preview -D /tmp/b/${p%%:*}; echo "WALK build ${p%%:*}: $(head -1 /tmp/b/${p%%:*}/preview.txt)"; done
+          ln -sfn /tmp/b/30 /tmp/now
+      - name: A stand-in for the pages this computer asks, only on this throwaway computer
+        run: |
+          mkdir -p /tmp/ca /tmp/gh && cd /tmp/ca && chmod 700 /tmp/gh
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout ca.key -out ca.crt -subj '/CN=walk test CA' 2>/dev/null
+          openssl req -newkey rsa:2048 -nodes -keyout s.key -out s.csr -subj '/CN=github.com' 2>/dev/null
+          printf 'subjectAltName=DNS:github.com,DNS:api.github.com' >ext.txt
+          openssl x509 -req -in s.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile ext.txt -out s.crt 2>/dev/null
+          sudo cp ca.crt /usr/local/share/ca-certificates/walk.crt && sudo update-ca-certificates 2>&1 | tail -1
+          cat >srv.mjs <<'JS'
+          import { createServer } from 'node:https';
+          import { createHash, randomBytes } from 'node:crypto';
+          import { appendFileSync, createReadStream, existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+          // At most ten keys per person, app and scope, as the provider's own page says; one more ends the least recently used.
+          const live = new Map(); // hash -> { used, scope }
+          const names = new Map(); // hash -> K1, K2, ...
+          const hash = key => createHash('sha256').update(key).digest('hex').slice(0, 10);
+          const base = '/kirinnee/ferretry/releases/download/v5-preview/';
+          const LOG = '/tmp/gh/seen.txt';
+          const json = (r, status, body, head = {}) => { const text = JSON.stringify(body); r.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text), ...head }); r.end(text); };
+          const body = q => new Promise(done => { let t = ''; q.on('data', c => (t += c)); q.on('end', () => done(t)); });
+          const codes = new Map(), pairs = new Map(); // refresh hash -> { key hash, scope, name }
+          const num = file => (existsSync(file) ? Number(readFileSync(file, 'utf8')) : 0);
+          const nap = s => new Promise(done => setTimeout(done, s * 1000));
+          const mint = scope => {
+            const life = num('/tmp/gh/life');
+            const key = 'gho_' + randomBytes(27).toString('hex').slice(0, 36), h = hash(key);
+            live.set(h, { used: Date.now(), scope, until: life > 0 ? Date.now() + life * 1000 : Infinity }); names.set(h, 'K' + (names.size + 1));
+            appendFileSync('/tmp/gh/keys', key + '\n', { mode: 0o600 });
+            const answer = { access_token: key, scope: scope.replaceAll(' ', ','), token_type: 'bearer' };
+            if (life > 0) { const again = 'ghr_' + randomBytes(38).toString('hex'); appendFileSync('/tmp/gh/keys', again + '\n'); pairs.set(hash(again), { h, scope }); Object.assign(answer, { expires_in: life, refresh_token: again, refresh_token_expires_in: 15897600 }); }
+            appendFileSync(LOG, `${Date.now()} ${names.get(h)} MADE for ${life || 'ever'}\n`);
+            return answer;
+          };
+          createServer({ key: readFileSync('/tmp/ca/s.key'), cert: readFileSync('/tmp/ca/s.crt') }, async (q, r) => {
+            const url = new URL(q.url, 'https://x'), path = url.pathname, host = (q.headers.host ?? '').split(':')[0];
+            const say = (who, status) => appendFileSync(LOG, `${Date.now()} ${who} ${status} ${q.method} ${host}${path} ${(q.headers['user-agent'] ?? '').slice(0, 40).replaceAll(' ', '_')}\n`);
+            if (host === 'github.com') {
+              if (path === '/login/device/code') { const f = new URLSearchParams(await body(q)); const c = randomBytes(12).toString('hex'); codes.set(c, f.get('scope') ?? ''); return json(r, 200, { device_code: c, user_code: 'MADE-UPUP', verification_uri: 'https://github.com/login/device', expires_in: 900, interval: 1 }); }
+              if (path === '/login/oauth/access_token') {
+                const f = new URLSearchParams(await body(q));
+                if (f.get('grant_type') === 'refresh_token') {
+                  await nap(num('/tmp/gh/slowbefore'));
+                  if (q.socket.destroyed) { appendFileSync(LOG, `${Date.now()} RENEWAL ASKER-GONE\n`); return; }
+                  if (existsSync('/tmp/gh/other')) { appendFileSync(LOG, `${Date.now()} RENEWAL OTHER-ERROR\n`); return json(r, 200, { error: 'incorrect_client_credentials' }); }
+                  const old = pairs.get(hash(f.get('refresh_token') ?? ''));
+                  if (old === undefined || existsSync('/tmp/gh/refuse') || !f.get('client_id')) { appendFileSync(LOG, `${Date.now()} RENEWAL REFUSED ${old === undefined ? 'used or unknown' : names.get(old.h)}\n`); return json(r, 200, { error: 'bad_refresh_token' }); }
+                  pairs.delete(hash(f.get('refresh_token'))); live.delete(old.h);
+                  const next = mint(old.scope); appendFileSync(LOG, `${Date.now()} RENEWED ${names.get(old.h)} secret:${f.has('client_secret')}\n`);
+                  await nap(num('/tmp/gh/slowafter')); return json(r, 200, next);
+                }
+                const scope = codes.get(f.get('device_code')); if (scope === undefined) return json(r, 200, { error: 'expired_token' });
+                codes.delete(f.get('device_code')); return json(r, 200, mint(scope));
+              }
+              const name = path.slice(base.length), file = '/tmp/now/' + name;
+              if (!path.startsWith(base) || !/^[A-Za-z0-9_.-]+$/.test(name) || !existsSync(file)) { say('-', 404); r.writeHead(404); return r.end(); }
+              r.writeHead(200, { 'content-length': statSync(file).size }); return createReadStream(file).pipe(r);
+            }
+            if (host === '127.0.0.1' && path.startsWith('/end/')) { for (const [h, n] of names) if (n === path.slice(5) || path === '/end/all') live.delete(h); return json(r, 200, {}); }
+            const text = q.method === 'GET' ? '' : await body(q);
+            const auth = (q.headers.authorization ?? '').replace(/^(bearer|token) /i, '');
+            if (auth === '') { say('no-key', 404); return json(r, 404, { message: 'Not Found' }); }
+            const h = hash(auth), who = names.get(h) ?? `UNKNOWN(${auth.length} letters)`;
+            if (existsSync('/tmp/gh/blip') && Date.now() < Number(readFileSync('/tmp/gh/blip', 'utf8'))) { say(who, '401-BLIP'); return json(r, 401, { message: 'Bad credentials' }); }
+            if (existsSync('/tmp/gh/once401')) { unlinkSync('/tmp/gh/once401'); say(who, '401-ONE-TIME'); return json(r, 401, { message: 'Bad credentials' }); }
+            const at = live.get(h);
+            if (at === undefined || at.until < Date.now()) { say(who, 401); return json(r, 401, { message: 'Bad credentials' }); }
+            at.used = Date.now();
+            const head = { 'x-oauth-scopes': at.scope.replaceAll(' ', ', '), 'x-ratelimit-limit': '5000', 'x-ratelimit-remaining': '4990', 'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + 3000) };
+            const repo = { id: 1, name: 'demo', full_name: 'octo-made/demo', private: true, default_branch: 'main', owner: { login: 'octo-made', id: 4242, type: 'User' }, html_url: 'https://github.com/octo-made/demo', pushed_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z', archived: false, fork: false, permissions: { admin: true, push: true, pull: true } };
+            const answer = path === '/user' ? { id: 4242, login: 'octo-made', name: 'Octo Made' } : path === '/user/repos' ? [repo] : path === '/repos/octo-made/demo' ? repo : /\/(pulls|branches|commits|releases|tags|emails|orgs|keys|issues)$/.test(path) ? [] : path === '/graphql' ? { data: { viewer: { login: 'octo-made' } } } : undefined;
+            say(who, answer === undefined ? 404 : 200);
+            return answer === undefined ? json(r, 404, { message: 'Not Found' }, head) : json(r, 200, answer, head);
+          }).listen(443, '127.0.0.1');
+          JS
+          sudo -E nohup "$(command -v node)" srv.mjs >/tmp/ca/log.txt 2>&1 &
+          for i in $(seq 1 30); do curl -sk --max-time 2 https://127.0.0.1/ >/dev/null && break; sleep 1; done
+          printf '127.0.0.1 github.com\n127.0.0.1 api.github.com\n' | sudo tee -a /etc/hosts >/dev/null
+          sudo chmod 777 /tmp/gh; systemctl --user set-environment NODE_EXTRA_CA_CERTS=/tmp/ca/ca.crt
+          curl -fsS "$SITE/preview.txt" | head -1
+      - name: The walk
+        run: |
+          set +e
+          bad=0; wrong() { echo "WALK WRONG: $*"; bad=1; }
+          now() { date +%s%3N; }
+          PORT=7457; T=; tok() { T=$(find ~/.ferretry -maxdepth 3 -name 'admin-token*' | head -1); }
+          C() { curl -sS --max-time 90 -X "$1" -H "Authorization: Bearer $(cat "$T")" -H 'content-type: application/json' ${3:+-d "$3"} "http://127.0.0.1:$PORT$2" 2>&1; }
+          seen() { sudo awk -v a="$1" '$1>=a && $4!=""{k=$2" "$3; if($4=="GET"||$4=="POST"||$4=="PUT"||$4=="PATCH"||$4=="DELETE"){n[k" "$6]++}} END{for(i in n) print i" x"n[i]}' /tmp/gh/seen.txt | sort | tr '\n' ';'; }
+          acct() { jq -c '[.accounts[]|{login,signedOut}]' "$(find ~/.ferretry/state -path '*git-accounts*' -name accounts.json | head -1)"; }
+          first() { sudo awk -v a="$1" '$1>=a && $5 ~ /^api/ {printf "%s %s %s after %d ms; ", $2, $3, $5, $1-a; if(++n==4) exit}' /tmp/gh/seen.txt; }
+          look() { echo "WALK $1: account $(acct); keys shown since: $(seen "$2")"; }
+          ask() { ( cd ~/demo; fy gh -- pr list 2>&1 | tail -1 | cut -c1-200; echo "exit ${PIPESTATUS[0]}" ) | tr "\n" " "; }
+          blip() { echo $(( $(now) + $1 * 1000 )) >/tmp/gh/blip; }
+          blipnew() { ( for i in $(seq 1 600); do sleep 0.3; cmp -s ~/.local/bin/fyd /tmp/x/$1/fyd && { blip 90; echo "$(now) BLIP 90 s from here" >>/tmp/gh/blips; break; }; done ) & }
+          dask() { C POST /v1/git-accounts/github-4242/repositories/refresh '{}' | cut -c1-200; }
+          connect() { echo "WALK connect: $(timeout 60 fy git account add 2>&1 | tail -1 | cut -c1-160)"; }
+          press() { # <build>
+            ln -sfn /tmp/b/$1 /tmp/now; for i in 1 2 3 4 5; do case "$(C GET /v1/update-door)" in *'"behind":true'*) break ;; esac; sleep 62; done
+            P0=$(now); ( last=; for i in $(seq 1 3000); do s=$(ps -eo pid=,ppid=,comm= | awk '$3=="fyd"{printf "%s<%s ", $1, $2}'); [ "$s" = "$last" ] || echo "$(( $(now) - P0 )) ms: ${s:-none}"; last=$s; sleep 0.05; done >/tmp/ps-$1.txt ) & W=$!
+            echo "WALK press to $1: $(C POST /v1/update-door '{}' | cut -c1-200)"
+            for i in $(seq 1 150); do sleep 2; G=$(C GET /v1/update-door); case "$G" in '{"door"'*'"running":false'*) break ;; esac; done
+            sleep 20; kill $W 2>/dev/null; cmp -s ~/.local/bin/fyd /tmp/x/$1/fyd && echo "WALK on $1 now, $(( $(now) - P0 )) ms" || wrong "not on $1: $(echo "$G" | cut -c1-200)"
+            echo "WALK daemons over the press: $(tr '\n' '|' </tmp/ps-$1.txt | cut -c1-900)"
+            echo "WALK its home: $(tr '\0' '\n' </proc/$(systemctl --user show -p MainPID --value fyd)/environ | grep -c '^FY_HOME=') FY_HOME lines, vault key $(sha256sum ~/.ferretry/state/vault/vault.key 2>/dev/null | cut -c1-10)"
+          }
+          case "$(uname -m)" in aarch64) A=arm64 ;; *) A=amd64 ;; esac
+          for b in /tmp/b/*; do mkdir -p /tmp/x/$(basename $b); tar -xzf $b/fy_linux_$A.tar.gz -C /tmp/x/$(basename $b); done
+          curl -fsSL --max-time 60 "$SITE/install.sh" | CHANNEL=preview FY_INSTALL_PAIR=0 bash 2>&1 | grep -v -i -E 'https?://[^ ]*(pair|#)' | tail -2
+          sleep 5; tok; echo "WALK $(fy daemon status 2>&1 | head -1)"
+          mkdir -p ~/demo && cd ~/demo && git init -q -b main && git -c user.name=o -c user.email=o@example.com commit -q --allow-empty -m one && git remote add origin https://github.com/octo-made/demo.git; cd ~
+          clear() { g=$(now); for i in $(seq 1 $2); do case "$(acct)" in *'"signedOut":null'*) break ;; esac; sleep 2; done; case "$(acct)" in *'"signedOut":null'*) echo "WALK $1: the mark is gone $(( ($(now) - g) / 1000 )) s later" ;; *) wrong "$1: the mark is still there after $(( ($(now) - g) / 1000 )) s" ;; esac; }
+          marked() { case "$(acct)" in *'"signedOut":null'*) wrong "$1: no mark" ;; *) echo "WALK $1: marked" ;; esac; }
+          looks() { sudo awk -v a="$1" '$1>=a && $6=="api.github.com/user" {printf "%s at %d s; ", $3, ($1-a)/1000}' /tmp/gh/seen.txt; }
+          LIFE=120
+          n() { sudo awk -v a="$1" '$1>=a && $2=="RENEWED"{n++} END{print n+0}' /tmp/gh/seen.txt; }
+          made() { sudo awk -v a="$1" '$1>=a && ($2=="RENEWED" || $2=="RENEWAL" || $3=="MADE") {printf "%d s: %s %s %s; ", ($1-a)/1000, $2, $3, $4}' /tmp/gh/seen.txt; }
+          open() { case "$(acct)" in *'"signedOut":null'*) echo "WALK $1: signed in" ;; *) wrong "$1: marked $(acct)" ;; esac; }
+          users() { sudo awk -v a="$1" '$1>=a && $5=="api.github.com/user" {printf "%s %s at %d s; ", $2, $3, ($1-a)/1000}' /tmp/gh/seen.txt; }
+          words() { fy agenda ls 2>&1 | grep -iE -A3 'github' | tr '\n' ' ' | cut -c1-500; C GET /v1/git-accounts | jq -c '.' | cut -c1-500; }
+          if [ "$PART" = lives ] || [ "$PART" = ends ]; then
+          echo $LIFE >/tmp/gh/life; press 33; tok; connect; sleep 2; open "connected"
+          key() { sudo awk '$3=="MADE"{k=$2} END{print k}' /tmp/gh/seen.txt; }
+          if [ "$PART" = lives ]; then
+          echo "== A. asked again and again over three lives of a key"
+          fy project add ~/demo >/dev/null 2>&1; P=$(C GET /v1/projects | jq -r '.. | objects | select(.root? // .path? // "" | tostring | endswith("/demo")) | .id' | head -1); C PUT /v1/projects/$P/accounts '{"accounts":["github-4242"]}' >/dev/null; C PATCH /v1/pulls/watch/$P '{"watch":true}' >/dev/null; echo "WALK linked: $(C GET /v1/projects/$P/accounts | cut -c1-160)"
+          t=$(now); good=0; no=0; marks=0; while [ $(( $(now) - t )) -lt 400000 ]; do a=$(dask); case "$a" in *'"repositories"'*) good=$((good+1)) ;; *) no=$((no+1)); echo "WALK at $(( ($(now) - t) / 1000 )) s: $(echo "$a" | cut -c1-140)" ;; esac; case "$(acct)" in *'"signedOut":null'*) ;; *) marks=$((marks+1)) ;; esac; g=$( cd ~/demo; fy gh -- pr list -R octo-made/demo 2>&1 | tail -1 | cut -c1-120 ); case "$g" in *ogin*|*efused*|*401*|*ccepts*) echo "WALK gh at $(( ($(now) - t) / 1000 )) s: $g" ;; esac; sleep 11; done
+          echo "WALK over 400 s: lists good $good, refused $no; looks with a mark $marks; renewals $(n $t)"; echo "WALK the pairs: $(made $t)"; look "three lives" $t; open "three lives"
+          [ "$(n $t)" -ge 3 ] || wrong "fewer than three renewals"; [ "$marks" = 0 ] || wrong "marked in between"; [ "$no" = 0 ] || wrong "$no lists refused"
+          else
+          echo "== B. a hard end before the provider has renewed"
+          sleep 12; echo 6 >/tmp/gh/slowbefore; K=$(key); curl -sk https://127.0.0.1/end/$K >/dev/null; t=$(now); ( dask >/dev/null 2>&1 ) & sleep 3; kill -9 $(systemctl --user show -p MainPID --value fyd); sleep 25; rm -f /tmp/gh/slowbefore; tok; echo "WALK asks: $(dask | cut -c1-120)"; sleep 5; dask >/dev/null; sleep 3; echo "WALK $(made $t)$(sudo awk -v a=$t '$1>=a && $3=="ASKER-GONE"{print "asker gone"}' /tmp/gh/seen.txt)"; open "a hard end before"
+          echo "== C. an ordinary stop in the middle of a renewal"
+          connect; sleep 14; echo 4 >/tmp/gh/slowafter; K=$(key); curl -sk https://127.0.0.1/end/$K >/dev/null; t=$(now); ( dask >/dev/null 2>&1 ) & sleep 1.5; fy daemon stop >/dev/null 2>&1; echo "WALK the stop took $(( ($(now) - t) / 1000 )) s"; sleep 6; rm -f /tmp/gh/slowafter; fy daemon start >/dev/null 2>&1; sleep 10; tok; dask >/dev/null; sleep 4; dask >/dev/null; sleep 3; echo "WALK an ordinary stop: $(acct) $(made $t)"; open "an ordinary stop in the middle"
+          echo "== D. an ordinary stop while the provider has not answered and renews later"
+          connect; sleep 14; echo 4 >/tmp/gh/slowbefore; K=$(key); curl -sk https://127.0.0.1/end/$K >/dev/null; t=$(now); ( dask >/dev/null 2>&1 ) & sleep 1.5; fy daemon stop >/dev/null 2>&1; echo "WALK the stop took $(( ($(now) - t) / 1000 )) s"; sleep 6; rm -f /tmp/gh/slowbefore; fy daemon start >/dev/null 2>&1; sleep 10; tok; dask >/dev/null; sleep 4; dask >/dev/null; sleep 3; echo "WALK an early stop: $(acct) $(made $t)"; open "an ordinary stop before"
+          fi
+          elif [ "$PART" = one ]; then
+          echo "== 1. connected on 30, which keeps no renewal; then the update"
+          echo $LIFE >/tmp/gh/life; connect; t=$(now); press 33; tok; sleep $LIFE; dask >/dev/null; sleep 5; marked "an account of before, its key ended"; echo "WALK its words: $(words)"; look "account of before" $t
+          echo "== 2. signed in once more; nobody asks for longer than a key lives"
+          connect; sleep 2; t=$(now); sleep $(( LIFE + 40 )); echo "WALK the pairs: $(made $t)"; echo "WALK asks: $(dask | cut -c1-90)"; sleep 4; open "slept past the end"; look "slept past the end" $t; echo "WALK renewals: $(n $t)"
+          echo "== 3. the key is refused before its time, the renewal is good"
+          sleep 12; t=$(now); K=$(sudo awk '$3=="MADE"{k=$2} END{print k}' /tmp/gh/seen.txt); curl -sk https://127.0.0.1/end/$K >/dev/null; echo "WALK asks: $(dask | cut -c1-90)"; sleep 5; open "refused early"; look "refused early" $t; echo "WALK renewals: $(n $t)"; [ "$(n $t)" -ge 1 ] || wrong "not renewed after a 401"
+          echo "== 4. twenty at once when the key has just ended"
+          fy project add ~/demo >/dev/null 2>&1; P=$(C GET /v1/projects | jq -r '.. | objects | select(.root? // .path? // "" | tostring | endswith("/demo")) | .id' | head -1); C PUT /v1/projects/$P/accounts '{"accounts":["github-4242"]}' >/dev/null; C PATCH /v1/pulls/watch/$P '{"watch":false}' >/dev/null; C GET /v1/projects/$P/repos >/dev/null; sleep 3; echo "WALK gh before: $( cd ~/demo; fy gh -- pr list -R octo-made/demo 2>&1 | tail -1 | cut -c1-200; echo done )"; q=$(now)
+          sleep 12; K=$(sudo awk '$3=="MADE"{k=$2} END{print k}' /tmp/gh/seen.txt); t=$(now); curl -sk https://127.0.0.1/end/$K >/dev/null; for i in $(seq 1 20); do ( cd ~/demo; fy gh -- pr list -R octo-made/demo >/tmp/g$i.txt 2>&1; echo "$?" >/tmp/r$i.txt ) & done; dask >/dev/null; wait $(jobs -p | tail -20) 2>/dev/null; sleep 5; echo "WALK twenty: $(cat /tmp/r*.txt | sort | uniq -c | tr '\n' ' ') renewals $(n $t); shown to GitHub: $(seen $t) $(cat /tmp/g1.txt | tail -1 | cut -c1-160)"; [ "$(n $t)" = 1 ] || wrong "not one renewal"; open "twenty at once"
+          echo "== 5. two lives with a linked project that asks"
+          C PATCH /v1/pulls/watch/$P '{"watch":true}' >/dev/null; t=$(now); sleep $(( LIFE * 2 + 30 )); look "two lives" $t; echo "WALK the pairs: $(made $t)"; open "two lives"
+          else
+          echo $LIFE >/tmp/gh/life; press 33; tok; connect; sleep 2; open "part two, connected"
+          echo "== 6. a hard end before the provider has renewed, and one after it"
+          for w in before after; do sleep 12; echo 6 >/tmp/gh/slow$w; K=$(sudo awk '$3=="MADE"{k=$2} END{print k}' /tmp/gh/seen.txt); curl -sk https://127.0.0.1/end/$K >/dev/null; t=$(now); ( dask >/dev/null 2>&1 ) & sleep 3; kill -9 $(systemctl --user show -p MainPID --value fyd); sleep 25; rm -f /tmp/gh/slow$w; tok; echo "WALK asks: $(dask | cut -c1-120)"; sleep 5; echo "WALK a hard end $w: $(acct) $(made $t)"; case "$w:$(acct)" in before:*'"signedOut":null'*) ;; before:*) wrong "lost, though the provider had not renewed" ;; esac; done
+          case "$(acct)" in *'"signedOut":null'*) ;; *) connect; sleep 3 ;; esac
+          echo "== 7. an older copy of the folder, its pair used meanwhile"
+          sleep 12; fy daemon stop >/dev/null 2>&1; sleep 3; cp -a ~/.ferretry /tmp/copy; fy daemon start >/dev/null 2>&1; sleep 8; tok; K=$(sudo awk '$3=="MADE"{k=$2} END{print k}' /tmp/gh/seen.txt); curl -sk https://127.0.0.1/end/$K >/dev/null; dask >/dev/null; sleep 5; fy daemon stop >/dev/null 2>&1; sleep 3; mv ~/.ferretry /tmp/newer; mv /tmp/copy ~/.ferretry; fy daemon start >/dev/null 2>&1; sleep 10; tok; t=$(now); dask >/dev/null; sleep 5; marked "the older copy"; echo "WALK its words: $(words)"; echo "WALK $(made $t)"
+          echo "== 8. a refused renewal"
+          connect; sleep 14; open "signed in again"; touch /tmp/gh/refuse; K=$(sudo awk '$3=="MADE"{k=$2} END{print k}' /tmp/gh/seen.txt); curl -sk https://127.0.0.1/end/$K >/dev/null; t=$(now); dask >/dev/null; sleep 400; marked "a refused renewal"; echo "WALK looks in 400 s: $(users $t)"; echo "WALK tries in 400 s: $(sudo awk -v a=$t '$1>=a && $3=="REFUSED"{n++} END{print n+0}' /tmp/gh/seen.txt)"; rm -f /tmp/gh/refuse; connect; sleep 3; open "after a new sign-in"
+          echo "== 8b. the renewal is answered with another error, for good"
+          sleep 14; touch /tmp/gh/other; K=$(sudo awk '$3=="MADE"{k=$2} END{print k}' /tmp/gh/seen.txt); t=$(now); dask >/dev/null; sleep 3; open "the key is still good"; sleep 10; curl -sk https://127.0.0.1/end/$K >/dev/null; dask >/dev/null; sleep 5; marked "another error and an ended key"; echo "WALK tries: $(sudo awk -v a=$t '$1>=a && $3=="OTHER-ERROR"{n++} END{print n+0}' /tmp/gh/seen.txt)"; rm -f /tmp/gh/other; connect; sleep 3; open "after a new sign-in"
+          echo "== 8c. marked, and then the renewal works"
+          sleep 14; touch /tmp/gh/other; K=$(sudo awk '$3=="MADE"{k=$2} END{print k}' /tmp/gh/seen.txt); curl -sk https://127.0.0.1/end/$K >/dev/null; dask >/dev/null; sleep 5; marked "while the renewal fails"; rm -f /tmp/gh/other; clear "the renewal works again" 60
+          echo "== 9. a provider that gives keys without an end"
+          rm -f /tmp/gh/life; connect; sleep 14; t=$(now); echo "WALK asks: $(dask | cut -c1-90)"; sleep 3; open "no end"; echo "WALK renewals: $(n $t)"
+          sudo grep -c 'secret:true' /tmp/gh/seen.txt | sed 's/^/WALK renewals with a client secret: /'
+          fi
+          systemctl --user show -p NRestarts fyd
+          echo "== 5. where a raw key lies"
+          sudo sort -u /tmp/gh/keys >/tmp/gh/pat; sudo chmod 600 /tmp/gh/pat; sudo grep -rlF -f /tmp/gh/pat ~/.ferretry* ~/two ~/demo ~/.config ~/.cache /tmp 2>/dev/null | grep -vE '^/tmp/gh/(keys|pat)' | sed 's/^/WALK RAW KEY IN /'
+          echo "WALK raw key lines in the journal: $(sudo journalctl --no-pager 2>/dev/null | sudo grep -cF -f /tmp/gh/pat)"; sudo sh -c 'grep -lF -f /tmp/gh/pat /proc/[0-9]*/environ 2>/dev/null' | sed 's/^/WALK RAW KEY IN /'
+          echo "WALK never known keys: $(sudo grep -c UNKNOWN /tmp/gh/seen.txt)"
+          echo "WALK END bad=$bad"; exit $bad
