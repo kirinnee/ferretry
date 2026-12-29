@@ -1242,3 +1242,164 @@ describe('a "signed in" mark from before the sign-out cannot vouch for the sign-
     should(logged).eql(['site.example']);
   });
 });
+
+describe('a session that ran out: the whole sign-in as the Vault’s one request', () => {
+  const form = (host = 'site.example') =>
+    facts(host, {
+      login: true,
+      passwordForm: true,
+      fields: [
+        { selector: 'input:nth-of-type(1)', role: 'username' },
+        { selector: 'input:nth-of-type(2)', role: 'password' },
+      ],
+    });
+  const WHOLE: BrowserRecoveryAct = { do: 'raise', signIn: 'si_1', whole: true };
+  const opened = (settled: Promise<'answered' | 'refused'>) => ({
+    request: 'req-1',
+    sentence: 'One request is open.',
+    settled,
+  });
+
+  it('should open the Vault’s one request on the ferret’s own page, raise no card, lend its turn and release it once at the end', async () => {
+    const w = world([form(), facts('site.example')], [WHOLE, { do: 'none' }]);
+    const asks: { live: unknown; ferret: string; page: string; signIn: string; identity: string; origin: string }[] =
+      [];
+    let answer: (how: 'answered' | 'refused') => void = () => undefined;
+    const settled = new Promise<'answered' | 'refused'>(resolve => {
+      answer = resolve;
+    });
+    const recovery = new LoginRecovery({
+      ...w.ports(async () => 'refused'),
+      whole: async ask => {
+        asks.push(ask as never);
+        return opened(settled);
+      },
+    });
+    let finished: () => void = () => undefined;
+    const done = new Promise<void>(resolve => {
+      finished = resolve;
+    });
+    const first = await recovery.signIn(asked, w.control, async () => finished());
+    should(first).eql({ kind: 'waiting', say: 'One request is open.', request: 'req-1' });
+
+    await new Promise(resolve => setTimeout(resolve, 5));
+    should(w.raised).eql([]);
+    should(w.turns).eql(['begin']);
+    should(asks.map(({ live, ...rest }) => ({ ...rest, lent: typeof live }))).eql([
+      {
+        ferret: 's1',
+        page: 'site',
+        signIn: 'si_1',
+        identity: 'work',
+        origin: 'https://site.example',
+        lent: 'function',
+      },
+    ]);
+    // The owner pressed: the page is the site again, the recovery reads it and ends on the observer's proof.
+    w.advance();
+    answer('answered');
+    await done;
+    should(w.turns).eql(['begin', 'release']);
+    should(w.logged).eql(['site.example']);
+  });
+
+  const stops: ReadonlyArray<readonly [string, 'refused' | Outcome]> = [
+    ['stops it', 'refused'],
+    ['lets it run out', 'timeout'],
+  ];
+  for (const [name, how] of stops)
+    it(`should end the recovery, log nothing and give the turn back once when the owner ${name}`, async () => {
+      const w = world([form(), facts('site.example')], [WHOLE, { do: 'none' }]);
+      const recovery = new LoginRecovery({
+        ...w.ports(async () => 'refused'),
+        whole: async () => opened(Promise.resolve(how as 'refused')),
+      });
+      let over = 0;
+      const first = await recovery.signIn(asked, w.control, async () => {
+        over += 1;
+      });
+      await new Promise(resolve => setTimeout(resolve, 5));
+
+      should(first.kind).equal('waiting');
+      should(w.raised).eql([]);
+      should(w.logged).eql([]);
+      should(w.turns).eql(['begin', 'release']);
+      should(over).equal(1);
+    });
+
+  it('should raise the card exactly as it always did when no run was opened, or the port fails, or the port is not there', async () => {
+    for (const whole of [undefined, async () => undefined, async () => await Promise.reject(new Error('no vault'))]) {
+      const w = world([form(), facts('site.example')], [WHOLE, { do: 'none' }]);
+      const ports = w.ports(async () => 'refused');
+      const recovery = new LoginRecovery(whole === undefined ? ports : { ...ports, whole: whole as never });
+
+      const said = await recovery.recover(asked, w.control);
+
+      should(w.raised).have.length(1);
+      should(w.raised[0]).match({ target: { kind: 'page', key: 'site' }, secretHint: 'si_1' });
+      should(said).containEql('the input request was refused');
+    }
+  });
+
+  it('should not ask for a run in the machine’s own window, where the owner cleared the sign-ins', async () => {
+    const w = world([form(), facts('site.example')], [WHOLE, { do: 'none' }]);
+    const asks: unknown[] = [];
+    const recovery = new LoginRecovery({
+      ...w.ports(async () => 'refused'),
+      whole: async ask => {
+        asks.push(ask);
+        return opened(Promise.resolve('answered'));
+      },
+    });
+
+    await recovery.recover(
+      { ...asked, cleared: { signIn: 'si_1', nodes: ['si_1'], hosts: { si_1: ['https://site.example'] } } },
+      w.control,
+    );
+
+    should(asks).eql([]);
+    should(w.raised).have.length(1);
+  });
+
+  it('should not ask for a run once the owner already has this recovery’s request: the page is handed over, never a second request', async () => {
+    const w = world(
+      [form(), form('site.example'), facts('site.example')],
+      [{ do: 'raise', signIn: 'si_1' }, WHOLE, { do: 'none' }],
+    );
+    const asks: unknown[] = [];
+    const recovery = new LoginRecovery({
+      ...w.ports(async () => ({ outcome: 'asked', settled: Promise.resolve('answered' as const) })),
+      whole: async ask => {
+        asks.push(ask);
+        return opened(Promise.resolve('answered'));
+      },
+    });
+
+    await recovery.signIn(asked, w.control);
+    await new Promise(resolve => setTimeout(resolve, 5));
+
+    should(asks).eql([]);
+    should(w.raised).have.length(1);
+  });
+
+  it('should keep two ferrets on one profile and site to one request: the second is told one is under way and opens nothing', async () => {
+    const w = world([form(), facts('site.example')], [WHOLE, { do: 'none' }]);
+    const asks: unknown[] = [];
+    const recovery = new LoginRecovery({
+      ...w.ports(async () => 'refused'),
+      whole: async ask => {
+        asks.push(ask);
+        return opened(new Promise(() => undefined));
+      },
+    });
+
+    const first = await recovery.signIn(asked, w.control);
+    const second = await recovery.signIn({ ...asked, sessionId: 's2', page: 'other' }, w.control);
+
+    should(first.kind).equal('waiting');
+    should(second.kind).equal('stopped');
+    should(second.say).containEql('already under way');
+    should(asks).have.length(1);
+    should(w.raised).eql([]);
+  });
+});

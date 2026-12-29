@@ -9,6 +9,7 @@ import type {
   BrowserSignInLease,
 } from '@ferretry/plugin-browsers/contract';
 import {
+  type AccountId,
   type AccountList,
   type IdentityLink,
   placeHosts,
@@ -52,6 +53,11 @@ export interface RecoveryDeps {
   }) => Promise<void>;
   /** The login hosts each provider kind's button leads to. The product's table, or a test's. */
   readonly providerHosts: ProviderHosts;
+  /**
+   * Whether the owner's yes for this password sign-in is ONE press on the saved account: the account is Ask first, the strength is the
+   * app's and no grant of this ferret covers it (the just-in-time grants answer, so no second rule lives here). Absent, or a no: no.
+   */
+  readonly whole?: (ask: WholeSignInAsk) => Promise<boolean>;
   /** One login at a time per browser profile (`profile-login-lock.ts`); absent, a sign-in never waits. */
   readonly loginLock?: { begin(ask: { readonly ferret: string; readonly page: string }): Promise<BrowserSignInLease> };
   /**
@@ -81,6 +87,17 @@ export interface RecoveryDeps {
     readonly steps: readonly RecipeStep[];
   }) => Promise<void>;
 }
+
+/** What the whole-sign-in reading is asked: names and ids only. */
+export interface WholeSignInAsk {
+  readonly ferret: string;
+  /** The browser profile (the identity that holds the site). */
+  readonly profile: string;
+  readonly signIn: SignInId;
+  readonly account: AccountId;
+}
+
+export type WholeSignInPort = (ask: WholeSignInAsk) => Promise<boolean>;
 
 /** The chain a provider press would start: the relying site's sign-in and the provider's, in one profile. */
 export interface ChainAsk {
@@ -169,7 +186,11 @@ export class IdentityRecovery implements BrowserIdentityGuide {
       if (!facts.login && !formShown(facts)) return NONE;
       if (facts.verify) return { do: 'hand-over' };
       if (!formShown(facts)) return NONE;
-      return fillOrStop(list, facts, step.signIn);
+      const act = fillOrStop(list, facts, step.signIn);
+      // The site's OWN password sign-in of an account the owner is asked for first: the whole sign-in may be one request.
+      return act.do === 'raise' && (await this.whole(list, ferret, identity, step.signIn))
+        ? { ...act, whole: true }
+        : act;
     }
     if (step.do !== 'click-provider') return NONE;
 
@@ -281,6 +302,20 @@ export class IdentityRecovery implements BrowserIdentityGuide {
         steps: [...order],
       }).catch(() => undefined);
     }
+  }
+
+  private async whole(list: Listing, ferret: string, profile: string, signIn: SignInId): Promise<boolean> {
+    const found = list.signIns.find(each => each.id === signIn);
+    if (
+      found === undefined ||
+      found.method.kind !== 'password' ||
+      found.method.via !== undefined ||
+      found.via !== undefined
+    )
+      return false;
+    const account = list.accounts.find(each => each.id === found.account);
+    if (account?.fields.password !== true) return false;
+    return (await this.deps.whole?.({ ferret, profile, signIn, account: account.id }).catch(() => false)) === true;
   }
 
   private async covered(ask: ChainAsk): Promise<boolean> {

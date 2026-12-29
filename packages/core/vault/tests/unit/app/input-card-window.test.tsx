@@ -372,3 +372,54 @@ it('a key presses nothing where there is no Send, or a greyed one', () => {
   pressSend(row);
   expect(pressed).toBe(1);
 });
+
+describe('a sign-in with a saved account, in the window: one press covers what stands there', () => {
+  const START = 'https://example.test';
+  const OTHER = 'https://other.example.net';
+  const offered = (origin: string, digest: string, phase: 'ask' | 'typing' = 'ask') =>
+    terminalRequest({
+      target: { kind: 'sign-in', key: 'run' },
+      observed: undefined,
+      observedDigest: digest.repeat(64),
+      fields: [{ id: 'password', label: 'Password', sensitivity: 'secret' }],
+      signIn: {
+        start: START,
+        mode: 'all',
+        phase,
+        steps: [{ origin, kind: 'password', state: 'now' }],
+        ...(phase === 'ask' ? { saved: { entry: 'EXAMPLE', label: 'Example', makesCode: false } } : {}),
+      },
+    });
+  const button = (root: ParentNode) =>
+    must(root.querySelector<HTMLButtonElement>('footer [data-sign-in-with-saved]'), 'Sign in');
+
+  it('a press on a card that has just come sends nothing and says so; one after it stood still sends once', async () => {
+    const card = await opened(offered(START, 'a'));
+    await interact(() => button(card.root).click());
+    await settle();
+    expect(card.sent()).toBe(0);
+    expect(card.part('footer [data-request-too-soon]').textContent).toBe('Too soon, not sent. Press again.');
+    await still();
+    await interact(() => button(card.root).click());
+    await settle();
+    expect(card.sent()).toBe(1);
+  });
+
+  it('a second tap never approves the next address: it asks again there, and the button counts its half second anew', async () => {
+    const card = await opened(offered(START, 'a'), () => ({ state: 'pending' }));
+    await still();
+    await interact(() => button(card.root).click());
+    await settle();
+    expect(card.sent()).toBe(1);
+    await still();
+    // The site went to another address: the same button in the same place now means something else.
+    await card.again(offered(OTHER, 'b'));
+    await interact(() => button(card.root).click());
+    await settle();
+    expect(card.sent()).toBe(1);
+    await still();
+    await interact(() => button(card.root).click());
+    await settle();
+    expect(card.sent()).toBe(2);
+  });
+});
