@@ -72,4 +72,10 @@ describe('the stream fields that differ between releases are inside the voice co
     };
     expect(await surface(withoutKey)).not.toBe(await surface(contract));
   });
+
+  test('the played frame (what the person heard, in numbers) is in that hash, so a page that sends it never opens a stream to a machine that would refuse it', async () => {
+    const { PlayedFrameSchema: frame, ...without } = contract;
+    expect(frame).toBeInstanceOf(z.ZodType);
+    expect(await surface(without)).not.toBe(await surface(contract));
+  });
 });
