@@ -2272,6 +2272,44 @@ describe('the window that comes by itself', () => {
     }
   });
 
+  it('does not come and go without end: a card the page takes and loses again at once waits in the line; one it had for a while opens again', async () => {
+    POPUP.pauseMs = 0;
+    const world = rig([card('a')]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    const takes = async (ms: number): Promise<void> => {
+      setSystemTime(new Date(NOW));
+      let release = (): void => undefined;
+      await interact(() => {
+        release = holdRequestOnScreen('m', 'A1');
+      });
+      await settle();
+      expect([shown(), bar()]).toEqual([null, null]);
+      setSystemTime(new Date(NOW + ms));
+      await interact(() => release());
+      await settle();
+    };
+    try {
+      await settle();
+      expect(shown()).toBe('a');
+      await takes(5_000);
+      expect(shown()).toBe('a');
+      await takes(20);
+      expect(shown()).toBeNull();
+      expect(bar()).not.toBeNull();
+      // It does not stand in the way of another: that one opens by itself.
+      await interact(() => world.raise(card('b')));
+      await settle();
+      expect(shown()).toBe('b');
+      await click(notNow());
+      await settle();
+      // A press still opens it.
+      await openBar();
+      expect(['a', 'b']).toContain(shown() ?? 'none');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it('waits for a pause in typing, and then opens', async () => {
     POPUP.pauseMs = 40;
     const world = rig([]);
