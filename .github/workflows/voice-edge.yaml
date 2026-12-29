@@ -1,0 +1,34 @@
+name: The update above the edge, one try
+on:
+  push:
+    branches: ['nixreal/voice-edge*']
+permissions:
+  contents: read
+jobs:
+  try:
+    name: 8 GiB, five ferrets above the new edge
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash --noprofile --norc {0}
+    env:
+      FY_RELAY_DIRECTORY_ORIGIN: 'off'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: The build before, the new one, and the update between them
+        run: |
+          sudo swapoff -a; sudo loginctl enable-linger "$USER"; sleep 3
+          export XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
+          npm i -g bun@1.4.4 2>&1 | tail -1
+          git worktree add -q --detach /tmp/before "$(cat walk-voice-cap/before.txt)" 2>/dev/null || { git fetch -q --depth 1 origin "$(cat walk-voice-cap/before.txt)" && git worktree add -q --detach /tmp/before FETCH_HEAD; }
+          mkdir -p /tmp/before/walk-voice-cap && cp walk-voice-cap/edge.ts /tmp/before/walk-voice-cap/
+          (cd /tmp/before && HUSKY=0 bun install --frozen-lockfile 2>&1 | tail -1); HUSKY=0 bun install --frozen-lockfile 2>&1 | tail -1
+          sudo systemctl set-property --runtime "user-$(id -u).slice" MemoryMax=8G MemorySwapMax=0
+          for p in $(pgrep -f 'Runner|hosted-compute|provisioner'); do sudo choom -n -1000 -p "$p" >/dev/null; done
+          run() { timeout 300 systemd-run --user --wait --pipe --quiet --collect --unit="edge-$2" -p KillMode=process -p WorkingDirectory="$1" -E PATH="$PATH" -E HOME="$HOME" -E XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" -E WALK_PART="$2" "$(command -v bun)" walk-voice-cap/edge.ts; echo "rc=$?"; }
+          run /tmp/before old 2>&1; run "$PWD" new 2>&1
+          systemctl --user show ferretry_fleet.slice ferretry_fleet-voice.slice -p Id -p MemoryMax -p MemoryHigh | tr '\n' ' '
