@@ -123,6 +123,8 @@ function build(
   /** What the keeper was asked: whose account, at which address. */
   const asked: { username: string | undefined; origin: string }[] = [];
   let usableCalls = 0;
+  /** The roles the saved account was read for, in order (never the values). */
+  const filled: string[] = [];
   const saved: { username?: string; usernameAt?: string; password: string; passwordAt: string }[] = [];
   const run = new VaultSignInRun({
     timers: { after: async () => await new Promise<void>(() => undefined) },
@@ -189,14 +191,15 @@ function build(
               const answer = account.usableAt === undefined ? true : await account.usableAt(usableCalls);
               return answer && account.usable !== false && origin === A;
             },
-            fill: async (role: string) => ({
-              text: role === 'username' ? NAME : role === 'password' ? SECRET : ONE_TIME,
-            }),
+            fill: async (role: string) => {
+              filled.push(role);
+              return { text: role === 'username' ? NAME : role === 'password' ? SECRET : ONE_TIME };
+            },
             signedIn: async () => undefined,
           },
         }),
   });
-  return { run, holder, world, typed, shown, settled, kept, clock, values, yoursNotes, saved, asked };
+  return { run, holder, world, typed, shown, settled, kept, clock, values, yoursNotes, saved, asked, filled };
 }
 type T = ReturnType<typeof build>;
 
@@ -1102,8 +1105,12 @@ describe('a saved account with no kept way: a way guessed, one press', () => {
     const second = arrive(t, ['code'], 'code');
     await flush();
 
+    // A code page right after the name page is not the guess's password and not the app's code: nothing typed, nothing read, asked anew.
     should(texts(t)).eql([NAME]);
+    should(t.filled).eql(['username']);
+    should(last(t).card.phase).equal('ask');
     should(last(t).card.changed).equal(undefined);
+    should(last(t).fields.map(field => field.id)).eql(['code']);
     await t.run.abort('owner');
     await second;
   });

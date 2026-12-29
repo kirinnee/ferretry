@@ -784,6 +784,8 @@ export class VaultSignInRun implements SignInRun {
     const { guessed } = this.#plan ?? {};
     if (this.#plan === undefined) return;
     this.#deps.holder.letGoUnused();
+    // The guess is left: the press no longer covers the rows it made up.
+    if (this.#plan.guessed === true) this.#covered = [];
     this.#plan = undefined;
     // A site that does not follow a GUESSED way has not changed: nothing was known of it.
     if (changed && guessed !== true) this.#changed = true;
