@@ -286,6 +286,8 @@ export const FerretAskViewSchema = z.looseObject({
         title: z.string().min(1),
         /** The file is not there yet. */
         isNew: z.boolean(),
+        /** What a person has to know of this file, whatever changes in it. */
+        note: z.string().optional(),
         /** What it loosens, in the program's words; empty: nothing. */
         loosens: z.array(z.string()),
         /**
