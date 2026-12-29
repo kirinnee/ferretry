@@ -142,6 +142,9 @@ describe('a person decides', () => {
     expect((await refusal(() => say(w, 'later'))).status).toBe(409);
     await say(w, 'yes');
     expect(await say(w, 'later')).toMatchObject({ outcome: 'later' });
+    // Only the line of the seconds in which the yes can be taken back is left (ferret-undo.test.ts), and it goes with them.
+    expect((await w.list()).map(each => [each.phase, each.undo === undefined])).toEqual([['gone', false]]);
+    await w.advance(10_001);
     expect(await w.list()).toEqual([]);
     w.stop();
   });

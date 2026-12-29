@@ -38,6 +38,8 @@ export const blindingPlugin = (id: string): boolean => (BLINDING.plugins as read
  * `passkey`: the way back loosens something, so the press asks for the passkey (and nothing goes back by itself). Never any file text.
  */
 export const FerretUndoViewSchema = z.looseObject({
+  /** Names exactly this line: a press carries it, and a press with another one changes nothing. */
+  etag: z.string().min(1),
   kind: z.enum(['undo', 'return']),
   /** The seconds left, counted by the daemon when this was read. */
   leftMs: z.number().int().min(0),

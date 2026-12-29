@@ -316,8 +316,8 @@ describe('the card of settings a ferret asks for', () => {
       { id: 'ask-9', etag: 'etag-9', answer: 'yes' },
       { id: 'ask-9', etag: 'etag-9', answer: 'yes' },
     ]);
-    expect(w.text()).toBe('Allowed. The settings are changed.');
-    expect(w.done).toEqual(['done']);
+    // The card goes on: the machine's list says what became of it (the Undo line, or why it is over).
+    expect(w.done).toEqual(['refresh']);
     await w.view.unmount();
   });
 
@@ -339,6 +339,117 @@ describe('the card of settings a ferret asks for', () => {
     expect(ferretAskTitle({ ...over, phase: 'gone' })).toBe('Change Limits for ferrets?');
     const many = ['Claude Code setup of the garden', 'Codex setup of the garden', 'Voice settings'];
     expect(ferretAskTitle({ ...over, names: many })).toBe('Change 3 settings files?');
+  });
+});
+
+const UNDONE = {
+  id: 'ask-9',
+  etag: 'etag-9',
+  phase: 'gone' as const,
+  names: ['Limits for ferrets'],
+  why: '',
+  ferret: 'ferret-1',
+  ferretName: 'wren',
+  raisedAt: '2026-12-29T18:00:00.000Z',
+  says: 'Allowed.',
+  undo: {
+    etag: 'undo-1',
+    kind: 'undo' as const,
+    leftMs: 10_000,
+    passkey: false,
+    words: 'Puts Limits for ferrets back as they were.',
+  },
+};
+const UNDO = 'POST /v1/config/asks/undo';
+
+describe('after a yes: the seconds in which it can be taken back', () => {
+  it('says it is changed, for how long, what a press does, and stays until the daemon says it is over', async () => {
+    const w = await drawn(() => ({}), UNDONE);
+    expect(w.text()).toContain('Changed. You can undo it for 10 s.');
+    expect(w.text()).toContain('Puts Limits for ferrets back as they were.');
+    expect(w.view.container.querySelector('[data-ferret-undo-keep]')).toBeNull();
+    expect(w.done).toEqual([]);
+    expect(ferretAskTitle(UNDONE)).toBe('Changed Limits for ferrets');
+    await w.view.unmount();
+  });
+
+  it('Undo is pressed with the etag of its own line, and says what became of it', async () => {
+    const w = await drawn(
+      () => ({ outcome: 'undone', restartNeeded: false, says: 'Put back: Limits for ferrets as before.' }),
+      UNDONE,
+    );
+    await press(w.view.container, '[data-ferret-undo-press]');
+    expect(w.calls.map(call => [call.route, call.init?.body])).toEqual([
+      [UNDO, { id: 'ask-9', etag: 'undo-1', answer: 'undo' }],
+    ]);
+    expect(w.text()).toBe('Put back: Limits for ferrets as before.');
+    expect(w.done).toEqual(['done']);
+    await w.view.unmount();
+  });
+
+  it('a look that goes back by itself says so and offers Keep', async () => {
+    const back = { ...UNDONE, undo: { ...UNDONE.undo, kind: 'return' as const } };
+    const w = await drawn(() => ({ outcome: 'kept', restartNeeded: false, says: 'Kept as it is.' }), back);
+    expect(w.text()).toContain('How the app looks goes back by itself in 10 s unless you keep it.');
+    await press(w.view.container, '[data-ferret-undo-keep]');
+    expect(w.calls.map(call => call.init?.body)).toEqual([{ id: 'ask-9', etag: 'undo-1', answer: 'keep' }]);
+    expect(w.text()).toBe('Kept as it is.');
+    await w.view.unmount();
+  });
+
+  it('a way back that allows more says so on the button, and the passkey is asked once, bound to that press', async () => {
+    let tries = 0;
+    const prompts: unknown[] = [];
+    const more = { ...UNDONE, undo: { ...UNDONE.undo, passkey: true } };
+    const w = await drawn(
+      () => {
+        tries += 1;
+        if (tries === 1)
+          throw new Refusal(403, 'grant_step_up_required', 'step up', {
+            code: 'grant_step_up_required',
+            demand: { subject: 'ferret-undo:v1:abc' },
+          });
+        return { outcome: 'undone', restartNeeded: false, says: 'Put back.' };
+      },
+      more,
+      async (act, subject) => {
+        prompts.push([act, subject]);
+        return true;
+      },
+    );
+    expect(w.text()).toContain('Undo (asks for your passkey)');
+    await press(w.view.container, '[data-ferret-undo-press]');
+    expect(prompts).toEqual([['put it back', 'ferret-undo:v1:abc']]);
+    expect(w.calls).toHaveLength(2);
+    expect(w.text()).toBe('Put back.');
+    await w.view.unmount();
+  });
+
+  it('a refusal is said in its words and the card is read again; the seconds out on this page ask the daemon what became of it', async () => {
+    const w = await drawn(
+      throwing(new Refusal(409, 'config_conflict', 'limits.yaml changed since, so nothing was put back.')),
+      UNDONE,
+    );
+    await press(w.view.container, '[data-ferret-undo-press]');
+    expect(w.text()).toContain('limits.yaml changed since, so nothing was put back.');
+    expect(w.done).toContain('refresh');
+    await w.view.unmount();
+    const out = await drawn(() => ({}), { ...UNDONE, undo: { ...UNDONE.undo, leftMs: 0 } });
+    await settle();
+    expect(out.done).toContain('refresh');
+    await out.view.unmount();
+  });
+
+  it('with the restart of a plugin the line stands beside it; a card that is over with no Undo still leaves', async () => {
+    const restart = { ...ASK, phase: 'restart' as const, undo: UNDONE.undo };
+    const w = await drawn(() => ({}), restart);
+    expect(w.text()).toContain('Changed. You can undo it for 10 s.');
+    expect(w.view.container.querySelector('[data-ferret-ask-restart]')).not.toBeNull();
+    await w.view.unmount();
+    const { undo: _undo, ...plain } = UNDONE;
+    const over = await drawn(() => ({}), plain);
+    expect(over.done).toEqual(['done']);
+    await over.view.unmount();
   });
 });
 

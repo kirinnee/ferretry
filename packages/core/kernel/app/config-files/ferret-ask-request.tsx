@@ -91,9 +91,14 @@ type Pressed =
   | { readonly kind: 'failed'; readonly sentence: string };
 
 /** The press of Undo or Keep on a change that was allowed. */
-async function sendUndo(client: KernelClient, ask: FerretAskView, answer: 'undo' | 'keep'): Promise<Pressed> {
+async function sendUndo(
+  client: KernelClient,
+  ask: FerretAskView,
+  etag: string,
+  answer: 'undo' | 'keep',
+): Promise<Pressed> {
   try {
-    const said = await client.call('POST /v1/config/asks/undo', { body: { id: ask.id, etag: ask.etag, answer } });
+    const said = await client.call('POST /v1/config/asks/undo', { body: { id: ask.id, etag, answer } });
     const parsed = FerretUndoAnswerSchema.safeParse(said);
     return { kind: 'done', says: parsed.success ? parsed.data.says : 'Done.' };
   } catch (cause) {
@@ -156,13 +161,13 @@ function UndoLineLive({
   const seconds = useSecondsLeft(undo.leftMs, onRefresh);
   const press = async (answer: 'undo' | 'keep'): Promise<void> => {
     setDoing({ status: 'busy', act: 'yes' });
-    let sent = await sendUndo(client, ask, answer);
+    let sent = await sendUndo(client, ask, undo.etag, answer);
     if (sent.kind === 'step-up') {
       if (askPasskey === undefined || !(await askPasskey('put it back', sent.subject))) {
         setDoing({ status: 'failed', sentence: NOT_CONFIRMED });
         return onRefresh();
       }
-      sent = await sendUndo(client, ask, answer);
+      sent = await sendUndo(client, ask, undo.etag, answer);
     }
     if (sent.kind === 'done') {
       setDoing({ status: 'done', says: sent.says });
