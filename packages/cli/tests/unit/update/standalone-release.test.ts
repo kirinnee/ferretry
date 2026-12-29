@@ -11,7 +11,8 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
 });
 const ALL = ['checksums.txt', 'checksums.txt.sig', 'fy_linux_amd64.tar.gz'];
-const STILL = 'The new version is still being put up. Try again in a few minutes; nothing was changed.';
+const STILL =
+  'fy_linux_amd64.tar.gz does not match its signed checksum, also after 3 downloads. A new version may still be going up: try again in a few minutes. Nothing was changed.';
 /** The right key's name over a signature of something else: what an old signature beside a new list looks like. */
 const otherSignature = async (files: ReadonlyMap<string, Uint8Array | string>): Promise<string> =>
   `${String(files.get('checksums.txt.sig')).split('.')[0]}.${b64(new Uint8Array(64).buffer)}\n`;
