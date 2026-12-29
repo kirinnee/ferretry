@@ -33,6 +33,12 @@
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--flow-3, 12px)), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - var(--flow-3, 12px)), transparent);
 }
+/* THE MEANING OF A WORD is drawn inside its text and, on a phone, is a sheet fixed at the bottom of the window: under the scroller. A mask cuts
+   everything outside the scroller's own box, a fixed child too, so it is not held while a meaning is open (the chat has the same rule). */
+.fy-ask-sheet:has(.dh-pop) {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
 /* The topic and the X stay in reach while the words scroll under them, on the sheet's own paper. */
 .fy-ask-head {
   position: sticky;
@@ -286,7 +292,8 @@
 .fy-ask-part__text[data-brief='cut'] {
   mask-image: linear-gradient(to bottom, #000 calc(100% - 2em), transparent);
 }
-.fy-ask-part__text[data-brief]:has(:focus-visible) {
+.fy-ask-part__text[data-brief]:has(:focus-visible),
+.fy-ask-part__text[data-brief]:has(.dh-pop) {
   max-height: none;
   mask-image: none;
 }
