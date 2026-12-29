@@ -64,3 +64,11 @@ self.onmessage = event => {
       }),
   );
 };
+
+// RIG (throwaway): what this thread's own JavaScript holds, every 15 s.
+setInterval(() => {
+  try {
+    const m = process.memoryUsage();
+    (require('node:fs') as typeof import('node:fs')).appendFileSync('/tmp/ranee-js.' + process.pid, JSON.stringify({ who: 'bulk.worker', at: Date.now(), total: m.heapTotal, used: m.heapUsed, external: m.external, buffers: m.arrayBuffers }) + '\n');
+  } catch {}
+}, 15_000).unref();

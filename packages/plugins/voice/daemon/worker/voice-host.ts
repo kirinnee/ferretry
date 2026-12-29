@@ -173,3 +173,11 @@ async function host(): Promise<void> {
   // The daemon closed its end: it is gone, or it let this host go.
   process.exit(0);
 }
+
+// RIG (throwaway): what this thread's own JavaScript holds, every 15 s.
+setInterval(() => {
+  try {
+    const m = process.memoryUsage();
+    (require('node:fs') as typeof import('node:fs')).appendFileSync('/tmp/ranee-js.' + process.pid, JSON.stringify({ who: 'voice-host', at: Date.now(), total: m.heapTotal, used: m.heapUsed, external: m.external, buffers: m.arrayBuffers }) + '\n');
+  } catch {}
+}, 15_000).unref();
