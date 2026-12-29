@@ -89,4 +89,5 @@ export const SEARCH_CONFIG = defineConfig({
   schema: SearchConfigSchema,
   axis: 'configure',
   loosens: searchLoosens,
+  names: { providers: 'Who is asked, in this order, and with which key', dailyCap: 'Most searches in a day' },
 });

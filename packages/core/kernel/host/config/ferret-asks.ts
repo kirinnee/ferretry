@@ -231,7 +231,7 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
   };
   /** Every line and every loosening of an ask, as one digest: what a person reads. */
   const shownOf = (files: readonly PreparedFile[]): string =>
-    sha(JSON.stringify(files.map(file => [file.path, file.isNew, file.loosens, file.lines])), 40);
+    sha(JSON.stringify(files.map(file => [file.path, file.isNew, file.note ?? '', file.loosens, file.lines])), 40);
 
   /** What an ask is drawn from and answered against: the files as they are at this moment. */
   interface Now {
@@ -267,7 +267,8 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
       ? pluginsView(row)
       : {
           names: pathsOf(row.changes).map(settingsFileTitle),
-          files: now.settings.map(({ path, title, isNew, loosens, lines }) => ({
+          files: now.settings.map(({ path, title, note, isNew, loosens, lines }) => ({
+            ...(note === undefined ? {} : { note }),
             path,
             title,
             isNew,
