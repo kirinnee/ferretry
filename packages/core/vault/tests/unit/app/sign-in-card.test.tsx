@@ -17,7 +17,12 @@ const START = 'https://login.example.com';
 const SITE = 'https://app.example.com';
 const SAVE_ROUTE = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/save';
 
-type Step = { origin: string; kind: string; state: 'done' | 'now' | 'next'; problem?: 'refused' | 'too_old' };
+type Step = {
+  origin: string;
+  kind: string;
+  state: 'done' | 'now' | 'next';
+  problem?: 'refused' | 'too_old' | 'saved_unusable';
+};
 
 const FIELDS = {
   username: { id: 'username', label: 'Username', sensitivity: 'plain' },
@@ -738,7 +743,11 @@ describe('the sign-in card: the Save question', () => {
 
 describe('the sign-in card: one card walked from the first step to the Save question', () => {
   const digest = (n: number) => String(n).repeat(64).slice(0, 64);
-  const step = (kind: string, state: 'done' | 'now' | 'next', problem?: 'refused' | 'too_old'): Step => ({
+  const step = (
+    kind: string,
+    state: 'done' | 'now' | 'next',
+    problem?: 'refused' | 'too_old' | 'saved_unusable',
+  ): Step => ({
     origin: START,
     kind,
     state,
