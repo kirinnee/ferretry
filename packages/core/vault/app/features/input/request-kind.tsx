@@ -31,6 +31,18 @@ import { InputCard } from './input-card.tsx';
 /** A card older than this was observed a while ago: opening it reads the request again at once. */
 export const STALE_CARD_MS = 60_000;
 
+/** What the card warns of, in one line. */
+const warnings = (request: InputRequest): string =>
+  [request.risk, ...(request.risks ?? [])].map(risk => risk?.reason ?? '').join('\n');
+
+/** Where the value would go, as the daemon saw it last: another site, another program at the prompt, a secret that is there by now. */
+const placeSeen = ({ observed: seen }: InputRequest): string => {
+  if (seen === undefined) return '';
+  if (seen.kind === 'page') return [seen.origin, ...seen.fields.map(field => field.frameOrigin)].join(' ');
+  if (seen.kind === 'terminal') return `${seen.program ?? ''} ${seen.promptLine}`;
+  return JSON.stringify(seen);
+};
+
 /** One input request as a card of the Requests modal. */
 export function inputCard(client: VaultClient, request: InputRequest, agentName?: string): RequestCard {
   return {
@@ -39,6 +51,9 @@ export function inputCard(client: VaultClient, request: InputRequest, agentName?
     // A value is typed into this card: the chat of the ferret that asked says "Open the request" and never draws the field.
     from: request.sessionId,
     pending: request.state === 'pending',
+    // A warning or a place that was not there when the card was read makes it another version: its answers wait again. What was typed stays, for the
+    // machine redraws a request only while it is the same field.
+    ...(request.signIn === undefined ? { version: `${placeSeen(request)}\n${warnings(request)}` } : {}),
     rank: asksCode(request) ? 0 : 1,
     raisedAt: request.raisedAt,
     title: titleWords(request, agentName ?? 'The ferret'),

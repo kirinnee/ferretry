@@ -12,6 +12,7 @@ import {
   REQUEST_WAITS,
   RequestBody,
   RequestButtons,
+  RequestEnd,
   type RequestCard,
   RequestHere,
   type RequestHereProps,
@@ -46,7 +47,7 @@ const wait = (ms: number): Promise<void> =>
   });
 
 let answered: string[] = [];
-type Seen = 'card' | 'end' | 'foot';
+type Seen = 'card' | 'end' | 'named' | 'foot';
 let sights: ((share: number, only?: Seen) => void)[] = [];
 /** The card, its end and its answers at the foot of a page come into sight, or only one of them. */
 const sees = (share: number, only?: Seen): void => {
@@ -63,9 +64,10 @@ beforeEach(() => {
   forgetStoodPress();
   globalThis.IntersectionObserver = class {
     #what: Seen = 'card';
+    #isOff = false;
     constructor(tell: (seen: readonly unknown[]) => void) {
       sights.push((share, only) => {
-        if (only !== undefined && only !== this.#what) return;
+        if (this.#isOff || (only !== undefined && only !== this.#what)) return;
         tell([
           {
             isIntersecting: share > 0,
@@ -78,12 +80,16 @@ beforeEach(() => {
     }
     observe(element: Element): void {
       this.#what = element.hasAttribute('data-request-end')
-        ? 'end'
+        ? element.getAttribute('data-request-end') === 'kind'
+          ? 'named'
+          : 'end'
         : element.hasAttribute('data-request-here')
           ? 'card'
           : 'foot';
     }
-    disconnect(): void {}
+    disconnect(): void {
+      this.#isOff = true;
+    }
   } as unknown as typeof IntersectionObserver;
 });
 afterEach(async () => {
@@ -221,6 +227,34 @@ describe('a press', () => {
     await page.press('[data-yes]');
     expect(answered).toEqual(['yes 1']);
     expect(page.find('[data-request-too-soon]')).toBeNull();
+  });
+
+  it('says that nothing was sent until the next letter is typed in it, or another version comes', async () => {
+    const withBox = (version: string) =>
+      cardOf({
+        version,
+        render: () => (
+          <RequestButtons>
+            <input data-word="" />
+            <button data-yes="" type="button">
+              Send
+            </button>
+          </RequestButtons>
+        ),
+      });
+    list([withBox('1')]);
+    const page = await here();
+    const said = () => page.find('[data-request-too-soon]') !== null;
+    await page.press('[data-yes]');
+    await wait(5_000);
+    expect(said()).toBe(true);
+    await interact(() => page.find('[data-word]')?.dispatchEvent(new Event('input', { bubbles: true })));
+    expect(said()).toBe(false);
+    await interact(() => list([withBox('2')]));
+    await page.press('[data-yes]');
+    expect(said()).toBe(true);
+    await interact(() => list([withBox('3')]));
+    expect(said()).toBe(false);
   });
 
   it('says it too when the card moved the button away under the finger, for then no button gets the click', async () => {
@@ -410,6 +444,38 @@ describe('a press', () => {
     await wait(90);
     await page.press('[data-yes]');
     expect(answered).toEqual(['merge']);
+  });
+
+  it('counts at once on a button that stood there greyed for the person’s own typing, never while it is off for another reason', async () => {
+    let set = (_off: boolean, _waits: boolean): void => undefined;
+    const Typed = () => {
+      const [[off, waits], put] = useState([true, true]);
+      set = (nowOff, nowWaits) => put([nowOff, nowWaits]);
+      return (
+        <RequestButtons>
+          <button
+            data-waits-for-typing={waits ? '' : undefined}
+            data-yes=""
+            disabled={off}
+            onClick={() => answered.push('send')}
+            type="button"
+          >
+            Send
+          </button>
+        </RequestButtons>
+      );
+    };
+    list([cardOf({ render: () => <Typed /> })]);
+    const page = await here();
+    await wait(300);
+    await interact(() => set(false, true));
+    await page.press('[data-yes]');
+    expect(answered).toEqual(['send']);
+    await interact(() => set(true, false));
+    await wait(300);
+    await interact(() => set(false, true));
+    await page.press('[data-yes]');
+    expect(answered).toEqual(['send']);
   });
 
   it('answers what was seen: a new version says that it is new and takes no press at first', async () => {
@@ -682,6 +748,41 @@ describe('the row of answers', () => {
     isLoaded = true;
     await wait(70);
     expect(page.find('footer [data-yes]')).not.toBeNull();
+  });
+
+  it('is read up to the place its kind names, and to its own end once that place is gone', async () => {
+    let shows = (_on: boolean): void => undefined;
+    const Named = ({ children }: { readonly children: ReactNode }) => {
+      const [on, setOn] = useState(true);
+      shows = setOn;
+      return (
+        <>
+          <div className="relative">What it asks for.{on ? <RequestEnd /> : null}</div>
+          <p>A folded picture.</p>
+          {children}
+        </>
+      );
+    };
+    const card = cardOf();
+    list([{ ...card, render: props => <Named>{card.render(props)}</Named> }]);
+    const page = await docked();
+    const brought: (string | null)[] = [];
+    for (const each of page.root.querySelectorAll('[data-request-end]'))
+      each.scrollIntoView = () => brought.push(each.getAttribute('data-request-end'));
+    await page.press('footer [data-request-look]');
+    expect(brought).toEqual(['kind']);
+    await interact(() => sees(1, 'named'));
+    await wait(90);
+    expect(page.find('footer [data-yes]')).not.toBeNull();
+    await mounted?.unmount();
+    const other = await docked();
+    await interact(() => shows(false));
+    await interact(() => sees(1, 'named'));
+    await wait(90);
+    expect(other.find('footer [data-yes]')).toBeNull();
+    await interact(() => sees(1, 'end'));
+    await wait(90);
+    expect(other.find('footer [data-yes]')).not.toBeNull();
   });
 
   it('stops a yes that a kind draws before the end was seen', async () => {

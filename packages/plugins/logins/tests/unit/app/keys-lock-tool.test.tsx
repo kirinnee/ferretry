@@ -180,8 +180,9 @@ describe('the makers a tool with halves of its own is offered (keys:kiro, keys:c
         preset.halves.map(half => half.harness),
         preset.id,
       ).toContain('opencode');
-    expect(ids('opencode')).not.toContain('minimax');
-    expect(ids('opencode')).not.toContain('deepseek');
+    // MiniMax and DeepSeek keep an opencode half now: their keys are listed on the OpenCode page; the Kiro key is not OpenCode's.
+    expect(ids('opencode')).toContain('minimax');
+    expect(ids('opencode')).toContain('deepseek');
     expect(ids('opencode')).not.toContain('kiro-api-key');
   });
 

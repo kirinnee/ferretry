@@ -64,6 +64,7 @@ describe('presetView', () => {
       ['codex', true, 'https://api-docs.deepseek.com/quick_start/agent_integrations/codex'],
       // dsh spends the same key (`shared/key-tools.ts`): one more half, not a replacement for either.
       ['dsh', true, null],
+      ['opencode', true, 'https://opencode.ai/docs/providers/'],
     ]);
     should(actual.variables).containDeep([
       { name: 'ANTHROPIC_AUTH_TOKEN', kind: 'secret', secret: 'DEEPSEEK_API_KEY', harnesses: ['claude-code'] },

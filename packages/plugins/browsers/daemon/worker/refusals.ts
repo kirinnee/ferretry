@@ -15,6 +15,8 @@ export const WORKER_REFUSALS = {
     'withheld: a frame of this page could not be checked for sensitive fields; try again, and load the page again if it stays so',
   'export-held':
     "PDF and downloads are withheld because this browser context received a sensitive value; restart this identity's browser to export again",
+  'page-export-held':
+    'no PDF or file: a card number or another sensitive value stands on this page; try again once it is gone from it',
   unchecked:
     'The browser could not do that, and this page could not be checked for sensitive fields, so nothing of it is shown; look at it again, and load the page again if it stays so',
 } as const;

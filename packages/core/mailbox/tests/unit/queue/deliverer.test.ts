@@ -1356,6 +1356,22 @@ describe('a flurry to a Claude pane that sends now', () => {
     should(w.handed).eql(['a']);
   });
 
+  it('a message proven never typed keeps its words; a person is told to send it again, a ferret only what happened', async () => {
+    const w = new World(message('mine', 'human'), message('peer', 'agent', 1));
+    w.answers.push({ kind: 'unproven' });
+    await w.deliverer.look(ID);
+    w.answers.push({ kind: 'unproven' });
+    w.fates.set('mine', 'timed_out');
+    await w.deliverer.look(ID);
+    w.fates.set('peer', 'timed_out');
+    await w.deliverer.look(ID);
+
+    should(w.state('mine')).containEql({ state: 'failed', failure: 'it never reached the agent; send it again' });
+    should(w.state('peer')).containEql({ state: 'failed', failure: 'it never reached the agent' });
+    should(w.state('mine')?.text).be.a.String().and.not.be.empty();
+    should(w.handed).eql(['mine', 'peer']);
+  });
+
   it('delivers at once, with no window, to an idle prompt: the plain submit is unchanged', async () => {
     const w = world(blocker('a', 0));
     w.pane = pane({ promptReady: true, activeWork: false });
