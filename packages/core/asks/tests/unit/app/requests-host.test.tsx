@@ -449,6 +449,49 @@ describe('the Requests modal', () => {
     }
   });
 
+  it('a finger whose down fell inside the half second and whose made-up mouse events come after it is still nothing; a stopped tap with no click leaves the next click alone', async () => {
+    setSystemTime(new Date(NOW));
+    forgetPageQuiet();
+    const world = rig([card('a')]);
+    let taps = 0;
+    const mounted = await mount(
+      <>
+        <button data-page-button="" onClick={() => (taps += 1)} type="button">
+          Merge
+        </button>
+        <Machine daemon="m" kind={world.kind} />
+      </>,
+    );
+    try {
+      await settle();
+      await openBar();
+      await click(document.body.querySelector('[data-fake-done]'));
+      world.drop('a');
+      await settle();
+      await click(document.body.querySelector('[data-requests-next]'));
+      await settle();
+      const page = must(document.body.querySelector<HTMLElement>('[data-page-button]'), 'the page button');
+      // 450 ms: a finger goes down and up; the browser then makes up mousedown, mouseup and the click, at 550 ms (the quiet time is over).
+      await interact(() => clock.advance(450));
+      await interact(() => page.dispatchEvent(pointer('pointerdown', 3)));
+      await interact(() => page.dispatchEvent(pointer('pointerup', 3)));
+      await interact(() => clock.advance(100));
+      const mouseDown = new Event('mousedown', { bubbles: true, cancelable: true });
+      await interact(() => page.dispatchEvent(mouseDown));
+      expect(mouseDown.defaultPrevented).toBe(true);
+      await interact(() => page.dispatchEvent(new Event('mouseup', { bubbles: true, cancelable: true })));
+      await interact(() => page.click());
+      expect(taps).toBe(0);
+      // A stopped tap whose click never came: a click much later (Enter, a screen reader) is a new press and passes.
+      await interact(() => clock.advance(1_000));
+      await interact(() => page.click());
+      expect(taps).toBe(1);
+    } finally {
+      forgetPageQuiet();
+      await mounted.unmount();
+    }
+  });
+
   it('a Space in a field that takes text is a letter and goes through; Enter there stays stopped, and Space on a button does too', async () => {
     setSystemTime(new Date(NOW));
     forgetPageQuiet();
@@ -457,6 +500,7 @@ describe('the Requests modal', () => {
       <>
         <input data-page-field="" />
         <textarea data-page-area="" />
+        <input data-page-box="" type="checkbox" />
         <button data-page-button="" type="button">
           Merge
         </button>
@@ -480,6 +524,8 @@ describe('the Requests modal', () => {
       expect(await key(document.body.querySelector('[data-page-area]'), ' ')).toBe(false);
       expect(await key(document.body.querySelector('[data-page-field]'), 'Enter')).toBe(true);
       expect(await key(document.body.querySelector('[data-page-button]'), ' ')).toBe(true);
+      // A box to tick is a press, not a letter.
+      expect(await key(document.body.querySelector('[data-page-box]'), ' ')).toBe(true);
     } finally {
       forgetPageQuiet();
       await mounted.unmount();

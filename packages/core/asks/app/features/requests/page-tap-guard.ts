@@ -33,7 +33,12 @@ const quiet = {
   stoppedPointers: new Set<number>(),
   /** The latest press began while the page was quiet and was stopped: what follows it (mouse and touch events, the click) is stopped too. */
   pressStopped: false,
+  /** When the first letting go of that stopped press was stopped (0: not yet). Its click comes at once or not at all: a click later is another press. */
+  upAt: 0,
 };
+
+/** How long after its letting go a stopped press may still be followed by its click. */
+const CLICK_AFTER_UP_MS = 300;
 
 const isQuiet = (): boolean => {
   const now = performance.now();
@@ -43,9 +48,13 @@ const isQuiet = (): boolean => {
 const inWindow = (target: EventTarget | null): boolean =>
   target instanceof Element && target.closest('[data-requests-modal]') !== null;
 
+/** Inputs where Space is a press (a box to tick, a button) and not a letter. */
+const NOT_TEXT = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'image', 'range', 'color']);
 const takesText = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement &&
-  (target.isContentEditable || target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement);
+  (target.isContentEditable ||
+    target instanceof HTMLTextAreaElement ||
+    (target instanceof HTMLInputElement && !NOT_TEXT.has(target.type)));
 
 const stop = (event: Event): void => {
   event.preventDefault();
@@ -58,22 +67,40 @@ const onTap = (event: Event): void => {
   const byPointer = event.type.startsWith('pointer') && typeof pointerId === 'number';
   if (DOWNS.has(event.type)) {
     if (!isQuiet()) {
-      if (event.type === 'pointerdown' && byPointer) quiet.stoppedPointers.delete(pointerId);
-      if (event.type === 'pointerdown' || event.type === 'mousedown') quiet.pressStopped = false;
+      // ONLY a pointer pressing down that passes starts a new press. The mouse events a browser makes up after a stopped finger arrive
+      // later (maybe after the half second) and must not undo what its own pointerdown said.
+      if (event.type === 'pointerdown') {
+        if (byPointer) quiet.stoppedPointers.delete(pointerId);
+        quiet.pressStopped = false;
+        quiet.upAt = 0;
+        return;
+      }
+      // A made-up mouse or touch event right after a stopped press is part of that press.
+      if (quiet.pressStopped && followsStoppedPress()) stop(event);
       return;
     }
     if (byPointer) quiet.stoppedPointers.add(pointerId);
     quiet.pressStopped = true;
+    quiet.upAt = 0;
     stop(event);
     return;
   }
   // A letting go, or the click after it: stopped only when the pressing down was.
-  const stopped = byPointer ? quiet.stoppedPointers.has(pointerId) : quiet.pressStopped;
+  const stopped = byPointer ? quiet.stoppedPointers.has(pointerId) : quiet.pressStopped && followsStoppedPress();
   if (!stopped) return;
-  if (byPointer && UPS.has(event.type)) quiet.stoppedPointers.delete(pointerId);
-  if (event.type === 'click') quiet.pressStopped = false;
+  if (UPS.has(event.type)) {
+    if (byPointer) quiet.stoppedPointers.delete(pointerId);
+    if (quiet.upAt === 0) quiet.upAt = performance.now();
+  }
+  if (event.type === 'click') {
+    quiet.pressStopped = false;
+    quiet.upAt = 0;
+  }
   stop(event);
 };
+
+/** The made-up mouse events and the click of a stopped press come right after its letting go; a click long after it (Enter, a screen reader) is a new one. */
+const followsStoppedPress = (): boolean => quiet.upAt === 0 || performance.now() - quiet.upAt < CLICK_AFTER_UP_MS;
 
 const onKey = (event: Event): void => {
   const key = (event as KeyboardEvent).key;
@@ -96,7 +123,8 @@ const onKey = (event: Event): void => {
 function install(): void {
   if (quiet.installed) return;
   quiet.installed = true;
-  for (const type of TAPS) document.addEventListener(type, onTap, true);
+  // Not passive: a touch event can only be stopped by one that says it may be.
+  for (const type of TAPS) document.addEventListener(type, onTap, { capture: true, passive: false });
   for (const type of ['keydown', 'keyup'] as const) document.addEventListener(type, onKey, true);
 }
 
@@ -114,4 +142,5 @@ export function forgetPageQuiet(): void {
   quiet.heldKeys.clear();
   quiet.stoppedPointers.clear();
   quiet.pressStopped = false;
+  quiet.upAt = 0;
 }
