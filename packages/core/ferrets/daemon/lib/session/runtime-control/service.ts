@@ -136,6 +136,8 @@ export interface SessionRuntimeControlPorts {
   readonly clock: ClockPort;
   /** The CLI a quarantined session tells a human to type. Never this daemon's own name. */
   readonly clientName: string;
+  /** Writes the level just changed to where a resume, a Restart and a move read it, so none of them brings the old one back. */
+  readonly recordEffort?: (effort: string) => Promise<void>;
 }
 
 /** A fingerprint no control carries: `inspect` then answers `conflict` for any held id, and `unclaimed` only for a free one. */
@@ -451,6 +453,7 @@ export class SessionRuntimeControlService implements SessionRuntimeSubsystem, Se
       // A bare picker open is the one arm where the daemon made no choice, so it claims none.
       ...(plan.kind === 'inject' && !plan.claimsOutcome ? { picker: true } : {}),
     });
+    if (wanted.effort !== undefined) await this.ports.recordEffort?.(wanted.effort);
     return { performed: true };
   }
 
