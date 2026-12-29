@@ -383,10 +383,14 @@ function limitsLoosening(before: LimitsFile, after: LimitsFile, ceilingBytes?: n
  * weight, taking a cap away, switching limits off and turning disk priority off. A config check carries no host
  * budget, so this is today's conservative comparison: absent settings resolve to their computed defaults, and a
  * size edit passes only when it is provably not looser (a change of unit, or a written cap replacing a default
- * that is not a fixed percent, is held).
+ * that is not a fixed percent, is held). A caller that measured the budget gives it, and what each file comes to is compared.
  */
-export function limitsLoosen(before: LimitsFile | undefined, after: LimitsFile): readonly string[] {
-  const loosened = [...limitsLoosening(before ?? {}, after)];
+export function limitsLoosen(
+  before: LimitsFile | undefined,
+  after: LimitsFile,
+  here: { readonly memoryBytes?: number } = {},
+): readonly string[] {
+  const loosened = [...limitsLoosening(before ?? {}, after, here.memoryBytes)];
   const was = effectiveAgentControl(before);
   const now = effectiveAgentControl(after);
   for (const kind of Object.keys(AGENT_CONTROL_WORDS) as (keyof AgentControl)[])

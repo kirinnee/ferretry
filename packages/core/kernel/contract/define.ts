@@ -387,6 +387,8 @@ export interface LooseningPlace {
   startsOff?(plugin: string): boolean;
   /** The name a person reads for a plugin (`Manifest.title`); absent, or for an id nobody knows, there is none. */
   titleOf?(plugin: string): string | undefined;
+  /** The memory shares and defaults are counted from ({@link SettingFacts}), where the caller knows it; absent, a size is judged by what is written alone. */
+  readonly memoryBytes?: number;
 }
 
 /**

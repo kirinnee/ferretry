@@ -304,6 +304,75 @@ describe('never askable', () => {
     expect(file?.loosens).toEqual(['every ferret then starts “run-files”']);
     w.stop();
   });
+
+  test('a long old value is shown by its beginning, and says so', async () => {
+    const w = await settings({ files: { 'voice.yaml': `words: ${'rose '.repeat(400).trim()}\n` } });
+    await w.set([{ path: 'voice.yaml', key: ['words'], value: 'fern' }]);
+    const from = (await w.one()).files?.[0]?.lines[0]?.from ?? '';
+    expect(from).toStartWith('rose rose');
+    expect(from).toEndWith('… (its beginning, of 1999 characters)');
+    w.stop();
+  });
+
+  test('what it allows more of is told by what this computer comes to; a rule that cannot say so keeps its words', async () => {
+    const GIB = 1024 ** 3;
+    const rule = defineConfig({
+      file: 'limits.yaml',
+      schema: Limits,
+      axis: 'configure',
+      // Nothing written: half of the memory where that is known, else nobody knows, and every size counts as more.
+      loosens: (before, after, place) => {
+        const own = (file: typeof before): number | undefined =>
+          file?.fleet?.memoryMax === undefined
+            ? place?.memoryBytes === undefined
+              ? undefined
+              : place.memoryBytes / GIB / 2
+            : gib(file.fleet.memoryMax);
+        const [was, now] = [own(before), own(after)];
+        return [
+          ...(was === undefined || (now ?? 0) > was ? ['more memory'] : []),
+          ...(place?.memoryBytes !== undefined && (now ?? 0) > 60 ? ['more than this computer has'] : []),
+          ...(after?.enabled === false ? ['the limits go off'] : []),
+        ];
+      },
+    });
+    const says = async (changes: readonly unknown[], memoryBytes?: number) => {
+      const w = await world({
+        defs: [{ plugin: 'ferrets', def: rule }] as unknown as readonly ConfigDeclaration[],
+        files: { 'limits.yaml': 'fleet:\n  swapMax: 2G\n' },
+        ...(memoryBytes === undefined ? {} : { memoryBytes }),
+      });
+      await w.set(changes as typeof MORE);
+      const said = (await w.one()).files?.[0]?.loosens;
+      w.stop();
+      return said;
+    };
+    const max = (value: string) => ({ ...MORE[0], value });
+    const off = { path: 'limits.yaml', key: ['enabled'], value: false };
+    expect(await says([max('20G')])).toEqual(['more memory']);
+    // Half of 64 holds today: 20 is less, 40 is more, 70 is more than there is; what has nothing to do with it stays.
+    expect(await says([max('20G'), off], 64 * GIB)).toEqual(['the limits go off']);
+    expect(await says([max('40G')], 64 * GIB)).toEqual(['more memory']);
+    expect(await says([max('70G')], 64 * GIB)).toEqual(['more memory', 'more than this computer has']);
+  });
+
+  test('a device that may not read the file in Files does not get its lines here either', async () => {
+    let mayRead = false;
+    const w = await settings({
+      judge: ({ act, path }) =>
+        act === 'read' && path === 'warden.yaml' && !mayRead
+          ? { allowed: false, response: errorResponse(403, 'not here', 'forbidden') }
+          : { allowed: true, mayLoosen: true },
+    });
+    await w.set([
+      { path: 'warden.yaml', key: ['note'], value: 'roses' },
+      { path: 'agenda.yaml', key: ['deadlineWarnHours'], value: 6 },
+    ]);
+    expect(await w.list()).toEqual([]);
+    mayRead = true;
+    expect((await w.one()).files?.map(file => file.path)).toEqual(['warden.yaml', 'agenda.yaml']);
+    w.stop();
+  });
 });
 
 describe('a person decides', () => {

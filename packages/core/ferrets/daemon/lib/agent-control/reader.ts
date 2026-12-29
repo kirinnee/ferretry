@@ -19,6 +19,7 @@ export function agentControlReader(
   agentControl: (ferret: FerretId) => Promise<AgentControl>,
   callsignOf: (ferret: FerretId) => string | undefined = () => undefined,
   stateOf?: (ferret: FerretId) => string | undefined,
+  owedReturn: (ferret: FerretId) => boolean = () => false,
 ): AgentControlReader {
   return {
     allows: async (ferret, kind) => (await agentControl(ferret))[SWITCH_OF_KIND[kind]] === true,
@@ -28,7 +29,9 @@ export function agentControlReader(
       : {
           standingOf: ferret => {
             const state = stateOf(ferret);
-            return state === undefined ? 'gone' : state === 'stopped' ? 'ended' : 'here';
+            if (state === undefined) return 'gone';
+            if (state !== 'stopped') return 'here';
+            return owedReturn(ferret) ? 'away' : 'ended';
           },
         }),
   };

@@ -73,15 +73,39 @@ async function send(client: KernelClient, ask: FerretAskView, answer: 'yes' | 'n
   }
 }
 
-/** A setting's value, and what it comes to where the value alone does not say it. */
-const settingSays = (written: string | undefined, holds: string | undefined, none: string): string =>
-  written === undefined
-    ? holds === undefined
-      ? none
-      : `${none}, Ferretry uses ${holds}`
-    : holds === undefined
-      ? written
-      : `${written}, that is ${holds}`;
+/** Longer than this, or on several lines, a value stands in a frame of its own. */
+const SHORT_VALUE = 40;
+
+/**
+ * A setting's value, and what it comes to where the value alone does not say it. The value is a ferret's text: always in its own letters, and in a frame
+ * once it could make a line of its own, so nothing in it reads like a line of this request.
+ */
+function SettingSays({
+  when,
+  written,
+  holds,
+  none,
+}: {
+  readonly when: string;
+  readonly written: string | undefined;
+  readonly holds: string | undefined;
+  readonly none: string;
+}) {
+  if (written === undefined) return `${when}: ${holds === undefined ? none : `${none}, Ferretry uses ${holds}`}`;
+  const framed = written.length > SHORT_VALUE || /[\n\r\u0085\u2028\u2029]/u.test(written);
+  return (
+    <>
+      {when}:{' '}
+      <span
+        className={`font-mono ${framed ? 'my-1 block border-l-2 border-border-strong pl-2' : ''}`}
+        data-ferret-ask-value={framed ? 'framed' : ''}
+      >
+        {written}
+      </span>
+      {holds === undefined ? '' : framed ? `That is ${holds}` : `, that is ${holds}`}
+    </>
+  );
+}
 
 /** Every setting that changes, file by file: what it loosens in the machine's words, then each line as it is and as it would be. */
 function SettingChanges({ files }: { readonly files: readonly AskedFile[] }) {
@@ -109,10 +133,10 @@ function SettingChanges({ files }: { readonly files: readonly AskedFile[] }) {
                   )}
                 </dt>
                 <dd className="m-0 whitespace-pre-wrap break-words text-cell leading-base text-fg-muted">
-                  Now: {settingSays(line.from, line.fromHolds, 'not set')}
+                  <SettingSays when="Now" written={line.from} holds={line.fromHolds} none="not set" />
                 </dd>
                 <dd className="m-0 whitespace-pre-wrap break-words text-cell leading-base text-fg">
-                  After your yes: {settingSays(line.to, line.toHolds, 'not set any more')}
+                  <SettingSays when="After your yes" written={line.to} holds={line.toHolds} none="not set any more" />
                 </dd>
               </div>
             ))}

@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { errorResponse } from '../../../contract/http.ts';
-import { LOOK_AGAIN_MS, MAX_OPEN, plainWhy, REFUSED_FOR_MS } from '../../../host/config/ferret-asks.ts';
+import { LOOK_AGAIN_MS, MAX_OPEN, plainWhy, REFUSED_FOR_MS, RETURN_MS } from '../../../host/config/ferret-asks.ts';
 import { type FerretAsksState, memoryFerretAsks } from '../../../host/config/ferret-asks-state.ts';
 import { PluginsConfig } from '../../../plugin.ts';
 import { ALL_OFF, DISK, HERON, MANIFESTS, MINE, refusal, say, tick, WREN, world } from './ferret-asks-world.ts';
@@ -261,6 +261,41 @@ describe('an ask leaves by itself, and says why', () => {
       expect(w.told).toEqual([]);
       w.stop();
     }
+  });
+
+  test('a ferret that is owed its return keeps its ask, however late its turn is, but not for ever', async () => {
+    const w = await world();
+    await w.wish(['board']);
+    w.standing[WREN] = 'away';
+    for (let minute = 0; minute < 6; minute += 1) await w.later(LOOK_AGAIN_MS);
+    expect((await w.one()).phase).toBe('open');
+    w.standing[WREN] = 'here';
+    await w.later(LOOK_AGAIN_MS);
+    w.standing[WREN] = 'away';
+    await w.later(LOOK_AGAIN_MS);
+    await w.later(RETURN_MS - LOOK_AGAIN_MS);
+    expect((await w.one()).phase).toBe('open');
+    await w.later(LOOK_AGAIN_MS);
+    await w.later(LOOK_AGAIN_MS);
+    expect(await w.one()).toMatchObject({ phase: 'gone', says: expect.stringContaining('has ended') });
+    expect(w.told).toEqual([]);
+    w.stop();
+  });
+
+  test('a yes, then a restart of the computer: what its ferret has to be told waits until it is back, and is said once', async () => {
+    const w = await world();
+    await w.wish(['board']);
+    await say(w, 'yes');
+    const before = w.told.length;
+    // The daemon is back with the plugin running; the ferret has not had its turn yet.
+    w.running.board = true;
+    w.standing[WREN] = 'away';
+    for (let minute = 0; minute < 3; minute += 1) await w.later(LOOK_AGAIN_MS);
+    expect(w.told).toHaveLength(before);
+    w.standing[WREN] = 'here';
+    for (let minute = 0; minute < 3; minute += 1) await w.later(LOOK_AGAIN_MS);
+    expect(w.told.slice(before).map(each => each.text)).toEqual(['Board is on now, as you asked.']);
+    w.stop();
   });
 
   test('a ferret that was away for a moment (a restart) keeps its ask', async () => {
