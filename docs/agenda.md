@@ -1137,9 +1137,9 @@ A ferret writes an agenda item as one file and the daemon keeps it twice: the **
 document) that remembers what the plain version cannot: the type, the parts left out, the step ids, the tabs that are references, and his
 ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one pure function that projects an item to the plain version.
 
-- **The file.** `type:` (`todo`, `choice`, `form`, `long-form`, `got-it`), `topic: T12` or `newTopic: "<title>"`, `title`, `overview` (one
-  to three lines `{label, text}`: a label up to 16 characters, a text up to 90), `now` (the first tab, up to 2,400 characters; its last paragraph says what they do, and an item
-  that asks has at least two), `tabs` (or the word `not-needed`), the parts its type owns (`options`, `steps` of 1 to 12, `fields`, `sections`) and `after`. Every part is
+- **The file.** `type:` (`todo`, `choice`, `form`, `long-form`, `got-it`), `topic: T12` or `newTopic: "<title>"`, `title`, `overview` (up
+  to three cards `{label, text, more}`: a label up to 24 characters, a text up to 240 in whole sentences of the ferret's own, and `more` for a person's own words, up to 1,000, seen after a press; left out, the page makes the cards from `now`), `now` (the first tab, up to 2,400 characters; its last paragraph says what they do, and an item
+  that asks has at least two), `tabs` (or the word `not-needed`), the parts its type owns (`options`, `steps` of 1 to 12, `fields`, `sections`) and `after`. Every other part is
   said every time. The parts of before (`about`, `context`, `where`, `need`, `basis`, `around`, `idea`) are refused with one sentence that says where their words go now. The
   plain version stays what an older build reads: `premise` is the text of the first line, `whereWeAre` is `now`; `page.overview` holds the lines.
 - **Tabs** are one of four: your own `{id, title, body}`, a page of the topic `{id, from-topic}`, a Request that waits for him

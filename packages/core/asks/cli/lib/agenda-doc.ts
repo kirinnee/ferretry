@@ -240,7 +240,7 @@ export class AgendaDocController {
     this.io.success(
       documentYaml({ etag: read.etag, ...withTopicWord(item) }, [
         `${id} as one file: edit it, then \`fy agenda put ${id} --file <this file>\`.`,
-        `Say every part every time. overview: 1 to 3 short lines. now: about 80 words, and its last paragraph says what they do. No tabs this time: write ${NOT_NEEDED}.`,
+        `Say every part every time. overview: up to 3 cards, or left out. now: about 80 words, and its last paragraph says what they do. No tabs this time: write ${NOT_NEEDED}.`,
         ...ticksComment(read.page),
         'Never write ticks: they are his.',
       ]),
@@ -361,7 +361,7 @@ function withoutReplies(document: unknown): unknown {
 
 /** What a ferret reads when its file has no `type`: the one sentence of how an item is written. */
 const ITEM_HELP =
-  'overview is 1 to 3 lines like {label: "You wanted", text: "Open in under 2 seconds"}; now is about 80 words for somebody who knows nothing of it, and its last paragraph says what they do; tabs is a list, or the word not-needed; a link goes into its sentence: [what it is](address).';
+  'overview is up to 3 cards like {label: "Where we are", text: "It opens in three seconds, only the map is left."}, or is left out; now is about 80 words for somebody who knows nothing of it, and its last paragraph says what they do; tabs is a list, or the word not-needed; a link goes into its sentence: [what it is](address).';
 
 /** His ticks as comment lines: which steps are done and which are open, in the round they belong to. */
 export function ticksComment(page: ItemPage): readonly string[] {

@@ -73,7 +73,7 @@ describe('fy agenda add --file (one door)', () => {
     // An item names no topic of necessity (with topics off there is none): the refusal sends no ferret after one.
     expect(t.err.join('')).not.toContain('newTopic');
     expect(t.err.join('')).not.toContain('topic: T12');
-    expect(t.err.join('')).toContain('overview is 1 to 3 lines');
+    expect(t.err.join('')).toContain('overview is up to 3 cards');
     expect(t.err.join('')).toContain('now is about 80 words');
     expect(t.calls).toEqual([]);
   });
