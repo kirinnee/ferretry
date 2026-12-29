@@ -8,7 +8,7 @@
  */
 
 import { useReread, whenEvent } from '@ferretry/app';
-import { Loading } from '@ferretry/app/ui';
+import { Loading, WaitsForYourOk } from '@ferretry/app/ui';
 import { waitingValueWords } from '@ferretry/kernel/contract';
 import { LoginChanged, type LoginList, LoginListSchema } from '@ferretry/plugin-logins/contract';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -17,7 +17,7 @@ import type { DaemonConnection, UsageClient } from '../../shell.ts';
 import { readConfigFile } from '../../lib/config-files-client.ts';
 import { newestReads } from '../../lib/newest-read.ts';
 import { readMachineTimeZone, readPublicFeed } from '../../lib/usage-file.ts';
-import { BudgetEditor } from './budget-editor.tsx';
+import { BudgetEditor, USAGE_FILE } from './budget-editor.tsx';
 
 type BudgetsState =
   | { readonly status: 'loading' }
@@ -125,6 +125,8 @@ export function BudgetsSettings({ connection, client, deviceTimeZone }: BudgetsS
           its ferrets are stopped.
         </p>
       </div>
+      {/* Every login's budget and the zone are in this one file, so what waits is said once, here. */}
+      <WaitsForYourOk daemon={connection.daemonId} file={USAGE_FILE} onAnswered={() => void reload()} />
       {state.status === 'loading' ? <Loading kind="panel" label="Reading budgets…" /> : null}
       {state.status === 'failed' ? (
         <p role="alert" className="m-0 text-cell text-err" data-budgets-failed="">

@@ -133,7 +133,7 @@ function isMenu(lines: readonly string[]): boolean {
 /** Fixed sentences for the start-up screens Kiro shows; never a quote of the screen. */
 export function kiroStartFailure(screen: string): string | undefined {
   if (NOT_SIGNED_IN.test(screen))
-    return 'Kiro is not signed in. Sign in on this machine once with `kiro-cli login` (and set `signIn: host` in harness-kiro.yaml), or give this runtime a Kiro API key login (a KIRO_API_KEY).';
+    return 'Kiro is not signed in on this computer. Press "Sign in to Kiro" in Settings, Logins, Add login, then start again.';
   if (TRUST.test(screen)) return 'Kiro is asking whether to trust this folder; answer it in the terminal.';
   return undefined;
 }

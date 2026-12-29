@@ -423,3 +423,53 @@ export function snapshotAnalyticsUsagePricing(
     equivalentApiCostUsdMicros: cost.value,
   };
 }
+
+/** A model a stored row has no price for: why, and when its session began (it ended at the row's `finishedAt`). */
+export interface AnalyticsPriceGap {
+  readonly model: string;
+  readonly reason: AnalyticsPricingUnknownReason;
+  readonly createdAt: string | null;
+}
+
+/** The gaps a price list can close, each with the token kinds beside plain input and output whose rate was missing. */
+const GAPS_A_PRICE_CLOSES: Partial<
+  Record<AnalyticsPricingUnknownReason, { readonly write: 0 | 1; readonly reasoning: 0 | 1 }>
+> = {
+  unknown_pricing_model: { write: 0, reasoning: 0 },
+  pricing_outside_validity_window: { write: 0, reasoning: 0 },
+  conflicting_list_prices: { write: 0, reasoning: 0 },
+  missing_reasoning_rate: { write: 0, reasoning: 1 },
+  missing_cache_write_rate: { write: 1, reasoning: 0 },
+  // What the token counts say when a model of another maker has no cache-write rate.
+  invalid_rate_table: { write: 1, reasoning: 0 },
+};
+
+/**
+ * Whether `catalog` has the price that was missing, in force when the session began or when it ended. It decides only whether the
+ * session is worth reading again: its requests are priced one by one there, never from this answer.
+ */
+export function listClosesGap(
+  gap: AnalyticsPriceGap,
+  finishedAt: string | undefined,
+  catalog: readonly AnalyticsPricingRate[],
+): boolean {
+  const asked = GAPS_A_PRICE_CLOSES[gap.reason];
+  if (asked === undefined) return false;
+  return [gap.createdAt, finishedAt].some(
+    at =>
+      snapshotAnalyticsUsagePricing(
+        {
+          pricingModel: gap.model,
+          createdAt: at,
+          inputTokens: 1,
+          cachedInputTokens: 0,
+          cacheWriteInputTokens: asked.write,
+          cacheWrite5mInputTokens: asked.write,
+          cacheWrite1hInputTokens: 0,
+          outputTokens: 1,
+          reasoningTokens: asked.reasoning,
+        },
+        catalog,
+      ).kind === 'priced',
+  );
+}

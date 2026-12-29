@@ -2,8 +2,8 @@
  * GOING BACK (plan number 4, the proof that must hold): one FY_HOME, two real daemons one after the other.
  *
  *   NEW build writes items (one of each type, parts left out, ticks)  ->  stop
- *   OLD build (0cea98bb65) opens the SAME home: list, read, `show --yaml`, answer one, rewrite one, `--changes`  ->  stop
- *   NEW build again: everything readable, the rewritten one without ticks and without errors.
+ *   OLD build opens the SAME home: list, read, `show --yaml`, answer one, rewrite two as its own file (show, change, put), `--changes`  ->  stop
+ *   NEW build again: everything readable; a rewritten one holds the old build's words, every word of before and its ticks.
  *
  * Usage (from the NEW tree, devshell entered, both trees installed):  bun scripts/test/going-back/going-back.ts <old-root> [--one]
  * `--one` writes only the todo item. Fake values only; loopback only; the home is a temp folder and is removed at the end.
@@ -259,6 +259,9 @@ const ITEMS: Record<string, Record<string, unknown>> = {
   }),
 };
 
+/** What the old build writes into an item, before the words that stand there. */
+const REWROTE = 'The old build wrote this line.';
+
 const names = ONE ? ['todo'] : Object.keys(ITEMS);
 const made = new Map<string, string>();
 
@@ -268,10 +271,17 @@ try {
   await seedFerret();
   let d = await boot(NEW);
   console.log(`# new build ${NEW} on ${home}`);
+  // Work is off until somebody turns it on: here the owner does, at the machine.
+  const work = await call(d, 'PUT', '/v1/config/file', { path: 'plugins.yaml', text: 'work: on\n' });
+  check('new: Work is turned on', work.status === 200, work.text);
+  // The doors of Topics open at the next start.
+  await d.stop();
+  d = await boot(NEW);
   const topic = await call(d, 'POST', '/v1/topics', TOPIC_BODY);
-  check('new: the topic is made', topic.status === 200 && topic.json?.id === 'A1', topic.text);
+  const topicId = String(topic.json?.id);
+  check('new: the topic is made', topic.status === 200 && typeof topic.json?.id === 'string', topic.text);
   for (const name of names) {
-    const created = await call(d, 'POST', '/v1/agendas', { item: ITEMS[name] });
+    const created = await call(d, 'POST', '/v1/agendas', { item: { ...ITEMS[name], topic: topicId } });
     check(`new: item ${name} is made`, created.status === 200 && typeof created.json?.id === 'string', created.text);
     if (typeof created.json?.id === 'string') made.set(name, created.json.id as string);
   }
@@ -325,7 +335,7 @@ try {
 
   d = await boot(OLD);
   console.log(`# old build ${OLD} on the same home`);
-  const listed = await call(d, 'GET', '/v1/agendas?topic=A1');
+  const listed = await call(d, 'GET', `/v1/agendas?topic=${topicId}`);
   check(
     'old: lists the agendas',
     listed.status === 200 && (listed.json?.agendas?.length ?? 0) === names.length,
@@ -396,33 +406,30 @@ try {
     });
     check('old: answers a long form', lfAnswer.status === 200, lfAnswer.text);
   }
-  // rewrite a TICKED todo too: a real change by the old build drops the page and its ticks, the words stay
+  /** The way the old build rewrites an item with a page: its own file, one line more, put. */
+  const rewriteAsOld = async (id: string): Promise<{ readonly ok: boolean; readonly said: string }> => {
+    const shown = await fy(d, ['agenda', 'show', id, '--yaml']);
+    if (shown.code !== 0) return { ok: false, said: shown.err + shown.out };
+    const doc = Bun.YAML.parse(shown.out) as Record<string, unknown>;
+    const file = join(root, `${id}-rewritten-by-old.yaml`);
+    await writeFile(file, JSON.stringify({ ...doc, where: `${REWROTE} ${String(doc.where)}` }));
+    const etagOf = async () => (await call(d, 'GET', `/v1/agendas/${id}`)).json?.etag as unknown;
+    const before = await etagOf();
+    const put = await fy(d, ['agenda', 'put', id, '--file', file]);
+    return { ok: put.code === 0 && (await etagOf()) !== before, said: put.err + put.out };
+  };
+  // A TICKED todo too: its steps are the same, so its tick stays.
   if (made.has('todo-left-out')) {
-    const ticked = made.get('todo-left-out') as string;
-    const current = await call(d, 'GET', `/v1/agendas/${ticked}`);
-    const rewritten = await call(d, 'PUT', `/v1/agendas/${ticked}`, {
-      etag: current.json.etag,
-      agenda: { ...current.json.agenda, whereWeAre: 'The old build rewrote a ticked item.' },
-    });
-    check('old: rewrites a ticked item', rewritten.status === 200 && rewritten.json?.changed === true, rewritten.text);
+    const rewritten = await rewriteAsOld(made.get('todo-left-out') as string);
+    check('old: rewrites a ticked item', rewritten.ok, rewritten.said);
   }
-  // rewrite one: a real change, so its put drops the page
   const rewriteTarget = made.get('form') ?? made.get('got-it') ?? todoId;
   const rewriteTargetName = [...made.entries()].find(([, id]) => id === rewriteTarget)?.[0] ?? 'todo';
   if (rewriteTarget === answerTarget) {
     check('old: rewrite skipped (only one item and it was answered)', true);
   } else {
-    const current = await call(d, 'GET', `/v1/agendas/${rewriteTarget}`);
-    const body = {
-      etag: current.json.etag,
-      agenda: { ...current.json.agenda, whereWeAre: 'The old build rewrote this line.' },
-    };
-    const rewritten = await call(d, 'PUT', `/v1/agendas/${rewriteTarget}`, body);
-    check(
-      `old: rewrites ${rewriteTargetName}`,
-      rewritten.status === 200 && rewritten.json?.changed === true,
-      rewritten.text,
-    );
+    const rewritten = await rewriteAsOld(rewriteTarget);
+    check(`old: rewrites ${rewriteTargetName}`, rewritten.ok, rewritten.said);
     const changes1 = await fy(d, ['topic', 'agenda', 'show', rewriteTarget, '--changes']);
     check(
       'old: --changes of the rewritten one',
@@ -436,37 +443,49 @@ try {
 
   d = await boot(NEW);
   console.log('# new build again on the same home');
-  // A put of the old build writes the document without `page` (it does not know the key): the words stay, his ticks do not. An answer or an unchanged put keeps the page.
+  // The old build's file holds the parts it knows. What it wrote is an item as it wrote them: every word stands, and so do the ticks.
   const touched = new Set([rewriteTarget === answerTarget ? undefined : rewriteTarget, made.get('todo-left-out')]);
   for (const name of names) {
     const id = made.get(name) as string;
     const read = await call(d, 'GET', `/v1/agendas/${id}`);
     check(`new again: reads ${name}`, read.status === 200, read.text.slice(0, 300));
     if (touched.has(id)) {
+      const words = JSON.stringify(read.json?.agenda ?? {});
+      const wrote = ITEMS[name] as { readonly now: string; readonly overview: readonly { readonly text: string }[] };
+      check(`new again: ${name} holds the line the old build wrote`, words.includes(REWROTE), read.text.slice(0, 300));
+      for (const part of [...wrote.now.split('\n\n'), wrote.overview[0]?.text ?? ''])
+        check(`new again: ${name} still says "${part}"`, words.includes(part), words.slice(0, 600));
       check(
-        `new again: ${name} (written by the old build) is readable with no page`,
-        read.json?.page === undefined && read.json?.agenda?.title !== undefined,
+        `new again: ${name} is still a ${name === 'todo-left-out' ? 'todo' : name}`,
+        read.json?.page?.type === (name === 'todo-left-out' ? 'todo' : name),
         read.text.slice(0, 300),
       );
-      if (id === made.get('todo-left-out'))
+      if (name === 'todo-left-out')
         check(
-          `new again: ${name} holds the old build's rewrite of a ticked item`,
-          read.json?.agenda?.whereWeAre === 'The old build rewrote a ticked item.',
-          read.text.slice(0, 300),
-        );
-      else if (id === rewriteTarget && rewriteTarget !== answerTarget)
-        check(
-          `new again: ${name} holds the old build's rewrite`,
-          read.json?.agenda?.whereWeAre === 'The old build rewrote this line.',
+          'new again: the rewritten todo keeps its tick',
+          Object.keys(read.json?.page?.ticks?.done ?? {}).join() === 'restart',
           read.text.slice(0, 300),
         );
     } else {
-      if (id === answerTarget)
+      if (id === answerTarget) {
         check(
           `new again: ${name} still holds the old build's answer`,
           read.json?.state === 'answered',
           read.text.slice(0, 300),
         );
+        const talk = await call(d, 'GET', `/v1/agendas/${id}/talk`);
+        const entries = (talk.json?.entries ?? []) as { readonly kind: string; readonly round?: number }[];
+        check(
+          `new again: the talk of ${name} holds the answer given on the old build`,
+          entries.some(entry => entry.kind === 'reply' && entry.round === 1),
+          talk.text.slice(0, 300),
+        );
+        check(
+          `new again: the read of ${name} says how much talk there is`,
+          read.json?.talk === entries.length + Number(talk.json?.left ?? 0),
+          `${String(read.json?.talk)} and ${talk.text.slice(0, 300)}`,
+        );
+      }
       check(
         `new again: ${name} keeps its page`,
         read.json?.page?.type === (name === 'todo-left-out' ? 'todo' : name),
@@ -474,7 +493,7 @@ try {
       );
     }
   }
-  const listedAgain = await call(d, 'GET', '/v1/agendas?topic=A1');
+  const listedAgain = await call(d, 'GET', `/v1/agendas?topic=${topicId}`);
   check(
     'new again: lists the agendas',
     listedAgain.status === 200 && (listedAgain.json?.agendas?.length ?? 0) === names.length,
@@ -488,18 +507,19 @@ try {
       todoAgain.text.slice(0, 300),
     );
   }
-  // The new build opens an item the old build answered and rewrites a rewritten one: both are accepted.
-  const reopened = await call(d, 'GET', `/v1/agendas/${rewriteTarget}`);
-  if (reopened.json?.state === 'open') {
-    const again = await call(d, 'PUT', `/v1/agendas/${rewriteTarget}`, {
-      etag: reopened.json.etag,
-      agenda: { ...reopened.json.agenda, whereWeAre: 'The new build wrote this line again.' },
-    });
+  // The new build shows what the old build wrote as a file of today, and takes that file back.
+  for (const id of touched) {
+    if (id === undefined) continue;
+    const shown = await fy(d, ['agenda', 'show', id, '--yaml']);
+    const file = join(root, `${id}-shown-by-new.yaml`);
+    await writeFile(file, shown.out);
     check(
-      'new again: a rewrite of what the old build wrote is accepted',
-      again.status === 200,
-      again.text.slice(0, 300),
+      `new again: shows ${id} as a file of today`,
+      /^overview:/mu.test(shown.out) && shown.out.includes(REWROTE),
+      shown.out,
     );
+    const put = await fy(d, ['agenda', 'put', id, '--file', file]);
+    check(`new again: takes the file of ${id} back`, put.code === 0, put.err + put.out);
   }
   if (made.has('long-form')) {
     const lf = await call(d, 'GET', `/v1/agendas/${made.get('long-form')}`);
@@ -511,14 +531,17 @@ try {
   }
   if (made.has('form') && rewriteTarget === made.get('form')) {
     const rewritten = await call(d, 'GET', `/v1/agendas/${rewriteTarget}`);
-    const put = await call(d, 'PUT', `/v1/agendas/${rewriteTarget}`, { etag: rewritten.json.etag, item: ITEMS.form });
+    const put = await call(d, 'PUT', `/v1/agendas/${rewriteTarget}`, {
+      etag: rewritten.json.etag,
+      item: { ...ITEMS.form, topic: topicId },
+    });
     check(
       'new again: an item file put on what the old build rewrote is accepted',
       put.status === 200 && put.json?.changed === true,
       put.text.slice(0, 300),
     );
     const back = await call(d, 'GET', `/v1/agendas/${rewriteTarget}`);
-    check('new again: that item has its page again', back.json?.page?.type === 'form', back.text.slice(0, 300));
+    check('new again: that item has its lines again', back.json?.page?.overview?.length === 1, back.text.slice(0, 300));
   }
   const prev = await call(d, 'GET', `/v1/agendas/${made.get('form') ?? todoId}/previous`);
   check(

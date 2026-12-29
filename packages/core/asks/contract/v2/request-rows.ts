@@ -29,9 +29,13 @@ const REQUEST_KEYS: Readonly<Record<string, readonly string[]>> = {
   kernel: ['config-held:*', 'config-held-set:*'],
   // A login that ended: always a Request, one for each login.
   logins: ['logins.login-ended:*'],
-  // A ferret that waits for the yes to a merge or a push is NOT here, on purpose: the owner decides about content there, so it is an item with
-  // no clock and stays until it is settled; a Request is what a ferret stands still without NOW, and it ends.
-  'git-accounts': ['git-accounts.signed-out:*'],
+  // EVERY YES IS A REQUEST (owner, 28 Dec 2026, 1:18 PM: "its login AND perms -- all are requests ... they route to requests"): a ferret that
+  // waits for the yes to a merge, a push or a GitHub command at Ask me stands still for it, so it is a Request with an end and a default of
+  // no. (This reverses the earlier rule that kept a merge and a push as an item with no clock.) Each key names the exact act the yes lets
+  // through, so one yes never covers another act or another ferret.
+  'git-accounts': ['git-accounts.signed-out:*', 'merge-press:*', 'gh-ask:*'],
+  // A tool a ferret asks for: its own question (the identity is a hash of exactly what the yes lets through) and the install round.
+  tools: ['tool-ask:*', 'tools.need:*', 'tools.update:*'],
   mcp: ['mcp.sign-in:*', 'mcp.evening:*'],
   // A command to allow, a dialog of the harness, or helpers that wait for either. A ferret's own question is an item.
   conversation: ['conversation.prompt:p:permission:*', 'conversation.prompt:p:dialog:*', 'conversation.prompt:g:*'],
@@ -39,6 +43,26 @@ const REQUEST_KEYS: Readonly<Record<string, readonly string[]>> = {
   // A paid call that waits for the owner's word.
   create: ['create-spend:*'],
 };
+
+/**
+ * THE QUESTIONS WHOSE YES IS A RIGHT (a merge, a push, a GitHub command at Ask me, a tool a ferret asks for): who raises them and how their keys
+ * start. They are Requests by the table above, but they are asked with the ordinary raise (no problem key, so one yes never covers another act),
+ * so a lock screen, a tap and the window know them by THIS list, never by a name inside the raise.
+ */
+export const RIGHT_QUESTION_RAISERS: readonly string[] = ['git-accounts', 'tools'];
+const RIGHT_QUESTION_KEYS: readonly string[] = ['merge-press:', 'gh-ask:', 'tool-ask:', 'tools.need:', 'tools.update:'];
+
+/** Whether a row (a list row, or an ask read whole) is such a question: by who raised it and its key, or by the mark the table gave it. A notice is none. */
+export const isRightQuestionRow = (row: {
+  readonly type?: string | undefined;
+  readonly raiser?: string | undefined;
+  readonly raiseKey?: string | null | undefined;
+  readonly request?: 'own' | undefined;
+}): boolean =>
+  row.raiser !== undefined &&
+  RIGHT_QUESTION_RAISERS.includes(row.raiser) &&
+  row.type !== 'notice' &&
+  (row.request === 'own' || RIGHT_QUESTION_KEYS.some(prefix => row.raiseKey?.startsWith(prefix) === true));
 
 /** Raised with no raise key: the sign-in ahead of time (Logins). */
 const KEYLESS: Readonly<Record<string, readonly AskRow['type'][]>> = {

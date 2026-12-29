@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { publishHeldFiles, requestOpens } from '@ferretry/app';
+import { noteClientDaemon } from '@ferretry/app/testing';
 import { SignInsTab } from '../../../app/features/sign-ins-tab.tsx';
 import { login, loginList } from '../cli/fakes.ts';
 import { interact, mount, must } from '../support/dom.ts';
@@ -61,9 +63,9 @@ const openPage = async (routes: Record<string, unknown>, calls: Call[] = []) => 
   // Start from the list: a remount inside one test must not open on the page the address still
   // names from the round before.
   window.history.pushState({}, '', '/');
-  const view = await mount(
-    <SignInsTab client={scripted(routes, calls)} now={() => Date.parse('2026-11-01T10:00:00.000Z')} />,
-  );
+  const client = scripted(routes, calls);
+  noteClientDaemon(client, 'sign-ins-machine');
+  const view = await mount(<SignInsTab client={client} now={() => Date.parse('2026-11-01T10:00:00.000Z')} />);
   await until(() => view.container.querySelector('[data-login-row]') !== null, 'the row');
   await click(view.container.querySelector('[data-login-row]'), 'the row');
   return view;
@@ -188,18 +190,33 @@ describe('changing a login from its page', () => {
   });
 
   it('says a held change is held for the owner, and names what it loosens', async () => {
-    const view = await openPage({
-      [LIST]: loginList(login()),
-      [GRANTS]: OPEN,
-      [STAGE]: staged({ kind: 'login.signout', id: 'claude-you' }),
-      [APPLY]: { outcome: 'held', sentences: ['raises the budget', 'widens a model'] },
-    });
+    const calls: Call[] = [];
+    const view = await openPage(
+      {
+        [LIST]: loginList(login()),
+        [GRANTS]: OPEN,
+        [STAGE]: staged({ kind: 'login.signout', id: 'claude-you' }),
+        [APPLY]: { outcome: 'held', sentences: ['raises the budget', 'widens a model'] },
+      },
+      calls,
+    );
     await click(view.container.querySelector('[data-login-sign-out-ask]'), 'Sign out…');
     await click(view.container.querySelector('[data-login-sign-out] [data-change-submit]'), 'Sign out');
     await until(() => view.container.querySelector('[data-change-refusal]') !== null, 'the hold');
     expect(view.container.querySelector('[data-login-sign-out] [data-change-refusal]')?.textContent).toBe(
-      'Waiting for your confirmation. Review the held change in Settings › Configuration files. It takes effect only after you confirm: raises the budget; widens a model.',
+      'Not in effect yet, it waits for your OK: raises the budget; widens a model.',
     );
+    await interact(() => publishHeldFiles('sign-ins-machine', new Map([['logins/claude-you.yaml', 'A3']])));
+    expect(view.container.querySelectorAll('[data-held-decide]')).toHaveLength(1);
+    expect(view.container.textContent).not.toMatch(/Settings › |config confirm/u);
+    await click(view.container.querySelector('[data-held-decide-button]'), 'Decide');
+    expect(requestOpens.take('sign-ins-machine')).toBe('A3');
+    // Allowed: the sentence about waiting ends and the logins are read again.
+    const reads = calls.filter(call => call.route === LIST).length;
+    await interact(() => publishHeldFiles('sign-ins-machine', new Map()));
+    await until(() => calls.filter(call => call.route === LIST).length > reads, 'the list read again');
+    expect(view.container.querySelector('[data-change-refusal]')).toBeNull();
+    await interact(() => publishHeldFiles('sign-ins-machine', undefined));
     await view.unmount();
   });
 
@@ -251,7 +268,7 @@ describe('changing a login from its page', () => {
     await click(view.container.querySelector('[data-login-auto-move] [role="switch"]'), 'the mark');
     await until(() => view.container.querySelector('[data-login-auto-move-note]') !== null, 'the hold');
     expect(view.container.querySelector('[data-login-auto-move-note]')?.textContent).toContain(
-      'Waiting for your confirmation.',
+      'it waits for your OK: login "claude-you" is allowed for automatic moves.',
     );
     expect(view.container.querySelector('[data-login-auto-move]')?.getAttribute('data-login-auto-move')).toBe('off');
     await view.unmount();

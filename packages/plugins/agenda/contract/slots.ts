@@ -51,7 +51,7 @@ export interface AgendaConversationSlotProps {
    */
   readonly fields?: 'empty' | 'before' | 'filled';
   /**
-   * Told whether the message box can take words now (a stopped, unread or moved ferret takes none), at first and on every change: the page
+   * Told whether the message box can take words now (an unread or moved ferret takes none; a stopped one is started by them), at first and on every change: the page
    * draws a box of its own for an answer in words only while it cannot.
    */
   readonly onUsable?: (usable: boolean) => void;
@@ -61,7 +61,7 @@ export interface AgendaConversationSlotProps {
   readonly asked?: number;
   /**
    * Who gets an answer pressed on the ask: this ferret (that starts it again when it has ended) or the plugin that raised it (what it does then is
-   * the plugin's). Absent: the ask has no button to press. The panel says no more than this of a ferret that has ended.
+   * the plugin's). Absent: the ask has no button to press. The line over the box of a ferret that has ended promises a start by it.
    */
   readonly answersGoTo?: 'ferret' | 'plugin';
   /** The ask is closed: nothing is answered any more, so the box says "Reply to <ferret>" and not "Answer this item". Absent: the ask is open. */

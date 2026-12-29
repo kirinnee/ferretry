@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import type { ExpectedAccount, MergeMethod } from '../../../contract/index.ts';
+import type { ExpectedAccount, MergeMethod, MergeRequest } from '../../../contract/index.ts';
 import { type PullAddress, type PullsClient, pullParams, pullsApi } from '../../lib/client.ts';
 import { failureOf, isAccountChanged, isReceiptUnsure } from '../compose/api.ts';
 
@@ -15,7 +15,13 @@ export type MergePhase =
 
 /** What a tap does: merge now, or join the merge queue. */
 export type MergeAction =
-  | { readonly kind: 'merge'; readonly method: MergeMethod; readonly anyway?: boolean }
+  | {
+      readonly kind: 'merge';
+      readonly method: MergeMethod;
+      readonly anyway?: boolean;
+      /** Pressed on a card: what else was drawn there. */
+      readonly card?: NonNullable<MergeRequest['card']>;
+    }
   | { readonly kind: 'queue'; readonly anyway?: boolean };
 
 function mintRequestId(): string {
@@ -60,7 +66,17 @@ export function useMerge(
         const answer =
           action.kind === 'queue'
             ? await api.enqueue({ params, headers, body: { sha, account, ...anyway } })
-            : await api.merge({ params, headers, body: { method: action.method, sha, account, ...anyway } });
+            : await api.merge({
+                params,
+                headers,
+                body: {
+                  method: action.method,
+                  sha,
+                  account,
+                  ...anyway,
+                  ...(action.card === undefined ? {} : { card: action.card }),
+                },
+              });
         if (answer.kind === 'merged') {
           held.current = undefined;
           setPhase({ status: 'merged' });
@@ -81,7 +97,8 @@ export function useMerge(
           // A refusal that certainly sent nothing: the same id may be sent again after the person fixes the cause.
           held.current = undefined;
           setPhase({ status: 'failed', message: failure.message });
-          if (failure.code?.startsWith('pulls_merge_stale')) onChanged();
+          if (action.kind === 'merge' && action.card !== undefined) onChanged();
+          else if (failure.code?.startsWith('pulls_merge_stale')) onChanged();
         }
       } finally {
         busy.current = false;
@@ -93,7 +110,12 @@ export function useMerge(
     (method: MergeMethod, sha: string, anyway = false) => send({ kind: 'merge', method, anyway }, sha),
     [send],
   );
+  const mergeCard = useCallback(
+    (method: MergeMethod, sha: string, card: NonNullable<MergeRequest['card']>) =>
+      send({ kind: 'merge', method, card }, sha),
+    [send],
+  );
   const enqueue = useCallback((sha: string, anyway = false) => send({ kind: 'queue', anyway }, sha), [send]);
   const clear = useCallback(() => setPhase({ status: 'idle' }), []);
-  return { phase, merge, enqueue, clear };
+  return { phase, merge, mergeCard, enqueue, clear };
 }

@@ -414,6 +414,7 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
       sleeper: deps.sleeper,
       clock: deps.clock,
       clientName: deps.clientName,
+      recordPick: async pick => await deps.recordChoice?.(ferret, pick),
     };
   }
 

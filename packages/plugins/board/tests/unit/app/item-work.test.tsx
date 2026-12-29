@@ -11,7 +11,7 @@ import { ensureDom, interact, type Mounted, mount, settleUntil, WithViewPlace } 
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { createElement, type FunctionComponent, type ReactElement } from 'react';
-import { ROUNDS_STOPS, specBytes, type TaskView } from '../../../contract/index.ts';
+import { ROUNDS_STOPS, specBytes, type TaskStartState, type TaskView } from '../../../contract/index.ts';
 import { END_SEEN_MS } from '../../../app/hooks/use-end-seen.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
@@ -72,6 +72,8 @@ interface World {
   readonly tasks: Map<string, TaskView>;
   readonly approvals: { readonly id: string; readonly version: number | undefined }[];
   readonly state: { current: Record<string, unknown> | null };
+  /** What the owner's yes meets (`GET .../start`). */
+  readonly start: { current: TaskStartState };
   /** What `approveSpec` answers: a refusal when set. */
   refuse: { current: boolean };
 }
@@ -81,6 +83,7 @@ const world = (tasks: TaskView[], fail: Set<string> = new Set(), designed?: stri
   const approvals: World['approvals'] = [];
   const state: World['state'] = { current: specState() };
   const refuse = { current: false };
+  const start: World['start'] = { current: { state: 'yes' } };
   const environment = fakeEnvironment();
   const port = fakePort({
     projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/x' }] as never,
@@ -90,6 +93,7 @@ const world = (tasks: TaskView[], fail: Set<string> = new Set(), designed?: stri
       return found === undefined ? null : { card: found };
     },
     designOf: async (_daemon, id) => (id === designed ? ({ task: id, version: 1 } as never) : null),
+    startState: async () => start.current,
     specState: async () => (state.current === null ? null : (state.current as never)),
     approveSpec: async (_daemon, id, version) => {
       approvals.push({ id, version });
@@ -102,7 +106,7 @@ const world = (tasks: TaskView[], fail: Set<string> = new Set(), designed?: stri
     },
     ...servedBoard(async () => boardAnswer([...byId.values()], { projectId: PROJECT })),
   });
-  return { store: new DaemonBoardStore(port, environment), environment, tasks: byId, approvals, state, refuse };
+  return { store: new DaemonBoardStore(port, environment), environment, tasks: byId, approvals, state, start, refuse };
 };
 
 // ONE component per world: a re-render with new props must keep the tab mounted, as the shell does.
@@ -527,6 +531,21 @@ describe('the spec tab', () => {
     });
     expect(root.textContent).toContain('The text of version 2 is not on this read.');
     expect(seen).toEqual([]);
+  });
+
+  it('says over the host’s own buttons that the yes starts a ferret, and with what, and nothing where it starts nobody', async () => {
+    const onActions = (): void => undefined;
+    const w = world([withSpec(2, V2)]);
+    w.start.current = { state: 'yes', starts: 'Garden Claude' };
+    const root = await show(w, { task: 'F1', kind: 'spec', approve: 'host', onActions });
+    const line = root.querySelector('[data-yes-starts]');
+    expect(line?.textContent).toBe('Your yes starts a ferret, with Garden Claude.');
+    expect(line?.nextElementSibling?.classList.contains('fy-work-doc__host')).toBe(true);
+    await view?.unmount();
+    // A lead hears the yes: it starts nobody, and the item says nothing of it.
+    const led = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec', approve: 'host', onActions });
+    expect(led.querySelector('.fy-work-doc__host')).not.toBeNull();
+    expect(led.querySelector('[data-yes-starts]')).toBeNull();
   });
 
   it('offers its host a place at the foot of the text while the version waits, and takes it back when a newer one comes', async () => {

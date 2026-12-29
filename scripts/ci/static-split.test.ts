@@ -95,6 +95,15 @@ test('the workflow runs each leg with its own letter and uploads each under its 
   expect(job('static').name).toBe('Static Checks (${{ matrix.part }})');
 });
 
+test('the static parts run under a soft memory limit for tsc, at least 5 GB below the 16 GB of leg a: typecheck and guards each hold a whole program', () => {
+  const run = (job('static').steps ?? []).find(step => step.name === 'Run the static parts');
+  const limit = /^(\d+)GiB$/u.exec(run?.env?.GOMEMLIMIT ?? '');
+  expect(limit, 'GOMEMLIMIT on the step, in whole GiB').not.toBeNull();
+  expect(Number(limit?.[1])).toBeLessThanOrEqual(11);
+  // Below what the checked program itself needs, the collector runs without end.
+  expect(Number(limit?.[1])).toBeGreaterThanOrEqual(8);
+});
+
 test('only the leg that runs tsc mounts the tsc cache', () => {
   const cache = (job('static').steps ?? []).find(step => step.name === 'Mount the tsc cache');
   expect(cache?.if).toContain("matrix.part == 'a'");

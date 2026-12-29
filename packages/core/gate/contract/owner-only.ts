@@ -27,30 +27,6 @@ export interface OwnerOnlyCall {
   readonly claimFreshStepUp?: ClaimFreshStepUp;
 }
 
-/**
- * Today's `ownerOnly` (packages/daemon/src/lib/runtime/mounts/daemon-update.ts), unchanged: the gate for putting new
- * code on this machine — the daemon's own update, turning automatic install on, and the agent CLIs' updates — so the
- * acts can never be governed differently.
- *
- * - A ferret is refused outright (`403 forbidden`, "a ferret cannot <act>; the owner does").
- * - A governed caller without a FRESH passkey proof is answered `403 grant_step_up_required` with the demand
- *   `{ fleet, configure }`.
- * - Otherwise (`undefined`) the act may go on.
- *
- * MODULE-PRIVATE on purpose: it reads the admission SNAPSHOT of the proof and neither claims nor spends it, so an act
- * gated by it alone would let one proof carry any number of acts. {@link claimOwnerOnly} is the only way in, and uses
- * this as its pre-filter.
- */
-function ownerOnly(
-  call: OwnerOnlyCall,
-  act: string,
-  stepUpAct?: MachineSkippableStepUpAct,
-): PlainApiResponse | undefined {
-  if (isFerretCall(call)) throw new ApiError(403, `a ferret cannot ${act}; the owner does`, 'forbidden');
-  if (call.governance?.governed !== true || call.presentation?.freshStepUp === true) return undefined;
-  return stepUpDemand(act, stepUpAct);
-}
-
 /** The `403 grant_step_up_required` a governed caller without a fresh proof is answered, demanding `fleet.configure`. */
 const stepUpDemand = (act: string, stepUpAct?: MachineSkippableStepUpAct): PlainApiResponse =>
   jsonResponse(
@@ -85,10 +61,12 @@ export function claimOwnerOnly(
   act: string,
   stepUpAct?: MachineSkippableStepUpAct,
 ): PlainApiResponse | undefined {
-  const refused = ownerOnly(call, act, stepUpAct);
-  if (refused !== undefined || call.governance?.governed !== true) return refused;
+  if (isFerretCall(call)) throw new ApiError(403, `a ferret cannot ${act}; the owner does`, 'forbidden');
+  if (call.governance?.governed !== true) return undefined;
   const claim = call.claimFreshStepUp;
-  if (claim === undefined || (stepUpAct === undefined ? claim() : claim(stepUpAct)) !== true)
+  // The CLAIM decides, not the admission snapshot (a snapshot is false once a proof is used, and a minute leaves none): this
+  // route is the person's own press, so the minute of a recent passkey may stand in (`minute`).
+  if (claim === undefined || claim(stepUpAct, undefined, { minute: true }) !== true)
     return stepUpDemand(act, stepUpAct);
   // Gate's config judge accepts this standing without taking a second proof (the act's own loosening write rides on
   // THIS claim): one proof, one act. The mark is Gate-private (`claimed-standings.ts`).

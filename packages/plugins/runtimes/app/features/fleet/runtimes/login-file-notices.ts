@@ -14,8 +14,6 @@ import type { ConfigStatusView } from '../../../lib/config-files.ts';
 
 const LOGIN_FILE = /^logins\/([^/]+)\.yaml$/u;
 
-/** Where the held change always is: its request in Settings › Files stays there whether or not a page has it open. */
-const WAITS = 'Allow it from its request in Settings › Files, or run fy config confirm.';
 const NONE_IN_EFFECT = 'No version of it is in effect, so no ferret can start on this login until then.';
 const NOT_USED = 'Until then this file is not used, so no ferret can start on this login.';
 
@@ -29,11 +27,9 @@ export const loginFileNotices = (status: ConfigStatusView, knownLogins: Readonly
       const known = knownLogins.has(id);
       if (file.state === 'pending') {
         if (removals.has(file.path))
-          return [
-            `Taking away config/logins/${id}.yaml waits for your yes. ${WAITS} Until then the login stays as it is.`,
-          ];
+          return [`Taking away config/logins/${id}.yaml waits for your OK. Until then the login stays as it is.`];
         return [
-          `config/logins/${id}.yaml waits for your yes. ${WAITS} ${known ? 'Until then the version before it is used.' : NOT_USED}`,
+          `config/logins/${id}.yaml waits for your OK. ${known ? 'Until then the version before it is used.' : NOT_USED}`,
         ];
       }
       if (file.state !== 'invalid') return [];

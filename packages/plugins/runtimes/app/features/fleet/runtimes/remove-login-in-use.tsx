@@ -6,7 +6,8 @@
  * removes the login. The daemon moves the runtimes and removes the login in ONE apply, and what it refuses is shown as it said it:
  * nothing here says "removed" before the daemon did.
  */
-import { Loading } from '@ferretry/app/ui';
+import { daemonOfClient } from '@ferretry/app';
+import { Loading, WaitsForYourOk } from '@ferretry/app/ui';
 import type { LoginView } from '@ferretry/plugin-logins/contract';
 import { useCallback, useEffect, useId, useState } from 'react';
 import type { AccountChangeView, MachineView, RuntimeView } from '../../../../contract/index.ts';
@@ -168,7 +169,7 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
     const login = !still
       ? 'The login is gone.'
       : held
-        ? 'The login waits for your confirmation.'
+        ? 'The login stays until you allow it.'
         : 'The login is still here.';
     return [...parts, login].join(' ');
   };
@@ -193,7 +194,7 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
       result.kind !== 'applied'
         ? result.sentence
         : held
-          ? `Waiting for your confirmation: ${(result.outcome.outcome === 'login-changed' ? (result.outcome.sentences ?? []) : []).join('; ')}`
+          ? `Not in effect yet: ${(result.outcome.outcome === 'login-changed' ? (result.outcome.sentences ?? []) : []).join('; ')}`
           : '';
     setStaged(null);
     const fresh = await load();
@@ -298,6 +299,16 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
           {said}
         </p>
       )}
+      <WaitsForYourOk
+        daemon={daemonOfClient(client)}
+        file={`logins/${loginId}.yaml`}
+        onAnswered={() =>
+          void load().then(fresh => {
+            if (fresh !== null && !fresh.data.credentials.logins.some(each => each.id === loginId)) onRemoved();
+            else refit(fresh);
+          })
+        }
+      />
       {rows.length === 0 ? (
         <p className="m-0 text-cell leading-base text-fg" data-login-remove-none="">
           No runtime uses {shown} any more.

@@ -18,6 +18,9 @@ kinds:
 | `archiveAfter` | How long after a thing ended it leaves memory (it stays on disk and readable). `1h`–`365d`, or `off`.                                                               |
 | `deleteAfter`  | How long after it ended an ARCHIVED thing is deleted from disk (counted from when it ended, not from when it was archived). Default `off`: nothing is ever deleted. |
 
+**`deleteAfter` deletes no ferret yet**: `fy purge` does. The setting never worked for ferrets, so it starts only with a warning to the
+owner first (a piece of its own); the question its edit asks says so.
+
 A kind with no entry keeps its default; a kind nobody offers is ignored. `deleteAfter` must be longer than `archiveAfter`.
 An edit that turns `deleteAfter` on or shortens it **loosens** (it destroys data), so it is held for the owner; an
 `archiveAfter` edit hides and never destroys, so it is never held. A broken file keeps its last good version in effect.
@@ -43,7 +46,8 @@ fy purge [--kind <kind>] [--older-than <age>] [--yes]
 A **dry run** unless `--yes`: it lists what would be deleted (archived things only, oldest first) and changes nothing.
 `--yes` deletes them, at most 500 per request and 15 s; it says when more remain. Deleting is `fleet.configure`: a remote
 device must hold it and be unlocked with its passkey; the host's admin token is ungoverned. One audit line per purge
-(`retention.purged`). A purge never touches a transcript, a config file or a secret.
+(`retention.purged`). A purge never touches a transcript, a config file or a secret, and where ferrets are deleted (the dry run, the
+result, and the question an edit of `deleteAfter` asks the owner) it says so: "What was said stays on this computer in the agent's own files."
 
 ## Purging a ferret (`kind: ferret`)
 
@@ -62,6 +66,7 @@ own transcript lives outside every folder named here and is never touched.
 
 ### Declared gaps
 
+- Sends do not use the attempt ledger yet (`SEND_THROUGH_TAIL` in `packages/core/mailbox/daemon/index.ts` is off), so no home holds an attempt file and the next point describes what waits. A message to a ferret on a linked computer is refused meanwhile.
 - Mailbox removes its per-ferret `state/mailbox/<ferret>/attempts.jsonl` after listen and every ten minutes: one nonoverlapping pass asks Ferrets for positive completed-purge evidence, eight files per loop turn, and closes each writer before deleting. An unavailable answer keeps the file until a later pass. Immediate purge notification is deferred. Only Tail-owned prepared and handed-unanswered attempts block purge; acked, unknown and unconfirmed attempts do not. The attempt file keeps ids, times and unresolved-word fingerprints. A word claim also keeps the actual outbound text and its masked fingerprint, including after an unconfirmed fate, so a later positive own-words probe can resolve queue inheritance. Ending that claim drops the text in the same write.
 - "Unfinished" (`in_use`) reads the ferret's effect ledger, its moves, and a pending or unknown receipt of the kernel's
   exactly-once store (CORE-6d) whose caller is that ferret (`ferret:<id>`). The Mailbox's own outbox rows and the

@@ -82,6 +82,7 @@ interface Options {
   readonly memory?: Record<string, unknown>;
   readonly logins?: () => ReturnType<typeof loginList>;
   readonly makeRuntimes?: (loginId: string) => Promise<BuiltinRuntimesAnswer>;
+  readonly makeOwnRuntime?: (tool: { readonly key: string; readonly label: string }) => Promise<unknown>;
 }
 
 const opened: { row: string; way: string }[] = [];
@@ -119,6 +120,7 @@ const mountPage = async (options: Options = {}) => {
       flowOf={flowOf}
       {...(options.commandOf === undefined ? {} : { commandOf: options.commandOf })}
       {...(options.makeRuntimes === undefined ? {} : { makeRuntimes: options.makeRuntimes })}
+      {...(options.makeOwnRuntime === undefined ? {} : { makeOwnRuntime: options.makeOwnRuntime })}
     />,
   );
   await settle();
@@ -552,6 +554,47 @@ describe('the built-in Ferretry row', () => {
     });
     expect(calls).toEqual(['notNeeded']);
     expect(view?.container.textContent).toBe('');
+  });
+});
+
+describe('a tool its own plugin signed in (Kiro) gets its runtime here too: a phone may have thrown its card away', () => {
+  const KIRO: HarnessView = {
+    key: 'kiro',
+    label: 'Kiro',
+    install: { found: true, version: '3.11.1' },
+    accepts: [],
+    ownSignIn: true,
+    signIn: 'machine',
+    signedIn: 'yes',
+  };
+  it('signed in when the page opens: the runtime is made, then the page is passed over', async () => {
+    const made: unknown[] = [];
+    const { calls } = await mountPage({
+      tools: [KIRO],
+      memory: { agentsOn: 'kiro' },
+      makeOwnRuntime: async tool => void made.push(tool),
+    });
+    expect(made).toEqual([{ key: 'kiro', label: 'Kiro' }]);
+    expect(calls).toEqual(['notNeeded']);
+  });
+  it('refused: the page is shown, and Next asks again and says why', async () => {
+    const { calls, held } = await mountPage({
+      tools: [KIRO],
+      memory: { agentsOn: 'kiro' },
+      makeOwnRuntime: async () => await Promise.reject(new Error('This device may not change setup.')),
+    });
+    expect(calls).toContain('ready');
+    expect(calls).not.toContain('notNeeded');
+    await expect(held.save?.()).rejects.toThrow('This device may not change setup.');
+  });
+  it('signed out: nothing is made', async () => {
+    const made: unknown[] = [];
+    await mountPage({
+      tools: [{ ...KIRO, signedIn: 'no' }],
+      memory: { agentsOn: 'kiro' },
+      makeOwnRuntime: async tool => void made.push(tool),
+    });
+    expect(made).toEqual([]);
   });
 });
 

@@ -1,0 +1,451 @@
+/**
+ * THE ONE CARD OF A REQUEST, drawn by its number: whole only where its kind said so, never pressed by chance, one row of answers wherever it stands,
+ * and no window over a card that is in front of the person.
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { type ReactNode, useState } from 'react';
+import {
+  forgetStoodPress,
+  PageCoveredProvider,
+  publishRequestFeed,
+  REQUEST_WAITS,
+  RequestButtons,
+  type RequestCard,
+  RequestHere,
+  type RequestHereProps,
+  RequestLine,
+  requestOpens,
+  STOOD_STILL,
+  useRequestsOnScreen,
+} from '../../../src/index.ts';
+import {
+  ensureDom,
+  installManualClock,
+  interact,
+  type ManualClock,
+  type Mounted,
+  mount,
+} from '../../../src/testing/index.ts';
+
+ensureDom();
+
+const DAEMON = 'alpha';
+/** The page's time moves only here. */
+let clock: ManualClock;
+const wait = (ms: number): Promise<void> =>
+  interact(async () => {
+    for (let spent = 0; spent < ms; spent += 1) {
+      clock.advance(1);
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
+  });
+
+let answered: string[] = [];
+let sights: ((share: number) => void)[] = [];
+let mounted: Mounted | undefined;
+const realObserver = globalThis.IntersectionObserver;
+
+beforeEach(() => {
+  clock = installManualClock();
+  answered = [];
+  sights = [];
+  STOOD_STILL.ms = 60;
+  forgetStoodPress();
+  globalThis.IntersectionObserver = class {
+    constructor(tell: (seen: readonly unknown[]) => void) {
+      sights.push(share =>
+        tell([
+          {
+            isIntersecting: share > 0,
+            intersectionRatio: share,
+            intersectionRect: { height: 0 },
+            rootBounds: { height: 800 },
+          },
+        ]),
+      );
+    }
+    observe(): void {}
+    disconnect(): void {}
+  } as unknown as typeof IntersectionObserver;
+});
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = undefined;
+  publishRequestFeed(DAEMON, undefined);
+  requestOpens.take(DAEMON);
+  globalThis.IntersectionObserver = realObserver;
+  STOOD_STILL.ms = 500;
+  clock.restore();
+});
+
+const cardOf = (patch: Partial<RequestCard> = {}): RequestCard => ({
+  key: 'r12',
+  ask: 'A12',
+  pending: true,
+  anywhere: true,
+  rank: 1,
+  raisedAt: '2026-12-28T10:00:00.000Z',
+  version: '1',
+  title: 'Tal wants to push the garden',
+  render: ({ onDone, surface }) => (
+    <div data-kind="">
+      <p>What it lets through. Drawn in {surface}.</p>
+      <RequestButtons>
+        <button data-yes="" onClick={() => answered.push(`yes ${patch.version ?? '1'}`)} type="button">
+          Allow
+        </button>
+        <button
+          data-no=""
+          onClick={() => {
+            answered.push('no');
+            onDone();
+          }}
+          type="button"
+        >
+          No
+        </button>
+      </RequestButtons>
+    </div>
+  ),
+  ...patch,
+});
+
+let reads = 0;
+const list = (cards: readonly RequestCard[], more: { readonly reading?: number; readonly failed?: number } = {}) =>
+  publishRequestFeed(DAEMON, { cards, reading: 0, failed: 0, read: () => (reads += 1), ...more });
+
+const here = async (props: Partial<RequestHereProps> = {}, around: (card: ReactNode) => ReactNode = card => card) => {
+  mounted = await mount(<>{around(<RequestHere ask="A12" daemon={DAEMON} surface="item" {...props} />)}</>);
+  const root = mounted.container;
+  return {
+    root,
+    find: (selector: string) => root.querySelector<HTMLElement>(selector),
+    press: (selector: string) => interact(() => root.querySelector<HTMLElement>(selector)?.click()),
+  };
+};
+
+describe('which card stands here', () => {
+  it('is drawn whole only where its kind said so; one that says nothing is the way to the window, with nothing of the card', async () => {
+    const { anywhere: _, ...silent } = cardOf({ render: () => <input data-code="" defaultValue="123456" /> });
+    list([silent]);
+    const page = await here();
+    expect(page.find('[data-code]')).toBeNull();
+    expect(page.root.textContent).toBe('Tal wants to push the gardenOpen the request');
+    await page.press('[data-request-open]');
+    expect(requestOpens.take(DAEMON)).toBe('A12');
+  });
+
+  it('is found by its number alone, on its machine', async () => {
+    list([cardOf({ ask: 'A13', key: 'r13' })]);
+    const page = await here();
+    expect(page.find('[data-kind]')).toBeNull();
+    await interact(() => list([cardOf({ ask: 'A13', key: 'r13' }), cardOf()]));
+    expect(page.find('[data-kind]')?.textContent).toContain('Drawn in item');
+  });
+
+  it('says that it reads, and with no card in hand leads to the page of the Request', async () => {
+    let went = 0;
+    const page = await here({ onPage: () => (went += 1) });
+    expect(page.find('[data-request-here="reading"]')).not.toBeNull();
+    await interact(() => list([], { failed: 1 }));
+    await page.press('[data-request-open]');
+    expect([went, requestOpens.take(DAEMON)]).toEqual([1, undefined]);
+  });
+});
+
+describe('a press', () => {
+  it('counts only after the card has stood for half a second, and one press holds the next', async () => {
+    list([cardOf()]);
+    const page = await here();
+    expect(page.find('[data-kind]')?.closest('[inert]')).not.toBeNull();
+    await page.press('[data-yes]');
+    expect(answered).toEqual([]);
+    await wait(90);
+    expect(page.find('[data-kind]')?.closest('[inert]')).toBeNull();
+    await page.press('[data-yes]');
+    await page.press('[data-yes]');
+    expect(answered).toEqual(['yes 1']);
+  });
+
+  it('does nothing on a button that has just moved, says so, and counts once it has stood still', async () => {
+    list([cardOf()]);
+    const page = await here();
+    await wait(90);
+    const button = page.find('[data-yes]') as HTMLElement;
+    let top = 0;
+    button.getBoundingClientRect = () => ({ left: 0, top, width: 330, height: 0 }) as DOMRect;
+    top = 40;
+    await page.press('[data-yes]');
+    expect(answered).toEqual([]);
+    expect(page.find('[data-request-too-soon]')?.textContent).toContain('nothing was sent');
+    await wait(90);
+    await page.press('[data-yes]');
+    expect(answered).toEqual(['yes 1']);
+    expect(page.find('[data-request-too-soon]')).toBeNull();
+  });
+
+  it('counts on a button that a press draws smaller: its middle stays where it was', async () => {
+    list([cardOf()]);
+    const page = await here();
+    const button = page.find('[data-yes]') as HTMLElement;
+    let scale = 1;
+    button.getBoundingClientRect = () => {
+      const width = 330 * scale;
+      return { left: (330 - width) / 2, top: 22, width, height: 0 } as DOMRect;
+    };
+    await wait(200);
+    scale = 0.96;
+    await page.press('[data-yes]');
+    expect(answered).toEqual(['yes 1']);
+  });
+
+  it('counts on a button a look lifts under the mouse and pushes down under the press, and not on one that went further', async () => {
+    list([cardOf()]);
+    const page = await here();
+    const button = page.find('[data-yes]') as HTMLElement;
+    let at = -2;
+    button.getBoundingClientRect = () => ({ left: at, top: at, width: 330, height: 0 }) as DOMRect;
+    await wait(200);
+    at = 3;
+    await page.press('[data-yes]');
+    expect(answered).toEqual(['yes 1']);
+    await wait(90);
+    at = 10;
+    await page.press('[data-yes]');
+    expect(answered).toEqual(['yes 1']);
+  });
+
+  it('does nothing on a button that has just come to say something else', async () => {
+    list([cardOf()]);
+    const page = await here();
+    await wait(90);
+    (page.find('[data-yes]') as HTMLElement).textContent = 'Merge';
+    await page.press('[data-yes]');
+    expect(answered).toEqual([]);
+  });
+
+  it('does nothing on a card that lay under something until just now: a double tap in a window ends in the window', async () => {
+    list([cardOf()]);
+    const page = await here();
+    const button = page.find('[data-yes]') as HTMLElement;
+    button.getBoundingClientRect = () => ({ left: 0, top: 0, width: 330, height: 44 }) as DOMRect;
+    const over = document.createElement('dialog');
+    let top: Element = over;
+    const real = document.elementFromPoint;
+    document.elementFromPoint = () => top;
+    try {
+      await wait(200);
+      // A dialog that only switches the page off: the page itself is what shows there.
+      top = document.documentElement;
+      await wait(200);
+      top = button;
+      await page.press('[data-yes]');
+      expect(answered).toEqual([]);
+      await wait(200);
+      await page.press('[data-yes]');
+      expect(answered).toEqual(['yes 1']);
+    } finally {
+      document.elementFromPoint = real;
+    }
+  });
+
+  it('does nothing on a button that was off and comes free under the finger, until it has stood free', async () => {
+    let free = (): void => undefined;
+    const Held = () => {
+      const [off, setOff] = useState(true);
+      free = () => setOff(false);
+      return (
+        <RequestButtons>
+          <button data-yes="" disabled={off} onClick={() => answered.push('merge')} type="button">
+            Merge
+          </button>
+        </RequestButtons>
+      );
+    };
+    list([cardOf({ render: () => <Held /> })]);
+    const page = await here();
+    await wait(300);
+    await interact(() => free());
+    await page.press('[data-yes]');
+    expect(answered).toEqual([]);
+    await wait(90);
+    await page.press('[data-yes]');
+    expect(answered).toEqual(['merge']);
+  });
+
+  it('answers what was seen: a new version says that it is new and takes no press at first', async () => {
+    list([cardOf()]);
+    const page = await here();
+    await wait(90);
+    await interact(() => list([cardOf({ version: '2' })]));
+    expect(page.find('[data-request-changed]')).not.toBeNull();
+    await page.press('[data-yes]');
+    expect(answered).toEqual([]);
+    await wait(90);
+    await page.press('[data-yes]');
+    expect(answered).toEqual(['yes 2']);
+  });
+});
+
+describe('the row of answers', () => {
+  function Dock({ children }: { readonly children: (place: HTMLElement | null) => ReactNode }) {
+    const [place, setPlace] = useState<HTMLElement | null>(null);
+    return (
+      <>
+        {children(place)}
+        <footer ref={setPlace} />
+      </>
+    );
+  }
+
+  it("stands at the page's bottom when the page gives a place: the same row, once, with the same guard", async () => {
+    list([cardOf()]);
+    const page = await here({}, () => (
+      <Dock>{place => <RequestHere ask="A12" buttonsAt={place} daemon={DAEMON} surface="item" />}</Dock>
+    ));
+    // Not seen yet: the bottom leads to the card, it answers nothing.
+    expect(page.find('[data-yes]')).toBeNull();
+    expect(page.find('footer [data-request-look]')?.textContent).toBe('See the request');
+    // A blink is not seen: a page that still builds shows the card until the words above it push it down.
+    await interact(() => sights.at(-1)?.(1));
+    await wait(40);
+    await interact(() => sights.at(-1)?.(0));
+    await wait(90);
+    expect(page.find('[data-yes]')).toBeNull();
+    expect(page.find('footer [data-request-look]')).not.toBeNull();
+    await interact(() => sights.at(-1)?.(1));
+    await wait(70);
+    expect(page.find('footer [data-request-look]')).toBeNull();
+    expect(page.root.querySelectorAll('[data-yes]')).toHaveLength(1);
+    expect(page.find('footer [data-yes]')).not.toBeNull();
+    await page.press('footer [data-yes]');
+    expect(answered).toEqual([]);
+    await wait(90);
+    await page.press('footer [data-yes]');
+    expect(answered).toEqual(['yes 1']);
+  });
+
+  it('is nowhere while that place is not on the page yet', async () => {
+    list([cardOf()]);
+    const page = await here({ buttonsAt: null });
+    expect([page.find('[data-yes]'), page.find('[data-kind]') === null]).toEqual([null, false]);
+  });
+});
+
+describe('a Request that is over', () => {
+  it('answered elsewhere: no press is left on it, and the record takes its place', async () => {
+    list([cardOf()]);
+    let end: (over: ReactNode) => void = () => undefined;
+    const Page = () => {
+      const [over, setOver] = useState<ReactNode>();
+      end = setOver;
+      return <RequestHere ask="A12" daemon={DAEMON} over={over} surface="chat" />;
+    };
+    const page = await here({}, () => <Page />);
+    await wait(90);
+    await interact(() => list([]));
+    await page.press('[data-yes]');
+    expect(answered).toEqual([]);
+    expect(page.find('[data-kind]')?.closest('[inert]')).not.toBeNull();
+    await interact(() => end(<RequestLine when="3:14 PM" who="you" words="Allowed" />));
+    expect(page.root.textContent).toBe('Allowed · you · 3:14 PM');
+    expect(page.find('button')).toBeNull();
+  });
+
+  it('answered here: no button stays, and the list is read again', async () => {
+    list([cardOf()]);
+    const page = await here();
+    await wait(90);
+    const before = reads;
+    await page.press('[data-no]');
+    expect(answered).toEqual(['no']);
+    expect(page.find('button')).toBeNull();
+    expect(reads).toBe(before + 1);
+  });
+});
+
+describe('nothing stands for ever', () => {
+  const real = { ...REQUEST_WAITS };
+  beforeEach(() => Object.assign(REQUEST_WAITS, { gone: 80, done: 80, read: 80 }));
+  afterEach(() => Object.assign(REQUEST_WAITS, real));
+
+  it('an answer that did not count brings the card back, and so does the same thing asked again', async () => {
+    const same = cardOf();
+    list([same]);
+    const page = await here();
+    await wait(90);
+    await page.press('[data-no]');
+    expect(page.root.textContent).toBe('Answered.');
+    await wait(120);
+    expect(page.find('[data-kind]')).not.toBeNull();
+    await wait(90);
+    await page.press('[data-no]');
+    await interact(() => list([]));
+    expect(page.root.textContent).toBe('Answered.');
+    await interact(() => list([same]));
+    expect(page.find('[data-kind]')).not.toBeNull();
+  });
+
+  it('a card that is not listed, with no record of its end, is never called over: the way to it, and the card again when it is listed', async () => {
+    let went = 0;
+    list([cardOf()]);
+    const page = await here({ onPage: () => (went += 1) });
+    for (const away of [() => list([], { failed: 1 }), () => publishRequestFeed(DAEMON, undefined)]) {
+      await interact(away);
+      await wait(120);
+      expect(page.root.textContent).toBe('Tal wants to push the gardenOpen the request');
+      await page.press('[data-request-open]');
+      await interact(() => list([cardOf()]));
+      expect(page.find('[data-kind]')).not.toBeNull();
+    }
+    expect(went).toBe(2);
+  });
+
+  it('"Reading" gives way to the request, with a machine that is away and with a kind that never answers', async () => {
+    const page = await here();
+    await interact(() => list([], { reading: 1 }));
+    expect(page.find('[data-request-here="reading"]')).not.toBeNull();
+    await wait(120);
+    expect(page.find('[data-request-open]')).not.toBeNull();
+  });
+});
+
+describe('no window over a card in front of the person', () => {
+  const seen: ReadonlySet<string>[] = [];
+  const Window = () => {
+    seen.push(useRequestsOnScreen(DAEMON));
+    return null;
+  };
+  const held = (): boolean => seen.at(-1)?.has('A12') === true;
+
+  it('holds only while the card is really in sight, and never one that is only the way to the window', async () => {
+    list([cardOf()]);
+    await here({}, card => (
+      <>
+        <Window />
+        {card}
+      </>
+    ));
+    expect(held()).toBe(false);
+    await interact(() => sights.at(-1)?.(1));
+    expect(held()).toBe(true);
+    await interact(() => sights.at(-1)?.(0.05));
+    expect(held()).toBe(false);
+    await interact(() => sights.at(-1)?.(1));
+    const { anywhere: _, ...silent } = cardOf();
+    await interact(() => list([silent]));
+    expect(held()).toBe(false);
+  });
+
+  it('does not hold a card on a page under a sheet', async () => {
+    list([cardOf()]);
+    await here({}, card => (
+      <PageCoveredProvider value={true}>
+        <Window />
+        {card}
+      </PageCoveredProvider>
+    ));
+    await interact(() => sights.at(-1)?.(1));
+    expect(held()).toBe(false);
+  });
+});

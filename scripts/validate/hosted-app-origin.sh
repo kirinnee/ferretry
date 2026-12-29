@@ -303,9 +303,10 @@ check_try_workflow() {
 # `preview` and in neither `default` nor `v5`.
 # Whether <text> holds <line> as a whole ACTIVE line: leading blanks are ignored, but a line that merely contains it (a comment, a
 # string, a longer command) is not it. A substring test passes on "# export FY_TRY_INSTANCE=1", which builds nothing.
+# grep reads to the end (never -q): one that leaves at the first match closes the pipe on sed, and pipefail then says "not there".
 has_line() {
   local text="$1" line="$2"
-  sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' <<<"${text}" | grep -Fxq -- "${line}"
+  sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' <<<"${text}" | grep -Fx -- "${line}" >/dev/null
 }
 
 # Every compile line of <text> passes the defines: there is at least one, and none lacks them.

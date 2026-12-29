@@ -27,6 +27,8 @@ const screenAt = async (address: string) => {
 
 afterEach(() => {
   newFerretHandoff.clear();
+  // Words a person touched are kept for a reload: the next row starts on a browser that kept nothing.
+  localStorage.clear();
 });
 
 describe('words handed to New ferret', () => {
@@ -49,6 +51,18 @@ describe('words handed to New ferret', () => {
     const again = await screenAt('/d/here/new');
     expect(again.prompt()).toBe('');
     await again.page.unmount();
+  });
+
+  it('bring the task they are about: the page says it, and it can be taken off', async () => {
+    newFerretHandoff.give('here', WORDS, { id: 'F3', title: 'Bird Search' });
+    const { page } = await screenAt('/d/here/new?folder=%2Fw');
+    const line = (): Element | null => page.container.querySelector('[data-new-ferret-task="F3"]');
+    expect(line()?.textContent).toContain('For task &F3: Bird Search');
+    await interact(() => must(line()?.querySelector('button') ?? null, 'the way off').click());
+    expect(line()).toBeNull();
+    await page.unmount();
+    newFerretHandoff.give('there', WORDS);
+    expect(newFerretHandoff.peekTask('there')).toBeUndefined();
   });
 
   it('are never read from the address: ?prompt= is ignored', async () => {

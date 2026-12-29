@@ -217,7 +217,8 @@ export function buildLimitsView(input: LimitsViewInput): LimitsView {
       `each ferret: memory ${memory(ferretMemoryHigh)} soft / ${memory(ferretMemoryMax)} hard · up to ${ferretTasks === undefined ? 'unknown' : (ferretTasks ?? 'any number of')} processes${
         runningFerrets.length === 0 ? ' (set for ferrets you start; none is running under limits yet)' : ''
       }`,
-      `swap: ferrets may use ${fleetShown.swapMax === undefined ? 'an unknown amount of' : fleetShown.swapMax === null ? 'any' : `up to ${formatBytes(fleetShown.swapMax)} of`} swap`,
+      // The kernel counts swap apart from memory, and only the group of all ferrets has a swap limit.
+      `swap: ${fleetShown.swapMax === undefined ? 'an unknown amount' : fleetShown.swapMax === null ? 'any amount' : `up to ${formatBytes(fleetShown.swapMax)}`}, shared by all ferrets; it comes on top of their memory limits`,
     );
     if (fleetBehind)
       lines.push(

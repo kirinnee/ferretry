@@ -47,6 +47,8 @@ export type FlowOf = (
   refresh: () => void,
   /** One more quiet button for the row under the field of an open sign-in ("Use a key instead"). */
   extra?: ReactNode,
+  /** Opens the row's keys: for a tool whose own panel draws "Use a key instead" itself, for it has a setting to put back first. */
+  useKey?: () => void,
 ) => ReactNode;
 
 const STATUS = {
@@ -78,6 +80,7 @@ export function SignInPage({
   flowOf,
   commandOf,
   makeRuntimes,
+  makeOwnRuntime,
 }: {
   readonly step: StepHost | undefined;
   /** The registry's tools with their labels and install facts (`GET /v1/onboarding` `harnesses`). */
@@ -97,6 +100,11 @@ export function SignInPage({
    * passkey step-up can be asked; an answer that refuses stops Next and says why. Absent: nothing is made.
    */
   readonly makeRuntimes?: (loginId: string) => Promise<BuiltinRuntimesAnswer>;
+  /**
+   * Makes the runtime of a tool that was signed in through its own plugin's card (Kiro), if it has none. That card does it too, but a phone
+   * may have thrown it away while its owner was on the tool's page. Rejects with the machine's own sentence. Absent: nothing is made.
+   */
+  readonly makeOwnRuntime?: (tool: { readonly key: string; readonly label: string }) => Promise<unknown>;
 }): ReactNode {
   const [read, setRead] = useState<Read>({ kind: 'reading' });
   const [chosen, setChosen] = useState<string | undefined>(undefined);
@@ -112,6 +120,8 @@ export function SignInPage({
   const decided = useRef(false);
   /** Said `notNeeded` on mount: the run passes over the page, so it draws nothing for the moment it is still mounted. */
   const [passed, setPassed] = useState(false);
+  /** Said `ready`: the page is one a person sees, so its Next may be asked to do something. */
+  const [shown, setShown] = useState(false);
   const memory = step?.segment ?? {};
   /** The command each machine sign-in tool answered when its Sign in was pressed; `null` means it could not say. */
   const [commands, setCommands] = useState<Readonly<Record<string, string | null>>>({});
@@ -192,15 +202,35 @@ export function SignInPage({
     [subscribe, readLogins],
   );
 
+  /** The ticked tools their own plugin signed in: Next makes the runtime of each that has none. */
+  const own = rows.filter(row => row.ownSignIn === true && row.state.kind === 'ready' && row.loginId === undefined);
+  const ownReady = own.map(row => row.key).join();
+  const makeOwn = useRef<(() => Promise<void>) | undefined>(undefined);
+  makeOwn.current =
+    makeOwnRuntime === undefined
+      ? undefined
+      : async () => {
+          for (const { key, label } of own) await makeOwnRuntime({ key, label });
+        };
+
   // Decided once, on mount, before anything is drawn: nothing to ask passes the page over; anything else shows it.
   useEffect(() => {
     if (decided.current || read.kind === 'reading') return;
     decided.current = true;
+    const show = (): void => {
+      setShown(true);
+      host.current?.ready();
+    };
     if (read.kind === 'ready' && nothingToAsk(rows)) {
-      setPassed(true);
-      host.current?.notNeeded();
-    } else host.current?.ready();
-  }, [read, rows]);
+      const pass = (): void => {
+        setPassed(true);
+        host.current?.notNeeded();
+      };
+      if (ownReady === '' || makeOwn.current === undefined) return pass();
+      // Refused: the page is shown after all, and its Next asks again and says why.
+      makeOwn.current().then(pass, show);
+    } else show();
+  }, [read, rows, ownReady]);
 
   // Next is the answer: refused only while NO ticked tool has a login that works; one ready tool is enough (Later never asks).
   const blocked = read.kind === 'ready' && nextIsDark(rows);
@@ -209,7 +239,8 @@ export function SignInPage({
   const builtinLogin = rows.find(row => row.key === BUILTIN_ROW && row.state.kind === 'ready')?.loginId;
   const holding = useRef(false);
   useEffect(() => {
-    const making = !blocked && !passed && builtinLogin !== undefined && makeRuntimes !== undefined;
+    const makesBuiltin = builtinLogin !== undefined && makeRuntimes !== undefined;
+    const making = !blocked && !passed && (makesBuiltin || (shown && ownReady !== '' && makeOwnRuntime !== undefined));
     if (!blocked && !making && !holding.current) return;
     holding.current = blocked || making;
     host.current?.commit(
@@ -219,12 +250,13 @@ export function SignInPage({
           }
         : making
           ? async () => {
-              const answer = await makeRuntimes(builtinLogin);
-              if (answer.kind === 'refused') throw new Error(answer.sentence);
+              await makeOwn.current?.();
+              const answer = makesBuiltin ? await makeRuntimes(builtinLogin) : undefined;
+              if (answer?.kind === 'refused') throw new Error(answer.sentence);
             }
           : null,
     );
-  }, [blocked, passed, words, builtinLogin, makeRuntimes]);
+  }, [blocked, passed, shown, words, builtinLogin, makeRuntimes, ownReady, makeOwnRuntime]);
 
   // The footer is only Next, and it is DARK until one ticked tool has a login that works; the line near it says what is missing, or what can wait.
   // A sign-in below draws its own buttons in its own lines; none of them is handed to the footer.
@@ -320,6 +352,7 @@ export function SignInPage({
                         Use a key instead
                       </Button>
                     ) : undefined,
+                    () => openWay(row.key, 'key'),
                   )
                 )}
                 {/* A tool that takes keys only (or the person chose a key) has no sign-in lines: the way to one is a quiet button. */}

@@ -1,4 +1,5 @@
-import { interact, mount, must } from '@ferretry/app/testing';
+import { publishHeldFiles, requestOpens } from '@ferretry/app';
+import { interact, mount, must, noteClientDaemon } from '@ferretry/app/testing';
 import type { AppHalf, PluginClient } from '@ferretry/kernel/manifest';
 import { describe, expect, it } from 'bun:test';
 import { type ReactNode, Suspense } from 'react';
@@ -80,6 +81,25 @@ describe('the Shells half, bound to the shell', () => {
     expect(view.container.querySelector('[data-testid="shells-nix"]')?.textContent).toContain('2.24.0');
     expect(view.container.querySelector('[data-shell="web"]')?.textContent).toContain('Not built');
     expect(client.calls.map(call => call.route).sort()).toEqual(['GET /v1/shells', 'GET /v1/shells/nix']);
+    await view.unmount();
+  });
+
+  it('draws one Decide line for a shell whose file the machine holds, with no note of its own, and Decide opens that Request', async () => {
+    const client = fakeClient({
+      'GET /v1/shells': { shells: [SUMMARY] },
+      'GET /v1/shells/nix': { present: true, version: '2.24.0', path: '/nix/bin/nix' },
+    });
+    noteClientDaemon(client, 'm');
+    const view = await open(client);
+    expect(view.container.querySelector('[data-held-decide]')).toBeNull();
+    await interact(() => publishHeldFiles('m', new Map([['shells/web.yaml', 'A7']])));
+    expect(view.container.querySelector('[data-held-decide]')?.textContent).toContain('Waiting for your OK');
+    expect(view.container.textContent).not.toContain('Settings');
+    await interact(() =>
+      must(view.container.querySelector<HTMLButtonElement>('[data-held-decide-button]'), 'Decide').click(),
+    );
+    expect(requestOpens.take('m')).toBe('A7');
+    await interact(() => publishHeldFiles('m', undefined));
     await view.unmount();
   });
 
@@ -257,7 +277,7 @@ describe('a HELD save is not said to be done', () => {
     await press(view, 'Re-lock it');
     expect(note(view)).toContain('web is not pinned yet.');
     expect(note(view)).toContain(`“${WAITS}”`);
-    expect(note(view)).toContain('Settings › Files');
+    expect(note(view)).not.toContain('Settings');
     expect(note(view)).toContain('press Resolve again on web, then Re-lock it.');
     expect(note(view)).not.toContain('Re-locked web');
     await view.unmount();
@@ -328,7 +348,7 @@ describe('a HELD save is not said to be done', () => {
     const view = await addFlow({ name: 'tools', lock: LOCK, held: [WAITS] });
     expect(note(view)).toContain('tools is not pinned yet.');
     expect(note(view)).toContain(`“${WAITS}”`);
-    expect(note(view)).toContain('Settings › Files');
+    expect(note(view)).not.toContain('Settings');
     expect(note(view)).toContain('press Resolve again on tools, then Re-lock it.');
     expect(note(view)).not.toContain('Added tools');
     await view.unmount();

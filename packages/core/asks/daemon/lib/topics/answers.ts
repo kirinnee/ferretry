@@ -24,7 +24,7 @@ import {
 import { type AskDb, idText } from '../store/rows.ts';
 import { type ObjectDb, planObject } from './statements.ts';
 import { numberOf, type StoredAgenda } from './service-parts.ts';
-import { planHeldOpen } from '../hung/statements.ts';
+import { planOpenActs } from '../hung/statements.ts';
 import { objectOf } from './write-parts.ts';
 import type { TopicsContext } from './context.ts';
 
@@ -118,7 +118,7 @@ export async function answerAgenda(
 /** Whether the agenda on this row is one that may be answered in a chat ({@link answeredInChat}), by what is stored with it. */
 async function inChatOf(ctx: TopicsContext, row: AskDb): Promise<boolean> {
   const request = (await objectOf(ctx, row.id)).request_json ?? undefined;
-  const acts = (await ctx.deps.store.rows(planHeldOpen(row.id))).length;
+  const acts = (await ctx.deps.store.one<{ n: number }>(planOpenActs(row.id)))?.n ?? 0;
   return answeredInChat({ raisedBy: row.raised_by, raiser: row.raiser, raiseKey: row.raise_key, request, acts });
 }
 

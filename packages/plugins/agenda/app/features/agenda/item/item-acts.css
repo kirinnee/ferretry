@@ -90,3 +90,22 @@
 .fy-act__row[data-done] .fy-act__state {
   color: var(--muted);
 }
+/* The one Request of an item: its card's own buttons, over the message box. */
+.fy-dock-request {
+  display: flex;
+  flex-direction: column;
+  max-height: 45dvh;
+  overflow-y: auto;
+  padding-inline: var(--ask-dock-gutter);
+}
+.fy-dock-request:not(:has(button)) {
+  display: none;
+}
+/* 8 px to the message box, so that nobody answers who means Send. */
+[data-dock-request]:has(button) {
+  margin-block: var(--gap-sm) 8px;
+}
+/* "See the request" as wide as the answers that come in its place. */
+.fy-dock-request > div {
+  display: grid;
+}

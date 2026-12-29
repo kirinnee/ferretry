@@ -58,18 +58,16 @@ describe('what a login file that is not in order says on Settings › Runtimes',
     expect(said).not.toContain('last good version');
   });
 
-  it('a file that waits for the owner says so, with the two ways to allow it and the version before it used meanwhile', () => {
+  it('a file that waits for the owner says so, and the version before it is used meanwhile', () => {
     expect(loginFileNotices(status([{ path: 'logins/work.yaml', state: 'pending' }]), new Set(['work']))).toEqual([
-      'config/logins/work.yaml waits for your yes. Allow it from its request in Settings › Files, or run fy config confirm. Until then the version before it is used.',
+      'config/logins/work.yaml waits for your OK. Until then the version before it is used.',
     ]);
   });
 
   it('a NEW login file that waits is not in the list: nothing is in effect and no ferret can start', () => {
     const [said] = loginFileNotices(status([{ path: 'logins/new.yaml', state: 'pending' }]), new Set(['work']));
 
-    expect(said).toBe(
-      `config/logins/new.yaml waits for your yes. Allow it from its request in Settings › Files, or run fy config confirm. ${NOT_USED}`,
-    );
+    expect(said).toBe(`config/logins/new.yaml waits for your OK. ${NOT_USED}`);
   });
 
   it('a lost record leaves every login out of the list, and every login file says no ferret can start', () => {
@@ -91,9 +89,7 @@ describe('what a login file that is not in order says on Settings › Runtimes',
         status([{ path: 'logins/work.yaml', state: 'pending' }], [], [{ path: 'logins/work.yaml', removal: true }]),
         new Set(['work']),
       ),
-    ).toEqual([
-      'Taking away config/logins/work.yaml waits for your yes. Allow it from its request in Settings › Files, or run fy config confirm. Until then the login stays as it is.',
-    ]);
+    ).toEqual(['Taking away config/logins/work.yaml waits for your OK. Until then the login stays as it is.']);
   });
 
   it('says each file once, in file-name order, and a warning is no mistake', () => {
@@ -110,6 +106,6 @@ describe('what a login file that is not in order says on Settings › Runtimes',
 
     expect(said).toHaveLength(2);
     expect(said[0]).toStartWith('config/logins/alpha.yaml has a mistake.');
-    expect(said[1]).toStartWith('config/logins/zed.yaml waits for your yes.');
+    expect(said[1]).toStartWith('config/logins/zed.yaml waits for your OK.');
   });
 });

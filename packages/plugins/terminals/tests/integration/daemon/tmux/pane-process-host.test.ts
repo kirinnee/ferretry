@@ -67,6 +67,29 @@ describe.skipIf(process.platform !== 'linux')('a ferret scope on a host with a p
     expect(await host.processOf?.(1)).toBeUndefined();
   });
 
+  test('a read that fails for another reason than "no such process" is thrown, never read as gone', async () => {
+    const proc = await procfs({ 70: { start: 700, scope: path } });
+    // A stat that cannot be read as a file (EISDIR stands for EMFILE and EACCES here), and one that makes no sense.
+    await mkdir(join(proc, '73', 'stat'), { recursive: true });
+    await mkdir(join(proc, '74'), { recursive: true });
+    await writeFile(join(proc, '74', 'stat'), 'nothing a kernel writes\n');
+    const host = paneProcessHost(manager({ exitCode: 0, stdout: metadata }), 'linux', proc);
+
+    await expect(host.processOf?.(73)).rejects.toThrow('EISDIR');
+    await expect(host.processOf?.(74)).rejects.toThrow('could not read process 74');
+    await expect(host.ownedProcess?.(73, 'own')).rejects.toThrow('EISDIR');
+    expect(await host.processOf?.(75)).toBeUndefined();
+  });
+
+  test('a group this daemon cannot place (cgroup v1) is nobody’s, and the process still runs', async () => {
+    const proc = await procfs({ 70: { start: 700, scope: path } });
+    await writeFile(join(proc, '70', 'cgroup'), '4:memory:/user.slice\n');
+    const host = paneProcessHost(manager({ exitCode: 0, stdout: metadata }), 'linux', proc);
+
+    expect(await host.processOf?.(70)).toEqual({ pid: 70, start: 700, ppid: 1, scope: '' });
+    expect(await host.ownedProcess?.(70, 'own')).toBeUndefined();
+  });
+
   test('a scope the manager does not know is empty; one it cannot ask about is thrown, never read as empty', async () => {
     const unknown = paneProcessHost(
       manager({ exitCode: 1, stderr: `Unit ${unit} could not be found.` }),
@@ -157,3 +180,32 @@ describe('a host that is not Linux', () => {
     expect(typeof host.protectedPids).toBe('function');
   });
 });
+
+test('without a procfs, a `ps` that fails says nothing about a process that runs, and an end only of one that is gone', async () => {
+  const host = paneProcessHost(manager({ exitCode: 1 }), 'darwin');
+  await expect(host.startOf(process.pid)).rejects.toThrow(`could not read process ${String(process.pid)}`);
+  expect(await host.startOf(4_194_305)).toBeUndefined();
+});
+
+test.skipIf(process.platform !== 'linux')(
+  'the command of a process is its words, and nothing for one that is gone',
+  async () => {
+    const host = paneProcessHost({} as SpawnPort);
+    expect(await host.commandOf?.(process.pid)).toContain('bun');
+    expect(await host.commandOf?.(2 ** 22 + 5)).toBeUndefined();
+  },
+);
+
+test.skipIf(process.platform !== 'linux')(
+  'of a command that is megabytes long only its first 64 KiB are read, and one that cannot be read is no "gone"',
+  async () => {
+    const proc = await folder('fy-int-command-');
+    for (const pid of ['80', '81/cmdline']) await mkdir(join(proc, pid), { recursive: true });
+    await writeFile(join(proc, '80', 'cmdline'), `chrome\0--headless\0${'x'.repeat(2 * 1024 * 1024)}\0--last\0`);
+    const host = paneProcessHost({} as SpawnPort, 'linux', proc);
+    const command = await host.commandOf?.(80);
+    expect(command).toStartWith('chrome --headless xxx');
+    expect(command).toHaveLength(64 * 1024);
+    await expect(host.commandOf?.(81)).rejects.toThrow('EISDIR');
+  },
+);

@@ -27,7 +27,7 @@ import {
   writeProblem,
 } from '../../lib/pack/routing-prompt.ts';
 import { absoluteTime } from '../../lib/shell-ports.ts';
-import { Button, cn, type ShellClock, useShellClock } from '../../ui.ts';
+import { Button, cn, type ShellClock, useShellClock, WaitsForYourOk } from '../../ui.ts';
 import { AvailableNow } from './available-now.tsx';
 import { CleanUpJobCard, CleanUpReview } from './clean-up-review.tsx';
 import { ModelMentionField } from './model-mention-field.tsx';
@@ -54,6 +54,8 @@ export interface RoutingPromptCardProps {
   readonly pollMs?: number;
   /** The machine this card is on, so a run's ferret can be opened. */
   readonly daemon?: string;
+  /** `packs.yaml` waits no longer (allowed, refused or taken back, here or elsewhere): the page reads the prompt again. */
+  readonly onAnswered?: () => void;
   /** The shell's clock and timers; tests pass a fake. */
   readonly timers?: ShellClock;
   /** A run and its rewrite the card starts on (harness, tests). */
@@ -67,6 +69,7 @@ export function RoutingPromptCard({
   timers,
   initial,
   daemon,
+  onAnswered,
 }: RoutingPromptCardProps) {
   const shellClock = useShellClock();
   const clock = timers ?? shellClock;
@@ -406,6 +409,7 @@ export function RoutingPromptCard({
           {outcome.message}
         </div>
       )}
+      <WaitsForYourOk daemon={daemon} file="packs.yaml" onAnswered={onAnswered} />
       {job === null ? null : <CleanUpJobCard daemon={daemon} job={job} nowMs={nowMs} readError={readError} />}
       {suggestion === null ? null : (
         <CleanUpReview

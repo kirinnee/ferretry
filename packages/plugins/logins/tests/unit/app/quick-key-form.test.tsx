@@ -141,7 +141,7 @@ describe('which providers get the key-only form', () => {
 });
 
 describe('the key-only form', () => {
-  it('S-2 keeps a held login on its form and tells the person where to confirm it', async () => {
+  it('S-2 keeps a held login on its form and says what waits, never where to go for the yes', async () => {
     const added: string[] = [];
     const view = await mountForm(
       scripted({
@@ -158,9 +158,8 @@ describe('the key-only form', () => {
     await press(view.container.querySelector('[data-change-submit]'), 'Add');
     await until(() => view.container.querySelector('[data-change-refusal]') !== null, 'the hold');
     expect(added).toEqual([]);
-    expect(view.container.textContent).toContain('Waiting for your confirmation');
-    expect(view.container.textContent).toContain('Settings › Configuration files');
-    expect(view.container.textContent).toContain('fy config confirm logins/claude-zai-glm.yaml');
+    expect(view.container.textContent).toContain('it waits for your OK: names the secret ZAI_API_KEY.');
+    expect(view.container.textContent).not.toMatch(/Settings ›|config confirm/u);
     expect(view.container.textContent).not.toContain('not on this machine any more');
     await view.unmount();
   });

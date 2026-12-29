@@ -1,5 +1,7 @@
 /** The `shells` Settings tab: nix on this machine, the shells and their build state, and adding one on the owner's yes. */
 
+import { daemonOfClient } from '@ferretry/app';
+import { WaitsForYourOk } from '@ferretry/app/ui';
 import { ConfigChanged } from '@ferretry/kernel/contract';
 import type { PluginClient, SettingsProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -337,6 +339,10 @@ function ShellsTab({
           {note.text}
         </p>
       )}
+      {/* One line per shell whose file the machine holds: it stands whatever the page's own note says, and after a reload. */}
+      {list?.map(shell => (
+        <WaitsForYourOk key={shell.name} daemon={daemonOfClient(live)} file={`shells/${shell.name}.yaml`} />
+      ))}
     </section>
   );
 }

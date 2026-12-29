@@ -17,6 +17,7 @@ import {
   specApproved,
   endedUnbuilt,
   isCardBlockEvent,
+  isUnbegun,
   isStoredUntil,
   type BoardDependency,
   workLaneCategory,
@@ -74,6 +75,13 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
 /** The category of the lane a task stands in: its lane is derived from its stage (and, at work, from whether a round run is on it). */
 export const taskCategory = (task: Task, onRounds = false): LaneCategory =>
   workLaneCategory(workLaneOfTask({ work: task.work, assignee: task.assignee, onRounds }));
+
+/**
+ * What a task counts as for whoever asks who holds it and how long it may rest: its lane's category, but a task nobody has begun
+ * ({@link isUnbegun}) waits. Whoever shows, counts or filters lanes asks {@link taskCategory}.
+ */
+export const restCategory = (task: Task, onRounds = false): LaneCategory =>
+  isUnbegun(task) ? 'backlog' : taskCategory(task, onRounds);
 
 /** The earliest release any of the PRs of the spec that stands shipped in (an older version's release is history, not this one's). */
 export const shippedIn = (task: Task): ReleasedIn | null => {

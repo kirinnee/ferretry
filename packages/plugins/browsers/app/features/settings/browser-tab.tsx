@@ -16,22 +16,18 @@ import type { BrowserMode, BrowserProxySetting, StealthSwitch } from '../../../c
 import { type CallClient, reasonOf } from '../../lib/clients.ts';
 import {
   type BrowsersChange,
+  BROWSERS_FILE,
   type BrowsersDocument,
   readBrowsersConfig,
   writeBrowsersConfig,
 } from '../../lib/browsers-config.ts';
-import {
-  BrowserModeSection,
-  HELD_CHANGE_SENTENCE,
-  type SaveOutcome,
-  UNNAMED_MACHINE,
-} from './browser-mode-section.tsx';
+import { BrowserModeSection, type SaveOutcome, UNNAMED_MACHINE } from './browser-mode-section.tsx';
 import { BrowserIdentitiesSection } from './browser-identities-section.tsx';
 import { BrowserProxySection } from './browser-proxy-section.tsx';
 import { BrowserStealthSection } from './browser-stealth-section.tsx';
 import { BrowserStateLine } from './browser-state-line.tsx';
 import { useViewPlace } from '@ferretry/app';
-import { Loading, SetupNote, SetupSection, useChangeAuthority } from '@ferretry/app/ui';
+import { Loading, SetupNote, SetupSection, useChangeAuthority, WaitsForYourOk } from '@ferretry/app/ui';
 
 /** Honest about the one thing the browser changes about itself. */
 export const BROWSER_USER_AGENT_WORDS =
@@ -82,7 +78,7 @@ export function BrowserTab({ client }: { readonly client: CallClient }) {
       }
       // What is in effect is the daemon's to say, so the file is read again rather than guessed.
       load();
-      return written === 'pending' ? { kind: 'pending', sentence: HELD_CHANGE_SENTENCE } : { kind: 'saved' };
+      return { kind: written === 'pending' ? 'pending' : 'saved' };
     },
     [client, reading, load],
   );
@@ -94,6 +90,8 @@ export function BrowserTab({ client }: { readonly client: CallClient }) {
         online={place?.online ?? true}
         savedProxy={reading.kind === 'shown' && reading.document.config.proxy !== undefined}
       />
+      {/* Every section below saves into this one file, so what waits is said once, here. */}
+      <WaitsForYourOk daemon={place?.daemon} file={BROWSERS_FILE} onAnswered={load} />
       {reading.kind === 'reading' ? (
         <Loading kind="page" label="Checking this machine’s browser settings…" />
       ) : reading.kind === 'unavailable' ? (
@@ -112,7 +110,6 @@ export function BrowserTab({ client }: { readonly client: CallClient }) {
           <BrowserStealthSection
             key={stealthInEffect(reading.document)}
             stealth={stealthInEffect(reading.document)}
-            held={reading.document.stealthHeld}
             save={(stealth: StealthSwitch) => save({ stealth })}
           />
           <BrowserIdentitiesSection client={client} document={reading.document} authority={authority} save={save} />

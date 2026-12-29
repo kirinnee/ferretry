@@ -12,7 +12,7 @@ import {
   LoginListSchema,
   MISSING_TOOL_SLOT,
 } from '@ferretry/plugin-logins/contract';
-import { MachineViewSchema } from '@ferretry/plugin-runtimes/contract';
+import { ensureOwnSignInRuntime, MachineViewSchema } from '@ferretry/plugin-runtimes/contract';
 import { type ReactNode, useCallback, useMemo } from 'react';
 import { OnboardingEndpoints } from '../../../contract/index.ts';
 import { ensureBuiltinRuntimes } from './builtin-runtimes.ts';
@@ -41,10 +41,12 @@ export function createSignInPanel(client: PluginClient) {
   // Next makes the built-in agent's runtime(s) for the key login that made its row Ready. The login's chosen model is not read here yet (a gap
   // until Logins' keys-only panel says which it chose): no model is the safe answer, strict only.
   const makeRuntimes = (loginId: string) => ensureBuiltinRuntimes(client, { loginId, model: undefined });
+  const makeOwnRuntime = (tool: { readonly key: string; readonly label: string }) =>
+    ensureOwnSignInRuntime(client, tool);
   return function SignInPanel({ step }: PanelProps): ReactNode {
     const daemon = daemonOfClient(client);
     const flowOf = useCallback<FlowOf>(
-      (row, way, refresh, extra) => {
+      (row, way, refresh, extra, useKey) => {
         // A ticked tool that is not on this machine: its install card, and the page moves on to its sign-in once the tool is here.
         if (row.state.kind === 'missing')
           return daemon === undefined ? null : (
@@ -87,8 +89,20 @@ export function createSignInPanel(client: PluginClient) {
             </span>
           );
         if (daemon === undefined) return null;
+        // A tool whose own plugin signs in (Kiro): that plugin's panel, found by the tool's key. It tells the page when it is done.
+        if (row.ownSignIn === true && way === 'sign-in')
+          return (
+            <span className="contents" data-sign-in-own={row.key}>
+              <PanelSlot
+                daemon={daemon}
+                slot="settings"
+                include={ref => ref.plugin === row.key && ref.id === 'sign-in'}
+                props={{ onSignedIn: refresh, onUseKey: useKey }}
+              />
+            </span>
+          );
         const opens = OPENS[row.key];
-        // Any other tool that needs a login (Kiro, OpenCode, ...) has no sign-in slot of its own here: it gets Logins' add-login panel locked
+        // Any other tool that needs a login (OpenCode, ..., or Kiro by a key) has no sign-in slot of its own here: it gets Logins' add-login panel locked
         // to ITS keys, so the row is never an empty line a person cannot act on.
         if (opens === undefined)
           return (
@@ -120,7 +134,7 @@ export function createSignInPanel(client: PluginClient) {
       },
       [daemon],
     );
-    const stable = useMemo(() => ({ readTools, readLogins, subscribe, commandOf, makeRuntimes }), []);
+    const stable = useMemo(() => ({ readTools, readLogins, subscribe, commandOf, makeRuntimes, makeOwnRuntime }), []);
     return <SignInPage step={step} {...stable} flowOf={flowOf} />;
   };
 }

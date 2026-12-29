@@ -134,7 +134,7 @@ export const quickStartRefusal = (task: Task, now: string, waiting: readonly Wai
  * ONE meaning of "an open PR" on the quick path: a PR that is neither merged nor closed, so `open` AND `unknown` (a PR just
  * linked that GitHub has not answered for yet). Both hold a helper's done until the watcher's first look says what happened.
  */
-const prStillOpen = (pr: PrLink): boolean => pr.state !== 'merged' && pr.state !== 'closed';
+export const prStillOpen = (pr: PrLink): boolean => pr.state !== 'merged' && pr.state !== 'closed';
 
 /**
  * Whether a PR of the task holds its done back. With the GitHub watch OFF nothing will ever resolve an `unknown` row, so only

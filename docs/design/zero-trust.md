@@ -483,7 +483,7 @@ challenge is single-use and bound to one device and `appSession`).
   `unlockValidityHours` (8 by default), and **survives a daemon restart** (owner decision 2026-10-21: "we
   don't need to authenticate every time the daemon updates"): `state/unlocks.json` keeps the device id and
   the instant, nothing else, bound to the daemon identity. A verified per-act **step-up** is held in memory
-  for `(deviceId, appSession)` for `stepUpWindowMinutes` (15 by default). Both end early on revoke; a
+  for `(deviceId, appSession)` for `stepUpWindowMinutes` (1 by default since point 170). Both end early on revoke; a
   step-up also ends on a restart and when the page closes (a new `appSession`). Neither is a value the
   browser holds.
 - Verification is WebCrypto only: a minimal CBOR reader (attestation object, COSE key) and DER →
@@ -791,7 +791,7 @@ default and hard bounds; a value outside the bounds is refused, never clamped.
 | `unlockOnOpen`          | **on**     | on / off                 | on             |
 | `unlockValidityHours`   | 8          | 1–168 (one week)         | smaller        |
 | `stepUpOnActions`       | off        | on / off                 | on             |
-| `stepUpWindowMinutes`   | 15         | 0–60 (0 = every time)    | smaller        |
+| `stepUpWindowMinutes`   | 1          | 0–60 (0 = every time)    | smaller        |
 | `deviceKeyRotationDays` | 30         | 7–90                     | smaller        |
 | `idleExpiryDays`        | 30         | 1–90                     | smaller        |
 | access lease            | 15 minutes | **fixed, not a setting** | —              |
@@ -805,6 +805,28 @@ default and hard bounds; a value outside the bounds is refused, never clamped.
   When on, the acts B1 lists ask for a passkey again inside an unlock, and each confirmation lasts
   `stepUpWindowMinutes` for one `appSession` (`0` asks every time). A machine with the unlock turned
   off still asks per act for a `configure`, whatever this says, but a plain `use` asks only when this is on.
+
+## One passkey covers the next minute (owner order 2026-12-28, point 170)
+
+> "if i used my passkey in the pass X minute (configurable, set it at 1 minute), the next 1 min doesn't require passkey. each unlock extends it to 1 min from it."
+
+**What it is.** After any passkey on a device — the unlock or any step-up — in the same open copy of the app, no act asks for another for `stepUpWindowMinutes` (the security setting; **default 1**, choices 0 = always ask, 1, 5, 15; bounds 0–60). A new passkey starts the time again; an act that rode it never makes it longer. The daemon keeps the time (a map in the step-up registry, never the page), **per device key and per open copy**: a second device or a second tab has its own minute (two devices, two minutes). It ends at a lock, a revoke, a closed copy, the end of the unlock, a daemon restart, a clock that stepped back and a daemon that slept.
+
+**What it replaces.** Only the passkey prompt at a claim — for the named acts that can ride, for the person's own confirm of a held change, for the owner-only acts (update, restart, agent CLIs, the test browser proxy, lessons). It never replaces the grant (`fleet.configure`, …), the judge's reading of what a change loosens (a plain save of a loosening stays held until the person says yes in the window), or the passkey of **what always asks**:
+
+| Always asks, whatever the minute says                                                                            | Why                                                                           |
+| ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| a new device, more for a device, a worker machine                                                                | adds access                                                                   |
+| adding or removing a passkey, (the rotation of a key)                                                            | its own routes ask their own proof                                            |
+| showing, exporting or copying a secret or an account; cloning secrets to another machine                         | a value leaves (the owner's rule of 2026-12-17: "Passkey is ALWAYS required") |
+| making the time longer or switching the unlock off (`loosen-security`)                                           | the minute cannot widen itself                                                |
+| a standing sign-in rule (`approve-sign-in-rule`)                                                                 | it keeps the assertion itself as evidence                                     |
+| `gate.yaml` and `accounts.yaml` (who may do what, the security settings, how strong a yes for a sign-in must be) | confirmed **alone**, never in a list, never on the minute                     |
+
+**An act bound to one staged subject** (a plugin approval, an account default, a worker proxy, an import, a publication, a 2FA key, a paste rule) takes the minute only through `POST /v1/step-up/minute`, after the person pressed the dialog that shows the act and what it is bound to. The route finds the staged thing exactly as the options route does, for this device, and buys the same bound proof a passkey would, spent once, on that subject only. The claim still compares the subject with the one of now. Refusals are `step_up_no_minute` (expected, never counted as a passkey that did not check out). The security log says `step-up.minute`: "Confirmed within the minute of a passkey".
+
+**Declared gaps.** The property "one passkey proves one act" is loosened on purpose for the acts that ride: inside the minute any number of them are covered by the one passkey, and the audit log records each act, not each passkey. A number the owner already set (for example 15) is kept as written; only a machine whose file names none gets the new default of 1. Walked through the real route for every act: `packages/plugins/access/tests/unit/daemon/routes/step-up-minute.test.ts`; every claim in the source: `packages/core/gate/tests/unit/daemon/policy/step-up-claims-walk.test.ts`.
+
 - **Device-key rotation.** The `authenticated` and `stream-opened` records carry `rotateBy`. Once it
   has passed, the next passkey ceremony — the unlock, or a step-up — also rotates the key: the browser
   mints a new non-extractable key, the daemon receives `{ deviceKey, proof }` where `proof` is the NEW

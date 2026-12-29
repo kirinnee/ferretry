@@ -51,3 +51,15 @@ describe('registeredTools', () => {
     ).toEqual([]);
   });
 });
+
+describe('a tool whose own plugin signs in from the app', () => {
+  it('says so, beside the machine sign-in it may or may not spend now', () => {
+    const tools = registeredTools({
+      harnesses: () => ['kiro'],
+      harnessFacts: () => facts('Kiro'),
+      harnessRuntime: () => ({ ownSignIn: true }) as HarnessRuntimeDescriptor,
+      harnessInstall: () => ({ accepts: ['api-key'] }),
+    });
+    expect(tools).toEqual([{ key: 'kiro', label: 'Kiro', ownSignIn: true, accepts: ['api-key'] }]);
+  });
+});
