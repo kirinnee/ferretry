@@ -170,7 +170,7 @@ export const AskFullSchema = AskRowSchema.extend({
    */
   answeredBy: z.string().min(1).max(256).optional(),
   /**
-   * What the item says about its answer's delivery (an answered ask only): its OWN newest line after the latest answer ("<name> is stopped, so your
+   * What the item says about its answer's delivery (an ask that was answered, also once it is archived): its OWN newest line after the latest answer ("<name> is stopped, so your
    * answer waits ...", "... has your answer now.", the gone line, the not-confirmed line). Derived from the item's messages when it is read, never
    * stored; absent for an ordinary answer, so a page draws nothing more than "Answered".
    */
