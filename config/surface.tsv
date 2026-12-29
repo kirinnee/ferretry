@@ -2098,6 +2098,8 @@ route	GET /v1/agenda/asks
 route	GET /v1/agenda/asks/:ask
 route	GET /v1/agenda/asks/:ask/:child
 route	GET /v1/agenda/open
+route	GET /v1/agenda/waits
+route	GET /v1/agenda/waits/:ask
 route	GET /v1/agendas
 route	GET /v1/agendas/:id
 route	GET /v1/agendas/:id/previous
@@ -2934,6 +2936,7 @@ route	PUT /v1/accounts/:id/switch
 route	PUT /v1/accounts/defaults
 route	PUT /v1/accounts/docker-sign-in
 route	PUT /v1/accounts/sign-ins/:signIn
+route	PUT /v1/agenda/waits/:ask
 route	PUT /v1/agendas/:id
 route	PUT /v1/agendas/:id/ticks
 route	PUT /v1/board/projects/:projectId/switch

@@ -833,6 +833,14 @@ Later is picked on (`viewer-time.ts` in the app). The page of an item that sleep
   "snoozed by the owner until …". A ferret cannot wake a snoozed item;
   it waits for the owner or the timer.
 - Only the owner snoozes and unsnoozes; only the daemon's own timer wakes. A notice is read, not snoozed.
+- **Until something happens**: beside the times, the "…" menu of an open item offers what THIS item names and what can still happen, at most three
+  lines: its task is done, a pull request of that task is merged, its ferret has finished or needs the owner. There is always a last time beside it (a
+  week on, 9:00; Change picks another). The Later is the ordinary one; the Agenda keeps what it waits for in `state/agenda/waits.json` and looks every
+  30 seconds at the FACT as it is stored (the ferret's record, the Board's task and what its watcher last read of the pull request), so a restart loses
+  nothing and nothing here asks GitHub. It brings the item back by the owner's own "Bring back now", and the page says why: "Back: pull request 41 was
+  merged." What can never happen any more (closed without a merge, a dropped task, a deleted ferret) brings it back at once, with that reason; where
+  nobody can say, it sleeps to its last time. A line counts only while the item sleeps until exactly its time, so an item brought back, put off again
+  or answered leaves nothing behind, and a version that does not know the file has ordinary Laters. Not for a Request: it stops work, so a time only.
 - **The app always offers it**: snooze and unsnooze go to the daemon like any other action, and whatever the
   daemon answers is shown as it said it — the app adds no "needs an update" wording of its own for a snooze.
 

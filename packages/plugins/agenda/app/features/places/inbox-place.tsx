@@ -6,6 +6,7 @@
 
 import { useEffect, useRef } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
+import { useItemWaits } from '../../hooks/use-item-waits.ts';
 import { useAskList, type ShownAskList } from '../../hooks/use-ask-list.ts';
 import { useJustAsked } from '../../hooks/use-just-asked.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
@@ -131,8 +132,10 @@ export function InboxPlace({
     },
   });
 
+  const { waits } = useItemWaits(runtime);
   const drawn = (row: AskRow) => (
     <InboxRow
+      waitsFor={row.snoozedUntil === undefined ? undefined : waits.waits.find(each => each.ask === row.id)?.on.words}
       answer={filter === 'done' ? undefined : offered(row)}
       answeredBy={answeredWord(row, open.names)}
       from={ferretLabel(open.names, ferretOf(row))}
