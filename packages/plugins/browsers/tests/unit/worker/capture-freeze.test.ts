@@ -2,6 +2,7 @@ import { expect, it } from 'bun:test';
 import type { BrowserContext, CDPSession, Page } from 'playwright-core';
 import { BrowserCapture } from '../../../daemon/worker/capture/index.ts';
 import { LONE_TARGET, loneBrowser } from '../../support/lone-page.ts';
+import { scanOf } from '../../support/capture-scan.ts';
 
 const alone = loneBrowser();
 
@@ -165,13 +166,13 @@ for (const failure of ['timeout', 'crash', 'navigation'] as const) {
     const visited: Page[] = [];
     capture.of(target).scan = async () => {
       visited.push(target);
-      return { rects: [], filled: false, hides: [] };
+      return scanOf();
     };
     capture.of(related).scan = async () => {
       visited.push(related);
       if (failure === 'navigation') {
         handlers.get(related)?.get('framenavigated')?.();
-        return { rects: [], filled: false, hides: [] };
+        return scanOf();
       }
       throw new Error(`synthetic related ${failure}`);
     };
@@ -231,7 +232,7 @@ it('a frozen live frame is withheld when a password field appears between the fi
   const fields = capture.of(page);
   fields.captureSessions = async () => [];
   fields.hasKnownNodes = () => true;
-  fields.scan = async () => ({ rects: flipped ? [{ x: 30, y: 40, w: 240, h: 40 }] : [], filled: flipped, hides: [] });
+  fields.scan = async () => scanOf(flipped ? [{ x: 30, y: 40, w: 240, h: 40 }] : []);
   await capture.inspect([page]);
 
   await expect(capture.frame(page, 'native-frame')).rejects.toThrow(/changed during capture/u);
