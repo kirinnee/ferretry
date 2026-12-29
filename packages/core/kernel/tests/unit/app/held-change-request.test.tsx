@@ -177,6 +177,15 @@ describe('the card of one held change', () => {
     expect(heldChangeCard(recordingClient(() => ({})).client, pending).leaveAfterMs).toBeGreaterThan(0);
   });
 
+  it("may be drawn whole in the asking ferret's chat: it says so, names the ferret by its session id, and holds no field", () => {
+    const client = recordingClient(() => ({})).client;
+    const named = heldChangeCard(client, { ...pending, ferret: 'f-wren' });
+    expect(named.anywhere).toBe(true);
+    expect(named.from).toBe('f-wren');
+    // A change nobody's ferret made (the person's own save) belongs to no chat.
+    expect(heldChangeCard(client, { ...pending, etag: 'etag-2' }).from).toBeUndefined();
+  });
+
   it('Allow asks for the passkey of this file first, and only then confirms', async () => {
     const order: string[] = [];
     const w = card(
