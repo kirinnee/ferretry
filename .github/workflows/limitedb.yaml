@@ -1,0 +1,44 @@
+{
+ "name": "A limited device and a question of GitHub",
+ "on": {
+  "push": {
+   "branches": [
+    "nixreal/limitedb"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "jobs": {
+  "try": {
+   "name": "try",
+   "runs-on": "ubuntu-latest",
+   "timeout-minutes": 30,
+   "steps": [
+    {
+     "uses": "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+     "with": {
+      "persist-credentials": false
+     }
+    },
+    {
+     "uses": "./.github/actions/install-nix"
+    },
+    {
+     "name": "The walk",
+     "run": "base64 -d <<'B64' | gzip -d >packages/app/tests/realworld/limited-device.realworld.test.ts\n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\nB64\nset +e\nexport FY_ITEM_REQUESTS_SHOTS_DIR=$PWD/lim-shots\ntimeout 1300 nix develop .#ci -c ./scripts/test/swept.sh bun test --config=bunfig.realworld.toml --timeout 600000 packages/app/tests/realworld/limited-device.realworld.test.ts 2>&1 | tail -80 | cut -c1-1400\nexit 0\n"
+    },
+    {
+     "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+     "if": "always()",
+     "with": {
+      "name": "lim-shots",
+      "path": "lim-shots/",
+      "retention-days": 2
+     }
+    }
+   ]
+  }
+ }
+}
