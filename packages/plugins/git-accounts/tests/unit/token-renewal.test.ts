@@ -283,7 +283,10 @@ describe('when a key is renewed', () => {
 });
 
 describe('the service with a key that ends', () => {
-  const service = (it: ReturnType<typeof rig> & { apiStatus: number }) => {
+  const service = (
+    it: ReturnType<typeof rig> & { apiStatus: number },
+    statusOfKey: Readonly<Record<string, number>> = {},
+  ) => {
     const heard: boolean[] = [];
     const sent: (string | undefined)[] = [];
     const http = {
@@ -291,8 +294,9 @@ describe('the service with a key that ends', () => {
         if (request.url.includes('login/oauth')) return await it.http.request(request);
         sent.push(request.bearer);
         if (request.url.endsWith('/user')) return await it.http.request(request);
-        request.onApiStatus?.(it.apiStatus);
-        return { status: it.apiStatus, body: {}, headers: {} };
+        const status = statusOfKey[request.bearer ?? ''] ?? it.apiStatus;
+        request.onApiStatus?.(status);
+        return { status, body: {}, headers: {} };
       },
     };
     const built = new GitAccountsService(
@@ -402,5 +406,101 @@ describe('the service with a key that ends', () => {
     await built.api(ID, { method: 'GET', path: '/user/repos' });
     await built.settled();
     expect(heard).toEqual([false]);
+  });
+
+  test('a renewal is no new sign-in: signInEpoch moves for a sign-in and a removal, never for a renewal', async () => {
+    const it = Object.assign(rig(), { apiStatus: 200 });
+    await it.seed(ending(it.now.ms, 5 * SECOND));
+    it.answers.push(it.renewedAnswer('ghu_new', 'ghr_new'));
+    const { built } = service(it);
+    const before = built.signInEpoch(ID);
+    await built.api(ID, { method: 'GET', path: '/user/repos' });
+    expect(built.signInEpoch(ID)).toBe(before);
+    built.accepted(ID);
+    expect(built.signInEpoch(ID)).toBe(before + 1);
+  });
+
+  test('the key is made fresh BEFORE the call counts: the first answer after a long sleep is the answer, with the renewed key', async () => {
+    const it = Object.assign(rig(), { apiStatus: 401 });
+    await it.seed(ending(it.now.ms, 5 * SECOND));
+    it.answers.push(it.renewedAnswer('ghu_new', 'ghr_new'));
+    const { built, heard, sent } = service(it, { ghu_new: 200 });
+    const answer = await built.api(ID, { method: 'GET', path: '/user/repos' });
+    await built.settled();
+    expect(answer.status).toBe(200);
+    expect(sent).toEqual(['ghu_new']);
+    expect(heard).toEqual([]);
+  });
+
+  test('a key GitHub ended before its time: the 401 waits for the renewal and the call is asked once more with the new key, with no mark', async () => {
+    const it = Object.assign(rig(), { apiStatus: 401 });
+    await it.seed(ending(it.now.ms, 100 * SECOND));
+    it.setUserStatus(401, 'ghu_old');
+    it.setUserStatus(200, 'ghu_new');
+    it.answers.push(it.renewedAnswer('ghu_new', 'ghr_new'));
+    const { built, heard, sent } = service(it, { ghu_new: 200 });
+    const answer = await built.api(ID, { method: 'GET', path: '/user/repos' });
+    await built.settled();
+    expect(answer.status).toBe(200);
+    expect(sent.slice(0, 2)).toEqual(['ghu_old', 'ghu_new']);
+    expect(it.tokensRequests()).toHaveLength(1);
+    expect(heard).not.toContain(true);
+  });
+
+  test('a key that is refused and cannot be renewed answers the 401 as before', async () => {
+    const it = Object.assign(rig(), { apiStatus: 401 });
+    await it.seed(ending(it.now.ms, 100 * SECOND));
+    it.setUserStatus(401);
+    it.answers.push({ status: 200, body: { error: 'bad_refresh_token' }, headers: {} });
+    const { built, heard } = service(it);
+    const answer = await built.api(ID, { method: 'GET', path: '/user/repos' });
+    await built.settled();
+    expect(answer.status).toBe(401);
+    expect(heard).toEqual([true]);
+  });
+});
+
+describe('a stop with a renewal on its way', () => {
+  const clock = () => {
+    const timers: (() => void)[] = [];
+    return { timers, after: (_ms: number, fn: () => void) => (timers.push(fn), () => undefined) };
+  };
+
+  test('with nothing on its way it returns at once, and sets no timer', async () => {
+    const it = rig();
+    const c = clock();
+    await it.renewal.quiet(5000, c.after);
+    expect(c.timers).toHaveLength(0);
+  });
+
+  test('it waits until the renewal has written the new pair', async () => {
+    const it = rig();
+    await it.seed(ending(it.now.ms, 5 * SECOND));
+    let release: (answer: GithubResponse) => void = () => undefined;
+    it.answers.push(() => new Promise<GithubResponse>(resolve => (release = resolve)));
+    const renewing = it.renewal.renew(ID, 'github');
+    await Promise.resolve();
+    const c = clock();
+    let stopped = false;
+    const stop = it.renewal.quiet(5000, c.after).then(() => (stopped = true));
+    await Promise.resolve();
+    expect(stopped).toBe(false);
+    release(it.renewedAnswer('ghu_new', 'ghr_new'));
+    await renewing;
+    await stop;
+    expect((await it.book.credential(ID))?.refresh).toBe('ghr_new');
+  });
+
+  test('a renewal that takes longer than the wait is left to its own end', async () => {
+    const it = rig();
+    await it.seed(ending(it.now.ms, 5 * SECOND));
+    it.answers.push(() => new Promise<GithubResponse>(() => undefined));
+    void it.renewal.renew(ID, 'github');
+    await Promise.resolve();
+    const c = clock();
+    const stop = it.renewal.quiet(5000, c.after);
+    await Promise.resolve();
+    c.timers[0]?.();
+    await stop;
   });
 });

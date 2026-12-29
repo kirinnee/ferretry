@@ -88,7 +88,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       );
       const http = new FetchGithubHttp(kernel.fetch, async () => await kernel.clock.sleep(milliseconds(0)));
       const settings = () => kernel.config.file(GitAccountsConfigFile) ?? GitAccountsConfigSchema.parse({});
-      const { flows, renewal, after } = signInParts({ http, book, clock: kernel.clock, settings });
+      const { flows, renewal, after } = signInParts({ http, book, kernel, settings });
       // The agents live in this plugin's own `downloads` folder: the same path on every run (a ferret outlives a restart).
       const runFolder = overrides.runFolder ?? rootRunFolder(kernel.roots.root('downloads'));
       // `gh` (a token), `ssh-agent` and `ssh-add` (the PRIVATE KEY on stdin) are found the same way: outside the state home, absolute.
