@@ -8,10 +8,13 @@
 export interface OverviewLine {
   readonly label: string;
   readonly text: string;
+  /** A person's own words, for a place that shows them only when asked. */
+  readonly more?: string | undefined;
 }
 export const MAX_OVERVIEW_LINES = 3;
-export const MAX_OVERVIEW_LABEL = 16;
-export const MAX_OVERVIEW_TEXT = 90;
+export const MAX_OVERVIEW_LABEL = 24;
+export const MAX_OVERVIEW_TEXT = 240;
+export const MAX_OVERVIEW_MORE = 1_000;
 
 export interface ItemWords {
   readonly overview: readonly OverviewLine[];

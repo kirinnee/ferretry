@@ -53,7 +53,7 @@ describe('the words of an item', () => {
   });
 
   test('a long wish is one line over the tabs and stands whole in Now', () => {
-    const premise = `${'The gate keeps the dog in. '.repeat(6)}End.`;
+    const premise = `${'The gate keeps the dog in. '.repeat(12)}End.`;
     const { overview, now } = itemWords({ premise, whereWeAre: 'Bare.', page: { leftOut: [] } });
     expect(overview[0]?.text.length).toBeLessThanOrEqual(MAX_OVERVIEW_TEXT);
     expect(overview[0]?.text).toEndWith('…');
