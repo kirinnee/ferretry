@@ -45,6 +45,7 @@ import { TOPICS_OFF_LINE, useTopicsOff } from '../../hooks/use-topics-off.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
 import { useSuccessor } from '../../hooks/use-successor.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
+import { ASKED_ANEW, useAskedAnew } from '../../hooks/use-asked-anew.ts';
 import { failureWords, useGiveAnswer } from '../../hooks/use-give-answer.ts';
 import type { Onward } from '../../hooks/use-next-item.ts';
 import { forgetKept, peekKept, useKept } from '../../hooks/use-kept.ts';
@@ -163,7 +164,7 @@ import { askFormFor, askFromOf, contextStandsFirst, drawnWithoutFerret, staysAft
 import { itemTop, needPlace } from '../../lib/item-cards.ts';
 import { NowPart } from './item/now-part.tsx';
 import { PlanFirst } from './plan-pages.tsx';
-import { currentRound, doneCount, itemDraftKey, itemPageOf, tasksOfItem } from '../../lib/item-page.ts';
+import { askedOf, currentRound, doneCount, itemDraftKey, itemPageOf, tasksOfItem } from '../../lib/item-page.ts';
 import { ItemBelow } from './item/item-below.tsx';
 import { ItemOverview } from './item/item-overview.tsx';
 import { NOW_TAB, type PlanTabAt, TODO_TAB } from './item/item-parts.tsx';
@@ -479,6 +480,22 @@ export function AskPage({
     },
   });
 
+  const roundRead = round.kind === 'ready' ? round.round : undefined;
+  /** Whether it asks something else since he opened it. What lets something through has its own way: its text is read to the end in every version. */
+  const anew = useAskedAnew({
+    id,
+    asked:
+      shown === undefined || isRight || (agenda && roundRead === undefined)
+        ? undefined
+        : roundRead === undefined
+          ? `${shown.title} ${shown.version}`
+          : askedOf(shown.title, roundRead),
+    over:
+      (shown !== undefined && shown.state !== 'open') ||
+      phase.kind !== 'idle' ||
+      (roundRead !== undefined && !roundIsOpen(roundRead)),
+  });
+
   // ---- THE COMPOSER BELOW: that ferret's own, drawn by Conversation ------------------------------------------------
   const from = subject === undefined ? undefined : askFromOf(subject, names);
   const ferret = from?.ferret;
@@ -506,6 +523,8 @@ export function AskPage({
   const extras = () => (subject?.raisedBy === 'agent' && ferret !== undefined ? composer()?.extras?.() : undefined);
   /** Why what stands in the box beside the words cannot go with an answer now, in one sentence; nothing when it can. */
   const heldBack = (): string | undefined => {
+    const changed = anew.holds();
+    if (changed !== undefined) return changed;
     const unseen = composer()?.unseen?.();
     if (unseen !== undefined) return unseen;
     if (composer()?.holdsMore?.() !== true) return undefined;
@@ -1090,7 +1109,7 @@ export function AskPage({
   const readWithIt = (): void => {
     setPressedOn(NOTHING_HERE);
     // Words or files wait in the box: he is not done with the item, so its Got it stays his own press.
-    if (readyRound !== undefined && words() === '' && heldBack() === undefined)
+    if (readyRound !== undefined && words() === '' && !anew.changed && heldBack() === undefined)
       void choose(readyRound, { type: 'got-it' });
   };
   // The card below shows the pull request, so beside it stands who asks and how far a yes goes; Git accounts' own words stay whole under Details.
@@ -1563,6 +1582,11 @@ export function AskPage({
           {laterNote}
         </p>
       )}
+      {open && mayAnswer && anew.changed ? (
+        <p className="fy-ask-page__line" data-ask-anew="" role="status">
+          {ASKED_ANEW}
+        </p>
+      ) : null}
       {hint === null ? null : (
         <p className="fy-ask-page__line" data-ask-hint="" role="status">
           {hint}

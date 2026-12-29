@@ -18,7 +18,7 @@ interface Stood {
   /** Its CENTRE: a look that draws a pressed button a little smaller moves its edges, never its middle. */
   readonly x: number;
   readonly y: number;
-  /** What it says, and whether it was off: "No" that becomes "Merge" in the same place is another button, and so is a "Merge" that comes free under the finger. */
+  /** What it says, whose question it answers, and whether it was off: "No" that becomes "Merge" in the same place is another button, and so is a "Merge" that comes free under the finger. */
   readonly words: string;
   readonly since: number;
 }
@@ -44,6 +44,8 @@ export function noteRequestPress(): void {
 export interface StoodStill {
   /** Whether a press on this button counts now. */
   readonly may: (button: Element) => boolean;
+  /** Whether nothing of this kind was pressed a moment ago: all that a press needs which lets nothing through. */
+  readonly quiet: () => boolean;
   /** A press was let through: the next one, on any card, waits. */
   readonly pressed: () => void;
 }
@@ -68,7 +70,8 @@ export function useStoodStill(
       const { left, top, width, height } = button.getBoundingClientRect();
       const x = left + width / 2;
       const y = top + height / 2;
-      const words = `${button.matches(':disabled, [aria-disabled="true"]') ? 'off ' : ''}${button.textContent ?? ''}`;
+      const version = button.closest('[data-press-version]')?.getAttribute('data-press-version') ?? '';
+      const words = `${button.matches(':disabled, [aria-disabled="true"]') ? 'off ' : ''}${button.textContent ?? ''}\n${version}`;
       const was = stood.current.get(button);
       // No size: nothing is laid out (a test), so nothing can lie over it.
       if (width > 0 && height > 0 && !onTop(button, x, y)) continue;
@@ -83,20 +86,21 @@ export function useStoodStill(
     if (what === undefined) return undefined;
     stood.current = new Map();
     look();
+    // Nothing to count (a test).
+    if ((long.current ?? STOOD_STILL.ms) === 0) return undefined;
     const every = setInterval(look, LOOK_MS);
     return () => clearInterval(every);
   }, [what, look]);
+  const quiet = useCallback((): boolean => performance.now() - lastPress >= (long.current ?? STOOD_STILL.ms), []);
   const may = useCallback(
     (button: Element): boolean => {
       look();
-      const now = performance.now();
       const since = stood.current.get(button)?.since;
-      const enough = long.current ?? STOOD_STILL.ms;
-      return since !== undefined && now - since >= enough && now - lastPress >= enough;
+      return since !== undefined && performance.now() - since >= (long.current ?? STOOD_STILL.ms) && quiet();
     },
-    [look],
+    [look, quiet],
   );
-  return useRef<StoodStill>({ may, pressed: noteRequestPress }).current;
+  return useRef<StoodStill>({ may, quiet, pressed: noteRequestPress }).current;
 }
 
 /** How long after the finger left a click may still come (a touch hands it in a moment later). */

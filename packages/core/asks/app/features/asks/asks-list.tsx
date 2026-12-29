@@ -2,6 +2,7 @@
  * THE LIST BOTH VIEWS DRAW: what `useAsks` read, as cards, or the one sentence that says why there are none. A read the
  * daemon wanted the passkey step-up for is the shared "Confirm it's you" button, never a blank or a spinner.
  */
+import { SurePresses } from '@ferretry/app';
 import { ConfirmToSee, Loading } from '@ferretry/app/ui';
 import type { ReactNode } from 'react';
 import type { WaitingAsk } from './asks-model.ts';
@@ -35,7 +36,7 @@ export function AsksList({ view, asks, ferretLink, empty }: AsksListProps) {
     );
   const shown = asks(read.asks);
   return (
-    <div className="flex min-w-0 flex-col gap-3" data-asks-list="">
+    <SurePresses className="flex flex-col gap-3" data-asks-list="">
       {shown.length === 0 ? (
         <p className="m-0 min-w-0 text-cell leading-base text-muted" data-asks-empty="">
           {empty}
@@ -55,6 +56,6 @@ export function AsksList({ view, asks, ferretLink, empty }: AsksListProps) {
           Some asks could not be read — {read.unread.join('; ')}
         </p>
       )}
-    </div>
+    </SurePresses>
   );
 }
