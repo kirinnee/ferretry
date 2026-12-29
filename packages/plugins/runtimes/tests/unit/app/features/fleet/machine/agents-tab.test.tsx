@@ -791,6 +791,7 @@ describe('the Agents tab', () => {
       [LIMITS, 'A3', 'agent-control'],
       [AGENDA, 'A4', 'agenda-mode'],
       ['conversation.yaml', 'A5', 'conversations'],
+      ['harness-ferretry.yaml', 'A6', 'ferretry-permissions'],
     ] as const;
     expect(view.container.querySelector('[data-held-decide]')).toBeNull();
     for (const [file, ask, group] of files) {
@@ -808,7 +809,7 @@ describe('the Agents tab', () => {
     await open({ calls });
     const readsOf = (file: string): number =>
       calls.filter(call => call.route === FILE && JSON.stringify(call).includes(file)).length;
-    for (const file of ['harness-claude-code.yaml', LIMITS, AGENDA, 'conversation.yaml']) {
+    for (const file of ['harness-claude-code.yaml', LIMITS, AGENDA, 'conversation.yaml', 'harness-ferretry.yaml']) {
       await interact(() => publishHeldFiles('agents-machine', new Map([[file, 'A1']])));
       const before = readsOf(file);
       await interact(() => publishHeldFiles('agents-machine', new Map()));
@@ -1140,10 +1141,10 @@ describe('how the questions of Ferretry Free and Ferretry Strict are met', () =>
     expect(chosen(view.container)).toEqual(['ask', 'auto']);
   });
 
-  it('says that a change waits, and that a file has a problem', async () => {
+  it('a change the daemon holds gets no words of its own (the one line with Decide says it), and a file with a problem is said', async () => {
     const held = await open({ routes: { [WRITE]: { path: YAML, etag: 'e', outcome: 'pending' } } });
     await pick(held.container, 'Strict', 'allow-once');
-    expect(note(held.container)).toContain('Not in effect yet');
+    expect(note(held.container)).toBe('Applies at the next question.');
     const calls: Call[] = [];
     const broken = await open({ calls, routes: { [FILE]: harnessFiles({ [YAML]: 'permissions: yolo\n' }) } });
     expect(note(broken.container)).toBe('harness-ferretry.yaml has a problem; fix it in the Files panel first.');
