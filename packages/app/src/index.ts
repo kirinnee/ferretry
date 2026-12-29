@@ -301,6 +301,7 @@ export { usePanelIntent } from './shell/panel-intent.ts';
 export {
   announcePanelReveal,
   type PanelRevealEvent,
+  showLoopHere,
   showPullHere,
   showTaskHere,
   showTopicHere,
