@@ -123,6 +123,7 @@ describe('the place of the voice host', () => {
       {
         command: async (_ferret, command) => command,
         voice: async () => await subject.voice(),
+        voiceRoom: async () => ({ bytes: 0, cores: 1, hard: false }),
       },
       { agentBegan: async () => undefined, endWithAgent: async () => undefined },
     );
@@ -141,6 +142,7 @@ describe('the place of the voice host', () => {
           {
             command: async (_ferret, command) => command,
             voice: async () => ({ kind: 'open', because: 'x' }),
+            voiceRoom: async () => ({ bytes: 0, cores: 1, hard: false }),
           },
           { agentBegan: async () => undefined, endWithAgent: async () => undefined },
         ).voice()
