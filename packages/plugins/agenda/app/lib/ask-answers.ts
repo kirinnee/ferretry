@@ -229,6 +229,7 @@ export class AgendaAnswers {
       if (request.route === 'more' && refusedShape(failure))
         throw new DaemonResponseError(400, TOO_OLD_FOR_MORE, 'invalid_request');
       if (tooOld(body, failure)) throw new DaemonResponseError(400, TOO_OLD, 'invalid_request');
+      if (tooOldForLater(body, failure)) throw new DaemonResponseError(failure.status, TOO_OLD_FOR_LATER, failure.code);
       throw await inWords(
         client,
         request.route === 'round' ? id : undefined,
@@ -397,6 +398,16 @@ const tooOld = (body: unknown, failure: unknown): boolean => {
       (reply?.type === 'got-it' && reply.text !== undefined))
   );
 };
+
+/** The words for a computer that cannot put off yet what a watch or a loop asks. */
+export const TOO_OLD_FOR_LATER = 'Update this computer to put this off.';
+
+/** Whether a Later was refused by a computer that takes it for its own items alone; it says so in this one sentence. Any other refusal keeps its words. */
+const tooOldForLater = (body: unknown, failure: unknown): failure is DaemonResponseError =>
+  failure instanceof DaemonResponseError &&
+  failure.status === 403 &&
+  failure.message === 'these actions belong to the machine agenda' &&
+  (body as { readonly action?: unknown } | null)?.action === 'snooze';
 
 /** A refused reply in words of the owner's: who answered it first, or that it was rewritten. Every other failure as it came. */
 const inWords = async (
