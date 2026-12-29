@@ -890,11 +890,10 @@ export class WorkService {
     if (undone !== undefined) await this.tellWaiting(next.task, request.reason);
     // What waited in Triage under it begins with it.
     if (next.task.work.stage === 'work' && standsAt(standing) !== 'work') await this.startHeldUnder(next.task);
-    // The drop took its questions back, so whoever brings the task back has them asked anew.
+    // The drop took its questions back. Only a ferret brings a task back, and only one that a ferret dropped (`stage-correction.ts`).
     const back = standing.dropped !== null && next.task.dropped === null;
     const design = back ? await this.plans?.back?.(id, caller) : undefined;
-    const asked =
-      (ferret || back) && next.task.work.stage === 'spec' ? await this.plans?.arrived(id, caller) : undefined;
+    const asked = ferret && next.task.work.stage === 'spec' ? await this.plans?.arrived(id, caller) : undefined;
     if (asked === undefined && design === undefined) return next.response;
     return { ...next.response, next: [next.response.next, design, asked].filter(Boolean).join(' ') };
   }
