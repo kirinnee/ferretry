@@ -6,7 +6,7 @@
  * with (`keep-up.ts`), it is never called too slow for that.
  *
  * WHAT CALLS IT SLOW. {@link SLOW_FROM} is the edge at which `keep-up.ts` has no room left. A CALL counts all its work over all its
- * speech ({@link CALL_SPEECH_MS} of it or more), without the first piece after a load, never its worst piece. One call at {@link SURE}
+ * speech ({@link CALL_SPEECH_MS} of it or more; shorter calls add up to one), without the first piece after a load, never its worst piece. One call at {@link SURE}
  * or more is slow, or two in a row at the edge or more: a busy evening just over the edge takes nobody's voice. The line Install proves
  * the voice with is slow from {@link SURE} on and counts as one such call from the edge on: it runs beside a download's last work.
  *
@@ -24,7 +24,7 @@ const SLOW_FROM = 0.85;
 const SURE = 1;
 /** A slow computer is fast again from here down. */
 const FAST_FROM = 0.7;
-/** The least speech a call must have to count. */
+/** The least speech that says anything. Most calls are shorter: whoever makes only those would never be found on a slow computer. */
 const CALL_SPEECH_MS = 20_000;
 /** How long "slow" by calls stands before it is measured again: they may have been slow because the computer was busy. */
 const AFTER_CALLS_MS = HOUR_MS;
@@ -75,7 +75,7 @@ export class ReplyPace {
   private document: PaceDocument | undefined;
   private read: Promise<void> | undefined;
   private written: Promise<void> = Promise.resolve();
-  /** The calls open now: the voice they were made with, and all its work and speech so far. */
+  /** The calls not judged yet: the voice they were made with, and all its work and speech so far. */
   private open: { readonly voice: string; work: number; speech: number } | undefined;
 
   constructor(
@@ -124,11 +124,11 @@ export class ReplyPace {
     this.open.speech += speechMs;
   }
 
-  /** The last open call is over: what it showed is judged, once. */
+  /** The last open call is over: what it showed is judged, once, or kept for the next one while it is too little. */
   async called(): Promise<void> {
     const { open } = this;
-    this.open = undefined;
     if (open === undefined || open.speech < CALL_SPEECH_MS) return;
+    this.open = undefined;
     const { voice, work, speech } = open;
     const factor = work / speech;
     const before = await this.known(voice);

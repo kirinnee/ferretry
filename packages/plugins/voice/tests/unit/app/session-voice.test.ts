@@ -107,7 +107,8 @@ describe('the call decides once, before its first sound', () => {
     r.voice.lineWaits();
     expect(r.waiting().map(timer => timer.ms)).toEqual([LOAD_LIMIT_MS]);
     r.waiting()[0]?.fn();
-    expect(r.voice.device()).toEqual({ why: 'not_started', mute: false });
+    // Late, not failed: nothing says that it did not start.
+    expect(r.voice.device()).toEqual({ why: 'late', mute: false });
     // It comes a moment later: this device keeps the call.
     r.voice.onReply('ready');
     expect(r.voice.reading(settled)).toBe('device');
@@ -280,6 +281,10 @@ describe('what the page says', () => {
       "studio is too slow to read aloud without gaps. This device's own voice reads this call.",
     );
     expect(say('not_started')).toBe("studio's voice did not start. This device's own voice reads this call.");
+    expect(say('late')).toBe("studio's voice took too long to start. This device's own voice reads this call.");
+    expect(say('no_memory')).toBe(
+      "There is not enough free memory on studio for its voice. This device's own voice reads this call.",
+    );
     expect(say('not_installed')).toBe("studio has no reply voice installed. This device's own voice reads this call.");
     expect(say('no_decoder')).toBe("This device cannot play studio's voice. This device's own voice reads this call.");
     expect(say('too_slow', true)).toBe(

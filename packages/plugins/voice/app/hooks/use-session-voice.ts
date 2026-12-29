@@ -54,7 +54,8 @@ export function useSessionVoice(machine: string, speaker: SpeakerPort) {
           console.info('[voice-mode] this device reads', call ?? 'no more');
           setDeviceCall(call);
         },
-        findVoice: found => findLocalVoice(() => hasLocalVoice(speaker), after, found),
+        findVoice: found =>
+          speaker.supported ? findLocalVoice(() => hasLocalVoice(speaker), after, found) : found(false),
         after,
       }),
     [speaker],

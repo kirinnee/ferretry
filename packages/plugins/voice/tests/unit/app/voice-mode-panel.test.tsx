@@ -87,6 +87,7 @@ const rig = (call?: (route: string, init?: unknown) => Promise<unknown>) => {
   const reader = {
     supported: true,
     setSilent: (on: boolean) => void silences.push(on),
+    attach: () => undefined,
     stop: () => undefined,
     onCut: () => () => undefined,
     getState: () => reading,

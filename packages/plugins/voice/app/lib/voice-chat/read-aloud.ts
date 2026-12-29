@@ -188,7 +188,7 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloudController {
         set({ ...IDLE, status: 'finished', key, segments, truncated: reading.truncated });
         return;
       }
-      const { voice, language } = pickVoice(options.voiceId);
+      const { voice, language } = pickVoice(options.voiceId, localOnly() ? chooseLocalVoice : chooseVoice);
       const machine = attached;
       if (voice === null && machine === null) {
         // No voice that stays on the device and none picked: say so, and never hand the text to the browser's default.
