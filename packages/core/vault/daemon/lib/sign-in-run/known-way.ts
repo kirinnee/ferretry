@@ -4,7 +4,7 @@ import {
   type CodeSource,
   type SignInAskedValue,
   type SignInCard,
-  type SignInPageStep,
+  type SignInStepKind,
   type SignInWayStep,
 } from '../../../contract/index.ts';
 import type { HeldRole } from './holder.ts';
@@ -35,7 +35,7 @@ export interface KnownPlan {
 export function planOf(
   way: unknown,
   start: string,
-  first: { readonly origin: string; readonly kind: SignInPageStep['kind'] },
+  first: { readonly origin: string; readonly kind: SignInStepKind },
 ): KnownPlan | undefined {
   const parsed = SignInWaySchema.safeParse(way);
   if (!parsed.success || parsed.data.start !== start) return undefined;
@@ -51,10 +51,7 @@ export function planOf(
  * way that never came is skipped (the site asked for less this time). `-1`: this is not the next step of the way, whatever
  * else it is (another address, another kind, an earlier step, a step the way does not have).
  */
-export function nextStepOf(
-  plan: KnownPlan,
-  at: { readonly origin: string; readonly kind: SignInPageStep['kind'] },
-): number {
+export function nextStepOf(plan: KnownPlan, at: { readonly origin: string; readonly kind: SignInStepKind }): number {
   for (let index = plan.pos + 1; index < plan.steps.length; index += 1) {
     const step = plan.steps[index] as SignInWayStep;
     if (step.origin === at.origin && step.kind === at.kind) return index;

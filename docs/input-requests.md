@@ -1365,9 +1365,9 @@ The way Accounts kept for a start (`input.saved`, the `way` members) lets the ne
 
 - **When it asks at once.** At the first step the run reads the way of its start. It asks at once only when the page's step IS the
   way's first step (the same origin string and the same kind), the way is a valid one for this start, and `askedAtOnce(way.steps)`
-  answers (two boxes or more, no box twice). Anything else is exactly the step by step of before. A code is a box of the first card only
+  answers (two boxes or more, no box twice). Anything else is exactly the step by step of before. A code is a box of the first question only
   when the owner said it comes from an app; an email or SMS code is asked at its own page, and so is a code nobody said anything of.
-- **The card.** `mode: 'all'`; the steps of the way stand as `now` and `next` (then `done`), each with its own address; the fields are
+- **The request.** `mode: 'all'`; the steps of the way stand as `now` and `next` (then `done`), each with its own address; the fields are
   the asked boxes, with the role as their id. One press takes every value, each for the address of ITS OWN step (never the page the
   owner pressed Send on); a code from an app starts its 30 seconds then. A press that does not carry every box takes none.
 - **Typed only at its own step.** Each later step the drive hands in goes through today's checks in today's order (look, script,
@@ -1376,7 +1376,7 @@ The way Accounts kept for a start (`input.saved`, the `way` members) lets the ne
   decides about saving.
 - **Anything else leaves the way.** Another address (a subdomain, a port, `http` for `https`), another kind, a step the way does
   not have or has earlier, a captcha or a box the Vault will not type into, the tab handed back to the ferret: nothing is typed, every
-  value not typed yet is let go, the card says `changed` and goes to `mode: 'steps'`, and it is asked step by step from there. A person's step
+  value not typed yet is let go, the request says `changed` and goes to `mode: 'steps'`, and it is asked step by step from there. A person's step
   the way HAS lets go of what is held too (nothing is typed after a person's step) but does not say `changed`. A box in a frame from
   elsewhere and a page script stop the sign-in, as before.
 - **A step again** is the site's no, as before: what belongs to it is let go and asked as typed boxes with `problem: 'refused'`, never typed

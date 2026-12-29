@@ -94,7 +94,8 @@ const THREE = way(
   { origin: B, kind: 'code', codeFrom: 'app' },
 );
 
-function build(known: SignInWay | undefined) {
+/** `gate`: the way is not read until it opens (a slow store), so a later call can come while it is read. */
+function build(known: SignInWay | undefined, gate?: Promise<void>) {
   const clock = { ms: 1_000_000 };
   const values = new EphemeralValues({ now: () => clock.ms });
   const holder = new SignInHolder(
@@ -136,7 +137,13 @@ function build(known: SignInWay | undefined) {
       yours: why => void yoursNotes.push(why),
     },
     tab: { close: () => undefined, freeze: () => undefined, open: () => undefined },
-    ways: { get: async () => known, keep: async next => void kept.push(next) },
+    ways: {
+      get: async () => {
+        if (gate !== undefined) await gate;
+        return known;
+      },
+      keep: async next => void kept.push(next),
+    },
   });
   return { run, holder, world, typed, shown, settled, kept, clock, values, yoursNotes };
 }
@@ -198,6 +205,43 @@ describe('a known way: what is asked at once', () => {
     should(await pending).equal('moved');
     should(press(t, { username: NAME, password: SECRET, code: ONE_TIME })).equal('taken');
     should(await second).equal('typed');
+  });
+
+  it('should answer moved when a later call came while the way was being read, and still ask after it', async () => {
+    let open = (): void => undefined;
+    const t = build(
+      THREE,
+      new Promise<void>(resolve => {
+        open = resolve;
+      }),
+    );
+    const first = t.run.step(stepOf('username'));
+    await flush();
+    const second = t.run.step(stepOf('username'));
+    await flush();
+    open();
+
+    should(await first).equal('moved');
+    await flush();
+    should(last(t).card.mode).equal('all');
+    await t.run.abort('owner');
+    should(await second).equal('over');
+  });
+
+  it('should ask nothing for a step further on before the owner pressed: the way is left and it is asked step by step', async () => {
+    const t = build(THREE);
+    const first = t.run.step(stepOf('username'));
+    await flush();
+    t.world.facts = page(['password'], B);
+    const second = t.run.step(stepOf('password', B));
+    await flush();
+
+    should(await first).equal('moved');
+    should(last(t).card.mode).equal('steps');
+    should(last(t).card.changed).equal(true);
+    should(last(t).fields.map(field => field.id)).eql(['password']);
+    await t.run.abort('owner');
+    await second;
   });
 
   const noPlan: ReadonlyArray<readonly [string, SignInWay | undefined, SignInPageStep]> = [
@@ -271,6 +315,18 @@ describe('a known way: each value is typed only at its own step', () => {
     const t = build(THREE);
     await pressedOnce(t);
     should(press(t, { username: NAME, password: SECRET, code: ONE_TIME })).equal('not_asked');
+  });
+
+  it('should take none of the values when one of them cannot be taken (an empty box)', async () => {
+    const t = build(THREE);
+    const pending = t.run.step(stepOf('username'));
+    await flush();
+
+    should(press(t, { username: NAME, password: '', code: ONE_TIME })).equal('wrong_boxes');
+    should(t.holder.has('username')).equal(false);
+    should(t.holder.has('code')).equal(false);
+    await t.run.abort('owner');
+    await pending;
   });
 
   it('should take nothing and keep nothing when the press does not carry every box', async () => {

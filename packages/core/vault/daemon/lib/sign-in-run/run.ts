@@ -580,7 +580,7 @@ export class VaultSignInRun implements SignInRun {
   }
 
   /** Whether `at` is the way's step the page is at now (asked again after a move) or a later one: the only steps that take what is held. */
-  #onTheWay(plan: KnownPlan, at: { readonly origin: string; readonly kind: SignInPageStep['kind'] }): boolean {
+  #onTheWay(plan: KnownPlan, at: { readonly origin: string; readonly kind: SignInStepKind }): boolean {
     if (this.#isCurrent(plan, at)) return true;
     // Before the owner's press only the first step may stand here: nothing is asked for a step further on.
     if (!plan.pressed) return false;
@@ -590,7 +590,7 @@ export class VaultSignInRun implements SignInRun {
     return true;
   }
 
-  #isCurrent(plan: KnownPlan, at: { readonly origin: string; readonly kind: SignInPageStep['kind'] }): boolean {
+  #isCurrent(plan: KnownPlan, at: { readonly origin: string; readonly kind: SignInStepKind }): boolean {
     const step = plan.steps[plan.pos];
     return step !== undefined && step.origin === at.origin && step.kind === at.kind;
   }
