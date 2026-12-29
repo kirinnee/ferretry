@@ -7,7 +7,8 @@ import {
 } from '@ferretry/app';
 import { DocumentView, type InlineDef } from 'durian-hypermedia/react/strict';
 import { memo, type ReactNode, useCallback, useId, useMemo, useRef, useSyncExternalStore } from 'react';
-import { DIAGRAM_FENCES, PAGE_FENCES } from '../render/page-fences.ts';
+import { DIAGRAM_FENCES } from '../render/diagram-door.tsx';
+import { PAGE_FENCES } from '../render/page-fences.ts';
 import { DrawableFyRenderBodies } from './fy-render-host.tsx';
 import { useGlossaryDocument } from './glossary-term.tsx';
 import { LITERAL_CODE_INLINES } from './literal-code.tsx';
