@@ -1,8 +1,9 @@
 .fy-wish {
   min-width: 0;
+  max-width: 44rem;
 }
 .fy-wish h4 {
-  margin: var(--gap-lg) 0 var(--gap-xs);
+  margin: calc(var(--gap-md) * 2) 0 var(--gap-xs);
   color: var(--muted);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
