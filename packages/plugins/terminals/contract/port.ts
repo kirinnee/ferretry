@@ -133,7 +133,24 @@ export const TerminalChanged = defineEvent(
  * `<product>_fleet-<ferret>.slice`, behind `ionice`) or run at a lowered CPU and disk priority (macOS: `taskpolicy`, `nice`).
  * A plugin that starts its own children for a ferret (the ACP runner) asks here instead of building a second wrapper.
  */
+/** Where the voice host may start: in a slice that is ready for it, or as any child, and why. */
+export type VoicePlace =
+  | {
+      readonly kind: 'slice';
+      /** The unit for `SpawnOptions.slice`. */
+      readonly slice: string;
+      readonly memoryMaxBytes: number;
+      readonly cpus: number;
+    }
+  | { readonly kind: 'open'; readonly because: string };
+
 export interface PlacementApi {
+  /**
+   * Makes the voice host's slice ready (docs/ferret-limits.md § Voice): below the ferrets' one, with a hard memory edge and a processor
+   * cap. Asked before EACH start of the host. An error is a one-sentence refusal, only when the owner wrote `enabled: true` and this
+   * computer cannot honour it: the host must then not start.
+   */
+  voice(): Promise<Result<VoicePlace, string>>;
   /**
    * The argv `command` must exec to run inside `ferret`'s allowance: the same command wrapped, or unchanged when limits are off,
    * not enforceable on this host (said in the daemon log) or the ferret is exempt (the Warden). The wrapper execs in place, so the

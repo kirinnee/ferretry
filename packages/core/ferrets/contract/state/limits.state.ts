@@ -190,7 +190,11 @@ const FLEET_RESERVE_BYTES = 4 * GIBIBYTE;
 /** A number of bytes or tasks, `null` when there is no cap. */
 type Cap = number | null;
 
-const reserveBytes = (ceilingBytes: number): number => Math.floor(Math.min(FLEET_RESERVE_BYTES, ceilingBytes / 2));
+const HARD_RESERVE_BYTES = 3 * GIBIBYTE;
+
+const reserveBytes = (ceilingBytes: number): number => Math.floor(Math.min(FLEET_RESERVE_BYTES, ceilingBytes * 0.6));
+const fleetHardEdge = (ceilingBytes: number): number =>
+  Math.floor(Math.max(ceilingBytes - HARD_RESERVE_BYTES, ceilingBytes / 2));
 
 function sizeCap(value: number | string | undefined, ceilingBytes: number, fallback: Cap): Cap {
   const parsed = value === undefined ? undefined : parseLimitSize(value);
@@ -212,7 +216,7 @@ function resolveLimits(config: LimitsFile, memoryCeilingBytes: number) {
   const fleetIn = config.fleet ?? {};
   const ferretIn = config.perFerret ?? {};
   const bound = (high: Cap, max: Cap): Cap => (high !== null && max !== null && high > max ? max : high);
-  const fleetMax = sizeCap(fleetIn.memoryMax, ceiling, ceiling - Math.floor(reserve / 2));
+  const fleetMax = sizeCap(fleetIn.memoryMax, ceiling, fleetHardEdge(ceiling));
   const fleetHigh = bound(sizeCap(fleetIn.memoryHigh, ceiling, ceiling - reserve), fleetMax);
   const ferretMax = sizeCap(ferretIn.memoryMax, ceiling, Math.floor(ceiling * 0.3));
   const ferretHigh = bound(sizeCap(ferretIn.memoryHigh, ceiling, Math.floor(ceiling * 0.25)), ferretMax);

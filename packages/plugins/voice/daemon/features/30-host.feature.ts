@@ -22,7 +22,24 @@ export default {
       platform: `${kernel.hostFacts.platform}-${process.arch}`,
     };
     const hostLog = kernel.log.child('host');
-    const host = new VoiceHost({ spawn: kernel.spawn, clock: kernel.clock, command: voiceHostCommand(), log: hostLog });
+    const placement = f.daemon.uses.placement;
+    let toldOpen: string | undefined;
+    const host = new VoiceHost({
+      spawn: kernel.spawn,
+      clock: kernel.clock,
+      command: voiceHostCommand(),
+      log: hostLog,
+      place: async () => {
+        const place = await placement.current()?.voice();
+        if (place === undefined) return undefined;
+        if (!place.ok) throw new Error(place.error);
+        if (place.value.kind === 'slice') return place.value.slice;
+        // Said once for each reason: without a fence voice goes first when memory runs out, but it has no hard edge.
+        if (place.value.because !== toldOpen) hostLog.info('voice.host.unfenced', { because: place.value.because });
+        toldOpen = place.value.because;
+        return undefined;
+      },
+    });
     kernel.lifecycle.onStop(() => void host.terminate());
     // What this machine has already proved is the pinned bytes (state/voice/verified.json), shared by every engine's files.
     const proofs = new FileProofs({

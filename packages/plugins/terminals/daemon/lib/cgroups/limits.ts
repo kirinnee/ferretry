@@ -10,7 +10,7 @@
  *
  * Pure: no IO, no clock, no globals.
  */
-import type { Cap, ResolvedFerretLimits, ResolvedFleetLimits } from '../protocol/limits.ts';
+import type { Cap, ResolvedFerretLimits, ResolvedFleetLimits, VoiceLimits } from '../protocol/limits.ts';
 import type { CgroupHostFacts } from './ports.ts';
 
 const value = (cap: Cap): string => (cap === null ? 'infinity' : String(Math.max(1, Math.floor(cap))));
@@ -32,6 +32,34 @@ export function fleetSliceProperties(limits: ResolvedFleetLimits, host: CgroupHo
     `MemorySwapMax=${limits.swapMax === null ? 'infinity' : String(Math.max(0, Math.floor(limits.swapMax)))}`,
     `TasksMax=${value(limits.tasksMax)}`,
   ];
+}
+
+/** The properties on the voice slice: a hard memory edge and no swap (swapped-out speech stutters), a processor cap, no soft edge. */
+export function voiceSliceProperties(limits: VoiceLimits): readonly string[] {
+  return [
+    `CPUWeight=${limits.cpuWeight}`,
+    `CPUQuota=${limits.cpus * 100}%`,
+    `MemoryMax=${value(limits.memoryMaxBytes)}`,
+    'MemorySwapMax=0',
+    `TasksMax=${limits.tasksMax}`,
+  ];
+}
+
+/** What the fleet holds now and the hard edge it was last given (`null`: none). */
+export interface FleetUse {
+  readonly currentBytes: number;
+  readonly maxBytes: number | null;
+}
+
+/**
+ * AN EDGE IS NEVER LOWERED UNDER USE. Writing `MemoryMax` below what the fleet holds makes the kernel end ferrets at once. So while the
+ * use is at or above a lower hard edge the one in force stays (the soft edge is written at once and brings the use down), and the next
+ * launch asks again.
+ */
+export function hardEdgeWaits(limits: ResolvedFleetLimits, use: FleetUse | undefined): ResolvedFleetLimits {
+  if (use === undefined || limits.memoryMax === null || use.currentBytes < limits.memoryMax) return limits;
+  if (use.maxBytes !== null && use.maxBytes <= limits.memoryMax) return limits;
+  return { ...limits, memoryMax: use.maxBytes };
 }
 
 /** The properties on one ferret's slice. A person's own ferret gets the heavier CPU weight. */
