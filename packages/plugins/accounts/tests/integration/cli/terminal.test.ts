@@ -28,7 +28,12 @@ const withStandInTerminal = async <T>(run: (stdin: PassThrough, written: string[
   }
 };
 
-const ENVIRONMENT = ['FY_SESSION_ID', 'FY_SESSION_TOKEN', 'FY_SESSION_BOARD_CAPABILITY'] as const;
+const ENVIRONMENT = [
+  'FY_SESSION_ID',
+  'FY_SESSION_TOKEN',
+  'FY_SESSION_BOARD_CAPABILITY',
+  'DSH_FERRETRY_SESSION',
+] as const;
 
 describe('the accounts CLI terminal facilities', () => {
   const kept = Object.fromEntries(ENVIRONMENT.map(name => [name, process.env[name]]));
@@ -110,6 +115,7 @@ describe('the accounts CLI terminal facilities', () => {
     // Arrange
     delete process.env.FY_SESSION_TOKEN;
     delete process.env.FY_SESSION_BOARD_CAPABILITY;
+    delete process.env.DSH_FERRETRY_SESSION;
 
     // Act / Assert
     should(paneCredentialMarker()).be.undefined();
@@ -119,6 +125,9 @@ describe('the accounts CLI terminal facilities', () => {
     should(paneCredentialMarker()).equal('present');
     delete process.env.FY_SESSION_TOKEN;
     process.env.FY_SESSION_BOARD_CAPABILITY = 'stand-in-value';
+    should(paneCredentialMarker()).equal('present');
+    delete process.env.FY_SESSION_BOARD_CAPABILITY;
+    process.env.DSH_FERRETRY_SESSION = 'stand-in-value';
     should(paneCredentialMarker()).equal('present');
   });
 

@@ -98,6 +98,7 @@ describe('a pane-env launch part', () => {
     'CODEX_HOME',
     'FY_SESSION_ID',
     'FY_ANYTHING',
+    'DSH_FERRETRY_SESSION',
     'GH_TOKEN',
     'GITHUB_TOKEN',
     'GH_ENTERPRISE_TOKEN',

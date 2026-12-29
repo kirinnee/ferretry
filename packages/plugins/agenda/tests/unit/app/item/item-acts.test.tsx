@@ -75,8 +75,8 @@ beforeEach(() => {
     stays.delete(handle);
     drop(handle);
   }) as typeof clearTimeout;
-  // `parkLongWaits` (above) keeps the real setTimeout and gives it back after each row; given back here, its parked one would stay for the files after this one.
   giveBack = () => {
+    globalThis.setTimeout = later;
     globalThis.clearTimeout = drop;
     globalThis.setInterval = every;
     globalThis.clearInterval = end;

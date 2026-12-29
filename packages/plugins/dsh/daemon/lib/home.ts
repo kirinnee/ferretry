@@ -9,6 +9,9 @@ const DSH_CHOICE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/u;
 const RUNTIME_NOTE = 'ferretry-runtime';
 /** How long a note alone counts as "in use": its process may not be there yet. A start is over long before that. */
 const STARTING_MS = 10 * 60_000;
+/** In a ferret's home: the shell's plugin (`../shell-plugin.ts`), and the note it leaves once dsh took it (empty before every start). */
+const SHELL_PLUGIN = 'ferretry-shell.mjs';
+export const SHELL_NOTE = 'ferretry-shell-ready';
 const FERRET = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
 
 /** dsh's own default for the ACP profile (`--dump-config --profile acp`, 0.2.2-rc.5): the model a launch without one gets. */
@@ -36,7 +39,8 @@ export const DSH_FACTS: HarnessFacts = {
 /**
  * The patch layer written into the ferret's own `DSH_HOME` (`cordis.patch.yml`, applied after every bundle layer, verified with
  * `--dump-config --profile acp` on 0.2.2-rc.5): session telemetry disabled with an exporter address nothing listens on, one
- * provider, and the model. The same switch is also set in the environment of the launch command.
+ * provider, the model, and the plugin that lets the shell speak (dsh starts without it when it does not load).
+ * The telemetry switch is also set in the environment of the launch command.
  */
 export function patchLayer(model: string): string {
   return [
@@ -50,11 +54,14 @@ export function patchLayer(model: string): string {
     '  config:',
     '    provider: deepseek-official',
     `    model: ${JSON.stringify(model)}`,
+    '- insert:',
+    '    - id: ferretry-shell',
+    `      name: ./${SHELL_PLUGIN}`,
     '',
   ].join('\n');
 }
 
-export function dshHomes(kernel: Pick<KernelPorts, 'roots' | 'processes' | 'clock'>) {
+export function dshHomes(kernel: Pick<KernelPorts, 'roots' | 'processes' | 'clock'>, shellPlugin: string) {
   const root = (ferret: FerretId): RootHandle => {
     if (!FERRET.test(ferret)) throw new LaunchRefusal('dsh needs a plain ferret ID');
     return kernel.roots.root('agent-homes', { ferret, subfolder: ferret });
@@ -89,9 +96,18 @@ export function dshHomes(kernel: Pick<KernelPorts, 'roots' | 'processes' | 'cloc
         ...spec.parts.flatMap(part => (part.kind === 'instruction' ? [part.text] : [])),
       ].join('\n\n');
       await home.writeText(instruction, `${text}\n`);
+      const plugin = resolve(home, SHELL_PLUGIN);
+      await home.writeText(plugin, shellPlugin);
+      await home.writeText(resolve(home, SHELL_NOTE), '');
       const patch = resolve(home, 'cordis.patch.yml');
       await home.writeText(patch, patchLayer(spec.model ?? DSH_DEFAULT_MODEL));
-      return { files: [instruction, patch], args: [] };
+      return { files: [instruction, plugin, patch], args: [] };
+    },
+    /** Whether the dsh that just started took the plugin that hands its shell the ferret's credential. */
+    async shellSpeaks(ferret: FerretId): Promise<boolean> {
+      const home = root(ferret);
+      const said = await home.readText(resolve(home, SHELL_NOTE), 64).catch(() => '');
+      return said.trim() === 'ready';
     },
     /** Says in the ferret's home which install folder its dsh is about to run from (empty: the person's own programs). */
     async noteRuntime(ferret: FerretId, folder: string | undefined): Promise<void> {

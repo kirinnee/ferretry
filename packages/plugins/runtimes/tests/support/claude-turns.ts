@@ -11,6 +11,9 @@
  *   - work it left in the background starts a turn of its own when it ends. No `UserPromptSubmit` is run for that turn: nobody
  *     submitted anything (what the real one does there is not measured).
  *
+ * A test may also ask for a RESTLESS start (`GET http://127.0.0.1:<port>/restless`): from the first letter typed on, its prompt moves up and down
+ * for a second and a half, as a program does that is still drawing its first screen (Codex 0.170 draws its prompt again a row lower).
+ *
  * What it says and runs is decided by the test: `POST http://127.0.0.1:<port>/` with the messages so far. Arguments: the port, then
  * Claude's own.
  */
@@ -113,10 +116,33 @@ function leave(command: string): void {
 // The terminal shows what is typed, as Claude's own input box does: the daemon looks for its words there before it presses Enter. It sends to
 // a busy pane with Ctrl+X Ctrl+S; on a plain terminal Ctrl+S stops all output, so here it ends the line, as Enter does.
 await Bun.spawn(['stty', '-ixon', 'eol', '^S'], { stdin: 'inherit' }).exited;
+const asksRestless = await fetch(`http://127.0.0.1:${port}/restless`).catch(() => undefined);
+let restless = asksRestless?.ok === true && (await asksRestless.text()) === 'yes';
+// So the first letter is heard at once; the terminal still shows it.
+if (restless) await Bun.spawn(['stty', '-icanon'], { stdin: 'inherit' }).exited;
+
+/** Rows come in at the top and go again, one at a time: what is typed stays where it is on its own row, and that row moves. */
+async function moves(): Promise<void> {
+  const until = Date.now() + 1_500;
+  for (let step = 0; Date.now() < until || step % 20 !== 0; step += 1) {
+    const down = step % 20 < 10;
+    process.stdout.write(`\u001B7\u001B[H\u001B[${down ? 'L' : 'M'}\u001B8\u001B[${down ? 'B' : 'A'}`);
+    // As fast as a timer goes: two looks a few milliseconds apart must not find the prompt on the same row.
+    await Bun.sleep(1);
+  }
+}
+
 await runHooks('SessionStart', { source: 'startup' }, 'startup');
 draw('Fake Claude ready\n> ');
+let begun = '';
 for await (const typed of process.stdin) {
-  for (const line of String(typed).replaceAll('\u0013', '\n').split('\n')) {
+  if (restless) {
+    restless = false;
+    void moves();
+  }
+  const lines = `${begun}${String(typed)}`.replaceAll('\u0013', '\n').split('\n');
+  begun = lines.pop() ?? '';
+  for (const line of lines) {
     const message = line.replaceAll('\u0018', '').trim();
     if (message !== '') next(message, true);
   }

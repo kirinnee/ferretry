@@ -17,6 +17,7 @@ import {
   type SpeakerDropCode,
   type SpeakerEmbedder,
   type SpeakerFrame,
+  type SpeakerAvailability,
   type SpeakerLockState,
   type SpeakerSnapshot,
   type SpeakerVerdict,
@@ -45,7 +46,7 @@ import { SpotStops } from './spotter-proof.ts';
  * it answers whose words and whose turn it is. Chat streams only (off/unavailable: no-ops, every turn heard). Logs no word or vector.
  */
 
-type Mode = 'inactive' | 'off' | 'active' | 'unavailable';
+type Mode = 'inactive' | 'off' | 'active' | 'unavailable' | 'coming' | 'failed';
 
 /** The stream keeps about 0.3 s of audio on each side of the voice: what its turns hold beyond the speech itself. */
 const MARGIN_SECONDS = 0.6;
@@ -127,6 +128,9 @@ export class SpeakerGate {
   private stretch: { readonly seconds: number; readonly embedding?: Float32Array } | undefined;
   private failures = 0;
   private embedMs = 0;
+  /** The model this call began without is loaded now: {@link join} starts the lock before the next turn. */
+  private here = false;
+  private over = false;
 
   constructor(
     private readonly parts: SpeakerGateParts,
@@ -175,13 +179,42 @@ export class SpeakerGate {
     if (this.mode !== 'active' || embedder === undefined) return;
     this.lane.load(
       embedder.available().then(
-        available => {
-          // A fixed code, never the probe's sentence: that can carry a native error's text.
-          if (!available.ok) this.giveUp('not_available');
+        found => {
+          if (found.ok) return;
+          if (found.why !== 'downloading') return this.without(found);
+          // Every turn is heard until the model is here. Nothing of those turns is embedded, so nothing of them is learned.
+          this.mode = 'coming';
+          this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, lock: 'coming' });
+          void this.joinWhenHere(embedder);
         },
         () => this.giveUp('probe_failed'),
       ),
     );
+  }
+
+  /** The model is on its way: once it is here it is loaded, unless the call ended meanwhile. One wait per call. */
+  private async joinWhenHere(embedder: SpeakerEmbedder): Promise<void> {
+    await embedder.settled();
+    if (this.over) return;
+    try {
+      const found = await embedder.available();
+      if (found.ok) this.here = true;
+      else this.without(found);
+    } catch {
+      this.giveUp('probe_failed');
+    }
+  }
+
+  /** No turn is open: a lock whose model came during the call begins with the next one. */
+  join(): void {
+    if (!this.here) return;
+    this.here = false;
+    this.mode = 'active';
+    this.parts.log.info('voice.stream.speaker', {
+      stream: this.parts.streamId,
+      lock: this.lock?.state ?? 'learning',
+      reason: 'arrived',
+    });
   }
 
   /** A turn is open: its audio is fed here as it is heard, and cut into windows. */
@@ -313,6 +346,7 @@ export class SpeakerGate {
 
   /** The stream is over: nothing more is embedded, and the voiceprint is released with the lock. */
   end(): void {
+    this.over = true;
     this.cancelTurn();
     if (this.lock !== undefined) this.parts.prints?.put(this.session, this.lock);
     this.lock = undefined;
@@ -615,7 +649,7 @@ export class SpeakerGate {
   snapshot(turn: number): SpeakerSnapshot | undefined {
     if (!this.reports) return undefined;
     const lock: SpeakerLockState =
-      this.mode === 'off' ? 'off' : this.mode === 'unavailable' ? 'unavailable' : (this.lock?.state ?? 'learning');
+      this.mode === 'active' || this.mode === 'inactive' ? (this.lock?.state ?? 'learning') : this.mode;
     const ask = this.mode === 'active' ? this.lock?.ask : undefined;
     const claims = this.claims.live();
     return {
@@ -658,11 +692,18 @@ export class SpeakerGate {
     return start || this.near(window.endMs - this.leadMs) === true;
   }
 
-  /** The lock cannot run here: every turn is heard as before, and the reason is logged once. */
-  private giveUp(reason: string): void {
-    if (this.mode === 'unavailable') return;
-    this.mode = 'unavailable';
+  /** The embedder said no: a fixed code, never its sentence (that can carry a native error's text). */
+  private without(found: Exclude<SpeakerAvailability, { readonly ok: true }>): void {
+    // Only the file is missing, also when it is still missing after the wait: that is no machine that cannot run the lock.
+    if (found.why === undefined) this.giveUp('not_available');
+    else this.giveUp('not_downloaded', 'failed');
+  }
+
+  /** The lock does not run in this call: every turn is heard as before, and the reason is logged once. */
+  private giveUp(reason: string, lock: 'unavailable' | 'failed' = 'unavailable'): void {
+    if (this.mode === 'unavailable' || this.mode === 'failed') return;
+    this.mode = lock;
     this.lock = undefined;
-    this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, lock: 'unavailable', reason });
+    this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, lock, reason });
   }
 }

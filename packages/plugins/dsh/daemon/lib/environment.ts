@@ -1,3 +1,4 @@
+import type { FERRET_CREDENTIAL_NAMES } from '@ferretry/kernel/contract';
 /** Paths relative to one ferret's private home; the descriptor and the agent share these names. */
 export const DSH_HOME_ENV = {
   DSH_HOME: '.',
@@ -21,6 +22,13 @@ export const DSH_TELEMETRY_ENV = {
 
 /** Every variable the launch command sets, by name: what the ACP runner is asked to accept (`AcpApi.trustEnvironment`). */
 export const SETTABLE_NAMES: readonly string[] = [...Object.keys(DSH_HOME_ENV), ...Object.keys(DSH_TELEMETRY_ENV)];
+
+/**
+ * The name this ferret's own credential has in dsh's shell. dsh hands its children no variable with KEY, PASSWORD, SECRET or TOKEN in its name
+ * and none that begins with `DSH_`; a plugin may add `DSH_*` values to each SHELL call, and to nothing else (an MCP server never gets one).
+ * `fy` reads it last (`FERRET_CREDENTIAL_NAMES`).
+ */
+export const SHELL_CREDENTIAL = 'DSH_FERRETRY_SESSION' satisfies (typeof FERRET_CREDENTIAL_NAMES)[number];
 
 /** Every dsh process gets the same private storage, so it never reads or writes the person's own `~/.dsh`. */
 export function isolatedEnvironment(home: string): Readonly<Record<string, string>> {
@@ -49,6 +57,7 @@ export const UNSET = [
   'NODE_TLS_REJECT_UNAUTHORIZED',
   'DSH_AGENTS_HOME',
   'DSH_PERMISSION_MODE',
+  SHELL_CREDENTIAL,
   'ANTHROPIC_API_KEY',
   'ANTHROPIC_AUTH_TOKEN',
   'OPENAI_API_KEY',
