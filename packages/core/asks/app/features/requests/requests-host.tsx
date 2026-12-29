@@ -702,14 +702,19 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
                 live={cardLive}
                 stillMs={POPUP.liveAfterMs}
                 onPress={button => {
-                  // A Details toggle or a menu is not an answer on its way.
+                  // Only a real button can be an answer on its way: a Details summary, a link, a tick box or a menu is not.
+                  if (button.tagName !== 'BUTTON') return;
                   if (button.hasAttribute('aria-expanded') || button.hasAttribute('aria-haspopup')) return;
                   if (button.hasAttribute('data-request-look')) return;
                   live.current.pressedKey = card.key;
                 }}
                 onDone={() => settle(card.key)}
                 onLater={later}
-                onRefresh={relist}
+                onRefresh={() => {
+                  // The card came back from a press that did not go through (refused, or the passkey was dismissed): nothing is on its way.
+                  if (live.current.pressedKey === card.key) live.current.pressedKey = undefined;
+                  relist();
+                }}
                 surface="window"
               />
             </div>
