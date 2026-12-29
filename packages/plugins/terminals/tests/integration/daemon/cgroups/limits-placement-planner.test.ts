@@ -37,7 +37,7 @@ async function placement(limits: LimitsConfig) {
     ),
     nonce: () => 'n0nce',
   });
-  return { subject: new LimitsPlacement(planner, {} as never), commands };
+  return { subject: new LimitsPlacement(Object.assign(planner, { voiceRoom: async () => ({ bytes: 0, cores: 1, hard: false }) }), {} as never), commands };
 }
 
 describe('placing a ferret child over the real launch planner on a host that cannot confine it', () => {

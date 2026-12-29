@@ -60,8 +60,8 @@ describe('before a model is loaded', () => {
     expect(await w.refusal('google')).toBe('let in');
     const tight = world({ bytes: needs - 1 });
     expect(await tight.refusal('google')).toBe(`no_memory: ${doesNotFit('google', needs, needs - 1)}`);
-    expect(doesNotFit('google', 1.7 * GB, 0.6 * GB)).toBe(
-      'Voice needs about 1.7 GB and 0.6 GB is free for it. Nothing was started. Stop a ferret you do not need and try again, or choose the smaller listening (“Google, small”, English only) in Settings, Voice, Voice mode. It also stays on this computer.',
+    expect(doesNotFit('google', 1.2 * GB, 0.6 * GB)).toBe(
+      'Voice needs about 1.2 GB and 0.6 GB is free for it. Nothing was started. Stop a ferret you do not need and try again, or choose the smaller listening (“Google, small”, English only) in Settings, Voice, Voice mode. It also stays on this computer.',
     );
     // The smaller one would not fit either: it is not named.
     expect(doesNotFit('google', 1.2 * GB, 0.4 * GB)).toEndWith('Stop a ferret you do not need and try again.');

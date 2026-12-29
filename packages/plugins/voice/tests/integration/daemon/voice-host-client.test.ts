@@ -974,12 +974,12 @@ describe('the place of a host', () => {
     const clock = fixedClock();
     const late = Promise.withResolvers<string | undefined>();
     const host = hostOf({ spawn, clock, place: async () => await late.promise });
-    let told = false;
-    const waiting = failureOf(open(host).call(speak('one'))).finally(() => (told = true));
+    let answered = false;
+    const waiting = failureOf(open(host).call(speak('one'))).finally(() => (answered = true));
     await Bun.sleep(5);
     await clock.advance(19_000);
     await Bun.sleep(5);
-    expect(told).toBe(false);
+    expect(answered).toBe(false);
     await clock.advance(1_000);
     expect((await waiting).message).toBe('The reply voice stopped: this computer did not make its place ready in time.');
     late.resolve('ferretry_fleet-voice.slice');

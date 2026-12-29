@@ -252,12 +252,12 @@ describe('saying it in plain words', () => {
     const running = buildLimitsView({ ...base, services: { daemon: 1000, voice: 400, voiceState: 'running' } });
 
     // Assert
-    should(running.lines[0]).containEql('(daemon 1000, voice 400)');
+    should(running.lines[0]).containEql('(daemon 1000; among the ferrets voice 400)');
     should(running.daemonCpuWeight).equal(1000);
     should(running.voiceCpuWeight).equal(400);
     should(running.voiceState).equal('running');
-    should(line({ daemon: 1000, voiceState: 'running' })).containEql('(daemon 1000, voice unknown)');
-    should(line({ voiceState: 'unknown' })).containEql('(daemon unknown, voice unknown)');
+    should(line({ daemon: 1000, voiceState: 'running' })).containEql('(daemon 1000; among the ferrets voice unknown)');
+    should(line({ voiceState: 'unknown' })).containEql('(daemon unknown; among the ferrets voice unknown)');
     should(() => LimitsViewSchema.parse(running)).not.throw();
   });
 

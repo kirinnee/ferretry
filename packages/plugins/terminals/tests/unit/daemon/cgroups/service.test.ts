@@ -121,7 +121,7 @@ describe('what the limits panel reads', () => {
     should(view.daemonCpuWeight).be.undefined();
     should(view.voiceCpuWeight).be.undefined();
     should(view.voiceState).equal('unknown');
-    should(view.lines[0]).containEql('(daemon unknown, voice unknown)');
+    should(view.lines[0]).containEql('(daemon unknown; among the ferrets voice unknown)');
     should(() => LimitsViewSchema.parse(view)).not.throw();
   });
 

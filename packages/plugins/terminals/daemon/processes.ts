@@ -10,7 +10,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
-import type { VoicePlace } from '../contract/index.ts';
+import type { VoicePlace, VoiceRoom } from '../contract/index.ts';
 import { targetRef } from '@ferretry/core-vault/contract';
 import type { FerretId, KernelPorts, RedactionScope } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
@@ -169,6 +169,8 @@ interface LaunchLimits {
   personCommand(command: readonly string[]): Promise<readonly string[]>;
   /** Makes the voice host's slice ready and says it. */
   voice(): Promise<VoicePlace>;
+  /** The room voice has now, beside the ferrets. */
+  voiceRoom(hostPid?: number): Promise<VoiceRoom>;
 }
 
 export interface Processes {

@@ -116,7 +116,7 @@ describe('the place of the voice host', () => {
     // Arrange
     const { subject } = planner({ config: { enabled: true }, refuse: 'Failed to connect to bus' });
     const placement = new LimitsPlacement(
-      { command: async (_ferret, command) => command, voice: async () => await subject.voice() },
+      { command: async (_ferret, command) => command, voice: async () => await subject.voice(), voiceRoom: async () => ({ bytes: 0, cores: 1, hard: false }) },
       { agentBegan: async () => undefined, endWithAgent: async () => undefined },
     );
 
@@ -129,7 +129,7 @@ describe('the place of the voice host', () => {
       error: 'limits are switched on in limits.yaml but cannot be applied: Failed to connect to bus',
     });
     should((await new LimitsPlacement(
-      { command: async (_ferret, command) => command, voice: async () => ({ kind: 'open', because: 'x' }) },
+      { command: async (_ferret, command) => command, voice: async () => ({ kind: 'open', because: 'x' }), voiceRoom: async () => ({ bytes: 0, cores: 1, hard: false }) },
       { agentBegan: async () => undefined, endWithAgent: async () => undefined },
     ).voice()).ok).be.true();
   });
@@ -216,6 +216,6 @@ describe('an edge that is lowered while ferrets run', () => {
     await subject.voice();
 
     // Assert
-    should(runtime.launchFailure).equal('a ferret could not be limited');
+    should(runtime.lastLaunchFailure()).equal('a ferret could not be limited');
   });
 });
