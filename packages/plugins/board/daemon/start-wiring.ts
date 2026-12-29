@@ -18,6 +18,7 @@ import {
   startedPast,
   startOnTask,
   startStateOf,
+  takenBefore,
   type StartOnTaskPorts,
   TaskStartRefused,
 } from './lib/board/index.ts';
@@ -117,8 +118,15 @@ export const startWiring = (needs: StartWiringNeeds) => {
     },
     bin: 'fy',
   };
+  const nameOf = async (ferret: string): Promise<string> => await names.nameOf(ferret);
   return {
     start: async (id: TaskId, caller: BoardCaller, key?: string) => await startOnTask(startPorts, id, caller, key),
+    // In the start's own line: a start whose answer was lost may still be on its way, and is waited for.
+    takenBefore: async (id: TaskId, own?: string) =>
+      await startPorts.exclusive(
+        id,
+        async () => await takenBefore({ ...startPorts, waitsForYes: needs.waitsForYes, nameOf }, id, own),
+      ),
     startState: async (id: TaskId) =>
       await startStateOf(
         {
@@ -132,7 +140,7 @@ export const startWiring = (needs: StartWiringNeeds) => {
             const words = runtimeWords(await runtimes.catalog().catch(() => []), undefined);
             return words.get(chosen)?.name ?? chosen;
           },
-          nameOf: async ferret => await names.nameOf(ferret),
+          nameOf,
           refusal: async task =>
             await service.requireHandOver(task).then(
               () => undefined,

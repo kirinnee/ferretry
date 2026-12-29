@@ -4,7 +4,8 @@
  *
  * A PRESS COSTS MONEY, so it is one start: the button is off from the press to the answer, and a press whose answer was lost goes out again under
  * the SAME key. The daemon answers with the ferret that has the task, a new one or one that was faster; the page then reads who has it. Its
- * refusal stands here in its own words, and "Choose another" leads to the New ferret page with the task in it, as the button does by itself on
+ * refusal stands here in its own words. After a press nobody answered a ferret may be on its way, so the one thing left is the same press again;
+ * after a no of the daemon's "Choose another" leads to the New ferret page with the task in it, as the button does by itself on
  * a machine with no default runtime.
  */
 import { controlState, useViewPlace } from '@ferretry/app';
@@ -33,7 +34,7 @@ export function TaskStart({ store, machine, task, state, onNavigate, onAnswered 
   const place = useViewPlace();
   const free = state.state === 'free' ? state : null;
   const [going, setGoing] = useState(false);
-  const [refused, setRefused] = useState<string | null>(null);
+  const [refused, setRefused] = useState<{ readonly words: string; readonly lost: boolean } | null>(null);
   /** The key of a press nobody answered yet: pressed again it is the same start. */
   const key = useRef<string | undefined>(undefined);
   const running = useRef(false);
@@ -72,8 +73,9 @@ export function TaskStart({ store, machine, task, state, onNavigate, onAnswered 
     // The unlock was dismissed: nothing was sent.
     if (answer === undefined) return;
     // Taken or refused by the daemon: the next press is a new one. No answer, or a failure of the daemon's own, leaves open whether one started.
-    if (answer.ok || (answer.error.status >= 400 && answer.error.status < 500)) key.current = undefined;
-    if (!answer.ok) setRefused(answer.error.message);
+    const lost = !answer.ok && (answer.error.status < 400 || answer.error.status >= 500);
+    if (!lost) key.current = undefined;
+    if (!answer.ok) setRefused({ words: answer.error.message, lost });
     onAnswered();
   };
   const press = (): void => {
@@ -90,17 +92,20 @@ export function TaskStart({ store, machine, task, state, onNavigate, onAnswered 
         onClick={press}
         type="button"
       >
-        <Play aria-hidden="true" size={16} /> {going ? 'Starting…' : 'Start a ferret'}
+        <Play aria-hidden="true" size={16} />{' '}
+        {going ? 'Starting…' : refused?.lost === true ? 'Try again' : 'Start a ferret'}
       </button>
       {control.note === undefined && free.runtime === undefined ? null : (
         <p className="fy-board-start__with">{control.note ?? `With ${free.runtime ?? ''}`}</p>
       )}
       {refused === null ? null : (
         <div className="fy-board-start__refused">
-          <p role="alert">{refused}</p>
-          <button className="kt-btn" onClick={choose} type="button">
-            Choose another
-          </button>
+          <p role="alert">{refused.words}</p>
+          {refused.lost ? null : (
+            <button className="kt-btn" onClick={choose} type="button">
+              Choose another
+            </button>
+          )}
         </div>
       )}
     </div>

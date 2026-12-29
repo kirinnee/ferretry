@@ -12,6 +12,7 @@ import {
   startOnTask,
   startOnTaskBrief,
   startStateOf,
+  takenBefore,
   type NewFerretOnTask,
   type StartOnTaskPorts,
 } from '../../../daemon/lib/board/index.ts';
@@ -946,6 +947,17 @@ describe('what a start would meet', () => {
 
     alive.set('mara', null);
     should((await startStateOf(reads(ports, { yes: true, why: 'it waits on &F9' }), ID)).state).equal('held');
+  });
+
+  it('should keep a new ferret of the owner’s own choice from a task a live ferret has, or that waits for his yes', async () => {
+    const { ports, alive } = world({ owner: 'lead', assignee: 'mara', work: sorted });
+    should(await takenBefore(reads(ports), ID)).equal(undefined);
+    should(await takenBefore(reads(ports, { yes: true }), ID)).match(/waits for your yes/u);
+
+    alive.set('mara', null);
+    should(await takenBefore(reads(ports), ID)).match(/^mara by name has &F\d+, .*stop it first\.$/u);
+    // The ferret that very start made never stands in its own way.
+    should(await takenBefore(reads(ports), ID, 'mara')).equal(undefined);
   });
 
   it('should say why a task filed nowhere cannot be started, and that a finished one is over', async () => {

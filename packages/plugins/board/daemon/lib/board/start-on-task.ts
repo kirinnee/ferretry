@@ -274,6 +274,24 @@ export async function startStateOf(ports: StartStatePorts, id: TaskId): Promise<
   return { state: 'free', folder, ...(runtime === undefined ? {} : { runtime }) };
 }
 
+/**
+ * Why the owner's OTHER start, a new ferret of his own choice that names the task (New ferret, `fy start --task`), takes it from nobody:
+ * a live ferret has it, or its plan waits for his yes. The rule is {@link startStateOf}'s, so what a page says and what a start does are one;
+ * `undefined` when it may go on. `own` is the ferret that start made, once it exists: it never stands in its own way.
+ */
+export async function takenBefore(
+  ports: Pick<StartStatePorts, 'card' | 'live' | 'nameOf' | 'waitsForYes'>,
+  id: TaskId,
+  own?: string,
+): Promise<string | undefined> {
+  const { card: task } = await ports.card(id);
+  const ref = formatTaskRef(task);
+  const holder = heldBy(task, new Map([...(await ports.live())].filter(([ferret]) => ferret !== own)));
+  if (holder !== undefined)
+    return `${await ports.nameOf(holder)} has ${ref}, and a second ferret on it would do the same work: write to that one, or stop it first.`;
+  return (await ports.waitsForYes(id)) ? `${ref} waits for your yes: read its plan first.` : undefined;
+}
+
 export async function startOnTask(
   ports: StartOnTaskPorts,
   id: TaskId,

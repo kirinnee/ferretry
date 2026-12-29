@@ -591,7 +591,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
   });
   stackKeeper = stack;
-  const { start, startState } = startWiring({
+  const { start, startState, takenBefore } = startWiring({
     service,
     stack,
     work,
@@ -848,6 +848,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     plainAnswer: async ferret => await heldReady.isPlainAnswer(ferret),
     unreviewed: unreviewed.afterDone,
     outgrown,
+    takenBefore,
   });
   const { ferretStarted, ferretDone, missed } = ferretLife(
     ferretTasks,

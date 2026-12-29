@@ -181,9 +181,20 @@ describe('the start of a task on its page', () => {
       },
     });
     await page.click('.fy-board-start__press');
+    // One may be on its way: no other choice is offered, only the same press again.
+    expect(page.button()?.textContent).toContain('Try again');
+    expect(page.root.querySelector('.fy-board-start__refused button')).toBeNull();
     await page.click('.fy-board-start__press');
     const [first, second] = page.keys();
     expect(first).toBe(second);
+
+    page.world.press = () => {
+      throw refusal(409, 'the login has no quota left');
+    };
+    await page.click('.fy-board-start__press');
+    expect(page.keys()[2]).toBe(first);
+    expect(page.button()?.textContent).toContain('Start a ferret');
+    expect(page.root.querySelector('.fy-board-start__refused button')?.textContent).toBe('Choose another');
   });
 
   it('opens New ferret with the task in it where the machine has no default runtime, and starts nothing', async () => {
