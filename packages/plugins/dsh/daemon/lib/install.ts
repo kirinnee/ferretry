@@ -43,6 +43,16 @@ export async function installedPaths(
   return { ...(node === undefined ? {} : { node }), ...(entry === undefined ? {} : { entry }) };
 }
 
+/** The install folder (`runtime-<id>`) these programs run from; `undefined` when they are the person's own, not an install of this plugin. */
+export function runtimeFolderOf(programs: readonly string[]): string | undefined {
+  for (const program of programs) {
+    const parts = program.split('/');
+    const folder = parts.find((part, index) => FOLDER.test(part) && parts[index - 1] === BASE);
+    if (folder !== undefined) return folder;
+  }
+  return undefined;
+}
+
 export type InstallOutcome =
   | { readonly installed: true; readonly node: string; readonly entry: string }
   | { readonly installed: false; readonly sentence: string };
@@ -87,7 +97,8 @@ async function oneAtATime<T>(key: string, work: () => Promise<T>): Promise<T> {
  *    and `.npmrc` are never read. `npm ci` refuses any tarball whose sha512 differs from the lockfile, so no byte of dsh or of a
  *    dependency is run (or even unpacked) before it is verified.
  * 3. The unpacked tree is checked (the entry is there, the Node reports v24.23.x and the entry reports exactly the pinned dsh).
- * 4. Only then `dsh/current` is replaced, and every other install folder but the one it names is removed.
+ * 4. Only then `dsh/current` is replaced, and every other install folder is removed but the one it names and those `inUse` says a dsh
+ *    still runs from: dsh loads parts of itself late, so an agent that goes on over a restart needs its whole folder until it ends.
  *
  * Installs on the same root run one after another (stage, publish and sweep are one operation), so two overlapping requests can
  * never sweep each other's live runtime. Any failure removes the new folder and says why in one plain sentence; the previous
@@ -101,9 +112,10 @@ export async function installDsh(
   kernel: Pick<KernelPorts, 'fetch' | 'roots' | 'spawn'>,
   pick: (uname: string) => NodeRelease | undefined = nodeReleaseFor,
   runtime: DshRuntime = PRODUCTION_RUNTIME,
+  inUse: RuntimeInUse = async () => false,
 ): Promise<InstallOutcome> {
   const base = kernel.roots.root('downloads').resolve(BASE);
-  return await oneAtATime(base.ok ? String(base.value) : BASE, () => installOnce(kernel, pick, runtime));
+  return await oneAtATime(base.ok ? String(base.value) : BASE, () => installOnce(kernel, pick, runtime, inUse));
 }
 
 const why = (error: unknown): string =>
@@ -113,6 +125,7 @@ async function installOnce(
   kernel: Pick<KernelPorts, 'fetch' | 'roots' | 'spawn'>,
   pick: (uname: string) => NodeRelease | undefined,
   runtime: DshRuntime,
+  inUse: RuntimeInUse,
 ): Promise<InstallOutcome> {
   const machine = await kernel.spawn
     .run('uname', ['-sm'], { sealed: true, timeout: seconds(5) })
@@ -258,9 +271,12 @@ async function installOnce(
     await root.remove(work).catch(() => undefined);
     return { installed: true, node, entry };
   }
-  await sweep(root, current, folder);
+  await sweep(root, current, folder, inUse);
   return { installed: true, node, entry };
 }
+
+/** Whether a dsh may still run from the install folder of this name: `true` also when nobody can say. */
+export type RuntimeInUse = (folder: string) => Promise<boolean>;
 
 /** What `dsh/current` says: the folder name (or nothing, when there is no pointer), or that it could not be read at all. */
 type Pointer = { readonly known: true; readonly name: string | undefined } | { readonly known: false };
@@ -275,10 +291,10 @@ async function readPointer(root: RootHandle, current: FencedPath): Promise<Point
 
 /**
  * Removes every install folder and scratch folder but `keep` AND the one the pointer names right now (read after the listing,
- * so an install that took over meanwhile is never undone). A pointer that cannot be read removes nothing. Best effort: a
- * leftover only costs disk and is swept next time.
+ * so an install that took over meanwhile is never undone), and but every one a dsh still runs from. A pointer that cannot be read
+ * removes nothing. Best effort: a leftover only costs disk and is swept by the next install.
  */
-async function sweep(root: RootHandle, current: FencedPath, keep: string): Promise<void> {
+async function sweep(root: RootHandle, current: FencedPath, keep: string, inUse: RuntimeInUse): Promise<void> {
   const base = root.resolve(BASE);
   if (!base.ok) return;
   const names = await root.list(base.value).catch(() => [] as readonly string[]);
@@ -286,6 +302,7 @@ async function sweep(root: RootHandle, current: FencedPath, keep: string): Promi
   if (!named.known) return;
   for (const name of names) {
     if (name === keep || name === named.name || !(FOLDER.test(name) || SCRATCH.test(name))) continue;
+    if (FOLDER.test(name) && (await inUse(name).catch(() => true))) continue;
     const old = root.resolve(`${BASE}/${name}`);
     if (old.ok) await root.remove(old.value).catch(() => undefined);
   }

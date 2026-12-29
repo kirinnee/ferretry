@@ -8,6 +8,7 @@ import {
   installDsh,
   installedPaths,
   NODE_IN_RUNTIME,
+  runtimeFolderOf,
 } from '../../daemon/lib/install.ts';
 import { NODE_RELEASES, nodeMembers, nodeReleaseFor, type NodeRelease } from '../../daemon/lib/release.ts';
 import { DSH_REGISTRY, PRODUCTION_RUNTIME, type DshRuntime } from '../../daemon/lib/runtime.ts';
@@ -410,6 +411,30 @@ describe('installing the pinned Node and dsh as one staged unit', () => {
     });
   });
 
+  test('a folder a dsh still runs from stays, and so does one nobody can say it of; the rest goes', async () => {
+    const [used, unsure, left] = ['runtime-bbbbbbbbbbbbbbbb', 'runtime-dddddddddddddddd', 'runtime-eeeeeeeeeeeeeeee'];
+    const w = world(body, { extraFolders: [used, unsure, left, 'work-cccccccccccccccc'] });
+    const asked: string[] = [];
+    const done = await installDsh(
+      w.kernel,
+      () => pin,
+      synthetic,
+      async folder => {
+        asked.push(folder);
+        if (folder === unsure) throw new Error('the homes cannot be read');
+        return folder === used;
+      },
+    );
+    expect(done.installed).toBe(true);
+    expect(w.files.has(`/downloads/dsh/${used}/file`)).toBe(true);
+    expect(w.files.has(`/downloads/dsh/${unsure}/file`)).toBe(true);
+    expect(w.files.has(`/downloads/dsh/${left}/file`)).toBe(false);
+    expect(w.files.has(OLD_NODE)).toBe(false);
+    expect(w.files.has('/downloads/dsh/work-cccccccccccccccc/file')).toBe(false);
+    // Neither the new folder nor a scratch folder is asked about.
+    expect(asked.sort()).toEqual([OLD, used, unsure, left].sort());
+  });
+
   test('the default runtime is the production lockfile and pinned Node pick, so a bare call uses them', async () => {
     const w = world(body, { uname: 'Linux x86_64\n' });
     await installDsh(w.kernel);
@@ -635,6 +660,15 @@ describe('finding the install this plugin made', () => {
     expect(await installedPaths(world(body, { unplaceable: /\/bin\/node$/u }).kernel)).toMatchObject({
       entry: OLD_ENTRY,
     });
+  });
+});
+
+describe('which install folder a program runs from', () => {
+  test("the folder of this plugin, by either program; nothing for the person's own", () => {
+    expect(runtimeFolderOf([OLD_NODE, OLD_ENTRY])).toBe(OLD);
+    expect(runtimeFolderOf(['/usr/bin/node', OLD_ENTRY])).toBe(OLD);
+    expect(runtimeFolderOf(['/usr/bin/node', '/opt/dsh/lib/bin.js'])).toBeUndefined();
+    expect(runtimeFolderOf([`/opt/${OLD}/bin/node`, '/opt/dsh/runtime-short/bin.js'])).toBeUndefined();
   });
 });
 
