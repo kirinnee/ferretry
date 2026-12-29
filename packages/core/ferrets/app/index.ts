@@ -1,5 +1,5 @@
 import { provideToShell, type ShellProvides } from '@ferretry/app';
-import type { AppComponent, PanelProps, ScreenProps } from '@ferretry/kernel/manifest';
+import type { AppComponent, PanelProps, RendererProps, ScreenProps, SettingsProps } from '@ferretry/kernel/manifest';
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { FERRETS_FILE_OPEN_HOOK, FERRETS_FILE_READER_HOOK } from '../contract/app-hooks.ts';
@@ -22,6 +22,7 @@ type ViewName =
   | 'info'
   | 'files'
   | 'device-settings'
+  | 'due-ferrets'
   | 'instructions';
 
 /**
@@ -62,6 +63,20 @@ const notDrawnPerDaemon: AppComponent<PanelProps> = () => null;
 export default provideToShell(
   implementApp(manifest, {
     build: ({ client }) => ({
+      renderers: {
+        'ask:due-ferrets': lazyComponent<RendererProps>(async () =>
+          ((await loadView('due-ferrets')).createDueFerretsView as (client: LiveFerretsClient) => AppComponent<RendererProps>)(
+            client,
+          ),
+        ),
+      },
+      settings: {
+        'old-ferrets': lazyComponent<SettingsProps>(async () =>
+          ((await loadView('due-ferrets')).createOldFerretsSettings as (client: LiveFerretsClient) => AppComponent<SettingsProps>)(
+            client,
+          ),
+        ),
+      },
       screens: {
         ferrets: screen('list', 'createFerretListScreen', client),
         'new-ferret': screen('new-ferret', 'createNewFerretScreen', client),

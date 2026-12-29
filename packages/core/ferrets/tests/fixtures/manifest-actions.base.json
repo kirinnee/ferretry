@@ -2210,6 +2210,62 @@
     },
     {
       "audit": {
+        "skip": "a read of the archive records nothing"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "use",
+        "capability": "fleet"
+      },
+      "guard": {
+        "none": "name, title, folder and end of archived ferrets"
+      },
+      "key": "GET /v1/archived-ferrets",
+      "method": "GET",
+      "minimum": "operator",
+      "noStore": true,
+      "path": "/v1/archived-ferrets"
+    },
+    {
+      "audit": {
+        "skip": "keeping deletes nothing and changes no setting"
+      },
+      "caller": "person",
+      "capability": {
+        "axis": "use",
+        "capability": "fleet"
+      },
+      "guard": {
+        "none": "the same list as the read"
+      },
+      "key": "POST /v1/archived-ferrets/keep",
+      "method": "POST",
+      "minimum": "operator",
+      "naturallyIdempotent": "keeping a kept ferret writes nothing",
+      "noStore": true,
+      "path": "/v1/archived-ferrets/keep"
+    },
+    {
+      "audit": {
+        "skip": "it puts a ferret back under the setting; what is deleted is recorded where it is deleted"
+      },
+      "caller": "person",
+      "capability": {
+        "axis": "configure",
+        "capability": "fleet"
+      },
+      "guard": {
+        "none": "the same list as the read"
+      },
+      "key": "POST /v1/archived-ferrets/let-go",
+      "method": "POST",
+      "minimum": "operator",
+      "naturallyIdempotent": "letting go of a ferret that is not kept writes nothing",
+      "noStore": true,
+      "path": "/v1/archived-ferrets/let-go"
+    },
+    {
+      "audit": {
         "skip": "moving a checkout preserves its files and branch; the registry retains its ownership"
       },
       "caller": "any",

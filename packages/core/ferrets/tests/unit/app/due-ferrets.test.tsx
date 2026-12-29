@@ -1,0 +1,180 @@
+/** The list on the notice "N ferrets are due to be deleted": which ones, Keep beside each and for all, and what a refusal says. */
+import { afterEach, describe, expect, it } from 'bun:test';
+import { createDueFerretsView, createOldFerretsSettings, whenWords } from '../../../app/views/due-ferrets.tsx';
+import type { DueFerretsView, KeepFerrets } from '../../../contract/index.ts';
+import { type Call, scripted } from './support/client.ts';
+import { interact, type Mounted, mount, must } from './support/dom.ts';
+
+let mounted: Mounted | undefined;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = undefined;
+});
+
+const settle = async (): Promise<void> => {
+  await interact(async () => {
+    for (let turn = 0; turn < 8; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  });
+};
+
+const CONTEXT = ['Your setting deletes a stopped ferret after 30 days.', '', '- An old line of the notice', '', 'A deleted ferret cannot be brought back.'].join('\n');
+
+interface Options {
+  readonly raiseKey?: string;
+  readonly refuse?: boolean;
+  readonly unread?: boolean;
+  /** Deleted between the reading and the press. */
+  readonly gone?: number;
+  readonly total?: number;
+  readonly settings?: boolean;
+}
+
+const draw = async (count: number, options: Options = {}) => {
+  const kept = new Set<string>();
+  const calls: Call[] = [];
+  const all = Array.from({ length: count }, (_, at) => `mxko2u9z-${(0x1000_0000 + at).toString(16)}`);
+  const list = (after = false) => ({
+    ferrets: all.filter((_, at) => !after || at !== options.gone).map((id, at) => ({
+      id,
+      ...(at === 1 ? {} : { name: `willow${String(at)}`, title: 'Sort the seed list', folder: 'work/garden' }),
+      endedAt: '2026-11-03T18:00:00.000Z',
+      kept: kept.has(id),
+    })),
+    total: options.total ?? count,
+    deleteAfterMs: null,
+  });
+  const press = (keep: boolean) => (call: Call) => {
+    if (options.refuse === true) return new Error('This device may not do that.');
+    const { ferrets } = call.body as KeepFerrets;
+    for (const id of ferrets === 'all' ? all : ferrets) keep ? kept.add(id) : kept.delete(id);
+    return list(true);
+  };
+  const client = scripted(
+    {
+      'GET /v1/archived-ferrets': () => (options.unread === true ? new Error('gone') : list()),
+      'POST /v1/archived-ferrets/keep': press(true),
+      'POST /v1/archived-ferrets/let-go': press(false),
+    },
+    calls,
+  );
+  const Notice = createDueFerretsView(client);
+  const Settings = createOldFerretsSettings(client);
+  mounted = await mount(
+    options.settings === true ? (
+      <Settings />
+    ) : (
+      <Notice value={{ raiseKey: options.raiseKey ?? 'ferrets.delete-warning:1', context: CONTEXT }} />
+    ),
+  );
+  await settle();
+  const root = mounted.container;
+  const button = (label: string): HTMLButtonElement =>
+    must(
+      [...root.querySelectorAll('button')].find(each => (each.getAttribute('aria-label') ?? each.textContent) === label),
+      label,
+    );
+  return {
+    root,
+    calls,
+    rows: () => root.querySelectorAll('[data-due-ferret]').length,
+    kept: () => root.querySelectorAll('[data-kept]').length,
+    said: () => root.textContent ?? '',
+    button,
+    press: async (label: string) => {
+      await interact(() => button(label).click());
+      await settle();
+    },
+  };
+};
+
+describe('the ferrets that are due to be deleted, on their notice', () => {
+  it('says which ones: name, title, folder and the day they stopped; the notice’s own old lines are not drawn twice', async () => {
+    const { rows, said } = await draw(3);
+    expect(rows()).toBe(3);
+    expect(said()).toContain('Willow0 Sort the seed list');
+    expect(said()).toContain('work/garden · stopped Nov 3, 2026');
+    expect(said()).toContain('A ferret');
+    expect(said()).toContain('A deleted ferret cannot be brought back.');
+    expect(said()).not.toContain('An old line');
+  });
+
+  it('Keep keeps one, a second press lets go of it', async () => {
+    const { press, kept, button, calls, said } = await draw(3);
+    await press('Keep Willow0');
+    expect(kept()).toBe(1);
+    expect(said()).toContain('1 of 3 kept');
+    expect(button('Willow0 is kept. Press to let it go.').getAttribute('aria-pressed')).toBe('true');
+    await press('Willow0 is kept. Press to let it go.');
+    expect(kept()).toBe(0);
+    const body = { ferrets: ['mxko2u9z-10000000'], scope: 'due' };
+    expect(calls.filter(call => call.body !== undefined).map(call => [call.route, call.body])).toEqual([
+      ['POST /v1/archived-ferrets/keep', body],
+      ['POST /v1/archived-ferrets/let-go', body],
+    ]);
+  });
+
+  it('Keep all keeps every one, also those not drawn, and turns into Keep none', async () => {
+    const { press, kept, rows, said } = await draw(25);
+    expect(rows()).toBe(10);
+    await press('Keep all 25');
+    expect(said()).toContain('25 of 25 kept');
+    await press('Show all 25');
+    expect([rows(), kept()]).toEqual([25, 25]);
+    await press('Keep none');
+    expect(kept()).toBe(0);
+  });
+
+  it('a refused press says why and changes nothing', async () => {
+    const { press, kept, root } = await draw(2, { refuse: true });
+    await press('Keep Willow0');
+    expect(kept()).toBe(0);
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('This device may not do that.');
+  });
+
+  it('a list that cannot be read says so and what it means; an empty one says that nothing is due', async () => {
+    const { root } = await draw(2, { unread: true });
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('The list cannot be read now.');
+    await mounted?.unmount();
+    expect((await draw(0)).said()).toContain('Nothing is due to be deleted now.');
+  });
+
+  it('one that is gone when Keep arrives is never said to be kept', async () => {
+    const { press, said, root } = await draw(2, { gone: 0 });
+    await press('Keep Willow0');
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe(
+      'Willow0 is not in this list any more, so it was not kept.',
+    );
+    expect(said()).toContain('None is kept');
+  });
+
+  it('more than one answer lists: the button names them all, and the list says that it is not whole', async () => {
+    const { said, button } = await draw(12, { total: 1_312 });
+    expect(button('Keep all 1312')).toBeDefined();
+    expect(said()).toContain('These are the first 12 of 1312, the ones that stopped first.');
+  });
+
+  it('Settings lists every archived one with the same presses, and says when they are deleted', async () => {
+    const { calls, press, said } = await draw(2, { settings: true });
+    expect(said()).toContain('No ferret is deleted by age: deleteAfter is off');
+    await press('Keep Willow0');
+    expect(calls.at(-1)?.body).toEqual({ ferrets: ['mxko2u9z-10000000'], scope: 'archived' });
+    await mounted?.unmount();
+    expect((await draw(0, { settings: true })).said()).toContain('No ferret is archived.');
+  });
+
+  it.each([
+    [{}, 'The computer has just started.'],
+    [{ deleteAfterMs: 86_400_000 }, 'Each one is deleted 1 day after it stopped, unless you keep it.'],
+    [{ deleteAfterMs: 36 * 3_600_000 }, 'deleted 36 hours after'],
+    [{ deleteAfterMs: 30 * 86_400_000, begins: 'unseen' }, 'nothing goes until 7 days after your Got it on it.'],
+    [{ deleteAfterMs: 30 * 86_400_000, begins: '2027-01-04T18:00:00.000Z' }, 'Nothing goes before Jan 4, 2027.'],
+  ])('when: %p', (setting, words) => {
+    expect(whenWords({ ferrets: [], total: 0, ...setting } as DueFerretsView)).toContain(words);
+  });
+
+  it('draws nothing for another notice of Ferrets', async () => {
+    const { root, calls } = await draw(2, { raiseKey: 'ferrets.other:1' });
+    expect(root.textContent).toBe('');
+    expect(calls).toEqual([]);
+  });
+});

@@ -1,0 +1,75 @@
+// Run in the run folder on a server: builds a throwaway scene from the agenda's own one, with Ferrets' real list on the real item page.
+import { deleteWarningInput } from './packages/core/ferrets/daemon/lib/registry/delete-warning.ts';
+const DIR = 'packages/plugins/agenda/tests/integration/app/';
+const names: [string, string, string, string][] = [
+  ['zelda', 'Mend the garden gate and paint it green', 'work/garden', '2026-10-03'], ['willow', 'Sort the seed list by month', 'work/garden', '2026-10-05'],
+  ['otto', 'Look why the pump stops at night', 'work/water-pump', '2026-10-09'], ['ada', 'Write the letter to the neighbours about the party', 'home/party', '2026-10-11'],
+  ['finn', 'Count the lanterns', 'home/party', '2026-10-12'], ['nora', 'Move the photos to the new disk', 'home/photos', '2026-10-20'],
+  ['hugo', 'Compare three bird feeders', 'work/garden', '2026-10-28'], ['iris', 'Plan the path to the shed', 'garden-copies/shed-path', '2026-11-01'],
+  ['luca', 'Read the manual of the old mower', 'work/garden', '2026-11-02'], ['mina', 'Make a list of what the kitchen needs', 'home/kitchen', '2026-11-05'],
+  ['paul', 'Water plan for August', 'work/garden', '2026-11-09'], ['rosa', 'Translate the recipe', 'home/kitchen', '2026-11-11'],
+];
+const due = names.map(([name, title, folder, day], at) => ({ id: `mxko2u9z-1000000${at.toString(16)}`, name, title, folder, endedAt: `${day}T18:00:00.000Z`, kept: false })) as never[];
+const input = deleteWarningInput(due, 30 * 86_400_000, 'America/Los_Angeles');
+let s = await Bun.file(`${DIR}fixtures/places-scene.tsx`).text();
+const one = (a: string, b: string) => { if (s.split(a).length !== 2) throw new Error(`${s.split(a).length - 1}: ${a.slice(0, 70)}`); s = s.replace(a, () => b); };
+one("import { createRoot } from 'react-dom/client';\n", `import { createRoot } from 'react-dom/client';
+import { ShellContext } from '@ferretry/app/testing/shell';
+import { createDueFerretsView } from '../../../../../../core/ferrets/app/views/due-ferrets.tsx';
+const NOTICE = ${JSON.stringify(input)};
+const DUE = ${JSON.stringify(due)};
+const keptNow = new Set((new URLSearchParams(location.search).get('kept') ?? '').split(',').filter(Boolean));
+const dueView = () => ({ ferrets: DUE.map(each => ({ ...each, kept: keptNow.has(each.name) })), total: DUE.length, deleteAfterMs: 2592000000, begins: 'unseen' });
+`);
+one("  if (route === 'GET /v1/agenda/asks/:ask')\n    return {\n", `  if (route === 'GET /v1/agenda/asks/:ask' && params.get('due') === '1')
+    return { ...row(60, { type: 'notice', from: undefined, raisedBy: 'daemon', urgency: 2 }), raiser: 'ferrets', raiseKey: 'ferrets.delete-warning:1', version: 1, title: NOTICE.title, why: NOTICE.why, context: NOTICE.context, howToResolve: NOTICE.howToResolve };
+  if (route === 'GET /v1/agenda/asks/:ask/:child' && params.get('due') === '1')
+    return pageOf(NOTICE.tabs.map((tab: { name: string; body: string }) => ({ tab: tab.name, body: tab.body })));
+  if (route === 'GET /v1/agenda/asks/:ask')
+    return {
+`);
+one("    route === 'POST /v1/agenda/notices'\n", `    route === 'GET /v1/archived-ferrets'
+      ? dueView()
+      : route === 'POST /v1/archived-ferrets/keep' || route === 'POST /v1/archived-ferrets/let-go'
+      ? (() => { const keep = route.endsWith('keep'); const { ferrets } = init?.body as { ferrets: 'all' | string[] }; for (const each of DUE) if (ferrets === 'all' || ferrets.includes(each.id)) keep ? keptNow.add(each.name) : keptNow.delete(each.name); return dueView(); })()
+      : route === 'POST /v1/agenda/notices'
+`);
+one("    topicScene ? (\n", `    params.get('due') === '1' ? (
+      <ShellContext.Provider value={{
+        runtime: {
+          surfaces: [{ id: 'ferrets', manifest: { ui: { renderers: [{ key: 'ask:due-ferrets' }] } } }],
+          uiHidden: () => false, appHook: () => undefined, subscribe: () => () => undefined, version: () => 0, titleOf: (plugin: string) => plugin,
+          blockedLine: () => undefined, pluginOff: () => false, waiting: () => false, connection: () => ({ kind: 'connected' }), reach: () => ({}), place: () => null,
+          half: () => ({ kind: 'ready', renderers: { 'ask:due-ferrets': createDueFerretsView(client as never) }, panels: {} }),
+        },
+        views: { screens: new Map() }, routes: { href: () => undefined }, plan: { panels: () => [], named: () => undefined },
+      } as never}>
+        <RouterProvider>
+          <div className="fy-main" style={{ height: '100vh' }}>
+            <AskPage ask="A60" onBack={() => undefined} runtime={runtime} />
+          </div>
+        </RouterProvider>
+      </ShellContext.Provider>
+    ) : topicScene ? (
+`);
+await Bun.write(`${DIR}fixtures/due-scene.tsx`, s);
+await Bun.write(`${DIR}due.visual.test.ts`, `import { it } from 'bun:test';
+import { settled, visualScene } from '@ferretry/app/testing/browser';
+const scene = visualScene({ entry: 'fixtures/due-scene.tsx', from: import.meta.dir, shots: 'DUE' });
+for (const [width, mode] of [[390, 'light'], [390, 'dark'], [1280, 'light']] as const)
+  it('due ' + width + mode, () => scene.open({ width, scheme: mode }, async (page, run) => {
+    await run.goto('/?due=1&theme=watercolour-' + mode + '&style=paint');
+    await page.waitForSelector('[data-due-ferret]');
+    await settled(page);
+    await run.shot(page, 'due-' + width + '-' + mode + '-1');
+    await page.getByRole('button', { name: 'Keep Willow' }).click();
+    await page.getByRole('button', { name: 'Keep Nora' }).click();
+    await page.getByText('2 of 12 kept').waitFor();
+    await settled(page);
+    await run.shot(page, 'due-' + width + '-' + mode + '-2');
+    await page.getByRole('button', { name: 'Show all 12' }).scrollIntoViewIfNeeded();
+    await settled(page);
+    await run.shot(page, 'due-' + width + '-' + mode + '-3');
+    console.log('ERRORS', JSON.stringify(run.errors), await page.evaluate(() => document.documentElement.scrollWidth + '/' + document.documentElement.clientWidth));
+  }));
+`);

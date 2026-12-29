@@ -1,0 +1,17 @@
+import { defineState } from '@ferretry/kernel/contract';
+import { InstantSchema } from '@ferretry/std';
+import { z } from 'zod';
+import { FerretIdSchema } from '../ids.ts';
+
+/**
+ * `kept-ferrets.json`: the archived ferrets the owner pressed Keep for, and when. A kept one is deleted by nothing, neither by age nor by
+ * `fy purge`, until the owner lets go of it. It stays archived: keeping is no pin, and brings nothing back into a list. A file that cannot be
+ * read deletes nothing.
+ */
+export const KeptFerretsFile = defineState({
+  name: 'kept-ferrets',
+  path: 'kept-ferrets.json',
+  store: 'json',
+  format: 1,
+  schema: z.strictObject({ kept: z.record(FerretIdSchema, InstantSchema) }),
+});
