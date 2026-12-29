@@ -496,6 +496,11 @@ describe('the composer under an open ask', () => {
       await click(root, '[data-read-first]');
       expect(led).toEqual([]);
       expect(text.scrollTop).toBe(500);
+      // The end came in sight and nothing was drawn since: the press itself looks first.
+      await stands(0);
+      text.scrollTop = 500;
+      await click(root, '[data-read-first]');
+      expect(led).toEqual([]);
       await stands(0);
       await click(root, '[data-read-first]');
       expect(led.at(-1)).toEqual({ block: 'end', behavior: 'smooth' });
