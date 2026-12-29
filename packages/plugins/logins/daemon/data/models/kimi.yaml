@@ -71,3 +71,19 @@ codex:
       context: 1000000
       reasoning: true
       default: true
+opencode:
+  models:
+    - id: kimi-k3
+      price:
+        provider: moonshot
+        input: 3
+        output: 15
+        cacheRead: 0.3
+        cacheWrite: 3
+        source: https://platform.kimi.ai/docs/pricing/chat
+        verified: '2026-10-20'
+      label: Kimi K3
+      tier: best
+      context: 1000000
+      reasoning: true
+      default: true
