@@ -11,6 +11,7 @@ import { seconds } from '@ferretry/std';
 import { ok } from '@ferretry/std';
 import type { BoardApi, TaskId } from '@ferretry/plugin-board/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
+import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import { DEFAULT_WATCH_SETTINGS, WATCH_CONFIG, type WatchDecisionApi } from '../../../contract/index.ts';
 import { leadStandingOf } from '../lead-standing.ts';
@@ -68,7 +69,7 @@ export const topicClosedOf = async (
 export function buildWatches(input: {
   readonly kernel: KernelPorts;
   readonly db: WorkerDb;
-  readonly ferrets: Pick<FerretsApi, 'get' | 'resolve' | 'rosterComplete'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'resolve' | 'rosterComplete' | 'launchDrift'>;
   readonly conversation: () => ConversationApi | undefined;
   readonly placement: () => PlacementApi | undefined;
   /** A watch was stored as started on this task (published as Board's `board.task-work-started`). */
@@ -80,6 +81,8 @@ export function buildWatches(input: {
   readonly board: () => BoardApi | undefined;
   /** Whether a topic is closed; Asks off: none is. */
   readonly asks: () => Pick<AsksApiV2, 'readTopic'> | undefined;
+  /** The Runtimes plugin: what the lead's runtime lets it run unasked (point 176). Off: nothing runs unasked, so every watch asks. */
+  readonly runtimes: () => RuntimesApi | undefined;
 }): WatchWiring {
   const { kernel, ferrets } = input;
   const store = new WatchStore(input.db);
@@ -116,8 +119,45 @@ export function buildWatches(input: {
     clock: kernel.clock,
     warn: (what, detail) => kernel.log.warn(`loops: ${what}`, detail),
   });
+  /**
+   * The lead's own mode, read NOW from its runtime's agent permissions: `skip` runs any command unasked and without a sandbox of its own (Claude's
+   * bypass mode, Codex's `never` with full access). Auto, any other mode, a ferret without a named runtime, a runtime that cannot be read: `ask`.
+   */
+  const leadMode = async (lead: FerretId): Promise<'free' | 'ask' | 'unknown'> => {
+    try {
+      const runtimes = input.runtimes();
+      const record = await ferrets.get(lead);
+      if (runtimes === undefined || record === undefined || record.runtime === undefined) return 'unknown';
+      const view = (await runtimes.catalog()).find(each => each.name === record.runtime || each.id === record.runtime);
+      if (view === undefined) return 'unknown';
+      // Only a SURE "asks": the setting says Auto or any mode that asks.
+      if (view.fixedLayer?.agentPermissions !== 'skip') return 'ask';
+      // The mode of the ferret that RUNS, not only the setting of this minute: a process keeps the permission mode it was launched with until its restart.
+      // Another section of its settings (a hook, an update) changes nothing here; a harness that cannot say is not known.
+      const drift = await ferrets.launchDrift?.(lead);
+      return drift === 'current' || drift === 'other' ? 'free' : drift === 'mode' ? 'ask' : 'unknown';
+    } catch {
+      return 'unknown';
+    }
+  };
+  /** Whether the lead's SESSION lives: any state but `stopped` (starting, working or idle all wait for a wake). */
+  const leadAlive = async (lead: FerretId): Promise<'alive' | 'ended' | 'waiting' | 'unknown'> => {
+    try {
+      const complete = (await ferrets.rosterComplete?.()) === true;
+      const record = await ferrets.get(lead);
+      if (record === undefined) return complete ? 'ended' : 'unknown';
+      if (record.state !== 'stopped') return 'alive';
+      // Somebody chose these ends; a crash, a restart of the computer or a login that ended is brought back, so the watch waits for it.
+      const kind = record.cause?.kind;
+      return kind === 'stopped' || kind === 'completed' || kind === 'clean_exit' ? 'ended' : 'waiting';
+    } catch {
+      return 'unknown';
+    }
+  };
   const timer = new WatchTimer({
     store,
+    leadAlive,
+    leadMode,
     taskEnd: task => taskEndOf(input.board, task),
     runner,
     clock: kernel.clock,
@@ -137,6 +177,11 @@ export function buildWatches(input: {
   stillApproved = (approved, folder) => timer.stillApproved(approved, folder);
   const service = new WatchService({
     store,
+    leadMode,
+    taskIsOwnedBy: async (task, ferret) => {
+      const view = await input.board()?.card(task as TaskId);
+      return view !== undefined && (view.owner === ferret || view.assignee === ferret);
+    },
     clock: kernel.clock,
     github: undefined,
     resolveFerret: reference => ferrets.resolve(reference),
