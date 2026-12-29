@@ -45,11 +45,11 @@ import type { BunPlugin } from 'bun';
  *      until the word is in `contract/durian-fences.ts` (shown as code, as before) or the part is drawn on purpose.
  */
 
-/** The reviewed release: tag `v0.13.4` (signed), the tag object and the commit it points at. MIT. */
+/** The reviewed release: tag `v0.13.5` (signed), the tag object and the commit it points at. MIT. */
 const DURIAN_PIN = {
-  tag: 'v0.13.4',
-  tagObject: '9b0f601407de63658c5b242385255b42f1057ab4',
-  commit: '08077117cb0046adf68d6e8663f9e9b657e9ebd9',
+  tag: 'v0.13.5',
+  tagObject: 'd4ba67b65de38f45016d7ee07633e3bae9078e42',
+  commit: 'f36fcfe18af1bc735b060ece4557112b63b88ce4',
 } as const;
 
 const PACKAGE = 'durian-markdown';

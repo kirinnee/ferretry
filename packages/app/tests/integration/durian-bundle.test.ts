@@ -30,7 +30,7 @@ const PINNED_COMMIT = durianBuild.pin.commit;
 const PINNED_VERSION = durianBuild.pin.tag.slice(1);
 /** The SHA-512 of the tarball of that commit, as Bun recorded it: the bytes, not only the name. */
 const PINNED_INTEGRITY =
-  'sha512-BiUUmwqwyyEisXXtmCa51XJYrR0rixeBYw19QboLUypY2rnu+nwmc9GqBVBP/9TF1Rdk2wKAlZvvJq8fngl1sQ==';
+  'sha512-BMtgD2IvJnFf43YkZXqnBgzlFzqgCjzyfnRM5bRzyeEgZ1yItUEItq4d9fyFNbkPe7+Shz+uY6wX/xyVwvy65w==';
 
 /** What the package installs for its other parts (a PDF reader with a native canvas, a video player, a graph and a maths engine …). None of it is ours to ship. */
 const NEVER_SHIPPED = [
