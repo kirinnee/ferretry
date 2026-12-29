@@ -1037,7 +1037,7 @@ describe('review regressions: merge authority at dispatch', () => {
     // The late yes is refused where it is given: the owner is told, and nothing is approved.
     await expect(
       w.store.view('agenda').answer(second.full.id, YES, { requestId: 'late', by: 'device:phone' }),
-    ).rejects.toThrow('expired');
+    ).rejects.toThrow(/Nobody answered this merge question in time/);
     expect((await w.consent.decide(target())).allowed).toBe(false);
     expect(w.store.asks.size).toBe(3);
   });
@@ -1076,7 +1076,7 @@ describe('an unanswered ask ends at its deadline, with nobody running the comman
     w.clock.now += 31 * MIN;
     await expect(
       w.store.view('agenda').answer(ask!.full.id, YES, { requestId: 'late', by: 'device:phone' }),
-    ).rejects.toThrow('expired');
+    ).rejects.toThrow(/Nobody answered this merge question in time/);
     expect(w.store.answers).toHaveLength(0);
     // The close that was queued runs when the clock next ticks.
     await w.tick();
