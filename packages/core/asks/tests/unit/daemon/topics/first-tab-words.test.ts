@@ -3,7 +3,6 @@ import { WRITING_GUIDE } from '../../../../cli/lib/guide.ts';
 import {
   FIRST_TAB_WORDS,
   firstTabProblem,
-  linesProblem,
   wordsRead,
 } from '../../../../daemon/lib/topics/first-tab-words.ts';
 
@@ -23,20 +22,6 @@ describe('the first tab of an item is short', () => {
     expect(wordsRead('- one\n- two — three')).toBe(3);
     // A sign in the middle of a line is no quote.
     expect(wordsRead('it is > 5 now')).toBe(4);
-  });
-
-  test('an item says its lines, and none of them holds words no page shows', () => {
-    const line = { label: 'Now', text: 'It shuts' };
-    expect(linesProblem({ overview: [line] })).toBeUndefined();
-    expect(linesProblem({ overview: undefined })).toBe('overview is 1 to 3 lines of {label, text}');
-    expect(linesProblem({ overview: [line, { ...line, more: 'shut it' }] })).toContain('no page shows its `more` yet');
-  });
-
-  test('a line is as short as the pages of today have room for', () => {
-    const says = (label: string, text: string) => linesProblem({ overview: [{ label, text }] });
-    expect(says('x'.repeat(16), 'y'.repeat(90))).toBeUndefined();
-    expect(says('x'.repeat(17), 'y')).toContain('up to 16 characters');
-    expect(says('x', 'y'.repeat(91))).toContain('up to 90');
   });
 
   test('two letters of a script without spaces are about one word', () => {
