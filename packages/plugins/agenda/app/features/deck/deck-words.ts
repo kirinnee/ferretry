@@ -6,4 +6,4 @@ export const ONLY_SKIP = 'Only Skip here';
 export const CHANGED = 'This changed. Look again.';
 
 /** What a side of the finger does on one card. */
-export type DeckSide = 'skip' | 'later' | 'nothing';
+export type DeckSide = 'skip' | 'later' | 'next' | 'nothing';

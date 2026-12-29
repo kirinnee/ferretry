@@ -11,6 +11,7 @@ import { RouterProvider } from '@ferretry/app/testing/router';
 import { type ReactNode, useEffect } from 'react';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { KEPT_STORAGE_KEY } from '../../../../app/hooks/use-kept.ts';
+import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
 import { AGENDA_CONVERSATION_SLOT } from '../../../../contract/index.ts';
 import { click, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
@@ -44,6 +45,8 @@ afterEach(async () => {
   release = undefined;
   await mounted?.unmount();
   mounted = null;
+  // The next page is not one a press led to: its box would take no Send for half a second.
+  answeredNotice.clear();
 });
 
 const FERRET = 'ferret-1';
@@ -531,7 +534,7 @@ describe('the composer under an open ask', () => {
     expect(JSON.stringify(posts()[0]?.body)).toContain('Sunday Table');
   });
 
-  it('keeps Send the answer while one is on its way, so the same words never go out again as a message', async () => {
+  it('the same words never go out twice, and never as a message, while the answer is on its way', async () => {
     const { root, box, world, posts } = await open({ type: 'reply' });
     let release: () => void = () => undefined;
     const held = new Promise<void>(resolve => (release = resolve));
@@ -539,21 +542,23 @@ describe('the composer under an open ask', () => {
     box.draft = 'Sunday Table';
     await interact(() => (box.props.answerForm as () => void)());
     expect(root.textContent).toContain('Sending…');
-    expect(() => (box.props.answerForm as () => void)()).toThrow('on its way');
+    expect(() => (box.props.answerForm as () => void)()).toThrow('Write something first.');
     release();
     await spin();
     expect(posts()).toHaveLength(1);
     expect(box.draft).toBe('');
   });
 
-  it('the page leaves once, at the press: the machine’s yes later moves nothing', async () => {
-    const { world, box } = await open({ type: 'reply' });
+  it('the page stays on Send, leaves once at a press on the way on, and the machine’s yes later moves nothing', async () => {
+    const { root, world, box } = await open({ type: 'reply' });
     let release: () => void = () => undefined;
     const held = new Promise<void>(resolve => (release = resolve));
     world.daemon.routes = { 'POST /v1/ferrets/:ferretId/agenda': () => held.then(() => ({})) };
     box.draft = 'Sunday Table';
     await interact(() => (box.props.answerForm as () => void)());
     await spin();
+    expect(box.closed).toBe(0);
+    await click(root, '[data-ask-onward]');
     expect(box.closed).toBe(1);
     await mounted?.unmount();
     mounted = null;
@@ -1146,7 +1151,7 @@ describe('words typed on an item a ferret raised', () => {
       (box.props.answerForm as () => void)();
     });
 
-  it('are its answer: sent once to the item, the box is empty and the page leaves', async () => {
+  it('are its answer: sent once to the item, the box is empty and the page stays', async () => {
     const { root, box, posts, type } = await open(ITEM, undefined, colour());
     expect(root.textContent).not.toMatch(/message box below|own words/u);
     await type('Green, but only the outside.');
@@ -1159,7 +1164,7 @@ describe('words typed on an item a ferret raised', () => {
       ],
     ]);
     expect(box.draft).toBe('');
-    expect(box.closed).toBe(1);
+    expect(box.closed).toBe(0);
   });
 
   it('stay a message while a part is asked about, and an answer again when the owner says so', async () => {

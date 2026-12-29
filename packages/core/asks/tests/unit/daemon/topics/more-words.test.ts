@@ -4,6 +4,7 @@
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
+import { AskFerretStoppedError } from '../../../../contract/v2/index.ts';
 import { OutboxDrainer } from '../../../../daemon/lib/drainer.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
@@ -39,7 +40,7 @@ const made = async (path: string, who: object, body: unknown): Promise<string> =
 const itemOf = async (title: string): Promise<string> => {
   const wren = agentIn(WREN);
   const topic = await made('/v1/topics', wren, {
-    topic: { title: `${title} topic`, premise: 'The fence behind the shed.', context: '', tabs: [] },
+    topic: { title, premise: `${title}.`, context: '', tabs: [] },
   });
   return await made('/v1/agendas', wren, {
     item: itemFile({
@@ -85,6 +86,33 @@ test('two lines written one after the other reach the ferret of that item in tha
   const after = await rig.service().row(id);
   expect([after?.state, after?.version]).toEqual([answered?.state, answered?.version]);
   expect(after?.state).toBe('answered');
+});
+
+test('the item says once that the answer and the line after it wait, and once that they did not arrive', async () => {
+  const id = await itemOf('Mend the shed');
+  const path = `/v1/agendas/${id}/answer`;
+  const { etag } = jsonBody(await send('GET', `/v1/agendas/${id}`, human)) as { etag: string };
+  await send('POST', path, human, { etag, reply: { type: 'words', text: 'The roof first.' } });
+  await send('POST', path, human, { more: 'Then the door.' });
+  const drain = new OutboxDrainer({
+    store: rig.store(),
+    nowMs: () => Date.now(),
+    warn: () => undefined,
+    waits: async ({ effectId }) => await rig.service().answerWaits(effectId, 'Wren'),
+    delivery: () => ({ send: async () => Promise.reject(new AskFerretStoppedError('stopped')) }),
+  });
+  await drain.drain();
+  const lines = async (): Promise<readonly string[]> =>
+    (
+      await rig.store().rows<{ text: string }>({
+        sql: "SELECT text FROM ask_messages WHERE ask_id = ? AND who = 'asks' ORDER BY seq",
+        params: [Number(id.slice(1))],
+      })
+    ).map(row => row.text);
+  expect(await lines()).toEqual(['Wren is stopped, so your answer waits. Start it and your answer arrives.']);
+  await rig.service().answerNeverArrived(`more:${id}/x`, 'Wren');
+  await rig.service().answerNeverArrived(`more:${id}/y`, 'Wren');
+  expect((await lines()).slice(1)).toEqual(['Wren is gone, so your answer did not arrive.']);
 });
 
 test('a ferret writes no line in the name of the owner, an empty line is none, and an item no ferret raised takes none', async () => {
