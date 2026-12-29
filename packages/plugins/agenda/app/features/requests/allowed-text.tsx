@@ -180,10 +180,13 @@ export function useAllowedText(
   const seen = readText === text;
   const ready = ask !== undefined && tabsRead && seen && whole;
   const [stays, setStays] = useState(false);
+  /** The same without waiting for a drawing: a press looks first, and what that look said counts for this very press. */
+  const staysNow = useRef(false);
   const box = useRef<HTMLDivElement>(null);
   const lead = useCallback((): void => {
     const read = box.current?.querySelector<HTMLElement>('[data-read-to-end]') ?? null;
-    if (read === null) return;
+    // The end is in sight and only has to stay there: a press moves nothing, else a quick second one would lead away from it again.
+    if (read === null || staysNow.current) return;
     // In a box of its own the keyboard goes with it: the line that was pressed goes away.
     if (!page) read.focus({ preventScroll: true });
     // A box that has room on the screen is shown whole, and stays where it is when it is: nothing moves under the finger then.
@@ -207,7 +210,10 @@ export function useAllowedText(
           box={box}
           key={String(ask.version)}
           onRead={isRead => setReadText(before => (isRead ? text : before === text ? null : before))}
-          onStays={setStays}
+          onStays={isStaying => {
+            staysNow.current = isStaying;
+            setStays(isStaying);
+          }}
           onShown={setWhole}
           page={page}
           tabs={tabs}

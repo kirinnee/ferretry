@@ -477,6 +477,35 @@ describe('the composer under an open ask', () => {
       expect(line(root)?.dataset.noteLine).toBe('in-sight');
     });
 
+    it('while the end is in sight and only has to stay there, a press on the line moves nothing; out of sight again, it leads there', async () => {
+      // No time goes by here: the end is seen and never long enough.
+      STOOD_STILL.ms = still;
+      restoreSizes = boxSizes(600);
+      const { root } = await open(COMMAND, TABS);
+      const text = root.querySelector<HTMLElement>('.fy-ask-need__facts [data-read-to-end]') as HTMLElement;
+      const led: unknown[] = [];
+      text.scrollIntoView = where => void led.push(where);
+      const stands = (top: number) =>
+        interact(() => {
+          text.scrollTop = top;
+          text.dispatchEvent(new Event('scroll'));
+        });
+      await stands(500);
+      expect(button(root, 'choice-0')?.disabled).toBe(true);
+      await click(root, '[data-read-first]');
+      await click(root, '[data-read-first]');
+      expect(led).toEqual([]);
+      expect(text.scrollTop).toBe(500);
+      // The end came in sight and nothing was drawn since: the press itself looks first.
+      await stands(0);
+      text.scrollTop = 500;
+      await click(root, '[data-read-first]');
+      expect(led).toEqual([]);
+      await stands(0);
+      await click(root, '[data-read-first]');
+      expect(led.at(-1)).toEqual({ block: 'end', behavior: 'smooth' });
+    });
+
     it('stays off while the whole text could not be read, and the line reads it again', async () => {
       restoreSizes = boxSizes(100);
       let isDown = true;
