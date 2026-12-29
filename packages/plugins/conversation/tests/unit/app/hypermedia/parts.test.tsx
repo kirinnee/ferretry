@@ -162,6 +162,10 @@ describe('only the strict entry of Durian reaches the app', () => {
     'durian-markdown/react/parts',
     'durian-markdown/react/strict',
     'durian-markdown/styles.css',
+    // The diff viewer's lazy chunk (`app/hypermedia/md-diff.tsx`): the model, the view, and its own sheet.
+    'durian-markdown/diff',
+    'durian-markdown/diff/view',
+    'durian-markdown/diff-styles.css',
   ]);
   const SPECIFIER = /(?:from|import\()\s*['"](durian-markdown[^'"]*)['"]/gu;
   const roots = ['app', 'tests'].map(folder => resolve(import.meta.dir, '../../../..', folder));

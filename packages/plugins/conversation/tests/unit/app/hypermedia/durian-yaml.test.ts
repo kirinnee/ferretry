@@ -8,6 +8,7 @@ import { parse, setYamlParser, VERSION } from 'durian-markdown';
 import { readReferenceList } from '../../../../contract/cited-references.ts';
 import { configureDurian } from '../../../../app/hypermedia/durian.ts';
 import { readMessage } from '../../../../app/hypermedia/parse-message.ts';
+import { durianBuild } from '../../../../app/vite-durian.ts';
 
 const FENCE = '`'.repeat(3);
 const fence = (info: string, ...body: readonly string[]): string => [`${FENCE}${info}`, ...body, FENCE].join('\n');
@@ -59,7 +60,7 @@ function yamlReadFor(text: string): readonly string[] {
 
 describe('configureDurian', () => {
   it('is the pinned release (no later API under us)', () => {
-    expect(VERSION).toBe('0.12.0');
+    expect(VERSION).toBe(durianBuild.pin.tag.slice(1));
   });
 
   it('no part of a message reaches a YAML parser', () => {

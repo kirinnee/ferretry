@@ -118,7 +118,7 @@ describe('the renderer the page holds', () => {
     expect([...(used.get(shim('undrawn-parts.ts')) ?? [])].filter(name => !(name in undrawnParts))).toEqual([]);
     expect([...(used.get(shim('frame-box.ts')) ?? [])].filter(name => !(name in frameBox))).toEqual([]);
     expect(used.has(shim('undrawn-parts.ts'))).toBe(true);
-    expect(used.has(shim('page-markdown.ts'))).toBe(true);
+    // `page-markdown.ts` is not required here: the repaired release's renderer no longer imports the Markdown reader, so the stand-in is not reached.
     expect(used.has(shim('text-width.ts'))).toBe(true);
   });
 

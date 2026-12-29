@@ -86,7 +86,7 @@ flowchart TB
 
 ### animation
 
-For now the app shows an \`animation\` fence as code (its source, as written), not as the animation. One engine: a stage of entities, connectors and steps. The lines before the first \`@step\` set the stage; each \`@step <caption>\` is a sentence the reader sees, followed by the changes that happen in it, one per line; step k shows the setup plus steps 1 to k. At least two steps. Add \`3d\` after the fence name to open the scene in 3D; the reader can switch either way, and a browser with no 3D (or that loses it) shows the flat view.
+For now the app shows an \`animation\` fence as code (its source, as written), not as the animation. One engine: a stage of entities, connectors and steps. The lines before the first \`@step\` set the stage, and a line \`@start <what the reader sees before anything moves>\` just before it gives the starting frame its words; each \`@step <caption>\` is a sentence the reader sees, followed by the changes that happen in it, one per line; step k shows the setup plus steps 1 to k. At least two steps. Add \`3d\` after the fence name to open the scene in 3D; the reader can switch either way, and a browser with no 3D (or that loses it) shows the flat view.
 
 Things: \`box\`, \`circle\`, \`pill\`, \`cylinder\`, \`cloud\`, \`person\`, \`diamond\`, \`text\`, \`dot\`; frames \`group "label" layout=row|column|grid|tree|graph\`; data \`array a: 5 2 8\`, \`list\`, \`stack\`, \`queue\`; \`token t "req" at api\`. Write \`<kind> <id> "label" [in <container>]\`; ids are letters, digits, \`-\` \`_\` \`.\`, labels are in double quotes. Connectors: \`a -> b\`, \`a --> b\` (dashed), \`a -- b\`, \`a <-> b\`, with a label last: \`app -> db "writes"\`.
 
@@ -99,6 +99,7 @@ group s2 "shard 2" layout=column
 pill k3 "users 201-300" in s2
 router -> s1
 router -> s2
+@start Two shards, and a router in front of them.
 @step The router sends each request to the shard that holds the key.
 send "user 250" router -> s2
 @step A third shard joins and takes a range.
@@ -111,6 +112,7 @@ move k3 to s3
 box web "web"
 cylinder db "database"
 web -> db
+@start A web tier and a database.
 @step The web tier writes to the database.
 send "INSERT" web -> db
 @step The database answers.

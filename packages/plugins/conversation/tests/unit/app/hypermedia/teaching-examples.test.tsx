@@ -135,7 +135,10 @@ describe('the guide teaches the parts the app draws', () => {
 
 describe('the parts in a file', () => {
   it('shows one whole file, which `fy render check` passes as a file', () => {
-    const file = EXAMPLES.filter(each => firstWord(each.info) === 'md' && !isHeld(each));
+    // The other whole message of the guide is the one that cites sources: it is a message, not a file.
+    const file = EXAMPLES.filter(
+      each => firstWord(each.info) === 'md' && !isHeld(each) && !each.body.includes('references'),
+    );
     expect(file).toHaveLength(1);
     expect(checkMessage((file[0] as Example).body, 'file')).toEqual([]);
   });
