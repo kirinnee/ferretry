@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
-import { encodeSpeakFrame, type ReplySpeakerApi } from '../../../contract/index.ts';
+import { encodeSpeakFrame, type ReplySpeakerApi, VoiceEngineError } from '../../../contract/index.ts';
 import { ReplyOut } from '../../../daemon/lib/stream/reply-out.ts';
 import { nextTurn } from '../../support/turns.ts';
 
@@ -14,12 +14,14 @@ const settle = async (): Promise<void> => {
   for (let round = 0; round < 8; round += 1) await nextTurn();
 };
 
-type Warm = () => Promise<void>;
+type Warm = (when?: { readonly early: true } | { readonly anyway: true }) => Promise<void>;
 
 const rig = (options: {
   installed?: boolean;
   looks?: ('not_installed' | 'installing' | 'failed' | 'ready')[];
   warm: Warm;
+  tooSlow?: true;
+  held?: { open: number };
   /** The codec, and how many samples a piece has: a suite of the first piece's two parts supplies its own. */
   encode?: (samples: Int16Array) => Promise<Uint8Array[]>;
   pieceSamples?: number;
@@ -32,11 +34,23 @@ const rig = (options: {
     view: async () =>
       ({
         state: options.looks?.shift() ?? (options.installed === false ? 'not_installed' : 'ready'),
+        ...(options.tooSlow === undefined ? {} : { tooSlow: options.tooSlow }),
       }) as Awaited<ReturnType<ReplySpeakerApi['view']>>,
-    warm: async () => {
+    warm: async when => {
       counts.warm += 1;
-      await options.warm();
+      await options.warm(when);
     },
+    ...(options.held === undefined
+      ? {}
+      : {
+          hold: () => {
+            const { held } = options;
+            if (held !== undefined) held.open += 1;
+            return () => {
+              if (held !== undefined) held.open -= 1;
+            };
+          },
+        }),
     speak: async text => {
       spoken.push(text);
       return { samples: new Float32Array(options.pieceSamples ?? text.length * 160).fill(0.5), speakMs: 1 };
@@ -267,5 +281,66 @@ describe('a reply voice that is late or that failed once', () => {
       line: 0,
       piece: 1,
     });
+  });
+});
+
+describe('why the reply voice does not speak', () => {
+  const slow = () => Promise.reject(new VoiceEngineError('too_slow', 'too slow'));
+
+  test('too slow: absent with that reason, let go of at once, no line starts another load, and each line is told why', async () => {
+    const held = { open: 0 };
+    const r = rig({ tooSlow: true, held, warm: slow });
+    r.out.begin();
+    expect(held.open).toBe(1);
+    await settle();
+    expect([r.out.state, r.out.why, held.open]).toEqual(['absent', 'too_slow', 0]);
+    await r.line(0, 'Hello there.');
+    expect(r.counts.warm).toBe(1);
+    expect(r.out.nextSound()?.audio.failed).toBe('reply_voice_too_slow');
+    r.out.end();
+    expect(held.open).toBe(0);
+  });
+
+  test('an old "too slow" that is measured again: said while it loads, gone once it is through', async () => {
+    const load = deferred();
+    const r = rig({ tooSlow: true, warm: () => load.promise });
+    r.out.begin();
+    await settle();
+    expect([r.out.state, r.out.why]).toEqual(['loading', 'too_slow']);
+    load.resolve();
+    await settle();
+    expect([r.out.state, r.out.why]).toEqual(['ready', undefined]);
+  });
+
+  test('wanted anyway: the voice is asked with that, and nothing says "too slow"', async () => {
+    const asked: unknown[] = [];
+    const load = deferred();
+    const r = rig({
+      tooSlow: true,
+      warm: async when => {
+        asked.push(when);
+        await load.promise;
+      },
+    });
+    r.out.begin(true);
+    await settle();
+    expect(asked).toEqual([{ anyway: true }]);
+    expect([r.out.state, r.out.why]).toEqual(['loading', undefined]);
+  });
+
+  test('none installed, one being installed, and one that did not start', async () => {
+    const none = rig({ installed: false, warm: async () => undefined });
+    none.out.begin();
+    await settle();
+    expect([none.out.state, none.out.why]).toEqual(['absent', 'not_installed']);
+
+    const coming = rig({ looks: ['installing'], warm: () => Promise.reject(new Error('not yet')) });
+    coming.out.begin();
+    await settle();
+    expect([coming.out.state, coming.out.why]).toEqual(['absent', 'installing']);
+    const broken = rig({ warm: () => Promise.reject(new Error('no memory')) });
+    broken.out.begin();
+    await settle();
+    expect([broken.out.state, broken.out.why]).toEqual(['absent', 'not_started']);
   });
 });

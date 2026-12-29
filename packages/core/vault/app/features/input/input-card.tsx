@@ -78,6 +78,7 @@ import {
   titleWords,
   typedBody,
   typedReady,
+  unsureWords,
 } from '../../lib/input-card.ts';
 import { pressSend } from '../../lib/press-send.ts';
 import type { InputRequest, InputSavedOffer } from '../../../contract/index.ts';
@@ -108,6 +109,8 @@ export interface InputCardProps {
    * once it has nothing more to show, with the words it settled in. Called only when it changes.
    */
   readonly onHold?: (holding: boolean, settled?: string) => void;
+  /** Nobody knows whether what was sent arrived: told in words, for a place that stays when this card goes. */
+  readonly onUnsure?: (words: string) => void;
   /** Drawn inside an ask, which already has the title and the frame: no panel and no heading of its own. */
   readonly embedded?: boolean;
 }
@@ -287,6 +290,8 @@ interface FormProps {
   readonly cancel: ReactNode;
   /** Sent: the words it settled in, and the saved account the owner tapped (none for a typed value). */
   readonly onSettled: (words: string, used?: InputSavedOffer) => void;
+  /** Sent, and nobody knows whether it arrived: the request is over. */
+  readonly onUnsure: () => void;
   readonly onSending: (sending: boolean) => void;
   readonly onRefresh?: (() => void) | undefined;
   /** What an installed plugin draws under the saved accounts while the card asks a code (the codes slot), if anything. */
@@ -341,6 +346,7 @@ function InputForm({
   busy,
   cancel,
   onSettled,
+  onUnsure,
   onSending,
   onRefresh,
   codesSlot,
@@ -417,6 +423,7 @@ function InputForm({
     } catch (cause) {
       const words = inputFailure(cause, request.target.kind);
       if (words.definitive) pending.current = null;
+      if (words.kind === 'unsure') return onUnsure();
       setFailure(words.text);
       if (words.kind === 'changed') onRefresh?.();
     } finally {
@@ -450,6 +457,7 @@ function InputForm({
     } catch (cause) {
       const words = inputFailure(cause, request.target.kind, typed);
       if (words.definitive) pending.current = null;
+      if (words.kind === 'unsure') return onUnsure();
       setFailure(words.text);
       if (words.kind === 'changed') onRefresh?.();
     } finally {
@@ -626,6 +634,7 @@ function InputForm({
                 className="min-h-[44px] justify-center"
                 data-input-send=""
                 disabled={off || !ready}
+                data-waits-for-typing={off ? undefined : ''}
                 form={formId}
                 type="submit"
                 variant="primary"
@@ -647,6 +656,8 @@ interface PasteSectionProps {
   readonly busy: boolean;
   readonly cancel: ReactNode;
   readonly onSettled: (words: string) => void;
+  /** Sent, and nobody knows whether it arrived: the request is over. */
+  readonly onUnsure: () => void;
   readonly onRefresh?: (() => void) | undefined;
   /** The daemon ended the request for good here: the card's header stops counting down. */
   readonly onEnded: () => void;
@@ -666,6 +677,7 @@ function SealedPasteSection({
   busy,
   cancel,
   onSettled,
+  onUnsure,
   onRefresh,
   onEnded,
   onSending,
@@ -734,6 +746,7 @@ function SealedPasteSection({
         sentPlace.current = null;
       }
       setUnresolved(pending.current !== null);
+      if (words.kind === 'unsure') return onUnsure();
       setFailure(words.text);
       if (words.kind === 'ended' || words.kind === 'gone') {
         setEnded(true);
@@ -900,6 +913,7 @@ function OneInputCard({
   onDone,
   onRefresh,
   onHold,
+  onUnsure,
   embedded = false,
 }: InputCardProps) {
   const headingId = useId();
@@ -953,6 +967,13 @@ function OneInputCard({
     } finally {
       setCancelling(false);
     }
+  };
+
+  const unsure = (): void => {
+    const words = unsureWords(request.target.kind, namedAgent);
+    setSettled(words);
+    onUnsure?.(words);
+    onDone();
   };
 
   const cancelButton = (
@@ -1120,6 +1141,7 @@ function OneInputCard({
             onEnded={() => setPasteEnded(true)}
             onRefresh={onRefresh}
             onSending={setSending}
+            onUnsure={unsure}
             onSettled={words => {
               setSettled(words);
               onDone();
@@ -1157,6 +1179,7 @@ function OneInputCard({
             fields={fields}
             onRefresh={onRefresh}
             onSending={setSending}
+            onUnsure={unsure}
             onSettled={(words, offer) => {
               setSettled(words);
               setUsed(offer ?? null);

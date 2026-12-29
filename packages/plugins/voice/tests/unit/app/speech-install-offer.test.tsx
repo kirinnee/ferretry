@@ -117,6 +117,14 @@ describe('the install offer above the composer', () => {
     expect(text()).toContain('349 MB of 699 MB');
   });
 
+  test('an install whose test waits for memory says that, not a bar that stands still', async () => {
+    const r = rig(() => view({ state: 'installing', doneBytes: 698_905_830, waiting: true }));
+    await show(r, true);
+    await settle();
+    expect(text()).toContain('The test waits for memory another part of voice is using.');
+    expect(text()).not.toContain('Installing speech on desk');
+  });
+
   test('a refused install says why and offers Try again', async () => {
     const r = rig(() => {
       throw new Error('disk is full');

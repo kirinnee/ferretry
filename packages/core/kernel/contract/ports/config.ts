@@ -399,6 +399,8 @@ export interface ConfigFilesWriter {
       readonly ifMatch?: string;
       /** An edit that would be held is refused `would_hold` instead (`sentences`): the file and what waits in it are left untouched. */
       readonly refuseIfHeld?: true;
+      /** Only a look (a whole text): judged as this write would be, always refused `would_hold` with every sentence, never written. */
+      readonly look?: true;
       /** Asked only when the edit loosens and `confirmedLoosening` is not set: true puts it into effect (Gate's claim). */
       readonly judge?: (sentences: readonly string[], removal: boolean) => boolean;
       /**

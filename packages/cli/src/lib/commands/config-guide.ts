@@ -77,6 +77,12 @@ When "What agents may control › Ferretry settings" is on, the \`config_read\`,
 tools do the same without a shell: read the list (or one file and its etag), check a text, and write it back with the
 etag you read so a newer edit is never overwritten.
 
+## A plugin or a setting you need
+
+Only the owner turns a plugin on or off. Ask: \`${bin} plugin on <id> --why "<reason>"\` (or the \`plugin_ask\` tool, for several at
+once). For a setting you may not write, the \`config_ask\` tool: the file, the setting and the value, all of one job together. They say
+yes or no on the request, and you are told. Ask once, go on meanwhile, and after a no do not ask again.
+
 ## Examples
 
 An MCP server, added to a profile:

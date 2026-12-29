@@ -14,6 +14,7 @@ import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
 import { type MicSource, type MicUnit, VOICE_STREAM_ROUTE } from '../../../app/lib/stream/voice-stream.ts';
 import { BARGE_IN_MS, ECHO_CHECK_MS, PHONE_BARGE_IN_MS } from '../../../app/lib/voice-mode/barge-in.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
+import { silentVoice } from '../../../app/lib/voice-chat/silent-voice.ts';
 import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
 import type { SpeakerPort, SpeakRequest } from '../../../app/lib/voice-chat/ports.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
@@ -144,6 +145,7 @@ function rig() {
     client,
     mic,
     fakePlayer,
+    device,
     deviceSaid,
     deviceStops: () => deviceStops - stopsAtSpeak,
     listeners: () => listeners,
@@ -181,6 +183,7 @@ const tree = (r: ReturnType<typeof rig>): ReactElement => (
       client={r.client}
       createMic={() => r.mic}
       createPlayer={() => r.fakePlayer}
+      deviceSpeaker={() => r.device}
       fallback={<textarea data-composer="" />}
       ferretId="ferret-1"
       store={r.store}
@@ -604,6 +607,68 @@ describe("talking over the phone's own voice (V3)", () => {
     } finally {
       console.info = original;
     }
+  });
+
+  describe('words the browser holds and does not say yet (a tap is missing)', () => {
+    const browser = {};
+    afterEach(() => silentVoice.ends(browser));
+    /** The device was told to read, and its browser has not begun. */
+    const waiting = async (r: ReturnType<typeof rig>): Promise<void> => {
+      await begin(r, 'absent');
+      await interact(() => {
+        silentVoice.handed(browser);
+        r.controller.read('k', REPLY);
+      });
+      expect(r.deviceSaid).toHaveLength(1);
+    };
+    const checks = async (run: () => Promise<void>): Promise<unknown[]> => {
+      const lines: unknown[] = [];
+      const original = console.info;
+      console.info = (...args: unknown[]) => {
+        if (args[0] === '[voice-mode] echo check') lines.push(args[1]);
+      };
+      try {
+        await run();
+      } finally {
+        console.info = original;
+      }
+      return lines;
+    };
+
+    test('the person talks into that silence: every word goes to the ferret, and it is never taken for an echo', async () => {
+      const r = rig();
+      const verdicts = await checks(async () => {
+        await waiting(r);
+        const before = r.uplinks().length;
+        await talk(r, SPEECH, ECHO_CHECK_MS / UNIT_MS + 20);
+        const sent = r.uplinks().slice(before);
+        expect(sent).toHaveLength(ECHO_CHECK_MS / UNIT_MS + 20);
+        expect(sent.every(entry => !isSilence(entry.packet))).toBe(true);
+      });
+      expect(verdicts).toEqual([]);
+      expect(said(r).sentence).not.toContain('Mute reply voice');
+    });
+
+    test('they are quiet in it: that proves nothing. The check begins with the sound, and a loudspeaker that is heard fails it', async () => {
+      const r = rig();
+      const verdicts = await checks(async () => {
+        await waiting(r);
+        await talk(r, QUIET, ECHO_CHECK_MS / UNIT_MS + 20);
+        await interact(() => silentVoice.speaks(browser, true));
+        const before = r.uplinks().length;
+        await talk(r, SPEECH, ECHO_CHECK_MS / UNIT_MS);
+        // Its own sound is neither sent to the ferret nor cuts the reading.
+        expect(
+          r
+            .uplinks()
+            .slice(before)
+            .every(entry => isSilence(entry.packet)),
+        ).toBe(true);
+        expect(r.deviceStops()).toBe(0);
+        expect(r.controller.getState().status).toBe('reading');
+      });
+      expect(verdicts).toEqual(['failed']);
+    });
   });
 
   test("Mute mic still means zero samples and no barge-in under the phone's voice", async () => {

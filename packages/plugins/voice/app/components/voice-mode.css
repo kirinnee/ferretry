@@ -24,6 +24,23 @@
   margin: 0 0 var(--gap-sm);
   padding: var(--gap-sm) var(--gap-md);
 }
+/* WHOSE VOICE READS THE CALL (device-voice-note.tsx): the choice holds the computer's name and cannot shrink, so in a narrow place it
+   takes a line of its own under the sentence; beside it the sentence would be one word wide. */
+.fy-voice-device-note {
+  container-type: inline-size;
+}
+@container (max-width: 639.98px) {
+  .fy-voice-mode-notice--device {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .fy-voice-mode-notice--device > [data-voice-mode-anyway] {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
 /* THE PHONE-ENGINE NOTICE (phone-notice.tsx): ONE small line above the composer, an icon and a few words, with an (i) that opens the
    full sentences and a × that dismisses it. Words, never colour alone, with the warn pair the notice above the composer uses. The
    words truncate on one line (the full text is the (i)); the two 36 px buttons keep their place at the end. */

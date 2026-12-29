@@ -234,6 +234,8 @@ export const INPUT_ERROR_CODES = {
   targetUnsettled: 'target_unsettled',
   /** 409: the request is delivering or delivered under another `deliveryId`. */
   alreadyDelivered: 'already_delivered',
+  /** 503: the write began and nobody knows whether it arrived; the request is over and nothing is typed again by itself. */
+  arrivalUnknown: 'arrival_unknown',
   /** 410: the request expired or was cancelled. */
   gone: 'gone',
   /** 409: an input request is pending on the surface an agent tried to type into. */

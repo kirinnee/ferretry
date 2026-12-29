@@ -43,7 +43,6 @@ const card = (key: string, patch: Partial<RequestCard> = {}): RequestCard => ({
   key,
   ask: `A${key}`,
   pending: true,
-  rank: 1,
   raisedAt: `2026-12-23T10:0${key}:00.000Z`,
   title: `Card ${key}`,
   render: () => null,
@@ -128,18 +127,18 @@ const listing = (cards: readonly RequestCard[]): RequestKind & { reads: () => nu
 };
 
 describe('the lines Asks draws', () => {
-  it('lists waiting cards by rank, then newest, and leaves out a card that no longer waits or cannot be named', () => {
+  it('lists waiting cards as the one queue, the oldest first, and leaves out a card that no longer waits or cannot be named', () => {
     const lines = homeRequestLines([
       card('1'),
-      card('2', { rank: 0 }),
+      card('2', { runsOutAt: '2026-12-23T10:05:00.000Z' }),
       card('3', { pending: false }),
       withoutAsk(card('4')),
       card('5', { raisedAt: '2026-12-23T11:00:00.000Z' }),
     ]);
     expect(lines.map(line => [line.title, line.tone])).toEqual([
+      ['Card 1', 'accent'],
       ['Card 2', 'warn'],
       ['Card 5', 'accent'],
-      ['Card 1', 'accent'],
     ]);
   });
 
@@ -355,7 +354,7 @@ describe('the questions of the ferrets (Agenda off)', () => {
       {},
       summaryOf({ input: 1, task: 2, permission: 1, notice: 3 }),
     );
-    expect(view.titles()).toEqual(['2 more things wait for you', 'Approve the sign-in', 'Type the code']);
+    expect(view.titles()).toEqual(['2 more things wait for you', 'Type the code', 'Approve the sign-in']);
     expect(view.total()).toBe('3|read|');
   });
 
@@ -492,7 +491,7 @@ describe('several kinds of request cards', () => {
     const button = [...view.root.querySelectorAll('button')].find(each => each.textContent === 'Try again');
     await interact(() => must(button, 'the Try again button').click());
     await settle();
-    expect(view.titles()).toEqual(['Approve the sign-in', 'Type the password']);
+    expect(view.titles()).toEqual(['Type the password', 'Approve the sign-in']);
   });
 });
 
@@ -808,7 +807,6 @@ describe('a card with no ask of its own', () => {
     const held: RequestCard = {
       key: 'config-held:usage.yaml@e3',
       pending: true,
-      rank: 1,
       raisedAt: '2026-01-01T00:00:00.000Z',
       title: 'Allow this change?',
       render: () => null,

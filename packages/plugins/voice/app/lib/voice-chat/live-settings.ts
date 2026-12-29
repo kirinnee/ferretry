@@ -84,6 +84,8 @@ export interface LiveVoiceSettings {
    * or ElevenLabs. OFF by default: the machine's voice reads when it has one, and this device's voice is the fallback.
    */
   readonly replyOnPhone: boolean;
+  /** The computers (by id) whose own voice reads the replies here also when it is too slow to do it without gaps: the person said so. */
+  readonly anywayOn: readonly string[];
   /** How long a silence ends your turn in voice mode (`PAUSE_STYLES`); sent as the stream's `style`. Quick (0.5 s) by default. */
   readonly pauseStyle: PauseStyle;
   /**
@@ -114,11 +116,16 @@ export const DEFAULT_LIVE_VOICE_SETTINGS: LiveVoiceSettings = Object.freeze({
   voiceModeSounds: true,
   speakProgress: false,
   replyOnPhone: false,
+  anywayOn: Object.freeze([]),
   pauseStyle: 'quick',
   replyRoute: 'direct',
   lockToMyVoice: false,
   lockLevel: 'normal',
 });
+
+/** The computers one device remembers a choice for, newest last, and the longest id of one. */
+const MAX_ANYWAY = 32;
+const MAX_MACHINE_ID_CHARS = 200;
 
 const fieldsSchema = z.object({
   autoRead: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.autoRead),
@@ -141,11 +148,21 @@ const fieldsSchema = z.object({
   voiceModeSounds: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.voiceModeSounds),
   speakProgress: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.speakProgress),
   replyOnPhone: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.replyOnPhone),
+  anywayOn: z
+    .array(z.string().min(1).max(MAX_MACHINE_ID_CHARS))
+    .transform(ids => ids.slice(-MAX_ANYWAY))
+    .catch([...DEFAULT_LIVE_VOICE_SETTINGS.anywayOn]),
   pauseStyle: PauseStyleSchema.catch(DEFAULT_LIVE_VOICE_SETTINGS.pauseStyle),
   replyRoute: z.enum(['direct', 'loopback']).catch(DEFAULT_LIVE_VOICE_SETTINGS.replyRoute),
   lockToMyVoice: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.lockToMyVoice),
   lockLevel: SpeakerLevelSchema.catch(DEFAULT_LIVE_VOICE_SETTINGS.lockLevel),
 });
+
+/** `ids` with this computer's own voice taken anyway, or no longer. */
+export const withAnyway = (ids: readonly string[], machine: string, on: boolean): readonly string[] => [
+  ...ids.filter(id => id !== machine),
+  ...(on ? [machine] : []),
+];
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);

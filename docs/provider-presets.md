@@ -167,7 +167,7 @@ opencode: # what OpenCode is given
   written (a reference, never a value); a raw secret in it withholds the whole login, naming only its variables.
 - **OpenCode is handed that half alone.** Nothing of the `claude:`, `codex:` or `copilot:` half reaches it, and none of them ever sees
   the `opencode:` variables. A login **without** the half keeps handing OpenCode the shared variables it always did, plus — for a
-  preset that says its Claude (or Codex) key and OpenCode's provider key are the same one (`zai-glm`, `qwen-coding-plan`) — that one
+  preset that says its Claude (or Codex) key and OpenCode's provider key are the same one (the rows of `PRESET_NATIVE_KEY` in `contract/opencode-provider.ts`: Z.ai, Qwen, Baseten, Fireworks, Novita, Synthetic, DeepSeek, MiniMax, Kimi, OpenRouter, Mistral) — that one
   key as the same whole `${secret:NAME}` reference the login already holds (`opencodeNativeEnv`). Nothing is mapped from a raw value,
   a partial reference or another preset; a login that holds no such reference gives OpenCode no key, and the model list then offers
   none of that provider's models, so a model listed is a model the launch can authenticate. The same function answers both, so the two
@@ -177,7 +177,10 @@ opencode: # what OpenCode is given
   environment and its Claude, Codex and Copilot halves, and the base of its Codex provider (inside the Codex half, or at the top of a
   login made for Codex alone) — is absent or the same whole origin (scheme, host and port; case and a trailing slash do not count) as the
   maker's own, each asked by itself, one pure function (`standsAtPresetAddress`); an address that cannot be read is another address. The
-  makers and their own hosts are one table beside it (`contract/maker-hosts.ts`), and a test walks the presets so none is left out. A login of no
+  makers and their own hosts are one table beside it (`contract/maker-hosts.ts`), and a test walks the presets so none is left out. For
+  OpenCode "own" means the ONE host its shop really talks to (`opencodeHosts`, the `api` models.dev names): a maker's second host, such as
+  Kimi's or MiniMax's China side with keys of its own, or Baseten's api host, is still taken by the other tools' halves but is another
+  address for OpenCode; a test holds that every maker with an OpenCode half has exactly one such host. A login of no
   preset, or of a gateway preset, is not in it and is handed what it always was. The
   launch, the model list, the environment and the key rule read one answer (`opencodeKeyAnswer`: key / no key / other address), and a
   launch on another address says "OpenCode uses ‹maker›'s own address, this login uses another one. To use OpenCode anyway, give its part
@@ -266,7 +269,7 @@ opencode: # what OpenCode is given
   written (a reference, never a value); a raw secret in it withholds the whole login, naming only its variables.
 - **OpenCode is handed that half alone.** Nothing of the `claude:`, `codex:` or `copilot:` half reaches it, and none of them ever sees
   the `opencode:` variables. A login **without** the half keeps handing OpenCode the shared variables it always did, plus — for a
-  preset that says its Claude (or Codex) key and OpenCode's provider key are the same one (`zai-glm`, `qwen-coding-plan`) — that one
+  preset that says its Claude (or Codex) key and OpenCode's provider key are the same one (the rows of `PRESET_NATIVE_KEY` in `contract/opencode-provider.ts`: Z.ai, Qwen, Baseten, Fireworks, Novita, Synthetic, DeepSeek, MiniMax, Kimi, OpenRouter, Mistral) — that one
   key as the same whole `${secret:NAME}` reference the login already holds (`opencodeNativeEnv`). Nothing is mapped from a raw value,
   a partial reference or another preset; a login that holds no such reference gives OpenCode no key, and the model list then offers
   none of that provider's models, so a model listed is a model the launch can authenticate. The same function answers both, so the two

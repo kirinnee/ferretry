@@ -23,10 +23,11 @@ import {
   readVoiceEngine,
   type VoiceEngineClient,
 } from './voice-engine-api.ts';
+import { WAITS_FOR_MEMORY } from './install-words.ts';
 
 const megabytes = (bytes: number): string => `${Math.round(bytes / 1_000_000).toLocaleString('en-US')} MB`;
 
-type PartView = Pick<VoiceEngineView | ReplyVoiceView, 'state' | 'runtime' | 'doneBytes' | 'sizeBytes'>;
+type PartView = Pick<VoiceEngineView | ReplyVoiceView, 'state' | 'runtime' | 'doneBytes' | 'sizeBytes' | 'waiting'>;
 
 /** The bytes a press would download for this part, when it runs the slow engine only because it was installed that way. */
 const slowBytesOf = (view: PartView | null): number | undefined =>
@@ -39,6 +40,8 @@ export interface FastVoiceFacts {
   readonly totalBytes: number;
   /** A part is downloading now (whatever pressed it). */
   readonly downloading: boolean;
+  /** A part is saved and its test waits for memory. */
+  readonly waiting: boolean;
   readonly doneBytes: number;
   readonly sizeBytes: number;
 }
@@ -52,6 +55,7 @@ export const fastVoiceOf = (engine: PartView | null, reply: PartView | null): Fa
     replyBytes,
     totalBytes: (engineBytes ?? 0) + (replyBytes ?? 0),
     downloading: parts.length > 0,
+    waiting: parts.some(view => view.waiting === true),
     doneBytes: parts.reduce((sum, view) => sum + view.doneBytes, 0),
     sizeBytes: parts.reduce((sum, view) => sum + view.sizeBytes, 0),
   };
@@ -91,7 +95,7 @@ function FastVoiceBody({ facts, pressed, inCall = false, failure, busy, onSwitch
     <>
       <span data-fast-voice-sentence="" role={failure === null ? 'status' : 'alert'}>
         {switching
-          ? `Downloading the fast voice: ${megabytes(facts.doneBytes)} of ${megabytes(facts.sizeBytes)}.${inCall ? ' Your call goes on. Hearing pauses for a moment when it switches.' : ''}`
+          ? `${facts.waiting ? WAITS_FOR_MEMORY : `Downloading the fast voice: ${megabytes(facts.doneBytes)} of ${megabytes(facts.sizeBytes)}.`}${inCall ? ' Your call goes on. Hearing pauses for a moment when it switches.' : ''}`
           : done
             ? 'The fast voice is on. It is used from the next sentence.'
             : failure !== null && pressed

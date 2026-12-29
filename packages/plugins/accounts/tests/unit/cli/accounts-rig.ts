@@ -1,5 +1,7 @@
 import {
   type AccountHintList,
+  type SignInWaysView,
+  type ForgottenSignInWay,
   type AccountList,
   type AccountLookAlike,
   type AccountSummary,
@@ -91,6 +93,9 @@ export interface RigOptions {
   readonly fail?: Partial<Record<keyof IAccountGateway, unknown>>;
   readonly lookAlike?: AccountLookAlike;
   readonly hint?: AccountHintList;
+  readonly ways?: SignInWaysView;
+  /** What forgetting a way answers; it defaults to true (there was one). */
+  readonly forgot?: boolean;
   readonly recipeFiles?: Readonly<Record<string, string>>;
 }
 
@@ -151,6 +156,15 @@ class FakeAccountGateway implements IAccountGateway {
   }
   async hint(site: string): Promise<AccountHintList> {
     return await this.#go('hint', [site], () => this.options.hint ?? { v: 1, site, hints: [], passkeys: 'off' });
+  }
+  async signInWays(): Promise<SignInWaysView> {
+    return await this.#go('signInWays', [], () => this.options.ways ?? { v: 1, ways: [] });
+  }
+  async forgetSignInWay(start: string): Promise<ForgottenSignInWay> {
+    return await this.#go('forgetSignInWay', [start], () => ({
+      start: start as never,
+      forgotten: this.options.forgot ?? true,
+    }));
   }
   async addSignIn(accountId: string, body: Parameters<IAccountGateway['addSignIn']>[1]): Promise<SignInSummary> {
     return await this.#go('addSignIn', [accountId, body], () =>

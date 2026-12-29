@@ -52,6 +52,7 @@ export {
   isCarriedNote,
   isCarriedNoteSend,
   withoutCarriedNotes,
+  CUT_NOTES,
 } from './carried-note.ts';
 export * from './turn-handoff.ts';
 export * from './wire-send.ts';

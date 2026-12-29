@@ -5,6 +5,7 @@
     "tests/realworld/voice-rig/run.ts",
     "tests/realworld/voice-first-sound/*.ts",
     "tests/realworld/voice-breaks/*.{ts,tsx}",
+    "tests/realworld/download-memory/*.ts",
     "tests/realworld/aec-rig/scene.tsx",
     "tests/realworld/speaker-gate/scene.tsx",
     "tests/realworld/voice-accuracy/*.ts",

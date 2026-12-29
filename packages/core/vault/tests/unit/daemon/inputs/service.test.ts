@@ -1062,6 +1062,7 @@ describe('review regressions: delivery is one recorded, serialised, never-repeat
 
     should(first.code).equal('unavailable');
     should(first.message).containEql('will not type it again');
+    should(first.reason).equal('arrival_unknown');
     should(retry).equal(first);
     should(other.code).equal('gone');
     should(w.writes.length).equal(1);

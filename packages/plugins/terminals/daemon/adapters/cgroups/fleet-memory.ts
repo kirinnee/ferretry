@@ -1,5 +1,5 @@
 import { readdir, readFile } from '../host/fs.ts';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import {
   AGENT_SCOPE_PREFIX,
   type AppliedCaps,
@@ -9,6 +9,7 @@ import {
   ferretSliceName,
   type FleetMemoryPort,
   type FleetSighting,
+  type FleetUse,
   parseCapFile,
   parseCpuMax,
   parseMemoryCap,
@@ -83,6 +84,21 @@ export class CgroupFleetMemory implements FleetMemoryPort {
       ...(browserEvents === undefined ? {} : { browserEvents }),
       applied: await this.caps(this.directory, true),
     };
+  }
+
+  /** What the slice holds now and its hard edge; `undefined` before anything ran in it, `'unreadable'` when it is there and does not say. */
+  async use(): Promise<FleetUse | 'unreadable' | undefined> {
+    if (this.directory === undefined) return undefined;
+    const [current, max] = await Promise.all(
+      ['memory.current', 'memory.max'].map(async name => await this.files.text(join(this.directory as string, name))),
+    );
+    const currentBytes = current === undefined ? undefined : parseCapFile(current);
+    const maxBytes = max === undefined ? undefined : parseCapFile(max);
+    if (currentBytes !== undefined && currentBytes !== null && maxBytes !== undefined)
+      return { currentBytes, maxBytes };
+    // Only the folder above says for sure that there is no slice: a list that cannot be read is no such answer.
+    const beside = await this.files.list(dirname(this.directory));
+    return beside.length > 0 && !beside.includes(basename(this.directory)) ? undefined : 'unreadable';
   }
 
   async largest(scope: string): Promise<readonly TreeProcess[]> {

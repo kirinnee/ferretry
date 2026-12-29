@@ -336,7 +336,7 @@ const entry = (
  * not learn too late.
  */
 export const SET_UP_FERRETRY_INSTRUCTION = (fy: string): string =>
-  `Ferretry settings: when the owner asks to CHANGE how Ferretry looks, sounds or works (not when they only ask about it), run \`${fy} setting find <words>\`, then \`${fy} setting set <name> <value>\` as its own command: they get a button in the chat, and nothing changes until they press it. The rest are YAML files: read \`${fy} config guide\` first, run \`${fy} config check\` after every edit. Never write a secret value into a file (the owner runs \`${fy} secret set NAME\`; then \${secret:NAME}); an edit that loosens spend or what agents may do waits for the owner: tell them, never work around it.`;
+  `Ferretry settings: when the owner asks to CHANGE how Ferretry looks, sounds or works (not asks about it), run \`${fy} setting find <words>\`, then \`${fy} setting set <name> <value>\` as its own command: they get a button in the chat; nothing changes until they press. Else YAML files: read \`${fy} config guide\` first, \`${fy} config check\` after every edit. Never a secret value in a file (the owner runs \`${fy} secret set NAME\`; then \${secret:NAME}); an edit that loosens spend or what agents may do waits for the owner: tell them, never work around it. You need a plugin or setting: ask by plugin_ask, config_ask.`;
 
 /**
  * AGENDA MODE — a per-FERRET section (docs/agenda.md): this ferret keeps the owner's agendas, each ONE channel of
