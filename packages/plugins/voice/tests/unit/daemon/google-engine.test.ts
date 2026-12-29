@@ -369,10 +369,14 @@ describe('room in memory for hearing', () => {
     expect((await engine.view()).loaded).toBe(true);
   });
 
-  test('is given back when the engine was unloaded while it was asked, and when the load fails', async () => {
+  test.each([
+    ['Google', {}],
+    ['the native one', { native: true, nativeRuns: true }],
+  ])('is given back when the engine was unloaded while it was asked: %s', async (_which, machine) => {
     let over = 0;
     let asking: PromiseWithResolvers<void> | undefined;
     const { engine } = rig({
+      ...machine,
       room: async () => {
         await asking?.promise;
         return () => void (over += 1);

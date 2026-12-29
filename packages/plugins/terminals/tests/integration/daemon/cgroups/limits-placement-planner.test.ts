@@ -72,4 +72,14 @@ describe('placing a ferret child over the real launch planner on a host that can
     should(placed.ok).be.false();
     if (!placed.ok) should(placed.error).match(/cannot be applied: the user’s systemd manager does not answer/u);
   });
+
+  it('should let voice start as any child, and say why, or refuse it as it refuses a ferret', async () => {
+    const open = await (await placement({})).subject.voice();
+    const refused = await (await placement({ enabled: true })).subject.voice();
+
+    should(open.ok && open.value.kind).equal('open');
+    should(refused.ok).be.false();
+    if (!refused.ok) should(refused.error).match(/cannot be applied: the user’s systemd manager does not answer/u);
+    should(await (await placement({})).subject.voiceRoom()).deepEqual({ bytes: 0, cores: 1, hard: false });
+  });
 });
