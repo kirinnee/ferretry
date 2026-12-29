@@ -56,6 +56,8 @@ interface RestartOptions {
 export interface FreshDaemonOptions {
   /** Write the one synthetic Claude sign-in the host's own `~/.claude` would hold. */
   readonly signedInToClaude?: boolean;
+  /** Modules the daemon's process loads first (`bun --preload`): a test's seam at the process boundary. */
+  readonly preloads?: readonly string[];
   /** No Claude Code on the machine at all (no `claude` on PATH, none named to the daemon): a machine whose only AI tool is the built-in agent. */
   readonly withoutClaude?: boolean;
   /**
@@ -170,7 +172,10 @@ async function startOnPort(options: FreshDaemonOptions, port: number): Promise<F
   const url = `http://127.0.0.1:${port}`;
   let logs = '';
   // Offline, and gone when this test process is, even if it is killed before its teardown.
-  const launch = testDaemon(path.join(ROOT, 'packages/core/kernel/host/fyd.ts'), [LOOPBACK_ONLY]);
+  const launch = testDaemon(path.join(ROOT, 'packages/core/kernel/host/fyd.ts'), [
+    LOOPBACK_ONLY,
+    ...(options.preloads ?? []),
+  ]);
   const spawnDaemon = () =>
     Bun.spawn([daemonExecutable, ...launch.cmd.slice(1)], {
       cwd: ROOT,

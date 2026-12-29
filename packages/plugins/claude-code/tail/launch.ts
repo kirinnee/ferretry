@@ -50,6 +50,7 @@ async function build(input: LinkedLaunchInput): Promise<LinkedLaunch> {
     pin: { documents: [], directories: [], content: false },
     conversation: input.conversation,
     ...(input.model === undefined ? {} : { model: input.model }),
+    ...(input.effort === undefined ? {} : { effort: input.effort }),
   });
   return {
     command: ['env', `CLAUDE_SECURESTORAGE_CONFIG_DIR=${signInStore(input.hostEnvironment)}`, ...command],

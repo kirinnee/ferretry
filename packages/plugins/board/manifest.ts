@@ -40,6 +40,7 @@ import {
   TurnEnded,
 } from '@ferretry/plugin-conversation/contract';
 import { ANSWER_RIGHT } from '@ferretry/core-asks/contract/v2';
+import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { UsagePort } from '@ferretry/plugin-usage/contract';
 import { BoardDbFile } from './contract/board-db.ts';
 import { DesignPartsState, DesignsDbFile } from './contract/designs-db.ts';
@@ -169,7 +170,8 @@ export default definePlugin({
 
   needs: { asks: AsksPortV2, ferrets: FerretsPort },
   // Conversation (optional, D2 #12): nudges, alerts and the transcript tail. Off: held with a warning. Usage (optional): today's spend, read only for a scope that has a spend limit (`work.capacity`). Off: no spend is read.
-  uses: { projects: ProjectsPort, conversation: ConversationPort, usage: UsagePort },
+  // Runtimes (optional): the name of the runtime a start from a task's page takes. Off: the page lets a person choose.
+  uses: { projects: ProjectsPort, conversation: ConversationPort, usage: UsagePort, runtimes: RuntimesPort },
   provides: { board: BoardPort },
 
   actions: {
@@ -338,6 +340,15 @@ export default definePlugin({
         audit: { record: TASK_ACTED_AUDIT },
         guard: taskText,
         naturallyIdempotent: KEYED,
+      }),
+      // What a start would meet now: who has the task, or that nobody does. The page's button is drawn from it.
+      route('GET /v1/board/tasks/:taskId/start', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
       }),
       ...taskRoute('POST /v1/board/tasks/:taskId/start', {
         minimum: 'operator',
