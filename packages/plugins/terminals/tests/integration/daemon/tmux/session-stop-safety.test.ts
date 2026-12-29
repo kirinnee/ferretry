@@ -554,7 +554,7 @@ test('A STOP MUST STOP: the words of a driven browser count as whole words, and 
   // Started from the desktop with a debugging port: below no pane of ours and in no group of ours, so it is not even looked at.
   const w = world([
     row(10, 1),
-    { ...inGroup(50, 5, 'app-browser-50.scope'), argv: 'browser --remote-debugging-port=9222' },
+    { ...inGroup(50, 5, 'app-browser-50.scope'), argv: 'browser --remote-debugging-port=0' },
   ]);
   await patient(w, await nameDoomed(w.host, [10], owned, 'own'));
   expect(w.signals).toEqual(['SIGTERM:10']);
