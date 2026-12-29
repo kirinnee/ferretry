@@ -1092,18 +1092,21 @@ describe('the issue line', () => {
     expect(words.root.findByType(Composer).props.api).toBeDefined();
   });
 
-  test('lends a place beside that line for who has the item’s task now: only for a ferret that does not run, and an item about one task', () => {
+  test('lends a place beside that line for who has the item’s task now: only for a ferret that does not run, and an item about a task', () => {
     const base = { client: fakeClient({}), daemonId: 'alpha', entries: [] };
     const at = (status: 'stopped' | 'running') => ferretView('shared', { state: { status } });
-    const lent = (ask: { id: string; task?: string } | undefined, status: 'stopped' | 'running') => {
+    const lent = (ask: { id: string; tasks?: readonly string[] } | undefined, status: 'stopped' | 'running') => {
       const page = render(<SessionChatPage {...base} {...(ask === undefined ? {} : { ask })} session={at(status)} />);
       mounted.push(page);
       return page.root
         .findAllByType(PanelSlot)
         .flatMap(slot => (slot.props.slot === CONVERSATION_RESTING_SLOT ? [slot.props] : []));
     };
-    expect(lent({ id: 'A6', task: 'F3' }, 'stopped')).toMatchObject([{ props: { task: 'F3' }, subject: 'shared' }]);
-    expect(lent({ id: 'A6', task: 'F3' }, 'running')).toEqual([]);
+    for (const tasks of [['F3'], ['F3', 'F4']]) {
+      expect(lent({ id: 'A6', tasks }, 'stopped')).toMatchObject([{ props: { tasks }, subject: 'shared' }]);
+      expect(lent({ id: 'A6', tasks }, 'running')).toEqual([]);
+    }
+    expect(lent({ id: 'A6', tasks: [] }, 'stopped')).toEqual([]);
     expect(lent({ id: 'A6' }, 'stopped')).toEqual([]);
     expect(lent(undefined, 'stopped')).toEqual([]);
   });
@@ -1111,7 +1114,7 @@ describe('the issue line', () => {
   test('over the item of a plan the chat says only that its ferret does not run: what starts it is said in that place', () => {
     const page = render(
       <SessionChatPage
-        ask={{ id: 'A6', task: 'F3', yes: true, answersGoTo: 'plugin' }}
+        ask={{ id: 'A6', tasks: ['F3'], yes: true, answersGoTo: 'plugin' }}
         client={fakeClient({})}
         daemonId="alpha"
         entries={[]}
@@ -1124,7 +1127,7 @@ describe('the issue line', () => {
     );
     expect(textOf(line)).toBe('Nova is stopped.');
     const place = page.root.findAllByType(PanelSlot).find(slot => slot.props.slot === CONVERSATION_RESTING_SLOT);
-    expect(place?.props.props).toEqual({ task: 'F3', yes: true });
+    expect(place?.props.props).toEqual({ tasks: ['F3'], yes: true });
   });
 
   test('says over the box of an item what Send does with a ferret that is not running, and nowhere else', () => {

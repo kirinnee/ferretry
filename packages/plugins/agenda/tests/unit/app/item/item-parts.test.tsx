@@ -16,11 +16,13 @@ import {
   ItemParts,
   type ItemPartsProps,
 } from '../../../../app/features/agenda/item/item-parts.tsx';
+import { ItemOverview } from '../../../../app/features/agenda/item/item-overview.tsx';
 import { saidOnce } from '../../../../app/lib/ask-view.ts';
+import { itemTop } from '../../../../app/lib/item-cards.ts';
 import { isAgendaItemWorkSlotProps } from '../../../../contract/index.ts';
 import type { AgendaRound } from '../../../../app/lib/agenda-round.ts';
 import { DaemonResponseError } from '../../../../app/lib/agenda-call.ts';
-import type { Tick } from '../../../../app/lib/item-page.ts';
+import { itemPageOf, type Tick } from '../../../../app/lib/item-page.ts';
 import { click, mountShell, Shell, spin, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
@@ -131,8 +133,17 @@ const Both = (props: BothProps) => (
   </>
 );
 /** The round's parts to look up, as the page draws them for an item titled "The garden". */
+const topOf = (round: AgendaRound) =>
+  itemTop({ round, page: itemPageOf(round), title: 'The garden', notWanted: false, boxed: false });
 const Rest = ({ round }: { readonly round: AgendaRound }) => (
-  <AgendaRoundRest id="A9" round={round} words={saidOnce('The garden', roundWords(round, undefined))} />
+  <>
+    <ItemOverview cards={topOf(round).cards} id="A9" />
+    <AgendaRoundRest
+      id="A9"
+      round={round}
+      words={saidOnce('The garden', roundWords(round, undefined, topOf(round), false))}
+    />
+  </>
 );
 const draw = async (
   read: AgendaRound,
@@ -317,24 +328,25 @@ describe('parts left out', () => {
     (read.agenda as { context: string }).context = '## Notes\n\nA copy of the tabs.';
     mounted = await mountShell(<Rest round={read} />);
     const root = mounted.container;
-    expect(root.querySelector('[data-ask-part="about"]')).toBeNull();
-    expect(root.querySelector('[data-ask-part="where"]')).toBeNull();
-    expect(root.querySelector('[data-ask-part="background"]')).toBeNull();
+    expect(root.querySelector('[data-item-card], [data-now-part], [data-ask-part]')).toBeNull();
     expect(root.textContent).not.toContain('The garden needs a few chores.');
     expect(root.textContent).not.toContain('Two chores are left.');
   });
 
-  it('the round words of an agenda with NO page are drawn as cards too: background (Context), then where; the about part is not among them', async () => {
+  it('an agenda with NO page has its cards too, and its background in "Now"; in the box of a yes what it is about is no card', async () => {
     const read = roundOf({}, { type: 'got-it' });
     (read as { page?: unknown }).page = undefined;
     (read.agenda as { context: string }).context = 'Some background.';
     mounted = await mountShell(<Rest round={read} />);
     const root = mounted.container;
-    expect([...root.querySelectorAll('[data-ask-part]')].map(each => each.getAttribute('data-ask-part'))).toEqual([
-      'background',
-      'where',
+    expect([...root.querySelectorAll('[data-item-card]')].map(each => each.textContent)).toEqual([
+      'ContextThe garden needs a few chores.',
+      `Where we are${read.agenda.whereWeAre}`,
     ]);
-    expect(roundWords(read, undefined).about).toBe('The garden needs a few chores.');
+    expect(text(root, '[data-now-part="update"]')).toBe('BackgroundSome background.');
+    const boxed = itemTop({ round: read, page: undefined, title: 'The garden', notWanted: false, boxed: true });
+    expect(boxed.cards.map(card => card.label)).toEqual(['Where we are']);
+    expect(roundWords(read, undefined, boxed, true).about).toBe('The garden needs a few chores.');
   });
 });
 
@@ -346,16 +358,11 @@ describe('"Now" of an item from before', () => {
     return read;
   };
 
-  it('is one text with every word it had, in one order, under no name of a part; the plain copy is not among them', async () => {
+  it('is one text with every word that stands on no card, in one order; the plain copy is not among them', async () => {
     const old = { type: 'got-it', leftOut: [], tabs: [], around: 'The shed is next door.', basis: 'A note.' };
     mounted = await mountShell(<Rest round={withPage(old)} />);
-    const now = mounted.container.querySelector('[data-ask-part="now"]');
-    const text = now?.textContent ?? '';
-    const places = ['The shed is next door.', 'Two chores are left.', 'Based on: A note.'].map(each =>
-      text.indexOf(each),
-    );
-    expect(places.every((place, at) => place > (places[at - 1] ?? -1))).toBe(true);
-    expect(mounted.container.querySelectorAll('[data-seg], .fy-ask-part__label')).toHaveLength(0);
+    expect(text(mounted.container, '.fy-now-text')).toMatch(/^The shed is next door\.\s*Based on: A note\.$/u);
+    expect(text(mounted.container, '[data-item-card="Where we are"]')).toBe('Where we areTwo chores are left.');
     expect(mounted.container.textContent).not.toContain('The plain copy');
   });
 
@@ -363,12 +370,13 @@ describe('"Now" of an item from before', () => {
     const asked = withPage({ type: 'got-it', leftOut: [], tabs: [], around: 'Beside the shed.' });
     (asked as { request?: unknown }).request = { yes: ['go'] };
     mounted = await mountShell(<Rest round={asked} />);
-    expect(mounted.container.querySelector('[data-ask-part="now"]')?.textContent).toContain('Beside the shed.');
+    expect(mounted.container.querySelector('.fy-now-text')?.textContent).toContain('Beside the shed.');
   });
 
   it('keeps what is needed apart from what is told, so it stands once, over the answers', () => {
-    const words = roundWords(withPage({ type: 'got-it', leftOut: [], tabs: [], need: 'Look at the shed.' }), undefined);
-    expect([words.where, words.need]).toEqual(['Two chores are left.', 'Look at the shed.']);
+    const read = withPage({ type: 'got-it', leftOut: [], tabs: [], around: 'Beside it.', need: 'Look at the shed.' });
+    const words = roundWords(read, undefined, topOf(read), false);
+    expect([words.where, words.need]).toEqual(['Beside it.', 'Look at the shed.']);
   });
 });
 
@@ -391,13 +399,11 @@ describe('the card of a task\u2019s result', () => {
     expect(part?.textContent).not.toContain('nova says:');
   });
 
-  it('begins any other item without a page with its words at once: no card, no heading, and nothing folds', async () => {
+  it('says of any other item without a page that it is its background, whole', async () => {
     mounted = await mountShell(<Rest round={resultRound([])} />);
-    const part = mounted.container.querySelector('[data-ask-part="background"]');
-    expect(part?.closest('[data-seg]')).toBeNull();
-    expect(mounted.container.textContent).not.toContain('Context');
-    expect(mounted.container.querySelector('[aria-expanded]')).toBeNull();
-    expect(part?.textContent).toContain('cannot come back');
+    expect(mounted.container.querySelector('[data-ask-part="background"]')).toBeNull();
+    expect(text(mounted.container, '[data-now-part="update"]')).toContain('Background');
+    expect(text(mounted.container, '[data-now-part="update"]')).toContain('cannot come back');
   });
 });
 

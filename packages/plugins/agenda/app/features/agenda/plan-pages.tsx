@@ -6,14 +6,13 @@
 import type { PlanAsk } from '../../lib/plan-ask.ts';
 import { Button } from '../../shell.ts';
 
-/** Approve waits for a text that is on another tab: said where the person is, with the way to it. */
+/** Approve waits for a text that is on another tab: said where the person is, over the answers, in one line that is itself the way to it. */
 export function PlanFirst({ kind, onOpen }: { readonly kind: PlanAsk['kind']; readonly onOpen: () => void }) {
   return (
-    <div className="fy-ask-page__line fy-plan-newer" data-plan-first="" role="status">
-      <span>Open the {kind} first, then you can approve it.</span>
-      <Button data-plan-open="" onClick={onOpen} size="sm" type="button">
-        Open the {kind}
-      </Button>
+    <div className="fy-ask-first" data-plan-first="" role="status">
+      <button className="fy-ask-need__below fy-ask-note-line" data-plan-open="" onClick={onOpen} type="button">
+        Open the {kind} first, then you can approve it →
+      </button>
     </div>
   );
 }
