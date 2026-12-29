@@ -861,13 +861,13 @@ and the code is made on the person's own screen.
   and `made` means a code was made, never that a device is paired. One open ask per ferret, three on the machine, a lifetime of 15 minutes.
   After a no that ferret may ask for no pairing at all for a day.
 - **The request.** One Request, drawn the same in the window, the chat, its item and a list, raised by Access under a `pair-ask:` key. The item
-  carries none of the ferret's words; the card draws the name and the reason as plain text marked as the ferret's own, says what it asked in
+  carries none of the ferret's words; the request draws the name and the reason as plain text marked as the ferret's own, says what it asked in
   this program's words, and has two buttons: Allow and No. Only a device that may pair (`pairing.use`) reads the list at all; a device that may
-  not sees no card, and an answer given on the item page anywhere is refused with a sentence and changes nothing.
+  not sees no request, and an answer given on the item page anywhere is refused with a sentence and changes nothing.
 - **Allow opens, it does not make.** It opens THIS device's own Add a device screen over the app, with the rights on **limited** whatever
   the ferret asked (`full` is the person's own press), and the code is made by a second press there, behind the passkey every governed device
   needs for it (also within the minute). That screen is the one Settings uses: it holds the code in its own state, carries the same screen
-  marker for exactly as long as the code stands, and is hosted by the shell, so it stays when the card leaves.
+  marker for exactly as long as the code stands, and is hosted by the shell, so it stays when the request leaves.
 - **One yes, one code.** The mint names the ask (`ask` on `POST /v1/pair/code`, only with `grants`: a machine never fills in `full` for an
   ask). The ask is checked before the passkey is claimed and spent in one synchronous step right before the code is made, so two devices pressing
   at once make one code, and the Request ends on every device. A mint that fails after that ends the ask with no word of a code. A second code
@@ -875,7 +875,7 @@ and the code is made on the person's own screen.
 - **What the ferret may never ask for:** to revoke a device, to change the rights of a paired one, a worker machine, a code of its own
   choosing.
 - **Never read by an agent.** The pairing window and the screen marker are the ones the code already has (see "Never show it to an agent"):
-  while a code lives the daemon refuses a ferret's own browser the page's text, picture, script and history on any app page. The card shows no
+  while a code lives the daemon refuses a ferret's own browser the page's text, picture, script and history on any app page. The request shows no
   code, before or after.
 
 Declared GAPs: the day after a no is kept in memory and a restart forgets it (the Requests an earlier run left are ended at start); a no holds

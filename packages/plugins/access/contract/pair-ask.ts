@@ -45,7 +45,7 @@ export type PairAskRights = z.infer<typeof PairAskRightsSchema>;
 export const PairAskInputSchema = z.strictObject({
   name: oneLine(PAIR_ASK_NAME_MAX).describe('What to call the new device, as the person said it: "anna\'s phone".'),
   rights: PairAskRightsSchema.describe(
-    'limited: the device may use ferrets and look; full: everything this machine allows. The person picks again on the card.',
+    'limited: the device may use ferrets and look; full: everything this machine allows. The person picks again on the request.',
   ),
   why: oneLine(PAIR_ASK_WHY_MAX).describe('One sentence for the person: why this device is to be added.'),
 });
