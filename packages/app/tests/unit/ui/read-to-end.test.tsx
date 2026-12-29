@@ -142,6 +142,25 @@ describe('a text that is allowed only after its end was in sight', () => {
       await close();
     });
 
+    it('one look is not enough: it takes the whole time', async () => {
+      const { heard, stands, close } = await open();
+      await stands(100);
+      await waits(STAYS - 1);
+      expect(heard).not.toContain(true);
+      await waits(STAYS / 5 + 1);
+      expect(heard.at(-1)).toBe(true);
+      await close();
+    });
+
+    it('a page that is busy earns nothing: only the clock counts, never a scroll', async () => {
+      const { heard, stands, close } = await open();
+      for (let events = 0; events < 12; events += 1) await stands(100);
+      expect(heard).not.toContain(true);
+      await waits(STAYS + 1);
+      expect(heard.at(-1)).toBe(true);
+      await close();
+    });
+
     it('a break begins the time anew', async () => {
       const { heard, stands, close } = await open();
       await stands(100);
