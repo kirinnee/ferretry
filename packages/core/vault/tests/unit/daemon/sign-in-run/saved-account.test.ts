@@ -3,20 +3,7 @@ import should from 'should';
 import { padInputValue, SIGN_IN_HOLD_SECONDS } from '../../../../contract/index.ts';
 import type { InputRequestError } from '../../../../daemon/lib/inputs/errors.ts';
 import { OPEN_REFUSALS } from '../../../../daemon/lib/sign-in-run/runs.ts';
-import {
-  ASK,
-  build,
-  type Built,
-  FERRET,
-  flush,
-  HOST,
-  NAME,
-  ONE_TIME,
-  ORIGIN,
-  pageFacts,
-  SECRET,
-  step,
-} from './world.ts';
+import { ASK, build, type Built, FERRET, flush, HOST, NAME, ORIGIN, pageFacts, SECRET, step } from './world.ts';
 
 // ONE PRESS ON A SAVED ACCOUNT through the real input service. Made-up values: nothing here is a real account.
 const SECRET_2 = 'second-made-up-secret-7';
@@ -64,10 +51,10 @@ const refusal = async (promise: Promise<unknown>): Promise<InputRequestError | u
     error => error as InputRequestError,
   );
 
-const openSaved = async (t: Built, signInId: string | undefined = 'si_1') => {
+const openSaved = async (t: Built, signInId: string | null = 'si_1') => {
   const opened = await t.service.signIns.open(FERRET, {
     ...ASK,
-    ...(signInId === undefined ? {} : { signIn: signInId }),
+    ...(signInId === null ? {} : { signIn: signInId }),
   });
   return opened;
 };
@@ -146,7 +133,7 @@ describe('a saved account: what is offered and when the run opens', () => {
 
   it('should keep refusing a site a saved account signs in at when no account was chosen, as today', async () => {
     const t = build({ accounts: [account()], signIns: [signIn()], fills });
-    const opened = await openSaved(t, undefined);
+    const opened = await openSaved(t, null);
 
     should(opened.ok ? '' : opened.error).equal(OPEN_REFUSALS.savedHere);
   });

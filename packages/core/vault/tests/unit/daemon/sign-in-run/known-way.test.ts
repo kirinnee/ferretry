@@ -666,7 +666,7 @@ describe('a known way: a step of a person', () => {
     should(t.run.view().card.mode).equal('steps');
     press(t, { password: SECRET });
     await last;
-    should(t.typed).eql([NAME, ONE_TIME, SECRET]);
+    should(texts(t)).eql([NAME, ONE_TIME, SECRET]);
   });
 
   it('should let go of what is held when the ferret is given the tab back', async () => {
