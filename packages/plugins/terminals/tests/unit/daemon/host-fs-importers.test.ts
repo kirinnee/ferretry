@@ -38,6 +38,8 @@ describe('the Terminals host-fs seam', () => {
         'daemon/adapters/cgroups/proc-pane-processes.ts',
         'daemon/adapters/cgroups/proc-placements.ts',
         'daemon/adapters/cgroups/service-weights.ts',
+        // Reads the memory files of the fleet's and voice's own cgroups, and the machine's `/proc/meminfo`.
+        'daemon/adapters/cgroups/voice-room.ts',
         // Reads current/generations/identity/pid/start/exit metadata (at most 256 bytes) and pinned out.jsonl windows
         // (64 KiB) after StatePort checks its generation folder, and opens out.jsonl for writing only to punch a hole.
         'daemon/adapters/held-pipes/files.ts',
