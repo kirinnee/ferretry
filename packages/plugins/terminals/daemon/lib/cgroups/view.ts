@@ -77,7 +77,7 @@ function servicesText(services: ServiceWeights): string {
     services.voiceState === 'not-running'
       ? `not running; gets ${VOICE_CPU_WEIGHT} when it starts`
       : (services.voice ?? 'unknown');
-  return `daemon ${services.daemon ?? 'unknown'}, voice ${voice}`;
+  return `daemon ${services.daemon ?? 'unknown'}; among the ferrets voice ${voice}`;
 }
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;

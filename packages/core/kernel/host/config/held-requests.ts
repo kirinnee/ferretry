@@ -71,6 +71,8 @@ export interface HeldRequestInput {
   };
   /** The key this Request is raised under, so a restart finds it again (per raiser: `kernel`). */
   readonly raiseKey: string;
+  /** The ferret that waits on it: its chat then draws the Request where it was asked. */
+  readonly waiting?: string;
 }
 
 /** The part of Asks' v2 API the raiser uses; Asks' own view is assignable to it. */
@@ -81,6 +83,12 @@ export interface HeldRequestAsks {
     reason: 'resolved' | 'cleared',
     meta: { readonly requestId: string },
   ): Promise<{ readonly ended: boolean }>;
+  /** Closes one because it was decided at its own place: the yes or the no, as every page then says it. */
+  close?(
+    ref: string,
+    input: { readonly reason: 'approved' | 'refused' },
+    meta: { readonly requestId: string },
+  ): Promise<void>;
   /** Types one notice into a ferret's pane once (the same `sendId` twice is one message). Present on the kernel's view of Asks. */
   tell?(ferret: string, text: string, sendId: string): Promise<'queued' | 'known'>;
   find(query: {

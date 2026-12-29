@@ -85,7 +85,7 @@ export function updateRoutes(
      * Restarts the daemon (Settings › Plugins "Restart now"; docs/design/plugin-system.md). Admitted as an update is: an
      * agent cannot, a governed device confirms with a fresh passkey claimed before the act. It restarts ONLY when the
      * client's own restart can be started, because that is what hands the daemon back to whatever supervises it (or starts
-     * it again): when it cannot, the daemon is left running and the sentence says how to restart by hand.
+     * it again): when it cannot, the daemon is left running and the sentence says how to restart by hand; why it could not is in the log.
      */
     'POST /v1/daemon/restart': async (call: CallContext) => {
       const refused = claimOwnerOnly(call, 'restart this machine');
@@ -95,7 +95,7 @@ export function updateRoutes(
       if (launched?.kind !== 'started')
         return errorResponse(
           409,
-          `This daemon could not start its own restart (${launched?.reason ?? 'it was not given the means'}), and nothing else would bring it back, so it was left running. Restart it by hand with \`${client} daemon restart\`.`,
+          `Ferretry could not restart itself, so it goes on running. Run \`${client} daemon restart\` in a terminal on this machine.`,
           UPDATE_HOST_CODES.restartUnavailable,
         );
       return jsonResponse({ restarting: true }, 202);

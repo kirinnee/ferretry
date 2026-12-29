@@ -12,6 +12,7 @@ import { storedOverrides } from '../../../src/layout/device-layout.ts';
 import type { LayoutOverrides } from '../../../src/layout/layout.ts';
 import { APP_STORAGE } from '../../../src/storage/names.ts';
 import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
+import { Dialog } from '../../../src/ui/dialog.tsx';
 import { interact, type Mounted, must, pressKey } from '../../support/dom.ts';
 import { bootApp, entryOf, manifestOf, settle } from './frame-fixtures.tsx';
 
@@ -36,6 +37,21 @@ const ChatOfNobody = () => {
   nobody.answers = () => setNone(true);
   useNothingHere(none);
   return <div data-testid="nobody">{none ? 'no such ferret' : 'reading'}</div>;
+};
+
+/** The Stop of a chat's head: it opens the window that asks, over whatever stands there. */
+const StopButton = () => {
+  const [asks, setAsks] = useState(false);
+  return (
+    <>
+      <button data-over-item="" data-testid="stop" onClick={() => setAsks(true)} type="button">
+        Stop
+      </button>
+      <Dialog ariaLabel="Stop?" onClose={() => setAsks(false)} open={asks} title="Stop?">
+        <p data-testid="stop-window">It stops.</p>
+      </Dialog>
+    </>
+  );
 };
 
 /** A chat that keeps the box of its ferret's item at its own foot (Conversation's `item-box.ts`): two boxes, one of them on the screen. */
@@ -87,8 +103,12 @@ const half = provideToShell(
           ) : (
             <div className="fy-ferret-row" data-testid="row">
               <div data-chat-of="d1/f1" data-testid="chat">
-                <button data-side-toggle="" data-testid="side-toggle" type="button">
+                <button data-over-item="" data-side-toggle="" data-testid="side-toggle" type="button">
                   panel
+                </button>
+                <StopButton />
+                <button data-testid="head-menu" type="button">
+                  menu
                 </button>
                 <a data-testid="open-own-item" href="/d/d1/agenda/f1/A3">
                   own
@@ -372,7 +392,11 @@ describe('an overlay screen', () => {
   };
   const putRectBack = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
   const putMatchMediaBack = rememberOwn(window, 'matchMedia');
-  const putElementsFromPointBack = rememberOwn(document, 'elementsFromPoint');
+  /** The buttons of the chat's head, side by side. */
+  const HEAD_AT: Readonly<Record<string, number>> = { 'side-toggle': 300, stop: 400, 'head-menu': 500 };
+  const pressAt = async (scrim: HTMLElement, clientX: number): Promise<void> => {
+    await interact(() => void scrim.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX, clientY: 20 })));
+  };
   const fakeLayout = (chat: Box, row: Box = { left: 280, top: 0, width: 1000, height: 800 }, phone = false) => {
     faked.chat = chat;
     faked.row = row;
@@ -382,6 +406,8 @@ describe('an overlay screen', () => {
       if (this.classList.contains('fy-overlay') && faked.foot !== undefined)
         return asRect({ left: 0, top: 0, width: 1280, height: 800 });
       if (this.classList.contains('fy-ferret-row')) return asRect(faked.row);
+      const left = HEAD_AT[this.dataset['testid'] ?? ''];
+      if (left !== undefined) return asRect({ left, top: 10, width: 40, height: 28 });
       return asRect({ left: 0, top: 0, width: 0, height: 0 });
     };
     window.matchMedia = ((query: string) => ({
@@ -401,7 +427,6 @@ describe('an overlay screen', () => {
     boxes.here = 'item';
     putRectBack();
     putMatchMediaBack();
-    putElementsFromPointBack();
     sideExpand.set(false);
   };
   const reMeasure = async () => {
@@ -568,15 +593,31 @@ describe('an overlay screen', () => {
         pressed += 1;
       });
       const scrim = must(document.querySelector<HTMLElement>('.fy-overlay__scrim'), 'the scrim');
-      document.elementsFromPoint = () => [scrim, toggle];
-      await interact(() => scrim.click());
+      await pressAt(scrim, 310);
       await settle();
       expect(pressed, "the panel's button took the press").toBe(1);
       expect(overlay(), 'the item stays open').not.toBeNull();
-      document.elementsFromPoint = () => [scrim];
-      await interact(() => scrim.click());
+      await pressAt(scrim, 600);
       await settle();
       expect(overlay(), 'a press anywhere else on the scrim closes it').toBeNull();
+    });
+
+    test('Stop in the chat’s head takes the first press through the sheet: its window opens, Escape shuts that window first, and the item stays; a press on an unmarked button closes the item', async () => {
+      fakeLayout(COLUMN);
+      await boot('/d/d1/ferrets/f1/chat');
+      await interact(() => must(q('open-own-item'), 'the link').click());
+      await settle();
+      const scrim = must(document.querySelector<HTMLElement>('.fy-overlay__scrim'), 'the scrim');
+      await pressAt(scrim, 410);
+      await settle();
+      expect(q('stop-window'), 'the first press opened the window that asks').not.toBeNull();
+      expect(overlay(), 'the item stays open').not.toBeNull();
+      await interact(() => pressKey(document.body, 'Escape'));
+      await settle();
+      expect([q('stop-window'), overlay() === null], 'Escape shut the window alone').toEqual([null, false]);
+      await pressAt(scrim, 510);
+      await settle();
+      expect(overlay(), 'a button without the mark lies under the sheet').toBeNull();
     });
 
     test('an item opened while the side column is expanded takes "expanded" back', async () => {

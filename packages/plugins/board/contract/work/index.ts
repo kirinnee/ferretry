@@ -15,6 +15,7 @@ export * from './phases.ts';
 export * from './page-parts.ts';
 export * from './picture-file.ts';
 export * from './plan-letters.ts';
+export * from './plan-added.ts';
 export * from './repos.ts';
 export * from './round-spec.ts';
 export * from './round-spec-shape.ts';

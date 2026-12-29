@@ -251,6 +251,12 @@ const harnessConfigHeld: Loosens<HarnessConfig> = (before, after) => [
 export const CLAUDE_CODE_CONFIG = configDef(
   defineConfig({
     file: 'harness-claude-code.yaml',
+    names: {
+      permissionMode: 'How Claude Code asks before it acts',
+      binary: 'Where Claude Code is',
+      searchPaths: 'Folders to look for Claude Code in',
+      hostHistory: 'Ferrets may read your own Claude Code talks',
+    },
     schema: HarnessConfigSchema,
     axis: 'configure',
     loosens: harnessConfigHeld,

@@ -211,6 +211,7 @@ const mount = async (
   backend = new MemoryOutboxBackend(),
   store = new DaemonDraftStore(new Memory()),
   outboxRead = true,
+  keptNotSent?: (ferretId: string, sendId: string) => Promise<boolean>,
 ) => {
   const daemonOutbox = createDaemonOutbox({
     daemonId: daemon.daemonId,
@@ -231,7 +232,10 @@ const mount = async (
   const element: ReactElement = (
     <SendOutboxProvider daemonId={daemon.daemonId} outbox={daemonOutbox} sender={sender}>
       <Composer
-        api={{ send: async (...args: unknown[]) => (await send(...args)) as never }}
+        api={{
+          send: async (...args: unknown[]) => (await send(...args)) as never,
+          ...(keptNotSent === undefined ? {} : { keptNotSent }),
+        }}
         daemon={daemon}
         draftStore={store}
         ferretId="s1"
@@ -306,6 +310,34 @@ describe('the composer on a tap', () => {
     expect(box()).toBe('please');
     expect(outbox.shown()).toEqual([]);
     expect(JSON.stringify(tree.toJSON())).toContain('Session not found');
+  });
+
+  test('refused words that the chat keeps as a message that was not sent are not in the box too; a doubt gives them back', async () => {
+    for (const [answer, words] of [
+      [async () => true, ''],
+      [async () => false, 'please'],
+      [async () => await Promise.reject(new Error('unreadable')), 'please'],
+    ] as const) {
+      const asked: unknown[] = [];
+      const { type, box, press, tree } = await mount(
+        async (...args: unknown[]) => {
+          asked.push(args[2]);
+          throw new DaemonCallError(409, 'send_refused', 'the ferret is stopped');
+        },
+        undefined,
+        undefined,
+        true,
+        async (ferretId, sendId) => {
+          expect([ferretId, sendId]).toEqual(['s1', asked[0] as string]);
+          return await answer();
+        },
+      );
+      type('please');
+      await press();
+      await runAsync(async () => await tick());
+      expect(box()).toBe(words);
+      expect(JSON.stringify(tree.toJSON())).toContain('the ferret is stopped');
+    }
   });
 
   test('a ferret that ended with its login: the words come back with what to do, and go once after the sign-in', async () => {

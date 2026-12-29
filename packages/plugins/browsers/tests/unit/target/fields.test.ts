@@ -954,7 +954,12 @@ describe('typeInputFields', () => {
     const { world, facts } = await ready();
     should(await typeInputFields(world.subject, facts, values, true)).equal('typed');
     const methods = world.session('page-target').calls.map(call => call.method);
-    should(methods.slice(-3)).eql(['Input.insertText', 'Input.dispatchKeyEvent', 'Input.dispatchKeyEvent']);
+    should(methods.slice(-4)).eql([
+      'Input.insertText',
+      'Runtime.callFunctionOn',
+      'Input.dispatchKeyEvent',
+      'Input.dispatchKeyEvent',
+    ]);
     should(methods.filter(method => method === 'Input.dispatchKeyEvent').length).equal(2);
     const enter = world.session('page-target').calls.filter(call => call.method === 'Input.dispatchKeyEvent');
     should(enter[0]?.params).containEql({
@@ -1122,6 +1127,37 @@ describe('typeInputFields', () => {
     should(await typeInputFields(world.subject, facts, values, true)).equal('uncertain');
     should(session.count('Input.insertText')).equal(1);
     should(session.count('Input.dispatchKeyEvent')).equal(0);
+  });
+
+  it('answers uncertain, types no more and presses no Enter when the field did not get what was inserted', async () => {
+    const { world, facts } = await ready();
+    const session = world.session('page-target');
+    session.insertLandsOn = 12;
+    should(await typeInputFields(world.subject, facts, values, true)).equal('uncertain');
+    should(session.count('Input.insertText')).equal(1);
+    should(session.count('Input.dispatchKeyEvent')).equal(0);
+    should(session.pageWorld).eql([]);
+  });
+
+  it('leaves nothing listening on the field when the write is refused after the look began', async () => {
+    const { world, facts } = await ready();
+    const session = world.session('page-target');
+    session.focusLandsOn = 12;
+    should(await typeInputFields(world.subject, facts, values, true)).equal('target_changed');
+    should(insertions(world)).equal(0);
+    const declared = session.calls.map(call => String(call.params.functionDeclaration ?? ''));
+    should(declared.filter(each => each.includes('watch the write')).length).equal(1);
+    should(declared.filter(each => each.includes('did the write arrive')).length).equal(1);
+  });
+
+  it('answers typed when the page can no longer be asked whether the field got it', async () => {
+    for (const arrival of [new Error('Cannot find context with specified id'), 'never'] as const) {
+      const { world, facts } = await ready();
+      const session = world.session('page-target');
+      session.arrival = arrival;
+      should(await typeInputFields(world.subject, facts, values, true)).equal('typed');
+      should(session.typed.length).equal(2);
+    }
   });
 
   it('answers uncertain when the Enter key fails after everything was typed', async () => {

@@ -1,11 +1,15 @@
 import type { FerretId } from '@ferretry/kernel/contract';
 import { err, ok, type Result } from '@ferretry/std';
-import type { PlacementApi } from '../../../contract/index.ts';
+import type { PlacementApi, VoicePlace, VoiceRoom } from '../../../contract/index.ts';
 import { failureText } from '../../lib/cgroups/index.ts';
 
 /** What the placement asks of the ferret limits: the planner's own `command` (the argv a ferret's child must exec). */
 export interface LimitsLaunch {
   command(ferret: string, command: readonly string[]): Promise<readonly string[]>;
+  /** The voice host's place ({@link PlacementApi.voice}). */
+  voice(): Promise<VoicePlace>;
+  /** The room voice has now ({@link PlacementApi.voiceRoom}). */
+  voiceRoom(hostPid?: number): Promise<VoiceRoom>;
 }
 
 /** The one ending of a ferret (the window runner's own), for an agent that has no window. */
@@ -34,6 +38,18 @@ export class LimitsPlacement implements PlacementApi {
 
   async end(ferret: FerretId, endAgent: () => Promise<void>): Promise<void> {
     await this.ends.endWithAgent(ferret, endAgent);
+  }
+
+  async voice(): Promise<Result<VoicePlace, string>> {
+    try {
+      return ok(await this.limits.voice());
+    } catch (error) {
+      return err(failureText(error));
+    }
+  }
+
+  async voiceRoom(hostPid?: number): Promise<VoiceRoom> {
+    return await this.limits.voiceRoom(hostPid);
   }
 
   async place(ferret: FerretId, command: readonly string[]): Promise<Result<readonly string[], string>> {

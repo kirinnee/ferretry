@@ -18,6 +18,8 @@ import {
   type Place,
   placeWords,
   type SignInSummary,
+  type SignInWaysView,
+  signInWayWords,
   type TwoFactorKeySummary,
   visibleText,
 } from '../../contract/routes/index.ts';
@@ -183,4 +185,12 @@ export function renderImportPreview(preview: ImportPreview): string {
     return `  ${String(row.row + 1).padStart(3)}  ${row.name}${at === '' ? '' : `  (${at})`}  [${flags.join(', ')}]`;
   });
   return [`${IMPORT_FORMAT_WORDS[preview.format]}: ${String(preview.rows.length)} logins`, ...lines].join('\n');
+}
+
+/** The steps kept for each site, one block per address: nothing here is a name or a password. */
+export function renderSignInWays(view: SignInWaysView): string {
+  if (view.ways.length === 0) return 'Ferretry keeps the steps of no site yet.';
+  return view.ways
+    .map(way => [way.start, `  ${signInWayWords(way.steps)}`, `  last worked ${way.workedAt}`].join('\n'))
+    .join('\n');
 }

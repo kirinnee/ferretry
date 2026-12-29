@@ -35,7 +35,9 @@ import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS, cardWaits } from
 import { boardRoutes } from './routes/board.ts';
 import { topicRoutes } from './routes/topics.ts';
 import { triageNewRoutes } from './routes/triage-new.ts';
-import { workRoutes, workSubsystem } from './routes/work.ts';
+import { StartingTasks } from './lib/work/borders.ts';
+import { boardPlaces } from './places.ts';
+import { withPlaces, workRoutes, workSubsystem } from './routes/work.ts';
 import { designCommentRoutes } from './routes/design-comments.ts';
 import { designRoutes } from './routes/designs.ts';
 import { DESIGNS_DB_WORKER_URL } from './design-wiring.ts';
@@ -111,9 +113,12 @@ export default implementDaemon(manifest, {
     let kickPlanner = (): void => undefined;
     /** The zone the owner's day is read in: what was spent today, and what the owner said for today. */
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const starting = new StartingTasks();
+    const places = boardPlaces(() => ctx.uses.places.current());
     const world = assemble({
       kernel,
       asks: ctx.needs.asks,
+      places,
       ferrets: ctx.needs.ferrets,
       projects: () => ctx.uses.projects.current(),
       runtimes: () => ctx.uses.runtimes.current(),
@@ -371,7 +376,7 @@ export default implementDaemon(manifest, {
       message => kernel.log.warn(message),
     );
 
-    const works = workSubsystem(world.work, world.spec, world.answers);
+    const works = withPlaces(workSubsystem(world.work, world.spec, world.answers), places);
     const newTask = world.askFirst.newTask(works.triage);
 
     const writeProgress: ToolHandler = async (call, input) => {
@@ -412,7 +417,10 @@ export default implementDaemon(manifest, {
       },
       provides: { board: api },
       hooks: {
-        'start.decide': async input => await world.startDecide(input),
+        'start.decide': async input => {
+          starting.note(input);
+          return await world.startDecide(input);
+        },
         'agenda.context:board': boardAgendaContext({
           focusOf: async ferret => await world.focus.focusOf(ferret),
           task: async id => await world.store.get(id as TaskId),
@@ -432,7 +440,13 @@ export default implementDaemon(manifest, {
         // Beside a message that goes in, and before a commit, a push or a pull request: the wish gets its task first.
         'ferret.work-rule': () => [{ id: 'board', item: world.askFirst.rule }],
         // What a launch's compaction texts say of the ferret's task (core's frame, Board's words), only while Board is on.
-        'launch.parts': () => boardLaunchParts(kernel, stateOf('planning-skill')),
+        'launch.parts': () =>
+          boardLaunchParts(kernel, stateOf('planning-skill'), {
+            focusOf: async ferret => await world.focus.focusOf(ferret),
+            startingOn: ferret => starting.of(ferret),
+            get: async id => await world.store.get(id),
+            places,
+          }),
         // A turn ended (Conversation): the turn-end check.
         'turn.ended': async payload => {
           await world.turnEnded(payload.ferret);

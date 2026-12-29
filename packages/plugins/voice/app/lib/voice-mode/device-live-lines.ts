@@ -24,7 +24,7 @@
  */
 import { staleProgress, type LineOutcome } from '../../../contract/index.ts';
 import type { SpeakerPort, SpeakRequest } from '../voice-chat/ports.ts';
-import { chooseVoice, clampSpeechRate } from '../voice-chat/voice-choice.ts';
+import { chooseLocalVoice, chooseVoice, clampSpeechRate } from '../voice-chat/voice-choice.ts';
 import type { LiveLine, LiveSink } from './live-lines.ts';
 
 export interface DeviceLiveLinesDeps {
@@ -160,15 +160,16 @@ export function createDeviceLiveLines(deps: DeviceLiveLinesDeps): DeviceLiveLine
   }
 }
 
-/** The voice, rate and language a live line is said with: the person's picks, else the best voice that stays on the device. */
+/** The voice, rate and language a live line is said with: the person's picks, else the best voice that stays on the device (`localOnly`: always one of those). */
 export const deviceLineOptions = (
   speaker: Pick<SpeakerPort, 'voices'>,
   settings: { readonly voiceId: string | null; readonly rate: number },
   language: string,
+  localOnly = false,
 ): Omit<SpeakRequest, 'segments'> => {
   let voice = null;
   try {
-    voice = chooseVoice(speaker.voices(), language, settings.voiceId ?? undefined);
+    voice = (localOnly ? chooseLocalVoice : chooseVoice)(speaker.voices(), language, settings.voiceId ?? undefined);
   } catch {
     // No list yet: the speaker picks one itself, or refuses.
   }

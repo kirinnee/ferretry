@@ -148,7 +148,7 @@ const open = async (path = '/d/d1/page') => {
 };
 const toggle = (page: HTMLElement): HTMLButtonElement => {
   const button = page.querySelector<HTMLButtonElement>('[data-side-toggle]');
-  if (button === null) throw new Error('no side toggle');
+  if (button?.hasAttribute('data-over-item') !== true) throw new Error('no side toggle that works over an open item');
   return button;
 };
 const column = (page: HTMLElement): HTMLElement | null => page.querySelector('[data-slot="ferret.side"]');

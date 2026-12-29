@@ -884,4 +884,23 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     event: 'fleet.configured',
     detail: { action: 'agent-config' },
   },
+  {
+    method: 'POST',
+    path: '/v1/tools/kernel/plugin_ask',
+    event: 'fleet.configured',
+    detail: { action: 'ferret-ask' },
+  },
+  {
+    method: 'POST',
+    path: '/v1/tools/kernel/config_ask',
+    event: 'fleet.configured',
+    detail: { action: 'ferret-ask' },
+  },
+  // The person's answer to one: its yes to a plugin is the switch `POST /v1/plugins/switch` records.
+  {
+    method: 'POST',
+    path: '/v1/config/asks/answer',
+    event: 'fleet.configured',
+    detail: { action: 'ferret-ask-answer' },
+  },
 ];

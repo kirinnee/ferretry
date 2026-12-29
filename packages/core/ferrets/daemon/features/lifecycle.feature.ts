@@ -32,6 +32,10 @@ const AutoPreviewBodySchema = z.strictObject({
 
 const principalOf = (call: CallContext): string => `http:${call.actor}`;
 
+/** What a resume from a terminal or by a ferret answers when it went past a first message that was never sent. */
+const RUNS_WITHOUT_ITS_TASK =
+  'It runs, but its first message was never sent to it, because it was stopped first. Send that message again.';
+
 function register(f: FerretsContext): FeatureContribution | undefined {
   const {
     registry,
@@ -206,14 +210,30 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       'POST /v1/ferrets/:ferretId/resume': async call => {
         const id = await pathFerret(call);
         mayAct(call, id);
-        const { message } = parseResumeBody(await body(call));
+        const { message, firstMessage } = parseResumeBody(await body(call));
+        const actor = resumeActorOf(call);
         const resumed = await service.resume(id, message, {
           confirmRestore: confirmRestore(call, callerIsAgent(call)),
-          actor: resumeActorOf(call),
+          actor,
+          ...(firstMessage === true
+            ? { sendFirst: true as const }
+            : actor === 'device' || actor === 'admin-ui'
+              ? { leaveFirst: true as const }
+              : {}),
           origin: launchOriginOf(call),
         });
         if (!resumed.ok) return startFailure(resumed.error);
-        return jsonResponse({ id: resumed.value, ...noticeOf(resumed.value) });
+        // The app shows the words with their button; whoever has no page is told in the answer that the ferret runs without its task.
+        const unsent =
+          actor !== 'device' && actor !== 'admin-ui' && (await service.firstMessageKept(id)).messageNotSent;
+        const said = [noticeOf(resumed.value).notice, unsent === true ? RUNS_WITHOUT_ITS_TASK : undefined];
+        const notice = said.filter(each => each !== undefined).join(' ');
+        return jsonResponse({ id: resumed.value, ...(notice === '' ? {} : { notice }) });
+      },
+      'DELETE /v1/ferrets/:ferretId/first-message': async call => {
+        const id = await pathFerret(call);
+        mayAct(call, id);
+        return jsonResponse({ dropped: await service.dropFirstMessage(id) });
       },
       'POST /v1/ferrets/:ferretId/rename': async call => {
         const id = await pathFerret(call);

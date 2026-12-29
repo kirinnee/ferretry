@@ -65,6 +65,17 @@ const NOT_IN_EFFECT_WORDS = {
  */
 export const LESSONS_CONFIG = defineConfig({
   file: 'lessons.yaml',
+  names: {
+    enabled: 'Look for lessons',
+    agent: 'What looks for lessons',
+    intervalMinutes: 'Minutes between two looks for lessons',
+    batchSize: 'Ferrets read at a time',
+    maxMinersPerRun: 'Helpers one look may start',
+    maxFerretsPerRun: 'Ferrets one look may read',
+    minSpawnGapMinutes: 'Minutes between two helpers',
+    passiveDefault: 'New ferrets are asked to write lessons down',
+  },
+  inForce: lessonsConfigFromFile,
   schema: LessonsFileSchema,
   axis: 'configure',
   loosens: lessonsLoosens,

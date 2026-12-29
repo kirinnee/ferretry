@@ -3,6 +3,7 @@ import type { BrowserElementTarget } from '../../../contract/wire/target.ts';
 import type { BrowserInputEvent, BrowserPageSummary } from '../../../contract/wire/browser.ts';
 import { browserElementOf, type BrowserScreenshotOptions } from '../../pages/page-acts.ts';
 import { BrowserInputFactsSchema } from '../../target/lib/contracts.ts';
+import { withoutAnswer, withoutBoxes } from './box-text.ts';
 import { CaptureFields, type CaptureRect, type CaptureCover, type CaptureScan } from './fields.ts';
 import { CapturePixels } from './pixels.ts';
 import { CaptureValues } from './values.ts';
@@ -220,6 +221,18 @@ export class BrowserCapture {
     await this.bounded(async () => {
       for (const context of new Set(pages.map(page => page.context()))) await this.inspectContext(context);
     });
+  }
+
+  /** What a ferret gets of the page's text: looked through anew, as the page may have changed since the look before it was read. */
+  async read(page: Page, text: string): Promise<string> {
+    await this.inspect([page]);
+    return this.masks(page).text(withoutBoxes(text, value => this.of(page).standsInField(value)));
+  }
+
+  /** The same for what a script of the ferret's answers. */
+  async answered(page: Page, text: string): Promise<string> {
+    await this.inspect([page]);
+    return this.masks(page).text(withoutAnswer(text, value => this.of(page).standsInField(value)));
   }
 
   inspectSafely(page: Page): Promise<boolean> {

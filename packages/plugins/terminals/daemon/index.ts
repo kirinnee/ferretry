@@ -1171,6 +1171,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       // The composer's `%terminal` menu (reference.catalog): the ferret's terminals. Asked only while Conversation is on.
       'reference.catalog:%terminal': new TerminalsReferenceMenu(provided),
       'jobs.keeper': () => [{ id: 'terminals', item: jobKeeper }],
+      'memory.budget': () => [{ id: 'terminals', item: { bytes: async () => await processes.memoryBudgetBytes() } }],
       'terminal.roots': () => [
         {
           id: 'terminals',

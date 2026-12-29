@@ -1,5 +1,5 @@
 /**
- * THE INBOX WITHOUT AN AGENDA: one plain list of every ask waiting on the owner across this machine's ferrets, newest first, each with
+ * THE INBOX WITHOUT AN AGENDA: one plain list of every ask waiting on the owner across this machine's ferrets, oldest first, each with
  * the same answer controls as in the ferret's chat. Not an agenda: no tabs, no kinds, no tracking, and nothing on it speaks of agendas
  * (the Agenda's own page is the Inbox when it is on, under the same name and in the same place).
  *

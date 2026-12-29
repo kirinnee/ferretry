@@ -1639,6 +1639,49 @@ describe('m1 the pane is asked about a send by its own words', () => {
   });
 });
 
+describe('a message the runner held, whose agent ended before it took it', () => {
+  test('is not sent, and is never typed again by itself when the ferret is back; one with the same words is judged for itself', async () => {
+    const { host, ferrets, api, stored, advance } = await conversation(f => {
+      f.transcript = [otherEntry];
+      f.busy = true;
+    });
+    try {
+      for (const sendId of ['s-went', 's-let-go'])
+        await api().send(F1, { kind: 'owner' }, { message: 'go on', sendId });
+      expect(await stored('s-let-go')).toMatchObject({ fate: 'queued', queueProof: 'pane' });
+      const asked: string[] = [];
+      const real = ferrets.harness.bind(ferrets);
+      ferrets.harness = async id => {
+        const harness = await real(id);
+        return harness === undefined
+          ? undefined
+          : {
+              ...harness,
+              neverSent: async sendId => {
+                asked.push(sendId);
+                return sendId === 's-let-go';
+              },
+              heldAt: async () => ok('queue' as const),
+            };
+      };
+      // It was stopped and is back at an idle prompt, with nothing of the message in its record.
+      ferrets.busy = false;
+      await advance(200_000, 5_000);
+      expect(asked).toContain('s-went');
+      expect(await stored('s-went')).toMatchObject({ fate: 'queued', attempt: 1 });
+      expect(await stored('s-let-go')).toMatchObject({
+        fate: 'timed_out',
+        unaccountedReason: 'not_delivered',
+        attempt: 1,
+      });
+      expect(ferrets.typed).toEqual([]);
+      expect(ferrets.queued).toHaveLength(2);
+    } finally {
+      await host.stop();
+    }
+  });
+});
+
 describe('m2 a turn document is written once and says whose it is', () => {
   test('m2 two requests for one id at the same moment write one document, so none is left over for the owner’s words', async () => {
     const { host, ferrets, api } = await conversation();

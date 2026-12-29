@@ -26,6 +26,11 @@ codex:
     baseUrl: https://openrouter.ai/api/v1
     keyVariable: OPENROUTER_API_KEY
     model: ~openai/gpt-sol-latest
+opencode:
+  docs: https://opencode.ai/docs/providers/
+  env:
+    OPENROUTER_API_KEY:
+      secretName: OPENROUTER_API_KEY
 test:
   kind: request
   url: https://openrouter.ai/api/v1/key

@@ -100,6 +100,7 @@ const reader = {
   getState: () => IDLE,
   subscribe: () => () => undefined,
   onCut: () => () => undefined,
+  attach: () => undefined,
 } as unknown as ReadAloudController;
 
 const slot = (r: ReturnType<typeof stub>, store: ReturnType<typeof createVoiceModeStore>): ReactElement => (

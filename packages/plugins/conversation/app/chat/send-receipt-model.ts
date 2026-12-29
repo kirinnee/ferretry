@@ -20,6 +20,7 @@
 import { NOT_SURE_SENT, NOT_SURE_SENT_INLINE } from '../../contract/send-words.ts';
 import type { SendReceiptKind } from '@ferretry/app';
 import { isStuckSend, sendBadge } from './send-badge.ts';
+import { isNotSent } from '../queue/not-sent.ts';
 import { effectiveQueueState } from '../queue/send-queue.ts';
 import { isSessionEndedTimeout, type LedgerSendRecord } from './send-ledger.ts';
 
@@ -95,7 +96,9 @@ const queueReceipt = (record: LedgerSendRecord, detail: string): SendReceipt | u
       if (record.fate === 'cancelled' || record.fate === 'delivered') return undefined;
       return record.fate === 'unaccounted'
         ? { kind: 'unconfirmed', name: NOT_SURE_SENT, detail, chip: NOT_SURE_SENT_INLINE }
-        : { kind: 'failed', name: 'Failed', detail, chip: 'failed' };
+        : isNotSent(record)
+          ? { kind: 'failed', name: 'Not sent', detail, chip: 'not sent' }
+          : { kind: 'failed', name: 'Failed', detail, chip: 'failed' };
     default:
       return undefined;
   }

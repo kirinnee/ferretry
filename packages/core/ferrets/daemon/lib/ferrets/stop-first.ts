@@ -27,8 +27,6 @@ export class CalledOffByStop extends Error {
  *  - a typing that has begun is let finish: never half a message;
  *  - a typing that asks while a stop is waiting or running does not start. That holds for a message meant for the harness's
  *    own queue too; one already on its way there (some seconds at most) is let finish.
- *
- * A ferret's FIRST task does not come through here: a stop waits for it as it always did.
  */
 export class StopFirst {
   /** Stops asked for and not over yet, per ferret. */
@@ -38,6 +36,11 @@ export class StopFirst {
 
   stopping(ferret: FerretId): boolean {
     return this.#stops.has(ferret);
+  }
+
+  /** Whether a typing of this ferret has not begun yet. */
+  waits(ferret: FerretId): boolean {
+    return this.#waiting.has(ferret);
   }
 
   /** Runs `stop` (which queues by itself) with the ferret marked as being stopped, from this very call on. */
@@ -51,6 +54,16 @@ export class StopFirst {
       if (left === 0) this.#stops.delete(ferret);
       else this.#stops.set(ferret, left);
     }
+  }
+
+  /**
+   * As a stop is announced, for an act that ends the pane and then types by itself (a restart): what waits is called off and nothing
+   * new begins until the act has the ferret's queue. It calls the answer then, once.
+   */
+  ahead(ferret: FerretId): () => void {
+    const begun = Promise.withResolvers<void>();
+    void this.stop(ferret, () => begun.promise);
+    return begun.resolve;
   }
 
   /** `runner` for one ferret's pointer, typed through {@link deliver}. */

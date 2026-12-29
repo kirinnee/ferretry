@@ -1,15 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { REPLY_SPEAKER_ID, ReplyVoiceViewSchema, VoiceEngineError } from '../../../contract/index.ts';
-import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
+import { ChildStopped, INSTALL_MADE_ROOM, MadeRoom } from '../../../daemon/lib/native/stopped.ts';
 import { REPLY_FILES, REPLY_ROLES, type ReplyFile } from '../../../daemon/lib/reply/catalog.ts';
 import { AFTER_CALL_UNLOAD, IDLE_UNLOAD } from '../../../daemon/lib/engine/stay.ts';
 import { ReplyVoiceEngine } from '../../../daemon/lib/reply/engine.ts';
+import { type PaceDocument, ReplyPace } from '../../../daemon/lib/reply/pace.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import type { EnginePathsPort, ReplyThread } from '../../../daemon/lib/engine/ports.ts';
 import type { ReplyCall } from '../../../daemon/lib/reply/protocol.ts';
 import { warmRoutes } from '../../../daemon/lib/stream/warm.ts';
 import { putHeld, verifyHeld } from '../../support/daemon/engine-files.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 const BODY = new TextEncoder().encode('voice file');
 const CATALOG: readonly ReplyFile[] = REPLY_ROLES.map(role => ({
@@ -41,9 +43,6 @@ class Files implements EnginePathsPort {
     larger.set(bytes, 1);
     return larger.subarray(1, 1 + bytes.byteLength);
   }
-  async write(file: { role: string }, bytes: Uint8Array) {
-    this.held.set(file.role, bytes);
-  }
   async verify(wanted: readonly EngineFile[]) {
     return verifyHeld(this.held, wanted);
   }
@@ -65,6 +64,8 @@ class FakeThread implements ReplyThread {
     private readonly loadGate?: Promise<void>,
     private readonly failSpeak = false,
     private readonly failLoad = false,
+    /** Seconds of work for one second of speech at normal speed. */
+    private readonly factor: () => number = () => 3,
   ) {}
   async call(request: ReplyCall) {
     this.requests.push(request);
@@ -96,7 +97,9 @@ class FakeThread implements ReplyThread {
           ok: true as const,
           kind: 'speak' as const,
           samples: new Float32Array(16_000).fill(0.1),
-          speakMs: 3000,
+          speakMs: Math.round(
+            this.factor() * 1000 * (this.factor() === 3 ? 1 : (request.stretch ?? request.speed ?? 1)),
+          ),
         };
     }
   }
@@ -110,6 +113,18 @@ class FakeThread implements ReplyThread {
   }
 }
 
+const paceOver = (kept: { document?: PaceDocument | undefined; now: number }) =>
+  new ReplyPace(
+    {
+      read: async () => kept.document,
+      write: async document => {
+        kept.document = document;
+      },
+    },
+    () => kept.now,
+    { info: () => undefined },
+  );
+
 function build(
   options: {
     fetchStatus?: number;
@@ -118,6 +133,10 @@ function build(
     failSpeak?: boolean;
     failLoad?: boolean;
     speed?: () => number;
+    /** Seconds of work for one second of speech at normal speed. */
+    factor?: () => number;
+    /** What was remembered of this computer before, and its clock: the engine then measures and remembers how fast it speaks. */
+    pace?: { document?: PaceDocument | undefined; now: number };
   } = {},
 ) {
   const files = new Files();
@@ -137,6 +156,7 @@ function build(
     files,
     machine: () => 'Studio Mac',
     ...(options.speed === undefined ? {} : { speed: options.speed }),
+    ...(options.pace === undefined ? {} : { pace: paceOver(options.pace) }),
     clock: {
       after: (delay, fn) => {
         const timer = { delay, fn, cancelled: false };
@@ -147,7 +167,7 @@ function build(
       },
     },
     start: () => {
-      const thread = new FakeThread(hold.gate, options.failSpeak === true, options.failLoad === true);
+      const thread = new FakeThread(hold.gate, options.failSpeak === true, options.failLoad === true, options.factor);
       threads.push(thread);
       return thread;
     },
@@ -202,7 +222,8 @@ describe('the reply voice: install', () => {
     const ready = ReplyVoiceViewSchema.parse(await engine.view());
     expect(ready).toMatchObject({ state: 'ready', doneBytes: TOTAL, loaded: false });
     expect(ready.selfTest).toEqual({ loadMs: 1700, speakMs: 3000, audioMs: 1000, realTimeFactor: 3, memoryMb: 512 });
-    expect(threads[0]?.requests.map(request => request.kind)).toEqual(['load', 'speak']);
+    // Two short lines: the first one carries the warm-up, and the better one is what is shown.
+    expect(threads[0]?.requests.map(request => request.kind)).toEqual(['load', 'speak', 'speak']);
     expect(threads[0]?.terminated).toBe(true);
   });
 
@@ -225,6 +246,16 @@ describe('the reply voice: install', () => {
       code: 'write_failed',
       sentence: 'The reply voice could not be saved, because the voice process on this machine stopped. Try again.',
     });
+  });
+
+  test('memory ran short for the ferrets during the download: the failure says that, and that Install goes on from there', async () => {
+    const { engine, files } = build();
+    files.put = async () => {
+      throw new VoiceEngineError('write_failed', 'not saved', { cause: new MadeRoom() });
+    };
+    await engine.install();
+    await engine.settled();
+    expect((await engine.view()).failure).toMatchObject({ code: 'write_failed', sentence: INSTALL_MADE_ROOM });
   });
 
   test('too little free disk fails with no_disk and the installer’s own sentence, and downloads nothing', async () => {
@@ -287,8 +318,11 @@ describe('the reply voice: use', () => {
     await built.engine.settled();
     // The install's proof line is spoken at 1.0 whatever the setting: its "× the time it lasts" is the voice's.
     const proof = built.threads[0]?.requests.filter(request => request.kind === 'speak') ?? [];
-    expect(proof).toEqual([expect.objectContaining({ kind: 'speak' })]);
-    expect(proof[0]).not.toHaveProperty('speed');
+    expect(proof).toHaveLength(2);
+    for (const line of proof) {
+      expect(line).not.toHaveProperty('speed');
+      expect(line).not.toHaveProperty('stretch');
+    }
     await built.engine.speak('First.');
     speed = 0.8; // changed in Settings: the next sentence, no restart
     await built.engine.speak('Second.');
@@ -830,5 +864,116 @@ describe('the reply voice: a load that is overtaken', () => {
     expect(files.held.size).toBe(CATALOG.length);
     expect(await engine.view()).toMatchObject({ state: 'ready' });
     expect(threads[1]?.terminated).toBe(true);
+  });
+});
+
+describe('the reply voice: a computer too slow to speak', () => {
+  const HOUR = 3_600_000;
+  /** An installed voice on a computer of this speed, with a memory of its own. */
+  const computer = async (factor: number, speed = 1) => {
+    const kept: { document?: PaceDocument | undefined; now: number } = { now: 1_000_000_000 };
+    const at = { factor };
+    const built = build({ factor: () => at.factor, speed: () => speed, pace: kept });
+    await built.engine.install();
+    await built.engine.settled();
+    const loads = () => built.threads.flatMap(thread => thread.requests).filter(each => each.kind === 'load').length;
+    /** One call of 31 lines (30 of them count: the first one after a load does not). */
+    const call = async () => {
+      const release = built.engine.hold();
+      for (let line = 0; line < 31; line += 1) await built.engine.speak('Let me check.');
+      release();
+      await nextTurn();
+    };
+    return { ...built, kept, at, loads, call };
+  };
+
+  test('the line of the Install at 1.0 or more: the view says so, and a call loads nothing', async () => {
+    const r = await computer(1.2);
+    expect(ReplyVoiceViewSchema.parse(await r.engine.view()).tooSlow).toBe(true);
+    const before = r.loads();
+    for (const when of [undefined, { early: true as const }])
+      await expect(r.engine.warm(when)).rejects.toMatchObject({ code: 'too_slow' });
+    expect(r.loads()).toBe(before);
+    // The person wants it anyway: it loads and speaks.
+    await r.engine.warm({ anyway: true });
+    expect(r.loads()).toBe(before + 1);
+  });
+
+  test('a fast computer: nothing is said, nothing measured again, one load', async () => {
+    const r = await computer(0.3);
+    expect(await r.engine.view()).not.toHaveProperty('tooSlow');
+    await r.engine.warm();
+    expect(r.threads.at(-1)?.requests.map(each => each.kind)).toEqual(['load']);
+  });
+
+  test('one call at 1.1 makes it slow for the next one; the first piece after a load does not count', async () => {
+    const r = await computer(0.3);
+    const release = r.engine.hold();
+    r.at.factor = 60;
+    await r.engine.speak('The first piece carries the warm-up.');
+    r.at.factor = 0.3;
+    for (let line = 0; line < 30; line += 1) await r.engine.speak('Let me check.');
+    release();
+    await nextTurn();
+    expect(await r.engine.view()).not.toHaveProperty('tooSlow');
+    r.at.factor = 1.1;
+    await r.call();
+    expect((await r.engine.view()).tooSlow).toBe(true);
+    await expect(r.engine.warm()).rejects.toMatchObject({ code: 'too_slow' });
+  });
+
+  test('two streams open at once are one call, judged when the last one ends', async () => {
+    const r = await computer(0.3);
+    r.at.factor = 1.2;
+    const [one, two] = [r.engine.hold(), r.engine.hold()];
+    for (let line = 0; line < 31; line += 1) await r.engine.speak('Let me check.');
+    one();
+    await nextTurn();
+    expect(await r.engine.view()).not.toHaveProperty('tooSlow');
+    two();
+    await nextTurn();
+    expect((await r.engine.view()).tooSlow).toBe(true);
+  });
+
+  test('a line said with no call open (a test in Settings) judges nothing', async () => {
+    const r = await computer(0.3);
+    r.at.factor = 1.5;
+    for (let line = 0; line < 40; line += 1) await r.engine.speak('Let me check.');
+    r.engine.hold()();
+    await nextTurn();
+    expect(await r.engine.view()).not.toHaveProperty('tooSlow');
+  });
+
+  test('an old "slow" is measured again as a call opens, once for all who ask: through at 0.5, still slow at 0.8', async () => {
+    for (const [factor, speaks] of [
+      [0.5, true],
+      [0.8, false],
+    ] as const) {
+      const r = await computer(0.3);
+      r.at.factor = 1.2;
+      await r.call();
+      await r.engine.unload();
+      r.kept.now += HOUR;
+      r.at.factor = factor;
+      const [early, stream] = await Promise.allSettled([r.engine.warm({ early: true }), r.engine.warm()]);
+      expect([early?.status, stream?.status]).toEqual(speaks ? ['fulfilled', 'fulfilled'] : ['rejected', 'rejected']);
+      expect(r.threads.at(-1)?.requests.map(each => each.kind)).toEqual(['load', 'speak', 'speak']);
+      expect((await r.engine.view()).tooSlow).toBe(speaks ? undefined : true);
+    }
+  });
+
+  test('a computer at 0.75 and a person who listens at 1.25: the voice slows down first, stays ahead of the ear, and is never called too slow', async () => {
+    const r = await computer(0.75, 1.25);
+    const release = r.engine.hold();
+    const heard: number[] = [];
+    for (let line = 0; line < 60; line += 1) {
+      const made = await r.engine.speak('Let me check.');
+      heard.push(made.speakMs / (made.samples.length / 16)); // work per second HEARD: from 1 on there are gaps
+    }
+    release();
+    await nextTurn();
+    expect(Math.max(...heard.slice(2))).toBeLessThan(0.86);
+    expect(await r.engine.view()).not.toHaveProperty('tooSlow');
+    await r.engine.warm();
   });
 });

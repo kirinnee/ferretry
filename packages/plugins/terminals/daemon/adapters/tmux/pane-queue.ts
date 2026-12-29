@@ -103,10 +103,15 @@ export class TmuxPaneQueue {
    * had just gone idle would be reported as `queued`, and the caller would wait at a turn boundary
    * for a message the harness consumed seconds earlier.
    */
-  async queue(session: string, text: string, sendNow?: SendNowChord): Promise<PaneQueueOutcome> {
+  async queue(
+    session: string,
+    text: string,
+    sendNow?: SendNowChord,
+    beforeWrite?: () => Promise<void>,
+  ): Promise<PaneQueueOutcome> {
     // Checked before ANY key: a chord that is not one a harness may name is never pressed (a lone `C-s` stashes the draft).
     if (sendNow !== undefined && !isSendNowChord(sendNow)) throw new PaneQueueError('that is not a send-now chord');
-    const { evidence, chip } = await this.fill(session, text);
+    const { evidence, chip } = await this.fill(session, text, beforeWrite);
     // Somebody typed beside the payload after the fill: Enter would queue their words with it (B144).
     const before = await captureFrame(this.tmux, session);
     // &B153: a prompt or dialog that came up after the fill would take Enter as its answer.
@@ -159,7 +164,7 @@ export class TmuxPaneQueue {
     return where === 'composer' ? 'typed' : 'left';
   }
 
-  private async fill(session: string, text: string): Promise<ComposerLanding> {
-    return await fillComposerLanding(this.tmux, this.sleep, this.settings, session, text);
+  private async fill(session: string, text: string, beforeWrite?: () => Promise<void>): Promise<ComposerLanding> {
+    return await fillComposerLanding(this.tmux, this.sleep, this.settings, session, text, beforeWrite);
   }
 }

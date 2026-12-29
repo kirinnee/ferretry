@@ -298,6 +298,7 @@ export const DEEPSEEK_LOGIN_AS_PERSISTED = {
       model: 'deepseek-flash',
     },
   },
+  opencode: { env: { DEEPSEEK_API_KEY: '${secret:DEEPSEEK_API_KEY}' } },
 } as const;
 
 /**

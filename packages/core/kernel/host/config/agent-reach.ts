@@ -75,6 +75,12 @@ const FOLDERS: ReadonlyMap<string, string> = new Map([
   ['model-sets', 'components/modelSets/<name>'],
 ]);
 
+/** One path of every kind this names, for a check that no kind was left out elsewhere. */
+export const AGENT_NAMEABLE: readonly string[] = [
+  ...FILES.keys(),
+  ...[...FOLDERS.keys()].map(folder => `${folder}/name${EXTENSION}`),
+];
+
 /** A file name's stem: no separator, no leading dot, no traversal, no control character, at most 64 long. */
 const usableStem = (stem: string): boolean =>
   stem.length > 0 &&

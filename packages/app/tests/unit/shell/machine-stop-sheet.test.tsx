@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { implementApp } from '@ferretry/kernel/manifest';
 import type { TransportAnswer, TransportRequest } from '../../../src/client/transport.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
@@ -48,7 +48,7 @@ afterEach(async () => {
 async function open(path: string) {
   window.history.replaceState({}, '', path);
   const version = Promise.withResolvers<void>();
-  const machine = { away: false };
+  const machine = { away: false, door: DOOR as object };
   const transport = new FakeTransport(async (request: TransportRequest): Promise<TransportAnswer> => {
     if (machine.away) return json({ error: 'starting', code: 'starting' }, 503);
     if (request.path === '/v1/plugins') return json(inventoryOf(surfaces, { gate: { contract: 'older' } }));
@@ -56,7 +56,8 @@ async function open(path: string) {
       await version.promise;
       return json({ protocol: 1, version: '5.0.0', build: 1 });
     }
-    if (request.path === '/v1/update-door') return json(request.method === 'POST' ? { ...DOOR, running: true } : DOOR);
+    if (request.path === '/v1/update-door')
+      return json(request.method === 'POST' ? { ...machine.door, running: true } : machine.door);
     return json({ error: 'none', code: 'not_found' }, 404);
   });
   const storage = memoryStore();
@@ -125,6 +126,33 @@ describe('the closed page of a computer that is behind', () => {
       expect(stopIn(where)).toBe(pressed);
       expect(pressed.querySelector('[data-update-now]')?.getAttribute('data-update-now')).toBe('updating');
       expect(transport.paths().filter(path => path === 'POST /v1/update-door')).toHaveLength(1);
+    });
+
+    test(`${name}: another device updated the computer, and this page loads itself anew once it is in front, with no press`, async () => {
+      let loads = 0;
+      Object.defineProperty(window.location, 'reload', {
+        configurable: true,
+        value: () => {
+          loads += 1;
+        },
+      });
+      try {
+        const { machine, transport, sayVersion } = await open(path);
+        await sayVersion();
+        expect(buttonOf(stopIn(where))?.disabled).toBe(false);
+        machine.door = { ...DOOR, behind: false, last: { ok: true, ended: 'now' } };
+        // In front again a minute later: a page that has just asked does not ask twice.
+        setSystemTime(new Date(Date.now() + 60_000));
+        expect(loads).toBe(0);
+        await interact(() => void document.dispatchEvent(new Event('visibilitychange')));
+        await settle();
+        // In a sheet the page under it stands closed too, and asks for the same fresh load.
+        expect(loads).toBeGreaterThan(0);
+        expect(transport.paths().filter(path => path === 'POST /v1/update-door')).toEqual([]);
+      } finally {
+        setSystemTime();
+        Reflect.deleteProperty(window.location, 'reload');
+      }
     });
   }
 });

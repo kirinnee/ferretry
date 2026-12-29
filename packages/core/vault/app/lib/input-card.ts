@@ -607,9 +607,10 @@ const CODES = {
   targetUnsettled: 'target_unsettled',
   alreadyDelivered: 'already_delivered',
   takenOver: 'taken_over',
+  arrivalUnknown: 'arrival_unknown',
 } as const;
 
-type InputFailureKind = 'changed' | 'already' | 'gone' | 'ended' | 'refused' | 'unknown';
+type InputFailureKind = 'changed' | 'already' | 'gone' | 'ended' | 'unsure' | 'refused' | 'unknown';
 
 export interface InputFailure {
   readonly kind: InputFailureKind;
@@ -640,6 +641,14 @@ const reboundWords = (kind: InputRequest['target']['kind'] | undefined): string 
       : 'The page changed. Check the input and send again.';
 
 const REFUSED_WORDS = 'The daemon refused this.';
+
+/** The write began and nobody knows whether it arrived: it may stand in another box, readable, and only the person can take it out again. */
+export const unsureWords = (kind: InputRequest['target']['kind'] | undefined, agentName?: string): string =>
+  `We are not sure that what you sent${agentName === undefined ? '' : ` for ${agentName}`} arrived. ${
+    kind === 'page'
+      ? 'Look at the page: it may be in another box. If you can read it there, take it out.'
+      : `Look at the ${kind === undefined ? 'target' : SURFACE_WORDS[kind]}.`
+  }`;
 
 /** A typed value shorter than this is not compared with a message: a one-letter value would blank every sentence. */
 const MIN_GUARDED_VALUE_LENGTH = 8;
@@ -690,6 +699,7 @@ export const inputFailure = (
       definitive: true,
       text: message ?? 'A person has taken over that page, so nothing was pasted into it.',
     };
+  if (failure.code === CODES.arrivalUnknown) return { kind: 'unsure', definitive: true, text: unsureWords(kind) };
   if (failure.status === 409 && failure.code === CODES.alreadyDelivered)
     return { kind: 'already', definitive: true, text: 'This was already sent.' };
   if (failure.status === 410)

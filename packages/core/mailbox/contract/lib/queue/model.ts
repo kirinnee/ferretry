@@ -22,8 +22,8 @@ export { type QueueEvent, QueueEventSchema };
 const NEXT: Readonly<Record<QueuedMessageState, ReadonlySet<QueuedMessageState>>> = {
   queued: new Set(['typing', 'cancelled', 'failed']),
   typing: new Set(['queued', 'delivered', 'unconfirmed', 'failed']),
-  delivered: new Set(['read']),
-  unconfirmed: new Set(['delivered', 'read']),
+  delivered: new Set(['read', 'failed']),
+  unconfirmed: new Set(['delivered', 'read', 'failed']),
   read: new Set(),
   cancelled: new Set(),
   failed: new Set(),

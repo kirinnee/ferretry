@@ -96,6 +96,10 @@ export class SendPathQueueTransport implements QueueTransport {
     return fate === 'withdrawn' ? undefined : fate;
   }
 
+  async neverTyped(id: SessionId, messageId: string): Promise<boolean> {
+    return (await this.ledger.list(id)).find(record => record.sendId === messageId)?.untyped === true;
+  }
+
   async clearOwnDraft(id: SessionId): Promise<OwnDraft> {
     return await this.typing.finishOwnDraft(id);
   }
@@ -195,6 +199,7 @@ export function requestOf(delivery: QueueDelivery): Omit<SendMessageRequest, 'id
             senderReference: member.sender === 'human' ? '' : (member.from as string),
             text: member.text,
             replyExpected: member.replyExpected === true,
+            ...(member.interrupt === true ? { interrupt: true as const } : {}),
             ...(member.label === undefined ? {} : { label: member.label }),
           },
         ],
