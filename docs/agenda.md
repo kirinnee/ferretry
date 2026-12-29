@@ -97,21 +97,21 @@ Full, which is the standard), as a page and over a page, and so are Answer quick
 
 1. **Its short topic, a clock, "…" and an X.** Two lines at most, three on a phone; a tap on a longer title shows the whole of it. The X goes back to where the ask was opened: the
    ferret's chat, else the Agenda. The **clock** (44 px) is **Later** at the default time (tomorrow 9 AM), an answer like any other: the page goes on to the next item, under the line "Later: <title>. Back at 9:00 AM tomorrow. Undo" (with this browser keeping nothing the page stays and says "Back at 9:00 AM tomorrow · Change · Undo"). **"…"** (44 px) holds Skip, Later at… (1 hour, 4 hours, tomorrow 9 AM, my own time), Ask about this, What changed (below), Copy link and Not needed (the owner, 2026-12-23, replacing the row of Skip, Later and Not needed under the options). Only a notice has no clock. An agenda round is put off by its own `later` reply, under the etag on screen, so a round rewritten since is refused and never parked unseen. **One answer per item at a time**: an item opened again while its answer is on its way says so and takes no second one. Under the title only a state that matters (snoozed until, answered): never who asks, since when or its number (the owner, 2026-12-23).
-2. **The lines over the tabs** (the owner, 2026-12-28: "overview should be outside of the tabs … at most 3 items, they have to pick … so content immediately comes afterwards"):
-   one to three short lines the ferret picked, each a label and up to 90 characters ("You wanted", "Now"). Words only. Then **a row of tabs**: **Now**, **To do** (the steps of a to-do), the
-   documents of the task, the ferret's own tabs, the topic's pages. Now stands open first; only the item that asks for the yes to a spec or a design opens on that document. **Now is one
-   text**: what this is and how it stands, and its last paragraph is what is needed, over the answers. What happens after the answer stands small under them; an answer that deletes, costs
-   money or goes public says it over its button instead. On another tab than Now one short line over the message box says what is asked. **What is shown from elsewhere says so**: the tab
+2. **Up to three coloured boxes over the tabs** (the owner, 2026-12-28: "everything else needs to go to content tabs"): each has a name of up to 24
+   characters and one plain paragraph of up to 240, and is **never cut**, never stands in another and has nothing to answer in it. **The ferret picks them** (context, where we are, what I need from you, premise, risk,
+   decided before, still open …); the colour goes by the name. One that picks none gets the good ones that are filled: Context, Where we are, What I need from you. **A person's own words never stand
+   on a box**: they are its `more`, which a press on **More** shows. A box that only says the title or another box again is left out. Then **a row of tabs**: **Now**, always first and always open first, **To do** (the
+   steps of a to-do), the documents of the task, the ferret's own tabs, the topic's pages. **Now** (`item/now-part.tsx`) says, each under its bold name: **Latest update** (`now` without what a box says already), what is
+   needed when no box holds it, **What each answer does** (its detail, my pick and why), and **After your answer**, left out when nothing follows. On another tab one short line over the message box says what is asked when no
+   box does. **What is shown from elsewhere says so**: the tab
    of a topic's page or of a task's document has that thing's mark, and "Open topic" or "Open task" on its first line opens the original beside the chat (a page of its own on a phone), and
    Back brings the item again.
-   **An item stored before** opens the same way, and none of its words is lost (`itemWords` in `contract/v2/item-words.ts`, the one function every reader asks): what the owner wanted is
-   the line over the tabs, cut at 90 characters and then whole in Now; Now holds the context, where it stood, what it was based on and what was needed, in that order. A Now of more than
-   14 lines shows ten and **Show all** (`item/now-text.tsx`), so the question is in reach; never where a press under it allows something. Nothing stored
-   changes until its ferret writes it again. An item a part of the program raised keeps its own words: what it is about, where it stands, what is needed.
+   **An item stored before** opens the same way, and none of its words is lost (`itemWords` in `contract/v2/item-words.ts`, the one function every reader asks): what it is about is the box Context ("My idea" where nobody asked
+   for it) and the first paragraph of where it stood the box Where we are; a part that is too long for a box, or no plain paragraph, stands whole in Now, with the context, what it was based on and what was needed, in that
+   order, under **Background**. A Now of more than 14 lines shows ten and **Show all** (`item/now-text.tsx`); never where a press rests on it. Nothing stored changes until its ferret writes it again. An item a part of the
+   program raised has the same boxes, made of its own words; what a yes rests on stays whole in the box of what is asked.
 3. **What I need from you**: the ask, a step larger and stronger than the rest and always whole, directly on the page with no ground or box behind it, then **its options below it**, each with what it means, **all the same size, in the order of the text**; two or three short ones stand in one row, the rest
-   one under the other. An answer is as tall as every other button (44 px under a finger) with its words in the middle. What follows the answer stands small under the answers, and is left out when nothing follows ("Nothing more"; `lib/after-line.ts`). **One to three plain answers stand right on the message box** (`dock-answers.tsx`), so nobody scrolls to answer, and the item then says in words
-   what each one means. Never there: what allows something (a permission, a Request's yes, a yes with a word to type), more than three, an answer that needs words or a form, a label that does not fit its
-   button in one line, and an item without its message box; those are answered in the item. While one or more of several answers there end below the edge of the page, a row over the message box counts them ("3 answers below"): words, never a press, so nobody jumps over what stands before the answers (`answers-below.tsx`).
+   one under the other. An answer is as tall as every other button (44 px under a finger) with its words in the middle. **One to three plain answers stand at the very bottom, right on the message box** (`dock-answers.tsx`; an agenda item's at the foot of the page where there is no message box), with their names alone, whatever tab is open; Now says what each one does. Never there: what allows something (a permission, a Request's yes, a yes with a word to type), more than three, an answer that needs words (but Change it, whose field opens right over the buttons) or a form; those are answered in the item. While one or more of several answers there end below the edge of the page, a row over the message box counts them ("3 answers below"): words, never a press, so nobody jumps over what stands before the answers (`answers-below.tsx`).
    **In the ferret's chat they stand on the message box too, without opening the item** (`chat-answers.tsx`): while EXACTLY ONE item of that ferret needs the owner, under its question in one line, which opens it.
    Only what the ferret asks for itself; never what gives a right (Asks' own list, `isRightQuestion`), and not when what is written about an answer (its detail, the question, what happens after it) says that it costs money, deletes or goes public. "Details" at the end of the question's line says that the item explains an answer. Where the box and the answers do not both fit (keyboard up, a file in the box), the answers fold away until they do and the line ends in "Answer": Send is never pushed off the screen (`hooks/use-foot-room.ts`). A press goes the page's own way (`hooks/use-give-answer.ts`), under the version it was drawn from; the words and files in
    the chat's box do not go along and stay there. A refusal puts the buttons back and says why. **Below the answers stands only what is looked up.** That words are an answer too is said by the message box
@@ -292,7 +292,7 @@ they would want to hear about in the same place, against the same background, an
   open when the owner answers ONE ask of a multi-ask item (an open task ask keeps the item in Needs you), so the ferret
   does not re-ask by hand.
 - **Always current.** Every update rewrites the WHOLE item: the ferret reads it as one document (`fy agenda show <id> --yaml > f`),
-  edits every part (the lines over the tabs, `now`, its options and each tab) and writes it back (`fy agenda put <id> --file f`),
+  edits every part (the boxes over the tabs, `now`, its options and each tab) and writes it back (`fy agenda put <id> --file f`),
   so none is left stale (_"make sure the chat ALWAYS update their asks, their body? they should
   ALWAYS check such that the asks, follow up, and all the different documents are updated."_); the chat only points at it
   ([Put](#put-the-item-as-one-document)).
@@ -1137,9 +1137,9 @@ A ferret writes an agenda item as one file and the daemon keeps it twice: the **
 document) that remembers what the plain version cannot: the type, the parts left out, the step ids, the tabs that are references, and his
 ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one pure function that projects an item to the plain version.
 
-- **The file.** `type:` (`todo`, `choice`, `form`, `long-form`, `got-it`), `topic: T12` or `newTopic: "<title>"`, `title`, `overview` (one
-  to three lines `{label, text}`: a label up to 16 characters, a text up to 90), `now` (the first tab, up to 2,400 characters; its last paragraph says what they do, and an item
-  that asks has at least two), `tabs` (or the word `not-needed`), the parts its type owns (`options`, `steps` of 1 to 12, `fields`, `sections`) and `after`. Every part is
+- **The file.** `type:` (`todo`, `choice`, `form`, `long-form`, `got-it`), `topic: T12` or `newTopic: "<title>"`, `title`, `overview` (up
+  to three boxes `{label, text, more}`: a label up to 24 characters, a text up to 240 in whole sentences of the ferret's own, and `more` for a person's own words, up to 1,000, seen after a press; left out, the page makes the boxes from `now`), `now` (the first tab, up to 2,400 characters; its last paragraph says what they do, and an item
+  that asks has at least two), `tabs` (or the word `not-needed`), the parts its type owns (`options`, `steps` of 1 to 12, `fields`, `sections`) and `after`. Every other part is
   said every time. The parts of before (`about`, `context`, `where`, `need`, `basis`, `around`, `idea`) are refused with one sentence that says where their words go now. The
   plain version stays what an older build reads: `premise` is the text of the first line, `whereWeAre` is `now`; `page.overview` holds the lines.
 - **Tabs** are one of four: your own `{id, title, body}`, a page of the topic `{id, from-topic}`, a Request that waits for him
@@ -1176,7 +1176,7 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   waits for your yes in ^A10" with the way to it, or, after "Not now", that it waits on the page of the task.
 - **The yes to a spec is given in its item.** The Board raises one item for one version of a spec (raise key `board.spec:F12:v4`; a design:
   `board.design:F12:v2`). The whole text stands in the tab that is **open**, drawn by the Board in that slot with `approve: 'host'` (no button of its
-  own), and **Approve**, **Change it** and **Not now** of the item are the answer of the task: one press, no second item. They stand at the foot of the text, in sight while it is read (`onActions`: the Board's view offers the place, the item puts its own buttons in it). Where the Board's view
+  own), and **Approve**, **Change it** and **Not now** of the item are the answer of the task: one press, no second item. They stand at the bottom of the page like every answer; the slot's `answers` tells the Board's view that they are the yes to this document, so it says there whom the yes starts. The item opens on Now, Approve waits until the document was opened and stood there whole, and one line over the buttons opens it, with the text right under the head. Where the Board's view
   shows another version, or none, the item's own copy (its tabs `plan`, `plan-2`, …) stands instead: always the version asked about. A design's item holds no copy: it
   stays with the Board's view, which reads again. Approve can be pressed only once that text stands on the page whole (`whole` of `onSpec`; [board.md](board.md)) and no newer version is known; the machine takes the yes for the version in the key alone, so one
   that comes too late is refused. On another tab the item then says
@@ -1290,17 +1290,17 @@ so a header there can be longer. The text no longer teaches either, and an old i
 ### The first tab is about 80 words
 
 `now` is the first tab (`daemon/lib/topics/first-tab-words.ts`). The
-lines over the tabs, the title, the choices, a form, the steps and the other tabs are not counted. A ferret is told 80; over 90, `POST|PUT /v1/agendas` through the item door answers
+boxes over the tabs, the title, the choices, a form, the steps and the other tabs are not counted. A ferret is told 80; over 90, `POST|PUT /v1/agendas` through the item door answers
 400 `invalid` with one sentence (`now has 122 words and holds about 80: …`), before anything is stored. Counted is what is read: not the owner's own words quoted with `>`, not the address of a link, and two
 letters of Chinese or Japanese are one word.
 
 As with the headers: never for the owner, never for a daemon part that raises through the service, not on the older doors, and an item stored before
 the limit still opens whole and is answered. Only writing it back long is refused.
 
-**What an item of before said** is read by one function (`itemWords`): its `premise` is the line over the tabs ("You wanted", or "My idea" where `page.idea` stands), and Now holds
-`page.around`, `whereWeAre`, `page.basis` ("Based on: …") and `page.need`, in that order. What was left out (`page.leftOut`) is not said. An item of today writes only
-`page.overview` beside its plain version. `--still-true` knows the parts by the names a file has (`overview`, `now`, `steps`, `recommended`). A line that says whose wish it is or
-what the thing is ("You wanted", "My idea", "What it is") stays true through every rewrite and is never asked about.
+**What an item of before said** is read by one function (`itemWords`): its `premise` is the box Context ("My idea" where `page.idea` stands), the first paragraph of `whereWeAre` the box Where we are, and Now holds
+`page.around`, what no box holds, `page.basis` ("Based on: …") and `page.need`, in that order. What was left out (`page.leftOut`) is not said. An item of today writes only
+`page.overview` beside its plain version (an empty list: the ferret picked no box). `--still-true` knows the parts by the names a file has (`overview`, `now`, `steps`, `recommended`). A box that says whose wish it is, what the thing is or
+what was decided ("You wanted", "My idea", "Context", "Premise", "Decided before") stays true through every rewrite and is never asked about.
 
 **An item that asks says what it is about** (the owner, 2026-12-26: "context should really give the person with NO CLUE what's happening what's happening
 here"). In `now` of a choice, a form, a long form or a to-do something stands above the last paragraph; without it the file is refused in one sentence. A Got it may be one paragraph.
@@ -1316,10 +1316,10 @@ What a good one is, is taught: in the start text in short, and with pages and ta
 **A topic is a living report** (point 119). A ferret's `fy topic put` that only adds words or pages after what stood (every old page unchanged, nothing out)
 still goes through, and its answer carries one hint, once per ferret and topic: read all pages, write the whole anew (`append-only.ts`).
 
-What the lines over the tabs say is taught by the start text, not fixed by the program: **the owner's wish** in their words under "You wanted", and a ferret's
+What the boxes over the tabs say is taught by the start text, not fixed by the program: the ferret's own short words, **the owner's** only in a box's `more`, and a ferret's
 own idea under "My idea". Only what the owner wrote counts as a
-wish of theirs, never a ferret, the Warden or a job. The daemon does not check which of the two a ferret chose; the owner reads the first
-line of every item, so it is the one place where a ferret's own idea is never shown as theirs.
+wish of theirs, never a ferret, the Warden or a job. The daemon does not check which of the two a ferret chose; the owner reads the boxes
+of every item first, so it is the one place where a ferret's own idea is never shown as theirs.
 
 ### One send takes everything
 
@@ -2269,6 +2269,8 @@ and items and are not kept twice. A ferret writes it down so that it is read aga
   can write as `owner`, as it can on every page today; text the owner PASTED into a message counts as the owner's words (the daemon cannot tell it from typing); "Remove, and forget the words" is not built. The secret check is built: a rule whose words the vault's redaction would mask, or whose check fails, is refused with the same sentence.
 
 ## The boxes of an item are short, and the answers stand under them
+
+This is a plain question of the program or a Request (a permission, a merge, a notice). An agenda item has the boxes over its tabs and the tab Now instead (part 2 of the page's order, above).
 
 - **No ask, no box.** "What I need from you" is drawn only with words of an ask that are not the title again; it is never filled from the title (`saidOnce` in `lib/ask-view.ts`). An item that only tells something (a Got it, a notice) says so in one small line, "For you to know", over its button.
 - **The label stands above its words, at every width**, as one quiet line; the words have the whole width. There is no label column at 1280. A box is about half the height it was.
