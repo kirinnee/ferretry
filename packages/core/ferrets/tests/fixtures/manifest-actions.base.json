@@ -204,6 +204,10 @@
           "help": "only sessions started with this ownership label"
         },
         {
+          "flag": "--tag <tag>",
+          "help": "only the ferrets with this tag"
+        },
+        {
           "flag": "--json",
           "help": "print the selected sessions as JSON"
         }
@@ -873,6 +877,63 @@
       ],
       "summary": "unpin a ferret from the top of the sidebar",
       "verb": "session unpin <session>"
+    },
+    {
+      "args": [
+        {
+          "help": "letters, digits and hyphens, 24 at most",
+          "name": "tag",
+          "variadic": true
+        }
+      ],
+      "options": [
+        {
+          "flag": "-s, --session <id>",
+          "help": "another ferret (defaults to the ferret this runs inside)"
+        },
+        {
+          "flag": "--json",
+          "help": "print the daemon’s answer as JSON"
+        }
+      ],
+      "summary": "put tags on a ferret: short words to find it by",
+      "verb": "tag add <tag...>"
+    },
+    {
+      "args": [
+        {
+          "help": "the tag to take off",
+          "name": "tag",
+          "variadic": true
+        }
+      ],
+      "options": [
+        {
+          "flag": "-s, --session <id>",
+          "help": "another ferret (defaults to the ferret this runs inside)"
+        },
+        {
+          "flag": "--json",
+          "help": "print the daemon’s answer as JSON"
+        }
+      ],
+      "summary": "take tags off a ferret",
+      "verb": "tag rm <tag...>"
+    },
+    {
+      "args": [],
+      "options": [
+        {
+          "flag": "-s, --session <id>",
+          "help": "another ferret (defaults to the ferret this runs inside)"
+        },
+        {
+          "flag": "--json",
+          "help": "print the daemon’s answer as JSON"
+        }
+      ],
+      "summary": "list a ferret’s tags, or every tag on this machine when run outside a ferret",
+      "verb": "tag ls"
     },
     {
       "args": [],
