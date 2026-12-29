@@ -1,11 +1,11 @@
 /**
  * The `conversation.modes` panel `ferret-topics-mode`: the "Topics" switch for one ferret, beside Agenda's and Work's. Read and set through
  * `GET|PATCH /v1/ferrets/:ferretId/topics-mode`; the daemon decides who may set it and its sentence ("from your next message on") is the line under it.
- * A helper follows its lead and shows no switch.
+ * A helper follows its lead and shows no switch. A first reading that failed says so and can be asked for again.
  */
 import { useCallback, useEffect, useState } from 'react';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
-import { TopicMark } from '../shell.ts';
+import { ActionButton, TopicMark } from '../shell.ts';
 import { ModeReadingSchema, pressMode } from '@ferretry/plugin-conversation/contract';
 
 export function createTopicsModePanel(client: PluginClient) {
@@ -13,12 +13,20 @@ export function createTopicsModePanel(client: PluginClient) {
     const [on, setOn] = useState<boolean | undefined>(undefined);
     const [line, setLine] = useState('');
     const [helper, setHelper] = useState<boolean | undefined>(undefined);
-    useEffect(() => {
+    const [failed, setFailed] = useState(false);
+    const look = useCallback(async () => {
       if (subject === undefined) return;
-      client
+      await client
         .call('GET /v1/ferrets/:ferretId/topics-mode', { params: { ferretId: subject } })
         .then(read => setOn(ModeReadingSchema.parse(read).enabled))
-        .catch(() => undefined);
+        .catch(() => setFailed(true));
+    }, [subject]);
+    useEffect(() => {
+      setFailed(false);
+      void look();
+    }, [look]);
+    useEffect(() => {
+      if (subject === undefined) return;
       (client.call as (key: string) => Promise<unknown>)('GET /v1/ferrets')
         .then(rows => {
           const list = (Array.isArray(rows) ? rows : ((rows as { ferrets?: unknown[] }).ferrets ?? [])) as {
@@ -63,8 +71,15 @@ export function createTopicsModePanel(client: PluginClient) {
           />
           <TopicMark size={14} />
           Topics
-          <span className="text-meta text-muted">{on === undefined ? '' : on ? 'On' : 'Off'}</span>
+          <span className="text-meta text-muted">
+            {on === undefined ? (failed ? 'Could not read it' : '') : on ? 'On' : 'Off'}
+          </span>
         </label>
+        {on === undefined && failed ? (
+          <ActionButton className="min-h-[44px]" onAction={look}>
+            Try again
+          </ActionButton>
+        ) : null}
         <p className="px-2 text-meta text-muted">Off also means it asks you before it merges.</p>
         {line === '' ? null : <p className="px-2 pb-1 text-meta text-muted">{line}</p>}
       </div>
