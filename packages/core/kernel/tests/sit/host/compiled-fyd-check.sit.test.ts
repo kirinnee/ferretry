@@ -93,3 +93,44 @@ describe.skipIf(binary === undefined && !inCi)(`compiled ${DAEMON} --check on a 
     expect(existsSync(home), 'a check creates no home').toBe(false);
   });
 });
+
+/**
+ * A PLUGIN'S CHILD LOADS ITS OWN PROGRAM AND NOT EVERY PLUGIN. Only the compiled binary can show it: there the names of the
+ * programs are compiled in (`scripts/release/compile-executable.ts`), and a child that reads the plugin registry instead still
+ * works, but holds about 240 MiB more for as long as it lives. Its stdin is closed at once, so it loads, sees that and leaves; the
+ * highest memory of its whole life is read after it ended. Linux alone: no other system was measured.
+ */
+describe.skipIf((binary === undefined && !inCi) || process.platform !== 'linux')(
+  `compiled ${DAEMON} --plugin-child (SIT)`,
+  () => {
+    const run = async (program: string): Promise<{ code: number; err: string; peakMiB: number }> => {
+      const parent = await mkdtemp(join(tmpdir(), 'fyp-'));
+      scratch.push(parent);
+      const proc = Bun.spawn([binary as string, '--plugin-child', program], {
+        cwd: parent,
+        env: { HOME: parent },
+        stdio: ['ignore', 'ignore', 'pipe', 'pipe'],
+        timeout: 60_000,
+        killSignal: 'SIGKILL',
+      });
+      const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+      return { code, err, peakMiB: (proc.resourceUsage()?.maxRSS ?? Number.NaN) / 1024 / 1024 };
+    };
+
+    for (const program of ['voice-host', 'mcp-wrapper'])
+      test(`${program} starts without loading every plugin`, async () => {
+        const { code, err, peakMiB } = await run(program);
+        console.log(`${program}: exit ${String(code)}, highest ${peakMiB.toFixed(1)} MiB`);
+        expect(code, err).toBe(0);
+        // Measured 2026-12-29: 121 to 127 MiB with the names compiled in, 369 to 373 with every plugin loaded.
+        expect(peakMiB).toBeGreaterThan(40);
+        expect(peakMiB).toBeLessThan(240);
+      });
+
+    test('a name that is no program of a plugin is refused', async () => {
+      const { code, err } = await run('no-such-program');
+      expect(code).toBe(64);
+      expect(err).toContain('is not a program a plugin declared');
+    });
+  },
+);
