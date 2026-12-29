@@ -933,3 +933,160 @@ test(
   },
   MANY_CASES_MS,
 );
+
+/** Holds the question's own page where a text stands whose first line nobody has seen; covered until then, so no look of the guard finds that line before. */
+const movedDown = async (): Promise<void> => {
+  await phone.addInitScript(() => {
+    if (location.protocol === 'about:' || sessionStorage.getItem('moved-down') !== 'yes') return;
+    const cover = document.createElement('div');
+    cover.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#777';
+    document.addEventListener('DOMContentLoaded', () => document.body.append(cover));
+    let since: number | undefined;
+    const each = (now: number): void => {
+      const sheet = document.querySelector('[data-ask-page] .fy-ask-sheet');
+      if (sheet?.querySelector('[data-read-to-end]')) {
+        since ??= now;
+        sheet.scrollTop = 999;
+        if (now - since > 2_000) {
+          cover.remove();
+          return;
+        }
+      }
+      requestAnimationFrame(each);
+    };
+    requestAnimationFrame(each);
+  });
+};
+/** Presses `way` by the page's own clock until a yes is free, fourteen times at most; a way that is not drawn is not pressed. */
+const pressedEvery = (ms: number, place: string, way: string): Promise<{ presses: number; free: boolean }> =>
+  phone.evaluate(
+    async ([where, what, pace]) => {
+      const free = (): boolean =>
+        [
+          ...document.querySelectorAll<HTMLButtonElement>(`${where} :is([data-answer], [data-right-question-answer])`),
+        ].some(button => !button.disabled && button.textContent?.trim() !== 'No');
+      let presses = 0;
+      for (let turn = 0; turn < 14 && !free(); turn += 1) {
+        const line = document.querySelector<HTMLElement>(`${where} ${what}`);
+        if (line !== null) {
+          line.click();
+          presses += 1;
+        }
+        const until = performance.now() + pace;
+        while (performance.now() < until && !free()) await new Promise(done => setTimeout(done, 10));
+      }
+      return { presses, free: free() };
+    },
+    [place, way, ms] as const,
+  );
+/** The same with the mouse: a chat lets go of its end for a person's press alone. Pressed only while the way itself lies under the point. */
+const pressedByMouse = async (ms: number, place: string, way: string): Promise<{ presses: number; free: boolean }> => {
+  const looked = (): Promise<{ free: boolean; at?: { x: number; y: number } }> =>
+    phone.evaluate(
+      ([where, what]) => {
+        const free = [
+          ...document.querySelectorAll<HTMLButtonElement>(`${where} :is([data-answer], [data-right-question-answer])`),
+        ].some(button => !button.disabled && button.textContent?.trim() !== 'No');
+        const line = document.querySelector<HTMLElement>(`${where} ${what}`);
+        if (line === null) return { free };
+        const { left, top, width, height } = line.getBoundingClientRect();
+        const at = { x: left + width / 2, y: top + height / 2 };
+        const hit = document.elementFromPoint(at.x, at.y);
+        return hit !== null && line.contains(hit) ? { free, at } : { free };
+      },
+      [place, way] as const,
+    );
+  let presses = 0;
+  for (let turn = 0; turn < 14; turn += 1) {
+    const began = Date.now();
+    const { free, at } = await looked();
+    if (free) return { presses, free };
+    if (at !== undefined) {
+      await phone.mouse.click(at.x, at.y);
+      presses += 1;
+    }
+    await sleep(Math.max(0, ms - (Date.now() - began)));
+  }
+  return { presses, free: (await looked()).free };
+};
+
+test(
+  'the way pressed again and again never goes round: on the own page and in the chat, at any pace, and by a finger',
+  async () => {
+    if (world.raiseAs === undefined) throw new Error('this world has no in-process daemon');
+    const page = '[data-ask-page]';
+    await phone.setViewportSize({ width: 390, height: 660 });
+    await movedDown();
+    const wrong: string[] = [];
+    const raised = async (name: string, lines: number, answers: number): Promise<string> =>
+      (await world.raiseAs?.(
+        'git-accounts',
+        {
+          kind: 'choice',
+          title: 'Tal wants to write in the garden book',
+          why: ['- Repository: `octo/garden`', '', '```sh', ...LONG.slice(0, lines), '```'].join('\n'),
+          options: ANSWERS.slice(0, answers),
+          about: { kind: 'ferret', ref: TALK_FERRET },
+        },
+        name,
+        `gh-ask:${name}:1`,
+      )) ?? '';
+    for (const pace of [300, 500, 700, 'finger'] as const) {
+      await phone.evaluate(() => sessionStorage.setItem('moved-down', 'yes'));
+      await phone.goto('about:blank');
+      await forgotten();
+      await openPage(await raised(`round-page-${pace}`, 2, 3));
+      await sleep(4_000);
+      expect((await look(phone)).yes, 'nobody has seen the first line').toBe(false);
+      if (pace === 'finger') {
+        const way = phone.locator(`${page} [data-read-first]`);
+        await way.tap();
+        await sleep(1_000);
+        await way.tap();
+        await comesFree(phone);
+        say('round: own page, two taps, free');
+      } else {
+        const told = await pressedEvery(pace, page, '[data-read-first]');
+        say(`round: own page, every ${pace} ms: ${JSON.stringify(told)}`);
+        if (!told.free || told.presses < 1 || told.presses > 4)
+          wrong.push(`own page, ${pace}: ${JSON.stringify(told)}`);
+      }
+      await phone.evaluate(() => sessionStorage.setItem('moved-down', 'no'));
+      await sayNo();
+    }
+    await forgotten();
+    await phone.goto(`${origin()}/ferrets/${TALK_FERRET}/chat`);
+    await sleep(6_000);
+    // Each box in the chat stands at its end from its first frame on, for a second and a half: scrolled there before anybody can have read its first line.
+    await phone.evaluate(() => {
+      const since = new WeakMap<Element, number>();
+      const each = (now: number): void => {
+        for (const box of document.querySelectorAll('[data-chat-request] [data-read-to-end]')) {
+          if (!since.has(box)) since.set(box, now);
+          if (now - (since.get(box) ?? 0) < 1_500) box.scrollTop = box.scrollHeight;
+        }
+        requestAnimationFrame(each);
+      };
+      requestAnimationFrame(each);
+    });
+    for (const [answers, lines] of [
+      [2, 24],
+      [4, 24],
+      [4, 2],
+    ] as const)
+      for (const pace of [300, 500, 700] as const) {
+        const where = `[data-chat-request="${await raised(`round-chat-${answers}-${lines}-${pace}`, lines, answers)}"]`;
+        await phone.locator(`${where} [data-read-to-end]`).first().waitFor({ timeout: 90_000 });
+        await sleep(2_500);
+        await underNoWindow();
+        const told = await pressedByMouse(pace, where, 'button[data-right-question-gate]');
+        say(`round: chat, ${answers} answers, ${lines} lines, every ${pace} ms: ${JSON.stringify(told)}`);
+        if (!told.free || told.presses < 1 || told.presses > 4)
+          wrong.push(`chat, ${answers}, ${lines}, ${pace}: ${JSON.stringify(told)}`);
+        await sleep(800);
+        await answerNo(where);
+      }
+    expect(wrong).toEqual([]);
+  },
+  MANY_CASES_MS,
+);

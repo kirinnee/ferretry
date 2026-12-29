@@ -498,7 +498,7 @@ export {
 
 // ─── shared browser facilities used by app halves ─────────────────────────────────────────────────────────────
 export { Badge, Button, cn, FullscreenToggle, useDocumentVisible, useFullscreen } from './ui/index.ts';
-export { boxHasRoom, lastLineInSight, leadOn } from './ui/last-line.ts';
+export { boxHasRoom, lastLineInSight, leadOn, onceFirstCounts } from './ui/last-line.ts';
 export { readAskBeforeClosing, useAskBeforeClosing, writeAskBeforeClosing } from './ui/ask-before-closing.ts';
 export { type CloseAskRequest, CloseSurfaceAsk, useCloseSurfaceAsk } from './ui/close-surface-ask.tsx';
 export { describeSurfaceOwnership, type SurfaceOwnership, type SurfaceOwnershipLabel } from './references/ownership.ts';

@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { registerComposerQuoteTarget, STOOD_STILL, viewerClock } from '@ferretry/app';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { ensureDom, interact, type Mounted, mount, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { type ReactNode, useEffect } from 'react';
@@ -504,6 +505,51 @@ describe('the composer under an open ask', () => {
       await stands(0);
       await click(root, '[data-read-first]');
       expect(led.at(-1)).toEqual({ block: 'end', behavior: 'smooth' });
+    });
+
+    it('a press while the first line stands there and does not count yet moves nothing; the way goes on by itself once it counts', async () => {
+      // No time goes by here: the first line stands there and is never long enough.
+      STOOD_STILL.ms = still;
+      restoreSizes = boxSizes(600);
+      const putBack = [rememberOwn(Range.prototype, 'getClientRects'), rememberOwn(document, 'elementFromPoint')];
+      try {
+        const { root } = await open(COMMAND, TABS);
+        const text = root.querySelector<HTMLElement>('.fy-ask-need__facts [data-read-to-end]') as HTMLElement;
+        document.elementFromPoint = () => text;
+        Range.prototype.getClientRects = () => [new DOMRect(8, 40, 200, 16)] as unknown as DOMRectList;
+        const led: unknown[] = [];
+        text.scrollIntoView = where => void led.push(where);
+        await click(root, '[data-read-first]');
+        await click(root, '[data-read-first]');
+        expect(led).toEqual([]);
+        await interact(() => text.setAttribute('data-read-began', ''));
+        await waitFor(() => led.length > 0, 'the way goes on');
+        expect(led.at(-1)).toEqual({ block: 'end', behavior: 'smooth' });
+        // The end comes in sight by itself while the first line is waited for: nothing is left to lead to.
+        text.removeAttribute('data-read-began');
+        text.scrollTop = 0;
+        await interact(() => text.dispatchEvent(new Event('scroll')));
+        await click(root, '[data-read-first]');
+        led.length = 0;
+        text.scrollTop = 500;
+        await interact(() => text.dispatchEvent(new Event('scroll')));
+        await interact(() => text.setAttribute('data-read-began', ''));
+        await spin();
+        expect(led).toEqual([]);
+        // The page closed in such a moment: nothing moves any more.
+        text.scrollTop = 0;
+        await interact(() => text.dispatchEvent(new Event('scroll')));
+        text.removeAttribute('data-read-began');
+        await click(root, '[data-read-first]');
+        led.length = 0;
+        await mounted?.unmount();
+        mounted = null;
+        text.setAttribute('data-read-began', '');
+        await spin();
+        expect(led).toEqual([]);
+      } finally {
+        for (const back of putBack) back();
+      }
     });
 
     it('stays off while the whole text could not be read, and the line reads it again', async () => {
