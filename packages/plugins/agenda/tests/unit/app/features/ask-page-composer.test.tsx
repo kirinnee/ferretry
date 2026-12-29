@@ -1065,6 +1065,27 @@ describe('the words left in the message box, named before the press (read 2, blo
     expect(later.box.props.answersGoTo).toBeUndefined();
   });
 
+  it('names the one task the item is about to the box, and none where it links several or none', async () => {
+    const item = { type: 'agenda', about: { kind: 'machine' } } as never;
+    for (const [tasks, task] of [
+      [['F3'], 'F3'],
+      [['F3', 'F4'], undefined],
+      [[], undefined],
+    ] as const) {
+      const { box } = await open(item, undefined, {
+        before: table => {
+          todo(table);
+          const round = table.world.daemon.agendas.A1 as { agenda: object };
+          table.world.daemon.agendas.A1 = { ...round, agenda: { ...round.agenda, links: { tasks } } };
+        },
+      });
+      expect(box.props.task).toBe(task);
+      release?.();
+      await mounted?.unmount();
+      mounted = null;
+    }
+  });
+
   it('a to-do: its own button while there is nothing to send; words or a tick, and the arrow sends both in one press', async () => {
     const { root, type, box, posts } = await open(
       { type: 'agenda', about: { kind: 'machine' }, raiser: 'board' } as never,

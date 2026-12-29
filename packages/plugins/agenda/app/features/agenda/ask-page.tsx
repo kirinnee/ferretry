@@ -152,7 +152,7 @@ import { ChangeWords } from './change-words.tsx';
 import { DockAct, DockAnswers } from './dock-answers.tsx';
 import { AfterLine, type AskChoice, AskChoices, AskNeed, choicesStandAlone } from './ask-need.tsx';
 import { askFormFor, askFromOf, contextStandsFirst, drawnWithoutFerret } from './ask-renderers.tsx';
-import { currentRound, doneCount, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
+import { currentRound, doneCount, itemDraftKey, itemPageOf, taskOfItem } from '../../lib/item-page.ts';
 import { ItemBelow } from './item/item-below.tsx';
 import { ItemOverview } from './item/item-overview.tsx';
 import { NOW_TAB, TODO_TAB } from './item/item-parts.tsx';
@@ -1468,6 +1468,8 @@ export function AskPage({
           ...(answerable ? { answersGoTo } : {}),
           ...(open ? {} : { closed: true as const }),
           topic: plainTitle(subject.title),
+          task: taskOfItem(readyRound ?? shown, planOn?.plan.task),
+          ...(open && planOn !== undefined ? { yes: true as const } : {}),
           onReplied: () => {
             const to = `Sent${who === undefined ? '' : ` to ${who}`}.`;
             // Where only a press counts, words are never taken for the yes: the page says so, or the item seems to have lost its answer.
