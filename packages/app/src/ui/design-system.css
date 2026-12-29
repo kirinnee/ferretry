@@ -455,6 +455,14 @@
   color: var(--code-fg);
   white-space: pre;
 }
+/* What a person allows is read to its end: a line that ran out to the side would be a part nobody saw. */
+[data-read-to-end] .md pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+[data-read-to-end] .md-table-scroll {
+  max-width: 100%;
+}
 /* tables — wrap to fit the pane, full-bleed when needed, stack on a phone.
    The previous rule was `width:max-content; min-width:100%`: the table grew to
    its content and the reader got a horizontal scroll on every wide table. Now
