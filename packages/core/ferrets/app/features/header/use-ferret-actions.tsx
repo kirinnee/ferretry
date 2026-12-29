@@ -21,14 +21,18 @@ import { browserClipboardWriter } from '../../ui.ts';
 import { CORE_FERRET_ACTIONS, type CoreActionContext, FERRET_ACTION_IDS } from './core-actions.ts';
 import {
   newRestartRequestId,
+  changeFerretTags,
   renameFerret,
   restartWithResume,
   resumeFerret,
   setFerretPinned,
 } from './ferret-operations.ts';
+import { tagTallies } from '../list/list-model.ts';
+import { readFerretList } from '../list/list-wire.ts';
 import { daemonOfRoute, movePath } from './header-paths.ts';
 import { useOfferedRows } from './offered-rows.ts';
 import { RenameForm } from './rename-form.tsx';
+import { TagsForm } from './tags-form.tsx';
 import {
   type FerretActionContribution,
   type FerretActionFormHost,
@@ -182,6 +186,19 @@ export function useFerretActions(
           await reload();
           return renamed;
         }}
+      />
+    ),
+    renderTags: (host: FerretActionFormHost) => (
+      <TagsForm
+        change={async change => {
+          const tagged = await changeFerretTags(client, ferret.id, change);
+          // The list hears of it by itself; a reload that fails does not make the change a refusal.
+          void reload().catch(() => undefined);
+          return tagged;
+        }}
+        ferret={ferret}
+        host={host}
+        known={async () => tagTallies(await readFerretList(client)).map(({ tag }) => tag)}
       />
     ),
   };
