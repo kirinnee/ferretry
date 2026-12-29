@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { endInSight, firstLineInSight, lastLineInSight, leadTo } from '../../../src/ui/last-line.ts';
 import '../../support/dom.ts';
 
 /** This page has no layout of its own: every part stands where a row puts it, and the words of a part in the rows it is given. */
 const rowsOf = new WeakMap<Element, readonly DOMRect[]>();
 const over: { hit: (x: number, y: number) => Element | null } = { hit: () => null };
-const had = { find: document.elementFromPoint, rects: Range.prototype.getClientRects };
+let putBack: readonly (() => void)[] = [];
 let page: HTMLElement;
 
 const at = (element: Element, top: number, bottom: number, left = 0, right = 300): void => {
@@ -34,6 +35,7 @@ const seen = (began = false): boolean => endInSight(find('#mark'), find('#text')
 beforeEach(() => {
   page = document.createElement('div');
   document.body.append(page);
+  putBack = [rememberOwn(document, 'elementFromPoint'), rememberOwn(Range.prototype, 'getClientRects')];
   document.elementFromPoint = (x, y) => over.hit(x, y);
   Range.prototype.getClientRects = function (this: Range) {
     const part = this.startContainer instanceof Element ? this.startContainer : this.startContainer.parentElement;
@@ -42,8 +44,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   page.remove();
-  document.elementFromPoint = had.find;
-  Range.prototype.getClientRects = had.rects;
+  for (const back of putBack) back();
 });
 
 describe('the end of a text is its last line, not the place after it', () => {
