@@ -81,6 +81,9 @@
                   "label": {
                     "type": "string"
                   },
+                  "more": {
+                    "type": "string"
+                  },
                   "text": {
                     "type": "string"
                   }
