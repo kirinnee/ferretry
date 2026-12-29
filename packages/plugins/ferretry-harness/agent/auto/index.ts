@@ -143,7 +143,9 @@ export function createAuto(options: AutoOptions): AutoLook {
       loaded: [],
     });
     const once = [
-      ...new Map(verdict.relies.map(each => [`${each.act} ${each.path} ${each.from ?? ''}`, each])).values(),
+      ...new Map(
+        verdict.relies.map(each => [`${each.act} ${each.path} ${each.from ?? ''} ${each.git === true}`, each]),
+      ).values(),
     ];
     if (once.length > MAX_PATHS) return stops('unread');
     // A pattern is no name: each one that it finds is judged, by its real place.
@@ -188,11 +190,13 @@ export function createAuto(options: AutoOptions): AutoLook {
     }
     const makes = new Set<string>();
     const takes = new Set<string>();
+    /** What it names and may make in something of its own elsewhere. */
+    const named: string[] = [];
     /** The real place of each path that is taken away or made. */
     const places = new Map<string, string>();
     /** What this command moves that is not the ferret's own, where it lands. */
     const strays = new Set<string>();
-    for (const { path, act, from } of once) {
+    for (const { path, act, from, git } of once) {
       if (act === 'stand') {
         // A folder this very command makes is not there yet.
         const isMade = once.some(each => each.act === 'write' && within(path, each.path));
@@ -211,6 +215,8 @@ export function createAuto(options: AutoOptions): AutoLook {
       }
       if (act === 'changed' || act === 'new') {
         const at = (await really(path)) ?? path;
+        // What git does not know in there may be anybody's.
+        if (act === 'new' && outside.holds(at)) return stops('lose-work');
         const isKept = act === 'changed' ? await changesKept(at) : !(await loses(at, 'new', place.folder, inside));
         if (!isKept) return stops('lose-work');
         continue;
@@ -239,6 +245,15 @@ export function createAuto(options: AutoOptions): AutoLook {
       const shared = at === undefined ? undefined : sharedFolder(at, place);
       const root = at === undefined ? undefined : (shared ?? folderOf(at, place));
       if (at === undefined || root === undefined) continue;
+      if (outside.holds(at)) {
+        if (git === true) continue;
+        const isWritten = act === 'write' || act === 'link';
+        // What this command moves in there and then removes was never named.
+        const isMovedIn = !isWritten && once.some(each => each.act === 'write' && each.from !== undefined);
+        if (isMovedIn || !(await outside.isFree(at))) return stops(isWritten ? 'write-outside' : 'delete-outside');
+        if (act === 'write' && from === undefined) named.push(at);
+        continue;
+      }
       places.set(path, at);
       if (act === 'move') continue;
       if (act === 'write' || act === 'link') {
@@ -272,13 +287,14 @@ export function createAuto(options: AutoOptions): AutoLook {
       }
     }
     made.add(kept, strays);
+    await outside.hopes(named);
     return { ...verdict, relies: [...verdict.relies, ...finds] };
   };
 
   const answers = async (call: Call): Promise<AutoMeta['auto']> => {
     const more: string[] = [];
     await made.looksAgain();
-    for (const gone of await outside.looksAgain()) made.forget(gone);
+    await outside.looksAgain();
     for (;;) {
       const place = await placeNow(more);
       const folders = new Set(more);
@@ -310,6 +326,6 @@ export function createAuto(options: AutoOptions): AutoLook {
 
   return Object.assign(answers, {
     allowed: async (call: Call): Promise<void> => await outside.hopes(await writesOf(call)),
-    ended: async (): Promise<void> => made.add(await outside.ended()),
+    ended: () => outside.ended(),
   });
 }

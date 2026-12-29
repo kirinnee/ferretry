@@ -95,8 +95,9 @@ services of this computer. It asks before deleting files that cannot be brought 
 outside this computer:
 
 - deleting or writing outside the project: the home, another ferret's folder, the system. In `/tmp`, which every ferret shares, it deletes
-  only what it was seen to make itself. What it made elsewhere after a yes (a new folder, a clone) is its own from then on, until its agent
-  restarts: in there it writes and deletes without the same question;
+  only what it was seen to make itself. In what it made elsewhere after a yes (a new folder, a clone) it goes on making new things
+  without the same question, until its agent restarts. Writing over a thing there, or deleting it, goes only for what its own commands named and
+  made and nobody has changed since; a folder with anything else in it asks;
 - the project whole, or work git has not kept, one file like many. Git is asked first: `git reset --hard`, `rm` or `find -delete` goes while
   nothing would be lost, and so does what the ferret was seen to make itself, but not what it only moved. What a build makes again counts for nothing; an ignored key or database counts. No answer in five seconds asks;
 - a push to a main or release branch or by force, a release, a deploy;

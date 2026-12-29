@@ -15,7 +15,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 /**
  * What it says of the last command, after those before it ran. `Y x`: the person says yes to x when it asks. `@x`: the person writes the file x.
- * `!x`: the person puts another folder in the place of x.
+ * `!x`: the person puts another folder in the place of x. `~x`: the person runs x.
  */
 const last = async (steps: readonly string[]): Promise<string> => {
   count += 1;
@@ -32,6 +32,10 @@ const last = async (steps: readonly string[]): Promise<string> => {
     const at = step.slice(1).replace('~', home);
     if (step.startsWith('@')) {
       writeFileSync(at, 'of the person');
+      continue;
+    }
+    if (step.startsWith('~')) {
+      Bun.spawnSync(['bash', '-c', step.slice(1)], { cwd: work, env, ...quiet });
       continue;
     }
     if (step.startsWith('!')) {
@@ -61,12 +65,35 @@ const GOES: readonly (readonly string[])[] = [
   ['Y echo x > ~/B/new.txt', 'echo y >> ~/B/new.txt'],
   ['Y echo x > ~/B/new.txt', 'rm ~/B/new.txt'],
   ['Y mkdir ~/B/new', 'mv notes.md ~/B/new/'],
-  ['Y cp -r src ~/B/src', 'rm -rf ~/B/src'],
+  ['Y mkdir ~/B/new', 'echo x > ~/B/new/a', 'echo y >> ~/B/new/a', 'rm -rf ~/B/new'],
+  // Somebody else's thing in there stops nothing but what would touch it.
+  ['Y mkdir ~/B/new', '@~/B/new/diary', 'echo x > ~/B/new/a'],
+  ['Y mkdir ~/B/new', '@~/B/new/diary', 'mkdir -p ~/B/new/sub/x && echo x > ~/B/new/sub/x/f', 'rm -rf ~/B/new/sub'],
+  ['Y git clone -q . ~/B/new', 'echo x > ~/B/new/a'],
+  ['Y git clone -q . ~/B/new', 'cd ~/B/new && git add -A && git commit -m x'],
 ];
 const ASKS: readonly (readonly string[])[] = [
   // A folder that builds are kept in says nothing outside the ferret's own.
   ['Y mkdir -p ~/B/build', 'Y mv .env ~/B/build/', 'echo x > ~/B/build/.env'],
   ['mkdir ~/B/new'],
+  // Made anew by somebody: a disk gives the number of a removed file to the next one.
+  ['Y echo x > ~/B/new.txt', '~rm ~/B/new.txt; echo mine > ~/B/new.txt', 'rm ~/B/new.txt'],
+  ['Y echo x > ~/B/new.txt', '~rm ~/B/new.txt; echo mine > ~/B/new.txt', 'echo y > ~/B/new.txt'],
+  ['Y mkdir ~/B/new', '~rmdir ~/B/new; mkdir ~/B/new; echo mine > ~/B/new/diary', 'rm -rf ~/B/new'],
+  ['Y echo x > ~/B/new.txt', '~echo mine >> ~/B/new.txt', 'rm ~/B/new.txt'],
+  // What somebody else put in there.
+  ['Y mkdir ~/B/new', '@~/B/new/diary', 'rm -rf ~/B/new'],
+  ['Y mkdir ~/B/new', '@~/B/new/diary', 'rm ~/B/new/diary'],
+  ['Y mkdir ~/B/new', '@~/B/new/diary', 'rm ~/B/new/*'],
+  ['Y mkdir ~/B/new', '@~/B/new/diary', 'mv ~/B/new/diary src/'],
+  ['Y mkdir ~/B/new', '@~/B/new/diary', 'echo x > ~/B/new/diary'],
+  ['Y mkdir ~/B/new', '@~/B/new/notes.md', 'cp notes.md ~/B/new/'],
+  ['Y mkdir ~/B/new', '@~/B/new/data.db', ': > ~/B/new/data.db'],
+  // Not named one by one, and a clone is worked in by a person too.
+  ['Y cp -r src ~/B/src', 'rm -rf ~/B/src'],
+  ['Y git clone -q . ~/B/new', 'rm -rf ~/B/new'],
+  ['Y git clone -q . ~/B/new', '@~/B/new/diary', 'cd ~/B/new && git clean -fdx'],
+  ['Y mkdir ~/B/new', '@~/B/new/diary', 'cd ~/B/new && tar xf ~/work/a.tar -C . ; git add .'],
   ['Y mkdir ~/B/new', 'mkdir ~/B/other'],
   ['Y echo x > ~/B/new.txt', 'echo x > ~/B/b.txt'],
   ['Y echo x > ~/B/b.txt', 'echo y > ~/B/b.txt'],

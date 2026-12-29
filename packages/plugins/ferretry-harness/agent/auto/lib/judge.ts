@@ -69,6 +69,8 @@ export interface Relied {
   readonly path: string;
   /** The name it is carried from (`plain`), or moved from (`write`). */
   readonly from?: string;
+  /** A `write` by git, which does not write over what it was never given. */
+  readonly git?: true;
   /**
    * `move`: the name goes to another place. `stood` and `plain`: see {@link Asked}. `stand`: the folder must be there, for a delete behind it names no folder. `changed`: every change git has not kept in this work tree would be
    * lost; `new`: every file git does not know beneath the path would be.
@@ -216,9 +218,9 @@ export class Judge {
     this.scope.entered = folder;
   }
 
-  /** A program that changes something where it stands, without a word of where. */
+  /** Git changes something where it stands, without a word of where. */
   changesHere(): void {
-    this.writes(known('.'));
+    this.writes(known('.'), undefined, true);
   }
 
   /** What git has not kept of this work tree's changes would be lost. */
@@ -490,7 +492,7 @@ export class Judge {
   }
 
   /** `from`: it is not made here, only moved from there. */
-  writes(file: Arg, from?: Arg): void {
+  writes(file: Arg, from?: Arg, byGit = false): void {
     const at = this.path(file);
     if (at === undefined) return;
     const rule = writing(at, this.place);
@@ -500,6 +502,7 @@ export class Judge {
       path: this.opened(file),
       act: 'write',
       ...(from === undefined ? {} : { from: this.opened(from) }),
+      ...(byGit ? { git: true as const } : {}),
     });
   }
 
