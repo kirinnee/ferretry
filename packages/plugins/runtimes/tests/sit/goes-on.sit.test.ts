@@ -1,5 +1,5 @@
 import { setDefaultTimeout } from 'bun:test';
-import { goesOn, type GoesOnAgent, MADE_UP_KEY } from '../../../runtimes/tests/support/goes-on.ts';
+import { goesOn, type GoesOnAgent, MADE_UP_KEY } from '../support/goes-on.ts';
 
 setDefaultTimeout(180_000);
 

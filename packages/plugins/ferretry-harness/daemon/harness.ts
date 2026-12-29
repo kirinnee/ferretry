@@ -140,7 +140,7 @@ export function ferretryHarness(deps: HarnessDeps): Harness & TailFileHarness {
         // The agent rebuilds a session from its own journal; it has no `session/load`.
         resume: 'session/resume',
         permissions: deps.permissions() ?? defaultPermissions(mode),
-        // Tried with the real agent (goes-on.sit.test.ts): it goes on while Ferretry restarts.
+        // Tried with the real agent (Runtimes' goes-on.sit.test.ts): it goes on while Ferretry restarts.
         runsOn: true,
         ...(model === undefined && spec.effort === undefined
           ? {}
