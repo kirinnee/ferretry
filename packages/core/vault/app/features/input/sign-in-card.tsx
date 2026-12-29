@@ -10,6 +10,7 @@
  *   field. They are emptied on Send and when the page is hidden; a Send that failed puts them back, because nothing was taken.
  * - SEND is the ordinary deliver, tied to the card the owner saw (`observedDigest`). STOP asks nothing. SAVE is its own route.
  */
+import { RequestButtons } from '@ferretry/app';
 import { Button, Spinner } from '@ferretry/app/ui';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { padInputValue } from '../../../contract/index.ts';
@@ -46,6 +47,7 @@ import {
   twoSentences,
   wrongWords,
 } from '../../lib/sign-in-card.ts';
+import { pressSend } from '../../lib/press-send.ts';
 import { AlertTriangle, Eye, EyeOff, type VaultClient } from '../../shell.tsx';
 
 interface SignInCardProps {
@@ -174,8 +176,8 @@ function AsleepRow({ row }: { readonly row: Step }) {
 }
 
 /** Two buttons: each half the width on a phone, Send at the right; at a desk they sit at the right, as wide as their words. */
-// The pair is STICKY: when the card is higher than the dialog, the question scrolls above it and Stop and Send (Not now and Save)
-// always stand at the foot, on the card's own ground.
+// In the Requests window the pair stands in the foot, under what scrolls. On a page it is STICKY: when the card is higher than the screen, the question
+// scrolls above it and Stop and Send (Not now and Save) stand at the lower edge, on the card's own ground.
 const ACTIONS =
   'sticky bottom-0 z-10 grid grid-cols-2 gap-2 bg-surface py-2 sm:flex sm:flex-wrap sm:items-center sm:justify-end [&>*:only-child]:col-span-2';
 
@@ -199,6 +201,7 @@ export function SignInCard({
   const nodes = useRef(new Map<string, HTMLInputElement>());
   const formRef = useRef<HTMLFormElement>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
+  const formId = useId();
   const [filled, setFilled] = useState<Readonly<Record<string, boolean>>>({});
   const [revealed, setRevealed] = useState<ReadonlySet<string>>(new Set());
   const [sending, setSending] = useState(false);
@@ -292,6 +295,10 @@ export function SignInCard({
   // and again whenever the visible area changes (the keyboard coming up).
   const keepInView = useCallback((): void => {
     actionsRef.current?.scrollIntoView?.({ block: 'nearest' });
+    // Last, for the box itself matters most, and in the window its buttons stand in the foot anyway.
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement && formRef.current?.contains(active) === true)
+      active.scrollIntoView?.({ block: 'nearest' });
   }, []);
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -439,6 +446,11 @@ export function SignInCard({
                   if (has) setEmptied(false);
                 }}
                 onFocus={() => setTimeout(keepInView, 300)}
+                onKeyDown={event => {
+                  if (event.key !== 'Enter') return;
+                  event.preventDefault();
+                  pressSend(actionsRef.current);
+                }}
                 ref={node => {
                   if (node === null) nodes.current.delete(field.id);
                   else nodes.current.set(field.id, node);
@@ -496,6 +508,14 @@ export function SignInCard({
   // A card that asks for a box with no row to stand in (the daemon moved on first) still shows the box.
   if (asking && !placed) rows.push(fieldsBlock);
 
+  /** What came of a press that did not go through: beside the buttons, and in the card where it has none. */
+  const refused =
+    failure === null ? null : (
+      <p className="m-0 text-ui text-err" data-input-failure="" role="alert">
+        {failure}
+      </p>
+    );
+
   const phone = card.phase === 'person' && here?.kind === 'phone';
   const person = card.phase === 'person' && !phone;
 
@@ -505,6 +525,8 @@ export function SignInCard({
       className={`mx-auto flex w-full min-w-0 max-w-[460px] flex-col gap-3${embedded === true ? '' : ' kt-panel p-[16px]'}`}
       data-sign-in-card=""
       data-sign-in-phase={card.phase}
+      data-takes-value=""
+      id={formId}
       onBlurCapture={event => {
         // The focus went to something outside the card: the owner is no longer in it.
         if (event.relatedTarget instanceof Node && formRef.current?.contains(event.relatedTarget) !== true)
@@ -572,11 +594,7 @@ export function SignInCard({
           Emptied because you left this page. Type it again.
         </p>
       ) : null}
-      {failure === null ? null : (
-        <p className="m-0 text-ui text-err" data-input-failure="" role="alert">
-          {failure}
-        </p>
-      )}
+      {failure === null || !(over || (save === undefined && card.phase === 'save')) ? null : refused}
 
       {save !== undefined ? (
         <div className="flex min-w-0 flex-col gap-3" data-sign-in-save="">
@@ -663,56 +681,71 @@ export function SignInCard({
               {TOO_LATE_WORDS}
             </p>
           ) : (
-            <div className={ACTIONS} ref={actionsRef}>
-              <Button
-                className="min-h-[44px] w-full sm:w-auto"
-                data-sign-in-not-now=""
-                disabled={sending}
-                onClick={() => void answerSave('not_now')}
-                type="button"
-              >
-                Not now
-              </Button>
-              <Button
-                busy={sending}
-                busyLabel="Saving…"
-                className="min-h-[44px] w-full justify-center sm:w-auto"
-                data-sign-in-save-button=""
-                disabled={sending || name.trim() === ''}
-                onClick={() => void answerSave('save')}
-                type="button"
-                variant="primary"
-              >
-                Save
-              </Button>
-            </div>
+            <RequestButtons says={refused}>
+              {look => (
+                <div className={ACTIONS} ref={actionsRef}>
+                  <Button
+                    className="min-h-[44px] w-full sm:w-auto"
+                    data-request-at-once=""
+                    data-sign-in-not-now=""
+                    disabled={sending}
+                    onClick={() => void answerSave('not_now')}
+                    type="button"
+                  >
+                    Not now
+                  </Button>
+                  {look ?? (
+                    <Button
+                      busy={sending}
+                      busyLabel="Saving…"
+                      className="min-h-[44px] w-full justify-center sm:w-auto"
+                      data-sign-in-save-button=""
+                      disabled={sending || name.trim() === ''}
+                      onClick={() => void answerSave('save')}
+                      type="button"
+                      variant="primary"
+                    >
+                      Save
+                    </Button>
+                  )}
+                </div>
+              )}
+            </RequestButtons>
           )}
         </div>
       ) : card.phase === 'save' ? null : (
-        <div className={ACTIONS} ref={actionsRef}>
-          <Button
-            className="min-h-[44px] w-full sm:w-auto"
-            data-input-cancel=""
-            disabled={sending}
-            onClick={() => void stop()}
-            type="button"
-          >
-            {STOP_WORDS}
-          </Button>
-          {asking ? (
-            <Button
-              busy={sending}
-              busyLabel="Sending…"
-              className="min-h-[44px] w-full justify-center sm:w-auto"
-              data-input-send=""
-              disabled={off || !allFilled}
-              type="submit"
-              variant="primary"
-            >
-              {SEND_WORDS}
-            </Button>
-          ) : null}
-        </div>
+        <RequestButtons says={refused}>
+          {look => (
+            <div className={ACTIONS} ref={actionsRef}>
+              <Button
+                className="min-h-[44px] w-full sm:w-auto"
+                data-input-cancel=""
+                data-request-at-once=""
+                disabled={sending}
+                onClick={() => void stop()}
+                type="button"
+              >
+                {STOP_WORDS}
+              </Button>
+              {!asking ? null : allFilled && look !== undefined ? (
+                look
+              ) : (
+                <Button
+                  busy={sending}
+                  busyLabel="Sending…"
+                  className="min-h-[44px] w-full justify-center sm:w-auto"
+                  data-input-send=""
+                  disabled={off || !allFilled}
+                  form={formId}
+                  type="submit"
+                  variant="primary"
+                >
+                  {SEND_WORDS}
+                </Button>
+              )}
+            </div>
+          )}
+        </RequestButtons>
       )}
       {sleeping.length === 0 ? null : <ul className="m-0 flex list-none flex-col gap-1 p-0">{sleeping}</ul>}
     </form>
