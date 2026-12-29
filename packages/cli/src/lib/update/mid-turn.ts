@@ -1,9 +1,10 @@
+import { RESTART_AND_FERRETS } from '@ferretry/std';
 import { ShellError } from '../errors.ts';
 
 /**
  * FERRETS MID-TURN NO LONGER BLOCK A RESTART (`docs/updating.md` § Ferrets keep running).
  *
- * A ferret runs in tmux, outside the daemon, and the new daemon adopts its pane again; its Ferretry
+ * Most ferrets run outside the daemon and the new daemon finds them again; the rest are cut (`RESTART_AND_FERRETS`). Their Ferretry
  * calls wait for the daemon to come back instead of failing (`daemon-restart.ts`). So `fy daemon
  * update` and `fy daemon restart` go ahead with one line saying so, and `--when-idle` is still there
  * for whoever would rather wait for every turn to end.
@@ -31,14 +32,14 @@ export class MidTurnUnreadableError extends Error {
 const ferretsAre = (count: number): string => (count === 1 ? 'one ferret is' : `${String(count)} ferrets are`);
 
 /** The one line a restart with ferrets mid-turn says. */
-const keepRunningNote = (count: number): string =>
-  `${ferretsAre(count)} mid-turn; ${count === 1 ? 'it keeps' : 'they keep'} running through the restart, and Ferretry calls made meanwhile wait for the daemon to come back`;
+const midTurnNote = (count: number): string =>
+  `${ferretsAre(count)} mid-turn. ${RESTART_AND_FERRETS} Ferretry calls made meanwhile wait for the daemon to come back`;
 
 /** What `--when-idle` said it would do, and so what was NOT done when it could not tell. */
 const NOT_DONE = { restarting: 'restarted', updating: 'updated' } as const;
 
 /**
- * Before a restart: say that ferrets keep running, or — asked to — wait until none is mid-turn.
+ * Before a restart: say what it does to them, or — asked to — wait until none is mid-turn.
  * `act` names what waits, as in "waiting until every ferret is idle before updating".
  *
  * FAIL CLOSED WITH `--when-idle`: a person who asked to wait for idle must not get a restart because the count could
@@ -63,7 +64,7 @@ export async function passMidTurn(gate: MidTurnGate, whenIdle: boolean, act: key
     return;
   }
   if (!whenIdle) {
-    gate.warn(keepRunningNote(count));
+    gate.warn(midTurnNote(count));
     return;
   }
   gate.warn(`${ferretsAre(count)} mid-turn; waiting until every ferret is idle before ${act}`);
