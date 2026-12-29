@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
+import { totalmem } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import type { BuildHash } from '../../../contract/bus/index.ts';
 import { PRODUCT_BINARIES } from '../../binaries.ts';
 import { nodeFs } from '../../adapters/node-fs.ts';
 import { internalRootRelative, pluginStateFolder } from '../../roots.ts';
+import { sizedKind } from '../lib/kinds.ts';
 import type { HostedAdapters } from '../lib/mount.ts';
 import { scopePlanner } from './scope.ts';
 import { nodeHostedSpawn } from './spawn.ts';
@@ -115,7 +117,7 @@ export function realHostedAdapters(options: {
     spawn: nodeHostedSpawn(),
     planner: (kind, environment) =>
       scopePlanner({
-        kind,
+        kind: sizedKind(kind, totalmem()),
         product: PRODUCT_BINARIES.daemon,
         platform: process.platform,
         // The program to start before the kind's word: this binary, or `bun` and its entry file from source.

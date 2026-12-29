@@ -2,6 +2,7 @@ import { milliseconds } from '@ferretry/std';
 import { MODELS_STATE } from '../../contract/index.ts';
 import { FileProofs, identityOfEtag } from '../adapters/file-proofs.ts';
 import { StateVerifiedMemo } from '../adapters/state-verified-memo.ts';
+import { hostPlace } from '../adapters/host-place.ts';
 import { VoiceHost, voiceHostCommand } from '../adapters/voice-host-client.ts';
 import { nativeTargetFor, nativeThreads, type NativeParts } from '../lib/native/catalog.ts';
 import type { VoiceFeature } from './types.ts';
@@ -22,7 +23,14 @@ export default {
       platform: `${kernel.hostFacts.platform}-${process.arch}`,
     };
     const hostLog = kernel.log.child('host');
-    const host = new VoiceHost({ spawn: kernel.spawn, clock: kernel.clock, command: voiceHostCommand(), log: hostLog });
+    const placement = f.daemon.uses.placement;
+    const host = new VoiceHost({
+      spawn: kernel.spawn,
+      clock: kernel.clock,
+      command: voiceHostCommand(),
+      log: hostLog,
+      place: hostPlace(() => placement.current(), hostLog),
+    });
     kernel.lifecycle.onStop(() => void host.terminate());
     // What this machine has already proved is the pinned bytes (state/voice/verified.json), shared by every engine's files.
     const proofs = new FileProofs({
