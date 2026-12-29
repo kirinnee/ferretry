@@ -89,6 +89,12 @@
   height: 44px;
   transform: translate(-50%, -50%);
 }
+/* Right above other buttons the finger's room goes up only: it never lies over the answer below. */
+:root .fy-inline-action[data-reach='up']::after {
+  top: auto;
+  bottom: 0;
+  transform: translateX(-50%);
+}
 
 /* A GROUP OF RECOVERY ACTIONS (three or more, in an alert): one column on a phone, equal tracks on a desktop, every button the same
    size, never a ragged set of content-sized buttons. */

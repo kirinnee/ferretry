@@ -270,6 +270,65 @@ test('in the Requests window the box of a long command is read to its end too; a
   }
 });
 
+test('in the window no box hides only a line or two: it shows them, and where more is hidden the line over the buttons leads to the end', async () => {
+  await forgotten();
+  await phone.goto(`${origin()}/ferrets`);
+  const card = phone.locator('[data-requests-modal] [data-right-question]');
+  // The answers stand in the foot of the window, beside the card and not in it.
+  const line = phone.locator('[data-requests-answers] button[data-right-question-gate]');
+  let ledByLine = 0;
+  for (const [width, height] of [
+    [390, 660],
+    [390, 844],
+    [1280, 800],
+  ] as const) {
+    await phone.setViewportSize({ width, height });
+    for (const lines of [2, 3, 4, 5, 9]) {
+      await ask(`edge-${width}-${height}-${lines}`, LONG.slice(0, lines));
+      await card.waitFor({ timeout: 60_000 });
+      await sleep(2_000);
+      /** What the box itself hides, and what the part of the window that scrolls around it hides. */
+      const hides = await phone.locator('[data-requests-modal] [data-read-to-end]').evaluate(box => {
+        let around = box.parentElement;
+        while (around !== null && !/auto|scroll/u.test(getComputedStyle(around).overflowY))
+          around = around.parentElement;
+        return {
+          box: box.scrollHeight - box.clientHeight,
+          window: around === null ? 0 : around.scrollHeight - around.clientHeight,
+        };
+      });
+      const { yes, end } = await look(phone);
+      const wayStands = await line.isVisible();
+      say(`edge: ${JSON.stringify({ width, height, lines, ...hides, free: yes, line: wayStands })}`);
+      await shot(phone, `edge-${width}-${height}-${lines}`);
+      expect(hides.box > 4 && hides.box <= 48, 'a box hides only a line or two').toBe(false);
+      // The rule of the guard is as it was: free exactly where the end is in sight.
+      expect(yes).toBe(end);
+      if (wayStands) {
+        const at = await line.evaluate(each => {
+          const { left, width: wide, bottom } = each.getBoundingClientRect();
+          return { x: left + wide / 2, y: bottom + 5 };
+        });
+        const below = await phone.evaluate(
+          place => document.elementFromPoint(place.x, place.y)?.closest('[data-right-question-gate]') === null,
+          at,
+        );
+        expect(below, 'the finger-room of the line does not lie over what stands below it').toBe(true);
+        await line.click();
+        await comesFree(phone);
+        expect((await look(phone)).end, 'nothing covers the end').toBe(true);
+        ledByLine += 1;
+      }
+      await sleep(800);
+      await phone.locator('[data-right-question-answer="No"]').filter({ visible: true }).last().click();
+      await card.waitFor({ state: 'detached', timeout: 30_000 });
+    }
+  }
+  say(`edge: the line led to the end ${ledByLine} times`);
+  expect(ledByLine).toBeGreaterThan(0);
+  await phone.setViewportSize({ width: 390, height: 660 });
+});
+
 /** Every answer at the bottom of the question's own page: its words, and whether a press on it would count. */
 const answers = (): Promise<{ readonly says: string; readonly free: boolean }[]> =>
   phone.evaluate(() =>
