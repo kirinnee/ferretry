@@ -167,6 +167,29 @@ describe('a title over 120 characters: only a run whose title is its very comman
   });
 });
 
+describe('long words of the program on a card', () => {
+  const value = `v-${'0123456789'.repeat(5)}`;
+  const mask = (text: string) => text.replaceAll(value, '‹secret›');
+  const clean = (request: ReturnType<typeof held>) => expect(JSON.stringify(request)).not.toContain('v-0');
+
+  test('a title of 150, 2,000 and 3,000 characters', () => {
+    for (const before of [100, 1_980]) {
+      const command = `echo ${'a'.repeat(before - 6)} ${value} end`;
+      for (const input of [{ command }, 'ls']) clean(held({ title: command, rawInput: input }, mask));
+    }
+    const long = `v-${'0123456789'.repeat(300)}`;
+    const command = `echo ${long}`;
+    const request = held({ title: command, rawInput: { command } }, text => text.replaceAll(long, '‹secret›'));
+    clean(request);
+    expect(request.toolTitle).toBe('echo ‹secret›');
+    expect(allowRows(request)).toHaveLength(1);
+  });
+
+  test('a row of over 300 characters', () => {
+    clean(held({ rawInput: 'ls' }, mask, [`${'a'.repeat(280)} ${value}`, `${'b'.repeat(280)} ${value}`]));
+  });
+});
+
 describe('a character nobody sees is only denied, and shown as text', () => {
   test('in the input: drawn as \\u202E, no allow, and the sentence says why without a terminal', () => {
     const request = held({ rawInput: 'echo safe \u202Eevil' });

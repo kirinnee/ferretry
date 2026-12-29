@@ -30,7 +30,7 @@ export const MAX_COUNT = 2 ** 40;
 export const MAX_TOOL_PAYLOAD = 16 * 1024;
 /**
  * The longest title of a tool call that is kept. A longer one (OpenCode and Copilot name a run by its whole command) is left out of the chat's row,
- * which then goes by the tool's kind; it is never cut, for half a secret would no longer be masked.
+ * which then goes by the tool's kind.
  */
 export const MAX_TOOL_TITLE = 2_000;
 /** The largest MCP App HTML an agent may store and the daemon serve (the MCP Apps host's own bound; the harness plugin re-exports it). */

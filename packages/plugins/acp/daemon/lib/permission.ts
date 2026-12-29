@@ -1,6 +1,6 @@
 import type { JsonValue } from '@ferretry/std';
 import { hasHidden, type RunnerRequestAnswer } from '@ferretry/core-ferrets/contract';
-import { MAX_TOOL_TITLE, type PermissionParams } from '../../contract/index.ts';
+import type { PermissionParams } from '../../contract/index.ts';
 
 /**
  * AN AGENT'S `session/request_permission`, AS THE CARD A PERSON ANSWERS.
@@ -316,10 +316,9 @@ export function holdRequest(
 ): HeldRequest {
   const { toolCall, options } = params;
   const offered = options.filter(option => option.kind === 'allow_once' || option.kind === 'reject_once');
-  // Longer than any title is kept: over the card's own limit too, so what is left out here is never allowed unseen.
-  const rawTitle = (toolCall.title ?? toolCall.kind ?? 'tool call').trim().slice(0, MAX_TOOL_TITLE) || 'tool call';
-  const title = bounded(rawTitle, TITLE_MAX);
+  const rawTitle = (toolCall.title ?? toolCall.kind ?? 'tool call').trim() || 'tool call';
   const maskedTitle = mask(rawTitle);
+  const title = bounded(maskedTitle, TITLE_MAX);
   const extra = toolCall as Readonly<Record<string, unknown>>;
   const flatTitle = escapedBreaks(maskedTitle);
   // A path kind is only the program's word: with a command or an address among its fields it is read as a tool USE, the whole input shown.
@@ -353,7 +352,7 @@ export function holdRequest(
     .map(option => ({
       kind: 'option',
       optionId: option.optionId,
-      label: bounded(option.name, 300),
+      label: bounded(mask(option.name) || option.name, 300),
       mapped: option.kind === 'allow_once' ? 'allow' : 'deny',
     }));
   // A person must be able to refuse, and a card has at least two rows: a cancel stands in for a refusal the agent did not offer.

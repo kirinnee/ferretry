@@ -47,6 +47,8 @@ interface Rig {
   readonly fail: { step: boolean; hold: boolean };
   /** What the work rule says to a call now; `undefined`: it looks at none. */
   readonly rule: { says: ((asked: PermissionParams) => Promise<string | undefined> | undefined) | undefined };
+  /** What the masker does to a text now; nothing by itself. */
+  readonly masker: { mask: (text: string) => string };
   /** How many times the step port was CALLED (before it waits for anything). */
   readonly calls: { step: number };
   /** While `on` is false the port writes nothing (a detach is letting go) and says so. */
@@ -68,6 +70,7 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
   };
   const fail = { step: false, hold: false };
   const rule: Rig['rule'] = { says: undefined };
+  const masker: Rig['masker'] = { mask: text => text };
   const calls = { step: 0 };
   const written = { on: true };
   const gate: Rig['gate'] = { step: undefined, hold: undefined };
@@ -103,13 +106,26 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
     hold: async (rpcId, asked) => {
       await gate.hold;
       if (fail.hold) throw new Error('masker');
-      return holdRequest(rpcId, `card-${rpcId}`, asked, 'fake-acp', text => text, `key-${asked.toolCall.toolCallId}`);
+      return holdRequest(rpcId, `card-${rpcId}`, asked, 'fake-acp', masker.mask, `key-${asked.toolCall.toolCallId}`);
     },
     now: () => ({ at: '2026-12-26T00:00:00.000Z', ...state }),
     audit: detail => void audits.push(detail.requestId),
     log: sink,
   };
-  return { desk: new AskDesk(ports, saved), ports, log, steps, audits, state, fail, rule, calls, written, gate };
+  return {
+    desk: new AskDesk(ports, saved),
+    ports,
+    log,
+    steps,
+    audits,
+    state,
+    fail,
+    rule,
+    masker,
+    calls,
+    written,
+    gate,
+  };
 };
 
 const settle = async (desk: AskDesk): Promise<void> => {
@@ -193,6 +209,21 @@ describe('the work rule is asked before anybody else', () => {
     const asks = rig();
     await ask(asks, 1, 't1', long as never);
     expect(asks.desk.head?.requestId).toBe('card-1');
+  });
+
+  test('both records of a card with a long title', async () => {
+    const value = `v-${'0123456789'.repeat(5)}`;
+    for (const before of [100, 1_980]) {
+      const command = `echo ${'a'.repeat(before - 6)} ${value} end`;
+      const r = rig();
+      r.masker.mask = text => text.replaceAll(value, '‹secret›');
+      await ask(r, 1, 't1', {
+        toolCall: { toolCallId: 't1', title: command, kind: 'execute', rawInput: 'ls' },
+      } as never);
+      expect(await r.desk.answer('card-1', { kind: 'deny' })).toBe('answered');
+      expect(r.steps.map(step => step.event?.t)).toEqual(expect.arrayContaining(['asked', 'chose']));
+      expect(JSON.stringify(r.steps)).not.toContain('v-0');
+    }
   });
 
   test('the mode counts as it is AFTER the rule was read: an owner who asked to be asked meanwhile is asked', async () => {
