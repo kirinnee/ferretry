@@ -601,7 +601,8 @@ test('a message the runner held and let go unsent is proven not sent at the next
   expect(w.rows.get('a')).toMatchObject({ fate: 'timed_out', unaccountedReason: 'not_delivered' });
   expect(w.rows.get('b')?.fate).toBe('queued');
   expect(w.rows.get('c')?.fate).toBe('accepted');
-  expect(w.retyped).toEqual([]);
+  // All three are past their time and stand nowhere. The other two take the ordinary road.
+  expect(w.retyped).toEqual(['b', 'c']);
 });
 
 test('a revive whose final pane read fails remains uncertain and is never relaunched or retyped', async () => {
