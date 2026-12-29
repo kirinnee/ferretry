@@ -93,6 +93,8 @@ const END_GRACE_MS = 2_000;
 
 /** How long a new host waits for the one before it to be really gone (it is killed after {@link END_GRACE_MS}); then what waits is told. */
 const GONE_WAIT_MS = 10_000;
+/** And this long for its place to be made ready: a few calls of systemd, slow on a computer that is full. */
+const PLACE_WAIT_MS = 20_000;
 
 /** What the log says of a worker that ended by itself: these words and no others, whatever the host sent (its own go to the engine). */
 const WORKER_STOPPED = 'its worker stopped';
@@ -136,6 +138,11 @@ export interface VoiceHostParts {
    * as diagnostics. Without one nothing is said, and what is printed is read and dropped.
    */
   readonly log?: DiagnosticLog;
+  /**
+   * The slice this start goes in, made ready just now; `undefined` starts it as any child. A rejection is the one sentence why it must not
+   * start. Asked before EACH start: the limits may have changed since the last.
+   */
+  readonly place?: () => Promise<string | undefined>;
   /** How long an unused host lives (a test shortens it). */
   readonly idleMs?: number;
 }
@@ -188,21 +195,42 @@ class HostProcess {
         resolve();
       };
     });
-    if (before === undefined) this.start();
-    else {
-      const giveUp = parts.clock.after(milliseconds(GONE_WAIT_MS), () => this.finish('the one before it did not end'));
-      void before.then(() => {
-        giveUp();
-        // Given up on, or ended, while it waited: it never was a process.
-        if (this.over) this.setGone();
-        else this.startLate();
-      });
+    if (before === undefined && parts.place === undefined) this.start(undefined);
+    else void this.prepare(before);
+  }
+
+  /** Waits for the host before this one to be gone, then for the place, and starts; each has its own time and its own sentence. */
+  private async prepare(before: Promise<void> | undefined): Promise<void> {
+    try {
+      if (before !== undefined) {
+        const cancel = this.within(GONE_WAIT_MS, 'the one before it did not end');
+        await before;
+        cancel();
+      }
+      // Given up on, or ended, while it waited: it never was a process.
+      if (this.over) return this.setGone();
+      const cancel = this.within(PLACE_WAIT_MS, 'this computer did not make its place ready in time');
+      const slice = await this.parts.place?.().finally(cancel);
+      if (this.over) this.setGone();
+      else this.startLate(slice);
+    } catch (error) {
+      this.finish(error instanceof Error ? error.message : String(error));
+      this.setGone();
     }
   }
 
-  private start(): void {
+  private within(ms: number, sentence: string): () => void {
+    return this.parts.clock.after(milliseconds(ms), () => this.finish(sentence));
+  }
+
+  private start(slice: string | undefined): void {
     const { command, spawn } = this.parts;
-    const child = spawn.start(command.program, [...command.args], { sealed: true, env: {}, extraPipes: 1 });
+    const child = spawn.start(command.program, [...command.args], {
+      sealed: true,
+      env: {},
+      extraPipes: 1,
+      ...(slice === undefined ? {} : { slice }),
+    });
     this.child = child;
     this.startedMs = this.parts.clock.nowMs();
     void child.exited.then(this.setGone, this.setGone);
@@ -210,9 +238,9 @@ class HostProcess {
   }
 
   /** {@link start} once the host before is gone, with what was asked meanwhile. */
-  private startLate(): void {
+  private startLate(slice: string | undefined): void {
     try {
-      this.start();
+      this.start(slice);
       for (const piece of this.unsent.splice(0)) this.child?.write(piece);
     } catch {
       this.fail('it could not be started');

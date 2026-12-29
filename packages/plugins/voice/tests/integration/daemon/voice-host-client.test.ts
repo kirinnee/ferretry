@@ -837,3 +837,87 @@ describe('a host whose own handles misbehave', () => {
     for (const pid of spawnedPids) expect(await gone(pid)).toBe(true);
   });
 });
+
+describe('the place of a host', () => {
+  const told = (slice: () => string | undefined) => {
+    const starts: (string | undefined)[] = [];
+    return {
+      starts,
+      spawn: {
+        // The slice is the kernel's to honour; here it is written down and the child starts as any.
+        start: (program: string, args: readonly string[], options?: { readonly slice?: string }) => {
+          const { slice: asked, ...rest } = options ?? {};
+          starts.push(asked);
+          return spawns.start(program, args, rest);
+        },
+      },
+      place: async () => slice(),
+    };
+  };
+
+  test('is asked before each start, and the child is started in it', async () => {
+    let slice: string | undefined = 'ferretry_fleet-voice.slice';
+    const { starts, spawn, place } = told(() => slice);
+    const host = hostOf({ spawn, place });
+    const first = open(host);
+    const one = await first.call(speak('one'));
+    await expect(first.call(speak('SEGV now'))).rejects.toBeInstanceOf(ChildStopped);
+    slice = undefined;
+    const two = await open(host).call(speak('two'));
+    expect(two.pid).not.toBe(one.pid);
+    expect(starts).toEqual(['ferretry_fleet-voice.slice', undefined]);
+    await host.terminate();
+    expect(await gone(two.pid)).toBe(true);
+  });
+
+  test('that is refused starts nothing, and what waited is told the sentence; the next use asks again', async () => {
+    let refused = true;
+    const { starts, spawn } = told(() => undefined);
+    const host = hostOf({
+      spawn,
+      place: async () => {
+        if (refused) throw new Error('limits are switched on in limits.yaml but cannot be applied: no user manager');
+        return undefined;
+      },
+    });
+    const why = await failureOf(open(host).call(speak('one')));
+    expect(why).toBeInstanceOf(ChildStopped);
+    expect(why.message).toContain('limits are switched on in limits.yaml but cannot be applied: no user manager');
+    expect(starts).toEqual([]);
+    refused = false;
+    const reply = await open(host).call(speak('three'));
+    expect(reply.samples.length).toBe(160);
+    await host.terminate();
+    expect(await gone(reply.pid)).toBe(true);
+  });
+
+  test('that never gets ready is given up after its own time, in its own words, and starts nothing when it comes after all', async () => {
+    const { starts, spawn } = told(() => undefined);
+    const clock = fixedClock();
+    const late = Promise.withResolvers<string | undefined>();
+    const host = hostOf({ spawn, clock, place: async () => await late.promise });
+    let told = false;
+    const waiting = failureOf(open(host).call(speak('one'))).finally(() => (told = true));
+    await Bun.sleep(5);
+    await clock.advance(19_000);
+    await Bun.sleep(5);
+    expect(told).toBe(false);
+    await clock.advance(1_000);
+    expect((await waiting).message).toBe('The reply voice stopped: this computer did not make its place ready in time.');
+    late.resolve('ferretry_fleet-voice.slice');
+    await Bun.sleep(5);
+    expect(starts).toEqual([]);
+  });
+
+  test('that comes after the host was ended starts nothing', async () => {
+    const { starts, spawn } = told(() => undefined);
+    const late = Promise.withResolvers<string | undefined>();
+    const host = hostOf({ spawn, place: async () => await late.promise });
+    const waiting = failureOf(open(host).call(speak('one')));
+    const ended = host.terminate();
+    late.resolve('ferretry_fleet-voice.slice');
+    await ended;
+    expect(await waiting).toBeInstanceOf(ChildStopped);
+    expect(starts).toEqual([]);
+  });
+});

@@ -222,7 +222,7 @@ describe('saying it in plain words', () => {
 
     // Assert
     should(view.lines[0]).equal(
-      'ferrets: memory 44 GiB soft / 46 GiB hard of a 48 GiB user budget · CPU weight 50 (daemon 1000, voice not running; gets 200 when it starts) · disk priority: no effect on this disk (scheduler none)',
+      'ferrets: memory 44 GiB soft / 46 GiB hard of a 48 GiB user budget · CPU weight 50 (daemon 1000; among the ferrets voice not running; gets 2000 when it starts) · disk priority: no effect on this disk (scheduler none)',
     );
     should(view.enforcement).equal('cgroups');
     should(view.disk.effect).equal('none');

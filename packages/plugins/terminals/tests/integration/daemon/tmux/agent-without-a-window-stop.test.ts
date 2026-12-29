@@ -230,7 +230,8 @@ describe('the stop of a ferret without a window', () => {
 
   it('should be reached by the port that places an agent, through the runner of the windows', async () => {
     const w = machine([row(10), row(12), row(20, 1, at(OTHER))]);
-    const port = new LimitsPlacement({ command: async (_ferret, command) => command }, new TmuxRunner(w.options));
+    const port = new LimitsPlacement(
+      { command: async (_ferret, command) => command, voice: async () => ({ kind: 'open', because: 'not asked here' }) }, new TmuxRunner(w.options));
     await port.began('own' as never, { pid: 10, command: launch(OWN) });
     await port.end('own' as never, async () => w.gone(10));
     expect(ended(w)).toEqual([12]);
