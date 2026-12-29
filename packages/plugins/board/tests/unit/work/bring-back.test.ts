@@ -4,6 +4,7 @@ import type { CardStage, Task, TaskId, WorkBlock } from '../../../contract/index
 import { applyAction, BoardError, BoardIndex, type BoardStanding } from '../../../daemon/lib/board/index.ts';
 import { backSentence, broughtBack } from '../../../daemon/lib/work/bring-back.ts';
 import { boardTask, MACHINE, NOW } from '../../support/board.ts';
+import { workWorld } from '../../support/work.ts';
 
 const F1 = 'F1' as TaskId;
 const F2 = 'F2' as TaskId;
@@ -103,6 +104,14 @@ describe('who may', () => {
       expect(() => act(standing)).toThrow('only the owner may bring back &F1');
     },
   );
+});
+
+test('the owner moving a dropped task by its stage hears the way back, and nothing moves', async () => {
+  const world = workWorld([dropped([['work']])]);
+  await expect(world.work.move(F1, { stage: 'work', reason: 'go on' }, actor)).rejects.toThrow(
+    '&F1 was dropped: bring it back first (fy task bring-back F1)',
+  );
+  expect(world.store.cards.get(F1)?.work.stage).toBe('dropped');
 });
 
 test('its ferret reads where it stands, and what is asked meanwhile', () => {
