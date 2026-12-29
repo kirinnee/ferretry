@@ -52,6 +52,7 @@ export type BoardOperation =
   | 'file'
   | 'refile'
   | 'drop'
+  | 'bring-back'
   | 'assign'
   | 'order'
   | 'replan'
@@ -89,6 +90,7 @@ export const OPERATION_STANDINGS: Readonly<Record<BoardOperation, readonly Board
   file: WORKERS,
   refile: [...WORKERS, 'daemon'],
   drop: SUBTREE_PLANNERS,
+  'bring-back': HUMAN,
   assign: SUBTREE_PLANNERS,
   order: PLANNERS,
   replan: PLANNERS,
@@ -197,6 +199,7 @@ const OPERATION_WORDS: Readonly<Record<BoardOperation, string>> = {
   file: 'claim files on',
   refile: 'refile',
   drop: 'drop',
+  'bring-back': 'bring back',
   assign: 'reassign',
   order: 'reorder',
   replan: 'retitle or rewrite the brief of',

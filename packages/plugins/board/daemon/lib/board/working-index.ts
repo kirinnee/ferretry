@@ -188,6 +188,8 @@ export const readsOpenBoard = (request: TaskActionRequest): boolean => {
  */
 export const writesDependencyGraph = (request: TaskActionRequest): boolean => {
   switch (request.action) {
+    // Its waits and its claims count again.
+    case 'bring-back':
     case 'depend':
     case 'undepend':
     case 'reparent':

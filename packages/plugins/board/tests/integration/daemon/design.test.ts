@@ -201,6 +201,21 @@ describe('a design over the wire', () => {
     expect((await world.store.get(id as never))?.work?.stage).toBe('spec');
   });
 
+  test('dropped and brought back by the owner: the design is asked about anew, and that yes counts', async () => {
+    const world = await boot({ through });
+    const id = await inDiscovery(world);
+    await hand(world, id, { start: START });
+    const act = async (body: object) =>
+      expect((await world.host.request('POST', `/v1/board/tasks/${id}`, { body, ...owner })).status).toBe(200);
+    await act({ action: 'drop', reason: 'no garden this year' });
+    await act({ action: 'bring-back', reason: 'a garden after all' });
+    const [again, ...more] = world.openAsks().filter(ask => ask.raiseKey?.startsWith(`board.design:${id}:`) === true);
+    expect(more).toEqual([]);
+    await world.ownerAnswer(again?.id ?? '', 'approve', undefined, 'host', undefined, again?.version);
+    await deliver(world, again?.id ?? '');
+    expect(await view(world, id)).toMatchObject({ state: 'approved', inForce: 1 });
+  });
+
   test.each(['approve', 'change', 'not-now'])(
     '"%s" pressed in the moment of the drop brings nothing back',
     async choice => {

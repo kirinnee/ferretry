@@ -44,6 +44,7 @@ const SUB_FERRET_DOING: Readonly<Record<TaskActionRequest['action'], string>> = 
   depend: 'add dependencies to tasks',
   undepend: 'remove dependencies from tasks',
   drop: 'drop a task outside your own subtree',
+  'bring-back': 'bring a dropped task back',
   clarify: 'clarify tasks',
   link: 'link a commit or doc to tasks',
   assign: 'reassign a task outside your own subtree',

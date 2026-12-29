@@ -340,6 +340,13 @@ export const buildAssignAction = (assignee: string | null): TaskActionRequest =>
 /** `claim` names no one: the daemon takes the caller's own session from its credential. */
 export const buildClaimAction = (): TaskActionRequest => action({ action: 'claim' }, 'cannot claim');
 
+/** A dropped task comes back where it was; `reason` (optional) is kept in its history. */
+export const buildBringBackAction = (reason: string | undefined): TaskActionRequest =>
+  action(
+    { action: 'bring-back', ...(present(reason) === undefined ? {} : { reason: present(reason) }) },
+    'cannot bring back',
+  );
+
 /** `adopt` names no one either: the caller is the adopter, and `reason` (optional) is kept in the task's history. */
 export const buildAdoptAction = (reason: string | undefined): TaskActionRequest =>
   action({ action: 'adopt', ...(present(reason) === undefined ? {} : { reason: present(reason) }) }, 'cannot adopt');
