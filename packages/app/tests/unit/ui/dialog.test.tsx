@@ -48,6 +48,30 @@ describe('Dialog', () => {
     await mounted.unmount();
   });
 
+  it('says how far up a window over a page in use reaches, and nothing once it is closed or for a modal', async () => {
+    const root = document.documentElement;
+    const reach = () => [root.hasAttribute('data-window-at-foot'), root.style.getPropertyValue('--window-foot')];
+    let top = window.innerHeight - 300.4;
+    const box = spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => ({ top }) as DOMRect);
+    try {
+      const mounted = await mount(dialog());
+      expect(reach()).toEqual([false, '']);
+      await mounted.render(dialog({ modal: false }));
+      expect(reach()).toEqual([true, '301px']);
+      top = window.innerHeight - 120;
+      await interact(() => window.dispatchEvent(new Event('resize')));
+      expect(reach()).toEqual([true, '120px']);
+      await mounted.render(dialog({ modal: false, open: false }));
+      expect(reach()).toEqual([false, '']);
+      await mounted.render(dialog({ modal: false }));
+      expect(reach()).toEqual([true, '120px']);
+      await mounted.unmount();
+      expect(reach()).toEqual([false, '']);
+    } finally {
+      box.mockRestore();
+    }
+  });
+
   it('renders nothing while closed', async () => {
     const mounted = await mount(dialog({ open: false, variant: 'fullscreen' }));
     expect(document.querySelector('[role="dialog"]')).toBeNull();
