@@ -14,14 +14,33 @@ import { AgendaIdSchema } from '../../../contract/v2/index.ts';
  */
 export const TAP_WAIT = { ms: 5_000, boot: 10_000 };
 
-const raised = (card: RequestCard): number => {
-  const at = Date.parse(card.raisedAt);
-  return Number.isFinite(at) ? at : 0;
+const instant = (at: string | undefined): number => {
+  const read = Date.parse(at ?? '');
+  return Number.isFinite(read) ? read : Number.POSITIVE_INFINITY;
 };
 
-/** The pending cards in the order the modal shows them: lowest rank first (a code is 0: it expires in seconds), newest first inside a rank. */
+/** Orders two instants, an unreadable one last (two of them are equal: `Infinity - Infinity` is no number). */
+const sooner = (a: number, b: number): number => (a === b ? 0 : a - b);
+
+/** The pending cards as ONE QUEUE: the oldest first and a new one at the end, whatever it is about. */
 export function orderCards(cards: readonly RequestCard[]): readonly RequestCard[] {
-  return cards.filter(card => card.pending).toSorted((a, b) => a.rank - b.rank || raised(b) - raised(a));
+  return cards
+    .filter(card => card.pending)
+    .toSorted((a, b) => sooner(instant(a.raisedAt), instant(b.raisedAt)) || a.key.localeCompare(b.key));
+}
+
+/** Of the cards that wait behind the one on screen, the one that runs out first: it keeps its place, and the window says how long it has left. */
+export const runsOutNext = (waiting: readonly RequestCard[], now: number): RequestCard | undefined =>
+  waiting
+    .filter(card => card.runsOutAt !== undefined && instant(card.runsOutAt) > now)
+    .toSorted((a, b) => sooner(instant(a.runsOutAt), instant(b.runsOutAt)))[0];
+
+/** "4 min left", "50 s left"; nothing once it is over or when the instant cannot be read. */
+export function leftWords(runsOutAt: string | undefined, now: number): string | undefined {
+  const left = instant(runsOutAt) - now;
+  if (!Number.isFinite(left) || left <= 0) return undefined;
+  const seconds = Math.ceil(left / 1_000);
+  return seconds < 60 ? `${String(seconds)} s left` : `${String(Math.floor(seconds / 60))} min left`;
 }
 
 /** Whether `name` (what `openRequest` was given) names this card: its ask, or its own key for one that has no ask. */

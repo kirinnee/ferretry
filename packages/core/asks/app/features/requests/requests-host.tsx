@@ -1,6 +1,7 @@
 /**
- * THE REQUESTS MODAL: the cards waiting on THIS machine show as a modal, one at a time, lowest rank first (a code) and the newest
- * first, WHEN THE OWNER ASKS FOR IT (a tap, `openRequest`, Next, the bar's Open). The app never opens it by itself over a page:
+ * THE REQUESTS MODAL: the cards waiting on THIS machine show as a modal, one at a time, as ONE QUEUE: the oldest first, a new one always at the end, whatever
+ * it is about. What is open is never replaced or moved by a new one. A card that runs out in minutes (a code) keeps its place too: the window says how long
+ * it has left and opens it on a press. The window comes WHEN THE OWNER ASKS FOR IT (a tap, `openRequest`, Next, the bar's Open) or after a pause in typing:
  * with cards waiting and no window up, ONE quiet line in the frame's status strip says so (the request's title, or "3 requests wait for you") with Open and
  * Put away, and the Needs-you count stays. The shell mounts it once per paired
  * machine at the frame root (`shell.background`, so it is there on every page, phone included), and it draws nothing
@@ -63,7 +64,7 @@ import {
 import { Dialog } from '@ferretry/app/ui';
 import { type MouseEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { listKind } from './kind-reads.ts';
-import { chooseCard, isNamed, isStale, orderCards, TAP_WAIT } from './requests-model.ts';
+import { chooseCard, isNamed, isStale, leftWords, orderCards, runsOutNext, TAP_WAIT } from './requests-model.ts';
 import { readClosed, writeClosed } from './requests-closed.ts';
 import { POPUP, pressedHere, useLiveAfter, useTypingPause } from './popup-guards.ts';
 import { quietThePage, takesText } from './page-tap-guard.ts';
@@ -112,6 +113,28 @@ function personIsOn(modal: Element, mouseMoved: boolean): boolean {
     (mouseMoved && test(() => modal.matches(':hover'))) ||
     test(() => modal.querySelector(':focus-visible') !== null) ||
     modal.querySelector('details[open]') !== null
+  );
+}
+
+/**
+ * The card behind this one that runs out first: how long it has left, and a press that opens it now. The card on screen keeps its place in the queue. The
+ * button is dead for the first half second, as a new card is: it comes by itself, perhaps under a finger that was on its way.
+ */
+function RunsOut({ card, onOpen }: { readonly card: RequestCard; readonly onOpen: () => void }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const every = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(every);
+  }, []);
+  const live = useLiveAfter(card.key);
+  const left = leftWords(card.runsOutAt, now);
+  return left === undefined ? null : (
+    <div className="flex w-full items-center justify-between gap-3" data-requests-runs-out={card.key}>
+      <p className="m-0 min-w-0 break-words text-meta text-warn">{`Also waiting: ${barWords(card.title)}, ${left}`}</p>
+      <button className="kt-btn shrink-0" disabled={!live} onClick={onOpen} type="button">
+        Open it
+      </button>
+    </div>
   );
 }
 
@@ -681,6 +704,15 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     : orderCards(cards).filter(
         each => !live.current.barAway.has(each.key) && (each.own !== true || live.current.ownHere.has(each.key)),
       );
+  /** Opens exactly this card, the person's own pick. */
+  const pick = (target: RequestCard): void => {
+    const now = live.current;
+    now.leftKey = undefined;
+    now.kept = undefined;
+    now.currentKey = target.key;
+    setCurrentKey(target.key);
+    setAskedKey(target.key);
+  };
   /** Opens exactly the card the line stands for (the first of it), whatever was closed before or put away. */
   const openFromBar = (): void => {
     const now = live.current;
@@ -691,12 +723,9 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     now.resting.delete(target.key);
     now.fromBar = target.key;
     remember();
-    now.leftKey = undefined;
-    now.kept = undefined;
-    now.currentKey = target.key;
-    setCurrentKey(target.key);
-    setAskedKey(target.key);
+    pick(target);
   };
+  const runsOut = runsOutNext(waiting, Date.now());
   const putAway = (): void => {
     for (const each of barCards) live.current.barAway.add(each.key);
     remember();
@@ -733,6 +762,17 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
         footer={
           card === undefined ? undefined : (
             <div className="flex w-full min-w-0 flex-col gap-3">
+              {/* Above the answers: when it comes, no answer moves away under a finger and nothing of it lies where one stood. */}
+              {runsOut === undefined ? null : (
+                <RunsOut
+                  card={runsOut}
+                  key={runsOut.key}
+                  onOpen={() => {
+                    noteRequestPress();
+                    pick(runsOut);
+                  }}
+                />
+              )}
               {/* The card's own row of answers (`RequestButtons`), under the part that scrolls: No is in reach however long the request is. */}
               <div
                 className="max-h-[40dvh] min-w-0 overflow-y-auto empty:hidden"
