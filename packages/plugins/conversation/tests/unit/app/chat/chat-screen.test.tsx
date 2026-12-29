@@ -16,6 +16,8 @@ import { useContext } from 'react';
 import type { DeviceSync, ObjectView } from '@ferretry/app';
 import { ChatScreen } from '../../../../app/chat/chat-screen.tsx';
 import { ConversationClientProvider } from '../../../../app/client.ts';
+import { documentDraftStore } from '../../../../app/composer/drafts.ts';
+import { daemonConnection, daemonFerretScope } from '../../../../app/composer/seam.ts';
 import { askWhileGone, GONE_RETRIES_MS } from '../../../../app/chat/use-conversation-log.ts';
 import { FRESH_FERRET_MS } from '../../../../app/chat/use-fresh-ferret.ts';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
@@ -453,8 +455,12 @@ describe('a ferret the chat cannot read still gets its page (degrade, never blan
     client.on(VIEW, () => {
       throw new DaemonCallError(410, 'ferret_purged', 'ferret shared was deleted by retention');
     });
+    documentDraftStore.save(daemonFerretScope(daemonConnection('alpha'), 'shared'), 'half a sentence');
     const view = await open(client, 'shared');
     await waitFor(() => view.container.querySelector('[data-session-deleted]') !== null, 'the words');
+    await waitFor(() => view.container.querySelector('[data-unsent-words]') !== null, 'what was started');
+    expect(view.container.querySelector('[data-unsent-words]')?.textContent).toContain('half a sentence');
+    documentDraftStore.clear(daemonFerretScope(daemonConnection('alpha'), 'shared'));
 
     expect(view.container.querySelector('[data-session-deleted]')?.textContent).toBe(
       "This ferret was deleted and cannot be brought back. Ferretry did not touch the agent's own files, where the talk may still be.",
