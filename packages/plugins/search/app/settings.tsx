@@ -9,7 +9,7 @@
  */
 import { daemonOfClient, SettingGroup, SettingRow, useRead, useAction } from '@ferretry/app';
 import {
-  CONFIRM_TO_LOOK_AGAIN,
+  ConfirmToLookAgain,
   ConfirmToSee,
   isStepUpRefusal,
   SecretInput,
@@ -230,17 +230,14 @@ export function SearchSettings({ client }: { readonly client: Client }) {
   const error = action.error === undefined ? null : reason(action.error);
   const addKey = useSecretField(typed => typed.trim().length);
 
-  const ask = toConfirm ? (
-    <ConfirmToSee
-      line={
-        view === null
-          ? 'This machine wants your passkey before it shows which search keys it holds.'
-          : CONFIRM_TO_LOOK_AGAIN
-      }
-      onConfirm={() => void read.reload()}
-    />
-  ) : null;
-  if (view === null && ask !== null) return ask;
+  const confirm = () => void read.reload();
+  if (toConfirm && view === null)
+    return (
+      <ConfirmToSee
+        line="This machine wants your passkey before it shows which search keys it holds."
+        onConfirm={confirm}
+      />
+    );
   if (failure !== null)
     return (
       <p role="status" className="m-0 text-cell text-muted">
@@ -315,7 +312,7 @@ export function SearchSettings({ client }: { readonly client: Client }) {
 
   return (
     <div className="min-w-0" data-testid="search-settings">
-      {ask}
+      {toConfirm ? <ConfirmToLookAgain onConfirm={confirm} /> : null}
       <SettingGroup label="Web search">
         <SettingRow
           name="What web search is"
