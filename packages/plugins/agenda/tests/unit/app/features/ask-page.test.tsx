@@ -687,6 +687,18 @@ describe('Loops’ cards on the page', () => {
     expect(drawn.at(-1)).toMatchObject({ raiseKey: 'loops.held:F12:g1:3', ferret: '' });
   });
 
+  it('can be put off on its page, and has no second Not needed beside the card’s own', async () => {
+    const { root } = await drawLoops(loopsAsk({ type: 'reply', raiseKey: `loops.watch:F12:${'a'.repeat(64)}` }));
+    await click(root, '[aria-label="More"]');
+    await spin();
+    expect(document.body.textContent).toContain('Copy link');
+    expect(document.body.textContent).not.toContain('Not needed');
+    await click(root, '[aria-label="More"]');
+    await click(root, '[data-ask-later]');
+    await spin();
+    expect(root.querySelector('[data-ask-later-bar]')?.textContent).toContain('Back at');
+  });
+
   it('says what a watch is for BEFORE what is asked, whole; a stopped loop keeps its context to its card, and a closed item its place', async () => {
     const words = 'It is for the task “The oak stands”. What for, in the ferret’s words: “It fell twice.”';
     const watch = {
