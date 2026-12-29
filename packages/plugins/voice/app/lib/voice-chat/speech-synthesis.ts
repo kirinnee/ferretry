@@ -200,7 +200,7 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
       };
     },
     voices: () => (synth === null ? [] : synth.getVoices().map(asVoice)),
-    unlock: () => {
+    unlock: refused => {
       if (synth === null || unlocked) return;
       unlocked = true;
       try {
@@ -209,7 +209,7 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
         synth.speak(silent);
       } catch {
         unlocked = false;
-        console.warn('voice: this device refused to let its own voice begin');
+        refused?.();
       }
     },
     speak: (request: SpeakRequest, onEvent) => {
@@ -392,7 +392,7 @@ function deviceReads(): boolean {
  * (https://bugs.webkit.org/show_bug.cgi?id=218815), and the computer's voice is such a sound, made in the same tap: a silent word for
  * everybody could take the reply from the many who hear the computer.
  */
-export function unlockDeviceVoice(): void {
+export function unlockDeviceVoice(refused?: () => void): void {
   if (!deviceReads()) return;
   const synth = globalThis.speechSynthesis;
   if (tapped === undefined || tapped.synth !== synth) {
@@ -400,5 +400,5 @@ export function unlockDeviceVoice(): void {
     if (!speaker.supported) return;
     tapped = { synth, speaker };
   }
-  tapped.speaker.unlock();
+  tapped.speaker.unlock(refused);
 }
