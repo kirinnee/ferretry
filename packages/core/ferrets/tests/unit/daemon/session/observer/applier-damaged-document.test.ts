@@ -30,6 +30,41 @@ const asked: TranscriptEvent = {
   },
 };
 
+describe('what an applier tells of a report it wrote', () => {
+  it('should hand on the report and what stood before it, once, and nothing when it changed nothing', async () => {
+    const { storage, folder } = await memoryStorage({ clock: { now: () => AT } });
+    cleanups.push(async () => await storage.close());
+    folder.plant(
+      FerretStateFile,
+      JSON.stringify({
+        format: 1,
+        id: ID,
+        status: 'running',
+        turn: 1,
+        lastActivityAt: AT,
+        observedReasoningEffort: 'high',
+      }),
+      ID,
+    );
+    const told: unknown[] = [];
+    const subject = new SessionObservationApplier(
+      storage,
+      { all: async () => new Map(), append: async () => undefined },
+      new KeyedSerialExecutor(),
+      SCRIPTED_QUESTIONS,
+      undefined,
+      undefined,
+      (id, before, now) => void told.push([id, before.observedReasoningEffort, now.reasoningEffort]),
+    );
+    const patch = { kind: 'runtime', observed: { reasoningEffort: 'low', at: AT } } as const;
+
+    should(await subject.apply(ID, patch, AT)).be.true();
+    should(await subject.apply(ID, patch, AT)).be.false();
+
+    should(told).eql([[ID, 'high', 'low']]);
+  });
+});
+
 // No guarantees row covers this rule (docs/rebuild/guarantees.tsv names none); the test pins today's behaviour.
 describe('SessionObservationApplier over a damaged state document (no guarantees row)', () => {
   it('should write nothing, and not throw, over a state.json the schema refuses, under the lock', async () => {

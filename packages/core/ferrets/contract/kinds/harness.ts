@@ -119,6 +119,11 @@ export interface TranscriptReader {
    */
   readCovering?(ferret: FerretId, since: Instant): Promise<TranscriptCoverage>;
   /**
+   * Additive: every level this transcript names is the one the person's session stands on, never one of a single turn or of a
+   * mode, so a change seen from one record to the next is a level typed by hand and is kept at a restart. Absent: it may not be.
+   */
+  readonly namesStandingEffort?: true;
+  /**
    * Additive (the send tracker's evidence, after a `/clear`): the ids of conversations in this ferret's OWN conversation
    * folder that are not the one it is bound to, were written since `since`, and are not held by another ferret of this
    * machine. A send is not provably ABSENT while one stands: the harness may have gone on in it (`/clear`), and the bound

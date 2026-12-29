@@ -6,6 +6,7 @@ import type { ChildEnvironment, FerretId } from '@ferretry/kernel/contract';
 import type { LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { HOME_FILES, homeText } from '../../daemon/lib/harness/launch.ts';
 import { claudeRun } from '../../daemon/lib/harness/run.ts';
+import { parseTail } from '../../daemon/lib/harness/transcript.ts';
 
 /**
  * WHICH EFFORT THE REAL CLAUDE CODE SENDS for a launch as Ferretry builds it (`homeText` writes the home, `claudeRun` the command),
@@ -30,6 +31,7 @@ async function sent(
   picked: string | undefined,
   own: Record<string, unknown>,
   edit: (words: readonly string[]) => readonly string[] = words => words,
+  prompt = 'say hi',
 ): Promise<readonly string[]> {
   const efforts: string[] = [];
   const server = Bun.serve({
@@ -83,7 +85,7 @@ async function sent(
       conversation: { kind: 'new', id: crypto.randomUUID() },
     });
     const [program, ...args] = edit(run.start.command) as [string, ...string[]];
-    const child = Bun.spawn([Bun.which(program) ?? program, ...args, '-p', 'say hi'], {
+    const child = Bun.spawn([Bun.which(program) ?? program, ...args, '-p', prompt], {
       cwd: folder,
       env: {
         PATH: process.env.PATH ?? '',
@@ -104,6 +106,29 @@ async function sent(
     server.stop(true);
   }
 }
+
+/** The levels the transcripts under one home name, as the turn watch reads them. */
+async function named(name: string): Promise<readonly (string | undefined)[]> {
+  const found = await Array.fromAsync(
+    new Bun.Glob('**/projects/**/*.jsonl').scan({ cwd: join(root, name), dot: true }),
+  );
+  const texts = await Promise.all(found.map(async file => await Bun.file(join(root, name, file)).text()));
+  return texts.flatMap(text =>
+    parseTail(text, false).flatMap(record => (record.kind === 'settings' ? [record.reasoningEffort] : [])),
+  );
+}
+
+describe.skipIf(CLAUDE === null)('the level a transcript names (real Claude Code)', () => {
+  test('is the one the session stands on', async () => {
+    await sent('stands', 'low', {});
+    expect(await named('stands')).toEqual(['low']);
+  }, 60_000);
+
+  test('stays it in a turn that asks for more thinking by a word, which is therefore no level typed by hand', async () => {
+    await sent('word', 'low', {}, words => words, 'ultrathink: say hi');
+    expect(await named('word')).toEqual(['low']);
+  }, 60_000);
+});
 
 describe.skipIf(CLAUDE === null)('the effort of a launch reaches the model (real Claude Code)', () => {
   test('a picked level is the one that is sent, over the level of the person’s own settings; max too', async () => {

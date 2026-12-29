@@ -4,11 +4,13 @@ import {
   currentLaunchEffort,
   currentLaunchFast,
   currentLaunchModel,
+  effortTypedByHand,
   movedModel,
   movedModelSource,
   pickedModelSource,
   plannedModelSource,
   relaunchModelSource,
+  withoutOlderModelReport,
 } from '../../../../../daemon/lib/session/launch/index.ts';
 import {
   observedModelStatePatch,
@@ -19,6 +21,68 @@ import { launchConfig, launchState } from './support.ts';
 const LATER = '2027-01-15T09:00:00.000Z';
 const EARLIER = '2027-01-15T07:00:00.000Z';
 const servesAll = () => true;
+
+describe('withoutOlderModelReport', () => {
+  const PICKED = '2027-01-15T08:30:00.000Z';
+  const old = { observedModel: 'claude-opus-5', observedModelAt: LATER, observedModelEvidenceAt: EARLIER };
+
+  it('should let the model just picked stand until the harness answers once on it', () => {
+    const config = launchConfig({ model: 'claude-haiku-5' });
+
+    // Red without it: the last answer, still on the old model, is newer than the ferret's start.
+    should(currentLaunchModel(config, launchState(old), servesAll)).equal('claude-opus-5');
+    should(currentLaunchModel(config, withoutOlderModelReport(launchState(old), PICKED), servesAll)).equal(
+      'claude-haiku-5',
+    );
+    const unnamed = launchState({ observedModel: 'claude-opus-5', observedModelAt: LATER });
+    should(withoutOlderModelReport(unnamed, PICKED)).not.have.property('observedModel');
+  });
+
+  it('should keep a report from after the pick, and every report where nothing was picked', () => {
+    const newer = launchState({ ...old, observedModelEvidenceAt: LATER });
+    should(withoutOlderModelReport(newer, PICKED)).equal(newer);
+    const state = launchState(old);
+    should(withoutOlderModelReport(state, undefined)).equal(state);
+  });
+});
+
+describe('effortTypedByHand', () => {
+  const on = (observedReasoningEffort?: string) => ({
+    observedModel: 'opus',
+    observedModelAt: LATER,
+    ...(observedReasoningEffort === undefined ? {} : { observedReasoningEffort }),
+  });
+
+  it.each([
+    ['the picked level stood and another one is named', 'high', on('high'), { reasoningEffort: 'low' }, 'low'],
+    [
+      'nobody picked one, and the level changed',
+      undefined,
+      on('medium'),
+      { model: 'opus', reasoningEffort: 'low' },
+      'low',
+    ],
+    // A ferret from before this, on its model's own default although "high" was picked: no choice of anybody.
+    ['the first report of a ferret', 'high', on(), { reasoningEffort: 'medium' }, undefined],
+    ['the picked level never stood', 'high', on('medium'), { reasoningEffort: 'low' }, undefined],
+    ['the change is Ferretry’s own, written already', 'low', on('high'), { reasoningEffort: 'low' }, undefined],
+    ['the level is the same', 'high', on('high'), { reasoningEffort: 'high' }, undefined],
+    ['the model changed with it', 'high', on('high'), { model: 'haiku', reasoningEffort: 'low' }, undefined],
+    ['no level is named', 'high', on('high'), { model: 'opus' }, undefined],
+  ])('should judge: %s', (_name, picked, before, now, expected) => {
+    should(effortTypedByHand(picked, EARLIER, before, now)).equal(expected);
+  });
+
+  it('should take no level for a choice that a new launch brought with it, or that no launch is known of', () => {
+    // Nobody picked one, the ferret moved to a login whose default is another: its first answer there names it.
+    const now = { model: 'opus', reasoningEffort: 'high' };
+    should(effortTypedByHand(undefined, LATER, on('medium'), now)).be.undefined();
+    should(effortTypedByHand(undefined, undefined, on('medium'), now)).be.undefined();
+    should(
+      effortTypedByHand(undefined, EARLIER, { observedModel: 'opus', observedReasoningEffort: 'medium' }, now),
+    ).be.undefined();
+  });
+});
 
 describe('currentLaunchModel', () => {
   it('should keep a model the owner switched to with /model after the daemon last decided', () => {

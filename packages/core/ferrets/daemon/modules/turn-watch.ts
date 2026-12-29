@@ -32,9 +32,10 @@ import { SessionObservationApplier } from '../adapters/session/observer/session-
 import { KeyedSerialExecutor } from '../adapters/storage/keyed-serial-executor.ts';
 import { type DaemonStorage, InvalidStateDocumentError } from '../adapters/storage/session-storage.ts';
 import { type ObserverPatch, SessionObserver } from '../lib/session/observer/observer.ts';
+import type { ObservedModel } from '../lib/session/observer/observed-runtime.ts';
 import type { QuestionStepPolicy } from '../lib/session/observer/question.ts';
 import { PacedTurnWatcher } from '../lib/session/observer/turn-watch.ts';
-import { SessionStateSchema, type SessionTurnState } from '../lib/protocol/session.ts';
+import { type SessionState, SessionStateSchema, type SessionTurnState } from '../lib/protocol/session.ts';
 import type { BootPassGate } from '../lib/session/auto-resume/boot-gate.ts';
 import type { TurnPaneEvidence } from '../lib/session/peers/turn.ts';
 import type { SessionId } from '../lib/session-id.ts';
@@ -62,6 +63,8 @@ export interface TurnWatchDeps {
   readonly tailLook?: (ferret: FerretId, look: RunnerLook) => void;
   /** A recorded `login-ended` dialog: asks Logins to read that ferret's login file soon (`FerretsService.hintLoginEnded`). A hint, never a status. */
   readonly loginEndedHint?: (ferret: FerretId) => void;
+  /** Told each model or effort report that was written and what stood before it (`SessionObservationApplier`). */
+  readonly reported?: (ferret: FerretId, before: SessionState, now: ObservedModel) => void;
   /**
    * A live ferret whose pane a look could not read and the runner PROVES gone is settled stopped, `terminal_gone`, on
    * exactly that handle, or exactly NO handle for a record that holds none (`FerretsService.settleGone`: a compare-and-set
@@ -208,6 +211,7 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
       return record !== undefined && record.runner !== 'tmux';
     },
     id => deps.loginEndedHint?.(id as unknown as FerretId),
+    (id, before, now) => deps.reported?.(id as unknown as FerretId, before, now),
   );
   // The ONE writer, then the registry: only a turn that was written moves the ferret, and never on the tick's time.
   const recording = {

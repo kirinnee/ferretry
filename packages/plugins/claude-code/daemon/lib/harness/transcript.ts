@@ -375,6 +375,7 @@ export function parseTail(text: string, partial: boolean): readonly HarnessTailR
   const lines = text.split('\n');
   if (partial) lines.shift();
   const records: HarnessTailRecord[] = [];
+  let effort: string | undefined;
   for (const line of lines) {
     if (line.trim() === '') continue;
     let record: Json | undefined;
@@ -429,6 +430,18 @@ export function parseTail(text: string, partial: boolean): readonly HarnessTailR
         });
       else if (working) records.push({ kind: 'work', ...when });
       continue;
+    }
+    // The level the session stands on, said once and again only when it changed. Never `perTurnEffort` (one turn) nor a helper's.
+    const level = record.effort;
+    if (
+      typeof level === 'string' &&
+      level !== '' &&
+      level !== effort &&
+      record.isSidechain !== true &&
+      message?.model !== NO_MODEL
+    ) {
+      effort = level;
+      records.push({ kind: 'settings', ...when, reasoningEffort: level });
     }
     if (hasText && !working)
       records.push({

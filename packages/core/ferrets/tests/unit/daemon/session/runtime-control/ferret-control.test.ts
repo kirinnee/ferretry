@@ -174,6 +174,8 @@ const world = (
     readonly claude?: boolean;
     /** Where a changed level is written; none: a host that keeps no such record. */
     readonly recorded?: unknown[];
+    /** The write of a pick fails; what is said of it lands here. */
+    readonly lost?: unknown[];
   } = {},
 ): World => {
   const state: World = {
@@ -245,6 +247,12 @@ const world = (
     ...(options.recorded === undefined
       ? {}
       : { recordChoice: async (ferret, change) => void options.recorded?.push([ferret, change]) }),
+    ...(options.lost === undefined
+      ? {}
+      : {
+          recordChoice: async () => Promise.reject(new Error('no space left')),
+          pickNotKept: (ferret, error) => void options.lost?.push([ferret, (error as Error).message]),
+        }),
   };
   state.control = new FerretRuntimeControl(deps);
   return state;
@@ -299,6 +307,16 @@ it('records a model it changed in a pane, with its level when one was picked wit
   const no = world({ switchOptions: { plan: { kind: 'refused', reason: 'no such model' } }, recorded });
   await refusal(no.control.control(undefined, 's1', { action: 'model', model: 'none' }, 'r-1'));
   expect(recorded).toHaveLength(2);
+});
+
+it('answers a change that was made as made, and says it, when its write for the next restart fails', async () => {
+  const lost: unknown[] = [];
+  const w = world({ switchOptions: { plan: { kind: 'inject', command: '/effort low', claimsOutcome: true } }, lost });
+
+  await w.control.control(undefined, 's1', { action: 'effort', effort: 'low' }, 'r-1');
+
+  expect(w.typed).toEqual(['/effort low']);
+  expect(lost).toEqual([[FERRET, 'no space left']]);
 });
 
 it('refuses a pinned request for another launch under the lifecycle lock, before any ledger entry or key', async () => {
