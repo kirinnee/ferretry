@@ -138,12 +138,7 @@ test('the hint line of a wide table stays under its table, in a chat and on an a
     await expectUnder(page, 'agenda item, first open');
     for (let n = 1; n <= 3; n += 1) {
       const read = (await call('GET', `/v1/agendas/${item}`)) as { etag: string };
-      await call(
-        'PUT',
-        `/v1/agendas/${item}`,
-        { etag: read.etag, stillTrue: ['overview'], item: itemOf(doc(n)) },
-        TALK_FERRET,
-      );
+      await call('PUT', `/v1/agendas/${item}`, { etag: read.etag, stillTrue: ['overview'], item: itemOf(doc(n)) });
       await page.waitForTimeout(1500);
       await expectUnder(page, `agenda item, text changed ${n}`);
     }
