@@ -12,7 +12,7 @@ import {
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { FetchGithubHttp } from './adapters/github-http.ts';
-import { ghRulesFrom } from './lib/gh-rules.ts';
+import { ghLookFrom, ghRulesFrom } from './lib/gh-rules.ts';
 import { gitAccountRoutes } from './routes.ts';
 import { gitAccountsProvides } from './provides.ts';
 import { SigningAgents, type listenSigningAgent } from './adapters/signing-agent.ts';
@@ -407,7 +407,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           });
           overrides.booted?.(booting);
         },
-        provides: { gitAccounts: gitAccountsProvides(service, keyService, agents, consent) },
+        provides: { gitAccounts: gitAccountsProvides(service, keyService, agents, consent, ghLookFrom(kernel.config)) },
       };
     },
   });

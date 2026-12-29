@@ -303,7 +303,18 @@ export class DesignService {
 
   /** Whether the version the owner answered is still the one that waits. */
   async waitingFor(id: TaskId, version: number): Promise<boolean> {
+    const task = await this.ports.work.store.get(id);
+    if (task === undefined || task.dropped !== null) return false;
     return designStanding(await this.ports.designs.rows(id))?.waits?.version === version;
+  }
+
+  /** The task was dropped, which took its question back, and stands again: a version that still waits is asked about once more. What went wrong, if anything did. */
+  async back(id: TaskId, caller: BoardCaller): Promise<string | undefined> {
+    const task = await this.requireTask(id);
+    const waits = designStanding(await this.ports.designs.rows(id))?.waits;
+    return waits === undefined
+      ? undefined
+      : await this.ask(task, await this.requireRecord(task, waits.version), caller);
   }
 
   /** What the owner read is what is stored: every page and picture of the version is read again and compared with its sha-256 before a yes. */
@@ -380,7 +391,8 @@ export class DesignService {
       const task = await this.requireTask(id);
       this.requireOwner(task, caller);
       const standing = designStanding(await this.ports.designs.rows(id));
-      if (standing?.waits?.version !== version) throw this.notWaiting(task, version);
+      // A dropped task is not put aside: that would bring it back.
+      if (standing?.waits?.version !== version || task.dropped !== null) throw this.notWaiting(task, version);
       if (standing.inForce === undefined && task.work.stage !== 'parked')
         await this.ports.move(task, 'parked', caller, requestId);
       await this.closeItem(id, version, 'not-now');

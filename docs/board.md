@@ -1397,7 +1397,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
     refusal says which.
   - **What stays a no**, from every stage, side stages too, because it would claim a yes of the owner's or say something false: work or later with no yes that counts; built with no review that
     counts; proven with no proof check; done while its proof check has not passed, or while its own part is open; built or proven for a task that makes nothing; out of `superseded`; what the owner
-    dropped; a ferret's own drop beyond `spec`, or parked (the old yes does not come along; who may not drop a task does not take a drop back, and one nobody can read any more stays); the owner's own ask that nobody triaged, past `spec`. The refusal names the nearest true stage with its command.
+    dropped (nobody brings that back today, the owner neither: it is a new task); a ferret's own drop beyond `spec`, or parked (the old yes does not come along; who may not drop a task does not take a drop back, and one nobody can read any more stays); the owner's own ask that nobody triaged, past `spec`. The refusal names the nearest true stage with its command.
   - **A yes that counts** (`daemon/lib/work/his-yes.ts`, the one question every road asks): an approved plan; the owner's "no plan", read from the move that quoted it; a tiny task; a mitigation that is
     not hard to undo; a find-out that goes to `done`; a task a ferret made that nobody triaged, which begins as tiny. **For a deed** (an `act`, or a task about sign-in, money, deleting or going live)
     **each of them serves once**: after it was built or done, going back means back to `spec`, the yes comes off, and the owner is asked anew. An older press or older words do not count a second time.
@@ -1406,6 +1406,8 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   - **Held for the owner stays held.** A step back of a task the rounds stopped is parked with the hold and goes on at that stage after the owner's answer; nothing goes forward before it.
   - **The question about its plan goes with it.** Back before `spec` it is taken back (while the owner is just answering, nothing moves); at `spec` again it is asked again, never about a version
     the owner did not say yes to. An approved plan is not rewritten on the side: that is `fy task supersede`.
+    A task that is **dropped**, by whomever, takes its open question back too, about its plan and about its design (`daemon/adapters/dropped-asks.ts`): the item says that the task was dropped, and why. What a
+    stop left open is taken back once after the next start.
   - **A new triage after that makes a task bigger, never smaller**, once it had a plan or was at work: not its size, risk, tags or kind, and it does not become an emergency. Smaller is the owner's to say.
   - **A tiny task parked at work** goes on, unless the owner wrote about one of the four since its triage: then it gets a plan first (`spec`).
   - Declared gaps: a story longer than the board reads (60 moves) counts an old yes to a deed as used; words about one of the four that arrive while a tiny task is simply at work stop nothing yet; the

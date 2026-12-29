@@ -18,6 +18,10 @@ export function questionOf(pending: Pick<ConfigPending, 'changes' | 'removal'>):
   return 'Allow this change?';
 }
 
+/** The words of the yes: it says how many changes it lets through, as the title counts them. */
+export const allowWords = (pending: Pick<ConfigPending, 'changes'>): string =>
+  pending.changes.length > 1 ? `Allow these ${pending.changes.length} changes` : 'Allow this change';
+
 /** Whether the title already says the whole change (one sentence in a known shape), so the list under it would only repeat it. */
 export const titleSaysIt = (pending: Pick<ConfigPending, 'changes' | 'removal'>): boolean =>
   pending.removal !== true && pending.changes.length === 1 && questionOf(pending) !== 'Allow this change?';
