@@ -59,11 +59,17 @@ const costOf = (row: AnalyticsRawSession, highestOf: (row: AnalyticsRawSession) 
   return { known, highest: highest === null ? null : Math.max(known, highest) };
 };
 
-/** Whether a price for its model is all that keeps nobody from saying what this session cost: every token is there and counted the new way. */
-const lacksOnlyAPrice = (row: AnalyticsRawSession): boolean =>
-  row.lacksTokens !== true &&
-  row.countedOldWay !== true &&
-  (row.equivalentApiCostUsdMicros === null ? isPriceAllThatIsMissing(row.costGap) : row.unpricedModel !== undefined);
+/**
+ * Whether a price for its model is all that keeps nobody from saying what this session cost: every token is there and counted the new way, or
+ * an older count stands ONLY because that price is missing (`keptForPrice`), so a price has it counted again.
+ */
+const lacksOnlyAPrice = (row: AnalyticsRawSession): boolean => {
+  if (row.lacksTokens === true) return false;
+  if (row.countedOldWay === true) return row.keptForPrice !== undefined;
+  return row.equivalentApiCostUsdMicros === null
+    ? isPriceAllThatIsMissing(row.costGap)
+    : row.unpricedModel !== undefined;
+};
 
 /**
  * The day's cost of the sessions in `request.folders` (every session when it is absent). `now` is the instant the day is
@@ -100,7 +106,7 @@ export const spentToday = (
     const { known, highest } = costOf(row, highestOf);
     micros += known;
     highestMicros += highest ?? known;
-    const model = row.unpricedModel ?? row.pricingModel ?? row.model;
+    const model = row.keptForPrice ?? row.unpricedModel ?? row.pricingModel ?? row.model;
     if (highest === null) {
       noPrice.push({ session: row.id, ...(model === null ? {} : { model }) });
       onlyPrices &&= lacksOnlyAPrice(row);
