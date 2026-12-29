@@ -45,7 +45,8 @@ ferret is bound to — as if only the process had restarted:
   resumes from (`projects/<folder>/<id>.jsonl` for Claude, the same `sessions/…` path for Codex). It is a copy,
   never a link, so the login left behind keeps only what it had.
 - When the conversation **cannot** go with it — nothing records one, Codex has not yet proved which rollout
-  is this ferret's, or the target login declares no harness home — the daemon refuses with
+  is this ferret's, the target login declares no harness home, or Claude marked it with another account than
+  the target login's (Claude Code would stop there at its own question, with Exit chosen) — the daemon refuses with
   `409 conversation_unresumable` and changes nothing. It never quietly starts a new conversation.
   **Start fresh** (`conversation: "fresh"`, `fy migrate … --conversation fresh`) is the person's explicit way
   past.

@@ -946,6 +946,7 @@ import {
   parseWardenConfigPatch,
   parseWatchdogLimit,
   passkeyVerifier,
+  otherAccountRefusal,
   planConversationCarry,
   planConversationConvert,
   planInitialAttachments,
@@ -4643,6 +4644,7 @@ function createWardenSubsystem(parts: WardenParts): WardenSubsystem {
         if (!(error instanceof SessionMigrateError && error.failure === 'no_jobs')) throw error;
       });
     },
+    moveRefusal: async (sessionId, agent) => await parts.migrate.moveRefusal(sessionId, agent),
     stopJobs: async sessionId => {
       const result = await parts.migrate.stopAgentJobs(sessionId);
       return { stopped: await redactedJobs(result.stopped), survivors: await redactedJobs(result.survivors) };
@@ -5433,6 +5435,15 @@ async function decideRelaunchConversation(
     cwd: config.cwd,
   });
   if (planned.kind === 'unresumable') return planned;
+  // Only a MOVE: a Restart stays on the login the conversation already runs on.
+  if (harness === 'claude' && planned.copy !== undefined) {
+    const refused = otherAccountRefusal({
+      marks: await parts.conversationFiles.marks(planned.copy.from),
+      target: await parts.conversationFiles.account(planned.provenance.home),
+      targetAgent: subject.targetAgent,
+    });
+    if (refused !== undefined) return refused;
+  }
   return { ...planned, launchArguments: transcriptLaunchArguments(harness, planned.provenance, []) };
 }
 
@@ -5987,6 +5998,23 @@ function createSessionMigrateSubsystem(parts: SessionMigrateParts): SessionMigra
     blockingJobs: async reference => {
       const id = existing(reference);
       return parts.preflight.agentJobs(await inspect(id, await subject(id)));
+    },
+    moveRefusal: async (reference, agent) => {
+      const id = existing(reference);
+      const { config } = await subject(id);
+      const { account, executable } = await resolveTarget(agent);
+      const decided = await decideRelaunchConversation(parts, {
+        id,
+        config,
+        harness: account.kind,
+        executable,
+        targetAgent: account.agent,
+        // Only a conversion asks for these two, and this is a plain move.
+        targetModel: '',
+        targetWindow: 0,
+        conversation: 'resume',
+      });
+      return decided.kind === 'unresumable' ? decided.reason : undefined;
     },
     // Serialized with migrations of the same session, so a move never reads the tree while it is being cleared.
     stopAgentJobs: async reference => {
@@ -9261,6 +9289,16 @@ export function buildWorld(overrides: RunOverrides, seams: WorldSeams): DaemonWo
           },
           notifier: {
             notify: async (sender, recipient, record) => await sendNotices.notify(sender, recipient, record),
+          },
+          elsewhere: async (id, record) => {
+            const config = SessionConfigSchema.safeParse(await storage.readConfig(id));
+            const file = config.data?.transcript?.file;
+            if (config.data?.harness !== 'claude' || file === undefined) return false;
+            return await new FileConversationFiles(codexRollouts).arrivedBeside(
+              file,
+              record.matchText ?? record.message,
+              Date.parse(record.acceptedAt),
+            );
           },
           scheduler: new TimerSendScheduler(),
           roster: { sessions: () => storage.listSessions().map(session => session.id) },

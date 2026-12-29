@@ -69,6 +69,11 @@ export interface WardenAutoMigratePorts {
    * the owner, a prompt waiting on them — or `undefined`. Total: a check that cannot be made is a reason.
    */
   ownerHold(sessionId: string): Promise<string | undefined>;
+  /**
+   * Why the ferret's conversation could not go with it to `agent`, or `undefined`. Asked before its jobs are asked to stop or
+   * stopped: a move that is refused afterwards would have cost it its work for nothing.
+   */
+  moveRefusal(sessionId: string, agent: string): Promise<string | undefined>;
   /** The ferret's own background jobs that keep the migration's safety check from passing. Throws when it cannot look. */
   blockingJobs(sessionId: string): Promise<readonly AgentJob[]>;
   /** Ask the ferret to stop them, with `fy migrate`'s own message. */
@@ -113,7 +118,7 @@ interface Considered {
 }
 
 /** Reasons that end an episode: nothing is tried again until the ferret is on another login or off its limit. */
-const STICKY_REASONS = ['failed', 'survivors', 'error'] as const;
+const STICKY_REASONS = ['failed', 'survivors', 'error', 'conversation'] as const;
 
 /** Whether the run may wait for the ferret: a sweep can come back; a budget stop cannot. */
 type Pace = 'sweep' | 'now';
@@ -347,6 +352,15 @@ export class WardenAutoMigrateService {
         `Not moved although ${because}: no login could take it. ${triedLine(choice.tried)}`,
       );
     const target = choice.runtime;
+    const refusal = await this.ports.moveRefusal(subject.id, target.wrapper);
+    if (refusal !== undefined)
+      return await this.holdAndTell(
+        subject,
+        memory,
+        nowMs,
+        'conversation',
+        `Not moved to ${target.wrapper} although ${because}: ${refusal}`,
+      );
 
     const jobs = await this.ports.blockingJobs(subject.id);
     let stopped: readonly AgentJob[] = [];

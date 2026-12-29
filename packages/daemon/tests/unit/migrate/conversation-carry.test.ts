@@ -3,6 +3,7 @@ import type { TranscriptProvenance } from '@ferretry/protocol';
 import should from 'should';
 import {
   type ConversationCarryRequest,
+  otherAccountRefusal,
   planConversationCarry,
   previousConversation,
 } from '../../../src/lib/migrate/conversation-carry.ts';
@@ -36,6 +37,33 @@ const request = (overrides: Partial<ConversationCarryRequest>): ConversationCarr
   targetAgent: 'claude-target',
   cwd: CWD,
   ...overrides,
+});
+
+describe('otherAccountRefusal', () => {
+  const ONE = { accountUuid: 'a-1', organizationUuid: 'o-1' };
+  const asked = (marks: readonly (typeof ONE)[], target: typeof ONE | undefined) =>
+    otherAccountRefusal({ marks, target, targetAgent: 'claude-target' });
+
+  it('should refuse a conversation marked with another account or organisation, naming the login and the way past', () => {
+    for (const mark of [
+      { ...ONE, accountUuid: 'a-2' },
+      { ...ONE, organizationUuid: 'o-2' },
+    ])
+      for (const marks of [[mark], [ONE, mark], [mark, ONE]]) {
+        const refusal = asked(marks, ONE);
+        should(refusal?.kind).equal('unresumable');
+        should(refusal?.reason).match(
+          /another Claude account than the one claude-target uses.*Nothing was restarted\./u,
+        );
+        should(refusal?.reason).containEql('Start fresh');
+      }
+  });
+
+  it('should let it go on the same account, with no mark, or when the account of the login cannot be read', () => {
+    should(asked([ONE, ONE], ONE)).be.undefined();
+    should(asked([], ONE)).be.undefined();
+    should(asked([{ ...ONE, accountUuid: 'a-2' }], undefined)).be.undefined();
+  });
 });
 
 describe('planConversationCarry', () => {

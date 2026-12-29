@@ -144,6 +144,8 @@ class World {
   holdLooks = false;
   /** The ledger cannot be read at all, so a look and the debt behind it both fail. */
   listFails = false;
+  /** Whether the message stands in a copy of the conversation the harness went on in; an error is a look that failed. */
+  elsewhere: boolean | Error = false;
   readonly tracker: SendTracker;
 
   constructor(...initial: SendRecord[]) {
@@ -255,6 +257,10 @@ class World {
           cancelAll: () => {
             this.cancelled += 1;
           },
+        },
+        elsewhere: async () => {
+          if (this.elsewhere instanceof Error) throw this.elsewhere;
+          return this.elsewhere;
         },
         roster: { sessions: () => this.roster },
         serial,
@@ -416,6 +422,25 @@ describe('a send past its deadline', () => {
     should(world.only).match({ fate: 'timed_out', unaccountedReason: 'not_delivered', retryable: true, attempt: 2 });
     should(world.events).eql(['control.send_timed_out']);
     should(world.notices).be.empty();
+  });
+
+  it('types no second copy of a message the agent has in a conversation the daemon does not read', async () => {
+    const world = new World(record({ from: SENDER, senderKind: 'agent' }));
+    world.elsewhere = true;
+
+    await world.checkAt(60_000);
+
+    should(world.only).match({ fate: 'unaccounted', unaccountedReason: 'transcript_unbound', attempt: 1 });
+    should(world.retyped).be.empty();
+  });
+
+  it('decides absence as before when that look fails', async () => {
+    const world = new World(record());
+    world.elsewhere = new Error('folder unreadable');
+
+    await world.checkAt(60_000);
+
+    should(world.retyped).eql(['send-1']);
   });
 
   it('names a Claude queue entry let go of without a user turn as discarded', async () => {

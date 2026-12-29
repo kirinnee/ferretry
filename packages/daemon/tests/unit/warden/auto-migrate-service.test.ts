@@ -63,6 +63,7 @@ interface Recorded {
 function subject(
   options: {
     readonly hold?: string;
+    readonly refusal?: string;
     readonly jobs?: () => readonly AgentJob[];
     readonly stop?: () => StoppedAgentJobs;
     readonly migrate?: () => Promise<void> | void;
@@ -83,6 +84,7 @@ function subject(
   const service = new WardenAutoMigrateService({
     facts: options.facts ?? (async () => fleetFacts),
     ownerHold: async () => options.hold,
+    moveRefusal: async () => options.refusal,
     blockingJobs: async () => options.jobs?.() ?? [],
     askToStopJobs: async sessionId => {
       recorded.asked.push(sessionId);
@@ -130,6 +132,28 @@ describe('WardenAutoMigrateService.run', () => {
 
     // Assert
     should(result.actions).deepEqual([]);
+    should(recorded.migrations).deepEqual([]);
+  });
+
+  it('should say once that a ferret out of quota was not moved and why, leaving its jobs alone', async () => {
+    // Arrange
+    const refusal = 'This conversation belongs to another Claude account than the one claude-b-wrapper uses.';
+    const { recorded, sweep } = subject({ refusal, jobs: () => [job] });
+
+    // Act
+    const first = await sweep(NOW, config({ forceStopBackground: true }));
+    const second = await sweep(NOW + MINUTE, config({ forceStopBackground: true }));
+
+    // Assert
+    should(first.actions).match([
+      {
+        outcome: 'held',
+        detail: `Not moved to claude-b-wrapper although claude-a-wrapper hit its usage limit: ${refusal}`,
+      },
+    ]);
+    should(second.actions).deepEqual([]);
+    should(recorded.notices).have.length(1);
+    should([...recorded.stoppedFor, ...recorded.asked]).deepEqual([]);
     should(recorded.migrations).deepEqual([]);
   });
 
