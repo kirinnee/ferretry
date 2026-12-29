@@ -120,3 +120,18 @@ describe('fixedClock after', () => {
     expect(fired).toBe(1);
   });
 });
+
+test('an advance waits for `between` before every timer and at its end, and a clock without one goes on as before', async () => {
+  const clock = fixedClock();
+  const seen: string[] = [];
+  clock.after(milliseconds(10), () => seen.push('first'));
+  clock.after(milliseconds(20), () => seen.push('second'));
+  clock.between = async () => {
+    await new Promise<void>(resolve => void setImmediate(resolve));
+    seen.push('between');
+  };
+
+  await clock.advance(30);
+
+  expect(seen).toEqual(['between', 'first', 'between', 'second', 'between']);
+});

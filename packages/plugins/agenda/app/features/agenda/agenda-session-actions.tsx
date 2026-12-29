@@ -14,6 +14,7 @@ import { daemonOfClient } from '@ferretry/app';
 import { pageLines } from '@ferretry/app/ui';
 import { ListTodo } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { type ModePressed, pressMode } from '@ferretry/plugin-conversation/contract';
 import type { AgendaCall } from '../../lib/agenda-call.ts';
 import { patchSessionAgenda, readSessionAgenda } from '../../lib/agenda-api.ts';
 
@@ -22,16 +23,14 @@ export interface AgendaSessionActions {
   readonly onFor: (ferret: string) => boolean | undefined;
   /** Reads one ferret's switch (once; an answer already given wins). */
   readonly read: (ferret: string) => Promise<void>;
-  /** Switches one ferret; a refusal throws. */
-  readonly toggle: (ferret: string, next: boolean) => Promise<void>;
+  /** Switches one ferret, and answers what is true after it; the page's line says it only when it was switched. */
+  readonly toggle: (ferret: string, next: boolean) => Promise<ModePressed>;
   /**
    * Switches one ferret from a control with no place of its own to report in (a header mark): a refusal is said in
    * the same page line as the answer.
    */
   readonly tap: (ferret: string, next: boolean) => Promise<void>;
 }
-
-const why = (reason: unknown): string => (reason instanceof Error ? reason.message : String(reason));
 
 export function useAgendaSessionActions({ client }: { readonly client: AgendaCall }): AgendaSessionActions {
   const daemon = daemonOfClient(client);
@@ -51,23 +50,25 @@ export function useAgendaSessionActions({ client }: { readonly client: AgendaCal
     async (ferret: string, next: boolean) => {
       const about = { daemon, ferret, act: 'agenda-mode' };
       pageLines.drop(about);
-      const result = await patchSessionAgenda(client, ferret, next);
-      setAnswered(current => new Map(current).set(ferret, result.enabled));
-      pageLines.say(about, { kind: 'answer', says: `: ${result.note}` });
+      const pressed = await pressMode('Agenda mode', next, {
+        write: () => patchSessionAgenda(client, ferret, next),
+        read: () => readSessionAgenda(client, ferret),
+      });
+      const { enabled, kind, says } = pressed;
+      if (enabled !== undefined) setAnswered(current => new Map(current).set(ferret, enabled));
+      if (kind === 'switched') pageLines.say(about, { kind: 'answer', says: `: ${says}` });
+      return pressed;
     },
     [client, daemon],
   );
 
   const tap = useCallback(
     async (ferret: string, next: boolean) => {
-      try {
-        await toggle(ferret, next);
-      } catch (reason) {
-        pageLines.say(
-          { daemon, ferret, act: 'agenda-mode' },
-          { kind: 'refused', says: `’s Agenda mode was not switched: ${why(reason)}` },
-        );
-      }
+      const { kind, says } = await toggle(ferret, next);
+      if (kind === 'switched') return;
+      // The line begins with the ferret's name: "Zoe’s Agenda mode was not switched", "Zoe: It is not sure whether".
+      const line = kind === 'refused' ? `’s ${says}` : `: ${says}`;
+      pageLines.say({ daemon, ferret, act: 'agenda-mode' }, { kind: 'refused', says: line });
     },
     [toggle, daemon],
   );
@@ -102,7 +103,9 @@ export function AgendaModeSwitch({
       void tap(ferret, next);
       return;
     }
-    toggle(ferret, next).catch((reason: unknown) => onFailure(`Agenda mode was not switched: ${why(reason)}`));
+    void toggle(ferret, next).then(({ kind, says }) => {
+      if (kind !== 'switched') onFailure(says);
+    });
   };
   return (
     <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-ui" data-session-action-item="agenda">
