@@ -147,8 +147,11 @@ describe('the ends of Requests by their numbers', () => {
       [no.id, 'ended', 'no'],
     ]);
     const list = FerretRequestsSchema.parse(jsonBody(await read(human, 'f-ends'))).requests;
-    for (const row of rows)
-      expect(list.find(each => each.id === row.id)).toMatchObject({ state: row.state, ended: row.ended });
+    for (const row of rows) {
+      const same = list.find(each => each.id === row.id);
+      expect(same?.state, JSON.stringify([row, list])).toBe(row.state);
+      expect(same?.ended, JSON.stringify([row, list])).toEqual(row.ended);
+    }
   });
 
   test('are the owner’s alone, and refuse no number, too many and a thing that is no number', async () => {
