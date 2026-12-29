@@ -536,16 +536,33 @@ describe('runtimeRowModel: the model a tool starts with, in words only', () => {
   });
 
   it('names a catalog tool’s default, or says a model has to be chosen', () => {
-    const catalog = (defaultModel?: string) =>
+    const catalog = (defaultModel?: string, ownDefault?: true) =>
       ({
         ...runtime({ name: 'r', harness: 'opencode' }),
         discovery: {
           ...(defaultModel === undefined ? {} : { default: defaultModel }),
+          ...(ownDefault === true ? { ownDefault: true } : {}),
           choices: [{ id: 'deepseek/flash', label: 'DeepSeek Flash', efforts: [], available: true }],
         },
       }) as unknown as RuntimeView;
     expect(runtimeRowModel(catalog('deepseek/flash'))).toBe('DeepSeek Flash');
     expect(runtimeRowModel(catalog())).toBe('Choose a model');
+    expect(modelSetNote(catalog())).toBe(
+      'Choose a model when starting a ferret. No exact catalog default is available.',
+    );
+  });
+
+  it('says the tool picks the model when the tool names its own default, in the row, the default and the note', () => {
+    const own = {
+      ...runtime({ name: 'r', harness: 'antigravity' }),
+      discovery: {
+        ownDefault: true,
+        choices: [{ id: 'gemini-4-neon', label: 'Gemini 4 Neon', efforts: [], available: true }],
+      },
+    } as unknown as RuntimeView;
+    expect(runtimeRowModel(own)).toBe('The tool picks the model');
+    expect(runtimeDefaultModel(own)).toBe('The tool picks the model');
+    expect(modelSetNote(own)).toBe('No model is named for this tool. A blank model starts on the tool’s own default.');
   });
 });
 

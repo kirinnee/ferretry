@@ -270,7 +270,9 @@ export const launchLabel = (
 export const runtimeDefaultModel = (runtime: RuntimeView): string =>
   runtime.discovery !== undefined
     ? runtime.discovery.default === undefined
-      ? 'Choose a model'
+      ? runtime.discovery.ownDefault === true
+        ? 'The tool picks the model'
+        : 'Choose a model'
       : modelDisplayName(runtime.discovery.default, runtime.discovery.choices)
     : runtime.modelSet.source === 'model-set'
       ? runtime.modelSet.default === undefined
@@ -296,6 +298,7 @@ export const runtimeRowModel = (runtime: RuntimeView): string => {
   )
     return 'The tool picks the model';
   const id = runtime.discovery?.default ?? runtime.models?.default;
+  if (id === undefined && runtime.discovery?.ownDefault === true) return 'The tool picks the model';
   return id === undefined
     ? modelWords(runtimeDefaultModel(runtime))
     : modelWords(id, runtime.discovery?.choices ?? runtime.models?.choices);
@@ -382,7 +385,9 @@ export const modelRows = (runtime: RuntimeView): readonly ModelRow[] =>
 export const modelSetNote = (runtime: RuntimeView): string => {
   if (runtime.discovery !== undefined)
     return runtime.discovery.default === undefined
-      ? 'Choose a model when starting a ferret. No exact catalog default is available.'
+      ? runtime.discovery.ownDefault === true
+        ? 'No model is named for this tool. A blank model starts on the tool’s own default.'
+        : 'Choose a model when starting a ferret. No exact catalog default is available.'
       : 'Models from the verified models.dev snapshot. The default matches this login’s curated catalog.';
   if (runtime.modelSet.source === 'harness-default')
     return 'No model set in this profile. The harness picks its own default.';
