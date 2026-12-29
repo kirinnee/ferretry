@@ -237,4 +237,5 @@ export const ENGINE_HOSTS = [
   'github.com',
   'release-assets.githubusercontent.com',
   'www.modelscope.cn',
+  'cdn-lfs-cn-1.modelscope.cn',
 ] as const;

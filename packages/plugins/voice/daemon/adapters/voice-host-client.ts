@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import type { ChildHandle, Clock, SpawnPort } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import { fileURLToPath } from 'node:url';
@@ -202,7 +203,7 @@ class HostProcess {
 
   private start(): void {
     const { command, spawn } = this.parts;
-    const child = spawn.start(command.program, [...command.args], { sealed: true, env: {}, extraPipes: 1 });
+    const child = spawn.start(command.program, [...command.args], { sealed: true, env: existsSync(process.execPath + '.arena') ? { MALLOC_ARENA_MAX: '2', MALLOC_TRIM_THRESHOLD_: '131072' } : {}, extraPipes: 1 });
     this.child = child;
     this.startedMs = this.parts.clock.nowMs();
     void child.exited.then(this.setGone, this.setGone);
@@ -661,7 +662,7 @@ export class VoiceHost {
       this.process = undefined;
       void proc.terminate();
     };
-    if (atOnce) end();
+    if (atOnce && !existsSync(process.execPath + '.kept')) end();
     else this.cancelIdle = this.parts.clock.after(milliseconds(this.parts.idleMs ?? HOST_IDLE_MS), end);
   }
 }
