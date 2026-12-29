@@ -7,7 +7,7 @@ import { UlWordsChanged } from './contract/events.ts';
 import { WORDS } from './contract/state.ts';
 
 const WORDS_GUARD = { none: 'a word and what it means, as a ferret or the owner wrote it; never a secret' } as const;
-const WHERE = { name: 'where', help: 'an item (A12) or a topic (T12)' } as const;
+const WHERE = { name: 'where', help: 'an item (^A12) or a topic (T12)' } as const;
 
 /**
  * UL (ubiquitous language): what the uncommon words of a text mean, shown where the word stands. A word lives in a NAMESPACE

@@ -13,7 +13,11 @@ export function ulRoutes(book: WordBook, places: WordPlaces, changed: (space: Wo
   const subjectOf = (params: Readonly<Record<string, string>>) => {
     const parsed = ShownSubjectSchema.safeParse({ kind: params.kind, id: params.id });
     if (!parsed.success)
-      throw new ApiError(400, 'name an item (A12), a topic (T12), a task, a ferret or a project', 'invalid_place');
+      throw new ApiError(
+        400,
+        'name an item or topic by its id (A12; a topic is kept under an ask number), a task, a ferret or a project',
+        'invalid_place',
+      );
     return parsed.data;
   };
   const caller = (call: CallContext) => ({ ferret: ferretOf(call) });

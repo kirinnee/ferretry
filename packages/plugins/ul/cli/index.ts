@@ -1,12 +1,19 @@
+import { requireTopicId, stripAskReferenceSigil } from '@ferretry/core-asks/contract/v2';
 import { endpointsClient, implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
 import { type ShownWord, UlEndpoints, type Word, WordSchema } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 
-/** `A12`, `!A12` or `&A12`: an item is written with its mark in a sentence. */
-const itemOf = (invocation: VerbInvocation): string => {
-  const item = (invocation.args[0] ?? '').replace(/^[!&]/u, '');
-  if (!/^[AT][1-9][0-9]*$/u.test(item)) throw new Error('name an item or a topic: A12 or T12');
-  return item;
+/**
+ * What a command names: an item as it is cited in a text (`^A12`, or `A12`), or a topic as it is written (`T12`, `"#T12"`). A topic
+ * is kept among the asks under an ask's number, so on the wire and in the store it is `A12` too: only the written form tells the two
+ * apart, and the route is told which it is.
+ */
+const placeOf = (invocation: VerbInvocation): { kind: 'item' | 'topic'; id: string } => {
+  const said = (invocation.args[0] ?? '').trim();
+  if (/^#?T/iu.test(said)) return { kind: 'topic', id: requireTopicId(said) };
+  const item = stripAskReferenceSigil(said);
+  if (!/^A[1-9][0-9]*$/u.test(item)) throw new Error('name an item (^A12) or a topic (T12)');
+  return { kind: 'item', id: item };
 };
 
 /** `WORD=meaning`, with other names of the word behind a bar: `NAS|home disk=The disk at home`. The first `=` ends the names. */
@@ -49,16 +56,16 @@ export default implementCli(manifest, {
     return {
       verbs: {
         'ul show': run(async invocation => {
-          const answer = await api.words({ params: { kind: 'item', id: itemOf(invocation) } });
+          const answer = await api.words({ params: placeOf(invocation) });
           io.out(invocation.options.json === true ? `${JSON.stringify(answer)}\n` : said(answer.words));
         }),
         'ul set': run(async invocation => {
-          const params = { kind: 'item', id: itemOf(invocation) };
+          const params = placeOf(invocation);
           const { words } = await api.change({ params, body: { set: named(invocation).map(wordOf), remove: [] } });
           io.out(said(words));
         }),
         'ul remove': run(async invocation => {
-          const params = { kind: 'item', id: itemOf(invocation) };
+          const params = placeOf(invocation);
           const { words } = await api.change({ params, body: { set: [], remove: [...named(invocation)] } });
           io.out(said(words));
         }),

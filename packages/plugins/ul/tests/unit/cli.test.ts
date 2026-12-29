@@ -28,7 +28,7 @@ const rig = (
 describe('fy ul', () => {
   test('prints the words of an item, as lines or as JSON, and says when there is none', async () => {
     const t = rig();
-    expect(await t.run('ul show', ['!A12'])).toBe(0);
+    expect(await t.run('ul show', ['^A12'])).toBe(0);
     expect(t.out).toEqual(['NAS: The disk at home\n']);
     expect(t.calls[0]).toMatchObject({
       route: 'GET /v1/ul/words/:kind/:id',
@@ -39,6 +39,22 @@ describe('fy ul', () => {
     const none = rig(() => ({ words: [] }));
     await none.run('ul show', ['A12']);
     expect(none.out).toEqual(['No word is explained there.\n']);
+  });
+
+  test('a topic is written T12 or "#T12" and goes to the route as the topic it is kept under, A12; an item as ^A12 or A12', async () => {
+    const t = rig();
+    for (const said of ['T12', '#T12', 't12']) await t.run('ul show', [said]);
+    for (const said of ['A12', '^A12']) await t.run('ul show', [said]);
+    expect(t.calls.map(call => (call.init as { params: unknown }).params)).toEqual([
+      { kind: 'topic', id: 'A12' },
+      { kind: 'topic', id: 'A12' },
+      { kind: 'topic', id: 'A12' },
+      { kind: 'item', id: 'A12' },
+      { kind: 'item', id: 'A12' },
+    ]);
+    // The sign of an item is ^; a shell command starts with !, and a topic has no A12 form in a command.
+    expect(await t.run('ul show', ['!A12'])).toBe(1);
+    expect(t.calls).toHaveLength(5);
   });
 
   test('sets and removes words by name', async () => {
@@ -66,7 +82,7 @@ describe('fy ul', () => {
     expect(await t.run('ul set', ['A12', 'NAS'])).toBe(1);
     expect(t.calls).toEqual([]);
     expect(await t.run('ul show', ['A12'])).toBe(1);
-    expect(t.err.join('')).toContain('name an item or a topic: A12 or T12');
+    expect(t.err.join('')).toContain('name an item (^A12) or a topic (T12)');
     expect(t.err.join('')).toContain('name at least one word');
     expect(t.err.join('')).toContain('"NAS": it needs "WORD=meaning"');
     expect(t.err.join('')).toContain('there is no such item');
