@@ -515,10 +515,13 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
     );
     return [...kept, ...wishes.map(wish => ({ ...wish, untilMs: now + REFUSED_FOR_MS }))].slice(-400);
   };
-  const untilWords = (untilMs: number): string =>
-    `${new Date(untilMs).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+  /** How long, never when: a ferret and its owner may read a clock of two zones. */
+  const forWords = (untilMs: number): string => {
+    const hours = Math.max(1, Math.ceil((untilMs - sources.nowMs()) / (60 * 60 * 1000)));
+    return hours === 1 ? 'hour' : `${hours} hours`;
+  };
   const toldNo = (row: FerretAskRow): string =>
-    `The owner said no to your ask: ${row.wish === 'plugins' ? `${names(row.asked)} ${row.asked.length === 1 ? 'stays' : 'stay'} ${row.to === 'on' ? 'off' : 'on'}` : `${pathsOf(row.changes).join(', ')} ${pathsOf(row.changes).length === 1 ? 'stays as it is' : 'stay as they are'}`}. Go on without it; do not ask again before ${untilWords(sources.nowMs() + REFUSED_FOR_MS)}.`;
+    `The owner said no to your ask: ${row.wish === 'plugins' ? `${names(row.asked)} ${row.asked.length === 1 ? 'stays' : 'stay'} ${row.to === 'on' ? 'off' : 'on'}` : `${pathsOf(row.changes).join(', ')} ${pathsOf(row.changes).length === 1 ? 'stays as it is' : 'stay as they are'}`}. Go on without it; do not ask again in the next ${forWords(sources.nowMs() + REFUSED_FOR_MS)}.`;
   const runsWords = (row: PluginsRow): string =>
     `${names(row.asked)} ${row.asked.length === 1 ? 'is' : 'are'} ${row.to} now, as you asked.`;
 
@@ -691,7 +694,7 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
     if (no !== undefined)
       refuse(
         409,
-        `The owner said no to ${row.wish === 'plugins' ? `turning ${names([no.id])} ${row.to}` : 'a change of this setting'}. No ferret may ask again before ${untilWords(no.untilMs)}. Go on without it.`,
+        `The owner said no to ${row.wish === 'plugins' ? `turning ${names([no.id])} ${row.to}` : 'a change of this setting'}. No ferret may ask again in the next ${forWords(no.untilMs)}. Go on without it.`,
         'refused_lately',
       );
     if (openCount() >= MAX_OPEN || state.asks.length >= MAX_KEPT)
