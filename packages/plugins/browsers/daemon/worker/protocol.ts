@@ -1,5 +1,6 @@
 import { type FaviconWhy, faviconUrlOf, faviconWhyOf } from './favicon.ts';
 import { BROWSER_MAX_PAGE_ID_LENGTH, BrowserScaleSchema } from '../../contract/index.ts';
+import { WORKER_REFUSALS, type WorkerRefusal, workerRefusalOf } from './refusals.ts';
 import {
   type BrowserChallenge,
   BrowserChallengeProviderSchema,
@@ -48,6 +49,8 @@ export class BrowserTransportError extends Error {
     readonly code: BrowserErrorCode,
     message: string,
     readonly status: number,
+    /** The worker's own reason: `message` is then Ferretry's sentence for it, with no word of the page. */
+    readonly refusal?: WorkerRefusal,
   ) {
     super(message);
     this.name = 'BrowserTransportError';
@@ -297,7 +300,7 @@ export type WorkerEvent =
       readonly ackId?: number;
     }
   | { readonly kind: 'result'; readonly id: number; readonly result: unknown }
-  | { readonly kind: 'failure'; readonly id: number; readonly message: string }
+  | { readonly kind: 'failure'; readonly id: number; readonly message: string; readonly refusal?: WorkerRefusal }
   | { readonly kind: 'ignored' };
 
 const IGNORED: WorkerEvent = { kind: 'ignored' };
@@ -376,9 +379,11 @@ export function parseWorkerLine(line: string): WorkerEvent {
   }
   const id = message['id'];
   if (typeof id !== 'number' || !Number.isSafeInteger(id)) return IGNORED;
-  return message['ok'] === true
-    ? { kind: 'result', id, result: message['result'] }
-    : { kind: 'failure', id, message: workerErrorMessage(message['error']) };
+  if (message['ok'] === true) return { kind: 'result', id, result: message['result'] };
+  const refusal = workerRefusalOf(message['refusal']);
+  return refusal === undefined
+    ? { kind: 'failure', id, message: workerErrorMessage(message['error']) }
+    : { kind: 'failure', id, message: WORKER_REFUSALS[refusal], refusal };
 }
 
 /** One request per line, so the worker can read it without a length prefix. */

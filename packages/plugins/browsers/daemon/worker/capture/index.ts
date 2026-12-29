@@ -9,6 +9,7 @@ import { CaptureValues } from './values.ts';
 import { CaptureFrameWindow } from './frame-window.ts';
 import { PictureCover } from './cover.ts';
 import { PictureWatch } from './picture-watch.ts';
+import { WorkerRefused } from '../refusals.ts';
 
 export interface CaptureFrameEvent {
   /** When the worker was handed it (the capture's own clock, ms): it was drawn before that, whatever its stamp says. */
@@ -45,12 +46,6 @@ export const PAGES_SCANNED_AT_ONCE = 4;
 /** How long one page's scan may take, inside the inspection's own 2 s: a page that hangs costs its lane this much and no other page its scan. */
 export const PAGE_SCAN_MS = 1500;
 
-/** Why there is no picture, in words for whoever asked. */
-const CHANGED = 'no picture: the page changed during capture, so it is withheld; try again';
-const FIELD_CHANGED =
-  'no picture: a password or code field on this page moved or changed during capture, so it is withheld; try again, or read the page as text';
-const NOT_SET_BACK =
-  'no picture: this page did not answer when it was set going again after its last picture, so it is withheld; try again';
 /** What a picture stopped in a page or one of its frames, and the command that sets it going again. */
 interface SetBack {
   readonly page: Page;
@@ -243,8 +238,7 @@ export class BrowserCapture {
     };
     await Promise.all(Array.from({ length: PAGES_SCANNED_AT_ONCE }, lane));
     if (failures.length > 0) throw failures[0];
-    if (epoch !== this.contextEpochs.get(context))
-      throw new Error('related pages changed during sensitive field inspection');
+    if (epoch !== this.contextEpochs.get(context)) throw new WorkerRefused('page-changed');
     return scans;
   }
 
@@ -259,10 +253,7 @@ export class BrowserCapture {
 
   async binary(page: Page): Promise<void> {
     await this.inspect([page]);
-    if (this.protectedContexts.has(page.context()))
-      throw new Error(
-        "PDF and downloads are withheld because this browser context received a sensitive value; restart this identity's browser to export again",
-      );
+    if (this.protectedContexts.has(page.context())) throw new WorkerRefused('export-held');
   }
   private bounded<T>(work: () => Promise<T>): Promise<T> {
     return this.deadline(work());
@@ -342,7 +333,7 @@ export class BrowserCapture {
     try {
       await cover.drawn();
       const result = await work();
-      if (!(await cover.holds())) throw new Error(FIELD_CHANGED);
+      if (!(await cover.holds())) throw new WorkerRefused('field-changed');
       return result;
     } finally {
       await cover.lift();
@@ -352,7 +343,7 @@ export class BrowserCapture {
   /** The page measured under its cover: nothing sensitive may be there that the cover was not placed on. */
   private async measured(page: Page, covered: CaptureScan): Promise<CaptureScan> {
     const scan = await this.of(page).scan();
-    if (JSON.stringify(scan.hides) !== JSON.stringify(covered.hides)) throw new Error(FIELD_CHANGED);
+    if (JSON.stringify(scan.hides) !== JSON.stringify(covered.hides)) throw new WorkerRefused('field-changed');
     return scan;
   }
 
@@ -364,7 +355,7 @@ export class BrowserCapture {
     const picture = await watch.begin(await this.of(page).captureSessions());
     try {
       const result = await work();
-      if (!(await watch.clean(picture))) throw new Error(FIELD_CHANGED);
+      if (!(await watch.clean(picture))) throw new WorkerRefused('field-changed');
       return result;
     } finally {
       watch.end(picture);
@@ -390,7 +381,7 @@ export class BrowserCapture {
     if (owed === undefined) return;
     this.owed.delete(page);
     await Promise.all(owed.map(async each => await this.setBack(each)));
-    if (this.owed.has(page)) throw new Error(NOT_SET_BACK);
+    if (this.owed.has(page)) throw new WorkerRefused('not-set-back');
   }
 
   private async frozen<T>(page: Page, work: (session: CDPSession, scan: CaptureScan) => Promise<T>): Promise<T> {
@@ -423,8 +414,7 @@ export class BrowserCapture {
           }
         });
         result = await this.bounded(async () => {
-          if (epoch !== this.contextEpochs.get(page.context()))
-            throw new Error('related pages changed during capture; pixels withheld');
+          if (epoch !== this.contextEpochs.get(page.context())) throw new WorkerRefused('picture-changed');
           for (const each of await this.of(page).captureSessions()) {
             await each.send('Animation.enable');
             if (!live) throw new Error('capture ended');
@@ -449,8 +439,7 @@ export class BrowserCapture {
             if (scan === undefined) throw new Error('capture page disappeared during inspection');
             return await this.covered(page, scan, async () => await work(session, scan));
           });
-          if (epoch !== this.contextEpochs.get(page.context()))
-            throw new Error('related pages changed during capture; pixels withheld');
+          if (epoch !== this.contextEpochs.get(page.context())) throw new WorkerRefused('picture-changed');
           return answer;
         });
       } finally {
@@ -470,7 +459,8 @@ export class BrowserCapture {
         const awake = await Promise.all(roots.map(async each => await this.setBack(active(each))));
         allSetBack = [...animated, ...awake].every(Boolean);
       }
-      if (!allSetBack) throw new Error(roots.some(each => this.owed.has(each.page)) ? NOT_SET_BACK : CHANGED);
+      if (!allSetBack)
+        throw new WorkerRefused(roots.some(each => this.owed.has(each.page)) ? 'not-set-back' : 'picture-changed');
       return result;
     });
   }
@@ -517,7 +507,7 @@ export class BrowserCapture {
         generation === JSON.stringify(await session.send('Page.getFrameTree')) &&
         placesOf(before) === placesOf(after) &&
         JSON.stringify(metrics) === JSON.stringify(await session.send('Page.getLayoutMetrics'));
-      if (!stable) throw new Error(placesOf(before) === placesOf(after) ? CHANGED : FIELD_CHANGED);
+      if (!stable) throw new WorkerRefused(placesOf(before) === placesOf(after) ? 'picture-changed' : 'field-changed');
       const base64 = await this.pixels.paint(shot.data, format, before.rects, clip);
       if (base64.length > 24 * 1024 * 1024) throw new Error('the masked screenshot exceeds the capture limit');
       return { base64, format };
@@ -536,7 +526,7 @@ export class BrowserCapture {
         generation !== JSON.stringify(await session.send('Page.getFrameTree')) ||
         placesOf(before) !== placesOf(after)
       )
-        throw new Error('the page changed during its field capture');
+        throw new WorkerRefused('picture-changed');
       return { shot: { ...shot, pngBase64: await this.pixels.paint(shot.pngBase64, 'png', before.rects, shot.clip) } };
     });
   }
@@ -678,7 +668,7 @@ export class BrowserCapture {
         generation !== JSON.stringify(await session.send('Page.getFrameTree')) ||
         JSON.stringify(metrics) !== JSON.stringify(await session.send('Page.getLayoutMetrics'))
       )
-        throw new Error(FIELD_CHANGED);
+        throw new WorkerRefused('field-changed');
       return await this.pixels.paint(shot.data, 'jpeg', rects, {
         x: 0,
         y: 0,

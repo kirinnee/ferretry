@@ -36,6 +36,7 @@ import { controlRoutes, toolHandler } from '../../../daemon/tools/index.ts';
 import type { BrowserToolCall } from '../../../contract/wire/tool-call.ts';
 import { BrowserToolError, BrowserTools, type BrowserToolPorts } from '../../../daemon/tools/service.ts';
 import { BrowserTransportError } from '../../../daemon/worker/protocol.ts';
+import { WORKER_REFUSALS } from '../../../daemon/worker/refusals.ts';
 import { callOf } from '../../support/call.ts';
 import type { ToolCaller } from '../../../daemon/tools/types.ts';
 import { browserKernel } from '../../support/kernel.ts';
@@ -446,6 +447,28 @@ describe('the browser tools — a failure leaves masked, and a held page answers
     should(byPerson.message).equal(
       'page.goto: net::ERR_NAME_NOT_RESOLVED at https://login.example.test/?token=*******',
     );
+  });
+
+  it('a read the worker refused for a reason of its own says that reason, to a ferret and to a person', async () => {
+    // Arrange
+    const { browser, tools } = await harness();
+    await tools.call(agent, { tool: 'browser.open', name: 'app' });
+    const sentence = WORKER_REFUSALS['frame-unread'];
+    browser.failOn.set(
+      'read',
+      () => new BrowserTransportError('upstream_failed', `browser action failed: ${sentence}`, 502, 'frame-unread'),
+    );
+    const { call } = callOf({ method: 'POST', path: '/v1/tools/browser_read', kind: 'agent' });
+
+    // Act
+    const byFerret = await toolHandler(tools, 'browser_read')(call, { name: 'app', mode: 'text' });
+    const byPerson = (await failure(
+      personRoute(tools, { tool: 'browser.read', name: 'app', mode: 'text' }),
+    )) as ApiError;
+
+    // Assert
+    should(byFerret).deepEqual({ text: sentence, isError: true });
+    should(byPerson.message).equal(sentence);
   });
 
   it('I120 a read that fails on a page a hold began on answers with the hold, never the page’s error', async () => {

@@ -1,6 +1,7 @@
 import type { CDPSession, Page } from 'playwright-core';
 import type { BrowserInputFacts, BrowserInputValue } from '../../target/lib/contracts.ts';
-import { FRAME_UNREAD, PageFrames } from './frames.ts';
+import { PageFrames } from './frames.ts';
+import { WorkerRefused } from '../refusals.ts';
 import type { CaptureValues } from './values.ts';
 
 export interface CaptureRect {
@@ -129,10 +130,10 @@ export class CaptureFields {
       elements.map(async ({ session, node }) => {
         const { frameId } = (
           await session.send('DOM.describeNode', node).catch(() => {
-            throw new Error(FRAME_UNREAD);
+            throw new WorkerRefused('frame-unread');
           })
         ).node;
-        if (frameId !== undefined && !read.has(frameId)) throw new Error(FRAME_UNREAD);
+        if (frameId !== undefined && !read.has(frameId)) throw new WorkerRefused('frame-unread');
       }),
     );
   }
@@ -147,7 +148,7 @@ export class CaptureFields {
   }
 
   private async frameSessions(): Promise<CDPSession[]> {
-    if (this.page.isClosed()) throw new Error('a related page closed during sensitive field inspection');
+    if (this.page.isClosed()) throw new WorkerRefused('page-changed');
     return await this.frames.sessions();
   }
 
@@ -273,7 +274,7 @@ export class CaptureFields {
 
 async function boxOf(session: CDPSession, backendNodeId: number): Promise<CaptureRect> {
   const { model } = await session.send('DOM.getBoxModel', { backendNodeId }).catch(() => {
-    throw new Error('a field or frame left the page while it was measured; try again');
+    throw new WorkerRefused('page-changed');
   });
   return rectOf(model.border);
 }

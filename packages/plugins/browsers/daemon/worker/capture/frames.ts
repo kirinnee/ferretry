@@ -1,10 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { Browser, CDPSession, Page } from 'playwright-core';
 import { isPlaywrightAttachedTo, playwrightFrameIdOf } from '../../target/lib/fields.ts';
-
-/** Why nothing of a page is shown when a part of it is out of reach. */
-export const FRAME_UNREAD =
-  'withheld: a frame of this page could not be checked for sensitive fields; try again, and load the page again if it stays so';
+import { WorkerRefused } from '../refusals.ts';
 
 /**
  * A frame that changes its process while it comes is lost to Playwright more often when somebody else attaches to it just then (measured on a
@@ -148,7 +145,7 @@ class BrowserFrames {
 const browsers = new WeakMap<Browser, Promise<BrowserFrames>>();
 function framesOf(page: Page): Promise<BrowserFrames> {
   const browser = page.context().browser();
-  if (browser === null) throw new Error(FRAME_UNREAD);
+  if (browser === null) throw new WorkerRefused('frame-unread');
   let frames = browsers.get(browser);
   if (frames === undefined) {
     frames = browser.newBrowserCDPSession().then(session => new BrowserFrames(session));

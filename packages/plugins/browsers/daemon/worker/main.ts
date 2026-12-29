@@ -105,6 +105,7 @@ import { inspectedAround } from './capture/around.ts';
 import { BrowserCapture, withheldPageStatus } from './capture/index.ts';
 import { castMsParam } from './ack-pacer.ts';
 import { PassingRuns, passesOver } from './passing-input.ts';
+import { workerFailure } from './refusals.ts';
 import { Screencasts } from './screencasts.ts';
 import { browserPageId } from '../pages/page-id.ts';
 
@@ -1481,13 +1482,7 @@ async function answer(request: Request): Promise<void> {
     if (request.method === 'close') process.exit(0);
   } catch (error) {
     const inspected = page !== undefined && (await capture.inspectSafely(page));
-    send({
-      id: request.id,
-      ok: false,
-      error: inspected
-        ? safeError(error, page)
-        : 'browser capture withheld: sensitive fields could not be inspected safely',
-    });
+    send({ id: request.id, ok: false, ...workerFailure(error, inspected, each => safeError(each, page)) });
   }
 }
 
