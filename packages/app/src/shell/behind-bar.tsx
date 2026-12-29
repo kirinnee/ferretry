@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { UPDATE_DAEMON_COMMAND } from '../client/sentences.ts';
 import { daemonTitle } from '../daemons/daemon-list.ts';
@@ -49,15 +49,14 @@ function Row({ words, act, more, isOpen, onOpen }: RowProps) {
   );
 }
 
-/** The computer is the older side: the press its update door answers across builds, or the command where there is no press. */
+/**
+ * The computer is the older side: the press its update door answers across builds, or the command where there is no press. After the update the
+ * closed parts open by themselves; the page is never loaded here, for it is a page in use (a call, a message half written).
+ */
 function ComputerBehind({ calls, why }: { readonly calls: UpdateDoorCalls; readonly why: ReactNode }) {
   const hold = useUpdateDoor(calls);
   const { view } = hold;
   const [opened, setOpened] = useState(false);
-  const updated = view.phase === 'done';
-  useEffect(() => {
-    if (updated) reload();
-  }, [updated]);
   const press = view.door?.can === 'press';
   const command = (!press && view.phase !== 'looking') || sendsToTerminal(view);
   // What the press does now has to be seen, whoever pressed it.

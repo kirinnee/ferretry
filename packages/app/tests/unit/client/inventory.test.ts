@@ -138,14 +138,16 @@ describe('sentences', () => {
     const titleOf = (id: string) => (id === 'board' ? 'Board' : id);
     expect(blockedLine('Board', { state: 'allowed' }, 'reload-app', titleOf)).toBeUndefined();
     expect(blockedLine('Board', { state: 'blocked', reason: 'different' }, 'update-daemon', titleOf)).toBe(
-      'Board is closed until this computer is updated: see Update at the top of its pages.',
+      'Board is closed until this computer is updated: see Update at the top of its pages, once it is unlocked.',
     );
     expect(blockedLine('Board', { state: 'blocked', reason: 'different' }, 'reload-app', titleOf)).toBe(
       'Reload the app to use Board.',
     );
     expect(
       blockedLine('Agenda', { state: 'blocked', reason: 'different', via: 'board' }, 'update-daemon', titleOf),
-    ).toBe('Agenda needs Board, which is closed until this computer is updated: see Update at the top of its pages.');
+    ).toBe(
+      'Agenda needs Board, which is closed until this computer is updated: see Update at the top of its pages, once it is unlocked.',
+    );
     expect(blockedLine('Board', { state: 'blocked', reason: 'core' }, 'reload-app', titleOf)).toBe(
       wholeDaemonSentence('reload-app'),
     );

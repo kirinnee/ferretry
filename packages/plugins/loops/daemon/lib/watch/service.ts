@@ -313,6 +313,7 @@ export class WatchService {
       alone: row.approvedBy === 'self',
       generation: row.generation,
       command: row.spec.probe.target,
+      github: row.spec.probe.kind === 'github',
       everySec: row.spec.everySec,
       until: row.spec.window === 'forever' ? undefined : row.spec.window.until,
     };

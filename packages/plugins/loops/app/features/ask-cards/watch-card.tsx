@@ -212,7 +212,9 @@ function WatchBody({
         <VisibleText text={waiting ? `Approve ${name}` : `T${name.slice(1)}`} />
       </h3>
       <p className="fy-ask-card__line">
-        Once approved, it runs this on this machine every time it is due, with no further ask.
+        {kind === 'github'
+          ? 'Once approved, it reads this on GitHub through your account every time it is due, with no further ask.'
+          : 'Once approved, it runs this on this machine every time it is due, with no further ask.'}
       </p>
       <p className="fy-ask-card__label">{TARGET_LABEL[kind]} (written by the ferret):</p>
       <pre className="fy-ask-card__command" data-watch-target="">
