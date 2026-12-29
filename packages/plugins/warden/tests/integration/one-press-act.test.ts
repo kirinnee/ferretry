@@ -59,7 +59,7 @@ const SEED: Readonly<Record<string, string>> = {
 async function machine(
   options: { readonly grants?: typeof FULL_DEVICE_GRANTS; readonly memory?: Map<string, unknown> } = {},
 ) {
-  const access = fixture({ nowMs: NOW_MS, settings: {} });
+  const access = fixture({ window: { minutes: 0 }, nowMs: NOW_MS, settings: {} });
   const authenticator = await es256Authenticator();
   const caller = { device: phone, hostLocal: false };
   expect((await access.service.reopenRegistration({ hostLocal: true }, phone.deviceId)).ok).toBe(true);

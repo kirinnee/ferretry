@@ -145,6 +145,7 @@ kernel:fence-departed.json	json	1	0	b787ddedb8316498c0c18d7e7c340fc750b40c68f304
 kernel:held-makers.json	json	1	0	c2040344c06455adf4a34dfed476708b7f508a6f2475eff7cb8a8f8a0f55d99e	initial
 kernel:plugins-accepted.json	json	1	0	e552ce1fd64c5e85c3a11e5f28831ba03e3f6cf820de89e789d44f6327373b7a	initial
 kernel:receipts.db	sqlite	1	0	fcc08f2ae18c03f6eb9b169372c78d05cf0322bc442c6eaf16eb6f229c7d4e2e	initial
+kiro:sign-in-pressed.json	json	1	0	aad59a488ec3f10ad2943a94fa9b8ca22a3776cf1f976aa1b5e646b3464d3a6f	initial
 launch-ledger:launches.sqlite	sqlite	0	4	52d2766922ba18a61bf702f0e251434b1b9447441113954214ec9d3d941857b6	initial
 lessons:digests/*.json	json	1	0	ab731968378014a0a72551788ad600fe92ba2ea8ec70fe66077fbbbe500e9e34	initial
 lessons:dismissed.json	json	1	0	f1cf21e2836bda21176b311936eed2efa9a26c45fc7cc41324a5c2d4206e528c	initial

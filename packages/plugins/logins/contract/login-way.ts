@@ -34,12 +34,16 @@ const KEY_KINDS: readonly string[] = ['api-key', 'proxy', 'endpoint'];
 
 /**
  * The line and the action for a tool. `machine`: its own program holds the one sign-in for the whole machine. `accepts`: the login kinds
- * the tool says it can spend (absent: it has not said, so the line is the honest general one).
+ * the tool says it can spend (absent: it has not said, so the line is the honest general one). `ownSignIn`: its own sign-in is made from
+ * the app, and a key is the second way.
  */
 export function loginWayOf(tool: {
   readonly machine?: boolean | undefined;
+  readonly ownSignIn?: boolean | undefined;
   readonly accepts?: readonly string[] | undefined;
 }): LoginWay {
+  if (tool.ownSignIn === true)
+    return { words: 'Signs in with your own account, or uses an API key', action: 'sign-in' };
   if (tool.machine === true) return { words: 'Signs in on this machine, with its own program', action: 'machine' };
   const accepts = tool.accepts ?? [];
   const accounts = [

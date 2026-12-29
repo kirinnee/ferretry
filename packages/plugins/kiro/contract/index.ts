@@ -63,3 +63,5 @@ export const KIRO_HOMES = defineState({ name: 'agentHomes', path: 'agent-homes/*
 
 /** A Kiro session id as `--resume-id` takes it: one plain token that can never read as a flag. */
 export const KIRO_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
+
+export * from './sign-in.ts';

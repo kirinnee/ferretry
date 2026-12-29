@@ -29,7 +29,8 @@ import type { AskRow } from '../../contract/index.ts';
 import { forgetKept, peekKept, putKept } from '../hooks/use-kept.ts';
 import { type AgendaCall, agendaCall, DaemonResponseError, requestIdHeaders } from './agenda-call.ts';
 import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from './agenda-round.ts';
-import { closedSentence } from './change-words.ts';
+import { closedSentence, notCountedFacts } from './change-words.ts';
+import { dismissNotCounted, type NotCounted, tellNotCounted } from '../shell.ts';
 import { type AnswerBody, boardOf, carriesWords } from './ask-answer.ts';
 import type { AskStore } from './ask-store.ts';
 import type { DaemonId } from './machine.ts';
@@ -138,6 +139,28 @@ export class AgendaAnswers {
   seen(daemon: DaemonId, item: string): void {
     for (const each of this.outbox.refusals())
       if (each.daemonId === daemon && each.itemId === item) this.outbox.dismissRefusal(each.id);
+    // The same line at the frame root is no longer true (the item is open, or answered again).
+    dismissNotCounted(`${daemon}/${item}`);
+  }
+
+  /** The answer of this device did not count and the person may have left the item: said at the frame root, until they close it. */
+  #notCounted(entry: AgendaOutboxEntry, facts: Omit<NotCounted, 'key'>): void {
+    const daemon = entry.daemonId as DaemonId;
+    const item = entry.itemId ?? '';
+    tellNotCounted({
+      ...facts,
+      key: `${daemon}/${item}`,
+      daemon,
+      about: entry.title,
+      onClose: () => this.seen(daemon, item),
+    });
+  }
+
+  /** The person put the refusal away in one place (the Inbox line): the same line at the frame root goes too. */
+  dismissRefusal(id: string): void {
+    const gone = this.outbox.refusals().find(each => each.id === id);
+    this.outbox.dismissRefusal(id);
+    if (gone?.itemId !== undefined) dismissNotCounted(`${gone.daemonId}/${gone.itemId}`);
   }
 
   /** The machine has it: the item stays hidden until the next read says so, and the words kept for it leave this device. */
@@ -180,7 +203,14 @@ export class AgendaAnswers {
         : await agendaCall(client, SESSION_AGENDA_ACT, { params: { ferretId }, body, headers, signal });
     } catch (failure) {
       if (tooOld(body, failure)) throw new DaemonResponseError(400, TOO_OLD, 'invalid_request');
-      throw await inWords(client, request.route === 'round' ? id : undefined, failure);
+      throw await inWords(
+        client,
+        request.route === 'round' ? id : undefined,
+        failure,
+        facts => this.#notCounted(entry, facts),
+        sentChoiceOf(body),
+        sentWordsOf(body),
+      );
     }
   }
 
@@ -283,6 +313,18 @@ export class AgendaAnswers {
   }
 }
 
+/** Whether words went beside the answer. */
+const sentWordsOf = (body: unknown): boolean => {
+  const reply = (body as { readonly reply?: { readonly text?: string } } | null)?.reply;
+  return typeof reply?.text === 'string' && reply.text !== '';
+};
+
+/** The option an answer picked, when it is a pick. */
+const sentChoiceOf = (body: unknown): string | undefined => {
+  const reply = (body as { readonly reply?: { readonly type?: string; readonly choice?: string } } | null)?.reply;
+  return reply?.type === 'choice' ? reply.choice : undefined;
+};
+
 /** The words for a computer that takes a form's fields but not the words beside them: an app is often newer than a computer. */
 export const TOO_OLD =
   'Nothing was sent: this computer needs an update before it takes words together with a form. Your fields and your words are still here.';
@@ -300,12 +342,24 @@ const tooOld = (body: unknown, failure: unknown): boolean => {
 };
 
 /** A refused reply in words of the owner's: who answered it first, or that it was rewritten. Every other failure as it came. */
-const inWords = async (client: AgendaCall, round: string | undefined, failure: unknown): Promise<unknown> => {
+const inWords = async (
+  client: AgendaCall,
+  round: string | undefined,
+  failure: unknown,
+  told?: (facts: Omit<NotCounted, 'key'>) => void,
+  sentChoice?: string,
+  sentWords = false,
+): Promise<unknown> => {
   if (!(failure instanceof DaemonResponseError)) return failure;
-  if (failure.code === 'ask_changed') return new DaemonResponseError(failure.status, CHANGED_SINCE, failure.code);
+  if (failure.code === 'ask_changed') {
+    told?.({ why: 'changed' });
+    return new DaemonResponseError(failure.status, CHANGED_SINCE, failure.code);
+  }
   if (failure.code !== 'closed' || round === undefined) return failure;
   // This very answer cannot be the one that closed it: the machine answers a repeat of it from its first result.
   const now = await readAgendaRound(client, round).catch(() => undefined);
+  const facts = notCountedFacts(now, sentChoice, sentWords);
+  if (facts !== undefined) told?.(facts);
   return new DaemonResponseError(failure.status, closedSentence(now), failure.code);
 };
 

@@ -91,6 +91,29 @@ export const missingRoute = implementDaemon(manifest, {
 
 export const cli = implementCli(manifest, { build: () => ({ verbs: { 'sample count': async () => 0 } }) });
 
+// A word the kernel does not read is no declaration, beside the sections or inside one.
+definePlugin({
+  id: 'stray',
+  title: 'Stray',
+  version: '5.0.0',
+  api: 5,
+  core: false,
+  kinds: [],
+  data: { subscribes: [Started] },
+  // @ts-expect-error a state file is declared in `data.state`; here nobody reads it
+  state: [],
+});
+definePlugin({
+  id: 'stray-inside',
+  title: 'Stray inside',
+  version: '5.0.0',
+  api: 5,
+  core: false,
+  kinds: [],
+  // @ts-expect-error `data` has no `states`
+  data: { subscribes: [Started], states: [] },
+});
+
 // A plugin that declares nothing need implement nothing.
 const empty = definePlugin({ id: 'empty', title: 'Empty', version: '5.0.0', api: 5, core: false, kinds: [] });
 export const emptyDaemon = implementDaemon(empty, { build: () => ({}) });

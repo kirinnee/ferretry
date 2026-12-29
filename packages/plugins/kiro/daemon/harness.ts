@@ -1,4 +1,4 @@
-import type { FerretId, KernelPorts } from '@ferretry/kernel/contract';
+import type { FencedPath, FerretId, KernelPorts } from '@ferretry/kernel/contract';
 import {
   LaunchRefusal,
   whichHarness,
@@ -18,7 +18,7 @@ import { installedProgram, installRelease } from './lib/install.ts';
 import { KIRO_EFFORTS, KIRO_MODEL, kiroModels } from './lib/models.ts';
 import { KIRO_VERSION } from './lib/release.ts';
 import { kiroScreen, kiroStartFailure } from './lib/screen.ts';
-import { hostDataHomeOf, KIRO_HOST_SIGNED_OUT } from './lib/sign-in.ts';
+import { hostDataHomeOf, KIRO_NO_SIGN_IN, signInDataHomeOf } from './lib/sign-in.ts';
 import { sessionStore } from './adapters/session-store.ts';
 
 /** `kiro-cli --version` prints `kiro-cli 3.11.1` (measured). The program name is required: the npm squatter prints nothing like it. */
@@ -68,6 +68,22 @@ export function refuseCloud(args: readonly string[]): readonly string[] {
 export const KIRO_NEEDS_REPO_GATE =
   'Kiro needs repository-files approval; leave Simple mode, enable the MCP plugin, and try again.';
 
+/** How long a sign-in that ended well answers the setup's quick look by itself. */
+const JUST_SIGNED_IN_MS = 10_000;
+
+/** This computer's own Kiro sign-in, as the harness and the sign-in from the app ask about it. */
+export interface KiroMachineSignIn {
+  readonly signedInOnHost: () => Promise<boolean>;
+  /** Kiro's own yes or no whatever ferrets spend now, asked once however many ask at a time; `unknown`: it could not say in time. */
+  readonly lookAtSignIn: () => Promise<'yes' | 'no' | 'unknown'>;
+  /** The same, asked NOW and never joined to a look that began earlier: what a sign-in that just ended needs. */
+  readonly askSignedIn: () => Promise<'yes' | 'no' | 'unknown'>;
+  /** A sign-in ended well: the setup's next quick look needs no Kiro for it (a slow computer is not in time). */
+  readonly noteSignedIn: () => void;
+  /** The fixed names a `kiro-cli` that makes this computer's sign-in runs with; its folders are made first. */
+  readonly signInEnvironment: () => Promise<Readonly<Record<string, string>>>;
+}
+
 export function kiroHarness(
   kernel: KernelPorts,
   config: () => HarnessConfig,
@@ -75,18 +91,20 @@ export function kiroHarness(
   runtimes: () => RuntimesApi | undefined,
   install: typeof installRelease = installRelease,
   repoFilesAvailable: () => boolean = () => false,
-): Harness & TailFileHarness & { readonly signedInOnHost: () => Promise<boolean> } {
+): Harness & TailFileHarness & KiroMachineSignIn {
   const homes = kiroHomes(kernel);
   const sessions = sessionStore(kernel);
   const readers = acpHarnessReaders(kernel, acp);
+  /** Where the program is; nothing is run. */
+  const locate = async (): Promise<string | undefined> => {
+    const placed = HarnessConfigSchema.parse(config()).binary ?? (await installedProgram(kernel));
+    if (placed !== undefined) return placed;
+    const found = await whichHarness(kernel, 'kiro-cli');
+    return found?.startsWith('/') === true ? found : undefined;
+  };
   const probe = async () => {
-    const configured = HarnessConfigSchema.parse(config());
-    let binary = configured.binary ?? (await installedProgram(kernel));
-    if (binary === undefined) {
-      const found = await whichHarness(kernel, 'kiro-cli');
-      if (found === undefined || !found.startsWith('/')) return undefined;
-      binary = found;
-    }
+    const binary = await locate();
+    if (binary === undefined) return undefined;
     const root = kernel.roots.root('agent-homes');
     const at = root.resolve('probe');
     if (!at.ok) return undefined;
@@ -117,31 +135,57 @@ export function kiroHarness(
    */
   const signedInOnHost = async (): Promise<boolean> => {
     const data = hostData();
-    const installed = data === undefined ? undefined : await probe();
-    if (data === undefined || installed === undefined) return false;
+    return data !== undefined && (await askWhoami(data, 15, (await probe())?.binary)) === 'yes';
+  };
+  /** The private folders a `kiro-cli` that is no ferret's runs in, with `data` as its data folder. */
+  const probeEnvironment = async (
+    data: string,
+  ): Promise<{ readonly cwd: FencedPath; readonly env: Readonly<Record<string, string>> }> => {
+    const root = kernel.roots.root('agent-homes');
+    const at = root.resolve('probe');
+    if (!at.ok) throw new Error('The private Kiro folder could not be placed');
+    await root.ensurePrivateDirectory(at.value);
+    for (const folder of Object.values(KIRO_HOME_ENV)) {
+      const inside = root.resolve(`probe/${folder}`);
+      if (inside.ok) await root.makeDirectory(inside.value, { mode: 0o700 });
+    }
+    return { cwd: at.value, env: isolatedProcessEnvironment(at.value, data) };
+  };
+  const askWhoami = async (
+    data: string,
+    limit: number,
+    binary: string | undefined,
+  ): Promise<'yes' | 'no' | 'unknown'> => {
     try {
-      const root = kernel.roots.root('agent-homes');
-      const at = root.resolve('probe');
-      if (!at.ok) return false;
-      await root.ensurePrivateDirectory(at.value);
-      const env = isolatedProcessEnvironment(at.value, data);
-      for (const folder of Object.values(KIRO_HOME_ENV)) {
-        const inside = root.resolve(`probe/${folder}`);
-        if (inside.ok) await root.makeDirectory(inside.value, { mode: 0o700 });
-      }
-      const asked = await kernel.spawn.run(installed.binary, ['whoami'], {
-        env,
-        cwd: at.value,
+      if (binary === undefined) return 'unknown';
+      const asked = await kernel.spawn.run(binary, ['whoami'], {
+        ...(await probeEnvironment(data)),
         sealed: true,
-        timeout: seconds(15),
+        timeout: seconds(limit),
         // Exit code only: `whoami` prints the signed-in account, so its streams are ignored at spawn and never enter this process.
         discardOutput: true,
       });
-      return asked.exitCode === 0;
+      // Measured on 3.11.1: 0 signed in, 1 not. Anything else (a signal, another code) is no answer.
+      return asked.exitCode === 0 ? 'yes' : asked.exitCode === 1 ? 'no' : 'unknown';
     } catch {
-      return false;
+      return 'unknown';
     }
   };
+  let looking: Promise<'yes' | 'no' | 'unknown'> | undefined;
+  // Its version is not asked first: that would start Kiro twice, and a page waits for this.
+  const askSignedIn = async () =>
+    await askWhoami(signInDataHomeOf(config(), kernel.paths.home()), 5, await locate().catch(() => undefined));
+  const lookAtSignIn = (): Promise<'yes' | 'no' | 'unknown'> => {
+    looking ??= askSignedIn().finally(() => {
+      looking = undefined;
+    });
+    return looking;
+  };
+  let signedInUntil = 0;
+  const noteSignedIn = (): void => {
+    signedInUntil = kernel.clock.nowMs() + JUST_SIGNED_IN_MS;
+  };
+  const signInEnvironment = async () => (await probeEnvironment(signInDataHomeOf(config(), kernel.paths.home()))).env;
   /**
    * The ACP route (the runtime's channel is `protocol`): Kiro runs as `kiro-cli acp` over stdio on the ACP runner (no pane). The model and effort are its own `model` and
    * `effortLevel` config options, set once the session exists; permissions are ACP requests (`skip` takes the one-time allow,
@@ -160,7 +204,7 @@ export function kiroHarness(
     const installed = await probe();
     if (installed === undefined) return err('unavailable' as const);
     // A start was already allowed by `start.decide`, but a sign-in can end in between: ask again, never launch to print the screen.
-    if (hostData() !== undefined && !(await signedInOnHost())) throw new LaunchRefusal(KIRO_HOST_SIGNED_OUT);
+    if (hostData() !== undefined && !(await signedInOnHost())) throw new LaunchRefusal(KIRO_NO_SIGN_IN);
     port.trust([installed.binary]);
     port.trustEnvironment(KIRO_SETTABLE_NAMES);
     await homes.prepareHome(spec, { acp: true });
@@ -209,7 +253,7 @@ export function kiroHarness(
     });
     const installed = await probe();
     if (installed === undefined) return err('unavailable' as const);
-    if (hostData() !== undefined && !(await signedInOnHost())) throw new LaunchRefusal(KIRO_HOST_SIGNED_OUT);
+    if (hostData() !== undefined && !(await signedInOnHost())) throw new LaunchRefusal(KIRO_NO_SIGN_IN);
     await homes.prepareHome(spec);
     // Kiro's TUI never reports its session id: note what THIS launch will be in before it starts, and make that the ferret's
     // binding only once the runner says it started (a start that fails leaves the history the ferret already had).
@@ -248,12 +292,19 @@ export function kiroHarness(
     facts: KIRO_FACTS,
     stagesRelaunch: true,
     // A Kiro API-key login by default; with `signIn: host` the machine's own sign-in (no login record, so nothing is accepted from
-    // Logins). Kiro's own browser sign-in is never driven from here either way.
+    // Logins), which the app makes through `daemon/lib/sign-in-flow.ts`.
     get accepts() {
       return config().signIn === 'host' ? [] : (['api-key'] as const);
     },
     signedInOnHost,
+    lookAtSignIn,
+    askSignedIn,
+    noteSignedIn,
+    signInEnvironment,
     runtime: {
+      // Kiro's own panel signs in (its `sign-in` panel in the `settings` slot), whichever of the two ferrets spend now.
+      ownSignIn: true,
+      signedIn: async () => (kernel.clock.nowMs() < signedInUntil ? 'yes' : await lookAtSignIn()),
       get binary() {
         return config().binary ?? 'kiro-cli';
       },

@@ -8,6 +8,7 @@ import { paneMidTurn, typedIntoBusyPane } from '../../../contract/index.ts';
 import { readableSince, strandablePointer, strandableText } from '../../../contract/index.ts';
 import {
   attemptsAllowed,
+  leftTooLong,
   deadlineOf,
   isOpenSend,
   isRepairableSend,
@@ -802,7 +803,10 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     now: number,
     freshProofs: Map<string, SendVerdict>,
   ): Promise<SendRecord> {
-    if (record.untyped === true) return await this.typeUntyped(id, record, now);
+    if (record.untyped === true)
+      return leftTooLong(record, now)
+        ? await this.settle(id, record, 'timed_out', 'not_delivered')
+        : await this.typeUntyped(id, record, now);
     // Still reading a long transcript is waiting, not unreadable: the lead's 369 MB transcript was called
     // unreadable on every look, each send to it settled "unconfirmed" and its sender was told it may need
     // sending again — though every one had arrived. The hold ceiling still ends a read that never finishes.
@@ -861,7 +865,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     if (await this.movedOn(id, record)) return await this.settle(id, record, 'unaccounted', 'transcript_unreadable');
     // PROVEN ABSENT: not in the transcript, not in the harness's queue, not on screen.
     const reason: SendUnaccountedReason = verdict?.released === true ? 'composer_discarded' : 'not_delivered';
-    if ((record.attempt ?? 1) < attemptsAllowed(record, this.settings)) {
+    if (!leftTooLong(record, now) && (record.attempt ?? 1) < attemptsAllowed(record, this.settings)) {
       // The earlier transcript read may have become stale while the pane was read. Re-prove now;
       // the remaining read-to-key interval is guarded by the service's fresh pane/ledger checks.
       const latest = await this.ports.ledger.list(id);
