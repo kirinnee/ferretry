@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { instantFromEpochMs } from '@ferretry/std';
 import { ferretAsks } from '../../../../kernel/host/config/ferret-asks.ts';
 import { memoryFerretAsks } from '../../../../kernel/host/config/ferret-asks-state.ts';
+import { memoryFerretUndo } from '../../../../kernel/host/config/ferret-undo-state.ts';
 import { pluginSwitchRoute } from '../../../../kernel/host/config/plugin-switch-route.ts';
 import { PluginsConfig } from '../../../../kernel/plugin.ts';
 import { toBase64Url } from '../../../../../plugins/access/daemon/lib/proof/binary.ts';
@@ -140,6 +141,7 @@ async function machine(options: { readonly seed?: string; readonly skipsPasskey?
   const asks = ferretAsks({
     ...switching,
     store: memoryFerretAsks(),
+    undoStore: memoryFerretUndo(),
     asks: () => undefined,
     ferrets: () => undefined,
     nowMs: () => NOW_MS,
