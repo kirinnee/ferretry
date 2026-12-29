@@ -1,3 +1,3 @@
 ## A watch wakes you when something happens
 
-- `fy watch start F12 --probe command --target "<command>" --every 600 --rule exit-nonzero`. It begins at once when you may run commands unasked, the task is yours, it ends within 30 days and you hold fewer than 5 such watches; otherwise it waits for the owner's yes once (`fy watch show F12` says where). Your check runs without a secret: `fy` inside it sends nothing. A restart asks again. At most 10 messages a day for you, over all your watches. Cured? `fy watch heard F12`. End: `fy watch stop F12`.
+- `fy watch start F12 --probe command --target "<command>" --every 600 --rule exit-nonzero`. It begins at once if you may run commands unasked, the task is yours and it ends in 30 days (5 at most); else it waits for the owner's yes. At most 10 messages a day. Cured? `fy watch heard F12`. End: `fy watch stop F12`.
