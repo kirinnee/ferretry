@@ -1,6 +1,6 @@
 /** The New ferret form as this browser keeps it (`new-ferret-kept.ts`): what the page opens with, and when it is written. */
 
-import type { ContinuePick } from '@ferretry/core-ferrets/contract';
+import type { ContinuePick, HandedTask } from '@ferretry/core-ferrets/contract';
 import { useEffect, useRef, useState } from 'react';
 import type { FerretsClient } from '../../lib/client.ts';
 import {
@@ -40,7 +40,7 @@ export interface OpenedForm {
  * runtime is a new wish, also when it is the same link: what it names wins, and of the kept form only the words (and a
  * folder it says nothing about) stay.
  */
-export function openForm(daemon: string, link: FormLink, handed?: string): OpenedForm {
+export function openForm(daemon: string, link: FormLink, handed?: string, task?: HandedTask): OpenedForm {
   const kept = handed === undefined ? keptForm(daemon) : undefined;
   const at = kept?.link;
   const again =
@@ -50,7 +50,7 @@ export function openForm(daemon: string, link: FormLink, handed?: string): Opene
     return {
       link,
       again,
-      draft: { ...emptyNewFerretDraft, ...linked, prompt: handed ?? '' },
+      draft: { ...emptyNewFerretDraft, ...linked, prompt: handed ?? '', ...(task === undefined ? {} : { task }) },
       kept,
       attempt: undefined,
       picked: null,
@@ -89,6 +89,7 @@ const changedByPerson = (before: NewFerretDraft, now: NewFerretDraft): boolean =
   before.mode !== now.mode ||
   before.fast !== now.fast ||
   before.remoteControl !== now.remoteControl ||
+  before.task?.id !== now.task?.id ||
   (now.model !== '' && before.model !== now.model) ||
   (before.runtime !== '' && now.runtime !== '' && before.runtime !== now.runtime) ||
   (before.folder !== '' && now.folder !== '' && before.folder !== now.folder);

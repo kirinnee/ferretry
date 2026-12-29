@@ -2,6 +2,7 @@ import { PanelSlot, useSlotHasPanels, useSlotHasUsablePanels } from '@ferretry/a
 import {
   type ChosenFerretAccount,
   type ContinuePick,
+  type HandedTask,
   NEW_FERRET_ACCOUNT_SLOT,
   NEW_FERRET_CONTINUE_SLOT,
   type NewFerretContinueSlotProps,
@@ -198,6 +199,8 @@ export interface NewFerretPageProps {
   readonly initialFolder?: string;
   /** Words another page handed over in the app (`newFerretHandoff`): they start in the prompt box, editable; nothing starts from them. */
   readonly initialPrompt?: string;
+  /** The task those words came with: the ferret started here gets it, unless the person takes it off. */
+  readonly initialTask?: HandedTask;
   /** Open on the list of past conversations (`?continue=1`: the Runtimes and setup links to it). */
   readonly initialContinue?: boolean;
   /** Which history entry shows this page (the router's `entryKey`): what tells a reload from the same link pressed again. */
@@ -223,6 +226,7 @@ export function NewFerretPage({
   initialAgent,
   initialFolder,
   initialPrompt,
+  initialTask,
   initialContinue = false,
   entry,
   AccountSlot = ShellAccountSlot,
@@ -237,6 +241,7 @@ export function NewFerretPage({
         ...(initialFolder === undefined ? {} : { folder: initialFolder }),
       },
       initialPrompt,
+      initialTask,
     ),
   );
   const [draft, setDraft] = useState<NewFerretDraft>(opened.draft);
@@ -643,6 +648,24 @@ export function NewFerretPage({
         </button>
       </p>
     );
+  const forTask =
+    draft.task === undefined ? null : (
+      <p
+        className="m-0 mb-2 flex items-center justify-between gap-sm text-meta leading-base text-fg-soft"
+        data-new-ferret-task={draft.task.id}
+      >
+        <span className="min-w-0 [overflow-wrap:anywhere]">
+          For task &amp;{draft.task.id}: {draft.task.title}
+        </span>
+        <button
+          className="min-h-[44px] shrink-0 px-2 text-ui font-medium text-fg underline sm:min-h-0"
+          onClick={() => setDraft(({ task: _off, ...rest }) => rest)}
+          type="button"
+        >
+          Not for it
+        </button>
+      </p>
+    );
   // The ferret this page started, or the one a start before the reload turned out to have started.
   const said =
     started ??
@@ -786,6 +809,7 @@ export function NewFerretPage({
     <div className="grid gap-5">
       <div>
         <div className="mb-1.5">{promptLabel}</div>
+        {forTask}
         {continuing}
         <div className={boxDrawn ? undefined : 'kt-composer'} data-new-ferret-composer="">
           {promptBox}
