@@ -1,4 +1,4 @@
-import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { AskIdSchema, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import {
   PAIR_ASK_KEY_PREFIX,
   PAIR_ASK_LIFE_MS,
@@ -19,6 +19,7 @@ import {
  *   ({@link PairAsks.take}) and then ends its request. A ferret is told only that a code WAS made, never that a device is paired.
  * - ONE YES, ONE CODE: {@link PairAsks.take} is synchronous and spends the ask, so two devices pressing at once make one code between
  *   them. A code made after that is a new press of the person's own, not this ask's.
+ * - AN ASK THAT NOBODY ANSWERS LEAVES AFTER {@link PAIR_ASK_LIFE_MS}, ITS FERRET TOLD ON ITS NEXT CALL (a ferret that ended meanwhile is told nothing).
  * - ONE ASK PER FERRET, {@link PAIR_ASK_MAX_OPEN} ON THE MACHINE. After a no this ferret asks for no pairing at all for a day, whatever
  *   name it gives. A restart forgets the day (declared: the file stores nothing about asks), and the Requests it left are ended at start.
  * - THE FERRET'S WORDS ARE NEVER IN THE ITEM: the item is drawn with links and marks, the request card draws the name and reason as plain
@@ -58,6 +59,12 @@ const SENTENCES: Readonly<Record<PairAskPhase, string>> = {
 const NOT_NOW = 'You cannot ask for a pairing now: the owner said no a short while ago. Ask them in words.';
 const TOO_MANY = 'Too many pairing asks wait for the owner already. Go on without it, or tell your lead.';
 const NO_ASKS = 'The owner cannot be asked from here now. Tell them in words that you need a device added.';
+
+/** An ask spent by the mint: who asked, and its request. */
+export interface TakenAsk {
+  readonly ferret: string;
+  readonly item: string | undefined;
+}
 
 export const pairAskAnswer = (phase: PairAskPhase, sentence: string = SENTENCES[phase]): PairAskAnswer => ({
   phase,
@@ -132,17 +139,23 @@ export class PairAsks {
    * SPENDS THE ASK, synchronously: `true` for exactly one caller, and only while it is open. Called right before the code is made, so a
    * second device at the same moment is refused.
    */
-  take(id: string): boolean {
+  take(id: string): TakenAsk | undefined {
     const row = this.#open.get(id);
-    if (row === undefined || this.deps.nowMs() >= row.raisedMs + PAIR_ASK_LIFE_MS) return false;
+    if (row === undefined || this.deps.nowMs() >= row.raisedMs + PAIR_ASK_LIFE_MS) return undefined;
     this.#open.delete(id);
-    this.#ended.set(row.ferret, 'made');
-    return true;
+    return { ferret: row.ferret, item: row.item };
   }
 
-  /** After a code was made for a taken ask: its request ends as allowed, on every device. */
-  async made(item: string | undefined): Promise<void> {
-    await this.#end(item, 'approved');
+  /** After a code was made for a taken ask: its request ends as allowed, on every device, and the ferret is told once. */
+  async made(taken: TakenAsk): Promise<void> {
+    this.#ended.set(taken.ferret, 'made');
+    await this.#end(taken.item, 'approved');
+  }
+
+  /** The code could not be made for a taken ask: nothing was made, and the request ends so nobody waits on it. */
+  async aborted(taken: TakenAsk): Promise<void> {
+    this.#ended.set(taken.ferret, 'left');
+    await this.#end(taken.item, 'withdrawn');
   }
 
   /** The person's no. `false`: no such open ask. */
@@ -156,20 +169,6 @@ export class PairAsks {
     return true;
   }
 
-  /** The request of an open ask, for the mint to hand back to {@link made}. */
-  itemOf(id: string): string | undefined {
-    return this.#open.get(id)?.item;
-  }
-
-  /** A ferret that ended takes its open ask with it. */
-  async ferretEnded(ferret: string): Promise<void> {
-    this.#ended.delete(ferret);
-    const row = this.#rowOf(ferret);
-    if (row === undefined) return;
-    this.#open.delete(row.id);
-    await this.#end(row.item, 'withdrawn');
-  }
-
   /** At start: a request an earlier run left open can no longer be answered, so it ends. */
   async sweep(): Promise<void> {
     const asks = this.deps.asks();
@@ -177,7 +176,11 @@ export class PairAsks {
     try {
       const found = await asks.find({ keyPrefix: PAIR_ASK_KEY_PREFIX, state: ['open'], limit: 50 });
       for (const stale of found.rows)
-        await asks.close(stale.id, { reason: 'source-gone' }, { requestId: `access.pair-ask.sweep:${stale.id}` });
+        await asks.close(
+          AskIdSchema.parse(stale.id),
+          { reason: 'source-gone' },
+          { requestId: `access.pair-ask.sweep:${stale.id}` },
+        );
     } catch {
       this.deps.warn('requests for a pairing an earlier run left could not be ended');
     }
@@ -201,7 +204,9 @@ export class PairAsks {
   async #end(item: string | undefined, reason: 'approved' | 'refused' | 'expired' | 'withdrawn'): Promise<void> {
     if (item === undefined) return;
     try {
-      await this.deps.asks()?.close(item, { reason }, { requestId: `access.pair-ask.end:${item}:${reason}` });
+      await this.deps
+        .asks()
+        ?.close(AskIdSchema.parse(item), { reason }, { requestId: `access.pair-ask.end:${item}:${reason}` });
     } catch {
       this.deps.warn('the request of a pairing ask could not be ended');
     }

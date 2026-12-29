@@ -54,7 +54,10 @@ export default implementDaemon(manifest, {
     const route = (key: string) => access.handler(key);
     // An answer made on the ask's item anywhere else changes nothing: the yes is the person's own code on their own screen.
     ctx.needs.asks.registerSource({
-      apply: async () => ({ refused: 'Open the request to allow or refuse this: an answer here changes nothing.' }),
+      apply: async () => ({
+        refused:
+          'Allow and No work only on the request, on a device that may add devices. An answer on this page changes nothing.',
+      }),
     });
     void access.pairAsks.sweep();
     const askBuzzer = new AskBuzzer({

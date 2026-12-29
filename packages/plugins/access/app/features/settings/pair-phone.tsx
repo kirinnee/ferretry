@@ -90,6 +90,7 @@ function Body({
   return (
     <div className="min-h-0 flex-1 overflow-y-auto scroll-thin px-panel pb-4 pt-3" data-pair-phone-body="">
       <AddDeviceSurface
+        key={ask?.id ?? 'plain'}
         connection={connection}
         {...(createClient ? { createClient } : {})}
         {...(now ? { now } : {})}

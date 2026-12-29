@@ -10,7 +10,9 @@ import {
 } from '../../../../daemon/lib/grants/index.ts';
 import {
   type DeviceUnlockSubsystem,
+  type PairAsksSubsystem,
   type PairingSubsystem,
+  NO_PAIR_ASKS,
   pairingRoutes,
 } from '../../../../daemon/lib/routes/pairing.ts';
 import {
@@ -28,6 +30,7 @@ import {
   type PairingId,
   STEP_UP_ACTS,
 } from '../../../../daemon/lib/wire.ts';
+import { PairAsks } from '../../../../daemon/lib/pair-asks/service.ts';
 import type { PairingMintBlock } from '../../../../daemon/lib/pairing/mint-block.ts';
 import manifest from '../../../../manifest.ts';
 import { fixture, passkeyStepUp, phone } from '../../../support/daemon/step-up-fixture.ts';
@@ -153,6 +156,7 @@ function mount(
   ]),
   audit: GrantAuditEntry[] = [],
   unlocks: Map<string, { form: DeviceForm; unlock: boolean }> = new Map(),
+  pairAsks: PairAsksSubsystem = NO_PAIR_ASKS,
 ): readonly ApiRoute[] {
   const daemonWide = { ...DEFAULT_CAPABILITY_GRANTS, pairing: { use: allow, configure: allow } };
   return pairingRoutes(
@@ -199,6 +203,7 @@ function mount(
       },
       clock: { nowMs: () => 1_700_000_000_000 },
     }),
+    pairAsks,
   );
 }
 
@@ -1242,6 +1247,7 @@ describe('worker registration (W1: one passkey, from the app, never from a comma
         clientName: 'fy',
       }),
       {} as DeviceUnlockSubsystem,
+      NO_PAIR_ASKS,
     );
 
     const refused = await respond(routes, 'PATCH /v1/pair/devices/:deviceId/grants', {
@@ -1253,5 +1259,140 @@ describe('worker registration (W1: one passkey, from the app, never from a comma
     should(refused.status).equal(403);
     should(jsonBody(refused).code).equal('grant_forbidden');
     should(String(jsonBody(refused).error)).containEql('worker');
+  });
+});
+
+describe('a code made for a ferret’s ask', () => {
+  const WISH = { name: 'anna’s phone', rights: 'limited', why: 'to see her ferrets on the bus' } as const;
+
+  /** A real ask book over a made-up Asks port: which requests were raised and how each ended. */
+  function book() {
+    const closed: { readonly id: string; readonly reason: string }[] = [];
+    let raised = 0;
+    const asks = new PairAsks({
+      asks: () =>
+        ({
+          raiseRequest: async () => {
+            raised += 1;
+            return { id: `A${String(raised)}` };
+          },
+          close: async (id: string, input: { readonly reason: string }) => {
+            closed.push({ id, reason: input.reason });
+          },
+          find: async () => ({ rows: [] }),
+        }) as never,
+      nowMs: () => 1_700_000_000_000,
+      ids: () => 'ask1',
+      warn: () => undefined,
+    });
+    return { asks, closed };
+  }
+  const withAsk = (grants: string | undefined, ask = 'ask1') =>
+    JSON.stringify({ form: 'phone', ...(grants === undefined ? {} : { grants }), ask });
+
+  it('A1 makes one code for an open ask, ends its request as allowed, and a second press with the ask is refused', async () => {
+    const { asks, closed } = book();
+    await asks.ask('f1', WISH);
+    const subject = new FakePairing();
+    const routes = mount(subject, true, undefined, undefined, undefined, asks);
+    const first = await respond(routes, 'POST /v1/pair/code', { ...atHost, body: withAsk('limited') });
+    const second = await respond(routes, 'POST /v1/pair/code', { ...atHost, body: withAsk('limited') });
+    should([first.status, second.status]).deepEqual([201, 409]);
+    should(jsonBody(second).code).equal('pair_ask_closed');
+    should(subject.mints).equal(1);
+    should(subject.grantSets).deepEqual(['limited']);
+    should(closed).deepEqual([{ id: 'A1', reason: 'approved' }]);
+    // The ferret hears that a code was made and nothing else: no code, no link, no name of a device.
+    const told = await asks.ask('f1', WISH);
+    should(told.phase).equal('made');
+    should(JSON.stringify(told)).not.containEql(String(jsonBody(first).code ?? 'no-code-in-body'));
+  });
+
+  it('A2 refuses an ask that names no rights: a machine never fills in full for one', async () => {
+    const { asks } = book();
+    await asks.ask('f1', WISH);
+    const subject = new FakePairing();
+    const refused = await respond(mount(subject, true, undefined, undefined, undefined, asks), 'POST /v1/pair/code', {
+      ...atHost,
+      body: withAsk(undefined),
+    });
+    should(refused.status).be.aboveOrEqual(400);
+    should(subject.mints).equal(0);
+    should(await asks.isOpen('ask1')).equal(true);
+  });
+
+  it('A3 refuses an ask that is not open, a worker code or a host code for one, and makes no code', async () => {
+    const { asks } = book();
+    const subject = new FakePairing();
+    const routes = mount(subject, true, undefined, undefined, undefined, asks);
+    const unknown = await respond(routes, 'POST /v1/pair/code', { ...atHost, body: withAsk('limited', 'nope') });
+    const worker = await respond(routes, 'POST /v1/pair/code', {
+      ...atHost,
+      body: JSON.stringify({ kind: 'worker', ask: 'ask1' }),
+    });
+    const host = await respond(routes, 'POST /v1/pair/code', {
+      ...atHost,
+      body: JSON.stringify({ grants: 'host', ask: 'ask1' }),
+    });
+    should(unknown.status).equal(409);
+    should([worker.status, host.status].every(status => status >= 400)).equal(true);
+    should(subject.mints).equal(0);
+  });
+
+  it('A4 a device that has not confirmed with its passkey is asked for it before the ask is spent', async () => {
+    const { asks } = book();
+    await asks.ask('f1', WISH);
+    const subject = new FakePairing();
+    const routes = mount(subject, true, undefined, undefined, undefined, asks);
+    const unconfirmed = await respond(routes, 'POST /v1/pair/code', { ...fromDevice(), body: withAsk('limited') });
+    should(jsonBody(unconfirmed).code).equal('grant_step_up_required');
+    should(subject.mints).equal(0);
+    should(await asks.isOpen('ask1')).equal(true);
+  });
+
+  it('A5 a code that could not be made ends the ask, and the ferret is told nothing was made', async () => {
+    const { asks, closed } = book();
+    await asks.ask('f1', WISH);
+    class Failing extends FakePairing {
+      override mint(): never {
+        throw new Error('no code today');
+      }
+    }
+    const routes = mount(new Failing(), true, undefined, undefined, undefined, asks);
+    await respond(routes, 'POST /v1/pair/code', { ...atHost, body: withAsk('limited') }).catch(() => undefined);
+    should(closed).deepEqual([{ id: 'A1', reason: 'withdrawn' }]);
+    should((await asks.ask('f1', WISH)).phase).equal('left');
+  });
+
+  it('A6 lists the open asks as names and words, never a code, and the person’s no ends one', async () => {
+    const { asks, closed } = book();
+    await asks.ask('f1', WISH);
+    const routes = mount(new FakePairing(), true, undefined, undefined, undefined, asks);
+    const listed = jsonBody(await respond(routes, 'GET /v1/pair/asks', atHost)) as { asks: Record<string, unknown>[] };
+    should(Object.keys(listed.asks[0] ?? {}).sort()).deepEqual([
+      'ask',
+      'askedRights',
+      'ferret',
+      'id',
+      'name',
+      'raisedAt',
+      'why',
+    ]);
+    const no = await respond(routes, 'POST /v1/pair/asks/answer', {
+      ...atHost,
+      body: JSON.stringify({ id: 'ask1', answer: 'no' }),
+    });
+    const again = await respond(routes, 'POST /v1/pair/asks/answer', {
+      ...atHost,
+      body: JSON.stringify({ id: 'ask1', answer: 'no' }),
+    });
+    should([no.status, again.status]).deepEqual([200, 404]);
+    should(closed).deepEqual([{ id: 'A1', reason: 'refused' }]);
+  });
+
+  it('A7 both routes and the tool demand pairing.use from a person, and the tool is a ferret’s', () => {
+    should(declared('GET /v1/pair/asks').capability).deepEqual(USE.pairing);
+    should(declared('POST /v1/pair/asks/answer').capability).deepEqual(USE.pairing);
+    should(manifest.actions.agentTools.map(tool => tool.name)).containEql('pair_ask');
   });
 });

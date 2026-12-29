@@ -57,12 +57,16 @@ export async function mintPairingCode(
   client: PairingClient,
   form: DeviceForm,
   /** What the person chose on the screen of a ferret's ask: the rights, and the ask the code is made for (`docs/pairing.md`). */
-  forAsk?: { readonly grants: PairAskRights; readonly ask: string },
+  forAsk?: { readonly grants: PairAskRights; readonly ask?: string },
 ): Promise<PairingCodeMintResponse> {
   return await client.request(PAIRING_CODE_PATH, PairingCodeMintResponseSchema, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(forAsk === undefined ? { form } : { form, grants: forAsk.grants, ask: forAsk.ask }),
+    body: JSON.stringify(
+      forAsk === undefined
+        ? { form }
+        : { form, grants: forAsk.grants, ...(forAsk.ask === undefined ? {} : { ask: forAsk.ask }) },
+    ),
   });
 }
 

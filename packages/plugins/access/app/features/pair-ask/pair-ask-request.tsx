@@ -13,7 +13,6 @@
  */
 import {
   type BackgroundViewProps,
-  DaemonCallError,
   RequestButtons,
   type RequestCard,
   type RequestKind,
@@ -128,7 +127,6 @@ function cardOf(daemon: string, client: PairingClient, ask: PairAskView): Reques
     // No field, no value, no code: it may be drawn whole anywhere.
     anywhere: true,
     from: ask.ferret,
-    rank: 1,
     raisedAt: ask.raisedAt,
     title: PAIR_ASK_TITLE,
     leaveAfterMs: DECIDED_STAYS_MS,
@@ -145,7 +143,9 @@ export function pairAskKind(daemon: string, client: KindClient): RequestKind {
         const { asks } = await readPairAsks(pairing);
         return asks.map(ask => cardOf(daemon, pairing, ask));
       } catch (cause) {
-        if (cause instanceof DaemonCallError && (cause.status === 403 || cause.status === 404)) return [];
+        // Read by what it carries, not by a class: the client turns a refusal into its own error type.
+        const status = (cause as { readonly status?: unknown } | null)?.status;
+        if (status === 403 || status === 404) return [];
         throw cause;
       }
     },

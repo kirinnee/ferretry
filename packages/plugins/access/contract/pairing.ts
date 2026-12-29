@@ -383,6 +383,10 @@ export const PairingCodeMintRequestSchema = z
   .refine(
     request => request.ask === undefined || (request.kind !== 'worker' && request.grants !== 'host'),
     'a ferret asks for a device: a worker machine and a host are never made for an ask',
+  )
+  .refine(
+    request => request.ask === undefined || request.grants !== undefined,
+    "a code made for a ferret's ask names its rights: the machine never fills in full for one",
   );
 export type PairingCodeMintRequest = z.infer<typeof PairingCodeMintRequestSchema>;
 

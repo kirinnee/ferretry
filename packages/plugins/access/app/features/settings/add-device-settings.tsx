@@ -114,6 +114,8 @@ export interface AddDeviceCardProps {
   /** A ferret's ask this screen answers: shown above the choice, with the rights to pick (limited first). */
   readonly ask?: PairAskHeld | undefined;
   readonly rights?: PairAskRights;
+  /** The ask was spent by a code (or ran out): the next code is the person's own, with the rights chosen here. */
+  readonly askSpent?: boolean;
   readonly onChooseRights?: (rights: PairAskRights) => void;
   readonly connection: DaemonConnection;
   readonly view: PairedDevicesView;
@@ -151,6 +153,7 @@ export interface AddDeviceCardProps {
 export function AddDeviceCard({
   ask,
   rights = 'limited',
+  askSpent = false,
   onChooseRights,
   connection,
   view,
@@ -183,9 +186,19 @@ export function AddDeviceCard({
           {invite === null && ask !== undefined ? (
             <>
               <p className="m-0 break-words px-panel py-2 text-cell leading-base text-fg-muted" data-pair-ask-note="">
-                A ferret asked for a device called <span className="text-fg">“{ask.name}”</span>
-                {ask.askedRights === 'full' ? ', and asked for full rights' : ''}. Nothing is made until you press the
-                button below and confirm with your passkey. The code is for you alone: the ferret is never told it.
+                {askSpent ? (
+                  <>
+                    That ask is answered. A new code is a code of your own: it is made with the rights chosen here, and
+                    the ferret is not told.
+                  </>
+                ) : (
+                  <>
+                    A ferret asked for a device called <span className="text-fg">“{ask.name}”</span>
+                    {ask.askedRights === 'full' ? ', and asked for full rights' : ''}. Nothing is made until you press
+                    the button below and confirm with your passkey. The code is for you alone: the ferret is never told
+                    it.
+                  </>
+                )}
               </p>
               <SettingRow
                 name="What may it do?"
@@ -240,7 +253,7 @@ export function AddDeviceCard({
                   className="kt-btn min-h-[44px] disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <Plus size={15} aria-hidden="true" />
-                  {ask === undefined ? 'Add a device' : 'Make the code'}
+                  {ask === undefined ? 'Add a device' : askSpent ? 'Make a new code' : 'Make the code'}
                 </button>
               ) : null
             }
@@ -330,6 +343,8 @@ export function AddDeviceSurface({
     () => initialForm ?? prefillDeviceForm(detectDeviceKind(globalThis.navigator)),
   );
   const [rights, setRights] = useState<PairAskRights>('limited');
+  /** The ask's one code was made (or the ask ran out): the next press goes without the ask, with the rights still sent. */
+  const [askSpent, setAskSpent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<PairingFailure | null>(null);
   const [grantFailure, setGrantFailure] = useState<{
@@ -372,16 +387,18 @@ export function AddDeviceSurface({
     setBusy(true);
     setFailure(null);
     try {
-      setInvite({
-        daemonId: connection.daemonId,
-        minted: await mintPairingCode(client, form, ask === undefined ? undefined : { grants: rights, ask: ask.id }),
-      });
+      const chosen = ask === undefined ? undefined : { grants: rights, ...(askSpent ? {} : { ask: ask.id }) };
+      setInvite({ daemonId: connection.daemonId, minted: await mintPairingCode(client, form, chosen) });
+      if (ask !== undefined) setAskSpent(true);
     } catch (cause) {
-      setFailure(pairingFailure(cause));
+      const failed = pairingFailure(cause);
+      // The ask ended meanwhile (answered elsewhere, ran out): the next press is the person's own code, never a dead end.
+      if (failed.code === 'pair_ask_closed') setAskSpent(true);
+      setFailure(failed);
     } finally {
       setBusy(false);
     }
-  }, [ask, client, connection.daemonId, form, loaded?.daemonId, rights]);
+  }, [ask, askSpent, client, connection.daemonId, form, loaded?.daemonId, rights]);
 
   const revokeCode = useCallback(async () => {
     const held = invite;
@@ -463,6 +480,7 @@ export function AddDeviceSurface({
         <AddDeviceCard
           ask={ask}
           rights={rights}
+          askSpent={askSpent}
           onChooseRights={setRights}
           connection={connection}
           view={loaded.view}

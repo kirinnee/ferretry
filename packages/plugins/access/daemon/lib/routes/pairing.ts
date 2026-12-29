@@ -93,7 +93,21 @@ import {
 } from '../wire.ts';
 import { type DeviceGrantOutcome, type DeviceUnlockOutcome, GrantError, isGovernedCaller } from '../grants/index.ts';
 
-const PAIR_ASK_CLOSED = 'that ask is not open any more: it was answered, it ran out, or its ferret is gone';
+/** What the pairing routes need of the asks of ferrets. */
+export type PairAsksSubsystem = Pick<PairAsks, 'list' | 'isOpen' | 'take' | 'made' | 'aborted' | 'decline'>;
+
+/** A machine nobody has asked anything of: for the tests of the routes that have nothing to do with an ask. */
+export const NO_PAIR_ASKS: PairAsksSubsystem = {
+  list: async () => [],
+  isOpen: async () => false,
+  take: () => undefined,
+  made: async () => undefined,
+  aborted: async () => undefined,
+  decline: async () => false,
+};
+
+const PAIR_ASK_CLOSED =
+  'that ask is not open any more: it was answered or it ran out. A code you make now is a code of your own.';
 
 export interface PairingSubsystem {
   /** This daemon's id: the fingerprint its pairing QR carries. */
@@ -260,7 +274,7 @@ export function pairingRoutes(
   subsystem: PairingSubsystem,
   grants: DeviceGrantSubsystem,
   unlocks: DeviceUnlockSubsystem,
-  pairAsks: Pick<PairAsks, 'list' | 'isOpen' | 'itemOf' | 'take' | 'made' | 'decline'>,
+  pairAsks: PairAsksSubsystem,
 ): readonly ApiRoute[] {
   return [
     {
@@ -313,10 +327,17 @@ export function pairingRoutes(
             STEP_UP_ACTS.addDevice,
           );
         // ONE YES, ONE CODE: spent right before the code is made, in one synchronous step, so two devices at once make one code.
-        const item = askId === undefined ? undefined : pairAsks.itemOf(askId);
-        if (askId !== undefined && !pairAsks.take(askId)) return errorResponse(409, PAIR_ASK_CLOSED, 'pair_ask_closed');
-        const minted = PairingCodeMintResponseSchema.parse(subsystem.mint(grantSet, form));
-        if (askId !== undefined) await pairAsks.made(item);
+        const taken = askId === undefined ? undefined : pairAsks.take(askId);
+        if (askId !== undefined && taken === undefined) return errorResponse(409, PAIR_ASK_CLOSED, 'pair_ask_closed');
+        let minted: PairingCodeMintResponse;
+        try {
+          minted = PairingCodeMintResponseSchema.parse(subsystem.mint(grantSet, form));
+        } catch (error) {
+          // Nothing was made: the ask ends and its ferret is not told a code exists.
+          if (taken !== undefined) await pairAsks.aborted(taken);
+          throw error;
+        }
+        if (taken !== undefined) await pairAsks.made(taken);
         return jsonResponse(minted, 201);
       },
     },
