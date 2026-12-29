@@ -19,7 +19,8 @@ const TYPING = [
   /<select\b/iu,
   /contentEditable/u,
   /type=["']password["']/u,
-  /<(?:Input|Textarea|TextArea|TextField|SecretField|SecretInput|PasswordField|PasswordInput|CodeField|CodeInput|OtpInput|PinInput|SelectBox|PickerCombobox|FormField)(?=[\s/])/u,
+  // A tag is a `<` with no letter, digit or dot right before it (`z.ZodType<Input>` and `Array<Input>` are types), closed by a blank, a slash or `>`.
+  /(?<![\w$.])<(?:Input|Textarea|TextArea|TextField|SecretField|SecretInput|PasswordField|PasswordInput|CodeField|CodeInput|OtpInput|PinInput|SelectBox|PickerCombobox|FormField)(?=[\s/>])/u,
   /\binputMode=/u,
   /\bautoComplete=/u,
 ] as const;
@@ -158,6 +159,9 @@ describe('every kind of request card: what may stand outside the window', () => 
     expect(faults('<input type="text" />')).toHaveLength(1);
     expect(faults('<input value={v} onChange={e => set(e.target.value)} />')).toHaveLength(1);
     expect(faults('<Input name="a" />')).toHaveLength(1);
+    expect(faults('<FormField>')).toHaveLength(1);
+    expect(faults('<Input/>')).toHaveLength(1);
+    expect(faults('const a: Array<Input> = []; type B = Map<string, Input>;')).toEqual([]);
   });
 
   it('reads `anywhere` as yes unless it is the word false (a rule, a call, the shorthand)', () => {
