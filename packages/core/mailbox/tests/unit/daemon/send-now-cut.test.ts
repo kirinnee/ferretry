@@ -16,15 +16,17 @@ const PARENT: Record<string, string | undefined> = { 'worker-1': 'lead-1', 'lead
 
 /** The REAL send half over a worker whose pane shows a running turn; records every stop key and every typed text. */
 function world(options: { readonly activeWork?: boolean } = {}) {
-  const log: QueueEvent[] = [];
+  /** One queue per ferret, as the real store keeps it: the deliverer walks every ferret and must find only its own. */
+  const logs = new Map<string, QueueEvent[]>();
+  const logOf = (id: string): QueueEvent[] => logs.get(id) ?? logs.set(id, []).get(id)!;
   const typed: string[] = [];
   const stops: string[] = [];
   let seconds = 0;
   const clock = { now: () => new Date(T0 + seconds++ * 1_000).toISOString() as Instant };
   const store: SessionQueueStore = {
-    messages: async () => foldQueue(log),
-    append: async (_id, event) => {
-      log.push(event);
+    messages: async id => foldQueue(logOf(id)),
+    append: async (id, event) => {
+      logOf(id).push(event);
     },
   };
   const queue = new SessionQueueService({
