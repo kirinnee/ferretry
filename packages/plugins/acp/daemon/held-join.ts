@@ -148,6 +148,9 @@ export class HeldJoins {
     const keeper = new HeldAgentChild(pipe, this.host.events(live), clock, life, run.place);
     live.keeper = keeper;
     live.child = keeper;
+    // Nothing is read until the join is whole. The end of the open prompt may lie in the output already: read before anybody waits for its
+    // number, it is an answer of an earlier life and dropped, and the ferret would work for ever.
+    keeper.hold();
     keeper.steps(
       line => this.host.stepEnd(live, line),
       () => live.steps?.gather(true),
@@ -169,5 +172,6 @@ export class HeldJoins {
       const next = live.queue.shift();
       if (next !== undefined) this.host.startPrompt(live, next);
     }
+    keeper.release();
   }
 }
