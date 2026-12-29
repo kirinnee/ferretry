@@ -280,4 +280,39 @@ describe('the task detail and the progress panel', () => {
       ),
     ).toEqual(['Doing it', 'See &F1']);
   });
+
+  it('prove a terminal in the progress at the ferret that works on the task, else at its owner', async () => {
+    const terminals = terminalsOf([]);
+    const linksFor = async (who: { readonly assignee: string | null; readonly owner: string }) => {
+      const task = boardTask('F1', {
+        ...who,
+        progress: { now: 'Watching %terminal:dev', doneSoFar: '', next: '' },
+      } as Parameters<typeof boardTask>[1]);
+      const client = {
+        call: async () => ({ task }),
+        subscribe: () => () => undefined,
+      } as unknown as PluginClient;
+      const panel = createSurfaces(client).panels['card-progress'] as FunctionComponent<PanelProps>;
+      await view?.unmount();
+      view = await mount(
+        shell(
+          createElement(Suspense, { fallback: null }, createElement(panel, { subject: 'f1' } as PanelProps)),
+          false,
+          'd1',
+          name => (name === 'conversation.reference-proof.terminal' ? terminals : undefined),
+        ),
+      );
+      const root = view.container;
+      await settleUntil(
+        () => root.querySelector('[data-card-progress]') !== null,
+        () => `drew: ${root.textContent ?? ''}`,
+        interact,
+      );
+      await flush();
+      return [...root.querySelectorAll('a[data-fy-reference]')].map(link => link.textContent);
+    };
+    expect(await linksFor({ assignee: 'f-yara', owner: 'f-xena' })).toEqual(['%terminal:dev']);
+    expect(await linksFor({ assignee: null, owner: 'f-yara' })).toEqual(['%terminal:dev']);
+    expect(await linksFor({ assignee: 'f-xena', owner: 'f-yara' })).toEqual([]);
+  });
 });
