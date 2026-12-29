@@ -665,6 +665,7 @@ export default definePlugin({
         schema: TerminalsConfigSchema,
         axis: 'configure',
         loosens: terminalsLoosens,
+        names: { perFerret: 'Most terminals of one ferret', global: 'Most terminals on this computer' },
       }) as ConfigDef,
     ],
     readModels: ['terminals', 'holders'],

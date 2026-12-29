@@ -233,6 +233,18 @@ describe('the card of settings a ferret asks for', () => {
     await w.view.unmount();
   });
 
+  it('says what a person has to know of a file above its lines, and frames a long text that holds today', async () => {
+    const note = 'Every ferret is told this text when it starts.';
+    const today = 'Write plainly.\nThe answer comes first.';
+    const lines = [{ key: 'prompt', fromHolds: today, to: 'Short.' }];
+    const w = await drawn(() => ({}), { ...SETTINGS, files: SETTINGS.files?.map(file => ({ ...file, note, lines })) });
+    const text = w.text();
+    expect(text.indexOf(note)).toBeGreaterThan(-1);
+    expect(text.indexOf(note)).toBeLessThan(text.indexOf('Now: not set, Ferretry uses'));
+    expect(w.view.container.querySelector('[data-ferret-ask-value="framed"]')?.textContent).toBe(today);
+    await w.view.unmount();
+  });
+
   it('calls a setting by its plain name with its key small under it, and says what holds where the file says nothing', async () => {
     const lines = [
       { key: 'fleet › memoryMax', name: 'Memory for all ferrets together', fromHolds: '28 GB', to: '40G' },
