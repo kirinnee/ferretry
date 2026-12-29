@@ -18,10 +18,12 @@ import { harnessCardShowsAsk } from '@ferretry/core-asks/contract/v2';
 import { Inbox } from 'lucide-react';
 import { type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import type { AskRow } from '../../contract/index.ts';
 import { AgendaDrawer } from '../features/agenda/agenda-drawer.tsx';
 import { ChatAnswers } from '../features/agenda/chat-answers.tsx';
 import { useAskList } from '../hooks/use-ask-list.ts';
 import { useFirstItem } from '../hooks/use-first-item.ts';
+import { useItemComes } from '../hooks/use-item-comes.ts';
 import { useAgendaLinks } from '../lib/agenda-links.ts';
 import { firstItem, openedByItself } from '../lib/first-item.ts';
 import { useAgendaOverlay } from '../lib/use-agenda-overlay.ts';
@@ -32,7 +34,7 @@ import { chipCount, needsBadge, spokenPart } from '../lib/chip-count.ts';
 import { boardOf } from '../lib/ask-answer.ts';
 import { groupAsks } from '../lib/group-asks.ts';
 import { onlyWaiting } from '../lib/plain-answers.ts';
-import { useDeviceBusy, useHarnessPromptCards } from '../shell.ts';
+import { composerQuoteTarget, daemonFerretScope, useDeviceBusy, useHarnessPromptCards } from '../shell.ts';
 
 /** A place this chat's foot keeps (`data-dock-place`), if it has it; found again whenever the foot changes. */
 function useDockPlace(anchor: RefObject<HTMLElement | null>, name: 'agenda' | 'chat-answers'): HTMLElement | null {
@@ -103,14 +105,17 @@ function AgendaLine({
   // and over an address that names nothing else; never inside an item's own box. `list.next` is set once the list was read.
   const links = useAgendaLinks();
   const busy = useDeviceBusy();
+  const settled = list.next !== undefined && !list.held && !list.failed;
+  const bare = (): boolean =>
+    window.location.pathname === links.chat(daemon, ferret) &&
+    window.location.search === '' &&
+    window.location.hash === '';
+  const openItem = (row: AskRow): void => openAgenda({ daemon, ferret: boardOf(row), ask: row.id, alone: true });
   useFirstItem({
     ferret: `${daemon}/${ferret}`,
-    settled: list.next !== undefined && !list.held && !list.failed,
+    settled,
     item: firstItem(groups),
-    bare: () =>
-      window.location.pathname === links.chat(daemon, ferret) &&
-      window.location.search === '' &&
-      window.location.hash === '',
+    bare,
     busy,
     // The address is still the ferret's page, an item of it, or the item this page opened (which may stand under another board's name).
     stillHere: () =>
@@ -118,7 +123,23 @@ function AgendaLine({
       window.location.pathname.includes(`/agenda/${encodeURIComponent(ferret)}/`) ||
       window.location.pathname.split('/').some(openedByItself),
     off: inItem,
-    open: row => openAgenda({ daemon, ferret: boardOf(row), ask: row.id, alone: true }),
+    open: openItem,
+  });
+  // AND THE ONE THAT COMES WHILE THE PERSON SITS HERE (`hooks/use-item-comes.ts`): once, and only when nobody types, reads above or has something open.
+  useItemComes({
+    needs: settled ? (groups.find(group => group.id === 'needs-you')?.rows ?? []) : undefined,
+    isBack: row => runtime.answers.wasUndone(daemon, row.id) || runtime.answers.refusalOf(daemon, row.id) !== undefined,
+    bare,
+    busy,
+    box: () => {
+      const box = composerQuoteTarget(daemonFerretScope({ daemonId: daemon }, ferret));
+      return {
+        place: anchor.current?.closest('.fy-chat-input') ?? null,
+        holds: (box?.draft() ?? '').trim() !== '' || box?.holdsMore?.() === true,
+      };
+    },
+    off: inItem,
+    open: openItem,
   });
   const cut = typeof list.next === 'string';
   const count = chipCount(groups, cut);
