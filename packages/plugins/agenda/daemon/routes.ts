@@ -9,6 +9,7 @@ import {
   type AsksApiV2,
   type AskFindQuery,
   type AskFull,
+  ferretsOfAsk,
   listedBoard,
   NOTICE_BUZZ_URGENCY,
   RequestIdSchema,
@@ -294,14 +295,14 @@ export function agendaRoutes(parts: AgendaRouteParts) {
       const shown = AskIdSchema.safeParse(body.agendaId);
       const ask = shown.success ? await parts.asks.show(shown.data) : undefined;
       // Ids are machine-wide now: the ask must still be the one the body's board names (a ferret's, or the machine's own).
-      if (ask === undefined || (ask.from ?? DAEMON_AGENDA_ID) !== body.sessionId)
+      if (ask === undefined || (ferretsOfAsk(ask)[0] ?? DAEMON_AGENDA_ID) !== body.sessionId)
         throw new ApiError(404, 'no ask with that id on that board', 'push_not_found');
       await markSeen(parts.seen, body.sessionId, body.agendaId, parts.now());
       const buzzes = await parts.ledger.forFerret(body.sessionId);
       const others = waitingOnOwner(
         (await readRows(parts.asks, { in: `ferret:${body.sessionId}`, state: ['open'] }, 1)).rows,
       ).filter(other => other.id !== body.agendaId);
-      const tags = tagsToClear(body.sessionId, body.agendaId, {
+      const tags = tagsToClear(body.sessionId, ask, {
         // The ask buzz is Access's (its ledger is not Agenda's to read), so the fact is the ask's own kind: a card's ask or a buzzed notice.
         askBuzzed: askBuzzes(ask),
         stopBuzzed: buzzes.some(record => record.kind === 'stopped'),

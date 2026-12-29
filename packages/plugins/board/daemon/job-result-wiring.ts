@@ -186,7 +186,7 @@ export function resultWiring(needs: ResultNeeds) {
       known: async entry => (await needs.asks.state(entry)) !== 'none',
       raise: async (entry, record, task) =>
         await needs.asks.raise(entry, {
-          task: record.task,
+          task,
           topic: await needs.topicOf(task),
           about: record.answer === undefined ? 'Done' : 'Answer',
           ...resultWords(record),

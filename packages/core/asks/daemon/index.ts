@@ -37,6 +37,7 @@ import { asksArchivable } from './lib/retention/index.ts';
 import { withTopics } from './lib/retention/topics-archivable.ts';
 import { RequestsService } from './lib/requests/service.ts';
 import { decisionOf } from './lib/topics/decision.ts';
+import { itemsToTheirFerrets } from './lib/topics/whose-item.ts';
 import { TopicFieldsService } from './lib/topics/fields.ts';
 import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
 import { ownerAnswerReadsOf, ownerTypedAnswers } from './lib/rules/owner-answers.ts';
@@ -254,6 +255,18 @@ export default implementDaemon(manifest, {
         await requests.expireDue();
       },
     });
+    // An item of the program goes with its task: to its ferret when it has none yet (an older build wrote none), and on when the task changes hands.
+    const whose = {
+      store,
+      publish: { changed: announceChanged },
+      ferretsOf: context.ferretsOf,
+      sessions: context.sessions,
+    };
+    for (const [id, schedule] of [
+      ['asks-whose', { onceAfterStart: true }],
+      ['asks-whose-tick', { every: milliseconds(SNOOZE_WAKE_MS) }],
+    ] as const)
+      kernel.jobs.add({ id, schedule, run: async () => void (await itemsToTheirFerrets(whose)) });
     // Archives a crash stopped before their second activity read (only rows still marked `verify_pending`): once at start, then on
     // the housekeeping lane under the Pacer like the retention work. One indexed read when nothing is marked.
     for (const [id, schedule] of [
@@ -383,7 +396,7 @@ export default implementDaemon(manifest, {
           get standingTopic() {
             return topicsLive() ? (input: StandingTopicInput) => topics.standingTopic(needer.id, input) : undefined;
           },
-          raiseAgenda: (agenda, meta, onItemOf) => topics.raiseAgenda(needer.id, agenda, meta, onItemOf),
+          raiseAgenda: (agenda, meta, ferret) => topics.raiseAgenda(needer.id, agenda, meta, ferret),
           touchTopic: topic => topics.touch(topic),
           ...(needer.id === 'topics' ? { topicRoutes: objectRoutes.topics } : {}),
           readTopic: topic => topics.readTopic(topic, { existing: false }),

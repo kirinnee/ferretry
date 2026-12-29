@@ -1,8 +1,8 @@
 import {
   AGENDA_PUSH_KIND,
   type AskFull,
-  agendaAskBuzzTag,
   askBuzzPath,
+  askLineTag,
   type BuzzWords,
   buzzBody,
   buzzTitle,
@@ -65,9 +65,9 @@ const decisionPath = (id: BuzzableAsk['id'], { agendaOn, ferret }: BuzzDecision)
 export function askBuzzWords(ask: BuzzableAsk): BuzzWords {
   const ferret = ferretOf(ask);
   if (isRequestAsk(ask))
-    return requestBuzzWords({ tag: agendaAskBuzzTag(ferret, ask.id), url: askBuzzPath(ferret, ask.id, 'input') });
+    return requestBuzzWords({ tag: askLineTag(ask, ferret), url: askBuzzPath(ferret, ask.id, 'input') });
   return {
-    tag: agendaAskBuzzTag(ferret, ask.id),
+    tag: askLineTag(ask, ferret),
     title: buzzTitle(ask.title),
     body: buzzBody(ask.title),
     kind: AGENDA_PUSH_KIND,
