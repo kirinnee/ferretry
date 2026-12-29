@@ -22,7 +22,13 @@
 import { secretMask } from '../../../contract/index.ts';
 import { mergeRanges, type TextRange } from './policy.ts';
 import { encodedValuesIn } from './encoded-values.ts';
-import { ANCHOR_CHARS, fingerprintOfValues, type KeyedMatch, type KeyedMatcher } from './keyed-matcher.ts';
+import {
+  ANCHOR_CHARS,
+  fingerprintOfValues,
+  jsonSpellingsOf,
+  type KeyedMatch,
+  type KeyedMatcher,
+} from './keyed-matcher.ts';
 
 /**
  * The most characters the SYNCHRONOUS `text`, `cells` and `lines` take (joined). They cannot hand the event loop back, and an
@@ -369,6 +375,9 @@ function numberPattern(entry: MaskValue): RegExp | undefined {
   return pattern ?? undefined;
 }
 
+/** What a text may hold of an entry: its value, and how JSON writes it where that is another text. */
+const spellingsOf = (value: string): readonly string[] => [value, ...jsonSpellingsOf(value)];
+
 function occurrences(text: string, entry: MaskValue): TextRange[] {
   const found: TextRange[] = [];
   const pattern = numberPattern(entry);
@@ -378,8 +387,9 @@ function occurrences(text: string, entry: MaskValue): TextRange[] {
       found.push({ start: hit.index, end: hit.index + hit[0].length });
     return found;
   }
-  for (let at = text.indexOf(entry.value); at !== -1; at = text.indexOf(entry.value, at + 1))
-    found.push({ start: at, end: at + entry.value.length });
+  for (const value of spellingsOf(entry.value))
+    for (let at = text.indexOf(value); at !== -1; at = text.indexOf(value, at + 1))
+      found.push({ start: at, end: at + value.length });
   return found;
 }
 
@@ -544,14 +554,13 @@ function cutValue(text: string, values: readonly MaskValue[]): Match | undefined
   while (end > 0 && text.charCodeAt(end - 1) === 0xfffd) end--;
   const body = text.slice(0, end);
   let longest: { readonly entry: MaskValue; readonly length: number } | undefined;
-  for (const entry of values) {
-    const { value } = entry;
-    for (let length = Math.min(value.length - 1, body.length); length > (longest?.length ?? 0); length--)
-      if (body.endsWith(value.slice(0, length))) {
-        longest = { entry, length };
-        break;
-      }
-  }
+  for (const entry of values)
+    for (const value of spellingsOf(entry.value))
+      for (let length = Math.min(value.length - 1, body.length); length > (longest?.length ?? 0); length--)
+        if (body.endsWith(value.slice(0, length))) {
+          longest = { entry, length };
+          break;
+        }
   return longest === undefined
     ? undefined
     : { start: body.length - longest.length, end: text.length, entry: longest.entry };

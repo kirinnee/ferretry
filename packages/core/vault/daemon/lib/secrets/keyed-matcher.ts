@@ -29,7 +29,8 @@
  * are still added, declared: (a) a value with a character above U+007F gets one more anchor over its first 12 UTF-8
  * BYTES; (b) a multi-line value's LF-only, CRLF-only and no-trailing-break forms get their own anchor where a line
  * break falls inside the first 12 characters; (c) a form or value shorter than 12 characters is one whole-value anchor
- * (brute-forceable anyway). A cut output is handled with the anchor alone: an exact 32-bit hit on a surviving prefix of
+ * (brute-forceable anyway); (d) a value or form that JSON writes another way (a quote, a backslash, a line break, another
+ * control character) gets one more digest, of that spelling, and an anchor of its own where such a character is among the first 12. A cut output is handled with the anchor alone: an exact 32-bit hit on a surviving prefix of
  * 12 or more characters names the tail from there (a false hit only hides more of an already truncated output); the 11
  * characters before the cut are blanked by the caller (`redaction.ts`). What a LOG READER learns is nothing: no log,
  * route or event carries a digest, a hash or a key. Today's masking kept plaintext only while one read ran; this keeps
@@ -47,6 +48,7 @@
  */
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { jsonSpelling } from './json-spelling.ts';
 
 /** Fresh for every process: a digest means nothing outside the daemon that made it and cannot be tabulated. */
 const KEY = randomBytes(32);
@@ -93,8 +95,10 @@ interface Entry {
   /** The value's length in characters, for the caller's minimum-length filter. */
   readonly chars: number;
   readonly digest: Buffer;
-  /** An LF-only, CRLF-only or no-trailing-break form of a value: found in bytes, never in text. */
+  /** Another spelling of a value, not the value itself. */
   readonly form: boolean;
+  /** Found in text too: a value, and how JSON writes it. An LF-only, CRLF-only or no-trailing-break form is found in bytes alone. */
+  readonly inText: boolean;
   readonly names: string[];
 }
 
@@ -201,6 +205,11 @@ function* formsOf(value: string): Generator<string> {
     made.add(form);
     yield form;
   }
+}
+
+/** How JSON writes a value and each of its other line breaks, for those it writes another way: for a value that is held as it is. */
+export function jsonSpellingsOf(value: string): readonly string[] {
+  return [value, ...formsOf(value)].flatMap(form => jsonSpelling(form) ?? []);
 }
 
 /** Whether `bytes` read as latin1 are `entry`'s text: one HMAC, spent only on an anchor hit. */
@@ -496,9 +505,11 @@ export class KeyedMatcher {
     const bases = new Set<string>();
     let longest = 0;
     let longestBytes = 0;
-    const add = (name: string, source: string, form: boolean, value: string): void => {
+    const add = (name: string, source: string, kind: 'value' | 'form' | 'json', value: string): void => {
       const digest = digestOfText(source);
-      const id = `${form ? 'f' : 'b'}:${digest.toString('hex')}`;
+      const form = kind !== 'value';
+      const inText = kind !== 'form';
+      const id = `${kind}:${digest.toString('hex')}`;
       const held = entries.get(id);
       if (held !== undefined) {
         if (!held.names.includes(name)) held.names.push(name);
@@ -509,6 +520,7 @@ export class KeyedMatcher {
           chars: value.length,
           digest,
           form,
+          inText,
           names: [name],
         };
         entries.set(id, entry);
@@ -533,6 +545,8 @@ export class KeyedMatcher {
           chars: value.length,
           digest: byteDigest,
           form: true,
+          // Its anchor is over bytes: a text is never asked for it.
+          inText: false,
           names: [name],
         };
         entries.set(key, spelledEntry);
@@ -545,6 +559,13 @@ export class KeyedMatcher {
         );
       }
     };
+    /** How JSON writes a spelling, where that is another text: a printed file or a tool's own JSON holds it so. */
+    const addJson = (name: string, source: string, value: string): void => {
+      const spelled = jsonSpelling(source);
+      if (spelled === undefined) return;
+      longest = Math.max(longest, spelled.length);
+      add(name, spelled, 'json', value);
+    };
     let turnStart = performance.now();
     /** After each step (a digest, a form of a value): once the build has held the thread for a slice, hand it back. */
     const slice = async (): Promise<void> => {
@@ -555,10 +576,12 @@ export class KeyedMatcher {
     for (const [name, value] of values) {
       if (value === '') continue;
       longest = Math.max(longest, value.length);
-      add(name, value, false, value);
+      add(name, value, 'value', value);
+      addJson(name, value, value);
       await slice();
       for (const form of formsOf(value)) {
-        add(name, form, true, value);
+        add(name, form, 'form', value);
+        addJson(name, form, value);
         await slice();
       }
     }
@@ -595,7 +618,7 @@ export class KeyedMatcher {
     for (const anchors of this.text.all) {
       const cursor: TextCursor = { at: 0, hash: 0, started: false };
       const visit = (at: number, entry: Entry): void => {
-        if (entry.form || entry.chars < minimumLength || at + entry.length > text.length) return;
+        if (!entry.inText || entry.chars < minimumLength || at + entry.length > text.length) return;
         meter.hashed(2 * entry.length);
         const actual = createHmac('sha256', KEY)
           .update(text.slice(at, at + entry.length), 'utf16le')
@@ -628,8 +651,8 @@ export class KeyedMatcher {
       for (let at = from; ; at++) {
         if (anchors.maybe(hash))
           for (const entry of anchors.candidates(hash)) {
-            // A whole value is `matches`'s job; a form is a file spelling and never a text.
-            if (entry.form || entry.length <= ANCHOR_CHARS || end - at >= entry.length) continue;
+            // A whole value is `matches`'s job; a spelling of files alone is never a text.
+            if (!entry.inText || entry.length <= ANCHOR_CHARS || end - at >= entry.length) continue;
             return { start: at, end: text.length, name: entry.names[0] as string };
           }
         if (at + ANCHOR_CHARS >= end) break;
@@ -644,7 +667,7 @@ export class KeyedMatcher {
 
   /**
    * Whether `bytes` holds a value in UTF-8, latin1 or UTF-16 LE/BE (either byte alignment), as the value rests, with
-   * a trailing line break dropped, and with LF or CRLF throughout. `wideOnly` inspects UTF-16 alone; the minimum
+   * a trailing line break dropped, with LF or CRLF throughout, and as JSON writes any of these. `wideOnly` inspects UTF-16 alone; the minimum
    * filters values by character length first.
    */
   async holds(bytes: Uint8Array, minimumLength = 0, wideOnly = false): Promise<boolean> {
