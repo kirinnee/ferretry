@@ -105,6 +105,7 @@ describe('what a loosening of gate.yaml says to the owner', () => {
       'POST /v1/board/cards',
     ],
     'fleet.configure': [
+      'POST /v1/ferrets',
       'POST /v1/loops',
       'POST /v1/accounts/export',
       'POST /v1/tools/installs',
