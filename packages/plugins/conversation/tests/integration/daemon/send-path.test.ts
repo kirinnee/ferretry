@@ -2200,12 +2200,37 @@ describe('an answer through the real mailbox is typed once, and only when it was
         parent.fate === 'unaccounted' ? { state: 'pending' } : { state: 'failed', reason: 'timed_out' },
       );
 
-      // The owner presses "Send again": a CHILD with a new id, which the real door accepted and queued with retryOf.
-      expect(await api().retrySend(F1, 'deliver:an_11', parent.force)).toMatchObject({ ok: true });
-      const child = (await api().queue(F1)).messages.find(message => message.retryOf === 'deliver:an_11');
-      expect(child).toBeDefined();
-      // The Tail host proves the child (this rig has no Tail host: its proof is written to the real ledger as the host writes it).
-      await ledger.settle(F1, child?.id ?? '', { fate: 'delivered', fateAt: START as Instant } as never);
+      // "Send again" through the Tail host makes a CHILD with a new id, which that host then proves. The Mailbox does not use that way
+      // now, so what it leaves in the real queue and the real ledger is laid down here.
+      await new StateQueueStore(state).append(F1, {
+        v: 1,
+        kind: 'enqueued',
+        at: START as Instant,
+        message: {
+          v: 1,
+          id: 'child-of-an_11',
+          retryOf: 'deliver:an_11',
+          sender: 'human',
+          text: 'FIXTURE answer',
+          attachmentIds: [],
+          enqueuedAt: START as Instant,
+          state: 'delivered',
+          stateAt: START as Instant,
+          revision: 1,
+        },
+      });
+      await ledger.accept(F1, {
+        sendId: 'child-of-an_11',
+        retryOf: 'deliver:an_11',
+        acceptedAt: START as Instant,
+        acceptedTurn: 0,
+        message: 'FIXTURE answer',
+        path: 'direct',
+        fate: 'delivered',
+        fateAt: START as Instant,
+        owner: 'tail',
+        senderKind: 'human',
+      } as never);
       await advance(5_000, 1_000);
 
       // The outbox row asks again: nothing is typed under any id, and the answer has arrived.
@@ -2214,6 +2239,45 @@ describe('an answer through the real mailbox is typed once, and only when it was
       expect(ferrets.typed).toHaveLength(typed);
       expect(await hook.receipt('f1', 'deliver:an_11')).toEqual({ state: 'delivered' });
       expect((await api().sends(F1)).sends.map(row => row.sendId)).not.toContain('deliver:an_11~2');
+      await host.stop();
+    });
+
+  for (const row of [
+    { fate: 'unaccounted', at: START, force: true, extra: { unaccountedReason: 'transcript_unreadable' } },
+    { fate: 'timed_out', at: START, force: false, extra: { unaccountedReason: 'not_delivered', retryable: true } },
+    // Over a day old: never typed by itself any more, but a person may still ask for it.
+    {
+      fate: 'timed_out',
+      at: '2026-11-05T09:00:00Z',
+      force: false,
+      extra: { unaccountedReason: 'not_delivered', retryable: true },
+    },
+  ] as const)
+    test(`"Send again" on what the Tail host left (${row.fate}, of ${row.at}) types it once under its own id, and its proof is the answer's`, async () => {
+      const { host, ferrets, built, api, state, advance } = await conversation();
+      const hook = hookOf(built);
+      await new StateSendLedger(state, { now: () => START as Instant }).accept(F1, {
+        sendId: 'deliver:an_12',
+        acceptedAt: row.at as Instant,
+        acceptedTurn: 0,
+        message: 'FIXTURE answer',
+        path: 'direct',
+        fate: row.fate,
+        owner: 'tail',
+        senderKind: 'human',
+        ...row.extra,
+      } as never);
+
+      expect(await api().retrySend(F1, 'deliver:an_12', row.force)).toMatchObject({ ok: true });
+      expect(ferrets.typed).toHaveLength(1);
+      expect(ferrets.typed[0]).toContain('FIXTURE answer');
+      ferrets.transcript = [userEntry(ferrets.typed[0] as string)];
+      await advance(5_000, 1_000);
+      expect(await hook.receipt('f1', 'deliver:an_12')).toEqual({ state: 'delivered' });
+
+      await hook.send('f1', 'FIXTURE answer', 'deliver:an_12', { mayStart: true });
+      await advance(60_000, 1_000);
+      expect(ferrets.typed).toHaveLength(1);
       await host.stop();
     });
 

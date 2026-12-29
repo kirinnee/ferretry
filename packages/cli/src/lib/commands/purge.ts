@@ -1,5 +1,6 @@
 /** `fy purge [--kind <kind>] [--older-than <age>] [--yes]` (CORE-20): delete what is archived. A dry run unless `--yes`. */
 import {
+  FERRET_TALK_STAYS,
   RetentionDueViewSchema,
   RetentionPurgeViewSchema,
   type RetentionDueView,
@@ -40,6 +41,7 @@ function renderDue(view: RetentionDueView, command: string): string {
     for (const item of entry.items.slice(0, LISTED)) lines.push(`  ${item.id}  from ${day(item.due)}`);
     if (entry.items.length > LISTED)
       lines.push(`  … ${String(entry.items.length - LISTED)} more${entry.more ? ' (and more beyond the list)' : ''}`);
+    if (entry.kind === 'ferret') lines.push(`  ${FERRET_TALK_STAYS}`);
   }
   lines.push('', `Dry run: nothing was deleted. Run \`${command} --yes\` to delete these.`);
   return lines.join('\n');
@@ -55,6 +57,7 @@ function renderPurged(view: RetentionPurgeView, command: string): string {
     lines.push(`${parts.join('; ')}.`);
     for (const skipped of entry.skipped.slice(0, LISTED)) lines.push(`  ${skipped.id}: ${skipped.sentence}`);
     if (entry.skipped.length > LISTED) lines.push(`  … ${String(entry.skipped.length - LISTED)} more left alone`);
+    if (entry.kind === 'ferret' && entry.deleted > 0) lines.push(`  ${FERRET_TALK_STAYS}`);
     if (entry.more) lines.push(`  More are still due: run \`${command} --yes\` again.`);
   }
   return lines.length === 0 ? 'Nothing to delete.' : lines.join('\n');
