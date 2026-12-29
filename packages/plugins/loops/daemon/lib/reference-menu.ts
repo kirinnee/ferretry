@@ -9,6 +9,8 @@ import type { LoopRow, LoopsApi } from '../../contract/index.ts';
 
 /** The most a loops page holds (the API's own bound): a longer list is read page by page. */
 const PAGE = 100;
+/** With a word typed, the most pages read looking for it: 5000 loops. */
+const MAX_PAGES = 50;
 /** The catalog's own bound for the printed label; a longer name is cut, never refused. */
 const MAX_LABEL = 256;
 
@@ -39,11 +41,14 @@ export const loopReferenceProvider = (half: () => Pick<LoopsApi, 'list'> | undef
     const limit = referenceCatalogLimit('~');
     const rows: LoopRow[] = [];
     let cursor: string | undefined;
+    let pages = 0;
     do {
+      pages += 1;
       const page = await api.list({ limit: PAGE, ...(cursor === undefined ? {} : { cursor }) });
       rows.push(...page.rows);
       cursor = page.nextCursor ?? undefined;
-    } while (cursor !== undefined && rows.length < limit);
+      // With no word typed the first `limit` rows are enough to show; with a word typed the match may be on any page, so read to the last (bounded).
+    } while (cursor !== undefined && (wanted !== '' ? pages < MAX_PAGES : rows.length < limit));
     const matching = rows.filter(row => wanted === '' || `${row.id} ${row.title}`.toLowerCase().includes(wanted));
     return [
       ...matching.filter(row => row.creator === input.ferret),

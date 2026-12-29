@@ -65,6 +65,14 @@ describe('the `~` loop menu (reference.catalog)', () => {
     for (const entry of entries) expect(ReferenceCatalogEntrySchema.safeParse(entry).success).toBe(true);
   });
 
+  test('a word typed finds a loop on any page, not only in the first `limit` rows', async () => {
+    const many = Array.from({ length: 450 }, (_, index) =>
+      loop(index + 1, index === 449 ? 'Newest harvest' : `Loop ${index + 1}`, 'on'),
+    );
+    const found = await loopReferenceProvider(() => listing(many, 100)).entries(ask('harvest'));
+    expect(found.map(entry => entry.token)).toEqual(['L450']);
+  });
+
   test('it declares the demand the loops list route declares (GET /v1/loops: fleet use), so a device off the fleet learns no name', () => {
     const route = rounds.actions.routes.find(each => each.key === 'GET /v1/loops');
     expect(route?.capability).toBeDefined();
