@@ -370,7 +370,7 @@ describe('room in memory for hearing', () => {
     ['Google', {}],
     ['the native one', { native: true, nativeRuns: true }],
   ])(
-    "an Install's test may wait for it, the view says so, a second press starts nothing, and a use never waits: %s",
+    "an Install's test may wait for it, a second press starts nothing, and a use never waits: %s",
     async (_which, machine) => {
       const tests: (TestWait | undefined)[] = [];
       const room = Promise.withResolvers<void>();
@@ -378,21 +378,18 @@ describe('room in memory for hearing', () => {
         ...machine,
         room: async (_model, _fast, test) => {
           tests.push(test);
-          test?.waits(true);
           await room.promise;
-          test?.waits(false);
           return () => undefined;
         },
       });
       await engine.install();
       while (tests.length === 0) await Bun.sleep(1);
-      expect(await engine.view()).toMatchObject({ state: 'installing', waiting: true });
-      expect(await engine.install()).toMatchObject({ state: 'installing', waiting: true });
+      expect(await engine.view()).toMatchObject({ state: 'installing' });
+      expect(await engine.install()).toMatchObject({ state: 'installing' });
       expect([tests.length, tests[0]?.signal?.aborted]).toEqual([1, false]);
       room.resolve();
       await engine.settled();
-      const done = await engine.view();
-      expect([done.state, done.waiting]).toEqual(['ready', undefined]);
+      expect((await engine.view()).state).toBe('ready');
       tests.length = 0;
       await engine.warm();
       expect(tests).toEqual([undefined]);

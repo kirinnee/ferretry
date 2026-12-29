@@ -8,7 +8,7 @@ const GB = 1e9;
 
 /**
  * What each model takes at its PEAK, with what loading it needs beside it and some air (`native` and `reply-native` measured 2026-12-29 on
- * 4 processors, docs/ferret-limits.md § Voice: 1233 MB for hearing with the host, 1892 MB with speaking and the stop words). GOOGLE'S TWO, measured the same day
+ * 4 processors of ARM in whole calls, docs/ferret-limits.md § Voice: up to 1.6 GB for hearing with the host, 2.4 GB with speaking and the stop words). GOOGLE'S TWO, measured the same day
  * on Intel, listening alone in a call, the whole program with the mapped model counted (listening needs it again at once): 1919 MiB for the larger
  * one and 981 for the small one. With speaking the larger one took 2635 MiB on ARM and 2621 on Intel, where 3.1 GB are asked for. The WebAssembly
  * ones are estimates on the safe side. The host's own part is asked for with the first of them.
@@ -16,7 +16,7 @@ const GB = 1e9;
 export const MODEL_NEEDS = {
   google: 2.2 * GB,
   'google-small': 1.1 * GB,
-  native: 1.2 * GB,
+  native: 1.5 * GB,
   wasm: 1.6 * GB,
   'reply-native': 0.8 * GB,
   'reply-wasm': 1 * GB,
@@ -59,8 +59,6 @@ const TEST_LOOKS = seconds(1);
 export interface TestWait {
   /** The person's Cancel ends the wait. */
   readonly signal: AbortSignal | undefined;
-  /** Said when the wait begins and when it is over: Settings shows it. */
-  waits(now: boolean): void;
 }
 
 /** How often the room is looked at while a model is loaded, and how many looks in a row must say the same: one high reading is not yet a trend. */
@@ -155,21 +153,14 @@ export class RoomKeeper {
   async take(model: VoiceModel, fastByInstall = false, test?: TestWait): Promise<() => void> {
     if (!hears(model)) await this.afterHearing();
     if (test === undefined) return await this.ask(model, fastByInstall);
-    let said = false;
-    try {
-      for (let left = TEST_WAIT / TEST_LOOKS; ; left -= 1)
-        try {
-          return await this.ask(model, fastByInstall);
-        } catch (refusal) {
-          // Only another engine of this voice gives room back by itself; a ferret does not, and a cancelled Install wants none.
-          if (left <= 0 || test.signal?.aborted === true || !this.besides(model)) throw refusal;
-          if (!said) test.waits(true);
-          said = true;
-          await new Promise<void>(resolve => void this.parts.clock.after(TEST_LOOKS, resolve));
-        }
-    } finally {
-      if (said) test.waits(false);
-    }
+    for (let left = TEST_WAIT / TEST_LOOKS; ; left -= 1)
+      try {
+        return await this.ask(model, fastByInstall);
+      } catch (refusal) {
+        // Only another engine of this voice gives room back by itself; a ferret does not, and a cancelled Install wants none.
+        if (left <= 0 || test.signal?.aborted === true || !this.besides(model)) throw refusal;
+        await new Promise<void>(resolve => void this.parts.clock.after(TEST_LOOKS, resolve));
+      }
   }
 
   private async ask(model: VoiceModel, fastByInstall: boolean): Promise<() => void> {

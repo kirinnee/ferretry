@@ -73,7 +73,7 @@ describe('the stop words’ model on Settings › Voice', () => {
     expect(button()?.textContent).toContain('Try again');
     await interact(() => button()?.click());
     await wait(30);
-    expect(posts).toEqual(['/v1/voice/engine/stop-words?detail=1&waiting=1&stopWords=1']);
+    expect(posts).toEqual(['/v1/voice/engine/stop-words?detail=1&stopWords=1']);
     expect(state()).toBe('downloading');
     expect(button()).toBeNull();
     await wait(1100);

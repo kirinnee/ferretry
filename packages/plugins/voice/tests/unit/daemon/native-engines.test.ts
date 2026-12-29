@@ -304,27 +304,24 @@ describe('room in memory for the reply voice', () => {
     expect(said).toEqual(['reply-native', 'over', 'reply-native', 'over']);
   });
 
-  test("an Install's test may wait for it and the view says so meanwhile, a second press starts nothing, and a use never waits", async () => {
+  test("an Install's test may wait for it, a second press starts nothing, and a use never waits", async () => {
     const tests: (TestWait | undefined)[] = [];
     const room = Promise.withResolvers<void>();
     const { engine, requests } = replyEngine({
       room: async (_model, test) => {
         tests.push(test);
-        test?.waits(true);
         await room.promise;
-        test?.waits(false);
         return () => undefined;
       },
     });
     await engine.install();
     while (tests.length === 0) await Bun.sleep(1);
-    expect(await engine.view()).toMatchObject({ state: 'installing', waiting: true });
-    expect(await engine.install()).toMatchObject({ state: 'installing', waiting: true });
+    expect(await engine.view()).toMatchObject({ state: 'installing' });
+    expect(await engine.install()).toMatchObject({ state: 'installing' });
     expect([tests.length, tests[0]?.signal?.aborted]).toEqual([1, false]);
     room.resolve();
     await engine.settled();
-    const done = await engine.view();
-    expect([done.state, done.waiting]).toEqual(['ready', undefined]);
+    expect((await engine.view()).state).toBe('ready');
     expect(requests.filter(request => request.kind === 'load')).toHaveLength(1);
     await engine.speak('hello');
     expect(tests[1]).toBeUndefined();

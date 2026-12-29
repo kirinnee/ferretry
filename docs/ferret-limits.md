@@ -71,14 +71,16 @@ The ferrets' edges are what they were before voice moved in, on every computer, 
 
 **What one call takes** (measured 2026-12-29 through the real slices on GitHub's 4-processor computers, native hearing, what the group is charged at its
 highest): hearing alone 1176 MiB on ARM and 999 on Intel; with speaking and the stop words 1804 and 1700. With the voice lock the program
-itself took 2109 to 2270 MiB on Intel and 2451 to 2620 on ARM there, 80 % of voice's edge on 8 GiB; 2178 to 2331 on 32 processors. **Google's larger
+itself took 2109 to 2270 MiB on Intel and 2451 to 2620 on ARM there, 80 % of voice's edge on 8 GiB; 2178 to 2331 on 32 processors. In a whole call on
+6 GiB of ARM, hearing and speaking without the lock, the program's own part was 2315 MiB at its highest, 94 % of voice's edge there: nothing was
+ended, and what is asked for before a load (2.4 GB) is that number. **Google's larger
 hearing takes more**, because its model stays mapped and is needed at once. On the same two computers, ARM and Intel: with speaking 2635 and 2621 MiB on
 8 GiB, 80 % of voice's edge there; with the voice lock and the stop words as well 3560 and 3469, of which the program's own part is 1798 and 1721 and
 about 690 is the fast model's file, left in memory by its Install, which the kernel drops when it needs the room. The small one with all of it: 2507 and
 2527, its own part 1246 and 1269. The edge is the highest of these, 3560, divided by 0.85 and rounded up to the next half GiB.
 
 On a small computer the voice lock stays out first (up to about 6 GiB, with Google's larger hearing up to 8), then speaking, and hearing last. A computer with 4 GiB hears, and its replies stay text:
-hearing asks for 1.3 GB (Google's larger one 2.3, the small one 1.2), speaking for 0.8. While voice hears there, about 0.85 GiB is left for
+hearing asks for 1.6 GB (Google's larger one 2.3, the small one 1.2), speaking for 0.8. While voice hears there, about 0.5 GiB is left for
 ferrets below the soft edge; when they need more, voice is ended, not they.
 
 **An edge is never lowered under use.** When a person lowers `memoryMax` below what the ferrets hold now, the old hard edge stays: writing it would end
@@ -105,7 +107,7 @@ download after an Install proved itself in it (10 s at most): what it holds is a
 opened in it meanwhile, not even a sound codec. When a longer download keeps it and
 nothing fits beside it, the call says so: "Voice is still downloading. Try again when the download is done." Without a
 fence it is voice's own cap, and on Linux what the computer (or the container around the daemon) still has. A model that does not fit is
-not started, and the call ends with one sentence: "Voice needs 1.3 GB, 0.6 GB is free. Nothing was started." and what
+not started, and the call ends with one sentence: "Voice needs 1.6 GB, 0.6 GB is free. Nothing was started." and what
 a person can do about it: stop a ferret, change from Google's larger listening to the fast one (or to the small Google where a Google model was picked), or dictate on the device itself. An Install that was on its way when voice made room for the ferrets says that, and
 Install goes on from there. When only the reply voice does not fit, the call goes on as text and one sentence says why. The
 device's own voice never takes over in the middle ([One voice, always](voice/reply-voice.md)); `reply-out.ts` is the one place that says why
@@ -117,7 +119,7 @@ beside Google's larger hearing in the second it had loaded, and voice then stood
 replies stay text.
 
 **An Install's own test may wait.** When both installs run at once on a small computer, one test finds no room beside the other. It waits a minute at
-most, as long as another part of voice holds memory, Settings says so, and Cancel ends the wait. A call never waits: it is refused with its sentence.
+most, as long as another part of voice holds memory, and Cancel ends the wait. A call never waits: it is refused with its sentence.
 
 **While a model is loaded** the daemon looks once a second. It ends voice in order when two looks in a row say that ferrets and voice stand at
 97 % of their soft edge, or, without a fence, that voice holds more than its cap: every open call is told "Voice stopped so that your ferrets can

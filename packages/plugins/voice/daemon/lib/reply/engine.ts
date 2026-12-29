@@ -123,7 +123,6 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   private installAbort: AbortController | undefined;
   /** As the speech engine's: this Install's own test may wait for the other one's to end. */
   private testing: TestWait | undefined;
-  private waitsForTest = false;
   /** Said beside a working voice after an Install of it was cancelled or did not finish (cleared by the next Install). */
   private cancelNote: string | undefined;
   private doneBytes = 0;
@@ -299,7 +298,6 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       sizeBytes,
       doneBytes: state === 'installing' ? Math.max(this.doneBytes, present) : present,
       loaded: this.loaded !== undefined && this.loading === undefined,
-      ...(state === 'installing' && this.waitsForTest ? { waiting: true } : {}),
       ...(failure !== undefined && state === 'failed' ? { failure } : {}),
       ...(this.selfTest !== undefined && state === 'ready' && this.selfTestKind === kind
         ? { selfTest: this.selfTest }
@@ -518,12 +516,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     try {
       // A native proof starts from nothing loaded: a voice woken meanwhile (it would be WebAssembly) is not the engine on trial.
       if (kind === 'native') await this.unload();
-      this.testing = {
-        signal: this.installAbort?.signal,
-        waits: now => {
-          this.waitsForTest = now;
-        },
-      };
+      this.testing = { signal: this.installAbort?.signal };
       const loaded = await this.ensureLoaded().catch((error: unknown) => {
         // The slower engine beside it was tried inside that load and failed as well: this proof still answers for the native one.
         throw kind === 'native' && this.nativeError !== undefined ? this.nativeError : error;

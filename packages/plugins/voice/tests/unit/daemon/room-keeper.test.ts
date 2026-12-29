@@ -77,11 +77,11 @@ describe('before a model is loaded', () => {
       'Voice needs 2.3 GB, 1.2 GB is free. Nothing was started. Stop a ferret, or choose “Google, small” in Settings, Voice, Voice mode: English only, it stays on this computer.',
     );
     // The fast one is the better way for the ear, so it is named first: only when it fits, and only when an Install would take it.
-    expect(doesNotFit('google', 2.3 * GB, 1.3 * GB, true)).toBe(
-      "Google's listening needs 2.3 GB, 1.3 GB is free. Nothing was started. In Settings, Voice, press Remove, then Install: that brings the fast listening (1.3 GB), also on this computer.",
+    expect(doesNotFit('google', 2.3 * GB, 1.6 * GB, true)).toBe(
+      "Google's listening needs 2.3 GB, 1.6 GB is free. Nothing was started. In Settings, Voice, press Remove, then Install: that brings the fast listening (1.6 GB), also on this computer.",
     );
     // Too little for the fast one, or a person picked Google (then an Install brings Google again): the smaller one.
-    for (const other of [doesNotFit('google', 2.3 * GB, 1.2 * GB, true), doesNotFit('google', 2.3 * GB, 1.3 * GB)])
+    for (const other of [doesNotFit('google', 2.3 * GB, 1.5 * GB, true), doesNotFit('google', 2.3 * GB, 1.6 * GB)])
       expect(other).toContain('choose “Google, small”');
     // The smaller one would not fit either: it is not named.
     expect(doesNotFit('google', 2.3 * GB, 1.1 * GB, true)).toEndWith(
@@ -94,17 +94,17 @@ describe('before a model is loaded', () => {
   });
 
   test('two asked at once are never both given the same room, whether the first is loaded already or not', async () => {
-    const w = world({ bytes: 1.5 * GB });
+    const w = world({ bytes: 1.8 * GB });
     const [hearing, speaking] = await Promise.all([w.refusal('native'), w.refusal('reply-native')]);
     expect(hearing).toBe('let in');
     expect(speaking).toStartWith('no_memory: Voice needs 0.8 GB, 0.2 GB is free.');
     expect(speaking).toEndWith('try again.');
 
     // Room for both: what the first has already taken of its share is not counted a second time.
-    const wide = world({ bytes: 2.2 * GB });
+    const wide = world({ bytes: 2.5 * GB });
     await wide.keeper.take('native');
     wide.state.pid = 7;
-    wide.state.room = { bytes: 1.2 * GB, held: 1 * GB };
+    wide.state.room = { bytes: 1.5 * GB, held: 1 * GB };
     expect(await wide.refusal('reply-native')).toBe('let in');
   });
 
@@ -162,15 +162,14 @@ describe('before a model is loaded', () => {
 
   describe("an Install's own test", () => {
     const waiting = async (hold: Partial<VoiceRoom>) => {
-      const w = world({ bytes: 1.72 * GB });
+      const w = world({ bytes: 2.1 * GB });
       const over = await w.keeper.take('reply-native');
       w.state.pid = 7;
       w.state.room = hold;
       const abort = new AbortController();
-      const said: boolean[] = [];
       let answer: string | undefined;
       const asked = w.keeper
-        .take('native', false, { signal: abort.signal, waits: now => void said.push(now) })
+        .take('native', false, { signal: abort.signal })
         .then(
           () => 'let in',
           (error: Error) => error.message,
@@ -179,20 +178,20 @@ describe('before a model is loaded', () => {
           answer = words;
         });
       await w.look(1);
-      return { w, over, abort, said, asked, answer: () => answer };
+      return { w, over, abort, asked, answer: () => answer };
     };
-    const FULL = { bytes: 0.9 * GB, held: 0.8 * GB };
+    const FULL = { bytes: 1.3 * GB, held: 0.8 * GB };
 
-    test('waits for the other one to end, says so, and is let in the moment there is room', async () => {
+    test('waits for the other one to end, and is let in the moment there is room', async () => {
       const t = await waiting(FULL);
       await t.w.look(20);
-      expect([t.answer(), t.said]).toEqual([undefined, [true]]);
+      expect(t.answer()).toBeUndefined();
       t.over();
       t.w.state.programs = new Set();
-      t.w.state.room = { bytes: 1.62 * GB, held: 0.1 * GB };
+      t.w.state.room = { bytes: 2 * GB, held: 0.1 * GB };
       await t.w.look(1);
       await t.asked;
-      expect([t.answer(), t.said]).toEqual(['let in', [true, false]]);
+      expect(t.answer()).toBe('let in');
     });
 
     test('waits a minute and no longer; a Cancel ends it within a second', async () => {
@@ -201,27 +200,23 @@ describe('before a model is loaded', () => {
       expect(long.answer()).toBeUndefined();
       await long.w.look(2);
       await long.asked;
-      expect(long.answer()).toStartWith('Voice needs 1.2 GB, 0.8 GB is free.');
+      expect(long.answer()).toStartWith('Voice needs 1.5 GB, 1.2 GB is free.');
       const stopped = await waiting(FULL);
       stopped.abort.abort();
       await stopped.w.look(1);
       await stopped.asked;
-      expect([stopped.answer()?.slice(0, 5), stopped.said]).toEqual(['Voice', [true, false]]);
+      expect(stopped.answer()).toStartWith('Voice needs 1.5 GB');
     });
 
     test('is refused at once where nothing of voice will give room back', async () => {
       const w = world({ bytes: 1 * GB });
-      const said: boolean[] = [];
-      const answer = await w.keeper
-        .take('native', false, { signal: undefined, waits: now => void said.push(now) })
-        .catch((error: Error) => error.message);
-      expect(answer).toStartWith('Voice needs 1.3 GB, 1.0 GB is free.');
-      expect(said).toEqual([]);
+      const answer = await w.keeper.take('native', false, { signal: undefined }).catch((error: Error) => error.message);
+      expect(answer).toStartWith('Voice needs 1.6 GB, 1.0 GB is free.');
     });
   });
 
   test('a load that is over gives its promise back, and then only the reading counts', async () => {
-    const w = world({ bytes: 1.5 * GB });
+    const w = world({ bytes: 1.7 * GB });
     const over = await w.keeper.take('native');
     w.state.pid = 7;
     over();

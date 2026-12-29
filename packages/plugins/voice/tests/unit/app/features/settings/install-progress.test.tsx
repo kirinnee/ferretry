@@ -105,16 +105,6 @@ describe('the speech install keeps its progress honest', () => {
     expect(q('[data-voice-engine-progress]')).toBeNull();
   }, 10_000);
 
-  it('a test that waits for memory says so in place of the bytes, for hearing and for the reply voice', async () => {
-    const whole = { ...installing, doneBytes: 100_000_000 };
-    await open(machine({ engine: [{ ...whole, waiting: true }, whole], reply: [{ ...whole, waiting: true }] }));
-    const said = (): number => text().split('The test waits for memory another part of voice is using.').length - 1;
-    expect(said()).toBe(2);
-    await wait(1100);
-    expect(said()).toBe(1);
-    expect(text()).toContain('Downloading to Studio Mac: 100 MB of 100 MB.');
-  }, 10_000);
-
   it('three failed reads in a row clear the bar and say it lost touch; Check again reads from the top', async () => {
     await open(machine({ engine: [installing, new Error('a'), new Error('b'), new Error('c'), ready] }));
     await wait(3300);
@@ -131,7 +121,7 @@ describe('the speech install keeps its progress honest', () => {
     await open(fake);
     expect(q('[data-voice-engine-cancel]')?.textContent).toContain('Cancel install');
     await press('[data-voice-engine-cancel]');
-    expect(fake.posts).toEqual(['/v1/voice/engine/cancel?detail=1&waiting=1&stopWords=1']);
+    expect(fake.posts).toEqual(['/v1/voice/engine/cancel?detail=1&stopWords=1']);
     expect(text()).toContain(CANCELLED);
     expect(q('[data-voice-engine-state="failed"]')?.textContent).toBe('Cancelled');
     expect(q('[data-voice-engine-progress]')).toBeNull();
@@ -167,7 +157,7 @@ describe('the reply voice install keeps its progress honest too', () => {
     const fake = machine({ reply: [installing] });
     await open(fake);
     await press('[data-voice-reply-cancel]');
-    expect(fake.posts).toEqual(['/v1/voice/reply-voice/cancel?detail=1&waiting=1']);
+    expect(fake.posts).toEqual(['/v1/voice/reply-voice/cancel?detail=1']);
     expect(q('[data-voice-reply-failure="cancelled"]')?.textContent).toContain(CANCELLED);
     expect(q('[data-voice-reply-state="failed"]')?.textContent).toBe('Cancelled');
     expect(q('[data-voice-reply-progress]')).toBeNull();

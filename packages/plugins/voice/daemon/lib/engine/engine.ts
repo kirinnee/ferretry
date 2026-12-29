@@ -239,9 +239,8 @@ export class SpeechEngine implements VoiceEngineApi {
   private removing: Promise<unknown> | undefined;
   /** Stops the running Install (the person's Cancel): its downloads end, and what it added is deleted. */
   private installAbort: AbortController | undefined;
-  /** While an Install's own test loads: that load may wait for the other one's to end, and the view says so. */
+  /** While an Install's own test loads: that load may wait for the other one's to end. */
   private testing: TestWait | undefined;
-  private waitsForTest = false;
   private doneBytes = 0;
   private failure: VoiceFailure | undefined;
   private selfTest: VoiceEngineSelfTest | undefined;
@@ -631,7 +630,6 @@ export class SpeechEngine implements VoiceEngineApi {
       sizeBytes,
       doneBytes: state === 'installing' ? Math.max(this.doneBytes, present) : present,
       loaded: this.thread !== undefined && this.loading === undefined,
-      ...(state === 'installing' && this.waitsForTest ? { waiting: true } : {}),
       ...(failure !== undefined && state === 'failed' ? { failure } : {}),
       ...(this.selfTest !== undefined && state === 'ready' && this.selfTestKind === kind
         ? { selfTest: this.selfTest }
@@ -1041,12 +1039,7 @@ export class SpeechEngine implements VoiceEngineApi {
       // A native proof starts from nothing loaded: models woken meanwhile (they would be WebAssembly) are not the engine on trial.
       // A turn that is open is never cut off for it: the swap waits for the turn to end.
       if (kind !== 'wasm') await this.unloadWhenFree();
-      this.testing = {
-        signal: this.installAbort?.signal,
-        waits: now => {
-          this.waitsForTest = now;
-        },
-      };
+      this.testing = { signal: this.installAbort?.signal };
       const loadedAt = await this.ensureLoaded(pin).catch((error: unknown) => {
         // The engine beside it was tried inside that load and failed as well: this proof still answers for the one on trial.
         throw own() ?? error;
