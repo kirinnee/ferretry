@@ -11,6 +11,7 @@ import {
   type PullsConfig,
   type WatchedPull,
   type WatchedRepo,
+  type WatchedUnread,
   type WatchOverview,
   type WatchProjectView,
   type WatchSnapshot,
@@ -75,18 +76,20 @@ const unread = (
   watching: boolean,
   refs: readonly WatchedRepoRef[],
   snapshot: WatchSnapshot | undefined,
-  failedFirst: ReadonlySet<string>,
-): { readonly waiting: number; readonly unreadable: number } => {
-  if (!watching) return { waiting: 0, unreadable: 0 };
+  failedFirst: ReadonlyMap<string, string>,
+): { readonly waiting: number; readonly unreadable: readonly WatchedUnread[] } => {
+  if (!watching) return { waiting: 0, unreadable: [] };
   const open = refs.filter(
     ref =>
       ref.account !== undefined &&
       !(snapshot?.repos ?? []).some(each => each.account === ref.account?.id && sameRepo(each.repo, ref.repo)),
   );
-  const unreadable = open.filter(
-    ref => ref.account !== undefined && failedFirst.has(lookKey(ref.account.id, ref.repo)),
-  ).length;
-  return { waiting: open.length - unreadable, unreadable };
+  const unreadable: WatchedUnread[] = [];
+  for (const ref of open) {
+    const code = ref.account === undefined ? undefined : failedFirst.get(lookKey(ref.account.id, ref.repo));
+    if (code !== undefined) unreadable.push({ repo: ref.repo, code: code.slice(0, 60) });
+  }
+  return { waiting: open.length - unreadable.length, unreadable };
 };
 
 /** A repository without the times of its looks: a look that found nothing new is not a move (and writes nothing, tells nobody). */
@@ -191,7 +194,7 @@ export class WatchService {
   /** When each repository of each project was last asked about (by {@link lookKey}). */
   readonly #lastLook = new Map<string, number>();
   /** Repositories (by {@link lookKey}) whose first look failed and that nothing was ever kept of: told apart from "not read yet". */
-  readonly #failedFirst = new Set<string>();
+  readonly #failedFirst = new Map<string, string>();
   /** When each repository's default branch name and newest release were last asked: they are asked at most every five minutes. */
   readonly #slowAsked = new Map<string, number>();
   /** The looks the edge asked for ({@link WatchService.poke}). */
@@ -457,7 +460,7 @@ export class WatchService {
       if (!seen.ok) {
         // Keep the last good look and say why this one did not answer (a code of ours).
         if (earlier !== undefined) repos.push({ ...earlier, problem: seen.error.code });
-        else this.#failedFirst.add(key);
+        else this.#failedFirst.set(key, seen.error.code);
         continue;
       }
       this.#failedFirst.delete(key);
@@ -573,7 +576,7 @@ export class WatchService {
         repos: (snapshot?.repos ?? []).filter(repo => known.has(repo.account)),
         needsAccount: refs.filter(ref => ref.account === undefined).map(ref => ref.repo),
         ...(counts.waiting === 0 ? {} : { waiting: counts.waiting }),
-        ...(counts.unreadable === 0 ? {} : { unreadable: counts.unreadable }),
+        ...(counts.unreadable.length === 0 ? {} : { unreadable: counts.unreadable }),
         ...(paused.length === 0 ? {} : { pausedUntil: new Date(Math.max(...paused)).toISOString() }),
       });
     }
