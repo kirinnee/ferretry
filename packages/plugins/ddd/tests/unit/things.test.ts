@@ -13,12 +13,16 @@ const stock = known[1] as Mark['contexts'][0];
 const LEAD = 'f-lead' as FerretId;
 const HELPER = 'f-helper' as FerretId;
 
+/** The spec of F1, as each test sets it. */
+let spec: { readonly markdown?: string; readonly approved?: object } | undefined;
+const NAMED = '- Stands in Orders.\n- Crosses into Stock: needs the free amount (new)\n';
+
 const reads: ThingReads = {
   task: async id =>
     id === 'F1'
-      ? { owner: LEAD, assignee: HELPER, effectiveTopic: { ferret: LEAD, id: 'A7' } as never }
+      ? { owner: LEAD, assignee: HELPER, effectiveTopic: { ferret: LEAD, id: 'A7' } as never, work: { spec } as never }
       : id === 'F2'
-        ? { owner: LEAD, assignee: null, effectiveTopic: null }
+        ? { owner: LEAD, assignee: null, effectiveTopic: null, work: {} as never }
         : undefined,
   ask: async ref =>
     ({
@@ -86,6 +90,29 @@ describe('what ddd adds in the general places', () => {
     expect(await source.border?.(thing('task', 'F1'), 'work')).toContain('Stay inside it.');
     expect(await source.border?.(thing('task', 'F1'), 'review')).toContain('is a finding');
     expect(await source.border?.(thing('task', 'F3'), 'work')).toBeUndefined();
+  });
+
+  test('a reviewer reads a crossing as agreed only when the plan somebody said yes to names it', async () => {
+    const reviewed = async () => await places().border?.(thing('task', 'F1'), 'review');
+    for (const each of [undefined, { markdown: NAMED }, { markdown: '- Stays in Orders.', approved: {} }]) {
+      spec = each;
+      expect(await reviewed()).not.toContain('Named crossings');
+    }
+    spec = { markdown: NAMED, approved: {} };
+    expect(await reviewed()).toContain('Named crossings: Stock (needs the free amount)');
+    spec = undefined;
+  });
+
+  test('after a plan that does not name a crossing, its ferret is asked to write it again', async () => {
+    const say = async (verb: 'triage' | 'spec') =>
+      await places().says?.({ verb, stage: verb, task: thing('task', 'F1'), ferret: HELPER });
+    spec = { markdown: NAMED };
+    expect(await say('spec')).toBeUndefined();
+    spec = { markdown: '- Stays in Orders.' };
+    expect(await say('spec')).toContain('Missing: Stock');
+    expect(await say('triage')).toBeUndefined();
+    spec = undefined;
+    expect(await say('spec')).toBeUndefined();
   });
 
   test('after triage and after a plan, a ferret whose task names no context is asked for one', async () => {
