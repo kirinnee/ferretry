@@ -360,7 +360,7 @@ describe('the app shell', () => {
     );
     await settle();
     expect(view.container.textContent).toContain(
-      'Board is closed until this computer is updated: see Update at the top of its pages.',
+      'Board is closed until this computer is updated: see Update at the top of its pages, once it is unlocked.',
     );
     expect(view.container.textContent).not.toContain('`');
     expect(built).toBe(0);
