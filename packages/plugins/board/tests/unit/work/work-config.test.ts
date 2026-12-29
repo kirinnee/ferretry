@@ -87,9 +87,7 @@ describe('what an edit of the Work settings loosens (held for the owner)', () =>
   });
 
   test('turning dispatch ON loosens (it starts and stops real ferrets): held for the owner; turning it off, or leaving it off, applies at once', () => {
-    expect(loose({}, { dispatch: 'on' })).toEqual([
-      'work.dispatch goes from off to on: the board will start and stop ferrets on its own',
-    ]);
+    expect(loose({}, { dispatch: 'on' })).toEqual(['the board starts and stops ferrets on its own from now on']);
     expect(loose(undefined, { dispatch: 'on' })).toHaveLength(1);
     expect(loose({ dispatch: 'off' }, { dispatch: 'on' })).toHaveLength(1);
     expect(loose({ dispatch: 'on' }, { dispatch: 'on' })).toEqual([]);
@@ -100,10 +98,10 @@ describe('what an edit of the Work settings loosens (held for the owner)', () =>
 
   test('raising a cap loosens; lowering one tightens', () => {
     expect(loose({}, { capacity: { machine: { maxRunning: 20 } } })).toEqual([
-      'work.capacity.machine.maxRunning goes up from 12 to 20',
+      'the limit of ferrets the board runs at once on this machine goes up from 12 to 20',
     ]);
     expect(loose({}, { capacity: { defaultProject: { maxRunning: 9 } } })).toEqual([
-      'work.capacity.defaultProject.maxRunning goes up from 6 to 9',
+      'the limit of ferrets the board runs at once in one project goes up from 6 to 9',
       // every project without an entry holds the default, and the ones the file names are compared one by one
     ]);
     expect(loose({}, { capacity: { machine: { maxRunning: 4 }, defaultProject: { maxRunning: 2 } } })).toEqual([]);
@@ -111,7 +109,7 @@ describe('what an edit of the Work settings loosens (held for the owner)', () =>
 
   test('a project cap is compared by what it holds in force, entry or default', () => {
     expect(loose({}, { capacity: { projects: { p: { maxRunning: 10 } } } })).toEqual([
-      'work.capacity.projects.p.maxRunning goes up from 6 to 10',
+      'the limit of ferrets the board runs at once in the project p goes up from 6 to 10',
     ]);
     expect(
       loose(
@@ -120,7 +118,7 @@ describe('what an edit of the Work settings loosens (held for the owner)', () =>
       ),
     ).toEqual([]);
     expect(loose({ capacity: { projects: { p: { maxRunning: 3 } } } }, {})).toEqual([
-      'work.capacity.projects.p.maxRunning goes up from 3 to 6',
+      'the limit of ferrets the board runs at once in the project p goes up from 3 to 6',
     ]);
   });
 
@@ -130,22 +128,24 @@ describe('what an edit of the Work settings loosens (held for the owner)', () =>
       [],
     );
     expect(loose({ capacity: { machine: { usdPerDay: 40 } } }, { capacity: { machine: { usdPerDay: 50 } } })).toEqual([
-      'work.capacity.machine.usdPerDay goes up from $40.00 to $50.00',
+      'the daily spending limit of the board on this machine goes up from $40.00 to $50.00',
     ]);
     expect(loose({ capacity: { machine: { usdPerDay: 40 } } }, {})).toEqual([
-      'work.capacity.machine.usdPerDay ($40.00) is removed: there would be no limit',
+      'the daily spending limit of the board on this machine ($40.00) is removed: there would be no limit',
     ]);
     expect(
       loose({ capacity: { projects: { p: { usdPerDay: 5 } } } }, { capacity: { projects: { p: { usdPerDay: 6 } } } }),
-    ).toEqual(['work.capacity.projects.p.usdPerDay goes up from $5.00 to $6.00']);
+    ).toEqual(['the daily spending limit of the board in the project p goes up from $5.00 to $6.00']);
     expect(loose({ capacity: { projects: { p: { usdPerDay: 5 } } } }, { capacity: { projects: { p: {} } } })).toEqual([
-      'work.capacity.projects.p.usdPerDay ($5.00) is removed: there would be no limit',
+      'the daily spending limit of the board in the project p ($5.00) is removed: there would be no limit',
     ]);
     expect(loose({}, { capacity: { projects: { p: { usdPerDay: 5 } } } })).toEqual([]);
   });
 
   test('a lower minimum cost reserves less, so it loosens; a higher one tightens', () => {
-    expect(loose({}, { minCostUsd: 0.25 })).toEqual(['work.minCostUsd goes down from $0.50 to $0.25']);
+    expect(loose({}, { minCostUsd: 0.25 })).toEqual([
+      'the money set aside for each task goes down from $0.50 to $0.25',
+    ]);
     expect(loose({}, { minCostUsd: 2 })).toEqual([]);
   });
 
@@ -156,10 +156,10 @@ describe('what an edit of the Work settings loosens (held for the owner)', () =>
         { capacity: { machine: { maxRunning: 13 }, projects: { b: { usdPerDay: 2 }, a: { usdPerDay: 2 } } } },
       ),
     ).toEqual([
-      'work.capacity.machine.maxRunning goes up from 12 to 13',
-      'work.capacity.machine.usdPerDay ($1.00) is removed: there would be no limit',
-      'work.capacity.projects.a.usdPerDay goes up from $1.00 to $2.00',
-      'work.capacity.projects.b.usdPerDay goes up from $1.00 to $2.00',
+      'the limit of ferrets the board runs at once on this machine goes up from 12 to 13',
+      'the daily spending limit of the board on this machine ($1.00) is removed: there would be no limit',
+      'the daily spending limit of the board in the project a goes up from $1.00 to $2.00',
+      'the daily spending limit of the board in the project b goes up from $1.00 to $2.00',
     ]);
   });
 });
