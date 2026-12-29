@@ -111,7 +111,7 @@ describe('a run that worked keeps the form it typed into as shown', () => {
     should((await saveAnswer(made, 'save')).saved).equal(true);
     should(made.shown).eql([{ signIn: `si_${made.saves[0]?.id}`, origin: ORIGIN }]);
 
-    const declined = build({ observer: true, followSave: true });
+    const declined = build({ accounts: [account], signIns: [signIn()], observer: true });
     await typedRun(declined);
     await saveAnswer(declined, 'not_now');
     should(declined.shown).eql([]);
