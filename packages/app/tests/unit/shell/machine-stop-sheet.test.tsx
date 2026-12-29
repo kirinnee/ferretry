@@ -107,7 +107,8 @@ describe('the closed page of a computer that is behind', () => {
       expect(stopIn(where).dataset.machineStop).toBe('needs-update');
       expect(stopIn(where).querySelector('h1')?.textContent).toBe('Update laptop to keep using it');
       expect(buttonOf(stopIn(where))?.disabled).toBe(false);
-      expect(stopIn(where).querySelector('[data-stop-command]')).toBeNull();
+      // The command for a terminal is only in the folded "It did not work", never where the button belongs.
+      expect(stopIn(where).querySelector('.fy-stop__card > [data-stop-command-row]')).toBeNull();
       expect(document.activeElement).toBe(stopIn(where).querySelector('h1'));
     });
 
