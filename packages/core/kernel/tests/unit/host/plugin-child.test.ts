@@ -29,6 +29,20 @@ describe("`fyd --plugin-child`: a plugin's child is a program, never a second da
     }
     expect(written.every(line => line.includes('is not a program a plugin declared'))).toBe(true);
   });
+
+  test('only a name compiled in is run, and a missing or broken list refuses every name', async () => {
+    const names = ['some-program.js'];
+    const spy = spyOn(process.stderr, 'write').mockImplementation((() => true) as never);
+    try {
+      for (const stem of ['some', 'program', 'other-program']) expect(await runPluginChild([stem], names)).toBe(64);
+      for (const broken of [undefined, null, [], {}, true, 'some-program.js', { 'some-program.js': true }])
+        expect(await runPluginChild(['some-program'], broken)).toBe(64);
+      // On the list: the program itself is what is loaded next (from source there is none beside this module).
+      await expect(runPluginChild(['some-program'], names)).rejects.toThrow('some-program.js');
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe('`$daemon` in permissions.spawn', () => {
