@@ -24,7 +24,7 @@ export function RequestOnItem({
   /** The bottom of the item, for the one Request of an item; left out: in the card. */
   readonly buttonsAt?: HTMLElement | null | undefined;
   /** Its own page. */
-  readonly onOpen?: ((id: string) => void) | undefined;
+  readonly onOpen?: ((id: ShownRequest['id']) => void) | undefined;
   readonly onPressed?: ((request: string) => void) | undefined;
   readonly onAnswered?: ((request: string) => void) | undefined;
   readonly onStands?: ((stands: boolean) => void) | undefined;
@@ -91,6 +91,40 @@ export function RequestsTodo({
       </ul>
     </section>
   );
+}
+
+/** Tried this often, this many ms apart: the machine's list and its record of the end can come a moment after one another. */
+const AGAIN = { times: 5, ms: 2_000 };
+
+/**
+ * A Request that stood open here has left the machine's list: it is over, whoever answered it and wherever. The item is read again, so its line says how it ended also
+ * where the word that something changed was never heard (the connection was away for a while).
+ */
+export function useReadWhenOver(daemon: string, requests: readonly ShownRequest[], readAgain: () => void): void {
+  const feed = useRequestFeed(daemon);
+  const stood = useRef(new Set<string>());
+  const listed = new Set(feed?.cards.map(card => card.ask));
+  for (const request of requests) if (listed.has(request.id)) stood.current.add(request.id);
+  const sure = feed !== undefined && feed.reading === 0 && feed.failed === 0;
+  const over = sure
+    ? requests
+        .filter(request => request.state === 'open' && !listed.has(request.id) && stood.current.has(request.id))
+        .map(request => request.id)
+        .join(' ')
+    : '';
+  const read = useRef(readAgain);
+  read.current = readAgain;
+  useEffect(() => {
+    if (over === '') return undefined;
+    read.current();
+    let left = AGAIN.times - 1;
+    const timer = setInterval(() => {
+      if (left === 0) clearInterval(timer);
+      else read.current();
+      left = Math.max(0, left - 1);
+    }, AGAIN.ms);
+    return () => clearInterval(timer);
+  }, [over]);
 }
 
 /** One press, not two: the last Request was answered on the item itself and the machine's record has it, so the item is read as well. Told once. */

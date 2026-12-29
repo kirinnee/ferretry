@@ -90,11 +90,12 @@ export interface ShownDb {
   readonly yes: string | null;
 }
 
+const REQUEST_JSON = `CASE WHEN json_valid(r.request_json) THEN r.request_json ELSE '{}' END`;
 /** What an item shows, in its own order, over ones too. */
 export const planShown = (item: number): Plan => ({
   sql: `SELECT q.id, q.state, q.raiser, q.raise_key, q.closed_at, q.close_reason, q.answered_by, q.answer_json,
-          json_extract(CASE WHEN json_valid(ro.request_json) THEN ro.request_json ELSE '{}' END, '$.yes') AS yes
-        FROM ask_objects so CROSS JOIN ${tabsOf('so.body_json')} CROSS JOIN asks q ON q.id = ${TAB_REQUEST} LEFT JOIN ask_objects ro ON ro.ask_id = q.id
+          coalesce(json_extract(${REQUEST_JSON}, '$.yes'), CASE WHEN json_extract(${REQUEST_JSON}, '$.match.yes') IS NOT NULL THEN json_array(json_extract(${REQUEST_JSON}, '$.match.yes')) END) AS yes
+        FROM ask_objects so CROSS JOIN ${tabsOf('so.body_json')} CROSS JOIN asks q ON q.id = ${TAB_REQUEST} LEFT JOIN ask_requests r ON r.ask_id = q.id
         WHERE so.ask_id = ?1 ORDER BY t.key LIMIT 50`,
   params: [item],
 });

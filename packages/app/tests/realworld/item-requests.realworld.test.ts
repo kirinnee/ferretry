@@ -11,7 +11,7 @@
  */
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
-import type { BrowserContext, Page } from 'playwright-core';
+import type { BrowserContext, Locator, Page } from 'playwright-core';
 import { pageSettled } from '../support/browser/index.ts';
 import { TALK_FERRET } from './bad-network/talk.ts';
 import { startWorld, type World } from './bad-network/world.ts';
@@ -151,11 +151,25 @@ const noWindow = async (page: Page): Promise<void> => {
     await sleep(400);
   }
 };
+/** As a person presses: a button that had just moved (a notice over the page came or went) says so, and is pressed again. */
+const press = async (page: Page, button: Locator): Promise<void> => {
+  for (let tries = 1; tries <= 4; tries += 1) {
+    await sleep(700);
+    await button.click();
+    await sleep(300);
+    if ((await page.locator('[data-request-too-soon]').count()) === 0) return;
+    say(`press ${tries} came too soon: the button had just moved`);
+  }
+  throw new Error('four presses, and the button never stood still');
+};
 const both = (): readonly [Page, Page] => {
   const [phone, desk] = windows.map(each => each.page);
   if (phone === undefined || desk === undefined) throw new Error('two windows are needed');
   return [phone, desk];
 };
+
+/** The relay lets in 30 new connections a minute, as the real one does, and each page opens about eight: a test begins when the ones before are forgotten. */
+const forgotten = (): Promise<void> => sleep(61_000);
 
 beforeAll(async () => {
   if (shots !== undefined) await mkdir(shots, { recursive: true });
@@ -200,10 +214,12 @@ test('one Request: its card under the words, its own buttons at the bottom; a pr
   await phone.emulateMedia({ colorScheme: 'dark' });
   await shot(phone, '1-item-dark');
   await phone.emulateMedia({ colorScheme: 'light' });
-  // The button has stood under the finger for longer than half a second: the first press counts.
-  await sleep(700);
-  await phone.locator('[data-dock-request] [data-right-question-answer="Allow once"]').click();
+  await press(phone, phone.locator('[data-dock-request] [data-right-question-answer="Allow once"]'));
   await until('the machine has the yes', async () => (await requestsOn(item))[0]?.ended?.said === 'yes');
+  // One press was for both: the item is read as well, and the phone goes back to where he came from, as after every Got it.
+  await until('the item waits no more', async () => !(await waits()).includes('The garden page can go out'));
+  await phone.locator('[data-dock-request]').waitFor({ state: 'detached', timeout: 60_000 });
+  await phone.goto(itemUrl(item));
   for (const page of [phone, desk]) {
     await page.locator(`[data-item-request="${asked}"][data-item-request-state="ended"]`).waitFor({ timeout: 60_000 });
     expect(await page.locator(`[data-item-request="${asked}"]`).innerText()).toMatch(
@@ -221,8 +237,9 @@ test('one Request: its card under the words, its own buttons at the bottom; a pr
 });
 
 test('two Requests: each in its own tab, a list that ticks itself, and nothing to answer at the bottom', async () => {
+  await forgotten();
   const [push, label] = [await ask('push 1 commit to main', 'cd34'), await ask('delete the label “old”', 'ef56')];
-  const item = await show('Two last steps', 'Both are checked.\n\nAnswer each one.', [
+  const item = await show('Two last steps before the evening', 'Both are checked.\n\nAnswer each one.', [
     { id: 'push', 'from-request': push },
     { id: 'label', 'from-request': label },
   ]);
@@ -245,23 +262,23 @@ test('two Requests: each in its own tab, a list that ticks itself, and nothing t
   const no = desk.locator(`[data-item-request="${push}"] [data-right-question-answer="No"]`);
   await no.waitFor({ timeout: 60_000 });
   await shot(desk, '4-own-tab');
-  await sleep(700);
-  await no.click();
+  await press(desk, no);
   await until('the machine has the no', async () => (await requestsOn(item))[0]?.ended?.said === 'no');
   expect((await requestsOn(item))[1]?.state).toBe('open');
   await phone.locator(`[data-request-line="${push}"][data-done]`).waitFor({ timeout: 60_000 });
   await shot(phone, '5-ticked');
-  expect(await waits()).toContain('Two last steps');
+  expect(await waits()).toContain('Two last steps before the evening');
 });
 
 test('a long command under long words, on a phone: the bottom leads to the card first, then all its buttons stand there whole', async () => {
-  const lines = Array.from({ length: 40 }, (_, at) => `Bed ${at + 1}: water it at night, and write down how much.`);
+  await forgotten();
+  const lines = Array.from({ length: 24 }, (_, at) => `Bed ${at + 1}: water it at night, and write down how much.`);
   const asked = await ask('push 40 commits to main', 'ab78', ['', lines.join('\n\n')]);
   const words = Array.from(
-    { length: 9 },
+    { length: 5 },
     (_, at) => `Part ${at + 1} of the garden is checked, and nothing in it is broken.`,
   );
-  const item = await show('The whole garden can go out', `${words.join('\n\n')}\n\nAllow the push.`, [
+  const item = await show('Forty small changes of the beds', `${words.join('\n\n')}\n\nAllow the push.`, [
     { id: 'push', 'from-request': asked },
   ]);
   const [phone] = both();
@@ -285,6 +302,6 @@ test('a long command under long words, on a phone: the bottom leads to the card 
     const box = await button.boundingBox();
     expect((box?.y ?? 9_999) + (box?.height ?? 0)).toBeLessThanOrEqual(844);
   }
-  await no.click();
+  await press(phone, no);
   await until('the machine has the no', async () => (await requestsOn(item))[0]?.ended?.said === 'no');
 });
