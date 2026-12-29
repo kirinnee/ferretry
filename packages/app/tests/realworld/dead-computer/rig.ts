@@ -7,7 +7,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from 'playwright-core';
 import { type StartedDaemon, startDaemon } from '../../../../../scripts/test/two-release/daemon.ts';
-import { realDaemonRegistry } from '../../../../../scripts/test/two-release/real-release.ts';
+import type { realDaemonRegistry } from '../../../../../scripts/test/two-release/real-release.ts';
 import { CLEAN, type Shaper, startShaper } from '../../../../../scripts/test/shaper/index.ts';
 import { pageSettled } from '../../support/browser/index.ts';
 

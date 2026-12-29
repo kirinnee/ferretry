@@ -52,9 +52,7 @@ describe('the reply player on the shared output', () => {
     expect(sharedOutputContext()).toBeNull();
     const real = (globalThis as { AudioContext?: unknown }).AudioContext;
     const r = outputRig();
-    (globalThis as { AudioContext?: unknown }).AudioContext = function () {
-      return r.environment.createContext();
-    };
+    (globalThis as { AudioContext?: unknown }).AudioContext = () => r.environment.createContext();
     try {
       const player = createVoiceModePlayer(open);
       player.play(unit(), 640, 0);
@@ -74,9 +72,7 @@ describe('the reply player on the shared output', () => {
     expect(r.log.pauses).toBe(1);
     const real = (globalThis as { AudioContext?: unknown }).AudioContext;
     const own = outputRig();
-    (globalThis as { AudioContext?: unknown }).AudioContext = function () {
-      return own.environment.createContext();
-    };
+    (globalThis as { AudioContext?: unknown }).AudioContext = () => own.environment.createContext();
     try {
       const player = createReplyPlayer(undefined, open);
       player.play(unit(), 640, 0);

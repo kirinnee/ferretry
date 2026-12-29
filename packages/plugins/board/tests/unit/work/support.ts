@@ -1,11 +1,6 @@
 /** Small builders for scheduler tests: a card in one line, a graph in a few. */
 import { instantFromEpochMs, type Instant } from '@ferretry/std';
-import {
-  type Capacity,
-  type ScheduleInput,
-  type SchedulerBlock,
-  type SchedulerCard,
-} from '../../../daemon/lib/work/index.ts';
+import type { Capacity, ScheduleInput, SchedulerBlock, SchedulerCard } from '../../../daemon/lib/work/index.ts';
 
 export const NOW: Instant = instantFromEpochMs(Date.UTC(2026, 11, 16, 12, 0, 0));
 export const at = (hoursFromNow: number): Instant => instantFromEpochMs(Date.parse(NOW) + hoursFromNow * 3_600_000);

@@ -15,7 +15,7 @@ import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testin
 import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
 import { type Instant, ok } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { type CommandInsights, type ContextAnalysis } from '../../contract/index.ts';
+import type { CommandInsights, ContextAnalysis } from '../../contract/index.ts';
 import usage from '../../daemon/index.ts';
 import { COMMAND_COSTS_JOB } from '../../daemon/jobs/command-costs.ts';
 import { message, result, call, turn, usage as usageEvent } from '../support/context-fixtures.ts';

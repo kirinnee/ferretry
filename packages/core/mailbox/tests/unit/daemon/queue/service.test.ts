@@ -10,7 +10,7 @@ import {
   type SessionQueueStore,
 } from '../../../../contract/index.ts';
 import { SessionQueueService } from '../../../../daemon/lib/queue/service.ts';
-import { type FerretId as SessionId } from '@ferretry/core-ferrets/contract';
+import type { FerretId as SessionId } from '@ferretry/core-ferrets/contract';
 import { ferretId as parseSessionId } from '@ferretry/core-ferrets/contract/testing';
 
 const ID = parseSessionId('session-1');

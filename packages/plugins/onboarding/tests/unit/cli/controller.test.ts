@@ -106,7 +106,7 @@ describe('fy onboard: find before asking', () => {
           state: 'missing',
           needed: 'optional',
           line: 'Browser pages need Chrome.',
-          fix: 'Install it with \`apt install chromium\`.',
+          fix: 'Install it with `apt install chromium`.',
         },
       ],
     };
@@ -117,7 +117,7 @@ describe('fy onboard: find before asking', () => {
     expect(daemon.checked).toEqual(['GET /v1/onboarding/host-tools']);
     expect(daemon.recorded).toEqual([]);
     expect(result.reports[0]).toBe(
-      '  - Host tools  skipped. Everything needed is here. Browser pages need Chrome. Install it with \`apt install chromium\`.',
+      '  - Host tools  skipped. Everything needed is here. Browser pages need Chrome. Install it with `apt install chromium`.',
     );
     expect(result.code).toBe(0);
     // Without --check an answered step is still left alone: nothing is looked at.

@@ -1,6 +1,6 @@
 /** `@ferretry/plugin-proxies/contract/testing`: a `ProxiesApi` over fixed entries. */
 import { OwnSecret } from '@ferretry/kernel/contract';
-import { type ProxiesApi, type ProxyResolution, type ResolvedProxy } from '../port.ts';
+import type { ProxiesApi, ProxyResolution, ResolvedProxy } from '../port.ts';
 import { MachineSwitchSchema, type MachineSwitch } from '../wire.ts';
 
 /** A resolved proxy with credentials when `password` is given. */

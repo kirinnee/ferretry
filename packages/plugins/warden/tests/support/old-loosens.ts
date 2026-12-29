@@ -6,7 +6,7 @@ import { effectiveDecisionApi, type DecisionApiFile } from '../../contract/decis
 import {
   effectiveWardenConfig,
   NOT_ACTIVE_TRIGGERS,
-  WARDEN_AUTO_MOVE_TRIGGERS,
+  type WARDEN_AUTO_MOVE_TRIGGERS,
   type WardenConfig,
   type WardenFile,
 } from '../../contract/wire.ts';

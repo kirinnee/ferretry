@@ -407,7 +407,7 @@ describe('a value after a credential word is hidden, and only a plain key is hid
 
   const TRICKS = [
     'TOKEN=$(rm${IFS}-rf${IFS}x) run-it',
-    'tool --token \`id\`',
+    'tool --token `id`',
     'tool --token=abc;rm -rf x',
     'tool --token abc|sh',
     'tool --token abc&& sh',

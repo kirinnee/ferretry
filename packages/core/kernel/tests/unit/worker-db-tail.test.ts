@@ -5,7 +5,7 @@
  */
 import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
-import { type SqliteHandle, type SqliteStep } from '../../contract/index.ts';
+import type { SqliteHandle, SqliteStep } from '../../contract/index.ts';
 import { answerRequest } from '../../worker-db/answer.ts';
 import { dbFailureResponse } from '../../worker-db/once.ts';
 import { installSchema, openSchema, runTailStep, schemaHash, tailPending, upgradeBatch } from '../../worker-db/ops.ts';

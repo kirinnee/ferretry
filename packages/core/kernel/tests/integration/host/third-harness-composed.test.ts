@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { Harnesses, Runners } from '../../../../ferrets/contract/index.ts';
 import {
-  FakeHarness,
+  type FakeHarness,
   FakeRunner,
   fakeThirdHarness,
   ferretId,

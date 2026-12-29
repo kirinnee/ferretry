@@ -11,14 +11,12 @@ import { titledItem } from './texts.ts';
 
 const LEAD_ENDED_PREFIX = 'loops.lead-ended:';
 
-export interface AskToStart {
-  (need: {
-    readonly lead: string;
-    readonly tasks: readonly string[];
-    readonly why: string;
-    readonly key: string;
-  }): Promise<'asked' | 'running'>;
-}
+export type AskToStart = (need: {
+  readonly lead: string;
+  readonly tasks: readonly string[];
+  readonly why: string;
+  readonly key: string;
+}) => Promise<'asked' | 'running'>;
 
 /** The key of one END of one lead. */
 const keyOf = (lead: string, stop: string): string => `${LEAD_ENDED_PREFIX}${lead}:${stop}`;

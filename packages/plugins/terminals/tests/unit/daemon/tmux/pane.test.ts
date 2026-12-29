@@ -612,7 +612,7 @@ describe('the words of a busy or blocked screen, read only where the harness dra
     // Reduced motion (`prefersReducedMotion`): Claude 2.1.317 draws the spinner as a still `●`.
     const claudeStill = claude.frame.replace(/^✻ Crunched for .*$/mu, '● Crunching… (12s · ↓ 1.4k tokens)');
     const codexBusy = withProse(codex.frame, /^› /u).replace(
-      /^  Codex prints .*$/mu,
+      /^ {2}Codex prints .*$/mu,
       '• Working (5s • esc to interrupt)',
     );
 
@@ -638,7 +638,7 @@ describe('the words of a busy or blocked screen, read only where the harness dra
     // Arrange — Codex draws its own messages as `•` bullets too; only a status line's parenthetical counts.
     const { frame, x, y } = fixture('codex-0.156.1-idle-empty');
     const bullet = withProse(frame, /^› /u).replace(
-      /^  Codex prints .*$/mu,
+      /^ {2}Codex prints .*$/mu,
       '• I pressed esc to interrupt it, then 1.2k tokens · later it was idle',
     );
 

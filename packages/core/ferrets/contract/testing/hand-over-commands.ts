@@ -64,7 +64,7 @@ export const PASSING_COMMANDS = [
   'git status git push',
   'echo "x; git commit"',
   "echo 'x\ngit push'",
-  'echo "\\\"; git commit"',
+  'echo "\\"; git commit"',
   'echo "x; git commit -m hello"',
   "echo 'x; git push origin main'",
   'fy task new --title "x; git push origin main"',

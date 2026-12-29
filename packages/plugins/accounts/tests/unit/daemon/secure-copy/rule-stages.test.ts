@@ -17,7 +17,7 @@ import {
   profileTargetsApprovalSubject,
 } from '../../../../contract/routes/index.ts';
 import should from 'should';
-import { type PasteRuleCaller } from '../../../../daemon/lib/secure-copy/rules.ts';
+import type { PasteRuleCaller } from '../../../../daemon/lib/secure-copy/rules.ts';
 import {
   PasteRuleProofMissing,
   PasteRuleStageGone,

@@ -14,7 +14,7 @@ import should from 'should';
 import {
   type ModelCacheLike,
   type ModelCacheStorage,
-  ModelInstallError,
+  type ModelInstallError,
   type PinnedBundle,
   PinnedModelStore,
   type PinnedModelStoreOptions,

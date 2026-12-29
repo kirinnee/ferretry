@@ -127,7 +127,7 @@ export async function world(options: { async: boolean } = { async: true }) {
     fs: state.createNodeHostFs(),
   });
   const gauge: Gauge = { big: 0, sliced: 0 };
-  let ms = 1_000_000;
+  const ms = 1_000_000;
   const kernel = {
     roots: counting,
     state: port,

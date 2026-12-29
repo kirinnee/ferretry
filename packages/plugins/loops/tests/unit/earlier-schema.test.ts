@@ -6,7 +6,7 @@
  */
 import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
-import { type SqliteHandle } from '@ferretry/kernel/contract';
+import type { SqliteHandle } from '@ferretry/kernel/contract';
 import { installSchema, openSchema, StoreDamagedError, schemaHash } from '@ferretry/kernel/worker-db';
 import { LOOPS_EARLIER, LOOPS_SCHEMA } from '../../daemon/lib/schema.ts';
 import { LOOPS_SCHEMA_784048C8F9 } from '../../daemon/lib/schema-earlier.ts';

@@ -5,7 +5,7 @@ import type { ProjectRepository, RepoWorktreeListResponse } from '../../../../co
 import type { WorktreeSessionFact } from '../../../../daemon/lib/worktrees/service.ts';
 import { worktreeRouteWorld } from '../../../support/daemon/worktree-world.ts';
 import { cleanupTempDirectories, setupGit } from '../support/repository.ts';
-import { FerretsService } from '../../../../daemon/lib/ferrets/service.ts';
+import type { FerretsService } from '../../../../daemon/lib/ferrets/service.ts';
 
 afterAll(cleanupTempDirectories);
 

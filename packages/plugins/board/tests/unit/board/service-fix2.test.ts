@@ -3,7 +3,7 @@
  */
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { type Task, type TaskEvent, type TaskId } from '../../../contract/index.ts';
+import type { Task, TaskEvent, TaskId } from '../../../contract/index.ts';
 import { BoardService } from '../../../daemon/lib/board/index.ts';
 import { historyCursor } from '../../../daemon/lib/board/working-index.ts';
 import { boardTask, ferretActor, MemoryBoardStore, NOW, type ServiceWorld, world } from './support.ts';

@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { type FerretId, type FerretSignalKind } from '../../../../../contract/index.ts';
+import type { FerretId, FerretSignalKind } from '../../../../../contract/index.ts';
 import { hookSignalRoutes } from '../../../../../daemon/lib/runtime/mounts/hook-signal.ts';
 import { refusalOf } from '../../support/calls.ts';
 import { jsonOf, requestOf } from '../../support/requests.ts';

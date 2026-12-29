@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { type CloneSealer, CloneAccountsRefused } from '@ferretry/core-vault/contract';
+import type { CloneSealer, CloneAccountsRefused } from '@ferretry/core-vault/contract';
 import should from 'should';
 import type { Place } from '../../../contract/routes/index.ts';
 import { AccountsClone } from '../../../daemon/lib/copy-accounts.ts';

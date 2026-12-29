@@ -1,6 +1,6 @@
 import type { SessionProvenance } from '../../../../../daemon/lib/protocol/session.ts';
 import { describe, expect, it } from 'bun:test';
-import { type SessionAncestor } from '../../../../../daemon/lib/session/provenance/types.ts';
+import type { SessionAncestor } from '../../../../../daemon/lib/session/provenance/types.ts';
 import {
   SessionProvenanceRecorder,
   type SessionProvenanceRecord,

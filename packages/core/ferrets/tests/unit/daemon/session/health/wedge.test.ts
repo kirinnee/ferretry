@@ -12,7 +12,7 @@ import {
   parseSessionHealthSettings,
   sessionHealthSettingsAt,
 } from '../../../../../daemon/lib/session/health/settings.ts';
-import { type SelfCheckLedger } from '../../../../../daemon/lib/session/health/types.ts';
+import type { SelfCheckLedger } from '../../../../../daemon/lib/session/health/types.ts';
 
 const SETTINGS = defaultSessionHealthSettings;
 const AT = '2026-07-31T10:00:00.000Z';

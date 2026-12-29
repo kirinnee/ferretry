@@ -14,7 +14,7 @@ import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import type { ChosenFerretAccount, NewFerretAccountSlotProps } from '@ferretry/core-ferrets/contract';
 import { ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
-import { type DaemonImplementation } from '@ferretry/kernel/manifest';
+import type { DaemonImplementation } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
 import { LoginListSchema, ModelCatalogSourcesSchema } from '@ferretry/plugin-logins/contract';
 import {

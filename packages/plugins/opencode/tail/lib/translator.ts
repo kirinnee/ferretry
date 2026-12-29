@@ -1,11 +1,11 @@
-import {
-  type RegisterOp,
-  type SendProof,
-  type TailGap,
-  type Translator,
-  type TranslatorOutput,
-  type UnifiedRecord,
-  type UsageValue,
+import type {
+  RegisterOp,
+  SendProof,
+  TailGap,
+  Translator,
+  TranslatorOutput,
+  UnifiedRecord,
+  UsageValue,
 } from '@ferretry/core-ferrets/contract';
 import { instantFromEpochMs } from '@ferretry/std';
 import { assistantOf, isIgnoredPart, partRecords, userRecords, type Assistant } from './entry.ts';

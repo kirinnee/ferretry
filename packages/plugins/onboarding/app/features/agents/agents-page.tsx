@@ -54,7 +54,7 @@ import {
 } from '@ferretry/plugin-runtimes/import-kit';
 import { SaidOnPage } from '../setup-flow/held-save.ts';
 import { InstallingView } from '../setup-flow/installing-view.tsx';
-import { type InstallRow } from '@ferretry/app/ui';
+import type { InstallRow } from '@ferretry/app/ui';
 import { installingWords } from '../setup-flow/installing-model.ts';
 
 /** The error an install that left tools behind throws (the import kit's): re-offered so a test of this page raises the same one without reaching into Runtimes. */

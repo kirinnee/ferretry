@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { type FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { WARDEN_OUTAGES, WARDEN_STATE } from '../../contract/index.ts';
 import { REFLEX_NUDGE_MESSAGE } from '../../daemon/lib/index.ts';
 import { endTurns, STUCK, world } from './offline-world.ts';

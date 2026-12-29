@@ -1,12 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import {
-  type CardStage,
-  type Task,
-  type TriageRecord,
-  type WorkBlock,
-  type WorkDiscoveryRecord,
-} from '../../../contract/index.ts';
+import type { CardStage, Task, TriageRecord, WorkBlock, WorkDiscoveryRecord } from '../../../contract/index.ts';
 import type { Waiting } from '../../../daemon/lib/work/dependencies.ts';
 import { type Holds, NO_HOLDS } from '../../../daemon/lib/work/holds.ts';
 import {

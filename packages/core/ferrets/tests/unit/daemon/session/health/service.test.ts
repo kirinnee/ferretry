@@ -8,19 +8,16 @@ import {
   SessionHealthService,
 } from '../../../../../daemon/lib/session/health/service.ts';
 import { defaultSessionHealthSettings } from '../../../../../daemon/lib/session/health/settings.ts';
-import {
-  type ExitedSessionTransition,
-  type SessionExitObservation,
-} from '../../../../../daemon/lib/session/health/exit.ts';
-import {
-  type ExitObserveOptions,
-  type IncoherencePass,
-  type SelfRestartHandler,
-  type SelfRestartStamp,
-  type SelfCheckActivityPort,
-  type SelfRestartStampStore,
-  type SessionHealthEvent,
-  type SurveyedSession,
+import type { ExitedSessionTransition, SessionExitObservation } from '../../../../../daemon/lib/session/health/exit.ts';
+import type {
+  ExitObserveOptions,
+  IncoherencePass,
+  SelfRestartHandler,
+  SelfRestartStamp,
+  SelfCheckActivityPort,
+  SelfRestartStampStore,
+  SessionHealthEvent,
+  SurveyedSession,
 } from '../../../../../daemon/lib/session/health/types.ts';
 import { SelfRestartCoordinator } from '../../../../../daemon/lib/session/health/self-restart.ts';
 import { parseSessionId } from '../../../../../daemon/lib/session-id.ts';

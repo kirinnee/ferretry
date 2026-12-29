@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { type Ruling } from '../../contract/index.ts';
+import type { Ruling } from '../../contract/index.ts';
 import { needsLedger } from '../../daemon/lib/rounds/assess.ts';
 import { CHOICE_WORDS, OFFERED_CHOICES } from '../../daemon/lib/rounds/breaker.ts';
 import { projectRoundDetail } from '../../daemon/lib/rounds/detail.ts';

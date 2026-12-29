@@ -1,4 +1,4 @@
-import { type AgentControlKind, type AgentControlReader } from '@ferretry/kernel/contract';
+import type { AgentControlKind, AgentControlReader } from '@ferretry/kernel/contract';
 import type { AgentControl, FerretId } from '../../../contract/index.ts';
 
 /** Which switch of "What agents may control" answers each kind (today's `FIELD`, copied). */

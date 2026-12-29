@@ -1,4 +1,4 @@
-import { type AgentPin } from '../../../contract/pins.ts';
+import type { AgentPin } from '../../../contract/pins.ts';
 
 /** The stored shapes (one pin, the `agent-pins.json` body) are the contract's; the daemon's readers use them as before. */
 export { type AgentPin, AgentPinsDocumentSchema } from '../../../contract/pins.ts';

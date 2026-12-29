@@ -5,7 +5,7 @@
 import type { Instant } from '@ferretry/std';
 import type { AccountIndexDocument } from '../../../contract/routes/index.ts';
 import type { LoginIndexStore } from '../../../daemon/lib/accounts.ts';
-import { SecretStoreError } from '../../../daemon/lib/seal.ts';
+import type { SecretStoreError } from '../../../daemon/lib/seal.ts';
 
 export const CLOCK = { now: () => '2026-10-31T09:00:00.000Z' as Instant };
 

@@ -6,7 +6,7 @@ import type { TellLead } from './lead-teller.ts';
 import type { WardenAction } from './protocol.ts';
 import type { InterruptEpisode, WardenRuntimeState } from './state.ts';
 import { isoFromMs } from './time.ts';
-import { type WardenRemedyPort } from './remedy.ts';
+import type { WardenRemedyPort } from './remedy.ts';
 import {
   clampRetry,
   clampRestarts,

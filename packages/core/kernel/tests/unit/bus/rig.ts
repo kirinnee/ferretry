@@ -1,15 +1,15 @@
-import {
-  type BusApi,
-  type BusFence,
-  type BusFenceReader,
-  type BusFrame,
-  type BusLimits,
-  type BusPayload,
-  type BusPeer,
-  type BusRequestId,
-  type BusResult,
-  type HelloFrame,
-  type LedgerReceipt,
+import type {
+  BusApi,
+  BusFence,
+  BusFenceReader,
+  BusFrame,
+  BusLimits,
+  BusPayload,
+  BusPeer,
+  BusRequestId,
+  BusResult,
+  HelloFrame,
+  LedgerReceipt,
 } from '../../../contract/bus/index.ts';
 import {
   BusEngine,

@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
-import { type CardPhase, type CardStage, type Task, type TaskId, type WorkBlock } from '../../../contract/index.ts';
+import type { CardPhase, CardStage, Task, TaskId, WorkBlock } from '../../../contract/index.ts';
 import { WorkUnitsRead } from '../../../daemon/lib/work/units-read.ts';
 import { OTHER_PROJECT, PROJECT } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';

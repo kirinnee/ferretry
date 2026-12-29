@@ -7,7 +7,7 @@
  * raced a write never puts the older document back.
  */
 import { afterEach, describe, it } from 'bun:test';
-import { MemoryStateFolder } from '@ferretry/kernel/testing';
+import type { MemoryStateFolder } from '@ferretry/kernel/testing';
 import type { JsonValue } from '@ferretry/std';
 import should from 'should';
 import {

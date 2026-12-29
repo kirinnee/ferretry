@@ -1,5 +1,5 @@
-import { type AccountDefaultsFile, type AccountDefaultsRepoint } from './routes/accounts.ts';
-import { type AccountId, type AccountSwitch } from './wire.ts';
+import type { AccountDefaultsFile, AccountDefaultsRepoint } from './routes/accounts.ts';
+import type { AccountId, AccountSwitch } from './wire.ts';
 
 /**
  * THE ACCOUNT SWITCH AS PURE FUNCTIONS (W1-10; owner ruling 17 Dec, docs/input-requests.md "The account switch").

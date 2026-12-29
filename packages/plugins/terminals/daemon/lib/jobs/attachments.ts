@@ -5,7 +5,7 @@
  * An entry names a process by pid AND the start the daemon read for it when it registered, so an entry whose pid the kernel
  * has since handed to another process is proved dead rather than trusted.
  */
-import { type AttachmentEntry, type AttachmentsState } from '../../../contract/index.ts';
+import type { AttachmentEntry, AttachmentsState } from '../../../contract/index.ts';
 
 export type { AttachmentEntry, AttachmentsState };
 

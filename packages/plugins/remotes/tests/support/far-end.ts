@@ -1,6 +1,6 @@
 import type { Log } from '@ferretry/kernel/contract';
 import { FrameLink, HostFrameSchema, type HostFrame, type WorkerFrame } from '../../contract/index.ts';
-import { type LinkClose, type LiveWorker, WorkerRegistry } from '../../daemon/lib/registry.ts';
+import type { LinkClose, LiveWorker, WorkerRegistry } from '../../daemon/lib/registry.ts';
 import { RemoteChannels } from '../../daemon/lib/channels.ts';
 import { pipePair } from './pipe-pair.ts';
 

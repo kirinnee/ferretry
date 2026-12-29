@@ -1,7 +1,7 @@
 import { perNeeder } from '@ferretry/kernel/manifest';
 import { LOGIN_ENV_IMPORT_NEEDER, LOGINS_CONFIG } from '../../contract/index.ts';
 import { LoginEnvImport, refusedEnvImport } from './host-import/env-import.ts';
-import { type LoginsFeature } from './types.ts';
+import type { LoginsFeature } from './types.ts';
 
 /**
  * The setup import's door (r9 A8): the PERSON's write (a reference to a secret goes into effect only for the owner, and is

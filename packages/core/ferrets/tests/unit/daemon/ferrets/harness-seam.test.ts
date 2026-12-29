@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { targetRef } from '@ferretry/core-vault/contract';
 import type { HarnessDeliveryFailure, RunnerDeliveryFailure } from '../../../../contract/index.ts';
 import { FakeRunnerFailure, ferretId } from '../../../../contract/testing/index.ts';
-import { ActingRunner, additivesFixture, type AdditivesOptions } from './additives-fixture.ts';
+import { type ActingRunner, additivesFixture, type AdditivesOptions } from './additives-fixture.ts';
 
 async function running(options: AdditivesOptions = {}, mode?: 'auto' | 'interactive') {
   const f = additivesFixture(options);

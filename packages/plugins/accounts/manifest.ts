@@ -1225,7 +1225,7 @@ export default definePlugin({
           "change an account's password on its site: the machine types a new one it makes, the old stays current until a sign-in with the new works",
         args: [{ name: 'id', help: 'the account' }],
         options: [
-          { flag: '--ferret <name>', help: "the ferret whose browser session the machine\'s window belongs to" },
+          { flag: '--ferret <name>', help: "the ferret whose browser session the machine's window belongs to" },
           { flag: '--site <host>', help: 'the site, when the account signs in at several' },
           { flag: '-y, --yes', help: 'do not ask first' },
         ],

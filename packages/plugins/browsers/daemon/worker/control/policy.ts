@@ -1,6 +1,6 @@
 import { nixInstallLine } from '@ferretry/std';
 import { BROWSER_MAX_HEIGHT, BROWSER_MAX_WIDTH, type BrowserViewport } from '../../../contract/wire/browser.ts';
-import { type BrowserMode } from '../../../contract/index.ts';
+import type { BrowserMode } from '../../../contract/index.ts';
 
 const browserLoginDefaultMinutes = 15;
 const browserLoginMaximumMinutes = 60;

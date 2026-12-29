@@ -6,7 +6,7 @@ import {
   ChallengeLedger,
   type DeviceKeyRotationPort,
   type PasskeyStore,
-  PasskeysChangedSignal,
+  type PasskeysChangedSignal,
   passkeyVerifier,
   type StepUpCaller,
   StepUpRegistry,

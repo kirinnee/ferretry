@@ -6,7 +6,7 @@
  */
 import { expect, setDefaultTimeout, test } from 'bun:test';
 
-import { computer, endWorldsAfterEach, PUBLISHED, usedComputer } from '../support/boot-publish-world.ts';
+import { type computer, endWorldsAfterEach, PUBLISHED, usedComputer } from '../support/boot-publish-world.ts';
 
 setDefaultTimeout(60_000);
 endWorldsAfterEach();

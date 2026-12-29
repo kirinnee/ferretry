@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { ApiError } from '@ferretry/kernel/contract';
+import type { ApiError } from '@ferretry/kernel/contract';
 import { err } from '@ferretry/std';
 import { RoundAuthority } from '../../daemon/lib/round-authority.ts';
 import { RoundsService } from '../../daemon/lib/rounds-service.ts';

@@ -48,4 +48,4 @@ export const MCP_TOKEN_BODY_BYTES = 1024;
  * use; the client is the product's binary name as the daemon knows it (`kernel.identity.binaries.client`), never a literal.
  */
 export const mcpTokenCommand = (client: string, variable: string): string =>
-  `${/^[A-Za-z0-9_.\/-]+$/u.test(client) ? client : `'${client.replaceAll("'", "'\\''")}'`} mcp token ${variable}`;
+  `${/^[A-Za-z0-9_./-]+$/u.test(client) ? client : `'${client.replaceAll("'", "'\\''")}'`} mcp token ${variable}`;

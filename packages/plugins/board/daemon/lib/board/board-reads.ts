@@ -4,8 +4,8 @@
  * card's neighbourhood, the open board, or every card only when a caller says so).
  */
 import type { Task, TaskId, TaskView } from '../../../contract/index.ts';
-import { gatherDerivation, type SweepScope, sweepViews } from './derive.ts';
-import { BoardIndex, taskCategory } from './graph.ts';
+import { type gatherDerivation, type SweepScope, sweepViews } from './derive.ts';
+import { type BoardIndex, taskCategory } from './graph.ts';
 import type { BoardScope, BoardSnapshot, BoardStore } from './ports.ts';
 import { compareViews, isOpenOnBoard } from './query.ts';
 import { listedIndex, openWorking } from './working-index.ts';

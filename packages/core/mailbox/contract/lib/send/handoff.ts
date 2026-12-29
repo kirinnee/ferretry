@@ -1,7 +1,7 @@
 import { byRecordedHarness, type HarnessKey as HarnessKind } from '@ferretry/core-ferrets/contract';
-import { type QueueAuthor } from '../../wire-send.ts';
+import type { QueueAuthor } from '../../wire-send.ts';
 import { readHandoffDocument } from '../../turn-handoff.ts';
-import { type SessionHandoff, type SessionHandoffAttachment } from '../../protocol-names.ts';
+import type { SessionHandoff, SessionHandoffAttachment } from '../../protocol-names.ts';
 
 // A contract imports no `node:path`; these are its POSIX forms, for the clean absolute paths a hand-off names.
 // They are NOT `node:path`: `join` only drops trailing slashes from the folder and joins with one `/`; it does not

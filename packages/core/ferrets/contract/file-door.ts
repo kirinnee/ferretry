@@ -1,4 +1,4 @@
-import { type FencedPath, type RootHandle } from '@ferretry/kernel/contract';
+import type { FencedPath, RootHandle } from '@ferretry/kernel/contract';
 import type { FerretFileDoor } from './ports/turns.port.ts';
 
 /** An upload id as the daemon makes it: random, never taken from an app. */

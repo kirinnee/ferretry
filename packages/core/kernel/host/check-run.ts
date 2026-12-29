@@ -8,7 +8,7 @@ import { PRODUCT_BINARIES } from './binaries.ts';
 import { checkHost, EXIT_CHECK_FAILED, processAlive, tcpProbe } from './check.ts';
 import { inEffectConfigReader } from './check-config.ts';
 import { checkDeadlineMs, loadRegistry, runPluginChecks } from './check-plugins.ts';
-import { type CoreDumpState } from './adapters/core-dumps.ts';
+import type { CoreDumpState } from './adapters/core-dumps.ts';
 import { coreDumpCheckLine } from './core-dump-line.ts';
 
 export interface CheckRun {

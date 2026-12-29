@@ -148,7 +148,7 @@ describe('what the agents page believes about an install (the pure model)', () =
   it('reads can overtake each other: after read 2 is taken in, read 1 arriving later changes nothing', () => {
     const first = send(initial(0));
     const second = send(first.state);
-    let state = step(second.state, {
+    const state = step(second.state, {
       type: 'read',
       id: second.id,
       now: 5,

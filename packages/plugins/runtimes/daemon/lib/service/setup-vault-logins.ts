@@ -1,5 +1,5 @@
 import type { WriteNotes } from './apply-ledger.ts';
-import { type ExecutorCaller, type FleetCatalogServiceDeps } from './catalog-service.ts';
+import type { ExecutorCaller, FleetCatalogServiceDeps } from './catalog-service.ts';
 import { createLogins, type LoginEnvPlan } from './setup-login-env.ts';
 import { assertMayFileSecrets, fileSecrets, type FiledSecret } from './setup-secrets.ts';
 

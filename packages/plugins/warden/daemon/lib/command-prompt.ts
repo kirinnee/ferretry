@@ -966,7 +966,7 @@ export class WardenCommandPrompts {
       if (tries > 0 || heldLooks > 0) next[sessionId] = failedEntry(episode, tries, heldLooks);
       return { tell: false, pressed: 0 };
     };
-    let judged: PromptJudgement = verdict;
+    const judged: PromptJudgement = verdict;
     if ((await this.ports.offlineNow?.().catch(() => false)) === true) return unresolved();
     // WRITE-AHEAD: the receipt of the key is on disk BEFORE the key, so a daemon that dies between the key and the next look presses no
     // second one, and a receipt that cannot be written means no key at all. Anything but a key that was written takes it back.
@@ -983,7 +983,7 @@ export class WardenCommandPrompts {
       ))
     )
       return unresolved();
-    let result = await this.press(sessionId, read, judged.safe, judged.overrule);
+    const result = await this.press(sessionId, read, judged.safe, judged.overrule);
     if (result !== 'late') await this.ports.memory.write(before).catch(() => undefined);
     if (judged.overrule !== undefined && result === 'unproven') return unresolved();
     // A command the rules judged safe, on a frame that fails only the Yes checks (a rule or a `Bash command` line in the

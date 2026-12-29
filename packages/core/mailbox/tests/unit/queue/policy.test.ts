@@ -12,7 +12,7 @@ import {
   promotedToUrgent,
 } from '../../../contract/index.ts';
 import { defaultQueueCoalesceSettings, type QueueCoalesceSettings } from '../../../contract/index.ts';
-import { type SendTarget } from '../../../contract/index.ts';
+import type { SendTarget } from '../../../contract/index.ts';
 import { parseSessionId } from '../../../contract/index.ts';
 
 const at = (seconds: number): Instant =>

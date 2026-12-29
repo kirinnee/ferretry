@@ -741,6 +741,7 @@ export function SignInCard({
                   className="min-h-[44px] w-full justify-center sm:w-auto"
                   data-input-send=""
                   disabled={off || !allFilled}
+                  data-waits-for-typing={off ? undefined : ''}
                   form={formId}
                   type="submit"
                   variant="primary"

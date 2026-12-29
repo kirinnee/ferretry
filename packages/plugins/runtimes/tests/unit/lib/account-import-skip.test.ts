@@ -5,7 +5,7 @@ import should from 'should';
 import { TEST_STARTERS } from '../../support/starters.ts';
 import { type ImportItemId, ImportItemIdSchema, importItemId, importNamedItemId } from '../../../contract/index.ts';
 import { SetupScanSchema } from '../../../contract/wire/setup.ts';
-import { type HostDocumentRead, type HostHarnessScan, type ImportPlan } from '../../../daemon/lib/account/import.ts';
+import type { HostDocumentRead, HostHarnessScan, ImportPlan } from '../../../daemon/lib/account/import.ts';
 import { mergeImport, mergeImportRecord, planImport } from '../../../daemon/lib/account/import-plan.ts';
 
 const IMPORT_KITS = new Map([

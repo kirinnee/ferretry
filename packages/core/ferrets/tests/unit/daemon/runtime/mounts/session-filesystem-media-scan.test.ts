@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import { FakeRedaction } from '@ferretry/core-vault/contract/testing';
-import { type ApiResponse, type Redaction } from '@ferretry/kernel/contract';
+import type { ApiResponse, Redaction } from '@ferretry/kernel/contract';
 import should from 'should';
 import {
   type FileBrowserDeps,

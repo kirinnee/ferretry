@@ -12,7 +12,7 @@ import { ArrowDown, ArrowUp, GripVertical, X } from 'lucide-react';
 import type { DragEvent } from 'react';
 import { cn } from '../../../ui.ts';
 import { Button } from '../../../ui.ts';
-import { type CatalogHarness } from '../components/component-model.ts';
+import type { CatalogHarness } from '../components/component-model.ts';
 import {
   ITEM_ACTIONS,
   ITEM_ROW,

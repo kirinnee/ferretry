@@ -8,7 +8,7 @@ import { useFerretWorkspace } from '../../../src/shell/ferret-workspace-actions.
 import { sidePaneOpen } from '../../../src/shell/side-pane-open.ts';
 import { APP_STORAGE } from '../../../src/storage/names.ts';
 import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
-import { type Mounted } from '../../support/dom.ts';
+import type { Mounted } from '../../support/dom.ts';
 import { bootApp, entryOf, manifestOf, settle } from './frame-fixtures.tsx';
 
 /**

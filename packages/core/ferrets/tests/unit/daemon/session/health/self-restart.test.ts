@@ -8,10 +8,10 @@ import {
   type SelfRestartInput,
 } from '../../../../../daemon/lib/session/health/self-restart.ts';
 import { defaultSessionHealthSettings } from '../../../../../daemon/lib/session/health/settings.ts';
-import {
-  type SelfRestartHandler,
-  type SelfRestartStamp,
-  type SelfRestartStampStore,
+import type {
+  SelfRestartHandler,
+  SelfRestartStamp,
+  SelfRestartStampStore,
 } from '../../../../../daemon/lib/session/health/types.ts';
 
 const SETTINGS = defaultSessionHealthSettings;

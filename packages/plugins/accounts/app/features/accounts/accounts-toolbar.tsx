@@ -4,7 +4,7 @@
  * tags in use. The search reads names, labels, tags, kinds and hosts only, never a value.
  */
 import { ContextFilterChips } from '@ferretry/app/ui';
-import { type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { type ListFilter, type ListView, listCounts } from '../../lib/account-organise.ts';
 import type { AccountList } from '../../../contract/routes/index.ts';
 import { Search } from '../../shell.tsx';

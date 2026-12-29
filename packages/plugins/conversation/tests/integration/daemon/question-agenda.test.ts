@@ -1,6 +1,6 @@
 import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
 import { describe, expect, test } from 'bun:test';
-import { type ApplyingAnswer, type AskId } from '@ferretry/core-asks/contract/v2';
+import type { ApplyingAnswer, AskId } from '@ferretry/core-asks/contract/v2';
 import type { Instant } from '@ferretry/std';
 import { CONVERSATION_STATE } from '../../../contract/index.ts';
 import { fakeAsks } from '../../support/asks-v2.ts';

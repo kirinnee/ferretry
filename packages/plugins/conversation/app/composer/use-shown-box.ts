@@ -1,5 +1,5 @@
 import { type RefObject, useEffect } from 'react';
-import { type DaemonFerretScope } from './seam.ts';
+import type { DaemonFerretScope } from './seam.ts';
 import { showBox } from './instant-send.ts';
 
 /**

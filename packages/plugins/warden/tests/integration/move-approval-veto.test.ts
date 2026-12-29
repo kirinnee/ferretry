@@ -5,7 +5,7 @@ import { AsksRetentionDb } from '../../../../core/asks/daemon/adapters/store/ret
 import { AsksWardenAgenda, NoticeEntries } from '../../daemon/asks.ts';
 import { WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
 import { DEFAULT_WARDEN_CONFIG } from '../../daemon/lib/protocol.ts';
-import { type AutoMoveMemory } from '../../daemon/lib/auto-move.ts';
+import type { AutoMoveMemory } from '../../daemon/lib/auto-move.ts';
 import { proposalOfKey, proposalKey, proposalWords, type MoveProposal } from '../../daemon/lib/move-proposal.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { credential, facts, runtime, tool } from '../support/pack.ts';

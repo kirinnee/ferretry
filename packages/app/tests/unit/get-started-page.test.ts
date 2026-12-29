@@ -413,7 +413,7 @@ describe('every emitted HTML page starts with the early-arrival script', () => {
         join(dir, 'x.html'),
         '<meta http-equiv="Content-Security-Policy" content="x"><script>shell()</script>',
       );
-      const own = `${headers.slice(0, headers.indexOf('# The \`fy-render\` sandbox shell'))}\n/x\n  ! Content-Security-Policy\n`;
+      const own = `${headers.slice(0, headers.indexOf('# The `fy-render` sandbox shell'))}\n/x\n  ! Content-Security-Policy\n`;
       const planted = join(dir, '_headers.txt');
       writeFileSync(planted, own);
       const plugin = getStartedPagePlugin({ version: release.version, publicDir: dir, headersPath: planted });

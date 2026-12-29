@@ -1,5 +1,5 @@
 /** Keep registry vocabulary and transaction types at this seam: the RG-0 rename changes only these imports. */
-import type { RegistryPartProvider as RegistryPartProvider } from '@ferretry/plugin-registry/contract';
+import type { RegistryPartProvider } from '@ferretry/plugin-registry/contract';
 import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import type { JsonValue } from '@ferretry/std';
 import { z } from 'zod';

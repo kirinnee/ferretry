@@ -7,7 +7,7 @@ import { expect, setDefaultTimeout, test } from 'bun:test';
 import {
   ADDRESS,
   COMPANIES,
-  computer,
+  type computer,
   endWorldsAfterEach,
   modelsOf,
   OTHER,

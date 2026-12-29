@@ -19,7 +19,7 @@ import { daemonRunPath, explicitHome } from '../../lib/home.ts';
 import type { Connection } from '../../lib/world.ts';
 import { SessionCredentialGateway } from '../agent-tools/session-credential-gateway.ts';
 import type { DaemonTransport } from '../../lib/client.ts';
-import { type Fetcher, type RestartWaiting } from './http-transport.ts';
+import type { Fetcher, RestartWaiting } from './http-transport.ts';
 import { readDaemonRunDocument, readHomePort } from './run-file.ts';
 import { sleepUnlessAborted } from './sleep.ts';
 

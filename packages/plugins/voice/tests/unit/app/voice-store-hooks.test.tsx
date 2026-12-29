@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { VoiceClientProvider } from '../../../app/shell-voice.ts';
 import {
   createVoiceStore,

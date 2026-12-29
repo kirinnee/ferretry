@@ -3,11 +3,11 @@
  * hook) and the Vault (an in-memory store, its masking and the handle the kernel opens). Fake values only.
  */
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
-import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import type { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { VaultPort, type SecretName } from '@ferretry/core-vault/contract';
-import { FakeRedaction, FakeVault, fakeChildEnvironmentValues } from '@ferretry/core-vault/contract/testing';
+import { FakeRedaction, type FakeVault, fakeChildEnvironmentValues } from '@ferretry/core-vault/contract/testing';
 import { ChildEnvironmentPort, RedactionPort } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 

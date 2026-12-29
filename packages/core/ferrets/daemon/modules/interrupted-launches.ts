@@ -1,7 +1,7 @@
 import type { Log } from '@ferretry/kernel/contract';
 import type { FerretId, FerretRecord } from '../../contract/index.ts';
 import type { SerialExecutor } from '../lib/ports.ts';
-import { type SessionId } from '../lib/session-id.ts';
+import type { SessionId } from '../lib/session-id.ts';
 import {
   INTERRUPTED_LAUNCH_REASON,
   type InterruptedLaunchOutcome,

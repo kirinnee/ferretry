@@ -4,7 +4,7 @@ import type { FerretId, FerretRecord } from '../../contract/index.ts';
 import type { DaemonStorage } from '../adapters/storage/session-storage.ts';
 import type { SerialExecutor } from '../lib/ports.ts';
 import { MOVE_INTENT_KEY, settleInterruptedMove } from '../lib/session/resume/unrevived-relaunch.ts';
-import { type SessionId } from '../lib/session-id.ts';
+import type { SessionId } from '../lib/session-id.ts';
 
 /** The journal event a ferret's history says its interrupted move was put right with. */
 const INTERRUPTED_MOVE_EVENT = 'session.move_reconciled';

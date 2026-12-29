@@ -18,7 +18,7 @@ import {
   RUNTIME_ITEMS,
   RUNTIMES_CONFIG,
 } from '../../contract/index.ts';
-import { type FleetDocumentWrite } from '../lib/provisioning.ts';
+import type { FleetDocumentWrite } from '../lib/provisioning.ts';
 import { ConfigWriteConflict, ConfigWriteInvalid, type RuntimeConfigWriter } from '../lib/service/ports.ts';
 
 interface OwnTarget {
