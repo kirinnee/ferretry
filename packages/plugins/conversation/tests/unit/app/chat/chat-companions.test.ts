@@ -91,6 +91,44 @@ test('only the machine’s own "no such ferret" says that there is none', async 
   }
 });
 
+test('a ferret that was deleted is said so once, as no failure, and nothing is asked again', async () => {
+  const errors: (string | null)[] = [];
+  let told = 0;
+  let reads = 0;
+  let beat = () => {};
+  let cleared = 0;
+  const control = startChatCompanions({
+    api: {
+      get: async () => {
+        reads += 1;
+        throw new DaemonCallError(410, 'ferret_purged', 'ferret f was deleted by retention');
+      },
+      sends: async () => [],
+    },
+    ferretId: 'f',
+    environment: {
+      visible: () => true,
+      setInterval: fn => {
+        beat = fn;
+        return 1;
+      },
+      clearInterval: () => (cleared += 1),
+      onVisibility: () => () => {},
+    },
+    onSession: () => {},
+    onDeleted: () => (told += 1),
+    onNoSuchFerret: () => {
+      throw new Error('it had one');
+    },
+    onError: error => errors.push(error),
+  });
+  await control.initial;
+  beat();
+  await control.refresh(true);
+  expect({ told, reads, cleared, errors }).toEqual({ told: 1, reads: 1, cleared: 1, errors: [null] });
+  control.stop();
+});
+
 /** A deterministic browser clock; each pulse waits for the same read a real wake-up starts. */
 const browser = () => {
   let at = 0,
