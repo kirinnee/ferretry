@@ -42,7 +42,7 @@ const LINE = 'I found the bug, it was a missing await, and I have fixed it.';
 /** `FY_REPLY_ENGINE=wasm` measures the fallback; anything else the native engine this machine can run (WebAssembly where none). */
 const NATIVE: NativeParts = {
   target: process.env.FY_REPLY_ENGINE === 'wasm' ? undefined : nativeTargetFor(process.platform, process.arch),
-  threads: () => replyNativeThreads(availableParallelism()),
+  threads: () => replyNativeThreads(availableParallelism(), process.arch),
   platform: `${process.platform}-${process.arch}`,
 };
 

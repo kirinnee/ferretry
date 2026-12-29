@@ -67,7 +67,7 @@ export async function startEngines(): Promise<Engines> {
   });
   const native: NativeParts = {
     target: process.env.FY_REPLY_ENGINE === 'wasm' ? undefined : nativeTargetFor(process.platform, process.arch),
-    threads: () => replyNativeThreads(availableParallelism()),
+    threads: () => replyNativeThreads(availableParallelism(), process.arch),
     platform: `${process.platform}-${process.arch}`,
   };
   const reply = new ReplyVoiceEngine({

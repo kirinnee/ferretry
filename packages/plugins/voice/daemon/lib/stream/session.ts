@@ -258,6 +258,7 @@ export class VoiceStream implements SocketHandler {
     const start = StreamStartSchema.safeParse(parsed);
     if (!start.success) throw new StreamProtocolError('the start record is not one the stream defines');
     this.start = start.data;
+    this.parts.onStart?.(start.data.purpose);
     this.speaker.begin(start.data);
     this.assembler = new UnitAssembler(uplinkUnitBytesOf(start.data.class));
     this.codec = this.parts.codecs.open(start.data.class);

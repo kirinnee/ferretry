@@ -20,6 +20,7 @@ export default {
     const host = built(f.late.host, 'voice host');
     const streamLog = kernel.log.child('stream');
     const registry = new StreamRegistry();
+    const stay = built(f.late.stay, 'stay rule');
     const send: VoiceStreamDeps['send'] = () => {
       const conversation = f.daemon.uses.conversation.current();
       return conversation === undefined ? undefined : conversationSend(conversation);
@@ -46,6 +47,7 @@ export default {
         engine: built(f.late.engine, 'speech engine'),
         reply: built(f.late.replyVoice, 'reply voice'),
         log,
+        stay,
       }),
       sockets: {
         'GET /v1/voice/stream': voiceStreamAccept({
@@ -78,6 +80,7 @@ export default {
           fleetUseGranted,
           audit: async draft => await gate.audit(draft),
           log,
+          stay,
         }),
       },
     };

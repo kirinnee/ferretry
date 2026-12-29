@@ -1,5 +1,5 @@
 import type { Clock } from '@ferretry/kernel/contract';
-import { minutes, seconds } from '@ferretry/std';
+import { type Duration, seconds } from '@ferretry/std';
 import {
   type VoiceEngineApi,
   VoiceEngineError,
@@ -48,12 +48,10 @@ import {
   type PinnedFile,
   SPEECH_SAMPLE_RATE,
 } from './protocol.ts';
+import { IDLE_UNLOAD } from './stay.ts';
 
 /** A time in seconds to the hundredth: a log line carries numbers a person can read. */
 const roundSeconds = (seconds: number): number => Math.round(seconds * 100) / 100;
-
-/** The models leave memory this long after the last use. */
-export const IDLE_UNLOAD = minutes(10);
 
 /** How long the native engine is given to let go of its models before its thread is ended regardless. */
 const RELEASE_WAIT = seconds(8);
@@ -62,6 +60,8 @@ export interface EngineParts {
   readonly http: HttpPort;
   readonly files: EnginePathsPort;
   readonly clock: Pick<Clock, 'after'>;
+  /** How long it stays in memory after a use, asked at each one (`stay.ts`). Absent: {@link IDLE_UNLOAD}. */
+  readonly idle?: () => Duration;
   /** What this machine is called, read at each use (the owner can rename it while the daemon runs). */
   readonly machine: () => string;
   /** Starts one speech thread: a worker thread for WebAssembly, a child process for the native engine (so its library cannot end the daemon). */
@@ -1315,9 +1315,14 @@ export class SpeechEngine implements VoiceEngineApi {
     }
   }
 
-  private touch(): void {
+  /** Nothing used it just now: it leaves after `after` from here (`stay.ts`). */
+  rest(after: Duration): void {
+    if (this.loadedAt !== undefined && this.loading === undefined) this.touch(after);
+  }
+
+  private touch(after: Duration = this.parts.idle?.() ?? IDLE_UNLOAD): void {
     this.cancelIdle?.();
-    this.cancelIdle = this.parts.clock.after(IDLE_UNLOAD, () => {
+    this.cancelIdle = this.parts.clock.after(after, () => {
       this.cancelIdle = undefined;
       this.parts.log.info('voice.engine.idle_unload');
       void this.unload('idle');

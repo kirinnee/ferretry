@@ -107,7 +107,9 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   their own: while a person spoke, hearing kept most of a 4-processor computer busy between its decodes. sherpa-onnx takes session settings only from a file it is
   named (`provider` = `cpu:<path>`), so the speech and the reply worker write `engine-settings` beside the library at every load
   (`daemon/worker/resting-threads.ts`: `session.intra_op.allow_spinning=0`, the same for `inter_op`) and name it; where it cannot be written the engine runs as it
-  comes, and it is never named without being there (sherpa-onnx ends the process over a settings file it cannot open). And hearing takes **half the processors on
+  comes, and it is never named without being there (sherpa-onnx ends the process over a settings file it cannot open). The same file gives memory back after each
+  decode (`EnableCpuMemArena=0`, measured on the same day through the library alone): hearing holds 0.81 instead of 1.06 GB on Intel and AMD, 0.9 instead of 1.24 GB on ARM, and the last
+  word is written 0.02 to 0.03 s later; the reply voice holds 0.52 instead of 0.70 GB between lines and needs 0.1 GB more at its peak. And hearing takes **half the processors on
   Intel and AMD** (`nativeThreads`: two of them are mostly one core), one fewer than all on ARM, four at most. Before (three threads that spin) and after,
   through the voice host on GitHub's 4-processor computers (`tests/realworld/threads-rest.realworld.test.ts`, medians of three to nine runs a chip); ten seconds of
   speech at the speed of speech, with the interim words every 1.2 s:
@@ -138,7 +140,9 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   their own `voice` capability — a read is `voice.use`, install and remove are a person's `voice.configure` — so
   narrowing `fleet` does not govern them.
 - **Memory.** The models load on the first call and the engine's worker ends **10 idle minutes** after the last one, which
-  returns its memory. There is **no free-memory check**: a load is not refused for a guess about `os.freemem()` (which ignored a cgroup
+  returns its memory. **After a call it is one minute** (`daemon/lib/engine/stay.ts`, one rule for hearing, the reply voice, the speaker lock and the stop words, which hold 1.5 to 2 GB
+  together): it begins when the LAST call on any device ends, a call opened inside it keeps all of them, a dictation keeps hearing, and what a call was still loading when
+  it ended leaves too. A call opened later loads again while it opens (about 1.3 s). There is **no free-memory check**: a load is not refused for a guess about `os.freemem()` (which ignored a cgroup
   `MemoryMax` anyway). The host is the limit: if loading runs the machine out of memory, the system ends the HOST before a ferret and before the daemon
   ([Who is ended first](../ferret-limits.md#who-is-ended-first); the daemon's unit says `OOMPolicy=continue`, else systemd would stop the daemon with it), the
   engines say so in a sentence, and the next use starts a new host. The daemon holds **no model**: a WebAssembly load tells the worker each file's path and pin, and
