@@ -113,6 +113,8 @@ describe('the cards of an item', () => {
       }).cards.map(each => each.label);
     expect(labels(['You wanted', 'Context'])).toEqual(['Background', 'Context']);
     expect(labels(['About', 'You wanted', 'Risk'])).toEqual(['Context', 'Background', 'Risk']);
+    // Three that all want one name: none stands twice.
+    expect(labels(['Context', 'About', 'You wanted'])).toEqual(['Context', 'Background', 'More background']);
   });
 });
 

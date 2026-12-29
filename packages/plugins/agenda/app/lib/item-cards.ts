@@ -85,9 +85,10 @@ export function itemTop({
   const renamed = words.overview.filter(
     ({ label }) => /^about$/iu.test(label) || (notWanted && label === 'You wanted'),
   );
-  const free = !words.overview.some(({ label }) => label.toLowerCase() === CONTEXT_CARD.toLowerCase());
+  const taken = new Set(words.overview.map(({ label }) => label.toLowerCase()));
+  const free = [CONTEXT_CARD, 'Background', 'More background'].filter(name => !taken.has(name.toLowerCase()));
   const named = words.overview.map(card =>
-    renamed.includes(card) ? { ...card, label: free && card === renamed[0] ? CONTEXT_CARD : 'Background' } : card,
+    renamed.includes(card) ? { ...card, label: free[renamed.indexOf(card)] ?? card.label } : card,
   );
   // "My idea" always stands: nothing else says that nobody asked for it.
   const always = (card: OverviewLine): boolean => card.label === 'My idea' || card.more !== undefined;
