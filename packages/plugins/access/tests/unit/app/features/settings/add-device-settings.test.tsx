@@ -1358,6 +1358,10 @@ describe('where a refusal stands on the Add a device card', () => {
   });
 });
 
+/** What a person reads inside one node: its text, the pieces of it joined. */
+const textIn = (node: ReactTestInstance | undefined): string =>
+  node === undefined ? '' : node.children.map(child => (typeof child === 'string' ? child : textIn(child))).join('');
+
 describe('AddDeviceSurface, opened for a ferret’s ask', () => {
   const ASK = { id: 'ask1', name: 'anna’s phone', askedRights: 'full' } as const;
   const OTHER = { id: 'ask2', name: 'the old tablet', askedRights: 'limited' } as const;
@@ -1383,8 +1387,8 @@ describe('AddDeviceSurface, opened for a ferret’s ask', () => {
     should(formRadio(surface, 'limited').props.checked).equal(true);
     should(formRadio(surface, 'full').props.checked).equal(false);
     const note = marked(surface, 'data-pair-ask-note')[0];
-    should(JSON.stringify(note?.children)).containEql('anna’s phone');
-    should(JSON.stringify(note?.children)).containEql('asked for full rights');
+    should(textIn(note)).containEql('anna’s phone');
+    should(textIn(note)).containEql('asked for full rights');
     should(marked(surface, 'data-pair-code')).be.empty();
     should(marked(surface, 'data-pair-url')).be.empty();
   });
@@ -1396,7 +1400,7 @@ describe('AddDeviceSurface, opened for a ferret’s ask', () => {
     await runAsync(async () => marked(surface, 'data-pair-revoke-code')[0]?.props.onClick());
     await runAsync(async () => marked(surface, 'data-pair-revoke-code-confirm')[0]?.props.onClick());
     // Made, ended: the screen stands there again, says the ask is answered, and the next code is the person's own.
-    should(JSON.stringify(marked(surface, 'data-pair-ask-note')[0]?.children)).containEql('That ask is answered');
+    should(textIn(marked(surface, 'data-pair-ask-note')[0])).containEql('That ask is answered');
     await runAsync(async () => marked(surface, 'data-pair-mint')[0]?.props.onClick());
     should(mintBodies).eql(['{"form":"phone","grants":"limited","ask":"ask1"}', '{"form":"phone","grants":"limited"}']);
   });
