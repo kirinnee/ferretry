@@ -101,6 +101,18 @@ describe('the cards of an item', () => {
     const read = round({ premise: 'He may open the shed.', whereWeAre: 'It is shut.' });
     expect(top(read).cards.map(each => each.label)).toEqual(['Context', 'Where we are']);
     expect(top(read, { boxed: true }).cards.map(each => each.label)).toEqual(['Where we are']);
+    // A part of the program writes the same words for both: they stand in the box alone.
+    const same = round({ premise: 'He may open the shed.', whereWeAre: 'He may open the shed.' });
+    expect(top(same, { boxed: true }).cards).toEqual([]);
+  });
+
+  test('one name stands once: beside a Context of the ferret’s own, "About" and "You wanted" are the Background', () => {
+    const labels = (names: readonly string[]) =>
+      top(round({ whereWeAre: 'x' }, { overview: names.map(name => card(name, `${name} is said.`)) }), {
+        notWanted: true,
+      }).cards.map(each => each.label);
+    expect(labels(['You wanted', 'Context'])).toEqual(['Background', 'Context']);
+    expect(labels(['About', 'You wanted', 'Risk'])).toEqual(['Context', 'Background', 'Risk']);
   });
 });
 

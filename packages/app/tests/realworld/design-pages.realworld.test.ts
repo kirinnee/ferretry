@@ -435,8 +435,15 @@ test('in its item the answers stay in sight while the pages are read', async () 
       await free(`the X, line ${line}`, page.locator('[data-ask-close]'));
       const head = await page.locator('.fy-ask-head').boundingBox();
       const stuck = page.locator(width > 1000 ? '.fy-work-doc__pages' : '.fy-work-doc__bar');
-      const gap = ((await stuck.boundingBox())?.y ?? -99) - ((head?.y ?? 0) + (head?.height ?? 0));
-      expect(gap, `under the head at ${width}, line ${line}`).toBeGreaterThanOrEqual(-1);
+      const held = await stuck.boundingBox();
+      const gap = (held?.y ?? -99) - ((head?.y ?? 0) + (head?.height ?? 0));
+      const seen = await page.locator('.fy-ask-sheet').evaluate(sheet => sheet.clientHeight);
+      expect(held?.height ?? 9_999, `never taller than what is seen of the item at ${width}`).toBeLessThanOrEqual(seen);
+      // Where the text ends the list ends with it.
+      const text = await page.locator('.fy-work-doc__main').boundingBox();
+      const ended = (held?.y ?? 0) + (held?.height ?? 0) - ((text?.y ?? 9_999) + (text?.height ?? 0));
+      if (!(width > 1000 && Math.abs(ended) <= 1))
+        expect(gap, `under the head at ${width}, line ${line}`).toBeGreaterThanOrEqual(-1);
       expect(gap, `right under the head at ${width}, line ${line}`).toBeLessThan(24);
       await free(`its first button, line ${line}`, stuck.locator('button, input').first());
       if (line === 18) await shot(page, `item-${width}`);
@@ -623,7 +630,7 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     urgency: 1,
   })) as { id: string };
   // What was found and designed in the Discovery stands in the items of the task that came from it.
-  const all = ['Overview', 'From discovery', 'Design', 'Spec', 'Plans'];
+  const all = ['Now', 'From discovery', 'Design', 'Spec', 'Plans'];
   for (const { page } of windows) {
     const width = page.viewportSize()?.width ?? 0;
     const tabs = page.locator('[data-item-tab]');

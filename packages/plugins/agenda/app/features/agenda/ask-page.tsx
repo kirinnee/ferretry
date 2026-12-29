@@ -1620,6 +1620,7 @@ export function AskPage({
         below={questionsBelow > 0 ? `${questionsBelow} question${questionsBelow === 1 ? '' : 's'} below` : undefined}
         after={itemAnswers ? undefined : after}
         heavy={heavy}
+        allows={allows}
         // A notice and a Got it ask nothing: no card, one small line "For you to know" over the button.
         asksNothing={asksNothingNow}
         // A Got it's own words (the need that says more than the title) stand once, over its button.
@@ -1947,7 +1948,7 @@ export function AskPage({
           <MergeCardsHere when={ferretsOwn}>
             <AddressesStay when={shown !== undefined && !ferretsOwn}>
               <div className="fy-ask-parts" inert={still}>
-                <ItemOverview cards={cards} id={id} />
+                <ItemOverview allows={allows} cards={cards} id={id} />
                 {readyRound !== undefined && factsInside ? needCards : null}
                 {planOn?.newer === undefined ? null : (
                   <PlanNewer newer={planOn.newer} onOpen={deck === undefined ? onItem : undefined} plan={planOn.plan} />
