@@ -31,6 +31,7 @@ export const FerretTagsFile = defineState({
   store: 'json',
   format: 1,
   schema: FerretTagsDocumentSchema,
+  onDamaged: { narrower: 'a damaged tags.json reads as no tags, and no tag is set or taken until it is mended' },
   maxBytes: 4 * 1024 * 1024, // some 5,000 ferrets with every tag full; a tag past it is refused, and what stands stays
   mode: 0o600,
 });
