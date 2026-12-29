@@ -681,6 +681,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The first tag gives no room to the second: while the list is held to a tag, the first one is that tag. */
+.fy-sbar__tag:first-child {
+  flex-shrink: 0;
+}
 /* The browser-page mark is a dot in a row (its words are its accessible name and its tooltip): the compact mark fits where "Browser page" would not. */
 .fy-sbar__marks .fy-browser-opened-mark {
   font-size: 0;

@@ -36,8 +36,9 @@ export class StateFerretTagRepository implements FerretTagRepository {
 
   private async read(): Promise<FerretTagsDocument> {
     const read = await this.state.read(this.file);
-    if (!read.ok) throw new Error('the tags file cannot be read');
-    return read.value ?? EMPTY;
+    // Its version was seen just before: a file that is there and gives nothing is a damaged one (`onDamaged` narrows it to nothing).
+    if (!read.ok || read.value === undefined) throw new Error('the tags file cannot be read');
+    return read.value;
   }
 
   async save(document: FerretTagsDocument): Promise<void> {
