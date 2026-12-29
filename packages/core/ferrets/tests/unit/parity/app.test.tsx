@@ -221,6 +221,7 @@ describe('the Actions panel in the ferret menu', () => {
     expect(rows).toEqual([
       { id: 'pin', label: 'Pin to top' },
       { id: 'rename', label: 'Rename…' },
+      { id: 'tags', label: 'Tags…' },
       { id: 'copy-id', label: 'Copy ferret id' },
       { id: 'move-login', label: 'Move to another login…' },
       { id: 'restart', label: 'Restart CLI' },

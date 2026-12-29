@@ -234,6 +234,32 @@
   border-radius: var(--radius-control);
   background: var(--err-bg);
 }
+/* One tag in the form: the word in its own letters (a badge would shout it), in the box the list draws it in. */
+.fy-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  padding-inline-start: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+/* Takes one tag away: a small cross in the tag's own box, a finger's height on a phone. */
+.fy-tag-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: max(24px, var(--target-min));
+  min-height: max(24px, var(--target-min));
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
 .fy-action-form__ok {
   display: flex;
   align-items: flex-start;
