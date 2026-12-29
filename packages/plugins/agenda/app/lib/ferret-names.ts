@@ -110,8 +110,11 @@ export const ferretLabel = (names: ReadonlyMap<string, FerretName>, id: string |
   id === undefined ? undefined : (names.get(id)?.callsign ?? displayCallsign(id));
 
 /** The callsign the list gave a ferret, as a card says it ("Khyree"), or `undefined` while the list has not named it: never the task's title, never the id. */
-export const calledBy = (names: ReadonlyMap<string, FerretName>, id: string): string | undefined =>
-  names.get(id)?.callsign;
+export const calledBy = (names: ReadonlyMap<string, FerretName>, id: string): string | undefined => {
+  const known = names.get(id);
+  // A ferret the page only learned of (a title handed over, a row with no name) spells its id as a callsign: that is no name.
+  return known?.handle === undefined ? undefined : known.callsign;
+};
 
 /** The name the list gave a ferret (the title it draws), or `undefined` while it has not said: never the raw id. */
 export const knownFerretName = (names: ReadonlyMap<string, FerretName>, id: string): string | undefined => {

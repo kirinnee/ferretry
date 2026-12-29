@@ -32,6 +32,11 @@ describe('what the list says of a ferret', () => {
     expect(calledBy(names, 'f1')).toBe('Ms-98');
     expect(calledBy(names, 'nobody')).toBeUndefined();
     expect(calledBy(new Map(), 'f1')).toBeUndefined();
+    // Learned of by a title only, or listed with no name: the id spelled as a callsign is not a name.
+    expect(calledBy(names, 'f2')).toBeUndefined();
+    const learned = new FerretNames();
+    learned.learn(new Map([['f1', 'Fix the build']]));
+    expect(calledBy(learned.getSnapshot(), 'f1')).toBeUndefined();
   });
 
   it('names an unlisted ferret by the callsign its id spells, and none by nothing', () => {
