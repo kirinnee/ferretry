@@ -41,6 +41,7 @@ while :; do
   # The chord leaves the cursor on its line; Enter has moved it already.
   case "${typed}" in *"$(printf '\023')".) printf '\n' ;; esac
   line="$(printf '%s' "${typed%.}" | tr -d '\n\023\030')"
+  [ "${line}" != "/exit" ] || exit 0
   n=$((n + 1))
   at="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
   esc="$(printf '%s' "${line}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
