@@ -289,7 +289,7 @@ describe('the reply voice, native first', () => {
     // The library comes first and is tried before the 326 MB model is downloaded.
     expect(requested.slice(0, 3)).toEqual(TARGET.files.map(file => file.url));
     // The proof is not a use: the voice is unloaded at once, and a native one is asked to free its models before its thread ends.
-    expect(requests.map(r => r.kind)).toEqual(['probe', 'load', 'speak', 'release']);
+    expect(requests.map(r => r.kind)).toEqual(['probe', 'load', 'speak', 'speak', 'release']);
     expect(requested).not.toContain(REPLY_CATALOG.find(f => f.role === 'model')?.url);
     expect(requested).not.toContain(REPLY_CATALOG.find(f => f.role === 'runtime')?.url);
     expect(files.has('model')).toBe(false);
@@ -370,6 +370,7 @@ describe('the reply voice, native first', () => {
       'probe',
       'load:native',
       'load:wasm',
+      'speak',
       'speak',
     ]);
   });
