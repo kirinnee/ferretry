@@ -35,9 +35,9 @@ function Row({ words, act, more, isOpen, onOpen }: RowProps) {
   const id = useId();
   return (
     <>
-      <div className="fy-behind__row">
+      <div className="fy-behind__row" role="status">
         <button aria-controls={id} aria-expanded={isOpen} className="fy-behind__words" onClick={onOpen} type="button">
-          <span role="status">{words}</span>
+          <span>{words}</span>
           <ChevronDown aria-hidden="true" className="fy-behind__more-sign" size={16} />
         </button>
         {act}
@@ -99,9 +99,7 @@ function ComputerBehind({ calls, why }: { readonly calls: UpdateDoorCalls; reado
         </>
       }
       onOpen={open}
-      words={
-        press ? 'Some parts are closed. An update takes about a minute.' : 'Some parts are closed until an update.'
-      }
+      words={press ? 'Some parts are closed. Updating takes a minute.' : 'Some parts are closed until an update.'}
     />
   );
 }

@@ -102,7 +102,7 @@ const saidByKinds = async (): Promise<string | undefined> => {
 describe('one part of a computer is closed', () => {
   test('the computer is older: every page says so at the top, and one press there updates it', async () => {
     const transport = await open({ accounts: { contract: 'older' } });
-    expect(bar()?.textContent).toContain('Some parts are closed. An update takes about a minute.');
+    expect(bar()?.textContent).toContain('Some parts are closed. Updating takes a minute.');
     // Which parts, and why, is behind the words: the line stands on every page and stays one row.
     const words = must(bar()?.querySelector<HTMLElement>('[aria-expanded]'), 'the words');
     const more = must(document.getElementById(words.getAttribute('aria-controls') ?? ''), 'the rest');
