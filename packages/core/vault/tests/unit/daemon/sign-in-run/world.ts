@@ -80,6 +80,10 @@ export function build(
     listingFailsFrom?: number;
     /** From this call of `listing` on these accounts and sign-ins are there (one came in between). */
     accountsFrom?: { call: number; accounts: unknown[]; signIns: unknown[] };
+    /** What the saved account types, by role (the made-up values of the rows). */
+    fills?: Partial<Record<'username' | 'password' | 'totp', string>>;
+    /** The saved account's `fill` throws from this call on (the first call is 1). */
+    fillThrowsFrom?: number;
     /** The first `save` of one Save answer throws (the store is not there). */
     failFirstSave?: boolean;
     /** The second `save` of one Save answer throws (the username's own address cannot be added). */
@@ -120,6 +124,8 @@ export function build(
   let card = 1;
   let id = 1;
   let listingCalls = 0;
+  /** The roles the saved account was asked for, in order (never the values). */
+  const fillLog: string[] = [];
   const deps: InputRequestServiceDependencies = {
     target: {
       observe: async (_session, target) =>
@@ -218,6 +224,14 @@ export function build(
               };
             },
             ...(options.way === undefined ? {} : { way: async () => options.way }),
+            fill: async (_id: string, role: 'username' | 'password' | 'totp') => {
+              fillLog.push(role);
+              if (options.fillThrowsFrom !== undefined && fillLog.length >= options.fillThrowsFrom)
+                throw new Error('the account could not be read');
+              const text = options.fills?.[role];
+              if (text === undefined) throw new Error('no such value');
+              return text;
+            },
             ...(options.noSignedIn === true
               ? {}
               : {
@@ -240,7 +254,23 @@ export function build(
   };
   const service = new InputRequestService(deps);
   const holds = new InputHoldsOverService(service);
-  return { service, holds, world, typed, tells, events, audits, closed, clock, values, saves, signed, keptWays, cards };
+  return {
+    service,
+    holds,
+    world,
+    typed,
+    tells,
+    events,
+    audits,
+    closed,
+    clock,
+    values,
+    saves,
+    signed,
+    keptWays,
+    cards,
+    fillLog,
+  };
 }
 
 export type Built = ReturnType<typeof build>;
