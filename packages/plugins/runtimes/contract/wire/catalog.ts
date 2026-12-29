@@ -611,7 +611,12 @@ export const RuntimeViewSchema = z.strictObject({
   /** What the runtime offers from its login's model catalog, when the login reads one. Wins over `modelSet`. */
   models: RuntimeModelsSchema.optional(),
   discovery: z
-    .strictObject({ choices: z.array(RuntimeModelChoiceSchema).readonly(), default: NonEmptyStringSchema.optional() })
+    .strictObject({
+      choices: z.array(RuntimeModelChoiceSchema).readonly(),
+      default: NonEmptyStringSchema.optional(),
+      /** No default is pinned and none is needed: a blank model starts on the tool's own default. */
+      ownDefault: z.literal(true).optional(),
+    })
     .optional(),
   /** Agent runtimes only. */
   fixedLayer: FixedLayerViewSchema.optional(),

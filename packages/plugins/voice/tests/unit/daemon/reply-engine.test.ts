@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { REPLY_SPEAKER_ID, ReplyVoiceViewSchema, VoiceEngineError } from '../../../contract/index.ts';
 import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 import { REPLY_FILES, REPLY_ROLES, type ReplyFile } from '../../../daemon/lib/reply/catalog.ts';
-import { REPLY_IDLE_UNLOAD, ReplyVoiceEngine } from '../../../daemon/lib/reply/engine.ts';
+import { AFTER_CALL_UNLOAD, IDLE_UNLOAD } from '../../../daemon/lib/engine/stay.ts';
+import { ReplyVoiceEngine } from '../../../daemon/lib/reply/engine.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import type { EnginePathsPort, ReplyThread } from '../../../daemon/lib/engine/ports.ts';
 import type { ReplyCall } from '../../../daemon/lib/reply/protocol.ts';
@@ -351,11 +352,11 @@ describe('the reply voice: use', () => {
     const { engine, timers, threads } = await ready();
     await engine.speak('One.');
     const last = timers.filter(timer => !timer.cancelled).at(-1);
-    expect(last?.delay).toBe(REPLY_IDLE_UNLOAD);
+    expect(last?.delay).toBe(IDLE_UNLOAD);
     last?.fn();
     await Promise.resolve();
     expect(threads[1]?.terminated).toBe(true);
-    expect([threads[0]?.why, threads[1]?.why]).toEqual(['install', 'idle']);
+    expect([threads[0]?.why, threads[1]?.why]).toEqual(['tested', 'idle']);
     expect((await engine.view()).loaded).toBe(false);
     await engine.speak('Two.');
     expect(threads).toHaveLength(3);
@@ -376,7 +377,7 @@ describe('the reply voice: use', () => {
     expect(threads).toHaveLength(loadsBefore + 1);
     expect((await engine.view()).loaded).toBe(true);
     const armed = timers.filter(timer => !timer.cancelled);
-    expect(armed.map(timer => timer.delay)).toEqual([REPLY_IDLE_UNLOAD]);
+    expect(armed.map(timer => timer.delay)).toEqual([IDLE_UNLOAD]);
     armed[0]?.fn();
     await Promise.resolve();
     expect(threads.at(-1)?.terminated).toBe(true);
@@ -442,6 +443,23 @@ describe('the reply voice: use', () => {
     expect((await engine.view()).loaded).toBe(true);
   });
 
+  test('told that the last call has ended, it leaves in one minute; one that is held, or not loaded, starts no timer', async () => {
+    const { engine, timers, threads } = await ready();
+    const armed = () => timers.filter(timer => !timer.cancelled).map(timer => timer.delay);
+    engine.rest(AFTER_CALL_UNLOAD);
+    const release = engine.hold();
+    await engine.warm();
+    engine.rest(AFTER_CALL_UNLOAD);
+    expect(armed()).toEqual([]);
+    release();
+    engine.rest(AFTER_CALL_UNLOAD);
+    expect(armed()).toEqual([AFTER_CALL_UNLOAD]);
+    timers.at(-1)?.fn();
+    await Promise.resolve();
+    expect(threads.at(-1)).toMatchObject({ terminated: true, why: 'idle' });
+    expect((await engine.speak('Yes.')).samples.length).toBeGreaterThan(0);
+  });
+
   test('an open voice stream keeps the voice loaded: no idle timer runs while it holds, and the ten minutes start when it lets go', async () => {
     const { engine, timers, threads } = await ready();
     const release = engine.hold();
@@ -456,7 +474,7 @@ describe('the reply voice: use', () => {
     release();
     const armed = timers.filter(timer => !timer.cancelled);
     expect(armed).toHaveLength(1);
-    expect(armed[0]?.delay).toBe(REPLY_IDLE_UNLOAD);
+    expect(armed[0]?.delay).toBe(IDLE_UNLOAD);
     armed[0]?.fn();
     await Promise.resolve();
     expect(threads[1]?.terminated).toBe(true);
@@ -740,7 +758,7 @@ describe('the reply voice: a load that is overtaken', () => {
     await flush();
     await engine.unload();
     const limit = timers.filter(timer => !timer.cancelled).at(-1);
-    expect(limit?.delay).toBeLessThan(REPLY_IDLE_UNLOAD);
+    expect(limit?.delay).toBeLessThan(IDLE_UNLOAD);
     delete hold.gate;
     const second = engine.speak('Two.');
     await flush();

@@ -18,6 +18,8 @@ export interface ChosenFerretAccount {
   readonly defaultModel: string | null;
   /** Discovery supplied no exact default, so a new start needs the person's explicit model choice. */
   readonly requiresModel?: true;
+  /** The tool names no default we may rely on: a blank model starts on the tool's own default, and the page says so. */
+  readonly ownDefault?: true;
   readonly models: readonly {
     readonly id: string;
     readonly label?: string;

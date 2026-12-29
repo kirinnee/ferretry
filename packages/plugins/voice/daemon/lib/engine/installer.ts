@@ -72,22 +72,37 @@ async function orCancelled<T>(work: Promise<T>, signal: AbortSignal | undefined)
   return await Promise.race([work, aborted]);
 }
 
-/** GET `url`, following redirects by hand (the port never follows one), each hop through the same declared-hosts guard. */
-async function get(http: HttpPort, url: string, signal?: AbortSignal): Promise<Response> {
-  let target = url;
+/**
+ * GET a file, following redirects by hand (the port never follows one), each hop through the same declared-hosts guard. That guard knows the
+ * host and lets plain http through, so a step that is not https is refused here, before anything is asked of it.
+ */
+async function get(http: HttpPort, file: EngineFile, signal?: AbortSignal): Promise<Response> {
+  let target = file.url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     throwIfCancelled(signal);
     const response = await orCancelled(http.request(target, signal === undefined ? undefined : { signal }), signal);
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location');
       if (location === null) break;
-      target = new URL(location, target).href;
+      const next = new URL(location, target);
+      if (next.protocol !== 'https:') throw new SourceMovedError(file);
+      target = next.href;
       continue;
     }
     return response;
   }
   throw new VoiceEngineError('download_failed', 'A speech file kept redirecting; the download was stopped.');
 }
+
+/** A pinned file is not where this build looks for it: asking again never helps, an update does. */
+export class SourceMovedError extends VoiceEngineError {
+  constructor(file: EngineFile, options?: ErrorOptions) {
+    super('download_failed', `${file.label} could not be downloaded: the place it comes from has moved.`, options);
+  }
+}
+
+/** The guard's refusal of a step to a host the manifest does not name (the host's own class, known here by its name). */
+const refusedByGuard = (error: unknown): boolean => error instanceof Error && error.name === 'PermissionError';
 
 /** The response for one pinned file, or the sentence that says why there is none. */
 async function open(
@@ -97,12 +112,14 @@ async function open(
 ): Promise<Response & { readonly body: ReadableStream }> {
   let response: Response;
   try {
-    response = await get(http, file.url, signal);
+    response = await get(http, file, signal);
   } catch (error) {
     if (error instanceof VoiceEngineError) throw error;
     throwIfCancelled(signal);
+    if (refusedByGuard(error)) throw new SourceMovedError(file, { cause: error });
     throw new VoiceEngineError('download_failed', `${file.label} could not be downloaded.`, { cause: error });
   }
+  if (response.status === 404 || response.status === 410) throw new SourceMovedError(file);
   if (!response.ok || response.body === null)
     throw new VoiceEngineError(
       'download_failed',

@@ -156,10 +156,46 @@ export function encodeDropFrame(id: number): string {
   return json + ' '.repeat(SPEAK_FRAME_BYTES - byteLength(json));
 }
 
-const LineFrameSchema = z.discriminatedUnion('t', [SpeakFrameSchema, HushFrameSchema, DropFrameSchema]);
+/**
+ * WHAT THE PERSON HEARD, IN NUMBERS (the line of counts at the end of a call, `daemon/lib/stream/call-counts.ts`): the page counts the
+ * holes in the reply as IT plays it, by the time of playing on its own audio clock, because the machine sends sound up to two seconds
+ * ahead and so can only see when a unit left, never when the person heard a hole. Every figure is a total since the stream opened, so a
+ * later frame replaces an earlier one and a lost one costs nothing. Counts and milliseconds only: no line, no word, no id of a line.
+ *
+ * `gaps` are holes INSIDE a line (the voice was late between two of its pieces), `pauses` the holes BETWEEN two lines (the next line
+ * was not ready), each with the sum in ms; `longestGapMs` is the longest hole inside a line. `unseen` is how many pieces of sound were
+ * scheduled while the page's output was not running (a phone that sleeps): with any, the page did not hear the call whole, so the
+ * machine says "not known" and never 0.
+ */
+export const PlayedFrameSchema = z.strictObject({
+  t: z.literal('played'),
+  gaps: z.number().int().nonnegative().max(1_000_000),
+  longestGapMs: z.number().int().nonnegative().max(86_400_000),
+  gapMs: z.number().int().nonnegative().max(86_400_000),
+  pauses: z.number().int().nonnegative().max(1_000_000),
+  pauseMs: z.number().int().nonnegative().max(86_400_000),
+  unseen: z.number().int().nonnegative().max(1_000_000),
+});
+export type PlayedFrame = z.infer<typeof PlayedFrameSchema>;
 
-/** What a text frame after the start record can be: a line to speak, "stop speaking", or "do not speak that line". */
-export function decodeLineFrame(text: string): SpeakFrame | HushFrame | DropFrame {
+/** The numbers a `played` frame carries, without its tag. */
+export type PlayedCounts = Omit<PlayedFrame, 't'>;
+
+/** One `played` text frame, the same fixed size as every other. */
+export function encodePlayedFrame(counts: PlayedCounts): string {
+  const json = JSON.stringify(PlayedFrameSchema.parse({ t: 'played', ...counts }));
+  return json + ' '.repeat(SPEAK_FRAME_BYTES - byteLength(json));
+}
+
+const LineFrameSchema = z.discriminatedUnion('t', [
+  SpeakFrameSchema,
+  HushFrameSchema,
+  DropFrameSchema,
+  PlayedFrameSchema,
+]);
+
+/** What a text frame after the start record can be: a line to speak, "stop speaking", "do not speak that line", or what was heard. */
+export function decodeLineFrame(text: string): SpeakFrame | HushFrame | DropFrame | PlayedFrame {
   if (byteLength(text) !== SPEAK_FRAME_BYTES) throw new StreamProtocolError('a speak frame is the wrong size');
   let parsed: unknown;
   try {

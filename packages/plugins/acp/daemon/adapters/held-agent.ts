@@ -336,6 +336,9 @@ export class HeldAgentChild implements AgentPeer {
     if (this.#stopped) return;
     // Everything the agent wrote has been read: only now is its end said, so what it said last is never lost behind it.
     const end = await this.pipe.ended.catch(() => ({ status: null }) as { status: number | null; reason?: undefined });
+    // The end waits at the door as a line does: said in the middle of a join, the prompt that was open would get no end of its own.
+    await this.#gate;
+    if (this.#stopped) return;
     this.#end(end.status ?? undefined, end.reason);
   }
 

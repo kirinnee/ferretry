@@ -52,6 +52,8 @@ export interface PickerAccount {
   readonly kind: HarnessKey;
   readonly harnessDisplayName?: string;
   readonly requiresModel?: true;
+  /** The tool names no default we may rely on: a blank model starts on the tool's own. */
+  readonly ownDefault?: true;
   /** The login it uses, which is what its health is read from. */
   readonly credentialId: string;
   /** Where the login's sign-in lives; a terminal (`host`) one Ferretry cannot see is never called "ready". */
@@ -126,7 +128,10 @@ export const pickerAccount = (
   ...(runtime.discovery !== undefined
     ? {
         defaultModel: runtime.discovery.default ?? null,
-        ...(runtime.discovery.default === undefined ? { requiresModel: true as const } : {}),
+        ...(runtime.discovery.default === undefined && runtime.discovery.ownDefault !== true
+          ? { requiresModel: true as const }
+          : {}),
+        ...(runtime.discovery.ownDefault === true ? { ownDefault: true as const } : {}),
         models: runtime.discovery.choices.map(({ local, ...choice }) => ({
           ...choice,
           ...(local === true ? { local: true as const } : {}),

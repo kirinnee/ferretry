@@ -20,10 +20,13 @@ export default {
     const engineLog = kernel.log.child('engine');
     const http = { request: async (url: string, init?: RequestInit) => await kernel.fetch.request(url, init) };
     const proofs = built(f.late.proofs, 'file proofs');
+    const stay = built(f.late.stay, 'stay rule');
+    const idle = () => stay.idle();
     const files = new StateEngineFiles(kernel.state, kernel.hostFacts, host.bulk, proofs);
     // The keyword spotter of a playing reply: a speech thread of its own in the voice host, its model in a folder of its own.
     const keywords = new KeywordEngine({
       http,
+      idle,
       clock: kernel.clock,
       engineFiles: files,
       files: new StateEngineFiles(kernel.state, kernel.hostFacts, host.bulk, proofs, KWS_DIR),
@@ -47,6 +50,7 @@ export default {
     });
     const engine = new SpeechEngine({
       http,
+      idle,
       files,
       keywords,
       detector,
@@ -77,7 +81,10 @@ export default {
         warn: (message, fields) => engineLog.warn(message, fields),
       },
     });
+    void keywords.report();
     kernel.lifecycle.onStop(() => void Promise.all([engine.unload('stopping'), keywords.unload('stopping')]));
+    stay.add(engine, { hears: true });
+    stay.add(keywords);
     f.late.engine = engine;
     return { routes: engineRoutes(engine), port: { engine } };
   },

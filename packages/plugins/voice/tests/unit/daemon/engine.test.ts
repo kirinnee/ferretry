@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { VoiceEngineError } from '../../../contract/index.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
-import { IDLE_UNLOAD, SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
+import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
+import { AFTER_CALL_UNLOAD, IDLE_UNLOAD, Stay } from '../../../daemon/lib/engine/stay.ts';
 import type { EnginePathsPort, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
 import { LOAD_ROLES, type SpeechCall } from '../../../daemon/lib/engine/protocol.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
@@ -97,6 +98,7 @@ class FakeThread implements SpeechThread {
 
 function build(
   options: { fetchStatus?: number; tamper?: boolean; freeDisk?: number; failDecode?: boolean; failLoad?: boolean } = {},
+  stay = new Stay(),
 ) {
   const files = new Files();
   files.free = options.freeDisk;
@@ -130,8 +132,10 @@ function build(
     },
     log: { info: message => void logged.push(message), warn: message => void logged.push(message) },
     catalog: CATALOG,
+    idle: () => stay.idle(),
   });
-  return { engine, files, threads, timers, logged, hold };
+  stay.add(engine, { hears: true });
+  return { engine, files, threads, timers, logged, hold, stay };
 }
 
 describe('the speech engine: install', () => {
@@ -163,6 +167,21 @@ describe('the speech engine: install', () => {
     expect(threads).toHaveLength(1);
     expect(threads[0]?.terminated).toBe(true);
     expect((await engine.view()).loaded).toBe(false);
+  });
+
+  test('what is asked while the self-test still runs is answered, and does not fail with its end', async () => {
+    const { engine, threads, hold } = build();
+    hold.gate = new Promise<void>(resolve => {
+      hold.release = resolve;
+    });
+    await engine.install();
+    for (let turns = 0; turns < 200 && threads.length === 0; turns += 1) await Bun.sleep(1);
+    expect(threads).toHaveLength(1);
+    const asked = engine.transcribe(new Float32Array(16_000));
+    hold.release?.();
+    expect((await asked).text).toBe('hello there');
+    await engine.settled();
+    expect((await engine.view()).state).toBe('ready');
   });
 
   test('too little free disk fails with no_disk and the installer’s own sentence; nothing is downloaded', async () => {
@@ -250,11 +269,68 @@ describe('the speech engine: use', () => {
     last?.fn();
     await Promise.resolve();
     expect(threads[1]?.terminated).toBe(true);
-    expect([threads[0]?.why, threads[1]?.why]).toEqual(['install', 'idle']);
+    expect([threads[0]?.why, threads[1]?.why]).toEqual(['tested', 'idle']);
     expect((await engine.view()).loaded).toBe(false);
     await engine.transcribe(new Float32Array(16_000));
     expect(threads).toHaveLength(3);
     expect((await engine.view()).loaded).toBe(true);
+  });
+
+  /** The one timer that would end the engine now. */
+  const armedOf = ({ timers }: Pick<Awaited<ReturnType<typeof ready>>, 'timers'>) => {
+    const armed = timers.filter(timer => !timer.cancelled);
+    expect(armed).toHaveLength(1);
+    return armed[0] as (typeof armed)[number];
+  };
+
+  test('after a call it leaves in one minute; a second call or a dictation inside that minute keeps it', async () => {
+    for (const purpose of ['chat', 'dictate'] as const) {
+      const r = await ready();
+      const left = r.stay.open('chat');
+      await r.engine.transcribe(new Float32Array(16_000));
+      left();
+      expect(armedOf(r).delay).toBe(AFTER_CALL_UNLOAD);
+      const next = r.stay.open(purpose);
+      await r.engine.detectSpeech(new Float32Array(16_000));
+      expect(armedOf(r).delay).toBe(IDLE_UNLOAD);
+      next();
+      expect(armedOf(r).delay).toBe(purpose === 'chat' ? AFTER_CALL_UNLOAD : IDLE_UNLOAD);
+      expect(r.threads).toHaveLength(2);
+    }
+  });
+
+  test('a call that ends while its models still load leaves nothing in memory', async () => {
+    const r = await ready();
+    r.hold.gate = new Promise(resolve => {
+      r.hold.release = resolve;
+    });
+    const left = r.stay.open('chat');
+    const loading = r.engine.warm();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    left();
+    r.hold.release?.();
+    await loading;
+    const last = armedOf(r);
+    expect(last.delay).toBe(AFTER_CALL_UNLOAD);
+    last.fn();
+    await Promise.resolve();
+    expect([r.threads.at(-1)?.terminated, (await r.engine.view()).loaded]).toEqual([true, false]);
+  });
+
+  test('a call opened after that minute loads again, and one short word is heard', async () => {
+    const r = await ready();
+    const left = r.stay.open('chat');
+    await r.engine.transcribe(new Float32Array(16_000));
+    left();
+    armedOf(r).fn();
+    await Promise.resolve();
+    expect((await r.engine.view()).loaded).toBe(false);
+    r.stay.opening();
+    void r.engine.warm();
+    r.stay.open('chat');
+    // Said at once: it waits for the load that has begun, and brings no second one.
+    expect((await r.engine.transcribe(new Float32Array(4_000))).text).toBe('hello there');
+    expect(r.threads).toHaveLength(3);
   });
 
   test('one that is loaded when the person removes it is let go for that reason', async () => {
