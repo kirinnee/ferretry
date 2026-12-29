@@ -58,7 +58,8 @@
   gap: 0 var(--gap-md);
   padding: var(--gap-sm) var(--ask-inset) 0;
 }
-.fy-ask-state:not(:has(> .fy-ask-page__meta)) {
+/* "Open the new item" can stand there alone: an item that gave way to a new one, closed without a note. */
+.fy-ask-state:not(:has(> .fy-ask-page__meta, > button)) {
   display: none;
 }
 .fy-ask-page__title {
@@ -90,7 +91,7 @@
     display: inline-block;
   }
   /* Nor over a yes that can last: its four answers stand in sight without a scroll, and that comes first. */
-  .fy-ask-sheet:is([data-lasting], :has(> .fy-ask-state > .fy-ask-page__meta))
+  .fy-ask-sheet:is([data-lasting], :has(> .fy-ask-state > :is(.fy-ask-page__meta, button)))
     .fy-ask-page__title
     > :not(.fy-ask-head__heading) {
     display: none;

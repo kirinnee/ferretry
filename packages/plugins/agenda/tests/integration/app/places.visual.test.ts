@@ -501,7 +501,7 @@ for (const [width, wide, column] of [
           asked: document.querySelector('.fy-ask-need__words')?.textContent,
           page: Math.abs((page?.width ?? 0) - room) < 1 ? 'all' : Math.round(page?.width ?? 0),
           // a calm head, then the row of tabs, and the first real words right under it. On a phone the number stands beside the title, so a title that
-          // fills two lines without it may take a third (lizzette, 2026-12-28), if the words then begin no lower than under a line for the number.
+          // fills two lines without it may take a third, if the words then begin no lower than under a line for the number.
           ...(() => {
             const bottom = () => (box('.fy-ask-head')?.bottom ?? 99) - (page?.top ?? 0);
             const first = () =>
@@ -518,7 +518,28 @@ for (const [width, wide, column] of [
             );
             const before = first();
             old.remove();
-            return { head: now.head <= (phone && lines >= 2 ? 70 : 56), noLower: now.first <= before + 1 };
+            // The small line under the head: with a ferret's name in it, or with nothing but the press "Open the new item", it is seen, and the number stands once.
+            const line = document.querySelector('.fy-ask-state') as HTMLElement;
+            const seenOnce = (tag: 'p' | 'button'): boolean => {
+              const part = document.createElement(tag);
+              part.className = tag === 'p' ? 'fy-ask-page__meta' : 'kt-btn';
+              part.textContent = 'Willow';
+              line.append(part);
+              const shown = part.getBoundingClientRect().height > 0;
+              const numbers = [
+                ...document.querySelectorAll(
+                  '.fy-ask-state__number, .fy-ask-page__title > :not(.fy-ask-head__heading)',
+                ),
+              ].filter(each => each.getBoundingClientRect().height > 0).length;
+              part.remove();
+              return shown && numbers === 1;
+            };
+            return {
+              head: now.head <= (phone && lines >= 2 ? 70 : 56),
+              noLower: now.first <= before + 1,
+              lineWithName: seenOnce('p'),
+              lineWithPress: seenOnce('button'),
+            };
           })(),
           firstWords:
             (document.querySelector('[data-ask-part="background"] p')?.getBoundingClientRect().top ?? 999) -
@@ -540,6 +561,8 @@ for (const [width, wide, column] of [
         page: column,
         head: true,
         noLower: true,
+        lineWithName: true,
+        lineWithPress: true,
         firstWords: true,
         middle: true,
         sideways: false,
