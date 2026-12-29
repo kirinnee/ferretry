@@ -101,11 +101,14 @@ describe('the lock does not come', () => {
     expect(fake.asked).toBe(1);
   });
 
-  test('it lands and will not load, is still missing, or the question itself fails: unavailable, and nobody asks a third time', async () => {
+  test('it will not load, or the question itself fails: unavailable; it is still missing after the wait: failed; nobody asks a third time', async () => {
     const answers: [() => void, FakeEmbedder, string][] = [];
-    for (const answer of [{ ok: false, sentence: 'x' }, COMING] as const) {
+    for (const [answer, reason] of [
+      [{ ok: false, sentence: 'x' }, 'not_available'],
+      [COMING, 'not_downloaded'],
+    ] as const) {
       const { fake, land } = onItsWay();
-      answers.push([() => land(answer), fake, 'not_available']);
+      answers.push([() => land(answer), fake, reason]);
     }
     const broken = onItsWay();
     answers.push([
@@ -122,8 +125,9 @@ describe('the lock does not come', () => {
       const { r } = await started({ speaker: fake });
       land();
       await r.talk(400);
-      expect(r.snapshot().speaker).toEqual({ lock: 'unavailable' });
-      expect(r.logs.find(line => line.fields?.lock === 'unavailable')?.fields?.reason).toBe(reason);
+      const lock = reason === 'not_downloaded' ? 'failed' : 'unavailable';
+      expect(r.snapshot().speaker).toEqual({ lock });
+      expect(r.logs.find(line => line.fields?.lock === lock)?.fields?.reason).toBe(reason);
       expect(fake.asked).toBeLessThanOrEqual(2);
     }
   });

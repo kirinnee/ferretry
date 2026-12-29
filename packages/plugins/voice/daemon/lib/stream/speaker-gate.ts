@@ -694,8 +694,9 @@ export class SpeakerGate {
 
   /** The embedder said no: a fixed code, never its sentence (that can carry a native error's text). */
   private without(found: Exclude<SpeakerAvailability, { readonly ok: true }>): void {
-    if (found.why === 'not_downloaded') this.giveUp('not_downloaded', 'failed');
-    else this.giveUp('not_available');
+    // Only the file is missing, also when it is still missing after the wait: that is no machine that cannot run the lock.
+    if (found.why === undefined) this.giveUp('not_available');
+    else this.giveUp('not_downloaded', 'failed');
   }
 
   /** The lock does not run in this call: every turn is heard as before, and the reason is logged once. */
