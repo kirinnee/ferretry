@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
-import type { DaemonReach } from '@ferretry/app';
+import { interact, mount, must, noteClientDaemon, settleUntil } from '@ferretry/app/testing';
+import { type DaemonReach, publishHeldFiles, requestOpens } from '@ferretry/app';
 import {
   COPY_REFUSED_SETTINGS,
   type ProjectInfo,
@@ -420,13 +420,20 @@ describe('ProposalCard', () => {
   });
 
   test('says a widening rule was held for the owner, and keeps the proposal when a file was refused', async () => {
-    const heldFirst = await mount(
-      <ProposalCard client={held([], { [WRITE]: { outcome: 'pending' } })} projectId={MINE} />,
-    );
+    const heldClient = held([], { [WRITE]: { outcome: 'pending' } });
+    noteClientDaemon(heldClient, 'm');
+    const heldFirst = await mount(<ProposalCard client={heldClient} projectId={MINE} />);
     await settleUntil(() => has('[data-settings-proposal-apply]'), 'apply', interact);
     await press('[data-settings-proposal-apply]');
     await settleUntil(() => has('[data-settings-proposal="finished"]'), 'the result', interact);
     expect(text('[data-settings-proposal="finished"]')).toContain(HELD_HERE);
+    // The yes is the one Decide line beside it (and the window), never a way to Settings.
+    await interact(() => publishHeldFiles('m', new Map([[`projects/${MINE}.yaml`, 'A9']])));
+    await settleUntil(() => has('[data-held-decide]'), 'the Decide line', interact);
+    expect(text('[data-settings-proposal="finished"]')).not.toContain('Settings');
+    await press('[data-held-decide-button]');
+    expect(requestOpens.take('m')).toBe('A9');
+    await interact(() => publishHeldFiles('m', undefined));
     await heldFirst.unmount();
 
     const calls: Call[] = [];

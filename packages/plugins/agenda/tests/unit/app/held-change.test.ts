@@ -1,7 +1,7 @@
 /** A held change is opened, never answered: told by who raised it, never by its title. */
 
 import { describe, expect, it } from 'bun:test';
-import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../../app/lib/held-change.ts';
+import { isHeldChange, OPEN_HELD_LABEL } from '../../../app/lib/held-change.ts';
 
 describe('a held change', () => {
   it('is the kernel raising under its held-change key', () => {
@@ -21,8 +21,7 @@ describe('a held change', () => {
     expect(isHeldChange({ raiser: undefined })).toBe(false);
   });
 
-  it('opens Settings › Files of its machine', () => {
-    expect(OPEN_HELD_LABEL).toBe('Open in Settings');
-    expect(heldChangeHref('fy_daemon_x')).toBe('/d/fy_daemon_x/settings/kernel/files');
+  it('has one button, and it names no settings page', () => {
+    expect(OPEN_HELD_LABEL).toBe('Decide');
   });
 });

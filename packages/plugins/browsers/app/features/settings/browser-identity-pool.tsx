@@ -1,8 +1,7 @@
 import { SegmentedChoice } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { BrowserIdentitySetting, BrowserProxyMode } from '../../../contract/index.ts';
-import { heldSentences, type BrowsersChange } from '../../lib/browsers-config.ts';
-import type { CallClient } from '../../lib/clients.ts';
+import type { BrowsersChange } from '../../lib/browsers-config.ts';
 import type { SaveOutcome } from './browser-mode-section.tsx';
 
 const LABEL: Readonly<Record<BrowserProxyMode, string>> = { rotate: 'Rotate', sticky: 'Sticky' };
@@ -15,16 +14,14 @@ const MODE_WORDS: Readonly<Record<BrowserProxyMode | 'none', string>> = {
 
 /**
  * "Proxy pool" for one identity (docs/proxies.md): Rotate or Sticky. Moving onto the stricter route (rotate to sticky)
- * applies at once; any other change of route is held for the owner, and the sentence says what is waiting and why.
+ * applies at once; any other change of route waits for the person's OK, which the tab's one line says.
  */
 export function BrowserIdentityPool({
-  client,
   identity,
   setting,
   mayChange,
   save,
 }: {
-  readonly client: CallClient;
   readonly identity: string;
   readonly setting: BrowserIdentitySetting | undefined;
   readonly mayChange: boolean;
@@ -44,14 +41,8 @@ export function BrowserIdentityPool({
     setBusy(true);
     setNote(null);
     void save({ identityMode: { key: identity, mode: next } })
-      .then(async result => {
+      .then(result => {
         if (result.kind === 'refused') setNote(result.sentence);
-        else if (result.kind === 'pending') {
-          const held = await heldSentences(client);
-          setNote(
-            `Waiting for you because ${held.length === 0 ? 'it changes where this identity’s traffic goes' : held.join('; ')}. The earlier route stays until you confirm.`,
-          );
-        }
       })
       .finally(() => setBusy(false));
   };
