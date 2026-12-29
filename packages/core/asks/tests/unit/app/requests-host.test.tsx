@@ -937,6 +937,46 @@ describe('the Requests modal', () => {
       }
     });
 
+    it('a card that left the list with no press of this person behind it was answered elsewhere: after a moment the next one comes', async () => {
+      const world = rig([card('a'), card('b')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+        await settle();
+        expect(shown()).toBe('a');
+        // Answered on another device: A is gone from the list, nobody here pressed anything.
+        await interact(() => world.drop('a'));
+        await settle();
+        expect(shown()).toBe('a');
+        await interact(() => clock.advance(4_000));
+        await settle();
+        expect(shown()).toBe('a');
+        await interact(() => clock.advance(1_500));
+        await settle();
+        expect(shown()).toBe('b');
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('closes the window when the card was answered elsewhere and none else waits', async () => {
+      const world = rig([card('a')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+        await settle();
+        await interact(() => world.drop('a'));
+        await settle();
+        await interact(() => clock.advance(6_000));
+        await settle();
+        expect(dialogs()).toBe(0);
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
     it('opens nothing by itself for a request raised after the list dropped the only open card, before its answer', async () => {
       const world = rig([card('a')]);
       const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
@@ -944,6 +984,8 @@ describe('the Requests modal', () => {
         await settle();
         await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
         await settle();
+        // The person pressed in the window: an answer from here is on its way.
+        await click(document.body.querySelector('[data-fake-refresh]'));
         await interact(() => world.drop('a'));
         await settle();
         await interact(() => world.raise(card('b')));
@@ -963,6 +1005,8 @@ describe('the Requests modal', () => {
         await settle();
         await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
         await settle();
+        // The person pressed in the window: an answer from here is on its way.
+        await click(document.body.querySelector('[data-fake-refresh]'));
         await interact(() => world.drop('a'));
         await settle();
         await interact(() => clock.advance(8_000));

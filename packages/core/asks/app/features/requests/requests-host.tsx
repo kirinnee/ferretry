@@ -68,6 +68,10 @@ import { quietThePage } from './page-tap-guard.ts';
 import { holdModalSignal, modalSeat, takeColdAsk, tappedAsks } from './requests-seat.ts';
 
 const POLL_MS = 3_000;
+/** How long a card that left the list, with no press of this person behind it, stays before it gives way (it was answered elsewhere). */
+const ANSWERED_ELSEWHERE_MS = 5_000;
+/** A press or key inside the window this recently is the person's own answer on its way: that card is kept as it is. */
+const PRESS_BEHIND_ANSWER_MS = 10_000;
 
 /** The bar's words for one request: its title without the ask's number ("^A237 · "), which a person does not need to read. */
 const barWords = (title: string | undefined): string =>
@@ -151,6 +155,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     // The card on screen that left the list before its own answer (the daemon tells the list BEFORE it answers a Send): the window
     // keeps it, as last read, until its answer comes or the owner closes it, and no other card takes its place.
     leftKey: undefined as string | undefined,
+    // When the person last pressed or typed INSIDE the window (a click, a key, a touch): an answer on its way from here is theirs.
+    windowPressAt: Number.NEGATIVE_INFINITY,
     // Set by Next: the card chosen next is the owner's pick.
     ownerStep: false,
     // The person's own changes that were made HERE (they pressed on this device just before): only these open at once; on their other
@@ -471,6 +477,9 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
 
   // A card that has just been drawn takes no press for half a second: its content is inert until then.
   const cardLive = useLiveAfter(open && card !== undefined ? `${card.key}@${card.version ?? ''}` : undefined);
+  const notePress = useCallback((): void => {
+    live.current.windowPressAt = Date.now();
+  }, []);
   const guard = useCallback(
     (node: HTMLDivElement | null) => {
       node?.toggleAttribute('inert', !cardLive);
@@ -535,6 +544,23 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       document.removeEventListener('pointermove', onMove, true);
     };
   }, [leaveKey, leaveAfter]);
+  // A card that left the list while NOBODY pressed in this window was answered elsewhere (an answer from here has a press behind it): after a
+  // moment it gives way, the next card comes by the usual rules (with its own half second), or the window closes when none waits.
+  const goneKey =
+    open && card !== undefined && settledKey !== card.key && !cards.some(each => each.key === card.key)
+      ? card.key
+      : undefined;
+  useEffect(() => {
+    if (goneKey === undefined) return;
+    const timer = setTimeout(() => {
+      const now = live.current;
+      if (now.currentKey !== goneKey || now.settledKey === goneKey) return;
+      if (Date.now() - now.windowPressAt < PRESS_BEHIND_ANSWER_MS) return;
+      now.leftKey = undefined;
+      leave.current();
+    }, ANSWERED_ELSEWHERE_MS);
+    return () => clearTimeout(timer);
+  }, [goneKey]);
   const later = (): void => {
     const now = live.current;
     for (const each of now.cards) now.dismissed.add(each.key);
@@ -639,6 +665,9 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
         <div
           data-requests-live={live.current.alive && cardLive ? '' : undefined}
           data-requests-modal=""
+          onClickCapture={notePress}
+          onKeyDownCapture={notePress}
+          onPointerDownCapture={notePress}
           data-requests-modal-card={card?.key}
           ref={guard}
         >
