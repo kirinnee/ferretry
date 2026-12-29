@@ -7,6 +7,7 @@ import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
 import { KeywordEngine } from '../../../daemon/lib/engine/keyword-engine.ts';
 import type { EnginePathsPort, KeywordThread } from '../../../daemon/lib/engine/ports.ts';
 import type { KeywordCall } from '../../../daemon/lib/engine/protocol.ts';
+import { AFTER_CALL_UNLOAD } from '../../../daemon/lib/engine/stay.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts, type NativeTarget } from '../../../daemon/lib/native/catalog.ts';
 import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 import { putHeld, verifyHeld } from '../../support/daemon/engine-files.ts';
@@ -69,9 +70,9 @@ class Files implements EnginePathsPort {
 }
 
 class Timers {
-  readonly pending: { readonly run: () => void; live: boolean }[] = [];
-  after = (_duration: unknown, run: () => void): (() => void) => {
-    const timer = { run, live: true };
+  readonly pending: { readonly ms: number; readonly run: () => void; live: boolean }[] = [];
+  after = (duration: unknown, run: () => void): (() => void) => {
+    const timer = { ms: Number(duration), run, live: true };
     this.pending.push(timer);
     return () => {
       timer.live = false;
@@ -319,6 +320,17 @@ describe('what Settings says of a model that is not here', () => {
     expect(await said({ enabled: false })).toEqual({ state: 'off' });
     expect(await said({ engine: false })).toEqual({ state: 'no_native_engine' });
   });
+
+  test('a disk that cannot be read is said as that at the start, and stops nothing', async () => {
+    const test = rig();
+    (test.files as { size: Files['size'] }).size = async () => {
+      throw new Error('EIO');
+    };
+    await test.engine.report();
+    expect(test.logged).toEqual(['voice.keywords.status']);
+    expect(test.fields).toEqual([{ state: 'unreadable' }]);
+    expect(test.requested).toEqual([]);
+  });
 });
 
 describe('the host the larger files are sent on to', () => {
@@ -535,6 +547,19 @@ describe('with the library and the model', () => {
     expect(test.threads[0]).toMatchObject({ terminated: true, why: 'idle' });
     expect(await test.engine.open()).toBeDefined();
     expect(test.threads).toHaveLength(2);
+  });
+
+  test('told that the last call has ended, it leaves in one minute; one that is not loaded starts no timer', async () => {
+    const test = rig({ model: true });
+    const armed = () => test.timers.pending.filter(timer => timer.live).map(timer => timer.ms);
+    test.engine.rest(AFTER_CALL_UNLOAD);
+    expect(armed()).toEqual([]);
+    await test.engine.open();
+    test.engine.rest(AFTER_CALL_UNLOAD);
+    expect(armed()).toEqual([Number(AFTER_CALL_UNLOAD)]);
+    test.timers.fire();
+    await Bun.sleep(5);
+    expect(test.threads[0]).toMatchObject({ terminated: true, why: 'idle' });
   });
 
   test('an unload while it loads ends that thread and hands the stream no port', async () => {

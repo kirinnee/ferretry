@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { VoiceEngineError } from '../../../contract/index.ts';
+import { VoiceEngineError, type VoiceStopWords } from '../../../contract/index.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
-import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
+import { type EngineParts, SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
 import { AFTER_CALL_UNLOAD, IDLE_UNLOAD, Stay } from '../../../daemon/lib/engine/stay.ts';
 import type { EnginePathsPort, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
 import { LOAD_ROLES, type SpeechCall } from '../../../daemon/lib/engine/protocol.ts';
@@ -97,7 +97,14 @@ class FakeThread implements SpeechThread {
 }
 
 function build(
-  options: { fetchStatus?: number; tamper?: boolean; freeDisk?: number; failDecode?: boolean; failLoad?: boolean } = {},
+  options: {
+    fetchStatus?: number;
+    tamper?: boolean;
+    freeDisk?: number;
+    failDecode?: boolean;
+    failLoad?: boolean;
+    keywords?: EngineParts['keywords'];
+  } = {},
   stay = new Stay(),
 ) {
   const files = new Files();
@@ -133,6 +140,7 @@ function build(
     log: { info: message => void logged.push(message), warn: message => void logged.push(message) },
     catalog: CATALOG,
     idle: () => stay.idle(),
+    ...(options.keywords === undefined ? {} : { keywords: options.keywords }),
   });
   stay.add(engine, { hears: true });
   return { engine, files, threads, timers, logged, hold, stay };
@@ -157,6 +165,29 @@ describe('the speech engine: install', () => {
     expect(ready.selfTest).toEqual({ loadMs: 1500, decodeMs: 1000, memoryMb: 819 });
     expect(threads[0]?.calls).toEqual(['load', 'transcribe']);
     expect(threads[0]?.terminated).toBe(true);
+  });
+
+  test('Download for the stop words asks for them again and answers with how they stand; speech itself is left as it is', async () => {
+    let stopWords: VoiceStopWords = { state: 'failed', sizeBytes: 6 };
+    const { engine, threads } = build({
+      keywords: {
+        open: async () => undefined,
+        lacking: async () => stopWords,
+        fetchAgain: () => {
+          stopWords = { state: 'downloading', sizeBytes: 6 };
+        },
+      },
+    });
+    await engine.install();
+    await engine.settled();
+    expect(await engine.view()).toMatchObject({ state: 'ready', stopWords: { state: 'failed', sizeBytes: 6 } });
+    const started = threads.length;
+    expect(await engine.fetchStopWords()).toMatchObject({
+      state: 'ready',
+      stopWords: { state: 'downloading', sizeBytes: 6 },
+    });
+    expect(threads).toHaveLength(started);
+    expect((await build().engine.fetchStopWords()).state).toBe('not_installed');
   });
 
   test('a self-test that fails also leaves nothing loaded', async () => {
