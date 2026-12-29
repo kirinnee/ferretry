@@ -403,4 +403,71 @@ describe('the service with a key that ends', () => {
     await built.settled();
     expect(heard).toEqual([false]);
   });
+
+  test('isMarked says whether GitHub is still thought to refuse the account: yes once marked, no once signed in again', async () => {
+    const it = Object.assign(rig(), { apiStatus: 401 });
+    await it.seed(ending(it.now.ms, 100 * SECOND));
+    it.setUserStatus(401);
+    it.answers.push({ status: 200, body: { error: 'bad_refresh_token' }, headers: {} });
+    const { built } = service(it);
+    expect(built.isMarked(ID)).toBe(false);
+    await built.api(ID, { method: 'GET', path: '/user/repos' });
+    await built.settled();
+    expect(built.isMarked(ID)).toBe(true);
+    built.accepted(ID);
+    expect(built.isMarked(ID)).toBe(false);
+  });
+});
+
+describe('a gh command that ran while its key was renewed', () => {
+  test('hears so, keeps its exit code, and marks nothing', async () => {
+    const it = rig();
+    await it.seed(ending(it.now.ms, 100 * SECOND));
+    it.answers.push(it.renewedAnswer('ghu_new', 'ghr_new'));
+    const heard: boolean[] = [];
+    const spawn = {
+      runBytes: async () => {
+        // GitHub ends the old key under the running command: the renewal that does it is this account's own.
+        await it.renewal.renew(ID, 'github');
+        return {
+          exitCode: 1,
+          stdout: new Uint8Array(),
+          stderr: 'HTTP 401: Bad credentials (https://api.github.com/graphql)',
+          stdoutTruncated: false,
+          stderrTruncated: false,
+        };
+      },
+    };
+    const scratch = {
+      open: async () => ({
+        path: '/tmp/gh-scratch/one',
+        makeDirectory: async () => undefined,
+        writeFile: async () => undefined,
+        close: async () => undefined,
+      }),
+    };
+    const built = new GitAccountsService(
+      it.book,
+      { request: async () => ({ status: 200, body: {}, headers: {} }) } as never,
+      spawn as never,
+      scratch as never,
+      () => undefined,
+      async () => [],
+      async () =>
+        ({ program: '/usr/bin/gh', path: '/usr/bin', verify: async () => true, formatter: async () => ({}) }) as never,
+      (_id, work) => work(),
+      () => START_RULES,
+      undefined,
+      undefined,
+      it.renewal,
+    );
+    built.watchSignIn((_id, refused) => heard.push(refused));
+    const result = await built.run(ID, { program: 'gh', args: ['pr', 'list'], forFerret: false });
+    await built.settled();
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain('renewed while this command ran');
+    expect(result.stderr).not.toContain('Bad credentials');
+    expect(heard).not.toContain(true);
+    expect(built.isMarked(ID)).toBe(false);
+  });
 });
