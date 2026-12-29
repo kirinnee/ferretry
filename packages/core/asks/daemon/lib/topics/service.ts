@@ -118,6 +118,11 @@ export class TopicsService {
     return answers.answerAgenda(this.#ctx, ...args);
   }
 
+  /** One more line of the owner on an item they answered (`AsksService.addWords`). */
+  async addWords(...args: Parameters<TopicsContext['deps']['asks']['addWords']>): Promise<void> {
+    await this.#ctx.deps.asks.addWords(...args);
+  }
+
   readTopic(...args: Rest<typeof reads.readTopic>) {
     return reads.readTopic(this.#ctx, ...args);
   }

@@ -15,6 +15,7 @@ import {
 } from '@ferretry/app';
 import {
   ensureDom,
+  installManualClock,
   interact,
   type Mounted,
   mount,
@@ -227,16 +228,24 @@ describe('the panel (Agenda off)', () => {
 
 describe('one read of a kind, shared', () => {
   it('is read ONCE when the Requests modal and the first page both open, not once each', async () => {
-    const kind = listing([card('1')]);
-    mounted = await mount(
-      <NeedsBoard>
-        <Register kind={kind} />
-        <RequestsHost client={{} as never} daemon={DAEMON} />
-        <HomeNeeds daemon={DAEMON} />
-      </NeedsBoard>,
-    );
-    await settle();
-    expect(kind.reads()).toBe(1);
+    // The window's own watch and its slow reads stand on a clock nobody moves here: no real time counts.
+    const clock = installManualClock();
+    try {
+      const kind = listing([card('1')]);
+      mounted = await mount(
+        <NeedsBoard>
+          <Register kind={kind} />
+          <RequestsHost client={{} as never} daemon={DAEMON} />
+          <HomeNeeds daemon={DAEMON} />
+        </NeedsBoard>,
+      );
+      await settle();
+      expect(kind.reads()).toBe(1);
+      await mounted.unmount();
+      mounted = null;
+    } finally {
+      clock.restore();
+    }
   });
 
   it('joins a read that is out, reuses a young answer, and reads again for a reader that heard a change', async () => {

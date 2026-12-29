@@ -143,6 +143,15 @@ describe('which card stands here', () => {
     expect(requestOpens.take(DAEMON)).toBe('A12');
   });
 
+  it('says its title once in a list, where the row above has it: the card keeps it as its name', async () => {
+    list([cardOf()]);
+    const page = await here({ surface: 'list' });
+    expect(page.find('h3')).toBeNull();
+    expect(page.find('[data-request-here="card"]')?.getAttribute('aria-label')).toBe('Tal wants to push the garden');
+    await mounted?.unmount();
+    expect((await here({ surface: 'chat' })).find('h3')?.textContent).toBe('Tal wants to push the garden');
+  });
+
   it('is found by its number alone, on its machine', async () => {
     list([cardOf({ ask: 'A13', key: 'r13' })]);
     const page = await here();

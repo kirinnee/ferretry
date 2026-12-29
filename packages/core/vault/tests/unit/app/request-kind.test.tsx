@@ -63,6 +63,8 @@ describe('Vault’s request kind', () => {
       staleAfterMs: STALE_CARD_MS,
     });
     expect(secret.title.length).toBeGreaterThan(0);
+    // A value is typed into it: the chat of the ferret that asked names it, and only the window draws it.
+    expect([secret.from, secret.anywhere]).toEqual([secretCard().sessionId, undefined]);
     // A code comes first: it expires in seconds.
     expect(inputCard(client, codeCard()).rank).toBe(0);
     // A card past pending stays listed (it says what happened) but is not offered.

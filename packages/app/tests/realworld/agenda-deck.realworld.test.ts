@@ -613,7 +613,7 @@ test('Review on a repository approval (raised as the mcp plugin) opens its page;
   expect((await askOnMachine(title))?.state, 'still open on the machine').toBe('open');
 });
 
-test('A held change offers only Open in Settings, and that opens Settings', async () => {
+test('A held change offers only Decide, and a press on that answers nothing', async () => {
   if (world.raiseAs === undefined) throw new Error('this world has no in-process daemon');
   const title = 'A held change to the machine files';
   await world.raiseAs(
@@ -630,15 +630,69 @@ test('A held change offers only Open in Settings, and that opens Settings', asyn
   await sleep(1_000);
   if (shots !== undefined) await page.screenshot({ path: shots + '/held-change-390.jpg', type: 'jpeg', quality: 80 });
   const buttons = (await page.locator('[data-ask-page] button').allInnerTexts()).map(text => text.trim());
-  expect(buttons).toContain('Open in Settings');
-  // Nothing else on the page answers: the only named buttons are the item's own title and Open in Settings.
-  expect(buttons.filter(text => text !== '' && text !== title)).toEqual(['Open in Settings']);
-  expect((await askOnMachine(title))?.state, 'a held change stays open').toBe('open');
-  await page.getByRole('button', { name: 'Open in Settings' }).click();
-  await page.waitForURL(/settings/u, { timeout: 30_000 });
+  expect(buttons).toContain('Decide');
+  // Nothing else on the page answers: the only named buttons are the item's own title and Decide.
+  expect(buttons.filter(text => text !== '' && text !== title)).toEqual(['Decide']);
+  const before = page.url();
+  // This one is made up, so no request of a real held change stands behind it: the press only asks for it.
+  await page.getByRole('button', { name: 'Decide' }).click();
   await sleep(1_500);
-  if (shots !== undefined) await page.screenshot({ path: shots + '/held-settings-390.jpg', type: 'jpeg', quality: 80 });
-  expect(page.url()).toContain('settings');
+  if (shots !== undefined) await page.screenshot({ path: shots + '/held-decide-390.jpg', type: 'jpeg', quality: 80 });
+  expect(page.url(), 'the page stays').toBe(before);
+  expect((await askOnMachine(title))?.state, 'a held change stays open').toBe('open');
+});
+
+test('Two lines sent within 300 ms are both of the first item, in that order; the item stays and one line leads on', async () => {
+  const PICK = {
+    type: 'choice',
+    options: [
+      { id: 'green', label: 'Green' },
+      { id: 'blue', label: 'Blue' },
+    ],
+    recommended: 'green',
+    why: 'It is the colour of the garden.',
+  };
+  await raiseAgenda('q1', 'Colour of the garden door', PICK);
+  await raiseAgenda('q2', 'Oil for the old gate', PICK);
+  await (await inboxRow('Colour of the garden door')).click();
+  const words = page
+    .locator(
+      '[data-ask-page] [data-ask-reply] textarea, [data-ask-page] [data-ask-reply] [contenteditable="true"], [data-ask-page] [data-ask-reply] [role="textbox"]',
+    )
+    .first();
+  await words.waitFor({ timeout: 30_000 });
+  await sleep(1_500);
+  await words.click();
+  await page.keyboard.insertText('Green, please.');
+  const arrow = page.locator(ARROW).first();
+  await arrow.click();
+  const sent = Date.now();
+  await page.keyboard.insertText('And the frame too.');
+  await arrow.click();
+  const gap = Date.now() - sent;
+  await page.locator('[data-ask-onward]').waitFor({ timeout: 15_000 });
+  await sleep(1_500);
+  if (shots !== undefined) await page.screenshot({ path: shots + '/two-lines-390.jpg', type: 'jpeg', quality: 80 });
+  const left = await words.evaluate(el => (el as HTMLTextAreaElement).value ?? el.textContent ?? '');
+  expect(left.trim(), `both lines left the box (${String(gap)} ms apart)`).toBe('');
+  expect(await page.locator('[data-ask-page]').innerText()).toContain('Colour of the garden door');
+  // The first is the item's answer, the second a line of its own on the same item: whole, and with nothing of the first in it.
+  const answered = (await world.adminCall('GET', `/v1/agendas/${ids.q1}`)).text;
+  expect(answered, answered.slice(-900)).toContain('Green, please.');
+  expect(answered).not.toContain('Green, please.\\n\\nAnd the frame too.');
+  const lines = JSON.parse((await world.adminCall('GET', `/v1/agenda/asks/${ids.q1}/messages`)).text) as {
+    readonly rows: readonly { readonly text: string }[];
+  };
+  expect(
+    lines.rows.map(each => each.text).filter(text => text.includes('And the frame')),
+    JSON.stringify(lines).slice(0, 900),
+  ).toEqual(['And the frame too.']);
+  expect((await askOnMachine('Oil for the old gate'))?.state, 'the other item was not answered').toBe('open');
+  await page.locator('[data-ask-onward]').click();
+  await sleep(1_500);
+  expect(await page.locator('.fy-ask-head__words').first().innerText(), 'the line led on').not.toBe(
+    'Colour of the garden door',
+  );
 });
 
 const formAction = {

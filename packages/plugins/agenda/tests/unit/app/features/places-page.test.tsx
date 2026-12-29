@@ -272,7 +272,7 @@ describe('who answered, under Done', () => {
 });
 
 describe('Requests', () => {
-  it('lists the open Requests with their clock, and the ones with a card open the one shared modal', async () => {
+  it('lists the open Requests with their clock, and a row’s button goes straight to the one shared modal or to its page', async () => {
     const { root, opened, world } = await draw({
       open: [
         ...OPEN,
@@ -300,20 +300,20 @@ describe('Requests', () => {
       root.querySelector('[data-ask="A8"] [data-request-clock]')?.textContent,
       'the machine asks: only the time',
     ).toMatch(/^(now|\d+[smhd])$/u);
-    expect([...root.querySelectorAll('[data-request-open]')].map(b => b.textContent)).toEqual([
+    expect([...root.querySelectorAll('[data-request-act]')].map(b => b.textContent)).toEqual([
       'Enter',
       'Open',
       'Open',
       'Open',
     ]);
-    await click(root, '[data-ask="A2"] button');
+    await click(root, '[data-ask="A2"] [data-request-act]');
     expect(requestOpens.take(DAEMON)).toBe('A2');
     expect(opened.asks).toEqual([]);
     // What the modal said has a card opens it; a Request with none opens its own page.
     await interact(() => publishRequestCards(DAEMON, ['A10']));
-    await click(root, '[data-ask="A10"] button');
+    await click(root, '[data-ask="A10"] [data-request-act]');
     expect(requestOpens.take(DAEMON)).toBe('A10');
-    await click(root, '[data-ask="A7"] button');
+    await click(root, '[data-ask="A7"] [data-request-act]');
     expect(opened.asks).toEqual(['ferret-1/A7']);
     await interact(() => publishRequestCards(DAEMON, []));
     expect(calledOn(world, 'POST /v1/requests/:id/later')).toEqual([]);

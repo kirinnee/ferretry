@@ -59,7 +59,8 @@ before its harness ran, while the daemon's own scope probe passed.
 machine is busy, which is exactly when it should. An operator can still set one (`cpuPercent`).
 
 Swap is limited because swap thrash is what saturates the disk: past the swap limit the fleet is throttled
-and then the kernel stops a process _inside the fleet_, never the daemon.
+and then the kernel stops a process _inside the fleet_, never the daemon. One ferret has no swap limit of its own:
+its memory limit counts memory only, and what it has in swap comes on top.
 
 **Disk priority (`ionice`) only works if the disk's IO scheduler honours it.** BFQ honours it fully,
 mq-deadline by class only, and on `none` (most NVMe) or kyber it does **nothing**. The status reads
@@ -166,7 +167,7 @@ lines, and a ferret's Info › Overview says when _it_ was slowed or stopped. Fo
 ```text
 ferrets: memory 44 GiB soft / 46 GiB hard of a 48 GiB user budget · CPU weight 50 (daemon 100, voice 200) · disk priority: no effect on this disk (scheduler none)
 each ferret: memory 12 GiB soft / 14.4 GiB hard · up to 4096 processes
-swap: ferrets may use up to 4.8 GiB of swap
+swap: up to 4.8 GiB, shared by all ferrets; it comes on top of their memory limits
 3 ferrets slowed for memory now: gertrude, …
 killed for memory: gertrude 23:04 (bun test, 9.1 GiB)
 ```
@@ -586,6 +587,17 @@ nixpkgs-built Claude, `nix develop` shells, a subagent or ACP agent, the Codex T
 
 ## Declared gaps
 
+- **A Stop with limits off finds a program only below the ferret.** With limits on, everything a ferret started stands in its group and a Stop ends
+  it there. Without that group a Stop ends what stands below the ferret's pane, and what that starts while the Stop is on. A program that had
+  detached itself before (`setsid`, and its parent ended), or one started during the Stop whose parent ended at once, stands nowhere a Stop can look.
+- **A done is a Stop.** `fy signal done` is answered when the ferret has been stopped, and the program that asked is one of the ferret's: it
+  ends with it. A command that stands after it (`fy signal done && …`) does not run; whatever has to happen comes before the done.
+- **A Stop leaves the person's own browser running.** When a ferret opened a page and no browser ran, the browser stands below the ferret. A program
+  there that took a desktop's group (`app-….scope`, as Chrome does) is left with all it started, and the daemon's log names it. A browser that a
+  test or a tool drives (`--headless`, `--remote-debugging-…`, `--enable-automation`) and one that takes no such group are ended with the ferret.
+  Of a driven browser whose starter had ended before the Stop, only what still stands in the ferret's group is found.
+- **What a Stop could not end is remembered until the daemon restarts.** A Stop says which program still runs, and pressed again it begins
+  with that one. After a restart a program outside the ferret's group is no longer known to it.
 - **A guard against accidents, not a lock.** A ferret's programs run as the same user, and that user owns every group below their own manager: a
   program may write its group's limit and the slice's above it (measured on systemd 255, with and without `Delegate=yes`). A lock would need another
   user or root.

@@ -39,6 +39,7 @@ export {
   useDialogFocus,
   useEnterPause,
   useInputModality,
+  scrollerOf,
 } from '@ferretry/app/ui';
 export {
   browserListRefreshEnvironment,
