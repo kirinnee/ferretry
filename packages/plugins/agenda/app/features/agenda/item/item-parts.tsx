@@ -20,6 +20,7 @@ import {
   groupTabLabel,
   groupTabs,
   pageToOpen,
+  saysHeavy,
 } from '@ferretry/core-asks/contract/v2';
 import { Fragment, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
@@ -360,6 +361,12 @@ export function ItemAsk({
   });
   if (page === undefined) return null;
   const need = said === undefined ? page.need : said;
+  // Answered in its parts: what follows stands under them, but a warning (it deletes, costs money, goes public) before the first of them.
+  const warns = after !== undefined && saysHeavy([after]);
+  const follows =
+    part === 'need' || after === undefined || (page.type !== 'todo' && page.type !== 'long-form') ? null : (
+      <AfterPart heavy={warns} words={after} />
+    );
   return (
     <div className="fy-item" data-item-type={page.type}>
       {part === 'answers' ? null : notice}
@@ -372,6 +379,7 @@ export function ItemAsk({
           text={need}
         />
       )}
+      {warns ? follows : null}
       {part !== 'need' && page.type === 'todo' ? (
         <ItemTodo
           canTick={canTick}
@@ -404,9 +412,7 @@ export function ItemAsk({
           onReply={onReply}
         />
       ) : null}
-      {part === 'need' || after === undefined || (page.type !== 'todo' && page.type !== 'long-form') ? null : (
-        <AfterPart words={after} />
-      )}
+      {warns ? null : follows}
     </div>
   );
 }

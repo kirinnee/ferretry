@@ -1207,6 +1207,33 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
       expect(root.textContent?.split('I delete the old branch for good.')).toHaveLength(2);
     });
 
+    it('stands before the first button too where the answers stand in the item: four of them, and one that ALLOWS, whatever it says', async () => {
+      const four = [...DELETE, { id: 'half', label: 'Delete half' }, { id: 'ask', label: 'Ask me later' }];
+      const allows = {
+        ...asking(DELETE, 'The tidy-up goes on.'),
+        agenda: {
+          ...asking(DELETE, 'The tidy-up goes on.').agenda,
+          whereWeAre: '> tidy it up\nThe branch is three weeks old.',
+        },
+        request: { yes: ['yes'], match: { yes: 'yes', text: 'garden-plan' } },
+      };
+      for (const round of [asking(four, 'I delete the old branch for good.'), allows]) {
+        const root = await open(setup(round as never), 'A9');
+        const button = root.querySelector('[data-answer]') as HTMLElement;
+        expect(button.closest('[data-ask-answers]')).not.toBeNull();
+        expect(button.compareDocumentPosition(root.querySelector('[data-agenda-after]') as HTMLElement)).toBe(
+          Node.DOCUMENT_POSITION_PRECEDING,
+        );
+        if (round === allows) {
+          // And nothing it rests on waits behind "More": the person's words on the card stand open.
+          expect(root.querySelector('[data-item-card="Where we are"]')?.textContent).toContain('tidy it up');
+          expect(root.querySelector('[data-item-card-more]')).toBeNull();
+        }
+        await mounted?.unmount();
+        mounted = null;
+      }
+    });
+
     it('is not added by a heavy word in an answer’s own small print: that stands on its button, and what happens after is no heavier', async () => {
       const root = await open(
         setup(

@@ -408,7 +408,11 @@
     position: sticky;
     top: calc(var(--fy-head-over, 0px) + var(--gap-sm));
     display: block;
-    max-height: calc(var(--app-h, 100dvh) - 8rem - var(--fy-head-over, 0px));
+    /* In a box that scrolls and knows its height (an agenda item, with its answers under it) the list is never taller than what is seen of it. */
+    max-height: calc(
+      var(--fy-box-h, calc(var(--app-h, 100dvh) - 8rem + 2 * var(--gap-sm))) - var(--fy-head-over, 0px) - 2 *
+        var(--gap-sm)
+    );
     align-self: start;
     overflow-y: auto;
     overscroll-behavior: contain;

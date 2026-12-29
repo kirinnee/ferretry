@@ -623,7 +623,7 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     urgency: 1,
   })) as { id: string };
   // What was found and designed in the Discovery stands in the items of the task that came from it.
-  const all = ['Overview', 'From discovery', 'Design', 'Spec', 'Plans'];
+  const all = ['Now', 'From discovery', 'Design', 'Spec', 'Plans'];
   for (const { page } of windows) {
     const width = page.viewportSize()?.width ?? 0;
     const tabs = page.locator('[data-item-tab]');
