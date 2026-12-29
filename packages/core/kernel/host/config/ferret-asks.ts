@@ -341,7 +341,8 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
       try {
         const asks = sources.asks();
         if (asks?.tell === undefined) left.push(word);
-        else await asks.tell(word.ferret, word.text, word.sendId);
+        // Marked as Ferretry's own note, as every other: it is never taken for a person's words, nor for what a chat is called.
+        else await asks.tell(word.ferret, `[ferretry] ${word.text}`, word.sendId);
       } catch {
         left.push(word);
       }

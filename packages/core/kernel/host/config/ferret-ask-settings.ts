@@ -29,7 +29,7 @@ interface SettingLine {
   readonly name?: string;
   readonly from?: string;
   readonly to?: string;
-  /** What that comes to, where the written value does not say it: nothing is written, or it is a share. */
+  /** What that comes to, where the written value does not say it alike: nothing is written, it is a share, or a size in letters of its own (`40G`). */
   readonly fromHolds?: string;
   readonly toHolds?: string;
 }
@@ -198,7 +198,8 @@ function loosensHere(
     ...here.filter(each => !written.includes(each) && !sentences.includes(each)),
   ];
 }
-const isShare = (written: string | undefined): boolean => written === undefined || /%\s*$/u.test(written);
+const comesToMore = (written: string | undefined): boolean =>
+  written === undefined || /%\s*$|^\s*\d+(?:\.\d+)?\s*[KMGT]i?B?\s*$/iu.test(written);
 
 /** The lines with what the program knows of each setting: its plain name, and what holds where the file does not say. */
 function explained(
@@ -210,8 +211,8 @@ function explained(
 ): readonly SettingLine[] {
   return lines.map(({ at, ...line }) => {
     const name = namedSetting(target.def.names ?? {}, at);
-    const fromHolds = isShare(line.from) ? holding(target, before, at, memoryBytes) : undefined;
-    const toHolds = isShare(line.to) ? holding(target, after, at, memoryBytes) : undefined;
+    const fromHolds = comesToMore(line.from) ? holding(target, before, at, memoryBytes) : undefined;
+    const toHolds = comesToMore(line.to) ? holding(target, after, at, memoryBytes) : undefined;
     return {
       ...line,
       ...(name === undefined ? {} : { name }),
