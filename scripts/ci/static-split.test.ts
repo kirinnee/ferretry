@@ -193,7 +193,8 @@ test('own-memory.sh keeps the largest anonymous memory it saw, not the last and 
       for (let look = 0; look < 200 && seen() !== mb; look += 1) await Bun.sleep(20);
       expect(seen()).toBe(mb);
     };
-    const watch = spawn('bash', [join(ROOT, 'scripts/ci/own-memory.sh'), out, String(leg.pid)], {
+    // Started as quick.sh starts it, by its name: a file without its run bit is red here.
+    const watch = spawn(join(ROOT, 'scripts/ci/own-memory.sh'), [out, String(leg.pid)], {
       env: { ...process.env, FY_CGROUP_ROOT: dir, FY_OWN_MEMORY_EVERY: '0.02' },
     });
     const ended = new Promise<number | null>(done => watch.on('exit', done));
@@ -215,7 +216,7 @@ test('own-memory.sh writes nothing and ends 0 where there is no cgroup to read; 
   const dir = mkdtempSync(join(tmpdir(), 'own-memory-'));
   try {
     const out = join(dir, 'own-memory.tsv');
-    const run = spawnSync('bash', [join(ROOT, 'scripts/ci/own-memory.sh'), out, String(process.pid)], {
+    const run = spawnSync(join(ROOT, 'scripts/ci/own-memory.sh'), [out, String(process.pid)], {
       env: { ...process.env, FY_CGROUP_ROOT: join(dir, 'none') },
     });
     expect(run.status).toBe(0);
