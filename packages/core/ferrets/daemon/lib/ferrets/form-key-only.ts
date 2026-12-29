@@ -25,7 +25,7 @@ async function confirmed(confirm: () => Promise<boolean>): Promise<boolean> {
 }
 
 export async function formKeyOnly(
-  { registry, ports }: HarnessFacadeDeps,
+  { registry, ports }: Pick<HarnessFacadeDeps, 'registry' | 'ports'>,
   guard: FormKeyGuard,
   ferret: FerretId,
   key: FormKey,

@@ -21,6 +21,7 @@ import { FerretRecordSchema } from '@ferretry/core-ferrets/contract';
 import { createTailDelivery } from '../../../../core/mailbox/daemon/tail-delivery.ts';
 import { KeyedSerialExecutor } from '../../../../core/ferrets/daemon/lib/ferrets/serial.ts';
 import { openHarness } from '../../../../core/ferrets/daemon/lib/ferrets/harness-facade.ts';
+import { StopFirst } from '../../../../core/ferrets/daemon/lib/ferrets/stop-first.ts';
 import { createCodexTranslator } from '../../tail/lib/translator.ts';
 import { stopProtocol } from '../../daemon/harness/parts/stop.ts';
 import { emptyView, isIdle, reduce, threadView } from '../../daemon/lib/app-server/view.ts';
@@ -404,6 +405,7 @@ trust_level = "trusted"
               {
                 registry: { get: () => record },
                 requireMayTouch: () => {},
+                stopFirst: new StopFirst(),
                 ports: {
                   runner: () => undefined,
                   harness: () => provider,

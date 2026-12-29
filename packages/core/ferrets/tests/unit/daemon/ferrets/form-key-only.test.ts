@@ -3,6 +3,7 @@ import { PERSON_ORIGIN, type FormKey, type Runner } from '../../../../contract/i
 import { FakeRunnerFailure } from '../../../../contract/testing/index.ts';
 import { additivesFixture } from './additives-fixture.ts';
 import { openHarness } from '../../../../daemon/lib/ferrets/harness-facade.ts';
+import { StopFirst } from '../../../../daemon/lib/ferrets/stop-first.ts';
 
 async function fixture() {
   const f = additivesFixture();
@@ -204,7 +205,10 @@ test('a runner hold stays a refusal and no key is retried', async () => {
 test('a host without the conditional lifecycle guard exposes no keyOnly capability', async () => {
   const f = await fixture();
   expect(f.form.keyOnly).toBeFunction();
-  const old = await openHarness({ registry: f.registry, ports: f.ports, requireMayTouch: () => {} }, f.id);
+  const old = await openHarness(
+    { registry: f.registry, ports: f.ports, requireMayTouch: () => {}, stopFirst: new StopFirst() },
+    f.id,
+  );
   expect(old?.form?.keyOnly).toBeUndefined();
   expect(await old?.form?.key('Escape')).toEqual({ ok: true, value: undefined });
   expect(f.runner.formKeys).toEqual([{ handle: f.launch, key: 'Escape' }]);
@@ -274,6 +278,7 @@ for (const elapsed of [2_000, 2_001, -1, Number.NaN])
           registry: f.registry,
           ports: f.ports,
           requireMayTouch: () => {},
+          stopFirst: new StopFirst(),
           keyGuard: {
             exclusive: (id, work) => f.service.exclusive(id, work),
             withinDeadline: (answer, late) => f.service.withinDeadline(answer, late, 2_000),
