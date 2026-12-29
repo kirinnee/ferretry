@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  askedAtOnce,
   SignInCardSchema,
   SignInOriginSchema,
   SignInPageStepSchema,
@@ -128,5 +129,59 @@ describe('what crosses the seam', () => {
     expect(SignInCardSchema.safeParse(card).success).toBe(true);
     const typed = { ...card, steps: [{ origin: START, kind: 'password', state: 'now', value: 'x' }] };
     expect(SignInCardSchema.safeParse(typed).success).toBe(false);
+  });
+});
+
+describe('the boxes of a known way, all asked at once', () => {
+  const ID = 'https://id.example.net';
+
+  test('each box names the address of its own step, in the order of the way', () => {
+    expect(
+      askedAtOnce([
+        { origin: START, kind: 'username' },
+        { origin: ID, kind: 'password' },
+        { origin: ID, kind: 'code', codeFrom: 'app' },
+      ]),
+    ).toEqual([
+      { role: 'username', origin: START },
+      { role: 'password', origin: ID },
+      { role: 'code', origin: ID },
+    ]);
+  });
+
+  for (const codeFrom of ['email', 'sms', undefined] as const)
+    test(`a code ${codeFrom ?? 'nobody said the source of'} is asked when its page is there, not before`, () => {
+      const code = { origin: START, kind: 'code', ...(codeFrom === undefined ? {} : { codeFrom }) } as const;
+      expect(askedAtOnce([{ origin: START, kind: 'login' }, code])?.map(each => each.role)).toEqual([
+        'username',
+        'password',
+      ]);
+    });
+
+  test("a person's step has no box and does not stop the others", () => {
+    expect(
+      askedAtOnce([
+        { origin: START, kind: 'username' },
+        { origin: START, kind: 'person' },
+        { origin: START, kind: 'password' },
+      ])?.length,
+    ).toBe(2);
+  });
+
+  test('a value asked for twice, and a single box, are asked step by step', () => {
+    const password = { origin: START, kind: 'password' } as const;
+    expect(askedAtOnce([{ origin: START, kind: 'login' }, password])).toBeUndefined();
+    expect(askedAtOnce([password])).toBeUndefined();
+    expect(askedAtOnce([])).toBeUndefined();
+  });
+});
+
+describe('a saved account on the request', () => {
+  const card = { start: START, mode: 'all', phase: 'ask', steps: [{ origin: START, kind: 'login', state: 'now' }] };
+  const saved = { entry: 'EXAMPLE', label: 'Example', username: 'sam@example.com', makesCode: false };
+
+  test('it is named, and nothing else of it stands there', () => {
+    expect(SignInCardSchema.safeParse({ ...card, saved }).success).toBe(true);
+    expect(SignInCardSchema.safeParse({ ...card, saved: { ...saved, password: 'x' } }).success).toBe(false);
   });
 });

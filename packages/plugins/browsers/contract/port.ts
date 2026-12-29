@@ -404,6 +404,8 @@ export interface BrowsersMachineSignIn {
     readonly ferret: FerretId;
     readonly profile: string;
     readonly url: string;
+    /** The one saved, Ask first sign-in `sign_in` chose here (an id): the owner's one press on the request signs in with it. */
+    readonly signIn?: string;
   }): Promise<BrowserMachineSignInAnswer>;
   /**
    * W4-1b: the machine's own window opens `url` (a host-bound https page of `host`; the site's `/.well-known/change-password`, which a browser follows to the real page) in `profile`, reads it as a change-password form and

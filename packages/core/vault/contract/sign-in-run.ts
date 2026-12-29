@@ -78,6 +78,41 @@ export const SignInWaySchema = z.strictObject({
 });
 export type SignInWay = z.infer<typeof SignInWaySchema>;
 
+/** What a value is for: a `login` step takes a username and a password, a step for a person takes none. */
+export type SignInValueRole = 'username' | 'password' | 'code';
+
+const ROLES_OF_KIND: Readonly<Record<SignInStepKind, readonly SignInValueRole[]>> = {
+  username: ['username'],
+  password: ['password'],
+  login: ['username', 'password'],
+  code: ['code'],
+  phone: [],
+  person: [],
+};
+
+/** One box of the request with every field at once: what it takes and the ONE address it is typed at. */
+export interface SignInAskedValue {
+  readonly role: SignInValueRole;
+  readonly origin: string;
+}
+
+/**
+ * THE BOXES OF A KNOWN WAY, all asked at once, in the order of its steps; `undefined` when it can only be asked step by step (a
+ * value would be asked for twice, or there is only one box). A code is asked at once ONLY when the owner said it comes from an
+ * app: one by email or SMS does not exist before its page is there, so it is asked then, and so is one nobody said it of.
+ */
+export function askedAtOnce(steps: readonly SignInWayStep[]): readonly SignInAskedValue[] | undefined {
+  const asked: SignInAskedValue[] = [];
+  const seen = new Set<SignInValueRole>();
+  for (const step of steps)
+    for (const role of ROLES_OF_KIND[step.kind]) {
+      if (seen.has(role)) return undefined;
+      seen.add(role);
+      if (role !== 'code' || step.codeFrom === 'app') asked.push({ role, origin: step.origin });
+    }
+  return asked.length < 2 ? undefined : asked;
+}
+
 /** A box the step reader proved, by the role it proved for it. */
 export const SignInPageFieldSchema = z.strictObject({
   role: z.enum(['username', 'password', 'code']),
@@ -177,6 +212,12 @@ export interface SignInRunAsk {
   readonly start: string;
   /** The step the page is at. The Vault looks at its boxes before it asks anybody: what it would not type into opens no run. */
   readonly first: SignInPageStep;
+  /**
+   * The ONE saved sign-in the machine chose for this site (its id, never a value): set only by `sign_in`, for an account that is
+   * Ask first. The request then offers that account and the owner's one press signs in with it. The Vault checks by its own
+   * listing that the sign-in is there and signs in at the address. Absent: a site a saved account signs in to opens no run.
+   */
+  readonly signIn?: string;
 }
 
 export type OpenSignIn = (ferret: FerretId, ask: SignInRunAsk) => Promise<Result<SignInRun, string>>;
@@ -222,6 +263,20 @@ export const SignInSaveOfferSchema = z.strictObject({
   until: InstantSchema,
 });
 
+/**
+ * The saved account this sign-in may use, by the names the owner gave it: never a value. One press lets the daemon type it at
+ * EXACTLY the steps the request shows then (address and kind), once each, for this sign-in alone; any other step asks again.
+ */
+export const SignInSavedSchema = z.strictObject({
+  /** The account's handle, sent back as the deliver's `entry`. */
+  entry: z.string().min(1).max(64),
+  label: z.string().min(1).max(120),
+  username: z.string().min(1).max(320).optional(),
+  /** Whether the daemon makes the one-time code itself (the account holds the key); else the owner is asked at its step. */
+  makesCode: z.boolean(),
+});
+export type SignInSaved = z.infer<typeof SignInSavedSchema>;
+
 export const SignInCardSchema = z.strictObject({
   start: SignInOriginSchema,
   /** `steps`: one after the other, as the site asks. `all`: every field at once, from a way the daemon kept. */
@@ -233,6 +288,8 @@ export const SignInCardSchema = z.strictObject({
   /** Phase `person` with a phone approval: the number to pick on the phone. */
   number: SignInPhoneNumberSchema.optional(),
   save: SignInSaveOfferSchema.optional(),
+  /** Phase `ask`: a press on this account answers the steps shown. Absent: the owner types. */
+  saved: SignInSavedSchema.optional(),
 });
 export type SignInCard = z.infer<typeof SignInCardSchema>;
 
