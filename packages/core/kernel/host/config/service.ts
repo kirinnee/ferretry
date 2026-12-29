@@ -163,6 +163,8 @@ export interface ConfigWriteOptions {
   readonly byAgent?: true;
   /** A removal, or a write of `ConfigFilesWriter`: one that would be held is refused `would_hold`, with the file untouched and nothing held. */
   readonly refuseIfHeld?: true;
+  /** A look: judged as this caller's write would be and always answered `would_hold` with every sentence (none: nothing loosens). Nothing is written. */
+  readonly look?: true;
   /** A removal by the file's own plugin only (`ConfigPort.remove`): the caller made this very version itself a moment ago. */
   readonly takesBack?: true;
 }
@@ -1262,6 +1264,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       (added.length === 0 || ownerAdds) &&
       (writeOptions.confirmedLoosening === true ||
         (loosens.length > 0 && (other.length === 0 || askJudge(writeOptions, other, false))));
+    if (writeOptions.look === true) return { kind: 'refused', reason: 'would_hold', issues: [], sentences: loosens };
     // Asked to refuse rather than hold: decided by this one judgement, before the disk is touched.
     if (!(loosens.length === 0 || confirmed) && writeOptions.refuseIfHeld === true)
       return { kind: 'refused', reason: 'would_hold', issues: [], sentences: loosens };

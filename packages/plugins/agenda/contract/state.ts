@@ -60,6 +60,11 @@ export const NOTICES = defineState({
 /** `config/agenda.yaml`: nothing here widens authority or spend. */
 export const AGENDA_CONFIG = defineConfig({
   file: 'agenda.yaml',
+  names: {
+    agendaMode: 'Agenda for new ferrets',
+    agendaNudge: 'Remind a ferret that asks without the agenda',
+    deadlineWarnHours: 'Warn before a deadline, in hours',
+  },
   schema: AgendaConfigSchema,
   axis: 'configure',
   loosens: neverLoosens,

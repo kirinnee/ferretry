@@ -27,7 +27,22 @@ import type kernelManifest from '../plugin.ts';
 import { type ConfigRouteSources, configRoutes } from './config/routes.ts';
 import { pluginSwitchRoute, type SwitchableManifest } from './config/plugin-switch-route.ts';
 import { type RetentionRouteSources, retentionRoutes } from './retention/routes.ts';
-import { type AgentConfigSources, agentConfig, agentDoorRefusal, configStatusView } from './config/agent.ts';
+import {
+  type AgentConfigSources,
+  agentConfig,
+  agentDoorRefusal,
+  configStatusView,
+  ferretOfStanding,
+} from './config/agent.ts';
+import type { FerretId } from '../contract/ids.ts';
+import type { FerretAsks } from './config/ferret-asks.ts';
+import {
+  type CONFIG_ASK_TOOL,
+  ConfigAskInputSchema,
+  FerretAskAnswerBodySchema,
+  type PLUGIN_ASK_TOOL,
+  PluginAskInputSchema,
+} from '../contract/ferret-ask.ts';
 import {
   AGENT_CONFIG_TOOL_OF,
   AgentConfigCallSchema,
@@ -104,6 +119,8 @@ export interface KernelHalfSources {
     manifests(): readonly SwitchableManifest[];
     running(id: string): boolean | undefined;
   };
+  /** What ferrets asked the owner for (`./config/ferret-asks.ts`). */
+  readonly ferretAsks: FerretAsks;
   /** What the retention routes act through (`./retention/routes.ts`). */
   readonly retention: RetentionRouteSources;
   /** What the agent's config door acts through (`./config/agent.ts`). */
@@ -131,7 +148,7 @@ const AGENT_TOOL_BODY_MAX = 1024 * 1024;
 /** `POST /v1/agent/tools`: a tool by name and its input. No session, no plugin, no credential field: strict. */
 const AgentToolCallSchema = z.strictObject({ tool: z.string().min(1).max(128), input: z.unknown().optional() });
 
-type KernelToolName = AgentConfigToolName;
+type KernelToolName = AgentConfigToolName | typeof PLUGIN_ASK_TOOL.name | typeof CONFIG_ASK_TOOL.name;
 
 /**
  * The kernel's own agent tools: the three config tools every ferret has (docs/config-files.md). Each runs the same
@@ -139,8 +156,15 @@ type KernelToolName = AgentConfigToolName;
  */
 export function kernelTools(sources: KernelHalfSources): Readonly<Record<KernelToolName, ToolHandler>> {
   const config = agentConfig(sources.agentConfig);
+  /** The ferret that asks, from its own credential: a person has nobody to ask. */
+  const asking = (call: object): FerretId => {
+    const ferret = ferretOfStanding(call);
+    if (ferret === undefined)
+      throw new ApiError(403, 'only a ferret asks the owner; make the change yourself', 'forbidden');
+    return ferret;
+  };
   const handler =
-    (name: KernelToolName): ToolHandler =>
+    (name: AgentConfigToolName): ToolHandler =>
     async (call, input) => {
       const parsed = AgentConfigCallSchemas[name].parse(input ?? {});
       const wire = { tool: name.replace('_', '.'), ...parsed } as AgentConfigCall;
@@ -151,6 +175,12 @@ export function kernelTools(sources: KernelHalfSources): Readonly<Record<KernelT
     config_read: handler('config_read'),
     config_validate: handler('config_validate'),
     config_write: handler('config_write'),
+    plugin_ask: async (call, input) => ({
+      text: await sources.ferretAsks.ask(PluginAskInputSchema.parse(input ?? {}), asking(call)),
+    }),
+    config_ask: async (call, input) => ({
+      text: await sources.ferretAsks.askSettings(ConfigAskInputSchema.parse(input ?? {}), asking(call)),
+    }),
   };
 }
 
@@ -169,6 +199,9 @@ export function kernelRoutes(sources: KernelHalfSources): Readonly<Record<Kernel
   return {
     ...configRoutes(sources.config),
     ...pluginSwitchRoute({ ...sources.config, ...sources.switching }),
+    'GET /v1/config/asks': async () => jsonResponse({ asks: await sources.ferretAsks.list() }),
+    'POST /v1/config/asks/answer': async call =>
+      await sources.ferretAsks.answer(await parseBody(call.request, FerretAskAnswerBodySchema, { maxBytes: 4096 })),
     ...retentionRoutes(sources.retention),
     'GET /v1/config/status': async () => jsonResponse(configStatusView(sources.agentConfig)),
     'POST /v1/agent/config': async call => {

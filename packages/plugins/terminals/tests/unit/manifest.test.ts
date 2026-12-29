@@ -41,7 +41,7 @@ describe('terminals manifest', () => {
       else expect(entry.guard).toBe('secrets');
     }
   });
-  test("takes the terminal input target, the tmux runner, the %terminal reference menu and contributes the job keeper and the shells' folders", () => {
+  test("takes the terminal input target, the tmux runner, the %terminal reference menu and contributes the job keeper, the shells' folders and the memory they share", () => {
     expect(
       manifest.hooks.takes.map(take => ('key' in take ? `${take.hook.name}:${take.key}` : take.hook.name)),
     ).toEqual([
@@ -50,6 +50,7 @@ describe('terminals manifest', () => {
       'reference.catalog:%terminal',
       'jobs.keeper',
       'terminal.roots',
+      'memory.budget',
     ]);
   });
   test('declares the tmux-release doctor row and selftest, and takes no contributed doctor hook', () => {

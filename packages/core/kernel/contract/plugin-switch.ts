@@ -207,7 +207,9 @@ function switchedFile(
       if (plugins[id] === 'off' || (plugins[id] === undefined && startsOff(id))) plugins[id] = 'on';
     } else if (!(WORK_PLUGINS.includes(id) && work !== 'on')) plugins[id] = 'off';
   }
-  return { ...before, ...(work === undefined ? {} : { work }), plugins };
+  // A file with no `plugins:` that needs none stays as it is: an empty one would read as a change.
+  const lines = before.plugins === undefined && Object.keys(plugins).length === 0 ? {} : { plugins };
+  return { ...before, ...(work === undefined ? {} : { work }), ...lines };
 }
 
 export function switchedPluginsText(
