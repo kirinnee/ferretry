@@ -36,6 +36,7 @@ import { useNow } from '@ferretry/app/ui';
 import { flushSync } from 'react-dom';
 import {
   AGENDA_CONVERSATION_SLOT,
+  AGENDA_ITEM_NOTES_SLOT,
   AGENDA_ITEM_WORK_SLOT,
   type AgendaConversationSlotProps,
   type AskRow,
@@ -2082,6 +2083,14 @@ export function AskPage({
             />
           ) : null}
         </div>
+        {/* Short notes about the item from any plugin; nothing stands here where none has one. */}
+        <PanelSlot
+          daemon={daemon}
+          props={{ stamp: String(shown?.version ?? 0) }}
+          quietWhenOff
+          slot={AGENDA_ITEM_NOTES_SLOT}
+          subject={subject.id}
+        />
         <AskReferences ferret={subject.from} runtime={runtime}>
           {/* What a person says yes to names every link by its address: a title is written by whoever opened the page behind it. */}
           <MergeCardsHere when={ferretsOwn}>

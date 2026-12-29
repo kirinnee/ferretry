@@ -12,16 +12,24 @@
     "./contract": "./contract/index.ts",
     "./manifest": "./manifest.ts",
     "./daemon": "./daemon/index.ts",
-    "./cli": "./cli/index.ts"
+    "./cli": "./cli/index.ts",
+    "./app": "./app/index.ts"
   },
   "dependencies": {
+    "@ferretry/app": "workspace:*",
     "@ferretry/core-asks": "workspace:*",
     "@ferretry/core-ferrets": "workspace:*",
     "@ferretry/core-gate": "workspace:*",
     "@ferretry/kernel": "workspace:*",
     "@ferretry/plugin-board": "workspace:*",
     "@ferretry/std": "workspace:*",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
     "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0"
   },
   "sideEffects": false
 }
