@@ -44,6 +44,9 @@ const LOOK = [{ path: 'layout.yaml', key: ['theme'], value: 'night' }];
 const settings = (more: Partial<Parameters<typeof world>[0]> = {}) =>
   world({ defs: DEFS, files: { 'limits.yaml': LIMITS_TEXT, 'layout.yaml': LAYOUT_TEXT }, ...more });
 type World = Awaited<ReturnType<typeof world>>;
+/** The same machine after a start of the daemon: the same disk and the same kept state, at a later moment. */
+const restarted = async (w: World, nowMs: number = w.state.nowMs) =>
+  await world({ defs: DEFS, fs: w.fs, store: w.store, undoStore: w.undoStore, nowMs });
 
 /** The card that carries the Undo line, as the app reads it. */
 const card = async (w: World) => {
@@ -52,8 +55,8 @@ const card = async (w: World) => {
   return found;
 };
 const press = async (w: World, answer: 'undo' | 'keep' = 'undo') => {
-  const { id, etag } = await card(w);
-  const response = await w.undo({ id, etag, answer });
+  const { id, undo } = await card(w);
+  const response = await w.undo({ id, etag: undo?.etag ?? '', answer });
   return { status: response.status, ...(JSON.parse(response.body) as Record<string, unknown>) };
 };
 const stepUp = () => {
@@ -88,13 +91,13 @@ describe('after a yes: the line, the seconds and what is kept', () => {
 
   test('a press puts every file back text for text, with no passkey when the way back narrows', async () => {
     const w = await settings();
-    await w.set([...RAISE, { path: 'voice.yaml', key: ['speed'], value: 2 }]);
+    await w.set([...RAISE, { path: 'limits.yaml', key: ['fleet', 'swapMax'], value: '4G' }]);
     await say(w, 'yes');
     expect(await w.read('limits.yaml')).toContain('40G');
     const subjectsBefore = w.subjects.length;
     expect(await press(w)).toMatchObject({ status: 200, outcome: 'undone' });
     expect(await w.read('limits.yaml')).toBe(LIMITS_TEXT);
-    // The yes took one passkey and the press none: going back narrows (the new file goes away only with one, see below).
+    // The yes took one passkey and the press none: going back narrows.
     expect(w.subjects).toHaveLength(subjectsBefore);
     expect((await w.list()).some(each => each.undo !== undefined)).toBe(false);
     w.stop();
@@ -110,8 +113,7 @@ describe('after a yes: the line, the seconds and what is kept', () => {
     const found = await card(w);
     expect(found.undo).toMatchObject({ kind: 'undo', passkey: true });
     expect(found.undo?.words).toContain('passkey');
-    const refused = await w.undo({ id: found.id, etag: found.etag, answer: 'undo' });
-    expect(refused.status).toBe(403);
+    expect((await press(w)).status).toBe(403);
     expect(await w.read('limits.yaml')).toContain('10G');
     expect(w.subjects.at(-1)).toMatch(/^ferret-undo:v1:[0-9a-f]{32}$/u);
     asked.state.given = true;
@@ -128,7 +130,7 @@ describe('after a yes: the line, the seconds and what is kept', () => {
     await say(w, 'yes');
     asked.state.given = false;
     expect((await card(w)).undo?.passkey).toBe(true);
-    expect((await w.undo({ ...(await card(w)), answer: 'undo' })).status).toBe(403);
+    expect((await press(w)).status).toBe(403);
     expect(await w.read('voice.yaml')).toContain('speed');
     asked.state.given = true;
     expect(await press(w)).toMatchObject({ outcome: 'undone' });
@@ -158,7 +160,7 @@ describe('after a yes: the line, the seconds and what is kept', () => {
     });
     await w.set(RAISE);
     await say(w, 'yes');
-    expect((await w.undo({ ...(await card(w)), answer: 'undo' })).status).toBe(403);
+    expect((await press(w)).status).toBe(403);
     expect(await w.read('limits.yaml')).toContain('40G');
     w.stop();
   });
@@ -181,7 +183,8 @@ describe('when the seconds are out, the old values cannot be fetched', () => {
     const w = await settings();
     await w.set(RAISE);
     await say(w, 'yes');
-    const { id, etag } = await card(w);
+    const { id, undo } = await card(w);
+    const etag = undo?.etag ?? '';
     expect(JSON.stringify(await w.undoStore.load())).toContain('enough');
     await w.advance(UNDO_WINDOW_MS + 1);
     expect((await w.list()).some(each => each.undo !== undefined)).toBe(false);
@@ -205,13 +208,7 @@ describe('when the seconds are out, the old values cannot be fetched', () => {
     await w.set(RAISE);
     await say(w, 'yes');
     await w.advance(3000);
-    const again = await settings({
-      fs: w.fs,
-      store: w.store,
-      undoStore: w.undoStore,
-      nowMs: w.state.nowMs,
-      defs: DEFS,
-    });
+    const again = await restarted(w);
     expect(await card(again)).toMatchObject({ phase: 'gone', undo: { kind: 'undo', leftMs: 7000 } });
     expect(await press(again)).toMatchObject({ outcome: 'undone' });
     expect(await again.read('limits.yaml')).toBe(LIMITS_TEXT);
@@ -256,7 +253,7 @@ describe('what can blind the app goes back by itself, by the daemon', () => {
     await say(w, 'yes');
     const t0 = w.state.nowMs;
     w.stop();
-    const inside = await settings({ fs: w.fs, store: w.store, undoStore: w.undoStore, nowMs: t0 + 4000, defs: DEFS });
+    const inside = await restarted(w, t0 + 4000);
     expect(await inside.read('layout.yaml')).toContain('night');
     await inside.advance(6001);
     expect(await inside.read('layout.yaml')).toBe(LAYOUT_TEXT);
@@ -267,13 +264,7 @@ describe('what can blind the app goes back by itself, by the daemon', () => {
     await say(w2, 'yes');
     const t1 = w2.state.nowMs;
     w2.stop();
-    const late = await settings({
-      fs: w2.fs,
-      store: w2.store,
-      undoStore: w2.undoStore,
-      nowMs: t1 + 60_000,
-      defs: DEFS,
-    });
+    const late = await restarted(w2, t1 + 60_000);
     await tick();
     expect(await late.read('layout.yaml')).toBe(LAYOUT_TEXT);
     late.stop();

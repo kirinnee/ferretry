@@ -1018,7 +1018,7 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
           .filter(each => now - each.atMs < GONE_LISTED_MS)
           .map(each => {
             const undo = undoable.find(item => item.entry.id === each.view.id);
-            return undo === undefined ? each.view : { ...each.view, undo: undo.undo, etag: undo.etag };
+            return undo === undefined ? each.view : { ...each.view, undo: undo.undo };
           });
         // After a restart of the daemon the earlier word is gone, the seconds still run.
         const bare = undoable
