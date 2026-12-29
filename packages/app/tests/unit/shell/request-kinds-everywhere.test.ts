@@ -18,10 +18,19 @@ const TYPING = [
   /<select\b/iu,
   /contentEditable/u,
   /type=["']password["']/u,
-  /<(?:Input|Textarea|TextArea|TextField|SecretField|SecretInput|PasswordField|PasswordInput|CodeField|CodeInput|OtpInput|PinInput)\b/u,
+  /<(?:Input|Textarea|TextArea|TextField|SecretField|SecretInput|PasswordField|PasswordInput|CodeField|CodeInput|OtpInput|PinInput|SelectBox|PickerCombobox|FormField)\b/u,
   /\binputMode=/u,
   /\bautoComplete=/u,
 ] as const;
+
+/**
+ * Whether a kind's own text says it may be drawn anywhere: `anywhere: true`, `anywhere: <anything but false>` (a rule, a call) and the shorthand
+ * `anywhere,` or `{ anywhere }`. Only the word `false` after the colon means it may not.
+ */
+export const saysAnywhere = (text: string): boolean =>
+  /\banywhere\s*:\s*(?!false\b)\S/u.test(text) ||
+  /^\s*anywhere\s*,?\s*$/mu.test(text) ||
+  /[{,]\s*anywhere\s*[,}]/u.test(text);
 
 const ROOT = resolve(import.meta.dir, '../../../../..');
 
@@ -98,7 +107,7 @@ const discover = (): readonly KindSource[] => {
     .filter(({ full }) => isKindFile(readFileSync(full, 'utf8')))
     .map(({ path, full }) => ({
       file: path,
-      says: /\banywhere:\s*true\b/u.test(readFileSync(full, 'utf8')),
+      says: saysAnywhere(readFileSync(full, 'utf8')),
       drawing: drawingOf(full),
     }));
   return kinds;
@@ -134,6 +143,17 @@ describe('every kind of request card: what may stand outside the window', () => 
     expect(faultsOf({ file: 'packages/zz/app/bad-kind.tsx', says: true, drawing }).length).toBeGreaterThanOrEqual(2);
     expect(faultsOf({ file: 'packages/zz/app/bad-kind.tsx', says: false, drawing })).toEqual([]);
     const field = new Map([['packages/zz/app/part.tsx', '<SecretField name="token" />']]);
+    expect(faultsOf({ file: 'packages/zz/app/bad-kind.tsx', says: true, drawing: field })).toHaveLength(1);
+  });
+
+  it('reads `anywhere` as yes unless it is the word false (a rule, a call, the shorthand)', () => {
+    expect(saysAnywhere('anywhere: true,')).toBe(true);
+    expect(saysAnywhere('anywhere: card.forms.length === 0,')).toBe(true);
+    expect(saysAnywhere('  anywhere,\n')).toBe(true);
+    expect(saysAnywhere('const kind = { key, anywhere }')).toBe(true);
+    expect(saysAnywhere('anywhere: false,')).toBe(false);
+    expect(saysAnywhere('a card that is never drawn elsewhere')).toBe(false);
+    const field = new Map([['packages/zz/app/part.tsx', '<SelectBox name="a" /><PickerCombobox /><FormField />']]);
     expect(faultsOf({ file: 'packages/zz/app/bad-kind.tsx', says: true, drawing: field })).toHaveLength(1);
   });
 
