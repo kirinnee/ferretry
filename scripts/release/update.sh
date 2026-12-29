@@ -43,14 +43,18 @@ fail() {
 }
 
 # A computer set up with the wget line has curl too (the installer brings it), but one where it was taken away again has not.
+# 22 (wget: 8) is a server that answers without the file; anything else is a line that broke.
 download() {
+  got=0
   if command -v curl >/dev/null; then
-    curl -fsSL --connect-timeout 30 --max-time 600 -o "$2" "$1" || return 1
+    curl -fsSL --connect-timeout 30 --max-time 600 -o "$2" "$1" || got=$?
   elif command -v wget >/dev/null; then
-    wget -nv -T 30 -O "$2" "$1" || return 1
+    wget -nv -T 30 -O "$2" "$1" || got=$?
+    [ "${got}" != 8 ] || got=22
   else
     fail "neither curl nor wget is here, so nothing can be downloaded"
   fi
+  [ "${got}" = 0 ] || return "${got}"
   [ -s "$2" ]
 }
 
@@ -346,7 +350,12 @@ get_names() {
   case "$(uname -m)" in x86_64 | amd64) arch=amd64 ;; aarch64 | arm64) arch=arm64 ;; *) fail "there is no Ferretry for $(uname -m)" ;; esac
   archive="fy_linux_${arch}.tar.gz"
   echo "⬇️  Downloading"
-  get_checked checksums.txt preview.txt
+  tries=1
+  get_checked
+}
+
+# The number of the build that stands there now. It is read again with every download: a newer one can come in between.
+read_newest() {
   newest="$(awk -F= '$1 == "stamp" { print $2 }' "${files}/preview.txt" | grep -E '^[1-9][0-9]{0,11}$' || true)"
 }
 
@@ -362,18 +371,39 @@ is_newest() {
 get_programs() {
   # The installer is run, so it is checked like the programs.
   get_checked install.sh "${archive}"
+  ! is_older || fail "the version that is there now is older than the one you have"
   bash -n "${files}/install.sh" || fail "the installer could not be downloaded"
   tar -xzf "${files}/${archive}" -C "${work}/programs"
 }
 
-# A build that goes live at this very moment replaces the files one after the other: then a file is not the one of its checksum.
+# A build that goes live at this very moment replaces the files one after the other: then a file is missing or not the one of its checksum. So
+# the checksums and EVERY file are downloaded again, never one alone, and the whole update tries three times at most.
 get_checked() {
-  for file in "$@"; do
-    download "${releases}/${file}" "${files}/${file}" || fail "${file} could not be downloaded"
-    [ "${file}" != checksums.txt ] || continue
-    if ! (cd "${files}" && grep " ${file}\$" checksums.txt | sha256sum -c --status -); then
-      fail "${file} is not the one of its checksum. A newer version may be coming in just now: wait two minutes, then try again"
-    fi
+  until all_there "$@" && all_match "$@"; do
+    [ "${tries}" -lt 3 ] || fail "The new version is still being put up. Try again in a few minutes"
+    tries=$((tries + 1))
+    echo "📝 A newer version may be going up right now: ${wrong}. Downloading everything again in 20 seconds (${tries} of 3)"
+    sleep 20
+  done
+  read_newest
+}
+
+all_there() {
+  for file in checksums.txt preview.txt "$@"; do
+    got=0
+    download "${releases}/${file}" "${files}/${file}" || got=$?
+    [ "${got}" != 0 ] || continue
+    [ "${got}" = 22 ] || fail "${file} could not be downloaded"
+    wrong="${file} is not there"
+    return 1
+  done
+}
+
+all_match() {
+  for file in preview.txt "$@"; do
+    (cd "${files}" && grep " ${file}\$" checksums.txt | sha256sum -c --status -) && continue
+    wrong="${file} is not the one of its checksum"
+    return 1
   done
 }
 

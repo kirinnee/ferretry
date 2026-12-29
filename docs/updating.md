@@ -148,6 +148,11 @@ Every preview is `5.0.0`, so a version says nothing. Each program carries the ti
 - **The press and `fy update`** run one of two scripts that are compiled into `fy`: `scripts/release/update.sh` for the installer's copy in `~/.local/bin`,
   `scripts/release/nix-update.sh` for a Nix entry. Download and checksums (for Nix: the build) first, then stop, a copy of the Ferretry folder (large files and unfinished uploads stay out of it, see [Going back](#going-back-to-an-older-build)), the new programs, start. Ferretry runs when it ends, also when it was off before. Never
   an older build than the one that asks. The script gets only the variables in `PREVIEW_UPDATE_ENVIRONMENT`.
+- **While a new build is being put up** its files take the place of the old ones one after the other, `checksums.txt` last: for a minute or two one is
+  missing or is not the one of its checksum. The
+  installer, `fy update` and "Update now" then wait 20 seconds and download **every** file again, the checksums too, three times at most, each with a
+  time limit. Files that still do not match are never installed: "The new version is still being put up. Try again in a few minutes". Nothing was
+  stopped or copied by then. A connection that breaks has its own sentence and is not tried again.
 - **An installer that breaks off** half way gets the programs from before put back, and they run. When all the new ones are in and do not run, the last
   line says why, and names the folder the old ones are in (`~/.ferretry-before-<date>.programs`).
 - **The version from before stays** in that folder after a good update too, for [the way back](#going-back-to-an-older-build): a copy of the data alone is none.
@@ -616,7 +621,7 @@ keeps a signature made for this file from meaning anything anywhere else. The up
 
 1. downloads `fy_<os>_<arch>.tar.gz`, `checksums.txt` and `checksums.txt.sig`;
 2. verifies the signature against a key compiled into `fy` (`packages/plugins/updates/contract/keys.ts`);
-3. verifies the archive's SHA-256 against its line in `checksums.txt`;
+3. verifies the archive's SHA-256 against its line in `checksums.txt` (files that do not belong together are all downloaded again, three times at most);
 4. unpacks `fy` and `fyd` next to the current ones as `*.new`, and `fyw` and `fyd-browser-worker` too **when they are already installed beside `fy`**
    (a worker machine; an update never puts a worker where there was none), each verified by the same signature and checksum.
    Every extracted executable's contents are fsynced, then its executable mode is set and fsynced, before any live replacement.

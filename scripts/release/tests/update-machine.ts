@@ -52,6 +52,11 @@ export interface Machine {
   /** What the made-up installer does. */
   readonly installer?: string;
   readonly brokenSum?: 'preview.txt' | 'install.sh';
+  /**
+   * A shell line run BEFORE each download: $N is its number (1, 2, ...), $D the folder of the release, where every file has a right copy with
+   * `.right` behind its name. A failing line is a line that broke.
+   */
+  readonly duringDownload?: string;
   readonly missing?: string;
   readonly freeKb?: number;
   /** Two ferrets and a terminal of the app run in Ferretry's own tmux; `pane` is the process of their first one. */
@@ -177,6 +182,18 @@ ${made.installer ?? `tar -xzf "\${FY_INSTALL_RELEASES_URL#file://}/download/v5-p
       .map(name => (made.brokenSum === name ? `${'0'.repeat(64)}  ${name}` : sum(name)))
       .join('\n')}\n`,
   );
+  if (made.duringDownload !== undefined) {
+    for (const name of [ARCHIVE, 'install.sh', 'preview.txt', 'checksums.txt'])
+      copyFileSync(join(release, name), join(release, `${name}.right`));
+    program(
+      join(bin, 'curl'),
+      'curl',
+      `echo "\${*##*/}" >>'${root}/downloaded'; N=0; while read -r _; do N=$((N + 1)); done <'${root}/downloaded'; D='${release}'
+      { ${made.duringDownload}
+      } || exit 28
+      exec '${Bun.which('curl') ?? '/usr/bin/curl'}' "$@"`,
+    );
+  }
   if (made.missing !== undefined) rmSync(join(release, made.missing));
 
   const folders = (which: RegExp): string[] =>
@@ -230,6 +247,8 @@ ${made.installer ?? `tar -xzf "\${FY_INSTALL_RELEASES_URL#file://}/download/v5-p
     root,
     user,
     running: () => existsSync(join(root, 'running')),
+    /** The files that were downloaded, in order; only with `duringDownload`. */
+    downloaded: () => readFileSync(join(root, 'downloaded'), 'utf8').trim().split('\n'),
     build: () => readFileSync(join(local, 'fyd'), 'utf8'),
     named: () => readFileSync(join(root, 'named'), 'utf8').trim(),
     copied: (name: string) => readFileSync(join(real, '..', name, 'data'), 'utf8'),
