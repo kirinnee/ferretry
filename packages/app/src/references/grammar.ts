@@ -177,6 +177,11 @@ export interface PullReference {
   readonly endLine?: number;
   /** The lines are of the OLD side of the change (GitHub's `L`): absent, the new one. */
   readonly old?: true;
+  /**
+   * Written `%merge:octo/demo#7`: alone in a paragraph of a ferret's own text it is the card the person can merge on; everywhere else it is
+   * the pull request, as `%pull:` is. Never with a file.
+   */
+  readonly merge?: true;
 }
 
 interface SkillReference {
@@ -307,6 +312,8 @@ const PULL_TOKEN = new RegExp(
   `^%pull:(${PULL_REPO_BODY})#([1-9][0-9]{0,8})(?::(${FILE_PATH_BODY})(?::(L)?([1-9][0-9]*)(?:-([1-9][0-9]*))?)?)?$`,
   'u',
 );
+const MERGE_BODY = `%merge:${PULL_REPO_BODY}#[1-9][0-9]{0,8}`;
+const MERGE_TOKEN = new RegExp(`^%merge:(${PULL_REPO_BODY})#([1-9][0-9]{0,8})$`, 'u');
 // LOWERCASE ONLY, unlike an agent callsign. A skill name is a directory name,
 // not a daemon-normalised identity, and `$HOME`/`$PATH` are far more common in
 // prose and in code than a capitalised skill invocation is. Reading `$HOME` as
@@ -345,6 +352,7 @@ const CANDIDATE_ALTERNATIVES = [
   // With its file first: `%pull:octo/demo#7: see` is the pull request and a colon of the sentence.
   `${PULL_BODY}:${FILE_PATH_BODY}(?::L?[1-9][0-9]*(?:-[1-9][0-9]*)?)?${BOUNDARY_AFTER_FILE}`,
   `${PULL_BODY}${BOUNDARY_AFTER}`,
+  `${MERGE_BODY}${BOUNDARY_AFTER}`,
   `[/$]${SKILL_NAME_BODY}${BOUNDARY_AFTER}`,
   `@(?!@)${FILE_PATH_BODY}(?::[1-9][0-9]*(?:-[1-9][0-9]*)?)?${BOUNDARY_AFTER_FILE}`,
 ];
@@ -456,7 +464,8 @@ const FILE_PATH = new RegExp(`^${FILE_PATH_BODY}$`, 'u');
 function validPullReference(reference: PullReference): boolean {
   if (!PULL_REPO.test(reference.repo) || /\/\.{1,2}$/u.test(reference.repo)) return false;
   if (!Number.isSafeInteger(reference.number) || reference.number < 1 || reference.number > 999_999_999) return false;
-  const { path, line, endLine, old } = reference;
+  const { path, line, endLine, old, merge } = reference;
+  if (merge !== undefined && path !== undefined) return false;
   if (path === undefined) return line === undefined && endLine === undefined && old === undefined;
   if (old !== undefined && line === undefined) return false;
   // A name with a space or a bracket would be read back as another file.
@@ -476,6 +485,7 @@ function pullOf(parts: {
   readonly line?: string | undefined;
   readonly end?: string | undefined;
   readonly old: boolean;
+  readonly merge?: boolean;
 }): PullReference | null {
   const number = positiveInteger(parts.number);
   const line = positiveInteger(parts.line);
@@ -491,6 +501,7 @@ function pullOf(parts: {
     ...(line === undefined ? {} : { line }),
     ...(endLine === undefined ? {} : { endLine }),
     ...(parts.old ? { old: true as const } : {}),
+    ...(parts.merge === true ? { merge: true as const } : {}),
   };
   return validPullReference(reference) ? reference : null;
 }
@@ -530,6 +541,9 @@ export function parseReferenceToken(raw: string): Reference | null {
   const pull = raw.match(PULL_TOKEN);
   if (pull !== null)
     return pullOf({ repo: pull[1], number: pull[2], path: pull[3], old: pull[4] === 'L', line: pull[5], end: pull[6] });
+
+  const merge = raw.match(MERGE_TOKEN);
+  if (merge !== null) return pullOf({ repo: merge[1], number: merge[2], old: false, merge: true });
 
   const skill = raw.match(SKILL_TOKEN);
   if (skill?.[1]) return { kind: 'skill', name: skill[1] };
@@ -695,6 +709,7 @@ export function formatReference(reference: Reference | ResolvedReference): strin
     case 'pull': {
       if (!validPullReference(reference)) throw new TypeError('invalid pull request reference');
       const { path, line, endLine, old } = reference;
+      if (reference.merge === true) return `%merge:${reference.repo}#${reference.number}`;
       const lines =
         line === undefined ? '' : `:${old === true ? 'L' : ''}${line}${endLine === undefined ? '' : `-${endLine}`}`;
       return `%pull:${reference.repo}#${reference.number}${path === undefined ? '' : `:${path}${lines}`}`;
@@ -887,6 +902,7 @@ export function referenceHref(reference: ResolvedReference): string {
       if (reference.line !== undefined) query.set('line', String(reference.line));
       if (reference.endLine !== undefined) query.set('end', String(reference.endLine));
       if (reference.old === true) query.set('side', 'old');
+      if (reference.merge === true) query.set('merge', '1');
       break;
     case 'skill':
       if (!SKILL_NAME.test(reference.name)) throw new TypeError('invalid resolved skill reference');
@@ -963,10 +979,12 @@ export function parseReferenceHref(href: string | undefined): ResolvedReference 
     return resolvedSurface(asked, { state: 'open', daemonId: daemon as DaemonId, sessionId, surface, key });
   }
   if (kind === 'pull') {
-    const optional = ['path', 'line', 'end', 'side'].filter(key => query.has(key));
+    const optional = ['path', 'line', 'end', 'side', 'merge'].filter(key => query.has(key));
     if (!exactKeys(query, ['kind', 'repo', 'number', ...optional])) return null;
     const side = one(query, 'side');
     if (side !== undefined && side !== 'old') return null;
+    const merge = one(query, 'merge');
+    if (merge !== undefined && merge !== '1') return null;
     return pullOf({
       repo: one(query, 'repo'),
       number: one(query, 'number'),
@@ -974,6 +992,7 @@ export function parseReferenceHref(href: string | undefined): ResolvedReference 
       line: one(query, 'line'),
       end: one(query, 'end'),
       old: side === 'old',
+      merge: merge === '1',
     });
   }
   if (kind === 'skill') {

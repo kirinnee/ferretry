@@ -52,6 +52,7 @@ describe('the judge’s pass covers a merge only when it is on this head for eve
     expect(await reviewProof(facts([task('F2')], [], ['F2']), REQUEST)).toEqual({
       passed: false,
       why: 'no open task on the board links this pull request',
+      nobody: true,
     });
   });
 
@@ -63,6 +64,7 @@ describe('the judge’s pass covers a merge only when it is on this head for eve
     expect(await reviewProof(facts([], []), REQUEST)).toEqual({
       passed: false,
       why: 'no open task on the board links this pull request',
+      nobody: true,
     });
     const broken: MergeGrantFacts = {
       ...facts([task('F1')], ['F1']),

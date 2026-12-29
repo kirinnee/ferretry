@@ -1,5 +1,5 @@
 import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
-import { definePlugin, panel, screen, verb } from '@ferretry/kernel/manifest';
+import { definePlugin, panel, renderer, screen, verb } from '@ferretry/kernel/manifest';
 import { GitAccountDisconnected, GitAccountRetirers, GitAccountsPort } from '@ferretry/plugin-git-accounts/contract';
 import { ProjectsPort, ProjectChanged, ProjectRemoved } from '@ferretry/plugin-projects/contract';
 import { AccessPort } from './contract/others.ts';
@@ -88,6 +88,8 @@ export default definePlugin({
       panel(FERRET_PR_SLOT, { id: 'ferret-pr', order: 35 }),
       panel('ferret.side', { id: 'project-side', order: 21 }),
     ],
+    // One merge card: a `%merge:owner/repo#7` of a ferret's own text, and the question a ferret's `gh pr merge` asks.
+    renderers: [renderer('reference', { prefix: '%merge' })],
   },
 
   data: {
