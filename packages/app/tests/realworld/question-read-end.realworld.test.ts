@@ -206,6 +206,8 @@ test('by the keyboard alone: the line leads to the end, the yes comes free, and 
 
 test('a part that lies over the end from the start holds it back; without it the yes comes free by itself', async () => {
   await forgotten();
+  // High enough for the whole text: only the part that lies over it stands between the end and the person.
+  await phone.setViewportSize({ width: 390, height: 844 });
   const asked = await ask('covered', LONG.slice(0, 1));
   await openPage(asked);
   await putOff();
@@ -218,17 +220,23 @@ test('a part that lies over the end from the start holds it back; without it the
       document.body.append(foot);
     });
   });
-  await openPage(asked);
-  await sleep(1_500);
-  await shot(phone, 'covered');
-  expect(await look(phone)).toEqual({ yes: false, no: true, end: false, window: false });
-  await staysHeld(phone, 'something lies over the end');
-  await phone.evaluate(() => {
-    sessionStorage.setItem('foot', 'gone');
-    document.querySelector('#foot')?.remove();
-  });
+  try {
+    await openPage(asked);
+    await sleep(1_500);
+    await shot(phone, 'covered');
+    expect(await look(phone)).toEqual({ yes: false, no: true, end: false, window: false });
+    await staysHeld(phone, 'something lies over the end');
+  } finally {
+    await phone.evaluate(() => {
+      sessionStorage.setItem('foot', 'gone');
+      document.querySelector('#foot')?.remove();
+    });
+  }
   await comesFree(phone);
+  expect(await look(phone)).toEqual({ yes: true, no: true, end: true, window: false });
+  await shot(phone, 'uncovered');
   await sayNo();
+  await phone.setViewportSize({ width: 390, height: 660 });
 });
 
 test('in the Requests window the box of a long command is read to its end too; a short one comes free by itself', async () => {
@@ -243,6 +251,7 @@ test('in the Requests window the box of a long command is read to its end too; a
     await card.waitFor({ timeout: 60_000 });
     if (lines > 1) {
       await sleep(1_500);
+      expect(await look(phone)).toEqual({ yes: false, no: true, end: false, window: true });
       await shot(phone, 'window-long');
       await staysHeld(phone, 'the box was not read to its end');
       // The box is a stop of the keyboard, and its keys scroll it.
@@ -253,7 +262,7 @@ test('in the Requests window the box of a long command is read to its end too; a
       if (await way.isVisible()) await way.click();
     }
     await comesFree(phone);
-    expect((await look(phone)).end, 'nothing covers the end').toBe(true);
+    expect(await look(phone), 'nothing covers the end').toEqual({ yes: true, no: true, end: true, window: true });
     await shot(phone, `${id}-free`);
     await sleep(800);
     await phone.locator('[data-right-question-answer="No"]').filter({ visible: true }).last().click();
