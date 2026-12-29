@@ -31,6 +31,7 @@ import type {
   FerretPromptRead,
   ISessionApi,
   RenameChange,
+  TagChange,
   SignalAnswer,
   SignalKind,
   SignalOptions,
@@ -330,6 +331,12 @@ export class ClientSessionApi
   async rename(reference: string, change: RenameChange): Promise<FerretSummary> {
     return FerretSummarySchema.parse(
       await this.client.call<unknown>(FERRET_ROUTES.rename, { ...at(reference), body: change }),
+    );
+  }
+
+  async tag(reference: string, change: TagChange): Promise<FerretSummary> {
+    return FerretSummarySchema.parse(
+      await this.client.call<unknown>(FERRET_ROUTES.rename, { ...at(reference), body: { tags: change } }),
     );
   }
 

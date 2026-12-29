@@ -5,9 +5,11 @@ import {
   ConversationSourceSchema,
   FerretNameSchema,
   FerretRoleSchema,
+  FerretTagSchema,
   FerretTitleSchema,
   HarnessKeySchema,
   LoginNameSchema,
+  MAX_FERRET_TAGS,
   PackIdSchema,
   RuntimeNameSchema,
   type StartOptions,
@@ -59,12 +61,39 @@ const StartBodySchema = z
       context.addIssue({ code: 'custom', message: '--auto picks the login too; do not name one', path: ['login'] });
   });
 
-const RenameBodySchema = z
-  .strictObject({ name: FerretNameSchema.optional(), title: FerretTitleSchema.optional() })
-  .superRefine((value, context) => {
-    if (value.name === undefined && value.title === undefined)
-      context.addIssue({ code: 'custom', message: 'name or title is required' });
+/** A tag as it is typed: its one spelling is made first (lowercase, a space between two words is a hyphen), then it is held to the grammar. */
+const TypedTagSchema = z
+  .string()
+  .transform(text => text.normalize('NFKC').trim().toLowerCase().replace(/\s+/gu, '-'))
+  .pipe(FerretTagSchema);
+
+const TagsChangeSchema = z
+  .strictObject({
+    add: z.array(TypedTagSchema).max(MAX_FERRET_TAGS).optional(),
+    remove: z.array(TypedTagSchema).max(MAX_FERRET_TAGS).optional(),
+  })
+  .superRefine(({ add = [], remove = [] }, context) => {
+    if (add.length + remove.length === 0)
+      context.addIssue({ code: 'custom', message: 'name a tag to add or to remove' });
+    const both = add.find(tag => remove.includes(tag));
+    if (both !== undefined) context.addIssue({ code: 'custom', message: `${both} is both added and removed` });
   });
+
+/** What a ferret is called: its name, its title and its tags. A daemon that does not know `tags` refuses the body, and says so. */
+const RenameBodySchema = z
+  .strictObject({
+    name: FerretNameSchema.optional(),
+    title: FerretTitleSchema.optional(),
+    tags: TagsChangeSchema.optional(),
+  })
+  .superRefine((value, context) => {
+    if (value.name === undefined && value.title === undefined && value.tags === undefined)
+      context.addIssue({ code: 'custom', message: 'name, title or tags is required' });
+    // Two stores: one body never leaves half of itself done.
+    if (value.tags !== undefined && (value.name !== undefined || value.title !== undefined))
+      context.addIssue({ code: 'custom', message: 'tags are changed on their own, without a name or a title' });
+  });
+type RenameBody = z.infer<typeof RenameBodySchema>;
 
 /** Today's `StopSessionRequestSchema`. */
 const StopBodySchema = z.strictObject({ reason: z.string().min(1).optional() });
@@ -111,8 +140,7 @@ export const parseStartBody = (value: unknown): Omit<StartRequest, 'by'> => {
   };
 };
 
-export const parseRenameBody = (value: unknown): { readonly name?: string; readonly title?: string } =>
-  parse(RenameBodySchema, value);
+export const parseRenameBody = (value: unknown): RenameBody => parse(RenameBodySchema, value);
 
 export const parseStopBody = (value: unknown): { readonly reason?: string } => parse(StopBodySchema, value);
 

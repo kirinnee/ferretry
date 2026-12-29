@@ -234,6 +234,18 @@
   border-radius: var(--radius-control);
   background: var(--err-bg);
 }
+/* Takes one tag away: a small cross in the tag's own box, a finger's height on a phone. */
+.fy-tag-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: max(24px, var(--target-min));
+  min-height: max(24px, var(--target-min));
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
 .fy-action-form__ok {
   display: flex;
   align-items: flex-start;
