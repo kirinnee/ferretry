@@ -6,7 +6,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { RequestCard } from '@ferretry/app';
 import { interact, mount, type Mounted } from '@ferretry/app/testing';
-import { RightQuestionCard, rightQuestionKind, unfenced } from '../../../app/features/requests/right-question-kind.tsx';
+import {
+  MOST_CARDS,
+  RightQuestionCard,
+  rightQuestionKind,
+  unfenced,
+} from '../../../app/features/requests/right-question-kind.tsx';
 import { DaemonResponseError } from '../../../app/lib/agenda-call.ts';
 import { fleetIn } from '../../../app/lib/agenda-fleet.ts';
 import type { AskFull } from '../../../contract/index.ts';
@@ -434,8 +439,24 @@ describe('a question that cannot be read whole', () => {
     mounted = await mount(<>{card?.render({ onDone: never, onRefresh: () => (refreshed += 1) })}</>);
     expect(mounted.container.textContent).toContain("Couldn't read this request. Try again.");
     expect(mounted.container.querySelectorAll('[data-right-question-answer]')).toHaveLength(0);
+    // The way to its page stands there, so a question that never reads can still be looked at and refused.
+    expect(
+      mounted.container.querySelector<HTMLAnchorElement>('[data-right-question-page]')?.getAttribute('href'),
+    ).toContain('A8');
     await interact(() => mounted?.container.querySelector<HTMLButtonElement>('[data-right-question-retry]')?.click());
     expect(refreshed).toBe(1);
+  });
+
+  it('the list read asks for as many rows as the kind lists', async () => {
+    const asked: Array<Record<string, string> | undefined> = [];
+    const client = {
+      call: async (route: string, init?: { query?: Record<string, string> }) => {
+        if (route === 'GET /v1/agenda/asks') asked.push(init?.query);
+        return page([]);
+      },
+    };
+    await rightQuestionKind('made-up', client as never, fleetIn({})).list();
+    expect(asked[0]?.limit).toBe(String(MOST_CARDS));
   });
 
   it('only the list itself failing throws, so the host keeps what it showed', async () => {

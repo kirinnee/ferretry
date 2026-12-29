@@ -27,6 +27,7 @@ import { type AgendaFleet, fleetIn } from '../../lib/agenda-fleet.ts';
 import { type AnswerBody, askAnswers, ferretOf } from '../../lib/ask-answer.ts';
 import { ME_REQUESTS_QUERY, readAsk, readAskPage, readAskTabs } from '../../lib/ask-find.ts';
 import { type AskTabText, plainTitle } from '../../lib/ask-view.ts';
+import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import { daemonId } from '../../lib/machine.ts';
 import { yesWords } from '../../lib/yes-end.ts';
 
@@ -235,7 +236,19 @@ export const COULD_NOT_READ_WORDS = "Couldn't read this request. Try again.";
  * The small card of a question whose whole read failed: it stands from its LIST ROW (its title and number), says it could not be read and
  * offers nothing that allows. Outside the window it is no card at all (it carries no `anywhere`): the way to its page stands there.
  */
-export function UnreadRightQuestion({ ask, onRefresh }: { readonly ask: string; readonly onRefresh: () => void }) {
+export function UnreadRightQuestion({
+  ask,
+  daemon,
+  ferret,
+  onRefresh,
+}: {
+  readonly ask: string;
+  readonly daemon: string;
+  /** The ferret that asked: with it the question's own page can be named. */
+  readonly ferret?: string | undefined;
+  readonly onRefresh: () => void;
+}) {
+  const links = useAgendaLinks();
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2" data-right-question-unreadable={ask}>
       <p className="m-0 min-w-0 break-words text-ui text-err" role="alert">
@@ -244,6 +257,12 @@ export function UnreadRightQuestion({ ask, onRefresh }: { readonly ask: string; 
       <Button data-right-question-retry="" onClick={onRefresh} type="button" variant="secondary">
         Try again
       </Button>
+      {/* A question that never reads can else be neither read nor refused here: its own page can. */}
+      {ferret === undefined ? null : (
+        <a className="kt-btn" data-right-question-page="" href={links.ask(daemonId(daemon), ferret, ask)}>
+          Open its page
+        </a>
+      )}
     </div>
   );
 }
@@ -267,7 +286,8 @@ export function rightQuestionKind(
   return {
     // Only the LIST failing throws (the host then keeps what it showed). One question that cannot be read stands as a small card from its row.
     list: async () => {
-      const { page } = await readAskPage(client, ME_REQUESTS_QUERY);
+      // Asks for as many rows as it lists: the default page of 25 would make MOST_CARDS only a word.
+      const { page } = await readAskPage(client, { ...ME_REQUESTS_QUERY, limit: MOST_CARDS });
       const rows = page.rows.filter(row => row.waiting === 'owner' && isRightQuestionRow(row)).slice(0, MOST_CARDS);
       const keptNow = new Map<string, readonly AskTabText[]>();
       const cards = await inGroups(rows, READ_AT_ONCE, async (row): Promise<RequestCard | null> => {
@@ -280,7 +300,9 @@ export function rightQuestionKind(
           raisedAt: row.at,
           version: 'unread',
           title: plainTitle(row.title),
-          render: hooks => <UnreadRightQuestion ask={row.id} onRefresh={hooks.onRefresh} />,
+          render: hooks => (
+            <UnreadRightQuestion ask={row.id} daemon={daemon} ferret={row.from} onRefresh={hooks.onRefresh} />
+          ),
         });
         let ask: AskFull;
         try {
