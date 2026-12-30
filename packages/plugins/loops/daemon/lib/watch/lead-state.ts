@@ -65,7 +65,7 @@ export type Walls = 'walls' | 'open' | 'unknown';
  */
 export const leadWallsOf =
   (
-    ferrets: Pick<FerretsApi, 'get' | 'launchDrift'>,
+    ferrets: Pick<FerretsApi, 'get' | 'launchDrift' | 'harnessFacts'>,
     runtimes: () => Pick<RuntimesApi, 'catalog'> | undefined,
   ): ((lead: FerretId) => Promise<Walls>) =>
   async lead => {
@@ -75,7 +75,11 @@ export const leadWallsOf =
       if (catalog === undefined || record === undefined || record.runtime === undefined) return 'unknown';
       const view = (await catalog.catalog()).find(each => each.name === record.runtime || each.id === record.runtime);
       if (view === undefined) return 'unknown';
-      if (view.harness === 'claude-code') return 'open';
+      // What the harness says of ITSELF, never its name: a harness nobody knows is not known to be open.
+      const facts = ferrets.harnessFacts(view.harness);
+      if (facts === undefined) return 'unknown';
+      // A harness whose own Auto check judges the whole command (`checksAutoLaunch`) has no walls a command could slip past; any other harness not on skip does.
+      if (facts.checksAutoLaunch === true) return 'open';
       if (view.fixedLayer?.agentPermissions !== 'skip') return 'walls';
       const drift = await ferrets.launchDrift?.(lead);
       return drift === 'current' || drift === 'other' ? 'open' : drift === 'mode' ? 'walls' : 'unknown';

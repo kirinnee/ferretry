@@ -144,9 +144,17 @@ describe('the walls of the runtime of a lead: where a check the daemon spawns ru
       | undefined;
     readonly drift?: Drift;
   }) =>
-    leadWallsOf({ get: async () => options.record as never, launchDrift: async () => options.drift as never }, () =>
-      options.catalog === undefined ? undefined : ({ catalog: async () => options.catalog } as never),
+    leadWallsOf(
+      {
+        get: async () => options.record as never,
+        launchDrift: async () => options.drift as never,
+        harnessFacts: factsOf,
+      },
+      () => (options.catalog === undefined ? undefined : ({ catalog: async () => options.catalog } as never)),
     )(lead);
+  /** What each harness says of itself: only Claude Code checks Auto itself; a harness nobody knows says nothing. */
+  const factsOf = (key: string) =>
+    key === 'claude-code' ? ({ checksAutoLaunch: true } as never) : key === 'codex' ? ({} as never) : undefined;
   const claude = (permissions: string) => [
     { name: 'rt', id: 'r-1', harness: 'claude-code', fixedLayer: { agentPermissions: permissions } },
   ];
@@ -173,6 +181,11 @@ describe('the walls of the runtime of a lead: where a check the daemon spawns ru
     expect(await wallsOf({ record: { runtime: 'rt' }, catalog: undefined })).toBe('unknown');
     expect(await wallsOf({ record: { runtime: 'other' }, catalog: codex('skip') })).toBe('unknown');
   });
+
+  test('a harness nobody knows is not known to be open', async () => {
+    const third = [{ name: 'rt', id: 'r-3', harness: 'fake-third', fixedLayer: { agentPermissions: 'auto' } }];
+    expect(await wallsOf({ record: { runtime: 'rt' }, catalog: third })).toBe('unknown');
+  });
 });
 
 describe('what cannot be read is not known', () => {
@@ -182,6 +195,7 @@ describe('what cannot be read is not known', () => {
         get: async () => {
           throw new Error('the Ferrets plugin is not running');
         },
+        harnessFacts: () => undefined,
       },
       () => ({ catalog: async () => [] }) as never,
     );
