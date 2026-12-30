@@ -214,7 +214,14 @@ this page, which is still how a message reaches the pane.
   PATCH and DELETE never say "not found" while a send of that id is on its way in (its files, its text and the ferret's
   terminal come before its first line): they wait for it, at most 15 seconds, and look again. Edited words go under an id
   of their own, so a request that arrives late cannot swallow them. The question ends after 30 seconds at the latest. A machine that
-  does not answer changes nothing, and the editor keeps the new words. The `now` flag rides the outbox untouched, and so
+  does not answer changes nothing, and the editor keeps the new words. An edit that comes too late (the ferret took the
+  message, also while the editor stood open) gives the new words back to the message box and never writes over what
+  stands there: in the chat in front of it, from a queue page behind it, and there they are remembered until the box has
+  met the machine's draft. Never words the ferret has: an edit the queue already made is answered as made after the
+  message has gone on, so a Save whose answer was lost is asked once more before anything comes back. A queue page keeps a
+  row whose editor is open, or that still says something, in its place after the message has left the queue. Known: after a
+  full reload before that chat was opened, with nothing in the machine's draft, the words stand behind "Restore them" and
+  not in the box, because words that were sent must never come back by themselves. The `now` flag rides the outbox untouched, and so
   do the Agenda items a reply is about (the composer's "re" chips, `referencesOf`): they are stored beside the
   words and sent as the `^A3` prefix on every attempt, so a reply that leaves after a reload is still about its
   item, while an edit shows only what was typed.

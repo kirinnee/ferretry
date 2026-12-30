@@ -33,8 +33,11 @@ const world = (folder = new MemoryStateFolder(), store = new StubAsksV2Store(), 
   const refuses = { asks: false };
   /** The tasks each item of the lead links. */
   const linked = new Map<string, readonly string[]>();
+  /** The items of the lead that are asked with another ferret's open one. */
+  const standing = new Set<string>();
   const asks = {
     ...plain,
+    standingItems: async (ferret: string) => (ferret === LEAD ? ([...standing] as never[]) : []),
     find: async (...asked: Parameters<typeof plain.find>) => {
       if (refuses.asks) throw new Error('the agenda is damaged');
       return await plain.find(...asked);
@@ -100,7 +103,29 @@ const world = (folder = new MemoryStateFolder(), store = new StubAsksV2Store(), 
     );
     linked.set(id as string, tasks);
   };
-  return { asksItself, owner, folder, store, time, said, conversation, ferrets, notices, pass, sent, items, refuses };
+  /** All it asked is closed; `beside`: because it is asked with another ferret's open one. */
+  const closesIts = async (beside: boolean): Promise<void> => {
+    for (const id of linked.keys()) {
+      if (beside) standing.add(id);
+      await store.view(LEAD).close(id as AskId, { reason: 'withdrawn' }, { requestId: `gone-${id}` });
+    }
+  };
+  return {
+    asksItself,
+    closesIts,
+    owner,
+    folder,
+    store,
+    time,
+    said,
+    conversation,
+    ferrets,
+    notices,
+    pass,
+    sent,
+    items,
+    refuses,
+  };
 };
 
 describe('a pull request that waits for its lead', () => {
@@ -273,6 +298,16 @@ describe('a pull request nobody takes, with no Warden there', () => {
     await pass(1);
     expect(lines()).toEqual(['request 1', 'request 11', 'request 21']);
   });
+
+  for (const beside of [true, false])
+    it(`should ${beside ? 'leave out' : 'say'} a merge its lead asked for on an item that ${beside ? 'is asked with another ferret’s open one' : 'it took back'}`, async () => {
+      const { notices, pass, items, asksItself, closesIts } = world();
+      await asksItself('May I merge PR #1?', ['F1']);
+      await closesIts(beside);
+      await notices.reconcile([look({ task: 'F1' }, [seen('owner-merge', 'head-1', { waitsFor: 'owner' })], 1)]);
+      await pass(1);
+      expect(items().filter(each => each.raisedBy === 'daemon')).toHaveLength(beside ? 0 : 1);
+    });
 
   it('should name twelve of many on the item', async () => {
     const { notices, ferrets, pass, items } = world();

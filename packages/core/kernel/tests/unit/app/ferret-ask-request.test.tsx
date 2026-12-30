@@ -96,6 +96,21 @@ describe('the card of a plugin a ferret asks for', () => {
     expect(await unseenFoot(must(listed, 'a card'))).toEqual({ look: true, atOnce: ['No'], other: [] });
   });
 
+  it('has at once what lets nothing through: the way back while its seconds run, and the restart that waits', async () => {
+    const unseen = async (ask: FerretAskView) => {
+      const [listed] = await ferretAskKind(recordingClient(() => ({ asks: [ask] })).client).list();
+      return await unseenFoot(must(listed, 'a card'));
+    };
+    expect(await unseen(UNDONE as FerretAskView)).toEqual({ look: false, atOnce: ['Undo'], other: [] });
+    const goesBack = { ...UNDONE, undo: { ...UNDONE.undo, kind: 'return' as const } };
+    expect(await unseen(goesBack)).toEqual({ look: true, atOnce: ['Undo now'], other: [] });
+    expect(await unseen({ ...ASK, phase: 'restart' })).toEqual({
+      look: true,
+      atOnce: ['With the next restart'],
+      other: [],
+    });
+  });
+
   it('yes: tried first, then the passkey once, then the very same yes', async () => {
     let tries = 0;
     const prompts: string[] = [];
