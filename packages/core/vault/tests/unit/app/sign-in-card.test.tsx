@@ -70,12 +70,16 @@ async function card(request = asking('password'), options: { answer?: (route: st
     return {};
   });
   const done: string[] = [];
+  let refreshes = 0;
   const held: { holding: boolean; settled?: string }[] = [];
   const element = (next: typeof request) => (
     <InputCard
       client={rig.client}
       now={options.now ?? NOW}
       onDone={() => done.push('done')}
+      onRefresh={() => {
+        refreshes += 1;
+      }}
       onHold={(holding, settled) => held.push(settled === undefined ? { holding } : { holding, settled })}
       request={next}
     />
@@ -86,7 +90,7 @@ async function card(request = asking('password'), options: { answer?: (route: st
     await mounted.render(element(next));
     await settle();
   };
-  return { ...rig, mounted, root: mounted.container, done, held, again };
+  return { ...rig, mounted, root: mounted.container, done, held, again, refreshed: () => refreshes };
 }
 
 describe('the sign-in card: the address', () => {
@@ -745,6 +749,17 @@ describe('the sign-in card: the Save question', () => {
       expect(has(root, '[data-sign-in-not-now]')).toBe(false);
       expect(text(root, '[data-sign-in-save-answered]')).toBe('What came of it.');
     });
+
+  it('should keep the window on a Save that did not go through: nothing answered, the card read again', async () => {
+    const { root, done, refreshed } = await card(saving({}), {
+      answer: route => (route === SAVE_ROUTE ? { saved: false, sentence: 'It was not saved.' } : undefined),
+    });
+    await click(q(root, '[data-sign-in-save-button]'));
+    await settle();
+    expect(done).toEqual([]);
+    expect(refreshed()).toBe(1);
+    expect(has(root, '[data-sign-in-save-answered]')).toBe(false);
+  });
 
   it('should mark the name it brought itself, and not the one the owner typed', async () => {
     const { root } = await card(saving({}));

@@ -483,6 +483,12 @@ export function SignInCard({
         // The daemon keeps where the code came from with the way, whichever button was pressed.
         ...(codeFrom !== undefined ? { codeFrom } : {}),
       });
+      // A Save that did not go through is no answer: the machine keeps the question (it says so and offers Close), so the card is read again and stays until it is closed.
+      if (choice === 'save' && !result.saved) {
+        onHold?.(false);
+        onRefresh?.();
+        return;
+      }
       onHold?.(false, result.sentence);
       setSavedWords(result.sentence);
       onDone();
