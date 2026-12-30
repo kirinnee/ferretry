@@ -271,6 +271,9 @@ export async function wholeWayWorld(options: WorldOptions) {
     scripts: { scriptedOrigins: () => ({ hosts: new Map<string, number>() }) },
   });
 
+  /** What the site shows a window that opens now: its login pages, or its home once it holds the sign-in. */
+  let site = options.site;
+
   // ── Browsers ─────────────────────────────────────────────────────────────────────────────────────────────
   const why: string[] = [];
   const doors = new SignInDoors({
@@ -291,7 +294,7 @@ export async function wholeWayWorld(options: WorldOptions) {
       allowed: async () => true,
       open: async ask => {
         opened.push(ask.url);
-        const page = new MadeUpPage(`pg-${String(windows.length + 2)}`, options.site);
+        const page = new MadeUpPage(`pg-${String(windows.length + 2)}`, site);
         windows.push(page);
         pages.set(page.id, page);
         return { id: page.id, lifetime: page.lifetime } as never;
@@ -378,6 +381,10 @@ export async function wholeWayWorld(options: WorldOptions) {
     control,
     live: async () => await links.links(),
     presses,
+    /** The site signed this profile in, or signed it out again: from now on a new window sees these pages. */
+    siteShows: (stops: readonly Stop[]) => {
+      site = stops;
+    },
     /** The graph knows this profile signed in there before: what a session that ran out looks like. */
     knownHere: async () => void (await links.record([{ signIn: signIn.id, identity: PROFILE, how: 'filled' }])),
     sign: async (site: string) => {
