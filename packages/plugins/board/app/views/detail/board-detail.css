@@ -301,6 +301,7 @@
 .fy-board-detail__joined-title {
   margin: 0;
   font-size: var(--text-base);
+  font-weight: var(--weight-strong);
 }
 .fy-board-detail__detail {
   min-width: 0;

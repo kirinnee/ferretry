@@ -24,11 +24,11 @@ const PAGE = 200;
 const DROP_COUNTS = "json_extract(t.body, '$.dropped.at') = json_extract(l.state_at, '$.droppedAt')";
 const FROM = `FROM card_links l JOIN tasks t ON t.id = substr(l.card_id, ${KEY.length + 1})`;
 
-export const MERGE_OF_SQL = `SELECT l.state, l.state_at AS record, ${DROP_COUNTS} AS counts ${FROM} WHERE l.card_id = ? AND l.kind = '${KIND}' LIMIT 1`;
-export const MERGED_INTO_SQL = `SELECT l.state_at AS record ${FROM} WHERE l.kind = '${KIND}' AND l.ref = ? AND l.state = '${STANDS}' AND ${DROP_COUNTS} AND l.card_id > ? ORDER BY l.card_id LIMIT ${PAGE}`;
-export const MERGE_WAYS_SQL = `SELECT l.card_id AS key, l.ref AS into_id, json_extract(l.state_at, '$.branch') AS branch ${FROM} WHERE l.kind = '${KIND}' AND l.state = '${STANDS}' AND ${DROP_COUNTS} AND l.card_id > ? ORDER BY l.card_id LIMIT ${PAGE}`;
+const MERGE_OF_SQL = `SELECT l.state, l.state_at AS record, ${DROP_COUNTS} AS counts ${FROM} WHERE l.card_id = ? AND l.kind = '${KIND}' LIMIT 1`;
+const MERGED_INTO_SQL = `SELECT l.state_at AS record ${FROM} WHERE l.kind = '${KIND}' AND l.ref = ? AND l.state = '${STANDS}' AND ${DROP_COUNTS} AND l.card_id > ? ORDER BY l.card_id LIMIT ${PAGE}`;
+const MERGE_WAYS_SQL = `SELECT l.card_id AS key, l.ref AS into_id, json_extract(l.state_at, '$.branch') AS branch ${FROM} WHERE l.kind = '${KIND}' AND l.state = '${STANDS}' AND ${DROP_COUNTS} AND l.card_id > ? ORDER BY l.card_id LIMIT ${PAGE}`;
 
-export const MERGES_SINCE_SQL = `SELECT l.state, l.state_at AS record, ${DROP_COUNTS} AS counts ${FROM} WHERE l.kind = '${KIND}' AND (json_extract(l.state_at, '$.at') > ?1 OR json_extract(l.state_at, '$.undoneAt') > ?1) ORDER BY json_extract(l.state_at, '$.at') DESC LIMIT ${PAGE}`;
+const MERGES_SINCE_SQL = `SELECT l.state, l.state_at AS record, ${DROP_COUNTS} AS counts ${FROM} WHERE l.kind = '${KIND}' AND (json_extract(l.state_at, '$.at') > ?1 OR json_extract(l.state_at, '$.undoneAt') > ?1) ORDER BY json_extract(l.state_at, '$.at') DESC LIMIT ${PAGE}`;
 
 /**
  * Whoever stood on the one task stands on the other, in the same write: a ferret's "done" is about the task it stands on, so there is no moment, and
