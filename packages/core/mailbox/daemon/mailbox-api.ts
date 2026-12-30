@@ -1,4 +1,4 @@
-import { err, ok } from '@ferretry/std';
+import { err, milliseconds, ok } from '@ferretry/std';
 import { ApiError, type KernelPorts } from '@ferretry/kernel/contract';
 import { AGENT_ORIGIN, type LaunchOrigin, PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
 import {
@@ -11,15 +11,21 @@ import {
   type SendLedger,
   type SessionQueue,
   type SentDraftClearer,
+  type QueuedMessage,
+  QueueRefused,
 } from '../contract/index.ts';
 import type { MountRoute } from './lib/api.ts';
 import { messageWithAttachments } from './lib/attachments-delivery.ts';
 import { sessionSendRoutes, SessionSendError } from './lib/delivery/mounts/session-send.ts';
 import { SendsPager } from './lib/delivery/sends-pager.ts';
+import { SendsUnderWay } from './send-serial.ts';
 import { lapSince, type SendLaps, SLOW_SEND_MS, timeInto } from './send-timing.ts';
 import type { buildSendHalf, UnwiredSend } from './send-half.ts';
 import { actRefusal, refusalCode, sendActRefusal } from './lib/send-refusals.ts';
 import { passiveState } from './lib/passive-lead.ts';
+
+/** How long a cancel or an edit waits for a send of its id that is on its way in, before it says so; below the page's own limit for asking. */
+const UNDER_WAY_WAIT_MS = 15_000;
 
 /** What the send half hands over, and the queue it and the routes read: everything the port and the routes need. */
 export interface MailboxParts {
@@ -212,12 +218,27 @@ export function sendApi({
 
 /** The routes of the send path over the same half (`sessionSendRoutes`). */
 export function sendRoutes(
-  { send, queue, ledger }: Pick<MailboxParts, 'send' | 'queue' | 'ledger'>,
+  { kernel, send, queue, ledger }: Pick<MailboxParts, 'kernel' | 'send' | 'queue' | 'ledger'>,
   clearer: SentDraftClearer | undefined,
 ): readonly MountRoute[] {
   const pager = new SendsPager(ledger);
   const { prepared, sendActs, interruptFerret, mayGo, deliverAttachments, submit, keptSend, records } = send;
   const { sendsStamp, awaitStatus, queueMessages, queueStamp, queueFailure, handoffOf } = send;
+  const underWay = new SendsUnderWay();
+  /** A change of a queued message. "Not found" is said only when no send of that id is on its way in: then it is looked for once more. */
+  const changeQueued = async (id: string, messageId: string, change: () => Promise<QueuedMessage>) => {
+    try {
+      return await change();
+    } catch (error) {
+      if (!(error instanceof QueueRefused) || error.refusal !== 'not_found') return queueFailure(error);
+      const settled = await underWay.settled(id, messageId, async () => {
+        await kernel.clock.sleep(milliseconds(UNDER_WAY_WAIT_MS));
+      });
+      if (settled === 'still')
+        throw new SessionSendError('pending', `message ${messageId} is on its way in; ask again in a moment`);
+      return settled === 'none' ? queueFailure(error) : await change().catch(queueFailure);
+    }
+  };
   return sessionSendRoutes(
     {
       send: async (
@@ -227,25 +248,26 @@ export function sendRoutes(
           readonly sendId: string;
           readonly senderSessionId?: string | undefined;
         },
-      ) => {
-        const kept = await keptSend(parseSessionId(id), request.sendId);
-        if (kept !== undefined) return kept;
-        // Asked before the text is prepared: a refused send runs no `message.before-send` transform.
-        mayGo(request);
-        const delivered = await deliverAttachments(
-          parseSessionId(id),
-          request.attachmentIds,
-          request.message,
-          request.attachmentNames,
-        );
-        // The names this message gave its files were used once, by the copies written just now and the paths in the text: nothing
-        // after the intake (the queue, the send log, a retry) carries them, so the stored lines keep their shape.
-        const { attachmentNames: _names, ...unnamed } = request;
-        return await submit(parseSessionId(id), {
-          ...unnamed,
-          message: messageWithAttachments(await prepared(id, request.message), delivered),
-        });
-      },
+      ) =>
+        await underWay.during(id, request.sendId, async () => {
+          const kept = await keptSend(parseSessionId(id), request.sendId);
+          if (kept !== undefined) return kept;
+          // Asked before the text is prepared: a refused send runs no `message.before-send` transform.
+          mayGo(request);
+          const delivered = await deliverAttachments(
+            parseSessionId(id),
+            request.attachmentIds,
+            request.message,
+            request.attachmentNames,
+          );
+          // The names this message gave its files were used once, by the copies written just now and the paths in the text: nothing
+          // after the intake (the queue, the send log, a retry) carries them, so the stored lines keep their shape.
+          const { attachmentNames: _names, ...unnamed } = request;
+          return await submit(parseSessionId(id), {
+            ...unnamed,
+            message: messageWithAttachments(await prepared(id, request.message), delivered),
+          });
+        }),
       interrupt: async (id: string, cause?: InterruptCause, by?: 'ferret') =>
         await interruptFerret(id, cause, by === undefined),
       sends: records,
@@ -260,8 +282,9 @@ export function sendRoutes(
       queue: queueMessages,
       queueStamp,
       editQueued: async (id, messageId, text) =>
-        await queue.edit(parseSessionId(id), messageId, text).catch(queueFailure),
-      cancelQueued: async (id, messageId) => await queue.cancel(parseSessionId(id), messageId).catch(queueFailure),
+        await changeQueued(id, messageId, async () => await queue.edit(parseSessionId(id), messageId, text)),
+      cancelQueued: async (id, messageId) =>
+        await changeQueued(id, messageId, async () => await queue.cancel(parseSessionId(id), messageId)),
       retry: async (id, sendId, force) =>
         (await send.retryOwned?.(parseSessionId(id), sendId, force).catch(sendActRefusal)) ??
         sendRecordView(
