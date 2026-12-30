@@ -47,3 +47,20 @@ export const tinyPackFor = (language: string | null): TinyPack | null =>
 
 /** The languages whose speed and mistakes the project has measured itself; the others are said not to be. */
 export const MEASURED_LANGUAGES: readonly string[] = ['en', 'de', 'es'];
+
+/** The page's own language tag, or `null` outside a browser. */
+export const pageLanguageTag = (): string | null =>
+  typeof navigator === 'undefined' ? null : (navigator.language ?? null);
+
+/**
+ * The engines a list shows: every model, but ONE TinyASR card — the pack of the language in use — plus the pack that is chosen
+ * if the language moved since (so a chosen card never disappears). A language no pack speaks shows no TinyASR card.
+ */
+export const visibleModels = <T extends { readonly id: string }>(
+  models: readonly T[],
+  language: string | null,
+  chosen: string | null,
+): readonly T[] => {
+  const pack = tinyPackFor(language)?.id ?? null;
+  return models.filter(model => !isTinyPackId(model.id) || model.id === pack || model.id === chosen);
+};

@@ -13,19 +13,18 @@
 
 import { Radio, ShieldCheck } from 'lucide-react';
 import { useOnDeviceInstall } from '../../hooks/use-on-device-install.ts';
-import { LighterLine, lighterVoiceOf } from '../../components/lighter-offer.tsx';
 import { Button, cn, SelectBox, SettingGroup, SettingRow } from '../../shell-voice.ts';
 import { type BrowserRecognitionProvider, BrowserRecognitionSession } from '../../lib/stt/browser-recognition.ts';
 import type { BrowserRecognitionSupport } from '../../lib/stt/browser-recognition.ts';
-import {
-  CLASSIC_ENGINE,
-  type DefaultContext,
-  defaultOnDeviceEngine,
-  effectiveEngine,
-  visibleModels,
-} from '../../lib/stt/engine-defaults.ts';
+import { DEFAULT_ON_DEVICE_ENGINE, type DeviceClass, effectiveEngine } from '../../lib/stt/engine-defaults.ts';
 import { ON_DEVICE_MODELS, type OnDeviceModel } from '../../lib/stt/model-catalog.ts';
-import { MEASURED_LANGUAGES, TINY_LANGUAGES } from '../../lib/stt/tiny-packs.ts';
+import {
+  dictationLanguage,
+  MEASURED_LANGUAGES,
+  pageLanguageTag,
+  TINY_LANGUAGES,
+  visibleModels,
+} from '../../lib/stt/tiny-packs.ts';
 import { formatMegabytes } from '../../lib/stt/model-store.ts';
 import type { OnDeviceVoice } from '../../lib/stt/on-device-voice.ts';
 import type { OnDeviceVoices } from '../../lib/stt/on-device-voices.ts';
@@ -44,13 +43,9 @@ const INSTALL_FOOTNOTE =
   'Downloaded once from Hugging Face, checked byte for byte, and kept in this browser. Browsers can clear site data they need room for; if that happens, install it again here.';
 
 /** What a device dictates with until it chooses, when it has a default. */
-export const defaultEngineNote = (context: DefaultContext): string => {
-  const id = defaultOnDeviceEngine(context);
-  const model = ON_DEVICE_MODELS.find(entry => entry.id === id);
-  const name = model?.shortName ?? 'its default';
-  return id === CLASSIC_ENGINE && context.held.classic !== false
-    ? `Nothing chosen yet, so this device dictates with ${name}, which it already has. Choose another any time.`
-    : `Nothing chosen yet, so this device dictates with ${name}, after you install it. Choose another any time.`;
+export const defaultEngineNote = (device: DeviceClass): string => {
+  const model = ON_DEVICE_MODELS.find(entry => entry.id === DEFAULT_ON_DEVICE_ENGINE[device]);
+  return `Nothing chosen yet, so this ${device} dictates with ${model?.shortName ?? 'its default'}, after you install it. Choose another any time.`;
 };
 
 /** The two-letter codes TinyASR speaks, written out in English ("German"). */
@@ -63,7 +58,7 @@ const languageName = (code: string): string => {
 };
 
 export const LANGUAGE_HINT = 'TinyASR hears one language at a time';
-export const LANGUAGE_EXPLANATION = `Tell TinyASR which language you speak. English, German and Spanish are measured by us; the others are not, so they may make more mistakes than we say. A language it does not have keeps Parakeet 110M, which is English only.`;
+export const LANGUAGE_EXPLANATION = `Tell TinyASR which language you speak. English, German and Spanish are measured by us; the others are not, so they may make more mistakes than we say. Parakeet 110M is English only.`;
 const DEVICE_LANGUAGE = '';
 
 /**
@@ -72,14 +67,14 @@ const DEVICE_LANGUAGE = '';
  */
 export const activeEngineNote = (
   engine: DictationEngineId | null,
-  context?: DefaultContext,
+  device?: DeviceClass,
   computer: string | null = null,
 ): string => {
   if (computer !== null) {
     const sound = soundSentences({ by: 'computer', name: computer });
     return engine === null ? sound.help : sound.settings;
   }
-  if (engine === null) return context === undefined ? NO_ENGINE_NOTE : defaultEngineNote(context);
+  if (engine === null) return device === undefined ? NO_ENGINE_NOTE : defaultEngineNote(device);
   if (engine === 'browser') return BROWSER_ACTIVE_NOTE;
   const model = ON_DEVICE_MODELS.find(entry => entry.id === engine);
   return soundSentences({ by: 'engine', name: model?.shortName ?? 'This engine' }).settings;
@@ -137,14 +132,11 @@ export interface EngineSectionProps {
   readonly clock?: TrialClock;
   /** The models to list. The catalog by default; suites list their own. */
   readonly models?: readonly OnDeviceModel[];
-  /** What the default engine reads (the language heard and what this device holds): marks the engine used until one is chosen. */
-  readonly defaults: DefaultContext;
+  /** Phone or computer: marks the engine this device dictates with until it chooses one. */
+  readonly deviceClass: DeviceClass;
   /** The language picked, or `null` for the device's own. */
   readonly language: string | null;
   onLanguage(language: string | null): void;
-  /** "Not now" was pressed on the lighter-model line. */
-  readonly lighterNotNow: boolean;
-  onLighterNotNow(): void;
   /** The machine's default engine (`voice.yaml`), which an unset device dictates with; `null` when it names none or is unread. */
   readonly machineDefault?: 'parakeet' | 'browser' | null;
   /** The computer that dictates for this device because no engine fits it, by name; `null` while the device does it itself. */
@@ -161,11 +153,9 @@ export function EngineSection({
   browserProvider,
   clock = pageClock,
   models = ON_DEVICE_MODELS,
-  defaults,
+  deviceClass,
   language,
   onLanguage,
-  lighterNotNow,
-  onLighterNotNow,
   machineDefault = null,
   computer = null,
   deviceMemoryGb = readDeviceMemoryGb(),
@@ -176,16 +166,9 @@ export function EngineSection({
   // The engine Try it uses, and the card shown as selected: the chosen one, else the one the microphone dictates with
   // (the machine's default, else this device's: Parakeet 110M), the same order dictation reads. Nothing is written until a
   // card is pressed.
-  const trialEngine = effectiveEngine(value, machineDefault, defaults);
+  const trialEngine = effectiveEngine(value, machineDefault, deviceClass);
   // One TinyASR card, the pack of the language in use (and the pack that was chosen, if the language moved since).
-  const shown = visibleModels(models, defaults.language, value);
-  const offeredVoice = lighterVoiceOf(
-    voices,
-    { engine: value, lighterNotNow },
-    machineDefault,
-    defaults,
-    deviceMemoryGb,
-  );
+  const shown = visibleModels(models, dictationLanguage(language, pageLanguageTag()), value);
   const inheritsBrowser = value === null && trialEngine === 'browser';
   const onDevice = computer === null && isOnDeviceEngine(value);
   const trialModel = models.find(model => model.id === trialEngine);
@@ -198,7 +181,6 @@ export function EngineSection({
         explanation={`${ENGINE_LIST_INTRO} ${INSTALL_FOOTNOTE}`}
       >
         <div className="fy-vs-body fy-vs-engines" data-engine-section="">
-          {offeredVoice === null ? null : <LighterLine voice={offeredVoice} onNotNow={onLighterNotNow} />}
           <EngineCardGrid
             value={trialEngine}
             onChoose={choice => {
@@ -206,7 +188,7 @@ export function EngineSection({
             }}
             voices={voices}
             browserSupport={browserSupport}
-            defaultEngine={defaultOnDeviceEngine(defaults)}
+            deviceClass={deviceClass}
             models={shown}
             off={false}
             deviceMemoryGb={deviceMemoryGb}
@@ -222,7 +204,7 @@ export function EngineSection({
             {value === 'browser' || inheritsBrowser ? (
               <Radio size={14} aria-hidden="true" className="mr-1 inline align-text-bottom" />
             ) : null}
-            {activeEngineNote(inheritsBrowser ? 'browser' : value, defaults, computer)}
+            {activeEngineNote(inheritsBrowser ? 'browser' : value, deviceClass, computer)}
           </p>
         </div>
       </SettingRow>

@@ -46,7 +46,7 @@
 
 import { Spinner } from '@ferretry/app/ui';
 import { AlertCircle, EyeOff, Mic, RotateCcw, Square, X } from 'lucide-react';
-import { type ReactNode, useId } from 'react';
+import { useId } from 'react';
 import type { DictationPhase, DictationReview } from '../hooks/use-dictation.ts';
 import { cn } from '../shell-voice.ts';
 import type { CaptureMonitor } from '../lib/stt/level-monitor.ts';
@@ -225,8 +225,6 @@ export interface DictationSheetProps {
   readonly computer?: string | null;
   /** Stage `asking`: yes, dictate on the computer. */
   onAgree?(): void;
-  /** The line that offers the lighter model (`lighter-offer.tsx`), drawn under a finished take only, never before or during one. */
-  readonly lighter?: ReactNode;
 }
 
 /** Every strip action is a 44px square: this panel is used one-handed. */
@@ -358,7 +356,6 @@ export function DictationSheet({
   elsewhere = false,
   computer = null,
   onAgree,
-  lighter = null,
 }: DictationSheetProps) {
   const baseId = useId();
   const titleId = `${baseId}-title`;
@@ -445,7 +442,6 @@ export function DictationSheet({
             onRetry={onRetry}
             {...(onDetails === undefined ? {} : { onDetails })}
           />
-          {lighter}
         </>
       ) : stage === 'asking' && computer !== null ? (
         <div className="flex min-w-0 flex-col gap-xs px-2 py-1.5">

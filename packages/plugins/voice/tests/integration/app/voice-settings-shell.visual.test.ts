@@ -106,25 +106,42 @@ const overflowing = async (page: Page): Promise<readonly string[]> =>
     return out.slice(0, 8);
   });
 
+const VIEWPORTS: readonly Viewport[] = [
+  { name: '390', width: 390, height: 844, phone: true },
+  { name: '1280', width: 1280, height: 900, phone: false },
+];
+
 describe('Voice settings in the real Settings shell', () => {
-  it('Voice (this device) fits the panel and draws its three engine cards (390, light)', async () => {
-    const { page, problems, close } = await open(
-      { name: '390', width: 390, height: 844, phone: true },
-      'light',
-      'voice',
-    );
-    try {
-      await page.waitForSelector('.fy-engine-card');
-      // The list is short (Parakeet 110M, the Google engine and the browser's voice); every engine is one press away.
-      expect(await page.locator('.fy-engine-card').count()).toBe(3);
-      expect(await overflowing(page), 'nothing sticks out of the panel').toEqual([]);
-      expect(
-        await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
-        'no sideways scroll',
-      ).toBeLessThanOrEqual(0);
-      expect(problems).toEqual([]);
-    } finally {
-      await close();
+  for (const viewport of VIEWPORTS) {
+    for (const scheme of ['light', 'dark'] as const) {
+      it(`Voice (this device) fits the panel and draws its engine cards with the one TinyASR card (${viewport.name}, ${scheme})`, async () => {
+        const { page, problems, close } = await open(viewport, scheme, 'voice');
+        try {
+          await page.waitForSelector('.fy-engine-card');
+          // Parakeet 110M, the Google engine, the ONE TinyASR card (the pack of the page's language, English) and the browser's voice.
+          expect(await page.locator('.fy-engine-card').count()).toBe(4);
+          const tiny = page.locator('.fy-engine-card[data-engine^="tinyasr-"]');
+          expect(await tiny.count()).toBe(1);
+          const words = (await tiny.innerText()).replace(/\s+/gu, ' ');
+          expect(words).toContain('Small download, faster on a weak phone.');
+          expect(words).toContain('Makes more mistakes and often misses short words.');
+          expect(words).toContain('Hears one language at a time.');
+          // Pressing it chooses it (a card is a choice); nothing else is chosen for anyone by the page.
+          expect(await page.locator('.fy-engine-card[data-selected="true"]').count()).toBe(1);
+          expect(await page.locator('#stt-language').count()).toBe(1);
+          expect(await overflowing(page), 'nothing sticks out of the panel').toEqual([]);
+          expect(
+            await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+            'no sideways scroll',
+          ).toBeLessThanOrEqual(0);
+          const shots = process.env.FY_VOICE_SHOTS;
+          if (shots !== undefined && shots !== '')
+            await tiny.screenshot({ path: join(shots, `tinyasr-card-${viewport.name}-${scheme}.png`) });
+          expect(problems).toEqual([]);
+        } finally {
+          await close();
+        }
+      });
     }
-  });
+  }
 });

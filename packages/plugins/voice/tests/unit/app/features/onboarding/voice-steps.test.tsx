@@ -92,10 +92,11 @@ const voicesThatRun = (runs: boolean): OnDeviceVoices =>
   );
 
 const voiceProps = (overrides: Partial<VoiceStepProps> = {}): VoiceStepProps => ({
-  settings: settingsOf(),
+  settings: { ...settingsOf(), language: 'en' },
   update: () => undefined,
   voices: voicesThatRun(true),
   browserSupport: AVAILABLE_RECOGNITION,
+  deviceClass: 'computer',
   ...overrides,
 });
 
@@ -103,12 +104,12 @@ const engines = (container: HTMLElement): string[] =>
   [...container.querySelectorAll<HTMLElement>('.fy-engine-card')].map(node => node.dataset.engine ?? '');
 
 describe('<VoiceStep>', () => {
-  it('shows at once with no title or button of its own, the default chosen (TinyASR, on a device that holds nothing), and the engines with Off', async () => {
+  it('shows at once with no title or button of its own, Parakeet 110M chosen, and the engines with Off', async () => {
     const { calls, host } = fakeHost();
     const view = await mount(<VoiceStep {...voiceProps({ step: host })} />);
     expect(view.container.querySelector('h2')).toBeNull();
     expect(view.container.querySelector('.fy-voice-step-line')?.textContent?.length).toBeLessThanOrEqual(160);
-    expect(view.container.querySelector<HTMLElement>('[data-engine="tinyasr-en-ru-uk"]')?.dataset.selected).toBe(
+    expect(view.container.querySelector<HTMLElement>('[data-engine="parakeet-tdt-110m"]')?.dataset.selected).toBe(
       'true',
     );
     expect(calls).toEqual(['ready']);
@@ -131,7 +132,7 @@ describe('<VoiceStep>', () => {
   });
 
   it('puts Parakeet 110M first on a phone, as it does on a computer', async () => {
-    const view = await mount(<VoiceStep {...voiceProps()} />);
+    const view = await mount(<VoiceStep {...voiceProps({ deviceClass: 'phone' })} />);
     expect(engines(view.container)[0]).toBe('parakeet-tdt-110m');
     await view.unmount();
   });

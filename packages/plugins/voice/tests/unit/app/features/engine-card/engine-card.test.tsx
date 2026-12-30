@@ -82,7 +82,7 @@ const gridProps = (overrides: Partial<EngineCardGridProps> = {}): EngineCardGrid
   onChoose: () => undefined,
   voices: null,
   browserSupport: AVAILABLE_RECOGNITION,
-  defaultEngine: 'parakeet-tdt-110m',
+  deviceClass: 'computer',
   ...overrides,
 });
 
@@ -191,7 +191,7 @@ describe('<EngineCardGrid>', () => {
   it('lists the catalog, the browser voice and Off as one radio group with a single name', async () => {
     const view = await mount(<EngineCardGrid {...gridProps()} />);
     const radios = [...view.container.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
-    // The grid lists every engine it is given: the catalog, the browser voice and Off (the section picks one TinyASR card).
+    // Every engine the grid is given (the section picks one TinyASR card), the browser voice and Off.
     expect(radios).toHaveLength(ON_DEVICE_MODELS.length + 2);
     expect(new Set(radios.map(radio => radio.name)).size).toBe(1);
     expect(radios.some(radio => radio.checked)).toBe(false);
@@ -218,15 +218,15 @@ describe('<EngineCardGrid>', () => {
     await four.unmount();
   });
 
-  it('marks the engine a device dictates with by default, wherever the default is', async () => {
-    const today = await mount(<EngineCardGrid {...gridProps({ defaultEngine: 'parakeet-tdt-110m' })} />);
-    expect(card(today.container, 'parakeet-tdt-110m').textContent).toContain('Default');
-    expect(card(today.container, 'google-audio-transcriber').textContent).not.toContain('Default');
-    await today.unmount();
-    const moved = await mount(<EngineCardGrid {...gridProps({ defaultEngine: 'google-audio-transcriber' })} />);
-    expect(card(moved.container, 'google-audio-transcriber').textContent).toContain('Default');
-    expect(card(moved.container, 'parakeet-tdt-110m').textContent).not.toContain('Default');
-    await moved.unmount();
+  it('marks the engine a device dictates with by default, per device class', async () => {
+    const phone = await mount(<EngineCardGrid {...gridProps({ deviceClass: 'phone' })} />);
+    expect(card(phone.container, 'parakeet-tdt-110m').textContent).toContain('Default');
+    expect(card(phone.container, 'google-audio-transcriber').textContent).not.toContain('Default');
+    await phone.unmount();
+    const computer = await mount(<EngineCardGrid {...gridProps({ deviceClass: 'computer' })} />);
+    expect(card(computer.container, 'parakeet-tdt-110m').textContent).toContain('Default');
+    expect(card(computer.container, 'google-audio-transcriber').textContent).not.toContain('Default');
+    await computer.unmount();
   });
 
   it('chooses through one port, and only the card just chosen carries the pop', async () => {

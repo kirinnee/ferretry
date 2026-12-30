@@ -131,6 +131,7 @@ const PAGES: Record<string, (step: StepHost) => ReactNode> = {
       update={patch => world.voiceWrites.push(patch)}
       voices={null}
       browserSupport={AVAILABLE_RECOGNITION}
+      deviceClass="computer"
       step={step}
     />
   ),

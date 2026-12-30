@@ -15,6 +15,7 @@ import {
   TINY_PACK_IDS,
   TINY_PACKS,
   tinyPackFor,
+  visibleModels,
 } from '../../../../app/lib/stt/tiny-packs.ts';
 
 describe('tinyPackFor', () => {
@@ -63,5 +64,35 @@ describe('the language dictation is heard in', () => {
     should(dictationLanguage('es', 'en-US')).equal('es');
     should(dictationLanguage(null, 'en-US')).equal('en');
     should(dictationLanguage(null, undefined)).be.null();
+  });
+});
+
+describe('visibleModels: one TinyASR card', () => {
+  const models = [
+    { id: 'parakeet-tdt-110m' },
+    { id: 'google-audio-transcriber' },
+    ...TINY_PACK_IDS.map(id => ({ id })),
+  ];
+  const ids = (language: string | null, chosen: string | null): string[] =>
+    visibleModels(models, language, chosen).map(model => model.id);
+
+  it('keeps every other engine and shows the one pack of the language', () => {
+    should(ids('en', null)).eql(['parakeet-tdt-110m', 'google-audio-transcriber', 'tinyasr-en-ru-uk']);
+    should(ids('de', null)).eql(['parakeet-tdt-110m', 'google-audio-transcriber', 'tinyasr-fr-de']);
+    should(ids('es', null)).eql(['parakeet-tdt-110m', 'google-audio-transcriber', 'tinyasr-en-es-it-pt']);
+  });
+
+  it('shows no TinyASR card for a language no pack has, or none known', () => {
+    should(ids('ja', null)).eql(['parakeet-tdt-110m', 'google-audio-transcriber']);
+    should(ids(null, null)).eql(['parakeet-tdt-110m', 'google-audio-transcriber']);
+  });
+
+  it('never hides the pack that was chosen, even when the language moved on', () => {
+    should(ids('de', 'tinyasr-en-ru-uk')).eql([
+      'parakeet-tdt-110m',
+      'google-audio-transcriber',
+      'tinyasr-en-ru-uk',
+      'tinyasr-fr-de',
+    ]);
   });
 });

@@ -58,21 +58,24 @@ import {
   useDictation,
   useMachineVoice,
 } from '../hooks/use-dictation.ts';
-import { useDefaultContext } from '../hooks/use-default-context.ts';
 import { browserShortcutHost, type ShortcutHost, useDictationShortcut } from '../hooks/use-dictation-shortcut.ts';
 import { MovingHost } from './moving-host.tsx';
 import { cn, usePageCovered, usePageStripPlace } from '../shell-voice.ts';
 import type { DaemonConnection } from '../shell-voice.ts';
-import { useDictationDebugSnapshot, useOnDeviceVoices, useSttSettingsStore } from '../lib/voice-store.tsx';
+import { useDictationDebugSnapshot, useSttSettingsStore } from '../lib/voice-store.tsx';
 import type { BrowserRecognitionProvider } from '../lib/stt/browser-recognition.ts';
 import type { SelectionLike } from '../lib/stt/draft.ts';
 import type { MicMeterPort } from '../lib/stt/level-monitor.ts';
-import { effectiveEngine } from '../lib/stt/engine-defaults.ts';
+import {
+  type DeviceClass,
+  type DeviceClassGlobalLike,
+  deviceClassOf,
+  effectiveEngine,
+} from '../lib/stt/engine-defaults.ts';
 import { holdTake, stopOtherTake } from '../lib/stt/one-take.ts';
 import type { RemoteEnhancementFetch } from '../lib/stt/remote-enhancement.ts';
 import { isRemoteEnhancementProvider, type SttSettings } from '../lib/stt/stt-settings.ts';
 import { Button } from '../shell-voice.ts';
-import { LighterLine, lighterVoiceOf } from './lighter-offer.tsx';
 import { DictationDebugSheet } from './dictation-debug-sheet.tsx';
 import { DictationInsertedToast } from './dictation-inserted-toast.tsx';
 import { DictationSheet, type DictationStage, dictationStage, soundOf } from './dictation-sheet.tsx';
@@ -124,6 +127,8 @@ export interface DictationControlProps {
    * marked `aria-hidden`, so only the visible one can start a microphone.
    */
   readonly composerRef?: { current: HTMLElement | null };
+  /** Phone or computer, for the default engine (`lib/stt/engine-defaults.ts`). Read from the page when omitted. */
+  readonly deviceClass?: DeviceClass;
   readonly disabled?: boolean;
   /**
    * `compact` keeps the 44px square icon-only, for the mobile action column.
@@ -191,20 +196,18 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
   // A device that has not picked an engine dictates with its machine's default (voice.yaml), if it names
   // one, and otherwise with the default for a phone or a computer (`lib/stt/engine-defaults.ts`).
   const machineEngine = useMachineVoiceEngine(deviceSettings.engine === null ? props.daemon : undefined);
-  const voices = useOnDeviceVoices();
-  const defaults = useDefaultContext(voices, deviceSettings);
+  const pageDeviceClass = useMemo(() => deviceClassOf(globalThis as DeviceClassGlobalLike), []);
+  const deviceClass = props.deviceClass ?? pageDeviceClass;
   const voiceCleanup = useMachineVoiceCleanup(
     isRemoteEnhancementProvider(deviceSettings.enhancementProvider) ? props.daemon : undefined,
   ).cleanup;
   const settings = useMemo(
     () =>
       deviceSettings.engine === null
-        ? { ...deviceSettings, engine: effectiveEngine(null, machineEngine, defaults) }
+        ? { ...deviceSettings, engine: effectiveEngine(null, machineEngine, deviceClass) }
         : deviceSettings,
-    [deviceSettings, machineEngine, defaults],
+    [deviceSettings, machineEngine, deviceClass],
   );
-  // The line that offers the lighter model, drawn under a finished take (`lighter-offer.tsx`).
-  const lighterVoice = lighterVoiceOf(voices, deviceSettings, machineEngine, defaults);
 
   const [open, setOpen] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -450,11 +453,6 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
         engine={listener.engine}
         computer={listener.computer}
         onAgree={agree}
-        lighter={
-          lighterVoice === null || sttStore === null ? null : (
-            <LighterLine voice={lighterVoice} onNotNow={() => sttStore.update({ lighterNotNow: true })} />
-          )
-        }
         {...(props.waveformRuntime ? { waveformRuntime: props.waveformRuntime } : {})}
         {...(visibleError?.code ? { errorCode: visibleError.code } : {})}
         {...(visibleError?.message ? { errorMessage: visibleError.message } : {})}

@@ -17,6 +17,7 @@ import {
   USER_CONTEXT_EXPLANATION,
 } from '../../../../../app/features/settings/dictation-settings.tsx';
 import { BROWSER_ACTIVE_NOTE } from '../../../../../app/features/settings/voice-engine-choice.tsx';
+import { defaultEngineNote } from '../../../../../app/features/settings/engine-section.tsx';
 import { ON_DEVICE_MODELS } from '../../../../../app/lib/stt/model-catalog.ts';
 import {
   DEFAULT_STT_SETTINGS,
@@ -39,7 +40,7 @@ const fakeVoice = {
 const ABSENT = { phase: 'absent' } as const;
 
 const settingsProps = (overrides: Partial<DictationSettingsProps> = {}): DictationSettingsProps => ({
-  settings: DEFAULT_STT_SETTINGS,
+  settings: { ...DEFAULT_STT_SETTINGS, language: 'en' },
   update: () => undefined,
   persisted: true,
   recognitionSupport: AVAILABLE_RECOGNITION,
@@ -140,23 +141,19 @@ describe('<DictationSettings> after dictating', () => {
 
 describe('<DictationSettings>', () => {
   it('offers every catalog model and browser voice side by side, the browser one labelled with where its audio goes', async () => {
-    const view = await mount(<DictationSettings {...settingsProps()} />);
-    // Parakeet 110M, Parakeet 0.6B · live, the one TinyASR card (the pack of the page's language) and the browser's own.
+    const view = await mount(<DictationSettings {...settingsProps({ deviceClass: 'computer' })} />);
+    // Parakeet 110M, Parakeet 0.6B · live, the one TinyASR card (the pack of the language) and the browser's own.
     expect(view.container.querySelectorAll('.fy-engine-card').length).toBe(4);
     const section = engineSection(view.container);
-    const shown = [...section.querySelectorAll<HTMLElement>('.fy-engine-card')].map(card => card.dataset.engine ?? '');
-    expect(shown.filter(id => id.startsWith('tinyasr-'))).toHaveLength(1);
-    for (const model of ON_DEVICE_MODELS.filter(entry => entry.family !== 'tinyasr')) {
-      expect(section.querySelector(`[data-engine="${model.id}"]`)).not.toBeNull();
+    for (const id of ['parakeet-tdt-110m', 'google-audio-transcriber', 'tinyasr-en-ru-uk']) {
+      expect(section.querySelector(`[data-engine="${id}"]`)).not.toBeNull();
+      expect(radio(view.container, id).checked).toBe(id === 'parakeet-tdt-110m');
     }
-    // Exactly one card reads as chosen on a device that never chose: the engine it dictates with, marked "Default".
-    const selected = [...section.querySelectorAll<HTMLElement>('.fy-engine-card[data-selected="true"]')];
-    expect(selected).toHaveLength(1);
-    expect(selected[0]?.textContent).toContain('Default');
+    expect(section.querySelector('[data-engine="tinyasr-en-es-it-pt"]')).toBeNull();
     expect(section.querySelector('[data-engine="browser"]')?.textContent).toContain('Not on device');
     // Nobody has chosen yet: Parakeet 110M reads as selected, and the screen names what this device dictates with meanwhile.
     expect(radio(view.container, 'browser').checked).toBe(false);
-    expect(section.textContent).toContain('Nothing chosen yet');
+    expect(section.textContent).toContain(defaultEngineNote('computer'));
     await view.unmount();
   });
 

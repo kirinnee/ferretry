@@ -35,6 +35,7 @@ import { createRoot } from 'react-dom/client';
 import type { StepHost } from '@ferretry/kernel/contract';
 import { SpeedupsStep } from '../../../../app/features/onboarding/speedups-step.tsx';
 import { VoiceStep } from '../../../../app/features/onboarding/voice-step.tsx';
+import type { DeviceClass } from '../../../../app/lib/stt/engine-defaults.ts';
 import { modelDownloadBytes, ON_DEVICE_MODELS } from '../../../../app/lib/stt/model-catalog.ts';
 import type { ModelInstaller, ModelInstallOptions, ModelStoreStatus } from '../../../../app/lib/stt/model-store.ts';
 import {
@@ -57,6 +58,7 @@ let refuse = params.get('save') === 'fail';
 const deny = params.get('save') === 'denied' ? Number.POSITIVE_INFINITY : params.get('save') === 'denied-once' ? 1 : 0;
 let writeCount = 0;
 let kept = true;
+const deviceClass: DeviceClass = params.get('phone') === '1' ? 'phone' : 'computer';
 
 interface Fake {
   /** Every patch the page asked the device settings to save. */
@@ -351,6 +353,7 @@ function Host() {
               persisted={() => kept}
               voices={voices}
               browserSupport={{ available: true, availability: 'available', implementation: 'standard' }}
+              deviceClass={deviceClass}
               step={hostRef.current}
               mic={fakeMic}
               voiceMode={

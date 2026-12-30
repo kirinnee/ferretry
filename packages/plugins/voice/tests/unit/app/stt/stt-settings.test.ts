@@ -130,7 +130,6 @@ describe('parseSttSettings', () => {
       afterDictation: 'review',
       dictateOnComputers: [],
       language: null,
-      lighterNotNow: false,
     });
   });
 
@@ -144,19 +143,6 @@ describe('parseSttSettings', () => {
     should(older.engine).equal('parakeet-tdt-110m');
     should(older.enhancement).equal(false);
     should(older.language).equal(null);
-    should(older.lighterNotNow).equal(false);
-  });
-
-  it('remembers "Not now" on the lighter-model line, and a choice of engine does not clear it', () => {
-    const storage = new MemoryStorage(null);
-    const store = new SttSettingsStore(storage);
-    should(store.get().lighterNotNow).equal(false);
-    store.update({ lighterNotNow: true });
-    should(new SttSettingsStore(storage).get().lighterNotNow).equal(true);
-    store.update({ engine: 'parakeet-tdt-110m' });
-    should(new SttSettingsStore(storage).get().lighterNotNow).equal(true);
-    for (const bad of ['yes', 1, null])
-      should(parseSttSettings(stored({ lighterNotNow: bad })).lighterNotNow).equal(false);
   });
 
   it('reads a TinyASR pack id as an engine, and writing no engine at all (pressing Install) leaves it unchosen', () => {

@@ -22,6 +22,10 @@ import { modelDownloadBytes, type OnDeviceModel, type OnDeviceModelId } from '..
 import { formatMegabytes } from '../../lib/stt/model-store.ts';
 import { TINY_PACK_IDS } from '../../lib/stt/tiny-packs.ts';
 
+/** The words beside TinyASR, as the owner settled them: its good side, its price, and the one-language limit. */
+export const TINY_WORDS =
+  'Small download, faster on a weak phone. Makes more mistakes and often misses short words. Hears one language at a time.';
+
 /** A TinyASR pack's table row, the same for the three packs. */
 const forTiny = <T>(value: T): Readonly<Record<(typeof TINY_PACK_IDS)[number], T>> =>
   Object.fromEntries(TINY_PACK_IDS.map(id => [id, value])) as Record<(typeof TINY_PACK_IDS)[number], T>;
@@ -52,7 +56,7 @@ export const ENGINE_MEASURES: Readonly<Partial<Record<OnDeviceModelId, EngineMea
 export const ENGINE_LINES: Readonly<Record<OnDeviceModelId, string>> = {
   'parakeet-tdt-110m': 'NVIDIA model, sherpa-onnx engine, on this device',
   'google-audio-transcriber': 'NVIDIA model, Google MediaPipe engine, on this device',
-  ...forTiny('Needs less power, makes more mistakes'),
+  ...forTiny(TINY_WORDS),
 };
 
 /**
@@ -63,7 +67,7 @@ export const ENGINE_LINES: Readonly<Record<OnDeviceModelId, string>> = {
 export const ENGINE_BRIEF_LINES: Readonly<Record<OnDeviceModelId, string>> = {
   'parakeet-tdt-110m': '',
   'google-audio-transcriber': '',
-  ...forTiny('Needs less power, makes more mistakes'),
+  ...forTiny(TINY_WORDS),
 };
 
 /** One bar: its label, how long it is (0–1), and the words beside it. */

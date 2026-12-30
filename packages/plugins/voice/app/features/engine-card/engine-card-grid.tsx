@@ -16,6 +16,7 @@ import { useOnDeviceInstall } from '../../hooks/use-on-device-install.ts';
 import { cn } from '../../shell-voice.ts';
 import type { BrowserRecognitionSupport } from '../../lib/stt/browser-recognition.ts';
 import { BROWSER_SPEECH_NAME } from '../../lib/stt/engine-names.ts';
+import { DEFAULT_ON_DEVICE_ENGINE, type DeviceClass } from '../../lib/stt/engine-defaults.ts';
 import { lightestEngineFits, readDeviceMemoryGb } from '../../lib/stt/machine-voice.ts';
 import { TOO_LITTLE_MEMORY } from '../../lib/stt/where-sound-goes.ts';
 import { modelDownloadBytes, ON_DEVICE_MODELS, type OnDeviceModel } from '../../lib/stt/model-catalog.ts';
@@ -205,8 +206,7 @@ export interface EngineCardGridProps {
   /** Every on-device voice; `null` outside a store, where each card says it is unavailable. */
   readonly voices: OnDeviceVoices | null;
   readonly browserSupport: BrowserRecognitionSupport;
-  /** The on-device engine a device that never chose dictates with: its card says "Default". */
-  readonly defaultEngine: string | null;
+  readonly deviceClass: DeviceClass;
   /** The on-device engines to list, in order. The whole catalog by default. */
   readonly models?: readonly OnDeviceModel[];
   /** Whether the browser's own voice is listed. */
@@ -228,7 +228,7 @@ export function EngineCardGrid({
   onChoose,
   voices,
   browserSupport,
-  defaultEngine,
+  deviceClass,
   models = ON_DEVICE_MODELS,
   browser = true,
   off = true,
@@ -286,7 +286,7 @@ export function EngineCardGrid({
           chosen={chosen}
           onChoose={choose}
           onBusy={noteBusy}
-          badge={!brief && defaultEngine === model.id ? 'Default' : undefined}
+          badge={!brief && DEFAULT_ON_DEVICE_ENGINE[deviceClass] === model.id ? 'Default' : undefined}
           brief={brief}
           tooLittleMemory={!lightestEngineFits(deviceMemoryGb)}
         />

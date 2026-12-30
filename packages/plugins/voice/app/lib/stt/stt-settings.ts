@@ -177,8 +177,6 @@ export interface SttSettings {
    * Parakeet 110M is English only and ignores it.
    */
   readonly language: string | null;
-  /** The person pressed "Not now" on the line that offers the lighter model; it is not shown again on this device. */
-  readonly lighterNotNow: boolean;
 }
 
 export const DEFAULT_STT_SETTINGS: SttSettings = Object.freeze({
@@ -194,7 +192,6 @@ export const DEFAULT_STT_SETTINGS: SttSettings = Object.freeze({
   afterDictation: 'review',
   dictateOnComputers: Object.freeze([]) as readonly string[],
   language: null,
-  lighterNotNow: false,
 });
 
 const SHORTCUT_MODIFIERS = ['Meta', 'Control', 'Alt', 'Shift'] as const;
@@ -285,8 +282,6 @@ export const parseSttSettings = (raw: string | null): SttSettings => {
     afterDictation: parseAfterDictation(parsed.afterDictation),
     dictateOnComputers: parseComputers(parsed.dictateOnComputers),
     language: parseLanguage(parsed.language),
-    lighterNotNow:
-      typeof parsed.lighterNotNow === 'boolean' ? parsed.lighterNotNow : DEFAULT_STT_SETTINGS.lighterNotNow,
   };
 };
 

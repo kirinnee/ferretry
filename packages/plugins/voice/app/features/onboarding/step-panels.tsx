@@ -7,6 +7,7 @@
 import { useMemo } from 'react';
 import { useSttSettings } from '../../hooks/use-stt-settings.ts';
 import { browserRecognitionProvider } from '../../lib/stt/browser-recognition.ts';
+import { type DeviceClassGlobalLike, deviceClassOf } from '../../lib/stt/engine-defaults.ts';
 import type { SttSettingsStore } from '../../lib/stt/stt-settings.ts';
 import { useOnDeviceVoices, useSttSettingsStore } from '../../lib/voice-store.tsx';
 import type { DaemonConnection } from '../../shell-voice.ts';
@@ -29,6 +30,7 @@ function VoiceStepWithStore({
   const voices = useOnDeviceVoices();
   const provider = useMemo(() => browserRecognitionProvider(), []);
   const support = provider.support;
+  const deviceClass = useMemo(() => deviceClassOf(globalThis as DeviceClassGlobalLike), []);
   return (
     <VoiceStep
       settings={settings}
@@ -36,6 +38,7 @@ function VoiceStepWithStore({
       persisted={() => store.persisted}
       voices={voices}
       browserSupport={support}
+      deviceClass={deviceClass}
       step={step}
       voiceMode={daemon === undefined ? undefined : <VoiceModeSetup connection={daemon} />}
     />

@@ -673,7 +673,10 @@ describe('<DictationControl> insert straight away', () => {
 
 describe('<DictationControl> names the engine that will listen', () => {
   it('says Parakeet transcribes on this device when it is chosen and available', async () => {
-    const voice = fakeVoice(onDeviceModel('parakeet-tdt-110m') as (typeof ON_DEVICE_MODELS)[number], true);
+    const voice = {
+      model: onDeviceModel('parakeet-tdt-110m'),
+      support: { available: true },
+    } as unknown as OnDeviceVoice;
     const store = {
       voices: new OnDeviceVoices([voice]),
       carrier: { fetch: async () => new Response() },
@@ -690,14 +693,14 @@ describe('<DictationControl> names the engine that will listen', () => {
   it('dictates with the default for a phone or a computer before any engine is picked', async () => {
     const phone = await mount(
       <StoreProvider store={voicesStore()}>
-        <DictationControl {...controlProps({ settings: settingsWith({ engine: null }) })} />
+        <DictationControl {...controlProps({ settings: settingsWith({ engine: null }), deviceClass: 'phone' })} />
       </StoreProvider>,
     );
     expect(micButton(phone.container).getAttribute('title')).toContain('Parakeet 110M transcribes on this device');
     await phone.unmount();
     const computer = await mount(
       <StoreProvider store={voicesStore()}>
-        <DictationControl {...controlProps({ settings: settingsWith({ engine: null }) })} />
+        <DictationControl {...controlProps({ settings: settingsWith({ engine: null }), deviceClass: 'computer' })} />
       </StoreProvider>,
     );
     expect(micButton(computer.container).getAttribute('title')).toContain('Parakeet 110M transcribes on this device');
@@ -706,25 +709,10 @@ describe('<DictationControl> names the engine that will listen', () => {
 });
 
 /** A store holding a voice for every on-device engine, each able to run here. */
-/**
- * A voice as far as the screens read it: its model, whether it can run, and an install they can watch. A device that
- * "holds today's model" (Parakeet 110M installed) keeps it as its default until TinyASR is installed.
- */
-const fakeVoice = (model: (typeof ON_DEVICE_MODELS)[number], available: boolean): OnDeviceVoice =>
-  ({
-    model,
-    support: { available },
-    getSnapshot: () => ({
-      phase: !available ? 'unsupported' : model.id === 'parakeet-tdt-110m' ? 'installed' : 'absent',
-      totalBytes: 1,
-      downloadedBytes: 0,
-    }),
-    subscribe: () => () => undefined,
-    refresh: async () => undefined,
-  }) as unknown as OnDeviceVoice;
-
 const voicesStore = (): AppStore => {
-  const voices = new OnDeviceVoices(ON_DEVICE_MODELS.map(model => fakeVoice(model, true)));
+  const voices = new OnDeviceVoices(
+    ON_DEVICE_MODELS.map(model => ({ model, support: { available: true } }) as unknown as OnDeviceVoice),
+  );
   return {
     voices,
     carrier: { fetch: async () => new Response() },
@@ -811,7 +799,9 @@ describe('<DictationControl> where no engine fits this device', () => {
       </VoiceClientProvider>
     );
     const appStore = {
-      voices: new OnDeviceVoices(ON_DEVICE_MODELS.map(model => fakeVoice(model, false))),
+      voices: new OnDeviceVoices(
+        ON_DEVICE_MODELS.map(model => ({ model, support: { available: false } }) as unknown as OnDeviceVoice),
+      ),
       stt: store,
       carrier: { fetch: async () => new Response() },
     } as unknown as AppStore;
@@ -999,7 +989,7 @@ describe('<DictationControl> machine default engine', () => {
     const view = await mount(
       <StoreProvider store={voicesStore()}>
         <DaemonClientProvider client={machineClient('postProcessing:\n  provider: off\n', reads)}>
-          <DictationControl {...controlProps({ settings: settingsWith({ engine: null }) })} />
+          <DictationControl {...controlProps({ settings: settingsWith({ engine: null }), deviceClass: 'phone' })} />
         </DaemonClientProvider>
       </StoreProvider>,
     );
@@ -1012,7 +1002,7 @@ describe('<DictationControl> machine default engine', () => {
     const view = await mount(
       <StoreProvider store={voicesStore()}>
         <DaemonClientProvider client={machineClient('defaultEngine: parakeet\n', [])}>
-          <DictationControl {...controlProps({ settings: settingsWith({ engine: null }) })} />
+          <DictationControl {...controlProps({ settings: settingsWith({ engine: null }), deviceClass: 'phone' })} />
         </DaemonClientProvider>
       </StoreProvider>,
     );

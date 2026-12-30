@@ -27,6 +27,7 @@ import { VoiceCleanupSettings } from '../../../../app/features/settings/voice-cl
 import { SpeedupsPanel } from '../../../../app/features/speedups/speedups-surface.tsx';
 import { daemonConnection, SettingGroup } from '../../../../app/shell-voice.ts';
 import { DaemonClientProvider, StoreProvider, createVoiceStore } from '../../../../app/lib/voice-store.tsx';
+import type { DeviceClass } from '../../../../app/lib/stt/engine-defaults.ts';
 import { modelDownloadBytes, ON_DEVICE_MODELS } from '../../../../app/lib/stt/model-catalog.ts';
 import type { ModelInstaller, ModelInstallOptions, ModelStoreStatus } from '../../../../app/lib/stt/model-store.ts';
 import { OnDeviceVoice } from '../../../../app/lib/stt/on-device-voice.ts';
@@ -98,6 +99,7 @@ await voices.refresh();
 
 (window as unknown as { __voiceWrites: unknown[] }).__voiceWrites = [];
 
+const deviceClass: DeviceClass = params.get('device') === 'phone' ? 'phone' : 'computer';
 const AVAILABLE = { available: true, availability: 'available', implementation: 'standard' } as const;
 
 /** The device keys' own vault, in memory: a saved Groq key ends in "ab", Cerebras has none. */
@@ -132,6 +134,7 @@ function VoiceBody() {
         persisted
         recognitionSupport={AVAILABLE}
         voices={voices}
+        deviceClass={deviceClass}
         {...(machine === null ? {} : { daemon: THIS_DAEMON })}
       />
       <SpeedupKeysSettings keys={deviceKeys} />

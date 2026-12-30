@@ -118,11 +118,9 @@ const props = (overrides: Partial<EngineSectionProps> = {}): EngineSectionProps 
   voices: null,
   browserSupport: AVAILABLE_RECOGNITION,
   browserProvider: SHARED_PROVIDER,
-  defaults: { language: 'en', held: { classic: true, light: false } },
-  language: null,
+  deviceClass: 'computer',
+  language: 'en',
   onLanguage: () => undefined,
-  lighterNotNow: false,
-  onLighterNotNow: () => undefined,
   ...overrides,
 });
 
@@ -151,7 +149,7 @@ describe('<EngineSection>', () => {
   it('draws the cards, the Try it row and the downloaded list, and chooses through the one change port', async () => {
     const chosen: string[] = [];
     const view = await mount(<EngineSection {...props({ onChange: engine => chosen.push(engine) })} />);
-    // Parakeet 110M, Parakeet 0.6B · live, the one TinyASR card of the language, and the browser's own.
+    // The shipped engines: Parakeet 110M, Parakeet 0.6B · live, the one TinyASR card (English), and the browser's own.
     expect(view.container.querySelectorAll('.fy-engine-card').length).toBe(4);
     expect(view.container.querySelector('[data-engine="off"]')).toBeNull();
     const radio = must(
@@ -297,9 +295,7 @@ describe('the engine sentences', () => {
       'This engine does not fit this device. Dictation here goes to Studio only, encrypted, and is never stored.';
     const unchosen =
       'No speech engine fits this device. Your voice goes to Studio only, encrypted, and is never stored.';
-    expect(
-      activeEngineNote('parakeet-tdt-110m', { language: 'en', held: { classic: true, light: false } }, 'Studio'),
-    ).toBe(chosen);
+    expect(activeEngineNote('parakeet-tdt-110m', 'phone', 'Studio')).toBe(chosen);
     const view = await mount(<EngineSection {...props({ value: 'parakeet-tdt-110m', computer: 'Studio' })} />);
     const note = (): HTMLElement => must(view.container.querySelector<HTMLElement>('p[role="status"]'), 'the note');
     expect([note().textContent, note().dataset.tone]).toEqual([chosen, 'warn']);
@@ -314,13 +310,11 @@ describe('the engine sentences', () => {
   });
 
   it('names what a device dictates with until it chooses, and says so while nothing is chosen', async () => {
-    expect(defaultEngineNote({ language: 'en', held: { classic: true, light: false } })).toContain('Parakeet 110M');
-    const view = await mount(<EngineSection {...props()} />);
-    expect(view.container.textContent).toContain(
-      defaultEngineNote({ language: 'en', held: { classic: true, light: false } }),
-    );
+    expect(defaultEngineNote('phone')).toContain('Parakeet 110M');
+    const view = await mount(<EngineSection {...props({ deviceClass: 'phone' })} />);
+    expect(view.container.textContent).toContain(defaultEngineNote('phone'));
     expect(view.container.querySelector('[data-engine="parakeet-tdt-110m"]')?.textContent).toContain('Default');
-    await view.render(<EngineSection {...props({ value: 'browser' })} />);
+    await view.render(<EngineSection {...props({ deviceClass: 'computer', value: 'browser' })} />);
     expect(view.container.textContent).not.toContain('Nothing chosen yet');
     await view.unmount();
   });
@@ -370,6 +364,74 @@ describe('the engine sentences', () => {
       <EngineSection {...props({ ...withVoices, machineDefault: 'browser', value: 'google-audio-transcriber' })} />,
     );
     expect(checked()).toEqual(['google-audio-transcriber']);
+    await view.unmount();
+  });
+});
+
+describe('<EngineSection> the language box', () => {
+  const pick = async (label: string): Promise<void> => {
+    const option = must(
+      [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+        candidate => candidate.querySelector('[data-label]')?.textContent === label,
+      ) ?? null,
+      `the option "${label}"`,
+    );
+    await interact(() => option.click());
+  };
+
+  it('says TinyASR hears one language at a time, lists the languages a pack has with the unmeasured ones said so', async () => {
+    const view = await mount(<EngineSection {...props()} />);
+    expect(view.container.textContent).toContain('TinyASR hears one language at a time');
+    const box = must(view.container.querySelector<HTMLElement>('#stt-language'), 'the language box');
+    expect(box.textContent).toBe('English');
+    await interact(() => box.click());
+    const labels = [...document.querySelectorAll<HTMLElement>('[role="option"] [data-label]')].map(
+      node => node.textContent ?? '',
+    );
+    expect(labels[0]).toBe('This device’s language');
+    expect(labels).toContain('German');
+    expect(labels).toContain('Russian (not measured)');
+    expect(labels).not.toContain('Japanese');
+    await view.unmount();
+  });
+
+  it('reports the language pressed, and "this device’s language" as none', async () => {
+    const picked: (string | null)[] = [];
+    const view = await mount(<EngineSection {...props({ language: 'de', onLanguage: code => picked.push(code) })} />);
+    const box = must(view.container.querySelector<HTMLElement>('#stt-language'), 'the language box');
+    await interact(() => box.click());
+    await pick('Spanish');
+    expect(picked).toEqual(['es']);
+    await interact(() => box.click());
+    await pick('This device’s language');
+    expect(picked).toEqual(['es', null]);
+    await view.unmount();
+  });
+
+  it('draws the one TinyASR card of the language with the settled words, and a device with no pack for it draws none', async () => {
+    const english = await mount(<EngineSection {...props()} />);
+    const tiny = (container: HTMLElement): string[] =>
+      [...container.querySelectorAll<HTMLElement>('.fy-engine-card')]
+        .map(card => card.dataset.engine ?? '')
+        .filter(id => id.startsWith('tinyasr-'));
+    expect(tiny(english.container)).toEqual(['tinyasr-en-ru-uk']);
+    expect(english.container.textContent).toContain('Small download, faster on a weak phone.');
+    expect(english.container.textContent).toContain('Makes more mistakes and often misses short words.');
+    await english.render(<EngineSection {...props({ language: 'de' })} />);
+    expect(tiny(english.container)).toEqual(['tinyasr-fr-de']);
+    await english.render(<EngineSection {...props({ language: 'ja' })} />);
+    expect(tiny(english.container)).toEqual([]);
+    await english.unmount();
+  });
+
+  it('presses TinyASR to choose it, and one press on Parakeet goes back', async () => {
+    const chosen: string[] = [];
+    const view = await mount(<EngineSection {...props({ onChange: engine => chosen.push(engine) })} />);
+    const radio = (id: string): HTMLInputElement =>
+      must(view.container.querySelector<HTMLInputElement>(`input[type="radio"][value="${id}"]`), id);
+    await interact(() => radio('tinyasr-en-ru-uk').click());
+    await interact(() => radio('parakeet-tdt-110m').click());
+    expect(chosen).toEqual(['tinyasr-en-ru-uk', 'parakeet-tdt-110m']);
     await view.unmount();
   });
 });

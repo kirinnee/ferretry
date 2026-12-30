@@ -121,7 +121,7 @@ const modelOf = (pack: TinyPack): TinyCatalogModel => ({
   cache: `fy:voice:${pack.id}`,
   keyRoot: `/fy-stt/${pack.id}`,
   versionLabel: `TinyASR ${pack.file} · ${TINYASR_RUNTIME_VERSION}`,
-  summary: `A small model: it needs less power and makes more mistakes. It hears one language at a time (${pack.languages.join(', ')}). Words appear after Stop.`,
+  summary: `Small download, faster on a weak phone. Makes more mistakes and often misses short words. Hears one language at a time (${pack.languages.join(', ')}). Words appear after Stop.`,
 });
 
 /** One catalog entry per pack, in pack order. */

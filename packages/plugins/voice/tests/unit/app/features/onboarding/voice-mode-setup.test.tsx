@@ -129,6 +129,7 @@ describe('<VoiceStep voiceMode>', () => {
       update: () => undefined,
       voices: voices(),
       browserSupport: AVAILABLE_RECOGNITION,
+      deviceClass: 'computer',
     } as const;
     const first = await mount(<VoiceStep {...props} step={bare.step} />);
     await first.unmount();
