@@ -201,11 +201,13 @@ export function resultWiring(needs: ResultNeeds) {
     versions: async id => {
       // The oldest come first, and a ferret that writes everything into its one item has several pages of them.
       const rows: { readonly at: string }[] = [];
-      let next: { readonly cursor?: string } | undefined = {};
-      for (let pages = 0; next !== undefined && pages < VERSION_PAGES; pages += 1) {
-        const page = await needs.find.child(id, 'versions', { limit: MAX_ITEMS, ...next });
+      let from: { readonly cursor?: string } = {};
+      for (let pages = 0; pages < VERSION_PAGES; pages += 1) {
+        const page: { readonly rows: readonly { readonly at: string }[]; readonly next?: string | null | undefined } =
+          await needs.find.child(id, 'versions', { limit: MAX_ITEMS, ...from });
         rows.push(...page.rows);
-        next = page.next == null ? undefined : { cursor: page.next };
+        if (page.next == null) break;
+        from = { cursor: page.next };
       }
       return rows;
     },
