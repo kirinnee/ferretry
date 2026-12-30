@@ -98,7 +98,21 @@ describe('how a login is worded', () => {
       login({ usage: { fiveHour: { usedPercent: 85, resetsAt: '2026-11-01T12:00:00.000Z' }, weekly: {} } }),
       NOW,
     );
-    expect(bars?.map(usageBarText)).toEqual(['5h: 85% used · resets in 2h', 'Week: not measured yet']);
+    expect(bars?.map(usageBarText)).toEqual(['5h: 85% used, read time not known · resets in 2h', 'Week: never read']);
+    const read = usageBars(
+      login({
+        usage: {
+          fiveHour: { usedPercent: 85, resetsAt: '2026-11-01T12:00:00.000Z' },
+          weekly: {},
+          at: '2026-11-01T01:00:00.000Z',
+        },
+      }),
+      NOW,
+    );
+    expect(read?.map(usageBarText)).toEqual([
+      '5h: 85% used, read 9 h ago · resets in 2h',
+      'Week: read 9 h ago, no number',
+    ]);
     expect(bars?.[0]?.high).toBe(true);
   });
 

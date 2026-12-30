@@ -27,6 +27,7 @@ import { timeUntil } from './harness-login-model.ts';
 
 // One wording for the age of a reading, owned by the logins contract so Usage's sheet says it the same way.
 export { usageReadAgo } from '../../contract/read-ago.ts';
+import { type QuotaMeaning, quotaMeaning, quotaWords } from '../../contract/quota-meaning.ts';
 
 export type HarnessKind = HarnessKey;
 
@@ -145,32 +146,45 @@ export const signedInSentence = (count: number): string =>
 export interface UsageBar {
   /** "5h", "Week". */
   readonly label: string;
-  /** Whole percent used; `null` when nothing measured it. */
+  /** Whole percent used; `null` unless the number is live (a refilled or never-read window has none to draw). */
   readonly percent: number | null;
-  /** "resets in 2h", or `null`. */
+  /** "resets in 2h" for a live number, or `null`. */
   readonly resets: string | null;
   /** Spent enough that the bar is drawn as a warning. */
   readonly high: boolean;
+  /** What the number means now (the one function, `quotaMeaning`). */
+  readonly meaning: QuotaMeaning;
+  /** The number's own words, age included: "18% used, read 9 h ago", "refilled at 5:00 AM, not read since", "never read". */
+  readonly words: string;
 }
 
-const bar = (label: string, window: LoginUsageWindow, nowMs: number): UsageBar => {
-  const percent = window.usedPercent === undefined ? null : Math.min(100, Math.round(window.usedPercent));
+const bar = (label: string, window: LoginUsageWindow, readAt: string | undefined, nowMs: number): UsageBar => {
+  const meaning = quotaMeaning(window, readAt, nowMs);
+  const words = quotaWords(meaning, nowMs);
+  if (meaning.kind !== 'live') return { label, percent: null, resets: null, high: false, meaning, words };
   const left = timeUntil(window.resetsAt, nowMs);
-  const resets = left === null ? null : left === 'now' ? 'resets now' : `resets in ${left}`;
-  return { label, percent, resets, high: percent !== null && percent >= 80 };
+  return {
+    label,
+    percent: meaning.usedPercent,
+    resets: left === null ? null : `resets in ${left}`,
+    high: meaning.usedPercent >= 80,
+    meaning,
+    words,
+  };
 };
 
-/** The two windows, or `null` when neither was measured (then the page says so in words). */
+/** The two windows, or `null` when neither has a number to say (then the page says so in words). */
 export const usageBars = (login: LoginView, nowMs: number): readonly UsageBar[] | null => {
-  const bars = [bar('5h', login.usage.fiveHour, nowMs), bar('Week', login.usage.weekly, nowMs)];
-  return bars.every(candidate => candidate.percent === null) ? null : bars;
+  const readAt = login.usage.at;
+  const bars = [bar('5h', login.usage.fiveHour, readAt, nowMs), bar('Week', login.usage.weekly, readAt, nowMs)];
+  return bars.every(candidate => candidate.meaning.kind === 'never-read' || candidate.meaning.kind === 'no-number')
+    ? null
+    : bars;
 };
 
 /** One bar as a phrase whose direction cannot be misread. */
 export const usageBarText = (usage: UsageBar): string =>
-  usage.percent === null
-    ? `${usage.label}: not measured yet`
-    : `${usage.label}: ${String(usage.percent)}% used${usage.resets === null ? '' : ` · ${usage.resets}`}`;
+  `${usage.label}: ${usage.words}${usage.resets === null ? '' : ` · ${usage.resets}`}`;
 
 /** One group of the Sign-ins tab: the logins of one CLI, or the ones that drive both. */
 export interface LoginGroup {
