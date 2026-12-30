@@ -14,6 +14,10 @@ const NONE: readonly UlTerm[] = [];
 const REMEMBERED = 50;
 /** A page that comes back (the tab shown again, the app back on the screen) reads its words again, not more often than this. */
 const COMING_BACK_AFTER_MS = 5_000;
+/** A read that failed is tried again after each of these waits while somebody still watches the text, then it rests until the next look. */
+const RETRY_AFTER_MS = [1_000, 4_000, 15_000] as const;
+/** The answers that will not change by waiting: the text is not this caller's to read. */
+const NEVER_AGAIN = new Set([403]);
 
 const FROM: Readonly<Record<ShownWord['from'], string>> = {
   item: 'From this item',
@@ -70,6 +74,10 @@ interface Held {
   readonly watching: Set<() => void>;
   /** The page asked again while a read was on its way. */
   again: boolean;
+  /** How many reads in a row have failed since the last look or the last good answer. */
+  failures: number;
+  /** Gives up the retry that is waiting, if one is. */
+  cancelRetry: (() => void) | undefined;
 }
 
 /**
@@ -84,12 +92,27 @@ export function ulWords(
     /** Calls `again` when the page is shown again; returns the way to stop. Absent: the browser's own (tab visible, window focused). */
     readonly comingBack?: (again: () => void) => () => void;
     readonly now?: () => number;
+    /** Calls `run` after `ms`; returns the way to give it up. Absent: the browser's timer. */
+    readonly after?: (ms: number, run: () => void) => () => void;
   } = {},
 ): UlWordsValue {
   const api = endpointsClient(UlEndpoints, client);
   const held = new Map<string, Held>();
 
-  const read = async (key: string, kind: ShownKind, id: string, entry: Held): Promise<void> => {
+  const after =
+    around.after ??
+    ((ms: number, run: () => void): (() => void) => {
+      const timer = setTimeout(run, ms);
+      return () => clearTimeout(timer);
+    });
+
+  /** `retry`: this read is the one a failure waited for; every other read is a new look and starts the count again. */
+  const read = async (key: string, kind: ShownKind, id: string, entry: Held, retry = false): Promise<void> => {
+    if (!retry) {
+      entry.failures = 0;
+      entry.cancelRetry?.();
+      entry.cancelRetry = undefined;
+    }
     if (entry.reading) {
       entry.again = true;
       return;
@@ -97,13 +120,24 @@ export function ulWords(
     entry.reading = true;
     try {
       const { words } = await api.words({ params: { kind, id } });
+      entry.failures = 0;
       const next = words.map(termOf);
       if (held.get(key) === entry && JSON.stringify(next) !== JSON.stringify(entry.words)) {
         entry.words = next.length === 0 ? NONE : next;
         for (const changed of entry.watching) changed();
       }
-    } catch {
-      // The text stays as it is: with the words read before, or plain.
+    } catch (error) {
+      // The text stays as it is, with the words read before or plain, and the read is tried again a little later: a daemon that is still
+      // starting answers late or wrongly once. An answer that waiting cannot change (not this caller's to read) rests at once.
+      const status = (error as { readonly status?: unknown } | undefined)?.status;
+      const wait = RETRY_AFTER_MS[entry.failures];
+      if (wait !== undefined && !(typeof status === 'number' && NEVER_AGAIN.has(status)) && entry.watching.size > 0) {
+        entry.failures += 1;
+        entry.cancelRetry = after(wait, () => {
+          entry.cancelRetry = undefined;
+          if (held.get(key) === entry && entry.watching.size > 0) void read(key, kind, id, entry, true);
+        });
+      }
     } finally {
       entry.reading = false;
       if (entry.again && entry.watching.size > 0) {
@@ -161,6 +195,8 @@ export function ulWords(
         stamp: undefined,
         reading: false,
         again: false,
+        failures: 0,
+        cancelRetry: undefined,
         watching: new Set(),
       };
       const first = entry.watching.size === 0;
@@ -175,6 +211,10 @@ export function ulWords(
       }
       return () => {
         entry.watching.delete(changed);
+        if (entry.watching.size === 0) {
+          entry.cancelRetry?.();
+          entry.cancelRetry = undefined;
+        }
         stopWatching();
         for (const [name, each] of held) {
           if (held.size <= REMEMBERED) break;

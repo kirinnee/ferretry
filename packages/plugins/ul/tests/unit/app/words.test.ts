@@ -40,9 +40,10 @@ const settle = async (): Promise<void> => {
   for (let i = 0; i < 8; i += 1) await Promise.resolve();
 };
 
-/** A page that comes back, by hand. */
+/** A page that comes back, and a clock that waits, by hand. */
 const coming = () => {
   const again: (() => void)[] = [];
+  const waiting: { at: number; run: () => void }[] = [];
   let stopped = 0;
   let time = 0;
   return {
@@ -53,8 +54,21 @@ const coming = () => {
       };
     },
     now: () => time,
+    after: (ms: number, run: () => void) => {
+      const timer = { at: time + ms, run };
+      waiting.push(timer);
+      return () => {
+        const at = waiting.indexOf(timer);
+        if (at >= 0) waiting.splice(at, 1);
+      };
+    },
+    waits: () => waiting.map(timer => timer.at - time),
     advance: (ms: number) => {
       time += ms;
+      for (const due of waiting.filter(timer => timer.at <= time)) {
+        waiting.splice(waiting.indexOf(due), 1);
+        due.run();
+      }
     },
     fire: () => {
       for (const call of again) call();
@@ -322,5 +336,111 @@ describe('a part’s name under a word is only ever one plain line', () => {
     expect(pairs).toBe(`From ${'\u{1F33F}'.repeat(50)}`);
     expect(pairs?.includes('\uFFFD')).toBe(false);
     expect(await lineOf({ ...WORD, space: 'x'.repeat(101) })).toBeUndefined();
+  });
+});
+
+describe('a read that failed is tried again, a little later, while somebody watches the text', () => {
+  const refused = (status: number) => Object.assign(new Error(`answered ${String(status)}`), { status });
+
+  test('after 1, 4 and 15 seconds, then it rests; the dot comes with the first answer that holds words', async () => {
+    const { client, asked, answers } = daemon({ 'task/F1': refused(503) });
+    const around = coming();
+    const words = ulWords(client, around);
+    const changes: number[] = [];
+    const stop = words.watch({ task: 'F1' }, () => changes.push(1));
+    await settle();
+    expect([asked.length, around.waits()]).toEqual([1, [1000]]);
+    around.advance(1000);
+    await settle();
+    expect([asked.length, around.waits()]).toEqual([2, [4000]]);
+    answers['task/F1'] = [NAS];
+    around.advance(4000);
+    await settle();
+    expect(asked.length).toBe(3);
+    expect(words.read({ task: 'F1' }).map(term => term.term)).toEqual(['NAS']);
+    expect([changes.length, around.waits()]).toEqual([1, []]);
+    stop();
+  });
+
+  test('three failed tries in a row and it rests until the next look; a look (the window coming back) starts the count again', async () => {
+    const { client, asked } = daemon({ 'task/F1': refused(404) });
+    const around = coming();
+    const words = ulWords(client, around);
+    const stop = words.watch({ task: 'F1' }, () => undefined);
+    await settle();
+    for (const ms of [1000, 4000, 15000]) {
+      around.advance(ms);
+      await settle();
+    }
+    expect([asked.length, around.waits()]).toEqual([4, []]);
+    around.advance(60_000);
+    await settle();
+    expect(asked.length).toBe(4);
+    around.fire();
+    await settle();
+    expect([asked.length, around.waits()]).toEqual([5, [1000]]);
+    stop();
+  });
+
+  test('a refusal that waiting cannot change (403) rests at once; any other failure, a 404 and a down network included, is tried again', async () => {
+    for (const [answer, retried] of [
+      [refused(403), false],
+      [refused(404), true],
+      [refused(503), true],
+      [new Error('network down'), true],
+    ] as const) {
+      const { client } = daemon({ 'task/F1': answer });
+      const around = coming();
+      const stop = ulWords(client, around).watch({ task: 'F1' }, () => undefined);
+      await settle();
+      expect(around.waits().length === 1).toBe(retried);
+      stop();
+    }
+  });
+
+  test('nobody watching, nothing is tried: closing the page gives up the retry that waited', async () => {
+    const { client, asked } = daemon({ 'task/F1': refused(503) });
+    const around = coming();
+    const words = ulWords(client, around);
+    const stop = words.watch({ task: 'F1' }, () => undefined);
+    await settle();
+    expect(around.waits()).toEqual([1000]);
+    stop();
+    expect(around.waits()).toEqual([]);
+    around.advance(20_000);
+    await settle();
+    expect(asked.length).toBe(1);
+  });
+
+  test('a good answer ends the count: a later failure starts at one second again', async () => {
+    const { client, answers } = daemon({ 'item/A1': [BED] });
+    const around = coming();
+    const words = ulWords(client, around);
+    const stop = words.watch({ item: 'A1' }, () => undefined);
+    await settle();
+    answers['item/A1'] = refused(503);
+    around.advance(6000);
+    around.fire();
+    await settle();
+    expect(around.waits()).toEqual([1000]);
+    around.advance(1000);
+    await settle();
+    expect(around.waits()).toEqual([4000]);
+    answers['item/A1'] = [BED, NAS];
+    around.advance(4000);
+    await settle();
+    answers['item/A1'] = refused(503);
+    around.advance(6000);
+    around.fire();
+    await settle();
+    expect(around.waits()).toEqual([1000]);
+    stop();
+  });
+
+  test("the default clock is the browser's: a failure waits on a real timer that closing the page clears", async () => {
+    const { client } = daemon({ 'task/F1': refused(503) });
+    const stop = ulWords(client, { comingBack: () => () => undefined }).watch({ task: 'F1' }, () => undefined);
+    await settle();
+    stop();
   });
 });
