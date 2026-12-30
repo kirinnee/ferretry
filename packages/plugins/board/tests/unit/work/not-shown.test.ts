@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Task, TaskId } from '../../../contract/index.ts';
+import { type Task, type TaskId, UNREAD_KIND } from '../../../contract/index.ts';
 import {
   beginsFor,
   type LeadStands,
@@ -249,6 +249,47 @@ describe('the road for a plan nobody shows', () => {
     expect(w.looks.at(-1)?.[0]?.startsNobody).toBe(true);
     w.held.questions = [];
     expect(await word?.settled()).toBe(true);
+  });
+
+  test('the task said that no ferret runs, and its lead runs again: it hears once more that it decides, and then the line goes', async () => {
+    const LINE = 'A spec waits for a yes, and no ferret runs that could say it. Approve is on this page.';
+    const mark = { kind: UNREAD_KIND, on: null, since: '2026-11-06T09:20:00.000Z', note: LINE };
+    const w = world([QUESTION], WORKING, { worldBlocks: [mark] } as never);
+    w.held.whose = { yes: 'lead' };
+    w.line.now = LINE;
+    await w.rule.look();
+    const [word] = w.looks[0] ?? [];
+    expect(word).toMatchObject({
+      key: 'not-shown:whose-yes:A12:again:2026-11-06T09:20:00.000Z',
+      since: '2026-11-06T09:20:00.000Z',
+      ferret: 'f1',
+      onlyToRead: true,
+      startsNobody: true,
+    });
+    expect(word?.what).toEndWith('; it runs again');
+    expect(word?.line).toContain('You decide who says yes');
+    // Not heard yet: the line stays.
+    expect(w.ended).toEqual([]);
+    w.held.end = 'settled';
+    // Heard, and another line stands there by now: that one stays.
+    w.line.now = 'something else';
+    await w.rule.look();
+    expect(w.ended).toEqual([]);
+    w.line.now = LINE;
+    await w.rule.look();
+    expect(w.ended).toEqual(['F3: its lead runs again and decides who says yes']);
+    // Its lead does not run, or nobody can tell: the line is still true, and the first word is what counts.
+    for (const lead of [stopped(0), OVER, undefined]) {
+      w.held.lead = lead;
+      await w.rule.look();
+      expect(w.looks.at(-1)?.[0]?.key).toBe('not-shown:whose-yes:A12');
+    }
+    expect(w.ended).toHaveLength(1);
+    // The owner's own yes to give: another line, and the road of before.
+    w.held.lead = WORKING;
+    w.held.whose = { yes: 'owner' };
+    await w.rule.look();
+    expect(w.looks.at(-1)?.[0]?.key).toBe(`not-shown:A12:${String(ASKED)}`);
   });
 
   test('one that was the owner’s until now: its lead hears it, also while the item stands', async () => {
