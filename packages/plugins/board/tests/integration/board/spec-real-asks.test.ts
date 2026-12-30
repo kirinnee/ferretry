@@ -451,7 +451,9 @@ describe('the topic’s word, through real Asks', () => {
           .rows<{ id: number }>({ sql: 'SELECT id FROM asks WHERE raise_key LIKE ? LIMIT 20', params: [`${word}%`] })
       ).length;
     await wiring.service.write(id(98), { markdown: spec() }, OWNER);
+    await wiring.service.write(id(981), { markdown: spec() }, OWNER);
     await wiring.service.approve(id(98), { version: 1 }, OWNER);
+    await wiring.service.approve(id(981), { version: 1 }, OWNER);
     expect(await count()).toBe(1);
     await rig
       .service()
@@ -472,15 +474,15 @@ describe('the topic’s word, through real Asks', () => {
     await topics.joinTopics('host', other, { from: [made.id] });
     await topics.unjoinTopic('host', made.id);
     world.store.cards.set(
-      id(981),
+      id(982),
       boardTask({
-        id: id(981),
+        id: id(982),
         askedBy: 'agent',
         work: { kind: 'make', stage: 'spec', triage: triage(), topic: { ferret: 'lead', id: made.id } },
       }),
     );
-    await wiring.service.write(id(981), { markdown: spec() }, OWNER);
-    await wiring.service.approve(id(981), { version: 1 }, OWNER);
+    await wiring.service.write(id(982), { markdown: spec() }, OWNER);
+    await wiring.service.approve(id(982), { version: 1 }, OWNER);
     // The owner's dismissal is the last word: no second round is asked.
     expect(await count()).toBe(1);
   });

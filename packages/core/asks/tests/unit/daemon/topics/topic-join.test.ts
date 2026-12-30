@@ -1355,7 +1355,7 @@ describe('the question about a topic’s word has rounds, and a one-off topic th
       await topics.createTopic(
         'asks',
         { topic: { title: 'One off', premise: 'The first words.', tabs: [] } },
-        meta(),
+        { requestId: crypto.randomUUID() },
         oneOffTopicKey('code:join-1'),
       )
     ).id;
@@ -1382,7 +1382,7 @@ describe('the question about a topic’s word has rounds, and a one-off topic th
       await topics.createTopic(
         'asks',
         { topic: { title: 'One off', premise: 'The first words.', tabs: [] } },
-        meta(),
+        { requestId: crypto.randomUUID() },
         oneOffTopicKey('code:join-2'),
       )
     ).id;
