@@ -3,11 +3,13 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import {
   type MoveProposal,
+  askedInTheHour,
   proposalKey,
   proposalOfKey,
   proposalWords,
   proposedLine,
 } from '../../daemon/lib/move-proposal.ts';
+import { loginYesKey } from '../../daemon/lib/auto-move.ts';
 
 const proposal: MoveProposal = {
   sessionId: 'f1',
@@ -78,6 +80,26 @@ describe('the words of a move proposal', () => {
       'ONE question for every ferret on claude-a-wrapper',
     );
     checkNoticeWords({ title: words.title, why: words.why, howToResolve: words.howToResolve });
+  });
+
+  it('should say why it is asked although both switches are on: the hour after the notice, which needs no answer, or two addresses', () => {
+    const said = (why: Parameters<typeof proposalWords>[6], reading?: string) =>
+      (proposalWords(proposal, 'Planner', 'x', reading, undefined, undefined, why).details ?? []).join('\n');
+    should(said({ code: 'hour', from: Date.parse('2026-12-30T09:00:00.000Z') }, 'no fresh usage reading')).containEql(
+      'Automatic moves begin Dec 30, 1:00 AM PST. Without an answer the Warden decides by itself from then on.',
+    );
+    should(said({ code: 'hour' })).containEql('begin one hour after the notice about them. Without an answer');
+    should(said({ code: 'address' })).containEql('The two logins go to different addresses');
+    for (const words of [said({ code: 'hour' }), said({ code: 'address' })])
+      should(words).not.containEql('one has it off');
+  });
+
+  it('should know a question of the hour by its key alone, also after a Yes that ran out, and no other', () => {
+    const of = (episode: string) => askedInTheHour(proposalKey({ ...proposal, episode }));
+    should(['r5-hour', 'h9-s12-hour', 'h9-hour-w2'].map(of)).deepEqual([true, true, true]);
+    should(['r5', 'h9-s12', 'h9-w2'].map(of)).deepEqual([false, false, false]);
+    should(askedInTheHour(undefined)).be.false();
+    should(loginYesKey('a', 'e3-s12-hour-w1')).equal(loginYesKey('a', 'e3'));
   });
 
   it('should lead with the question, say the Warden did not move it itself, and name the way to refuse', () => {

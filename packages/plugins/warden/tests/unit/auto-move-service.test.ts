@@ -718,6 +718,20 @@ describe('WardenAutoMoveService.run', () => {
     should(recorded.notices).have.length(1);
   });
 
+  it('should not take the limit its conversation brought along for one of the login it has just reached', async () => {
+    const { recorded, sweep } = subject({ ledger: recordMove(EMPTY_AUTO_MOVE_MEMORY, 's1', NOW) });
+
+    const soon = await sweep(NOW + 4 * MINUTE);
+    should(recorded.moves).deepEqual([]);
+    should(recorded.proposed).deepEqual([]);
+    should(soon.actions).deepEqual([]);
+    should(recorded.notices).deepEqual([]);
+
+    // Still on a limit when that is over: it is the new login's own, and there are moves left in the hour.
+    await sweep(NOW + 6 * MINUTE);
+    should(recorded.moves.length + recorded.proposed.length).equal(1);
+  });
+
   it('should tell the owner in one line which logins it tried and why when none can take the ferret', async () => {
     // Arrange
     const spent = facts({

@@ -47,10 +47,11 @@ export class WardenFleetFacts {
     if (logins === undefined)
       throw new FactsUnavailableError('the logins are not available, so no login can be chosen');
     const usage = this.usage();
-    const [catalog, tools, read, panes, ferrets, states] = await Promise.all([
+    const [catalog, tools, listed, moves, panes, ferrets, states] = await Promise.all([
       runtimes.catalog(),
       runtimes.tools(),
       readLogins(logins),
+      readMoves(logins),
       usage?.paneLimits === undefined ? [] : settle(async () => (await usage.paneLimits?.()) ?? [], []),
       settle(async () => await this.ferretLimits(), []),
       settle(async () => await this.ferretStates(), new Map<string, string>()),
@@ -62,6 +63,7 @@ export class WardenFleetFacts {
       undefined,
     );
     const now = this.now();
+    const read = listed.map(row => withMoves(row, moves, Date.parse(now)));
     // The zone a device really reported (memory only: no read to fail or hang); none: the budget's own zone is used.
     const reportedZone = usage?.reportedTimeZone?.();
     const credentials =
@@ -128,6 +130,7 @@ export class WardenFleetFacts {
       unlaunchable: Object.fromEntries(refusals.flat()),
       paneLimits,
       now,
+      ...(moves === 'as-listed' || moves.from === undefined ? {} : { movesFrom: moves.from }),
       ...(staleAfterMs === undefined ? {} : { staleAfterMs }),
       reportedZone,
     };
@@ -159,6 +162,34 @@ async function readLogins(logins: LoginFactsApi): Promise<readonly FleetCredenti
   } catch {
     throw new FactsUnavailableError('the logins could not be read, so no login can be chosen');
   }
+}
+
+type MoveAnswers = Awaited<ReturnType<NonNullable<LoginFactsApi['autoMoveAnswers']>>>;
+
+/** What was said about each login's automatic moves. A read that fails says nothing of any login, and nothing said is not allowed. */
+async function readMoves(logins: LoginFactsApi): Promise<MoveAnswers | 'as-listed'> {
+  if (logins.autoMoveAnswers === undefined) return 'as-listed';
+  try {
+    return await logins.autoMoveAnswers();
+  } catch {
+    return { logins: {}, addresses: {} };
+  }
+}
+
+/** The row with what holds NOW: a login nobody answered for is allowed only from the hour after the notice on (`docs/auto-moves.md`). */
+function withMoves(row: FleetCredentialView, moves: MoveAnswers | 'as-listed', nowMs: number): FleetCredentialView {
+  if (moves === 'as-listed' || row.allowAutoMove !== true) return row;
+  const said = Object.hasOwn(moves.logins, row.id) ? moves.logins[row.id] : undefined;
+  const address = Object.hasOwn(moves.addresses ?? {}, row.id) ? moves.addresses[row.id] : undefined;
+  // The list names the address of a signed-in login alone; one that stands among the variables is in the file only.
+  const known = {
+    ...row,
+    goesTo: address === undefined ? { unknown: true as const } : address === '' ? {} : { address },
+  };
+  if (said === 'yes') return { ...known, moveSaid: true };
+  if (said === 'unset' && moves.from !== undefined && nowMs >= moves.from) return known;
+  const { allowAutoMove: _notNow, ...rest } = known;
+  return said === 'unset' ? { ...rest, movesLater: true } : rest;
 }
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>

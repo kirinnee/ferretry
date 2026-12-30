@@ -1,6 +1,6 @@
 /**
  * "May move by itself": one switch per login, by name. The Warden moves a ferret between two logins by itself only when
- * BOTH carry this mark; any other move it asks you first. The marks are saved with the rest of the form: one Save, one passkey.
+ * BOTH are on, and each is until you turn it off; any other move it asks you first. The marks are saved with the rest of the form: one Save, one passkey.
  * Nothing here is switched on for the person: the switches start as they are on the machine.
  */
 
@@ -22,7 +22,7 @@ export function MarksSection({
   return (
     <Section
       title="Logins ferrets may move between by themselves"
-      note="A ferret moves between two logins by itself only when both are switched on here. For any other move the Warden asks you first. Saved together with the rest of this page."
+      note="A ferret moves between two logins by itself only when both are on here, and every login is until you turn it off. For any other move the Warden asks you first. Saved together with the rest of this page."
     >
       <Rows>
         {marks.map(login => (

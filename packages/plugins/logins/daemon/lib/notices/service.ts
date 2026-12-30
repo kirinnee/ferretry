@@ -13,7 +13,7 @@ import {
   openRequests,
 } from '@ferretry/core-asks/contract/v2';
 import type { NoticesState } from '../../../contract/index.ts';
-import { MOVES_ALLOWED_MEMORY, MOVES_ALLOWED_WORDS, movesAllowedMatters } from './moves-allowed.ts';
+import { MOVES_AFTER_MS, MOVES_ALLOWED_MEMORY, MOVES_FRESH_MEMORY, movesAllowedWords } from './moves-allowed.ts';
 import type { LoginNoticeReader, LoginNoticeRow, NoticeMemoryStore } from './types.ts';
 import {
   ENDED_HOW_TO_RESOLVE,
@@ -86,6 +86,8 @@ interface LoginNoticesDeps {
   readonly reader: LoginNoticeReader;
   readonly memory: NoticeMemoryStore;
   readonly nowMs: () => number;
+  /** Whether it is PROVED that this computer has, and had, no login: every read answered and none was there. In doubt it says no. */
+  readonly noLoginEver?: () => Promise<boolean>;
   readonly warn: (message: string, fields: Readonly<Record<string, string>>) => void;
   /** Whether the Claude subscription reminder is said at all. OFF by default: its 27 days is a guess and nothing supplies a sign-in time yet. */
   readonly subscriptionReminders?: boolean;
@@ -124,12 +126,15 @@ export class LoginNotices {
   readonly #toldWaiters = new Map<string, ReadonlySet<string>>();
   /** Keys a failure was already warned about: one line per key, not one per pass. Cleared for a key when it works. */
   readonly #warned = new Set<string>();
+  /** Whether this run looked already if the computer is a fresh one: only its FIRST look can tell. */
+  #lookedFresh = false;
   /** One queue per "ended" request key: its raise, its close and a sweep of it run one at a time (a sweep asks the login's own state when its turn comes). */
   readonly #line = new RequestLine();
 
   constructor(private readonly deps: LoginNoticesDeps) {}
 
   async reconcile(signal?: AbortSignal): Promise<NoticePassResult> {
+    await this.#rememberFresh();
     const asks = this.deps.asks();
     if (asks === undefined) return { raised: 0, closed: 0, reminded: 0 };
     const all = await this.deps.reader.rows();
@@ -143,7 +148,7 @@ export class LoginNotices {
     // A login gone from the read forgets its record, so a login added again under the same id starts its counter fresh.
     // An empty read says nothing (no logins, or none read), so it forgets nothing.
     if (all.length > 0) {
-      const present = new Set([...all.map(row => row.id), MOVES_ALLOWED_MEMORY]);
+      const present = new Set([...all.map(row => row.id), MOVES_ALLOWED_MEMORY, MOVES_FRESH_MEMORY]);
       for (const map of [memory.raised, memory.tokenReminded, memory.subscriptionReminded])
         for (const id of Object.keys(map)) if (!present.has(id)) delete map[id];
     }
@@ -187,23 +192,40 @@ export class LoginNotices {
     return { raised, closed, reminded };
   }
 
-  /** Says once that ferrets move between the logins by themselves now (`moves-allowed.ts`), and never again, whatever became of the line. */
+  /** Before anything else is looked at, once: a computer with no login needs no hour before ferrets move (`moves-allowed.ts`). */
+  async #rememberFresh(): Promise<void> {
+    if (this.#lookedFresh) return;
+    this.#lookedFresh = true;
+    const stored = await this.deps.memory.read();
+    if (stored.raised[MOVES_ALLOWED_MEMORY] !== undefined || stored.raised[MOVES_FRESH_MEMORY] !== undefined) return;
+    if ((await this.deps.noLoginEver?.().catch(() => false)) !== true) return;
+    await this.#save(stored, {
+      raised: { ...stored.raised, [MOVES_FRESH_MEMORY]: 1 },
+      tokenReminded: { ...stored.tokenReminded },
+      subscriptionReminded: { ...stored.subscriptionReminded },
+    });
+  }
+
+  /**
+   * Says once that ferrets move between the logins by themselves now (`moves-allowed.ts`), and never again, whatever became of the line. What is
+   * remembered is WHEN the line stood: the moves begin an hour after it, so a line that could not be written lets nothing move.
+   */
   async #movesAllowed(asks: AsksApiV2, memory: MutableMemory, rows: readonly LoginNoticeRow[]): Promise<boolean> {
-    if (memory.raised[MOVES_ALLOWED_MEMORY] !== undefined || !movesAllowedMatters(rows)) return false;
+    if (memory.raised[MOVES_ALLOWED_MEMORY] !== undefined) return false;
+    const now = this.deps.nowMs();
+    const words = movesAllowedWords(
+      rows,
+      memory.raised[MOVES_FRESH_MEMORY] === undefined ? now + MOVES_AFTER_MS : undefined,
+    );
+    if (words === undefined) return false;
     try {
       const latest = await this.#latest(asks, MOVES_ALLOWED_KEY);
       if (latest === undefined) {
-        const { title, why, howToResolve } = MOVES_ALLOWED_WORDS;
-        await this.#standing(
-          asks,
-          MOVES_ALLOWED_KEY,
-          latest,
-          { subject: title, why },
-          ENDED_QUIET_URGENCY,
-          howToResolve,
-        );
+        await this.#standing(asks, MOVES_ALLOWED_KEY, latest, words, ENDED_QUIET_URGENCY, null);
       }
-      memory.raised[MOVES_ALLOWED_MEMORY] = 1;
+      // A line that stood already, with only this record lost, counts from the time it says itself; one that says none counts from now.
+      const stood = latest === undefined ? now : Date.parse(latest.at);
+      memory.raised[MOVES_ALLOWED_MEMORY] = Number.isFinite(stood) ? Math.max(0, Math.round(stood)) : now;
       return latest === undefined;
     } catch (error) {
       this.#warnOnce('moves-allowed', 'the line about automatic moves could not be written', 'notices', error);

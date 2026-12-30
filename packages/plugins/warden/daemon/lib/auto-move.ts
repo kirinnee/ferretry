@@ -17,7 +17,7 @@
  * - Never onto the login that ran out — a second runtime on the same login shares its quota and its budget.
  * - Never to another provider unless the owner named that login: "any ready login" stays within the provider
  *   ({@link providerOf}, which reads the login's DECLARED provider first).
- * - A move to a DIFFERENT login is made by the Warden alone ONLY when the owner marked BOTH logins "allowed for automatic
+ * - A move to a DIFFERENT login is made by the Warden alone ONLY when BOTH logins are "allowed for automatic
  *   moves" (`auto-move-allowed.ts`); any other pair is PROPOSED to the owner as an approval (`auto-move-service.ts`), and
  *   made only once they approve.
  * - `login_ended` ferrets are SPREAD over the logins that can take them ({@link pickSpread}), never onto a login that has
@@ -570,7 +570,7 @@ export interface AutoMoveMemory {
 
 /** The key of {@link AutoMoveMemory.loginYes}: the login the ferret stands on and the end it is in (its episode without a stay suffix). */
 export const loginYesKey = (from: string, episode: string): string =>
-  `${from}|${episode.replace(/(-s\d+)?(-w\d+)?$/, '')}`;
+  `${from}|${episode.replace(/(-s\d+)?(-hour)?(-w\d+)?$/, '')}`;
 
 export const withLoginNo = (memory: AutoMoveMemory, key: string, nowMs: number): AutoMoveMemory =>
   memory.loginNo?.[key] !== undefined
@@ -619,6 +619,18 @@ const recent = (moves: readonly string[], nowMs: number): readonly string[] =>
 
 export function movesInLastHour(memory: AutoMoveMemory, sessionId: string, nowMs: number): number {
   return recent(memoryOf(memory, sessionId).moves, nowMs).length;
+}
+
+/** How long after a move a limit of the ferret is not yet believed. */
+const MOVED_JUST_NOW_MS = 5 * 60_000;
+
+/**
+ * Whether the ferret was moved so lately that a limit read of it can still be the OLD login's: its conversation goes along and ends on that
+ * limit until its first turn on the new login begins (seconds, minutes on a busy computer). Believed, it would send the ferret on to a third
+ * login, and count the login it has just reached as spent. A real limit of the new login is acted on when this is over.
+ */
+export function movedJustNow(memory: AutoMoveMemory, sessionId: string, nowMs: number): boolean {
+  return memoryOf(memory, sessionId).moves.some(at => Math.abs(nowMs - (instantMs(at) ?? 0)) < MOVED_JUST_NOW_MS);
 }
 
 /** A move made now: counted, and whatever it was waiting on or held for is over. */

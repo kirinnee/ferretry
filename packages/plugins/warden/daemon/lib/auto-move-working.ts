@@ -41,11 +41,11 @@ export function nearLimitWorkingPercentOf(autoMove: object): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : DEFAULT_NEAR_LIMIT_WORKING_PERCENT;
 }
 
-export const nearLimitWorkingOn = (config: WardenConfig): boolean =>
+const nearLimitWorkingOn = (config: WardenConfig): boolean =>
   nearLimitWorkingPercentOf(config.autoMove) < 100 && moveTriggers(config).has('rate_limited');
 
 /** A live ferret in the middle of a turn that is no Warden and not on a limit already. */
-export function workingCandidate(view: WardenSessionView): boolean {
+function workingCandidate(view: WardenSessionView): boolean {
   const { status, turnState } = view.state;
   return turnState === 'working' && !isTerminalStatus(status) && status !== 'rate_limited' && !isWardenWork(view);
 }

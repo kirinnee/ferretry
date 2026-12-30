@@ -309,6 +309,11 @@ describe('where to: fresh, under the threshold, with more room than the source, 
     expect(words.detail).not.toContain('no other login has room');
     expect(words.key).toBe('near|claude-a-wrapper|5h|2026-11-01T15:00:00.000Z|not-marked');
     expect(nearNoRoomWords(source()).detail).toContain('no other login has room');
+    // Only the hour after the notice still runs: it says when, and never "allow them", for they are.
+    const soon = nearNoRoomWords(source(), undefined, 'claude-b-wrapper', 'Dec 30, 1:00 AM PST');
+    expect(soon.detail).toContain('automatic moves begin Dec 30, 1:00 AM PST. Until then you can move it yourself');
+    expect(soon.detail).not.toContain('Allow them');
+    expect(soon.key).toEndWith('|hour');
   });
 
   it('should read a runtime with no credential row as no reading', () => {

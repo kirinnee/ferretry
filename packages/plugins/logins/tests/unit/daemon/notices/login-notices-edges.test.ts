@@ -179,7 +179,7 @@ describe('registerNotices', () => {
       },
       uses: { asks: { current: () => asks } },
     } as unknown as LoginsDaemonContext;
-    registerNotices(context, { rows: async () => [dead] });
+    registerNotices(context, { rows: async () => [dead] }, async () => false);
     expect(jobs.map(job => job.id)).toEqual(['logins.notices']);
     await jobs[0]?.run(new AbortController().signal);
     expect((await asks.find({ in: 'machine-own', type: ['notice'], state: ['open'] })).rows).toHaveLength(1);

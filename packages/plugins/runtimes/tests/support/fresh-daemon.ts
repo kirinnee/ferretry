@@ -9,6 +9,7 @@
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { startOnFreePort } from '../../../../core/kernel/testing/free-port.ts';
 import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
 
@@ -18,7 +19,7 @@ const FAKE_CLAUDE = path.join(ROOT, 'packages/plugins/logins/tests/support/fake-
 const LOOPBACK_ONLY = path.join(ROOT, 'packages/plugins/relocate/tests/support/loopback-only.ts');
 
 /** Loaded after it: the makers' API is a server of the test. */
-const MAKER_STAND_IN = path.join(import.meta.dir, 'maker-stand-in.ts');
+const MAKER_STAND_IN = fileURLToPath(import.meta.resolve('./maker-stand-in.ts'));
 
 export interface FreshDaemon {
   readonly root: string;

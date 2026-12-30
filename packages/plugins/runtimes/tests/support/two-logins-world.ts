@@ -22,7 +22,7 @@ const LOGINS: readonly LoginName[] = ['first', 'second'];
 const runtimeOf = (login: LoginName): string => `on-${login}`;
 
 /** One thing the model was asked: on which login, how many messages the tool held, and the newest one. */
-export interface Asked {
+interface Asked {
   readonly ferret: string;
   readonly login: LoginName | undefined;
   readonly latest: string;
@@ -30,7 +30,7 @@ export interface Asked {
 }
 
 /** Decides an answer from what was asked; `undefined`: plain words that end the turn. */
-export type Script = (asked: Asked) => Promise<Reply | undefined> | Reply | undefined;
+type Script = (asked: Asked) => Promise<Reply | undefined> | Reply | undefined;
 
 /** The model of both logins: it plays the test's script and hands every answer the numbers of the login it was asked on. */
 class TwoLoginsModel extends ScriptedModel {
@@ -145,6 +145,8 @@ export class TwoLoginsWorld {
     const profile = (await this.ok('GET', '/v1/runtimes')).runtimes[0]?.profile as string;
     for (const login of LOGINS) {
       await this.#change('/v1/logins/changes', { kind: 'login.add', id: login, harness: this.tool });
+      // Said in words: between logins nobody answered for, the Warden only asks during the first hour.
+      await this.#change('/v1/logins/changes', { kind: 'login.auto-move', id: login, allowed: true });
       const store = path.join(this.daemon.home, 'state/logins/credentials', login);
       await this.#signIn(login, store);
       const change = { kind: 'runtime.put', name: runtimeOf(login), credential: login, profile };
