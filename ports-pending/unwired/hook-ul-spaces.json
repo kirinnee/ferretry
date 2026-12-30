@@ -1,5 +1,0 @@
-{
-  "seam": "hook:ul.spaces",
-  "card": "&F14339",
-  "why": "The words of a part of a project (parts: in UL.yaml) are not shown until a plugin that knows the parts takes the hook; the words of the whole project show as before."
-}
