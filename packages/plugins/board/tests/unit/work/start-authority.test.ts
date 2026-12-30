@@ -72,6 +72,37 @@ describe('and there must be a yes to the work', () => {
     expect(startAuthorityRefusal(make({ triage: triage({ size: 'tiny', quick: true }) }))).toBeUndefined();
     expect(startAuthorityRefusal(make({}, { facts: { leaveAt: NOW } }))).toBeUndefined();
   });
+
+  test('stopping a harm is one, unless it is hard to undo; finding out and watching need none', () => {
+    const stops = (tags: readonly string[]) =>
+      make({
+        origin: { kind: 'mitigation', of: 'F9' },
+        triage: triage({ risk: { level: 'low', tags } } as never),
+      } as never);
+    expect(startAuthorityRefusal(stops([]))).toBeUndefined();
+    expect(startAuthorityRefusal(stops(['money']))).toContain('the owner has not said yes to its plan');
+    for (const kind of ['find-out', 'watch'] as const) expect(startAuthorityRefusal(make({ kind }))).toBeUndefined();
+  });
+
+  test('a task nobody triaged has none: a lead may move it to work, and starts its ferrets itself', () => {
+    expect(startAuthorityRefusal(make({ triage: undefined, spec: undefined }))).toBe(
+      'nobody triaged it, so the Board starts nobody on it by itself (its lead may: fy new --task F1)',
+    );
+  });
+
+  test('a yes to an act serves once: built and back at work, it needs a new one', () => {
+    const at = (second: number) => `2099-01-01T00:00:0${String(second)}.000Z`;
+    const moves = (from: string, to: string, second: number, seq: number) =>
+      ({ seq, at: at(second), actor: FERRET, type: 'staged', from, to, reason: null, lane: null }) as never;
+    const act = make(
+      { kind: 'act', spec: { ...APPROVED_SPEC, approved: { via: 'owner', at: at(1) } } as never },
+      { history: [moves('spec', 'work', 2, 1), moves('work', 'built', 3, 2)] },
+    );
+    expect(startAuthorityRefusal(act)).toBeUndefined();
+    expect(startAuthorityRefusal({ ...act, history: [...act.history, moves('built', 'work', 4, 3)] })).toBe(
+      'the yes to it was used when it was built, and it went back since, so the Board starts nobody on it by itself (its lead may: fy new --task F1)',
+    );
+  });
 });
 
 describe('a paired device is recorded as limited only when Gate PROVES it lacks fleet.configure', () => {

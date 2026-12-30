@@ -173,8 +173,6 @@ export const claimRefusalMessage = (task: Pick<Task, 'id' | 'owner' | 'assignee'
   if (caller.kind !== 'ferret')
     return `claim is a ferret's: ${ref} is taken with \`fy task assign ${task.id} <ferret>\``;
   if (caller.ferret === effectiveAssignee(task)) return `${ref} is already yours`;
-  if (caller.ferret === task.owner)
-    return `you own ${ref}: take it with \`fy task assign ${task.id} ${caller.ferret}\``;
   return `only a ferret below the ferret holding ${ref} may claim it (held by ${effectiveAssignee(task)}); a task held by a ferret outside your lineage is theirs: ask your lead`;
 };
 

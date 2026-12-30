@@ -53,7 +53,7 @@ export async function ferretStartedTask(ports: FerretStartedPorts, started: Ferr
       const handed = await tasks.startOn(started.parent, started.card as TaskId, true, started.ferret);
       if (handed.delegation === undefined)
         return await stop(handed.refusal ?? `task ${started.card} cannot be handed over`);
-      const taken = await tasks.takeOver(handed.delegation, started.ferret, stop);
+      const taken = await tasks.takeOver(handed.delegation, started.ferret, stop, started.name);
       if (taken.opened?.triage !== undefined)
         await ports.tell?.(started.ferret, taken.opened.triage, `triage-${started.ferret}`).catch(() => undefined);
       return;
