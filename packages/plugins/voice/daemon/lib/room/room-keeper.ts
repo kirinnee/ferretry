@@ -208,8 +208,9 @@ export class RoomKeeper {
     if (pid !== undefined && (!downloading || pid === this.usedPid) && this.present().some(hears)) return;
     const late = Promise.withResolvers<void>();
     const cancel = clock.after(HEARING_WAIT, late.resolve);
-    await Promise.race([this.hearing.promise, late.promise]);
+    const answered = await Promise.race([this.hearing.promise.then(() => true), late.promise.then(() => false)]);
     cancel();
+    if (!answered) this.parts.log.info('voice.room.hearing_late', { waitedMs: HEARING_WAIT });
   }
 
   private async decide(model: VoiceModel, fastByInstall: boolean, gaveWay = false): Promise<() => void> {

@@ -579,6 +579,38 @@ describe('the voice stream: when it sends, and when it must not', () => {
     expect(r.ended).toBe(1);
   });
 
+  test('words spoken in the first second are heard whole when the sound codec is only opened seconds later', async () => {
+    const heardBy = async (waits: boolean) => {
+      const codecs = fakeCodecs();
+      const held = waits ? codecs.holdDecodes() : undefined;
+      const r = await rig({ codecs });
+      r.start(chat);
+      await r.talk(200);
+      await r.talk(1_000, { loud: true });
+      await r.talk(3_800);
+      if (waits) expect(r.transcribed).toEqual([]);
+      held?.release();
+      await settle();
+      await r.talk(4_000);
+      expect(r.closes).toEqual([]);
+      expect(r.sent).toHaveLength(1);
+      return { words: r.sent[0]?.message, samples: r.transcribed.at(-1) };
+    };
+    expect(await heardBy(true)).toEqual(await heardBy(false));
+  });
+
+  test('sound that waits for a codec that never comes is bounded: the stream ends with the sentence after more than two minutes', async () => {
+    const codecs = fakeCodecs();
+    codecs.holdDecodes();
+    const r = await rig({ codecs });
+    r.start(test_);
+    await r.talk(120_000);
+    expect(r.closes).toEqual([]);
+    await r.talk(21_000);
+    expect(r.snapshots().some(snapshot => snapshot.error?.code === 'codec_failed')).toBe(true);
+    expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.failed);
+  });
+
   test('an End whose audio is all counted already closes at once, and units sent after it are never looked at', async () => {
     const codecs = fakeCodecs();
     const r = await rig({ codecs });

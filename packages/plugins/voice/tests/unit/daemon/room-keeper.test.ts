@@ -33,6 +33,7 @@ function world(first: Partial<VoiceRoom> | undefined) {
     /** What the resting voice does when it is asked to make room: absent, there is none. */
     giveWay: undefined as (() => void) | undefined,
     askedToGo: 0,
+    logged: [] as string[],
     programs: new Set<HostProgram>(HOST_PROGRAMS),
   };
   const keeper = new RoomKeeper({
@@ -58,7 +59,7 @@ function world(first: Partial<VoiceRoom> | undefined) {
       state.giveWay?.();
       return state.giveWay !== undefined;
     },
-    log: { info: () => undefined },
+    log: { info: event => void state.logged.push(event) },
   });
   const refusal = async (model: VoiceModel): Promise<string> =>
     await keeper.take(model).then(
@@ -498,9 +499,11 @@ describe('before a model is loaded', () => {
       await w.clock.advance(seconds(4));
       await Bun.sleep(0);
       expect(said).toBeUndefined();
+      expect(w.state.logged).toEqual([]);
       await w.clock.advance(seconds(1));
       await speaking;
       expect(said).toBe('let in');
+      expect(w.state.logged).toEqual(['voice.room.hearing_late']);
       // An Install's own proof, and a voice that is tried in Settings.
       const proof = world({ bytes: FOUR });
       proof.keeper.pressed();
