@@ -329,6 +329,9 @@ async function oneOffTopicOf(
       { requestId: `oneoff:${hash}:topic`, ...by },
       key,
     );
+  // A topic that was joined into another meanwhile is not written again: its number leads to the end of the chain.
+  const end = await endOf(ctx, left.id);
+  if (end !== left.id) return { id: idText(end) };
   const id = idText(left.id);
   if (left.title !== words.title || left.why !== words.premise || (left.context ?? '') !== words.context) {
     const stored = JSON.parse((await objectOf(ctx, left.id)).body_json) as TopicBody;

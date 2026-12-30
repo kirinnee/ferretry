@@ -271,7 +271,9 @@ export const parseSpecEntry = (entry: string): { readonly id: TaskId; readonly v
 };
 /** `autonomy:<topic id>`: the once-per-topic word. */
 export const autonomyEntry = (topic: AskRef): string => `autonomy:${topic.id}`;
-export const parseAutonomyEntry = (entry: string): string | undefined => /^autonomy:(A[1-9][0-9]*)$/u.exec(entry)?.[1];
+/** `autonomy:<topic id>` and its later rounds `autonomy:<topic id>:r2`, `:r3` … (asked again after a join was taken back): the topic's number. */
+export const parseAutonomyEntry = (entry: string): string | undefined =>
+  /^autonomy:(A[1-9][0-9]*)(?::r[1-9][0-9]*)?$/u.exec(entry)?.[1];
 
 const MAX_TREE = 500;
 /** Why the plan of a task asks since another one was joined into it (`SpecEffects.joinedAsks`). */

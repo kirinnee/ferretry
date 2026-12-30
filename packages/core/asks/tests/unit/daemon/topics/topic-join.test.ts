@@ -4,6 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { AgendaCreate, AskId } from '../../../../contract/v2/index.ts';
+import { oneOffTopicKey } from '../../../../contract/v2/topics.ts';
 import { TopicFieldsService } from '../../../../daemon/lib/topics/fields.ts';
 import { wakeTopic } from '../../../../daemon/lib/topics/statements.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
@@ -1323,5 +1324,92 @@ describe('what a join does when something around it fails or is not there', () =
     tick += 1;
     await topics.unjoinTopic('host', from);
     expect(await stateOf(from)).toBe('open');
+  });
+});
+
+describe('the question about a topic’s word has rounds, and a one-off topic that was joined is led to its end', () => {
+  test('a join ends every round of the question that is open, the first and the later ones', async () => {
+    const into = await made();
+    const from = await made();
+    const first = await topics.raiseAgenda('board', agenda(from, 'choice'), {
+      ...meta(),
+      raiseKey: `board.autonomy:${from}`,
+    });
+    const again = await topics.raiseAgenda('board', agenda(from, 'choice'), {
+      ...meta(),
+      raiseKey: `board.autonomy:${from}:r2`,
+    });
+    expect([await stateOf(first), await stateOf(again)]).toEqual(['open', 'open']);
+    tick += 1;
+    await topics.joinTopics('host', into, { from: [from] });
+    for (const ended of [first, again]) {
+      expect(await stateOf(ended)).not.toBe('open');
+      expect((await rig.store().ask(number(ended)))?.close_reason).toBe('superseded');
+    }
+    await topics.unjoinTopic('host', from);
+  });
+
+  test('a one-off topic that a stopped create left alone and that was joined meanwhile is not written again: the retry goes to the end of the chain', async () => {
+    // The target is the caller's own topic too, so the question may be raised on it.
+    const into = (
+      await topics.createTopic(
+        'asks',
+        { topic: { title: 'Target', premise: 'Target.', tabs: [] } },
+        { requestId: crypto.randomUUID() },
+        undefined,
+        { near: false },
+      )
+    ).id;
+    const left = (
+      await topics.createTopic(
+        'asks',
+        { topic: { title: 'One off', premise: 'The first words.', tabs: [] } },
+        { requestId: crypto.randomUUID() },
+        oneOffTopicKey('code:join-1'),
+      )
+    ).id;
+    tick += 1;
+    await topics.joinTopics('host', into, { from: [left] });
+    const before = await rig.store().ask(number(left));
+    tick += 1;
+    const done = await topics.oneOff('asks', {
+      key: 'code:join-1',
+      title: 'One off, other words',
+      premise: 'The retry words it differently.',
+      after: 'Go on.',
+    });
+    expect(done.topic).toBe(into);
+    // The joined topic was not written: its version, its state and its join stand.
+    expect((await rig.store().ask(number(left)))?.version).toBe(before?.version);
+    expect(await topics.topicEnd(number(left))).toBe(number(into));
+    await topics.unjoinTopic('host', left);
+  });
+
+  test('a one-off topic that was joined into a topic the owner has closed since: the retry is not written to the joined one, and it is told', async () => {
+    const into = await made();
+    const left = (
+      await topics.createTopic(
+        'asks',
+        { topic: { title: 'One off', premise: 'The first words.', tabs: [] } },
+        { requestId: crypto.randomUUID() },
+        oneOffTopicKey('code:join-2'),
+      )
+    ).id;
+    tick += 1;
+    await topics.joinTopics('host', into, { from: [left] });
+    tick += 1;
+    await topics.closeTopic('host', into, 'done');
+    const before = await rig.store().ask(number(left));
+    tick += 1;
+    const outcome = await topics
+      .oneOff('asks', { key: 'code:join-2', title: 'One off', premise: 'Other words.', after: 'Go on.' })
+      .then(
+        done => ({ done }),
+        (error: unknown) => ({ said: error instanceof Error ? error.message : String(error) }),
+      );
+    // Never in silence: either it is refused with a sentence, or the question is on a topic that is open to the owner again.
+    if ('said' in outcome) expect(outcome.said.length).toBeGreaterThan(10);
+    else expect(await stateOf(outcome.done.topic as AskId)).toBe('open');
+    expect((await rig.store().ask(number(left)))?.version).toBe(before?.version);
   });
 });
