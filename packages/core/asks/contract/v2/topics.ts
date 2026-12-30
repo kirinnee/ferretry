@@ -522,6 +522,8 @@ export interface AgendaSummary {
   readonly closedAt?: string;
   /** Why it closed without an answer (`approved`, `refused`, `withdrawn`…); absent while it is open and when the owner answered it. */
   readonly closeReason?: CloseReason;
+  /** The ferret whose item it is, when that is not the topic's lead: it waits on that ferret, never on the lead. */
+  readonly from?: string;
 }
 
 export interface AgendaRead {

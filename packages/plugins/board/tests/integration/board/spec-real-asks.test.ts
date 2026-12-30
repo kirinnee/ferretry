@@ -1813,6 +1813,71 @@ describe('his answers on the agenda, as Asks stored them', () => {
     expect(await threads.open('zeus', zeus.agenda)).toHaveProperty('topicId', zeus.topic);
   });
 
+  test('an item another ferret put on the topic, through the real Asks: his word there is no word for a task of the topic’s lead, and brings no task onto it', async () => {
+    const shed = await topics.createTopic(
+      'asks',
+      {
+        topic: { title: 'Shed of zeus', premise: 'Where the shed stands.', context: '', tabs: [] },
+        urgency: 1,
+      } as never,
+      metaOf('zeus'),
+    );
+    const wish = (title: string, tasks: readonly string[] = []) =>
+      itemFile({
+        topic: shed.id,
+        title,
+        type: 'choice',
+        about: 'You asked for a small thing.',
+        where: 'It is not there yet.',
+        need: 'Say yes or no.',
+        tabs: 'not-needed',
+        links: { tasks: [...tasks] },
+        options: [
+          { label: 'Build it', detail: 'A small thing beside the shed. Nothing else moves for it.' },
+          { label: 'No', detail: 'Leave it as it is.' },
+        ],
+        recommended: 'Build it',
+        why: 'Small.',
+        after: 'Build it: I add it. No: nothing changes.',
+      });
+    const answered = async (by: string, title: string, tasks: readonly string[] = []) => {
+      const made = await topics.createItem('asks', { item: wish(title, tasks) } as never, metaOf(by), { near: false });
+      const read = await topics.readAgenda(made.id, { existing: false });
+      const reply = { type: 'choice', choice: 'build-it', text: 'just build it, no plan' };
+      await topics.answerAgenda('asks', made.id, { etag: read?.etag, reply } as never, metaOf('host'));
+      return made.id;
+    };
+    const task = {
+      ...workTask({ stage: 'spec', topic: { ferret: 'zeus', id: shed.id } }, { owner: 'zeus' }),
+      id: id(870),
+      createdAt: '2026-01-01T00:00:00.000Z',
+    } as Task;
+    const reader = new OwnerAnswers(readingView());
+
+    const heras = await answered('hera', 'Bench beside the shed');
+    expect(await reader.to('zeus', task)).toEqual([]);
+    expect(await reader.presses('zeus', task)).toEqual([]);
+    // The item stays its maker's: never about the topic's lead, and never in the list or the chat of that one.
+    const inList = async (ferret: string) =>
+      (await rig.service().find('agenda', { in: `ferret:${ferret}`, state: ['open', 'answered'] })).rows.map(
+        row => row.id,
+      );
+    expect(await inList('hera')).toContain(heras);
+    expect(await inList('zeus')).not.toContain(heras);
+    // A task made from it stands on no topic; one made from an item of the topic's lead stands there.
+    const asked = async (by: string, title: string) =>
+      (await topics.createItem('asks', { item: wish(title) } as never, metaOf(by), { near: false })).id;
+    const threads = new AsksThreads(readingView());
+    expect(await threads.open('hera', await asked('hera', 'Lamp beside the shed'))).not.toHaveProperty('topicId');
+    expect(await threads.open('zeus', await asked('zeus', 'Roof of the shed'))).toHaveProperty('topicId', shed.id);
+
+    // What he says to the lead itself counts as ever: on its topic, and by the name of the task.
+    const own = await answered('zeus', 'Door of the shed');
+    expect(await reader.to('zeus', task)).toEqual(['Build it', 'just build it, no plan']);
+    const named = await answered('zeus', 'Window of the shed', [task.id]);
+    expect((await reader.presses('zeus', task)).map(press => press.item).sort()).toEqual([own, named].sort());
+  });
+
   test('words beside the press, through the real Asks: one press with his words, and one word more after it is none', async () => {
     const wish = itemFile({
       newTopic: 'Small questions, with words',

@@ -45,6 +45,8 @@ const ITEM_READ_BUDGET = 20;
 const ITEMS_PER_TOPIC = 6;
 /** Answered items listed under a topic that also has open ones: the rest are counted, so the open ones stay on the page. */
 const ANSWERED_PER_TOPIC = 4;
+/** Open items of other ferrets named under a topic of this one. */
+const THEIRS_PER_TOPIC = 3;
 const OLD_ITEMS = 12;
 /** What the page says when the list of questions was cut, so that nothing is asked twice for a question it could not look at. */
 const MORE_QUESTIONS_SENTENCE =
@@ -96,6 +98,8 @@ interface Summary {
   readonly at: string;
   readonly closedAt?: string;
   readonly closeReason?: string;
+  /** Another ferret's item on this topic. */
+  readonly from?: string;
 }
 interface TopicReadShape {
   readonly topic: {
@@ -157,6 +161,8 @@ interface TopicView {
   /** Open items not listed, and answered ones not listed: two counts, they are not the same thing. */
   readonly openMore: number;
   readonly answeredMore: number;
+  /** Open items another ferret put on the topic: named, and nothing for this one to do. */
+  readonly theirs: readonly { readonly id: string; readonly title: string; readonly from: string }[];
   /** More closed items exist than the topic read lists, so an answered one may be beyond them. */
   readonly moreClosed: boolean;
 }
@@ -337,6 +343,8 @@ interface OwnItem {
   readonly waiting: string;
   readonly at: string;
   readonly topic?: string;
+  /** That topic is another ferret's: none of its own topics holds the item. */
+  readonly onTheirs?: true;
   /** Open, or answered by him and not yet dealt with by the ferret (then `at` is when he answered). */
   readonly state: 'open' | 'answered';
   /** A Request: the question that blocks the ferret. */
@@ -361,7 +369,7 @@ function othersLine(others: OthersTopics | undefined): readonly string[] {
   const named = others.topics.map(topic => `${typed(plain(topic.id, 20))} «${plain(topic.title, 60)}»`).join(', ');
   const count = `${String(others.count)}${others.more === true ? '+' : ''} open topic${others.count === 1 ? '' : 's'}`;
   return [
-    `Other ferrets have ${count} here (titles only): ${named}${others.count > others.topics.length ? ', …' : ''} (all: fy topic ls)`,
+    `Other ferrets have ${count} here (titles only; your item may go on one that fits): ${named}${others.count > others.topics.length ? ', …' : ''} (all: fy topic ls)`,
   ];
 }
 
@@ -409,6 +417,7 @@ async function readOwn(client: AllClient, ferret: string, signal: AbortSignal): 
         waiting: typeof row.waiting === 'string' ? row.waiting : 'owner',
         at: typeof row.at === 'string' ? row.at : '',
         ...(typeof row.topic === 'string' ? { topic: row.topic } : {}),
+        ...(row.onTheirs === true ? { onTheirs: true as const } : {}),
       });
   return {
     items,
@@ -516,8 +525,13 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   mine.forEach((row, index) => {
     const read = readsById.get(row.id);
     if (read === undefined) return;
-    const open = read.agendas.filter(each => each.state === 'open');
-    const answeredAll = read.agendas.filter(each => each.state === 'answered' && each.closeReason === undefined);
+    const theirs = read.agendas.flatMap(({ id, title, state, from }) =>
+      from === undefined || state !== 'open' ? [] : [{ id, title: plain(title, 100), from: plain(from, 60) }],
+    );
+    const open = read.agendas.filter(each => each.state === 'open' && each.from === undefined);
+    const answeredAll = read.agendas.filter(
+      each => each.from === undefined && each.state === 'answered' && each.closeReason === undefined,
+    );
     const gotIts = answeredAll.filter(each => each.action === 'got-it');
     const answeredNow = answeredAll.filter(each => each.action !== 'got-it');
     // While open items wait too, only a few answered ones are listed, so the open ones stay on the page; the rest are counted.
@@ -542,6 +556,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
       open: open.length,
       answered: answeredNow.length,
       gotIts: gotIts.length,
+      theirs,
       openMore: open.length - (chosen.length - answeredListed),
       answeredMore: answeredNow.length - answeredListed,
       moreClosed: read.moreClosed !== undefined,
@@ -583,8 +598,12 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   // With topics off every one is listed; else only one that stands on no topic (the list says which topic each is on).
   const onTopicIds = new Set(viewOf.flatMap(view => (view === undefined ? [] : view.items.map(item => item.id))));
   const listed = ownList.items.filter(
-    item => !onTopicIds.has(item.id) && (topicsFailure !== undefined || item.topic === undefined),
+    item =>
+      !onTopicIds.has(item.id) && (topicsFailure !== undefined || item.topic === undefined || item.onTheirs === true),
   );
+  const onNone = listed.some(item => item.onTheirs === true) ? 'on no topic of yours' : 'on no topic';
+  const place = (item: OwnItem): string =>
+    item.onTheirs === true ? ` · on ${typed(plain(item.topic ?? '', 20))}` : '';
   const noTopic = listed.filter(item => item.state === 'open');
   // What he answered and the ferret has not dealt with, newest first: his words are read from each item (a late or failed read leaves them out).
   const answeredNoTopic = listed.filter(item => item.state === 'answered').slice(0, OWN_ANSWERED);
@@ -685,7 +704,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     `${owed === 0 ? '' : `, ${owed} answered by him and waiting on YOU`}` +
     `${gotItsTotal === 0 ? '' : `, ${plural(gotItsTotal, 'Got it')} answered`}` +
     `${old.length === 0 ? '' : `; ${plural(old.length, 'old-kind item')} on no topic`}` +
-    `${noTopic.length === 0 ? '' : `; ${plural(noTopic.length, 'open item')}${topicsFailure === undefined ? ' on no topic' : ''}`}` +
+    `${noTopic.length === 0 ? '' : `; ${plural(noTopic.length, 'open item')}${topicsFailure === undefined ? ` ${onNone}` : ''}`}` +
     `${oldAnswered.length === 0 ? '' : `; ${plural(oldAnswered.length, 'old-kind item')} he answered`}.`;
   // The line of the others stands right under it, never cut: a page is often read by its first lines alone.
   for (const line of [summary, ...ownList.others]) {
@@ -738,6 +757,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     firstPage: boolean;
     readonly kept: boolean[];
     omitted: number;
+    theirLines: boolean;
     openLine: boolean;
     closedLine: boolean;
   }
@@ -751,6 +771,14 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
       : [];
   const openMoreLine = (view: TopicView, extra: number): string[] =>
     view.openMore + extra > 0 ? [`    …and ${view.openMore + extra} more open: fy topic show ${typed(view.id)}`] : [];
+  const theirLines = (view: TopicView): string[] => {
+    const lines = view.theirs
+      .slice(0, THEIRS_PER_TOPIC)
+      .map(item => `    ${item.id}  ${item.from}'s, nothing for you to do: ${item.title}`);
+    const more = view.theirs.length - THEIRS_PER_TOPIC;
+    if (more > 0) lines.push(`    …and ${more} more of other ferrets: fy topic items ${typed(view.id)}`);
+    return lines;
+  };
   // Asked only for a topic with older closed items.
   const closedLine = (view: TopicView): string[] => [
     `    older closed items are not listed: fy topic items ${typed(view.id)} --state closed`,
@@ -767,6 +795,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
       firstPage: false,
       kept: view.items.map(() => false),
       omitted: 0,
+      theirLines: false,
       openLine: false,
       closedLine: false,
     };
@@ -803,17 +832,17 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   // WHAT HE ANSWERED ON NO TOPIC, AND THE REQUESTS ON NO TOPIC, are held in round 1 too (after every topic's own answers, before round 2): the
   // ordinary open items of the topics must never push them to "Not shown". They are printed where they always stood.
   const answeredNoTopicBlock = (item: OwnItem): string[] => [
-    `  ${item.id}${item.request === true ? '  [Request]' : ''}  ${plain(item.title, 100)}  · answered ${stamp(item.at, nowMs)}${item.said === undefined || item.said === '' ? '' : ` · his answer: ${item.said}${restOfAnswer(item.said, item.id)}`}`,
+    `  ${item.id}${item.request === true ? '  [Request]' : ''}  ${plain(item.title, 100)}${place(item)}  · answered ${stamp(item.at, nowMs)}${item.said === undefined || item.said === '' ? '' : ` · his answer: ${item.said}${restOfAnswer(item.said, item.id)}`}`,
   ];
   const noTopicBlock = (item: OwnItem): string[] => [
     `  ${item.id}${item.request === true ? '  [Request]' : ''}  ${plain(item.title, 100)}  · ${
       TURN_WORDS[TURN_OF_WAITING[item.waiting] ?? 'asked']
-    } · since ${stamp(item.at, nowMs)}`,
+    } · since ${stamp(item.at, nowMs)}${place(item)}`,
   ];
-  const answeredNoTopicHeader = `Items${topicsFailure === undefined ? ' on no topic' : ''} that he answered, newest first (your turn):`;
+  const answeredNoTopicHeader = `Items${topicsFailure === undefined ? ` ${onNone}` : ''} that he answered, newest first (your turn):`;
   const noTopicHeader =
     topicsFailure === undefined
-      ? 'Open items on no topic:'
+      ? `Open items ${onNone}:`
       : 'Open items (topics are off, so none is shown with its topic):';
   const held = new Set<string>();
   let answeredHeaderHeld = false;
@@ -850,6 +879,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     entry.openLine = wantsLine && reserve(openMoreLine(view, entry.omitted));
     // The line that says "and N more open" did not fit: the ones it would have counted are counted in the note instead, never nowhere.
     if (wantsLine && !entry.openLine) omittedOpen += view.openMore;
+    entry.theirLines = view.theirs.length > 0 && reserve(theirLines(view));
     entry.closedLine = view.moreClosed && reserve(closedLine(view));
   }
   let byChoiceShown = 0;
@@ -873,6 +903,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
       ...view.items.flatMap((item, at) => (entry.kept[at] === true ? itemLines(item) : [])),
       ...answeredMoreLine(view),
       ...(entry.openLine ? openMoreLine(view, entry.omitted) : []),
+      ...(entry.theirLines ? theirLines(view) : []),
       ...(entry.closedLine ? closedLine(view) : []),
     );
     byChoiceShown += view.items.filter((item, at) => entry.kept[at] === true && item.byChoice === true).length;
@@ -924,11 +955,11 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     );
   if (answeredHidden > 0)
     notes.push(
-      `Not shown: ${plural(answeredHidden, 'answered item')} on no topic (the page holds at most ${ALL_MAX_BYTES / 1024} KB).`,
+      `Not shown: ${plural(answeredHidden, 'answered item')} ${onNone} (the page holds at most ${ALL_MAX_BYTES / 1024} KB).`,
     );
   if (noTopicHidden > 0)
     notes.push(
-      `Not shown: ${noTopicHidden} more open items on no topic (the page holds at most ${ALL_MAX_BYTES / 1024} KB).`,
+      `Not shown: ${noTopicHidden} more open items ${onNone} (the page holds at most ${ALL_MAX_BYTES / 1024} KB).`,
     );
   if (hidden > 0)
     notes.push(

@@ -1304,11 +1304,16 @@ A ferret's `add` (a question or an update: a choice, a yes/no, a form, a reply) 
 with the command that rewrites it: `fy agenda put A12 --file f`. When the near item belongs to another ferret the sentence names whose it is and says to tell that ferret
 (`fy send`), never a command that would be refused. A different question passes with `--new --reason "<why>"`; the reason is the item's first message, written
 with it, and part of the request. `topic new` is checked the same way against the ferret's open topics and the 50 newest open ones of the other ferrets of its project; an item file
-and `topic agenda new` against the open ones on that topic, the ferret's own, and the 50 newest open ones of those ferrets, whatever topic they stand on. A ferret of another project, one the Warden started and one whose record cannot be read are
-left out, and a saved secret in another ferret's words is masked. The page of `fy agenda all` names the open topics of those same ferrets on ONE line under its counts: how many, and the newest five titles. Notices, approvals, inputs, tasks,
+and `topic agenda new` against the open ones on that topic, the ferret's own, and the 50 newest open ones of those ferrets, whatever topic they stand on. A ferret of another project, one with no project, one the Warden started and one whose record cannot be read are
+left out, and a saved secret in another ferret's words is masked. The page of `fy agenda all` names the open topics of those same ferrets on ONE line under its counts: how many, the newest five titles, and that an item may go on one that fits. Notices, approvals, inputs, tasks,
 reviews, a plugin's or the machine's raise and the owner are never compared. A near-looking pair is two titles that share most of their meaningful words (0.6; 0.3 on one task, or one title's words inside the other's);
 two titles that differ in exactly one meaningful word on each side are allowed unless on the same task. **Known miss:** "Allow network access" and "Allow disk access" on one task are refused; pass `--new --reason`. The check runs after a replay of the same request id and one
 ferret's raises (and one task's, and one topic's) go one at a time, so a lost response is replayed and two at once cannot both pass.
+
+**An item on another ferret's topic.** A like topic of one of those ferrets is not a dead end: a lead ferret puts its OWN item on it (`topic: T5`), as long as the topic is open and a
+ferret of the same project made it. The topic's text stays its lead's, a plugin's topic takes nobody's item, and neither a sub-ferret nor a ferret with no project puts one. A task made from such an item (`fy task new --thread`) stands on no topic: what the owner said about how a topic runs was said to its lead. The item stays its maker's: the owner's answer goes
+to that ferret alone, `fy topic show` and `fy topic items` say whose it is, and the lead's own page names it as nothing for the lead to do. When the ferret of a like item or topic has
+ended, the refusal names the living ferret above it, or, with none, only `--new --reason`.
 
 **The same thing in other words** is told too (`alikeTo`, `packages/std/src/looks-alike.ts`): "New wood for the garden fence" finds "Garden fence posts". The words are
 compared by their stems ("fences", "fencing"), light words ("new", "approve") left out; two look alike when on average 0.6 of the words of each title stand in the other one, in

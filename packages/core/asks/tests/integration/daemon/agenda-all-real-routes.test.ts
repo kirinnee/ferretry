@@ -246,7 +246,7 @@ describe('fy agenda all over the real routes', () => {
     // Another ferret's topic is named on the one line of the others, and nothing of it stands anywhere else.
     expect(page.split('\n').filter(line => line.includes('Not mine'))).toEqual([
       expect.stringMatching(
-        /^Other ferrets have 1 open topic here \(titles only\): T\d+ «Not mine» \(all: fy topic ls\)$/u,
+        /^Other ferrets have 1 open topic here \(titles only; your item may go on one that fits\): T\d+ «Not mine» \(all: fy topic ls\)$/u,
       ),
     ]);
     expect(page).not.toContain('Foreign question');
