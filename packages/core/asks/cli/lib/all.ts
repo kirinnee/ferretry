@@ -771,14 +771,14 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
       : [];
   const openMoreLine = (view: TopicView, extra: number): string[] =>
     view.openMore + extra > 0 ? [`    …and ${view.openMore + extra} more open: fy topic show ${typed(view.id)}`] : [];
-  const theirLines = (view: TopicView): string[] => [
-    ...view.theirs
+  const theirLines = (view: TopicView): string[] => {
+    const lines = view.theirs
       .slice(0, THEIRS_PER_TOPIC)
-      .map(item => `    ${item.id}  ${item.from}'s, nothing for you to do: ${item.title}`),
-    ...(view.theirs.length > THEIRS_PER_TOPIC
-      ? [`    …and ${view.theirs.length - THEIRS_PER_TOPIC} more of other ferrets: fy topic items ${typed(view.id)}`]
-      : []),
-  ];
+      .map(item => `    ${item.id}  ${item.from}'s, nothing for you to do: ${item.title}`);
+    const more = view.theirs.length - THEIRS_PER_TOPIC;
+    if (more > 0) lines.push(`    …and ${more} more of other ferrets: fy topic items ${typed(view.id)}`);
+    return lines;
+  };
   // Asked only for a topic with older closed items.
   const closedLine = (view: TopicView): string[] => [
     `    older closed items are not listed: fy topic items ${typed(view.id)} --state closed`,

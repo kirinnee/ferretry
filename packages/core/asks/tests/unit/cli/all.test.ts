@@ -1482,6 +1482,13 @@ describe('items that stand on another ferret’s topic', () => {
     expect(page).not.toContain('your turn');
   });
 
+  test('three of them are all named, and nothing speaks of more', async () => {
+    const items = [1, 2, 3].map(n => theirs(n));
+    const page = await pageOf([{ id: 'A5', title: 'Second shop', at: '2026-12-23T09:00:00.000Z', items }]);
+    expect(page).toContain("    A73  fx-birch's, nothing for you to do: Their question 3");
+    expect(page).not.toContain('more of other ferrets');
+  });
+
   test('on the page of the ferret that made them: with the topic they stand on', async () => {
     const page = await pageOf(
       [],
