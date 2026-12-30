@@ -125,6 +125,9 @@ describe('quote on every surface', () => {
           scene.open({ width, height: 900, scheme }, async (page, run) => {
             await run.goto(`${place.path}${look}`);
             await settled(page, { within: 30_000 });
+            console.log(
+              `PROBE page ${place.name} ${JSON.stringify((await page.locator('body').innerText()).slice(0, 700))}`,
+            );
             await mark(page, place.words, phone);
             // The ferret's name comes from the machine's list, which may arrive a moment after the words are marked: the button follows it.
             const label = await page
