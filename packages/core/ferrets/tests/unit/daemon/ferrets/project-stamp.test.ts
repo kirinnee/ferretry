@@ -209,10 +209,16 @@ describe('every other start takes the stamp of the ferret it belongs to, and nev
     expect((f.registry.detailsOf(moved)?.notice ?? '').match(/moved here from another machine/gu)).toHaveLength(1);
   });
 
-  test('a start on a linked machine stamps nothing', async () => {
+  test("a person's start WITH the right to run on a linked machine (the route mints it for every start) is stamped like any other", async () => {
     const f = fixture();
-    const linked = await f.start({ folder: '/work/shop', by: 'owner' }, PERSON_ORIGIN, { linked: {} as never });
-    expect(f.stamp(linked)).toBeUndefined();
+    const lead = await f.start({ folder: '/work/shop', by: 'owner' }, PERSON_ORIGIN, { linked: {} as never });
+    expect(f.stamp(lead)).toBe(SHOP);
+    const helper = await f.start(
+      { folder: '/work/blog', by: 'ferret', parent: lead },
+      { kind: 'agent', ferret: lead },
+      { linked: {} as never },
+    );
+    expect(f.stamp(helper)).toBe(SHOP);
   });
 });
 

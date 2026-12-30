@@ -1236,7 +1236,7 @@ export class FerretsService
    *     spelled AND as it really is: a link into another project, a tie or nobody gives none;
    *   - every other start (a parent, a fork, the daemon, the Warden, a loop, the Board) takes the stamp of the ferret it belongs to,
    *     its parent, the one a fork is cut from or the one behind the agent call, and never reads the folder: none if that has none;
-   *   - a start on a linked machine, and a question that took longer than `PROJECT_STAMP_WAIT_MS` or failed, stamp nothing (the
+   *   - a start that names a machine (it does not come here), and a question that took longer than `PROJECT_STAMP_WAIT_MS` or failed, stamp nothing (the
    *     latter says so, once, in the start's own notice).
    */
   private async projectStamp(
@@ -1246,7 +1246,9 @@ export class FerretsService
     spelled: string,
     real: string,
   ): Promise<{ readonly project?: NonNullable<FerretRecord['projectId']>; readonly said?: string }> {
-    if (admission.linked !== undefined) return {};
+    // (`admission.linked` is NOT "runs on a linked machine": it is the RIGHT to, minted for every start of a person. A start that names a
+    // machine never reaches here: `start` hands it to `startOnMachine` first.)
+    if (request.machine !== undefined) return {};
     // A ferret MOVED IN from another machine has no lead here and a folder beside the repository, but it is not the owner starting a
     // fresh ferret in a project: its conversation came from elsewhere (a helper of another project's checkout may be in it), so it
     // is never judged by its folder.

@@ -73,8 +73,9 @@ fy secret rm STRIPE_KEY --project <project-id>
     project of the path. The question has 3 seconds; no answer gives none, for good.
   - **Every other start never reads a folder**: a helper (a parent named, even by the owner), a loop round, a Board or Warden
     or daemon start, a fork (it is cut from a ferret's conversation and takes THAT ferret's stamp) take the OWN stamp of the ferret
-    they belong to, none when that has none. A helper told ANOTHER project's folder is of its lead's project. A start on a linked
-    machine and a ferret moved in from another machine get none.
+    they belong to, none when that has none. A helper told ANOTHER project's folder is of its lead's project. A ferret moved in from another machine gets none; a start that names another machine is made there, by that
+    machine's own rules. (A person's start carries the right to run on a linked machine whether it uses it or not: it is stamped
+    like any other.)
   - **None says so**: when the question failed, was too slow, the folder is home-only or the ferret was moved in, the start's own
     notice says in one sentence that the ferret reads only the machine's secrets and sign-in rules.
   - The Board resolves a helper's board from its folder (the owner of the folder's repository can win over its lead), the stamp
