@@ -2607,6 +2607,7 @@ route	POST /v1/chatgpt-signin/sign-in/:flowId
 route	POST /v1/claude-code/update
 route	POST /v1/codex/update
 route	POST /v1/config/asks/answer
+route	POST /v1/config/asks/undo
 route	POST /v1/config/confirm
 route	POST /v1/config/confirm-set
 route	POST /v1/config/discard
