@@ -104,5 +104,3 @@ export const closedSentence = (
     ? REQUEST_ENDED
     : 'This question was closed before your answer arrived.';
 };
-
-export const CHANGE_HELD = 'Your words under “What should change?” are not sent with this.';

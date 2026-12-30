@@ -155,3 +155,128 @@
   padding: 8px 10px;
   white-space: pre-wrap;
 }
+/* WHAT THE FERRET WAS ASKED, under the owner's words: the question, small, and its choices as short plain lines. A choice is never a
+   button: no ground, no border, no pointer. The pressed one is named in words ("Picked") as well as set heavier. */
+.fy-message .fy-agenda-msg-question {
+  color: color-mix(in srgb, var(--bubble-fg, var(--fg)) 78%, transparent);
+  font-size: 0.8em;
+  line-height: 1.35;
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+.fy-agenda-msg-choices {
+  color: var(--muted);
+  padding-left: var(--gap-xs);
+  display: flex;
+  flex-direction: column;
+  font-size: 0.8em;
+  gap: 2px;
+  line-height: 1.35;
+  list-style: none;
+  margin: 4px 0 0;
+}
+.fy-agenda-msg-choices > li {
+  align-items: baseline;
+  column-gap: var(--gap-xs);
+  cursor: inherit;
+  display: flex;
+  min-width: 0;
+}
+/* The bullet: a fixed box, so a dot and a tick take the same place and the labels line up under each other. */
+.fy-agenda-msg-mark {
+  align-items: center;
+  align-self: center;
+  display: inline-flex;
+  flex: 0 0 12px;
+  height: 12px;
+  justify-content: center;
+}
+.fy-agenda-msg-dot {
+  background: currentColor;
+  border-radius: 50%;
+  height: 4px;
+  opacity: 0.7;
+  width: 4px;
+}
+.fy-agenda-msg-choice {
+  flex: 0 1 auto;
+}
+.fy-agenda-msg-choice {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fy-agenda-msg-choices > li[data-picked] {
+  color: var(--bubble-fg, var(--fg));
+  font-weight: var(--weight-strong);
+}
+/* "Picked" is a smaller, lighter word set apart from the label, so the two do not read as one name. */
+.fy-agenda-msg-picked {
+  color: var(--accent-strong);
+  flex: 0 0 auto;
+  font-size: 0.9em;
+  font-weight: var(--weight-normal, 400);
+  margin-left: var(--gap-sm);
+  white-space: nowrap;
+}
+.fy-agenda-msg-fold {
+  color: var(--muted);
+  font-size: 0.8em;
+  line-height: 1.35;
+  margin-top: 2px;
+  padding-left: calc(var(--gap-xs) + 12px + var(--gap-xs));
+}
+/* "and 5 more" and "Show fewer": plain underlined words, the one place in the card that is a control. */
+.fy-agenda-msg-more {
+  background: none;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.8em;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.fy-agenda-msg-more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.fy-agenda-msg-more-note {
+  color: var(--muted);
+  margin-right: var(--gap-sm);
+}
+.fy-message .fy-agenda-msg-nothing {
+  color: var(--muted);
+  font-size: 0.8em;
+  margin: 6px 0 0;
+}
+.fy-agenda-msg-option[data-clamp] > span {
+  -webkit-box-orient: vertical;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+/* The time and ticks that drop under the card keep a line of air from its last row. */
+.fy-message-user:has(> .fy-agenda-msg) {
+  row-gap: 4px;
+}
+/* THE TIME STANDS ON THE CARD'S FIRST LINE: that line is one height (the blue pill is the tallest thing on it) with all of it centred, and
+   the foot beside it is the same height centred, so the time, the title and the sign share one middle line with or without a pill. */
+.fy-agenda-msg-row {
+  align-items: center;
+  min-height: 2rem;
+}
+.fy-message-user:has(> .fy-agenda-msg) > .fy-receipt-line {
+  align-items: center;
+  min-height: 2rem;
+}
+/* A finger gets its 44px without the line growing: the hit area is laid over the small words. */
+@media (pointer: coarse) {
+  .fy-agenda-msg-more {
+    align-items: center;
+    display: inline-flex;
+    margin: -14px 0;
+    min-height: var(--target-floor, 44px);
+  }
+}
