@@ -91,7 +91,10 @@ export function BoardDetail(props: BoardDetailProps) {
         ? {}
         : {
             onKeyDown: (event: KeyboardEvent) => {
-              if (event.key === 'Escape') onClose();
+              if (event.key !== 'Escape') return;
+              // The meaning of a word that stands open closes first, as on the item's page: the key is its.
+              if (event.currentTarget.querySelector('[aria-haspopup][aria-expanded="true"]') !== null) return;
+              onClose();
             },
           })}
     >
@@ -139,6 +142,7 @@ function LoadedTask(props: BoardDetailProps & { readonly id: TaskId }) {
         connection={machine.connection}
         ferret={state.task.assignee ?? state.task.owner ?? undefined}
         onNavigate={onNavigate}
+        shown={{ task: state.task.id }}
         store={store}
       >
         <TaskPage key={id} {...props} task={state.task} />

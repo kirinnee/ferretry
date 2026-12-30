@@ -6208,6 +6208,14 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/ul/words/:kind/:id",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/update-door",
       "minimum": "operator",
       "caller": "person",
@@ -14039,6 +14047,14 @@
         "capability": "pairing",
         "axis": "configure"
       }
+    },
+    {
+      "table": "route",
+      "key": "PUT /v1/ul/words/:kind/:id",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
     },
     {
       "table": "route",
