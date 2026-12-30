@@ -21,10 +21,27 @@ let world: World;
 let page: Page;
 let context: Awaited<ReturnType<World['phone']>>['context'];
 
+/** The ids a daemon makes of a list of labels (the label's slug cut at 36, `-2` after a collision, `option-N` with no letters): the reader only drops a bracket that is such an id. */
+const idsOf = (labels: readonly string[]): string[] => {
+  const taken = new Set<string>();
+  return labels.map((label, index) => {
+    let base = label
+      .toLowerCase()
+      .normalize('NFKD')
+      .replaceAll(/[^a-z0-9]+/gu, '-')
+      .replaceAll(/^-+|-+$/gu, '')
+      .slice(0, 36);
+    if (!/^[a-z]/u.test(base)) base = `option-${index + 1}`;
+    let id = base;
+    for (let n = 2; taken.has(id); n += 1) id = `${base}-${n}`;
+    taken.add(id);
+    return id;
+  });
+};
 const itemOf = (id: string, title: string, question: string, labels: readonly string[]): ReplyItem => ({
   id,
   title,
-  questions: [{ question, choices: labels.map((label, at) => ({ id: `option-${at + 1}`, label })) }],
+  questions: [{ question, choices: labels.map((label, at) => ({ id: idsOf(labels)[at] as string, label })) }],
 });
 const idOf = (item: ReplyItem, label: string): string =>
   item.questions[0]?.choices.find(choice => choice.label === label)?.id ?? label;
@@ -41,8 +58,8 @@ const nine = [
   'Ask me later',
 ];
 const longOnes = [
-  'Water the ferns first, then the roses, and leave the tulips until the evening round',
-  'Water everything half a can each and come back to it after the rain has stopped',
+  'Water the ferns first, then the roses, then the tulips',
+  'Water everything half a can each and come back later',
   'Leave the garden alone today',
 ];
 const bed = itemOf('A5', 'Which bed first', 'Which bed shall I water first?', beds);
