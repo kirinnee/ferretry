@@ -222,14 +222,66 @@ describe('joinQueue', () => {
       ]);
     });
 
-    test('is left as it is for a typed message, a message of Ferretry, and a message of another ferret', () => {
-      const typed = joinQueue([row({ withdrawn: true })], [message({ waitReason: 'busy' })]);
+    test('is a wait too for a typed message and an answer on an item: the queue has it, whatever the last try of typing came to', () => {
+      for (const by of [undefined, { kind: 'owner' }, { kind: 'owner', feature: 'Asks' }])
+        for (const state of ['queued', 'typing', 'delivered'] as const) {
+          const held = message({ state, enqueuedAt: '2026-10-30T09:59:00.000Z', ...(by === undefined ? {} : { by }) });
+          const [joined] = joinQueue([row({ withdrawn: true, message: 'plain words' })], [held]);
+          expect(joined).toMatchObject({
+            message: 'plain words',
+            fate: state === 'delivered' ? 'delivered' : 'accepted',
+          });
+          expect(joined?.withdrawn).toBeUndefined();
+          // The ledger's row is made anew at every try; two that wait would change places by it.
+          if (state !== 'delivered') expect(joined?.acceptedAt).toBe('2026-10-30T09:59:00.000Z');
+        }
+      const typed = row({ withdrawn: true });
+      expect(joinQueue([typed], [message({ state: 'cancelled' })])[0]?.withdrawn).toBe(true);
+      expect(joinQueue([typed], [message()], new Set(['m1']))[0]?.withdrawn).toBe(true);
+    });
+
+    test('of a turn of several: while they wait each stands with its own words, files and author, at every try, and none twice', () => {
+      const by = { kind: 'owner' } as const;
+      const whole = {
+        message: 'first words\n\nfrom rhett: a letter\n\nsecond words',
+        attachmentIds: ['att_1', 'att_2'],
+      };
+      const turn = (over: Partial<LedgerSendRecord> = {}) =>
+        row({ ...whole, by: { kind: 'owner', feature: 'Several' }, senderKind: 'human', ...over });
+      const waiting = (state: 'queued' | 'typing') => [
+        message({ state, by, text: 'first words', attachmentIds: ['att_1'] }),
+        message({ id: 'm2', state, sender: 'agent', from: 'abc', fromName: 'rhett', text: 'a letter' }),
+        message({ id: 'm3', state, by, text: 'second words', attachmentIds: ['att_2'] }),
+      ];
+      const own = (rows: readonly LedgerSendRecord[]) =>
+        rows.filter(each => each.senderKind === 'human').map(each => [each.sendId, each.message, each.attachmentIds]);
+      const each = [
+        ['m1', 'first words', ['att_1']],
+        ['m3', 'second words', ['att_2']],
+      ];
+      expect(own(joinQueue([turn()], waiting('typing')))).toEqual(each);
+      expect(own(joinQueue([turn({ withdrawn: true })], waiting('queued')))).toEqual(each);
+      expect(joinQueue([turn({ withdrawn: true })], waiting('queued')).map(at => [at.fate, at.withdrawn])).toEqual([
+        ['accepted', undefined],
+        ['accepted', undefined],
+        ['accepted', undefined],
+      ]);
+      // One the owner took back meanwhile, and the turn that goes at last: the row is the whole turn again, and the page cuts it.
+      expect(joinQueue([turn({ withdrawn: true })], waiting('queued'), new Set(['m1']))[0]?.withdrawn).toBe(true);
+      const at = '2026-10-30T10:00:05.000Z';
+      const gone = waiting('typing').map(
+        part => ({ ...part, state: 'delivered', stateAt: at, deliveredAs: 'm1' }) as never,
+      );
+      expect(joinQueue([turn({ fate: 'delivered', fateAt: at })], gone)[0]?.message).toBe(whole.message);
+    });
+
+    test('is left as it is for a message of Ferretry and a message of another ferret', () => {
       const notice = joinQueue(
         [tombstone()],
         [spokenMessage({ sender: 'daemon', by: { kind: 'ferretry', feature: 'Warden' } })],
       );
       const peer = joinQueue([tombstone()], [spokenMessage({ sender: 'agent', from: 'abc', fromName: 'rhett' })]);
-      expect([typed[0]?.withdrawn, notice[0]?.withdrawn, peer[0]?.withdrawn]).toEqual([true, true, true]);
+      expect([notice[0]?.withdrawn, peer[0]?.withdrawn]).toEqual([true, true]);
     });
   });
 
