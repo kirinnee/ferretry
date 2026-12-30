@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { ensureDom, interact, mount, type Mounted } from '@ferretry/app/testing';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import type { Weeks } from '../../../contract/index.ts';
@@ -6,9 +6,12 @@ import { createWeeksScreen } from '../../../app/views/weeks-screen.tsx';
 
 ensureDom();
 let mounted: Mounted | null = null;
+// The links hold the machine of the address, so it is set here and never taken over from another file.
+beforeEach(() => window.history.replaceState(null, '', '/d/oak/dora/F7'));
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  window.history.replaceState(null, '', '/');
 });
 const flush = async () => {
   for (let n = 0; n < 12; n++) await Promise.resolve();
@@ -65,7 +68,10 @@ describe('the page of the last weeks', () => {
     expect(rows[2]).toContain('in 1 h');
     expect(box.textContent).toContain('Nothing was finished in the 2 weeks before.');
     expect(box.textContent).toContain('One thing is not in it.');
-    expect([...box.querySelectorAll('a')].map(link => link.getAttribute('href'))).toEqual(['/task/F7', '/task/F7']);
+    expect([...box.querySelectorAll('a')].map(link => link.getAttribute('href'))).toEqual([
+      '/d/oak/task/F7',
+      '/d/oak/task/F7',
+    ]);
   });
 
   test('a read that failed is said, and Try again reads once more', async () => {
