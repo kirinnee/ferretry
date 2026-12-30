@@ -7,8 +7,8 @@
  *  - the words of the joined topic (premise, context, tabs) become tabs of the other, each named with where it comes from, copied by value;
  *    when they would not fit the limits of one topic ONE tab says where they are, and no word is cut (the joined topic stays whole under
  *    its number, archived);
- *  - ONE key, `joined`, is written in the newest `ask_versions` row of the joined topic in the SAME commit (no table, no column: every build
- *    opens the file): who, why, when, the topic it went into, and by number and kind only what moved. It is the redirect (the old number leads
+ *  - ONE fact, kind `joined` of the key `tidy` every tidy-up shares (`tidy.ts`), is written in the newest `ask_versions` row of the joined topic in
+ *    the SAME commit (no table, no column: every build opens the file): who, why, when, the topic it went into, and by number and kind only what moved. It is the redirect (the old number leads
  *    to the END of the chain) and what Undo reads. The target keeps `joinedFrom` (the numbers joined into it) in its newest row, carried to
  *    every later version, so a list of the target finds the topics that lead to it with one read.
  *
@@ -32,13 +32,12 @@ import {
   type TopicJoinResult,
   type TopicUnjoinResult,
 } from '../../../contract/v2/index.ts';
-import type { Plan } from '../store/queries.ts';
 import { unwrap } from '../store/ports.ts';
 import { type AskDb, idText } from '../store/rows.ts';
 import { closedOf, mayTidy } from './closing.ts';
 import { mark, numberOf } from './service-parts.ts';
 import { type ObjectDb, type ObjectWrite, planObject, rewriteObject, sizeProblem } from './statements.ts';
-import { undoUntil, TIDY_WHY_MAX } from './tidy.ts';
+import { tidyFact, tidyFactOf } from './tidy.ts';
 import type { TopicsContext } from './context.ts';
 
 /** The longest chain of joins followed (a longer one, or a loop, is not followed any further). */
@@ -83,58 +82,51 @@ const bodyOf = (object: ObjectDb): StoredBody => JSON.parse(object.body_json) as
 
 // ─── reads ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** The fact a join writes on the joined topic. */
+/** The fact a join writes on the joined topic, as the join reads it: the shared `tidy` fact of kind `joined`, with the topic it went into as a number. */
 export interface JoinFact {
-  /** The asks.version the join made: the fact counts only while the topic is archived and still at it. */
-  readonly v: number;
   readonly into: number;
-  readonly by: 'owner' | 'ferret';
+  /** `owner`, or the ferret that joined them. */
+  readonly by: string;
   readonly name: string;
-  readonly ferret?: string;
   readonly why?: string;
   readonly at: string;
   readonly until: string;
-  readonly project?: string;
   readonly moved: Moved;
 }
 
-/** The newest version row's two keys: only what a join reads (a topic's words may weigh 400,000 characters). */
-const joinContent = (id: number): Plan => ({
-  sql: `SELECT CASE WHEN json_valid(content_json)
-          THEN json_object('joined', json(json_extract(content_json, '$.joined')), 'joinedFrom', json(json_extract(content_json, '$.joinedFrom')))
-          ELSE '{}' END AS content_json
-        FROM ask_versions WHERE ask_id = ? ORDER BY v DESC LIMIT 1`,
-  params: [id],
-});
-
-const readKeys = async (
-  ctx: TopicsContext,
-  id: number,
-): Promise<{ readonly joined?: Partial<JoinFact> | null; readonly joinedFrom?: readonly number[] | null }> => {
-  const found = await ctx.deps.store.one<{ content_json: string }>(joinContent(id));
-  return JSON.parse(found?.content_json ?? '{}') as {
-    joined?: Partial<JoinFact> | null;
-    joinedFrom?: readonly number[] | null;
-  };
+/** The topics joined into a topic are named in its newest row (`joinedFrom`): only that key is read (a topic's words may weigh 400,000 characters). */
+const joinedFromOf = async (ctx: TopicsContext, id: number): Promise<readonly number[]> => {
+  const found = await ctx.deps.store.one<{ list: string | null }>({
+    sql: `SELECT json_extract(content_json, '$.joinedFrom') AS list FROM ask_versions WHERE ask_id = ? ORDER BY v DESC LIMIT 1`,
+    params: [id],
+  });
+  try {
+    const list: unknown = JSON.parse(found?.list ?? '[]');
+    return Array.isArray(list) ? list.filter((item): item is number => typeof item === 'number') : [];
+  } catch {
+    return [];
+  }
 };
 
-/** The join of `row` that still counts (it is archived and still at the version the join made), or `undefined`. A fact of a wrong shape is none. */
+/** The join of `row` that still counts (the shared fact counts only while the topic is archived and still at the version the join made), or `undefined`. */
 export async function joinFactOf(
   ctx: TopicsContext,
-  row: Pick<AskDb, 'id' | 'kind' | 'state' | 'version'>,
+  row: Pick<AskDb, 'id' | 'kind' | 'state'>,
 ): Promise<JoinFact | undefined> {
   if (row.kind !== 'topic' || row.state !== 'archived') return undefined;
-  const { joined } = await readKeys(ctx, row.id);
-  const shaped =
-    joined !== undefined &&
-    joined !== null &&
-    joined.v === row.version &&
-    typeof joined.into === 'number' &&
-    typeof joined.at === 'string' &&
-    typeof joined.until === 'string' &&
-    (joined.by === 'owner' || joined.by === 'ferret') &&
-    joined.moved !== undefined;
-  return shaped ? (joined as JoinFact) : undefined;
+  const fact = await tidyFactOf(ctx, row.id);
+  const into = fact?.into === undefined ? Number.NaN : numberOf(fact.into);
+  if (fact?.kind !== 'joined' || fact.what !== 'topic' || !Number.isInteger(into) || fact.moved === undefined)
+    return undefined;
+  return {
+    into,
+    by: fact.by,
+    name: fact.byName,
+    ...(fact.why === undefined ? {} : { why: fact.why }),
+    at: fact.at,
+    until: fact.until,
+    moved: fact.moved as Moved,
+  };
 }
 
 /**
@@ -157,9 +149,8 @@ export async function endOf(ctx: TopicsContext, start: number): Promise<number> 
 
 /** The topics that were joined into `target` (directly) and still count: the numbers a board list of the target also holds. */
 export async function joinedInto(ctx: TopicsContext, target: number): Promise<readonly number[]> {
-  const { joinedFrom } = await readKeys(ctx, target);
   const found: number[] = [];
-  for (const id of Array.isArray(joinedFrom) ? (joinedFrom as readonly number[]) : []) {
+  for (const id of await joinedFromOf(ctx, target)) {
     const row = await ctx.deps.store.ask(id);
     if (row !== undefined && (await joinFactOf(ctx, row))?.into === target) found.push(id);
   }
@@ -174,13 +165,9 @@ export async function joinedAll(ctx: TopicsContext, target: number): Promise<rea
   return all;
 }
 
-/** A topic a ferret deleted (bastian's fact: `deleted` in its newest row) is no topic to join. */
+/** A topic that stands deleted is no topic to join. */
 const isDeleted = async (ctx: TopicsContext, id: number): Promise<boolean> =>
-  (await ctx.deps.store.one({
-    sql: `SELECT 1 AS found FROM ask_versions WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)
-          AND json_valid(content_json) AND json_extract(content_json, '$.deleted.v') = (SELECT version FROM asks WHERE id = ?)`,
-    params: [id, id, id],
-  })) !== undefined;
+  (await tidyFactOf(ctx, id))?.kind === 'deleted';
 
 // ─── who and what ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -304,9 +291,9 @@ const newestRow = '(SELECT max(v) FROM ask_versions WHERE ask_id = ?)';
  * Writes the fact on the joined topic's newest row. The items that stand on the topic are listed by the SAME transaction (no item can arrive
  * between the list and the move), so this statement runs BEFORE the one that moves them.
  */
-const writeFact = (id: number, fact: JoinFact): Statement => ({
+const writeFact = (id: number, fact: ReturnType<typeof tidyFact>): Statement => ({
   sql: `UPDATE ask_versions
-        SET content_json = json_set(content_json, '$.joined',
+        SET content_json = json_set(content_json, '$.tidy',
           json_set(json(?), '$.moved.items', (SELECT json_group_array(ask_id) FROM ask_objects INDEXED BY ask_objects_topic WHERE topic_id = ?)))
         WHERE ask_id = ? AND v = ${newestRow} AND json_valid(content_json)`,
   params: [JSON.stringify(fact), id, id, id],
@@ -382,7 +369,7 @@ export async function joinTopics(
           throw new AskForbiddenError(`${text(row.id)} was closed by the owner: only the owner may join it`);
       }
     }
-    const project = await sameProject(ctx, by, from, into);
+    await sameProject(ctx, by, from, into);
     const at = clock.now();
     const [fromObject, intoObject] = await Promise.all([
       store.one<ObjectDb>(planObject(from.id)),
@@ -402,22 +389,21 @@ export async function joinTopics(
     if (set !== before)
       notes.push(`${text(endId)} asks before it goes on by itself: ${text(id)} had no word to go on by itself`);
     const name = ferret === undefined ? 'the owner' : ((await ctx.deps.nameOf?.(ferret)) ?? 'a ferret');
-    const fact: JoinFact = {
-      v: from.version + 1,
-      into: into.id,
-      by: ferret === undefined ? 'owner' : 'ferret',
-      name,
-      ...(ferret === undefined ? {} : { ferret }),
-      ...(input.why === undefined || input.why.trim() === '' ? {} : { why: input.why.trim().slice(0, TIDY_WHY_MAX) }),
+    const fact = tidyFact({
+      kind: 'joined',
+      what: 'topic',
+      by: ferret ?? 'owner',
+      byName: name,
+      ...(input.why === undefined || input.why.trim() === '' ? {} : { why: input.why.trim() }),
       at,
-      until: undoUntil(at),
-      ...(project === undefined ? {} : { project }),
+      v: from.version + 1,
+      into: idText(into.id),
       moved: {
         was: from.state === 'open' ? 'open' : 'archived',
         tabs: gained.tabs.map(tab => ({ id: tab.id, sha: shaOf(tab) })),
         word: { before, set },
-      },
-    };
+      } satisfies Moved,
+    });
     const rewrite =
       gained.tabs.length === 0 && set === before
         ? undefined
@@ -431,8 +417,7 @@ export async function joinTopics(
             ferret ?? 'owner',
             at,
           );
-    const listed = (await readKeys(ctx, into.id)).joinedFrom;
-    const joinedFrom = [...(Array.isArray(listed) ? listed : []), from.id];
+    const joinedFrom = [...(await joinedFromOf(ctx, into.id)), from.id];
     const done = await store.commit({
       request: {
         caller: 'asks',
@@ -469,8 +454,10 @@ export async function joinTopics(
     joined.push(idText(id));
     tabs += gained.tabs.length;
     word = set === null ? undefined : set;
-    const written = await readKeys(ctx, from.id);
-    const counts = await itemsOf(ctx, (written.joined as JoinFact | null | undefined)?.moved.items);
+    const counts = await itemsOf(
+      ctx,
+      (await joinFactOf(ctx, { id: from.id, kind: 'topic', state: 'archived' }))?.moved.items,
+    );
     items += counts.items;
     open += counts.open;
     until = fact.until;
@@ -570,8 +557,7 @@ export async function unjoinTopic(ctx: TopicsContext, by: string, ref: AskRef): 
   const wordNow = restore ? (moved.word?.before ?? null) : current;
   const document = { ...rest, tabs: kept, ...(wordNow === null ? {} : { autonomy: wordNow }) };
   const rewrite = tabsChanged || restore ? rewriteTarget(target, document, ferret ?? 'owner', now) : undefined;
-  const listed = (await readKeys(ctx, target.id)).joinedFrom;
-  const remaining = (Array.isArray(listed) ? listed : []).filter(id => id !== from.id);
+  const remaining = (await joinedFromOf(ctx, target.id)).filter(id => id !== from.id);
   const itemsBack = await store.one<{ n: number }>({
     sql: `SELECT count(*) AS n FROM ask_objects WHERE topic_id = ? AND ask_id IN (SELECT value FROM json_each(?))`,
     params: [target.id, JSON.stringify(moved.items ?? [])],

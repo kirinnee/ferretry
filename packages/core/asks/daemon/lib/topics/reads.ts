@@ -21,6 +21,7 @@ import {
   StoredRequestSchema,
 } from '../../../contract/v2/index.ts';
 import { readDocument } from '../document.ts';
+import { withoutDeleted } from './deleting.ts';
 import { actsRead, shownRead } from '../hung/reads.ts';
 import { type HeldDb, planHeld, planItemOf, planRests, planShown, type ShownDb } from '../hung/statements.ts';
 import { planAskRow } from '../store/queries.ts';
@@ -322,18 +323,20 @@ function listedAgendas(
 }
 
 /** The topics, as Find rows (one page): the same summary rows every ask list is. One an older build made beside a Request is no topic of his. */
-export function topics(
+export async function topics(
   ctx: TopicsContext,
   caller: string,
   query: { readonly state?: ('open' | 'archived')[]; readonly limit?: number; readonly cursor?: string },
 ) {
-  return ctx.deps.asks.find(caller, {
+  const found = await ctx.deps.asks.find(caller, {
     type: ['topic'],
     requests: 'none',
     state: query.state ?? ['open'],
     ...(query.limit === undefined ? {} : { limit: query.limit }),
     ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
   });
+  // A topic a ferret or the owner deleted is out of every list at once (it stays readable by its number, for its Undo).
+  return await withoutDeleted(ctx, found);
 }
 
 /**

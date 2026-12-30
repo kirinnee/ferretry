@@ -82,6 +82,7 @@ export default implementCli(manifest, {
           ),
         ),
         'topic unmerge <id>': run((c, v) => c.unmergeTopic(id(v))),
+        'topic delete <id>': run((c, v) => c.deleteTopic(id(v), word(v, 'why'))),
         'topic unpin <id> <pin-id>': run((c, v) => c.changeTopic(id(v), 'unpin', v.args[1] as string)),
       },
     };

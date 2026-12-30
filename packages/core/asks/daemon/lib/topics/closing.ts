@@ -21,7 +21,7 @@ import type { Plan } from '../store/queries.ts';
 import type { Statement } from '@ferretry/kernel/worker-db';
 import { mark, numberOf } from './service-parts.ts';
 import type { TopicsContext } from './context.ts';
-import { insertTidy } from './tidy.ts';
+import { tidyFact, tidyFactOf, writeTidy } from './tidy.ts';
 
 /** The fact. `by` is who closed it (the owner, or a lead ferret, named by `ferret`); `name` is how the sentences say so. */
 export interface ClosedFact {
@@ -99,6 +99,12 @@ export async function refuseIfClosed(ctx: TopicsContext, by: string, topic: numb
   if (isOwner(by)) return;
   const sentence = await closedSentenceOf(ctx, topic);
   if (sentence !== undefined) throw new AskRefusedError(sentence, 'invalid');
+  // A topic that stands deleted takes no new work from a ferret either: it is out of every list (the owner's own write wakes it).
+  if ((await tidyFactOf(ctx, topic))?.kind === 'deleted')
+    throw new AskRefusedError(
+      `#T${String(topic)} was deleted: ask the owner or the lead above you to bring it back`,
+      'invalid',
+    );
 }
 
 /** Closes an OPEN topic at the version read: archived, no look pending, the fact in the newest words row. */
@@ -218,16 +224,18 @@ export async function closeTopic(
       ...(ferret === undefined
         ? []
         : [
-            insertTidy({
-              ask: row.id,
-              kind: 'closed',
-              what: 'topic',
-              by: ferret,
-              byName: fact.name,
-              ...(fact.why === undefined ? {} : { why: fact.why }),
-              at,
-              v: fact.v,
-            }),
+            writeTidy(
+              row.id,
+              tidyFact({
+                kind: 'closed',
+                what: 'topic',
+                by: ferret,
+                byName: fact.name,
+                ...(fact.why === undefined ? {} : { why: fact.why }),
+                at,
+                v: fact.v,
+              }),
+            ),
           ]),
     ],
     changes: [mark(row.id)],
@@ -264,6 +272,7 @@ export async function openTopic(ctx: TopicsContext, by: string, ref: AskRef): Pr
       digest: digestOf('open-topic', ref),
       result: '{}',
     },
+    // Opening moves the version, which ends the fact of a ferret's close or delete by itself: nothing to erase.
     statements: [openClosedStatement(row, at)],
     changes: [mark(row.id)],
   });

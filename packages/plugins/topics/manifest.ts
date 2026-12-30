@@ -132,6 +132,14 @@ export default definePlugin({
         capability: ANSWER_RIGHT,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics/:id' },
       }),
+      // What ferrets tidied up by themselves (a close, a delete, a join), with Undo for 30 days.
+      route('GET /v1/tidy', read),
+      // A lead ferret's or the owner's: delete a topic (out of every list at once, back for 30 days with open).
+      route('POST /v1/topics/:id/delete', {
+        ...read,
+        capability: ANSWER_RIGHT,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics/:id' },
+      }),
     ],
     // `fy topic …`: a topic is written WHOLE, from a file, with the etag the last read printed; no verb appends to it.
     cli: [
@@ -178,9 +186,10 @@ export default definePlugin({
         options: [],
       }),
       verb('topic close <id>', {
-        summary: 'owner: close a topic. A ferret cannot write to it any more; open it again with topic open',
+        summary:
+          'close a topic (the owner; a lead ferret for its own and those of the ferrets below it, with --why). Open it again with topic open',
         args: [ID],
-        options: [{ flag: '--why <text>', help: 'one short line the ferret is told' }],
+        options: [{ flag: '--why <text>', help: 'one short line: the owner reads it with an Undo, the lead is told' }],
       }),
       verb('topic merge', {
         summary:
@@ -200,9 +209,15 @@ export default definePlugin({
         options: [],
       }),
       verb('topic open <id>', {
-        summary: 'owner: open a closed topic again',
+        summary: 'open a closed or deleted topic again (takes back a close or a delete of a ferret)',
         args: [ID],
         options: [],
+      }),
+      verb('topic delete <id>', {
+        summary:
+          'delete a topic: out of every list at once, back with topic open for 30 days; its items, tasks and answers stay (the owner; a lead ferret for its own, with --why)',
+        args: [ID],
+        options: [{ flag: '--why <text>', help: 'one short line the owner reads with an Undo' }],
       }),
       verb('topic unpin <id> <pin-id>', {
         summary: 'owner: remove a pinned suggestion',
