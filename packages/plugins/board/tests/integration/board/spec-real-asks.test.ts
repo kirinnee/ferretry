@@ -20,7 +20,7 @@ import {
 } from '../../../contract/index.ts';
 import { AnswerFeed, type FeedOutcome } from '../../../daemon/adapters/answer-feed.ts';
 import { DroppedAsks } from '../../../daemon/adapters/dropped-asks.ts';
-import { allRows, entryOfKey } from '../../../daemon/adapters/asks.ts';
+import { allRows, AsksThreads, entryOfKey } from '../../../daemon/adapters/asks.ts';
 import { isLineEntry } from '../../../daemon/adapters/line-asks.ts';
 import { KeyedSerial } from '../../../daemon/lib/projects/serial.ts';
 import type { LineFacts } from '../../../daemon/lib/work/line-rule.ts';
@@ -1779,6 +1779,38 @@ describe('his answers on the agenda, as Asks stored them', () => {
 
     await topics.unjoinTopic('host', b as never);
     expect(await verdicts()).toEqual(before);
+  });
+
+  test('the thread of a new task, through the real Asks: an item that came onto the topic of another ferret by a join brings no topic, one of the topic’s lead does', async () => {
+    const made = async (by: string, title: string) => {
+      const topic = await topics.createTopic(
+        'asks',
+        { topic: { title, premise: 'What it is about.', context: '', tabs: [] }, urgency: 1 } as never,
+        metaOf(by),
+      );
+      const item = itemFile({
+        topic: topic.id,
+        title: `First step: ${title}`,
+        type: 'got-it',
+        about: 'You asked for a small thing.',
+        now: 'It is measured. Nothing is built yet.',
+        tabs: 'not-needed',
+        after: 'Nothing more.',
+      });
+      const { id: agenda } = await topics.createItem('asks', { item } as never, metaOf(by), { near: false });
+      return { topic: topic.id, agenda };
+    };
+    const zeus = await made('zeus', 'Gravel for the yard');
+    const hera = await made('hera', 'Curtains upstairs');
+    const threads = new AsksThreads(readingView());
+    expect(await threads.open('hera', hera.agenda)).toHaveProperty('topicId', hera.topic);
+
+    await topics.joinTopics('host', zeus.topic as never, { from: [hera.topic] } as never);
+    expect((await topics.readAgenda(hera.agenda, { existing: false }))?.topic).toBe(zeus.topic);
+    const after = await threads.open('hera', hera.agenda);
+    expect(after).toMatchObject({ raisedByFerret: 'hera', topic: false });
+    expect(after).not.toHaveProperty('topicId');
+    expect(await threads.open('zeus', zeus.agenda)).toHaveProperty('topicId', zeus.topic);
   });
 
   test('words beside the press, through the real Asks: one press with his words, and one word more after it is none', async () => {
