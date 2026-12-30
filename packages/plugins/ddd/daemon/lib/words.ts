@@ -133,7 +133,7 @@ export const reviewText = (mark: Mark, id: string, binary: string): string =>
   fitted(
     mark,
     `${id} stands in the context ${names(mark)} of this project.`,
-    `A change in a folder of another context (\`${binary} ddd\` lists them) that is no named crossing is a finding. A folder of no context (root files, docs, shared tools) is not one by itself.`,
+    `A change in a folder of another context (\`${binary} ddd\` lists them) that is no named crossing is a finding of its own, never minor. A folder of no context (root files, docs, shared tools) is not one by itself.`,
   );
 
 /** After a verb: the task of a project with contexts names none yet. */
