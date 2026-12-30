@@ -93,6 +93,8 @@ export interface AskRouteContext {
   readonly reach: FerretReach;
   /** The near check on a ferret's add. On unless a rig that raises one item many times says `false`. */
   readonly near?: boolean;
+  /** What a ferret reads that acts on an item that was joined into another: where to write now. */
+  readonly joinedItem?: (ref: never) => Promise<string | undefined>;
   /** `done --result` on an agenda (an object, not an old-kind item): the Topics part writes the Got it through its one door. */
   /** Whether agenda mode is on for a ferret: off, its own new item is refused (never a notice, an input or an approval). */
   readonly agendaOn?: AgendaOn;
@@ -784,6 +786,11 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     const target = found.row;
     const ref = request.id as never;
     const own = ferretOf(call) !== undefined && target.from_ferret === by;
+    // An item that was joined into another takes no act of a ferret: it is told where to write now.
+    if (ferretOf(call) !== undefined && target.kind === 'agenda' && target.state === 'archived') {
+      const went = await ctx.joinedItem?.(ref);
+      if (went !== undefined) throw new NoEffectError(409, went, 'closed');
+    }
     if (request.action === 'resolve') {
       if (target.kind === 'input')
         throw new NoEffectError(

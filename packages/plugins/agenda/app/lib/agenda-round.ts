@@ -13,7 +13,20 @@ import { AGENDA_ONE } from './agenda-wire.ts';
 /** What the page draws of one agenda: the words and the current round's action. */
 export type AgendaRound = Pick<
   AgendaRead,
-  'id' | 'etag' | 'state' | 'action' | 'request' | 'closedAs' | 'hung' | 'requests' | 'on' | 'rests' | 'wordsWith'
+  | 'id'
+  | 'etag'
+  | 'state'
+  | 'action'
+  | 'request'
+  | 'closedAs'
+  | 'hung'
+  | 'requests'
+  | 'on'
+  | 'rests'
+  | 'wordsWith'
+  | 'joinedInto'
+  | 'joinedHere'
+  | 'beside'
 > & {
   readonly answering?: true | undefined;
   readonly agenda: Pick<AgendaRead['agenda'], 'premise' | 'context' | 'whereWeAre' | 'links' | 'rounds'>;

@@ -15,6 +15,7 @@ import { RequestsController } from './lib/requests.ts';
 import { WRITING_GUIDE } from './lib/guide.ts';
 import { RulesController } from './lib/rules.ts';
 import { AgendaDocController } from './lib/agenda-doc.ts';
+import { JoinItemsController } from './lib/join-items.ts';
 
 const text = (value: string | boolean | readonly string[] | undefined): string | undefined =>
   typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
@@ -24,8 +25,8 @@ const OwnTopicsSchema = z.object({
 });
 
 /**
- * Asks' CLI half: every `fy agenda` item verb (`add`, `put`, `show`, `ls`, `history`, `snooze`, `unsnooze`, `done`, `dismiss`) and
- * `fy notify`. The v4 verbs `edit rest log merge split step needs-info discuss surface send-now` are gone in 5.0: the shell
+ * Asks' CLI half: every `fy agenda` item verb (`add`, `put`, `show`, `ls`, `history`, `snooze`, `unsnooze`, `done`, `dismiss`, `merge`) and
+ * `fy notify`. The v4 verbs `edit rest log split step needs-info discuss surface send-now` are gone in 5.0: the shell
  * refuses them as it refuses any word that is no verb (exit 2), and the routes answer their requests 410.
  * They speak Asks' own board routes, so a ferret can raise, follow and answer its owner with the Agenda plugin off; the
  * Agenda plugin adds only its own views (`fy agenda`, `open`, `mode`, `clear`). `fy ask` is the shell's own list-and-answer.
@@ -73,6 +74,7 @@ export default implementCli(manifest, {
     const topics = sentence(() => new AgendaDocController(client as never, terminal));
     // The agenda verbs run by their home's name (`fy agenda doc …`): the sentences they print name that one.
     const docs = sentence(() => new AgendaDocController(client as never, terminal, 'agenda doc'));
+    const joins = sentence(() => new JoinItemsController(client as never, terminal));
     const requests = sentence(() => new RequestsController(client as never, terminal));
     // A removed verb still reads its options (an unknown one is named), then says what to run instead.
     // An old word ends with 2, the code every word that is gone has.
@@ -193,8 +195,12 @@ export default implementCli(manifest, {
             invocation.options.yaml !== true ||
             invocation.options.json === true ||
             word(invocation, 'tab') !== undefined
-          )
-            return await showOld(invocation);
+          ) {
+            const code = await showOld(invocation);
+            if (code === 0 && invocation.options.json !== true && word(invocation, 'tab') === undefined)
+              await joins(async c => await c.say(id(invocation)))(invocation);
+            return code;
+          }
           // The daemon's document route refuses an agenda, so today's print fails first for an item and the item is then asked for. (A daemon from before that still prints the old shape: update it.)
           const held: string[] = [];
           const quiet = itemVerbs(
@@ -294,6 +300,11 @@ export default implementCli(manifest, {
             done.abort();
           }
         },
+        'agenda merge': joins(async (c, v) =>
+          word(v, 'undo') === undefined
+            ? await c.merge(v.args, word(v, 'into'), word(v, 'why'), v.options.same === true)
+            : await c.undo(word(v, 'undo') as string),
+        ),
         'agenda ls': item('ls', async (c, _args, f) => void (await c.list(f))),
         'agenda history': item('history', async (c, _args, f) => void (await c.history(f))),
         'agenda snooze <id>': item('snooze', async (c, [id], f) => void (await c.snooze(id as string, f))),

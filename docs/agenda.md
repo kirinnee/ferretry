@@ -1122,7 +1122,7 @@ and the entry in the app is the only sign.
 
 ## Verbs
 
-`fy agenda add | show | put | ls | history | snooze | unsnooze | done | dismiss`, and `fy agenda` (`open`), `fy agenda mode`, `fy agenda clear`
+`fy agenda add | show | put | ls | history | snooze | unsnooze | done | dismiss | merge`, and `fy agenda` (`open`), `fy agenda mode`, `fy agenda clear`
 
 | Verb                                     | Does                                                                                                                                                                |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1132,6 +1132,7 @@ and the entry in the app is the only sign.
 | `unsnooze <id>`                          | The owner's: bring a snoozed or resting item back to the list now.                                                                                                  |
 | `done <id>`                              | `--result "<text>"`: finish it (a Got it). Otherwise close it, optionally answering its ask (`--choice`, `--yes`, `--other`, `--reason`…). Quiet on a resting item. |
 | `dismiss <id>`                           | Close without answering; agents only their own. Quiet on a resting item.                                                                                            |
+| `merge <id…> --into <id> --why "…"`      | Join items into one; `--same` when they ask the same thing; `--undo <id>` takes it back ([Joining items](#joining-items)).                                          |
 | `ls` / `show <id>` / `history`           | Open items with their stage, turn, how long each has rested, and blocking fields / one item in full (`show --tab <name>` prints one tab) / the closed ones.         |
 | `open`, `mode`, `clear`                  | What waits on the owner; the agenda-mode switch of a ferret; the agent ferrets' backlog ([Clearing](#clearing-the-agent-ferrets-backlog)).                          |
 
@@ -1379,6 +1380,33 @@ raise agenda items or notify the owner. You may read the agenda and report to yo
 `fy send` (labelled `--kind blocker|action|fyi`, [message-delivery.md](message-delivery.md#labels-and-combined-delivery)); the lead decides what the owner must see. `AgendaService.apply` is the one choke point; reads stay open.
 Their prompt carries no Agenda mode section even when the switch is on
 ([pack-mode.md](pack-mode.md#sub-ferret-limits)).
+
+### Joining items
+
+`fy agenda merge A7 [A9 …] --into A3 --why "…" [--same]` joins items into one (`POST /v1/agendas/:id/merge`, `:id` is the item they go into);
+`fy agenda merge --undo A7` takes a join back (`POST /v1/agendas/:id/unmerge`). The code is `daemon/lib/topics/joining-items.ts`; the shape is the one of
+[joining topics](topics.md#joining-topics).
+
+- **Who.** The owner any items. A lead its own and those of the ferrets below it, a helper only its own; a ferret always says why, and leaves a line with Undo
+  (`GET /v1/tidy`, `what: item`). What a lead left that has ended for good follows the rule for topics. Two ferrets' items are joined only inside one project that is
+  known; Unfiled is no project. What the owner dismissed, or joined, only the owner touches. A question of the program takes no other item (its words are what the yes is given to).
+- **The old item is not written again.** It closes with one fact, `joined`, in its newest words row (the key `tidy`); its document, versions, answers and lines stay whole under its
+  number. The number leads to the END of the chain (`joinedInto` on its read), and its page says so with a press to go there and an Undo.
+- **The other gains one tab**: the old title, its words, what the owner answered and wrote in the order of time, its links, and where it all came from. A reply stands there as the reply to
+  the old item, never as an answer to this one. When it does not fit (20,000 characters a tab, 8 tabs, 64,000 in the plain text) the tab says where the words are, or the page names the old
+  item; no word is cut. An item without pages gets the same words as a section of its context.
+- **What waits for the owner stays open.** A Request, a question of the program, an item such a question stands on, and an item whose own question is not answered are only TIED: they move to
+  the other's topic when that is another open one, the two name each other (`beside` on both reads), and the answer of the command says so. Their version does not move, so a press on its way still
+  counts. `--same` says that both ask the same: then an open question of the ferret's own closes as withdrawn, never as answered, and stands whole in the tab; only while the other still waits for
+  the owner, else it stays open.
+- **Writing on the old number.** A ferret is told where to write now. A reply or a line of the owner goes as words to the end of the chain and to its ferret, once, and says which item it was about.
+- **Undo, for 30 days**: open, answered or closed as it was, on its own topic again; the tab comes off unless it was written on since (then it stays, and the answer says so). What came in after
+  the join stays with the other. Chains go backwards: `undo ^A3 into ^A2 first`.
+- **One commit** for each old item, made against both versions; an answer, a line or a tick of the owner that lands meanwhile makes it look again. The tab moves the version of the item it goes onto,
+  so a reply to THAT item sent in the same moment is refused as changed, as at any rewrite, and its page reads again with the words still in the box.
+- **No table, no column.** Joined items are found through `ask_objects.verify_pending` (`joined:<instant>`), which every build reads for topics only; the time an answered item ended is the time of
+  its reply and is left alone. An older build shows an ordinary archived item and the tab. If it writes the item with the tab again, only the list of joined numbers is lost.
+- Gap: items of the older kind (a notice, a flat question) are not joined.
 
 ### The agenda home
 

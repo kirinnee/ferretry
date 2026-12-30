@@ -1,8 +1,8 @@
 /**
- * The item verbs: `fy agenda add|put|show|ls|history|snooze|unsnooze|done|dismiss`, and Asks'. Each speaks the per-ferret item
+ * The item verbs: `fy agenda add|put|show|ls|history|snooze|unsnooze|done|dismiss|merge`, and Asks'. Each speaks the per-ferret item
  * routes (`/v1/ferrets/:ferretId/agenda…`), which are Asks' own: answering is a security act (§2.2). Asks is core, so a ferret can
  * raise, follow and answer its owner with the Agenda plugin off; the Agenda plugin adds only its own views (`fy agenda`, `open`,
- * `mode`, `clear`). The v4 verbs `edit rest log merge split step needs-info discuss surface send-now` are gone; `answer` and
+ * `mode`, `clear`). The v4 verbs `edit rest log split step needs-info discuss surface send-now` are gone; `answer` and
  * `patch` are still known, only to say what to run instead.
  */
 import { manifestFragment, verb } from '@ferretry/kernel/manifest';
@@ -149,6 +149,21 @@ export default manifestFragment({
       summary: 'resolve an item, optionally answering its ask',
       args: [ITEM_ID],
       options: [...SESSION, ...DONE_OPTIONS],
+    }),
+    verb('agenda merge', {
+      withPlugin: 'agenda',
+      summary:
+        'join agenda items into one: the words, replies and links stand in a tab of the other, the old number leads there, and it can be taken back',
+      args: [{ name: 'from', help: 'the items to join, like A7 A9', optional: true, variadic: true }],
+      options: [
+        { flag: '--into <item>', help: 'the item they are joined into, like A3' },
+        { flag: '--why <text>', help: 'one short line: why they are joined (a ferret always says why)' },
+        {
+          flag: '--same',
+          help: 'they ask the owner the same thing: your own open question closes as withdrawn and stands in the tab (without it, it stays open)',
+        },
+        { flag: '--undo <item>', help: 'take back the join of this item, like A7, instead of joining (for 30 days)' },
+      ],
     }),
     verb('agenda dismiss <id>', {
       withPlugin: 'agenda',

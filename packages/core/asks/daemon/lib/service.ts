@@ -565,7 +565,14 @@ export class AsksService {
    * One more line of the owner on a ferret's own item ({@link AgendaMoreSchema}): kept with the item and told to the ferret by the answer's own
    * outbox, never by a message of the chat, which would arrive before an answer that still waits there. It moves nothing on the item.
    */
-  async addWords(caller: string, ref: AskRef, words: string, meta: RequestMeta): Promise<void> {
+  async addWords(
+    caller: string,
+    ref: AskRef,
+    words: string,
+    meta: RequestMeta,
+    /** Asked in the item's own queue, on the row as it stands: an item that was joined refuses here, and the caller takes the words to where it went. */
+    check?: (row: AskDb) => Promise<void>,
+  ): Promise<void> {
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'answer');
     await this.#act(
@@ -575,8 +582,9 @@ export class AsksService {
       ref,
       { words },
       {
-        authorize: row => {
+        authorize: async row => {
           requireOwner(by, 'A line on an answered item');
+          await check?.(row);
           // A topic answers nothing, and a secret is never typed as words.
           if (row.raised_by !== 'agent' || row.from_ferret === null || row.kind === 'topic' || row.kind === 'input')
             throw new AskRefusedError('no ferret reads words on this item: they stay yours', 'invalid');

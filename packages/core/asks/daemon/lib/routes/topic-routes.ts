@@ -27,6 +27,7 @@ import {
   TopicReplaceSchema,
   TopicCloseSchema,
   TopicJoinSchema,
+  ItemJoinSchema,
   TOPIC_OWNER_WRITE_HEADER,
   TOPIC_ROUTE_KEYS,
   type TopicRouteKey,
@@ -350,6 +351,14 @@ export function topicRoutes(
         }),
       );
     }),
+    // A ferret joins items of its own into one (a lead also those below it, the owner any) and takes a join back; what waits for the owner stays open.
+    'POST /v1/agendas/:id/merge': guarded(async call => {
+      const body = await parseBody(call.request, ItemJoinSchema);
+      return jsonResponse(await service.joinItems(actorId(call), pathId(call) as never, body));
+    }),
+    'POST /v1/agendas/:id/unmerge': guarded(async call =>
+      jsonResponse(await service.unjoinItem(actorId(call), pathId(call) as never)),
+    ),
     'POST /v1/agendas/:id/answer': guarded(async call => {
       const body = await parseBody(call.request, AgendaAnswerBodySchema);
       if ('more' in body) {

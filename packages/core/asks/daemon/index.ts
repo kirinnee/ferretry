@@ -370,6 +370,7 @@ export default implementDaemon(manifest, {
             agendaOn,
             refuseRaise,
             finishAgenda: (ref, result, meta, ack) => topics.finishAgenda(ref, result, meta, ack),
+            joinedItem: async ref => await topics.joinedItemSentence(ref),
           },
           { now },
         ),

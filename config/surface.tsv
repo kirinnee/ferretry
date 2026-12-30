@@ -183,6 +183,10 @@ flag	agenda history -s
 flag	agenda ls --json
 flag	agenda ls --session
 flag	agenda ls -s
+flag	agenda merge --into
+flag	agenda merge --same
+flag	agenda merge --undo
+flag	agenda merge --why
 flag	agenda mode --ferret
 flag	agenda mode --json
 flag	agenda open --after
@@ -2567,8 +2571,10 @@ route	POST /v1/agenda/clear-agents
 route	POST /v1/agenda/notices
 route	POST /v1/agendas
 route	POST /v1/agendas/:id/answer
+route	POST /v1/agendas/:id/merge
 route	POST /v1/agendas/:id/promote
 route	POST /v1/agendas/:id/show-button
+route	POST /v1/agendas/:id/unmerge
 route	POST /v1/agent/config
 route	POST /v1/agent/tools
 route	POST /v1/antigravity/sign-in
@@ -3058,6 +3064,7 @@ verb	agenda done
 verb	agenda guide
 verb	agenda history
 verb	agenda ls
+verb	agenda merge
 verb	agenda mode
 verb	agenda open
 verb	agenda patch

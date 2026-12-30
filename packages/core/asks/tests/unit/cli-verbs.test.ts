@@ -13,7 +13,13 @@ const BOARD = 'GET /v1/ferrets/:ferretId/agenda';
 const ACT = 'POST /v1/ferrets/:ferretId/agenda';
 const OPEN_ITEM = agentItem('A3', 'pick a relay', { title: 'Relay' });
 
-function run(options: { readonly env?: Record<string, string>; readonly tty?: boolean } = {}) {
+function run(
+  options: {
+    readonly env?: Record<string, string>;
+    readonly tty?: boolean;
+    readonly answers?: Record<string, unknown>;
+  } = {},
+) {
   const calls: { route: string; init?: { params?: Record<string, string>; body?: unknown } }[] = [];
   const out: string[] = [];
   const err: string[] = [];
@@ -22,6 +28,7 @@ function run(options: { readonly env?: Record<string, string>; readonly tty?: bo
     [BOARD]: board,
     [ACT]: board,
     'GET /v1/ferrets/:ferretId/agenda/:id': OPEN_ITEM,
+    ...options.answers,
   };
   const client: PluginClient = {
     call: async (route, init) => {
@@ -53,21 +60,10 @@ function run(options: { readonly env?: Record<string, string>; readonly tty?: bo
 describe('the raise verbs, with the Agenda plugin off', () => {
   test('Asks declares every item verb and notify, and the half implements exactly those', () => {
     const declared = (manifest.actions?.cli ?? []).map(entry => entry.verb).sort();
-    // The v4 verbs edit, rest, log, merge, split, step, needs-info, discuss, surface and send-now are gone in 5.0.
-    expect(declared).toHaveLength(28);
+    // The v4 verbs edit, rest, log, split, step, needs-info, discuss, surface and send-now are gone in 5.0.
+    expect(declared).toHaveLength(29);
     expect(declared).toContain('notify');
-    for (const gone of [
-      'edit',
-      'rest',
-      'log',
-      'merge',
-      'split',
-      'step',
-      'needs-info',
-      'discuss',
-      'surface',
-      'send-now',
-    ])
+    for (const gone of ['edit', 'rest', 'log', 'split', 'step', 'needs-info', 'discuss', 'surface', 'send-now'])
       expect(declared.filter(verb => verb.startsWith(`agenda ${gone}`))).toEqual([]);
     expect(declared).not.toContain('agenda open');
     expect(declared).not.toContain('agenda mode');
@@ -135,5 +131,55 @@ describe('the raise verbs, with the Agenda plugin off', () => {
       }),
     ).toBe(1);
     expect(errors.join('')).toContain('no clock');
+  });
+});
+
+describe('fy agenda merge', () => {
+  const joined = {
+    into: 'A3',
+    joined: ['A7'],
+    open: ['A9'],
+    already: [],
+    tabs: 1,
+    notes: ['A note.'],
+    undoUntil: '2027-01-28T06:00:00.000Z',
+  };
+
+  test('sends the items, the reason and --same to the item they go into, and says what closed, what stays and how to take it back', async () => {
+    const t = run({ answers: { 'POST /v1/agendas/:id/merge': joined } });
+    expect(await t.verb('agenda merge', ['A7', '^A9'], { into: 'A3', why: 'one subject', same: true })).toBe(0);
+    const call = t.calls.find(each => each.route === 'POST /v1/agendas/:id/merge');
+    expect(call?.init).toMatchObject({
+      params: { id: 'A3' },
+      body: { from: ['A7', 'A9'], why: 'one subject', same: true },
+    });
+    expect(t.out.join('')).toBe(
+      [
+        '^A7 joined into ^A3',
+        '^A9 and ^A3 name each other now',
+        'A note.',
+        'take it back with: fy agenda merge --undo A7 (until Jan 27)',
+        'take it back with: fy agenda merge --undo A9 (until Jan 27)',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  test('--undo takes it back; a call that names nothing, or a topic, says what to write and asks nothing', async () => {
+    const t = run({ answers: { 'POST /v1/agendas/:id/unmerge': { undone: true, item: 'A7', from: 'A3', notes: [] } } });
+    expect(await t.verb('agenda merge', [], { undo: 'A7' })).toBe(0);
+    expect(t.out.join('')).toContain('^A7 stands on its own again');
+    const wrong = run();
+    expect(await wrong.verb('agenda merge', [], { into: 'A3' })).toBe(1);
+    expect(await wrong.verb('agenda merge', ['T7'], { into: 'A3' })).toBe(1);
+    expect(wrong.err.join('')).toContain('fy agenda merge A7 --into A3 --why');
+    expect(wrong.err.join('')).toContain('fy topic merge joins topics');
+    expect(wrong.calls).toEqual([]);
+  });
+
+  test('fy agenda show says where a joined item went', async () => {
+    const t = run({ answers: { 'GET /v1/agendas/:id': { joinedInto: 'A9' } } });
+    expect(await t.verb('agenda show <id>', ['A3'])).toBe(0);
+    expect(t.out.join('')).toContain('^A3 was joined into ^A9: write there. Take it back: fy agenda merge --undo A3');
   });
 });

@@ -14,6 +14,7 @@ import { clipText, type TidyLinesView } from '../../../contract/v2/index.ts';
 import type { Plan } from '../store/queries.ts';
 import { idText } from '../store/rows.ts';
 import type { TopicsContext } from './context.ts';
+import { planJoinedItems } from './item-keys.ts';
 
 /** What the act was. A later kind is a new word here, never a new place. */
 type TidyKind = 'closed' | 'deleted' | 'joined';
@@ -151,11 +152,17 @@ async function recentFacts(
   limit: number,
 ): Promise<readonly { readonly row: FactRead; readonly fact: TidyFact }[]> {
   const since = new Date(Date.parse(ctx.deps.clock.now()) - TIDY_UNDO_MS).toISOString();
-  const rows = await ctx.deps.store.rows<FactRead>(recentArchived(since, Math.min(limit, TIDY_WINDOW_MAX)));
-  return rows.flatMap(row => {
-    const fact = standing(row);
-    return fact === undefined ? [] : [{ row, fact }];
-  });
+  const most = Math.min(limit, TIDY_WINDOW_MAX);
+  const rows = [
+    ...(await ctx.deps.store.rows<FactRead>(recentArchived(since, most))),
+    ...(await ctx.deps.store.rows<FactRead>(planJoinedItems(since, most))),
+  ];
+  return rows
+    .flatMap(row => {
+      const fact = standing(row);
+      return fact === undefined ? [] : [{ row, fact }];
+    })
+    .sort((left, right) => (left.fact.at < right.fact.at ? 1 : left.fact.at > right.fact.at ? -1 : 0));
 }
 
 /** What `GET /v1/tidy` reads: the lines of the last 30 days, newest end first, each with whether Undo can still take it back. */
