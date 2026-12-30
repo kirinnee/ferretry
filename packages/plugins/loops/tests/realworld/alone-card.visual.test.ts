@@ -51,4 +51,21 @@ describe('the quiet line in a real browser', () => {
           expect(await page.locator('[data-watch-stop]').count()).toBe(0);
           expect(run.errors).toEqual([]);
         }));
+
+  for (const width of [390, 1280])
+    for (const as of ['page', 'refused', 'looks', 'unread'] as const)
+      it(`${width}: the page of its task, ${as}`, () =>
+        scene.open({ width, height: 700, scheme: 'light' }, async (page, run) => {
+          await run.goto(`/?theme=studio-light&place=task&as=${as}`);
+          await page.waitForSelector('[data-task-watch]', { timeout: 60_000 });
+          const stop = page.locator('[data-watch-stop]');
+          expect(await stop.count(), 'Stop for whoever may').toBe(as === 'looks' ? 0 : 1);
+          if (as === 'refused' || as === 'unread') await stop.click();
+          if (as === 'refused') await page.waitForSelector('[data-refused]');
+          if (as === 'unread') await page.waitForSelector('[data-task-watch][data-state="unreadable"]');
+          await settled(page);
+          expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+          await run.shot(page, `task-${as}-${width}`);
+          expect(run.errors).toEqual([]);
+        }));
 });

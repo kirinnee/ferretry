@@ -1,23 +1,35 @@
-/** THE WATCH OF A TASK, on the task's own page (the slot `card.detail`): what it does and Stop. Nothing while the task has none, or none can be read. */
+/** THE WATCH OF A TASK, on the task's own page (the slot `card.detail`): what it does and Stop. Nothing while the task has none; one that cannot be read says so. */
 import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
-import { endpointsClient } from '@ferretry/kernel/manifest';
-import type { ReactNode } from 'react';
-import { WatchEndpoints } from '../../contract/index.ts';
+import { type ReactNode, useRef } from 'react';
 import { WatchFacts } from '../components/watch-facts.tsx';
 import { useLiveRead } from '../hooks/use-live-read.ts';
+import { readTaskWatch } from '../lib/topic-watches.ts';
 
 type Client = Pick<PluginClient, 'call'>;
 
 function TaskWatch({ client, task }: { readonly client: Client; readonly task: string }): ReactNode {
-  const { state, reload } = useLiveRead(
-    () => endpointsClient(WatchEndpoints, client).watch({ params: { task }, quiet: true }),
-    [client, task],
-  );
-  if (state.kind !== 'ready') return null;
+  const { state, reload } = useLiveRead(() => readTaskWatch(client, task), [client, task]);
+  /** One was drawn here: when it cannot be read any more, its Stop does not go without a word. */
+  const seen = useRef(false);
+  if (state.kind === 'reading') return null;
+  const watch = state.kind === 'ready' ? state.value : 'unreadable';
+  if (watch === 'none' || (state.kind === 'failed' && !seen.current)) return null;
+  if (watch !== 'unreadable') seen.current = true;
   return (
-    <section aria-label="Watch" className="fy-watch kt-panel" data-task-watch={task} data-state={state.value.state}>
+    <section
+      aria-label="Watch"
+      className="fy-watch kt-panel"
+      data-state={watch === 'unreadable' ? watch : watch.state}
+      data-task-watch={task}
+    >
       <h3 className="fy-watch__title">Watch</h3>
-      <WatchFacts again={reload} client={client} watch={state.value} />
+      {watch === 'unreadable' ? (
+        <p className="fy-watch__line" role="alert">
+          The watch could not be read. Open this page again to stop it.
+        </p>
+      ) : (
+        <WatchFacts again={reload} client={client} watch={watch} />
+      )}
     </section>
   );
 }

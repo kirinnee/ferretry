@@ -13,6 +13,7 @@ import { RouterProvider } from '@ferretry/app/testing/router';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
 import { taskWatchPanel } from '../../../app/views/task-watch.tsx';
 import { topicWatches } from '../../../app/views/topic-watches.tsx';
+import { taskView } from '../../support/task-view.ts';
 import { spec } from '../../support/watch-rig.ts';
 
 ensureDom();
@@ -39,8 +40,11 @@ const watchRow = (over: Over = {}) => ({
   ...over,
 });
 
-/** A machine with one watch task; `refuses`: the stop is refused, for the watch changed since it was read. */
-const machine = (first: Over | number, refuses = false) => {
+/**
+ * A machine with one watch task; `refuses`: the stop is refused, for the watch changed since it was read; `dark`: and nothing can be read after it. `kind`: what the
+ * Board says the task is, `undefined` while it does not answer.
+ */
+const machine = (first: Over | number, refuses: boolean | 'dark' = false, kind?: string) => {
   let held: Over | number = typeof first === 'number' ? first : watchRow(first);
   const stops: unknown[] = [];
   let reads = 0;
@@ -72,9 +76,14 @@ const machine = (first: Over | number, refuses = false) => {
         };
       if (route === 'POST /v1/watches/:task/stop') {
         stops.push({ params: init?.params, body: init?.body });
-        if (refuses) throw Object.assign(new Error('the watch changed since you read it'), { status: 409 });
+        if (refuses === 'dark') held = 500;
+        if (refuses !== false) throw Object.assign(new Error('the watch changed since you read it'), { status: 409 });
         held = watchRow({ state: 'stopped', window: { state: 'stopped', canProve: false } });
         return held;
+      }
+      if (route === 'GET /v1/board/tasks/:taskId') {
+        if (kind === undefined) throw Object.assign(new Error('no answer'), { status: 503 });
+        return { task: taskView('F2', { work: { kind, stage: 'work' } }) };
       }
       reads += 1;
       if (typeof held === 'number') throw Object.assign(new Error('no watch'), { status: held });
@@ -164,12 +173,30 @@ for (const [place, panel, subject] of PLACES)
   });
 
 describe('the page of a task', () => {
-  it('draws nothing where the task has no watch, or none can be read', async () => {
-    for (const status of [404, 500]) {
-      const root = await draw(taskWatchPanel, 'F2', machine(status).client);
+  it('draws nothing where the task has no watch', async () => {
+    const nothing: readonly (readonly [number, string | undefined])[] = [
+      [404, 'watch'],
+      [500, 'make'],
+      [500, undefined],
+    ];
+    for (const [status, kind] of nothing) {
+      const root = await draw(taskWatchPanel, 'F2', machine(status, false, kind).client);
       expect(root.textContent).toBe('');
       await mounted?.unmount();
       mounted = null;
     }
+  });
+
+  it('says that its watch could not be read, so Stop is not gone without a word', async () => {
+    const root = await draw(taskWatchPanel, 'F2', machine(500, false, 'watch').client);
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain('The watch could not be read.');
+    expect(button(root)).toBeNull();
+  });
+
+  it('says so too when the one it showed can be read no more', async () => {
+    const root = await draw(taskWatchPanel, 'F2', machine({}, 'dark').client);
+    await interact(() => button(root)?.click());
+    await settleUntil(() => button(root) === null, 'it is read again', interact);
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain('The watch could not be read.');
   });
 });
