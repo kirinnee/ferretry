@@ -257,9 +257,9 @@ The Warden reads the board (`board-design.md` §3.4). Its orphaned-task message 
   board decides "orphaned"; the Warden reads its word. The task's **owner ferret**, when it is alive and
   is not the finished ferret, gets one queued message naming the task and the three ways out:
   `fy resume <ferret>`, `fy task assign F412 <ferret>` or `fy task drop F412 --reason "<why>"`.
-  The message is the daemon's (`senderKind: daemon`), never typed into an **interactive** owner ferret —
-  that is the owner's own chat, so it gets the notice below instead — and a message that could not be
-  typed becomes that notice too, rather than being typed again every sweep.
+  The message is the daemon's (`senderKind: daemon`), also for a ferret a person chats with: it is that ferret's work, and it
+  decides. A message that could not be typed becomes the notice below, rather than being typed again every sweep.
+  A task whose plan or design waits for a yes is not one of these: nobody has to work on it yet.
   Otherwise the owner gets a plain notice tied to the task (`task` on the agenda item, source reference
   `warden-orphan:F412`) on the owner ferret's board, else the finished ferret's. Each is sent once per
   task and ferret that left it; a message to an owner ferret that has finished since moves on to the
