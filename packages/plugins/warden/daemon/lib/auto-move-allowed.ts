@@ -1,12 +1,10 @@
 /**
- * WHICH CROSS-LOGIN MOVES THE WARDEN MAY MAKE BY ITSELF (owner decision 17 Dec: "Move by itself, but only between
- * logins I mark as allowed").
+ * WHICH CROSS-LOGIN MOVES THE WARDEN MAY MAKE BY ITSELF: between any two logins the owner did not take out (owner decision 29 Dec 2026).
  *
- * A login carries one owner-set mark, `allowAutoMove` in its file. A move to another login is made without asking only
- * when BOTH the login the ferret is on and the login it would go to carry it; any other pair is proposed to the owner
- * (`move-proposal.ts`), exactly as before. The mark is read from the login's row as Logins publishes it, and Logins
- * publishes `true` only for a file that is in effect and marked, so an unreadable file, a held (unconfirmed) loosening and
- * a login Logins did not list all read as unmarked here: a mark that cannot be proved is no mark.
+ * `allowAutoMove: false` in a login's file takes it out. A move to another login is made without asking only when BOTH the login the ferret is on
+ * and the login it would go to are allowed; any other pair is proposed to the owner (`move-proposal.ts`). The answer is read from the login's row as
+ * Logins publishes it, and Logins publishes `true` only for a login that is allowed by a file in effect, so an unreadable file, a login let in again
+ * but still held (unconfirmed) and a login Logins did not list are all not allowed here: what cannot be proved is a no.
  *
  * Pure: no IO, no clock, no globals.
  */
@@ -20,13 +18,13 @@ export interface AllowedMove {
   readonly to: string;
 }
 
-/** Whether Logins listed this login and its row says the owner marked it. Anything else is unmarked. */
+/** Whether Logins listed this login and its row says it is allowed. Anything else is not. */
 const marked = (facts: PackFleetFacts, loginId: string): boolean =>
   facts.credentials.find(credential => credential.id === loginId)?.allowAutoMove === true;
 
 /**
- * The pair of logins a move from the runtime named `source` to `target` runs between, when the owner marked BOTH, or
- * `undefined` (propose it). A source that is no runtime here is unmarked: nothing is moved off a login that cannot be told.
+ * The pair of logins a move from the runtime named `source` to `target` runs between, when BOTH are allowed, or
+ * `undefined` (propose it). A source that is no runtime here is not allowed: nothing is moved off a login that cannot be told.
  */
 export function allowedMove(
   facts: PackFleetFacts,
