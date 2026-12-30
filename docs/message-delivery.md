@@ -45,7 +45,8 @@ this page, which is still how a message reaches the pane.
   leads first, and one whose recipient is interactive is journalled on it, never typed
   ([board.md](board.md#who-a-board-alert-is-for)).
 - **Ready** — the deliverer types the next message as soon as the agent's input box is EMPTY, mid-turn
-  included (the harness queues it itself). It holds only for a draft in the box, a question, dialog or
+  included (the harness queues it itself; a Codex ferret's message waits for the turn's end,
+  [below](#a-message-for-a-codex-ferret-at-work)). It holds only for a draft in the box, a question, dialog or
   permission form on screen, a session still launching, or a pane it cannot read, and says which as the
   `waitReason` (`waitReasonOf`). A stopped session is not held: only the owner's own new send starts it; every other message is refused and goes back to its sender (see [A stop stays stopped](#a-stop-stays-stopped)). A "draft" that is
   a send of this session's OWN, typed by the daemon and never submitted, is not a person's: the deliverer has
@@ -77,8 +78,8 @@ this page, which is still how a message reaches the pane.
   nothing is wrong, the message is simply not due). It is armed after the bind, like the send tracker, and stopped FIRST
   on the way down: a send answers once its message is on disk, so one sent just before a stop is still
   being typed, and the stop waits (up to `drainMs`, 15 s) for that hand-over rather than cutting it in half. Both harnesses follow one rule: Claude Code's own queue shows a
-  message typed mid-turn, so its hand-over is proven at once; Codex steers it into the running turn and
-  shows nothing, so it stays `typing` — holding the next message — until Codex's transcript proves it.
+  message typed mid-turn, so its hand-over is proven at once; Codex shows nothing of a message handed to it, so
+  it stays `typing` — holding the next message — until Codex's transcript proves it.
   Once the ferret has really stopped it is marked `unconfirmed` and holds nobody: its terminal is gone, the
   ledger row stays the tracker's, and a proof that comes later still makes it `read`, or `failed` when it is
   proven absent. One NOTHING was typed for is not marked: the tracker fails it at once. (A stop nobody confirmed
@@ -580,6 +581,22 @@ After a turn that was cut off (a stop, or Escape in the terminal) Codex starts n
 typed in its window, so a message queued then would be acknowledged and stay there. `inject` reads Codex's own last word
 about a turn in its log: `turn_aborted` answers `unavailable`, and the message is typed. That turn opens the queue again,
 and Codex then gives out what it still held, once. Such a message is never typed a second time by Ferretry.
+
+### A message for a Codex ferret at work
+
+It waits in Ferretry's queue, not in Codex's. Codex would not start it before the turn ends anyway; handed over at once, it
+stayed inside Codex after a stop, and because one message is on its way at a time every later one waited behind it (measured on
+0.170.0 and 0.180.0). The row reads `busy` ("when its turn ends") and goes in within seconds of the turn's end, however the
+turn ended.
+
+- **Codex's own log decides, together with the screen** (`Harness.queueGate`): `after-turn` while a turn runs, `shut` after a
+  cut-off one. Words on a resting screen can look like work, so the screen alone holds nothing, and a log that cannot be read
+  holds nothing either.
+- **What stops the turn itself is not held.** The owner's Send now takes the owner's earlier waiting words with it, in order, as
+  one turn (commands stay out of it); a ferret's `--now` goes when that ferret may cut this one.
+- **A message already inside Codex when the turn was cut** (an older version handed it over, or it slipped in as the turn began)
+  does not stop the others: after 5 s at a resting pane with `shut` the next message is typed, and Codex then gives out the held
+  one by itself (`stopsTheOthers`, `queue/policy.ts`). With no next message it stays there until one comes.
 
 ## Never two copies behind a running turn
 
