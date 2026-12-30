@@ -87,6 +87,24 @@ describe('searchOf: a hit in a reply to an agenda item', () => {
     ]);
   });
 
+  test('in a turn of two replies a hit in the SECOND’s choice stands behind the second’s title', async () => {
+    const second = {
+      id: 'A6',
+      title: 'Mulch',
+      questions: [
+        {
+          question: 'Which mulch?',
+          choices: [
+            { id: 'bark', label: 'Bark' },
+            { id: 'straw', label: 'Straw' },
+          ],
+        },
+      ],
+    };
+    const text = `${aboutItemText(item, 'ok')}\n\n${aboutItemText(second, 'bark please')}`;
+    expect(await hitsFor(text, 'straw')).toEqual(['Mulch: The choices: Bark | Straw']);
+  });
+
   test('a message that is no reply is cut around the match as it always was', async () => {
     expect(await hitsFor('we planted tulips', 'tulips')).toEqual(['we planted tulips']);
   });

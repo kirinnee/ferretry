@@ -5,7 +5,7 @@
  */
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { aboutItemText, deliveryText } from '@ferretry/core-asks/contract/v2';
+import { aboutItemText, deliveryText, optionIds } from '@ferretry/core-asks/contract/v2';
 import { CONVERSATION_EXCHANGE_TEXT_MAX } from '../../../contract/index.ts';
 import {
   handoffDocumentMessage,
@@ -228,6 +228,33 @@ describe('a reply to an agenda item in the owner’s lists', () => {
       'Picked "Ferns": Which bed first',
     ]);
     should(spokenSources([user('one\ntwo')])).deepEqual(['one\ntwo']);
+  });
+
+  it('should never cut a ferret’s label or title, so a mask applied after finds a value across letter 60', () => {
+    // Arrange
+    const value = `zq-made-up-value-${'x'.repeat(90)}`;
+    const label = `Use the key ${value} please`;
+    const marked = {
+      ...item,
+      questions: [{ question: 'Which bed?', choices: [{ id: optionIds([label])[0] ?? '', label }] }],
+    };
+    const text = deliveryText(
+      '^A5',
+      item.title,
+      { effect: 'choose', choice: optionIds([label])[0] ?? '' },
+      'host',
+      undefined,
+      undefined,
+      label,
+      marked,
+    );
+
+    // Act
+    const [message] = recentExchanges([user(text)]);
+
+    // Assert
+    should(message?.text.includes(value)).be.true();
+    should(message?.text.split(value).join('[x]')).equal('Picked "Use the key [x] please": Which bed first');
   });
 
   it('should keep the whole text for the title brief the describer reads', () => {
