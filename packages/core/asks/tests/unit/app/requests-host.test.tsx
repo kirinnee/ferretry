@@ -384,7 +384,8 @@ describe('the Requests modal', () => {
         await click(openIt());
         await settle();
         expect([shown(), line()]).toEqual(['b', null]);
-        await interact(() => clock.advance(500));
+        // Opening it was a press: the next one that answers waits a second.
+        await interact(() => clock.advance(1_100));
         await click(document.body.querySelector('[data-fake-done]'));
         await click(document.body.querySelector('[data-requests-next]'));
         await settle();
