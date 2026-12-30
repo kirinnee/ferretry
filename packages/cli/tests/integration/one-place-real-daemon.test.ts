@@ -53,7 +53,7 @@ describe('two for one thing, joined with the commands the texts name', () => {
         'topic',
         'new',
         '--file',
-        await file('b.yaml', topicFile('New wood for outside', 'You said: cedar only.')),
+        await file('b.yaml', topicFile('New wood for outside', 'Only cedar, you said.')),
       ),
       'T',
     );
@@ -66,7 +66,7 @@ describe('two for one thing, joined with the commands the texts name', () => {
       'put',
       older,
       '--file',
-      await file('a2.yaml', whole.replace('Posts are bought.', 'Posts are bought. You said: cedar only.')),
+      await file('a2.yaml', whole.replace('Posts are bought.', 'Posts are bought. Only cedar, you said.')),
     );
     const empty = await lead('topic', 'show', other, '--yaml');
     await lead(
@@ -74,9 +74,9 @@ describe('two for one thing, joined with the commands the texts name', () => {
       'put',
       other,
       '--file',
-      await file('b2.yaml', empty.replace('You said: cedar only.', `Now in #${older}.`)),
+      await file('b2.yaml', empty.replace('Only cedar, you said.', `"Now in #${older}."`)),
     );
-    expect(await lead('topic', 'show', older)).toContain('You said: cedar only.');
+    expect(await lead('topic', 'show', older)).toContain('Only cedar, you said.');
     expect(await lead('topic', 'show', other)).toContain(`Now in #${older}.`);
   });
 
@@ -100,6 +100,9 @@ describe('two for one thing, joined with the commands the texts name', () => {
         'add',
         '--file',
         await file('e.yaml', itemFile(topic, 'Slates for the shed', 'They cost 90.')),
+        '--new',
+        '--reason',
+        'it is about the price',
       ),
       'A',
     );
@@ -115,20 +118,26 @@ describe('two for one thing, joined with the commands the texts name', () => {
     const all = await lead('agenda', 'all');
     expect(all).toContain('The roof is measured');
     expect(all).not.toContain('Slates for the shed');
-    expect(await lead('agenda', 'show', older)).toContain('Slates cost 90.');
+    expect(await lead('agenda', 'show', older, '--yaml')).toContain('Slates cost 90.');
   });
 
   it('two tasks: a word finds the like one, the other one’s words go to the older, and the other is dropped with where it went', async () => {
     // The ferret's work has no project here, and that board starts off.
-    expect((await daemon.fy('owner', ['board', 'on', 'unfiled'])).code).toBe(0);
+    expect((await daemon.fy('owner', ['board', 'on', '--project', 'unfiled'])).code).toBe(0);
     const make = async (title: string, ask: string): Promise<string> =>
-      idIn(await lead('task', 'new', '--title', title, '--ask', ask, '--new'), 'F');
+      idIn(
+        await lead(
+          ...['task', 'new', '--kind', 'feature', '--title', title],
+          ...['--ask', ask, '--ask-source', 'chat', '--new'],
+        ),
+        'F',
+      );
     const older = await make('Paint the gate', 'paint the gate green');
     const other = await make('Green garden gate', 'and the garden gate in green please');
-    expect(await lead('board', '--query', 'gate')).toContain(older);
-    await lead('task', 'clarify', older, 'and the garden gate in green please');
+    expect(await lead('board', '--all', '--query', 'gate')).toContain(older);
+    await lead('task', 'clarify', older, 'and the garden gate in green please', '--source', other);
     await lead('task', 'drop', other, '--reason', `now in &${older}`);
     expect(await lead('task', 'show', older, '--yaml')).toContain('and the garden gate in green please');
-    expect(await lead('board', '--query', 'gate')).not.toContain('Green garden gate');
+    expect(await lead('board', '--all', '--query', 'gate')).not.toContain('Green garden gate');
   });
 });
