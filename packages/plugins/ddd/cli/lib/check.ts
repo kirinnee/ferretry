@@ -17,7 +17,18 @@ export interface CrossingImport {
   readonly door?: string;
 }
 
-const SOURCE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|py|go|rs|java|kt|kts|scala|rb|php|cs|swift|dart|ex|exs)$/iu;
+const SOURCE =
+  /\.(?:[cm]?[jt]sx?|vue|svelte|astro|py|go|rs|java|kt|kts|scala|rb|php|cs|swift|dart|ex|exs|c|cc|cpp|h|hpp)$/iu;
+/** A name as git lists it: one with letters beyond ASCII stands in quotes, each byte of them as three digits (`"caf\303\251.ts"`). */
+export const listedName = (line: string): string => {
+  const name = /^"(.*)"$/u.exec(line.trim())?.[1];
+  if (name === undefined) return line.trim();
+  const bytes = [...name.matchAll(/\\([0-7]{3})|\\(.)|([^\\]+)/gu)].flatMap(([, octal, escaped, plain]) =>
+    octal === undefined ? [...new TextEncoder().encode(escaped ?? plain ?? '')] : [Number.parseInt(octal, 8)],
+  );
+  return new TextDecoder().decode(Uint8Array.from(bytes));
+};
+
 export const isSource = (path: string): boolean => SOURCE.test(path);
 
 /** `a/./b/../c` as `a/c`; `undefined` when it leaves the project. */
@@ -42,21 +53,29 @@ export const contextAt = (contexts: readonly ProjectContext[], path: string): Pr
   return best?.context;
 };
 
-/** A line that takes something in: `import …`, `export … from`, `} from '…'`, `require('…')`, `use …;`, `#include`. */
-const TAKES =
-  /^\s*(?:import|export|from|use|using|require\w*|include\w*|alias|pub use)\b|\bfrom\s*["']|\b(?:import|require)\s*\(\s*["']/u;
+/** What a script takes in by name: behind `from`, a bare `import`, or in `import(…)` and `require(…)`. Any other quoted word of the line says nothing. */
+const NAMED = /(?:\bfrom|^\s*import|\b(?:import|require)\s*\()\s*["']([^"'\n]{1,300})["']/gu;
+/** A line of another language that takes something in, by its first word. */
+const TAKES = /^\s*(?:import|from|use|using|require\w*|include\w*|#\s*include|alias|pub use)\b/u;
 const QUOTED = /["']([^"'\n]{1,300})["']/gu;
 /** `from services.stock.api import x`, `use crate::stock::api`, `import com.shop.stock.Api`. */
 const DOTTED = /\b\p{L}[\p{L}\p{N}_]*(?:(?:\.|::|\\)\p{L}[\p{L}\p{N}_]*)+/gu;
 
+/** A line that is a comment, or the middle of one: `// import x from …`. */
+const COMMENT = /^\s*(?:\/\/|\/?\*|#(?!\s*include))/u;
+
 /** The paths one line takes in: a relative one from its file on, any other as it is written. */
 const pathsOf = (line: string, file: string): readonly { readonly path: string; readonly whole: boolean }[] => {
-  if (line.length > 2_000 || !TAKES.test(line)) return [];
-  const quoted = [...line.matchAll(QUOTED)].map(match => match[1] ?? '');
+  if (line.length > 2_000 || COMMENT.test(line)) return [];
+  const named = [...line.matchAll(NAMED)].map(match => match[1] ?? '');
+  if (named.length === 0 && !TAKES.test(line)) return [];
+  const quoted = named.length > 0 ? named : [...line.matchAll(QUOTED)].map(match => match[1] ?? '');
   const here = file.split('/').slice(0, -1).join('/');
   if (quoted.length > 0)
     return quoted.flatMap(name => {
       const relative = name.startsWith('.');
+      // One bare word is a package of somebody else (`events`), also where a context has a folder of that name.
+      if (!relative && !name.includes('/')) return [];
       const path = flat(relative ? `${here}/${name}` : name);
       return path === undefined || path === '' ? [] : [{ path, whole: relative }];
     });

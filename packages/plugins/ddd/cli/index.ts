@@ -8,7 +8,15 @@ import {
   ThingIdSchema,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
-import { CHECK_LIMITS, type CrossingImport, checkText, contextAt, crossingsOf, isSource } from './lib/check.ts';
+import {
+  CHECK_LIMITS,
+  type CrossingImport,
+  checkText,
+  contextAt,
+  crossingsOf,
+  isSource,
+  listedName,
+} from './lib/check.ts';
 
 /** How the files come to the check: the ferret's own git lists them, so nothing here walks a folder. */
 export const CHECK_HOW = `Name the files to look at, or pipe them in, from the project's folder:
@@ -82,7 +90,7 @@ export default implementCli(manifest, {
       const { file, contexts, notes } = await api.contexts({});
       if (contexts.length === 0) throw new Error([...notes, 'So there is no border to check.'].join('\n'));
       const piped = words.includes('-') ? (await readText('-', CHECK_LIMITS.listBytes)).split('\n') : [];
-      const named = [...new Set([...words.filter(word => word !== '-'), ...piped].map(line => line.trim()))];
+      const named = [...new Set([...words.filter(word => word !== '-'), ...piped].map(listedName))];
       const mine = named.filter(
         path => isSource(path) && contextAt(contexts, path.replace(/^\.\//u, '')) !== undefined,
       );
@@ -103,7 +111,9 @@ export default implementCli(manifest, {
         read,
         notes: [
           ...(mine.length === 0
-            ? [`None of the files named stands in a folder of ${file ?? 'the contexts file'}.`]
+            ? [
+                `None of the files named stands in a folder of ${file ?? 'the contexts file'}: run it from the project's folder.`,
+              ]
             : []),
           ...(mine.length > CHECK_LIMITS.files ? [`Only the first ${CHECK_LIMITS.files} files were looked at.`] : []),
           ...(left.length === 0

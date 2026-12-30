@@ -60,7 +60,9 @@ that its `uses` does not name, or past the door `through` names. **It tells and 
 - A `through` that is no path in the other context ("the order event") is a sentence: nothing is held against it.
 - A file or an import of no context is passed over.
 - A crossing a task named is still told until `CONTEXTS.yaml` names the use: that is where an agreed one stands for the next ferret.
-- Gaps: a call over HTTP, a shared table, an import over several lines whose path stands alone on its line, an alias of a bundler (`@/stock`), and a
+- A name of one bare word (`events`) is a package, also where a context has a folder of that name. A quoted word that nothing takes in is no import.
+- A line that is a comment is passed over; one behind code, or a comment block without a star before the line, is read.
+- Gaps: a call over HTTP, a shared table, an import over several lines whose path stands alone on its line, an alias of a bundler (`@/stock`), PHP's `__DIR__ . '/…'`, and a
   package name that does not hold the folder's path are not seen. "No import crosses" is no proof.
 
 After `fy task triage`, and after a plan, a ferret whose task names none is asked for one. Only the ferret that works on a thing, or its lead, sets it.

@@ -51,10 +51,37 @@ describe('which imports cross', () => {
       "from '../../../../x.ts'",
     ],
     ['a line that takes nothing in', "const path = '../payments/till.ts';", '// see ../payments/till.ts'],
+    [
+      'a comment',
+      '// import x from "../payments/till.ts";',
+      ' * import x from "../payments/till.ts";',
+      '# from services.payments.till import book',
+    ],
   ])('%s is no crossing', (_what, ...lines) => {
     expect(
       said('services/orders/order.ts', ...lines.map(line => (line.startsWith('from') ? `import x ${line};` : line))),
     ).toEqual([]);
+  });
+
+  test('a word in quotes that is no import, and a package named like a folder, are no crossing', () => {
+    const own = readContextsFile(
+      'contexts:\n  Orders:\n    desc: The orders.\n    folders: [orders]\n  Events:\n    desc: What happened.\n    folders: [events]\n',
+    ).contexts;
+    const taken = (line: string) => crossingsOf(own, 'orders/order.ts', line).map(each => each.into);
+    for (const line of [
+      "export const ORDERS_URL = '/events';",
+      "export const DIR = 'events/data';",
+      "import { EventEmitter } from 'events';",
+      "import data from './data.json' with { type: 'events/json' };",
+      "require('events');",
+    ])
+      expect(taken(line)).toEqual([]);
+    for (const line of [
+      "import x from 'events/api';",
+      "export { x } from '../events/api.ts';",
+      "require('../events');",
+    ])
+      expect(taken(line)).toEqual(['Events']);
   });
 
   test('a file of no context is not held against anybody, nor is a use whose door is a sentence', () => {
@@ -71,6 +98,7 @@ describe('which imports cross', () => {
     'import "example.com/shop/services/payments"',
     'from services.payments.till import book',
     'use crate::services::payments::till;',
+    '#include "../payments/till.h"',
   ])('it is read in the form of its language: %s', line => {
     expect(said('services/orders/order.ts', line).map(each => each.slice(0, 18))).toEqual(['1 Orders>Payments ']);
   });
@@ -123,6 +151,12 @@ describe('fy ddd check', () => {
   };
   const shop = { file: 'CONTEXTS.yaml', contexts, notes: [] };
 
+  test('a name git puts in quotes is the file it names', async () => {
+    const t = rig(shop, '"services/orders/caf\\303\\251.ts"\n"services/orders/a\\"b.ts"\n');
+    await t.run(['-']);
+    expect(t.opened).toEqual(['services/orders/café.ts', 'services/orders/a"b.ts']);
+  });
+
   test('reads the files a pipe names, opens only sources of a context, and stops nothing', async () => {
     const t = rig(shop, 'README.md\nservices/orders/order.ts\nservices/stock/api.ts\nservices/stock/gone.ts\n\n');
     expect(await t.run(['-'])).toBe(0);
@@ -141,7 +175,9 @@ describe('fy ddd check', () => {
       'No import of the 1 file read crosses a border that is not agreed. Only import lines were read.\n',
     );
     await t.run(['README.md']);
-    expect(t.out[2]).toContain('None of the files named stands in a folder of CONTEXTS.yaml.');
+    expect(t.out[2]).toContain(
+      "None of the files named stands in a folder of CONTEXTS.yaml: run it from the project's folder.",
+    );
   });
 
   test('no file named, and a project without contexts, are said in words', async () => {
