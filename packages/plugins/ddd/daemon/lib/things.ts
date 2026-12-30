@@ -62,7 +62,7 @@ export class Things {
     return await this.shown({ kind: (await this.reads.ask(id as AskRef))?.type === 'topic' ? 'topic' : 'item', id });
   }
 
-  /** The mark a thing shows: its own, or for a topic and an item without one, that of the tasks they are about. */
+  /** The mark a thing shows: its own, or for a topic and an item without one, that of the tasks they are about, their crossings too. */
   async shown(thing: Pick<PlaceThing, 'kind' | 'id'>): Promise<Mark | undefined> {
     if (thing.kind === 'topic') return await this.book.ofTopic(thing.id);
     const own = await this.book.of(thing.id);

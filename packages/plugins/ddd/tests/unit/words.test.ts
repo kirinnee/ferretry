@@ -49,7 +49,6 @@ describe('what ddd says', () => {
       'Orders: What a customer asked for, from the basket to the delivery day.',
       'What belongs to it: services/orders, web/checkout',
       'What it may use: Stock (for the free amount of a thing, through services/stock/api)',
-      'Stays in Orders.',
     ]);
   });
 
@@ -60,6 +59,14 @@ describe('what ddd says', () => {
     ]);
     expect(pageLines(over).at(-1)).toBe('Crosses into Stock: needs the free amount');
     expect(pageLines(over)).not.toContain('Stands in Orders.');
+    const many = Array.from({ length: CONTEXT_LIMITS.crossings + 2 }, (_, at) => ({
+      context: 'Stock',
+      why: `w${String(at)}`,
+    }));
+    expect(pageLines({ ...over, crossings: many }).slice(-2)).toEqual([
+      'Crosses into Stock: w4',
+      'And 2 more crossings.',
+    ]);
   });
 
   test('two contexts are both named, the row shows the first', () => {
@@ -107,7 +114,7 @@ describe('what ddd says', () => {
       contexts: [{ name: 'Orders', desc: 'What was asked for.', folders: [], uses: [{ context: 'Stock' }] }],
       crossings: [],
     };
-    expect(pageLines(bare)).toEqual(['Orders: What was asked for.', 'What it may use: Stock', 'Stays in Orders.']);
+    expect(pageLines(bare)).toEqual(['Orders: What was asked for.', 'What it may use: Stock']);
     expect(workText(bare, 'F1', 'fy')).not.toContain('Folders:');
   });
 
