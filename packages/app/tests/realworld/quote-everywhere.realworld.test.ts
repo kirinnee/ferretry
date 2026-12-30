@@ -106,7 +106,9 @@ describe('quote on every surface', () => {
             await settled(page, { within: 30_000 });
             for (let waited = 0; waited < 30_000 && !(await boxText(page)).includes(place.words); waited += 500)
               await page.waitForTimeout(500);
-            console.log(`PROBE ${place.name} ${width} box=${JSON.stringify((await boxText(page)).slice(0, 120))}`);
+            console.log(
+              `PROBE ${place.name} ${width} box=${JSON.stringify((await boxText(page)).slice(0, 120))} url=${page.url().slice(0, 70)} boxes=${await page.locator(BOX).count()} foot=${await page.locator('[data-chat-foot]').evaluateAll(all => all.map(each => each.getAttribute('data-chat-foot')).join(','))} text=${JSON.stringify((await page.locator('body').innerText()).slice(0, 160))}`,
+            );
             expect((await boxText(page)).replaceAll(/\n+/gu, '\n')).toContain(`${place.token}\n> ${place.words}`);
             await run.shot(page, `${place.name}-in-the-box-${width}-${scheme}`);
             expect(run.errors).toEqual([]);

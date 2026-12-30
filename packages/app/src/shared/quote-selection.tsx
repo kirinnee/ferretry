@@ -79,12 +79,20 @@ export interface QuoteSourceOf extends QuoteFrom {
 
 const sources = new WeakMap<Element, { readonly current: QuoteSourceOf | undefined }>();
 
+/** Told when the ferret a surface quotes to changes (its name arrives after the page is drawn): the button on screen is read again. */
+const movedListeners = new Set<(ferret: string | undefined, name: string | undefined) => void>();
+
 /** Says what the element this ref is put on shows. `undefined` (a thing still being read) offers no quote from it. */
 export function useQuoteSource(
   source: QuoteSourceOf | undefined,
 ): (element: Element | null) => (() => void) | undefined {
   const latest = useRef(source);
   latest.current = source;
+  const ferret = source?.to?.ferret;
+  const name = source?.to?.name;
+  useEffect(() => {
+    for (const listener of movedListeners) listener(ferret, name);
+  }, [ferret, name]);
   return useCallback((element: Element | null) => {
     if (element === null) return undefined;
     sources.set(element, latest);
@@ -256,6 +264,8 @@ export function QuoteSelection({ write = browserClipboardWriter() }: { readonly 
       setMarked(undefined);
     };
     const leaveOwn = ownMarks.subscribe(soon);
+    const onMoved = (): void => soon();
+    movedListeners.add(onMoved);
     document.addEventListener('selectionchange', soon);
     document.addEventListener('pointerdown', onDown, true);
     document.addEventListener('pointerup', onUp, true);
@@ -264,6 +274,7 @@ export function QuoteSelection({ write = browserClipboardWriter() }: { readonly 
     return () => {
       if (waiting !== undefined) cancelAnimationFrame(waiting);
       leaveOwn();
+      movedListeners.delete(onMoved);
       document.removeEventListener('selectionchange', soon);
       document.removeEventListener('pointerdown', onDown, true);
       document.removeEventListener('pointerup', onUp, true);

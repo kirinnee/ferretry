@@ -368,6 +368,23 @@ describe('the Quote button', () => {
     await none.unmount();
   });
 
+  it('offers the ferret as soon as the machine names it, with the words still marked', async () => {
+    const kept: string[] = [];
+    const to: QuoteTo = { ferret: 'willow', name: 'Willow', keep: words => void kept.push(words) };
+    const Later = ({ named }: { readonly named: boolean }) => (
+      <QuoteSource daemon="d1" to={named ? to : undefined} token="&F101">
+        <p id="task">a dropped charge is money</p>
+      </QuoteSource>
+    );
+    const view = await mount(page(<Later named={false} />));
+    await markAll('task');
+    expect(must(button(), 'the button').textContent).toBe('Copy quote');
+    await view.render(page(<Later named />));
+    await interact(frame);
+    expect(must(button(), 'the button').textContent).toBe('Quote to Willow');
+    await view.unmount();
+  });
+
   it('says so when the browser does not allow the copy', async () => {
     const view = await mount(
       <>
