@@ -213,7 +213,7 @@ export async function replaceTopic(
         urgency: row.urgency,
       };
       // An archived topic written again is back (nothing was deleted).
-      return { write, reopen: row.state === 'archived' };
+      return { write, reopen: row.state === 'archived', spoke: isOwner(by) };
     },
   );
 }

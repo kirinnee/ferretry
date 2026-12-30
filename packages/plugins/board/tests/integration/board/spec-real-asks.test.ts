@@ -1566,6 +1566,10 @@ describe('his answers on the agenda, as Asks stored them', () => {
     new Proxy(rig.service().view('board'), {
       get: (target, name) => {
         if (name === 'readAgenda') return (id: never) => topics.readAgenda(id, { existing: false });
+        // As the daemon hands it in: the topic and everything joined into it, the topic first.
+        if (name === 'topicsJoinedAll')
+          return async (topic: string) =>
+            (await topics.topicsJoinedAll(Number(topic.slice(1)))).map(n => `A${String(n)}`);
         const member = Reflect.get(target, name) as unknown;
         return typeof member === 'function' ? (member as (...args: unknown[]) => unknown).bind(target) : member;
       },
@@ -1697,6 +1701,71 @@ describe('his answers on the agenda, as Asks stored them', () => {
     expect(after?.shown).toContain('dash stays the default');
     expect(hisPressFor(task, [after as never], [task], 'w1')?.item).toBe(made.id);
     expect(await reader.presses('w2', task)).toEqual([]);
+  });
+
+  test('a join moves his item onto another topic: what he said about its work opens no task of the topic it joined, until the Undo', async () => {
+    const lead = 'w6';
+    const taskOn = (topic: string, owner = lead) =>
+      ({
+        ...workTask({ stage: 'spec' }, { owner }),
+        work: { ...workTask({ stage: 'spec' }, { owner }).work, topic: { ferret: owner, id: topic } },
+        createdAt: '2026-01-01T00:00:00.000Z',
+      }) as unknown as Task;
+    const a = await topicOf('Wall paint');
+    const wish = itemFile({
+      newTopic: 'Roof tiles',
+      title: 'Slugify tiles option',
+      type: 'choice',
+      about: 'You asked: can slugify let me choose tiles?',
+      where: 'Not yet: it always writes dashes.',
+      need: 'Say yes or no.',
+      tabs: 'not-needed',
+      options: [
+        { label: 'Build it', detail: 'An option for tiles, dash stays the default. Also a flag on the command.' },
+        { label: 'No', detail: 'Leave slugify as it is.' },
+      ],
+      recommended: 'Build it',
+      why: 'Small.',
+      after: 'Build it: I add it. No: nothing changes.',
+    });
+    const made = await topics.createItem('asks', { item: wish } as never, metaOf(lead), { near: false });
+    const b = made.topic;
+    const read = await topics.readAgenda(made.id, { existing: false });
+    await topics.answerAgenda(
+      'asks',
+      made.id,
+      { etag: read?.etag, reply: { type: 'choice', choice: 'build-it' } } as never,
+      metaOf('host'),
+    );
+    // The press and his words about the work of topic B: a task on B is about it, a task on A is not.
+    const reader = new OwnerAnswers(readingView());
+    const verdicts = async () => {
+      const [press] = await reader.presses(lead, taskOn(a));
+      const [pressB] = await reader.presses(lead, taskOn(b));
+      return {
+        wordsOnA: await reader.to(lead, taskOn(a)),
+        wordsOnB: await reader.to(lead, taskOn(b)),
+        pressOnA: press === undefined ? undefined : hisPressFor(taskOn(a), [press], [taskOn(a)], lead)?.item,
+        pressOnB: pressB === undefined ? undefined : hisPressFor(taskOn(b), [pressB], [taskOn(b)], lead)?.item,
+      };
+    };
+    const before = await verdicts();
+    expect(before.wordsOnA).toEqual([]);
+    expect(before.wordsOnB).toEqual(['Build it']);
+    expect(before.pressOnA).toBeUndefined();
+    expect(before.pressOnB).toBe(made.id);
+
+    // The ferret joins B into A: the item stands on A now, and what he said about B's work is no yes to the plan of a task on A.
+    await topics.joinTopics('host', a as never, { from: [b] } as never);
+    const during = await verdicts();
+    expect(during.wordsOnA).toEqual([]);
+    expect(during.pressOnA).toBeUndefined();
+    // The item stands on the topic it joined.
+    const named = await topics.readAgenda(made.id, { existing: false });
+    expect(named?.topic).toBe(a);
+
+    await topics.unjoinTopic('host', b as never);
+    expect(await verdicts()).toEqual(before);
   });
 
   test('words beside the press, through the real Asks: one press with his words, and one word more after it is none', async () => {
