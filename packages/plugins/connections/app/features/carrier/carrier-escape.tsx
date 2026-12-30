@@ -21,12 +21,15 @@ import { Button } from '../../shell/primitives.tsx';
 
 /** What the escape reads: this device's choices, and how well each machine is being reached. */
 export interface CarrierEscapePorts {
-  readonly preferences: Pick<CarrierPreferenceStore, 'snapshot' | 'subscribe' | 'reset'>;
+  readonly preferences: Pick<CarrierPreferenceStore, 'snapshot' | 'subscribe' | 'reset' | 'set'>;
   readonly health: Pick<DaemonConnectionHealth, 'state' | 'subscribe'>;
 }
 
 /** Said when the escape is offered. */
 const CARRIER_ESCAPE_ACTION = 'Use the default';
+
+/** Said when the choice that is to blame is "Tunnel only": the one press goes to Relay, which this device can reach. */
+export const TUNNEL_ESCAPE_ACTION = 'Back to Relay';
 
 /**
  * The choice that is to blame, if any: a preference that narrows the walk (anything but Auto) for a machine that is in
@@ -55,6 +58,7 @@ function EscapeFor({ daemon, ports }: { readonly daemon: PairedDaemon; readonly 
   );
   const stuck = stuckPreference(chosen[daemon.daemon], health);
   if (stuck === undefined) return null;
+  const tunnel = stuck === 'tunnel';
   return (
     <div
       role="status"
@@ -62,16 +66,20 @@ function EscapeFor({ daemon, ports }: { readonly daemon: PairedDaemon; readonly 
       className="fy-shell-line m-0 flex min-w-0 flex-wrap items-center gap-2 border-b border-border px-3 py-1.5 text-fg"
     >
       <span className="min-w-0">
-        {`This device can’t reach ${daemon.machine} over “${CARRIER_PREFERENCE_LABEL[stuck]}”.`}
+        {tunnel
+          ? `This device can’t reach ${daemon.machine} over “${CARRIER_PREFERENCE_LABEL[stuck]}”. ${daemon.machine} may be off or asleep, or something on this device’s network blocks the tunnel.`
+          : `This device can’t reach ${daemon.machine} over “${CARRIER_PREFERENCE_LABEL[stuck]}”.`}
       </span>
       <Button
         type="button"
         variant="primary"
         className="min-h-[44px]"
         data-carrier-escape-action=""
-        onClick={() => ports.preferences.reset(daemon.daemon)}
+        onClick={() =>
+          tunnel ? ports.preferences.set(daemon.daemon, 'relay') : ports.preferences.reset(daemon.daemon)
+        }
       >
-        {CARRIER_ESCAPE_ACTION}
+        {tunnel ? TUNNEL_ESCAPE_ACTION : CARRIER_ESCAPE_ACTION}
       </Button>
     </div>
   );
