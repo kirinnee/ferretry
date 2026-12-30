@@ -15,8 +15,8 @@ import { browserListRefreshEnvironment, daemonOfClient, ListRefresh, type ListRe
 import { AskStore } from './ask-store.ts';
 import { boardOf } from './ask-answer.ts';
 import { chatLineMode, type ChatLineMode } from './chat-line-mode.ts';
+import { ferretItems, type Refusals } from './ferret-order.ts';
 import { daemonConnection } from './machine.ts';
-import { inboxRows } from './places.ts';
 import { needsYouFerrets } from './needs-you-rows.ts';
 import { readWaiting, waitingIn, walkWaiting } from './waiting-lists.ts';
 
@@ -45,6 +45,8 @@ export function createNeedsYou(
   store: AskStore = new AskStore(),
   /** Takes the names Ferrets' list drew (`named`), so the first page can name a ferret with no read of its own. */
   learn?: (titles: ReadonlyMap<string, string>) => void,
+  /** The answers this machine did not take, which stand first. */
+  refusals: () => Refusals = () => [],
 ): AgendaNeedsYou {
   const connection = daemonConnection({ daemonId: daemonOfClient(client) ?? 'this-daemon' });
   const refresh = new ListRefresh(
@@ -72,10 +74,8 @@ export function createNeedsYou(
     const known = openers.get(ferret);
     if (known !== undefined) return known;
     const made = (): FerretNeedsYouTarget | undefined => {
-      // The first in the order the next item follows by itself after an answer (`nextItem`): the Inbox's order, this ferret's items only.
-      const first = inboxRows(waitingIn(store, connection.daemonId).items, 'needs').find(
-        row => boardOf(row) === ferret,
-      );
+      // The first of the ferret's one order, so it opens at "1 of 4" (`ferret-order.ts`).
+      const first = ferretItems(waitingIn(store, connection.daemonId).items, ferret, 'needs', refusals())[0];
       return first === undefined
         ? undefined
         : { plugin: 'agenda', screen: 'agenda-ask', params: { ferret: boardOf(first), ask: first.id } };
@@ -155,10 +155,11 @@ export const needsYouOf = (
   client: Parameters<typeof createNeedsYou>[0],
   store?: AskStore,
   learn?: (titles: ReadonlyMap<string, string>) => void,
+  refusals?: () => Refusals,
 ): FerretsNeedsYou => {
   const known = SHARED.get(client);
   if (known !== undefined) return known;
-  const made = createNeedsYou(client, undefined, undefined, store, learn);
+  const made = createNeedsYou(client, undefined, undefined, store, learn, refusals);
   SHARED.set(client, made);
   return made;
 };

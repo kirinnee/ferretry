@@ -201,8 +201,20 @@ describe('the ferrets.needs-you provider', () => {
       expect(target?.screen).toBe('agenda-ask');
       const { ferret, ask } = target?.params ?? {};
       expect(ferret).toBe('f');
-      // The first in the Inbox's order (the one the next item follows from), so pressing and going on never jump; never an item of another ferret.
-      expect(ask).toBe('A1');
+      // The one that waited longest, number 1 of this ferret's row, whatever the machine lists first; never an item of another ferret.
+      expect(ask).toBe('A2');
+      release();
+    });
+
+    it('names the one the machine did not take before all others, as the item’s own count does', async () => {
+      const rows = [row(1, { from: 'f' }), row(2, { from: 'f' })];
+      const daemon = scripted(() => rows);
+      const hook = createNeedsYou(daemon.client, immediate, new ChatLineMode(), undefined, undefined, () => [
+        { itemId: 'A2' },
+      ]);
+      const release = hook.watch();
+      await settle();
+      expect(hook.needing().get('f')?.first?.()?.params.ask).toBe('A2');
       release();
     });
 

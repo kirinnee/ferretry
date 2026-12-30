@@ -7,6 +7,7 @@
 
 import { ChevronDown, X } from 'lucide-react';
 import { clockOfInstant } from '@ferretry/app';
+import { decidedLine } from './decided-line.ts';
 import { useOwnMessageFiles } from './handoff-message.tsx';
 import { peerFrom } from './peer-message.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
@@ -27,7 +28,8 @@ export interface SettledSendNoteProps {
 
 export function SettledSendNote({ record, onDismiss, onExpand }: SettledSendNoteProps) {
   const receipt = sendReceipt(record);
-  const { body } = peerFrom(record.message);
+  // What the owner decided reads as in their bubble: never the line a ferret was told, with its commands.
+  const body = decidedLine(record) ?? peerFrom(record.message).body;
   const clock = clockOfInstant(record.acceptedAt, { now: Date.now() });
   // The words without the list the machine wrote under them, and how many files the message carries: never the paths.
   const files = useOwnMessageFiles(body, record);
