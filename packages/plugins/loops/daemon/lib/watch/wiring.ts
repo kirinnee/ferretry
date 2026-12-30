@@ -31,6 +31,8 @@ import { windowBoard } from './window-board.ts';
 
 /** How often the timer looks at the active watches; a tick finer than 30 s is never due, so 15 s never misses one. */
 const WATCH_TIMER_SECONDS = 15;
+/** The deepest chain of leads a task's holder is followed up to a ferret (Ferrets' own bound is smaller; a longer one is no lineage). */
+const MAX_LINEAGE_DEPTH = 16;
 
 export interface WatchWiring {
   readonly service: WatchService;
@@ -153,7 +155,16 @@ export function buildWatches(input: {
     leadMode,
     taskIsOwnedBy: async (task, ferret) => {
       const view = await input.board()?.card(task as TaskId);
-      return view !== undefined && (view.owner === ferret || view.assignee === ferret);
+      if (view === undefined) return false;
+      // The owner or the assignee is this ferret or one it started, however far down (a chain longer than the bound is no lineage).
+      for (const holder of [view.owner, view.assignee]) {
+        let current: string | undefined = holder ?? undefined;
+        for (let depth = 0; current !== undefined && depth <= MAX_LINEAGE_DEPTH; depth += 1) {
+          if (current === ferret) return true;
+          current = (await ferrets.get(current as FerretId))?.parent;
+        }
+      }
+      return false;
     },
     clock: kernel.clock,
     github,

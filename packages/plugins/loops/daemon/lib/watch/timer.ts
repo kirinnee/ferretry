@@ -352,8 +352,7 @@ export class WatchTimer {
     const now = this.approvedNow(row);
     if (
       row.approvedBy === 'self' &&
-      ((await this.deps.leadAlive(row.lead as FerretId)) !== 'alive' ||
-        (await this.deps.leadMode(row.lead as FerretId, row.spec).catch(() => 'unknown' as const)) !== 'free')
+      ((await this.deps.leadAlive(row.lead as FerretId)) !== 'alive' || !(await this.readsAllowed(row)))
     )
       return false;
     return (
@@ -416,16 +415,27 @@ export class WatchTimer {
     }
     const folder = this.deps.folderOf(row.lead as FerretId);
     if (folder === undefined) return false;
-    const mode = await this.deps.leadMode(row.lead as FerretId, row.spec).catch(() => 'unknown' as const);
-    // Not known just now (the harness is late, the catalogue throws) is no check this time and NOTHING written: only a sure "asks" takes the yes back.
-    if (mode === 'unknown') return false;
-    if (mode === 'free' && this.approvedNow(row) !== undefined) return true;
-    this.deps.warn(
-      'a watch started alone is asked about now: its ferret no longer runs anything unasked, or its place moved',
-      { task: row.task },
-    );
-    await this.deps.store.withdraw(row.task, row.generation);
+    // A look through the person's GitHub account runs only while the person's setting allows it; every other watch has nothing to look at but its ferret and its place.
+    if (row.spec.probe.kind === 'github') {
+      const mode = await this.deps.leadMode(row.lead as FerretId, row.spec).catch(() => 'unknown' as const);
+      // Not known just now (the setting cannot be read) is no check this time and NOTHING written: only a sure "asks" stops it.
+      if (mode === 'unknown') return false;
+      if (mode !== 'free') {
+        this.deps.warn('a look at GitHub is stopped: the setting for reading GitHub no longer allows it', {
+          task: row.task,
+        });
+        return false;
+      }
+    }
+    if (this.approvedNow(row) !== undefined) return true;
+    this.deps.warn('a watch started by its ferret has moved its place: it waits', { task: row.task });
     return false;
+  }
+
+  /** Whether the person's setting still allows this watch to read (only a look at GitHub is asked; what cannot be read is no). */
+  private async readsAllowed(row: WatchRecord): Promise<boolean> {
+    if (row.spec.probe.kind !== 'github') return true;
+    return (await this.deps.leadMode(row.lead as FerretId, row.spec).catch(() => 'unknown' as const)) === 'free';
   }
 
   /** `undefined`: the check was not recorded (aborted, not approved, spent without counting, lost a race). `done`: the Board said the task is done when the wake was decided. */

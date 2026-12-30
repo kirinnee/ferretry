@@ -19,7 +19,7 @@ import {
 } from '../../../contract/index.ts';
 import { LoopsStoreError } from '../store.ts';
 import { DAY_MS, FOLDED, heardReason, HELD, TOLD, TOLD_HEARD } from './step.ts';
-import { BARRED, SELF_START_LIMIT } from '../../../contract/watch-wire.ts';
+import { BARRED } from '../../../contract/watch-wire.ts';
 import { type EndWrite, insertEnd } from './window-end-store.ts';
 
 export interface WatchRecord {
@@ -110,12 +110,6 @@ export interface CheckWrite {
 
 /** The wakes one watch may hold unsent: the newest are kept. */
 const MAX_UNSENT_WAKES = 20;
-/** How many watches a lead holds that it started for itself and that stand approved: read in the write that gives one more. */
-const SELF_HELD_BY_NEW =
-  "SELECT count(*) FROM watches w WHERE w.state = 'active' AND w.approved_by = 'self' AND w.lead = ?";
-const SELF_HELD_BY_EXCLUDED =
-  "SELECT count(*) FROM watches w WHERE w.state = 'active' AND w.approved_by = 'self' AND w.lead = excluded.lead";
-
 /** A Log line that was a message to the lead ({@link TOLD}). */
 const WAS_TOLD = `(reason LIKE '%${TOLD}' OR reason LIKE '%${TOLD_HEARD}')`;
 
@@ -245,21 +239,16 @@ export class WatchStore {
           params: [watch.task, watch.task],
         },
         {
-          // The yes a watch gives ITSELF is decided in this very write, not only before it: a lead that already holds the limit (two starts in one second),
-          // or a task whose start is barred (a person stopped it, or a taken-back yes), gets a watch that WAITS. The bar stays through a start that waits and
-          // only a person's yes lifts it.
+          // A start the person barred (a person stopped it) stays barred for a ferret: a watch a ferret starts on such a task is stored with no approval
+          // and never runs; the service refuses it before this write, so this is only the race of two starts in one second.
           sql: `INSERT INTO watches (task, state, spec_json, stats_json, broken_reported, lead, creator, approved_digest, approved_by, started_at, generation)
-                VALUES (?, 'active', ?, ?, 0, ?, ?,
-                  CASE WHEN ? = 'self' AND (${SELF_HELD_BY_NEW}) >= ${String(SELF_START_LIMIT)} THEN NULL ELSE ? END,
-                  CASE WHEN ? = 'self' AND (${SELF_HELD_BY_NEW}) >= ${String(SELF_START_LIMIT)} THEN NULL ELSE ? END, ?, 1)
+                VALUES (?, 'active', ?, ?, 0, ?, ?, ?, ?, ?, 1)
                 ON CONFLICT (task) DO UPDATE SET state = 'active', spec_json = excluded.spec_json, stats_json = excluded.stats_json,
                   broken_reported = 0, lead = excluded.lead, creator = excluded.creator,
-                  approved_digest = CASE WHEN excluded.approved_by = 'self'
-                      AND (watches.approved_by = '${BARRED}' OR (${SELF_HELD_BY_EXCLUDED}) >= ${String(SELF_START_LIMIT)}) THEN NULL ELSE excluded.approved_digest END,
+                  approved_digest = CASE WHEN excluded.approved_by = 'self' AND watches.approved_by = '${BARRED}' THEN NULL ELSE excluded.approved_digest END,
                   approved_by = CASE
                       WHEN excluded.approved_by IS NULL AND watches.approved_by = '${BARRED}' THEN '${BARRED}'
                       WHEN excluded.approved_by = 'self' AND watches.approved_by = '${BARRED}' THEN '${BARRED}'
-                      WHEN excluded.approved_by = 'self' AND (${SELF_HELD_BY_EXCLUDED}) >= ${String(SELF_START_LIMIT)} THEN NULL
                       ELSE excluded.approved_by END,
                   started_at = excluded.started_at,
                   generation = watches.generation + 1
@@ -270,11 +259,7 @@ export class WatchStore {
             JSON.stringify(watch.stats),
             watch.lead,
             watch.creator,
-            watch.approvedBy,
-            watch.lead,
             watch.approvedDigest,
-            watch.approvedBy,
-            watch.lead,
             watch.approvedBy,
             watch.startedAt,
           ],
