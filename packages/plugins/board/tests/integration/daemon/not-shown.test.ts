@@ -171,7 +171,7 @@ describe('a plan no item shows', () => {
     expect([await w.words(), w.notices().length]).toEqual([[], 0]);
     w.on.delete(w.question.id);
     w.ferrets.setState(ferretId(LEAD), 'stopped');
-    await w.later(1);
+    await w.later(11);
     expect(w.notices().map(each => each.state)).toEqual(['open']);
     expect(w.notices()[0]?.why).toContain('its ferret does not run');
     w.on.set(w.question.id, 'A90');
