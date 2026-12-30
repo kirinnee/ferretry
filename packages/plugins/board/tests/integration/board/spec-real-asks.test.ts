@@ -372,18 +372,18 @@ describe('the topic’s word, through real Asks', () => {
 
   test('a join ends the question about the joined topic’s word, the owner is asked about the topic it stands on, and after the Undo the joined topic is asked again', async () => {
     const { made, world, wiring } = await rigged([
-      { id: id(7), askedBy: 'agent' },
-      { id: id(71), askedBy: 'agent' },
+      { id: id(97), askedBy: 'agent' },
+      { id: id(971), askedBy: 'agent' },
     ]);
     const asked = async (topic: string) =>
       await rig.store().rows<{ id: number }>({
         sql: 'SELECT id FROM asks WHERE raise_key = ? LIMIT 5',
         params: [`board.autonomy:${topic}`],
       });
-    await wiring.service.write(id(7), { markdown: spec() }, OWNER);
-    await wiring.service.write(id(71), { markdown: spec() }, OWNER);
-    await wiring.service.approve(id(7), { version: 1 }, OWNER);
-    await wiring.service.approve(id(71), { version: 1 }, OWNER);
+    await wiring.service.write(id(97), { markdown: spec() }, OWNER);
+    await wiring.service.write(id(971), { markdown: spec() }, OWNER);
+    await wiring.service.approve(id(97), { version: 1 }, OWNER);
+    await wiring.service.approve(id(971), { version: 1 }, OWNER);
     const first = await asked(made.id);
     expect(first).toHaveLength(1);
 
@@ -400,17 +400,21 @@ describe('the topic’s word, through real Asks', () => {
 
     await topics.unjoinTopic('host', made.id);
     world.store.cards.set(
-      id(72),
+      id(972),
       boardTask({
-        id: id(72),
+        id: id(972),
         askedBy: 'agent',
         work: { kind: 'make', stage: 'spec', triage: triage(), topic: { ferret: 'lead', id: made.id } },
       }),
     );
-    await wiring.service.write(id(72), { markdown: spec() }, OWNER);
-    await wiring.service.approve(id(72), { version: 1 }, OWNER);
-    // An ended question is no asking: the topic is asked again.
-    expect(await asked(made.id)).toHaveLength(2);
+    await wiring.service.write(id(972), { markdown: spec() }, OWNER);
+    await wiring.service.approve(id(972), { version: 1 }, OWNER);
+    // An ended question is no asking: the topic is asked again, and the question stands open.
+    const open = await rig.store().rows<{ id: number }>({
+      sql: "SELECT id FROM asks WHERE raise_key = ? AND state = 'open' LIMIT 5",
+      params: [`board.autonomy:${made.id}`],
+    });
+    expect(open).toHaveLength(1);
   });
 
   test('the answer is recorded even though the board writes the word only afterwards: the probe that was refused', async () => {

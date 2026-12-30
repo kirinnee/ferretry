@@ -1202,7 +1202,7 @@ describe('an older join, and an older line with Undo, never come back', () => {
 describe('what a join does when something around it fails or is not there', () => {
   const failing = (over: Partial<ReturnType<typeof deps>>) => new TopicsService({ ...deps(), ...over });
   /** A service whose first commit is preceded by another writer moving one topic's version. */
-  const racing = (id: AskId) => {
+  const racing = (id: AskId, commit: 'join-topic:' | 'unjoin-topic:') => {
     const inner = rig.store();
     let armed = true;
     return failing({
@@ -1210,7 +1210,7 @@ describe('what a join does when something around it fails or is not there', () =
         get: (target, key) =>
           key === 'commit'
             ? async (mutation: Parameters<typeof inner.commit>[0]) => {
-                if (armed) {
+                if (armed && mutation.request.requestId.startsWith(commit)) {
                   armed = false;
                   await target.commit({
                     request: { caller: 'test', requestId: crypto.randomUUID(), digest: 'd', result: '{}' },
@@ -1285,14 +1285,16 @@ describe('what a join does when something around it fails or is not there', () =
     const into = await made();
     const from = await made();
     tick += 1;
-    expect(await refusal(racing(into).joinTopics('host', into, { from: [from] }))).toContain(
+    expect(await refusal(racing(into, 'join-topic:').joinTopics('host', into, { from: [from] }))).toContain(
       'changed while they were joined',
     );
     expect(await topics.topicEnd(number(from))).toBe(number(from));
     tick += 1;
     await topics.joinTopics('host', into, { from: [from] });
     tick += 1;
-    expect(await refusal(racing(from).unjoinTopic('host', from))).toContain('changed while the join was taken back');
+    expect(await refusal(racing(from, 'unjoin-topic:').unjoinTopic('host', from))).toContain(
+      'changed while the join was taken back',
+    );
     tick += 1;
     await topics.unjoinTopic('host', from);
   });
