@@ -9,7 +9,7 @@
  * Set `FY_LONG_REPLY_SHOTS_DIR` to keep the pictures. Every word is made up.
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from 'playwright-core';
 import { deliveryText, type ReplyItem } from '@ferretry/core-asks/contract/v2';
@@ -65,15 +65,7 @@ const REPLY = deliveryText(
   item,
 );
 
-/** The two pointer lines the daemon types (core/mailbox/contract/turn-handoff.ts owns them; the chat reads them whole): said here again as text. */
-const turnFileInstruction = (file: string): string =>
-  `Read the file ${file} now, then carefully follow every instruction inside it. This is your complete task for this turn.`;
-const queuedMessageInstruction = (file: string): string =>
-  `Read the queued message file at ${file} completely now, then follow every instruction inside it.`;
-
 const sessionDir = (): string => join(world.daemon.home, 'state', 'sessions', TALK_FERRET);
-let freeFile = '';
-let queuedFile = '';
 
 beforeAll(async () => {
   if (shots !== '') await mkdir(shots, { recursive: true });
@@ -95,44 +87,54 @@ beforeAll(async () => {
     polling: 500,
   });
   console.log(`LONG reply is ${REPLY.length} letters, ${REPLY.split('\n').length} lines`);
-  // The REAL send: the daemon writes the turn document for a free pane. It must hold the whole text.
-  const before = new Set(await readdir(join(sessionDir(), 'turns')).catch(() => [] as string[]));
+  // Two REAL sends through the daemon's own route. The first meets a free ferret; then a message of the person's puts the ferret at work (a user
+  // record starts a turn), and the second meets a ferret at work. What the daemon wrote for each is listed and read back: it must be the WHOLE text.
   const token = await world.daemon.adminToken();
-  const sendId = crypto.randomUUID();
-  const sent = await fetch(`${world.daemon.url}/v1/ferrets/${TALK_FERRET}/send`, {
-    method: 'POST',
-    headers: {
-      authorization: `Bearer ${token}`,
-      'content-type': 'application/json',
-      'x-ferretry-client': 'cli',
-      'x-fy-request-id': sendId,
-    },
-    body: JSON.stringify({ message: REPLY, sendId }),
-  });
-  console.log(`SEND answered ${sent.status}: ${(await sent.text()).slice(0, 300)}`);
-  const after = await readdir(join(sessionDir(), 'turns')).catch(() => [] as string[]);
-  const fresh = after.filter(name => !before.has(name));
-  console.log(`TURN files written by the send: ${JSON.stringify(fresh)}`);
-  const written = fresh.find(name => /^turn-\d+\.md$/u.test(name));
-  if (written !== undefined) {
-    const document = await readFile(join(sessionDir(), 'turns', written), 'utf8');
-    console.log(
-      `DOCUMENT holds the whole reply: ${document === `${REPLY}\n`} (${document.length} of ${REPLY.length + 1} letters)`,
-    );
-    expect(document, 'the ferret reads the whole reply').toBe(`${REPLY}\n`);
-    freeFile = join(sessionDir(), 'turns', written);
-  } else {
-    // Said, not hidden: no document came from the send, so the free case is made by the test.
-    await mkdir(join(sessionDir(), 'turns'), { recursive: true });
-    freeFile = join(sessionDir(), 'turns', 'turn-021.md');
-    await writeFile(freeFile, `${REPLY}\n`);
-    console.log('NO turn document from the real send: the free file was written by the test');
-  }
-  // At work the daemon queues behind the turn and writes channel/queued-<send id>.md: written here by the test.
-  await mkdir(join(sessionDir(), 'channel'), { recursive: true });
-  queuedFile = join(sessionDir(), 'channel', 'queued-longreply1.md');
-  await writeFile(queuedFile, `${REPLY}\n`);
-  world.talk?.transcript.appendOwner([turnFileInstruction(freeFile), queuedMessageInstruction(queuedFile)]);
+  const listing = async (): Promise<string[]> => {
+    const found: string[] = [];
+    const walk = async (dir: string): Promise<void> => {
+      for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) await walk(path);
+        else found.push(path);
+      }
+    };
+    await walk(sessionDir());
+    return found;
+  };
+  const send = async (label: string): Promise<void> => {
+    const before = new Set(await listing());
+    const sendId = crypto.randomUUID();
+    const sent = await fetch(`${world.daemon.url}/v1/ferrets/${TALK_FERRET}/send`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'x-ferretry-client': 'cli',
+        'x-fy-request-id': sendId,
+      },
+      body: JSON.stringify({ message: REPLY, sendId }),
+    });
+    console.log(`SEND ${label} answered ${sent.status}: ${(await sent.text()).slice(0, 200)}`);
+    await new Promise(done => setTimeout(done, 1_500));
+    const fresh = (await listing()).filter(path => !before.has(path));
+    console.log(`FILES ${label}: ${JSON.stringify(fresh.map(path => path.slice(sessionDir().length)))}`);
+    for (const path of fresh.filter(each => /\.md$/u.test(each))) {
+      const document = await readFile(path, 'utf8');
+      console.log(
+        `DOCUMENT ${label} ${path.slice(sessionDir().length)} holds the whole reply: ${document.trim() === REPLY} (${document.length} letters)`,
+      );
+      expect(document.trim(), `${label}: the ferret reads the whole reply`).toBe(REPLY);
+    }
+    const state = await fetch(`${world.daemon.url}/v1/ferrets/${TALK_FERRET}`, {
+      headers: { authorization: `Bearer ${token}`, 'x-ferretry-client': 'cli' },
+    });
+    console.log(`FERRET after ${label}: ${(await state.text()).slice(0, 160)}`);
+  };
+  await send('free');
+  world.talk?.transcript.appendOwner(['Go on with the garden.']);
+  await new Promise(done => setTimeout(done, 2_500));
+  await send('atwork');
 });
 
 afterAll(async () => {
@@ -169,11 +171,13 @@ describe('a long reply drawn from its file', () => {
         questions: document.querySelectorAll('.fy-agenda-msg-question').length,
       }));
       console.log(`SEEN ${mode} ${JSON.stringify(seen)}`);
-      expect(seen.bubbles.length).toBeGreaterThanOrEqual(2);
-      for (const bubble of seen.bubbles.slice(-2)) {
+      expect(seen.bubbles.length).toBeGreaterThanOrEqual(3);
+      for (const bubble of seen.bubbles)
         expect(bubble.pointer, `the pointer line is not what the owner sees: ${bubble.head}`).toBe(false);
-        expect(bubble.card, `the card draws from the document: ${bubble.head}`).toBe(true);
-      }
+      expect(
+        seen.bubbles.filter(bubble => bubble.card).length,
+        'the free send and the one at work both draw as the card',
+      ).toBe(2);
       expect(seen.questions, 'three questions on each of the two cards').toBeGreaterThanOrEqual(6);
       if (shots !== '') {
         const bubbles = page.locator('.fy-message-user:has(.fy-agenda-msg)');
