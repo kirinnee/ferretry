@@ -1,4 +1,5 @@
-import type { StreamStart, TurnOutcome } from '../../../contract/index.ts';
+import type { StreamStart, TurnOutcome, VoiceSpan } from '../../../contract/index.ts';
+import { LEAD_IN, SECOND } from './samples.ts';
 import type { PendingWords } from './units.ts';
 
 /**
@@ -6,6 +7,7 @@ import type { PendingWords } from './units.ts';
  * gets the words back. It is the `test` stream (live words, nothing sent to a ferret) with three differences, all decided here:
  *
  *   - ONE TAKE, not turns: a pause is part of the take. It ends when the device MUTES (Stop) or at the turn cap, never on silence.
+ *     A LONG pause is not handed to the engine, which loses words around it or makes some up: {@link longQuiets}.
  *   - THE FINAL TEXT ONCE: when the take is decoded its words are the `final` revision, and they are sent whole, fragment by fragment.
  *   - THE STREAM ENDS ITSELF once that text (or the reason there is none) has gone down: the device never has to guess when to leave.
  *
@@ -27,4 +29,25 @@ export function dictationDone(
   if (!isDictation(start) || last === undefined) return false;
   if (last.outcome !== 'heard') return true;
   return words === undefined || words.offset >= words.text.length;
+}
+
+/** A quiet longer than this is left out of what the engine hears, and ends the part it hears (`parted-turn.ts`). */
+export const LONG_QUIET = SECOND;
+
+/**
+ * The long quiets in what was looked at, each from where the voice before it ends to where the next begins (both with the margin a
+ * voice always gets): what the engine is not given. `heardTo`: how far it has been given the sound, always up to the end of a voice.
+ */
+export function longQuiets(
+  voice: readonly VoiceSpan[],
+  heardTo: number,
+): readonly { readonly from: number; readonly to: number }[] {
+  const left: { from: number; to: number }[] = [];
+  let before = heardTo;
+  for (const span of voice) {
+    if (span.end <= heardTo) continue;
+    if (span.start - (before - LEAD_IN) > LONG_QUIET) left.push({ from: before, to: span.start - LEAD_IN });
+    before = span.end + LEAD_IN;
+  }
+  return left;
 }
