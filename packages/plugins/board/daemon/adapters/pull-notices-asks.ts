@@ -59,8 +59,7 @@ export class PullNoticesAsks {
       context: [...lines.slice(0, LISTED), ...(hidden > 0 ? [`…and ${String(hidden)} more.`] : [])].join('\n'),
       raisedBy: 'daemon' as const,
       urgency: URGENCY,
-      about:
-        item.lead === undefined ? { kind: 'machine' as const } : { kind: 'ferret' as const, ref: item.lead },
+      about: item.lead === undefined ? { kind: 'machine' as const } : { kind: 'ferret' as const, ref: item.lead },
     };
     const mark = createHash('sha256')
       .update(JSON.stringify([key, latest?.id, latest?.state, latest?.version, input]))

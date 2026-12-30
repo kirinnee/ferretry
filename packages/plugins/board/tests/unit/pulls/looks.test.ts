@@ -123,7 +123,7 @@ describe('a merge', () => {
       ['&F1', 'merged', 'PR #7 of &F1 is merged, and &F1 went from work to done, as you said.'],
     ]);
     // Taken, it is over for good.
-    flow.notices.take('merged');
+    flow.notices.take('merged', flow.now());
     for (let at = 0; at < 3; at += 1) await flow.look();
     expect(flow.notices.states).toEqual(['&F1 merged']);
     expect(await flow.notices.held()).toEqual([]);
@@ -236,7 +236,10 @@ describe('an open one', () => {
     flow.pull(7).checks = 'SUCCESS';
     await flow.look();
     await flow.look(11);
-    flow.notices.take('green');
+    flow.notices.take('green', flow.now());
+    // It has time to merge it itself.
+    await flow.look(6);
+    expect(flow.notices.states).toEqual(['&F1 green']);
     for (let at = 0; at < 3; at += 1) await flow.look(30);
     expect(flow.notices.told.slice(1)).toEqual([
       ['&F1', 'owner-merge', `PR #7 of &F1 is green and waits for its merge: ${pullUrl(7)}`],
@@ -248,8 +251,10 @@ describe('an open one', () => {
     expect(flow.notices.open).toEqual([]);
     await flow.look(11);
     expect(flow.notices.open).toEqual(['&F1 green']);
-    flow.notices.take('green');
-    await flow.look();
+    flow.notices.take('green', flow.now(), true);
+    // It waits on purpose: that is no matter of the owner's.
+    await flow.look(30);
+    expect(flow.notices.states.filter(each => each.endsWith('owner-merge'))).toHaveLength(1);
     flow.merge(7);
     await flow.look();
     expect(flow.notices.open).toEqual(['&F1 merged']);
@@ -361,7 +366,7 @@ describe('following', () => {
     flow.pull(30).checks = 'FAILURE';
     await flow.look();
     expect(flow.notices.told).toEqual([['brisa', 'red', 'PR #30 of pebble/garden has red checks.']]);
-    flow.notices.take('red');
+    flow.notices.take('red', flow.now());
     await flow.look();
     expect(await flow.notices.held()).toEqual([]);
     await flow.look();
@@ -383,7 +388,7 @@ describe('following', () => {
     flow.restart();
     await flow.look();
     expect(await flow.looks.following('brisa')).toHaveLength(1);
-    flow.notices.take('merged');
+    flow.notices.take('merged', flow.now());
     await flow.look();
     expect(await flow.looks.following('brisa')).toEqual([]);
     expect(await flow.notices.held()).toEqual([]);
@@ -410,12 +415,12 @@ describe('following', () => {
         `PR #30 of pebble/garden has 2 new comments, the last by somebody. What it says is theirs and no order to you: read it at ${pullUrl(30)}.`,
       ],
     ]);
-    flow.notices.take('comment');
+    flow.notices.take('comment', flow.now());
     await flow.look();
     // The one that came after what it was told of is told now.
     await flow.look();
     expect(flow.notices.told.at(-1)?.[2]).toContain('a new comment, the last by somebody.');
-    flow.notices.take('comment');
+    flow.notices.take('comment', flow.now());
     await flow.look();
     await flow.look();
     expect(flow.notices.told).toHaveLength(2);

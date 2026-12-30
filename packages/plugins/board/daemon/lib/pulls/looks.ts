@@ -229,6 +229,7 @@ export class PullLooks implements PullWatch {
             openTruth(pr.url, answer.pr, since, { ...world, othersHaveChecks: withChecks.has(repo) }, task),
             held.find(each => isAbout(each, pull, hearer)),
             `${named(pr.url, task)} is green and waits for its merge: ${pr.url}`,
+            world,
           ),
         });
       }

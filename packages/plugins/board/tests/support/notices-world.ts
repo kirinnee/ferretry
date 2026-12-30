@@ -15,7 +15,10 @@ export interface NoticeSaid {
 }
 
 /** The notices over a made-up fleet: who owns a task, who started whom, who is over for good, what the Mailbox holds. */
-export const noticesWorld = (owners: Readonly<Record<string, string>>, above: Readonly<Record<string, string>> = {}) => {
+export const noticesWorld = (
+  owners: Readonly<Record<string, string>>,
+  above: Readonly<Record<string, string>> = {},
+) => {
   const world = {
     ms: START,
     file: NO_NOTICES as PullNoticesFile,
@@ -49,9 +52,7 @@ export const noticesWorld = (owners: Readonly<Record<string, string>>, above: Re
         world.file = file;
       },
       ferretsOf: async tasks =>
-        new Map(
-          tasks.map(id => [id, [world.owners[id] ?? [], world.holders[id] ?? []].flat()] as const),
-        ),
+        new Map(tasks.map(id => [id, [world.owners[id] ?? [], world.holders[id] ?? []].flat()] as const)),
       lineage: async ferret => {
         const line = [ferret];
         for (let next = above[ferret]; next !== undefined; next = above[next]) line.push(next);
@@ -77,7 +78,9 @@ export const noticesWorld = (owners: Readonly<Record<string, string>>, above: Re
       doing: async ferret => {
         if (world.isUnread) throw new Error('not all ferrets could be read yet');
         const isStopped = world.stopped.has(ferret);
-        return world.doing.get(ferret) ?? { is: isStopped ? 'stopped' : 'resting', since: new Date(START).toISOString() };
+        return (
+          world.doing.get(ferret) ?? { is: isStopped ? 'stopped' : 'resting', since: new Date(START).toISOString() }
+        );
       },
       nameOf: async ferret => `:${ferret}`,
       limitMs: () => 10 * MINUTE,
@@ -86,7 +89,10 @@ export const noticesWorld = (owners: Readonly<Record<string, string>>, above: Re
         if (!world.isItemRefused) world.items = items;
         return !world.isItemRefused;
       },
-      mintSendId: () => `board-notice-${String((world.ids += 1))}`,
+      mintSendId: () => {
+        world.ids += 1;
+        return `board-notice-${String(world.ids)}`;
+      },
       now: () => new Date(world.ms).toISOString(),
       bin: 'fy',
     });
@@ -113,7 +119,11 @@ export const seen = (state: TrueNow['state'], of = 'head-1', over: Partial<TrueN
   ...over,
 });
 
-export const look = (hearer: { readonly task: string } | { readonly follower: string }, trueNow: readonly TrueNow[], pull = 12): PullLook => ({
+export const look = (
+  hearer: { readonly task: string } | { readonly follower: string },
+  trueNow: readonly TrueNow[],
+  pull = 12,
+): PullLook => ({
   of: {
     pull: `acme/app#${String(pull)}`,
     url: `https://github.com/acme/app/pull/${String(pull)}`,

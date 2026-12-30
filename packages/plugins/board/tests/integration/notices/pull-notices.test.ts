@@ -50,7 +50,12 @@ const world = (folder = new MemoryStateFolder()) => {
     kernel: {
       state: folder.port([FILE as never]),
       clock: { now: () => new Date(time.ms).toISOString(), nowMs: () => time.ms },
-      ids: { mint: (prefix: string) => `${prefix}-${String((minted += 1))}` },
+      ids: {
+        mint: (prefix: string) => {
+          minted += 1;
+          return `${prefix}-${String(minted)}`;
+        },
+      },
     } as never,
     file: FILE,
     ferrets,
@@ -123,7 +128,11 @@ describe('a pull request nobody takes, with no Warden there', () => {
     refuses.asks = false;
     await pass(1);
     expect(items().map(each => each.title)).toEqual(['A pull request waits and no ferret took it']);
-    await notices.reconcile([look({ task: 'F1' }, [seen('red', 'head-1', { line: 'three checks fail: https://github.com/acme/app/pull/12.' })])]);
+    await notices.reconcile([
+      look({ task: 'F1' }, [
+        seen('red', 'head-1', { line: 'three checks fail: https://github.com/acme/app/pull/12.' }),
+      ]),
+    ]);
     await pass(1);
     expect(items().map(each => each.context)).toEqual(['- three checks fail: https://github.com/acme/app/pull/12.']);
     await notices.reconcile([look({ task: 'F1' }, [])]);
@@ -208,8 +217,14 @@ describe('the file of the notices', () => {
 
 describe('what became of a message', () => {
   it.each([
-    [{ fate: 'delivered', acceptedAt: 'a', fateAt: 'b' }, { kind: 'in', at: 'b' }],
-    [{ fate: 'delivered', acceptedAt: 'a' }, { kind: 'in', at: 'a' }],
+    [
+      { fate: 'delivered', acceptedAt: 'a', fateAt: 'b' },
+      { kind: 'in', at: 'b' },
+    ],
+    [
+      { fate: 'delivered', acceptedAt: 'a' },
+      { kind: 'in', at: 'a' },
+    ],
     [{ fate: 'accepted' }, { kind: 'waiting' }],
     [{ fate: 'queued' }, { kind: 'waiting' }],
     [{ fate: 'queued', withdrawn: true }, { kind: 'lost' }],

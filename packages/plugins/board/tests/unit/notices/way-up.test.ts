@@ -6,7 +6,13 @@ import { look, MINUTE, noticesWorld, seen, START } from '../../support/notices-w
 
 const at = (minutes: number): string => new Date(START + minutes * MINUTE).toISOString();
 const ferret = (id: string) => ({ kind: 'ferret', ferret: id }) as const;
-const told = (over: Partial<NoticeTold> = {}): NoticeTold => ({ step: 'first', to: 'lead', at: at(0), sendId: 's', ...over });
+const told = (over: Partial<NoticeTold> = {}): NoticeTold => ({
+  step: 'first',
+  to: 'lead',
+  at: at(0),
+  sendId: 's',
+  ...over,
+});
 const telling = (nowMinute: number, over: Partial<TellingNow> = {}): TellingNow => ({
   told: told(),
   fate: { kind: 'in', at: at(0) },
@@ -70,7 +76,9 @@ describe('a notice nobody takes, with no Warden there', () => {
     expect(world.said[2]?.text).toContain('your ferret :lead was told and did not take it');
     expect(world.items).toEqual([]);
     await pass(11);
-    expect(world.items).toMatchObject([{ about: 'nobody', lines: [{ n: 1, line: 'it is red. https://github.com/acme/app/pull/12' }] }]);
+    expect(world.items).toMatchObject([
+      { about: 'nobody', lines: [{ n: 1, line: 'it is red. https://github.com/acme/app/pull/12' }] },
+    ]);
     const writes = world.itemWrites;
     await pass(300);
     expect(world.said).toHaveLength(3);
@@ -227,7 +235,10 @@ describe('with a Warden there', () => {
     await pass(2);
     world.ms += 11 * MINUTE;
     await notices.way.due();
-    await notices.way.go([{ n: 1, next: 'lead' }, { n: 9, next: 'lead' }]);
+    await notices.way.go([
+      { n: 1, next: 'lead' },
+      { n: 9, next: 'lead' },
+    ]);
     expect(await notices.way.left()).toHaveLength(1);
   });
 });

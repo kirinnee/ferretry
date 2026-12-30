@@ -4,7 +4,12 @@ import type { PullNoticeDue, PullNoticesWay } from '@ferretry/plugin-board/contr
 import { lookAtPullNotices, pullNoticeRows, pullNoticeStep } from '../../daemon/lib/pull-notices.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 
-const due = (over: Partial<PullNoticeDue> = {}): PullNoticeDue => ({ n: 4, ferret: 'f1' as never, next: 'again', ...over });
+const due = (over: Partial<PullNoticeDue> = {}): PullNoticeDue => ({
+  n: 4,
+  ferret: 'f1' as never,
+  next: 'again',
+  ...over,
+});
 const view = (status: string, turnState?: string): WardenSessionView =>
   ({ config: { id: 'f1' }, state: { status, turnState }, hasLiveMonitor: true }) as never;
 
@@ -50,7 +55,11 @@ describe('one look', () => {
   it('should ask, say the step and write it down', async () => {
     const { did, look } = rig();
     await look();
-    expect(did).toEqual(['asked', [{ n: 4, next: 'lead' }], ['warden.pull_notices_step', { next: 'lead', notices: 1 }]]);
+    expect(did).toEqual([
+      'asked',
+      [{ n: 4, next: 'lead' }],
+      ['warden.pull_notices_step', { next: 'lead', notices: 1 }],
+    ]);
   });
 
   it('should not ask while the Warden is off, or the Board has no such list', async () => {

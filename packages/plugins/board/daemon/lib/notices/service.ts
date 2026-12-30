@@ -179,7 +179,14 @@ export class Notices implements PullNotices {
   async take(request: NoticeTakeRequest, caller: BoardCaller): Promise<NoticeTakeResponse> {
     const { open } = await this.ports.read();
     const asked = new Set(request.notices);
-    const mine = new Set((await this.mine(open.filter(each => asked.has(each.n)), caller)).map(each => each.n));
+    const mine = new Set(
+      (
+        await this.mine(
+          open.filter(each => asked.has(each.n)),
+          caller,
+        )
+      ).map(each => each.n),
+    );
     const at = this.ports.now();
     const lasts = request.waitMinutes === undefined ? NOTICE_TAKE_MS : request.waitMinutes * 60_000;
     const file = await this.change(current =>
@@ -250,7 +257,8 @@ export class Notices implements PullNotices {
     const fresh = new Map<string, PullNotice[]>();
     for (const notice of waiting) {
       const to = hearers.get(notice.n);
-      if (to !== undefined && !notice.told.some(each => each.to === to)) fresh.set(to, [...(fresh.get(to) ?? []), notice]);
+      if (to !== undefined && !notice.told.some(each => each.to === to))
+        fresh.set(to, [...(fresh.get(to) ?? []), notice]);
     }
     return fresh;
   }
@@ -362,7 +370,11 @@ export class Notices implements PullNotices {
       byLead.set(lead, [...(byLead.get(lead) ?? []), leftOf(notice)]);
     }
     const items: readonly OwnerItem[] = [
-      ...[...byLead].map(([lead, lines]) => ({ about: 'merge' as const, ...(lead === undefined ? {} : { lead }), lines })),
+      ...[...byLead].map(([lead, lines]) => ({
+        about: 'merge' as const,
+        ...(lead === undefined ? {} : { lead }),
+        lines,
+      })),
       ...(left.length === 0 ? [] : [{ about: 'nobody' as const, lines: left }]),
     ];
     const say = JSON.stringify(items);
@@ -382,7 +394,8 @@ export class Notices implements PullNotices {
     const open = new Map(
       file.open.filter(isWaiting).flatMap(each => {
         const last = lastOf(each);
-        const isOpen = last !== undefined && last.step !== 'owner' && last.heardAt === undefined && last.unheard !== true;
+        const isOpen =
+          last !== undefined && last.step !== 'owner' && last.heardAt === undefined && last.unheard !== true;
         return isOpen ? [[last.sendId, last] as const] : [];
       }),
     );
@@ -415,8 +428,7 @@ export class Notices implements PullNotices {
       recent.set(last.sendId, { to: last.to, sendId: last.sendId, lines: [...others, { notice, step: last.step }] });
     }
     const lost: Telling[] = [];
-    for (const telling of recent.values())
-      if ((await this.fateOf(telling)).kind === 'absent') lost.push(telling);
+    for (const telling of recent.values()) if ((await this.fateOf(telling)).kind === 'absent') lost.push(telling);
     return lost;
   }
 

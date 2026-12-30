@@ -48,8 +48,7 @@ export const outOfTime = (now: TellingNow): { readonly canWake: boolean } | unde
   if (told.unheard === true || fate.kind === 'lost') return { canWake: false };
   if (fate.kind === 'absent') return nowMs - toldMs > RESEND_MS ? { canWake: false } : undefined;
   // It is started again for the message, unless somebody stopped it: then the message comes back unheard.
-  if (ferret.is === 'stopped')
-    return nowMs - Math.max(toldMs, sinceMs) >= STOPPED_MS ? { canWake: true } : undefined;
+  if (ferret.is === 'stopped') return nowMs - Math.max(toldMs, sinceMs) >= STOPPED_MS ? { canWake: true } : undefined;
   if (nowMs - toldMs >= LONGEST_MS) return { canWake: false };
   if (ferret.is === 'working') return undefined;
   const from = Math.max(fate.kind === 'in' ? Date.parse(fate.at) : toldMs, sinceMs, now.startedMs);
@@ -64,5 +63,7 @@ export const stepAfter = (step: NoticeStep, canWake: boolean, hasLead: boolean):
 };
 
 /** The tellings of the last hour. */
-export const wakesNow = <Wake extends { readonly at: string }>(wakes: readonly Wake[], nowMs: number): readonly Wake[] =>
-  wakes.filter(each => Math.abs(nowMs - Date.parse(each.at)) < HOUR_MS);
+export const wakesNow = <Wake extends { readonly at: string }>(
+  wakes: readonly Wake[],
+  nowMs: number,
+): readonly Wake[] => wakes.filter(each => Math.abs(nowMs - Date.parse(each.at)) < HOUR_MS);

@@ -8,6 +8,8 @@ export interface Notice {
   readonly of: PullOf;
   now: TrueNow;
   taken: boolean;
+  takenAt?: string;
+  onPurpose?: true;
   over: boolean;
 }
 
@@ -22,11 +24,18 @@ export class MemoryNotices implements PullNotices {
 
   async held(): Promise<readonly HeldPull[]> {
     const by = new Map<string, { of: PullOf; states: HeldPull['states'][number][] }>();
-    for (const { of, now, taken, over } of this.rows) {
+    for (const { of, now, taken, takenAt, onPurpose, over } of this.rows) {
       if (over) continue;
       const key = `${of.pull} ${hears(of)}`;
       const group = by.get(key) ?? { of, states: [] };
-      group.states.push({ state: now.state, of: now.of, taken, ...(now.once === true ? { once: true } : {}) });
+      group.states.push({
+        state: now.state,
+        of: now.of,
+        taken,
+        ...(now.once === true ? { once: true } : {}),
+        ...(takenAt === undefined ? {} : { takenAt }),
+        ...(onPurpose === undefined ? {} : { onPurpose }),
+      });
       by.set(key, group);
     }
     return [...by.values()];
@@ -63,8 +72,10 @@ export class MemoryNotices implements PullNotices {
       .filter(row => !row.over && !row.taken && row.now.quiet !== true)
       .map(({ of, now }) => `${hears(of)} ${now.state}`);
   }
-  take(state: string): void {
-    for (const row of this.rows) if (!row.over && row.now.state === state) row.taken = true;
+  take(state: string, at: string, onPurpose?: true): void {
+    for (const row of this.rows)
+      if (!row.over && row.now.state === state)
+        Object.assign(row, { taken: true, takenAt: at, ...(onPurpose === undefined ? {} : { onPurpose }) });
   }
 }
 

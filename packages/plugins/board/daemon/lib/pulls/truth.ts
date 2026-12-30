@@ -144,14 +144,25 @@ export const openTruth = (
 };
 
 /**
- * A green one its lead has taken and that is still not merged waits for the owner: the lead is asked no more, and the owner reads it once. `held`: what is open or taken
- * about it. A new head begins anew with its lead.
+ * A green one its lead has taken and that is still not merged after as long as a green one may stand still waits for the owner: the lead is asked no more, and the owner
+ * reads it once. Not one its lead waits with on purpose. `held`: what is open or taken about it. A new head begins anew with its lead.
  */
-export const afterGreen = (found: readonly TrueNow[], held: HeldPull | undefined, line: string): readonly TrueNow[] =>
+export const afterGreen = (
+  found: readonly TrueNow[],
+  held: HeldPull | undefined,
+  line: string,
+  world: { readonly nowMs: number; readonly times: PullTimes },
+): readonly TrueNow[] =>
   found.map(now => {
     if (now.state !== 'green') return now;
     const isTheirs = held?.states.some(
-      each => each.of === now.of && (each.state === 'owner-merge' || (each.state === 'green' && each.taken)),
+      each =>
+        each.of === now.of &&
+        (each.state === 'owner-merge' ||
+          (each.state === 'green' &&
+            each.takenAt !== undefined &&
+            each.onPurpose !== true &&
+            world.nowMs - Date.parse(each.takenAt) >= world.times.greenAfter * MINUTE)),
     );
     return isTheirs === true ? { ...now, state: 'owner-merge', line, waitsFor: 'owner' } : now;
   });

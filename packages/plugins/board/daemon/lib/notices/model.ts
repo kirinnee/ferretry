@@ -28,9 +28,14 @@ const hearerOf = ({ task, follower }: PullNotice): PullHearer =>
 export const heldOf = (file: PullNoticesFile): readonly HeldPull[] => {
   const held = new Map<string, { readonly of: PullOf; readonly states: HeldPull['states'][number][] }>();
   for (const notice of file.open) {
-    const { pull, url, state, of, once } = notice;
+    const { pull, url, state, of, once, taken } = notice;
     const each = held.get(placeOf(notice)) ?? { of: { pull, url, hearer: hearerOf(notice) }, states: [] };
-    each.states.push({ state, of, ...(once === undefined ? {} : { once }), taken: notice.taken !== undefined });
+    each.states.push({
+      ...{ state, of, taken: taken !== undefined },
+      ...(once === undefined ? {} : { once }),
+      ...(taken === undefined ? {} : { takenAt: taken.at }),
+      ...(taken?.why === undefined ? {} : { onPurpose: true }),
+    });
     held.set(placeOf(notice), each);
   }
   return [...held.values()];

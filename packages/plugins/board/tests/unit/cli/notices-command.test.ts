@@ -86,10 +86,7 @@ describe('fy notice take and wait', () => {
     );
     expect(await takeNotices(client, output, ['41', 'N40'], { json: false })).toBe(0);
     expect(calls).toEqual([['POST /v1/board/notices/take', { body: { notices: [41, 40] } }]]);
-    expect(out).toEqual([
-      `41  acme/app#12: taken until ${LATER}`,
-      '40  acme/app#11: over already, nothing to do',
-    ]);
+    expect(out).toEqual([`41  acme/app#12: taken until ${LATER}`, '40  acme/app#11: over already, nothing to do']);
   });
 
   test('exits 1 for a number that is not the caller’s', async () => {

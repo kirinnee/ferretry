@@ -71,6 +71,10 @@ export interface HeldPull {
     readonly once?: true;
     /** Its ferret has it. One that is `once` stays here as taken until it is handed over no more: that is how the look learns that it was heard. */
     readonly taken: boolean;
+    /** When it was taken. */
+    readonly takenAt?: string;
+    /** Its ferret waits on purpose and said why. */
+    readonly onPurpose?: true;
   }[];
 }
 

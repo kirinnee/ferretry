@@ -45,7 +45,9 @@ describe('what is true becomes a notice', () => {
   it('should take the new words and leave the number', async () => {
     const { world, notices } = noticesWorld({ F1: 'lead' });
     await notices.reconcile([look({ task: 'F1' }, [seen('merged')])]);
-    await notices.reconcile([look({ task: 'F1' }, [seen('merged', 'head-1', { line: 'merged;\n  &F1 is at built.' })])]);
+    await notices.reconcile([
+      look({ task: 'F1' }, [seen('merged', 'head-1', { line: 'merged;\n  &F1 is at built.' })]),
+    ]);
     expect(world.file.open.map(each => [each.n, each.line])).toEqual([[1, 'merged; &F1 is at built.']]);
   });
 });
@@ -182,6 +184,8 @@ describe('a take', () => {
     await pass(178);
     expect(world.said).toHaveLength(1);
     expect(world.file.open[0]?.taken?.why).toBe('the release goes first');
+    // The look has to know a wait on purpose from a plain "I have it".
+    expect((await notices.held())[0]?.states[0]).toMatchObject({ taken: true, onPurpose: true });
     await pass(4);
     expect(world.said).toHaveLength(2);
   });
@@ -198,7 +202,9 @@ describe('a take', () => {
     await pass(120);
     await notices.reconcile([news]);
     expect(world.said).toHaveLength(1);
-    expect((await notices.held())[0]?.states[0]?.taken).toBe(true);
+    const [state] = (await notices.held())[0]?.states ?? [];
+    expect(state).toMatchObject({ taken: true, takenAt: expect.any(String) });
+    expect(state).not.toHaveProperty('onPurpose');
     await notices.reconcile([look({ follower: 'reader' }, [])]);
     expect(await notices.held()).toEqual([]);
   });
@@ -206,7 +212,11 @@ describe('a take', () => {
   it('should be for the ferret it waits for, those above it and a person, and for nobody else', async () => {
     const { notices } = noticesWorld({ F1: 'lead' }, { lead: 'boss' });
     await notices.reconcile([look({ task: 'F1' }, [seen('red')])]);
-    expect(await notices.take({ notices: [1, 7] }, ferret('stranger'))).toEqual({ taken: [], over: [], unknown: [1, 7] });
+    expect(await notices.take({ notices: [1, 7] }, ferret('stranger'))).toEqual({
+      taken: [],
+      over: [],
+      unknown: [1, 7],
+    });
     expect((await notices.list(ferret('stranger'))).notices).toEqual([]);
     expect((await notices.take({ notices: [1] }, ferret('boss'))).taken).toHaveLength(1);
     expect((await notices.take({ notices: [1] }, OWNER)).taken[0]?.taken?.by).toBe('owner');
