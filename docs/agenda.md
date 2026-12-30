@@ -164,7 +164,14 @@ the title is shown whole. The same rule leaves out an answer's small print that 
 - **`‹ 3 of 8 ›` in the head** goes to the item before and the item after (the owner, 2026-12-27), and so do the left and right arrow keys, never while a person types. The list is the
   one the item was opened from: that ferret's items from its chat, else the Inbox under the filter the item stands in, over every ferret (`lib/item-steps.ts`). The address is replaced, so Back is still the
   way out, and typed words stay with their item. Alone in its list an item has none; Answer quickly keeps its own count and arrows. An answer still goes on inside one ferret (`lib/next-item.ts`).
-- **Skip sends nothing** (it is the way back) and leaves the words in the box. **Not needed closes the item at the press** (the owner, 2026-12-27: "not needed == dismissed") and
+- **One ferret's items have ONE order** (`lib/ferret-order.ts`): what the machine did not take first, then the questions, then the Got its, in each the urgent ones first and then the one that waited longest, so a new
+  item goes behind (the owner, 2026-12-29: "it should always be a queue, and it should always be behind"). The item its chat opens at is number 1 of the count; the arrows, the item after an answer, the
+  press on its number and its lists ask the same function. The item he stands on never moves away under him: only its number may change.
+- **Skip sends nothing** and leaves the words in the box. In a ferret's chat it goes on to the next item, as in Answer quickly; from the Inbox it is the way back, and the X always is.
+- **The end of one ferret's items** is said over its chat's message box (`features/agenda/ferret-end.tsx`, decided in `features/deck/deck-end.ts` like every other end): "You skipped 2. Look at them again?" with
+  **Look again** and an X, which stays until he acts (one skipped item that stands over the box with its answers is not asked about: it is there); else for eight seconds "Nothing more from Nova.", with "3 are put off. The next comes back at 4:00 PM today." and **Show them** when something is. It is about
+  that ferret, never about the inbox. Nothing is said while an item or a Request of that ferret waits, nor while its list is cut or not read. What he skipped is kept for this page load and this ferret only (`lib/ferret-pass.ts`).
+- **Not needed closes the item at the press** (the owner, 2026-12-27: "not needed == dismissed") and
   asks nothing first. One line says "Closed as not needed." with **Undo** for 8 seconds (`lib/not-needed.ts`): at the foot of the next item, right above its message box, so
   its arrows stay free; over a list or the chat at the top of the page.
   Until then the closing waits on this device (`features/outbox/held-answers.ts`): an Undo puts the item, its words and its picks back and the ferret never hears of it. A page that is
@@ -268,7 +275,7 @@ Declared gaps: the push itself and the two notification groups are the Surfaces 
 
 ## Topic autonomy and pinned suggestions
 
-The owner sets a topic's autonomy with `fy topic autonomy T12 own|ask`. `own` grants the topic's lead permission to keep working and merge; `ask` asks each time. An absent autonomy field means unanswered and behaves as `ask`. The owner can keep up to twelve suggestions with `fy topic pin A12 "text"` and remove one with `fy topic unpin A12 <pin-id>`. The fields travel in the whole document printed by `fy topic show A12 --yaml` and accepted by `fy topic put`; ferrets may preserve them but cannot change them.
+The owner sets a topic's autonomy with a press on the topic's page, "Ask me first" (`ask`) or "Keep going" (`own`), or with `fy topic autonomy T12 own|ask`. The two words stand on an open topic a ferret opened (`packages/plugins/topics/app/features/topic-word.tsx`); the project's own topic for approvals has none, because every plan there comes to the owner whatever is stored. `own` grants the topic's lead permission to keep working and merge; `ask` asks each time. An absent autonomy field means unanswered and behaves as `ask`. The owner can keep up to twelve suggestions with `fy topic pin A12 "text"` and remove one with `fy topic unpin A12 <pin-id>`. The fields travel in the whole document printed by `fy topic show A12 --yaml` and accepted by `fy topic put`; ferrets may preserve them but cannot change them.
 
 The board also asks this once per topic. **Its "Keep going on its own" is taken only from a paired device** (the app, on this computer too), as is the yes to a merge and to a push to the default branch: a yes that gives a right is never `fy`'s, the MCP server's, the Warden's or a ferret's. Those are refused with "Answer this one in the Ferretry app.", nothing is stored and the question stays open; a no is taken from anyone who may answer. The questions are known by their raiser and raise key, in one list (`right-questions.ts`). Such a question keeps its words: only the part that asked it writes them, and a yes names the version it was given to. One line of the list says `who: 'owner'`: the yes to a task's design, which lets nothing run or merge by itself, is taken from the owner's `fy` too, and keeps its words and its version all the same. Over the MCP server an item of the new form is answered only where a ferret asks for itself, with no Request on it ([mcp-connector.md](mcp-connector.md#what-a-tool-may-do-and-how)). What this does not close is in [security.md](security.md#what-this-does-not-protect).
 
@@ -1872,7 +1879,13 @@ A person who stops a ferret (its Actions menu, a list row's menu, the Stop besid
 says "Willow has 3 open agenda items. Close them as not needed too?" with **Stop and close them**, **Stop only** and **Cancel**; with none it
 asks only about the stop. A ferret that died, one that another ferret stopped and `fy stop` ask nothing and close nothing.
 
-- Ferrets draws the window (`stop-ferret.tsx`) and offers the app hook `ferrets.open-items`; the Agenda provides it (`count`, `closeAll`).
+- Ferrets draws the window (`stop-ferret.tsx`) and offers the app hook `ferrets.open-items`; the Agenda provides it (`count`, `closeAll`, `putAside`).
+- **The window goes at the press.** A stop takes some seconds, and it runs behind: the page's own line says "Willow is being stopped.", then what came of
+  it. With **Stop and close them** the items leave every list and number of this device at the same moment (`put-aside.ts`, by the rule the machine closes
+  by), though the machine still has them. When the stop or the closing is refused the line says so and the lists are read again: what is open then is what
+  the machine says. A second press while it runs asks nothing. A page that is closed in those seconds has stopped the ferret, and its items stay open.
+- **A lost answer is not a refusal** (`lost-stop.ts`): when the connection goes away meanwhile, the ferret is looked at for as long as a stop can take. Seen
+  stopped, its items are closed as if the answer had come; else the line says that it may still be running.
 - **Route:** `POST /v1/agenda/clear-agents` with `{ "ferret": "<id>" }` (and `dryRun`): that one ferret's open items, whatever its mode. A
   Request, a topic and a task's own ask (the approval of a plan) are neither counted nor closed. Owner only.
 - The ferret is stopped **first**, its items are closed after, each as **dismissed**: a question that would give a right is only closed, never
@@ -1936,11 +1949,12 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
   - **The end of the deck** (`features/deck/deck-end.ts`, `deck-end.tsx`, `use-deck-lap.ts`) says what is open and never says "empty" while one waits.
     SKIPPED left: "You skipped 3. Look at them again?" with one filled button, **Review skipped**, which starts the deck anew with those alone in the
     order they were shown (swipes and keys work there too), and a quiet **Later** that closes. A skip in the review asks the same question again;
-    a pass never starts by itself. Nothing skipped: "Your inbox is empty." and the way back, unless something else is open, then "All sorted." and
+    a pass never starts by itself. Nothing skipped: "Your inbox is empty." and the way back, unless something is put off (below) or open elsewhere, then "All sorted." and
     a line: items that are open in the list now and were not skipped in this pass are named as new ("2 new items came in while you sorted.") with
     **Sort the new ones** (quiet when Review skipped is also there; filled when it is alone). That covers items raised since, and an item answered or put off
     here that the list dropped and holds again (a Later fell due, something reopened it); an item only on its way out of the list is not counted.
-    Typed values stay in the list and are named. An item put off with Later is not open: a line says "3 come back later."; an Undo takes it back.
+    Typed values stay in the list and are named. An item under Later is not open, but the inbox is not "empty" either, whenever it was put there: the end says "3 are put off. The next comes back at 4:00 PM today."
+    with **Show them**, which opens the list under Later; the Inbox says the same line under "All done". An Undo takes it back.
     A refused answer comes again at the end of the pass, before the question.
   - **A swipe never answers.** Touch only (the gesture's `pointerType`, never the width: a mouse uses the buttons). **Left is Skip**:
     nothing is sent, the item stays open, the next item. **Right is Later**: the page's own snooze, sent at once, to tomorrow 9:00 in the

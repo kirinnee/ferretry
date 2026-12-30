@@ -1,6 +1,6 @@
 /**
  * THE NEXT ITEM THAT NEEDS THE OWNER (Kirin, 2026-12-25: "it should close on move on to the next agenda immediately"): the one after the
- * item just answered, in the order of the Inbox, then from the top. A Request is never next: it is no agenda item and stands in its own group.
+ * item just answered, in the order of its ferret (`ferret-order.ts`), then from the top. A Request is never next: it is no agenda item and stands in its own group.
  *
  * OPENED FROM A FERRET'S CHAT (Kirin, 2026-12-26: "when moving on from an agenda, scope it to the current ferret ONLY"): `ferret` is that chat's ferret, and the
  * next item is one of THIS ferret only; none left means none, and the page goes back to its chat. Opened from the Inbox or the search, `ferret` is the ferret of the item just answered (use-next-item.ts), so it never goes
@@ -8,19 +8,25 @@
  */
 
 import type { AskRow } from '../../contract/index.ts';
-import { boardOf } from './ask-answer.ts';
 import { inboxRows } from './places.ts';
+import { ferretItems, type Refusals } from './ferret-order.ts';
 import { refusedFirst } from './refused-first.ts';
+
+const NONE: ReadonlySet<string> = new Set();
 
 export const nextItem = (
   rows: readonly AskRow[],
   current: string,
-  refusals: readonly { readonly itemId?: string }[],
+  refusals: Refusals,
   /** A ferret's id, or `{ all: true }`: only Answer quickly asks for every ferret, by name, so a door that forgets the ferret no longer compiles. */
   ferret: string | { readonly all: true },
+  /** Skipped on this way through the ferret (`ferret-pass.ts`): they come again only when he asks for them. */
+  skipped: ReadonlySet<string> = NONE,
 ): AskRow | undefined => {
-  const mine = inboxRows(rows, 'needs').filter(row => typeof ferret !== 'string' || boardOf(row) === ferret);
-  const order = refusedFirst(mine, refusals);
+  const order =
+    typeof ferret === 'string'
+      ? ferretItems(rows, ferret, 'needs', refusals)
+      : refusedFirst(inboxRows(rows, 'needs'), refusals);
   const at = order.findIndex(row => row.id === current);
-  return [...order.slice(at + 1), ...order.slice(0, Math.max(at, 0))][0];
+  return [...order.slice(at + 1), ...order.slice(0, Math.max(at, 0))].find(row => !skipped.has(row.id));
 };

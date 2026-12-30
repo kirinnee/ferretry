@@ -10,17 +10,21 @@ import {
   markSpoken,
   resetSpoken,
   WAIT_FOR_LIST_MS,
-  firstItem,
   forgetOpenedByItself,
   markOpenedByItself,
   oldestFirst,
   openedByItself,
 } from '../../../app/lib/first-item.ts';
-import { groupAsks } from '../../../app/lib/group-asks.ts';
+import { ferretItems, ferretOrder } from '../../../app/lib/ferret-order.ts';
+import { itemPlace } from '../../../app/lib/item-steps.ts';
+import { nextItem } from '../../../app/lib/next-item.ts';
 import { row } from '../../support/app/ask-world.ts';
 
 const at = (minute: number) => `2026-12-09T10:${String(minute).padStart(2, '0')}:00.000Z`;
 const mine = (n: number, over: Parameters<typeof row>[1] = {}) => row(n, { from: 'ferret-1', at: at(n), ...over });
+
+const first = (rows: readonly ReturnType<typeof mine>[], refusals: readonly { itemId: string }[] = []) =>
+  ferretItems(rows, 'ferret-1', 'needs', refusals)[0];
 
 describe('the first item', () => {
   test('is the first the list draws: questions before Got its, urgent first, then the one that waited longest', () => {
@@ -31,9 +35,36 @@ describe('the first item', () => {
       mine(4, { urgency: 1 }),
     ];
     expect(oldestFirst(rows).map(each => String(each.id))).toEqual(['A3', 'A2', 'A4', 'A1']);
-    expect(String(firstItem(groupAsks(rows))?.id)).toBe('A3');
-    // The list and the first item can never disagree: the list draws exactly this order.
-    expect(oldestFirst(groupAsks(rows)[0]?.rows ?? []).map(each => each.id)[0]).toBe(firstItem(groupAsks(rows))?.id);
+    expect(String(first(rows)?.id)).toBe('A3');
+  });
+
+  test('is number 1 of the count, and the next items follow in the same row, in whatever order the machine gave the list', () => {
+    const rows = [
+      mine(4),
+      mine(3, { type: 'notice', noticeAs: 'counts' }),
+      mine(2),
+      mine(1),
+      row(5, { from: 'ferret-2' }),
+    ];
+    const order = ferretItems(rows, 'ferret-1', 'needs', []).map(each => String(each.id));
+    expect(order).toEqual(['A1', 'A2', 'A4', 'A3']);
+    expect(order.map(id => itemPlace(rows, id, [], 'ferret-1')?.at)).toEqual([1, 2, 3, 4]);
+    expect(order.map(id => String(nextItem(rows, id, [], 'ferret-1')?.id))).toEqual(['A2', 'A4', 'A3', 'A1']);
+    // What the machine did not take stands first everywhere.
+    const refusals = [{ itemId: 'A4' }];
+    expect(String(first(rows, refusals)?.id)).toBe('A4');
+    expect(itemPlace(rows, 'A4', refusals, 'ferret-1')?.at).toBe(1);
+    expect(ferretOrder(rows.slice(0, 1), refusals)).toHaveLength(1);
+  });
+
+  test('what he skipped is no next item, and the item he stands on keeps its place', () => {
+    const rows = [mine(1), mine(2), mine(3)];
+    const next = (id: string, ...skipped: string[]) =>
+      nextItem(rows, id, [], 'ferret-1', new Set(skipped))?.id as string | undefined;
+    expect(next('A1', 'A2')).toBe('A3');
+    expect(next('A2', 'A2')).toBe('A3');
+    expect(next('A3', 'A1', 'A3')).toBe('A2');
+    expect(next('A3', 'A1', 'A2', 'A3')).toBeUndefined();
   });
 
   test('is nothing while nothing needs them: a new answer, a notice for information, Later and a wait on a ferret do not count', () => {
@@ -43,8 +74,8 @@ describe('the first item', () => {
       mine(3, { waiting: 'ferret' }),
       mine(4, { type: 'agenda', waiting: 'ferret' }),
     ];
-    expect(firstItem(groupAsks(rows))).toBeUndefined();
-    expect(firstItem(groupAsks([]))).toBeUndefined();
+    expect(first(rows)).toBeUndefined();
+    expect(first([])).toBeUndefined();
   });
 });
 

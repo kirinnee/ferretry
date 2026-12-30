@@ -14,6 +14,7 @@ import type { AgendaAnswers } from './ask-answers.ts';
 import type { AskStore } from './ask-store.ts';
 import { FerretNames } from './ferret-names.ts';
 import { type DaemonConnection, daemonConnection, THIS_MACHINE } from './machine.ts';
+import { putAside } from './put-aside.ts';
 
 /**
  * The harness fallback for the machine's name. A machine's real name comes from `useEveryDaemon()`, so this is only what a
@@ -73,7 +74,15 @@ export const createAgendaRuntime = (
     told = true;
     again();
   };
-  const transport = [client.subscribe?.(AsksChangedV2, refresh)];
+  const transport = [
+    client.subscribe?.(AsksChangedV2, refresh),
+    // The items of a ferret that is being stopped go at the press; once it is over the machine says what is open.
+    putAside.subscribe((daemon, back) => {
+      if (daemon !== connection.daemonId) return;
+      if (back) refresh();
+      else store.asideChanged(daemon);
+    }),
+  ];
   // The bus has no memory: when the feed comes live after being away, what it said meanwhile is re-read.
   let wasLive = client.feed?.isLive() ?? false;
   let everLive = wasLive;
