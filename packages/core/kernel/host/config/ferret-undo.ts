@@ -142,6 +142,9 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
   /** Goes back by itself: it can blind the app and the way back narrows. */
   const autoFiles = (entry: UndoEntry): readonly UndoFile[] =>
     entry.files.filter(file => file.blinding && file.back === 'narrows');
+  /** What the security log names: the files a settings change touched, the plugin ids of a plugins change. Never a title with words of a ferret in it, never a value. */
+  const auditNames = (entry: UndoEntry, files: readonly UndoFile[]): readonly string[] =>
+    entry.wish === 'plugins' ? entry.ids : files.map(file => file.path);
   const needsPasskey = (entry: UndoEntry): boolean => entry.files.some(file => file.back === 'loosens');
   /** A plugin change that already took hold (the daemon runs it so now): putting the file back then takes a restart too. */
   const tookHold = (entry: UndoEntry): boolean =>
@@ -232,7 +235,7 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
       try {
         sources.admission()?.configReturned?.({
           ask: id,
-          names: auto.map(file => file.path),
+          names: auditNames(entry, auto),
           outcome: left.length === 0 ? 'returned' : 'stayed',
           ...(left.length === 0 ? {} : { stayed: left }),
         });
@@ -349,7 +352,12 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
         endTimer(entry.id);
         await save(state.entries.filter(each => each.id !== entry.id));
         sources.changed();
-        return jsonResponse({ outcome: 'kept', restartNeeded: false, says: 'Kept as it is.', names: entry.names });
+        return jsonResponse({
+          outcome: 'kept',
+          restartNeeded: false,
+          says: 'Kept as it is.',
+          names: auditNames(entry, entry.files),
+        });
       }
       // Nothing is written unless every file is still the version the yes wrote: a file changed by hand since is the person's.
       const moved: string[] = [];
@@ -413,7 +421,7 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
       return jsonResponse({
         outcome: 'undone',
         restartNeeded: restart,
-        names: entry.names,
+        names: auditNames(entry, entry.files),
         says: restart
           ? `Put back in plugins.yaml. ${listOf(entry.names)} ${entry.to === 'on' ? 'keeps running' : 'stays off'} until the next restart of the machine, which is yours.`
           : `Put back: ${listOf(entry.names)} as before.`,
