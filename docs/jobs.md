@@ -230,8 +230,11 @@ process; no other ferret's or the owner's work is reachable through it. The comp
 "A child of the harness that is no shell" is **not** the rule: a shell often gives its place to the last command it runs, so a `git push` stands there too.
 Such a command never has both lines: Claude writes a call's output to a file, Codex gives a command a terminal or no input, and the last program of a
 pipeline hears another program. The proof is the kernel's: a pipe's two ends have one number, a pair of sockets (what Node and Bun give a child) two numbers in
-a row. In doubt it is a job, never a helper. A program that would leave
+a row. In doubt it is a job, never a helper. The lines count only below Claude and Codex, whose way with a command was looked at; below any other
+harness (OpenCode, Copilot, Ferretry's own) a program Ferretry does not know by its name stays a job. A program that would leave
 something half done must have run for more than ten minutes before its lines are believed, because a hook looks the same while it runs.
+A tool server can run a command for the ferret (an apply, a push, a publish). Such a child is not hidden by its server: it holds as itself. So does a
+`docker run` that a server's own start script leads to.
 When the move comes they end with the pane like everything below it: asked, then forced, each by its number AND start time, read again before each signal
 (`adapters/tmux/session-tree-end.ts`).
 
