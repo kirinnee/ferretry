@@ -418,6 +418,19 @@ describe('Answer quickly', () => {
     expect(root.querySelector('[data-deck-sent]')?.textContent).toMatch(/^Sent to .+\.Back to it$/u);
   });
 
+  it('the bar offers Back to it also when the list dropped the item before the answer was told to the deck', async () => {
+    const d = await deck();
+    const post = d.table.runtime.answers.post.bind(d.table.runtime.answers);
+    d.table.runtime.answers.post = async (...args: Parameters<typeof post>) => {
+      await d.leaves();
+      return post(...args);
+    };
+    await d.line('Green, please.');
+    await spin();
+    await d.settle();
+    expect(d.root.querySelector('[data-deck-sent]')?.textContent).toMatch(/^Sent to .+\.Back to it$/u);
+  });
+
   const backToIt = async (d: Awaited<ReturnType<typeof deck>>) => {
     await d.line('Green, please.');
     await d.leaves();

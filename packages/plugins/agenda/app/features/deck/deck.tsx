@@ -136,8 +136,9 @@ export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = 
   const skipButton = sort.show === 'buttons' || (swipes && !coarse);
   const laterPick = useRef<NonNullable<AskDeckSeam['laterAt']>>(() => undefined);
   const skipNow = useRef<() => void>(() => undefined);
-  const rowsNow = useRef(rows);
-  rowsNow.current = rows;
+  /** Every row the deck has been given, whether the list still holds it or not: an answered item leaves the list as the answer lands. */
+  const rowsNow = useRef(new Map<string, AskRow>());
+  for (const each of [...start, ...rows]) rowsNow.current.set(each.id, each);
   const onwardNow = useRef<() => Onward>(() => onwardTo(undefined, () => undefined));
   const { opened, order, toEnd, join, addNew, startPass, back, handle, putOff, putOffAdd, putOffDrop } = useDeckLap(
     start,
@@ -267,7 +268,7 @@ export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = 
       onSent: (id, sent, round) => {
         if (lockNow.current?.item !== id || lockNow.current.act !== 'answer') return;
         // Taken here, while the card is still on screen: the way back to it is the version that was answered.
-        const answered = rowsNow.current.find(each => each.id === id);
+        const answered = rowsNow.current.get(id);
         const item: AnsweredItem | undefined =
           answered === undefined
             ? undefined
