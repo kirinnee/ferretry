@@ -306,7 +306,10 @@ async function turnWorkOn(home: string): Promise<void> {
   const put = await fetch(`http://${run.host}:${run.port}/v1/config/file`, {
     method: 'PUT',
     headers: { authorization: `Bearer ${admin}`, 'x-ferretry-client': 'cli', 'content-type': 'application/json' },
-    body: JSON.stringify({ path: 'plugins.yaml', text: 'work: on\n' }),
+    body: JSON.stringify({
+      path: 'plugins.yaml',
+      text: process.env.FY_DDD_PLUGIN_ON === '1' ? 'work: on\nplugins:\n  ddd: on\n' : 'work: on\n',
+    }),
   });
   if (!put.ok) throw new Error(`turning work on failed (${String(put.status)}): ${await put.text()}`);
 }
