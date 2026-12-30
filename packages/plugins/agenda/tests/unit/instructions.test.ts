@@ -53,6 +53,7 @@ describe('the Agenda instructions', () => {
       'Ask anew on that same item (`put`), not beside it. Rewrite it for their answer; a field asked again keeps its `id`.',
       'Every such message ends on an item',
       'Only "thanks" or "ok" gets none',
+      'and "what do you still need?": name your open items in the chat.',
       'read every item: is every answer on one, and no two for one thing?',
       'Before you end the turn',
       'Build nothing before.',
