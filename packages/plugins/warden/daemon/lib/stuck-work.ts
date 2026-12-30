@@ -13,6 +13,8 @@
  *
  * One that cannot be typed to (it stands at a dialog, it refuses) is told nothing: the thing is a row at that look. While a ferret waits by its own word
  * (`fy signal waiting`, or `working --for`) its tasks stand still on purpose: nobody is told and nothing is listed until that time is over.
+ * The same while a ferret is AT WORK, on whatever task: its other ones wait their turn, so nothing new is said about them, and their
+ * time counts from the end of its last turn.
  *
  * WHEN. Time is counted from this module's own first look. A task's period is its lane's threshold (the board's
  * `STALE_AFTER_MINUTES`), so the first one told hears two thresholds past the first look; an item that rests on its
@@ -345,6 +347,12 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
       said => said !== undefined && (declaredWaitDeadlineMs(said) ?? 0) > nowMs,
     );
   };
+  const atWork = (id: string): boolean => fleet.get(id)?.state.turnState === 'working' && alive(id);
+  /** Since when nothing was done about a thing: from `fromMs`, or for a task from the end of its ferret's last turn when that is later. */
+  const quietSince = (thing: Stuck, fromMs: number): number =>
+    thing.kind === 'task' && alive(thing.ferret)
+      ? Math.max(fromMs, instantMs(fleet.get(thing.ferret)?.state.turnStateAt) ?? fromMs)
+      : fromMs;
   for (const thing of [
     ...stuckTasks(input.tasks, false),
     ...stuckTasks(input.held, true),
@@ -370,10 +378,12 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     }
     // Remembered and not stale for a while, its card unmoved: nothing NEW is said, nothing is counted from this look.
     if (thing.held) continue;
+    // Its ferret is at work, on this one or on another of its own: this one waits its turn.
+    if (thing.kind === 'task' && atWork(thing.ferret)) continue;
     if (seen.lead === undefined) {
       // A task whose ferret has ended is due at once (nothing is waited for); an item whose ferret has ended waits an hour from
       // the first sight (the owner may have answered just now); a live ferret gets two periods.
-      const waited = nowMs - sinceMs;
+      const waited = nowMs - quietSince(thing, sinceMs);
       const lastWord = thing.kind === 'item' && ended ? ENDED_ITEM_WAIT_MS : 2 * thing.periodMs;
       if (!(thing.kind === 'task' && ended) && waited < lastWord) continue;
       // The live lead above it; none when the line ends at the owner (a top-level ferret).
@@ -396,7 +406,9 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     // Somebody was told: one more period, and it goes on. A thing nobody could be told about is the owner's at once
     // (a row whose item was refused is tried again at the next look, not left waiting for a period).
     const leadMs = instantMs(seen.lead) ?? nowMs;
-    const waits = (seen.told !== undefined || leadFor(thing.ferret) !== undefined) && nowMs - leadMs < thing.periodMs;
+    const waits =
+      (seen.told !== undefined || leadFor(thing.ferret) !== undefined) &&
+      nowMs - quietSince(thing, leadMs) < thing.periodMs;
     if (waits) continue;
     // The next one above the one that was told, while there is one: the owner is the last to hear of it.
     const above = seen.told === undefined ? undefined : leadFor(seen.told);

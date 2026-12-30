@@ -146,6 +146,44 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     }
   });
 
+  it('should say nothing of a second task while its ferret is at work on the first, and tell the lead once when it has rested for the time', () => {
+    // Arrange: F1 is being worked (the board does not call it stale), F2 has stood since the first look.
+    const boss = session({ id: 'lead', status: 'running' });
+    const top = session({ id: 'top', status: 'running' });
+    const above = { ...boss, config: { ...boss.config, parent: 'top' } };
+    const from = (state: Parameters<typeof session>[0]['state']) => [
+      withParent('lead', { id: 'worker', state }),
+      above,
+      top,
+    ];
+    const atWork = from({ turnState: 'working', turnStateAt: at(0) });
+    const ended = 9 * PERIOD;
+    const rests = from({ turnState: 'your-turn', turnStateAt: at(ended) });
+    const fresh = memoryOf({ 'task:F2': { since: at(0) } });
+    const told = memoryOf({ 'task:F2': { since: at(0), lead: at(2 * PERIOD), told: 'lead' } });
+    const look = (minutes: number, memory: StuckMemory, fleet: StuckPlanInput['fleet']) =>
+      plan({ minutes, tasks: [stale('F2')], memory, fleet });
+
+    // Act
+    const busy = [2 * PERIOD, 5 * PERIOD, ended].flatMap(minutes => [
+      look(minutes, fresh, atWork),
+      look(minutes, told, atWork),
+    ]);
+    const early = [look(ended + 2 * PERIOD - 1, fresh, rests), look(ended + PERIOD - 1, told, rests)];
+    const due = look(ended + 2 * PERIOD, fresh, rests);
+    const next = look(ended + PERIOD, told, rests);
+    const after = look(
+      ended + 2 * PERIOD + 5,
+      memoryOf({ 'task:F2': { since: at(0), lead: at(ended + 2 * PERIOD), told: 'lead' } }),
+      rests,
+    );
+
+    // Assert
+    should([...busy, ...early, after].flatMap(each => [...each.tell, ...each.list])).eql([]);
+    should(due.tell.map(each => [each.sessionId, each.keys])).eql([['lead', ['task:F2']]]);
+    should(next.tell.map(each => each.sessionId)).eql(['top']);
+  });
+
   it('should list the task of a ferret nobody leads one period after that ferret was told, and say so', () => {
     // Arrange
     const told = memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD), told: 'worker' } });
