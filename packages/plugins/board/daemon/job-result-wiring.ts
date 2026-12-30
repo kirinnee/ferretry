@@ -211,7 +211,7 @@ export function resultWiring(needs: ResultNeeds) {
         (await needs.find.addFact?.(item as never, fact, { by, requestId: `board.fact.${key}` })) ?? false,
     },
     tell: async (task, text, key, start) =>
-      await needs.tell(holderOf(task), text, key, start ? { task: task.id, start: true } : undefined),
+      await needs.tell(holderOf(task), text, key, { task: task.id, start: true }),
     unheard: async (task, entry, said) => {
       const holder = holderOf(task);
       const name = await nameOf((await needs.deaf?.(holder))?.ferret ?? holder);
