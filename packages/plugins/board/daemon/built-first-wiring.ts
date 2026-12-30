@@ -20,7 +20,7 @@ import { OwnerAnswers } from './adapters/owner-answers.ts';
 import { ConversationLedger } from './adapters/owner-said.ts';
 import { AsksSpecAsks } from './adapters/spec-asks.ts';
 import type { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
-import { type AlertAbout, type BoardCaller, effectiveAssignee, type TranscriptEvent } from './lib/board/index.ts';
+import { type AlertAbout, type BoardCaller, BoardError, effectiveAssignee, type TranscriptEvent } from './lib/board/index.ts';
 import { KeyedSerial } from './lib/projects/serial.ts';
 import { BuiltFirstService, parseBuiltFirstEntry, type TurnFerret } from './lib/work/built-first-service.ts';
 import { type ItemApplied, LEAVE_OPEN, REVIEW_IT } from './lib/work/no-review-service.ts';
@@ -75,7 +75,6 @@ export interface BuiltFirstNeeds {
     readonly asks: Pick<UnreviewedAsks, 'raise' | 'state' | 'openUnder'>;
     readonly topicOf: (task: Task) => Promise<string | undefined>;
     readonly rounds: (task: Task) => Promise<RoundsHere>;
-    readonly beforeMove: (id: TaskId, request: WorkStageRequest, caller: BoardCaller) => Promise<void>;
   };
   /** Moves a tiny task whose result he has to done. Absent: none ends by itself. */
   readonly resultTold?: (id: TaskId) => Promise<void>;
@@ -342,7 +341,7 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
       return said.length === 0 ? undefined : besideWarning(task, said, (await needs.store.read('all')).cards, since);
     },
     /**
-     * Before a stage move is written: what the review gate asks first, then whether a move to work stands on the owner's own word.
+     * Before a stage move is written: for a helper whether the task is still tiny, then whether a move to work stands on the owner's own word.
      * Then it answers what is left to do once the move is written: his sentence goes into the task's history,
      * and a plan that still waited for his yes asks nothing more.
      */
@@ -350,12 +349,16 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
       id: TaskId,
       request: WorkStageRequest,
       caller: BoardCaller,
+      leads: boolean,
     ): Promise<((task: Task) => Promise<void>) | undefined> => {
-      await needs.outgrown.beforeMove(id, request, caller);
-      await needs.unreviewed.beforeMove(id, request, caller);
+      if (!leads) await needs.outgrown.beforeMove(id, request, caller);
       const leave =
         caller.kind === 'ferret'
-          ? await service.onHisWord(caller.ferret, id, request.stage, request.reason)
+          ? await service.onHisWord(caller.ferret, id, request.stage, request.reason).catch((error: unknown) => {
+              // A lead moves all the same, without his word: the leave counts only where the Board found it (`isLeaveNote`).
+              if (!leads || !(error instanceof BoardError)) throw error;
+              return undefined;
+            })
           : undefined;
       return leave === undefined ? undefined : async task => await begun(task, leave);
     },

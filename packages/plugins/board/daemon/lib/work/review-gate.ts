@@ -50,13 +50,13 @@ export const nobodyLookedWords = (id: string): string =>
 const mergeBuildsWords = (id: string): string =>
   `&${id}'s plan is built by the merge: wait for its pull request to be merged green`;
 
-/** The refusal when it is KNOWN that no review can run: the owner gets an item, the ferret raises none. */
+/** The refusal of a HELPER's move when it is KNOWN that no review can run. A lead's own move is never refused (`stage-correction.ts`). */
 const noRoundsWords = (id: string, why: NoRoundsWhy): string =>
-  `nobody else has looked at &${id} yet and no review can run here: ${NO_ROUNDS_REASON[why]}. The owner is asked by itself to accept it without a review: ask nothing about it yourself`;
+  `nobody else has looked at &${id} yet and no review can run here: ${NO_ROUNDS_REASON[why]}. Tell your lead what you built and how you checked it: a lead moves it`;
 
 /** One of the four, and nobody else has looked: no word of a loop here, there is none. */
 const unseenWords = (id: string): string =>
-  `nobody else has looked at &${id} yet, so only the owner finishes it. The owner is asked by itself to accept it: ask nothing about it yourself`;
+  `nobody else has looked at &${id} yet, so a helper does not finish it. Tell your lead what you did and how you checked it: a lead moves it`;
 const isUnseen = (standing: ReviewStanding): boolean => standing.kind === 'none' && standing.noRounds === 'unseen';
 
 /** Whether this task is one a ferret must not build alone: a make task at work that rounds build (`needsRounds`: every make task but a quick one). */
@@ -98,6 +98,12 @@ export const unreviewedDoneWords = (task: Task, standing: ReviewStanding): strin
     return tinyAndClear(task.work.triage) ? needsNoReviewWords(task.id) : noRoundsWords(task.id, standing.noRounds);
   return passedFor(task, standing) ? null : nobodyLookedWords(task.id);
 };
+
+/** The same for a lead, whom nothing holds: what is missing, and the command that moves it all the same. */
+export const leadDoneWords = (task: Task, standing: ReviewStanding): string | null =>
+  unreviewedDoneWords(task, standing) === null
+    ? null
+    : `${standing.kind === 'merge-built' ? `&${task.id} is not merged yet` : `nobody else has looked at &${task.id} yet`}. You decide: ${standing.kind === 'merge-built' ? 'wait for the merge' : 'have somebody look first'}, or move it now with \`fy task stage ${task.id} ${task.work.kind === 'make' ? 'built' : 'done'} --reason "<what you checked>"\``;
 
 /** The kind of answer a standing gives, with the reason when one is known: the same done is told again when the answer is another. */
 export const standingKey = (standing: ReviewStanding): string =>

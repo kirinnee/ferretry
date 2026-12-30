@@ -565,7 +565,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     async (task, holder, sentence) => {
       await messages.send(holder, sentence, `board-start-refused-${task.id}`, { task: task.id, start: false });
     },
-    async (id, request, caller) => await builtFirst.beforeMove(id, request, caller),
+    async (id, request, caller, leads) => await builtFirst.beforeMove(id, request, caller, leads),
     {
       leaving: async (task, caller) => await specs.service.leaving(task, caller),
       arrived: async (id, caller) => await specs.service.arrived(id, caller),
@@ -810,6 +810,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const outgrown = outgrownWiring({
     ...{ kernel, ferrets, store, note, heldBy, find: asks, tell: tellFerret, warn: diagnostics.warn },
     focusOf: async ferret => await focus.focusOf(ferret),
+    isHelper: async ferret => (await helpers.leadOf(ferret).catch(() => undefined)) !== undefined,
   });
   // A lead that builds before its task is at work, or with no rounds; it says first whether the check above has anything to add.
   const builtFirst = builtFirstWiring({
@@ -833,9 +834,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       write: async (id, next) => await service.byItself(id, next),
     },
     standing: async task => await reviewStandingOf(task, reviews),
-    resultTold: async id => {
-      if (!(await unreviewed.askedInstead(id))) await service.resultTold(id);
-    },
+    resultTold: async id => await service.resultTold(id),
     // The result item also comes for a bigger task decided no loop (`loops.json`): nobody else will look at it, so the item is the report.
     withoutLoop: async task => await loops.withoutLoop(task.id),
     ownerAskedLoop: async task => {
@@ -909,7 +908,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     reviews,
     course,
     plainAnswer: async ferret => await heldReady.isPlainAnswer(ferret),
-    unreviewed: unreviewed.afterDone,
     outgrown,
     takenBefore,
   });
