@@ -2275,7 +2275,12 @@ export function AskPage({
                 )}
                 <NoticeWays
                   daemon={daemon}
-                  pages={waysOf({ raiser: shown?.raiser, raisedBy: shown?.raisedBy, raiseKey: shown?.raiseKey })}
+                  pages={waysOf({
+                    raiser: shown?.raiser,
+                    raisedBy: shown?.raisedBy,
+                    raiseKey: shown?.raiseKey,
+                    problemKey: readyRound?.request?.problemKey,
+                  })}
                 />
                 {(readyRound === undefined
                   ? where.filter(tab => !repeats(tab.body, [title, once.about, once.need]))

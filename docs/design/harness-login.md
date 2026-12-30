@@ -870,8 +870,8 @@ needs_you`) and nothing is tried — part C is what asks. It is marked only when
   its expiry known, listed well before its renewal is due) and every tool with a known end (`ToolRenewals.askItems`). Several due together
   are one Request in the refresher's order (agent logins, tools, MCP servers; soonest first inside a group), under the one problem key
   `signin:renewals:machine` (`raiseRequest`, place `request`, default `park`, expiry = the earliest end it lists, urgency 3 so it appears
-  in Requests). Each agent login has an **Open this sign-in** link to its own Settings › Sign-ins page, under the existing authorization
-  checks. When the
+  in Requests). Each agent login says **Open this sign-in in Settings › Logins** in plain words (an address written in a Request's text is dropped by the page on purpose: the
+  way is a link the item page draws beside the words, decided by the Request's problem key; `agenda/app/features/agenda/item/notice-ways.tsx`). When the
   list changes the old Request is ended (`cleared`) and a new one lists the whole list; when nothing is left it ends (`resolved`, or
   `cleared` if one lapsed). **The first notice is silent; one push is asked for (`requestPush`) when an item has 10 minutes left**, once
   per unresolved login on its Request (countdown estimate jitter keeps the same identity). A positive decision delivers one generic push
