@@ -79,6 +79,7 @@ const world = (asked: readonly YesQuestion[], lead: LeadStands | undefined = res
         marks: [
           'A spec waits for your yes. Approve is on this page.',
           'A design waits for your yes. Approve is on this page.',
+          'A design waits for a yes, and no ferret runs that could say it. Approve is on this page.',
           'something else',
         ].filter(mine),
       }),
@@ -202,7 +203,7 @@ describe('the road for a plan nobody shows', () => {
     ]);
   });
 
-  test('a yes that is its lead’s to give: one word that is only to be read, the same whatever its item does, and nothing left for the owner', async () => {
+  test('a yes that is its lead’s to give: one word that is only to be read, the same whatever its item does; the task says it only when no ferret can hear it', async () => {
     const w = world([QUESTION]);
     w.held.whose = { yes: 'lead' };
     await w.rule.look();
@@ -221,8 +222,13 @@ describe('the road for a plan nobody shows', () => {
       'Nova wrote it, and you lead Nova. The spec of &F3 (version 2) has no yes yet. You decide who says yes:',
     );
     expect(await word?.settled()).toBe(false);
+    // The road ends on the task only when neither its lead nor one above it can hear.
     await word?.leave();
-    expect(w.left).toEqual([]);
+    expect(w.left).toEqual([
+      expect.stringContaining(
+        'F3 not-shown:whose-yes:A12: A spec waits for a yes, and no ferret runs that could say it. Approve is on this page. | ',
+      ),
+    ]);
     w.held.questions = [{ ...QUESTION, stands: 'seen' }];
     await w.rule.look();
     expect(w.looks).toHaveLength(1);
@@ -246,6 +252,9 @@ describe('the road for a plan nobody shows', () => {
     expect(w.looks[0]?.[0]?.line).toMatch(
       /You decide who says yes: .* It stands on your item as well: the owner can still press there\.$/u,
     );
+    // It stands on an item, so the owner sees it there: nothing is left on the task.
+    await w.looks[0]?.[0]?.leave();
+    expect(w.left).toEqual([]);
     // Asked again until the road has said it: one that fails is not lost, and the road says it once.
     w.held.whose = { yes: 'lead' };
     await w.rule.look();
@@ -319,7 +328,10 @@ describe('the road for a plan nobody shows', () => {
     await w.rule.look();
     expect(w.over.at(-1)).toEqual({
       still: ['F3'],
-      marks: expect.arrayContaining([expect.stringContaining('A spec waits')]),
+      marks: expect.arrayContaining([
+        expect.stringContaining('A spec waits'),
+        expect.stringContaining('no ferret runs that could say it'),
+      ]),
     });
     w.held.questions = [{ ...QUESTION, stands: 'seen' }];
     await w.rule.look();
