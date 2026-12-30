@@ -48,7 +48,7 @@ import { peerFrom } from './peer-message.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import { KeptHerePanel, NotSentPanel } from './not-sent-panel.tsx';
 import { isNotSent } from '../queue/not-sent.ts';
-import { effectiveQueueState } from '../queue/send-queue.ts';
+import { effectiveQueueState, QueueActionError } from '../queue/send-queue.ts';
 import { ContextMenu, type ContextMenuItem, type MenuAnchor } from '@ferretry/app/ui';
 import { Textarea } from '@ferretry/app/ui';
 import { useQueueActions } from '../queue/queue-actions-context.tsx';
@@ -449,8 +449,9 @@ function useLedgerActions({
       if (done !== undefined) setNote({ kind: 'edit', result: done ? 'done' : 'error' });
       if (done === true) setEditing(false);
     } catch (error) {
-      // A refusal (typed in the meantime, or gone) means this row is stale: the refresh it triggered fixes it.
-      setEditing(false);
+      // Typed in the meantime, or gone: this row is stale, and the refresh it triggered fixes it. Anything else (no answer, a
+      // passkey not given, any other refusal) changed nothing: the box stays open, with the new words in it.
+      if (error instanceof QueueActionError && error.kind !== 'other') setEditing(false);
       setNote({ kind: 'edit', result: 'error', message: refusal(error) });
     } finally {
       setBusy(null);

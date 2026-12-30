@@ -1,5 +1,5 @@
 /**
- * The closing page's "What was set for you" rows, with the plugins' REAL pages (Layout, Voice, Speed-ups, Warden) through the real
+ * The closing page's "What was set for you" rows, with the plugins' REAL pages (Layout, Voice, Speed-ups). The Warden is not here: its page is ASKED in the rail now, so it is no default and has no row through the real
  * flow. A row's own words ("Off until you add a key.") stand only when a save the page registered really RAN and resolved; a page
  * that had no save, or whose write did not answer in time, never claims it. The pages are drawn offstage by the defaults host and
  * their states are set by `world`, as the machine would have them.
@@ -36,9 +36,6 @@ import { SpeedupsStep } from '../../../../voice/app/features/onboarding/speedups
 import { VoiceStep } from '../../../../voice/app/features/onboarding/voice-step.tsx';
 import { DEFAULT_STT_SETTINGS } from '../../../../voice/app/lib/stt/stt-settings.ts';
 import { AVAILABLE_RECOGNITION } from '../../../../voice/tests/support/app/browser-recognition.ts';
-import { WardenStepPage } from '../../../../warden/app/features/onboarding/warden-step-page.tsx';
-import { fakeWardenClient } from '../../../../warden/tests/support/app/clients.ts';
-import { wardenConfig } from '../../../../warden/tests/support/app/warden.ts';
 import { fakeDaemon } from '../../fixtures/fake-steps/index.ts';
 import { WelcomePage } from '../../fixtures/fake-steps/pages.tsx';
 
@@ -55,8 +52,6 @@ const world: {
   viewport: Viewport;
   device: DeviceLayout;
   nix: () => Promise<{ kind: 'unreadable' }>;
-  warden: Parameters<typeof WardenStepPage>[0]['deps'];
-  patches: unknown[];
   lessons: ReturnType<typeof fakeLessonsDaemon>;
   /** What reached the machine or this device, in order: a default written, and a step recorded. */
   order: string[];
@@ -73,31 +68,8 @@ const world: {
     reset: () => undefined,
   } as DeviceLayout,
   nix: async () => ({ kind: 'unreadable' }),
-  warden: undefined as never,
-  patches: [],
   lessons: fakeLessonsDaemon(),
   order: [],
-};
-
-/** The warden's page over a daemon whose write may wait (`wait`) or is held. */
-const wardenWorld = (options: { readonly wait?: Promise<void>; readonly readMs?: number } = {}): void => {
-  world.patches = [];
-  world.warden = {
-    client: fakeWardenClient({
-      config: async () => {
-        if (options.readMs !== undefined) await new Promise<void>(resolve => setTimeout(resolve, options.readMs));
-        return { config: wardenConfig(), accounts: [], warnings: [] };
-      },
-      updateConfig: async (patch: unknown) => {
-        if (options.wait !== undefined) await options.wait;
-        world.patches.push(patch);
-        world.order.push('written');
-        return { config: wardenConfig(), accounts: [], warnings: [] };
-      },
-    } as never),
-    readFile: async () => ({ exists: false }),
-    readKey: async () => 'off',
-  } as never;
 };
 
 /** A stand-in that breaks the rule: it says ready, reads, and registers its save only in the draw after that. */
@@ -126,7 +98,6 @@ const DEFAULTS: readonly {
   /** `false`: not walked with its real page here, for the reason beside it. */
   readonly realPage?: false;
 }[] = [
-  { plugin: 'warden', id: 'warden', side: 'daemon', saves: true },
   // The shell's own page needs a whole shell. It registers its save in the same pass as `ready()`, the shape `DefaultWritePage` has in
   // setup-flow.test.tsx; its write is held in packages/app/tests/unit/shell/name-machine.test.tsx.
   { plugin: 'onboarding', id: 'name', side: 'daemon', saves: true, realPage: false },
@@ -171,7 +142,6 @@ const PAGES: Record<string, (step: StepHost) => ReactNode> = {
     <AppearanceChoices theme={null} motion="system" setMotion={() => undefined} step={step} />
   ),
   'lessons.lessons': step => <LessonsStep connection={world.lessons.connection} step={step} />,
-  'warden.warden': step => <WardenStepPage deps={world.warden} step={step} />,
 };
 
 const stepPanel = (plugin: string, id: string): PlacedPanel => ({
@@ -236,7 +206,6 @@ function setup(machine: Machine) {
       stepPanel('shells', 'step'),
       stepPanel('lessons', 'step'),
       stepPanel('onboarding', 'step'),
-      stepPanel('warden', 'step'),
     ],
   };
   return (
@@ -286,9 +255,8 @@ const row = (key: string): { ticked: boolean; words: string } | undefined => {
   };
 };
 
-/** What the pages stand on in one walk; the Warden's write waits for `wait`. */
-const fresh = (wait?: Promise<void>): void => {
-  wardenWorld({ readMs: 5, ...(wait === undefined ? {} : { wait }) });
+/** What the pages stand on in one walk. */
+const fresh = (): void => {
   world.voice = DEFAULT_STT_SETTINGS;
   world.voiceWrites = [];
   world.keys = { status: async () => ({ kind: 'none' }) };
@@ -350,66 +318,13 @@ describe('closing rows with the real pages: the default words only after a save 
     expect(row('voice.speedups')?.words).toBe('Kept as it is on this machine.');
   });
 
-  it('a write that is answered after 11 seconds: no tick while it is under way, and the default words once it landed', async () => {
-    let release: () => void = () => undefined;
-    wardenWorld({
-      wait: new Promise<void>(resolve => {
-        release = resolve;
-      }),
-    });
-    await walk(machineWith('warden', 'warden', 'daemon'));
-    await later(11_000);
-    expect(row('warden.warden')).toBeUndefined();
-    expect(view?.container.querySelector('[data-defaults-pending]')?.textContent).toBe('Setting up your defaults…');
-    release();
-    for (let round = 0; round < 6; round += 1) await settle();
-    expect(row('warden.warden')).toEqual({
-      ticked: true,
-      words: 'Watches your ferrets with rules only: free, and no key needed.',
-    });
-  });
-
-  it('a write the machine never answers is left for later after 30 seconds, and still counts when it lands after that', async () => {
-    let release: () => void = () => undefined;
-    fresh(
-      new Promise<void>(resolve => {
-        release = resolve;
-      }),
-    );
-    await walk(machineWith('warden', 'warden', 'daemon'));
-    await later(29_000);
-    expect(view?.container.querySelector('[data-defaults-pending]')).not.toBeNull();
-    await later(1_100);
-    for (let round = 0; round < 4; round += 1) await settle();
-    expect(view?.container.querySelector('[data-defaults-pending]')).toBeNull();
-    expect(row('warden.warden')?.ticked).toBe(false);
-    expect(world.order).toEqual(['recorded later']);
-    release();
-    for (let round = 0; round < 6; round += 1) await settle();
-    expect(world.order).toEqual(['recorded later', 'written', 'recorded done']);
-    expect(row('warden.warden')).toEqual({
-      ticked: true,
-      words: 'Watches your ferrets with rules only: free, and no key needed.',
-    });
-  });
-
   for (const { plugin, id, side, saves } of DEFAULTS.filter(entry => entry.realPage !== false))
     it(`${plugin}.${id}: ${saves === true ? 'recorded done only after its default was written' : `has no save (${saves})`}`, async () => {
       expect(await registersASave(`${plugin}.${id}`)).toBe(saves === true);
-      let release: () => void = () => undefined;
-      const wait = new Promise<void>(resolve => {
-        release = resolve;
-      });
-      fresh(wait);
+      fresh();
       await walk(machineWith(plugin, id, side));
-      // While the write is held nothing says done.
-      expect(world.order).toEqual(saves === true || side === 'client' ? [] : ['recorded done']);
-      release();
       for (let round = 0; round < 4; round += 1) await settle();
-      expect(world.order).toEqual([
-        ...(saves === true ? ['written'] : []),
-        ...(side === 'daemon' ? ['recorded done'] : []),
-      ]);
+      expect(world.order).toEqual(side === 'daemon' ? ['recorded done'] : []);
       expect(world.voiceWrites).toEqual([]);
       expect(world.lessons.calls.filter(call => call.route.startsWith('PATCH'))).toEqual([]);
       // Speed-ups passes itself over while dictation is off, so it has no row; every other one is ticked.
@@ -437,15 +352,5 @@ describe('closing rows with the real pages: the default words only after a save 
         .map(entry => `${entry.plugin}.${entry.id}`)
         .toSorted(),
     );
-  });
-
-  it('a real save that ran keeps the default words and the tick', async () => {
-    wardenWorld();
-    await walk(machineWith('warden', 'warden', 'daemon'));
-    expect(world.patches.length).toBeGreaterThan(0);
-    expect(row('warden.warden')).toEqual({
-      ticked: true,
-      words: 'Watches your ferrets with rules only: free, and no key needed.',
-    });
   });
 });

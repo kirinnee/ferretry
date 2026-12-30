@@ -644,3 +644,208 @@ describe('running the step-up ceremony for a device with no passkey', () => {
     should(paths).eql(['/v1/step-up/options', '/v1/step-up']);
   });
 });
+
+describe('a ceremony whose last asker left', () => {
+  const hadPublicKeyCredential = 'PublicKeyCredential' in globalThis;
+  beforeEach(() => {
+    Object.defineProperty(globalThis, 'PublicKeyCredential', { value: class {}, configurable: true, writable: true });
+  });
+  afterEach(() => {
+    if (!hadPublicKeyCredential) Reflect.deleteProperty(globalThis, 'PublicKeyCredential');
+  });
+
+  const answers: Record<string, unknown> = {
+    '/v1/step-up/options': {
+      challenge: toBase64Url(Uint8Array.of(5)),
+      rpId: 'ferretry.pages.dev',
+      allowCredentials: [{ type: 'public-key', id: toBase64Url(Uint8Array.of(0xaa, 0xbb)) }],
+      timeout: 60_000,
+    },
+    '/v1/passkeys/options': {
+      challenge: toBase64Url(Uint8Array.of(9)),
+      rp: { id: 'ferretry.pages.dev', name: 'Ferretry' },
+      user: { id: toBase64Url(Uint8Array.of(1)), name: 'device-one', displayName: 'device-one' },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+      timeout: 60_000,
+      excludeCredentials: [],
+    },
+    '/v1/passkeys': { id: toBase64Url(Uint8Array.of(0xaa, 0xbb)), createdAt: INSTANT, origin: ORIGIN },
+    '/v1/step-up': { expiresAt: INSTANT },
+  };
+  const assertion = {
+    type: 'public-key',
+    rawId: buffer(0xaa, 0xbb),
+    response: { clientDataJSON: buffer(0x7b, 0x7d), authenticatorData: buffer(1, 2, 3), signature: buffer(4, 5) },
+  } as unknown as Credential;
+  const created = {
+    type: 'public-key',
+    rawId: buffer(0xaa, 0xbb),
+    response: { clientDataJSON: buffer(0x7b, 0x7d), attestationObject: buffer(1), getTransports: () => [] },
+  } as unknown as Credential;
+
+  /** A machine that answers as told and lists every path asked; `refuseOptionsUntilRegistered` is a device with no passkey. */
+  const machine = (refuseOptionsUntilRegistered = false) => {
+    const paths: string[] = [];
+    let registered = false;
+    const client: StepUpClient = {
+      request: async <T>(path: string, schema: z.ZodType<T>): Promise<T> => {
+        paths.push(path);
+        if (path === '/v1/passkeys') registered = true;
+        if (refuseOptionsUntilRegistered && path === '/v1/step-up/options' && !registered)
+          throw new FyHttpError('refused', 403, 'step_up_no_passkey');
+        return schema.parse(answers[path]);
+      },
+    };
+    return { paths, client };
+  };
+
+  it('should hand the browser the signal, so its own sheet ends when the last asker leaves', async () => {
+    // Arrange
+    const { client } = machine();
+    const seen: (AbortSignal | undefined)[] = [];
+    const credentials: CredentialsPort = {
+      create: async () => null,
+      get: async options => {
+        seen.push(options.signal ?? undefined);
+        return assertion;
+      },
+    };
+    const leaving = new AbortController();
+
+    // Act
+    await stepUpCeremony({ client: async () => client, credentials, origin: ORIGIN })(
+      daemon,
+      undefined,
+      undefined,
+      leaving.signal,
+    );
+
+    // Assert
+    should(seen).eql([leaving.signal]);
+  });
+
+  it('should NOT post the assertion when the yes arrives in the very moment the last asker left', async () => {
+    // Arrange — the browser gives its yes although the signal has aborted while the sheet was open.
+    const { paths, client } = machine();
+    const leaving = new AbortController();
+    const credentials: CredentialsPort = {
+      create: async () => null,
+      get: async () => {
+        leaving.abort();
+        return assertion;
+      },
+    };
+
+    // Act
+    const failure = await stepUpCeremony({ client: async () => client, credentials, origin: ORIGIN })(
+      daemon,
+      undefined,
+      undefined,
+      leaving.signal,
+    ).catch((reason: unknown) => reason);
+
+    // Assert — options were read, the sheet ran, and the assertion went nowhere.
+    should(failure).be.instanceOf(DOMException);
+    should(paths).eql(['/v1/step-up/options']);
+  });
+
+  it('should show no passkey sheet at all for a caller that left before the ceremony began', async () => {
+    // Arrange
+    const { paths, client } = machine();
+    let sheets = 0;
+    const credentials: CredentialsPort = {
+      create: async () => null,
+      get: async () => {
+        sheets += 1;
+        return assertion;
+      },
+    };
+    const leaving = new AbortController();
+    leaving.abort();
+
+    // Act
+    await stepUpCeremony({ client: async () => client, credentials, origin: ORIGIN })(
+      daemon,
+      undefined,
+      undefined,
+      leaving.signal,
+    ).catch(() => undefined);
+
+    // Assert
+    should(sheets).equal(0);
+    should(paths).eql([]);
+  });
+
+  it('should report no browser failure for a sheet that ended because its asker left', async () => {
+    // Arrange
+    const { paths, client } = machine();
+    const leaving = new AbortController();
+    const credentials: CredentialsPort = {
+      create: async () => null,
+      get: async () => {
+        leaving.abort();
+        throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+      },
+    };
+
+    // Act
+    await stepUpCeremony({ client: async () => client, credentials, origin: ORIGIN })(
+      daemon,
+      undefined,
+      undefined,
+      leaving.signal,
+    ).catch(() => undefined);
+
+    // Assert — a person who walked away is no failure of the browser's to tell the machine about.
+    should(paths).eql(['/v1/step-up/options']);
+  });
+
+  it('first passkey: a creation sheet that ends with its asker registers nothing and confirms nothing', async () => {
+    // Arrange
+    const { paths, client } = machine(true);
+    const leaving = new AbortController();
+    const credentials: CredentialsPort = {
+      create: async () => {
+        leaving.abort();
+        throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+      },
+      get: async () => assertion,
+    };
+
+    // Act
+    await stepUpCeremony({ client: async () => client, credentials, origin: ORIGIN })(
+      daemon,
+      undefined,
+      undefined,
+      leaving.signal,
+    ).catch(() => undefined);
+
+    // Assert — no passkey made at the browser, none known to the machine, no confirmation.
+    should(paths).eql(['/v1/step-up/options', '/v1/passkeys/options']);
+  });
+
+  it('first passkey: a passkey the browser ALREADY made is registered with the machine, and nothing is confirmed with it', async () => {
+    // Arrange — the browser hands over the new passkey in the very moment the asker left.
+    const { paths, client } = machine(true);
+    const leaving = new AbortController();
+    const credentials: CredentialsPort = {
+      create: async () => {
+        leaving.abort();
+        return created;
+      },
+      get: async () => assertion,
+    };
+
+    // Act
+    await stepUpCeremony({ client: async () => client, credentials, origin: ORIGIN })(
+      daemon,
+      undefined,
+      undefined,
+      leaving.signal,
+    ).catch(() => undefined);
+
+    // Assert — the machine learns of the passkey the browser holds (never one it does not know); the options are read once more and
+    // that is where it stops: no sheet, and no step-up is made with the new passkey.
+    should(paths).eql(['/v1/step-up/options', '/v1/passkeys/options', '/v1/passkeys', '/v1/step-up/options']);
+  });
+});

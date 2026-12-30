@@ -11,6 +11,14 @@ test('no item shows it: the answer says so, with the line and the commands that 
     expect(said).toContain(part);
 });
 
+test('the item asks "Build it" of its own beside it: its ferret is told, and what to write', () => {
+  const said = seenSentence(F3, { item: 'A12', alsoAsks: 'Build it' });
+  expect(said).toStartWith(
+    'The owner sees it now, with Approve, on the item ^A12, and that item asks "Build it" of its own beside it.',
+  );
+  expect(said).toContain('`type: got-it`, without options');
+});
+
 test('an item shows it, or it stands alone: raise no second question', () => {
   expect(seenSentence(F3, { item: 'A12' })).toBe(
     'The owner sees it now, with Approve, on the item ^A12: raise no second question about it.',

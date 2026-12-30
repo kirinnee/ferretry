@@ -93,7 +93,7 @@ describe('the guide to pages: tabs, links and what a page draws', () => {
 
 test('the guide says how a spec gets its yes on an item: shown in a tab, never asked for by the ferret', () => {
   expect(WRITING_GUIDE).toContain('`{id: spec, from-work: spec, task: F12}`');
-  expect(WRITING_GUIDE).toContain('you ask for no yes yourself');
+  expect(WRITING_GUIDE).toContain('you ask for no yes yourself, no "Build it?" either: Approve is that question');
 });
 
 describe('the guide holds a writer to what it knows', () => {

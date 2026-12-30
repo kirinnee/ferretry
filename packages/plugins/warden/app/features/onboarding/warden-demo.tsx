@@ -7,9 +7,9 @@ import type { WardenChoice } from './warden-step-model.ts';
 import './warden-step.css';
 
 const RESULT: Readonly<Record<WardenChoice, { readonly mark: string; readonly line: string }>> = {
-  rules: { mark: 'Needs you', line: 'Shown to you' },
-  jev: { mark: 'Cleared', line: 'Jev: looks fine' },
-  llm: { mark: 'Cleared', line: 'Investigated, nudged' },
+  rules: { mark: 'Needs you', line: '' },
+  jev: { mark: 'Cleared', line: 'Jev says it looks fine' },
+  llm: { mark: 'Cleared', line: 'the Warden got it going' },
 };
 
 export function WardenDemo({ choice }: { readonly choice: WardenChoice }) {
@@ -22,7 +22,7 @@ export function WardenDemo({ choice }: { readonly choice: WardenChoice }) {
           <span className="wd-demo__dot" /> Stuck 12 min · flagged
         </span>
         <span className="wd-demo__layer wd-demo__layer--result" data-result={choice === 'rules' ? 'open' : 'clear'}>
-          <span className="wd-demo__dot" /> {result.mark} · {result.line}
+          <span className="wd-demo__dot" /> {result.line === '' ? result.mark : `${result.mark}: ${result.line}`}
         </span>
       </span>
     </div>

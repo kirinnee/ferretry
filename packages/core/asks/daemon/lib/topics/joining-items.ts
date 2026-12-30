@@ -66,6 +66,7 @@ import {
 } from './joined-words.ts';
 import { mark, numberOf, type StoredAgenda } from './service-parts.ts';
 import { type ObjectDb, type ObjectWrite, planObject, rewriteObject, sizeProblem } from './statements.ts';
+import { tellWhileStopped } from './tidied-while-stopped.ts';
 import { tidyFact, tidyFactOf, tidyFactsOf, writeTidy } from './tidy.ts';
 
 /** The board of everything that is in no project: not a project two leads can share. */
@@ -664,6 +665,8 @@ async function tellLeads(
   );
   for (const lead of leads) {
     if (lead === by || ctx.deps.tell === undefined) continue;
+    // A lead that was stopped hears ONE line for all that other ferrets did meanwhile, not one for each (`tidied-while-stopped.ts`).
+    if (await tellWhileStopped(ctx, lead, by)) continue;
     try {
       await ctx.deps.tell(lead, sentence(lead), `${sendId}:${lead}`);
     } catch {
