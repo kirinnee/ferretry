@@ -364,6 +364,8 @@ export class DaemonClient {
   #socketsAfterRead: number | undefined;
   /** A reconnect arrived while a read was in flight: one more read follows it. */
   #rereadAfterRead = false;
+  /** The askings of `refreshBuild`, counted, so a late answer to an older one never replaces a newer. */
+  #buildAsks = 0;
   #stopEvents: (() => void) | undefined;
   #feedLive = false;
   readonly #liveListeners = new Set<(live: boolean) => void>();
@@ -497,7 +499,10 @@ export class DaemonClient {
    * (`refresh` asks for the list too, and throws the held list away before it does.)
    */
   refreshBuild(): Promise<void> {
-    return this.#readHealth(this.#readCount);
+    if (this.#stopped) return Promise.resolve();
+    // Its own place in the order of answers: of two askings the newer owns the answer, and a list read that began meanwhile owns it over both.
+    const ask = ++this.#buildAsks;
+    return this.#readHealth(this.#readCount, () => ask === this.#buildAsks);
   }
 
   /** Re-reads the inventory. Calls made meanwhile wait; nothing else is sent until it answers. */
@@ -927,7 +932,7 @@ export class DaemonClient {
    * version, build and test-instance kind stay: a known test machine never loses its warning to a hiccup. A daemon that
    * answers validly without a field does say it has none (an ordinary daemon), and a replaced daemon is a new client.
    */
-  async #readHealth(read: number): Promise<void> {
+  async #readHealth(read: number, newest: () => boolean = () => true): Promise<void> {
     let answer: z.infer<typeof HealthEnvelopeSchema> | undefined;
     try {
       const health = await within(
@@ -940,7 +945,7 @@ export class DaemonClient {
       // no answer: what was known stays, and the sentence for which side is newer is said only when it was
     }
     // A later read owns the answer; an earlier one that arrives late never replaces it.
-    if (this.#stopped || read !== this.#readCount || answer === undefined) return;
+    if (this.#stopped || read !== this.#readCount || !newest() || answer === undefined) return;
     if (
       answer.version === this.#daemonVersion &&
       answer.build === this.#daemonBuild &&
