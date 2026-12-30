@@ -435,6 +435,17 @@ describe('a merge moves nothing: it is said once, in the story and to the lead',
     should(notes(old.stored())).deepEqual([]);
   });
 
+  it('should forget the kept done of a planned task once its last pull request is closed without a merge', async () => {
+    const kept = { doneSignalledAt: NOW };
+    const shut = { state: 'closed', mergedAt: null, mergeSha: null };
+    const { stored } = await merges(makeTask(kept, [opened()]), shut);
+    should(stored().work.stage).equal('work');
+    should(stored().work.doneSignalledAt).be.undefined();
+    // With another one still open it is kept, and so is one that was closed before the done.
+    const second = opened({ url: 'https://github.com/o/r/pull/2', number: 2 });
+    should((await merges(makeTask(kept, [opened(), second]), shut)).stored().work.doneSignalledAt).equal(NOW);
+  });
+
   it('should wait for the last one: with another pull request open nothing is said', async () => {
     const second = opened({ url: 'https://github.com/o/r/pull/2', number: 2 });
     const { outcome } = await merges(makeTask({}, [opened(), second]));

@@ -925,6 +925,45 @@ describe('a story too long to read whole', () => {
   });
 });
 
+describe('what a lead goes on without is said, and holds nothing', () => {
+  const story = (task: Task): string =>
+    task.history.flatMap(event => (event.type === 'note' ? [event.text] : [])).join();
+
+  test('his words that are quoted in the reason and stand nowhere', async () => {
+    const w = world({ stage: 'spec', spec: PLAN() }, HIS);
+    await w.say('work', 'The owner said "just do it, no plan".');
+    expect(w.stage()).toBe('work');
+    expect(story(w.task())).toContain('the owner’s own word (what the reason quotes was not found)');
+  });
+
+  test('past a plan while nobody can take its question back', async () => {
+    const w = world({ stage: 'spec', spec: PLAN() }, HIS, { openFails: 'asks is down' });
+    await w.say('work');
+    expect(w.stage()).toBe('work');
+  });
+
+  test('to done: its own parts, its design and what still runs; nothing where nothing is open', async () => {
+    const part = workTask({ stage: 'work' }, { id: 'F2' as TaskId, parent: { id: ID } });
+    const whole = workTask(
+      { stage: 'work' },
+      { id: ID, dependsOn: [{ task: { id: 'F2' as TaskId }, until: 'done-after' }] },
+    );
+    const open = workWorld([whole, part], {
+      designGo: async () => {
+        throw new BoardError('blocked-by', 'its design waits');
+      },
+      course: { hold: async () => ({ why: 'a round runs' }) } as never,
+    });
+    expect(await open.work.lacking(whole)).toEqual([
+      'the end of its own part &F2',
+      'the owner’s yes to its design',
+      'the end of what still runs on it',
+    ]);
+    const alone = workTask({ stage: 'work' }, { id: ID });
+    expect(await workWorld([alone]).work.lacking(alone)).toEqual([]);
+  });
+});
+
 test('the road names every stage on the way', () => {
   const road = (work: Partial<WorkBlock>, to: CardStage) => roadTo(workTask(work), to);
   expect(road({ stage: 'spec' }, 'done')).toEqual(['work', 'built', 'done']);
