@@ -163,6 +163,26 @@ ownership, error 1022 (a tunnel with live connections refuses deletion) and the 
 tunnel leaves behind. That proves the service's half. It does not prove Cloudflare behaves like the
 fake: the first real account in the pool is that test, and `operation: tunnels` is how you read it.
 
+## When "started" is said, and what a device checks
+
+"Started" (`state: up`, the tunnel's address published to devices) is said only when **two** things are true: `cloudflared`
+has registered at Cloudflare's edge, **and the tunnel's own name exists in public DNS**. Registration comes seconds before the
+name does (measured on a real tunnel: registered at 3.8 s, one public resolver still answered "no such name" at 5.5 s, another
+until 11 to 13 s), and a device that asks in that gap can be told "no such name" and remember it for the zone's negative TTL
+(1800 s). So the daemon looks once a second, for at most 20 seconds, and then says so and publishes anyway
+(`tunnel name not visible in public DNS yet — announced anyway`).
+
+**What that look sends.** One DNS-over-HTTPS read per second to Cloudflare's public resolver
+(`https://cloudflare-dns.com/dns-query`), carrying **only the tunnel's own hostname** (the name the hosted service created for
+this daemon) and the record type `A`. No daemon id, no token, no account, nothing about the machine or its users. It goes out
+through the same injected fetch as the other hosted reads, so a suite never dials it, and it needs no secret.
+
+**What a device checks.** Choosing "Tunnel only" opens the tunnel's carrier address from that device first (4 s cap) and keeps
+the choice only if the socket opens; otherwise nothing changes, the page keeps the way it has, and the words say which side
+fails ("the machine reported its tunnel up, but this device cannot open <name>: a network or filter on this device may block
+it"). A browser reports a missing name, a refused connection and a block alike (close code 1006, no reason), so the words do not
+claim a cause. A socket that opens is not a whole session: a session that then fails is the escape's to offer ("Back to Relay").
+
 ## Turning it off
 
 Set every account `"accepting": false` to stop new tunnels, or install an empty array (`[]`) to make

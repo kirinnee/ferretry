@@ -109,10 +109,20 @@ export interface TunnelCarrierDependencies {
   readonly random: () => number;
   /** Publishes the tunnel at a URL, or withdraws it with `undefined`. */
   readonly publish: (tunnelUrl: string | undefined) => void;
+  /**
+   * Whether the tunnel's hostname exists in public DNS yet. `cloudflared` registers seconds before it does, and a device that
+   * asks in the gap may keep the "no such name" for the zone's negative TTL: the tunnel is announced when the name is there, or
+   * after {@link NAME_WAIT_ATTEMPTS} looks, saying so. Absent: announced at registration, as before.
+   */
+  readonly resolves?: ((host: string) => Promise<boolean>) | undefined;
   readonly notices: TunnelCarrierNotices;
 }
 
 const NOTHING = (): void => undefined;
+
+/** How many looks (one a second) the tunnel's name gets before the tunnel is announced anyway. */
+export const NAME_WAIT_ATTEMPTS = 20;
+const NAME_LOOK_EVERY_MS = 1_000;
 
 /** The label every boot line about this carrier starts with, so a reader can find all of them. */
 const OFF = 'tunnel carrier off —';
@@ -137,6 +147,8 @@ export class TunnelCarrier {
   #tunnelUrl: string | undefined;
   #published: string | undefined;
   #announced = false;
+  /** The next look at the tunnel's name, while it is not announced for want of one. */
+  #nameTimer: ScheduledAction | undefined;
   #state: TunnelState;
   #reason: string | undefined;
 
@@ -216,6 +228,7 @@ export class TunnelCarrier {
    */
   async stop(): Promise<void> {
     this.#stopped = true;
+    this.#nameTimer?.cancel();
     this.#cancelTimer();
     await this.#work;
     this.#publishAs(undefined);
@@ -306,6 +319,7 @@ export class TunnelCarrier {
   /** Off for good, with its reason: no connector, no address, no listener and no renewal. */
   async #takeDown(reason: string): Promise<void> {
     this.#down = true;
+    this.#nameTimer?.cancel();
     this.#cancelTimer();
     this.#unavailable(reason);
     await this.#supervisor?.stop();
@@ -349,9 +363,40 @@ export class TunnelCarrier {
 
   #registration(registered: boolean): void {
     if (this.#stopped) return;
+    this.#nameTimer?.cancel();
+    this.#nameTimer = undefined;
     if (registered) this.deps.notices.step('tunnel connector registered', this.#tunnelUrl);
     else this.deps.notices.state('tunnel withdrawn — cloudflared has no edge connection right now');
+    // Announced only once its name is there to be found: registered at the edge is the machine's word, not a device's.
+    if (
+      registered &&
+      this.#published === undefined &&
+      this.deps.resolves !== undefined &&
+      this.#tunnelUrl !== undefined
+    ) {
+      this.#track(this.#awaitName(this.#tunnelUrl, 0));
+      return;
+    }
     this.#publishCurrent();
+  }
+
+  async #awaitName(tunnelUrl: string, looked: number): Promise<void> {
+    const resolves = this.deps.resolves;
+    if (resolves === undefined) return;
+    const found = await resolves(new URL(tunnelUrl).host).catch(() => false);
+    if (this.#stopped || this.#down || this.#supervisor?.registered !== true) return;
+    if (found || looked + 1 >= NAME_WAIT_ATTEMPTS) {
+      if (!found)
+        this.deps.notices.state(
+          'tunnel name not visible in public DNS yet — announced anyway; a device that asks too early may be told no such name for a while',
+        );
+      this.#publishCurrent();
+      return;
+    }
+    this.#nameTimer = this.deps.scheduler.after(NAME_LOOK_EVERY_MS, () => {
+      this.#nameTimer = undefined;
+      if (!this.#stopped) this.#track(this.#awaitName(tunnelUrl, looked + 1));
+    });
   }
 
   /** Published exactly while the connector is registered and a hostname is provisioned. */

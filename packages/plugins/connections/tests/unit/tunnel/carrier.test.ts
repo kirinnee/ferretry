@@ -8,6 +8,7 @@ import type { TunnelRequestSigner as DaemonIdentity } from '../../../daemon/lib/
 import should from 'should';
 import { DaemonTunnelCarrierSchema } from '../../../daemon/lib/tunnel/entry.ts';
 import { CLOUDFLARED_CHANGED } from '../../../daemon/lib/tunnel/connector.ts';
+import { NAME_WAIT_ATTEMPTS } from '../../../daemon/lib/tunnel/carrier.ts';
 import {
   CLOUDFLARED_NOT_ON_PATH,
   type CloudflaredLocation,
@@ -859,5 +860,72 @@ describe('Ferretry’s own copy of the program', () => {
     should([world.listener.opened, world.listener.closed]).deepEqual([1, 1]);
     should(world.scheduler.armed).deepEqual([]);
     should(world.processes.spawned.length).equal(1);
+  });
+});
+
+describe('the tunnel is announced when its name can be found', () => {
+  const NAME_HOST = 'quiet-otter.tunnels.example';
+
+  it('should hold the announcement while the name does not resolve, and announce once it does', async () => {
+    // Arrange
+    const asked: string[] = [];
+    const answers = [false, false, true];
+    await started({
+      resolves: async host => {
+        asked.push(host);
+        return answers.shift() ?? true;
+      },
+    });
+
+    // Act
+    world.processes.latest.say(registered(0));
+    await settle();
+    const afterFirstLook = [...world.published];
+    world.scheduler.fire();
+    await settle();
+    const afterSecondLook = [...world.published];
+    world.scheduler.fire();
+    await settle();
+
+    // Assert — registered at the edge is not yet "started": nothing was published until the name was there.
+    should(afterFirstLook).deepEqual([]);
+    should(afterSecondLook).deepEqual([]);
+    should(world.published).deepEqual(['https://quiet-otter.tunnels.example']);
+    should(asked).deepEqual([NAME_HOST, NAME_HOST, NAME_HOST]);
+  });
+
+  it('should announce anyway once the name has had its looks, and say that it was not there', async () => {
+    // Arrange
+    const subject = await started({ resolves: async () => false });
+
+    // Act
+    world.processes.latest.say(registered(0));
+    await settle();
+    for (let look = 1; look < NAME_WAIT_ATTEMPTS; look += 1) {
+      world.scheduler.fire();
+      await settle();
+    }
+
+    // Assert
+    should(world.published).deepEqual(['https://quiet-otter.tunnels.example']);
+    should(subject.status.state).equal('up');
+    should(world.notices.stated.some(line => line.includes('not visible in public DNS yet'))).be.true();
+  });
+
+  it('should announce nothing when the connector went away while the name was awaited', async () => {
+    // Arrange
+    await started({ resolves: async () => false });
+    world.processes.latest.say(registered(0));
+    await settle();
+
+    // Act
+    world.processes.latest.say(unregistered(0));
+    await settle();
+    world.scheduler.fire();
+    await settle();
+
+    // Assert
+    should(world.published).deepEqual([]);
+    should(world.scheduler.armed).deepEqual([]);
   });
 });
