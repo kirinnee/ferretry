@@ -92,6 +92,7 @@ afterAll(async () => {
 const lines = async (): Promise<string[]> =>
   (await readFile(results, 'utf8').catch(() => '')).split('\n').filter(line => line !== '');
 const until = async (count: number): Promise<string[]> => {
+  // 240 s: a helper started by a ferret is an UNATTENDED start and waits in the machine's own start line while a server is busy (kernel MachineLoadGuard: fixed lines, no switch); alone and on a quiet machine the whole file takes 14 to 20 s. Do not shorten it.
   for (const end = Date.now() + 240_000; Date.now() < end; await Bun.sleep(500)) {
     const got = await lines();
     if (got.length >= count) return got;
