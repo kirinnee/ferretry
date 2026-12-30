@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test';
-import { isJobAttachCommand, isJobRunCommand } from '@ferretry/std';
+import { isJobAttachCommand, startedJob } from '@ferretry/std';
 import { classifyAroundMoveRequest } from '../../../../daemon/lib/moves/command-classifier.ts';
 import { claudeShell } from '../../../support/daemon/claude-shell.ts';
 
@@ -11,8 +11,8 @@ interface MadeUp {
   readonly text: string;
   /** Something of the ferret's stands beside the kept job. */
   readonly more: boolean;
-  /** How many `fy job run` run now: the kept job's own call, unless it only attaches. */
-  readonly running: number;
+  /** The kept jobs whose own call runs now. */
+  readonly running: readonly string[];
 }
 
 let seed = 20_261_230;
@@ -33,9 +33,11 @@ const JOINED = ['; ', ' && ', ' || ', ' & ', '\n', ' ;', '&&', '\n\n', '\r\n', '
 function madeUp(depth: number): MadeUp {
   const kind = next();
   if (depth === 0 || kind < 0.3)
-    return next() < 0.5
-      ? { more: false, running: 0, text: 'fy job attach b' }
-      : { more: false, running: 1, text: `fy job run --name b -- ${pick(QUOTED)(pick(JOBS))}` };
+    return pick<() => MadeUp>([
+      () => ({ more: false, running: [], text: 'fy job attach b' }),
+      () => ({ more: false, running: ['b'], text: `fy job run --name b -- ${pick(QUOTED)(pick(JOBS))}` }),
+      () => ({ more: false, running: ['b', 'p'], text: "fy job run --name b -- 'x | y' | fy job run --name p -- z" }),
+    ])();
   const { text, ...rest } = madeUp(depth - 1);
   if (kind < 0.55)
     return { ...rest, text: `${pick(['bash -c', '/bin/bash -lc', 'sh -c', 'zsh -c'])} ${pick(QUOTED)(text)}` };
@@ -57,7 +59,7 @@ it('should never take a shell that has more to do for one that only carries the 
     const { text, more, running } = madeUp(3);
     const verdict = classifyAroundMoveRequest(pick(shells)(text), 'exact', {
       isCall: command => isJobAttachCommand(command, 'fy'),
-      begins: command => isJobRunCommand(command, 'fy'),
+      starts: command => startedJob(command, 'fy'),
       running,
     });
     if (more) seen.more += 1;

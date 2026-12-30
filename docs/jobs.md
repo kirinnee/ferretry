@@ -208,7 +208,7 @@ proved, and refuses when it cannot read either. The Claude tool shell around an 
 each such shell's own program, with the attach call taken out, classifies safe (the rule of `requester-call.ts`): `fy job attach x && make` has not
 started `make` yet, so that shell keeps its own verdict. Claude's shell (`zsh` or `bash`) is read by its two ends there: with the call proved to run below it, what Claude and
 the person's hooks put before the command is over. What stands in quotes is one word of its command, a program behind `-c` is read line for line, and one that cannot be
-read simply is not taken apart further. A shell with more `fy job run` calls than run below it still has a job to start and keeps its own verdict too. An attachment to a job that has already ended is listed as exiting, not as "kept;
+read simply is not taken apart further. A shell with a `fy job run` call that does not run below it (told by its name, or by its own command where it has none; each stage of a pipe is its own call) still has a job to start and keeps its own verdict too. An attachment to a job that has already ended is listed as exiting, not as "kept;
 re-attach after the move". A keeper that cannot answer within 5 s proves nothing, and the classifier decides alone (fail closed).
 
 **Declared residual: a same-uid forgery inside the real `fy`.** Proving the file does not prove the code it runs. `fy` is a Bun
