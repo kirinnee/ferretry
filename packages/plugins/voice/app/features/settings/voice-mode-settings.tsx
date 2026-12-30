@@ -10,7 +10,7 @@
  */
 import { AlertTriangle, Check, Download, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { VoiceEngineView, VoiceGoogleChoice } from '../../../contract/index.ts';
+import type { VoiceEngineView, VoiceMachineEngine } from '../../../contract/index.ts';
 import { type DaemonConnection, SettingGroup, SettingRow } from '../../shell-voice.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../../hooks/use-live-voice-settings.ts';
 import { useDaemonClient } from '../../lib/voice-store.tsx';
@@ -91,7 +91,7 @@ interface VoiceModePanelProps {
   /** The machine could not be reached while it was installing: the progress below would be stale. */
   readonly lost: boolean;
   readonly onRecheck: () => void;
-  readonly onChoose: (pick: VoiceGoogleChoice) => void;
+  readonly onChoose: (pick: VoiceMachineEngine) => void;
   readonly onFetchStopWords: () => void;
   readonly reply: ReplyVoiceState;
   readonly source: ReplyVoiceSourceState;

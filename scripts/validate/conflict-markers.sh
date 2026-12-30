@@ -61,7 +61,8 @@ set -euo pipefail
 # ## FILE SET, PATTERN, AND UNIT
 #
 # The file set is every file `git grep` searches — exactly what a commit contains, tracked only, so a
-# scratch file nobody is committing cannot fail somebody's commit. The patterns are the six literal
+# scratch file nobody is committing cannot fail somebody's commit. Binary files are left out (`-I`): git
+# never writes a marker into one, and a compiled library can hold seven `<` in a row. The patterns are the six literal
 # and anchored shapes below; one matching line is one unit. Compared with `--fixed-strings` throughout
 # because `rg -r` is `--replace` and a pattern search for `<<<` in a shell would be one quoting
 # mistake away from a different question — `git grep -F` treats each shape as a literal, so nothing
@@ -153,12 +154,12 @@ die_on_grep_error() {
 matches=''
 
 for marker in "${raw_markers[@]}" "${laundered_markers[@]}"; do
-  found="$(git grep -n -F -e "${marker}")" || die_on_grep_error "$?" "the '${marker}' marker"
+  found="$(git grep -I -n -F -e "${marker}")" || die_on_grep_error "$?" "the '${marker}' marker"
   [ -n "${found}" ] && matches+="${found}"$'\n'
 done
 
 # The setext case, which is a whole line rather than a prefix. Seven `=` is what git writes.
-found="$(git grep -n -E '^=======$')" || die_on_grep_error "$?" "the setext '=======' line"
+found="$(git grep -I -n -E '^=======$')" || die_on_grep_error "$?" "the setext '=======' line"
 [ -n "${found}" ] && matches+="${found}"$'\n'
 
 # ─── attribution ──────────────────────────────────────────────────────────────────────────────

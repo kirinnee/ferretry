@@ -17,6 +17,11 @@ export const MODEL_NEEDS = {
   google: 2.2 * GB,
   'google-small': 1.1 * GB,
   native: 1.5 * GB,
+  /**
+   * TinyASR. The whole program with it, listening alone, two threads, on Intel (2026-12-30, tests/realworld/tiny-asr.realworld.test.ts): 395 MiB at its
+   * highest with one language after 60 turns, 451 with two; this and the host's own part are 477. A whole call with speaking is not measured.
+   */
+  tiny: 0.4 * GB,
   wasm: 1.6 * GB,
   'reply-native': 0.8 * GB,
   'reply-wasm': 1 * GB,
@@ -42,6 +47,7 @@ const PROGRAM: Readonly<Record<VoiceModel, HostProgram>> = {
   google: 'google',
   'google-small': 'google',
   native: 'speech',
+  tiny: 'speech',
   wasm: 'speech',
   'reply-native': 'reply',
   'reply-wasm': 'reply',

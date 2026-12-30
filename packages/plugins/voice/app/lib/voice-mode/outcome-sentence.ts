@@ -1,8 +1,11 @@
 import { SPEED_CODES, type TurnOutcome } from '../../../contract/index.ts';
 
+/** A voice was heard and no word came of it. Shown, never spoken, and not while the reply is being read (`voice-mode-panel.tsx`). */
+export const NOT_CAUGHT_SENTENCE = 'I did not catch that. Say it again.';
+
 /** What the machine says about a turn that ended badly. A good turn needs no sentence: the chat shows the message. */
 const OUTCOME_SENTENCE: Readonly<Record<string, string>> = {
-  dropped: 'No words that time.',
+  dropped: NOT_CAUGHT_SENTENCE,
   failed: 'The machine could not turn that into words. Try again.',
   cancelled: 'The machine did not hear back from this device, so nothing was sent.',
 };
