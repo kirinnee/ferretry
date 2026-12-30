@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { compareDumps, ownersWords, ownersWordsKept, say } from '../../support/owner-words/compare.ts';
-import { type Dump, type TableDump, dumpDatabase } from '../../support/owner-words/dump.ts';
+import { type Dump, type TableDump, dumpDatabase, dumpFrom } from '../../support/owner-words/dump.ts';
 import { type OwnerWordsWorld, ownerWordsWorld } from '../../support/owner-words/store.ts';
 
 let world: OwnerWordsWorld;
@@ -131,37 +131,32 @@ describe('the made-up store', () => {
     }
   });
 
-  test('a table that cannot be read stops the dump, by name; a derived one stays in it, marked', async () => {
-    const home = await mkdtemp(`${tmpdir()}/fy-dump-broken-`);
+  test('a table that cannot be read stops the dump, by name; a derived one stays in it, marked', () => {
+    const real = new Database(world.asks.rig.path, { readonly: true });
+    // A connection that fails to read one table, as a copy of the file cut short does.
+    const failing = (table: string) =>
+      ({
+        query: (sql: string) =>
+          sql.includes(`FROM "${table}"`)
+            ? {
+                all: () => {
+                  throw new Error('database disk image is malformed');
+                },
+              }
+            : real.query(sql),
+      }) as never;
     try {
-      const copy = `${home}/copy.sqlite`;
-      const source = new Database(world.asks.rig.path, { readonly: true });
-      source.run('VACUUM INTO ?', [copy]);
-      source.close();
-      const grown = new Database(copy);
-      // abs() of the smallest integer overflows, so reading this row fails: a copy cut short reads the same way.
-      grown.run('CREATE TABLE broken_words (a INTEGER)');
-      grown.run('INSERT INTO broken_words (a) VALUES (-9223372036854775808)');
-      // The column is added to the stored definition after the row stands, so only a READ of the row fails.
-      grown.run('PRAGMA writable_schema = ON');
-      grown.run(
-        "UPDATE sqlite_master SET sql = 'CREATE TABLE broken_words (a INTEGER, b INTEGER AS (abs(a)))' WHERE name = 'broken_words'",
+      expect(() => dumpFrom(failing('ask_tabs'))).toThrow(
+        'the table ask_tabs could not be read: database disk image is malformed',
       );
-      grown.close();
-      expect(() => dumpDatabase(copy)).toThrow('the table broken_words could not be read');
-      // A virtual table of a module nobody knows is derived: it stays in the dump, marked.
-      const cleaned = new Database(copy);
-      cleaned.run('DROP TABLE broken_words');
-      cleaned.run('PRAGMA writable_schema = ON');
-      cleaned.run(
-        "INSERT INTO sqlite_master (type, name, tbl_name, rootpage, sql) VALUES ('table', 'unknown_index', 'unknown_index', 0, 'CREATE VIRTUAL TABLE unknown_index USING nosuchmodule(words)')",
-      );
-      cleaned.close();
-      const dumped = dumpDatabase(copy);
-      expect(dumped.unknown_index?.derived).toBe(true);
-      expect(dumped.unknown_index?.unreadable).toContain('nosuchmodule');
+      // A derived table (the full-text index) keeps its place in the dump, marked.
+      const dumped = dumpFrom(failing('asks_fts_data'));
+      expect(dumped.asks_fts_data?.derived).toBe(true);
+      expect(dumped.asks_fts_data?.unreadable).toBe('database disk image is malformed');
+      expect(dumped.asks_fts_data?.rows).toEqual({});
+      expect(Object.keys(dumped.ask_tabs?.rows ?? {}).length).toBeGreaterThan(0);
     } finally {
-      await rm(home, { recursive: true, force: true });
+      real.close();
     }
   });
 
