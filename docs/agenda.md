@@ -1886,7 +1886,16 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
     The item scrolls between that line and the message box, which are always in sight; on a phone both are one line high. Every option is the same size, one under the other, the pick only a small badge.
   - **Order**: in the Inbox most urgent first, then the one waiting longest; Requests are one queue, the oldest first. The list is taken once when the
     deck opens, from the rows of the SAME place and filter; an item answered, put off or closed elsewhere drops out, one raised since
-    waits for **All sorted**, which offers it.
+    waits for the end of the deck, which offers it.
+  - **The end of the deck** (`features/deck/deck-end.ts`, `deck-end.tsx`, `use-deck-lap.ts`) says what is open and never says "empty" while one waits.
+    SKIPPED left: "You skipped 3. Look at them again?" with one filled button, **Review skipped**, which starts the deck anew with those alone in the
+    order they were shown (swipes and keys work there too), and a quiet **Later** that closes. A skip in the review asks the same question again;
+    a pass never starts by itself. Nothing skipped: "Your inbox is empty." and the way back, unless something else is open, then "All sorted." and
+    a line: items that are open in the list now and were not skipped in this pass are named as new ("2 new items came in while you sorted.") with
+    **Sort the new ones** (quiet when Review skipped is also there; filled when it is alone). That covers items raised since, and an item answered or put off
+    here that the list dropped and holds again (a Later fell due, something reopened it); an item only on its way out of the list is not counted.
+    Typed values stay in the list and are named. An item put off with Later is not open: a line says "3 come back later."; an Undo takes it back.
+    A refused answer comes again at the end of the pass, before the question.
   - **A swipe never answers.** Touch only (the gesture's `pointerType`, never the width: a mouse uses the buttons). **Left is Skip**:
     nothing is sent, the item stays open, the next item. **Right is Later**: the page's own snooze, sent at once, to tomorrow 9:00 in the
     device's own time zone; the bar then says "Back at 9:00 AM tomorrow · Change · Undo" until the next act. Change offers 1 hour, 4 hours,
@@ -1905,7 +1914,7 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
   - **What a swipe does** comes from one small object (`features/deck/deck-actions.ts`: left, right, the default time), so a setting
     can replace it later. The times are one pure function each (`later-times.ts`).
   - **Reduced motion** (the system's or Settings › Appearance › Motion) keeps the item still and shows the pill over the middle of it.
-    Focus lands on the next item. Escape on All sorted goes back to the list. X goes back to the list: nothing waits in the deck.
+    Focus lands on the next item. Escape on the end of the deck goes back to the list. X goes back to the list: nothing waits in the deck.
 
 - **A machine whose boards could not be read says so on its own line, and why** — "Couldn't read 3 items on Office
   EC2 — the machine hit an error. Trying again." The reason is the last failed read's: `the machine hit an error` (a
