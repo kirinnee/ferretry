@@ -228,13 +228,20 @@ process; no other ferret's or the owner's work is reachable through it. The comp
 | A start script between the pane's shell and the harness                    | It stands on the way from that shell to the harness, and is no shell that was handed a command                                       |
 
 "A child of the harness that is no shell" is **not** the rule: a shell often gives its place to the last command it runs, so a `git push` stands there too.
-Such a command never has both lines: Claude writes a call's output to a file, Codex gives a command a terminal or no input, and the last program of a
-pipeline hears another program. The proof is the kernel's: a pipe's two ends have one number, a pair of sockets (what Node and Bun give a child) two numbers in
+Codex never gives such a command both lines: it gets a terminal, or no input. Claude mostly writes a call's output to a file, but a monitor's command
+can have both, so below Claude the program must also be free of the mark Claude gives to every command it runs: the variable `CLAUDE_CODE_CHILD_SESSION`.
+Only whether that NAME is there is asked (`hostFacts.procHasVariable`: yes, no or not readable, never a value), and not readable is a job. The last
+program of a pipeline hears another program. The proof is the kernel's: a pipe's two ends have one number, a pair of sockets (what Node and Bun give a child) two numbers in
 a row. In doubt it is a job, never a helper. The lines count only below Claude and Codex, whose way with a command was looked at; below any other
 harness (OpenCode, Copilot, Ferretry's own) a program Ferretry does not know by its name stays a job. A program that would leave
 something half done must have run for more than ten minutes before its lines are believed, because a hook looks the same while it runs.
-A tool server can run a command for the ferret (an apply, a push, a publish). Such a child is not hidden by its server: it holds as itself. So does a
-`docker run` that a server's own start script leads to.
+A tool server can run a command for the ferret. Such a child is not hidden by its server: anything that would leave something half done (an apply, a push,
+a publish), and a SHELL handed a command the gate holds for anywhere else, one Ferretry does not know included (`bash -c './release.sh'`). They hold as
+themselves, with what they start. The one shell that is the server's own is the one a package manager opens for the package it was told to start
+(`npm exec`, `npx`, `pnpm dlx`, `yarn dlx`), known by the words above it. A `docker run` that a server's own start script leads to holds too.
+**What cannot be told apart:** a program a server starts with NO shell, that Ferretry does not know, looks like the server's own helper (the browser it
+drives), so it does not hold. And a call a server works on inside its own process leaves nothing to see: it holds nothing, but a ferret whose turn was at
+work is told that a call to a tool server may have been cut, and to look whether it was done before it makes it again.
 When the move comes they end with the pane like everything below it: asked, then forced, each by its number AND start time, read again before each signal
 (`adapters/tmux/session-tree-end.ts`).
 
