@@ -23,6 +23,9 @@ import {
 } from './update-now.tsx';
 import './behind-bar.css';
 
+/** How long after each asking the page asks again which build the computer is, while its line says it was updated and the computer still looks older. */
+const ASK_AGAIN_MS: readonly number[] = [2_000, 6_000, 15_000, 30_000];
+
 interface RowProps {
   /** Few enough for two short rows beside the button on a phone: the line stands on every page. */
   readonly words: string;
@@ -76,8 +79,20 @@ function ComputerBehind({
   // so the line becomes the one that says to reload. The page itself is never loaded here: it may be in use.
   const ask = useRef(onUpdated);
   ask.current = onUpdated;
+  // One answer can be lost as the computer comes up again: asked a few times, with an end, and only while this line stands (once the page knows the
+  // computer is newer the line is the other one and this one is gone with its timers).
   useEffect(() => {
-    if (updated) ask.current();
+    if (!updated) return undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let asked = 0;
+    const again = (): void => {
+      ask.current();
+      asked += 1;
+      const wait = ASK_AGAIN_MS[asked - 1];
+      if (wait !== undefined) timer = setTimeout(again, wait);
+    };
+    again();
+    return () => clearTimeout(timer);
   }, [updated]);
   useTellsOfUpdate(daemon, view.phase === 'updating' && !view.slow);
   const [opened, setOpened] = useState(false);
@@ -125,7 +140,7 @@ function ComputerBehind({
       tells={tells}
       words={
         updated
-          ? 'This computer was updated.'
+          ? 'Some parts are closed. This computer was updated.'
           : press
             ? 'Some parts are closed. Updating takes a minute.'
             : 'Some parts are closed until an update.'
