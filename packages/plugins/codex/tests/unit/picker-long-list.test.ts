@@ -185,6 +185,21 @@ describe('a Codex model list longer than its window', () => {
     should([pane.open, pane.pressed]).eql(['no', ['Escape']]);
   });
 
+  it('knows a model whose catalog writes its name with hyphens and whose row has a space, in sight and below', async () => {
+    const spaced = MODELS.map(name => name.replace(/-(?=[A-Z])/gu, ' '));
+    for (const name of ['GPT-6-Luna', 'GPT-5.6-Luna']) {
+      const pane = new ListPane(spaced);
+      should(await drive(pane, name)).equal('changed');
+      should(pane.model).equal(name.replace(/-(?=[A-Z])/gu, ' '));
+    }
+    // One digit apart is another model, and two rows of one name are none.
+    const without = new ListPane(['GPT-6 Sol', 'GPT-6 Luna', 'GPT-5.5', 'GPT-6.1-Sol']);
+    should(await drive(without, 'GPT-5.6-Luna')).match(/did not offer gpt-5\.6-luna/u);
+    const twice = new ListPane(['GPT-5.6 Luna', 'gpt-5.6 luna', 'GPT-5.5', 'GPT-6.1-Sol']);
+    should(await drive(twice, 'GPT-5.6-Luna')).match(/did not offer gpt-5\.6-luna/u);
+    should([without.pressed, twice.pressed]).eql([[], []]);
+  });
+
   it('walks round to a row above the window', async () => {
     const pane = new ListPane();
     pane.at = 10;

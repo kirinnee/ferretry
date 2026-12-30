@@ -149,14 +149,24 @@ const MORE_REASONING_ROW = 'More reasoning…';
 /** Codex asks which scopes a level change applies to when the session is in Plan mode. */
 const PLAN_SCOPE_ROW = 'Apply to global default and Plan mode override';
 
-/** Row names are matched case-insensitively: Codex title-cases them and a catalog value need not. */
-const sameName = (name: string, wanted: string): boolean =>
-  name.toLocaleLowerCase() === wanted.trim().toLocaleLowerCase();
+/**
+ * One name, however it is cased and whether its words are joined by a space or a hyphen. Codex title-cases a name its
+ * catalog need not, and one Codex (0.180.0) says `GPT-5.6-Luna` in its catalog and draws `GPT-5.6 Luna` in its list. Nothing
+ * else is forgiven: every letter, digit and dot still has to be the same.
+ */
+const nameKey = (name: string): string =>
+  name
+    .trim()
+    .toLocaleLowerCase()
+    .replace(/[\s-]+/gu, '-');
+const sameName = (name: string, wanted: string): boolean => nameKey(name) === nameKey(wanted);
 
 function rowNamed(screen: CodexPickerScreen, name: string): CodexPickerRow | undefined {
   const exact = pickerRowFor(screen, name);
   if (exact !== undefined) return exact;
-  return screen.rows.find(row => sameName(row.name, name));
+  const alike = screen.rows.filter(row => sameName(row.name, name));
+  // Two rows with one name are a list nobody can choose from safely.
+  return alike.length === 1 ? alike[0] : undefined;
 }
 
 /**
@@ -363,7 +373,7 @@ export class CodexModelPickerDriver {
     stage: string,
     row: CodexPickerRow | undefined = rowNamed(screen, name),
   ): Promise<void> {
-    if (row === undefined) throw new CodexPickerDriveError(`Codex picker did not offer ${name} on ${stage}`);
+    if (row === undefined) throw new CodexPickerDriveError(`Codex did not offer ${name} on ${stage}`);
     // Codex's list accepts single-digit shortcuts only. Do not degrade into arrow counting if a
     // catalog grows past nine: failing visibly is safer than selecting the wrong model.
     if (row.number > 9)
