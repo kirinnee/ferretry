@@ -86,7 +86,7 @@ const leadWord = (
 const leftLine = (question: Pick<YesQuestion, 'of'>): string =>
   `A ${question.of} waits for your yes. Approve is on this page.`;
 const leftText = (question: Pick<YesQuestion, 'of' | 'version'>): string =>
-  `The ${question.of} (version ${String(question.version)}) waits for your yes, and no ferret showed it to you. The whole ${question.of} and Approve are on this page.`;
+  `No ferret showed you the ${question.of} (version ${String(question.version)}) when it was written. The whole ${question.of} is on this page, with Approve while it is open.`;
 /** Whether a mark says that a plan or a design waits, and nothing else. */
 const isMark = (line: string): boolean => line === leftLine({ of: 'spec' }) || line === leftLine({ of: 'design' });
 

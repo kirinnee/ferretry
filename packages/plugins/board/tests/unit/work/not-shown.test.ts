@@ -101,7 +101,9 @@ describe('the road for a plan nobody shows', () => {
     await word?.leave();
     expect(w.left).toEqual([expect.stringContaining('F3 not-shown.A12.')]);
     expect(w.left[0]).toContain('A spec waits for your yes. Approve is on this page.');
-    expect(w.left[0]).toContain('The whole spec and Approve are on this page');
+    expect(w.left[0]).toContain(
+      'No ferret showed you the spec (version 2) when it was written. The whole spec is on this page, with Approve while it is open.',
+    );
     expect(w.left[0]).not.toContain('&F3');
   });
 
