@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { leadAliveOf, leadModeOf } from '../../daemon/lib/watch/lead-state.ts';
+import { leadAliveOf, leadModeOf, leadWallsOf } from '../../daemon/lib/watch/lead-state.ts';
 
 const lead = 'oak' as FerretId;
 const command = { probe: { kind: 'command', target: 'true', timeoutSec: 10 } } as const;
@@ -133,5 +133,44 @@ describe('whether the lead of a self-started watch is there', () => {
 
   test('a read that fails is not known (nothing ends, nothing is told)', async () => {
     expect(await aliveOf({ record: { state: 'working' }, roster: 'throws' })).toBe('unknown');
+  });
+});
+
+describe('the walls of the runtime of a lead: where a check the daemon spawns runs outside what its ferret may run', () => {
+  const wallsOf = (options: {
+    readonly record?: { runtime?: string } | undefined;
+    readonly catalog?:
+      | readonly { name: string; id: string; harness: string; fixedLayer?: { agentPermissions?: string } }[]
+      | undefined;
+    readonly drift?: Drift;
+  }) =>
+    leadWallsOf({ get: async () => options.record as never, launchDrift: async () => options.drift as never }, () =>
+      options.catalog === undefined ? undefined : ({ catalog: async () => options.catalog } as never),
+    )(lead);
+  const claude = (permissions: string) => [
+    { name: 'rt', id: 'r-1', harness: 'claude-code', fixedLayer: { agentPermissions: permissions } },
+  ];
+  const codex = (permissions: string) => [
+    { name: 'rt', id: 'r-2', harness: 'codex', fixedLayer: { agentPermissions: permissions } },
+  ];
+
+  test('Claude has none on any mode: its own judge sees the whole command', async () => {
+    expect(await wallsOf({ record: { runtime: 'rt' }, catalog: claude('auto') })).toBe('open');
+    expect(await wallsOf({ record: { runtime: 'rt' }, catalog: claude('skip'), drift: 'mode' })).toBe('open');
+  });
+
+  test('Codex on Auto has walls; on skip it has none only while it runs as launched', async () => {
+    expect(await wallsOf({ record: { runtime: 'rt' }, catalog: codex('auto') })).toBe('walls');
+    expect(await wallsOf({ record: { runtime: 'rt' }, catalog: codex('skip'), drift: 'current' })).toBe('open');
+    expect(await wallsOf({ record: { runtime: 'rt' }, catalog: codex('skip'), drift: 'other' })).toBe('open');
+    expect(await wallsOf({ record: { runtime: 'rt' }, catalog: codex('skip'), drift: 'mode' })).toBe('walls');
+    expect(await wallsOf({ record: { runtime: 'rt' }, catalog: codex('skip'), drift: 'unknown' })).toBe('unknown');
+  });
+
+  test('what cannot be read is unknown, never open', async () => {
+    expect(await wallsOf({ record: undefined, catalog: codex('skip') })).toBe('unknown');
+    expect(await wallsOf({ record: {}, catalog: codex('skip') })).toBe('unknown');
+    expect(await wallsOf({ record: { runtime: 'rt' }, catalog: undefined })).toBe('unknown');
+    expect(await wallsOf({ record: { runtime: 'other' }, catalog: codex('skip') })).toBe('unknown');
   });
 });

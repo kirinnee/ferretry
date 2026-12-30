@@ -59,15 +59,11 @@ describe('the quiet line of a watch its ferret started for itself', () => {
     expect(r.raised.map(item => item.key)).toEqual([aloneAskKey('F12', 1), aloneAskKey('F12', 2)]);
   });
 
-  test('a waiting watch that starts by itself under the rules is not asked about, and nothing is raised for the question', async () => {
+  test('an older waiting watch is left alone: its question is raised as it was, and nothing about it starts by itself', async () => {
     const r = itemsRig();
     r.world.watches.set('F12', watchFacts({ approval: 'pending' }));
-    r.world.startAlone = async task => {
-      r.world.watches.set(task, watchFacts({ alone: true, approval: 'approved' }));
-      return true;
-    };
     await r.items.reconcile();
-    expect(r.raised.map(item => item.key.split(':')[0])).toEqual(['loops.alone']);
+    expect(r.raised.map(item => item.key.split(':')[0])).toEqual(['loops.watch']);
   });
 });
 

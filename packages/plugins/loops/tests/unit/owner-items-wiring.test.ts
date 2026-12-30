@@ -20,7 +20,6 @@ const build = (conversation: () => unknown) => {
       waiting: async () => [],
       facts: async () => undefined,
       startedAlone: async () => [],
-      startAlone: async () => false,
       turnedAway: async () => undefined,
     },
     runs: {
