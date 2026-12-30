@@ -1068,6 +1068,71 @@ describe('a request whose caller left', () => {
     should(gate.snapshot()).eql({ daemon: first, acts: ['change a rule'], busy: false });
   });
 
+  describe('a slow ended press, and a later press on the same machine', () => {
+    /** A asked and was pressed (its options are still on the way); A's caller left; D asked and was pressed. */
+    async function slowPhone() {
+      const rig = sheet();
+      const leavingA = leaves();
+      const a = rig.gate.require(first, 'open a terminal', 'explicit', undefined, undefined, undefined, leavingA.signal);
+      void rig.gate.confirm();
+      await flush();
+      leavingA.abort();
+      const d = rig.gate.require(first, 'change a rule');
+      should(rig.gate.snapshot()).eql({ daemon: first, acts: ['change a rule'], busy: false });
+      void rig.gate.confirm();
+      await flush();
+      return { ...rig, a, d };
+    }
+
+    it('should start a ceremony of its own for the later press, never join the one that is ending', async () => {
+      // Arrange, Act
+      const { gate, signals } = await slowPhone();
+
+      // Assert — two ceremonies; the first was told to stop, the second was not; the prompt is D's, busy.
+      should(signals.length).equal(2);
+      should(signals[0]?.aborted).be.true();
+      should(signals[1]?.aborted).be.false();
+      should(gate.snapshot()).eql({ daemon: first, acts: ['change a rule'], busy: true });
+    });
+
+    it('should leave the later prompt as it is when the ended press fails late', async () => {
+      // Arrange
+      const { gate, pending } = await slowPhone();
+
+      // Act — the options come, the ended press ends with its own failure.
+      pending[0]?.reject(new DOMException('aborted', 'AbortError'));
+      await flush();
+
+      // Assert — still D's acts, still busy, no failure written over it, and nobody answered.
+      should(gate.snapshot()).eql({ daemon: first, acts: ['change a rule'], busy: true });
+    });
+
+    it('should not answer the later request with the late yes of the ended press', async () => {
+      // Arrange
+      const { gate, pending, d } = await slowPhone();
+      let answered: boolean | undefined;
+      void d.then(stepped => {
+        answered = stepped;
+      });
+
+      // Act — the late yes of A's press, then D's own.
+      pending[0]?.resolve();
+      await flush();
+
+      // Assert — D still waits, with its own prompt busy.
+      should(answered).be.undefined();
+      should(gate.snapshot()).eql({ daemon: first, acts: ['change a rule'], busy: true });
+
+      // Act — D's own press ends.
+      pending[1]?.resolve();
+      await flush();
+
+      // Assert
+      should(answered).be.true();
+      should(gate.snapshot()).be.null();
+    });
+  });
+
   it('should drop the listener when the prompt settles, so a caller that leaves later touches nothing', async () => {
     // Arrange
     const { gate, pending } = sheet();
