@@ -119,6 +119,13 @@ export const CANNOT_LOOK_DIRECTLY = 'You cannot look at this kind directly. Use 
 const SURELY_UNREADABLE =
   /^(?:audio|video)\/|^application\/(?:zip|gzip|x-gzip|x-tar|x-bzip2|x-xz|zstd|x-zstd|x-7z-compressed|vnd\.rar|x-rar-compressed|java-archive|vnd\.android\.package-archive|x-msdownload|x-msi|x-executable|x-mach-binary|x-sharedlib|x-apple-diskimage|x-debian-package|x-rpm|wasm|msword|vnd\.ms-(?:excel|powerpoint)|vnd\.openxmlformats-officedocument\.|vnd\.oasis\.opendocument\.)/u;
 
+/** A kind as it is written for the agent: `word/word` alone. What the sender said beyond that shape is never repeated. */
+const PLAIN_KIND = /^[a-z0-9][a-z0-9.+-]{0,99}\/[a-z0-9][a-z0-9.+-]{0,99}$/iu;
+const writtenKind = (mime: string): string => {
+  const kind = (mime.split(';')[0] ?? '').trim();
+  return PLAIN_KIND.test(kind) ? kind : 'application/octet-stream';
+};
+
 /** Whether the kind is surely unreadable by the agent's own file reading (a hint, never a gate: every kind is delivered). */
 export function cannotLookDirectly(mime: string): boolean {
   return SURELY_UNREADABLE.test(mime.toLowerCase());
@@ -144,7 +151,7 @@ export interface OpeningFile {
 
 /** The line that names one file in the section (what {@link parseOpeningAttachments} reads back). */
 export const openingFileLine = (file: OpeningFile): string =>
-  `- \`${file.filename}\` — ${file.mime}, ${file.bytes} bytes — ${file.file}`;
+  `- \`${file.filename}\` — ${writtenKind(file.mime)}, ${file.bytes} bytes — ${file.file}`;
 const OPENING_FILE_LINE = /^- `(.+?)` — ([^,\s]+), (\d+) bytes — (.+)$/u;
 /** What a file's extracted text or a refusal to extract it adds under its line: indented, never a file of its own. */
 const OPENING_SUB_LINE = /^ {2}- /u;
@@ -183,7 +190,7 @@ export function messageWithAttachments(message: string, files: readonly Delivere
   if (files.length === 0) return message;
   const lines = files.map(
     file =>
-      `- ${file.path} (${file.mime})${file.named === undefined ? '' : ` — In this message it is ${file.named}`}${cannotLookDirectly(file.mime) ? ` — ${CANNOT_LOOK_DIRECTLY}` : ''}`,
+      `- ${file.path} (${writtenKind(file.mime)})${file.named === undefined ? '' : ` — In this message it is ${file.named}`}${cannotLookDirectly(writtenKind(file.mime)) ? ` — ${CANNOT_LOOK_DIRECTLY}` : ''}`,
   );
   return `${message}${ATTACHED_FILES}${lines.join('\n')}`;
 }

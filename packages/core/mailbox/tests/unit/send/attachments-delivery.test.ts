@@ -38,4 +38,13 @@ describe('attachment delivery', () => {
         '- /state/attachments/d/s/att_2/note.m4a (audio/mp4) — You cannot look at this kind directly. Use a program on this computer to read it.',
     );
   });
+
+  it('writes a kind without what stands behind its semicolon', () => {
+    const files = [
+      { path: '/s/a.txt', mime: 'text/plain; charset=utf-8' },
+      { path: '/s/b.svg', mime: 'image/svg+xml' },
+    ];
+    const text = messageWithAttachments('see', files);
+    should(text.endsWith('- /s/a.txt (text/plain)\n- /s/b.svg (image/svg+xml)')).be.true();
+  });
 });
