@@ -171,6 +171,13 @@ it('a ferret of the real start gets its own project’s secrets, a helper told a
   const held = await record(helper);
   expect(held.parent).toBe(a);
   expect(held.projectId).toBe(p1);
+  if (answers(all, helper).length !== 3) {
+    // The helper's own probe did not report: say where its start stood.
+    const err = await readFile(`${results}.err`, 'utf8').catch(() => '(none)');
+    throw new Error(
+      `the helper never reported: state=${String(held.state)} ${newOut.slice(0, 300)} | lines=${all.join(' / ').slice(0, 600)} | err=${err.slice(0, 300)}`,
+    );
+  }
   expect(answers(all, helper)).toEqual(['FAKE_MACHINE_Q1 GOT', 'FAKE_P1_Q2 GOT', 'FAKE_P2_Q3 NOT GOT']);
 
   // N: the owner's start in a folder no project owns: the machine's secret only.
