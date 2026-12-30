@@ -247,17 +247,12 @@ const judge = (label: string, title: string, log: Sample[], pressed: number, mus
 
 const pictures = async (name: string): Promise<void> => {
   if (shots === '') return;
-  const cdp = await context.newCDPSession(page);
-  await cdp.send('Emulation.setDeviceMetricsOverride', {
-    width: 390,
-    height: 3000,
-    deviceScaleFactor: 1,
-    mobile: true,
-  });
+  await page.setViewportSize({ width: 390, height: 3000 });
   await sleep(1_500);
   const bubbles = page.locator('.fy-message-user:has(.fy-agenda-msg)');
   await bubbles.last().screenshot({ path: `${shots}/${name}-390.png` });
-  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await page.setViewportSize(TALLER);
+  await sleep(1_000);
 };
 
 describe('a long form answered in the page, from the press to read', () => {
