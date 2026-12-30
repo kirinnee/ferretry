@@ -312,10 +312,10 @@ const withNextCommand = (error: unknown, id: string, binary: string): never => {
     : undefined;
   const at = /a task at (new|triage|discovery|spec) cannot move to done/u.exec(words)?.[1] ?? unplanned;
   if (!(error instanceof Error) || at === undefined) throw error;
-  // A task already at spec has no stage to go to, and a plan that is written waits for the owner's yes: it is not written twice.
+  // A task already at spec has no stage to go to, and a plan that is written needs its yes: it is not written twice.
   if (at === 'spec')
     return refuse(
-      `${error.message}\nIts plan has no yes yet. No plan written: \`${binary} task spec --template <kind> > /tmp/plan-${id}.md\`, fill that file in, then \`${binary} task spec ${id} --file /tmp/plan-${id}.md\`. Plan written: it waits for the owner's yes; do not write it again, end your turn.`,
+      `${error.message}\nIts plan has no yes yet. No plan written: \`${binary} task spec --template <kind> > /tmp/plan-${id}.md\`, fill that file in, then \`${binary} task spec ${id} --file /tmp/plan-${id}.md\`. Plan written: do not write it again. Is the yes yours to say: \`${binary} task approve ${id}\`. Is it the owner's: end your turn.`,
     );
   return refuse(
     `${error.message}\nA task is done after its plan. Write it now: \`${binary} task stage ${id} spec --reason "the plan comes before the code"\`, then \`${binary} task spec --template <kind> > /tmp/plan-${id}.md\`, fill that file in, then \`${binary} task spec ${id} --file /tmp/plan-${id}.md\`. Work that is already done goes in the plan, as what was built.`,

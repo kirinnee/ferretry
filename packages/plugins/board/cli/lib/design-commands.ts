@@ -34,6 +34,7 @@ import {
 } from './design-folder.ts';
 import { refuse } from './errors.ts';
 import type { BoardOutput } from './ports.ts';
+import { noteRequest, writeYesNote, yesNote } from './yes-note.ts';
 
 export interface DesignGateway {
   view(id: string, version?: number): Promise<DesignStateAnswer>;
@@ -42,10 +43,24 @@ export interface DesignGateway {
   send(id: string, sha: string, request: DesignPartRequest): Promise<void>;
   hand(id: string, request: DesignWriteRequest): Promise<DesignWriteAnswer>;
   withdraw(id: string, request: DesignWithdrawRequest): Promise<DesignWriteAnswer>;
+  approve(id: string, version: number): Promise<DesignWriteAnswer>;
+  note(id: string, text: string): Promise<void>;
 }
 
 export class ClientDesignGateway implements DesignGateway {
   constructor(private readonly client: PluginClient) {}
+
+  async approve(id: string, version: number) {
+    return DesignWriteAnswerSchema.parse(
+      await this.client.call('POST /v1/board/tasks/:taskId/design/approve', {
+        params: { taskId: id },
+        body: { version },
+      }),
+    );
+  }
+  async note(id: string, text: string) {
+    await this.client.call('POST /v1/board/tasks/:taskId', { params: { taskId: id }, body: noteRequest(text) });
+  }
 
   async view(id: string, version?: number) {
     return DesignStateAnswerSchema.parse(
@@ -292,6 +307,24 @@ export class DesignController {
     return faults;
   }
 
+  /** The yes to the version that waits, or to the one named: a ferret's own, or the owner's at the machine. */
+  async approve(idText: string, flags: DesignFlags & { readonly note?: string | undefined }): Promise<void> {
+    const ref = requireTaskRef(idText);
+    const named = flags.version === undefined ? undefined : Number(flags.version);
+    if (named !== undefined && !Number.isInteger(named)) refuse('--version is the design version number you read');
+    const words = yesNote(flags.note);
+    let what = '';
+    const answer = await explainingRefusals(async () => {
+      const version = named ?? (await this.deps.gateway.view(ref.id)).design?.version;
+      if (version === undefined) return refuse(`${formatTaskRef(ref)} has no design`);
+      what = `design version ${String(version)}`;
+      return await this.deps.gateway.approve(ref.id, version);
+    });
+    const unsaid = await writeYesNote(async text => await this.deps.gateway.note(ref.id, text), what, words);
+    if (unsaid !== undefined) this.deps.output.diagnostic(unsaid);
+    this.said(answer, flags, `${formatTaskRef(ref)} design: approved`);
+  }
+
   private said(answer: DesignWriteAnswer, flags: DesignFlags, line: string): void {
     const plain = answer.next === undefined ? line : `${line}\n${answer.next}`;
     this.deps.output.success(flags.json === true ? JSON.stringify(answer, null, 2) : plain);
@@ -303,7 +336,9 @@ const stateWord = (design: DesignView): string => {
     case 'approved':
       return design.approver === 'none' ? 'it counts, and needed no yes' : 'approved';
     case 'waits':
-      return 'it waits for the owner’s yes';
+      return design.approver === null
+        ? 'it waits for a yes, and the lead of the task decides who says it'
+        : 'it waits for the owner’s yes';
     case 'changes':
       return 'the owner asked for changes';
     case 'withdrawn':

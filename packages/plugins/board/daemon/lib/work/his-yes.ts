@@ -12,9 +12,6 @@ import { sinceStepBack } from './step-back.ts';
 /** `plan`: an approved plan. `leave`: his "no plan". `tiny`: it needs none. `mitigation`: the harm is stopped first. `answer`: a find-out that has its answer. */
 export type StandingYes = 'plan' | 'leave' | 'tiny' | 'mitigation' | 'answer';
 
-/** What makes a mitigation hard to undo, so that only a plan the owner said yes to starts it (`whoApproves` asks him for the same). */
-const HARD: ReadonlySet<string> = new Set(['data', 'money', 'hard-to-undo']);
-
 /** Whether the task is about one of the four, its plan's own Risk part read with or without a yes on it. */
 const isFour = (task: Task): boolean => {
   const { spec } = task.work;
@@ -49,7 +46,8 @@ export const yesThatCounts = (task: Task, to: CardPhase): StandingYes | undefine
   if (triage === undefined) return undefined;
   const triaged = task.history.findLast(event => event.type === 'triaged')?.at;
   if (triage.quick === true && kind !== 'find-out' && counts(triaged)) return 'tiny';
-  if (origin?.kind === 'mitigation' && !triage.risk.tags.some(tag => HARD.has(tag)) && counts(triaged))
-    return 'mitigation';
+  // Only a plan with its yes starts a mitigation that has to be weighed first (`whoApproves` asks for the same).
+  const weighed = triage.risk.tags.some(tag => tag === 'money' || tag === 'data' || tag === 'hard-to-undo');
+  if (origin?.kind === 'mitigation' && !weighed && counts(triaged)) return 'mitigation';
   return kind === 'find-out' && to === 'done' && !isFour(task) ? 'answer' : undefined;
 };

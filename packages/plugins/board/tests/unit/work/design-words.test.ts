@@ -79,7 +79,7 @@ describe('the item about a design', () => {
       reason,
     ) as DesignItem['body']['reasons'];
     const weigh =
-      '**Before you say yes:** The work can touch data, money or something people use now, or is hard to undo. You were asked about an earlier version and did not say yes to it.';
+      '**Before you say yes:** The work changes stored data, or is hard to undo. You were asked about an earlier version and did not say yes to it.';
     expect(designItemWords(item({ reasons })).whereWeAre.split('\n\n').at(-1)).toBe(weigh);
     const decisions = [{ page: 'rain', words: 'a second tank' }];
     expect(designItemWords(item({ reasons, decisions })).whereWeAre.split('\n\n').slice(-2)).toEqual([
@@ -117,6 +117,7 @@ describe('the line its ferret gets', () => {
   test.each([
     [{}, 'now write the spec from it (fy task spec C12 --file <file>)'],
     [{ later: true }, 'Look at what the spec of &C12 says'],
+    [{ late: true, note: 'blue' }, 'as well: go on with your work. They wrote something with the yes'],
     [{ holds: 'one question is open' }, 'could not go on by itself: one question is open. Settle'],
     [{ task: { ...task, work: { ...task.work, kind: 'find-out' } } as Task }, 'it is the result'],
     [{ verb: 'change', words: 'less water' }, 'less water. Find out what that needs'],

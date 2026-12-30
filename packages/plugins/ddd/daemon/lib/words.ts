@@ -49,7 +49,7 @@ const crossingLine = ({ context, why }: Crossing): PlacePlanLine => ({
   decision: true,
 });
 
-/** The lines in a plan: it stays inside, or one line for each step over the border, which is a decision the owner has not made. */
+/** The lines in a plan: it stays inside, or one line for each step over the border, which is a new decision. */
 export const planLinesOf = (mark: Mark): readonly PlacePlanLine[] =>
   mark.crossings.length === 0
     ? [{ text: `Stays in ${names(mark)}.` }]
@@ -59,7 +59,7 @@ export const planLinesOf = (mark: Mark): readonly PlacePlanLine[] =>
 const standsIn = (markdown: string, line: PlacePlanLine): boolean =>
   markdown.split('\n').some(row => row.trimEnd() === `- ${line.text}${line.decision === true ? ' (new)' : ''}`);
 
-/** The mark with only the crossings its plan names: one that was named after the owner's yes is not agreed. */
+/** The mark with only the crossings its plan names: one that was named after the yes is not agreed. */
 export const agreedIn = (mark: Mark, markdown: string | undefined): Mark => ({
   ...mark,
   crossings: markdown === undefined ? [] : mark.crossings.filter(each => standsIn(markdown, crossingLine(each))),
@@ -125,7 +125,7 @@ export const workText = (mark: Mark, id: string, binary: string): string =>
   fitted(
     mark,
     `${id} stands in the context ${names(mark)} of this project. Stay inside it.`,
-    `Must you change something of another context (\`${binary} ddd\` lists them)? Say so before the owner's yes: \`${binary} ddd set ${id} ${mark.contexts.map(context => `"${context.name}"`).join(' ')} --cross "CONTEXT=why"\`, then write the plan. A tiny task says it in its result. A folder of no context (root files, docs, shared tools) is no crossing.`,
+    `Must you change something of another context (\`${binary} ddd\` lists them)? Say so before the yes: \`${binary} ddd set ${id} ${mark.contexts.map(context => `"${context.name}"`).join(' ')} --cross "CONTEXT=why"\`, then write the plan. A tiny task says it in its result. A folder of no context (root files, docs, shared tools) is no crossing.`,
   );
 
 /** What its reviewer is told: the same border, and what is a finding. */

@@ -90,7 +90,7 @@ describe('a lead says done', () => {
     await focus(w, id);
     await w.done('f1', 'the water comes at six');
     expect((await w.flow(id)).stage).toBe('done');
-    expect(await story(w, id)).toContain('moved without a plan the owner said yes to');
+    expect(await story(w, id)).toContain('moved without a plan with a yes');
     await w.host.stop();
   });
 
@@ -137,7 +137,7 @@ describe('a lead says done', () => {
     await w.done('f1', 'not worth it');
     expect((await w.flow(id)).stage).toBe('done');
     expect((await w.flow(id)).spec?.approved).toBeUndefined();
-    expect(await story(w, id)).toContain('moved without the owner’s yes to its plan');
+    expect(await story(w, id)).toContain('moved without a yes to its plan');
     await w.host.stop();
   });
 
