@@ -8,6 +8,7 @@ import type { Result } from '@ferretry/std';
 import type { MovedBy } from '../items/texts.ts';
 import type { LeadStanding } from '../lead-standing.ts';
 import type { OwnerWords } from './owner-words.ts';
+import type { WorkWord, WorkWordKind } from '@ferretry/plugin-board/contract';
 import type { ChecksRead, RequiredChecks } from '@ferretry/plugin-pulls/contract';
 
 /** One live pull request of a task, as far as picking the run's own takes it (see `pull.ts`). */
@@ -98,6 +99,8 @@ export interface RoundBoard {
       }
     | undefined
   >;
+  /** Says all of one kind that is true now, along the Board's road (`BoardApi.say`). A Board that is off is told nothing: no work goes on then. */
+  say(kind: WorkWordKind, words: readonly WorkWord[]): Promise<void>;
   /** A note on the task's history, written as `by` (the lead, who holds the task). Best effort: a refused note is not a failed round. */
   note(task: string, by: string, text: string): Promise<void>;
 }

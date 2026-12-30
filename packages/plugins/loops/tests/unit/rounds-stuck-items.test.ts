@@ -6,9 +6,12 @@ import { standstillLine, type StuckRun } from '../../daemon/lib/rounds/step-fail
 const stuck = (sinceMs: number, over: Partial<StuckRun> = {}): StuckRun => ({
   task: 'F1',
   generation: 1,
-  line: 'Stuck since 4:05 PM: Ferretry could not carry out a step of this round. It keeps trying by itself.',
-  kind: 'step',
+  line: 'Waiting since 4:05 PM: the disk of this computer is nearly full.',
+  kind: 'busy',
+  cause: 'disk',
   sinceMs,
+  lead: 'lead-1',
+  startedAt: 500,
   ...over,
 });
 
@@ -37,7 +40,7 @@ const agenda = () => {
       },
       show: async (id: string) => {
         const row = [...rows.values()].find(each => each.id === id);
-        return row && { raiseKey: row.key };
+        return row && { raiseKey: row.key, title: (row.raised as { title: string }).title };
       },
       raise: async (input: unknown, options: { raiseKey: string }) => {
         n += 1;
@@ -63,32 +66,37 @@ const make = () => {
 const ACTIVE = new Set(['F1']);
 const states = (a: ReturnType<typeof agenda>) => [...a.rows.values()].map(row => row.state);
 
-describe('the owner reads every standstill item in his words', () => {
-  test('each kind and each cause, with the longest task name and the longest line', async () => {
-    const lines = [
-      standstillLine(1000, { kind: 'step' }),
-      standstillLine(1000, { kind: 'lead-record' }),
-      standstillLine(1000, { kind: 'busy', cause: 'load' }),
-      standstillLine(1000, { kind: 'busy', cause: 'memory' }),
-      standstillLine(1000, { kind: 'busy', cause: 'daemon-memory' }),
-      standstillLine(1000, { kind: 'busy', cause: 'disk' }),
+describe('what Loops asks the owner about a standstill', () => {
+  test('the full disk alone, in plain words, with what to do', async () => {
+    const { a, items } = make();
+    const line = standstillLine(1000, { kind: 'busy', cause: 'disk' });
+    await items.reconcile({ stuck: [stuck(1000, { line, task: 'F123456789' })], recovered: [], active: ACTIVE });
+    const raised = [...a.rows.values()][0]?.raised as { title: string; why: string; context: string };
+    expect(raised.context).toContain('Free some space on this computer');
+    checkItemWords({ title: raised.title, why: raised.why, context: raised.context });
+    checkNoticeWords({ title: raised.title, why: raised.why, context: raised.context });
+  });
+
+  test('every other one is for the lead of the run: no item', async () => {
+    const { a, items } = make();
+    const others: Partial<StuckRun>[] = [
+      { kind: 'step', cause: undefined },
+      { kind: 'lead-record', cause: undefined },
+      ...(['load', 'memory', 'daemon-memory'] as const).map(cause => ({ cause })),
     ];
-    const runs: StuckRun[] = [
-      stuck(1000, { kind: 'step', line: lines[0] }),
-      stuck(1000, { kind: 'lead-record', line: lines[1] }),
-      stuck(1000, { kind: 'busy', cause: 'load', line: lines[2] }),
-      stuck(1000, { kind: 'busy', cause: 'memory', line: lines[3] }),
-      stuck(1000, { kind: 'busy', cause: 'daemon-memory', line: lines[4] }),
-      stuck(1000, { kind: 'busy', cause: 'disk', line: lines[5], task: 'F123456789' }),
-    ];
-    for (const run of runs) {
-      const { a, items } = make();
-      await items.reconcile({ stuck: [run], recovered: [], active: new Set([run.task]) });
-      const raised = [...a.rows.values()][0]?.raised as { title: string; why: string; context: string };
-      expect(raised).toBeDefined();
-      checkItemWords({ title: raised.title, why: raised.why, context: raised.context });
-      checkNoticeWords({ title: raised.title, why: raised.why, context: raised.context });
-    }
+    await items.reconcile({ stuck: others.map(other => stuck(1000, other)), recovered: [], active: ACTIVE });
+    expect(a.rows.size).toBe(0);
+  });
+
+  test('an item of an older program about another standstill is closed, and the one about the disk stays', async () => {
+    const { a, items } = make();
+    await a.asks.raise({ title: 'A task has stopped moving' }, { raiseKey: 'loops.stuck:F1:g1:1:1' });
+    await a.asks.raise({ title: 'A task waits: the disk is nearly full' }, { raiseKey: 'loops.stuck:F2:g1:1:1' });
+    await items.reconcile({ stuck: [], recovered: [], active: new Set(['F1', 'F2']) });
+    expect([...a.rows.values()].map(row => [row.state, row.reason])).toEqual([
+      ['answered', 'superseded'],
+      ['open', undefined],
+    ]);
   });
 });
 
@@ -154,33 +162,16 @@ describe('the item names the task by its own title', () => {
   };
   const TITLE = 'Tidy the sign-in page';
 
-  test('each kind says which task: the title first, never the id, cut at a word', async () => {
-    const asked: string[] = [];
-    const titleOf = async (task: string) => {
-      asked.push(task);
-      return TITLE;
-    };
-    expect((await raisedFor(stuck(1000), titleOf)).title).toBe(`${TITLE} has stopped moving`);
-    expect((await raisedFor(stuck(1000, { kind: 'busy', cause: 'load' }), titleOf)).title).toBe(
-      `${TITLE} is waiting for this computer`,
-    );
+  test('it says which task: the title first, never the id, cut at a word', async () => {
     // 19 characters are left for the title next to " waits: the disk is nearly full": cut at a word.
-    expect((await raisedFor(stuck(1000, { kind: 'busy', cause: 'disk' }), titleOf)).title).toBe(
-      'Tidy the sign-in… waits: the disk is nearly full',
-    );
-    expect(asked).toEqual(['F1', 'F1', 'F1']);
-    for (const run of [stuck(1000), stuck(1000, { kind: 'busy', cause: 'disk' })]) {
-      const long = 'Rework the whole sign-in page so that a guest with a pass from last month comes straight in';
-      const raised = await raisedFor({ ...run, task: 'F123456789' }, async () => long);
-      expect(raised.title.length).toBeLessThanOrEqual(50);
-      expect(raised.title).not.toContain('F123456789');
-      expect(raised.title).toMatch(/…(?: waits: the disk is nearly full| has stopped moving)$/u);
-      checkItemWords({ title: raised.title, why: raised.why, context: raised.context });
-      checkNoticeWords({ title: raised.title, why: raised.why, context: raised.context });
-    }
-    const named = await raisedFor(stuck(1000), titleOf);
-    checkItemWords({ title: named.title, why: named.why, context: named.context });
-    checkNoticeWords({ title: named.title, why: named.why, context: named.context });
+    expect((await raisedFor(stuck(1000), async () => TITLE)).title).toBe('Tidy the sign-in… waits: the disk is nearly full');
+    const long = 'Rework the whole sign-in page so that a guest with a pass from last month comes straight in';
+    const raised = await raisedFor({ ...stuck(1000), task: 'F123456789' }, async () => long);
+    expect(raised.title.length).toBeLessThanOrEqual(50);
+    expect(raised.title).not.toContain('F123456789');
+    expect(raised.title).toMatch(/… waits: the disk is nearly full$/u);
+    checkItemWords({ title: raised.title, why: raised.why, context: raised.context });
+    checkNoticeWords({ title: raised.title, why: raised.why, context: raised.context });
   });
 
   test('no title (none, blank, a Board that is off or throws) leaves the plain sentence', async () => {
@@ -192,6 +183,6 @@ describe('the item names the task by its own title', () => {
         throw new Error('the Board is off');
       },
     ])
-      expect((await raisedFor(stuck(1000), titleOf)).title).toBe('A task has stopped moving');
+      expect((await raisedFor(stuck(1000), titleOf)).title).toBe('A task waits: the disk is nearly full');
   });
 });

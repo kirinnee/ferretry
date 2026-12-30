@@ -144,6 +144,9 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
         owner: view.owner === 'owner' ? undefined : (view.owner as string | undefined),
       };
     },
+    say: async (kind, words) => {
+      await board()?.say?.(kind, words);
+    },
     note: async (task, by, text) => {
       await board()?.act(by as FerretId, task as never, { action: 'note', text: clipLines(text, 2000) });
     },
