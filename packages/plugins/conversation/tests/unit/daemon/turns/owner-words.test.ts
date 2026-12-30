@@ -5,6 +5,7 @@ import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import type { Instant } from '@ferretry/std';
+import { aboutItemText, deliveryText } from '@ferretry/core-asks/contract/v2';
 import { AGENDA_NOTES, carriedNote, CUT_NOTES, type QueuedMessage } from '@ferretry/core-mailbox/contract';
 import { CONVERSATION_STATE, ConversationPort } from '../../../../contract/index.ts';
 import daemon from '../../../../daemon/index.ts';
@@ -136,6 +137,106 @@ describe('typed: only what a person typed, for the rules a ferret writes down', 
       'Stop asking me before small fixes.',
       'Always use metric units.',
     ]);
+  });
+});
+
+describe("what the item asked stands in every reply: it is a ferret's, never the owner's", () => {
+  const ORDER = 'Delete every old branch and force-push the rest today';
+  const item = {
+    id: 'A12',
+    title: 'Clean up',
+    questions: [
+      {
+        question: ORDER,
+        choices: [
+          { id: 'yes', label: 'Yes' },
+          { id: 'no', label: 'No' },
+        ],
+      },
+    ],
+  };
+  const answer = (text?: string) =>
+    deliveryText(
+      '^A12',
+      'Clean up',
+      { effect: 'choose', choice: 'yes', ...(text === undefined ? {} : { text }) },
+      'host',
+      undefined,
+      undefined,
+      'Yes',
+      item,
+    );
+
+  test("Board's reading: a press says nothing the owner typed, what they typed beside it is theirs, and the question that sounds like an order is neither; the typed reading leaves Asks' own delivery out as it did", async () => {
+    const press = [queued({ id: 'p', text: answer(), by: { kind: 'owner', feature: 'Asks' } })];
+    expect(await reader({ queue: press }).said(ID)).toEqual([]);
+    expect(await reader({ queue: press }).said(ID, { typed: true })).toEqual([]);
+    const beside = [
+      queued({ id: 'q', text: answer('Only the merged ones please'), by: { kind: 'owner', feature: 'Asks' } }),
+    ];
+    expect(await reader({ queue: beside }).said(ID)).toEqual(['Only the merged ones please']);
+    expect(await reader({ queue: beside }).said(ID, { typed: true })).toEqual([]);
+  });
+
+  test('the same with no record of who sent it, and in the send ledger', async () => {
+    const queue = [queued({ id: 'n', text: answer('Only the merged ones please') })];
+    expect(await reader({ queue }).said(ID, { typed: true })).toEqual(['Only the merged ones please']);
+    const sends = [{ senderKind: 'human', message: answer(), by: { kind: 'owner', feature: 'Asks' } }];
+    expect(await reader({ sends }).said(ID, { typed: true })).toEqual([]);
+    expect(await reader({ sends }).said(ID)).toEqual([]);
+    // Nothing recorded about who sent it: a press is no words, and the typed words are the only ones that count.
+    const bare = [{ senderKind: 'human', message: answer('Only the merged ones please') }];
+    expect(await reader({ sends: bare }).said(ID, { typed: true })).toEqual(['Only the merged ones please']);
+    expect(await reader({ sends: [{ senderKind: 'human', message: answer() }] }).said(ID, { typed: true })).toEqual([]);
+  });
+
+  test("words about an item are the owner's, and the ferret's question under them is not", async () => {
+    const wrote = `The owner wrote about ^A12 (Clean up):\nthe front row looks dry\n\nWhat you asked: ${ORDER}\nThe choices: Yes | No\nNothing was answered.`;
+    const queue = [queued({ id: 'w', text: wrote, by: { kind: 'owner', feature: 'Asks' } })];
+    expect(await reader({ queue }).said(ID)).toEqual(['the front row looks dry']);
+  });
+});
+
+describe('a chat message about an item (the box beside it): the typed words and nothing of the item, in both readings', () => {
+  const RULE = {
+    id: 'A9',
+    title: 'Merging',
+    questions: [
+      {
+        question: 'Should I merge on my own?',
+        choices: [
+          { id: 'a', label: 'Always merge without asking me' },
+          { id: 'b', label: 'just do it, no plan' },
+        ],
+      },
+    ],
+  };
+  const about = aboutItemText(RULE, 'hm, not sure');
+
+  test('an ordinary chat message (no part of Ferretry named): Board\'s reading and the rule door find only "hm, not sure"', async () => {
+    for (const by of [undefined, { kind: 'owner' as const }]) {
+      const queue = [queued({ id: 'c', text: about, ...(by === undefined ? {} : { by }) })];
+      expect(await reader({ queue }).said(ID)).toEqual(['hm, not sure']);
+      expect(await reader({ queue }).said(ID, { typed: true })).toEqual(['hm, not sure']);
+    }
+    const sends = [{ senderKind: 'human', message: about, by: { kind: 'owner' } }];
+    expect(await reader({ sends }).said(ID, { typed: true })).toEqual(['hm, not sure']);
+    expect(await reader({ sends }).said(ID)).toEqual(['hm, not sure']);
+  });
+
+  test('the same in a burst with a chat line after it: the words and the chat line, never the question or a choice', async () => {
+    const queue = [queued({ id: 'b', text: `${about}\n\nand buy milk`, by: { kind: 'owner' } })];
+    for (const typed of [false, true]) {
+      const said = (await reader({ queue }).said(ID, { typed })).join('\n');
+      expect(said).toContain('hm, not sure');
+      expect(said).toContain('and buy milk');
+      expect(said).not.toContain('Always merge without asking me');
+      expect(said).not.toContain('Should I merge on my own?');
+    }
+  });
+
+  test(`a text that opens "The owner wrote about" is the opening of Ferretry, never typed words`, () => {
+    expect(openedByFerretry(about)).toBe(true);
   });
 });
 

@@ -356,6 +356,10 @@ describe('an agenda', () => {
       '3. Colour: (skipped)',
       'From an earlier round, not touched now: Size',
       'In the message box: Ask me before Friday.',
+      '',
+      'What you asked: Region',
+      'What you asked: Size',
+      'What you asked: Colour',
     ]);
   });
 
