@@ -244,6 +244,12 @@ function FerretWorkspaceBody({
     [reveal],
   );
   useSidePanelRequests(daemon, subject, showOrChat);
+  // The style sheet alone decides when the row turns into a stack (`.fy-ferret-row`), so it is asked, not computed a second time.
+  const row = useRef<HTMLDivElement | null>(null);
+  const besideChat = useCallback(
+    (): boolean => row.current !== null && getComputedStyle(row.current).flexDirection !== 'column',
+    [],
+  );
   // A panel that asks to be shown (the agent opened a browser page) opens the column on it and hands it the request.
   usePanelReveal({
     daemon,
@@ -252,6 +258,7 @@ function FerretWorkspaceBody({
     phone: false,
     enabled: !phone || panels.length === 0,
     shown: open ? activeTab : undefined,
+    besideChat,
     onShow: useCallback(
       (panel, request) => {
         const own = ownTabOf(panel, request);
@@ -283,7 +290,11 @@ function FerretWorkspaceBody({
         shows={shows}
       >
         <div className="fy-ferret-frame flex min-h-0 min-w-0 flex-1">
-          <div className="fy-ferret-row flex min-h-0 min-w-0 flex-1" data-side-expanded={expanded ? '' : undefined}>
+          <div
+            className="fy-ferret-row flex min-h-0 min-w-0 flex-1"
+            data-side-expanded={expanded ? '' : undefined}
+            ref={row}
+          >
             {chat}
             {panels.length === 0 ? null : open ? (
               <ResizeHandle edge="start" label="side panel" panel="ferret-side" />
@@ -338,6 +349,9 @@ function FerretWorkspaceBody({
   );
 }
 
+/** A phone's one place has no column. */
+const nowhereBeside = (): boolean => false;
+
 function PhoneWorkspace({
   daemon,
   subject,
@@ -389,6 +403,7 @@ function PhoneWorkspace({
     phone: true,
     enabled: true,
     shown: active === CHAT_TAB ? undefined : active,
+    besideChat: nowhereBeside,
     onShow: useCallback(
       (panel, request) => {
         const own = ownTabOf(panel, request);
