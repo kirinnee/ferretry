@@ -148,7 +148,14 @@ export const createPanel = (client: PullsClient): AppComponent<PanelProps> =>
               tab={open.tab ?? 'conversation'}
             />
           ) : open.kind === 'run' ? (
-            <CiRunSide asked={count} client={client} onNamed={name => named(openId, name)} side={side} thing={open} />
+            <CiRunSide
+              asked={count}
+              client={client}
+              daemon={daemon}
+              onNamed={name => named(openId, name)}
+              side={side}
+              thing={open}
+            />
           ) : (
             <IssuePageView
               address={open}

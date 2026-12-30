@@ -6,12 +6,14 @@ import { CiRunPage } from './ci-run-page.tsx';
 /** One CI run in a tab beside a ferret's chat. */
 export function CiRunSide({
   client,
+  daemon,
   thing,
   asked,
   side,
   onNamed,
 }: {
   readonly client: PullsClient;
+  readonly daemon: string;
   readonly thing: RunThing;
   readonly asked: number;
   readonly side: SideWay;
@@ -23,6 +25,7 @@ export function CiRunSide({
       <CiRunPage
         asked={asked}
         client={client}
+        daemon={daemon}
         onNamed={onNamed}
         runId={runId}
         scope={{ project, repo: { owner, name } }}

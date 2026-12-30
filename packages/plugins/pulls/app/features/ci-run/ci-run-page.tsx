@@ -5,6 +5,7 @@
  * Failed and running jobs open by themselves (they are what a person came to find); the rest stay shut until asked. A
  * person's own open/close is kept while the run refreshes underneath.
  */
+import { QuoteSource } from '@ferretry/app';
 import { ExternalLink, Loading } from '@ferretry/app/ui';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CiRun } from '../../../contract/wire.ts';
@@ -24,6 +25,7 @@ import {
   triggerWord,
 } from './ci-format.ts';
 import { CiJobView } from './ci-job.tsx';
+import { runQuoteFrom } from './run-quote.ts';
 import { RerunButton } from '../rerun/rerun-button.tsx';
 import { StatusMark } from './ci-status.tsx';
 import { useAttemptWatch, useLiveRead, useSecondClock } from './use-ci.ts';
@@ -31,6 +33,8 @@ import { slowestStep } from '../../../contract/ci-timing.ts';
 
 export interface CiRunPageProps {
   readonly client: PullsClient;
+  /** The machine the run is read from: without it no quote is offered from the page (a reference means nothing on another machine). */
+  readonly daemon?: string;
   readonly scope: CiScope;
   readonly runId: number;
   readonly attempt?: number;
@@ -181,6 +185,7 @@ function Fact({ term, value }: { readonly term: string; readonly value: string }
 
 export function CiRunPage({
   client,
+  daemon,
   scope,
   runId,
   attempt,
@@ -214,7 +219,7 @@ export function CiRunPage({
   const now = useSecondClock(state.kind === 'ready' && isLive(state.value), fixedNow);
   if (state.kind === 'loading') return <Loading kind="page" compact label="Reading this run…" />;
   if (state.kind === 'failed') return <CiFailedPanel failure={state.failure} onRetry={reload} />;
-  return (
+  const view = (
     <RunView
       logs={{ client, scope }}
       run={state.value}
@@ -224,5 +229,13 @@ export function CiRunPage({
       jobId={jobId}
       asked={asked}
     />
+  );
+  // The app's own Quote button stands at words marked on this page; they say which run, and which log and lines when they are a log's.
+  return daemon === undefined ? (
+    view
+  ) : (
+    <QuoteSource at={marked => runQuoteFrom(marked, scope.repo, runId)} daemon={daemon}>
+      {view}
+    </QuoteSource>
   );
 }

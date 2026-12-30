@@ -29,6 +29,7 @@ export const createCiRunScreen = (client: PullsClient): AppComponent<ScreenProps
         <PageBar daemon={route.daemon} onNavigate={navigate} project={params.project} />
         <CiRunPage
           client={client}
+          daemon={route.daemon}
           key={`${params.project}/${params.repo}/${params.runId}`}
           runId={runId}
           scope={{ project: params.project, repo }}
