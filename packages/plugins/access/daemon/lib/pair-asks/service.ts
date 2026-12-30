@@ -63,6 +63,7 @@ const NO_ASKS = 'The owner cannot be asked from here now. Tell them in words tha
 /** An ask spent by the mint: who asked, and its request. */
 export interface TakenAsk {
   readonly ferret: string;
+  readonly name: string;
   readonly item: string | undefined;
 }
 
@@ -73,8 +74,8 @@ const pairAskAnswer = (phase: PairAskPhase, sentence: string = SENTENCES[phase])
 
 export class PairAsks {
   readonly #open = new Map<string, PairAskRow>();
-  /** How an ask of a ferret ended, handed to its next call once. */
-  readonly #ended = new Map<string, PairAskPhase>();
+  /** How an ask of a ferret ended, and for which name, handed to its next call for that name once. */
+  readonly #ended = new Map<string, { readonly phase: PairAskPhase; readonly name: string }>();
   /** Until when a ferret asks for no pairing at all. */
   readonly #noUntil = new Map<string, number>();
 
@@ -86,7 +87,8 @@ export class PairAsks {
     const told = this.#ended.get(ferret);
     if (told !== undefined) {
       this.#ended.delete(ferret);
-      return pairAskAnswer(told);
+      // The end of an ask is told to the ask of the same name; another name is a new wish and raises its own request.
+      if (told.name === input.name || told.phase === 'declined') return pairAskAnswer(told.phase);
     }
     if (this.#rowOf(ferret) !== undefined) return pairAskAnswer('open');
     if ((this.#noUntil.get(ferret) ?? 0) > this.deps.nowMs()) return pairAskAnswer('declined', NOT_NOW);
@@ -143,18 +145,18 @@ export class PairAsks {
     const row = this.#open.get(id);
     if (row === undefined || this.deps.nowMs() >= row.raisedMs + PAIR_ASK_LIFE_MS) return undefined;
     this.#open.delete(id);
-    return { ferret: row.ferret, item: row.item };
+    return { ferret: row.ferret, name: row.name, item: row.item };
   }
 
   /** After a code was made for a taken ask: its request ends as allowed, on every device, and the ferret is told once. */
   async made(taken: TakenAsk): Promise<void> {
-    this.#ended.set(taken.ferret, 'made');
+    this.#ended.set(taken.ferret, { phase: 'made', name: taken.name });
     await this.#end(taken.item, 'approved');
   }
 
   /** The code could not be made for a taken ask: nothing was made, and the request ends so nobody waits on it. */
   async aborted(taken: TakenAsk): Promise<void> {
-    this.#ended.set(taken.ferret, 'left');
+    this.#ended.set(taken.ferret, { phase: 'left', name: taken.name });
     await this.#end(taken.item, 'withdrawn');
   }
 
@@ -163,7 +165,7 @@ export class PairAsks {
     const row = this.#open.get(id);
     if (row === undefined) return false;
     this.#open.delete(id);
-    this.#ended.set(row.ferret, 'declined');
+    this.#ended.set(row.ferret, { phase: 'declined', name: row.name });
     this.#noUntil.set(row.ferret, this.deps.nowMs() + PAIR_ASK_NO_HOLD_MS);
     await this.#end(row.item, 'refused');
     return true;
@@ -196,7 +198,7 @@ export class PairAsks {
     for (const row of [...this.#open.values()]) {
       if (now < row.raisedMs + PAIR_ASK_LIFE_MS) continue;
       this.#open.delete(row.id);
-      this.#ended.set(row.ferret, 'expired');
+      this.#ended.set(row.ferret, { phase: 'expired', name: row.name });
       await this.#end(row.item, 'expired');
     }
   }

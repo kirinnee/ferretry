@@ -131,6 +131,18 @@ describe('a ferret asks for a device to be added', () => {
     expect(JSON.stringify(told)).not.toMatch(/[A-Z0-9]{4}-[A-Z0-9]{4}/u);
   });
 
+  test('the end of one ask is told to an ask of the same name only: another name raises its own request', async () => {
+    const w = world();
+    await w.asks.ask('f1', WISH);
+    const [one] = await w.asks.list();
+    const taken = w.asks.take(one?.id ?? '');
+    if (taken !== undefined) await w.asks.made(taken);
+    const another = await w.asks.ask('f1', { ...WISH, name: 'the kitchen tablet' });
+    expect(another.phase).toBe('open');
+    expect(w.raised).toHaveLength(2);
+    expect((await w.asks.list()).map(ask => ask.name)).toEqual(['the kitchen tablet']);
+  });
+
   test('a code that could not be made ends the request, and the ferret is not told one exists', async () => {
     const w = world();
     await w.asks.ask('f1', WISH);
