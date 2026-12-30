@@ -163,6 +163,33 @@ describe('one press on a saved account, the whole way', () => {
     should(w.windows).eql([]);
   });
 
+  it('should sign in with one press on the ferret’s own page with an account never used before', async () => {
+    const w = await wholeWayWorld({
+      site: [],
+      own: [
+        { kind: 'username', origin: SITE },
+        { kind: 'password', origin: SITE },
+        { kind: 'home', origin: SITE },
+      ],
+    });
+
+    const offered = await w.offer('#username');
+    const card = await w.request();
+    should(offered?.request).equal(card.id);
+    should(card.signIn?.saved?.entry).equal(ACCOUNT);
+    should(w.own.typed).eql([]);
+
+    await w.press();
+    await w.until('both values to be typed', () => w.own.typed.length === 2);
+
+    should(w.own.typed).eql([
+      { origin: SITE, text: NAME },
+      { origin: SITE, text: WORD },
+    ]);
+    should(w.cards).have.length(1);
+    should(w.windows).eql([]);
+  });
+
   it('should type nothing at an address the card did not show, and not offer the account there', async () => {
     const [name] = TWO_PAGES as [Stop];
     const w = await wholeWayWorld({

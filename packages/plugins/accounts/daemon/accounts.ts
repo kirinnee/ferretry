@@ -56,7 +56,7 @@ import { type SignInApprovalStrength, signInApprovalStrength } from '../contract
 import { SignInApprovalAsks } from './lib/sign-in-approval/asks.ts';
 import { PROVIDER_LOGIN_HOSTS } from './lib/provider-hosts.ts';
 import { ProfileLoginLock } from './lib/profile-login-lock.ts';
-import { IdentityRecovery, type WholeSignInPort } from './lib/recovery.ts';
+import { IdentityRecovery, type SavedForPort, type WholeSignInPort } from './lib/recovery.ts';
 import { ChainAuthority } from './lib/sign-in-grants/chain.ts';
 import type { SignInStops } from './lib/sign-in-stop/service.ts';
 import { AUDIT } from '../contract/policy.ts';
@@ -115,6 +115,8 @@ export interface AccountsCore {
   readonly stops: { current: SignInStops | undefined };
   /** Whether a saved account's one press may be the whole sign-in (the just-in-time grants answer it once half b has built them). */
   readonly whole: { current: WholeSignInPort | undefined };
+  /** Bound once the `sign_in` tool stands: its choice of the one saved sign-in, for a page a ferret opened itself. */
+  readonly savedFor: { current: SavedForPort | undefined };
 }
 
 /** The input an `account_hint` call takes (today's `account.hint` arm): a page by name, or a site. */
@@ -407,10 +409,12 @@ export function buildAccounts(
   const chain = new ChainAuthority();
   const stops: { current: SignInStops | undefined } = { current: undefined };
   const whole: { current: WholeSignInPort | undefined } = { current: undefined };
+  const savedFor: { current: SavedForPort | undefined } = { current: undefined };
   const recovery = new IdentityRecovery({
     links,
     accounts,
     whole: async ask => (await whole.current?.(ask)) === true,
+    savedFor: async ask => await savedFor.current?.(ask),
     chainCovered: async ask => await chain.covers(ask),
     stopped: async ask => await stops.current?.raise(ask),
     signedIn: async ask => identities.signedIn(ask),
@@ -468,6 +472,7 @@ export function buildAccounts(
     chain,
     stops,
     whole,
+    savedFor,
     ...(vault === undefined ? {} : { vault }),
   };
   return {

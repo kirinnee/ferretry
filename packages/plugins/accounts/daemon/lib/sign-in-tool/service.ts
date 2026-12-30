@@ -129,6 +129,34 @@ const soleKey = (matched: readonly SignInSummary[]): string | undefined => {
   return keys.size === 1 ? [...keys][0] : undefined;
 };
 
+type Listed = Pick<AccountList, 'accounts' | 'signIns'>;
+type Links = Awaited<ReturnType<SignInToolDeps['links']['links']>>;
+
+/** Only the chosen account stands at this host for the chain: the owner's pick, never the graph's own. */
+const onlyChosen = (list: Listed, chosen: SignInSummary, host: string): Listed => ({
+  accounts: list.accounts,
+  signIns: list.signIns.filter(signIn => signIn.id === chosen.id || !placeHosts(signIn.place).includes(host)),
+});
+
+/** One account per site per profile: the sign-in of ANOTHER account than the chosen one the profile is signed in with at this host. */
+const rivalOf = (
+  list: Listed,
+  links: Links,
+  chosen: SignInSummary,
+  host: string,
+  profile: string,
+): SignInSummary | undefined =>
+  list.signIns.find(
+    signIn =>
+      signIn.account !== chosen.account &&
+      placeHosts(signIn.place).includes(host) &&
+      isSignInLive(links, signIn.id, profile),
+  );
+
+/** The links without the chosen sign-in's own edge in this profile: its login page was just seen there. */
+const withoutEdge = (links: Links, chosen: SignInSummary, profile: string): Links =>
+  links.filter(link => !(link.signIn === chosen.id && link.identity === profile));
+
 /** What one `sign_in` call carries. */
 interface Call {
   readonly site?: string | undefined;
@@ -168,14 +196,7 @@ export class SignInTool {
         ? signIn.place.kind === 'terminal' && signIn.place.tool === call.tool
         : placeHosts(signIn.place).includes(host),
     );
-    // The switch is read once per account up front (an archived account reads Never): the pick itself stays pure.
-    const switches = new Map(
-      await Promise.all(
-        [...new Set(matched.map(each => each.account))].map(
-          async account => [account, await this.deps.switchOf(account)] as const,
-        ),
-      ),
-    );
+    const switchOf = await this.#switches(matched);
     // No saved account signs in at this site: the machine reads the page and takes a sign-in to its end by itself, or says why not.
     if (host !== undefined && matched.length === 0 && this.deps.fresh !== undefined)
       return await this.#fresh(ferret, call, host, own);
@@ -184,7 +205,7 @@ export class SignInTool {
       matched,
       list,
       context,
-      switchOf: account => switches.get(account) ?? 'ask-first',
+      switchOf,
       words: call.words,
       place,
     });
@@ -192,6 +213,52 @@ export class SignInTool {
     if (host === undefined)
       return await this.#terminal(ferret, call.tool as string, call.terminal, picked.signIn, list);
     return await this.#site(ferret, call, host, picked.signIn, list, own);
+  }
+
+  /** The switch, read once per account up front (an archived account reads Never): the pick itself stays pure. */
+  async #switches(matched: readonly SignInSummary[]): Promise<(account: AccountId) => AccountSwitch> {
+    const switches = new Map(
+      await Promise.all(
+        [...new Set(matched.map(each => each.account))].map(
+          async account => [account, await this.deps.switchOf(account)] as const,
+        ),
+      ),
+    );
+    return account => switches.get(account) ?? 'ask-first';
+  }
+
+  /**
+   * The one saved sign-in for a login page a ferret opened ITSELF, by the choice `run` makes for a site it names: one clear account, its
+   * switch, no other account signed in there in this profile, and the one-request road open to it. Nothing: the page is asked as ever.
+   * The page shows a login, so this sign-in's own edge in this profile is passed over. Total: a failure is nothing, never a throw.
+   */
+  async savedFor(ask: {
+    readonly ferret: string;
+    readonly profile: string;
+    readonly origin: string;
+  }): Promise<string | undefined> {
+    const { ferret, profile } = ask;
+    const host = loginHintSite(ask.origin);
+    if (host === undefined) return undefined;
+    try {
+      const [list, context, links] = await Promise.all([
+        this.deps.accounts.listing(),
+        this.deps.choice.of(ferret),
+        this.deps.links.links(),
+      ]);
+      const matched = list.signIns.filter(signIn => placeHosts(signIn.place).includes(host));
+      const switchOf = await this.#switches(matched);
+      const picked = pickSignIn({ key: host, matched, list, context, switchOf, place: host });
+      if (!picked.ok) return undefined;
+      const chosen = picked.signIn;
+      if (rivalOf(list, links, chosen, host, profile) !== undefined) return undefined;
+      const drawn = signInChain(withoutEdge(links, chosen, profile), onlyChosen(list, chosen, host), profile, host);
+      if (!drawn.ok) return undefined;
+      const cleared = routeIsCleared(links, list, host, drawn.chain);
+      return (await this.#oneRequest(ferret, chosen, drawn.chain, cleared)) ? chosen.id : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -323,19 +390,9 @@ export class SignInTool {
     own?: Own,
   ): Promise<SignInResult> {
     const profile = await this.deps.profileOf(ferret);
-    // Only the chosen account stands at this host for the chain: the owner's pick, never the graph's own.
-    const only = {
-      accounts: list.accounts,
-      signIns: list.signIns.filter(signIn => signIn.id === chosen.id || !placeHosts(signIn.place).includes(host)),
-    };
+    const only = onlyChosen(list, chosen, host);
     const links = await this.deps.links.links();
-    // One account per site per profile: the profile is signed in at this host as ANOTHER account than the one chosen.
-    const rival = list.signIns.find(
-      signIn =>
-        signIn.account !== chosen.account &&
-        placeHosts(signIn.place).includes(host) &&
-        isSignInLive(links, signIn.id, profile),
-    );
+    const rival = rivalOf(list, links, chosen, host, profile);
     if (rival !== undefined) {
       const label = (id: string): string => list.accounts.find(each => each.id === id)?.label ?? id;
       return stopped(
@@ -346,12 +403,7 @@ export class SignInTool {
     }
     // A page just read at ANOTHER address showed this very sign-in's login page: that is newer than the graph's edge, which may still
     // say live. The chain is drawn without this sign-in's edge in THIS profile, so it must run; the rival check and the route read all links.
-    const drawn = signInChain(
-      own === undefined ? links : links.filter(link => !(link.signIn === chosen.id && link.identity === profile)),
-      only,
-      profile,
-      host,
-    );
+    const drawn = signInChain(own === undefined ? links : withoutEdge(links, chosen, profile), only, profile, host);
     if (!drawn.ok) return stopped(host, 'chain', drawn.refusal.message);
     const { chain } = drawn;
     // THE GRAPH SAYS SIGNED IN, BUT A SITE SIGNS OUT WITHOUT TELLING ANYBODY: the page is looked at before the ferret is told so.

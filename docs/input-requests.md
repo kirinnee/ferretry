@@ -2613,7 +2613,10 @@ All end in the same drive; **the ferret never decides that a page is a sign-in**
    and before a request is raised, the reader reads the step. A run opens only if **all** hold: the reader is sure of the step; the page is
    in the shared profile (not incognito, not a secure ferret); the ferret's boxes are exactly the boxes the reader proved (a box named
    by `ref` cannot be proved, so it is today's call); the profile's login turn is free; and the Vault opens the run (it refuses a site
-   where a page script ever ran, and one a saved account signs in to). The answer to the ferret carries the run's request id and one
+   where a page script ever ran, and one a saved account signs in to). For that last refusal Accounts is asked for the ONE saved sign-in of
+   the page's address (`BrowserIdentityGuide.savedFor`, the choice `sign_in` makes: one clear account, not Never, no other account signed
+   in there in this profile, one yes of the app, no live grant); with one, the same run opens with it, so an account never used before is
+   one press here too; with none, the call is today's request. The answer to the ferret carries the run's request id and one
    sentence: the machine takes this sign-in to its end, wait with `input_wait`, the tab is closed to you until it ends. Otherwise the call
    is exactly today's request.
 2. **`sign_in { site }` with no saved account.** The call used to stop at `account`. Now the machine opens its own window at the address
@@ -2621,8 +2624,8 @@ All end in the same drive; **the ferret never decides that a page is a sign-in**
    answer is `waiting` on the one request. A page with no sign-in step is `stopped` (with the fixed fact `noStep: true`), with one sentence that asks for the address of the
    login page itself. When the Vault refuses because a saved account signs in at the page the address led to, the answer is `stopped` with
    `savedAt` (that page's host) and the window closed: nothing was asked or typed, and Accounts goes on with that host. Accounts may also
-   hand the door `signIn` (one saved, Ask first sign-in it chose): it goes to the Vault as it is. Door 1 never sets it, and a ferret can
-   never name one: `sign_in`'s input is unchanged. The window closes at the end and the profile stays signed in. A page that needs a press has no ferret to give it to
+   hand the door `signIn` (one saved, Ask first sign-in it chose): it goes to the Vault as it is. Door 1 takes it from
+   Accounts alone, and a ferret can never name one: `sign_in`'s input is unchanged. The window closes at the end and the profile stays signed in. A page that needs a press has no ferret to give it to
    in this window: before a value it ends `stopped`; after one ("Stay signed in?") it is the owner's, as a person's step, so the Save is kept.
 
 3. **A saved account whose session ran out** (`SignInDoors.whole`, called by the recovery of `daemon/tools/recovery.ts`). `sign_in` asks only

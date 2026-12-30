@@ -58,6 +58,8 @@ export interface RecoveryDeps {
    * app's and no grant of this ferret covers it (the just-in-time grants answer, so no second rule lives here). Absent, or a no: no.
    */
   readonly whole?: (ask: WholeSignInAsk) => Promise<boolean>;
+  /** The one saved sign-in the one-request road may offer on a page a ferret opened itself (`SignInTool.savedFor`). Absent: none. */
+  readonly savedFor?: SavedForPort;
   /** One login at a time per browser profile (`profile-login-lock.ts`); absent, a sign-in never waits. */
   readonly loginLock?: { begin(ask: { readonly ferret: string; readonly page: string }): Promise<BrowserSignInLease> };
   /**
@@ -97,6 +99,12 @@ interface WholeSignInAsk {
   readonly account: AccountId;
 }
 
+export type SavedForPort = (ask: {
+  readonly ferret: string;
+  readonly profile: string;
+  readonly origin: string;
+}) => Promise<string | undefined>;
+
 export type WholeSignInPort = (ask: WholeSignInAsk) => Promise<boolean>;
 
 /** The chain a provider press would start: the relying site's sign-in and the provider's, in one profile. */
@@ -118,6 +126,14 @@ export class IdentityRecovery implements BrowserIdentityGuide {
     if ('none' in found) return { none: true };
     if ('ambiguous' in found) return { ambiguous: found.ambiguous };
     return { identity: found.identity };
+  }
+
+  async savedFor(ask: {
+    readonly ferret: string;
+    readonly identity: string;
+    readonly origin: string;
+  }): Promise<string | undefined> {
+    return await this.deps.savedFor?.({ ferret: ask.ferret, profile: ask.identity, origin: ask.origin });
   }
 
   /** This sign-in's turn on its browser profile: waits (bounded) behind one already running there. */
