@@ -1,28 +1,26 @@
-/** How the one result item of a job meets the board's ports (`lib/work/job-result-service.ts`, docs/board.md "A job ends on one result item"). */
+/** How the result of a job meets the board's ports (`lib/work/job-result-service.ts`, docs/board.md "A job's result reaches the owner"). */
 import { type ApplyingAnswer, type AsksApiV2, ASK_STATES, isOwner } from '@ferretry/core-asks/contract/v2';
 import { type FerretsApi, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import type { Task, TaskId } from '../contract/index.ts';
 import { AsksTaskAskReader } from './adapters/asks.ts';
 import type { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
-import { type AlertAbout, effectiveAssignee, type TranscriptEvent } from './lib/board/index.ts';
-import { type OwnItem, parseResultEntry, resultWords } from './lib/work/job-result.ts';
+import type { BoardDoor } from './board-door.ts';
+import { effectiveAssignee, type TranscriptEvent } from './lib/board/index.ts';
+import { type OwnItem, parseResultEntry } from './lib/work/job-result.ts';
 import { ResultService } from './lib/work/job-result-service.ts';
 import { TinyDoneService } from './lib/work/tiny-done-service.ts';
 import type { ItemApplied } from './lib/work/no-review-service.ts';
 import {
   answeredCommit,
   COMMIT_IT,
-  COMMIT_QUESTION,
   isBuiltBefore,
   isNotCommitted,
   LEAVE_IT,
-  NOT_COMMITTED,
   offersCommit,
 } from './lib/work/not-committed.ts';
 import type { RealChange } from './lib/work/real-change.ts';
 import type { NoRoundsWhy, ReviewStanding } from './lib/work/review-gate.ts';
 import type { WorkPorts } from './lib/work/stage-service.ts';
-import { inWords } from './unreviewed-wiring.ts';
 
 /** How much of a task's history is read: the ferret's done is a note among others. */
 const HISTORY = 200;
@@ -52,8 +50,12 @@ export interface ResultNeeds {
   readonly find: Pick<AsksApiV2, 'find' | 'readAgenda' | 'addFact' | 'standingItems'>;
   /** What git says was changed for a task in its ferret's folder. */
   readonly change?: (task: Task, from?: string) => Promise<RealChange>;
-  readonly asks: Pick<UnreviewedAsks, 'raise' | 'state'>;
-  readonly topicOf: (task: Task) => Promise<string | undefined>;
+  /** The items the Board itself raised before it stopped doing so. */
+  readonly asks: Pick<UnreviewedAsks, 'state'>;
+  readonly door: Pick<BoardDoor, 'look' | 'hand' | 'begun'>;
+  readonly above: (ferret: string) => Promise<readonly string[]>;
+  /** What the owner has not read, on the tasks. */
+  readonly unread: UnreadMarks;
   /** The open tasks a ferret holds, and the move to done of one whose result he has; absent: no task ends by itself here. */
   readonly tinyDone?: {
     readonly heldBy: (ferret: string) => Promise<readonly Pick<Task, 'id' | 'owner' | 'assignee'>[]>;
@@ -62,56 +64,85 @@ export interface ResultNeeds {
     /** The tasks a watch runs on; `undefined`: nobody can say. */
     readonly watched: () => Promise<readonly string[]>;
   };
-  /** `'stopped'`: its ferret does not run and was not started, so nobody read it. */
-  /** `about` is left out for words that must not wake an ended ferret nor leave a note on its task: the ferret is then only passed. */
-  readonly tell: (ferret: string, text: string, key: string, about?: AlertAbout) => Promise<'stopped' | undefined>;
   /** The ferret that would not hear a word now, because it is stopped and the Board may not start it; `undefined`: it is heard. */
   readonly deaf?: (ferret: string) => Promise<{ readonly ferret: string; readonly byOwner: boolean } | undefined>;
   readonly warn: (message: string) => void;
 }
 
+export interface UnreadMarks {
+  readonly tasks: () => Promise<readonly TaskId[]>;
+  readonly put: (task: TaskId, line: string, toRead: string, key: string) => Promise<void>;
+  readonly end: (task: TaskId, why: string) => Promise<void>;
+}
+
 /** The newest items a ferret raised itself, open or not. One that is asked with another ferret's open one is open here: the owner is asked it there. */
 export const ownItems =
-  (find: Pick<AsksApiV2, 'find' | 'readAgenda' | 'standingItems'>) =>
+  (find: ItemReads) =>
   async (ferret: string, task: TaskId): Promise<readonly OwnItem[]> => {
     const pages = await Promise.all(
       ([`ferret:${ferret}`, `task:${task}`] as const).map(
         async scope => await find.find({ in: scope, state: [...ASK_STATES], sort: '-at', limit: MAX_ITEMS }),
       ),
     );
-    const standing = new Set((await find.standingItems?.(ferret)) ?? []);
     const rows = new Map(pages.flatMap(page => page.rows).map(row => [row.id, row]));
-    const items: OwnItem[] = [];
-    for (const row of rows.values()) {
-      if (row.raiser !== ferret) continue;
-      const read = await find.readAgenda?.(row.id);
-      if (read === undefined) continue;
-      const { title, premise, whereWeAre, context } = read.agenda;
-      items.push({
-        id: row.id,
-        words: [
-          title,
-          premise,
-          whereWeAre,
-          ...(read.page === undefined ? [context] : [read.page.need ?? '']),
-          // What stands over the tabs is said to the owner too; the premise and where it stands are often two of these cards.
-          ...(read.page?.overview ?? []).flatMap(({ text }) => (text === premise || text === whereWeAre ? [] : [text])),
-        ].join('\n'),
-        ...answeredCommit(read.agenda.rounds.at(-1)),
-        offersCommit: offersCommit(
-          read.agenda.rounds.flatMap(({ action }) =>
-            action.type === 'choice' ? action.options.map(option => option.label) : [],
-          ),
-        ),
-        tasks: read.agenda.links.tasks,
-        by: row.raiser,
-        at: row.at,
-        open: row.state === 'open' || standing.has(row.id),
-        gotIt: read.agenda.rounds.at(-1)?.action.type === GOT_IT,
-      });
-    }
-    return items;
+    return await asItems(
+      find,
+      [...rows.values()].filter(row => row.raiser === ferret),
+      [ferret],
+    );
   };
+
+/** The items that NAME a task, raised by one of these ferrets since then: one look over the task's own items, and only those that count are read. */
+export const itemsNaming =
+  (find: ItemReads) =>
+  async (task: TaskId, ferrets: readonly string[], since: string): Promise<readonly OwnItem[]> => {
+    const page = await find.find({ in: `task:${task}`, state: [...ASK_STATES], sort: '-at', limit: MAX_ITEMS });
+    const rows = page.rows.filter(({ raiser, at }) => raiser !== undefined && ferrets.includes(raiser) && at >= since);
+    return (await asItems(find, rows, ferrets)).filter(item => item.tasks.includes(task));
+  };
+
+type ItemReads = Pick<AsksApiV2, 'find' | 'readAgenda' | 'standingItems'>;
+type ItemRow = Awaited<ReturnType<ItemReads['find']>>['rows'][number];
+
+const asItems = async (
+  find: ItemReads,
+  rows: readonly ItemRow[],
+  ferrets: readonly string[],
+): Promise<readonly OwnItem[]> => {
+  if (rows.length === 0) return [];
+  const standing = new Set(
+    (await Promise.all(ferrets.map(async each => (await find.standingItems?.(each)) ?? []))).flat(),
+  );
+  const items: OwnItem[] = [];
+  for (const row of rows) {
+    const read = await find.readAgenda?.(row.id);
+    if (read === undefined) continue;
+    const { title, premise, whereWeAre, context } = read.agenda;
+    items.push({
+      id: row.id,
+      words: [
+        title,
+        premise,
+        whereWeAre,
+        ...(read.page === undefined ? [context] : [read.page.need ?? '']),
+        // What stands over the tabs is said to the owner too; the premise and where it stands are often two of these cards.
+        ...(read.page?.overview ?? []).flatMap(({ text }) => (text === premise || text === whereWeAre ? [] : [text])),
+      ].join('\n'),
+      ...answeredCommit(read.agenda.rounds.at(-1)),
+      offersCommit: offersCommit(
+        read.agenda.rounds.flatMap(({ action }) =>
+          action.type === 'choice' ? action.options.map(option => option.label) : [],
+        ),
+      ),
+      tasks: read.agenda.links.tasks,
+      ...(row.raiser === undefined ? {} : { by: row.raiser }),
+      at: row.at,
+      open: row.state === 'open' || standing.has(row.id),
+      gotIt: read.agenda.rounds.at(-1)?.action.type === GOT_IT,
+    });
+  }
+  return items;
+};
 
 /**
  * The tasks an open question names: by an item's links or its tabs, or by a request about it, as the Board's own "Needs you" reads them. EVERY
@@ -181,6 +212,19 @@ export function resultWiring(needs: ResultNeeds) {
     },
     nameOf,
     working,
+    above: needs.above,
+    road: {
+      look: async words => await needs.door.look('result', words),
+      hand: async word => await needs.door.hand('said', word),
+      begun: needs.door.begun,
+    },
+    unread: {
+      ...needs.unread,
+      tasks: async () =>
+        (
+          await Promise.all((await needs.unread.tasks()).map(async id => await needs.store.get(id, { tail: HISTORY })))
+        ).filter(task => task !== undefined),
+    },
     lastWords: async ferret => {
       const last = (await needs.tail(ferret, TAIL)).findLast(
         event => event.kind === 'message' && event.role === 'assistant' && event.text.trim() !== '',
@@ -189,52 +233,10 @@ export function resultWiring(needs: ResultNeeds) {
     },
     items: {
       own,
+      naming: itemsNaming(needs.find),
       known: async entry => (await needs.asks.state(entry)) !== 'none',
-      raise: async (entry, record, task) =>
-        await needs.asks.raise(entry, {
-          task,
-          topic: await needs.topicOf(task),
-          about: record.answer === undefined ? 'Done' : 'Answer',
-          ...resultWords(record),
-          whereWeAre:
-            record.answer === undefined || record.answer.next.length === 0
-              ? `${inWords(record.task)} is finished.`
-              : `${inWords(record.task)} is answered, and the work goes on.`,
-          ...(record.notCommitted === true
-            ? { ...COMMIT_QUESTION, recommended: COMMIT_IT }
-            : {
-                presses: [{ id: GOT_IT, label: 'Got it', detail: 'You have read it.' }],
-                recommended: GOT_IT,
-                why: 'It only wants to be read.',
-                after: 'Got it puts this away. Write here if something is not right: its ferret reads it.',
-              }),
-        }),
       addFact: async (by, item, fact, key) =>
         (await needs.find.addFact?.(item as never, fact, { by, requestId: `board.fact.${key}` })) ?? false,
-    },
-    tell: async (task, text, key, start) =>
-      await needs.tell(holderOf(task), text, key, start ? { task: task.id, start: true } : undefined),
-    unheard: async (task, entry, said) => {
-      const holder = holderOf(task);
-      const name = await nameOf((await needs.deaf?.(holder))?.ferret ?? holder);
-      await needs.asks.raise(entry, {
-        ...{ task, topic: await needs.topicOf(task), about: 'Not heard' },
-        premise: `${name} has stopped and did not start again, so your answer did not reach it.${said.commit ? ` ${NOT_COMMITTED}` : ''}`,
-        context: said.words === undefined ? '' : `You wrote: ${said.words}`,
-        whereWeAre: `${inWords(task)} is finished.`,
-        ...(said.commit
-          ? {
-              ...COMMIT_QUESTION,
-              recommended: COMMIT_IT,
-              after: `First press Resume on ${name}'s page.${said.words === undefined ? '' : ' Write your words again with your press: it does not send the old ones.'} ${COMMIT_QUESTION.after}`,
-            }
-          : {
-              presses: [{ id: GOT_IT, label: 'Got it', detail: 'You have read it.' }],
-              recommended: GOT_IT,
-              why: 'It only wants to be read.',
-              after: `Press Resume on ${name}'s page and write it there. Your words stand on the task too.`,
-            }),
-      });
     },
     warn: needs.warn,
   });
@@ -276,11 +278,11 @@ export function resultWiring(needs: ResultNeeds) {
         if (choice === COMMIT_IT) {
           // Said before the press is recorded, so the item stays. With words it is recorded all the same: a refused press would lose them.
           if (!committed && text === undefined) return (await notHeard(task)) ?? 'applied';
-          if (committed) await service.commit(task, text, answer.answerId);
+          if (committed) await service.commit(task, text, answer);
           return 'applied';
         }
       }
-      if (committed && effect !== 'dismiss' && text !== undefined) await service.wrote(task, text, answer.answerId);
+      if (committed && effect !== 'dismiss' && text !== undefined) await service.wrote(task, text, answer);
       return 'applied';
     },
   };

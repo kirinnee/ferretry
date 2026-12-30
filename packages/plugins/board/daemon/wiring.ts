@@ -77,6 +77,8 @@ import {
 import { lazyBoardDb } from './adapters/store/lazy-db.ts';
 import { SqliteTaskStore } from './adapters/store/sqlite-task-store.ts';
 import { TaskSearch } from './adapters/store/task-search.ts';
+import { StoryLines } from './adapters/store/story-lines.ts';
+import { UnreadTasks } from './adapters/store/unread-tasks.ts';
 import { WaitingTasks } from './adapters/store/waiting-tasks.ts';
 import { CountsReader, FindReader, ProjectHistoryReader } from './find/index.ts';
 import { readProjectHistory } from './adapters/store/project-history.ts';
@@ -115,7 +117,7 @@ import { DroppedAsks } from './adapters/dropped-asks.ts';
 import { isNotShownEntry } from './adapters/not-shown-asks.ts';
 import { notShownWiring } from './not-shown-wiring.ts';
 import { backSentence } from './lib/work/bring-back.ts';
-import { isLineEntry } from './adapters/line-asks.ts';
+import { isLineEntry } from './lib/work/line-word.ts';
 import { isPullNoticeEntry } from './adapters/pull-notices-asks.ts';
 import { type DayLimitWiring, dayLimitWiring } from './day-limit-wiring.ts';
 import { type LeadLinesWiring, leadLinesWiring } from './lead-lines-wiring.ts';
@@ -134,6 +136,10 @@ import { reviewStandingOf } from './lib/work/review-marks.ts';
 import { unseenRead } from './lib/work/unseen.ts';
 import { type AskFirst, askFirstWiring } from './ask-first-wiring.ts';
 import { builtFirstWiring } from './built-first-wiring.ts';
+import { type BoardAsks, boardDoor } from './board-door.ts';
+import { OldItems } from './adapters/old-items.ts';
+import { roadWiring } from './one-road-wiring.ts';
+import { unreadWiring } from './unread-wiring.ts';
 import { outgrownWiring } from './outgrown-wiring.ts';
 import { changeOf, unreviewedWiring } from './unreviewed-wiring.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
@@ -323,7 +329,9 @@ export const machineIdOf = (kernel: KernelPorts): string | undefined => {
 };
 
 export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
-  const { kernel, asks, ferrets, defs } = needs;
+  const { kernel, ferrets, defs } = needs;
+  // Without any way to raise something: that is the one door's alone (`board-door.ts`).
+  const asks: BoardAsks = needs.asks;
   const machineId = (): string | undefined => machineIdOf(kernel);
   const diagnostics = { warn: (message: string): void => kernel.log.warn(message) };
   const clock = { now: (): string => kernel.clock.now() as string };
@@ -335,6 +343,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   kernel.lifecycle.onStop(async () => await cardsDb.close());
   const focus = new SqliteFerretFocus(cardsDb, ferrets, serial, diagnostics);
   const retention = new SqliteRetentionStore(cardsDb);
+  const unreadTasks = new UnreadTasks(cardsDb);
+  const storyLines = new StoryLines(cardsDb);
   const sweepMemory = new KernelSweepMemory(kernel.state, defs.sweep, diagnostics);
 
   // ── ferrets ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -573,15 +583,31 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     return true;
   };
   const designStore = designStoreOf(kernel, serial);
+  const above = async (ferret: string) => await ancestorsOf(ferret, parents);
+  // What the Board has to say about a ferret's work goes one road (`lib/work/one-road.ts`), and ends as something the owner has not read on the task.
+  const door = boardDoor({
+    ...{ asks: needs.asks, above },
+    road: roadWiring({
+      ...{ ferrets, helpers, above, note, warn: diagnostics.warn },
+      story: storyLines,
+      send: async (...message) => await tellOutcome(...message),
+      deaf: async ferret => await messages.deaf(ferret, true),
+      nowMs: () => kernel.clock.nowMs(),
+    }),
+  });
+  const unread = unreadWiring({
+    found: unreadTasks,
+    act: async (id, action, requestId) => await service.act(id, action, { kind: 'daemon' }, requestId),
+  });
+  const oldItems = new OldItems({ asks, get: async id => await store.get(id), put: unread.put, warn: diagnostics.warn });
   const leadLines = leadLinesWiring({
-    kernel,
+    ...{ kernel, door, unread },
     designs: designStore,
     file: defs.heldLines,
     asks,
     ferrets,
     store,
     names,
-    machineId,
     serial,
     diagnostics,
     note,
@@ -613,9 +639,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     note,
   });
   // The spec (E3'): its three writes, the asks they raise and what the owner's answer to them comes to.
-  const above = async (ferret: string) => await ancestorsOf(ferret, parents);
   const specs = specWiring({
-    above,
+    door,
     items: () => !agendaOff(),
     ports: workPorts,
     host: service,
@@ -629,6 +654,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       hisPress: async (task, ferret) => await builtFirst.hisPress(task, ferret),
       designUnsettled: async task => await designs.service.specAsks(task),
       joinedAsks: async task => await merges.asksAlong(task),
+      leaveToRead: unread.put,
     },
     tell: leadLines.tell,
     lines: leadLines.lines,
@@ -655,7 +681,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     });
   });
   const designs = designWiring({
-    above,
+    door,
     items: () => !agendaOff(),
     designs: designStore,
     ports: workPorts,
@@ -720,14 +746,13 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     change: changeOf(kernel, ferrets),
     roundRoles: needs.roundRoles,
     asks,
-    projectName,
     move: async (id, request, caller, requestId) => await work.move(id, request, caller, requestId),
     send: tellFerret,
     warn: diagnostics.warn,
   });
   // A day limit nobody can check, because a ferret has no known price: the day's one question and the owner's answer to it.
   const dayLimit = dayLimitWiring({
-    ...{ kernel, asks, names, zone: needs.zone, warn: diagnostics.warn },
+    ...{ kernel, asks, door, names, zone: needs.zone, warn: diagnostics.warn },
     kick: () => needs.onChanged?.(),
   });
   // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
@@ -931,11 +956,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       },
       warn: diagnostics.warn,
     },
-    ...{ unreviewed, outgrown },
+    ...{ unreviewed, outgrown, door, above, unread },
     news: leadNews,
     waiting: async task => await waitingOn(task, workPorts),
     standing: async task => await reviewStandingOf(task, reviews),
-    // The result item also comes for a bigger task decided no loop (`loops.json`): nobody else will look at it, so the item is the report.
+    // The result is also asked for of a bigger task decided no loop (`loops.json`): nobody else will look at it, so its item is the report.
     withoutLoop: async task => await loops.withoutLoop(task.id),
     ownerAskedLoop: async task => {
       const decision = await loops.of(task.id);
@@ -1102,6 +1127,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const find = new FindReader({
     store,
     viewsOf: async tasks => await findViews.viewsOf(tasks),
+    unread: async lane => await unreadTasks.in(lane),
   });
   const counts = new CountsReader({
     store,
@@ -1203,6 +1229,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       await sweep.tick(signal);
       await drainWithoutHalting(signal);
       await unreviewed.tidy();
+      await oldItems.look();
       await droppedAsks.look();
       await notShown.look();
       await builtFirst.tidy();

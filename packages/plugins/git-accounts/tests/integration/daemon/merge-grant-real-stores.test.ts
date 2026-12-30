@@ -25,6 +25,7 @@ import { KeyedSerial } from '../../../../board/daemon/lib/projects/index.ts';
 import { RoundOutcomeService } from '../../../../board/daemon/lib/work/round-outcome-service.ts';
 import { specWiring } from '../../../../board/daemon/spec-wiring.ts';
 import { boardTask, PROJECT, world as boardWorld } from '../../../../board/tests/support/board.ts';
+import { doorTo } from '../../../../board/tests/support/old-item.ts';
 import { roundWork } from '../../../../board/tests/support/work.ts';
 import { type BoardDbRig, boardDbRig } from '../../../../board/tests/support/board-db-rig.ts';
 import { triage } from '../../../../board/tests/unit/work/fixtures.ts';
@@ -159,7 +160,7 @@ async function stack() {
       actorOf: (caller: never) => actorOf(caller, ports.names),
     } as never,
     host: service,
-    asks: boardAsks,
+    ...{ asks: boardAsks, door: doorTo(boardAsks) },
   });
   boardAsks.registerSource({
     apply: async (answer: ApplyingAnswer) => {

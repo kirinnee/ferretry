@@ -12,6 +12,7 @@ import {
   isOwnerBlock,
   isTerminalStage,
   openNonCardBlocks,
+  unreadOf,
 } from '../../../contract/index.ts';
 import type { BoardIndex } from '../board/graph.ts';
 
@@ -82,6 +83,7 @@ export const workViewFacts = (
           task.work.stage === 'done'
             ? inputs.ownerWaits === true
             : ownerAction || (inputs.ownerWaits ?? (inputs.openAsks.length > 0 || ownerBlock)),
+        unread: unreadOf(task) !== undefined,
         review: inputs.review,
       }),
     ],

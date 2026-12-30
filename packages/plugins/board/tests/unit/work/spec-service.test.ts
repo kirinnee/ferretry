@@ -615,7 +615,7 @@ describe('SpecService.write', () => {
     should(approved.approval.state).equal('approved');
     const note = stored(world, F2).history.at(-1);
     should(note).containEql({ type: 'note' });
-    should((note as { text: string }).text).containEql('how this topic runs could not be raised: Asks is down');
+    should((note as { text: string }).text).containEql('the lead of this topic could not be told that its owner may let it go on: Asks is down');
   });
 
   it('should read a Bound that says none in a list, or with a label, as no bound', async () => {

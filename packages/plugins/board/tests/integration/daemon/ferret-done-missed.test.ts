@@ -439,6 +439,7 @@ const discovery = async (w: Awaited<ReturnType<typeof missedWorld>>): Promise<st
   return id;
 };
 const WORDS = 'The gate opens at seven.';
+const NOT_TOLD = ': the owner does not have the result yet';
 const answersTold = (w: Awaited<ReturnType<typeof missedWorld>>) =>
   w.everyAsk().filter(ask => JSON.stringify(ask).includes(WORDS) && ask.state === 'open');
 
@@ -459,8 +460,15 @@ for (const dispatch of ['off', 'on'] as const)
         ...{ stage: 'done', lane: 'done', answer: WORDS },
       });
       expect((await w.notes(w.id)).filter(note => note.startsWith('done'))).toEqual([`done: ${WORDS}`]);
+      // No item tells the owner, and the Board raises none: the result goes its one road, each step once. Nobody reads what goes to a ferret here.
       await w.sweep();
-      expect(answersTold(w)).toHaveLength(1);
+      await w.sweep();
+      expect(answersTold(w)).toEqual([]);
+      await w.sweep();
+      expect((await w.notes(w.id)).filter(note => note.endsWith(NOT_TOLD))).toEqual([
+        `told lead${NOT_TOLD}`,
+        `no ferret did it, so it stands here${NOT_TOLD}`,
+      ]);
     };
 
     /** Its ferret said done, and the planner lets the task wait before the Board hears it: `hears` lets it. */
@@ -487,7 +495,7 @@ for (const dispatch of ['off', 'on'] as const)
       return { ...w, id, hears };
     };
 
-    test('the planner was faster than the done: the task ends, and its answer stands on the agenda once', async () => {
+    test('the planner was faster than the done: the task ends, and its result is handed on once', async () => {
       const w = await early();
       w.hears();
       await w.until('the end', async () => (await w.task(w.id)).work.stage === 'done');
