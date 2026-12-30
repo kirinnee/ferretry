@@ -32,6 +32,7 @@ const FLAGS: readonly Flag[] = [
   text('stillTrue', 'still-true'),
   text('note', 'note', 'n'),
   text('reason', 'reason'),
+  text('sameAs', 'same-as'),
   text('result', 'result'),
   text('choice', 'choice'),
   text('clarify', 'clarify'),
@@ -97,7 +98,12 @@ const DONE = [
 ];
 /** v4's registration, verb by verb: the flags each took, and the words each wanted. */
 const GRAMMARS = {
-  add: { flags: ['file', 'new', 'reason'], min: 0, max: 0, usage: 'add --file <path|-> [--new --reason <why>]' },
+  add: {
+    flags: ['file', 'new', 'same-as', 'reason'],
+    min: 0,
+    max: 0,
+    usage: 'add --file <path|-> [--same-as <id> --reason <why> | --new --reason <why>]',
+  },
   show: { flags: ['tab', 'yaml'], min: 1, max: 1, usage: 'show <id> [--tab <name> | --yaml]' },
   put: {
     flags: ['file', 'still-true'],
