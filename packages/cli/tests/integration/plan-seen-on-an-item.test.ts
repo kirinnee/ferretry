@@ -106,6 +106,17 @@ it('the owner approves it on the task’s page while no item shows it: the plan 
   expect(await list()).toEqual([]);
 });
 
+it('the answer of the command that writes a plan says whether the owner sees it now, and what puts it up', async () => {
+  const id = await planned('Rose arch');
+  const hidden = (await steps(daemon).plan(id)).out;
+  expect(hidden).toContain(`The owner does NOT see it yet: no open item of yours names &${id}.`);
+  expect(hidden).toContain(`links: {tasks: [${id}]}`);
+  expect(hidden).toContain('fy agenda put <id> --file f');
+  expect((await show('Rose arch', id)).code).toBe(0);
+  const item = await itemOf('Rose arch');
+  expect((await steps(daemon).plan(id)).out).toContain(`The owner sees it now, with Approve, on the item ^${item}`);
+});
+
 it('its ferret has ended and another one took the task over: the plan leaves the old item and stands on the item of the new lead', async () => {
   const id = await planned('Tool shed');
   expect((await show('Tool shed', id)).code).toBe(0);
