@@ -57,7 +57,7 @@ const CARRIER_PREFERENCE_DESCRIPTION: Readonly<Record<CarrierSetting, string>> =
 
 /** The same, in one line each: what a card says until "More" is pressed. The words Relay, WebRTC and tunnel stay; the reasons go behind "More". */
 const CARRIER_PREFERENCE_SHORT: Readonly<Record<CarrierSetting, string>> = {
-  default: 'Auto: whichever answers first, then a better way.',
+  default: 'Opens over the relay or the tunnel, whichever answers first, then moves to the cheaper way.',
   auto: 'Whichever answers first.',
   direct: 'This machine’s own address.',
   webrtc: 'Straight to the machine, also from elsewhere.',
