@@ -10,7 +10,7 @@ import type { DraftSent } from '../../contract/index.ts';
 import type { ComposerApi } from './composer-api.ts';
 import type { DaemonDraftStore } from './drafts.ts';
 import { type DaemonFerretScope, daemonFerretKey } from './seam.ts';
-import type { OutboxFile, SendOutbox } from './send-outbox.ts';
+import type { DraftPassed, OutboxFile, SendOutbox } from './send-outbox.ts';
 
 /** A message that could wait for the connection only in this tab's memory: not sent, and still in the box. */
 const UNSTORED_SEND_COPY =
@@ -38,6 +38,8 @@ export interface SendStart {
   readonly references: readonly string[];
   /** What the send takes out of the shared draft; a promise while this device's last edit is still being answered. */
   readonly clear: DraftSent | undefined | Promise<DraftSent | undefined>;
+  /** See {@link DraftPassed}: kept with the message while its clear is not known, for a page that closes before it is. */
+  readonly passed?: DraftPassed | undefined;
 }
 
 export interface SendWhere {
@@ -96,6 +98,7 @@ export const startSend = (
       now: send.interrupt,
       references: send.references,
       ...(send.clear === undefined ? {} : { sharedDraft: send.clear }),
+      ...(send.passed === undefined ? {} : { passed: send.passed }),
     },
     api === undefined ? undefined : { send: (target, input, requestId) => api.send(target, input, requestId) },
   );
