@@ -186,7 +186,7 @@ the title is shown whole. The same rule leaves out an answer's small print that 
   ferret asks. It holds for the version on the screen only: when the item changes the box is the ferret's again, with its words in it. With several answers the grey line counts them ("Sends your 3 answers"). Words an earlier version of the
   page kept in the box under Change stand in the message box, once.
 - **A form has no Send of its own** ("there's no need for the "send" button for forms. the send button of the composer covers it"): the arrow of the message box is awake as soon as one
-  field is filled, with an empty box too, and asleep with nothing at all. A form that holds only what an earlier round left in it is sent by a press, never by Enter in an empty box. A to-do keeps its button
+  field is filled, with an empty box too, and asleep with nothing at all; the grey line says "or just send" only while it is awake. A form that holds only what an earlier round left in it is sent by a press, never by Enter in an empty box. A to-do keeps its button
   while there is nothing to send with it. Where no message box can take the answer (an item of the machine, a ferret that moved away) the form draws its own Send.
 - What a part of the program asks, a Request, and a yes with a word to type take the press alone, as before: with words in the box the page says so and offers "pick without them".
   An asker that takes words with its answers names them (`wordsWith` of `AskSourceV2`; the read of an open item carries the list): the Board does, for its plan and design questions. There the line over the buttons says before the press that the words go along, with "Leave them here"; an older computer names none and the page does as before.
