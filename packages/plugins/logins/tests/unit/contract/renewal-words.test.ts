@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import { instantFromEpochMs, type Instant } from '@ferretry/std';
 import should from 'should';
 import { renewalWords } from '../../../contract/renewal-words.ts';
+import { isResting } from '../../../contract/resting.ts';
 
 const NOW = Date.parse('2026-12-19T20:00:00.000Z');
 const at = (offsetMs: number): Instant => instantFromEpochMs(NOW + offsetMs);
@@ -44,5 +45,23 @@ describe('renewalWords', () => {
     should(renewalWords({ nextAt: at(-MIN), last: { at: at(-MIN), result: 'needs_you' } }, NOW)).equal(
       'Needs you to sign in again before it runs out.',
     );
+  });
+});
+
+describe('isResting: an idle Claude login with its renewal token', () => {
+  const status = (word: string, reason: string) => ({ word, reason });
+
+  it('is Claude Code with an expired access token that renews itself, and nothing else', () => {
+    should(
+      isResting({ harness: 'claude-code', status: status('refresh_due', 'access_expired_refreshable') }),
+    ).be.true();
+    should(isResting({ harness: 'claude', status: status('refresh_due', 'access_expired_refreshable') })).be.true();
+    // Codex keeps its own words; a login with no renewal token, a refused one and a current one are not resting
+    should(isResting({ harness: 'codex', status: status('refresh_due', 'access_expired_refreshable') })).be.false();
+    should(
+      isResting({ harness: 'claude-code', status: status('needs_sign_in', 'access_expired_no_refresh') }),
+    ).be.false();
+    should(isResting({ harness: 'claude-code', status: status('needs_sign_in', 'refresh_rejected') })).be.false();
+    should(isResting({ harness: 'claude-code', status: status('ready', 'access_current') })).be.false();
   });
 });

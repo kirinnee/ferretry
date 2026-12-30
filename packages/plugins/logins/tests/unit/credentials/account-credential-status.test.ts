@@ -25,6 +25,7 @@ import {
   codexEmailClaim,
   codexFileAdvanced,
   codexPlanType,
+  credentialStatusLabel,
   decideClaudeStatus,
   decideCodexStatus,
   decideStorelessStatus,
@@ -259,6 +260,13 @@ describe('decideClaudeStatus', () => {
 
   it('should leave an expired token with a refresh token to Claude: Refresh due', () => {
     should(decide({ state: 'refreshable', expiresAt: NOW - MINUTE }).word).equal('refresh_due');
+  });
+
+  it('should publish a resting Claude login as Resting, and every other word as before', () => {
+    should(credentialStatusLabel('refresh_due', 'ferretry', true)).equal('Resting');
+    should(credentialStatusLabel('refresh_due', 'ferretry')).equal('Refresh due');
+    should(credentialStatusLabel('needs_sign_in', 'host')).equal('Signed out — sign in again');
+    should(credentialStatusLabel('ready', 'ferretry')).equal('Ready');
   });
 
   it('should condemn only the credential a fresh rejection was measured against', () => {

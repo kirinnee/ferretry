@@ -531,3 +531,60 @@ describe('needsYouSoon: the logins asking ahead reads (W1-21)', () => {
     should((await h.health.needsYouSoon()).map(login => login.id)).eql(['b', 'a']);
   });
 });
+
+describe('an idle Claude login that holds its renewal token is resting, not due for a person', () => {
+  const resting = (h: ReturnType<typeof build>, left: number): HealthReading => ({
+    observation: { kind: 'alive' },
+    renewable: true,
+    expiresAt: h.clock.nowMs() + left,
+  });
+
+  it('through a whole expiry (9 hours idle): no mark, nothing listed to ask about, nothing run', async () => {
+    const h = build(CLAUDE);
+    h.readings.set('cl', resting(h, 9 * HOUR));
+    await h.pass();
+    should(await h.health.needsYouSoon()).eql([]);
+    // the clock walks to 5 minutes before the end, then past it: the short access token ran out and nobody touched it
+    await h.clock.advance(9 * HOUR - 5 * MIN);
+    h.readings.set('cl', { observation: { kind: 'alive' }, renewable: true, expiresAt: h.clock.nowMs() + 5 * MIN });
+    await h.pass();
+    should(h.health.peek('cl')?.renewal?.last).be.undefined();
+    should(await h.health.needsYouSoon()).eql([]);
+    await h.clock.advance(9 * HOUR);
+    h.readings.set('cl', { observation: { kind: 'alive' }, renewable: true, expiresAt: h.clock.nowMs() - 9 * HOUR });
+    await h.pass();
+    await h.pass();
+    should(h.health.peek('cl')?.renewal?.last).be.undefined();
+    should(await h.health.needsYouSoon()).eql([]);
+    should(h.refreshes).eql([]);
+  });
+
+  it('the same login WITHOUT a renewal token is as before: marked, and listed for asking ahead', async () => {
+    const h = build(CLAUDE);
+    h.readings.set('cl', { observation: { kind: 'alive' }, renewable: false, expiresAt: h.clock.nowMs() + 9 * MIN });
+    await h.pass();
+    should(h.health.peek('cl')?.renewal?.last?.result).equal('needs_you');
+    should((await h.health.needsYouSoon()).map(login => login.id)).eql(['cl']);
+  });
+
+  it('a mark written before this rule (nothing was tried) falls away by itself on the next pass', async () => {
+    const h = build(CLAUDE);
+    // the old rule: a due Claude login with no live ferret was marked without trying anything
+    h.readings.set('cl', { observation: { kind: 'alive' }, expiresAt: h.clock.nowMs() + 9 * MIN });
+    await h.pass();
+    should(h.health.peek('cl')?.renewal?.last?.result).equal('needs_you');
+    should((await h.health.needsYouSoon()).map(login => login.id)).eql(['cl']);
+    // the file is read again and it holds the renewal token
+    h.readings.set('cl', resting(h, 9 * MIN));
+    await h.pass();
+    should(h.health.peek('cl')?.renewal?.last).be.undefined();
+    should(await h.health.needsYouSoon()).eql([]);
+  });
+
+  it('Codex is unchanged: a due Codex login is still renewed by its own program', async () => {
+    const h = build(CODEX);
+    h.readings.set('cx', h.codex(8 * DAY, 2 * DAY));
+    await h.pass();
+    should(h.refreshes).eql(['cx']);
+  });
+});

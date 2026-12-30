@@ -71,6 +71,7 @@ function setup(
     entry('unreadable', 'claude', 'ferretry'),
     entry('codex', 'codex', 'ferretry'),
     entry('claudeDue', 'claude', 'ferretry'),
+    entry('claudeNoToken', 'claude', 'ferretry'),
     entry('codexNoExp', 'codex', 'ferretry'),
     entry('gone', 'claude', 'ferretry'),
     entry('boom', 'claude', 'ferretry'),
@@ -87,6 +88,14 @@ function setup(
       {
         view: { status: { word: 'ok' } },
         local: { shape: { kind: 'tokens', hasAccess: true, hasRefresh: true, expiresAt: clock.nowMs() + 5 * 60_000 } },
+      },
+    ],
+    // the same expiry in 5 minutes, but its file holds NO renewal token: nothing can renew it, a person must sign in
+    [
+      'claudeNoToken',
+      {
+        view: { status: { word: 'ok' } },
+        local: { shape: { kind: 'tokens', hasAccess: true, hasRefresh: false, expiresAt: clock.nowMs() + 5 * 60_000 } },
       },
     ],
     // a Codex token whose exp cannot be read: Codex's own 8-day rule from last_refresh stands in (80 % = 6.4 d)
@@ -155,7 +164,11 @@ describe('registerHealth', () => {
     await settle();
     should(s.marks).containEql('ended:ended:0:time_limit');
     should([...s.renewed].sort()).eql(['codex', 'codexNoExp']);
-    should(health.peek('claudeDue')?.renewal?.last?.result).equal('needs_you');
+    // a Claude login that holds its renewal token renews itself on next use: no mark, nobody is asked
+    should(health.peek('claudeDue')?.renewal?.last).be.undefined();
+    should((await health.needsYouSoon()).map(login => login.id)).eql(['claudeNoToken']);
+    // one with NO renewal token is as it was: a person must sign in
+    should(health.peek('claudeNoToken')?.renewal?.last?.result).equal('needs_you');
     should(health.peek('ended')?.ended?.reason).equal('time_limit');
     // a login nobody signed in, a file that could not be read, an entry the catalog lost or threw on judge nothing
     for (const id of ['signedout', 'unreadable', 'gone', 'boom']) should(health.peek(id)?.ended).be.undefined();
@@ -294,6 +307,8 @@ describe('registerHealth: the renew-now door reads the catalog and the roster', 
     const { health } = registerHealth(s.context, s.deps);
     should(await health.renewNow('codex', 'f1')).eql({ outcome: 'refused', why: 'others_live' });
     should(await health.renewNow('claudeDue', 'f1')).eql({ outcome: 'needs_you' });
+    // nothing was tried, so nothing is written down for a login that renews itself
+    should(health.peek('claudeDue')?.renewal?.last).be.undefined();
     should(await health.renewNow('ended', 'f1')).eql({ outcome: 'ended' });
   });
 });
