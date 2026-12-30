@@ -9,13 +9,20 @@
         "revision": 1,
         "signIn": "si_00000000000000a1",
         "surface": "page",
-        "fields": ["username", "password"],
+        "fields": [
+          "username",
+          "password"
+        ],
         "pins": {
           "accountKey": "LAAAAAAAAAAAAAAAAAAAAAAAA",
           "account": "GITHUB_WORK",
           "username": "maple-user",
-          "placeKeys": ["accounts.maple.test"],
-          "identities": ["0123456789abcdef"],
+          "placeKeys": [
+            "accounts.maple.test"
+          ],
+          "identities": [
+            "0123456789abcdef"
+          ],
           "factors": "89003ab82ae03ddb44eca786347427aa2cb161f23be8f03857942004187d4ada"
         },
         "scope": {
@@ -47,13 +54,19 @@
         "revision": 1,
         "signIn": "si_00000000000000a2",
         "surface": "terminal",
-        "fields": ["password"],
+        "fields": [
+          "password"
+        ],
         "pins": {
           "accountKey": "LBBBBBBBBBBBBBBBBBBBBBBBB",
           "account": "SUDO",
           "username": "maple-user",
-          "placeKeys": ["sudo@cedar-box"],
-          "identities": ["0123456789abcdef"],
+          "placeKeys": [
+            "sudo@cedar-box"
+          ],
+          "identities": [
+            "0123456789abcdef"
+          ],
           "factors": "d54785496e4b15e0dfce5008fcec3dfc144ba00c81ede10d4d27792cde985741"
         },
         "scope": {
@@ -86,13 +99,20 @@
         "revision": 1,
         "signIn": "si_00000000000000a4",
         "surface": "page",
-        "fields": ["password", "totp"],
+        "fields": [
+          "password",
+          "totp"
+        ],
         "pins": {
           "accountKey": "LAAAAAAAAAAAAAAAAAAAAAAAA",
           "account": "GITHUB_WORK",
           "username": "maple-user",
-          "placeKeys": ["code.cedar.test"],
-          "identities": ["0123456789abcdef"],
+          "placeKeys": [
+            "code.cedar.test"
+          ],
+          "identities": [
+            "0123456789abcdef"
+          ],
           "factors": "89003ab82ae03ddb44eca786347427aa2cb161f23be8f03857942004187d4ada",
           "factor": "tf_000000000001"
         },

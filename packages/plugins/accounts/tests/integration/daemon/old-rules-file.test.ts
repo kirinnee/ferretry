@@ -25,7 +25,7 @@ import {
 
 const PROJECT = '3f6f2a8e-0000-4000-8000-000000000001';
 test('the real base file keeps every approval and its original bytes through load and sweep', async () => {
-  const raw = await readFile(new URL('../../fixtures/upgrade/sign-in-rules.v1.json', import.meta.url), 'utf8');
+  const raw = await readFile(new URL('../../fixtures/upgrade/sign-in-rules.v1.raw', import.meta.url), 'utf8');
   const home = await mkdtemp(join(tmpdir(), 'maple-rule-files-'));
   try {
     await mkdir(join(home, 'state/accounts'), { recursive: true });
