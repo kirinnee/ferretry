@@ -60,7 +60,7 @@ export default manifestFragment({
   cli: [
     verb('watch start', {
       summary:
-        'start a watch: Ferretry runs a probe on a schedule and wakes the lead only when something happened (a ferret that runs commands unasked starts its own at once; else it waits for the owner, and the last line says NOT WATCHING YET)',
+        'start a watch: Ferretry runs a probe on a schedule and wakes the lead only when something happened (your own look at a file of your folder or at a public https page starts at once, a command when you run commands unasked; else it waits for the owner, and the last line says NOT WATCHING YET)',
       args: [{ name: 'task', help: 'the task the watch belongs to, for example F12' }],
       options: [
         { flag: '--probe <kind>', help: 'command | http | file | github', required: true },

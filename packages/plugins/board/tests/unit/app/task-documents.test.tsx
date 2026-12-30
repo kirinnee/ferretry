@@ -71,7 +71,9 @@ describe('the discovery', () => {
     expect(discoveryText(finding({ outcome: { outcome: 'fanned-out', children: ['F7'] }, assumptions: [] }))).toContain(
       '- &F7',
     );
-    expect(discoveryText(finding({ outcome: null, assumptions: [] }))).toContain('It is still running.');
+    const running = discoveryText(finding({ outcome: null, assumptions: [] }));
+    expect(running).toContain('## Where it stands\n\nIt is still running.');
+    expect(running).not.toContain('How it ended');
     expect(discoveryText(boardTask('F1'))).toBeNull();
   });
 
