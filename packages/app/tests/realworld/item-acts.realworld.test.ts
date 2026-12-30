@@ -12,6 +12,7 @@
  * Every word is made up. With FY_ITEM_ACTS_SHOTS_DIR set it saves pictures.
  */
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import type { BrowserContext, Locator, Page } from 'playwright-core';
 import { pageSettled } from '../support/browser/index.ts';
@@ -105,7 +106,7 @@ const spec = (what: string): string =>
     .join('\n');
 
 /** A task of the ferret whose spec waits for the person's yes. */
-const waiting = async (title: string): Promise<string> => {
+const waiting = async (title: string, kind: 'make' | 'find-out' = 'make'): Promise<string> => {
   const made = (await call('POST', '/v1/board/tasks', {
     kind: 'feature',
     title,
@@ -116,13 +117,13 @@ const waiting = async (title: string): Promise<string> => {
   expect(id).toMatch(/^[A-Z][0-9]+$/u);
   await call('POST', `/v1/board/tasks/${id}/triage`, {
     triage: {
-      kind: 'make',
+      kind,
       size: 'large',
       clarity: {
         answers: {
           doneCheckable: true,
           placeKnown: true,
-          approachKnown: true,
+          approachKnown: kind === 'make',
           inputsReachable: true,
           noBlockingUnknowns: true,
           easyToUndo: true,
@@ -136,7 +137,7 @@ const waiting = async (title: string): Promise<string> => {
     },
   });
   const read = JSON.stringify(await call('GET', `/v1/board/tasks/${id}`));
-  if (!read.includes('"stage":"spec"'))
+  if (kind === 'make' && !read.includes('"stage":"spec"'))
     await call('POST', `/v1/board/tasks/${id}/stage`, { stage: 'spec' }, TALK_FERRET);
   return id;
 };
@@ -514,6 +515,81 @@ test('"Open task" and a sign in the item\'s words: beside it where there is room
   }
   await desk.setViewportSize({ width: 1280, height: 844 });
   await call('POST', `/v1/ferrets/${TALK_FERRET}/agenda`, { action: 'dismiss', id: item }, TALK_FERRET);
+});
+
+/** A design of two pages, handed over by the ferret. */
+const design = async (id: string, words: readonly string[]): Promise<void> => {
+  const at = `/v1/board/tasks/${id}/design`;
+  const pages = words.map((word, index) => {
+    const lines = Array.from({ length: 40 }, (_, line) => `Line ${line + 1}: ${word}.`).join('\n\n');
+    const text = `# Page ${index + 1}\n\n${lines}\n`;
+    const sha = createHash('sha256').update(text).digest('hex');
+    return { text, page: { id: `page-${index + 1}`, title: `Page ${index + 1}`, sha, bytes: Buffer.byteLength(text) } };
+  });
+  for (const { text, page } of pages) await call('PUT', `${at}/parts/${page.sha}`, { kind: 'page', text }, TALK_FERRET);
+  const handed = (await call(
+    'PUT',
+    at,
+    { content: { pages: pages.map(each => each.page), pictures: [] } },
+    TALK_FERRET,
+  )) as { design: { state: string } };
+  expect(handed.design.state).toBe('waits');
+};
+
+test('a design of two pages read on its task is read on the item, and the other way round; a new version asks again', async () => {
+  const id = await waiting('Show the shelves', 'find-out');
+  await design(id, ['the shelves stand left', 'the lamp is small']);
+  const item = await show('The shelves are drawn', [id], {
+    tabs: [{ id: 'design', 'from-work': 'design', task: id }],
+    overview: [
+      { label: 'You wanted', text: 'Shelves that are easy to find' },
+      { label: 'Found', text: 'Two pages show them' },
+    ],
+  });
+  await until('one act', async () => (await actsOn(item)).length === 1);
+  const [phone, desk] = windows.map(each => each.page);
+  if (phone === undefined || desk === undefined) throw new Error('two windows are needed');
+  /** Brings the last line of a page into sight until the count says so: the text is drawn anew once while it comes. */
+  const readPage = async (page: Page, word: string, count: string): Promise<void> => {
+    const line = page.getByText(`Line 40: ${word}.`).filter({ visible: true });
+    await until(`"${count}"`, async () => {
+      await line.scrollIntoViewIfNeeded({ timeout: 5_000 }).catch(() => undefined);
+      return (await page.getByText(count).count()) > 0;
+    });
+  };
+  // Read on the task, on the computer.
+  await desk.goto(`${taskUrl(id)}?tab=design`);
+  await readPage(desk, 'the shelves stand left', 'You have read 1 of 2 pages.');
+  await desk.locator('.fy-work-doc__step[data-step="Next"]').click();
+  await readPage(desk, 'the lamp is small', 'You have read all 2 pages.');
+  // The item on the phone: its yes stands open with nothing read again.
+  await phone.goto(itemUrl(item));
+  await phone.locator('[data-answer="act:read"]').click({ timeout: 90_000 });
+  const yes = phone.locator('[data-answer="act:yes"]');
+  await yes.waitFor({ timeout: 90_000 });
+  await yes
+    .and(phone.locator(':enabled'))
+    .waitFor({ timeout: 20_000 })
+    .catch(async (failure: unknown) => {
+      await shot(phone, '15-design-still-asks');
+      throw new Error(`the yes of the item says "${await yes.innerText()}"`, { cause: failure });
+    });
+  expect(await phone.getByText('You have read all 2 pages.').count()).toBe(1);
+  await shot(phone, '15-design-read-on-task');
+  // Another text on a page: both ask again.
+  await design(id, ['the shelves stand right', 'the lamp is small']);
+  await phone.getByRole('button', { name: 'Read version 2', exact: true }).click({ timeout: 60_000 });
+  await yes.filter({ hasText: 'Read to the end first' }).waitFor({ timeout: 60_000 });
+  expect(await yes.isDisabled()).toBe(true);
+  await shot(phone, '16-design-asks-again');
+  await desk.goto(`${taskUrl(id)}?tab=design`);
+  await desk.getByText('You have read 1 of 2 pages.').waitFor({ timeout: 90_000 });
+  // Read on the item: the task knows it when it is opened.
+  await readPage(phone, 'the shelves stand right', 'You have read all 2 pages.');
+  await yes.and(phone.locator(':enabled')).waitFor({ timeout: 60_000 });
+  await desk.goto(`${taskUrl(id)}?tab=design`);
+  await desk.getByText('You have read all 2 pages.').waitFor({ timeout: 90_000 });
+  await shot(desk, '17-design-read-on-item');
 });
 
 test('the item goes, the question stays: in no list, open for its task, and on the next item', async () => {

@@ -4,7 +4,7 @@
  * goes once the page was read and left. The computer keeps it (`POST …/design/read`), so a phone knows what was read at the desk. When that
  * cannot be said, the page only stays new: nothing is lost and nobody is told.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { DesignPage, DesignRead, DesignView } from '../../contract/index.ts';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
 import type { DaemonConnection } from '../lib/machine.ts';
@@ -36,7 +36,8 @@ export const usePageReads = (
     setHeld({ ...design, reads: [...design.reads.filter(read => !own.has(read.page)), ...own.values()] });
   const { reads } = held.version === design.version ? held : design;
   const { task, pages } = design;
-  const [done, setDone] = useState<ReadonlySet<string>>(new Set());
+  /** Read here meanwhile, in this view or in another one: an item and its task stand side by side. */
+  const done = useSyncExternalStore(store.subscribe, () => store.designTextsRead(machine.daemonId, task));
   const [old, setOld] = useState<ReadonlyMap<string, string>>(new Map());
   const sent = useRef(new Set<string>());
   const last = useMemo(() => new Map(reads.map(read => [read.page, read])), [reads]);
@@ -101,10 +102,7 @@ export const usePageReads = (
       if (sha === undefined || sent.current.has(sha) || last.get(page)?.sha === sha) return;
       sent.current.add(sha);
       store.readDesignPage(machine, task, page, sha).then(
-        () => {
-          setDone(ids => new Set(ids).add(sha));
-          setOwn(reads => new Map(reads).set(page, { page, sha, at: new Date().toISOString() }));
-        },
+        () => setOwn(reads => new Map(reads).set(page, { page, sha, at: new Date().toISOString() })),
         () => sent.current.delete(sha),
       );
     },

@@ -334,6 +334,7 @@ export const boardViewKey = (query: BoardServerQuery, machines: readonly DaemonC
 const connectionKey = (machine: DaemonConnection): string => machine.daemonId;
 
 const taskKey = (daemonId: DaemonId, id: TaskId): string => JSON.stringify([daemonId, id]);
+const NO_TEXTS: ReadonlySet<string> = new Set();
 
 export class DaemonBoardStore {
   readonly #port: BoardPort;
@@ -342,6 +343,8 @@ export class DaemonBoardStore {
   readonly #agendas = new Map<string, AgendaWatch>();
   readonly #tasks = new Map<string, TaskWatch>();
   readonly #reads: ReadsAnew;
+  /** The texts of a task's design whose end was on this screen, whichever view drew them. */
+  readonly #designTexts = new Map<string, ReadonlySet<string>>();
   readonly #projects = new Map<DaemonId, BoardProjectsState>();
   readonly #projectRefs = new Map<DaemonId, number>();
   readonly #ids = new Map<DaemonId, BoardIdsState>();
@@ -1259,9 +1262,17 @@ export class DaemonBoardStore {
     return this.#port.commentDesign(machine, id, act);
   }
 
-  /** The reader had the end of this text of this page on the screen. */
-  readDesignPage(machine: DaemonConnection, id: TaskId, page: string, sha: string): Promise<void> {
-    return this.#port.readDesignPage(machine, id, page, sha);
+  /** The reader had the end of this text of this page on the screen: once the machine has it, every view of that design knows. */
+  async readDesignPage(machine: DaemonConnection, id: TaskId, page: string, sha: string): Promise<void> {
+    await this.#port.readDesignPage(machine, id, page, sha);
+    const key = taskKey(machine.daemonId, id);
+    this.#designTexts.set(key, new Set([...(this.#designTexts.get(key) ?? []), sha]));
+    this.#publish();
+  }
+
+  /** What {@link readDesignPage} was told here, by checksum. */
+  designTextsRead(daemonId: DaemonId, id: TaskId): ReadonlySet<string> {
+    return this.#designTexts.get(taskKey(daemonId, id)) ?? NO_TEXTS;
   }
 
   /** The owner's yes to a version of a task's design; the task itself moves when the feed says so. */
