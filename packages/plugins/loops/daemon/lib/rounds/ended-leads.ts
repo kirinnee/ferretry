@@ -27,33 +27,28 @@ export interface EndedLeadsDeps {
 }
 
 /** Where a lead stands now. */
-type LeadNow =
-  | { readonly state: 'running' }
-  | { readonly state: 'gone' }
-  | { readonly state: 'unknown' }
-  | { readonly state: 'stopped' };
+type LeadNow = 'running' | 'gone' | 'unknown' | 'stopped';
 
 async function leadNow(ferrets: EndedLeadsDeps['ferrets'], lead: string): Promise<LeadNow> {
   const standing = await leadStandingOf(ferrets, lead);
-  if (standing === 'gone') return { state: 'gone' };
-  if (standing === 'unknown') return { state: 'unknown' };
+  if (standing === 'gone' || standing === 'unknown') return standing;
   const record = await ferrets.get(lead as FerretId).catch(() => undefined);
-  if (record === undefined) return { state: 'unknown' };
-  return { state: record.state === 'stopped' ? 'stopped' : 'running' };
+  if (record === undefined) return 'unknown';
+  return record.state === 'stopped' ? 'stopped' : 'running';
 }
 
 /**
- * What is owed NOW to a lead that has ended, and was already tried once. `complete: false` says some lead or the ledger could not be
- * read: what is named is still true, but nothing may be concluded from a lead that is NOT named. Never throws.
+ * What is owed NOW to a lead that has ended, and was already tried once. `unread` says of a task that its lead, or the whole ledger, could not be
+ * read: nothing may be concluded then from its not being named. Never throws.
  */
 export async function endedLeads(
   deps: EndedLeadsDeps,
-): Promise<{ readonly owed: readonly OwedResult[]; readonly complete: boolean }> {
+): Promise<{ readonly owed: readonly OwedResult[]; readonly unread: (task: string) => boolean }> {
   let entries: Awaited<ReturnType<Ledger['pending']>>;
   try {
     entries = await deps.ledger.pending();
   } catch {
-    return { owed: [], complete: false };
+    return { owed: [], unread: () => true };
   }
   const first = new Map<string, (typeof entries)[number]>();
   for (const entry of entries) {
@@ -64,13 +59,13 @@ export async function endedLeads(
     if ((first.get(key)?.seq ?? Number.POSITIVE_INFINITY) > entry.seq) first.set(key, entry);
   }
   const owed: OwedResult[] = [];
-  let complete = true;
+  const unread = new Set<string>();
   for (const { lead, task, seq, createdAt } of first.values()) {
     const now = await leadNow(deps.ferrets, lead);
-    if (now.state === 'unknown') complete = false;
-    if (now.state !== 'stopped') continue;
+    if (now === 'unknown') unread.add(task);
+    if (now !== 'stopped') continue;
     const record = await deps.ferrets.get(lead as FerretId).catch(() => undefined);
     owed.push({ lead, task, name: record?.name ?? lead, seq, sinceMs: createdAt });
   }
-  return { owed, complete };
+  return { owed, unread: task => unread.has(task) };
 }

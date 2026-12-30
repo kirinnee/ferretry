@@ -149,9 +149,9 @@ export interface BoardApi {
   readonly pullNotices?: PullNoticesWay;
   /**
    * Says everything of one kind that is true NOW, asked again on the caller's clock: what is named goes one step on, and what stood on a task and is named no
-   * more ends there. Daemon-only; additive.
+   * more ends there, but for one the caller knows nothing about now (`unread`). Daemon-only; additive.
    */
-  readonly say?: (kind: WorkWordKind, words: readonly WorkWord[]) => Promise<void>;
+  readonly say?: (kind: WorkWordKind, words: readonly WorkWord[], unread?: (task: string) => boolean) => Promise<void>;
   /** Daemon-only wait-list read: every open card/target pair, without pagination that could falsely close a wait. */
   cardWaits(): Promise<readonly CardWait[]>;
   /**

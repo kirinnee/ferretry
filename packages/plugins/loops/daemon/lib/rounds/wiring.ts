@@ -158,16 +158,20 @@ export function buildRounds(input: {
       itemsRunning = true;
       void (async () => {
         try {
-          const { owed, complete } = await endedLeads({ ledger, ferrets: input.ferrets });
-          // What is not named is over, so nothing is said on a look that could not read everything.
-          if (complete) await input.board()?.say?.('loop-result', owed.map(owedWord));
+          const { owed, unread } = await endedLeads({ ledger, ferrets: input.ferrets });
+          const now = kernel.clock.nowMs();
+          const words = owed.map(each => owedWord(each, now));
+          await input.board()?.say?.('loop-result', words, unread);
           const { stuck, recovered } = runner.stuckRuns();
           const standing = stuck.filter(each => each.cause !== 'disk').map(stuckWord);
-          await input.board()?.say?.('loop-stuck', standing);
           const active = await runs.active().then(
             list => new Set(list.map(each => each.task)),
             () => undefined,
           );
+          // A standstill is known only after it was seen for a while: a daemon that has just started has seen none, and none is over by that.
+          const notSeen = (task: string): boolean =>
+            active === undefined || (active.has(task) && !recovered.includes(task));
+          await input.board()?.say?.('loop-stuck', standing, notSeen);
           await stuckItems.reconcile({ stuck, recovered, active });
         } catch (error) {
           warn('the owner items of the rounds could not be updated', { error: String(error) });
