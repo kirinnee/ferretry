@@ -42,7 +42,13 @@ type Sent = { lead: string; label: unknown; message: string; sendId: string };
 
 async function wired(
   conversation: (sent: Sent[]) => unknown,
-  options: { decisions?: WatchDecisionApi; watch?: Record<string, unknown>; board?: unknown; asks?: unknown } = {},
+  options: {
+    decisions?: WatchDecisionApi;
+    watch?: Record<string, unknown>;
+    board?: unknown;
+    asks?: unknown;
+    ferrets?: unknown;
+  } = {},
 ) {
   const time = virtualClock();
   const db = memoryDb(() => time.clock.nowMs());
@@ -64,7 +70,10 @@ async function wired(
   const watches = buildWatches({
     kernel,
     db,
-    ferrets: { get: async () => ({}) as never, resolve: async () => ({ kind: 'unknown' }) } as never,
+    ferrets: (options.ferrets ?? {
+      get: async () => ({}) as never,
+      resolve: async () => ({ kind: 'unknown' }),
+    }) as never,
     conversation: () => api as never,
     placement: () => undefined,
     runtimes: () => undefined,
@@ -86,7 +95,7 @@ async function wired(
     approvedBy: 'owner',
     startedAt: time.clock.nowMs(),
   });
-  return { watches, db, jobs, stops, warnings, sent, time, started };
+  return { watches, db, jobs, stops, warnings, sent, time, started, watch };
 }
 
 const unsent = (db: { rows: <Row>(sql: string) => readonly Row[] }) =>
@@ -220,5 +229,33 @@ describe('the watch wiring tells the board how a window ended (E14)', () => {
       'Watch F1: the window passed quiet (3 of 3 expected checks). It proves &F9 (next: fy task stage F9 done).',
     ]);
     expect(w.sent[0]?.sendId).toBe('watch-end:F1:1');
+  });
+});
+
+describe('who may start a watch on a task: the ferret it wakes, or one above the holder of the task', () => {
+  const asker = {
+    caller: { kind: 'ferret', ferret: 'fy-lead' },
+    governance: { governed: true, decide: () => ({ allowed: false, refusal: 'no' }) },
+  } as never;
+  const lineage = {
+    // fy-grandchild was started by fy-child, which was started by fy-lead.
+    get: async (id: string) => ({
+      parent: ({ 'fy-grandchild': 'fy-child', 'fy-child': 'fy-lead' } as Record<string, string>)[id],
+    }),
+    resolve: async () => ({ kind: 'ferret', id: 'fy-lead' }),
+  };
+  const card = (owner: string) => async () => ({ owner, assignee: null, dropped: null, history: [] }) as never;
+
+  test('a task of a ferret two below it is its own: the start goes through', async () => {
+    const w = await wired(() => undefined, { ferrets: lineage, board: { card: card('fy-grandchild') } });
+    const row = await w.watches.service.start(asker, 'q-below', 'F2', { spec: spec({ wake: 'fy-lead' }) });
+    expect(row.task).toBe('F2');
+  });
+
+  test('a task of a ferret that is not below it is refused in a sentence', async () => {
+    const w = await wired(() => undefined, { ferrets: lineage, board: { card: card('fy-stranger') } });
+    await expect(
+      w.watches.service.start(asker, 'q-stranger', 'F2', { spec: spec({ wake: 'fy-lead' }) }),
+    ).rejects.toThrow('is not a task of yours');
   });
 });
