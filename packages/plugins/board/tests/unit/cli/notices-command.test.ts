@@ -69,12 +69,35 @@ describe('fy notice ls', () => {
     ]);
   });
 
+  test.each([
+    [['first'], 'open, told, not taken yet'],
+    [['first', 'again'], 'open, told twice, not taken yet'],
+    [['first', 'again', 'lead'], 'open, not taken in time, its lead lead-1 was told'],
+    [['first', 'lead'], 'open, not taken in time, its lead lead-1 was told'],
+    [['first', 'again', 'owner'], 'open, taken by nobody, the owner has it now'],
+  ] as const)('says who has it now, after %p', (steps, stands) => {
+    const to = { first: 'ferret-1', again: 'ferret-1', lead: 'lead-1', owner: 'owner' };
+    const told = steps.map(step => ({ step, to: to[step], at: AT, sendId: step }));
+    expect(noticeLines({ at: AT, notices: [notice({ told })] })).toEqual([
+      `41  acme/app#12 (&F1): two checks fail. [${stands}]`,
+    ]);
+  });
+
   test('prints the lines or the JSON', async () => {
     const { client, out, output } = rig({ at: AT, notices: [notice()] });
-    await listNotices(client, output, { json: false });
-    await listNotices(client, output, { json: true });
+    const nobodyAsks = { ferrets: async () => await Promise.reject(new Error('asked for names')) };
+    await listNotices(client, output, nobodyAsks, { json: false });
+    await listNotices(client, output, nobodyAsks, { json: true });
     expect(out[0]).toContain('two checks fail.');
     expect(JSON.parse(out[1] ?? '').notices).toHaveLength(1);
+  });
+
+  test('names the lead that was told, by its id where the names cannot be read', async () => {
+    const told = [{ step: 'lead' as const, to: 'lead-1', at: AT, sendId: 's' }];
+    const { client, out, output } = rig({ at: AT, notices: [notice({ told })] });
+    await listNotices(client, output, { ferrets: async () => [{ id: 'lead-1', name: 'wren' }] }, { json: false });
+    await listNotices(client, output, { ferrets: () => Promise.reject(new Error('down')) }, { json: false });
+    expect(out.map(line => /its lead (\S+) was told/u.exec(line)?.[1])).toEqual(['wren', 'lead-1']);
   });
 });
 

@@ -712,6 +712,50 @@ describe('SpecService.approve', () => {
       should(world.raised.autonomy.map(each => each.topic.id)).deepEqual(['A7']);
     });
 
+    it('should be answered by the word said on the topic itself, and by no other write of the topic', async () => {
+      const record = triage();
+      const topics: Record<string, { autonomy: 'own' | 'ask' | undefined; pinned: [] }> = {
+        A7: { autonomy: undefined, pinned: [] },
+      };
+      const world = workWorld(
+        [waiting(record, {}, { topic: TOPIC }), { ...waiting(record, {}, { topic: TOPIC }), id: F2 }],
+        { topics },
+      );
+      const closed = () => world.raised.closed.filter(each => each.entry === 'autonomy:A7');
+      topics.A7 = { autonomy: 'ask', pinned: [] };
+      // Nothing was asked yet.
+      await world.spec.wordSaid(TOPIC);
+      topics.A7 = { autonomy: undefined, pinned: [] };
+      await world.spec.approve(F1, { version: 1 }, OWNER);
+      await world.spec.approve(F2, { version: 1 }, OWNER);
+      await world.spec.wordSaid(TOPIC);
+      should(closed()).have.length(0);
+
+      topics.A7 = { autonomy: 'ask', pinned: [] };
+      await world.spec.wordSaid(TOPIC);
+      await world.spec.wordSaid(TOPIC);
+      should(closed()).deepEqual([
+        { entry: 'autonomy:A7', reason: 'withdrawn', note: 'You said on the topic how it runs.' },
+      ]);
+    });
+
+    it('should leave the question alone when the owner answers it at the very moment the topic is written', async () => {
+      const record = triage();
+      const topics: Record<string, { autonomy: 'own' | undefined; pinned: [] }> = {
+        A7: { autonomy: undefined, pinned: [] },
+      };
+      const world = workWorld(
+        [waiting(record, {}, { topic: TOPIC }), { ...waiting(record, {}, { topic: TOPIC }), id: F2 }],
+        { topics, answeringNow: true },
+      );
+      await world.spec.approve(F1, { version: 1 }, OWNER);
+      await world.spec.approve(F2, { version: 1 }, OWNER);
+      should(world.raised.autonomy).have.length(1);
+      topics.A7 = { autonomy: 'own', pinned: [] };
+      await world.spec.wordSaid(TOPIC);
+      should(world.raised.closed.filter(each => each.entry === 'autonomy:A7')).have.length(0);
+    });
+
     it('should count the first plan whatever became of its task: finished long ago, its yes still makes the next one the second', async () => {
       const record = triage();
       const yes = { via: 'owner' as const, by: 'owner', at: '2026-12-01T00:00:00.000Z' };

@@ -844,7 +844,8 @@ export function SessionChatPage({
                               ? `Reply to ${agentName}…`
                               : ask?.says !== undefined && answerForm !== undefined
                                 ? ask.says
-                                : ask?.fields !== undefined && answerForm !== undefined
+                                : // Only where Send is awake with an empty box: with nothing ticked or filled in it asks for words.
+                                  ask?.fields !== undefined && ask.fields !== 'empty' && answerForm !== undefined
                                   ? 'Add words, or just send'
                                   : ask?.answersGoTo === undefined
                                     ? 'Answer this item'

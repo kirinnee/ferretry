@@ -89,6 +89,17 @@ const openShownSql = (item: string): string =>
 export const openActsSql = (item: string): string =>
   `((SELECT count(*) FROM raise_keys h JOIN asks q ON q.id = h.ask_id WHERE ${held(item)} AND q.state = 'open') + ${openShownSql(item)})`;
 
+/**
+ * Changes nothing, and fails when a yes that waits would hang on this item: the plan or the design of a task it is about. Asked in the commit that makes
+ * the item, before the ledger has a row for it.
+ */
+export const carriesNoYes = (item: number): Statement => ({
+  sql: `UPDATE asks SET version = version WHERE id = ?1 AND NOT EXISTS (
+          SELECT 1 FROM raise_keys f JOIN asks q ON q.id = f.ask_id WHERE f.raiser = '${OFFERED}' AND q.state = 'open' AND f.raise_key IN (${shown('?1')}))`,
+  params: [item],
+  expectChanges: 1,
+});
+
 /** How many of them wait on this one item. */
 export const planOpenActs = (item: number): Plan => ({ sql: `SELECT ${openActsSql('?1')} AS n`, params: [item] });
 
