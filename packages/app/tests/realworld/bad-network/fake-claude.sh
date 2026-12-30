@@ -37,7 +37,7 @@ printf 'Fake Claude ready\n> '
       [ "$was" = 1 ] || printf '\r\033[KWorking (esc to interrupt)\n> '
       was=1
     else
-      [ "$was" = 0 ] || printf '> '
+      [ "$was" = 0 ] || printf '\033[2J\033[H> '
       was=0
     fi
     sleep 0.2
