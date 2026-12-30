@@ -35,11 +35,15 @@ export const MERGES_SINCE_SQL = `SELECT l.state, l.state_at AS record, ${DROP_CO
  * no restart, in which it stands on the wrong one. One that took another task since keeps that.
  */
 const FOLLOWS_SQL = `UPDATE focus_rows SET
-  task = CASE WHEN json_valid(task) = 0 THEN task WHEN json_extract(task, '$.id') = ?1 THEN json_set(task, '$.id', ?2) ELSE task END,
-  anchor = CASE WHEN json_valid(anchor) = 0 OR ?3 = 0 THEN anchor WHEN json_extract(anchor, '$.id') = ?1 THEN json_set(anchor, '$.id', ?2) ELSE anchor END
+  task = CASE WHEN task = ?1 THEN ?2 ELSE task END,
+  anchor = CASE WHEN ?3 = 1 AND anchor = ?1 THEN ?2 ELSE anchor END
   WHERE ferret = ?4`;
 const follows = ({ on, anchored }: MergeRecord, from: string, to: string): readonly Statement[] =>
-  on.map(ferret => ({ sql: FOLLOWS_SQL, params: [from, to, anchored.includes(ferret) ? 1 : 0, ferret] }));
+  on.map(ferret => ({
+    sql: FOLLOWS_SQL,
+    // The words a focus is stored in (`focus-store.ts`).
+    params: [JSON.stringify({ id: from }), JSON.stringify({ id: to }), anchored.includes(ferret) ? 1 : 0, ferret],
+  }));
 
 /** The record of a new merge; one that was taken back before gives its place to it. */
 export const madeStatements = (record: MergeRecord): readonly Statement[] => [
