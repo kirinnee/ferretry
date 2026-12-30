@@ -140,6 +140,8 @@ export interface LaneRef {
 /** A page of tasks and where the next one starts (`null` on the last page). */
 export interface TaskPage<Cursor> {
   readonly cards: readonly Task[];
+  /** How many tasks of this page stand there and cannot be read (damaged, or the history was deleted); absent when all could. */
+  readonly unread?: number;
   readonly next: Cursor | null;
 }
 

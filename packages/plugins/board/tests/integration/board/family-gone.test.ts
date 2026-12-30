@@ -48,6 +48,7 @@ describe('what is no longer on the board', () => {
     await put({ id: id('F5'), ...done, visibility: 'private', closed: 12, archived: 19 });
     await put({ id: id('F6'), ...done, laneId: 'doing' });
     await put({ id: id('F7'), ...done, projectId: 'unfiled' as BoardProjectId, closed: 12 });
+    await put({ id: id('F8'), ...done, ...under('F1'), closed: 12 });
     const since = async (from: number) => {
       const read = await familyReads(rig.store).doneSince(PROJECT as BoardProjectId, Date.parse(day(from)));
       return { ids: read.tasks.map(task => task.id as string), cut: read.cut };
@@ -60,6 +61,22 @@ describe('what is no longer on the board', () => {
     const all = await since(10);
     expect(new Set(all.ids).size).toBe(62);
     expect(all.ids).toHaveLength(62);
+  });
+
+  test('one whose history was deleted is not left out in silence: it is counted as one that cannot be read', async () => {
+    rig = await boardDbRig();
+    const done = { laneId: 'done', visibility: 'public', assignee: BUILDER } as Partial<Task>;
+    await put({ id: id('F1'), ...done, closed: 12 });
+    await put({ id: id('F2'), ...done, closed: 12, archived: 19 });
+    await put({ id: id('F3'), ...done, ...under('F1'), closed: 12, archived: 19 });
+    await run('purge', "DELETE FROM card_events WHERE card_id IN ('F2', 'F3')");
+    const reads = familyReads(rig.store);
+    const project = PROJECT as BoardProjectId;
+    expect(await reads.doneSince(project, Date.parse(day(10)))).toMatchObject({ tasks: [{ id: 'F1' }], unread: 1 });
+    expect(await reads.family(id('F1'), { gone: true })).toMatchObject({ below: [], unread: 1 });
+    expect(await reads.family(id('F1'))).not.toHaveProperty('unread');
+    const gone = { from: Date.parse(day(4)), to: Date.parse(day(28)) };
+    expect(await reads.tasksOf([BUILDER], { gone })).toMatchObject({ tasks: [{ id: 'F1' }], unread: 2 });
   });
 
   test('a family has its archived and dropped parts only for who asks for them, and what hangs below an archived one', async () => {

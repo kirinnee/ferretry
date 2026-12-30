@@ -128,7 +128,7 @@ export const lanePageSql = (keyed: boolean, limit: number, visibility: 'public' 
  * `tasks_archived` (what ended since an instant was archived after it). The one sort is over those ids.
  */
 export const donePageSql = (keyed: boolean, limit: number): string => {
-  const mine = `project = ? AND lane = 'done' AND visibility = 'public' AND dropped = 0${
+  const mine = `project = ? AND lane = 'done' AND visibility = 'public' AND dropped = 0 AND parent IS NULL${
     keyed ? ' AND (closed_at < ? OR (closed_at = ? AND id > ?))' : ''
   }`;
   return `${SELECT_CARD} WHERE id IN (SELECT id FROM tasks INDEXED BY tasks_archive WHERE archived_at IS NULL AND category = 'closed' AND closed_at >= ? AND ${mine} UNION ALL SELECT id FROM tasks INDEXED BY tasks_archived WHERE archived_at IS NOT NULL AND archived_at >= ? AND closed_at >= ? AND ${mine}) ORDER BY closed_at DESC, id LIMIT ${limit}`;
@@ -508,9 +508,13 @@ export class SqliteTaskStore implements BoardStore {
       }),
     );
     const shown = rows.slice(0, limit);
-    const { tasks } = await this.joinRows(shown, windowOf(page.tail));
+    const { tasks, unreadable } = await this.joinRows(shown, windowOf(page.tail));
     const last = shown.at(-1);
-    return { cards: tasks, next: rows.length > limit && last !== undefined ? cursorOf(last) : null };
+    return {
+      cards: tasks,
+      next: rows.length > limit && last !== undefined ? cursorOf(last) : null,
+      ...unreadOf(unreadable),
+    };
   }
 
   /** A parent's live children by id (`tasks_parent`), any visibility: the Steps child page and a task's embed. */
@@ -617,9 +621,13 @@ export class SqliteTaskStore implements BoardStore {
     tail: number | undefined,
   ): Promise<TaskPage<TaskId>> {
     const shown = rows.slice(0, limit);
-    const { tasks } = await this.joinRows(shown, windowOf(tail));
+    const { tasks, unreadable } = await this.joinRows(shown, windowOf(tail));
     const last = shown.at(-1);
-    return { cards: tasks, next: rows.length > limit && last !== undefined ? (last.id as TaskId) : null };
+    return {
+      cards: tasks,
+      next: rows.length > limit && last !== undefined ? (last.id as TaskId) : null,
+      ...unreadOf(unreadable),
+    };
   }
 
   /** Each lane's count for a project: one range of `tasks_lane` (public, unarchived), dropped cards left out. */
@@ -895,6 +903,9 @@ export class SqliteTaskStore implements BoardStore {
     throw writeRefusalOf(result.error);
   }
 }
+
+const unreadOf = (unreadable: readonly unknown[]): { readonly unread?: number } =>
+  unreadable.length === 0 ? {} : { unread: unreadable.length };
 
 const parseEvent = (data: string): TaskEvent | undefined => {
   try {

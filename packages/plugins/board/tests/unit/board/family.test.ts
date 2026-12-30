@@ -42,7 +42,7 @@ describe('a task with all that hangs below it', () => {
   });
 });
 
-test('the tasks of a project that are done and were written since a time, whatever order a hand gave them', async () => {
+test('the tasks of a project that are done and ended since a time, whatever order a hand gave them', async () => {
   const wrote = (id: string, day: string, over: Partial<Task> = {}) => {
     const task = boardTask({ id, laneId: 'done' } as never);
     const at = `2026-10-${day}T10:00:00.000Z`;

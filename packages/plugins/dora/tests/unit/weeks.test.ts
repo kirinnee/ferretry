@@ -19,7 +19,7 @@ const ended = (over: Partial<Ended>): Ended => ({
 
 const world = (
   tasks: readonly TaskView[],
-  options: { readonly cut?: boolean; readonly broken?: boolean; readonly off?: boolean } = {},
+  options: { readonly unread?: number; readonly cut?: boolean; readonly broken?: boolean; readonly off?: boolean } = {},
 ) => {
   const finds: string[] = [];
   const row = askRow('A1', 6);
@@ -27,7 +27,15 @@ const world = (
     nowMs: () => ms(10),
     board: () => ({
       card: async id => tasks.find(task => task.id === id),
-      ...(options.off === true ? {} : { doneSince: async () => ({ tasks, cut: options.cut === true }) }),
+      ...(options.off === true
+        ? {}
+        : {
+            doneSince: async () => ({
+              tasks,
+              cut: options.cut === true,
+              ...(options.unread === undefined ? {} : { unread: options.unread }),
+            }),
+          }),
     }),
     asks: {
       find: async ({ in: scope }: { readonly in: string }) => {
@@ -100,12 +108,11 @@ describe('the last weeks', () => {
   });
 
   test('a finished one whose history was deleted has no length, and that is said', async () => {
-    const { reader } = world([builtTask('F1'), builtTask('F3', { history: [] })]);
-    const weeks = await reader.read(F1);
-    expect(weeks.weeks[0]?.finished).toBe(1);
-    expect(weeks.notes).toEqual(['1 more was finished, but the history is deleted, so nobody knows when.']);
-    const two = world([builtTask('F1'), builtTask('F3', { history: [] }), builtTask('F4', { history: [] })]);
-    expect((await two.reader.read(F1)).notes[0]).toContain('2 more were finished');
+    const notes = async (unread: number) => (await world([builtTask('F1')], { unread }).reader.read(F1)).notes;
+    expect(await notes(1)).toEqual([
+      '1 more was finished, but the history is deleted, so nobody knows how long it took.',
+    ]);
+    expect((await notes(2))[0]).toContain('2 more were finished');
   });
 
   test('what was left out is said, and an older Board is named', async () => {

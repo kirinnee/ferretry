@@ -78,15 +78,14 @@ export class WeeksReader {
     const now = this.deps.nowMs();
     const done = await board.doneSince(project, now - WEEKS_LIMITS.weeks * WEEK_MS);
     const wishes = done.tasks.filter(({ parent }) => parent === null);
+    const { unread = 0 } = done;
     const ended: Ended[] = [];
     let short = false;
-    let lost = 0;
     let next = 0;
     const worker = async (): Promise<void> => {
       for (let at = next++; at < wishes.length; at = next++) {
         const read = await this.#one(wishes[at] as Task, now);
         if (read.ended !== undefined) ended.push(read.ended);
-        if (read.lost === true) lost += 1;
         short ||= read.short;
       }
     };
@@ -98,21 +97,18 @@ export class WeeksReader {
       weeks: weeksOf(ended, now),
       notes: [
         ...(done.cut ? ['More tasks were finished than are read, so the oldest weeks can be short.'] : []),
-        ...(lost === 0
+        ...(unread === 0
           ? []
           : [
-              `${String(lost)} more ${lost === 1 ? 'was' : 'were'} finished, but the history is deleted, so nobody knows when.`,
+              `${String(unread)} more ${unread === 1 ? 'was' : 'were'} finished, but the history is deleted, so nobody knows how long it took.`,
             ]),
         ...(short ? ['Not every question about them could be read, so a yes of yours can be missing.'] : []),
       ],
     };
   }
 
-  /** `ended`: `undefined` when it was dropped, or moved on meanwhile: nothing of it was finished. `lost`: nobody can say when it ended. */
-  async #one(
-    task: Task,
-    now: number,
-  ): Promise<{ readonly ended: Ended | undefined; readonly short: boolean; readonly lost?: boolean }> {
+  /** `ended`: `undefined` when it was dropped, or moved on meanwhile: nothing of it was finished. */
+  async #one(task: Task, now: number): Promise<{ readonly ended: Ended | undefined; readonly short: boolean }> {
     const key = `${task.id}:${String(task.history.at(-1)?.seq ?? 0)}`;
     const known = this.#known.get(key);
     if (known !== undefined) return { ended: known, short: false };
@@ -124,9 +120,6 @@ export class WeeksReader {
       whole: { from: Math.min(start, now), to: now },
     });
     const end = endOf(task, replies, now);
-    // Its history was deleted (`retention.yaml`): that it is done is known, when it was is not, so it gets no length.
-    if (!task.history.some(event => event.type === 'staged' && event.to === 'done'))
-      return { ended: undefined, short, lost: task.dropped === null && task.work.stage === 'done' };
     if (end.kind !== 'yes' && end.kind !== 'done') return { ended: undefined, short };
     const ended: Ended = {
       id: task.id,

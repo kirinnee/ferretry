@@ -134,6 +134,8 @@ export interface World {
   readonly below?: readonly string[];
   /** The archived ones: said only to who asks for them. */
   readonly gone?: readonly string[];
+  /** How many below it cannot be read. */
+  readonly unread?: number;
   readonly ferrets?: readonly FerretSummary[];
   readonly did?: Readonly<Record<string, Did>>;
   readonly helpers?: readonly HelperRow[];
@@ -162,6 +164,7 @@ export const reader = (world: World): { readonly wishes: WishReader; readonly as
                 each => world.below?.includes(each.id) && (options?.gone === true || !world.gone?.includes(each.id)),
               ),
               cut: world.cut === true,
+              ...(world.unread === undefined ? {} : { unread: world.unread }),
             },
       tasksOf: async (names, options) => ({
         tasks: world.tasks.filter(
