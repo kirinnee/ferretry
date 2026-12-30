@@ -16,6 +16,42 @@
         },
         "type": "object"
       },
+      "notices": {
+        "additionalProperties": false,
+        "default": {
+          "greenAfter": 10,
+          "hangsAfter": 60,
+          "noChecksAfter": 15,
+          "takeWithin": 10
+        },
+        "properties": {
+          "greenAfter": {
+            "default": 10,
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "hangsAfter": {
+            "default": 60,
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "noChecksAfter": {
+            "default": 15,
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "takeWithin": {
+            "default": 10,
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "projectRoots": {
         "default": ["~/Workspace", "~/.config"],
         "items": {

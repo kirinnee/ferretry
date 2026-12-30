@@ -17,6 +17,7 @@ import {
   type CardPhase,
   type CardStage,
   formatTaskRef,
+  livePrs,
   MAX_TASK_NOTE_LENGTH,
   moveTo,
   phaseContextOf,
@@ -29,6 +30,7 @@ import {
 import type { Waiting } from './dependencies.ts';
 import { isDeed, yesThatCounts } from './his-yes.ts';
 import { type Holds, NO_HOLDS } from './holds.ts';
+import { prStillOpen } from './quick-path.ts';
 import { isUnreviewed, type ReviewStanding } from './review-gate.ts';
 import {
   NOT_BY_STAGE,
@@ -217,6 +219,12 @@ export const correctedWork = (
       without.push(facts.review.kind === 'merge-built' ? 'its merge' : 'a look by anybody else');
     const parts = facts.parts ?? [];
     if (to === 'done' && parts.length > 0) without.push(endOfParts(parts));
+    // The watch leaves a task that is over: from here it tells nothing of what is still open on it.
+    if (to === 'done')
+      for (const pr of livePrs(task).filter(prStillOpen))
+        notes.push(
+          `PR #${String(pr.number)}${pr.state === 'unknown' ? ' (GitHub was not asked about it yet)' : ''}, and this task tells you nothing of it any more (fy notice follow ${pr.url})`,
+        );
     if (rank(to) >= rank('spec') && !back) {
       if (context === undefined) {
         if (!without.includes('a triage')) notes.push('nobody triaged it yet: fy task triage says its size and risk');
