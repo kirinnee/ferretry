@@ -182,7 +182,7 @@ describe('nothing but a ferret raises an item', () => {
 });
 
 describe('the Board moves nothing by itself', () => {
-  it('a piece another ferret holds stays where it is and with that ferret, also when it has ended: its lead moves it', async () => {
+  it('what another ferret holds stays where it is and with that ferret, also when it has ended: its lead moves it', async () => {
     const own = [
       '--kind',
       'chore',
@@ -207,11 +207,13 @@ describe('the Board moves nothing by itself', () => {
     await ran('reed', 'task', 'stage', piece, 'work', '--reason', 'wren counts them now');
     expect(await shown(piece)).toMatchObject({ assignee: 'wren', work: { stage: 'work' } });
 
+    const alone = await wish('wren', 'Sweep the hall', 'act', 'tiny');
     await stops('wren');
     await Bun.write(join(daemon.home, '..', 'ahead'), '4');
     await Bun.sleep(5_000);
 
-    expect(await shown(piece)).toMatchObject({ assignee: 'wren', work: { stage: 'work' } });
+    for (const id of [piece, alone])
+      expect(await shown(id)).toMatchObject({ assignee: 'wren', work: { stage: 'work' } });
   });
 
   it('the lead of a task that waited hears once that it can go ahead, also one the owner chats with, and moves it itself', async () => {
