@@ -22,6 +22,7 @@ export class FileSignInRuleStore implements SignInRuleStore {
     private readonly document: StateDocument,
     private readonly projectDocument?: StateDocument,
     private readonly warn: (message: string) => void = () => undefined,
+    private readonly damaged?: () => Promise<void>,
   ) {}
 
   async read(): Promise<SignInRulesDocument | undefined> {
@@ -55,6 +56,8 @@ export class FileSignInRuleStore implements SignInRuleStore {
       this.#project = undefined;
     }
     if (legacyFailed && projectFailed) throw new Error('The standing-rule files could not be read.');
+    // Partial damage still keeps the existing security audit, while the healthy file remains available.
+    if (legacyFailed || projectFailed) await this.damaged?.().catch(() => undefined);
     if (this.#legacy === undefined && this.#project === undefined && !legacyFailed && !projectFailed) return undefined;
     const byId = new Map<string, SignInRuleRecord>();
     for (const record of this.#legacy?.rules ?? []) byId.set(record.body.id, record);

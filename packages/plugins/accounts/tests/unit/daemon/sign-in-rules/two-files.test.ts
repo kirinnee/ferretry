@@ -147,8 +147,17 @@ test('damage in one file leaves the other readable and writable, preserving the 
   const legacy = new File('{bad', 'old', order);
   const project = new File(doc(fresh), 'new', order);
   const warnings: string[] = [];
-  const store = new FileSignInRuleStore(legacy, project, word => warnings.push(word));
+  let audits = 0;
+  const store = new FileSignInRuleStore(
+    legacy,
+    project,
+    word => warnings.push(word),
+    async () => {
+      audits++;
+    },
+  );
   expect((await store.read())!.rules).toEqual([fresh]);
+  expect(audits).toBe(1);
   const used = { ...fresh, usage: { count: 1 } };
   await store.write({ v: 1, rules: [used] });
   expect(legacy.text).toBe('{bad');

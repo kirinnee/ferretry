@@ -213,6 +213,14 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
       kernelStateDocument(kernel.state, stateFile(ctx, 'sign-in-rules')),
       kernelStateDocument(kernel.state, stateFile(ctx, 'project-sign-in-rules')),
       message => kernel.log.warn(`sign-in rules: ${message}`),
+      () =>
+        audit.record({
+          event: 'security.changed',
+          actor: { kind: 'host' },
+          subject: 'sign-in-rules',
+          outcome: 'failed',
+          detail: { action: 'sign-in-rules-damaged' },
+        }),
     ),
     accounts: { listing: async () => await accounts.keyedList() },
     proofs: security.proofs,
