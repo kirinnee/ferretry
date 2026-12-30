@@ -14,7 +14,7 @@ import {
   footButtons,
   WithViewPlace,
 } from '@ferretry/app/testing';
-import { NOT_HERE_WORDS, type RequestKind, STOOD_STILL, useRequestKinds } from '@ferretry/app';
+import { NOT_HERE_WORDS, type RequestKind, RequestAlongProvider, STOOD_STILL, useRequestKinds } from '@ferretry/app';
 import {
   MOST_CARDS,
   RightQuestionCard,
@@ -995,5 +995,71 @@ describe('words that are not the daemon’s', () => {
       box.textContent?.includes('https://somewhere.example/x') ||
         box.querySelector('a[href="https://somewhere.example/x"]') !== null,
     ).toBe(true);
+  });
+});
+
+describe('what stands in the message box goes with the press on a Request', () => {
+  const drawn = async (
+    along: ((choice: string) => (() => void) | undefined) | null,
+    give: (ask: AskFull, body: unknown) => Promise<unknown>,
+  ) => {
+    mounted = await mount(
+      <RequestAlongProvider along={along}>
+        <RightQuestionCard
+          daemon="made-up"
+          ask={WHOLE.A3 as AskFull}
+          give={give as never}
+          onDone={() => undefined}
+          onRefresh={() => undefined}
+          tabs={[]}
+        />
+      </RequestAlongProvider>,
+    );
+  };
+  const press = (label: string) =>
+    interact(() =>
+      mounted?.container.querySelector<HTMLButtonElement>(`[data-right-question-answer="${label}"]`)?.click(),
+    );
+
+  it('asks the box at the press, sends the answer first and his message after it, once each', async () => {
+    const order: string[] = [];
+    const asked: string[] = [];
+    await drawn(
+      choice => {
+        asked.push(choice);
+        return () => order.push('message');
+      },
+      async () => void order.push('answer'),
+    );
+    await press('Yes');
+    expect(asked).toEqual(['Yes']);
+    expect(order).toEqual(['answer', 'message']);
+  });
+
+  it('a refused answer sends no message: the words stand in the box', async () => {
+    const order: string[] = [];
+    await drawn(
+      () => () => order.push('message'),
+      async () => {
+        throw new Error('This question was changed.');
+      },
+    );
+    await press('Yes');
+    expect(order).toEqual([]);
+  });
+
+  it('with nothing in the box, or with no box here, the press is the answer alone, as before', async () => {
+    const sent: unknown[] = [];
+    await drawn(
+      () => undefined,
+      async (_ask, body) => void sent.push(body),
+    );
+    await press('No');
+    expect(sent).toHaveLength(1);
+    await mounted?.unmount();
+    const alone: unknown[] = [];
+    await drawn(null, async (_ask, body) => void alone.push(body));
+    await press('No');
+    expect(alone).toHaveLength(1);
   });
 });
