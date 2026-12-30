@@ -1198,7 +1198,9 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   button is the bottom button of the item. SEVERAL, or an item that asks something itself: each has its own Approve in its own tab, and the tab "To do" lists them and
   ticks itself. "Got it" is not offered while one waits. A yes is taken only for the version that stood there whole, to its end, under what the Board says to look at
   first; it goes to the question itself (`POST /v1/agendas/:id/answer` with its version), waits for the machine and is never kept to be sent later.
-  - **Let go:** the item is closed, is deleted, or shows the thing no longer: the question stands in the list again in the same write, with its button, also when the ferret closes an item the owner has answered.
+  - **Let go:** the item is closed, is deleted, or shows the thing no longer: the item lets the question go in the same write, with its button, also when the ferret closes an item
+    the owner has answered. It goes to another open item of that ferret that is about the same thing. With none it stands in the list by itself, or, raised with
+    `onItemOnly`, waits for the next item.
   - **Words press nothing:** an answer in words to the item makes its questions rest (the machine refuses a yes) until the ferret writes the item again, or the owner
     presses "Show the button now" (`POST /v1/agendas/:id/show-button`). After a day without a word from the ferret the question stands alone.
   - A read says `hung` (what stands on it), `on` (the item it stands on) and `rests`. Where a question stands is kept in the key ledger (`raise_keys`, names that begin with
