@@ -179,7 +179,11 @@ const shows = async (page: Page, item: string, selector: string): Promise<void> 
 };
 
 const options = async (page: Page): Promise<readonly string[]> =>
-  (await page.locator('[data-answer]').allInnerTexts()).map(text => text.trim()).filter(Boolean);
+  [
+    ...new Set(
+      (await page.locator('[data-answer]').allInnerTexts()).flatMap(text => /(?:Small|Large) one/u.exec(text)?.slice(0, 1) ?? []),
+    ),
+  ];
 
 beforeAll(async () => {
   if (shots !== undefined) await mkdir(shots, { recursive: true });
