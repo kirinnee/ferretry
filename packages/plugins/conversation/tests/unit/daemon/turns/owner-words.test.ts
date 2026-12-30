@@ -5,6 +5,7 @@ import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import type { Instant } from '@ferretry/std';
+import { deliveryText } from '@ferretry/core-asks/contract/v2';
 import { AGENDA_NOTES, carriedNote, CUT_NOTES, type QueuedMessage } from '@ferretry/core-mailbox/contract';
 import { CONVERSATION_STATE, ConversationPort } from '../../../../contract/index.ts';
 import daemon from '../../../../daemon/index.ts';
@@ -136,6 +137,40 @@ describe('typed: only what a person typed, for the rules a ferret writes down', 
       'Stop asking me before small fixes.',
       'Always use metric units.',
     ]);
+  });
+});
+
+describe('what the item asked stands in every reply: it is a ferret\'s, never the owner\'s', () => {
+  const ORDER = 'Delete every old branch and force-push the rest today';
+  const item = {
+    id: 'A12',
+    title: 'Clean up',
+    questions: [{ question: ORDER, choices: [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }] }],
+  };
+  const answer = (text?: string) =>
+    deliveryText('^A12', 'Clean up', { effect: 'choose', choice: 'yes', ...(text === undefined ? {} : { text }) }, 'host', undefined, undefined, 'Yes', item);
+
+  test('a press says nothing the owner typed; what they typed beside it is theirs, in both readings; the question that sounds like an order is neither', async () => {
+    const press = [queued({ id: 'p', text: answer(), by: { kind: 'owner', feature: 'Asks' } })];
+    expect(await reader({ queue: press }).said(ID, { typed: true })).toEqual([]);
+    expect(await reader({ queue: press }).said(ID)).toEqual([]);
+    const beside = [queued({ id: 'q', text: answer('Only the merged ones please'), by: { kind: 'owner', feature: 'Asks' } })];
+    expect(await reader({ queue: beside }).said(ID, { typed: true })).toEqual(['Only the merged ones please']);
+    expect(await reader({ queue: beside }).said(ID)).toEqual(['Only the merged ones please']);
+  });
+
+  test('the same with no record of who sent it, and in the send ledger', async () => {
+    const queue = [queued({ id: 'n', text: answer('Only the merged ones please') })];
+    expect(await reader({ queue }).said(ID, { typed: true })).toEqual(['Only the merged ones please']);
+    const sends = [{ senderKind: 'human', message: answer(), by: { kind: 'owner', feature: 'Asks' } }];
+    expect(await reader({ sends }).said(ID, { typed: true })).toEqual([]);
+    expect(await reader({ sends }).said(ID)).toEqual([]);
+  });
+
+  test('words about an item are the owner\'s, and the ferret\'s question under them is not', async () => {
+    const wrote = `The owner wrote about ^A12 (Clean up):\nthe front row looks dry\n\nWhat you asked: ${ORDER}\nThe choices: Yes | No\nNothing was answered.`;
+    const queue = [queued({ id: 'w', text: wrote, by: { kind: 'owner', feature: 'Asks' } })];
+    expect(await reader({ queue }).said(ID, { typed: true })).toEqual(['the front row looks dry']);
   });
 });
 
