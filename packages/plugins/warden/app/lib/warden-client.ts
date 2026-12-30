@@ -49,7 +49,12 @@ export interface WardenClient {
   /** The effective settings, and the sentences of any edit held for the owner (`held`). */
   updateConfig(
     patch: WardenConfigPatch,
-    options?: { readonly nameJevKey?: boolean; readonly autoMoveLogins?: WardenAutoMoveLogins },
+    options?: {
+      readonly nameJevKey?: boolean;
+      readonly autoMoveLogins?: WardenAutoMoveLogins;
+      /** Aborting ends the call; a passkey the machine already asked for cannot be broken off, but what follows it is then not sent. */
+      readonly signal?: AbortSignal;
+    },
   ): Promise<WardenConfigView>;
   /** Names the Jev key in `warden.yaml` (the owner's act; held for the owner otherwise, as `held`). Never a value. */
   nameJevKey(): Promise<WardenConfigView>;
@@ -92,6 +97,7 @@ export const wardenClientOf = (client: PluginClient): WardenClient => ({
           ...(options?.nameJevKey === true ? { nameJevKey: true } : {}),
           ...(options?.autoMoveLogins === undefined ? {} : { autoMoveLogins: options.autoMoveLogins }),
         },
+        ...(options?.signal === undefined ? {} : { signal: options.signal }),
       }),
     ),
   nameJevKey: async () => WardenConfigViewSchema.parse(await client.call<unknown>('POST /v1/warden/jev-key')),

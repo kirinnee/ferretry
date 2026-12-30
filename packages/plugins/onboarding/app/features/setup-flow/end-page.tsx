@@ -10,12 +10,14 @@
 import {
   daemonHomeHref,
   daemonSettingsHref,
+  PanelSlot,
   StepPageFrame,
   useInstallOffer,
   useOptionalRouter,
   useScreenHref,
 } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
+import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
 import { PAST_CONVERSATIONS_LINE } from '@ferretry/plugin-runtimes/contract';
 
 import './end-page.css';
@@ -31,6 +33,9 @@ import { addProjectHref, continueConversationHref, projectAction } from '../step
 
 /** The step whose page is an offer on this page rather than a default (`projects.github`: an account is the person's to connect). */
 const GITHUB_OFFER = 'projects.github';
+
+/** The subject of the Warden's offer card (a panel of the `onboarding.step` slot that is not a step): a card, never a page. */
+const WARDEN_OFFER_SUBJECT = 'warden.offer';
 
 /** "Connect GitHub": an offer, never applied for the person. It goes to the one place accounts are connected. */
 function GithubOffer({ daemon }: { readonly daemon: string }): ReactNode {
@@ -211,6 +216,7 @@ export function EndPage({
           still={waiting || unsaved.length > 0}
           onTakeOver={onTakeOver}
         />
+        <PanelSlot daemon={daemon} slot={ONBOARDING_STEP_SLOT} subject={WARDEN_OFFER_SUBJECT} props={{}} />
         {lateInstalls === undefined ? null : (
           <p className="fy-end__note" role="status" data-flow-end-late-installs="">
             {lateInstalls}

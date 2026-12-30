@@ -97,6 +97,8 @@ export default implementCli(manifest, {
       output,
       files: filesOf(extras),
       binary: BINARY,
+      ownFerret: own,
+      nowMs: () => context.clock?.nowMs(),
       ...(pluginOff === undefined
         ? {}
         : {
@@ -458,7 +460,7 @@ export default implementCli(manifest, {
           });
         }),
         'notice ls': verb(async invocation => {
-          await listNotices(client, output, { json: json(invocation) });
+          await listNotices(client, output, gateway, { json: json(invocation) });
         }),
         'notice take': verb(
           async invocation => await takeNotices(client, output, invocation.args, { json: json(invocation) }),

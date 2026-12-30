@@ -31,16 +31,6 @@
   margin-inline: max(var(--pad-panel), 1rem);
   flex: none;
 }
-.fy-deck__bar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  min-height: 2.75rem;
-}
-.fy-deck__bar .kt-btn {
-  min-height: 2.75rem;
-  min-width: 2.75rem;
-}
 .fy-deck__undo {
   display: flex;
   align-items: center;
@@ -113,7 +103,18 @@
   padding: var(--gap-lg) var(--gap-md);
   text-align: center;
 }
-.fy-deck__done-title {
+/* One block a little above the middle of what is empty; what is taller than the screen starts at its top. */
+.fy-deck__done::before,
+.fy-deck__done::after {
+  flex: 1 0 0;
+  content: '';
+}
+.fy-deck__done::after {
+  flex-grow: 2;
+}
+.fy-deck__done > * {
+  flex: none;
+  max-width: 100%;
   margin: 0;
 }
 /* A thumb presses these: as tall as the answers. */
@@ -151,6 +152,27 @@
 .fy-deck__bar-note > span {
   flex: 1 0 100%;
 }
+/* At the end the line and its buttons stand in the middle, beside each other where they fit. */
+.fy-deck__done [data-deck-later] {
+  display: grid;
+  /* Never wider than the page: a long title goes on to the next line. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap-xs);
+}
+.fy-deck__done .fy-deck__bar-note,
+.fy-deck__done .fy-deck__change {
+  justify-content: center;
+}
+.fy-deck__done .fy-deck__bar-note > span {
+  flex: 0 1 auto;
+}
+/* There is room at the end: the title of what was put off stands there whole, over as many lines as it needs. */
+.fy-deck__done .fy-deck__bar-text {
+  display: block;
+  overflow-wrap: anywhere;
+  text-align: center;
+  white-space: normal;
+}
 /* Change and Undo are buttons, thumb-sized, not words. */
 .fy-deck__bar-note .kt-btn {
   min-height: 2.75rem;
@@ -181,7 +203,7 @@
   outline: none;
 }
 
-/* The line after a Later names the card that went, on ONE line: the title gives way with "…", never the time. */
+/* Over a card, the line after a Later names the card that went on ONE line: the title gives way with "…", never the time. */
 .fy-deck__bar-text {
   display: flex;
   min-width: 0;

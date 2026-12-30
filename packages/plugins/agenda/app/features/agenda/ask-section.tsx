@@ -69,7 +69,7 @@ export function AskSection({
   /** A card is never behind "More", nor half of one before it. */
   const holdsCard = cards.mergeCards === true && text.includes('%merge:');
   const shut = allows ? false : shutAsked;
-  // THE TOP CARDS ARE SHORT: a part with a name shows two lines at 1280 and three at 390; more opens with "More", nothing is cut without it.
+  // THE TOP CARDS STAND WHOLE UP TO TEN LINES: a part with a name shows all its words; only a wall of text over ten lines folds, and "More" opens it.
   // A part that ALLOWS something is never folded.
   // Only words that can run past the lines (about 110 characters, or a break) are folded: a short card never has a More.
   const top =

@@ -33,6 +33,8 @@ export interface SeededFerret {
   readonly unknownBirth?: true;
   /** The project it was started in, as its record says (a project's uuid). Absent: none was written. */
   readonly project?: string;
+  /** The Claude Code runtime it runs as (its file is in the seed). Absent: a Codex ferret with none. */
+  readonly runtime?: string;
   /** The lead this ferret is a helper of. */
   readonly parent?: string;
   /** The folder it works in, below the one that holds the daemon's home and the person's (`user-home/…`). Absent: that one itself. */
@@ -138,7 +140,8 @@ export async function bootRealDaemon(
       ...(ferret.parent === undefined ? {} : { parent: ferret.parent }),
       ...(ferret.project === undefined ? {} : { projectId: ferret.project }),
       mode: ferret.mode,
-      harness: 'codex',
+      harness: ferret.runtime === undefined ? 'codex' : 'claude-code',
+      ...(ferret.runtime === undefined ? {} : { runtime: ferret.runtime }),
       runner: 'tmux',
       folder,
       // 'starting', never a live-looking 'working'/'idle': the boot pass and the 30 s sweep settle a live record whose

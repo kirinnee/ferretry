@@ -39,6 +39,14 @@ describe('the investigation login when the owner chose none', () => {
     should(view.login?.source).equal('machine_default');
   });
 
+  it('should mark the read as unreadable while warden.yaml cannot be read, so no screen shows the fail-closed numbers as the owner’s', async () => {
+    const broken = await harness({ config: enabled(), unread: 'Ferretry cannot read warden.yaml' }).service.view();
+    should(broken.unreadable).equal(true);
+    should(broken.warnings[0]).equal('Ferretry cannot read warden.yaml');
+    const fine = await harness({ config: enabled() }).service.view();
+    should(fine).not.have.property('unreadable');
+  });
+
   it('should read an unreadable default runtime as none', async () => {
     // Arrange
     const subject = harness({

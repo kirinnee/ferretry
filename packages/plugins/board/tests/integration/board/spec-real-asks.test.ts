@@ -123,6 +123,7 @@ const boardView = (tellFails?: { left: number }, topicsOff: () => boolean = () =
     raiseAgenda: (agenda, requestMeta, ferret) => topics.raiseAgenda('board', agenda, requestMeta, ferret),
     standingTopic: input => topics.standingTopic('board', input),
     topicFields: topic => fields.topicFields(topic),
+    readTopic: topic => topics.readTopic(topic as never, { existing: false }),
     topicEnd: async topic => `A${String(await topics.topicEnd(Number(topic.slice(1))))}` as never,
     topicsJoinedAll: async topic =>
       (await topics.topicsJoinedAll(Number(topic.slice(1)))).map(n => `A${String(n)}` as never),
@@ -374,6 +375,49 @@ describe('the topic’s word, through real Asks', () => {
     expect(answer.approval).toMatchObject({ state: 'approved', approver: 'none' });
     expect(world.store.cards.get(id(3))?.work?.stage).toBe('work');
     expect((await agendas()).some(each => each.key === 'board.spec:F3:v1')).toBe(false);
+  });
+
+  test('the word said on the topic itself answers the open question about it, once, and it is not asked again', async () => {
+    const { made, world, wiring } = await rigged([
+      { id: id(11), askedBy: 'agent' },
+      { id: id(12), askedBy: 'agent' },
+    ]);
+    const rows = async () =>
+      await rig.store().rows<{ state: string }>({
+        sql: 'SELECT state FROM asks WHERE raise_key = ? LIMIT 5',
+        params: [`board.autonomy:${made.id}`],
+      });
+    const stands = async () => (await rows()).some(each => each.state === 'open');
+    const heard = async () => await wiring.service.wordSaid({ ferret: 'lead', id: made.id });
+    for (const task of [id(11), id(12)]) {
+      await wiring.service.write(task, { markdown: spec() }, OWNER);
+      await wiring.service.approve(task, { version: 1 }, OWNER);
+    }
+    // A topic written with no word on it answers nothing.
+    await heard();
+    expect(await stands()).toBe(true);
+    const read = await topics.readTopic(made.id, { existing: false });
+    await topics.replaceTopic(
+      'asks',
+      made.id,
+      { etag: read?.etag, topic: { ...read?.topic, autonomy: 'ask' } } as never,
+      { ...meta(), by: 'host' },
+    );
+    await heard();
+    expect(await stands()).toBe(false);
+    expect((await topics.readTopic(made.id, { existing: false }))?.topic.autonomy).toBe('ask');
+    world.store.cards.set(
+      id(13),
+      boardTask({
+        id: id(13),
+        askedBy: 'agent',
+        work: { kind: 'make', stage: 'spec', triage: triage(), topic: { ferret: 'lead', id: made.id } },
+      }),
+    );
+    await wiring.service.write(id(13), { markdown: spec() }, OWNER);
+    await wiring.service.approve(id(13), { version: 1 }, OWNER);
+    expect(await stands()).toBe(false);
+    expect(await rows()).toHaveLength(1);
   });
 
   test('a join ends the question about the joined topic’s word, each Undo asks it again as the next round, once, and an answer to a later round counts', async () => {

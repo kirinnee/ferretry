@@ -48,6 +48,8 @@ import {
 import { useSendOutbox } from '../composer/send-outbox-wiring.ts';
 import { QueueActionsContext } from '../queue/queue-actions-context.tsx';
 import { joinOutbox, joinQueue, queueActions } from '../queue/send-queue.ts';
+import { documentDraftStore } from '../composer/drafts.ts';
+import { giveWordsBack } from '../composer/instant-send.ts';
 import { takenBackIds } from '../queue/taken-back.ts';
 import { isNotSent, sendNotSentAgain, withoutSentAgain } from '../queue/not-sent.ts';
 import { useSendView } from '../queue/use-send-view.ts';
@@ -372,15 +374,18 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     () => sendSubmitter(client, ferretId, refreshSends),
     [client, ferretId, refreshSends],
   );
-  /** Edit and Cancel for a message still in the queue; the bubble reaches them through a context, not props. */
-  const queueActionsValue = useMemo(
-    () => queueActions(client, ferretId, refreshSends, outbox ?? undefined, queueWatcher(refreshControl)),
-    [client, ferretId, refreshSends, outbox],
-  );
-
   // The pane a pinned composer talks to is this ferret while its chat is on screen. Under an agenda item it is the ITEM's own box:
   // words quoted there must never land in the chat the item covers.
   const itemId = ask?.id;
+  /** Edit and Cancel for a message still in the queue; the bubble reaches them through a context, not props. */
+  const queueActionsValue = useMemo(
+    () => ({
+      ...queueActions(client, ferretId, refreshSends, outbox ?? undefined, queueWatcher(refreshControl)),
+      wordsBack: (words: string): void =>
+        void giveWordsBack(documentDraftStore, itemId === undefined ? scope : { ...scope, item: itemId }, words),
+    }),
+    [client, ferretId, refreshSends, outbox, scope, itemId],
+  );
   const lent = useItemBox(itemBoxKey(daemonId, ferretId));
   const chatBehind = itemId === undefined && !embedded && lent.item !== undefined;
   useEffect(() => {

@@ -3,20 +3,15 @@
  * asked of them before going back to the chat). Pure: which item is first, and whether it may open now. The hook that watches the page and
  * navigates is `hooks/use-first-item.ts`.
  *
- * FIRST is what the list draws first: the questions, then the Got its, in each the urgent ones first and then the one that waited longest. The
- * list (`features/agenda/agenda-drawer.tsx`) takes its order from here, so the list and the first item can never disagree.
+ * FIRST is the first of the ferret's one order (`ferret-order.ts`): its list, its count and its arrows take theirs from there too, so none can disagree.
  */
 
 import type { AskRow } from '../../contract/index.ts';
-import { type AskGroup, questionsFirst } from './group-asks.ts';
+import { questionsFirst } from './group-asks.ts';
 
 /** The questions, then the Got its; inside each urgent first, then the one that waits longest: what a person reads first is what has waited for them most. */
 export const oldestFirst = (rows: readonly AskRow[]): readonly AskRow[] =>
   questionsFirst([...rows].sort((a, b) => b.urgency - a.urgency || Date.parse(a.at) - Date.parse(b.at)));
-
-/** The first item that needs the person (the "Needs you" group, in the list's order), or nothing. */
-export const firstItem = (groups: readonly AskGroup[]): AskRow | undefined =>
-  oldestFirst(groups.find(group => group.id === 'needs-you')?.rows ?? [])[0];
 
 /** What the page knows when it asks whether it may open the first item now. */
 export interface OpeningNow {
